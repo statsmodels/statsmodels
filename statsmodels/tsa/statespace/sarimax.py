@@ -577,7 +577,8 @@ class SARIMAX(MLEModel):
 
         # Initialize the statespace
         super().__init__(
-            endog, exog=exog, k_states=k_states, k_posdef=k_posdef, **kwargs
+            endog, exog=exog, k_states=k_states, k_posdef=k_posdef, freq=freq,
+            **kwargs
         )
 
         # Warn if a seasonal model is given a sub-daily DatetimeIndex with DST
