@@ -49,6 +49,7 @@ from ._kernel_base import (
     gpke,
     initialize_generator,
     kernel_func,
+    pairwise_product_kernel,
 )
 
 __all__ = ["KernelCensoredReg", "KernelReg"]
@@ -248,7 +249,7 @@ class KernelReg(GenericKDE):
                 return h0[ix_cont]
             # Workaround to avoid instance methods in __dict__
             if bw == "cv_ls":
-                res = self.cv_loo
+                res = self.cv_loo_fast if self.reg_type == "lc" else self.cv_loo
             else:  # bw == 'aic'
                 res = self.aic_hurvich
             func = self.est[self.reg_type]
@@ -482,6 +483,41 @@ class KernelReg(GenericKDE):
 
         # Note: There might be a way to vectorize this. See p.72 in [1]
         return L / self.nobs
+
+    def cv_loo_fast(self, bw, func=None):
+        r"""
+        The cross-validation function with leave-one-out estimator. Vectorized
+        version of `cv_loo` function for local constant estimator.
+
+        Parameters
+        ----------
+        bw : array_like
+            Vector of bandwidth values.
+        func : callable function
+            Unused for this function.
+
+        Returns
+        -------
+        L : float
+            The value of the CV function.
+
+        """
+        endog = self.endog
+        exog = self.exog
+        K = pairwise_product_kernel(
+            bw,
+            data=exog,
+            var_type=self.var_type,
+            ckertype=self.ckertype,
+            ukertype=self.ukertype,
+            okertype=self.okertype,
+        )
+        Kzerodiag = K - np.diag(np.diag(K))
+        k = np.sum(Kzerodiag, axis=1)
+        Y = endog.flatten()
+        G = np.dot(Kzerodiag, Y) / k
+        L = np.mean((G - Y) ** 2)
+        return L
 
     def r_squared(self):
         r"""
