@@ -1476,3 +1476,14 @@ def test_em_transition_m_step():
     for i in range(2):
         idx = mod.param_names.index(f"p[{i}->0]")
         assert_allclose(params_em[idx], numerator[0, i] / denominator[i], rtol=1e-10)
+
+
+@pytest.mark.parametrize("order", [0, -1])
+@pytest.mark.parametrize("switching_ar", [True, False, []])
+def test_order_below_one(order, switching_ar):
+    # An autoregression needs at least one lag
+    endog, _ = two_regime_ar_data()
+    with pytest.raises(ValueError, match="order of the autoregression must be at"):
+        markov_autoregression.MarkovAutoregression(
+            endog, k_regimes=2, order=order, switching_ar=switching_ar
+        )
