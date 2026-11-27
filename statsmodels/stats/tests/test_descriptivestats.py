@@ -481,6 +481,19 @@ def test_empty_rows(data):
     pd.testing.assert_frame_equal(res, Description(data).frame)
 
 
+def test_description_categorical_array_like():
+    # array_like data was converted to float to check its dimension, so a
+    # pandas Categorical raised "could not convert string to float"
+    cat = pd.Categorical(list("bcabab"))
+    res = describe(cat)
+    pd.testing.assert_frame_equal(res, describe(pd.Series(cat)))
+    assert res.loc["distinct", 0] == 3
+    assert list(res.loc[["top_1", "top_2", "top_3"], 0]) == ["b", "a", "c"]
+    # strings are neither numeric nor categorical
+    with pytest.raises(ValueError, match="results in an empty DataFrame"):
+        describe(["a", "b", "a"])
+
+
 @pytest.mark.skipif(not hasattr(pd, "NA"), reason="Must support NA")
 def test_extension_types(df):
     # Do not modify original df

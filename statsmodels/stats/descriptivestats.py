@@ -304,7 +304,8 @@ class Description:
     ):
         data_arr = data
         if not isinstance(data, (pd.Series, pd.DataFrame)):
-            data_arr = array_like(data, "data", maxdim=2)
+            # only the dimension is used, so keep the dtype (categories)
+            data_arr = array_like(data, "data", maxdim=2, dtype=None)
         if data_arr.ndim == 1:
             data = pd.Series(data)
         numeric = bool_like(numeric, "numeric")
