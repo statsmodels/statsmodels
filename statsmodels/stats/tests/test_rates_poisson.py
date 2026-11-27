@@ -2372,6 +2372,46 @@ def test_power_equivalence_negbin_poisson_limit(
     assert_allclose(pow_nb, pow_p, rtol=1e-13)
 
 
+@pytest.mark.parametrize("method_var", ["score", "alt", "ftotal"])
+def test_power_negbin_dispersion_array(method_var):
+    # dispersion is documented as array_like, the result is the array of the
+    # results for the elements; "score" raised "The truth value of an array
+    # with more than one element is ambiguous"
+    dispersion = np.array([0.0, 0.1, 0.5])
+    kwds = {"nobs_ratio": 1.5, "method_var": method_var}
+    pow_ = power_negbin_ratio_2indep(
+        0.1, 0.15, 500, dispersion=dispersion, return_results=False, **kwds
+    )
+    expected = [
+        power_negbin_ratio_2indep(
+            0.1, 0.15, 500, dispersion=disp, return_results=False, **kwds
+        )
+        for disp in dispersion
+    ]
+    assert pow_.shape == (3,)
+    assert_allclose(pow_, expected, rtol=1e-13)
+    # the variance under the alternative grows with the dispersion
+    assert np.all(np.diff(pow_) < 0)
+
+    pow_ = power_equivalence_neginb_2indep(
+        0.1, 0.12, 2000, 0.8, 1.25, dispersion=dispersion, **kwds
+    )
+    expected = [
+        power_equivalence_neginb_2indep(
+            0.1, 0.12, 2000, 0.8, 1.25, dispersion=disp, **kwds
+        )
+        for disp in dispersion
+    ]
+    assert pow_.shape == (3,)
+    assert_allclose(pow_, expected, rtol=1e-13)
+    # dispersion 0 is the Poisson case, see the test above
+    method_var_poisson = "score" if method_var == "ftotal" else method_var
+    pow_p = power_equivalence_poisson_2indep(
+        0.1, 0.12, 2000, 0.8, 1.25, nobs_ratio=1.5, method_var=method_var_poisson
+    )
+    assert_allclose(pow_[0], pow_p, rtol=1e-13)
+
+
 def _tost_power_exact(
     rate1, rate2, nobs1, low, upp, nobs_ratio, method, alpha=0.05
 ):

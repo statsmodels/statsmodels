@@ -2724,10 +2724,12 @@ def _var_cmle_negbin(rate1, rate2, nobs_ratio, exposure=1, value=1, dispersion=0
         1 + nobs_ratio * value
     )
     c = rate0 + nobs_ratio * rate1
-    if dispersion == 0:
-        r0 = -c / b
-    else:
-        r0 = (-b - np.sqrt(b**2 - 4 * a * c)) / (2 * a)
+    # The quadratic equation for r0 is linear in the Poisson case, dispersion
+    # = 0, where the quadratic formula divides 0 by 0. dispersion can be an
+    # array with zero and positive elements.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r0_quad = (-b - np.sqrt(b**2 - 4 * a * c)) / (2 * a)
+    r0 = np.where(np.equal(dispersion, 0), -c / b, r0_quad)[()]
     r1 = r0 * value
     v = (
         1 / exposure / r0 * (1 + 1 / value / nobs_ratio)
