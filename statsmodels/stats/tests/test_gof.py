@@ -8,6 +8,7 @@ import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
 
 try:
@@ -458,6 +459,31 @@ def test_chisquare_power():
                                 alpha=case.sig_level)
         assert_almost_equal(power, case.power, decimal=6,
                             err_msg=repr(vars(case)))
+
+
+def test_chisquare_uniform_2d():
+    # Without f_exp, a 2-d f_obs (also a DataFrame with one column) raised,
+    # because the totals of the columns were filled into a 1-d array.
+    # > freq = c(1048,  660,  510,  420,  362)
+    # > chisq.test(freq)
+    freq = np.array([1048, 660, 510, 420, 362])
+    f_obs = np.column_stack([freq, freq[::-1] + 10])
+    stat, pval = chisquare(f_obs)
+    assert stat.shape == pval.shape == (2,)
+    ref = stats.chisquare(f_obs, axis=0)
+    assert_allclose(stat, ref.statistic, rtol=1e-12)
+    assert_allclose(pval, ref.pvalue, rtol=1e-12)
+    assert_allclose(stat[0], 502.4133333333333, rtol=1e-12)
+    assert_allclose(pval[0], 2.0141295982790926e-107, rtol=1e-10)
+
+    stat, pval = chisquare(pd.DataFrame(freq))
+    assert_allclose(stat, [502.4133333333333], rtol=1e-12)
+    assert_allclose(pval, [2.0141295982790926e-107], rtol=1e-10)
+
+    # the noncentrality uses the total of each column
+    stat, pval = chisquare(f_obs, value=0.05)
+    nc = 0.05**2 * f_obs.sum(0)
+    assert_allclose(pval, stats.ncx2.sf(ref.statistic, 4, nc), rtol=1e-10)
 
 
 def test_chisquare():

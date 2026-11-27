@@ -535,10 +535,17 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
     Parameters
     ----------
     f_obs : array_like
-        Observed frequencies.
+        Observed frequencies. If 2-d, each column holds the frequencies of
+        one sample over the bins in the rows, and the test is computed for
+        each column.
     f_exp : array_like, optional
         Expected frequencies. If None, then the observed frequencies are
         assumed to follow a uniform distribution over the bins.
+
+        .. versionchanged:: 0.16.0
+
+           The uniform distribution is also used for 2-d ``f_obs``, which
+           raised a ValueError before.
     value : float, optional
         Value of the effect size under the null hypothesis.
     ddof : int, optional
@@ -551,9 +558,10 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
 
     Returns
     -------
-    chisq : float
-        The chisquare test statistic.
-    pvalue : float
+    chisq : float or ndarray
+        The chisquare test statistic, an array with one value for each
+        column of a 2-d ``f_obs``.
+    pvalue : float or ndarray
         The p-value based on the chisquare distribution if ``value`` is
         zero, or on the noncentral chisquare distribution otherwise.
 
@@ -585,9 +593,8 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
     n_bins = len(f_obs)
     nobs = f_obs.sum(0)
     if f_exp is None:
-        # uniform distribution
-        f_exp = np.empty(n_bins, float)
-        f_exp.fill(nobs / float(n_bins))
+        # uniform distribution, for each column if f_obs is 2-d
+        f_exp = np.broadcast_to(nobs / float(n_bins), f_obs.shape)
 
     f_exp = np.asarray(f_exp, float)
 
