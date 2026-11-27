@@ -349,6 +349,26 @@ def test_wald_test_results_summary_frame_str_repr():
         assert col in frame.columns
 
 
+@pytest.mark.parametrize("joint", [True, False])
+def test_wald_test_noncent_value_none(joint):
+    # value None is documented as a value of zero, but raised a TypeError
+    import statsmodels.api as sm
+
+    rs = numpy.random.RandomState(918278)
+    exog = sm.add_constant(rs.standard_normal((50, 2)))
+    endog = exog @ [1.0, 0.3, -0.2] + rs.standard_normal(50)
+    res = sm.OLS(endog, exog).fit()
+    r_matrix = np.eye(3)[1:]
+    nc = smc.wald_test_noncent(res.params, r_matrix, None, res, joint=joint)
+    nc_zero = smc.wald_test_noncent(res.params, r_matrix, np.zeros(2), res, joint=joint)
+    assert_allclose(nc, nc_zero, rtol=1e-13)
+    if joint:
+        expected = res.wald_test(r_matrix, use_f=False, scalar=True).statistic
+    else:
+        expected = res.tvalues[1:]
+    assert_allclose(nc, expected, rtol=1e-10)
+
+
 def test_wald_test_results_direct_construction():
     import pytest
     from scipy import stats as sp_stats

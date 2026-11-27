@@ -876,6 +876,8 @@ def wald_test_noncent(params, r_matrix, value, results, diff=None, joint=True):
     -----
     Status : experimental, API will likely change
     """
+    if value is None:
+        value = 0
     if diff is None:
         diff = r_matrix @ params - value  # at parameter under alternative
 
