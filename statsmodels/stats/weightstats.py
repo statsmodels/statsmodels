@@ -726,7 +726,7 @@ def _tstat_generic(value1, value2, std_diff, dof, alternative, diff=0):
         pvalue = stats.t.sf(np.abs(tstat), dof) * 2
     elif alternative == "larger":
         pvalue = stats.t.sf(tstat, dof)
-    elif alternative == "smaller":
+    else:  # alternative == "smaller"
         pvalue = stats.t.cdf(tstat, dof)
     return tstat, pvalue
 
@@ -783,7 +783,7 @@ def _tconfint_generic(mean, std_mean, dof, alpha, alternative):
         tcrit = stats.t.ppf(alpha, dof)
         lower = mean + tcrit * std_mean
         upper = np.inf
-    elif alternative == "smaller":
+    else:  # alternative == "smaller"
         tcrit = stats.t.ppf(1 - alpha, dof)
         lower = -np.inf
         upper = mean + tcrit * std_mean
@@ -840,7 +840,7 @@ def _zstat_generic(value1, value2, std_diff, alternative, diff=0):
         pvalue = stats.norm.sf(np.abs(zstat)) * 2
     elif alternative == "larger":
         pvalue = stats.norm.sf(zstat)
-    elif alternative == "smaller":
+    else:  # alternative == "smaller"
         pvalue = stats.norm.cdf(zstat)
     return zstat, pvalue
 
@@ -889,7 +889,7 @@ def _zstat_generic2(value, std, alternative):
         pvalue = stats.norm.sf(np.abs(zstat)) * 2
     elif alternative == "larger":
         pvalue = stats.norm.sf(zstat)
-    elif alternative == "smaller":
+    else:  # alternative == "smaller"
         pvalue = stats.norm.cdf(zstat)
     return zstat, pvalue
 
@@ -944,7 +944,7 @@ def _zconfint_generic(mean, std_mean, alpha, alternative):
         zcrit = stats.norm.ppf(alpha)
         lower = mean + zcrit * std_mean
         upper = np.inf
-    elif alternative == "smaller":
+    else:  # alternative == "smaller"
         zcrit = stats.norm.ppf(1 - alpha)
         lower = -np.inf
         upper = mean + zcrit * std_mean

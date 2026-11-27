@@ -727,7 +727,7 @@ def anova_generic(
         statistic /= tmp
         df_denom = nobs_t - n_groups
 
-    elif use_var == "bf":
+    else:  # use_var == "bf"
         tmp = ((1.0 - nobs / nobs_t) * variances).sum()
         statistic = 1.0 * (nobs * (means - meanw_t) ** 2).sum()
         statistic /= tmp
@@ -745,9 +745,6 @@ def anova_generic(
         options["df2"] = (df_num2, df_denom)
         options["df_num2"] = df_num2
         options["pvalue2"] = pval2
-
-    else:
-        raise ValueError('use_var is to be one of "unequal", "equal" or "bf"')
 
     pval = stats.f.sf(statistic, df_num, df_denom)
     res = AnovaResult(
@@ -1040,7 +1037,7 @@ def equivalence_oneway_generic(
     if margin_type == "wellek":
         # TODO: do we need a sqrt
         crit_es = crit_f * (n_groups - 1) / nobs_mean
-    elif margin_type in ["f2", "fsqu", "fsquared"]:
+    else:  # margin_type in ["f2", "fsqu", "fsquared"]
         crit_es = crit_f / nobs_t
 
     reject = es < crit_es
