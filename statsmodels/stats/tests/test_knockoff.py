@@ -145,6 +145,56 @@ def test_threshold():
     assert all(fdr_at[s] > tfdr for s in unq_stats if s < tr)
 
 
+@pytest.mark.parametrize("convert", [list, tuple])
+def test_exog_sequences(convert):
+    # array_like exog: lists and tuples raised AttributeError (exog.shape)
+    rs = np.random.default_rng(1832)
+    x = rs.normal(size=(40, 3))
+    y = x[:, 0] + rs.normal(size=40)
+    kn_arr = RegressionFDR(y, x, kr.OLSEffects(), rng=5)
+    kn = RegressionFDR(y, convert(map(convert, x)), kr.OLSEffects(), rng=5)
+    assert_allclose(kn.stats, kn_arr.stats, rtol=1e-12)
+    assert_allclose(kn.fdr, kn_arr.fdr, rtol=1e-12)
+    assert list(kn.fdr_df.index) == ["x0", "x1", "x2"]
+
+
+def test_exog_one_dimensional():
+    # A 1-d exog is a single variable. The equi-correlated knockoff of one
+    # standardized column x has s = 1: it is orthogonal to x with unit norm,
+    # and the correlation statistic is |x'y| - |x_k'y|.
+    rs = np.random.default_rng(1833)
+    x = rs.normal(size=30)
+    y = 2 * x + rs.normal(size=30)
+    kn = RegressionFDR(y, x, kr.CorrelationEffects(), rng=6)
+    assert kn.exog.shape == (30, 2)
+    assert_allclose(kn.exog[:, 0], x / np.linalg.norm(x), rtol=1e-12)
+    gram = kn.exog.T @ kn.exog
+    # atol: the off-diagonal element is zero up to rounding
+    assert_allclose(gram, np.eye(2), rtol=1e-12, atol=1e-12)
+    yc = y - y.mean()
+    expected = abs(kn.exog[:, 0] @ yc) - abs(kn.exog[:, 1] @ yc)
+    assert_allclose(kn.stats, [expected], rtol=1e-12)
+    assert list(kn.fdr_df.index) == ["x0"]
+
+
+@pytest.mark.parametrize(
+    "kwargs, error, match",
+    [
+        ({"design_method": "equivariant"}, ValueError, "design_method must be"),
+        ({"method": "fdr"}, ValueError, "method must be 'knockoff'"),
+        ({"design_methd": "sdp"}, TypeError, "unexpected keyword arguments"),
+    ],
+)
+def test_invalid_options_raise(kwargs, error, match):
+    # an unknown design_method raised UnboundLocalError, method and other
+    # keyword arguments were ignored
+    rs = np.random.default_rng(1834)
+    x = rs.normal(size=(30, 3))
+    y = rs.normal(size=30)
+    with pytest.raises(error, match=match):
+        RegressionFDR(y, x, kr.OLSEffects(), rng=rs, **kwargs)
+
+
 @pytest.mark.parametrize("p", [49, 50])
 @pytest.mark.parametrize(
     "tester",

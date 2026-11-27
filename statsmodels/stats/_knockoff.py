@@ -27,6 +27,7 @@ import pandas as pd
 
 from statsmodels.iolib import summary2
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.validation import array_like
 
 
 class RegressionFDR:
@@ -38,7 +39,8 @@ class RegressionFDR:
     endog : array_like
         The dependent variable of the regression
     exog : array_like
-        The independent variables of the regression
+        The independent variables of the regression, one per column. A
+        1-d array is a single variable.
     regeffects : RegressionEffects instance
         An instance of a RegressionEffects class that can compute
         effect sizes for the regression coefficients.
@@ -79,25 +81,37 @@ class RegressionFDR:
     alternative approach involving semidefinite programming.  See
     Barber and Candes for more information about both approaches.  The
     sdp approach requires that the cvxopt package be installed.
+
+    .. versionchanged:: 0.16.0
+
+        A `method` other than 'knockoff', a `design_method` other than
+        'equi' or 'sdp' and any other keyword argument raise. Previously
+        `method` and unknown keyword arguments were ignored.
     """
 
     def __init__(self, endog, exog, regeffects, method="knockoff", rng=None, **kwargs):
 
-        if hasattr(exog, "columns"):
-            self.xnames = exog.columns
-        else:
-            self.xnames = [f"x{j:d}" for j in range(exog.shape[1])]
+        if method != "knockoff":
+            raise ValueError(f"method must be 'knockoff', got {method!r}")
+        design_method = kwargs.pop("design_method", "equi")
+        if design_method not in ("equi", "sdp"):
+            raise ValueError(
+                f"design_method must be 'equi' or 'sdp', got {design_method!r}"
+            )
+        if kwargs:
+            raise TypeError(f"unexpected keyword arguments: {', '.join(kwargs)}")
 
-        exog = np.asarray(exog)
+        xnames = getattr(exog, "columns", None)
+        exog = array_like(exog, "exog", ndim=2)
         endog = np.asarray(endog)
-
-        if "design_method" not in kwargs:
-            kwargs["design_method"] = "equi"
+        if xnames is None:
+            xnames = [f"x{j:d}" for j in range(exog.shape[1])]
+        self.xnames = xnames
 
         self.rng = check_random_state(rng)
-        if kwargs["design_method"] == "equi":
+        if design_method == "equi":
             exog1, exog2, _ = _design_knockoff_equi(exog, self.rng)
-        elif kwargs["design_method"] == "sdp":
+        else:
             exog1, exog2, _ = _design_knockoff_sdp(exog, self.rng)
         endog = endog - np.mean(endog)
 
