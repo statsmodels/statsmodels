@@ -70,6 +70,16 @@ class TestWeb:
                 stable + "search.html?q=glm",
                 id="release-default-search",
             ),
+            # and the docs that stable selects if it is given
+            pytest.param("0.15.0", None, False, devel, id="release-devel"),
+            pytest.param(
+                "0.15.0",
+                OLS,
+                False,
+                devel + "generated/statsmodels.regression.linear_model.OLS.html",
+                id="release-devel-function",
+            ),
+            pytest.param("0.15.0", None, True, stable, id="release-stable"),
         ],
     )
     def test_webdoc_opens_url(self, monkeypatch, version, func, stable, expected):
