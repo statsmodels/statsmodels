@@ -213,12 +213,18 @@ def test_group_sorted_subclass_no_infinite_recursion():
     assert g.groupidx == [(0, 2), (2, 4), (4, 5)]
 
 
-def test_group_sorted_group_iter():
-    # Each slice selects the positions of one group
-    group = np.array([3, 3, 5, 7, 7, 7])
-    positions = np.arange(group.shape[0])
+@pytest.mark.parametrize(
+    "group",
+    [[3, 3, 5, 7, 7, 7], ["a", "a", "b", "c", "c", "c"], [False, False, True]],
+    ids=["int", "str", "bool"],
+)
+def test_group_sorted_group_iter(group):
+    # Each slice selects the positions of one group. Strings raised a
+    # TypeError, since the starts of the groups came from np.diff.
+    labels = np.array(group)
+    positions = np.arange(labels.shape[0])
     slices = list(GroupSorted(group).group_iter())
-    expected = [np.flatnonzero(group == g) for g in np.unique(group)]
+    expected = [np.flatnonzero(labels == g) for g in np.unique(labels)]
     for idx, exp in zip(slices, expected, strict=True):
         assert isinstance(idx, slice)
         assert_equal(positions[idx], exp)
@@ -268,14 +274,17 @@ def test_check_index_sorted_detection():
     ],
     ids=["unique", "duplicated", "multi-unique", "multi-duplicated"],
 )
-def test_check_index_unique(index):
-    # The indexes are sorted, so only the duplicate check can raise
+@pytest.mark.parametrize("as_list", [False, True])
+def test_check_index_unique(index, as_list):
+    # The indexes are sorted, so only the duplicate check can raise. An
+    # index given as a list raised an AttributeError in the duplicate check.
     grouping = Grouping(index)
+    arg = index.tolist() if as_list else None
     if index.is_unique:
-        grouping.check_index()
+        grouping.check_index(index=arg)
     else:
         with pytest.raises(Exception, match="Duplicate index entries"):
-            grouping.check_index()
+            grouping.check_index(index=arg)
 
 
 @pytest.mark.parametrize("ndim", [1, 2])
@@ -325,17 +334,31 @@ def test_transform_slices_invalid_shape(shape, match):
         grouping.transform_slices(np.ones(shape), lambda x, idx: x.sum(0))
 
 
-@pytest.mark.parametrize("method", ["transform_dataframe", "transform_array"])
-def test_transform_one_column(method):
+@pytest.mark.parametrize(
+    "method, kind",
+    [
+        ("transform_dataframe", "frame"),
+        ("transform_array", "array"),
+        ("transform_array", "list"),
+        ("transform_array", "frame"),
+    ],
+    ids=["dataframe", "array", "array-list", "array-frame"],
+)
+def test_transform_one_column(method, kind):
     # Group sums of one column are returned as a 1d array; kwargs are passed
-    # on to the function
+    # on to the function. transform_array raised an AttributeError for a
+    # list, and aligned a DataFrame with another index to the grouping's
+    # index by label instead of using its rows in order.
     rng = np.random.default_rng(20261127)
     labels = np.array([2, 1, 2, 3, 1, 2])
     grouping = Grouping(pd.Index(labels))
     values = rng.standard_normal((6, 1))
     data = values
-    if method == "transform_dataframe":
-        data = pd.DataFrame(values, index=grouping.index)
+    if kind == "list":
+        data = values.tolist()
+    elif kind == "frame":
+        index = grouping.index if method == "transform_dataframe" else None
+        data = pd.DataFrame(values, index=index)
     out = getattr(grouping, method)(data, lambda x, scale: scale * x.sum(), scale=2.0)
     expected = [2.0 * values[labels == g, 0].sum() for g in (1, 2, 3)]
     assert out.shape == (3,)
@@ -350,6 +373,17 @@ def test_transform_rows_mismatch(method):
         data = pd.DataFrame(data)
     with pytest.raises(Exception, match="does not have the same shape as index"):
         getattr(grouping, method)(data, lambda x: x.sum())
+
+
+@pytest.mark.parametrize("names", [None, ["a", "b"]])
+def test_grouping_2d_array(names):
+    # The rows of a 2d array are the groups, as the tuples of a list are.
+    # MultiIndex.from_tuples raised a ValueError for the array.
+    rows = [(1, 0), (1, 1), (2, 0)]
+    grouping = Grouping(np.array(rows), names=names)
+    assert grouping.index.tolist() == rows
+    assert list(grouping.group_names) == (names or ["group0", "group1"])
+    assert grouping.index_shape == (2, 2)
 
 
 def test_init_api():
