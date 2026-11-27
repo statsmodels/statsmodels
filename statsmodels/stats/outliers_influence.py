@@ -1466,15 +1466,16 @@ def summary_table(res, alpha=0.05):
 
     # colnames, data = lzip(*table_raw) # unzip
     data = table_sm
+    level = f"{100 * (1 - alpha):g}%"
     ss2 = [
         "Obs",
         "Dep Var\nPopulation",
         "Predicted\nValue",
         "Std Error\nMean Predict",
-        "Mean ci\n95% low",
-        "Mean ci\n95% upp",
-        "Predict ci\n95% low",
-        "Predict ci\n95% upp",
+        f"Mean ci\n{level} low",
+        f"Mean ci\n{level} upp",
+        f"Predict ci\n{level} low",
+        f"Predict ci\n{level} upp",
         "Residual",
         "Std Error\nResidual",
         "Student\nResidual",

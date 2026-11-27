@@ -20,6 +20,7 @@ from statsmodels.stats.outliers_influence import (
     GLMInfluence,
     MLEInfluence,
     OLSInfluence,
+    summary_table,
     variance_inflation_factor,
 )
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning
@@ -738,6 +739,31 @@ def test_vif_instability():
     vif_true = variance_inflation_factor(clean_exog, 1, standardize=True)
     vif_false = variance_inflation_factor(clean_exog, 1, standardize=False)
     assert_allclose(vif_true, vif_false, rtol=1e-7)
+
+
+@pytest.mark.parametrize(
+    "alpha, level", [(0.05, "95%"), (0.1, "90%"), (0.01, "99%"), (0.025, "97.5%")]
+)
+def test_summary_table_confidence_level(alpha, level):
+    # The column labels of the intervals show the confidence level, they
+    # showed 95% for every alpha.
+    rng = np.random.default_rng(3344)
+    n = 20
+    exog = np.column_stack([np.ones(n), rng.standard_normal(n)])
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(n)
+    res = OLS(endog, exog).fit()
+    st, data, colnames = summary_table(res, alpha=alpha)
+    assert colnames[4:8] == [
+        f"Mean ci\n{level} low",
+        f"Mean ci\n{level} upp",
+        f"Predict ci\n{level} low",
+        f"Predict ci\n{level} upp",
+    ]
+    assert str(st).count(f"{level} low") == 2
+    # the intervals have this level
+    frame = res.get_prediction().summary_frame(alpha=alpha)
+    columns = ["mean_ci_lower", "mean_ci_upper", "obs_ci_lower", "obs_ci_upper"]
+    assert_allclose(data[:, 4:8], frame[columns], rtol=1e-10)
 
 
 def test_olsinfluence_closed_form_measures():
