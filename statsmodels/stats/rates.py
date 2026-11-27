@@ -135,7 +135,12 @@ def test_poisson(
         data follows a Poisson distribution. Dispersion different from 1
         corresponds to excess-dispersion in Poisson quasi-likelihood (GLM).
         Dispersion coefficient different from one is currently only used in
-        wald and score method.
+        the wald, waldccv and score methods.
+
+        .. versionchanged:: 0.16.0
+
+           The waldccv method uses the dispersion, it used to raise a
+           ``ValueError``.
 
     Returns
     -------
@@ -190,8 +195,11 @@ def test_poisson(
         raise ValueError(msg)
 
     if dispersion != 1:
-        if method not in ["wald", "waldcc", "score"]:
-            msg = "excess dispersion only supported in wald and score methods"
+        if method not in ["wald", "waldccv", "score"]:
+            msg = (
+                "excess dispersion only supported in wald, waldccv and score "
+                "methods"
+            )
             raise ValueError(msg)
 
     dist = "normal"

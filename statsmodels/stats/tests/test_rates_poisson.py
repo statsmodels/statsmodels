@@ -2042,6 +2042,26 @@ def test_test_poisson_result_types(method):
     assert_allclose(res_list.nobs, [2.0, 3.0, 2.5], rtol=1e-14)
 
 
+@pytest.mark.parametrize("dispersion", [0.5, 2.5])
+def test_test_poisson_waldccv_dispersion(dispersion):
+    # waldccv adds 0.5 to the count in the variance, which quasi-Poisson
+    # scales by the dispersion; dispersion different from 1 used to raise
+    count, nobs, value = 12, 20.0, 0.4
+    rate = count / nobs
+    z = (rate - value) / np.sqrt(dispersion * (rate + 0.5 / nobs) / nobs)
+    res = smr.test_poisson(
+        count, nobs, value, method="waldccv", dispersion=dispersion
+    )
+    assert_allclose(res.statistic, z, rtol=1e-13)
+    assert_allclose(res.pvalue, 2 * stats.norm.sf(abs(z)), rtol=1e-12)
+    res1 = smr.test_poisson(count, nobs, value, method="waldccv")
+    assert_allclose(res.statistic * np.sqrt(dispersion), res1.statistic, rtol=1e-13)
+    # "waldcc" is not a method, the check of the dispersion listed it instead
+    # of "waldccv"
+    with pytest.raises(ValueError, match="excess dispersion only supported"):
+        smr.test_poisson(count, nobs, value, method="waldcc", dispersion=2)
+
+
 @pytest.mark.parametrize("nobs", [0, -10])
 def test_test_poisson_bad_exposure(nobs):
     # a zero exposure used to leak a bare ZeroDivisionError and a negative
