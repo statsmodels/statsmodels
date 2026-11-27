@@ -1,5 +1,7 @@
 import numpy as np
 import numpy.testing as npt
+import pytest
+from scipy.stats import qmc
 
 from statsmodels.tools import sequences
 
@@ -46,8 +48,42 @@ def test_halton():
     npt.assert_almost_equal(sample, out, decimal=1)
 
 
-def test_primes_array():
-    primes = sequences.n_primes(15)
+def test_halton_unit_cube():
+    # Radical inverses of 1, ..., 5 in base 2 and base 3
+    sample = sequences.halton(dim=2, n_sample=5)
+    out = np.array(
+        [[1 / 2, 1 / 3], [1 / 4, 2 / 3], [3 / 4, 1 / 9], [1 / 8, 4 / 9], [5 / 8, 7 / 9]]
+    )
+    npt.assert_allclose(sample, out, rtol=1e-15)
+
+
+@pytest.mark.parametrize("bounded", [False, True])
+@pytest.mark.parametrize("start_index", [0, 7])
+def test_halton_scipy(start_index, bounded):
+    # The unscrambled Halton sequence of scipy starts with the point 0, which
+    # halton skips, so it returns the points start_index + 1, ...
+    dim, n_sample = 5, 40
+    expected = qmc.Halton(d=dim, scramble=False).random(start_index + n_sample + 1)
+    expected = expected[start_index + 1 :]
+    bounds = None
+    if bounded:
+        bounds = np.array([np.arange(dim), np.arange(dim) + np.arange(1, dim + 1)])
+        expected = expected * np.arange(1, dim + 1) + np.arange(dim)
+    sample = sequences.halton(dim, n_sample, bounds=bounds, start_index=start_index)
+    npt.assert_allclose(sample, expected, rtol=1e-13)
+
+
+def _is_prime(p):
+    return p > 1 and all(p % d for d in range(2, int(p**0.5) + 1))
+
+
+@pytest.mark.parametrize("n", [15, 168, 200])
+def test_primes_array(n):
+    # The first 168 primes are those below 1000, which come from a table, and
+    # the 200th prime is 1223, which comes from the sieve
+    primes = sequences.n_primes(n)
     assert isinstance(primes, np.ndarray)
-    primes = sequences.n_primes(200)
-    assert isinstance(primes, np.ndarray)
+    assert len(primes) == n
+    assert all(_is_prime(p) for p in primes)
+    assert np.all(np.diff(primes) > 0)
+    assert primes[-1] == {15: 47, 168: 997, 200: 1223}[n]
