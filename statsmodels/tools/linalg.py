@@ -137,8 +137,20 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=1e-15
         symmetric square matrix for which square root or inverse square
         root is computed.
         There is no checking for whether the matrix is symmetric.
-        A warning is issued if some singular values are negative, i.e.
-        below the negative of the threshold.
+        A warning is issued if some eigenvalues are negative, i.e. below
+        the negative of the larger of the threshold and ``n * eps * max(s)``,
+        where n is the size of `mat` and s are its singular values. The
+        singular values of a symmetric matrix are the absolute values of its
+        eigenvalues, so the result is then that of the absolute value
+        ``|S|`` of the matrix, which has the absolute eigenvalues of S:
+        ``R' R = |S|``, or ``R' R = pinv(|S|)`` if inverse is True.
+
+        .. versionchanged:: 0.16.0
+
+           The warning is issued. The check compared the singular values,
+           which are never negative, with the threshold, so it never warned.
+           The eigenvalues need a square `mat`, and one that is not square
+           raises a ``LinAlgError``.
     inverse : bool, optional
         If False (default), then the matrix square root is returned.
         If inverse is True, then the matrix square root of the inverse
@@ -169,11 +181,20 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=1e-15
     """
     # see also scipy.linalg null_space
     u, s, v = np.linalg.svd(mat)
-    if np.any(s < -threshold):
+    # The singular values are the absolute values of the eigenvalues, so a
+    # negative eigenvalue only shows in the eigenvalues. The tolerance is
+    # relative because the zero eigenvalues of a singular matrix have rounding
+    # errors of the order of eps * max(s) and can be slightly negative.
+    eigvals = np.linalg.eigvalsh(mat)
+    tol = max(threshold, len(s) * np.finfo(s.dtype).eps * s.max(initial=0.0))
+    if np.any(eigvals < -tol):
         import warnings
 
         warnings.warn(
-            "some singular values are negative", SingularMatrixWarning, stacklevel=2
+            "mat has negative eigenvalues. The square root is computed from "
+            "its absolute value.",
+            SingularMatrixWarning,
+            stacklevel=2,
         )
 
     if not nullspace:
