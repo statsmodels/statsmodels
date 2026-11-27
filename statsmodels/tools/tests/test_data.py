@@ -114,6 +114,19 @@ def test_check_period_index_accepts(plot, index, close_figures):
             "Expected frequency Q. Got M",
             id="quarter-monthly-period",
         ),
+        # no frequency can be inferred from irregular dates
+        pytest.param(
+            month_plot,
+            pd.DatetimeIndex(["2000-01-01", "2000-02-03", "2000-05-01", "2000-05-02"]),
+            "Expected frequency M. Got None",
+            id="month-irregular",
+        ),
+        pytest.param(
+            quarter_plot,
+            pd.DatetimeIndex(["2000-01-01", "2000-04-01", "2000-10-01", "2001-04-01"]),
+            "Expected frequency Q. Got None",
+            id="quarter-irregular",
+        ),
     ],
 )
 def test_check_period_index_rejects(plot, index, match):
