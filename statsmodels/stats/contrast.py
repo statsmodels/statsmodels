@@ -717,7 +717,7 @@ class MultiCompResult:
         self.term_encoding_matrix = term_encoding_matrix
 
 
-def _embed_constraints(contrasts, k_params, idx_start, index=None):
+def _embed_constraints(contrasts, k_params, idx_start):
     """
     Helper function to expand constraints to a full restriction matrix
 
@@ -731,11 +731,6 @@ def _embed_constraints(contrasts, k_params, idx_start, index=None):
         Index of the first parameter of this factor. The restrictions on the
         factor are inserted as a block in the full restriction matrix starting
         at column with index `idx_start`.
-    index : slice or ndarray, optional
-        Column index if constraints do not form a block in the full restriction
-        matrix, i.e., if parameters that are subject to restrictions are not
-        consecutive in the list of parameters.
-        If index is not None, then idx_start is ignored.
 
     Returns
     -------
@@ -746,10 +741,7 @@ def _embed_constraints(contrasts, k_params, idx_start, index=None):
 
     k_c, k_p = contrasts.shape
     c = np.zeros((k_c, k_params))
-    if index is None:
-        c[:, idx_start : idx_start + k_p] = contrasts
-    else:
-        c[:, index] = contrasts
+    c[:, idx_start : idx_start + k_p] = contrasts
     return c
 
 
