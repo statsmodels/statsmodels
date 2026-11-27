@@ -242,6 +242,32 @@ def test_prob_larger_2ordinal():
     assert_allclose(prob2_2d, [prob2, 0.5], rtol=1e-13)
 
 
+@pytest.mark.parametrize("convert", ["list", "tuple", "series", "dataframe"])
+def test_cov_var_multinomial_array_like(convert):
+    # A list or tuple raised AttributeError in cov_multinomial and TypeError
+    # in var_multinomial, a Series or DataFrame raised ValueError in
+    # cov_multinomial
+    probs = np.array([[0.1, 0.2, 0.3, 0.4], [0.5, 0.25, 0.25, 0.0]])
+    arg = {
+        "list": probs[0].tolist(),
+        "tuple": tuple(probs[0]),
+        "series": pd.Series(probs[0]),
+        "dataframe": pd.DataFrame(probs),
+    }[convert]
+    p = probs if convert == "dataframe" else probs[0]
+    cov = dia.cov_multinomial(arg)
+    assert isinstance(cov, np.ndarray)
+    # diag(p) - outer(p, p) for each row of p
+    cov_ref = p[..., None] * np.eye(4) - p[..., None] * p[..., None, :]
+    assert_allclose(cov, cov_ref, rtol=1e-13)
+    var = dia.var_multinomial(arg)
+    assert_allclose(var, p * (1 - p), rtol=1e-13)
+    # pandas input keeps its type and index in var_multinomial
+    if convert in ("series", "dataframe"):
+        assert type(var) is type(arg)
+        assert var.index.equals(arg.index)
+
+
 def test_cov_var_multinomial():
     probs = np.array([[0.1, 0.2, 0.3, 0.4], [0.5, 0.25, 0.25, 0.0]])
     cov = dia.cov_multinomial(probs)

@@ -331,6 +331,7 @@ def cov_multinomial(probs):
         along the last two axes.
     """
 
+    probs = np.asarray(probs)
     k = probs.shape[-1]
     di = np.diag_indices(k, 2)
     cov = probs[..., None] * probs[..., None, :]
@@ -352,8 +353,10 @@ def var_multinomial(probs):
 
     Returns
     -------
-    ndarray
-        Variance of the multinomial distribution for each choice.
+    ndarray, Series or DataFrame
+        Variance of the multinomial distribution for each choice, a Series
+        or DataFrame if `probs` is one.
     """
-    var = probs * (1 - probs)
+    # the ufuncs convert a list and keep a pandas input as pandas
+    var = np.multiply(probs, np.subtract(1, probs))
     return var
