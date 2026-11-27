@@ -120,18 +120,19 @@ def transform_corr_normal(
             var = (1 - rho**2)**2
 
     elif method.startswith("kendal"):
-        corr_n = np.sin(np.pi / 2 * corr)
+        # np.multiply converts a list and keeps a Series
+        corr_n = np.sin(np.multiply(np.pi / 2, corr))
         if return_var:
             var = (1 - rho**2) * np.pi**2 * (
                   1./9 - 4 / np.pi**2 * np.arcsin(rho / 2)**2)
 
     elif method == "quadrant":
-        corr_n = np.sin(np.pi / 2 * corr)
+        corr_n = np.sin(np.multiply(np.pi / 2, corr))
         if return_var:
             var = (1 - rho**2) * (np.pi**2 / 4 - np.arcsin(rho)**2)
 
     elif method.startswith("spearman"):
-        corr_n = 2 * np.sin(np.pi / 6 * corr)
+        corr_n = 2 * np.sin(np.multiply(np.pi / 6, corr))
         # not clear which rho is in formula, should be normalized rho,
         # but original corr coefficient seems to match results in articles
         # rho = corr_n

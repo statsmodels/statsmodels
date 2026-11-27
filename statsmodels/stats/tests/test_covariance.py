@@ -1,5 +1,6 @@
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 import pytest
 from scipy import linalg
 
@@ -10,6 +11,28 @@ from statsmodels.stats.covariance import (
     corr_rank,
     transform_corr_normal,
 )
+
+
+@pytest.mark.parametrize("method", ["kendall", "quadrant", "spearman"])
+def test_transform_corr_normal_list(method):
+    # corr is array_like, but a list raised a TypeError for the methods that
+    # transform it. Closed forms: sin(pi / 2 * r) for Kendall's tau and the
+    # quadrant correlation, 2 * sin(pi / 6 * r) for Spearman's rho.
+    corr = [0.1, 0.2, 0.5]
+    if method == "spearman":
+        expected = 2 * np.sin(np.pi / 6 * np.array(corr))
+    else:
+        expected = np.sin(np.pi / 2 * np.array(corr))
+    res = transform_corr_normal(corr, method, return_var=True)
+    assert isinstance(res.corr, np.ndarray)
+    assert_allclose(res.corr, expected, rtol=1e-13)
+    res_arr = transform_corr_normal(np.array(corr), method, return_var=True)
+    assert_allclose(res.var, res_arr.var, rtol=1e-13)
+    assert_allclose(transform_corr_normal(tuple(corr), method), expected, rtol=1e-13)
+    # a Series is returned as a Series, as before
+    res = transform_corr_normal(pd.Series(corr), method)
+    assert isinstance(res, pd.Series)
+    assert_allclose(res.to_numpy(), expected, rtol=1e-13)
 
 
 def test_transform_corr_normal():
