@@ -69,10 +69,9 @@ def transform_corr_normal(
     corr : array_like
         correlation matrix, either Pearson, Gaussian-rank, Spearman, Kendall
         or quadrant correlation matrix
-    method : str
-        type of covariance matrix
-        supported types are 'pearson', 'gauss_rank', 'kendal', 'spearman' and
-        'quadrant'
+    method : {"pearson", "gauss_rank", "kendall", "spearman", "quadrant"}
+        Type of the correlation matrix `corr`. The name is not case
+        sensitive, and "kendal" is accepted for "kendall".
     return_var : bool, optional
         If true, then the asymptotic variance of the normalized correlation
         is also returned. The variance of the spearman correlation requires
