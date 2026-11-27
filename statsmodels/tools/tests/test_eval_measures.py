@@ -7,7 +7,7 @@ Created on Tue Nov 08 22:28:48 2011
 from contextlib import ExitStack, contextmanager
 
 import numpy as np
-from numpy.testing import assert_almost_equal, assert_equal
+from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
 
 from statsmodels.tools.eval_measures import (
@@ -132,6 +132,16 @@ def test_ic():
     )
     assert_almost_equal(bic(0, 10, 2), np.log(n) * k, decimal=14)
     assert_almost_equal(hqic(0, 10, 2), 2 * np.log(np.log(n)) * k, decimal=14)
+
+
+@pytest.mark.parametrize("nobs, k", [(3, 2), (3, 5)])
+def test_aicc_no_effective_dof(nobs, k):
+    # the correction 2 k (k + 1) / (n - k - 1) has a zero or negative
+    # denominator, and the documented value is +inf
+    assert aicc(-1.5, nobs, k) == np.inf
+    assert aicc_sigma(0.7, nobs, k) == np.inf
+    # with one more observation, AIC plus the correction (Wikipedia)
+    assert_allclose(aicc(-1.5, k + 2, k), 3.0 + 2 * k + 2 * k * (k + 1), rtol=1e-14)
 
 
 def test_iqr_axis():

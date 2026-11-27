@@ -157,12 +157,35 @@ class TestArrayLike:
         with pytest.raises(ValueError):
             array_like(data, "a", ndim=3)
 
+    @pytest.mark.parametrize(
+        "shape, ndim, expected",
+        [
+            ((1, 1, 1), 1, (1,)),
+            ((1, 1, 1), 2, (1, 1)),
+            ((0, 1), 1, (0,)),
+        ],
+    )
+    def test_right_squeeze_all_singleton(self, shape, ndim, expected):
+        # every dimension is 0 or 1, so the squeeze stops only at ndim
+        data = np.arange(np.prod(shape), dtype=float).reshape(shape) + 7.0
+        a = array_like(data, "a", ndim=ndim)
+        assert a.shape == expected
+        np.testing.assert_equal(a, data.reshape(expected))
+
     def test_contiguous(self):
         x = np.arange(10)
         y = x[::2]
         a = array_like(y, "a", contiguous=True)
         assert not y.flags["C_CONTIGUOUS"]
         assert a.flags["C_CONTIGUOUS"]
+
+    def test_order_f(self):
+        x = np.arange(12.0).reshape((3, 4))
+        a = array_like(x, "a", order="F")
+        assert not x.flags["F_CONTIGUOUS"]
+        assert a.flags["F_CONTIGUOUS"]
+        # the same values in a different memory layout
+        np.testing.assert_equal(a, x)
 
     def test_dtype(self):
         x = np.arange(10)
