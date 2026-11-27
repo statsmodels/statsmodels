@@ -21,6 +21,27 @@ from statsmodels.tools.validation import array_like, string_like
 norm = stats.norm
 
 
+def _asarray_sequence(*args):
+    """
+    Convert lists and tuples to arrays
+
+    Scalars, arrays and pandas objects are returned as they are, so that the
+    results of the arithmetic have the types of the arguments. Python
+    arithmetic with lists and tuples fails or repeats the sequence.
+
+    Parameters
+    ----------
+    *args
+        The arguments to convert.
+
+    Returns
+    -------
+    tuple
+        The arguments, lists and tuples converted with ``np.asarray``.
+    """
+    return tuple(np.asarray(x) if isinstance(x, (list, tuple)) else x for x in args)
+
+
 method_names_poisson_1samp = {
     "test": [
         "wald",
@@ -537,6 +558,7 @@ def tolerance_int_poisson(
        Poisson and Binomial Variables.” Journal of Quality Technology 13 (2):
        100-110. https://doi.org/10.1080/00224065.1981.11980998.
     """
+    count, exposure, prob, alpha = _asarray_sequence(count, exposure, prob, alpha)
     if np.any(np.asarray(count) < 0):
         raise ValueError("count must be non-negative")
     if np.any(np.asarray(exposure) <= 0):
@@ -629,6 +651,7 @@ def confint_quantile_poisson(
     Hahn, Gerald J, and William Q Meeker. 2010. Statistical Intervals: A Guide
     for Practitioners.
     """
+    count, exposure, prob, alpha = _asarray_sequence(count, exposure, prob, alpha)
     if np.any(np.asarray(count) < 0):
         raise ValueError("count must be non-negative")
     if np.any(np.asarray(exposure) <= 0):
@@ -1550,6 +1573,7 @@ def tost_poisson_2indep(
     test_poisson_2indep
     confint_poisson_2indep
     """
+    low, upp = _asarray_sequence(low, upp)
     if not np.all(np.less_equal(low, upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low <= upp, got low={low}, upp={upp}"
@@ -1707,6 +1731,7 @@ def nonequivalence_poisson_2indep(
        Econometrics 7 (2): 21. https://doi.org/10.3390/econometrics7020021.
 
     """
+    low, upp = _asarray_sequence(low, upp)
     if not np.all(np.less_equal(low, upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low <= upp, got low={low}, upp={upp}"
@@ -2171,6 +2196,7 @@ def power_poisson_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    alpha, dispersion = _asarray_sequence(alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -2393,6 +2419,7 @@ def power_equivalence_poisson_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    low, upp, alpha, dispersion = _asarray_sequence(low, upp, alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -2637,6 +2664,7 @@ def power_poisson_diff_2indep(
     .. [2] PASS manual chapter 436
 
     """
+    (alpha,) = _asarray_sequence(alpha)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -2868,6 +2896,7 @@ def power_negbin_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    alpha, dispersion = _asarray_sequence(alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -3024,6 +3053,7 @@ def power_equivalence_neginb_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    low, upp, alpha, dispersion = _asarray_sequence(low, upp, alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):

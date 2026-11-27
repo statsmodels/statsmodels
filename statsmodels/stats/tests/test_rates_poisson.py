@@ -2677,6 +2677,97 @@ def test_power_ratio_2indep_value_array_like(func, method_var):
         assert_allclose(power, expected, rtol=1e-12)
 
 
+def _tost_pvalue(**kwds):
+    return smr.tost_poisson_2indep(**kwds).pvalue
+
+
+def _nonequivalence_pvalue(**kwds):
+    return nonequivalence_poisson_2indep(**kwds).pvalue
+
+
+_TWO_SAMPLES = {"count1": 10, "exposure1": 100, "count2": 12, "exposure2": 100}
+# (id, function, fixed arguments, argument, values)
+_SEQUENCE_CASES = [
+    ("confint_poisson-count", confint_poisson,
+     {"exposure": 10.0, "method": "exact-c"}, "count", [3, 7]),
+    ("confint_poisson-exposure", confint_poisson,
+     {"count": 5, "method": "score"}, "exposure", [10.0, 20.0]),
+    ("confint_poisson-alpha", confint_poisson,
+     {"count": 5, "exposure": 10.0, "method": "wald"}, "alpha", [0.05, 0.1]),
+    ("tolerance_int_poisson-count", tolerance_int_poisson,
+     {"exposure": 1.0, "method": "score"}, "count", [15, 30]),
+    ("tolerance_int_poisson-prob", tolerance_int_poisson,
+     {"count": 10, "exposure": 2.0, "method": "exact-c"}, "prob", [0.9, 0.95]),
+    ("tolerance_int_poisson-alpha", tolerance_int_poisson,
+     {"count": 10, "exposure": 2.0, "method": "exact-c", "alternative": "larger"},
+     "alpha", [0.05, 0.1]),
+    ("confint_quantile_poisson-count", confint_quantile_poisson,
+     {"exposure": 2.0, "prob": 0.5, "method": "exact-c"}, "count", [10, 20]),
+    ("confint_quantile_poisson-alpha", confint_quantile_poisson,
+     {"count": 10, "exposure": 2.0, "prob": 0.5, "method": "exact-c",
+      "alternative": "smaller"}, "alpha", [0.05, 0.1]),
+    ("tost_poisson_2indep-low", _tost_pvalue,
+     dict(_TWO_SAMPLES, upp=0.05, compare="diff"), "low", [-0.05, -0.04]),
+    ("nonequivalence_poisson_2indep-upp", _nonequivalence_pvalue,
+     dict(_TWO_SAMPLES, low=-0.05, compare="diff"), "upp", [0.05, 0.06]),
+    ("power_poisson_ratio_2indep-alpha", power_poisson_ratio_2indep,
+     {"rate1": 0.1, "rate2": 0.15, "nobs1": 300, "alternative": "two-sided",
+      "return_results": False}, "alpha", [0.05, 0.1]),
+    ("power_poisson_ratio_2indep-dispersion", power_poisson_ratio_2indep,
+     {"rate1": 0.1, "rate2": 0.15, "nobs1": 300, "return_results": False},
+     "dispersion", [1.0, 1.5]),
+    ("power_poisson_diff_2indep-alpha", power_poisson_diff_2indep,
+     {"rate1": 0.1, "rate2": 0.15, "nobs1": 300, "return_results": False},
+     "alpha", [0.05, 0.1]),
+    ("power_negbin_ratio_2indep-alpha", power_negbin_ratio_2indep,
+     {"rate1": 0.1, "rate2": 0.15, "nobs1": 500, "dispersion": 0.5,
+      "return_results": False}, "alpha", [0.05, 0.1]),
+    ("power_negbin_ratio_2indep-dispersion", power_negbin_ratio_2indep,
+     {"rate1": 0.1, "rate2": 0.15, "nobs1": 500, "return_results": False},
+     "dispersion", [0.2, 0.5]),
+    ("power_equivalence_poisson_2indep-low", power_equivalence_poisson_2indep,
+     {"rate1": 0.1, "rate2": 0.1, "nobs1": 1000, "upp": 1.25,
+      "method_var": "score"}, "low", [0.8, 0.85]),
+    ("power_equivalence_poisson_2indep-dispersion",
+     power_equivalence_poisson_2indep,
+     {"rate1": 0.1, "rate2": 0.1, "nobs1": 1000, "low": 0.8, "upp": 1.25},
+     "dispersion", [1.0, 1.5]),
+    ("power_equivalence_neginb_2indep-low", power_equivalence_neginb_2indep,
+     {"rate1": 0.1, "rate2": 0.1, "nobs1": 1000, "upp": 1.25, "dispersion": 0.5,
+      "method_var": "ftotal"}, "low", [0.8, 0.85]),
+    ("power_equivalence_neginb_2indep-upp", power_equivalence_neginb_2indep,
+     {"rate1": 0.1, "rate2": 0.1, "nobs1": 1000, "low": 0.8, "dispersion": 0.5,
+      "method_var": "score"}, "upp", [1.25, 1.3]),
+    ("power_equivalence_neginb_2indep-dispersion",
+     power_equivalence_neginb_2indep,
+     {"rate1": 0.1, "rate2": 0.1, "nobs1": 1000, "low": 0.8, "upp": 1.25},
+     "dispersion", [0.5, 0.7]),
+]
+
+
+@pytest.mark.parametrize("convert", [list, tuple])
+@pytest.mark.parametrize(
+    "func, fixed, arg, values",
+    [case[1:] for case in _SEQUENCE_CASES],
+    ids=[case[0] for case in _SEQUENCE_CASES],
+)
+def test_rates_sequence_arguments(func, fixed, arg, values, convert):
+    # arguments documented as array_like accept lists and tuples, the result
+    # is the array of the results for the elements. Python arithmetic with
+    # a list raised a TypeError.
+    def leaves(result):
+        if isinstance(result, tuple):
+            return [np.asarray(item, dtype=float) for item in result]
+        return [np.asarray(result, dtype=float)]
+
+    expected = [leaves(func(**fixed, **{arg: value})) for value in values]
+    result = leaves(func(**fixed, **{arg: convert(values)}))
+    assert len(result) == len(expected[0])
+    for k, leaf in enumerate(result):
+        desired = np.array([e[k] for e in expected])
+        assert_allclose(np.broadcast_to(leaf, desired.shape), desired, rtol=1e-12)
+
+
 @pytest.mark.parametrize(
     "count1, exposure1, count2, exposure2, alpha, expected",
     [
