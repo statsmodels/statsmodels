@@ -116,6 +116,11 @@ def test_chisquare_binning(
         If True, the degrees of freedom for the ordinal case are used when
         ``df`` is not provided. Default is False, i.e., the multinomial
         (unordered) case.
+
+        .. versionchanged:: 0.16.0
+
+           Any true value, for example ``numpy.True_``, selects the ordinal
+           case. Before, only ``True`` did.
     sort_method : str, optional
         Sorting method used by ``numpy.argsort`` when binning by
         ``sort_var``. Default is "quicksort".
@@ -196,7 +201,7 @@ def test_chisquare_binning(
     chi2_stat = chi2_stat_groups.sum()
     if df is None:
         g, c = freqs.shape
-        if ordered is True:
+        if ordered:
             df = (g - 2) * (c - 1) + (c - 2)
         else:
             df = (g - 2) * (c - 1)
