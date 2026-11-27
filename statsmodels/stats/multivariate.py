@@ -204,7 +204,8 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
     Parameters
     ----------
     data : array_like
-        data with observations in rows and variables in columns
+        data with observations in rows and variables in columns. A
+        1-dimensional array is treated as a single variable (one column).
     lin_transf : array_like or None, optional
         The linear transformation or contrast matrix for transforming the
         vector of means. If this is None, then the identity matrix is used
@@ -246,7 +247,7 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
     Statistical Analysis. 6th ed. Upper Saddle River, N.J: Pearson Prentice
     Hall.
     """
-    x = np.asarray(data)
+    x = array_like(data, "data", ndim=2)
     nobs, k_vars = x.shape
     mean = x.mean(0)
     cov = np.cov(x, rowvar=False, ddof=0)

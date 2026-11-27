@@ -15,6 +15,38 @@ from statsmodels.stats.multivariate import confint_mvmean_fromstats
 from statsmodels.tools.testing import Holder
 
 
+@pytest.mark.parametrize("shape", ["1d", "column"])
+def test_mvmean_one_variable(shape):
+    # With one variable Hotelling's T^2 is the square of the t statistic and
+    # the F test is the two-sided t test; the confidence interval is the t
+    # interval. A 1-d array raised ValueError in confint_mvmean; #11303 and
+    # #11411 fixed test_mvmean and test_mvmean_2indep.
+    from scipy import stats
+
+    rs = np.random.default_rng(5150)
+    x = rs.normal(0.3, 1.0, size=25)
+    y = rs.normal(0.0, 1.0, size=30)
+    xx, yy = (x, y) if shape == "1d" else (x[:, None], y[:, None])
+
+    res = smmv.test_mvmean(xx, 0.1)
+    tt = stats.ttest_1samp(x, 0.1)
+    assert_allclose(res.t2, tt.statistic**2, rtol=1e-12)
+    assert_allclose(res.statistic, tt.statistic**2, rtol=1e-12)
+    assert_allclose(res.pvalue, tt.pvalue, rtol=1e-10)
+    assert_equal(res.df, (1, 24))
+
+    res = smmv.test_mvmean_2indep(xx, yy)
+    tt = stats.ttest_ind(x, y)
+    assert_allclose(res.t2, tt.statistic**2, rtol=1e-12)
+    assert_allclose(res.pvalue, tt.pvalue, rtol=1e-10)
+    assert_equal(res.df, (1, 53))
+
+    low, upp, values = smmv.confint_mvmean(xx, alpha=0.1)
+    ci = weightstats.DescrStatsW(x).tconfint_mean(alpha=0.1)
+    assert_allclose(np.concatenate([low, upp]), ci, rtol=1e-12)
+    assert_allclose(values, [x.mean()], rtol=1e-13)
+
+
 def test_mv_mean():
     # names = ['id', 'mpg1', 'mpg2', 'add']
     x = np.asarray([[1.0, 24.0, 23.5, 1.0],
