@@ -241,6 +241,13 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
     Bonferroni corrected simultaneous confidence interval might be added in
     future
 
+    .. versionchanged:: 0.16.0
+
+        The simultaneous confidence interval uses the sample covariance with
+        denominator ``nobs - 1``, as in Johnson and Wichern. Previously it used
+        the denominator ``nobs`` and was too narrow by the factor
+        ``sqrt((nobs - 1) / nobs)``.
+
     References
     ----------
     Johnson, Richard A., and Dean W. Wichern. 2007. Applied Multivariate
@@ -250,7 +257,10 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
     x = array_like(data, "data", ndim=2)
     nobs, k_vars = x.shape
     mean = x.mean(0)
-    cov = np.cov(x, rowvar=False, ddof=0)
+    # confint_mvmean_fromstats expects the covariance with denominator nobs
+    # for the pointwise and with nobs - 1 for the simultaneous interval
+    ddof = 0 if simult is False else 1
+    cov = np.cov(x, rowvar=False, ddof=ddof)
 
     ci = confint_mvmean_fromstats(
         mean, cov, nobs, lin_transf=lin_transf, alpha=alpha, simult=simult
@@ -275,8 +285,9 @@ def confint_mvmean_fromstats(
         Covariance matrix of the multivariate data.  The pointwise interval
         (``simult=False``) treats `cov` as a population covariance (``ddof=0``),
         while the simultaneous interval (``simult=True``) treats it as a sample
-        covariance (``ddof=1``).  ``confint_mvmean`` constructs `cov` with
-        ``ddof=0``.
+        covariance (``ddof=1``).  ``confint_mvmean`` constructs `cov` to
+        match, with ``ddof=0`` for the pointwise and ``ddof=1`` for the
+        simultaneous interval.
     nobs : int
         Number of observations used in the estimation of mean and cov.
     lin_transf : array_like or None, optional

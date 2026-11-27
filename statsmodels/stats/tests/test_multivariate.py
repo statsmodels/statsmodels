@@ -252,8 +252,11 @@ def test_confint_mvmean_default_matches_fromstats(simult):
     ) + np.array([1.5, -2.0, 0.75])
     nobs = len(data)
     actual = smmv.confint_mvmean(data, simult=simult)
+    # confint_mvmean_fromstats takes the covariance with denominator nobs for
+    # the pointwise and nobs - 1 for the simultaneous interval
+    ddof = 1 if simult else 0
     expected = confint_mvmean_fromstats(
-        data.mean(0), np.cov(data, rowvar=False, ddof=0), nobs,
+        data.mean(0), np.cov(data, rowvar=False, ddof=ddof), nobs,
         lin_transf=np.eye(3), simult=simult,
     )
     assert_allclose(actual, expected, rtol=1e-13)
@@ -756,6 +759,42 @@ def test_cov_tests_positive_nobs_still_work():
     cov = np.eye(2)
     assert np.isfinite(smmv.test_cov_spherical(cov, nobs=50)[1])
     assert np.isfinite(smmv.test_cov_oneway([cov, cov], nobs_list=[50, 50])[1])
+
+
+@pytest.mark.parametrize(
+    "lin_transf", [None, [0, 1, -1], [[1, 0, 0], [0.5, 0.5, -1]]], ids=str
+)
+def test_confint_mvmean_simult_from_data(lin_transf):
+    # Johnson and Wichern, Result 5.3: the simultaneous T^2 interval of a'mu is
+    # a'xbar +- sqrt(p (n - 1) / (n - p) F(p, n - p)) sqrt(a'Sa / n) with the
+    # sample covariance S (denominator n - 1). It was too narrow by the factor
+    # sqrt((n - 1) / n) because S had the denominator n.
+    from scipy import stats
+
+    rs = np.random.default_rng(4471)
+    nobs, k_vars = 20, 3
+    x = rs.normal(size=(nobs, k_vars)) @ np.array(
+        [[1.0, 0.3, 0.0], [0.0, 1.0, 0.4], [0.0, 0.0, 1.0]]
+    )
+    a = np.eye(k_vars) if lin_transf is None else np.atleast_2d(lin_transf)
+    s_cov = np.cov(x, rowvar=False, ddof=1)
+    f_crit = stats.f.isf(0.1, k_vars, nobs - k_vars)
+    half = np.sqrt(k_vars * (nobs - 1) / (nobs - k_vars) * f_crit)
+    half = half * np.sqrt(np.diag(a @ s_cov @ a.T) / nobs)
+    center = a @ x.mean(0)
+
+    low, upp, values = smmv.confint_mvmean(
+        x, lin_transf=lin_transf, alpha=0.1, simult=True
+    )
+    assert_allclose(values, center, rtol=1e-13)
+    assert_allclose(low, center - half, rtol=1e-12)
+    assert_allclose(upp, center + half, rtol=1e-12)
+
+    # the pointwise interval is the t interval, unchanged
+    low, upp, _ = smmv.confint_mvmean(x, lin_transf=lin_transf, alpha=0.1)
+    half_t = stats.t.isf(0.05, nobs - 1) * np.sqrt(np.diag(a @ s_cov @ a.T) / nobs)
+    assert_allclose(low, center - half_t, rtol=1e-12)
+    assert_allclose(upp, center + half_t, rtol=1e-12)
 
 
 def test_confint_mvmean_alpha_out_of_range_raises():
