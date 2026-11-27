@@ -199,10 +199,8 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=1e-15
 
     if not nullspace:
         mask = s > threshold
-        s[s < threshold] = 0
     else:
         mask = s < threshold
-        s[s > threshold] = 0
 
     sqrt_s = np.sqrt(s[mask])
     if inverse:
