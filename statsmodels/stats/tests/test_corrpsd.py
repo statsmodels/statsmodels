@@ -729,6 +729,28 @@ class Test_Factor:
 
         assert_almost_equal(ld, ld2)
 
+    @pytest.mark.parametrize("kind", ["list", "pandas"])
+    def test_array_like_inputs(self, kind):
+        # diag and root are array_like; a list root failed in to_matrix and
+        # a Series diag in the constructor
+        import pandas as pd
+
+        d = 8
+        dg = np.linspace(1, 2, d)
+        rs = np.random.RandomState(5681940)
+        root = rs.normal(size=(d, 2))
+        if kind == "list":
+            fac = FactoredPSDMatrix(dg.tolist(), root.tolist())
+        else:
+            fac = FactoredPSDMatrix(pd.Series(dg), pd.DataFrame(root))
+        mat = np.diag(dg) + root @ root.T
+        assert_allclose(fac.to_matrix(), mat, rtol=1e-13)
+        rhs = rs.normal(size=(d, 3))
+        assert_allclose(fac.solve(rhs), np.linalg.solve(mat, rhs), rtol=1e-10)
+        assert_allclose(fac.logdet(), np.linalg.slogdet(mat)[1], rtol=1e-12)
+        dcr = fac.decorrelate(rhs)
+        assert_allclose(dcr.T @ dcr, rhs.T @ np.linalg.solve(mat, rhs), rtol=1e-10)
+
     def test_solve(self):
 
         d = 30

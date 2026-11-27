@@ -581,9 +581,9 @@ class FactoredPSDMatrix:
     """
 
     def __init__(self, diag, root):
-        self.diag = diag
-        self.root = root
-        root = root / np.sqrt(diag)[:, None]
+        self.diag = array_like(diag, "diag", dtype=None)
+        self.root = array_like(root, "root", dtype=None)
+        root = self.root / np.sqrt(self.diag)[:, None]
         u, s, vt = np.linalg.svd(root, 0)
         self.factor = u
         self.scales = s**2
