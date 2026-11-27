@@ -115,6 +115,30 @@ class TestCMTOLS(CheckCMT):
         cls.results_hc0 = (1.6385932313952, 0.4407415561953, 2)
         cls.results_opg = (1.72226002418488, 0.422684174119544, 2.0)
 
+    @pytest.mark.parametrize("convert", ["list", "series", "column"])
+    def test_cm_test_robust_weights_array_like(self, convert):
+        # A Series of weights raised ValueError (multi-dimensional indexing),
+        # and (nobs, 1) weights an error in the auxiliary regression
+        import pandas as pd
+
+        res_ols = self.res_ols
+        x0 = res_ols.model.exog
+        x1 = self.exog_add
+        weights = np.random.default_rng(380154).uniform(0.5, 2, x0.shape[0])
+        arg = {
+            "list": weights.tolist(),
+            "series": pd.Series(weights),
+            "column": weights[:, None],
+        }[convert]
+        tres = diao.cm_test_robust(res_ols.resid, x0, x1, weights=arg)
+        # the weighted test is the test of the data transformed by the square
+        # root of the weights
+        w_sqrt = np.sqrt(weights)
+        tres_transformed = diao.cm_test_robust(
+            res_ols.resid * w_sqrt, x0 * w_sqrt[:, None], x1 * w_sqrt[:, None]
+        )
+        assert_allclose(tres, tres_transformed, rtol=1e-10)
+
     @classmethod
     def attach_moment_conditions(cls):
         # TODO: a better structure ?

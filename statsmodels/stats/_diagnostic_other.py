@@ -368,7 +368,8 @@ def cm_test_robust(resid, resid_deriv, instruments, weights=1):
     weights : array_like, optional
         This is a weights function as used in WLS. The moment
         restrictions are multiplied by weights. This corresponds to the
-        inverse of the variance in a heteroskedastic model.
+        inverse of the variance in a heteroskedastic model. Either a
+        scalar or nobs weights, (nobs,) or (nobs, 1).
 
     Returns
     -------
@@ -405,9 +406,10 @@ def cm_test_robust(resid, resid_deriv, instruments, weights=1):
 
     from statsmodels.stats.multivariate_tools import partial_project
 
-    w_sqrt = np.sqrt(weights)
-    if np.size(weights) > 1:
-        w_sqrt = w_sqrt[:, None]
+    w_sqrt = np.sqrt(np.asarray(weights))
+    if w_sqrt.size > 1:
+        # one weight per observation, as a column
+        w_sqrt = w_sqrt.reshape(-1, 1)
     pp = partial_project(instruments * w_sqrt, resid_deriv * w_sqrt)
     mom_resid = pp.resid
 
