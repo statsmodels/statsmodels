@@ -5,6 +5,7 @@ import numpy as np
 __all__ = ["logdet_symm", "matrix_sqrt", "stationary_solve", "transf_constraints"]
 
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning
+from statsmodels.tools.validation import array_like
 
 
 def logdet_symm(m, check_symm=False):
@@ -15,6 +16,11 @@ def logdet_symm(m, check_symm=False):
     ----------
     m : array_like
         2d array that is positive-definite (and symmetric)
+
+        .. versionchanged:: 0.16.0
+
+           A list or another array_like is converted to an array. It raised
+           an AttributeError.
     check_symm : bool, optional
         If True, check that `m` is symmetric before factorizing.
 
@@ -26,6 +32,7 @@ def logdet_symm(m, check_symm=False):
     """
     from scipy import linalg
 
+    m = array_like(m, "m", dtype=None, shape=(None, None), writeable=False)
     if check_symm:
         if not np.all(m == m.T):  # would be nice to short-circuit check
             raise ValueError("m is not symmetric.")
