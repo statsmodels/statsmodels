@@ -220,6 +220,24 @@ def test_estimable():
         isestimable(np.eye(4), X)
 
 
+@pytest.mark.parametrize(
+    "method, expected",
+    [("QR", 2), ("Qr", 2), ("SVD", 1), ("IP", 1)],
+)
+def test_matrix_rank_method_case(method, expected):
+    # The pivoted R of m has the absolute diagonal sqrt(1 + 1e-6) and
+    # 1e-3 / sqrt(1 + 1e-6), both above tol. The singular values of m are
+    # about sqrt(2) and 1e-3 / sqrt(2), and the eigenvalues of the inner
+    # product of the normalized columns about 2 and 5e-7, one above tol.
+    m = np.array([[1.0, 1.0], [0.0, 1e-3]])
+    assert tools.matrix_rank(m, tol=8e-4, method=method) == expected
+
+
+def test_matrix_rank_method_invalid():
+    with pytest.raises(ValueError, match="method must be one of"):
+        tools.matrix_rank(np.eye(2), method="bogus")
+
+
 @pytest.mark.parametrize("method", ["ip", "qr", "svd"])
 def test_matrix_rank_column_order(method):
     # the rank of a matrix is a property of its column space, so it does not
