@@ -124,7 +124,9 @@ def group_sums(x, group, use_bincount=True):
     -------
     ndarray
         Shape ``(n_groups, n_features)``. 1-d ``x`` is treated as one feature
-        and returns shape ``(n_groups, 1)``.
+        and returns shape ``(n_groups, 1)``. With ``use_bincount=False``,
+        ``x`` with more than two dimensions returns shape
+        ``(n_groups, *x.shape[1:])``.
 
     Notes
     -----
@@ -189,17 +191,19 @@ def dummy_sparse(groups):
 
     Parameters
     ----------
-    groups : ndarray, int, 1d (nobs,)
-        an array of group indicators for each observation. Group levels are
-        assumed to be defined as consecutive integers, i.e., range(n_groups)
-        where n_groups is the number of group levels. A group level with no
-        observations for it will still produce a column of zeros.
+    groups : array_like of int
+        Group indicators of shape ``(nobs,)``, one for each observation.
+        Group levels are assumed to be defined as consecutive integers,
+        i.e., range(n_groups) where n_groups is the number of group levels.
+        A group level with no observations for it will still produce a
+        column of zeros.
 
     Returns
     -------
-    indi : ndarray, int8, 2d (nobs, n_groups)
-        an indicator array with one row per observation, that has 1 in the
-        column of the group level for that observation
+    indi : scipy.sparse.csr_array
+        Indicator array of dtype int8 and shape ``(nobs, n_groups)``, with
+        one row per observation, that has 1 in the column of the group level
+        for that observation.
 
     Examples
     --------
@@ -254,6 +258,8 @@ class Group:
 
     Attributes
     ----------
+    group : ndarray
+        `group` converted with ``np.asarray``.
     name : str
         Name of the grouping variable.
     group_int : ndarray
@@ -344,9 +350,10 @@ class Group:
 
         Returns
         -------
-        ndarray or sparse matrix
+        ndarray or scipy.sparse.csr_array
             Indicator matrix of shape ``(nobs, n_groups)``, or with one
-            fewer column if `drop_idx` is given.
+            fewer column if `drop_idx` is given. The sparse indicator has
+            dtype int8.
         """
         uni = self.uni
         if drop_idx is not None:
@@ -454,7 +461,7 @@ class GroupSorted(Group):
 
     Attributes
     ----------
-    groupidx : list[tuple[int, int]]
+    groupidx : list of tuple of int
         List of ``(start, stop)`` index pairs giving the slice bounds of
         each contiguous group.
     """
@@ -996,7 +1003,7 @@ class Grouping:
 
         Returns
         -------
-        ndarray or sparse matrix
+        scipy.sparse.csr_array
             Sparse indicator matrix for the second (time) index level,
             as created by :meth:`dummy_sparse`.
         """
@@ -1014,7 +1021,7 @@ class Grouping:
 
         Returns
         -------
-        ndarray or sparse matrix
+        scipy.sparse.csr_array
             Sparse indicator matrix for `level`, as created by
             :meth:`dummy_sparse`.
         """
@@ -1032,18 +1039,20 @@ class Grouping:
 
         Notes
         -----
-        Sets the `_dummies` attribute to an indicator array, int8, 2d
-        (nobs, n_groups), with one row per observation, that has 1 in
-        the column of the group level for that observation.
+        Sets the `_dummies` attribute to a ``scipy.sparse.csr_array`` of
+        dtype int8 and shape ``(nobs, n_groups)``, with one row per
+        observation, that has 1 in the column of the group level for that
+        observation. The columns are the integer codes of the level in
+        `labels`.
 
         Examples
         --------
-        >>> g = np.array([0, 0, 2, 1, 1, 2, 0])
-        >>> indi = dummy_sparse(g)
-        >>> indi
+        >>> grouping = Grouping(pd.Index([0, 0, 2, 1, 1, 2, 0]))
+        >>> grouping.dummy_sparse()
+        >>> grouping._dummies
         <Compressed Sparse Row sparse array of dtype 'int8'
             with 7 stored elements and shape (7, 3)>
-        >>> indi.todense()
+        >>> grouping._dummies.toarray()
         array([[1, 0, 0],
                [1, 0, 0],
                [0, 0, 1],
@@ -1052,18 +1061,18 @@ class Grouping:
                [0, 0, 1],
                [1, 0, 0]], dtype=int8)
 
+        Unlike the function :func:`dummy_sparse`, a value that does not
+        occur in a plain Index has no column of zeros, since it has no code
 
-        current behavior with missing groups
-        >>> g = np.array([0, 0, 2, 0, 2, 0])
-        >>> indi = dummy_sparse(g)
-        >>> indi.todense()
-        array([[1, 0, 0],
-               [1, 0, 0],
-               [0, 0, 1],
-               [1, 0, 0],
-               [0, 0, 1],
-               [1, 0, 0]], dtype=int8)
-
+        >>> grouping = Grouping(pd.Index([0, 0, 2, 0, 2, 0]))
+        >>> grouping.dummy_sparse()
+        >>> grouping._dummies.toarray()
+        array([[1, 0],
+               [1, 0],
+               [0, 1],
+               [1, 0],
+               [0, 1],
+               [1, 0]], dtype=int8)
         """
         indi = dummy_sparse(self.labels[level])
         self._dummies = indi
