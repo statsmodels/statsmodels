@@ -1244,6 +1244,25 @@ def test_group_dummy(drop_idx, is_sparse, dtype, kind):
     assert_equal(result, expected)
 
 
+@pytest.mark.parametrize("other_is_group", [False, True])
+def test_group_interaction(other_is_group):
+    # interaction passed the Group itself to combine_indices and raised a
+    # ValueError
+    first = np.array(["b", "a", "c", "a", "b", "b"])
+    second = np.array([1, 0, 0, 0, 1, 0])
+    third = np.array([0, 0, 0, 1, 1, 1])
+    zeros = pd.Series(np.zeros(6))
+    pair = Group(first).interaction(Group(second) if other_is_group else second)
+    assert isinstance(pair, Group)
+    assert_equal(pair.group_int, zeros.groupby([first, second]).ngroup().to_numpy())
+    assert pair.labels() == ["a.0", "b.0", "b.1", "c.0"]
+    # The interaction with a third grouping adds a column
+    triple = pair.interaction(Group(third) if other_is_group else third)
+    expected = zeros.groupby([first, second, third]).ngroup().to_numpy()
+    assert triple.n_groups == 6
+    assert_equal(triple.group_int, expected)
+
+
 @pytest.mark.smoke
 def test_group_class():
     # Moved from grouputils __main__ section

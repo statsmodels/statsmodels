@@ -430,10 +430,15 @@ class Group:
         Group
             A new instance of the same class representing the
             intersection of the two groupings.
+
+            .. versionchanged:: 0.16.0
+
+               `interaction` returns the intersection. It raised a
+               ValueError.
         """
-        if isinstance(other, self.__class__):
+        if isinstance(other, Group):
             other = other.group
-        return self.__class__((self, other))
+        return self.__class__((self.group, other))
 
     def group_sums(self, x, use_bincount=True):
         """
