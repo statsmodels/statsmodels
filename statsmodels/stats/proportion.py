@@ -200,8 +200,7 @@ def proportion_confint(
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
     def _check(x: np.ndarray, name: str) -> np.ndarray:
-        if np.issubdtype(x.dtype, np.integer):
-            return x
+        # x is float, array_like converts count and nobs to float64
         y = x.astype(np.int64, casting="unsafe")
         if np.any(y != x):
             raise ValueError(
@@ -1313,15 +1312,11 @@ def _table_proportion(count, nobs):
     Notes
     -----
     recent scipy has more elaborate contingency table functions
+
+    count and nobs are validated by the caller, proportions_chisquare.
     """
     count = np.asarray(count)
     nobs = np.asarray(nobs)
-    if np.any(count < 0):
-        raise ValueError("count must be non-negative")
-    if np.any(nobs <= 0):
-        raise ValueError("nobs must be positive")
-    if np.any(count > nobs):
-        raise ValueError("count must not exceed nobs")
     dt = np.promote_types(count.dtype, np.float64)
     count = np.asarray(count, dtype=dt)
     table = np.column_stack((count, nobs - count))
@@ -1904,7 +1899,7 @@ def confint_proportions_2indep(
         if method in ["logit", "logit-adjusted", "logit-smoothed"]:
             if method == "logit-smoothed":
                 adjusted = _shrink_prob(
-                    count1, nobs1, count2, nobs2, shrink_factor=2, return_corr=False
+                    count1, nobs1, count2, nobs2, shrink_factor=2
                 )[0]
                 count1_, nobs1_, count2_, nobs2_ = adjusted
 
@@ -2086,7 +2081,7 @@ def confint_proportions_paired(table, method="newcomb", alpha=0.05):
     return float(low), float(upp)
 
 
-def _shrink_prob(count1, nobs1, count2, nobs2, shrink_factor=2, return_corr=True):
+def _shrink_prob(count1, nobs1, count2, nobs2, shrink_factor=2):
     """
     Shrink observed counts towards independence
 
@@ -2102,19 +2097,14 @@ def _shrink_prob(count1, nobs1, count2, nobs2, shrink_factor=2, return_corr=True
     shrink_factor : float, optional
         This corresponds to the number of observations that are added in total
         proportional to the probabilities under independence.
-    return_corr : bool, optional
-        If true, then only the correction term is returned
-        If false, then the corrected counts, i.e., original counts plus
-        correction term, are returned.
 
     Returns
     -------
     count1_corr, nobs1_corr, count2_corr, nobs2_corr : float
-        correction or corrected counts
+        corrected counts, i.e., original counts plus correction term
     prob_indep : ndarray
         TODO/Warning : this will change most likely
-        probabilities under independence, only returned if return_corr is
-        false.
+        probabilities under independence
     """
     vectorized = any(np.size(i) > 1 for i in [count1, nobs1, count2, nobs2])
     if vectorized:
@@ -2124,15 +2114,12 @@ def _shrink_prob(count1, nobs1, count2, nobs2, shrink_factor=2, return_corr=True
     nobs = nobs1 + nobs2
     prob_indep = (nobs_col * nobs_row[:, None]) / nobs**2
     corr = shrink_factor * prob_indep
-    if return_corr:
-        return (corr[0, 0], corr[0].sum(), corr[1, 0], corr[1].sum())
-    else:
-        return (
-            count1 + corr[0, 0],
-            nobs1 + corr[0].sum(),
-            count2 + corr[1, 0],
-            nobs2 + corr[1].sum(),
-        ), prob_indep
+    return (
+        count1 + corr[0, 0],
+        nobs1 + corr[0].sum(),
+        count2 + corr[1, 0],
+        nobs2 + corr[1].sum(),
+    ), prob_indep
 
 
 @dataclass(frozen=True, slots=True)
@@ -2644,7 +2631,7 @@ def test_proportions_2indep(
         if method in ["logit", "logit-adjusted", "logit-smoothed"]:
             if method == "logit-smoothed":
                 adjusted = _shrink_prob(
-                    count1, nobs1, count2, nobs2, shrink_factor=2, return_corr=False
+                    count1, nobs1, count2, nobs2, shrink_factor=2
                 )[0]
                 count1_, nobs1_, count2_, nobs2_ = adjusted
 
