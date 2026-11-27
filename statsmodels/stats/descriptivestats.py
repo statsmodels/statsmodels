@@ -96,59 +96,6 @@ MISSING = {
 }
 
 
-def _kurtosis(a):
-    """
-    Wrapper for scipy.stats.kurtosis that returns nan instead of raising
-    Error
-
-    Parameters
-    ----------
-    a : array_like
-        Data for which the kurtosis is computed.
-
-    Returns
-    -------
-    float
-        The kurtosis of `a`, or nan if scipy.stats.kurtosis raises a
-        ValueError.
-
-    Notes
-    -----
-    Missing options.
-    """
-    try:
-        res = stats.kurtosis(a)
-    except ValueError:
-        res = np.nan
-    return res
-
-
-def _skew(a):
-    """
-    Wrapper for scipy.stats.skew that returns nan instead of raising Error
-
-    Parameters
-    ----------
-    a : array_like
-        Data for which the skewness is computed.
-
-    Returns
-    -------
-    float
-        The skewness of `a`, or nan if scipy.stats.skew raises a
-        ValueError.
-
-    Notes
-    -----
-    Missing options.
-    """
-    try:
-        res = stats.skew(a)
-    except ValueError:
-        res = np.nan
-    return res
-
-
 def sign_test(samp, mu0=0):
     """
     Signs test
@@ -470,10 +417,9 @@ class Description:
             if ser_no_missing.size == 0:
                 # SciPy warns that there is no sample
                 return np.nan, 0
+            # mode and count are arrays with shape (1,) (keepdims=True)
             mode_res = stats.mode(ser_no_missing, keepdims=True)
-            if mode_res[0].shape[0] > 0:
-                return [float(np.squeeze(val)) for val in mode_res]
-            return np.nan, np.nan
+            return [float(np.squeeze(val)) for val in mode_res]
 
         if df.shape[0] == 0:
             # No observations: the mode is undefined. Skip the apply since

@@ -71,9 +71,6 @@ class TableDist:
             raise ValueError("size is not 1d")
         elif (np.diff(self.size) <= 0).any():
             raise ValueError("size is not sorted")
-        if self.size.ndim == 1:
-            if (np.diff(alpha) <= 0).any():
-                raise ValueError("alpha is not sorted")
         self.crit_table = np.asarray(crit_table)
         if self.crit_table.shape != (self.size.shape[0], self.alpha.shape[0]):
             raise ValueError("crit_table must have shape"
