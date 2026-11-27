@@ -163,3 +163,33 @@ def test_corr_one_variable(func):
     assert corr2.shape == (2, 2)
     assert_allclose(np.diag(corr2), 1.0)
     assert 0 < corr2[0, 1] < 1
+
+
+def test_transform_corr_normal_spearman_var_matrix():
+    # The variance of the normalized Spearman correlation is an even function
+    # of rho. A correlation matrix, or values of both signs, raised a
+    # ValueError because odeint needs monotonic time points.
+    corr = np.array([[1.0, -0.5, 0.2], [-0.5, 1.0, 0.8], [0.2, 0.8, 1.0]])
+    res = transform_corr_normal(corr, "spearman", return_var=True)
+    assert_allclose(res.corr, 2 * np.sin(np.pi / 6 * corr), rtol=1e-13)
+    assert res.var.shape == (3, 3)
+    assert_allclose(res.var, res.var.T, rtol=1e-13)
+    # each element as a single correlation; odeint integrates over the
+    # sorted absolute values of all elements, so the results only agree to
+    # the accuracy of the integration
+    for r in [0.2, -0.5, 0.8]:
+        var_r = transform_corr_normal(r, "spearman", return_var=True).var
+        assert_allclose(res.var[corr == r], var_r[0], rtol=1e-5)
+    # Boudt, Cornelissen and Croux (2012), see test_transform_corr_normal
+    assert_allclose(res.var[0, 2], 1.02, atol=0.05)
+    assert_allclose(res.var[1, 2], 0.16, atol=0.05)
+    # the variance at a correlation of one is zero up to the integration error
+    assert np.all(np.diag(res.var) < 1e-3)
+
+    # a 1-d array with both signs, against the positive values one at a time
+    res = transform_corr_normal(np.array([-0.5, 0.2]), "spearman", return_var=True)
+    expected = [
+        transform_corr_normal(r, "spearman", return_var=True).var[0]
+        for r in [0.5, 0.2]
+    ]
+    assert_allclose(res.var, expected, rtol=1e-5)
