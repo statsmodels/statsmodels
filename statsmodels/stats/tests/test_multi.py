@@ -611,6 +611,36 @@ def test_floating_precision(method):
     assert multipletests(pvals, method=method)[1][0] > 1e-60
 
 
+@pytest.mark.parametrize("method", sorted(multitest_methods_names))
+def test_pvalue_one_no_warning(method):
+    # A p-value of exactly 1 warned "divide by zero" for the Sidak and
+    # Holm-Sidak methods (and GBS, fixed in #11383), although the corrected
+    # p-values are right
+    pvals = np.array([0.3, 0.01, 1.0, 0.04])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        reject, pvals_corrected = multipletests(pvals, method=method)[:2]
+    assert not reject[2]
+    p_sorted = np.sort(pvals)
+    m = len(pvals)
+    if method == "s":
+        expected = 1 - (1 - pvals) ** m
+    elif method == "hs":
+        # step-down Sidak, 1 - (1 - p_(i)) ** (m - i + 1), made monotone
+        raw = 1 - (1 - p_sorted) ** np.arange(m, 0, -1)
+        expected = np.maximum.accumulate(raw)[np.argsort(np.argsort(pvals))]
+    elif method == "fdr_gbs":
+        i = np.arange(1, m + 1)
+        with np.errstate(divide="ignore"):
+            q = (m + 1 - i) / i * p_sorted / (1 - p_sorted)
+        q = np.minimum.accumulate(np.maximum.accumulate(q)[::-1])[::-1]
+        expected = np.minimum(q, 1)[np.argsort(np.argsort(pvals))]
+    else:
+        return
+    assert_allclose(pvals_corrected, expected, rtol=1e-12)
+    assert_allclose(pvals_corrected[2], 1.0, rtol=1e-12)
+
+
 def test_tukeyhsd():
     # example multicomp in R p 83
 

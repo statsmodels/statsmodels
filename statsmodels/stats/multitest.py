@@ -241,7 +241,9 @@ def multipletests(
 
     elif method.lower() in ["s", "sidak"]:
         reject = pvals <= alphacSidak
-        pvals_corrected = -np.expm1(ntests * np.log1p(-pvals))
+        # log1p(-1) = -inf for a p-value of 1, whose corrected p-value is 1
+        with np.errstate(divide="ignore"):
+            pvals_corrected = -np.expm1(ntests * np.log1p(-pvals))
 
     elif method.lower() in ["hs", "holm-sidak"]:
         alphacSidak_all = -np.expm1(np.log1p(-alphaf) / np.arange(ntests, 0, -1))
@@ -260,8 +262,11 @@ def multipletests(
 
         # It's eqivalent to 1 - np.power((1. - pvals),
         #                           np.arange(ntests, 0, -1))
-        # but prevents the issue of the floating point precision
-        pvals_corrected_raw = -np.expm1(np.arange(ntests, 0, -1) * np.log1p(-pvals))
+        # but prevents the issue of the floating point precision.
+        # log1p(-1) = -inf for a p-value of 1, whose corrected p-value is 1
+        with np.errstate(divide="ignore"):
+            log_complement = np.log1p(-pvals)
+        pvals_corrected_raw = -np.expm1(np.arange(ntests, 0, -1) * log_complement)
         pvals_corrected = np.maximum.accumulate(pvals_corrected_raw)
         del pvals_corrected_raw
 
