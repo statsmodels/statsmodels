@@ -1,13 +1,20 @@
 import numpy as np
-from numpy.testing import assert_almost_equal, assert_equal
+from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
 import scipy.stats
 
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats.descriptivestats import (
+    PERCENTILES,
     Description,
     describe,
+    nancount,
+    nankurtosis,
+    nanpercentile,
+    nanptp,
+    nanskewness,
+    nanuss,
     sign_test,
 )
 
@@ -48,6 +55,31 @@ def test_sign_test():
     assert_almost_equal(p, 0.02148, 5)
     # not from R, we use a different convention
     assert_equal(M, 4)
+
+
+@pytest.mark.parametrize("axis", [0, 1, -1])
+@pytest.mark.parametrize(
+    "func, reference",
+    [
+        (nancount, lambda v: v.shape[0]),
+        (nanptp, lambda v: v.max() - v.min()),
+        (nanuss, lambda v: (v**2).sum()),
+        (nanpercentile, lambda v: np.percentile(v, PERCENTILES)),
+        (nanskewness, scipy.stats.skew),
+        # scipy's default, the excess kurtosis. Description's "kurtosis" is
+        # the standardized 4th moment (not excess) instead.
+        (nankurtosis, scipy.stats.kurtosis),
+    ],
+    ids=["count", "ptp", "uss", "percentile", "skewness", "kurtosis"],
+)
+def test_nan_helpers(func, reference, axis):
+    x = np.random.default_rng(4170).standard_normal((12, 5))
+    x[[0, 3, 3, 8, 11], [1, 1, 4, 2, 0]] = np.nan
+    lines = x.T if axis == 0 else x
+    expected = np.array([reference(line[~np.isnan(line)]) for line in lines])
+    # nanpercentile puts the percentiles first
+    expected = np.moveaxis(expected, 0, -1)
+    assert_allclose(np.asarray(func(x, axis=axis)), expected, rtol=1e-12)
 
 
 data5 = [
@@ -116,6 +148,106 @@ def test_description_basic(df):
     assert isinstance(res.summary(), SimpleTable)
     assert isinstance(res.summary().as_text(), str)
     assert "Descriptive" in str(res)
+
+
+def test_description_closed_form():
+    # Deviations from the mean 3 are -2, -1, -1, 0, 4, so the central moments
+    # with divisor 5 are m2 = 22 / 5, m3 = 54 / 5 and m4 = 274 / 5
+    x = pd.Series([1.0, 2.0, 2.0, 3.0, 7.0, np.nan])
+    res = Description(x).frame[0]
+    m2, m3, m4 = 22 / 5, 54 / 5, 274 / 5
+    skew = m3 / m2**1.5
+    kurt = m4 / m2**2
+    std = np.sqrt(22 / 4)
+    expected = {
+        "nobs": 6,
+        "missing": 1,
+        "mean": 3.0,
+        "std_err": std / np.sqrt(5),
+        "upper_ci": 3.0 + 1.959963984540054 * std / np.sqrt(5),
+        "lower_ci": 3.0 - 1.959963984540054 * std / np.sqrt(5),
+        "std": std,
+        "iqr": 1.0,
+        "iqr_normal": 1.0 / 1.3489795003921634,
+        "mad": 8 / 5,
+        "mad_normal": 8 / 5 / np.sqrt(2 / np.pi),
+        "coef_var": std / 3.0,
+        "range": 6.0,
+        "max": 7.0,
+        "min": 1.0,
+        "skew": skew,
+        "kurtosis": kurt,
+        "jarque_bera": 5 / 6 * (skew**2 + (kurt - 3) ** 2 / 4),
+        "mode": 2.0,
+        "mode_freq": 2 / 5,
+        "median": 2.0,
+        "25%": 2.0,
+        "75%": 3.0,
+        # linear interpolation between the order statistics 3 and 7
+        "90%": 3.0 + 0.6 * 4.0,
+    }
+    for key, value in expected.items():
+        assert_allclose(res[key], value, rtol=1e-12, err_msg=key)
+    jb_pval = np.exp(-expected["jarque_bera"] / 2)  # chi2(2) survival function
+    assert_allclose(res["jarque_bera_pval"], jb_pval, rtol=1e-12)
+
+
+@pytest.mark.parametrize("use_t", [False, True])
+def test_description_numeric_reference(use_t):
+    rng = np.random.default_rng(91827)
+    # the Poisson column has ties, so that its mode is not its minimum
+    data = pd.DataFrame(
+        {
+            "normal": rng.standard_normal(40),
+            "poisson": rng.poisson(3.0, size=40).astype(float),
+        }
+    )
+    data.iloc[[3, 17, 29], 0] = np.nan
+    data.iloc[[5], 1] = np.nan
+    alpha = 0.1
+    res = Description(data, alpha=alpha, use_t=use_t).frame
+    for col in data:
+        v = data[col].dropna().to_numpy()
+        n = v.shape[0]
+        mean = v.mean()
+        std = v.std(ddof=1)
+        q75, q25 = np.percentile(v, [75, 25])
+        mad = np.abs(v - mean).mean()
+        if use_t:
+            q = scipy.stats.t.ppf(1 - alpha / 2, n - 1)
+        else:
+            q = scipy.stats.norm.ppf(1 - alpha / 2)
+        jb = scipy.stats.jarque_bera(v)
+        values, counts = np.unique(v, return_counts=True)
+        expected = {
+            "nobs": 40,
+            "missing": 40 - n,
+            "mean": mean,
+            "std_err": scipy.stats.sem(v),
+            "upper_ci": mean + q * std / np.sqrt(n),
+            "lower_ci": mean - q * std / np.sqrt(n),
+            "std": std,
+            "iqr": q75 - q25,
+            "iqr_normal": (q75 - q25) / (2 * scipy.stats.norm.ppf(0.75)),
+            "mad": mad,
+            "mad_normal": mad * np.sqrt(np.pi / 2),
+            "coef_var": std / mean,
+            "range": np.ptp(v),
+            "max": v.max(),
+            "min": v.min(),
+            "skew": scipy.stats.skew(v),
+            "kurtosis": scipy.stats.kurtosis(v, fisher=False),
+            "jarque_bera": jb[0],
+            "jarque_bera_pval": jb[1],
+            "mode": values[np.argmax(counts)],
+            "mode_freq": counts.max() / n,
+            "median": np.median(v),
+        }
+        for pct in PERCENTILES:
+            expected[f"{pct}%"] = np.percentile(v, pct)
+        assert list(res.index) == list(expected)
+        assert_allclose(res[col].astype(float), list(expected.values()),
+                        rtol=1e-10, err_msg=col)
 
 
 def test_odd_percentiles(df):
@@ -206,6 +338,25 @@ def test_percentiles_nan(percentiles, numeric):
         Description(data, percentiles=percentiles)
 
 
+@pytest.mark.parametrize(
+    "data, kwargs, match",
+    [
+        (pd.Series(np.arange(5.0)), {"numeric": False}, "Selecting categorical"),
+        (
+            pd.Series(list("abcab"), dtype="category"),
+            {"categorical": False},
+            "Selecting numeric",
+        ),
+        # object columns are neither numeric nor categorical
+        (pd.Series(list("abcab")), {}, "results in an empty DataFrame"),
+    ],
+    ids=["numeric-false", "categorical-false", "object"],
+)
+def test_description_no_columns_selected(data, kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        Description(data, **kwargs)
+
+
 def test_large_ntop(df):
     res = Description(df, ntop=15)
     assert "top_15" in res.frame.index
@@ -223,6 +374,18 @@ def test_categorical_ntop_freq_length():
         assert f"freq_{i}" in res.frame.index
     # frequencies are relative; each of the 5 categories occurs 2/10 of the time
     assert res.frame.loc["freq_1", "x"] == pytest.approx(0.2)
+
+
+def test_description_categorical_values():
+    # counts 3, 2 and 1 among the 6 non-missing values
+    data = pd.Series(list("bcabab") + [None], dtype="category")
+    res = Description(data, ntop=4).frame[0]
+    assert res["nobs"] == 7
+    assert res["missing"] == 1
+    assert res["distinct"] == 3
+    assert list(res[[f"top_{i}" for i in range(1, 5)]]) == ["b", "a", "c", None]
+    freq = res[[f"freq_{i}" for i in range(1, 5)]].astype(float)
+    assert_allclose(freq, [3 / 6, 2 / 6, 1 / 6, np.nan], rtol=1e-14)
 
 
 def test_use_t(df):
@@ -248,6 +411,13 @@ def test_special_stats(df, stat):
     res = Description(df, stats=all_stats)
     for val in stat[1]:
         assert val not in res.frame.index
+
+
+def test_description_without_percentiles():
+    x = pd.Series([1.0, 2.0, 2.0, 3.0, 7.0])
+    res = Description(x, stats=["missing", "mean", "std"]).frame
+    assert list(res.index) == ["missing", "mean", "std"]
+    assert_allclose(res[0], [0.0, 3.0, np.sqrt(22 / 4)], rtol=1e-14)
 
 
 def test_empty_columns(df):
@@ -312,6 +482,14 @@ def test_extension_types(df):
     np.testing.assert_allclose(res.frame.c, res.frame.d)
 
 
+def test_extension_types_no_missing():
+    x = np.arange(20) % 7
+    df = pd.DataFrame({"int": pd.Series(x, dtype="Int64"), "float": x * 1.0})
+    res = Description(df).frame.astype(float)
+    assert_allclose(res["int"], res["float"], rtol=1e-14)
+    assert_allclose(res.loc["mean", "int"], x.mean(), rtol=1e-14)
+
+
 def test_std_err(df):
     """
     Test the standard error of the mean matches result from scipy.stats.sem
@@ -319,6 +497,27 @@ def test_std_err(df):
     np.testing.assert_allclose(
         Description(df["a"]).frame.loc["std_err"], scipy.stats.sem(df["a"])
     )
+
+
+@pytest.mark.parametrize(
+    "form", ["ndarray", "list", "tuple", "int", "column", "2d", "2d-list"]
+)
+def test_description_array_like(form):
+    # array_like input is described as the Series or DataFrame it converts to
+    rng = np.random.default_rng(2718)
+    x = rng.standard_normal(20)
+    x2 = rng.standard_normal((20, 2))
+    ints = rng.integers(0, 10, size=20)
+    data, expected = {
+        "ndarray": (x, pd.Series(x)),
+        "list": (list(x), pd.Series(x)),
+        "tuple": (tuple(x), pd.Series(x)),
+        "int": (ints, pd.Series(ints)),
+        "column": (x[:, None], pd.DataFrame(x[:, None])),
+        "2d": (x2, pd.DataFrame(x2)),
+        "2d-list": (x2.tolist(), pd.DataFrame(x2)),
+    }[form]
+    pd.testing.assert_frame_equal(describe(data), describe(expected))
 
 
 def test_describe(df):
