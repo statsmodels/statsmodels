@@ -1073,7 +1073,9 @@ class KappaResults(ResultsBunch):
     std_kappa : float
         Standard deviation of kappa.
     alpha : float
-        One-sided probability for confidence interval.
+        One-sided probability for confidence interval. The default is 0.025,
+        for a 95% interval. Another value can be given when the results are
+        created.
     kappa_low : float
         Lower (1-alpha) confidence limit.
     kappa_upp : float
@@ -1104,7 +1106,8 @@ class KappaResults(ResultsBunch):
     def _initialize(self):
         if "alpha" not in self:
             self["alpha"] = 0.025
-            self["alpha_ci"] = _int_ifclose(100 - 0.025 * 200)[1]
+        # the coverage in percent of the interval, printed by __str__
+        self["alpha_ci"] = _int_ifclose(100 - self["alpha"] * 200)[1]
         self["std_kappa"] = np.sqrt(self["var_kappa"])
         self["std_kappa0"] = np.sqrt(self["var_kappa0"])
 

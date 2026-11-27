@@ -1043,6 +1043,26 @@ def test_cohens_kappa_empty_category(wt, kappa, ase):
     assert_allclose(res.std_kappa, ase, rtol=1e-13)
 
 
+@pytest.mark.parametrize("alpha, label", [(0.05, " 90%"), (0.0125, "97.5%")])
+def test_kappa_results_alpha(alpha, label):
+    # KappaResults uses a given one-sided alpha for the interval, but only
+    # set the coverage printed by str for the default alpha, so str raised a
+    # KeyError
+    from scipy import stats
+
+    from statsmodels.stats.inter_rater import KappaResults
+
+    res = cohens_kappa(table10)
+    names = ["kind", "kappa", "kappa_max", "weights", "var_kappa", "var_kappa0"]
+    res_alpha = KappaResults(alpha=alpha, **{name: res[name] for name in names})
+    half_width = stats.norm.isf(alpha) * np.sqrt(res.var_kappa)
+    assert_allclose(res_alpha.kappa_low, res.kappa - half_width, rtol=1e-13)
+    assert_allclose(res_alpha.kappa_upp, res.kappa + half_width, rtol=1e-13)
+    text = str(res_alpha)
+    assert f"{label} Lower Conf Limit      {res_alpha.kappa_low:6.4f}" in text
+    assert f"{label} Upper Conf Limit      {res_alpha.kappa_upp:6.4f}" in text
+
+
 # Krippendorff (2011), "Computing Krippendorff's Alpha-Reliability", section C:
 # 12 units (rows) rated by 4 observers (columns), 7 ratings missing.
 # https://repository.upenn.edu/asc_papers/43
