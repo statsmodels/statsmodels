@@ -168,19 +168,25 @@ def group_sums_dummy(x, group_dummy):
     x : array_like
         Data of shape ``(nobs, k)`` whose columns are summed within each
         group.
-    group_dummy : ndarray or sparse matrix
+    group_dummy : ndarray, scipy sparse matrix or scipy sparse array
         Indicator/dummy matrix of shape ``(nobs, n_groups)`` with a 1 in
         the column of the group each observation belongs to.
+
+        .. versionchanged:: 0.16.0
+
+           A scipy sparse array, such as the output of :func:`dummy_sparse`,
+           gives the group sums. It raised a ValueError or, when ``x`` had
+           as many columns as there are observations and groups, returned
+           their element-wise product.
 
     Returns
     -------
     ndarray
         Group sums of shape ``(k, n_groups)``.
     """
-    if data_util._is_using_ndarray_type(group_dummy, None):
-        return np.dot(x.T, group_dummy)
-    else:  # check for sparse
-        return x.T * group_dummy
+    x = np.asarray(x)
+    # A matrix product: * is element-wise for ndarrays and scipy sparse arrays
+    return x.T @ group_dummy
 
 
 # TODO: See if this can be entirely replaced by Grouping.dummy_sparse;

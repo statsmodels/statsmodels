@@ -977,15 +977,27 @@ def test_group_sums_3d_bincount():
         group_sums(np.ones((4, 2, 2)), np.array([0, 0, 1, 1]))
 
 
+@pytest.mark.parametrize("as_list", [False, True])
 @pytest.mark.parametrize(
-    "to_dummy", [np.asarray, sparse.csr_matrix], ids=["ndarray", "csr_matrix"]
+    "group", [[2, 0, 1, 1, 0, 2, 2, 0, 1], [2, 0, 1]], ids=["nobs9", "nobs3"]
 )
-def test_group_sums_dummy(to_dummy):
+@pytest.mark.parametrize(
+    "to_dummy",
+    [np.asarray, sparse.csr_matrix, sparse.csr_array, "dummy_sparse"],
+    ids=["ndarray", "csr_matrix", "csr_array", "dummy_sparse"],
+)
+def test_group_sums_dummy(to_dummy, group, as_list):
+    # A scipy sparse array raised a ValueError. With three observations, x
+    # has as many columns as there are observations and groups, so that an
+    # element-wise product was returned instead of the sums.
     rng = np.random.default_rng(20261127)
-    group = np.array([2, 0, 1, 1, 0, 2, 2, 0, 1])
-    x = rng.integers(-5, 6, size=(9, 2)).astype(float)
-    dummy = pd.get_dummies(group).to_numpy(dtype=float)
-    result = group_sums_dummy(x, to_dummy(dummy))
+    group = np.array(group)
+    x = rng.integers(-5, 6, size=(group.shape[0], 3)).astype(float)
+    if isinstance(to_dummy, str):
+        dummy = dummy_sparse(group)
+    else:
+        dummy = to_dummy(pd.get_dummies(group).to_numpy(dtype=float))
+    result = group_sums_dummy(x.tolist() if as_list else x, dummy)
     expected = pd.DataFrame(x).groupby(group).sum().to_numpy().T
     assert isinstance(result, np.ndarray)
     assert_allclose(result, expected, rtol=1e-12)
