@@ -15,31 +15,6 @@ pi2 = np.pi**2
 pi2i = 1. / pi2
 
 
-def _term_integrate(rho):
-    # needs other terms for spearman rho var calculation
-    # TODO: streamline calculation and save to linear interpolation, maybe
-    sin, cos = np.sin, np.cos
-
-    def f1(t, x):
-        return np.arcsin(sin(x) / (1 + 2 * cos(2 * x)))
-
-    def f2(t, x):
-        return np.arcsin(sin(2 * x) / np.sqrt(1 + 2 * cos(2 * x)))
-
-    def f3(t, x):
-        return np.arcsin(sin(2 * x) / (2 * np.sqrt(cos(2 * x))))
-
-    def f4(t, x):
-        return np.arcsin((3 * sin(x) - sin(3 * x)) / (4 * cos(2 * x)))
-
-    fact = pi2i * (f1(None, rho) +
-                   2 * pi2i * f2(None, rho) +
-                   f3(None, rho) +
-                   0.5 * f4(None, rho))
-
-    return fact
-
-
 class TransformCorrNormalResult(NamedTuple):
     """
     Result of :func:`transform_corr_normal` when a NamedTuple is returned.
