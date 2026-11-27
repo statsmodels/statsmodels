@@ -136,14 +136,87 @@ def nct_sf(x, df, nc):
 
 
 def ncf_cdf(x, dfn, dfd, nc):
+    """
+    Cumulative distribution function of the noncentral F distribution
+
+    Parameters
+    ----------
+    x : array_like
+        Quantiles.
+    dfn : array_like
+        Numerator degrees of freedom.
+    dfd : array_like
+        Denominator degrees of freedom.
+    nc : array_like
+        Noncentrality parameter.
+
+    Returns
+    -------
+    cdf : float or ndarray
+        The cdf at ``x``, with the type of the input if it is a pandas Series
+        or DataFrame.
+
+    Notes
+    -----
+    This uses ``scipy.special.ncfdtr``.
+    """
     return special.ncfdtr(dfn, dfd, nc, x)
 
 
 def ncf_sf(x, dfn, dfd, nc):
+    """
+    Survival function of the noncentral F distribution
+
+    Parameters
+    ----------
+    x : array_like
+        Quantiles.
+    dfn : array_like
+        Numerator degrees of freedom.
+    dfd : array_like
+        Denominator degrees of freedom.
+    nc : array_like
+        Noncentrality parameter.
+
+    Returns
+    -------
+    sf : float or ndarray
+        The survival function at ``x``, with the type of the input if it is a
+        pandas Series or DataFrame.
+
+    Notes
+    -----
+    This is computed as ``1 - ncf_cdf(x, dfn, dfd, nc)``, so it has no
+    relative accuracy far in the upper tail.
+    """
     return 1 - special.ncfdtr(dfn, dfd, nc, x)
 
 
 def ncf_ppf(q, dfn, dfd, nc):
+    """
+    Quantile function of the noncentral F distribution
+
+    Parameters
+    ----------
+    q : array_like
+        Probabilities.
+    dfn : array_like
+        Numerator degrees of freedom.
+    dfd : array_like
+        Denominator degrees of freedom.
+    nc : array_like
+        Noncentrality parameter.
+
+    Returns
+    -------
+    ppf : float or ndarray
+        The quantile at ``q``, with the type of the input if it is a pandas
+        Series or DataFrame.
+
+    Notes
+    -----
+    This uses ``scipy.special.ncfdtri``.
+    """
     return special.ncfdtri(dfn, dfd, nc, q)
 
 
@@ -602,6 +675,29 @@ class Power:
             }
 
     def power(self, *args, **kwds):
+        """
+        Calculate the power of the test
+
+        The base class has no power function, it is defined by the subclasses
+        for the specific test.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of the power function of the subclass.
+        **kwds
+            Keyword arguments of the power function of the subclass.
+
+        Returns
+        -------
+        power : float or ndarray
+            Power of the test, see the ``power`` method of the subclass.
+
+        Raises
+        ------
+        NotImplementedError
+            Always for the base class.
+        """
         raise NotImplementedError
 
     def _power_identity(self, *args, **kwds):
