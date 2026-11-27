@@ -250,6 +250,30 @@ class TestTools:
         # the columns that are not all zero, in their order, copied
         assert_equal(out, np.column_stack([a, b]))
 
+    @pytest.mark.parametrize(
+        "matrix, expected",
+        [
+            # a matrix of zeros keeps its rows
+            pytest.param(np.zeros((3, 2)), np.zeros((3, 0)), id="zeros"),
+            # values whose squares underflow to zero are not zero
+            pytest.param(
+                np.array([[1e-170, 0.0], [-1e-170, 0.0]]),
+                np.array([[1e-170], [-1e-170]]),
+                id="tiny",
+            ),
+            # a column with a zero or with negative values only is kept
+            pytest.param(
+                np.array([[0.0, -1.0, 0.0], [2.0, -3.0, 0.0]]),
+                np.array([[0.0, -1.0], [2.0, -3.0]]),
+                id="partly-zero-negative",
+            ),
+        ],
+    )
+    def test_clean0_edge_cases(self, matrix, expected):
+        out = tools.clean0(matrix)
+        assert_equal(out.shape, expected.shape)
+        assert_equal(out, expected)
+
 
 def test_estimable():
     rng = np.random.RandomState(20120713)
