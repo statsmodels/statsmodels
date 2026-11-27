@@ -38,6 +38,7 @@ from statsmodels.stats.nonparametric import (
     prob_larger_continuous,
     rank_compare_2indep,
     rank_compare_2ordinal,
+    rankdata_2samp,
     samplesize_rank_compare_onetail,
 )
 from statsmodels.tools.testing import Holder
@@ -503,6 +504,57 @@ def test_rank_compare_vectorized():
         tost_i = res_i.tost_prob_superior(0.4, 0.6)
         assert_allclose(tost.statistic[i], tost_i.statistic, rtol=1e-14)
         assert_allclose(tost.pvalue[i], tost_i.pvalue, rtol=1e-14)
+
+
+def test_rank_compare_empty_sample_raises():
+    with pytest.raises(ValueError, match="one sample has zero length"):
+        rank_compare_2indep([], [1.0, 2.0])
+    with pytest.raises(ValueError, match="one sample has zero length"):
+        rankdata_2samp([1.0, 2.0], [])
+
+
+def test_rankdata_2samp():
+    x1 = [3.0, 1.0, 3.0]
+    x2 = [2.0, 3.0]
+    rank1, rank2, ranki1, ranki2 = rankdata_2samp(x1, x2)
+    # pooled sample 3, 1, 3, 2, 3: the three tied values share ranks 3 to 5
+    assert_allclose(rank1, [4.0, 1.0, 4.0], rtol=1e-15)
+    assert_allclose(rank2, [2.0, 4.0], rtol=1e-15)
+    assert_allclose(ranki1, [2.5, 1.0, 2.5], rtol=1e-15)
+    assert_allclose(ranki2, [1.0, 2.0], rtol=1e-15)
+
+
+def test_rank_compare_confint_options():
+    # Munzel and Hauschke 2003 example of test_rank_compare_2indep1, samples in
+    # the order that matches lawstat
+    # > brunner.munzel.test(xn, xa)
+    ci_r = np.array([0.4700629827705593, 0.6183882855872511])
+    levels = [-2, -1, 0, 1, 2]
+    new = [24, 37, 21, 19, 6]
+    active = [11, 51, 22, 21, 7]
+    res = rank_compare_2indep(np.repeat(levels, active), np.repeat(levels, new))
+    assert_allclose(res.conf_int(), ci_r, rtol=1e-11)
+    # value shifts the interval
+    assert_allclose(res.conf_int(value=0.5), ci_r - 0.5, rtol=1e-10)
+    # the default transformation is Somers' d, 2 * prob - 1
+    assert_allclose(res.confint_lintransf(), 2 * ci_r - 1, rtol=1e-10)
+    # one-sided interval, an increasing transformation keeps the upper bound
+    low, upp = res.conf_int(alternative="larger")
+    low_d, upp_d = res.confint_lintransf(alternative="larger")
+    assert_allclose(low_d, 2 * low - 1, rtol=1e-13)
+    assert upp_d == np.inf
+
+    # effectsize_normal is the inverse of cohensd2problarger
+    assert_allclose(res.effectsize_normal(cohensd2problarger(0.8)), 0.8, rtol=1e-13)
+    assert_allclose(
+        res.effectsize_normal(prob=[0.5, 0.75]),
+        [0, stats.norm.ppf(0.75) * np.sqrt(2)],
+        rtol=1e-13,
+        atol=1e-15,  # the effect size is zero at prob=0.5
+    )
+
+    smry = str(res.summary(xname=["drug"]))
+    assert "prob(x1>x2) drug" in smry
 
 
 def _jt_statistic_bruteforce(samples):

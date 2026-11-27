@@ -155,6 +155,25 @@ def test_effectsize_fstat_stata():
     assert_allclose(ci_es.ci_omega2, (lb_omega2, ub_omega2), rtol=0.025)
 
 
+def test_convert_effectsize_fsqu():
+    # f2 = eta2 / (1 - eta2), e.g. eta2 = 0.2 is f2 = 0.2 / 0.8 = 0.25
+    f2 = np.array([0.05, 0.25, 4.0])
+    eta2 = np.array([1 / 21, 0.2, 0.8])
+    res = smo.convert_effectsize_fsqu(f2=f2)
+    assert_allclose(res.f2, f2, rtol=1e-13)
+    assert_allclose(res.eta2, eta2, rtol=1e-13)
+    res = smo.convert_effectsize_fsqu(eta2=eta2)
+    assert_allclose(res.f2, f2, rtol=1e-13)
+    assert_allclose(res.eta2, eta2, rtol=1e-13)
+    # f2 is used if both are given
+    res = smo.convert_effectsize_fsqu(f2=0.25, eta2=0.5)
+    assert_allclose(res.eta2, 0.2, rtol=1e-13)
+    # nothing to convert
+    res = smo.convert_effectsize_fsqu()
+    assert res.f2 is None
+    assert res.eta2 is None
+
+
 @pytest.mark.parametrize("center", ["median", "mean", "trimmed"])
 def test_scale_transform(center):
     rs = np.random.RandomState(32832187)
@@ -183,8 +202,57 @@ def test_scale_transform_transform_options(transform):
 
     with pytest.raises(ValueError, match="transform"):
         scale_transform(x, center="median", transform="not-a-transform")
+    # neither a string nor a callable
+    with pytest.raises(ValueError, match="transform should be"):
+        scale_transform(x, center="median", transform=5)
     with pytest.raises(ValueError, match="center"):
         scale_transform(x, center="not-a-center", transform="abs")
+
+
+# Reference values from R 4.6.2, with y and g as below
+# > g <- c(rep(c("b", "a", "c"), 6), "c", "c", "a", "b")
+# > oneway.test(y ~ g, var.equal = FALSE)  # use_var="unequal"
+# > oneway.test(y ~ g, var.equal = TRUE)  # use_var="equal"
+ANOVA_LONG_Y = np.array(
+    [2.9, 3.0, 2.5, 2.6, 3.2, 3.8, 2.7, 4.0, 2.4, 2.8, 3.4]
+    + [3.7, 2.2, 2.0, 4.1, 4.5, 3.9, 4.2, 3.7, 4.4, 5.0, 3.6]
+)
+ANOVA_LONG_G = np.array(list("bac" * 6 + "ccab"))
+
+
+@pytest.mark.parametrize(
+    "use_var, expected",
+    [
+        ("unequal", [1.019213294913495, 2, 12.294721974921492, 0.389444024572197]),
+        ("equal", [0.953965183752419, 2, 19, 0.402906506831468]),
+    ],
+)
+def test_anova_oneway_long_format(use_var, expected):
+    # data in long format, the group labels are strings in no sorted order
+    y, g = ANOVA_LONG_Y, ANOVA_LONG_G
+    res = anova_oneway(y, groups=g, use_var=use_var)
+    assert_allclose([res.statistic, *res.df, res.pvalue], expected, rtol=1e-12)
+    assert_equal(res.nobs, [7, 7, 8])
+
+    # the same samples in wide format, also with trimming and use_var="bf"
+    data = [y[g == label] for label in ["c", "a", "b"]]
+    for uv in [use_var, "bf"]:
+        for trim_frac in [0, 0.2]:
+            res_long = anova_oneway(y, groups=g, use_var=uv, trim_frac=trim_frac)
+            res_wide = anova_oneway(data, use_var=uv, trim_frac=trim_frac)
+            assert_allclose(res_long.statistic, res_wide.statistic, rtol=1e-13)
+            assert_allclose(res_long.pvalue, res_wide.pvalue, rtol=1e-13)
+            assert_allclose(res_long.df, res_wide.df, rtol=1e-13)
+
+
+def test_anova_data_not_1d_raises():
+    rng = np.random.default_rng(5639371)
+    data = [rng.standard_normal((10, 1)), rng.standard_normal((12, 1))]
+    with pytest.raises(ValueError, match="data arrays have to be one-dimensional"):
+        anova_oneway(data)
+    means = np.array([[0.0], [1.0]])
+    with pytest.raises(ValueError, match="has to be one-dimensional"):
+        anova_generic(means, np.ones(2), np.array([10, 12]))
 
 
 class TestOnewayEquivalenc:
@@ -828,6 +896,68 @@ def test_simulate_equivalence():
     ]
     # regression test numbers
     assert_allclose(pow_, [0.147749, 0.173358, 0.177412], atol=0.007)
+
+
+def test_simulate_equivalence_defaults():
+    # the defaults are unit variances and all three use_var options
+    means = np.array([0.0, 0.1, 0.0, -0.1])
+    nobs = np.array([10, 12, 13, 15])
+    k_mc = 3
+    res = smo.simulate_power_equivalence_oneway(
+        means, nobs, 0.5, k_mc=k_mc, rng=np.random.default_rng(9876123)
+    )
+    assert res.pvalue.shape == (k_mc, 3)
+    assert res.other.shape == (k_mc, 9)
+
+    # first replication by hand, with the same draws
+    rng = np.random.default_rng(9876123)
+    data = [m + rng.standard_normal(n) for n, m in zip(nobs, means, strict=True)]
+    for i, use_var in enumerate(["unequal", "equal", "bf"]):
+        res_i = equivalence_oneway(data, 0.5, use_var=use_var)
+        assert_allclose(res.pvalue[0, i], res_i.pvalue, rtol=1e-13)
+        assert_equal(res.reject[0, i], res_i.reject)
+        assert_allclose(
+            res.other[0, 3 * i : 3 * i + 3],
+            [res_i.crit_f, res_i.crit_es, res_i.power_zero],
+            rtol=1e-13,
+        )
+        # Wellek's effect size, f_stat * (n_groups - 1) / nobs_mean
+        assert_allclose(res.f_stat[0, i], res_i.f_stat * 3 / 12.5, rtol=1e-13)
+
+
+def test_power_equivalence_oneway_options():
+    from scipy import stats
+
+    nobs_t, n_groups = 60, 3
+    df = (n_groups - 1, nobs_t - n_groups)
+    f2_alt, margin = 0.02, 0.1
+    pow_ = power_equivalence_oneway(f2_alt, margin, nobs_t, n_groups=n_groups)
+    pow_df = power_equivalence_oneway(f2_alt, margin, nobs_t, df=df)
+    assert_allclose(pow_df, pow_, rtol=1e-13)
+    # the test rejects if the F statistic is below the alpha quantile of the
+    # noncentral F distribution at the margin, scipy.stats.ncf is a separate
+    # implementation of the noncentral F distribution
+    crit = stats.ncf.ppf(0.05, *df, nobs_t * margin)
+    assert_allclose(pow_, stats.ncf.cdf(crit, *df, nobs_t * f2_alt), rtol=1e-6)
+    # zero effect size under the alternative: central F distribution
+    pow0 = power_equivalence_oneway(0, margin, nobs_t, n_groups=n_groups)
+    assert_allclose(pow0, stats.f.cdf(crit, *df), rtol=1e-6)
+
+    with pytest.raises(ValueError, match="either df or n_groups"):
+        power_equivalence_oneway(f2_alt, margin, nobs_t)
+    with pytest.raises(ValueError, match="n_groups has to be provided"):
+        power_equivalence_oneway(f2_alt, margin, nobs_t, df=df, margin_type="wellek")
+    with pytest.raises(ValueError, match="`margin_type` should be"):
+        power_equivalence_oneway(
+            f2_alt, margin, nobs_t, n_groups=n_groups, margin_type="eta2"
+        )
+
+
+def test_equivalence_oneway_margin_type_raises():
+    rng = np.random.default_rng(3654365)
+    data = [rng.standard_normal(20) for _ in range(3)]
+    with pytest.raises(ValueError, match="`margin_type` should be"):
+        equivalence_oneway(data, 0.5, margin_type="eta2")
 
 
 def test_confint_noncentrality_alternative():
