@@ -79,20 +79,26 @@ def test_standardize_ols(ddof, const_idx):
     assert_allclose(params, res2.params, rtol=1e-13)
 
 
+@pytest.mark.parametrize("const", [False, True])
 @pytest.mark.parametrize("ddof", [0, 1])
-def test_standardize_no_demean_ols(ddof):
+def test_standardize_no_demean_ols(ddof, const):
     # Without demeaning the data are only rescaled, which reparameterizes a
-    # model without a constant
+    # model with or without a constant, and the constant is left as it is
     rng = np.random.default_rng(1127)
     nobs = 20
     exog = 1 + rng.standard_normal((nobs, 3))
+    if const:
+        exog = np.column_stack((np.ones(nobs), exog))
     endog = exog.sum(1) + rng.standard_normal(nobs)
 
     transf = StandardizeTransform(exog, ddof=ddof, demean=False)
     assert transf.mean is None
-    assert_equal(transf.const_idx, "n")
+    assert_equal(transf.const_idx, 0 if const else "n")
     exog_st = transf(exog)
-    assert_allclose(exog_st, exog / exog.std(0, ddof=ddof), rtol=1e-13)
+    scale = exog.std(0, ddof=ddof)
+    if const:
+        scale[0] = 1
+    assert_allclose(exog_st, exog / scale, rtol=1e-13)
 
     res2 = OLS(endog, exog).fit()
     res1 = OLS(endog, exog_st).fit()

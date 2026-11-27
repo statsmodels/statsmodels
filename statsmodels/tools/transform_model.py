@@ -87,9 +87,16 @@ class StandardizeTransform:
             parameters transformed to the parameterization of the original
             model
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With ``demean=False`` and a constant column, the parameters are
+           only rescaled. This raised a TypeError.
         """
         params_new = params / self.scale
-        if self.const_idx != "n":
+        # without demeaning, the parameter of the constant needs no correction
+        if self.const_idx != "n" and self.mean is not None:
             params_new[self.const_idx] -= (params_new * self.mean).sum()
 
         return params_new
