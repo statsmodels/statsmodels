@@ -1,10 +1,27 @@
-"""Decorators for validating function arguments"""
+"""
+Decorators for validating function arguments
+
+.. deprecated:: 0.16.0
+
+   This module is not used by statsmodels and will be removed in
+   statsmodels 0.17.0. Call :func:`statsmodels.tools.validation.array_like`
+   in the function instead.
+"""
 
 from functools import wraps
+import warnings
 
 import numpy as np
 
 import statsmodels.tools.validation.validation as v
+
+warnings.warn(
+    "statsmodels.tools.validation.decorators is deprecated and will be "
+    "removed in statsmodels 0.17.0. Call "
+    "statsmodels.tools.validation.array_like in the function instead.",
+    FutureWarning,
+    stacklevel=2,
+)
 
 
 def array_like(
