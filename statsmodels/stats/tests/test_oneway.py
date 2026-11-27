@@ -1065,6 +1065,29 @@ def test_equivalence_oneway_nonpositive_margin_raises():
     assert 0 <= res.pvalue <= 1
 
 
+@pytest.mark.parametrize("margin_type", ["f2", "wellek"])
+@pytest.mark.parametrize("container", [list, tuple, np.array])
+def test_equivalence_oneway_margin_array_like(margin_type, container):
+    # equiv_margin is array_like, a list or tuple raised TypeError
+    rng = np.random.default_rng(3654365)
+    g = [rng.standard_normal(n) for n in (20, 25, 30)]
+    margins = [0.2, 0.5]
+    res = equivalence_oneway(g, container(margins), margin_type=margin_type)
+    for i, margin in enumerate(margins):
+        res_i = equivalence_oneway(g, margin, margin_type=margin_type)
+        assert_allclose(res.pvalue[i], res_i.pvalue, rtol=1e-13)
+        assert_allclose(res.crit_f[i], res_i.crit_f, rtol=1e-13)
+        assert_allclose(res.crit_es[i], res_i.crit_es, rtol=1e-13)
+        assert_equal(res.reject[i], res_i.reject)
+    assert_allclose(res.statistic, res_i.statistic, rtol=1e-13)
+
+    nobs = np.array([20, 25, 30])
+    res_g = equivalence_oneway_generic(
+        res_i.f_stat, 3, nobs, container(margins), res_i.df, margin_type=margin_type
+    )
+    assert_allclose(res_g.pvalue, res.pvalue, rtol=1e-13)
+
+
 def test_confint_effectsize_oneway_invalid_nobs_raises():
     # a negative nobs previously produced a negative f2 bound silently
     with pytest.raises(ValueError, match="nobs must be positive"):

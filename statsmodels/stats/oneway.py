@@ -1266,6 +1266,8 @@ def equivalence_oneway_generic(
         raise ValueError(
             f"equiv_margin must be positive, got {equiv_margin}"
         )
+    # a list cannot be multiplied by the number of observations
+    equiv_margin = np.asarray(equiv_margin)
     nobs_t = nobs.sum()
     nobs_mean = nobs_t / n_groups
 
