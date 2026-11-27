@@ -5,6 +5,7 @@ in statsmodels.stats.diagnostic_gen
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 import pytest
 from scipy import stats
 
@@ -131,6 +132,29 @@ class TestChisquareBinning:
         assert_allclose(res.statistic, stat, rtol=1e-12)
         assert res.df == 4
         assert_allclose(res.pvalue, stats.chi2.sf(stat, 4), rtol=1e-12)
+
+    @pytest.mark.parametrize("convert", ["column", "dataframe", "series", "list"])
+    def test_sort_var_array_like(self, convert):
+        # An (nobs, 1) sort_var raised ValueError (too many values to unpack),
+        # because argsort sorted each row of the 2-dim array. The reference
+        # is R's HosmerLemeshowTest, see test_hosmer_lemeshow_binary.
+        counts, expected, prob = binary_data()
+        sort_var = {
+            "column": prob[:, None],
+            "dataframe": pd.DataFrame({"prob": prob}),
+            "series": pd.Series(prob, index=np.arange(100, 150)),
+            "list": prob.tolist(),
+        }[convert]
+        res = dia.test_chisquare_binning(counts, expected, sort_var=sort_var, bins=5)
+        assert_allclose(res.statistic, 3.2793783780482353, rtol=1e-12)
+        assert_allclose(res.pvalue, 0.3505231187747051, rtol=1e-12)
+
+    def test_sort_var_2d_raises(self):
+        counts, expected, prob = binary_data()
+        with pytest.raises(ValueError, match="sort_var"):
+            dia.test_chisquare_binning(
+                counts, expected, sort_var=np.column_stack((prob, prob)), bins=5
+            )
 
     def test_expected_probabilities_rescaled(self):
         # two trials per observation and expected given as probabilities:

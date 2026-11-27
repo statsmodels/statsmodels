@@ -18,6 +18,7 @@ from statsmodels.stats.effect_size import (
     _noncentrality_chisquare,
 )
 from statsmodels.tools.sm_exceptions import ModelWarning
+from statsmodels.tools.validation import array_like
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +161,9 @@ def test_chisquare_binning(
 
     # k = 1 if observed.ndim == 1 else observed.shape[1]
     if sort_var is not None:
+        # an (nobs, 1) sort_var is one variable, argsort of a 2-dim array
+        # would sort each row
+        sort_var = array_like(sort_var, "sort_var", dtype=None, ndim=1)
         argsort = np.argsort(sort_var, kind=sort_method)
     else:
         argsort = np.arange(observed.shape[0])
