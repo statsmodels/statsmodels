@@ -665,6 +665,23 @@ def test_ztest_ztost():
     assert_almost_equal(res1a, res1, decimal=12)
 
 
+def test_ztest_mean_alternative():
+    # mean 1.1 and standard error sqrt(0.74 / 4), the variance uses ddof=0
+    # and the standard error of the mean divides by nobs - 1
+    d1 = DescrStatsW([0.5, 1.5, 1.0, 2.5, 0.0])
+    zstat = 0.6 / np.sqrt(0.74 / 4)
+    for alternative, pvalue in [
+        ("two-sided", 2 * stats.norm.sf(zstat)),
+        ("larger", stats.norm.sf(zstat)),
+        ("smaller", stats.norm.cdf(zstat)),
+    ]:
+        res = d1.ztest_mean(0.5, alternative=alternative)
+        assert_allclose(res, (zstat, pvalue), rtol=1e-13)
+    # an unknown alternative raised UnboundLocalError
+    with pytest.raises(ValueError, match="alternative not recognized"):
+        d1.ztest_mean(0.5, alternative="bogus")
+
+
 # test for ztest and z confidence interval against R BSDA z.test
 # Note: I needed to calculate the pooled standard deviation for R
 #       std = np.std(np.concatenate((x-x.mean(),y-y.mean())), ddof=2)

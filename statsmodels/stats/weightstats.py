@@ -627,6 +627,8 @@ class DescrStatsW:
             pvalue = stats.norm.sf(tstat)
         elif alternative == "smaller":
             pvalue = stats.norm.cdf(tstat)
+        else:
+            raise ValueError("alternative not recognized")
 
         return tstat, pvalue
 
