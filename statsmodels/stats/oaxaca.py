@@ -71,7 +71,15 @@ class OaxacaBlinder:
         The column of the exogenous variable(s) on which to split. This would
         generally be the group that you wish to explain the two means for.
         Int of the column for a NumPy array or int/string for the name of
-        the column in Pandas.
+        the column in Pandas. The column must have exactly two distinct
+        values.
+
+        .. versionchanged:: 0.16.0
+
+            A column with another number of distinct values raises
+            ValueError. Previously a column with more than two values gave
+            a decomposition of the first two groups that used all groups in
+            the pooled regression.
     hasconst : bool, optional
         Indicates whether the two exogenous variables include a user-supplied
         constant. If True, a constant is assumed. If False, a constant is added
@@ -152,6 +160,11 @@ class OaxacaBlinder:
         bi_col = exog[:, bifurcate]
         endog = np.column_stack((bi_col, endog))
         bi = np.unique(bi_col)
+        if len(bi) != 2:
+            raise ValueError(
+                "The bifurcate column must have exactly two distinct values, "
+                f"found {len(bi)}"
+            )
         self.bi_col = bi_col
         self.rng = check_random_state(rng)
 

@@ -77,6 +77,19 @@ class TestOaxacaNoSwap:
         np.testing.assert_almost_equal(unexp, stata_results_pooled[2], 3)
 
 
+@pytest.mark.parametrize("n_groups", [1, 3])
+def test_oaxaca_bifurcate_needs_two_groups(n_groups):
+    # A third group was left out of the group regressions but kept in the
+    # pooled one, a silently wrong decomposition; one group raised IndexError.
+    groups = exog.copy()
+    if n_groups == 1:
+        groups[:, 3] = 1
+    else:
+        groups[:5, 3] = 2
+    with pytest.raises(ValueError, match="exactly two distinct values, found"):
+        OaxacaBlinder(endog, groups, 3)
+
+
 class TestOaxacaPandas:
     @classmethod
     def setup_class(cls):
