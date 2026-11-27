@@ -480,6 +480,27 @@ def test_rank_compare_ord():
         assert s1 == s2
 
 
+@pytest.mark.parametrize("use_t", [np.False_, 0])
+def test_rank_compare_use_t_false_like(use_t):
+    # conf_int checked `use_t is False`: with a false value that is not the
+    # bool False, rank_compare_2indep raised TypeError (df is None) and
+    # rank_compare_2ordinal used the t distribution for the interval while
+    # test_prob_superior used the normal distribution
+    levels = [-2, -1, 0, 1, 2]
+    new = [24, 37, 21, 19, 6]
+    active = [11, 51, 22, 21, 7]
+    res_ord = rank_compare_2ordinal(new, active, use_t=use_t)
+    # normal interval prob1 +- z * sqrt(var_prob)
+    z = stats.norm.ppf(0.975)
+    ci = res_ord.prob1 + np.array([-1, 1]) * z * np.sqrt(res_ord.var_prob)
+    assert_allclose(res_ord.conf_int(), ci, rtol=1e-13)
+
+    res = rank_compare_2indep(np.repeat(levels, new), np.repeat(levels, active),
+                              use_t=use_t)
+    assert_allclose(res.conf_int(), ci, rtol=1e-13)
+    assert str(res.summary()) == str(res_ord.summary())
+
+
 def test_rank_compare_vectorized():
     rs = np.random.RandomState(987126)
     x1 = rs.randint(0, 20, (50, 3))

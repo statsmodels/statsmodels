@@ -261,7 +261,7 @@ class RankCompareResult(LimitedIterationMixin[float]):
         diff = self.prob1 - p0
         std_diff = np.sqrt(self.var / self.nobs)
 
-        if self.use_t is False:
+        if not self.use_t:
             return _zconfint_generic(diff, std_diff, alpha, alternative)
         else:
             return _tconfint_generic(diff, std_diff, self.df, alpha,
