@@ -193,6 +193,7 @@ class Table:
         if isinstance(data, pd.DataFrame):
             table = pd.crosstab(data.iloc[:, 0], data.iloc[:, 1])
         else:
+            data = np.asarray(data)
             table = pd.crosstab(data[:, 0], data[:, 1])
 
         return cls(table, shift_zeros)
@@ -274,6 +275,8 @@ class Table:
 
         if col_scores is None:
             col_scores = np.arange(self.table.shape[1])
+        row_scores = np.asarray(row_scores)
+        col_scores = np.asarray(col_scores)
 
         if len(row_scores) != self.table.shape[0]:
             msg = (
@@ -508,6 +511,8 @@ class SquareTable(Table):
 
     def __init__(self, table, shift_zeros=True):
         table = _make_df_square(table)  # Non-pandas passes through
+        if not isinstance(table, pd.DataFrame):
+            table = np.asarray(table)
         k1, k2 = table.shape
         if k1 != k2:
             raise ValueError("table must be square")
@@ -729,7 +734,7 @@ class Table2x2(SquareTable):
 
     def __init__(self, table, shift_zeros=True):
 
-        if type(table) is list:
+        if not isinstance(table, pd.DataFrame):
             table = np.asarray(table)
 
         if (table.ndim != 2) or (table.shape[0] != 2) or (table.shape[1] != 2):
@@ -760,6 +765,7 @@ class Table2x2(SquareTable):
         if isinstance(data, pd.DataFrame):
             table = pd.crosstab(data.iloc[:, 0], data.iloc[:, 1])
         else:
+            data = np.asarray(data)
             table = pd.crosstab(data[:, 0], data[:, 1])
         return cls(table, shift_zeros)
 
@@ -826,7 +832,7 @@ class Table2x2(SquareTable):
         _ = string_like(method, "method", options=("normal",))
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-        f = -stats.norm.ppf(alpha / 2)
+        f = -stats.norm.ppf(np.divide(alpha, 2))
         lor = self.log_oddsratio
         se = self.log_oddsratio_se
         lcb = lor - f * se
@@ -918,7 +924,7 @@ class Table2x2(SquareTable):
         _ = string_like(method, "method", options=("normal",))
         if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-        f = -stats.norm.ppf(alpha / 2)
+        f = -stats.norm.ppf(np.divide(alpha, 2))
         lrr = self.log_riskratio
         se = self.log_riskratio_se
         lcb = lrr - f * se
