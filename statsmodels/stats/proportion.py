@@ -1922,15 +1922,28 @@ def confint_proportions_2indep(
             upp = np.exp(np.log(odds_ratio_) + d_log)
 
         elif method == "score":
-            low, upp = _score_confint_inversion(
-                count1,
-                nobs1,
-                count2,
-                nobs2,
-                compare=compare,
-                alpha=alpha,
-                correction=correction,
-            )
+            if count1 in (0, nobs1) or count2 in (0, nobs2):
+                # The estimate is 0, inf or not defined, and a limit is 0 or
+                # inf. The logit interval gives no starting values.
+                low, upp = _score_confint_inversion_ratio(
+                    count1,
+                    nobs1,
+                    count2,
+                    nobs2,
+                    alpha=alpha,
+                    correction=correction,
+                    compare="odds-ratio",
+                )
+            else:
+                low, upp = _score_confint_inversion(
+                    count1,
+                    nobs1,
+                    count2,
+                    nobs2,
+                    compare=compare,
+                    alpha=alpha,
+                    correction=correction,
+                )
 
         else:
             raise ValueError("method not recognized")
@@ -3254,15 +3267,19 @@ def _score_confint_inversion(
 
 
 def _score_confint_inversion_ratio(
-    count1, nobs1, count2, nobs2, alpha=0.05, correction=True
+    count1, nobs1, count2, nobs2, alpha=0.05, correction=True, compare="ratio"
 ):
     """
-    Compute score confidence interval of the risk ratio by inverting the test
+    Compute score confidence interval of the risk or odds ratio by inversion
 
-    This is used if a count is equal to nobs. Then the closed form of
-    Koopman/Nam in `_confint_riskratio_koopman` does not apply, because the
-    constrained estimate is on the boundary of the parameter space for
-    part of the range of the ratio.
+    For the risk ratio, this is used if a count is equal to nobs. Then the
+    closed form of Koopman/Nam in `_confint_riskratio_koopman` does not apply,
+    because the constrained estimate is on the boundary of the parameter space
+    for part of the range of the ratio.
+
+    For the odds ratio, this is used if a count is 0 or equal to nobs. Then
+    the estimate is 0, inf or not defined, and `_score_confint_inversion` has
+    no starting values.
 
     Parameters
     ----------
@@ -3276,15 +3293,20 @@ def _score_confint_inversion_ratio(
     correction : bool, optional
         If correction is True (default), then the Miettinen and Nurminen
         small sample correction to the variance nobs / (nobs - 1) is used.
+    compare : {"ratio", "odds-ratio"}, optional
+        The risk ratio p1 / p2 or the odds ratio p1 / (1 - p1) / (p2 / (1 - p2)).
+        For the odds ratio, a count must be 0 or equal to nobs.
 
     Returns
     -------
     low : float
-        Lower confidence bound, it is 0 if count1 is 0.
+        Lower confidence bound, it is 0 if count1 is 0, and for the odds ratio
+        also if count2 is equal to nobs2.
     upp : float
-        Upper confidence bound, it is inf if count2 is 0.
+        Upper confidence bound, it is inf if count2 is 0, and for the odds
+        ratio also if count1 is equal to nobs1.
     """
-    if count1 == nobs1 and count2 == nobs2:
+    if compare == "ratio" and count1 == nobs1 and count2 == nobs2:
         # The estimate is ratio=1, where the score test is 0 / 0. For ratio > 1
         # the constrained estimate is p1 = 1, p2 = 1 / ratio, and for ratio < 1
         # it is p1 = ratio, p2 = 1. The squared score statistic is then
@@ -3296,6 +3318,18 @@ def _score_confint_inversion_ratio(
             c_z2 *= nobs / (nobs - 1)
         return nobs1 / (nobs1 + c_z2), 1 + c_z2 / nobs2
 
+    # The p-value stays above alpha towards a ratio of 0 if the estimate is 0,
+    # and towards a ratio of inf if it is inf. Then the limit is 0 or inf.
+    if compare == "ratio":
+        low_zero, upp_inf = count1 == 0, count2 == 0
+    else:
+        # the odds ratio is 0 if p1 = 0 or p2 = 1, and inf if p1 = 1 or p2 = 0
+        low_zero = count1 == 0 or count2 == nobs2
+        upp_inf = count2 == 0 or count1 == nobs1
+    if low_zero and upp_inf:
+        # The ratio is not defined, the p-value is 1 for all values
+        return 0.0, np.inf
+
     def func(log_ratio):
         res = score_test_proportions_2indep(
             count1,
@@ -3303,7 +3337,7 @@ def _score_confint_inversion_ratio(
             count2,
             nobs2,
             value=np.exp(log_ratio),
-            compare="ratio",
+            compare=compare,
             correction=correction,
         )
         return res.pvalue - alpha
@@ -3322,24 +3356,31 @@ def _score_confint_inversion_ratio(
         bracket = sorted((log_inside, log_outside))
         return np.exp(optimize.brentq(func, *bracket))
 
-    if count1 > 0 and count2 > 0:
-        # The p-value is 1 at the estimate
+    if not (low_zero or upp_inf):
+        # The p-value is 1 at the estimate (only the risk ratio gets here)
         log_inside = np.log(count1 / nobs1 * nobs2 / count2)
     else:
-        # The estimate is 0 or inf. Start at the log-adjusted estimate and move
-        # to the side where the p-value goes to 1.
-        log_inside = np.log(
-            (count1 + 0.5) / (nobs1 + 0.5) * (nobs2 + 0.5) / (count2 + 0.5)
-        )
+        # The estimate is 0 or inf. Start at the estimate with 0.5 added to
+        # the counts (log-adjusted or logit-adjusted) and move to the side
+        # where the p-value goes to 1.
+        if compare == "ratio":
+            log_inside = np.log(
+                (count1 + 0.5) / (nobs1 + 0.5) * (nobs2 + 0.5) / (count2 + 0.5)
+            )
+        else:
+            log_inside = np.log(
+                (count1 + 0.5)
+                / (nobs1 - count1 + 0.5)
+                * (nobs2 - count2 + 0.5)
+                / (count2 + 0.5)
+            )
         for step in 2.0 ** np.arange(9):
             if func(log_inside) > 0:
                 break
-            log_inside += step if count2 == 0 else -step
+            log_inside += step if upp_inf else -step
 
-    # The p-value stays above alpha towards a ratio of 0 if count1 is 0, and
-    # towards a ratio of inf if count2 is 0. Then the limit is 0 or inf.
-    low = 0.0 if count1 == 0 else limit(log_inside, -1)
-    upp = np.inf if count2 == 0 else limit(log_inside, 1)
+    low = 0.0 if low_zero else limit(log_inside, -1)
+    upp = np.inf if upp_inf else limit(log_inside, 1)
     return low, upp
 
 

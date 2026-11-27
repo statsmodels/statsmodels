@@ -1168,6 +1168,57 @@ def test_confint_2indep_propcis():
     assert_allclose(ci1, ci, atol=6e-7)
 
 
+# R 4.6.2, ratesci 1.1.1, bcf is the N / (N - 1) correction:
+# > scoreci(x1, n1, x2, n2, contrast = "OR", skew = FALSE, or_bias = FALSE,
+# +         bcf = bcf, precis = 12)$estimates[, c("lower", "upper")]
+# (PropCIs orscoreci differs from both in the fourth digit, also for tables
+# without a zero count.)
+_ODDS_RATIO_SCORE_BOUNDARY = [
+    # counts, limits with correction, limits without correction
+    ((0, 10, 0, 10), (0, np.inf), (0, np.inf)),
+    ((10, 10, 10, 10), (0, np.inf), (0, np.inf)),
+    ((0, 10, 10, 10), (0, 0.04087757859), (0, 0.036892014678)),
+    ((10, 10, 0, 10), (24.4632885432, np.inf), (27.1061368899, np.inf)),
+    ((0, 20, 5, 20), (0, 0.657242669544), (0, 0.63897962117)),
+    ((5, 20, 0, 20), (1.52150803096, np.inf), (1.56499513735, np.inf)),
+    ((3, 10, 10, 10), (0, 0.245448792129), (0, 0.229376252879)),
+    ((10, 10, 3, 10), (4.07416957047, np.inf), (4.3596492115, np.inf)),
+    ((0, 15, 25, 25), (0, 0.010341714721), (0, 0.009831426784)),
+]
+
+
+@pytest.mark.parametrize("correction", [True, False])
+@pytest.mark.parametrize("counts, ci_corr, ci_nocorr", _ODDS_RATIO_SCORE_BOUNDARY)
+def test_confint_2indep_odds_ratio_score_boundary(
+    counts, ci_corr, ci_nocorr, correction
+):
+    # A count of 0 or equal to nobs: the estimate is 0, inf or not defined, and
+    # the starting values from the "logit" interval raised ZeroDivisionError.
+    # The limit is 0 or inf on the side of the estimate.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        low, upp = confint_proportions_2indep(
+            *counts, compare="odds-ratio", method="score", correction=correction
+        )
+    low_r, upp_r = ci_corr if correction else ci_nocorr
+    # ratesci solves to about 1e-10
+    if low_r == 0:
+        assert_equal(low, 0)
+    else:
+        assert_allclose(low, low_r, rtol=1e-9)
+    assert_allclose(upp, upp_r, rtol=1e-9)
+    for limit in (low, upp):
+        if 0 < limit < np.inf:
+            _, pvalue = score_test_proportions_2indep(
+                *counts,
+                value=limit,
+                compare="odds-ratio",
+                correction=correction,
+                return_results=False,
+            )
+            assert_allclose(pvalue, 0.05, rtol=1e-8)
+
+
 def test_score_test_2indep():
     # this does not verify the statistic and pvalue yet
     count1, nobs1 = 7, 34
