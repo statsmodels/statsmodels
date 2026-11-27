@@ -393,9 +393,6 @@ class _BaseInfluenceMixin:
         elif criterion.startswith(("hat", "lever")):
             y = self.hat_matrix_diag
             ylabel = "Leverage (diagonal of hat matrix)"
-        elif criterion.startswith("cook"):
-            y = self.cooks_distance[0]
-            ylabel = "Cook's distance"
         elif criterion.startswith("resid_stu"):
             y = self.resid_studentized
             ylabel = "Internally Studentized Residuals"
@@ -1735,27 +1732,6 @@ class GLMInfluence(MLEInfluence):
         # and not for a weighted response, i.e., not the self.exog, self.endog
         # this will be relevant for WLS comparing fitted endog versus wendog
         return self.d_linpred / self._get_prediction.linpred.se
-
-    @property
-    def _fittedvalues_one(self):
-        """experimental code"""
-        warnings.warn("this ignores offset and exposure", UserWarning, stacklevel=2)
-        # TODO: we need to handle offset, exposure and weights
-        # use original model exog not transformed influence exog
-        exog = self.results.model.exog
-        fitted = np.array(
-            [
-                self.results.model.predict(pi, exog[i])
-                for i, pi in enumerate(self.params_one)
-            ]
-        )
-        return fitted.squeeze()
-
-    @property
-    def _diff_fittedvalues_one(self):
-        """experimental code"""
-        # in discrete we cannot reuse results.fittedvalues
-        return self.results.predict() - self._fittedvalues_one
 
     @cache_readonly
     def _res_looo(self):
