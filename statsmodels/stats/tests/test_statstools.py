@@ -277,6 +277,55 @@ def test_adnorm():
     assert_almost_equal(ad, np.column_stack(st_pv), 11)
 
 
+@pytest.mark.parametrize("nobs", [1170, 1180])
+def test_adnorm_pvalue_large_statistic(nobs):
+    # Above 13, the adjusted statistic z = A2 (1 + 0.75 / n + 2.25 / n ** 2)
+    # has a pvalue below 4.95e-31 that is reported as 0. Below it the pvalue is
+    # exp(1.2937 - 5.709 z + 0.0186 z ** 2) (D'Agostino and Stephens, 1986).
+    # The columns of a 2-d array used that formula above 13 as well.
+    # Equally spaced data on (0, 1): z is 12.98 for 1170 and 13.09 for 1180
+    # observations.
+    u = (np.arange(nobs) + 0.5) / nobs
+    ad2, pval = normal_ad(u)
+    z = ad2 * (1 + 0.75 / nobs + 2.25 / nobs**2)
+    if z <= 13:
+        expected = np.exp(1.2937 - 5.709 * z + 0.0186 * z**2)
+        assert 1e-31 < expected < 1e-30
+    else:
+        expected = 0.0
+    assert_allclose(pval, expected, rtol=1e-12)
+    ad2_2d, pval_2d = normal_ad(np.column_stack((u, u)))
+    # rtol: the sums over the columns of the 2-d array differ at 1e-13, and
+    # the pvalue changes by a factor of about 5 z per unit of relative change
+    assert_allclose(ad2_2d, [ad2, ad2], rtol=1e-12)
+    assert_allclose(pval_2d, [expected, expected], rtol=1e-9)
+
+
+def test_adnorm_pvalue_huge_statistic_and_nan():
+    # Two well separated clusters give a statistic above 1000, where the
+    # formula for the columns of a 2-d array overflowed to inf.
+    rs = np.random.default_rng(3283219)
+    data = np.r_[rs.standard_normal(3000), 1000 + rs.standard_normal(3000)]
+    ad2, pval = normal_ad(data)
+    assert ad2 > 1000
+    assert_equal(pval, 0.0)
+    ad2_2d, pval_2d = normal_ad(np.column_stack((data, data)))
+    assert_allclose(ad2_2d, [ad2, ad2], rtol=1e-12)
+    assert_equal(pval_2d, [0.0, 0.0])
+
+    # nan data has no pvalue, the 1-d path returned 0 for it
+    x_nan = x.copy()
+    x_nan[3] = np.nan
+    ad2, pval = normal_ad(x_nan)
+    assert np.isnan(ad2)
+    assert np.isnan(pval)
+    # R value of test_adnorm for the second column
+    ad2_2d, pval_2d = normal_ad(np.column_stack((x_nan, x)))
+    assert np.isnan(ad2_2d[0])
+    assert np.isnan(pval_2d[0])
+    assert_allclose(pval_2d[1], 0.1115380760041617, rtol=1e-11)
+
+
 def test_durbin_watson_pandas():
     rs = np.random.RandomState(3283218)
     x = rs.randn(50)
