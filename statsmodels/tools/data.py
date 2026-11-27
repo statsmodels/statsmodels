@@ -3,6 +3,7 @@
 from statsmodels.compat.pandas import infer_freq
 
 import numpy as np
+from numpy.lib.recfunctions import structured_to_unstructured
 import pandas as pd
 
 try:
@@ -121,8 +122,29 @@ def interpret_data(data, colnames=None, rownames=None):
 
 
 def struct_to_ndarray(arr):
-    """Convert a structured ndarray to a homogeneous ndarray view"""
-    return arr.view((float, (len(arr.dtype.names),)), type=np.ndarray)
+    """
+    Convert a structured ndarray to a homogeneous ndarray view
+
+    Parameters
+    ----------
+    arr : ndarray
+        A 1-dimensional structured array with numeric fields.
+
+    Returns
+    -------
+    ndarray
+        A float64 array with one column per field. It is a view of `arr`
+        if every field is float64, otherwise a converted copy.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Fields that are not float64 are converted to float64. Their bytes
+       were reinterpreted as float64, so integer fields gave wrong values
+       without an error, and float32 fields raised.
+    """
+    return structured_to_unstructured(arr, dtype=np.float64)
 
 
 def _is_using_ndarray_type(endog, exog):

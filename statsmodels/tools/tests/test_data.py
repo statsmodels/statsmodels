@@ -15,6 +15,7 @@ from statsmodels.base.data import (
 )
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.graphics.tsaplots import month_plot, quarter_plot
+from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import data
 
 
@@ -184,6 +185,47 @@ def test_struct_to_ndarray():
     # a view of the fields as columns, so the values are not computed
     assert_equal(out, np.column_stack([a, b]))
     assert np.shares_memory(out, arr)
+
+
+@pytest.mark.parametrize(
+    "dtypes",
+    [
+        pytest.param((np.int64, np.int64), id="int64"),
+        pytest.param((np.int64, np.float64), id="int64-float64"),
+        pytest.param((np.float32, np.float32), id="float32"),
+    ],
+)
+def test_struct_to_ndarray_converts(dtypes):
+    a = np.array([1, 2, 3, 5])
+    b = np.array([-4, 0, 7, 9])
+    arr = np.empty(4, dtype=[("a", dtypes[0]), ("b", dtypes[1])])
+    arr["a"] = a
+    arr["b"] = b
+    out = data.struct_to_ndarray(arr)
+    assert out.dtype == np.float64
+    # small integers are exact in every dtype here
+    assert_equal(out, np.column_stack([a, b]).astype(np.float64))
+
+
+@pytest.mark.parametrize("structured", ["endog", "exog"])
+def test_struct_int_ols(structured):
+    # a structured array of int64 fields gives the same fit as plain arrays
+    rng = np.random.default_rng(20261127)
+    y = rng.integers(0, 10, size=20, dtype=np.int64)
+    xvar = rng.integers(-5, 5, size=20, dtype=np.int64)
+    x = np.column_stack([np.ones(20), xvar])
+    expected = np.linalg.lstsq(x, y.astype(np.float64), rcond=None)[0]
+    if structured == "endog":
+        endog = np.empty(20, dtype=[("y", np.int64)])
+        endog["y"] = y
+        exog = x
+    else:
+        endog = y.astype(np.float64)
+        exog = np.empty(20, dtype=[("const", np.int64), ("x", np.int64)])
+        exog["const"] = 1
+        exog["x"] = xvar
+    res = OLS(endog, exog).fit()
+    assert_allclose(res.params, expected, rtol=1e-10)
 
 
 def test_formula_engine_use_detection_577():
