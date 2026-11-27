@@ -44,6 +44,19 @@ def test_oaxaca_results():
     np.testing.assert_almost_equal(inter_var, stata_results_std[2], 3)
 
 
+@pytest.mark.parametrize("convert", [list, tuple])
+def test_oaxaca_exog_sequences(convert):
+    # array_like exog: a list or tuple of rows raised TypeError
+    model = OaxacaBlinder(endog.tolist(), convert(map(convert, exog)), 3)
+    endow, coef, inter, gap = model.three_fold().params
+    unexp, exp, _ = model.two_fold().params
+    # Stata, see test_oaxaca_results
+    np.testing.assert_allclose(
+        [gap, endow, coef, inter], [158.7504, 321.7482, 75.45371, -238.4515], rtol=1e-6
+    )
+    np.testing.assert_allclose([exp, unexp], [130.8095, 27.94091], rtol=1e-6)
+
+
 class TestOaxacaNoSwap:
     @classmethod
     def setup_class(cls):

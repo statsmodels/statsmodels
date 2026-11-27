@@ -52,6 +52,7 @@ import numpy as np
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.tools import add_constant
+from statsmodels.tools.validation import array_like
 
 
 class OaxacaBlinder:
@@ -138,6 +139,8 @@ class OaxacaBlinder:
         if str(type(exog)).find("pandas") != -1:
             bifurcate = exog.columns.get_loc(bifurcate)
             endog, exog = np.array(endog), np.array(exog)
+        else:
+            exog = array_like(exog, "exog", ndim=2)
 
         self.two_fold_type = None
         self.bifurcate = bifurcate
