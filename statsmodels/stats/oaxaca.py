@@ -227,9 +227,13 @@ class OaxacaBlinder:
 
         Parameters
         ----------
-        decomp_type : int
+        decomp_type : {2, 3}
             The type of decomposition being bootstrapped. Use 2 for the
             two-fold decomposition or 3 for the three-fold decomposition.
+
+            .. versionchanged:: 0.16.0
+
+                Other values raise ValueError. Previously they returned None.
         n : int, optional
             The number of bootstrap iterations to use to calculate the
             standard errors. This defaults to 5000, but is overridden by
@@ -246,6 +250,8 @@ class OaxacaBlinder:
             The bootstrapped standard errors for each effect of the
             requested decomposition.
         """
+        if decomp_type not in (2, 3):
+            raise ValueError(f"decomp_type must be 2 or 3, got {decomp_type!r}")
         if self.submitted_n is not None:
             n = self.submitted_n
         if self.submitted_conf is not None:

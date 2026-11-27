@@ -422,6 +422,14 @@ def test_cotton_weights_follow_swapped_groups(swap):
     np.testing.assert_allclose(gap, sign * 158.750444444, rtol=1e-9)
 
 
+@pytest.mark.parametrize("decomp_type", [1, 4, "2"])
+def test_variance_unknown_decomp_type_raises(decomp_type):
+    # variance ran all bootstrap replications and returned None
+    model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(0))
+    with pytest.raises(ValueError, match="decomp_type must be 2 or 3"):
+        model.variance(decomp_type, n=3)
+
+
 @pytest.mark.slow
 def test_oaxaca_results_summary(capsys):
     # Check the returned summary against the same Stata-verified values
