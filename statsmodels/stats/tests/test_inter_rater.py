@@ -893,6 +893,15 @@ def test_fleiss_kappa_rejects_1d_table():
         fleiss_kappa(np.array([5, 5, 5]))
 
 
+@pytest.mark.parametrize("method", ["fleiss", "randolph"])
+def test_fleiss_kappa_unequal_number_of_ratings(method):
+    # the second subject has 3 ratings, the others 4; this raised an
+    # AssertionError without a message (or passed with python -O)
+    table = [[3, 1], [2, 1], [0, 4]]
+    with pytest.raises(ValueError, match="same number of ratings, got between 3"):
+        fleiss_kappa(table, method=method)
+
+
 # GH 5530, tables in which one rater uses a single category
 one_category_tables = [
     [[60, 29], [0, 0]],

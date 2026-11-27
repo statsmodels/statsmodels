@@ -259,6 +259,14 @@ def fleiss_kappa(table, method="fleiss"):
     kappa : float
         Fleiss's or Randolph's kappa statistic for inter rater agreement.
 
+    Raises
+    ------
+    ValueError
+        If the table is not 2-d, if the subjects do not all have the same
+        number of ratings, or if the method is not known.
+    TypeError
+        If the method is not a string.
+
     Notes
     -----
     No variance or hypothesis tests yet.
@@ -305,7 +313,11 @@ def fleiss_kappa(table, method="fleiss"):
     n_rater = table.sum(1)
     n_rat = n_rater.max()
     # assume fully ranked
-    assert n_total == n_sub * n_rat
+    if np.any(n_rater != n_rat):
+        raise ValueError(
+            "every subject (row of table) must have the same number of "
+            f"ratings, got between {n_rater.min():g} and {n_rat:g}"
+        )
 
     # marginal frequency  of categories
     p_cat = table.sum(0) / n_total
