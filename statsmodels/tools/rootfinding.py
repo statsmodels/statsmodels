@@ -134,6 +134,12 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
        with a RuntimeError, or found the root only if it was on the other
        side.
 
+    .. versionchanged:: 0.16.0
+
+       At most `max_it` expansion steps are taken, and none if `max_it` is
+       0. One more step was taken, and ``iterations_expand`` reported one
+       less than the steps taken when the limit was reached.
+
     """
     # TODO: rtol is missing, what does it do?
     left, right = low, upp  # alias
@@ -218,24 +224,21 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
         sl, su = su, sl
         left, right = right, left
 
+    # n_it counts the expansion steps, at most max_it
     n_it = 0
     if left is None and sl != 0:
         left = sl
-        while func(left, *args) > 0:
+        while n_it < max_it and func(left, *args) > 0:
             # condition is also false if func returns nan
             right = left
             left *= factor
-            if n_it >= max_it:
-                break
             n_it += 1
         # left is now such that func(left) < q
     if right is None and su != 0:
         right = su
-        while func(right, *args) < 0:
+        while n_it < max_it and func(right, *args) < 0:
             left = right
             right *= factor
-            if n_it >= max_it:
-                break
             n_it += 1
         # right is now such that func(right) > q
 

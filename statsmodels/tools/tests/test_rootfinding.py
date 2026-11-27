@@ -173,6 +173,30 @@ def test_brentq_expanding_max_it_nan(kwds):
         brentq_expanding(lambda x: np.nan, max_it=0, **kwds)
 
 
+@pytest.mark.parametrize(
+    "root, max_it, brentq_bounds",
+    [
+        (5000.0, 4, (1000.0, 10000.0)),
+        (-5000.0, 4, (-10000.0, -1000.0)),
+        (5.0, 1, (1.0, 10.0)),
+    ],
+)
+def test_brentq_expanding_max_it(root, max_it, brentq_bounds):
+    # The expansion from -1 or 1 by the factor 10 needs 4 steps to bracket
+    # -5000 or 5000 and one step to bracket 5, and max_it is the largest
+    # number of steps
+    def f(x):
+        return x - root
+
+    found, info = brentq_expanding(f, max_it=max_it, full_output=True)
+    assert_allclose(found, root, rtol=1e-12)
+    assert info.iterations_expand == max_it
+    assert info.brentq_bounds == brentq_bounds
+    # one step less does not bracket the root
+    with pytest.raises(ValueError, match="different signs"):
+        brentq_expanding(f, max_it=max_it - 1)
+
+
 @pytest.mark.parametrize("start_upp", [2, np.int64(2), 2.0])
 def test_brentq_expanding_int_start_no_root(start_upp):
     # The function is increasing and negative everywhere, so the expansion
