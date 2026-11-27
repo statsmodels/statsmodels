@@ -12,6 +12,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy import stats
 
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import WLS
@@ -451,6 +452,23 @@ class TestMetaK1:
         assert_allclose(q, res.QE, atol=1e-10)
         assert_allclose(df, 9 - 1, atol=1e-10)
 
+    def test_pm_maxiter(self):
+        # With maxiter=1 the Paule-Mandel iteration stops after its first
+        # Newton step from tau2 = 0 (DerSimonian and Kacker 2007, appendix 8):
+        # tau2 = (Q - (k - 1)) / sum(w**2 * (y - m)**2) with the fixed effects
+        # weights w = 1 / v and mean m.
+        eff, var_eff = self.eff, self.var_eff
+        w = 1 / var_eff
+        resid_sq = (eff - w @ eff / w.sum()) ** 2
+        tau2_step = (w @ resid_sq - (len(eff) - 1)) / (w**2 @ resid_sq)
+
+        res = combine_effects(eff, var_eff, method_re="pm", maxiter=1)
+        assert_allclose(res.tau2, tau2_step, rtol=1e-13)
+        w_re = 1 / (var_eff + tau2_step)
+        assert_allclose(res.mean_effect_re, w_re @ eff / w_re.sum(), rtol=1e-13)
+        # one step is not yet the converged estimate of metafor
+        assert abs(res.tau2 - results_meta.exk1_metafor.tau2) > 0.1
+
     def test_dl(self):
         res = results_meta.exk1_dl
         eff, var_eff = self.eff, self.var_eff
@@ -729,6 +747,41 @@ def test_combine_effects_dl_metafor(method_re, case):
     # I2 is in percent in metafor
     assert_allclose(res.i2, res_dl.I2 / 100, rtol=1e-12, atol=1e-15)
     assert_allclose(res.h2, res_dl.H2, rtol=1e-12)
+
+
+def test_summary_frame_row_names_and_default_use_t():
+    # use_t=None in summary_frame is the use_t of combine_effects (False),
+    # row_names label the studies; R metafor 5.2.1 values of ex_het6 for the
+    # random and fixed effects rows, see test_combine_effects_dl_metafor.
+    eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+    var = np.array([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+    names = ["Avon", "Bath", "Cork", "Derby", "Ely", "Fife"]
+    res = combine_effects(eff, var, method_re="dl", row_names=names)
+
+    frame = res.summary_frame()
+    assert list(frame.index) == [
+        *names,
+        "fixed effect",
+        "random effect",
+        "fixed effect wls",
+        "random effect wls",
+    ]
+    assert list(frame.columns) == ["eff", "sd_eff", "ci_low", "ci_upp", "w_fe", "w_re"]
+    crit = stats.norm.isf(0.025)
+    assert_allclose(frame.loc[names, "ci_low"], eff - crit * np.sqrt(var), rtol=1e-13)
+    assert_allclose(frame.loc[names, "ci_upp"], eff + crit * np.sqrt(var), rtol=1e-13)
+    res_dl, res_fe = results_meta.ex_het6_dl, results_meta.ex_het6_fe
+    assert_allclose(
+        frame.loc["random effect", ["eff", "sd_eff", "ci_low", "ci_upp"]],
+        [res_dl.b, res_dl.se, res_dl.ci_lb, res_dl.ci_ub],
+        rtol=1e-12,
+    )
+    assert_allclose(
+        frame.loc["fixed effect", ["eff", "sd_eff", "ci_low", "ci_upp"]],
+        [res_fe.b, res_fe.se, res_fe.ci_lb, res_fe.ci_ub],
+        rtol=1e-12,
+    )
+    assert_allclose(frame.loc[names, "w_fe"].sum(), 1, rtol=1e-13)
 
 
 @pytest.mark.parametrize("method_re", ["dl", "chi2", "pm", "iterated"])
