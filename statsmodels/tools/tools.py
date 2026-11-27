@@ -5,7 +5,7 @@ import pandas as pd
 import scipy.linalg
 
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 def asstr2(s):
@@ -114,7 +114,14 @@ def add_constant(data, prepend=True, has_constant="skip"):
     .. versionchanged:: 0.16.0
 
        A bool ndarray is accepted. It raised a TypeError.
+
+       `has_constant` is checked, and is not case-sensitive, for an ndarray
+       as for pandas input. Any value other than 'raise' or 'skip' used to
+       add a constant to an ndarray, as 'add' does.
     """
+    has_constant = string_like(
+        has_constant, "has_constant", options=("raise", "add", "skip")
+    )
     if _is_using_pandas(data, None):
         from statsmodels.tsa.tsatools import add_trend
 

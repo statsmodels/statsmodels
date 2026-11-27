@@ -95,6 +95,38 @@ class TestTools:
             np.column_stack((np.ones(4), x)),
         )
 
+    @pytest.mark.parametrize(
+        "has_constant, expected",
+        [
+            ("Skip", [[2.0]] * 3),
+            ("ADD", [[1.0, 2.0]] * 3),
+            ("Raise", None),
+        ],
+    )
+    def test_add_constant_has_constant_case(self, has_constant, expected):
+        # has_constant is not case-sensitive, as in add_trend, which
+        # add_constant uses for pandas input
+        x = np.full(3, 2.0)
+        for data in (x, pd.Series(x)):
+            if expected is None:
+                with pytest.raises(ValueError, match="constant"):
+                    tools.add_constant(data, has_constant=has_constant)
+            else:
+                out = tools.add_constant(data, has_constant=has_constant)
+                assert_equal(np.asarray(out), np.array(expected))
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            pytest.param(np.full(3, 2.0), id="constant-ndarray"),
+            pytest.param(np.arange(3.0), id="ndarray"),
+            pytest.param(pd.Series(np.arange(3.0)), id="series"),
+        ],
+    )
+    def test_add_constant_has_constant_invalid(self, data):
+        with pytest.raises(ValueError, match="has_constant must be one of"):
+            tools.add_constant(data, has_constant="bad")
+
     def test_add_constant_series(self):
         s = pd.Series([1.0, 2.0, 3.0])
         output = tools.add_constant(s)
