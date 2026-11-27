@@ -20,6 +20,32 @@ class ContrastResults:
 
     The attributes depend on the statistical test and are either based on the
     normal, the t, the F or the chisquare distribution.
+
+    Parameters
+    ----------
+    t : array_like, optional
+        The t statistics of a t test. Used if ``F`` is None.
+    F : float, optional
+        The F statistic of an F test. If it is given, the test is an F test.
+    sd : array_like, optional
+        The standard errors of ``effect``, for t and normal tests.
+    effect : array_like, optional
+        The estimated values of the constraints, for t and normal tests.
+        Confidence intervals and the parameter table are only available if
+        ``effect`` is given.
+    df_denom : float, optional
+        The denominator degrees of freedom of a t or F test, or the degrees
+        of freedom of a chi2 test.
+    df_num : float, optional
+        The numerator degrees of freedom of an F test.
+    alpha : float, optional
+        Not used.
+    **kwds
+        If neither ``F`` nor ``t`` is given, ``statistic`` and
+        ``distribution`` define the test. ``distribution`` is "chi2", with
+        ``df_denom`` degrees of freedom, or "norm", for which ``statistic``
+        is an ndarray. ``dist_args`` holds the shape parameters of the
+        distribution. Other keywords are ignored.
     """
 
     def __init__(
@@ -125,14 +151,15 @@ class ContrastResults:
 
         Parameters
         ----------
-        xname : list[str], optional
-            Default is `c_##` for ## in the number of regressors.
+        xname : list of str, optional
+            Names of the constraints. Default is `c#` for # in the number of
+            constraints.
         alpha : float, optional
             Significance level for the confidence intervals. Default is
             alpha = 0.05 which implies a confidence level of 95%.
         title : str, optional
             Title for the params table. If not None, then this replaces the
-            default title.
+            default title. An empty string gives a table without a title.
 
         Returns
         -------
@@ -190,8 +217,9 @@ class ContrastResults:
 
         Parameters
         ----------
-        xname : list[str], optional
-            Default is `c_##` for ## in the number of regressors.
+        xname : list of str, optional
+            Names of the constraints, used as the index. Default is `c#` for
+            # in the number of constraints.
         alpha : float, optional
             Significance level for the confidence intervals. Default is
             alpha = 0.05 which implies a confidence level of 95%.
@@ -432,7 +460,41 @@ def contrastfromcols(L, D, pseudo=None):
 
 # TODO: this is currently a minimal version, stub
 class WaldTestResults:
-    # for F and chi2 tests of joint hypothesis, mainly for vectorized
+    """
+    Results of several F or chi2 tests of joint hypotheses
+
+    This is a minimal container, returned for example by `wald_test_terms`
+    of model results.
+
+    Parameters
+    ----------
+    statistic : array_like
+        The test statistics. Not used if ``table`` is given.
+    distribution : {"F", "chi2"}
+        The distribution of the test statistics.
+    dist_args : tuple
+        The degrees of freedom, ``(df_constraints,)`` for "chi2" and
+        ``(df_constraints, df_denom)`` for "F". Not used if ``table`` is
+        given.
+    table : DataFrame, optional
+        A table with the columns "statistic", "pvalue", "df_constraint"
+        and, for "F", "df_denom", one row for each test. If it is given,
+        the attributes are taken from it.
+    pvalues : array_like, optional
+        The p-values of the tests. If None, they are computed from
+        ``statistic`` and ``dist_args``. Not used if ``table`` is given.
+
+    Attributes
+    ----------
+    statistic : array_like
+        The test statistics, as given or from ``table``.
+    pvalues : array_like
+        The p-values of the tests, as given, computed or from ``table``.
+    df_constraints : int or ndarray
+        The number of constraints of each test.
+    df_denom : float or ndarray
+        The denominator degrees of freedom, only for "F".
+    """
 
     def __init__(self, statistic, distribution, dist_args, table=None, pvalues=None):
         self.table = table
@@ -480,6 +542,17 @@ class WaldTestResults:
         return col_names
 
     def summary_frame(self):
+        """
+        Return the table of the tests as a pandas DataFrame
+
+        This requires that the instance was created with a ``table``.
+
+        Returns
+        -------
+        DataFrame
+            The table with the columns renamed to `col_names`. It is created
+            once and then reused.
+        """
         # needs to be a method for consistency
         if self.dframe is not None:
             return self.dframe
@@ -506,12 +579,12 @@ def _get_pairs_labels(k_level, level_names):
     ----------
     k_level : int
         Number of levels or categories.
-    level_names : list[str]
+    level_names : sequence of str
         Names of the levels or categories.
 
     Returns
     -------
-    list[str]
+    list of str
         Labels for the pairwise comparisons of the levels.
     """
     idx_pairs_all = np.triu_indices(k_level, 1)
@@ -573,15 +646,19 @@ def t_test_multi(
     ----------
     result : results instance
         Results of an estimated model.
-    contrasts : ndarray
-        Restriction matrix for t_test.
+    contrasts : array_like or str
+        Restriction matrix for t_test, or any other form of the constraints
+        that the ``t_test`` method of ``result`` accepts, for example a string
+        of linear constraints on the parameter names.
     method : str or list of str, optional
         Method for multiple testing p-value correction, default is 'hs'.
+        Each method adds a column with the corrected p-values and a column
+        with the reject decisions, see `multipletests`.
     alpha : float, optional
         Significance level for multiple testing reject decision.
     ci_method : None, optional
         Not used yet, will be for multiplicity corrected confidence intervals.
-    contrast_names : {list[str], None}
+    contrast_names : list of str, optional
         If contrast_names are provided, then they are used in the index of the
         returned dataframe, otherwise some generic default names are created.
 
@@ -619,7 +696,7 @@ class MultiCompResult:
         Restriction matrix of constraints used in the pairwise t_test.
     term : object
         The model_spec term for which pairwise comparisons were computed.
-    contrast_labels : list[str]
+    contrast_labels : list of str
         Labels for the pairwise comparisons of the levels.
     term_encoding_matrix : ndarray
         Contrast matrix for the encoding of the factor as defined by patsy.
@@ -744,14 +821,16 @@ def t_test_pairwise(
         correspond to the main part of the exog names.
     method : str or list of str, optional
         multiple testing p-value correction, default is 'hs',
-        see stats.multipletesting
+        see `multipletests`.
     alpha : float, optional
         significance level for multiple testing reject decision.
-    factor_labels : list[str], optional
-        Labels for the factor levels used for pairwise labels. If not
-        provided, then the labels from the formula's model_spec are used.
+    factor_labels : sequence of str, optional
+        Labels for the factor levels used for pairwise labels, one for each
+        level. If not provided, then the labels from the formula's
+        model_spec are used.
     ignore : bool, optional
-        Turn off some of the exceptions raised by input checks.
+        If True, an interaction term does not raise a ValueError. The
+        comparisons of an interaction term are not checked.
 
     Returns
     -------
@@ -767,8 +846,10 @@ def t_test_pairwise(
 
     Notes
     -----
-    Status: experimental. Currently only checked for treatment coding with
-    and without specified reference level.
+    Status: experimental. The pairwise differences do not depend on the
+    coding of the factor. This is checked for treatment coding with and
+    without specified reference level, and for sum, difference, Helmert and
+    polynomial coding.
 
     Currently there are no multiple testing corrected confidence intervals
     available.
