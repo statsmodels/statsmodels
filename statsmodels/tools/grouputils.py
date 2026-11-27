@@ -529,7 +529,8 @@ def _is_hierarchical(x):
         groups, i.e., its first element is itself list-like. False
         otherwise.
     """
-    item = x[0]
+    # The first item by position: x[0] looks up the label 0 in a Series
+    item = x.iloc[0] if isinstance(x, pd.Series) else x[0]
     # is there a better way to do this?
     if isinstance(item, (list, tuple, np.ndarray, pd.Series, pd.DataFrame)):
         return True

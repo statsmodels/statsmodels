@@ -753,6 +753,22 @@ def test_init_api():
     np.testing.assert_array_equal(grouping.group_names, ["group0", "group1", "group2"])
 
 
+@pytest.mark.parametrize(
+    "index", [None, ["x", "y", "z"], [10, 11, 12]], ids=["range", "str", "int"]
+)
+@pytest.mark.parametrize("hierarchical", [False, True])
+def test_grouping_from_series(index, hierarchical):
+    # The first value was looked up as the label 0, which raised a KeyError
+    # (and with pandas 2 warned for an index of strings) for an index
+    # without that label
+    values = [(3, 1), (1, 1), (3, 2)] if hierarchical else [3, 1, 3]
+    grouping = Grouping(pd.Series(values, index=index))
+    assert grouping.index.tolist() == values
+    assert grouping.nlevels == (2 if hierarchical else 1)
+    grouping.count_categories()
+    assert_equal(grouping.counts, [1, 2])
+
+
 def test_combine_indices():
     # Moved from grouputils __main__ section
     rs = np.random.RandomState(985367)
