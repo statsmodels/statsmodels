@@ -228,17 +228,21 @@ class TableDist:
 
         Returns
         -------
-        ppf : array_like
-            critical values with same shape as prob
+        ppf : ndarray or float
+            critical values with same shape as prob, nan for probabilities
+            outside of the table, that is outside of alpha[0] to alpha[-1]
+
+            .. versionchanged:: 0.16.0
+
+               Probabilities outside of the table give nan instead of raising
+               ValueError.
         """
         prob = np.asarray(prob)
         alpha = self.alpha
         critv = self._critvals(n)
 
         # vectorized
-        cond_ilow = (prob > alpha[0])
-        cond_ihigh = (prob < alpha[-1])
-        cond_interior = np.logical_or(cond_ilow, cond_ihigh)
+        cond_interior = (prob >= alpha[0]) & (prob <= alpha[-1])
 
         # scalar
         if prob.size == 1:
@@ -267,17 +271,23 @@ class TableDist:
 
         Returns
         -------
-        ppf : array_like
+        ppf : ndarray or float
             critical values with same shape as prob, returns nan for arguments
-            that are outside of the table bounds
+            that are outside of the table bounds, that is prob outside of
+            alpha[0] to alpha[-1] or n outside of min(size) to max(size). The
+            asymptotic distribution is not used.
+
+            .. versionchanged:: 0.16.0
+
+               Arguments outside of the table give nan instead of values
+               extrapolated from the table.
         """
         prob = np.asarray(prob)
         alpha = self.alpha
 
         # vectorized
-        cond_ilow = (prob > alpha[0])
-        cond_ihigh = (prob < alpha[-1])
-        cond_interior = np.logical_or(cond_ilow, cond_ihigh)
+        cond_interior = (prob >= alpha[0]) & (prob <= alpha[-1])
+        cond_interior &= self.size[0] <= n <= self.size[-1]
 
         # scalar
         if prob.size == 1:
