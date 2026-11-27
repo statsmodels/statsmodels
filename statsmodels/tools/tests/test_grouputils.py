@@ -1244,6 +1244,16 @@ def test_group_dummy(drop_idx, is_sparse, dtype, kind):
     assert_equal(result, expected)
 
 
+def test_group_dummy_nan():
+    # np.unique gives NaN one group. The dense dummy compared the values, and
+    # since NaN != NaN, the column of that group was all zeros.
+    grp = Group(np.array([1.0, np.nan, 2.0, np.nan]))
+    expected = np.array([[1, 0, 0], [0, 0, 1], [0, 1, 0], [0, 0, 1]])
+    assert_equal(grp.counts(), [1, 1, 2])
+    assert_equal(grp.dummy(), expected)
+    assert_equal(grp.dummy(sparse=True).toarray(), expected)
+
+
 @pytest.mark.parametrize("other_is_group", [False, True])
 def test_group_interaction(other_is_group):
     # interaction passed the Group itself to combine_indices and raised a
