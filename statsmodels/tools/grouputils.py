@@ -61,6 +61,11 @@ def combine_indices(groups, prefix="", sep=".", return_labels=False):
     uni_inv : ndarray
         Integer codes into `uni` that reconstruct the original `groups`
         array, i.e., the group index of each observation.
+
+        .. versionchanged:: 0.16.0
+
+           `uni_inv` has shape ``(nobs,)`` for 2d groups. With numpy 2 it
+           had shape ``(nobs, 1)``.
     uni_idx : ndarray
         Indices of the first occurrence of each unique group in the
         input.
@@ -85,7 +90,9 @@ def combine_indices(groups, prefix="", sep=".", return_labels=False):
         if not groups.flags.c_contiguous:
             groups = np.array(groups, order="C")
 
-        groups_ = groups.view([("", groups.dtype)] * groups.shape[1])
+        # One record per row. The view has shape (nobs, 1); its column is
+        # used so that np.unique returns a 1d inverse
+        groups_ = groups.view([("", groups.dtype)] * groups.shape[1])[:, 0]
     else:
         groups_ = groups
 

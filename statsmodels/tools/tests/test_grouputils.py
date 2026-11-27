@@ -907,8 +907,11 @@ def test_combine_indices_2d_layout(layout):
     rows = [tuple(row) for row in groups.tolist()]
     expected_uni = sorted(set(rows))
     assert_equal(uni, np.array(expected_uni))
-    assert_equal(uni_inv.ravel(), [expected_uni.index(row) for row in rows])
+    # uni_inv had shape (12, 1) with numpy 2
+    assert uni_inv.shape == (12,)
+    assert_equal(uni_inv, [expected_uni.index(row) for row in rows])
     assert_equal(uni_idx, [rows.index(row) for row in expected_uni])
+    assert_equal(uni[uni_inv], groups)
 
 
 @pytest.mark.smoke
@@ -1044,6 +1047,28 @@ def test_group_labels_2d(as_tuple):
     grp.separator = "-"
     grp.prefix = ""
     assert grp.labels() == ["1-1", "2-0", "2-1"]
+
+
+@pytest.mark.parametrize("as_tuple", [True, False])
+def test_group_2d_counts_and_demean(as_tuple):
+    # group_int had shape (nobs, 1) with numpy 2, so that counts,
+    # group_demean and the sparse dummy raised a ValueError
+    first = np.array([2, 1, 2, 1, 2, 1])
+    second = np.array([0, 1, 1, 1, 0, 0])
+    group = (first, second) if as_tuple else pd.DataFrame({"a": first, "b": second})
+    grp = Group(group)
+    rng = np.random.default_rng(20261127)
+    x = pd.Series(rng.standard_normal(6))
+    grouped = x.groupby([first, second])
+    codes = grouped.ngroup().to_numpy()
+    assert_equal(grp.group_int, codes)
+    assert_equal(grp.counts(), grouped.size().to_numpy())
+    demeaned, means = grp.group_demean(x.to_numpy())
+    assert_allclose(means, grouped.mean().to_numpy(), rtol=1e-12)
+    expected = (x - grouped.transform("mean")).to_numpy()
+    assert_allclose(demeaned, expected, rtol=1e-10)
+    expected_dummy = (codes[:, None] == np.arange(4)).astype(np.int8)
+    assert_equal(grp.dummy(sparse=True).toarray(), expected_dummy)
 
 
 @pytest.mark.parametrize(
