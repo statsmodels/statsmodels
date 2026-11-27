@@ -39,8 +39,10 @@ class BrentqExpandingInfo(NamedTuple):
         Starting bounds used for the expansion stage.
     brentq_bounds : tuple
         Bounds passed to ``brentq`` after expansion.
-    increasing : bool
-        Whether the function was treated as monotonically increasing.
+    increasing : bool or None
+        Whether the function was treated as monotonically increasing. It is
+        None if both `low` and `upp` were given and `increasing` was None, in
+        which case the direction is not needed.
     """
 
     root: float
@@ -76,12 +78,14 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
         optional additional arguments for ``func``
     xtol : float, optional
         parameter x tolerance given to brentq
-    start_low : float (positive) or None, optional
-        starting bound for expansion with increasing ``x``. It needs to be
-        positive. If None, then it is set to 1.
-    start_upp : float (negative) or None, optional
-        starting bound for expansion with decreasing ``x``. It needs to be
-        negative. If None, then it is set to -1.
+    start_low : float, optional
+        starting lower bound for the expansion towards smaller ``x``, used if
+        `low` is None. It needs to be negative. If None, then it is set to
+        -1, or to one below the starting upper bound if that is smaller.
+    start_upp : float, optional
+        starting upper bound for the expansion towards larger ``x``, used if
+        `upp` is None. It needs to be positive, and it is raised to
+        ``low + 1`` if that is larger. If None, then it is set to 1.
     increasing : bool or None, optional
         If None, then the function is evaluated at the initial bounds to
         determine whether the function is increasing or not. If increasing is

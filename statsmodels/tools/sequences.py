@@ -146,8 +146,8 @@ def van_der_corput(n_sample, base=2, start_index=0):
 
     Returns
     -------
-    sequence : list (n_samples,)
-        Sequence of Van der Corput.
+    sequence : list of float
+        Sequence of Van der Corput with `n_sample` elements.
 
     """
     sequence = []
