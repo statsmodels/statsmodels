@@ -2062,6 +2062,35 @@ def linear_reset(
     return res.wald_test(r_mat, use_f=use_f, scalar=True)
 
 
+def _check_order_by(order_by, nobs):
+    """
+    Check that order_by holds each position 0, 1, ..., nobs - 1 once
+
+    Parameters
+    ----------
+    order_by : array_like
+        The positions of the observations in the order to use.
+    nobs : int
+        The number of observations.
+
+    Returns
+    -------
+    ndarray
+        order_by as an integer array.
+    """
+    nobs = int(nobs)
+    order_by = array_like(order_by, "order_by", ndim=1, dtype=None)
+    if order_by.shape[0] != nobs or not np.array_equal(
+        np.sort(order_by), np.arange(nobs)
+    ):
+        raise ValueError(
+            "order_by must contain each position 0, 1, ..., nobs - 1 "
+            f"(nobs={nobs}) exactly once, a permutation such as np.argsort(x) "
+            "that orders the observations by x."
+        )
+    return order_by.astype(np.intp)
+
+
 def linear_harvey_collier(res, order_by=None, skip=None):
     """
     Harvey Collier test for linearity
@@ -2074,8 +2103,15 @@ def linear_harvey_collier(res, order_by=None, skip=None):
         A results instance from a linear regression.
     order_by : array_like, default None
         Integer array specifying the order of the residuals. If not provided,
-        the order of the residuals is not changed. If provided, must have
-        the same number of observations as the endogenous variable.
+        the order of the residuals is not changed. If provided, it holds the
+        position of each observation in the order to use, a permutation of
+        0, 1, ..., nobs - 1 such as ``np.argsort(x)`` to order by ``x``.
+
+        .. versionchanged:: 0.16.0
+
+           An array that is not such a permutation raises a ValueError.
+           Non-integer values used to be truncated and repeated positions
+           used to repeat observations.
     skip : int, default None
         The number of observations to use for initial OLS, if None then skip is
         set equal to the number of regressors (columns in exog).
@@ -2123,11 +2159,18 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
         A results instance from a linear regression.
     frac : float, default 0.5
         The fraction of the data to include in the center model.
-    order_by : {ndarray, str, list[str]}, optional
-        If an ndarray, the values in the array are used to sort the
-        observations. If a string or a list of strings, these are interpreted
-        as column name(s) which are then used to lexicographically sort the
-        data.
+    order_by : ndarray, str or list of str, optional
+        If an ndarray, it holds the position of each observation in the order
+        to use, a permutation of 0, 1, ..., nobs - 1 such as ``np.argsort(x)``
+        to order by ``x``. If a string or a list of strings, these are
+        interpreted as column name(s) which are then used to
+        lexicographically sort the data.
+
+        .. versionchanged:: 0.16.0
+
+           An ndarray that is not such a permutation raises a ValueError.
+           Non-integer values used to be truncated and repeated positions
+           used to repeat observations.
     use_distance : bool, default False
         Flag indicating whether the data should be ordered by the Mahalanobis
         distance to the exog centroid (the multivariate mean). This makes the
@@ -2205,7 +2248,7 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
         raise ValueError("order_by and use_distance cannot be simultaneously used.")
     if order_by is not None:
         if isinstance(order_by, np.ndarray):
-            order_by = array_like(order_by, "order_by", ndim=1, dtype="int")
+            order_by = _check_order_by(order_by, nobs)
         else:
             if isinstance(order_by, str):
                 order_by = [order_by]
@@ -2441,8 +2484,15 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
         used for confidence interval in cusum graph.
     order_by : array_like, default None
         Integer array specifying the order of the residuals. If not provided,
-        the order of the residuals is not changed. If provided, must have
-        the same number of observations as the endogenous variable.
+        the order of the residuals is not changed. If provided, it holds the
+        position of each observation in the order to use, a permutation of
+        0, 1, ..., nobs - 1 such as ``np.argsort(x)`` to order by ``x``.
+
+        .. versionchanged:: 0.16.0
+
+           An array that is not such a permutation raises a ValueError.
+           Non-integer values used to be truncated and repeated positions
+           used to repeat observations.
 
     Returns
     -------
@@ -2491,11 +2541,9 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
         raise TypeError("res a regression results instance")
     y = res.model.endog
     x = res.model.exog
-    order_by = array_like(
-        order_by, "order_by", dtype="int", optional=True, ndim=1, shape=(y.shape[0],)
-    )
     # intialize with skip observations
     if order_by is not None:
+        order_by = _check_order_by(order_by, y.shape[0])
         x = x[order_by]
         y = y[order_by]
 

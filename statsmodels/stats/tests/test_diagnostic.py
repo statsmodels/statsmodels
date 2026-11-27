@@ -2652,6 +2652,47 @@ def test_rainbow_weighted_r_reference(case, sort, f_stat, f_pvalue):
     assert_allclose(pvalue, f_pvalue, rtol=1e-12)
 
 
+ORDER_BY_TESTS = {
+    "rainbow": lambda res, order_by: smsdia.linear_rainbow(res, order_by=order_by),
+    "recursive": lambda res, order_by: smsdia.recursive_olsresiduals(
+        res, order_by=order_by
+    )[0],
+    "harvey_collier": lambda res, order_by: smsdia.linear_harvey_collier(
+        res, order_by=order_by
+    ),
+}
+
+
+@pytest.mark.parametrize("test", list(ORDER_BY_TESTS))
+@pytest.mark.parametrize("kind", ["values", "repeated", "short", "float"])
+def test_order_by_not_a_permutation(test, kind):
+    # An order_by array is used to index the observations. Values of a
+    # regressor (as raintest and harvtest of R take them) were truncated to
+    # integers, and repeated positions repeated observations, both without an
+    # error.
+    rs = np.random.default_rng(38342095)
+    nobs = 60
+    x = add_constant(rs.standard_normal((nobs, 2)))
+    y = x.sum(1) + 0.3 * x[:, 1] ** 2 + rs.standard_normal(nobs)
+    res = OLS(y, x).fit()
+    order = np.argsort(x[:, 1])
+    invalid = {
+        "values": 3 * x[:, 1],
+        "repeated": np.r_[order[:-1], order[0]],
+        "short": order[:-1],
+        "float": order + 0.5,
+    }
+    func = ORDER_BY_TESTS[test]
+    with pytest.raises(ValueError, match="order_by must contain each position"):
+        func(res, invalid[kind])
+
+    # a permutation, also as floats, is the same as reordering the data
+    res_sorted = OLS(y[order], x[order]).fit()
+    expected = func(res_sorted, None)
+    for order_by in [order, order.astype(float)]:
+        assert_allclose(func(res, order_by), expected, rtol=1e-12)
+
+
 def _recursive_residuals_reference(y, x, skip):
     """
     Reference transcription of the recursion in recursive_olsresiduals.
