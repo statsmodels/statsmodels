@@ -170,6 +170,33 @@ class TestDistDependenceMeasures:
         assert_almost_equal(stats.dvar_y, 4.7199304, 4)
         assert_almost_equal(stats.S, 49.880200, 4)
 
+    @pytest.mark.parametrize("form", ["list", "tuple", "frame"])
+    def test_statistics_distance_matrices(self, form):
+        # x_dist and y_dist are array_like, but a list has no mean method
+        # and DataFrame.mean has no keepdims
+        import pandas as pd
+
+        x = np.array(range(1, 21), dtype=float)
+        y = x + np.log(x)
+        a = np.abs(x[:, None] - x[None, :])
+        b = np.abs(y[:, None] - y[None, :])
+        if form == "list":
+            a, b = a.tolist(), b.tolist()
+        elif form == "tuple":
+            a, b = tuple(map(tuple, a)), tuple(map(tuple, b))
+        else:
+            a, b = pd.DataFrame(a), pd.DataFrame(b)
+
+        stats = ddm.distance_statistics(x, y, x_dist=a, y_dist=b)
+
+        # R energy values, as in test_statistics_for_1d_input
+        assert_almost_equal(stats.test_statistic, 398.94623, 5)
+        assert_almost_equal(stats.distance_correlation, 0.9996107, 4)
+        assert_almost_equal(stats.distance_covariance, 4.4662414, 4)
+        assert_almost_equal(stats.dvar_x, 4.2294799, 4)
+        assert_almost_equal(stats.dvar_y, 4.7199304, 4)
+        assert_almost_equal(stats.S, 49.880200, 4)
+
     def test_results_on_the_iris_dataset(self):
         """
         R code example from the `energy` package documentation for
