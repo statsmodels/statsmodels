@@ -174,6 +174,22 @@ def test_mediation_fit_rng_types(method, rng):
     assert np.all(np.isfinite(np.asarray(summ)))
 
 
+@pytest.mark.parametrize(
+    "method, full",
+    [("para", "parametric"), ("param", "parametric"), ("boot", "bootstrap")],
+)
+def test_mediation_fit_method_abbreviation(method, full):
+    # "para" passed the check for the parametric method and fitted the initial
+    # models, but the replications compared the name with "parametric" and
+    # ran the bootstrap.
+    med_obj = _make_mediation_example(np.random.RandomState(7120))
+    res = med_obj.fit(method=method, n_rep=10, rng=11)
+    res_full = med_obj.fit(method=full, n_rep=10, rng=11)
+    for t in 0, 1:
+        assert_allclose(res.indirect_effects[t], res_full.indirect_effects[t], rtol=1e-13)
+        assert_allclose(res.direct_effects[t], res_full.direct_effects[t], rtol=1e-13)
+
+
 def test_mediation_boot_rng_reproducible_and_varies():
     # An int/array seed should behave like check_random_state everywhere
     # else in statsmodels: reproducible across calls, and each of the

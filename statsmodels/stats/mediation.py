@@ -328,7 +328,13 @@ class Mediation:
         Parameters
         ----------
         method : str, optional
-            Either 'parametric' or 'bootstrap'.
+            Either 'parametric' or 'bootstrap'. Abbreviations starting with
+            'para' or 'boot' are accepted.
+
+            .. versionchanged:: 0.16.0
+
+                An abbreviation of 'parametric' such as 'para' used the
+                bootstrap.
         n_rep : int, optional
             The number of simulation replications.
         rng : int, array_like of int, numpy.random.Generator, numpy.random.RandomState, optional
@@ -346,7 +352,8 @@ class Mediation:
 
         rng = check_random_state(rng)
 
-        if method.startswith("para"):
+        parametric = method.startswith("para")
+        if parametric:
             # Initial fit to unperturbed data.
             outcome_result = self._fit_model(
                 self.outcome_model, self._outcome_fit_kwargs, rng
@@ -362,7 +369,7 @@ class Mediation:
 
         for _ in range(n_rep):
 
-            if method == "parametric":
+            if parametric:
                 # Realization of outcome model parameters from sampling distribution
                 outcome_params = self._simulate_params(outcome_result, rng)
 
