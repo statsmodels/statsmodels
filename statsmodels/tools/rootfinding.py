@@ -120,6 +120,13 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
     directly specifying ``increasing`` can make it possible to move the
     expansion in the right direction.
 
+    .. versionchanged:: 0.16.0
+
+       If the function is NaN at the upper starting bound, the points tried
+       to find the direction are inside the starting interval, as for the
+       lower bound. They were above it, so a function that is only defined
+       below a point of the starting interval raised a ValueError.
+
     """
     # TODO: rtol is missing, what does it do?
     left, right = low, upp  # alias
@@ -186,8 +193,9 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
                                  "\nspecify increasing or change starting "
                                  "bounds")
         if np.isnan(f_upp):
+            # inside the starting interval, as for the lower bound
             for fraction in [0.25, 0.5, 0.75]:
-                su_ = su + fraction * delta
+                su_ = su - fraction * delta
                 f_upp = func(su_, *args)
                 if not np.isnan(f_upp):
                     break

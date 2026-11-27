@@ -142,6 +142,17 @@ def test_brentq_expanding_nan_at_start_upp():
     assert info.increasing
 
 
+def test_brentq_expanding_nan_above_start_interval():
+    # The function is only defined up to 0.6, inside the starting interval,
+    # so the direction comes from a point below the upper start bound 1
+    def f(x):
+        return np.nan if x > 0.6 else x + 5.0
+
+    root, info = brentq_expanding(f, full_output=True)
+    assert_allclose(root, -5.0, rtol=1e-12)
+    assert info.increasing
+
+
 def test_brentq_expanding_nan_upp_no_direction():
     # Only the lower start bound has a value, so the direction is unknown
     def f(x):
