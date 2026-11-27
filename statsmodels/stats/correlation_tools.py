@@ -20,7 +20,7 @@ from statsmodels.tools.sm_exceptions import (
     iteration_limit_doc,
 )
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import bool_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, string_like
 
 
 def clip_evals(x, value=0):  # threshold=0, value=0):
@@ -1071,7 +1071,7 @@ class MultivariateKernel:
             A vector of non-negative bandwidth values.
         """
 
-        self.bw = bw
+        self.bw = array_like(bw, "bw", dtype=None)
         self._setup()
 
     def _setup(self):

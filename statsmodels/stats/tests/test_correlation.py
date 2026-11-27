@@ -122,3 +122,21 @@ def test_kernel_covariance():
         assert_allclose(cv(0, 1), 0.5 * np.eye(p), atol=0.1, rtol=0.01)
         assert_allclose(cv(0, 2), 0.25 * np.eye(p), atol=0.1, rtol=0.01)
         assert_allclose(cv(1, 2), 0.5 * np.eye(p), atol=0.1, rtol=0.01)
+
+
+def test_kernel_bandwidth_sequence():
+    # set_bandwidth, and kernel_covariance with a bw that is not a scalar,
+    # accept a list or tuple of bandwidths, not only an ndarray
+    loc = np.arange(5.0)[:, None]
+    expected = np.exp(-((0.5 - loc[:, 0]) ** 2) / (2 * 0.8**2)) / 0.8
+    rng = np.random.default_rng(4416)
+    exog = rng.standard_normal((15, 2))
+    loc3 = np.tile(np.arange(5.0), 3)
+    groups = np.repeat([0, 1, 2], 5)
+    cv_ref = kernel_covariance(exog, loc3, groups, bw=np.array([0.8]))
+    for bw in ([0.8], (0.8,), np.array([0.8])):
+        kernel = GaussianMultivariateKernel()
+        kernel.set_bandwidth(bw)
+        assert_allclose(kernel.call(0.5, loc), expected, rtol=1e-12)
+        cv = kernel_covariance(exog, loc3, groups, bw=bw)
+        assert_allclose(cv(0.5, 2.0), cv_ref(0.5, 2.0), rtol=1e-12)
