@@ -20,6 +20,63 @@ import statsmodels.stats._diagnostic_other as diao
 from statsmodels.stats._diagnostic_other import CMTNewey, CMTTauchen
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "1d",
+        "list-1d",
+        "series",
+        "dataframe",
+        "mean_deriv-1d",
+        "mean_deriv-list",
+        "mean_deriv-series",
+        "both-1d",
+    ],
+)
+def test_lm_test_glm_exog_extra_1d(case):
+    # A 1-dim exog_extra is one variable, as a 2-dim column. It was broadcast
+    # against the derivative of the mean to an (nobs, nobs) array and gave a
+    # wrong statistic, and a Series raised ValueError. A 1-dim or list
+    # mean_deriv without exog_extra raised IndexError or AttributeError.
+    import pandas as pd
+
+    from statsmodels.genmod import families
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    rng = np.random.default_rng(702163)
+    nobs = 100
+    exog = np.column_stack((np.ones(nobs), rng.standard_normal(nobs)))
+    z = rng.standard_normal((nobs, 2))
+    endog = rng.poisson(np.exp(0.2 + 0.3 * exog[:, 1]))
+    res = GLM(endog, exog, family=families.Poisson()).fit()
+    # derivative of the mean exp(linpred + z0 * b) with respect to b at b = 0
+    mean_deriv = res.fittedvalues * z[:, 0]
+    exog_extra, deriv = {
+        "1d": (z[:, 0], None),
+        "list-1d": (z[:, 0].tolist(), None),
+        "series": (pd.Series(z[:, 0]), None),
+        "dataframe": (pd.DataFrame({"z0": z[:, 0]}), None),
+        "mean_deriv-1d": (None, mean_deriv),
+        "mean_deriv-list": (None, mean_deriv.tolist()),
+        "mean_deriv-series": (None, pd.Series(mean_deriv)),
+        "both-1d": (z[:, 1], mean_deriv),
+    }[case]
+    # the same variables as 2-dim exog_extra, in the order in which they are
+    # stacked
+    columns = [1, 0] if case == "both-1d" else [0]
+    k_extra = len(columns)
+    tres = diao.lm_test_glm(res, exog_extra, mean_deriv=deriv)
+    tres_column = diao.lm_test_glm(res, z[:, columns])
+    attrs = ["c1", "pval1", "c2", "pval2", "c3", "pval3"]
+    actual = [getattr(tres, attr) for attr in attrs]
+    expected = [getattr(tres_column, attr) for attr in attrs]
+    assert_allclose(actual, expected, rtol=1e-10)
+    # the nonrobust version is the score test of the Poisson model
+    score_test = res.score_test(exog_extra=z[:, :k_extra])
+    assert_allclose(tres.c1, score_test.statistic, rtol=1e-10)
+    assert_allclose(tres.pval1, score_test.pvalue, rtol=1e-10)
+
+
 class CheckCMT:
 
     def test_score(self):

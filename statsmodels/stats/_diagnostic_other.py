@@ -155,7 +155,7 @@ from scipy import stats
 
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 class ResultsGeneric:
@@ -247,11 +247,18 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
            NotImplementedError. The weights were ignored, so that the
            statistics were wrong.
     exog_extra : array_like or None
-        additional exogenous variables for variable addition test
+        additional exogenous variables for variable addition test, 2-D
+        (nobs, k_extra) or 1-D for a single variable.
         This can be set to None if mean_deriv is provided.
+
+        .. versionchanged:: 0.16.0
+
+           A 1-D `exog_extra` is a single variable. It was broadcast to an
+           (nobs, nobs) array and gave a wrong statistic.
     mean_deriv : None or array_like, optional
         Extra moment condition that correspond to the partial derivative of
-        a mean function with respect to some parameters.
+        a mean function with respect to some parameters, 2-D
+        (nobs, k_extra) or 1-D for a single parameter.
 
     Returns
     -------
@@ -304,7 +311,9 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     var_func = mod.family.variance
 
     x = result.model.exog
-    x2 = exog_extra
+    # a 1-dim exog_extra or mean_deriv is a single column
+    x2 = array_like(exog_extra, "exog_extra", ndim=2, optional=True)
+    mean_deriv = array_like(mean_deriv, "mean_deriv", ndim=2, optional=True)
 
     # test omitted
     try:
