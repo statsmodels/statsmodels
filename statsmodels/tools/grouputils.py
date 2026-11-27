@@ -715,17 +715,30 @@ class Grouping:
         Parameters
         ----------
         index : index-like, optional
-            The new index to use.
+            The new index to use. Defaults to the current index.
         names : list or str, optional
             The names to use for the groups. Defaults to the current
             `group_names` if not provided.
+
+        Notes
+        -----
+        The cached `slices`, `counts` and sparse dummies are reset.
+
+        .. versionchanged:: 0.16.0
+
+           `reindex` replaces the index. It built a new Grouping and
+           discarded it, so the index did not change.
         """
         # NOTE: this is not of much use if the rest of the data does not change
-        # This needs to reset cache
+        if index is None:
+            index = self.index
         if names is None:
-            names = self.group_names
-        # Does nothing ??
-        Grouping(index, names)
+            names = list(self.group_names)
+            if len(names) == 1:
+                # An Index built from an array takes one name, not a list
+                names = names[0]
+        # Initialize again, which also resets the cached attributes
+        self.__init__(index, names)
 
     def get_slices(self, level=0):
         """
