@@ -138,6 +138,12 @@ def group_sums(x, group, use_bincount=True):
         The bincount path expects non-negative, reasonably consecutive codes
         and may re-label via ``pd.factorize`` when ``max(group)`` is large.
 
+        .. versionchanged:: 0.16.0
+
+           The re-labelled groups are in sorted order, as with
+           ``use_bincount=False``. They were in the order in which they
+           first occur.
+
     Returns
     -------
     ndarray
@@ -161,9 +167,10 @@ def group_sums(x, group, use_bincount=True):
 
     if use_bincount:
 
-        # re-label groups or bincount takes too much memory
+        # re-label groups or bincount takes too much memory; sorted, so that
+        # the rows are in the order of the labels
         if np.max(group) > 2 * x.shape[0]:
-            group = pd.factorize(group)[0]
+            group = pd.factorize(group, sort=True)[0]
 
         # column-wise bincount yields (n_features, n_groups); transpose
         return np.array(

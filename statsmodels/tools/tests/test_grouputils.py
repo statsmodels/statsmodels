@@ -1087,11 +1087,17 @@ def test_group_sums_values(shape, use_bincount):
     assert_allclose(result, expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "group",
+    [[100, 100, 300, 300, 300, 700], [700, 100, 300, 100, 300, 300]],
+    ids=["sorted", "unsorted"],
+)
 @pytest.mark.parametrize("use_bincount", [True, False])
-def test_group_sums_large_labels(use_bincount):
+def test_group_sums_large_labels(use_bincount, group):
     # max(group) > 2 * nobs, so the bincount path relabels the groups instead
-    # of returning 701 rows. The labels first appear in sorted order.
-    group = np.array([100, 100, 300, 300, 300, 700])
+    # of returning 701 rows. The rows follow the sorted labels; the bincount
+    # path put them in the order in which the labels first occur.
+    group = np.array(group)
     x = np.arange(1.0, 13.0).reshape(6, 2)
     result = group_sums(x, group, use_bincount=use_bincount)
     expected = pd.DataFrame(x).groupby(group).sum().to_numpy()
