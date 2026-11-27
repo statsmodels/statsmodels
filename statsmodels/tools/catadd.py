@@ -27,15 +27,24 @@ def add_indep(x, varnames, dtype=None):
 
     Notes
     -----
-    `x` is either iterable (list, tuple) or instance of ndarray or a
-    subclass of it.  If `x` is an ndarray, then each column is assumed to
-    represent a variable with observations in rows.
+    `x` is either a list or tuple of candidate columns, or it is converted
+    to an array, for example from a DataFrame. If the array is
+    2-dimensional, then each column is assumed to represent a variable with
+    observations in rows.
 
+    .. versionchanged:: 0.16.0
+
+       A DataFrame and other array_like input that is not a list or tuple
+       is converted to an array. A DataFrame was iterated, which gives its
+       column labels instead of its columns, so the result was wrong for
+       integer labels and other labels raised a KeyError.
     """
     # TODO: this needs tests for subclasses
 
-    if isinstance(x, np.ndarray) and x.ndim == 2:
-        x = x.T
+    if not isinstance(x, (list, tuple)):
+        x = np.asarray(x)
+        if x.ndim == 2:
+            x = x.T
 
     nvars_orig = len(x)
     nobs = len(x[0])

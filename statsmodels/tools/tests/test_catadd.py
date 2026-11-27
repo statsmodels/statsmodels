@@ -1,5 +1,6 @@
 import numpy as np
 from numpy.testing import assert_equal
+import pandas as pd
 import pytest
 from scipy import linalg
 
@@ -21,10 +22,17 @@ def _candidates():
 
 @pytest.mark.parametrize(
     "convert",
-    [lambda x: x, lambda x: list(x.T), lambda x: tuple(x.T)],
-    ids=["ndarray", "list", "tuple"],
+    [
+        lambda x: x,
+        lambda x: list(x.T),
+        lambda x: tuple(x.T),
+        pd.DataFrame,
+        lambda x: pd.DataFrame(x, columns=list("abcdef")),
+    ],
+    ids=["ndarray", "list", "tuple", "DataFrame", "DataFrame_labels"],
 )
 def test_add_indep(convert):
+    # A DataFrame has the variables in columns, as a 2-d ndarray
     x, varnames, expected = _candidates()
     xo, vo = add_indep(convert(x), varnames)
 
