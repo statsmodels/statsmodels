@@ -1715,6 +1715,8 @@ def ztest(
     )
     if not np.all(np.greater_equal(ddof, 0)):
         raise ValueError(f"ddof must be non-negative, got {ddof}")
+    # a list ddof cannot be subtracted from nobs
+    ddof = np.asarray(ddof)
 
     x1 = np.asarray(x1)
     nobs1 = x1.shape[0]
@@ -1807,6 +1809,8 @@ def zconfint(
     _ = string_like(usevar, "usevar", options=("pooled",), lower=False)
     if not np.all(np.greater_equal(ddof, 0)):
         raise ValueError(f"ddof must be non-negative, got {ddof}")
+    # a list ddof cannot be subtracted from nobs
+    ddof = np.asarray(ddof)
 
     x1 = np.asarray(x1)
     nobs1 = x1.shape[0]

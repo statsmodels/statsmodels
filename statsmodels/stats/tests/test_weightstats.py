@@ -1300,6 +1300,37 @@ def test_quantile_probs_out_of_range():
     assert np.isfinite(q).all()
 
 
+@pytest.mark.parametrize("container", [list, tuple, np.array])
+def test_ztest_zconfint_ddof_array_like(container):
+    # ddof is array_like with one value per column, a list or tuple raised
+    # TypeError in nobs - ddof
+    rng = np.random.default_rng(4290315)
+    x1 = rng.standard_normal((20, 3))
+    x2 = rng.standard_normal((15, 3)) + 0.3
+    ddof = container([1.0, 0.0, 2.5])
+
+    # one sample: z = mean / sqrt(sum of squares / (nobs * (nobs - ddof)))
+    ss = ((x1 - x1.mean(0)) ** 2).sum(0)
+    zstat = x1.mean(0) / np.sqrt(ss / (20 * (20 - np.array([1.0, 0.0, 2.5]))))
+    assert_allclose(ztest(x1, ddof=ddof)[0], zstat, rtol=1e-13)
+
+    # each column with its own scalar ddof
+    res = {
+        usevar: ztest(x1, x2, value=0.1, ddof=ddof, usevar=usevar)
+        for usevar in ["pooled", "unequal"]
+    }
+    ci = zconfint(x1, x2, ddof=ddof)
+    ci1 = zconfint(x1, ddof=ddof)
+    for j, ddof_j in enumerate([1.0, 0.0, 2.5]):
+        for usevar in ["pooled", "unequal"]:
+            res_j = ztest(x1[:, j], x2[:, j], value=0.1, ddof=ddof_j, usevar=usevar)
+            assert_allclose(np.array(res[usevar])[:, j], res_j, rtol=1e-13)
+        ci_j = zconfint(x1[:, j], x2[:, j], ddof=ddof_j)
+        assert_allclose(np.array(ci)[:, j], ci_j, rtol=1e-13)
+        ci1_j = zconfint(x1[:, j], ddof=ddof_j)
+        assert_allclose(np.array(ci1)[:, j], ci1_j, rtol=1e-13)
+
+
 def test_ztest_zconfint_negative_ddof_raises():
     # a negative ddof previously inflated the denominator (nobs - ddof) and
     # silently shrank the estimated variance
