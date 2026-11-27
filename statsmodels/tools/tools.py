@@ -33,7 +33,7 @@ def asstr2(s):
 
 def drop_missing(y, x=None, axis=1):
     """
-    Return views on the arrays y and x where missing observations are dropped
+    Return copies of y and x without the observations that have missing values
 
     Parameters
     ----------
@@ -101,9 +101,10 @@ def add_constant(data, prepend=True, has_constant="skip"):
 
     Returns
     -------
-    array_like
+    ndarray or DataFrame
         The original values with a constant (column of ones) as the first or
-        last column. Returned value type depends on input type.
+        last column. A DataFrame if `data` is a Series or DataFrame,
+        otherwise a 2-dimensional ndarray.
 
     Notes
     -----
@@ -300,7 +301,7 @@ def fullrank(x, r=None):
 
     Parameters
     ----------
-    x : ndarray
+    x : array_like
         The array to adjust, 2d.
     r : int, optional
         The rank of x. If not provided, determined by `np.linalg.matrix_rank`.
@@ -308,7 +309,8 @@ def fullrank(x, r=None):
     Returns
     -------
     ndarray
-        The array adjusted to have full rank.
+        The array adjusted to have full rank: the `r` left singular vectors
+        of `x` with the largest singular values, as orthonormal columns.
 
     Notes
     -----
@@ -336,7 +338,7 @@ def unsqueeze(data, axis, oldshape):
         The data to unsqueeze.
     axis : int
         The axis to unsqueeze.
-    oldshape : tuple[int]
+    oldshape : tuple of int
         The original shape before the squeeze or reduce operation.
 
     Returns

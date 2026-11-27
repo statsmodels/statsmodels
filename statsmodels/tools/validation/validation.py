@@ -773,11 +773,11 @@ def string_like(
         Variable name for exceptions.
     optional : bool, optional
         Flag indicating whether None is allowed.
-    options : tuple[str], optional
+    options : sequence of str, optional
         Allowed values for input parameter `value`.
     lower : bool, optional
         Convert all case-based characters in `value` into lowercase.
-    deprecated : dict[str, str], optional
+    deprecated : dict of str to str, optional
         Mapping from a deprecated, undocumented spelling of an option to
         the documented value in `options` it stands for. A `value`
         matching one of these deprecated spellings is still accepted and
