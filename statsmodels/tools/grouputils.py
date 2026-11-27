@@ -75,6 +75,12 @@ def combine_indices(groups, prefix="", sep=".", return_labels=False):
     label : list of str
         String label for each unique group in `uni`. Only returned if
         ``return_labels`` is True.
+
+        .. versionchanged:: 0.16.0
+
+           The label of a 1d group is `prefix` followed by its value. It
+           raised a TypeError, or, for strings of equal length, joined the
+           characters of each value with `sep`.
     """
     if isinstance(groups, tuple):
         groups = np.column_stack(groups)
@@ -102,7 +108,10 @@ def combine_indices(groups, prefix="", sep=".", return_labels=False):
         uni = uni.view(dt).reshape(-1, ncols)
 
     if return_labels:
-        label = [(prefix + sep.join(["%s"] * len(uni[0]))) % tuple(ii) for ii in uni]
+        if is2d:
+            label = [(prefix + sep.join(["%s"] * ncols)) % tuple(ii) for ii in uni]
+        else:
+            label = [prefix + f"{ii}" for ii in uni]
         return uni_inv, uni_idx, uni, label
     else:
         return uni_inv, uni_idx, uni

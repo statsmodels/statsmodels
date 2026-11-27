@@ -914,6 +914,25 @@ def test_combine_indices_2d_layout(layout):
     assert_equal(uni[uni_inv], groups)
 
 
+@pytest.mark.parametrize(
+    "groups, expected",
+    [
+        ([3, 1, 3, 2], ["g=1", "g=2", "g=3"]),
+        (["aa", "bb", "aa"], ["g=aa", "g=bb"]),
+        (["red", "blue", "red"], ["g=blue", "g=red"]),
+    ],
+    ids=["int", "str-equal-length", "str"],
+)
+def test_combine_indices_labels_1d(groups, expected):
+    # Labels of 1d groups raised a TypeError or, for strings of equal
+    # length, were the characters joined by sep ("g=a.a")
+    uni_inv, uni_idx, uni, label = combine_indices(
+        groups, prefix="g=", return_labels=True
+    )
+    assert label == expected
+    assert_equal(np.asarray(groups), uni[uni_inv])
+
+
 @pytest.mark.smoke
 def test_group_sums():
     # Moved from grouputils __main__ section
