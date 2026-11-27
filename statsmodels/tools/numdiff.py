@@ -131,7 +131,7 @@ def _get_epsilon(x, s, epsilon, n):
     elif np.isscalar(epsilon):
         h = np.empty(n)
         h.fill(epsilon)
-    else:  # pragma : no cover
+    else:
         h = np.asarray(epsilon)
         if h.shape != np.shape(x):
             raise ValueError("If h is not a scalar it must have the same shape as x.")
