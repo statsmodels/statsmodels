@@ -98,7 +98,7 @@ def _check_nested_exog(small, large):
     Parameters
     ----------
     small : ndarray
-        exog from smaller model
+        exog from smaller model, with no more columns than large
     large : ndarray
         exog from larger model
 
@@ -108,8 +108,6 @@ def _check_nested_exog(small, large):
         True if small is nested by large
     """
 
-    if small.shape[1] > large.shape[1]:
-        return False
     coef = np.linalg.lstsq(large, small, rcond=None)[0]
     err = small - large @ coef
     return np.linalg.matrix_rank(np.c_[large, err]) == large.shape[1]

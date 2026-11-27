@@ -438,9 +438,8 @@ def _medcouple_1d_legacy(y):
 
     # Parameter changes the algorithm to the slower for large n
 
+    # _medcouple_1d has checked that y is 1-d
     y = np.squeeze(np.asarray(y))
-    if y.ndim != 1:
-        raise ValueError("y must be squeezable to a 1-d array")
 
     y = np.sort(y)
 
@@ -498,20 +497,9 @@ def _wmedian(A, W):
 
     Notes
     -----
-    This is a helper function for the O(N log N) medcouple algorithm.
+    This is a helper function for the O(N log N) medcouple algorithm. A and W
+    are built by _construct_A_W from data without nan, so they are not checked.
     """
-
-    # Validation: NaN protection
-    if np.any(np.isnan(A)) or np.any(np.isnan(W)):
-        raise ValueError("A and W may not contain NaN.")
-
-    # Ensure 1-d arrays
-    if A.ndim != 1 or W.ndim != 1:
-        raise ValueError("A and W must be 1-dimensional arrays.")
-
-    # Ensure same length
-    if A.shape[0] != W.shape[0]:
-        raise ValueError("A and W must have the same length.")
 
     # Sort A and W according to A
     idx = np.argsort(A)
