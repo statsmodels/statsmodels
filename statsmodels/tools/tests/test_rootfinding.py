@@ -226,9 +226,12 @@ def test_brentq_expanding_start_low(sign, start_bounds, brentq_bounds):
     [
         ({"start_upp": -1.0}, "start_upp needs to be positive"),
         ({"start_low": 1.0}, "start_low needs to be negative"),
+        ({"start_upp": 0.0}, "start_upp needs to be positive"),
+        ({"start_low": 0.0}, "start_low needs to be negative"),
     ],
-    ids=["start_upp", "start_low"],
+    ids=["start_upp", "start_low", "start_upp_zero", "start_low_zero"],
 )
 def test_brentq_expanding_start_bound_sign(kwds, match):
+    # The expansion multiplies the start bound, so it cannot move a zero
     with pytest.raises(ValueError, match=match):
         brentq_expanding(func, args=(5,), **kwds)

@@ -127,6 +127,13 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
        lower bound. They were above it, so a function that is only defined
        below a point of the starting interval raised a ValueError.
 
+    .. versionchanged:: 0.16.0
+
+       ``start_low=0`` and ``start_upp=0`` raise a ValueError. Zero passed
+       the check, but the expansion cannot move it, so ``brentq`` failed
+       with a RuntimeError, or found the root only if it was on the other
+       side.
+
     """
     # TODO: rtol is missing, what does it do?
     left, right = low, upp  # alias
@@ -135,7 +142,7 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
     if upp is not None:
         su = upp
     elif start_upp is not None:
-        if start_upp < 0:
+        if start_upp <= 0:
             raise ValueError("start_upp needs to be positive")
         su = start_upp
     else:
@@ -144,7 +151,7 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
     if low is not None:
         sl = low
     elif start_low is not None:
-        if start_low > 0:
+        if start_low >= 0:
             raise ValueError("start_low needs to be negative")
         sl = start_low
     else:
