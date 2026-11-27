@@ -274,10 +274,9 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     and other articles and text book by Wooldridge
     """
 
-    if hasattr(result, "_result"):
-        res = result._result
-    else:
-        res = result
+    # the results instance without the pandas wrapper, which would return
+    # residuals as Series for a model with pandas data
+    res = getattr(result, "_results", result)
 
     mod = result.model
     nobs = mod.endog.shape[0]

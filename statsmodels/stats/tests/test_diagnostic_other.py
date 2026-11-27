@@ -46,6 +46,47 @@ class CheckCMT:
             )
 
 
+@pytest.mark.parametrize("data", ["pandas", "formula"])
+def test_lm_test_glm_pandas_results(data):
+    # Results of a model with pandas data return the residuals as a Series,
+    # which raised ValueError (multi-dimensional indexing). The test is the
+    # same as for the model with the data as ndarrays.
+    import pandas as pd
+
+    from statsmodels.formula.api import glm
+    from statsmodels.genmod import families
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    rng = np.random.default_rng(613207)
+    nobs = 100
+    df = pd.DataFrame(
+        rng.standard_normal((nobs, 2)),
+        columns=["x1", "x2"],
+        index=pd.RangeIndex(1000, 1000 + nobs),
+    )
+    df["y"] = rng.poisson(np.exp(0.2 + 0.3 * df["x1"]))
+    exog_extra = rng.standard_normal((nobs, 2))
+    family = families.Poisson()
+    exog = np.column_stack((np.ones(nobs), df[["x1", "x2"]]))
+    res_np = GLM(df["y"].to_numpy(), exog, family=family).fit()
+    if data == "pandas":
+        exog_df = df[["x1", "x2"]].assign(const=1.0)[["const", "x1", "x2"]]
+        res = GLM(df["y"], exog_df, family=family).fit()
+    else:
+        res = glm("y ~ x1 + x2", data=df, family=family).fit()
+
+    tres = diao.lm_test_glm(res, exog_extra)
+    tres_np = diao.lm_test_glm(res_np, exog_extra)
+    attrs = ["c1", "pval1", "c2", "pval2", "c3", "pval3"]
+    actual = [getattr(tres, attr) for attr in attrs]
+    expected = [getattr(tres_np, attr) for attr in attrs]
+    assert_allclose(actual, expected, rtol=1e-10)
+    # the nonrobust version is the score test of the Poisson model
+    score_test = res_np.score_test(exog_extra=exog_extra)
+    assert_allclose(tres.c1, score_test.statistic, rtol=1e-10)
+    assert_allclose(tres.pval1, score_test.pvalue, rtol=1e-10)
+
+
 class TestCMTOLS(CheckCMT):
 
     @classmethod
