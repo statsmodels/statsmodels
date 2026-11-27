@@ -296,7 +296,8 @@ class Group:
     Attributes
     ----------
     group : ndarray
-        `group` converted with ``np.asarray``.
+        The group labels, of shape ``(nobs,)`` or ``(nobs, k)``. A tuple of
+        arrays is stacked column-wise.
     name : str
         Name of the grouping variable.
     group_int : ndarray
@@ -318,7 +319,11 @@ class Group:
     def __init__(self, group, name=""):
 
         # TODO: use checks in combine_indices
-        self.group = np.asarray(group)
+        # A tuple holds one array per grouping, stacked as in combine_indices
+        if isinstance(group, tuple):
+            self.group = np.column_stack(group)
+        else:
+            self.group = np.asarray(group)
         self.name = name
         uni, uni_idx, uni_inv = combine_indices(group)
 
@@ -391,17 +396,22 @@ class Group:
             Indicator matrix of shape ``(nobs, n_groups)``, or with one
             fewer column if `drop_idx` is given. The sparse indicator has
             dtype int8.
-        """
-        uni = self.uni
-        if drop_idx is not None:
-            idx = lrange(len(uni))
-            del idx[drop_idx]
-            uni = uni[idx]
 
-        group = self.group
+            .. versionchanged:: 0.16.0
+
+               For a tuple or 2d array of groups, the dense indicator has
+               one column for each unique combination. It raised a
+               ValueError for a tuple and returned a 3d array for a 2d
+               array.
+        """
+        cols = np.arange(self.n_groups)
+        if drop_idx is not None:
+            cols = np.delete(cols, drop_idx)
 
         if not sparse:
-            return (group[:, None] == uni[None, :]).astype(dtype)
+            # Compare the integer codes, which have one value per row also
+            # when the groups have several columns
+            return (self.group_int[:, None] == cols[None, :]).astype(dtype)
         else:
             return dummy_sparse(self.group_int)
 
