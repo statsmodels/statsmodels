@@ -226,12 +226,21 @@ def test_group_sorted_group_iter():
 
 @pytest.mark.parametrize(
     "sizes, lag",
-    [([6, 3, 4], 1), ([6, 3, 4], 2), ([6, 3, 4], 3), ([1, 4, 3], 2)],
+    [
+        ([6, 3, 4], 1),
+        ([6, 3, 4], 2),
+        ([6, 3, 4], 3),
+        ([1, 4, 3], 2),
+        ([3, 3, 3], 2),
+        ([6, 2, 5], 3),
+    ],
 )
 def test_group_sorted_lag_indices(sizes, lag):
     # The position of the lag-th last observation of each group. A group
     # with fewer than lag observations is left out (the first group of
-    # [1, 4, 3] for lag=2).
+    # [1, 4, 3] for lag=2). lag was compared with the position in the whole
+    # array, which dropped the first group of [3, 3, 3] for lag=2 and kept
+    # the second group of [6, 2, 5] for lag=3 with position 5 of group 0.
     group = np.repeat(np.arange(len(sizes)), sizes)
     expected = []
     for g in range(len(sizes)):

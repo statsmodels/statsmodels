@@ -497,7 +497,17 @@ class GroupSorted(Group):
         -------
         ndarray
             Indices into the sorted array selecting the lagged
-            observations.
+            observations: for each individual with at least `lag`
+            observations, the position of its `lag`-th last observation.
+
+            .. versionchanged:: 0.16.0
+
+               The check for enough observations compares with the start of
+               each individual. It compared `lag` with the position in the
+               whole array, so that it dropped a first individual with
+               fewer than ``2 * lag`` observations, and kept a later
+               individual with fewer than `lag` observations, with a
+               position in the individual before it.
 
         Warnings
         --------
@@ -513,10 +523,10 @@ class GroupSorted(Group):
         equivalent of ``lagmat`` in ``tsa``, which supports multiple
         lags at once.
         """
-        lag_idx = np.asarray(self.groupidx)[:, 1] - lag  # asarray or already?
-        mask_ok = lag <= lag_idx
+        low, upp = np.asarray(self.groupidx).T
+        lag_idx = upp - lag
         # still an observation that belongs to the same individual
-
+        mask_ok = low <= lag_idx
         return lag_idx[mask_ok]
 
 
