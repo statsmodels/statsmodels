@@ -367,6 +367,16 @@ class TestEffSmdMeta:
         assert_allclose(eff, yi_m, rtol=1e-13)
         assert_allclose(var_eff, vi_m, rtol=1e-13)
 
+    @pytest.mark.parametrize("convert", [list, tuple])
+    def test_smd_sequences(self, convert):
+        # lists and tuples are array_like, they raised TypeError (list ** 2);
+        # the values are those of the arrays, checked against R in test_smd
+        eff_arr, var_arr = effectsize_smd(*self.dta)
+        eff, var_eff = effectsize_smd(*(convert(row.tolist()) for row in self.dta))
+        assert isinstance(eff, np.ndarray)
+        assert_allclose(eff, eff_arr, rtol=1e-14)
+        assert_allclose(var_eff, var_arr, rtol=1e-14)
+
 
 class TestMetaK1:
 

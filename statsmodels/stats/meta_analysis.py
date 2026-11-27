@@ -403,8 +403,8 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     This does not have options yet.
     It uses standardized mean difference with bias correction as effect size.
 
-    This currently does not use np.asarray, all computations are possible in
-    pandas.
+    Lists and tuples are converted to arrays, arrays and pandas objects are used
+    as they are and the results have the same type.
 
     Parameters
     ----------
@@ -445,6 +445,10 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     #    row_names = list(range(k))
     # crit = stats.norm.isf(alpha / 2)
     # var_diff_uneq = sd1**2 / nobs1 + sd2**2 / nobs2
+    mean1, sd1, nobs1, mean2, sd2, nobs2 = (
+        np.asarray(v) if isinstance(v, (list, tuple)) else v
+        for v in (mean1, sd1, nobs1, mean2, sd2, nobs2)
+    )
     var_diff = (sd1**2 * (nobs1 - 1) + sd2**2 * (nobs2 - 1)) / (nobs1 + nobs2 - 2)
     sd_diff = np.sqrt(var_diff)
     nobs = nobs1 + nobs2
