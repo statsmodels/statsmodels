@@ -1,3 +1,4 @@
+import re
 import warnings
 
 import numpy as np
@@ -118,3 +119,17 @@ def test_warns_or_none_other_warning():
         with pytest.raises(UserWarning, match="not allowed"):
             with warns_or_none(RuntimeWarning):
                 warnings.warn("not allowed", UserWarning, stacklevel=2)
+
+
+@pytest.mark.parametrize(
+    "match", ["platform", re.compile("platform")], ids=["str", "pattern"]
+)
+def test_warns_or_none_match(match):
+    # only messages that start with a match of the pattern are allowed
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        with warns_or_none(RuntimeWarning, match=match):
+            warnings.warn("platform dependent", RuntimeWarning, stacklevel=2)
+            warnings.warn("other message", RuntimeWarning, stacklevel=2)
+            warnings.warn("not platform", RuntimeWarning, stacklevel=2)
+    assert [str(w.message) for w in record] == ["other message", "not platform"]
