@@ -22,8 +22,6 @@ def _check_period_index(x, freq="M"):
         inferred_freq = x.index.freqstr
     else:
         inferred_freq = infer_freq(x.index)
-        if isinstance(inferred_freq, pd.tseries.offsets.BaseOffset):
-            inferred_freq = inferred_freq.freqstr
     # None if the dates have no regular frequency
     if inferred_freq is None or not inferred_freq.startswith(freq):
         raise ValueError(f"Expected frequency {freq}. Got {inferred_freq}")
