@@ -52,7 +52,6 @@ def test_parallel_all_cpus_unknown(monkeypatch):
 def test_parallel_without_joblib(monkeypatch):
     # a None entry in sys.modules makes the import raise ImportError
     monkeypatch.setitem(sys.modules, "joblib", None)
-    monkeypatch.setitem(sys.modules, "sklearn", None)
     with pytest.warns(ModuleUnavailableWarning, match="joblib"):
         parallel, p_func, n_jobs = parallel_func(sqrt, n_jobs=2, verbose=0)
     assert n_jobs == 1

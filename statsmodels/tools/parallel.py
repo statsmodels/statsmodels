@@ -7,7 +7,7 @@ Author: Alexandre Gramfort <gramfort@nmr.mgh.harvard.edu>
 License: Simplified BSD
 
 changes for statsmodels (Josef Perktold)
-- try import from joblib directly, (does not import all of sklearn)
+- import from joblib directly, not from sklearn.externals
 
 """
 
@@ -59,10 +59,7 @@ def parallel_func(func, n_jobs, verbose=5):
 
     """
     try:
-        try:
-            from joblib import Parallel, delayed
-        except ImportError:
-            from sklearn.externals.joblib import Parallel, delayed
+        from joblib import Parallel, delayed
 
         parallel = Parallel(n_jobs, verbose=verbose)
         my_func = delayed(func)
