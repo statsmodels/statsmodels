@@ -28,9 +28,8 @@ def add_indep(x, varnames, dtype=None):
     Notes
     -----
     `x` is either a list or tuple of candidate columns, or it is converted
-    to an array, for example from a DataFrame. If the array is
-    2-dimensional, then each column is assumed to represent a variable with
-    observations in rows.
+    to a 2-dimensional array, for example from a DataFrame, in which each
+    column is assumed to represent a variable with observations in rows.
 
     .. versionchanged:: 0.16.0
 
@@ -42,9 +41,8 @@ def add_indep(x, varnames, dtype=None):
     # TODO: this needs tests for subclasses
 
     if not isinstance(x, (list, tuple)):
-        x = np.asarray(x)
-        if x.ndim == 2:
-            x = x.T
+        # the candidate variables are the columns of the array
+        x = np.asarray(x).T
 
     nvars_orig = len(x)
     nobs = len(x[0])
