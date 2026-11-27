@@ -1052,6 +1052,12 @@ def test_poisson_2indep(
        https://doi.org/10.1016/j.csda.2006.02.004.
 
     """
+    # Some methods use the counts as given, and Python arithmetic with lists
+    # and tuples fails. Scalars and pandas objects are kept as they are, so
+    # that the results keep their types.
+    count1, count2 = (
+        np.asarray(x) if isinstance(x, (list, tuple)) else x for x in (count1, count2)
+    )
 
     # shortcut names
     y1, n1, y2, n2 = (
@@ -1868,6 +1874,12 @@ def confint_poisson_2indep(
        Ratio of Two Poisson Rates." Computational Statistics & Data Analysis
        34 (3): 345-356. https://doi.org/10.1016/S0167-9473(99)00100-0.
     """
+    # Some methods use the counts as given, and Python arithmetic with lists
+    # and tuples fails. Scalars and pandas objects are kept as they are, so
+    # that the results keep their types.
+    count1, count2 = (
+        np.asarray(x) if isinstance(x, (list, tuple)) else x for x in (count1, count2)
+    )
 
     # shortcut names
     y1, n1, y2, n2 = (

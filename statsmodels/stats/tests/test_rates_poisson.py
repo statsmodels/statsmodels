@@ -1112,6 +1112,55 @@ def test_confint_poisson_2indep():
     assert_allclose(ci, ci1, atol=0.006)
 
 
+@pytest.mark.parametrize("convert", [list, tuple, pd.Series])
+@pytest.mark.parametrize(
+    "func, method, compare",
+    [
+        ("test", "waldccv", "diff"),
+        ("confint", "waldccv", "diff"),
+        ("confint", "waldcc", "ratio"),
+        ("confint", "wald-log", "ratio"),
+    ],
+)
+def test_poisson_2indep_sequence_counts(func, method, compare, convert):
+    # These methods used the counts as given, and lists and tuples raised a
+    # TypeError (list + float). The results are the closed forms, elementwise.
+    # Series are not converted, the limits stay Series.
+    count1, exposure1 = np.array([60, 6]), np.array([51477.5, 51.0])
+    count2, exposure2 = np.array([30, 1]), np.array([54308.7, 54.0])
+    alpha = 0.1
+    args = (convert(count1), convert(exposure1), convert(count2), convert(exposure2))
+    crit = stats.norm.isf(alpha / 2)
+    rate1, rate2 = count1 / exposure1, count2 / exposure2
+    std_ccv = np.sqrt((count1 + 0.5) / exposure1**2 + (count2 + 0.5) / exposure2**2)
+    if func == "test":
+        res = smr.test_poisson_2indep(*args, method=method, compare=compare)
+        stat = (rate1 - rate2) / std_ccv
+        assert_allclose(res.statistic, stat, rtol=1e-12)
+        assert_allclose(res.pvalue, 2 * stats.norm.sf(np.abs(stat)), rtol=1e-12)
+        if convert is pd.Series:
+            assert isinstance(res.statistic, pd.Series)
+        return
+
+    ci = confint_poisson_2indep(*args, method=method, compare=compare, alpha=alpha)
+    if method == "waldccv":
+        expected = (rate1 - rate2 - crit * std_ccv, rate1 - rate2 + crit * std_ccv)
+    else:
+        c = 0.5 if method == "waldcc" else 0
+        log_ratio = np.log((count1 + c) / (count2 + c) * exposure2 / exposure1)
+        half = crit * np.sqrt(1 / (count1 + c) + 1 / (count2 + c))
+        expected = (np.exp(log_ratio - half), np.exp(log_ratio + half))
+    assert_allclose(ci[0], expected[0], rtol=1e-12)
+    assert_allclose(ci[1], expected[1], rtol=1e-12)
+    if method == "waldcc":
+        # Li, Tang and Wong (2014), published to four decimals, as in
+        # test_confint_poisson_2indep
+        assert_allclose([ci[0][0], ci[1][0]], (1.4523, 3.0154), atol=0.0005)
+    if convert is pd.Series:
+        assert isinstance(ci[0], pd.Series)
+        assert isinstance(ci[1], pd.Series)
+
+
 def test_tost_poisson():
 
     count1, n1, count2, n2 = 60, 51477.5, 30, 54308.7
