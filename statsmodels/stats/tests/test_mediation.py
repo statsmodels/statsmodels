@@ -303,6 +303,41 @@ def test_framing_example_moderator_formula():
     assert_allclose(diff, 0, atol=1e-6)
 
 
+@pytest.mark.parametrize("method", ["parametric", "bootstrap"])
+@pytest.mark.parametrize("family", ["binomial", "poisson"])
+def test_discrete_mediator_model(method, family):
+    # Logit and Poisson mediator models raised TypeError: their
+    # get_distribution has no scale parameter. They are the GLM Binomial and
+    # Poisson models with the same estimates, so with the same draws the
+    # analysis is the one with the GLM mediator model.
+    rs = np.random.RandomState(3108)
+    n = 200
+    exp = rs.binomial(1, 0.5, size=n)
+    if family == "binomial":
+        med = rs.binomial(1, 1 / (1 + np.exp(0.3 - 0.9 * exp)))
+        discrete, glm_family = sm.Logit, sm.families.Binomial()
+    else:
+        med = rs.poisson(np.exp(0.2 + 0.5 * exp))
+        discrete, glm_family = sm.Poisson, sm.families.Poisson()
+    out = 0.5 * med + 0.3 * exp + rs.normal(size=n)
+    df = pd.DataFrame({"exp": exp, "med": med, "out": out})
+    outcome_model = sm.OLS.from_formula("out ~ exp + med", df)
+
+    mediator_model = discrete.from_formula("med ~ exp", df)
+    med_discrete = Mediation(
+        outcome_model, mediator_model, "exp", "med", mediator_fit_kwargs={"disp": 0}
+    )
+    res = med_discrete.fit(method=method, n_rep=30, rng=4)
+    mediator_model = sm.GLM.from_formula("med ~ exp", df, family=glm_family)
+    res_glm = Mediation(outcome_model, mediator_model, "exp", "med").fit(
+        method=method, n_rep=30, rng=4
+    )
+    # atol: some p-values are zero
+    assert_allclose(
+        res.summary().to_numpy(), res_glm.summary().to_numpy(), rtol=1e-8, atol=1e-12
+    )
+
+
 def t_est_mixedlm():
 
     # check backwards compat of np.random

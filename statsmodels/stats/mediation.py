@@ -16,6 +16,8 @@ mediator, the results should be similar or identical to the earlier
 Baron-Kenny approach.
 """
 
+import inspect
+
 import numpy as np
 import pandas as pd
 
@@ -66,7 +68,9 @@ class Mediation:
 
     Notes
     -----
-    The mediator model class must implement ``get_distribution``.
+    The mediator model class must implement ``get_distribution``. The scale
+    of the fitted mediator model is passed to it if it has a ``scale``
+    parameter, so that discrete models such as Logit and Poisson can be used.
 
     Examples
     --------
@@ -363,6 +367,9 @@ class Mediation:
             )
         elif not method.startswith("boot"):
             raise ValueError("method must be either 'parametric' or 'bootstrap'")
+        # the distributions of discrete models have no scale parameter
+        dist_kwds = inspect.signature(self.mediator_model.get_distribution).parameters
+        dist_scale = "scale" in dist_kwds
 
         indirect_effects = [[], []]
         direct_effects = [[], []]
@@ -392,7 +399,7 @@ class Mediation:
             for tm in 0, 1:
                 mex = self._get_mediator_exog(tm)
                 kwargs = {"exog": mex}
-                if hasattr(mediator_result, "scale"):
+                if dist_scale and hasattr(mediator_result, "scale"):
                     kwargs["scale"] = mediator_result.scale
                 gen = self.mediator_model.get_distribution(mediation_params, **kwargs)
                 try:
