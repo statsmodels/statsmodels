@@ -188,7 +188,6 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
         if np.max(np.abs(f_upp - f_low)) < 1e-15 and sl == -1 and su == 1:
             sl = 1e-8
             f_low = func(sl, *args)
-            increasing = (f_low < f_upp)
 
         # possibly func returns nan
         delta = su - sl
