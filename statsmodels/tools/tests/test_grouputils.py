@@ -196,6 +196,26 @@ class TestMultiIndexGrouping(CheckGrouping):
         cls.expected_counts = [20] * 11
 
 
+@pytest.mark.parametrize("ordered", [False, True])
+def test_grouping_categorical_index(ordered):
+    # A CategoricalIndex has codes too, which labels returned as a 1d array
+    # instead of one array per level, so that count_categories and
+    # dummy_sparse raised. The codes follow the order of the categories,
+    # which is not the sorted order here.
+    categories = ["c", "a", "b"]
+    index = pd.CategoricalIndex(
+        ["b", "a", "b", "c", "a", "b"], categories=categories, ordered=ordered
+    )
+    grouping = Grouping(index)
+    assert list(grouping.levels) == categories
+    assert_equal(grouping.labels, [[2, 1, 2, 0, 1, 2]])
+    series = pd.Series(index)
+    grouping.count_categories(level=0)
+    assert_equal(grouping.counts, series.value_counts(sort=False).to_numpy())
+    expected = pd.get_dummies(series).to_numpy(dtype=np.int8)
+    assert_equal(grouping.dummies_groups(level=0).toarray(), expected)
+
+
 class TestIndexGrouping(CheckGrouping):
     @classmethod
     def setup_class(cls):
