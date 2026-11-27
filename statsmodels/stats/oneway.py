@@ -798,8 +798,9 @@ def anova_oneway(
         "bf" : Variances are not assumed to be equal across samples.
             The method is Browne-Forsythe (1971) for testing equality of means
             with the corrected degrees of freedom by Merothra. The original BF
-            degrees of freedom are available as additional attributes in the
-            results instance, ``df_denom2`` and ``p_value2``.
+            degrees of freedom and p-value are available as additional
+            attributes in the results instance, ``df2``, ``df_num2`` and
+            ``pvalue2``.
 
     welch_correction : bool, optional
         If this is false, then the Welch correction to the test statistic is
@@ -1103,9 +1104,7 @@ def equivalence_oneway(
             This is the standard Anova.
         "bf" : Variances are not assumed to be equal across samples.
             The method is Browne-Forsythe (1971) for testing equality of means
-            with the corrected degrees of freedom by Merothra. The original BF
-            degrees of freedom are available as additional attributes in the
-            results instance, ``df_denom2`` and ``p_value2``.
+            with the corrected degrees of freedom by Merothra.
 
     welch_correction : bool, optional
         If this is false, then the Welch correction to the test statistic is
@@ -1211,15 +1210,18 @@ def power_equivalence_oneway(
     Parameters
     ----------
     f2_alt : float
-        Effect size, squared Cohen's f, under the alternative.
+        Effect size under the alternative, in the same units as
+        `equiv_margin`: squared Cohen's f if `margin_type` is "f2" and
+        Wellek's psi if `margin_type` is "wellek".
     equiv_margin : float
         Equivalence margin in terms of effect size. Effect size can be chosen
         with `margin_type`. default is squared Cohen's f.
     nobs_t : ndarray
         Total number of observations summed over all groups.
     n_groups : int, optional
-        Number of groups in oneway comparison. If margin_type is "wellek",
-        then either ``n_groups`` or ``df`` has to be given.
+        Number of groups in oneway comparison. Either ``n_groups`` or ``df``
+        has to be given. If margin_type is "wellek", then ``n_groups`` has to
+        be given.
     df : tuple, optional
         Degrees of freedom for F distribution,
         ``df = (n_groups - 1, nobs_t - n_groups)``
@@ -1475,8 +1477,9 @@ def test_scale_oneway(
         "bf" : Variances are not assumed to be equal across samples.
             The method is Browne-Forsythe (1971) for testing equality of means
             with the corrected degrees of freedom by Merothra. The original BF
-            degrees of freedom are available as additional attributes in the
-            results instance, ``df_denom2`` and ``p_value2``.
+            degrees of freedom and p-value are available as additional
+            attributes in the results instance, ``df2``, ``df_num2`` and
+            ``pvalue2``.
             This is the default.
 
     center : {"median", "mean", "trimmed"} or float, optional
@@ -1634,9 +1637,7 @@ def equivalence_scale_oneway(
             This is the standard Anova.
         "bf" : Variances are not assumed to be equal across samples.
             The method is Browne-Forsythe (1971) for testing equality of means
-            with the corrected degrees of freedom by Merothra. The original BF
-            degrees of freedom are available as additional attributes in the
-            results instance, ``df_denom2`` and ``p_value2``.
+            with the corrected degrees of freedom by Merothra.
             This is the default.
     center : {"median", "mean", "trimmed"} or float, optional
         Statistic used for centering observations. If a float, then this
