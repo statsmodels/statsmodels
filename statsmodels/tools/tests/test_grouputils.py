@@ -258,9 +258,10 @@ def test_check_index_sorted_detection():
     sorted_grouping.check_index(unique=False, index=pd.Index([1, 1, 2, 2, 3]))
 
     unsorted_grouping = Grouping(pd.Index([2, 1, 3]))
-    with pytest.raises(Exception, match="not be sorted"):
+    # A bare Exception was raised before 0.16.0
+    with pytest.raises(ValueError, match="not be sorted"):
         unsorted_grouping.check_index(unique=False)
-    with pytest.raises(Exception, match="not be sorted"):
+    with pytest.raises(ValueError, match="not be sorted"):
         unsorted_grouping.check_index(unique=False, index=pd.Index([2, 1, 3]))
 
 
@@ -283,7 +284,7 @@ def test_check_index_unique(index, as_list):
     if index.is_unique:
         grouping.check_index(index=arg)
     else:
-        with pytest.raises(Exception, match="Duplicate index entries"):
+        with pytest.raises(ValueError, match="Duplicate index entries"):
             grouping.check_index(index=arg)
 
 
@@ -371,7 +372,8 @@ def test_transform_rows_mismatch(method):
     data = np.ones((5, 2))
     if method == "transform_dataframe":
         data = pd.DataFrame(data)
-    with pytest.raises(Exception, match="does not have the same shape as index"):
+    # A bare Exception was raised before 0.16.0
+    with pytest.raises(ValueError, match="does not have the same shape as index"):
         getattr(grouping, method)(data, lambda x: x.sum())
 
 
