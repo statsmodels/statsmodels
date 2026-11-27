@@ -187,7 +187,7 @@ def _HCCM(results, scale):
     ----------
     results : result instance
         Regression results instance; uses ``results.model.pinv_wexog``.
-    scale : ndarray
+    scale : array_like
         1-D array of scale values, treated as the diagonal of the middle
         matrix in the sandwich.
 
@@ -196,6 +196,8 @@ def _HCCM(results, scale):
     H : ndarray
         The sandwich covariance matrix.
     """
+    # the residuals of results of pandas data are a Series
+    scale = np.asarray(scale)
     H = np.dot(results.model.pinv_wexog, scale[:, None] * results.model.pinv_wexog.T)
     return H
 
