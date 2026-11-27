@@ -139,9 +139,10 @@ class NonlinearDeltaCov:
         """
         # TODO: add use_t option or not?
         m = self.predicted()
-        v = self.cov()
+        # a scalar func has a scalar variance
+        v = np.atleast_2d(self.cov())
         df_constraints = np.size(m)
-        diff = m - value
+        diff = np.atleast_1d(m - value)
         lmstat = np.dot(np.dot(diff.T, np.linalg.inv(v)), diff)
         return lmstat, stats.chi2.sf(lmstat, df_constraints)
 

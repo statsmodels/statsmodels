@@ -92,6 +92,30 @@ class TestDeltacovOLS:
         assert_allclose(nl.predicted(), res.params[0], rtol=1e-12)
         assert_allclose(nl.se_vectorized(), res.bse[0], rtol=1e-12)
 
+    def test_wald_test_scalar(self):
+        # func with a scalar return has a scalar variance, wald_test raised
+        res = self.res
+        b1, b2 = res.params[1], res.params[2]
+
+        def fun(params):
+            return params[1] / params[2]
+
+        def fun_1d(params):
+            return np.array([params[1] / params[2]])
+
+        nl = NonlinearDeltaCov(fun, res.params, res.cov_params())
+        stat, pvalue = nl.wald_test(1.0)
+        assert np.ndim(stat) == 0
+        # the same as for a return with one element
+        nl_1d = NonlinearDeltaCov(fun_1d, res.params, res.cov_params())
+        stat_1d, pvalue_1d = nl_1d.wald_test(1.0)
+        assert_allclose(stat, stat_1d, rtol=1e-12)
+        assert_allclose(pvalue, pvalue_1d, rtol=1e-12)
+        # the squared z statistic with the delta method variance
+        grad = np.array([0, 1 / b2, -b1 / b2**2, 0])
+        var = grad @ res.cov_params() @ grad
+        assert_allclose(stat, (b1 / b2 - 1) ** 2 / var, rtol=1e-10)
+
     def test_wald_test(self):
         # fun = identity: predicted() = params, cov() = cov_params exactly,
         # so wald_test(value) must reduce to the ordinary multivariate Wald
