@@ -28,18 +28,26 @@ def parallel_func(func, n_jobs, verbose=5):
     func : callable
         A function
     n_jobs : int
-        Number of jobs to run in parallel
+        Number of jobs to run in parallel. -1 uses all CPUs.
     verbose : int, optional
         Verbosity level. Default is 5.
 
     Returns
     -------
-    parallel : instance of joblib.Parallel or list
-        The parallel object
+    parallel : joblib.Parallel or callable
+        A joblib.Parallel instance, or the builtin ``list`` if joblib is not
+        installed. Call it with an iterable of calls of `my_func`.
     my_func : callable
-        func if not parallel or delayed(func)
+        ``joblib.delayed(func)``, or `func` if joblib is not installed.
     n_jobs : int
-        Number of jobs >= 0
+        The number of jobs: `n_jobs`, with -1 replaced by the number of
+        CPUs, or 1 if joblib is not installed.
+
+    Warns
+    -----
+    ModuleUnavailableWarning
+        If joblib is not installed, or if `n_jobs` is -1 and the number of
+        CPUs cannot be determined (`n_jobs` is then 1).
 
     Examples
     --------
