@@ -88,6 +88,20 @@ def test_stationary_solve_ar1(ncols, extra):
     assert_allclose(x, tinv @ b, rtol=1e-10)
 
 
+@pytest.mark.parametrize(
+    "convert",
+    [list, tuple, lambda r: pd.Series(r, index=np.arange(10, 10 + len(r)))],
+    ids=["list", "tuple", "Series"],
+)
+def test_stationary_solve_array_like(convert):
+    rng = np.random.default_rng(1128)
+    r = 0.6 ** np.arange(1, 6)
+    b = rng.standard_normal(6)
+    expected = linalg.stationary_solve(r, b)
+    assert_allclose(linalg.stationary_solve(convert(r), b), expected, rtol=1e-15)
+    assert_allclose(expected, np.linalg.solve(toeplitz(np.r_[1, r]), b), rtol=1e-10)
+
+
 @pytest.mark.parametrize("b", [np.array([2.5]), np.array([[2.5, -1.0]])])
 def test_stationary_solve_single_observation(b):
     # A 1 x 1 correlation matrix is 1, so the solution is b itself

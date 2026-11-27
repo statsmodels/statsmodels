@@ -52,6 +52,12 @@ def stationary_solve(r, b):
     r : array_like
         A vector describing the coefficient matrix.  r[0] is the first
         band next to the diagonal, r[1] is the second band, etc.
+
+        .. versionchanged:: 0.16.0
+
+           A list or another 1-d array_like is converted to an array. A list
+           or tuple raised a TypeError, and a Series with an index other
+           than 0, 1, ... raised a KeyError.
     b : ndarray
         The right-hand side for which we are solving, i.e., we solve
         Tx = b and return x, where T is the Toeplitz coefficient matrix.
@@ -62,6 +68,7 @@ def stationary_solve(r, b):
         The solution to the linear system.
 
     """
+    r = array_like(r, "r", dtype=None, shape=(None,), writeable=False)
     db = r[0:1]
 
     dim = b.ndim
