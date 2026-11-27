@@ -1103,6 +1103,9 @@ def test_poisson_2indep(
             raise ValueError(f'method "{method}" not recognized')
 
     else:  # compare == "diff"
+        if method is None:
+            # default method
+            method = "score"
         if value is None:
             value = 0
         if method == "wald":

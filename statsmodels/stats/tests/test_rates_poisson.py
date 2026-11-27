@@ -916,6 +916,20 @@ def test_twosample_poisson_diff(case):
     assert_allclose((t.statistic, t.pvalue), res2, atol=0.0007)
 
 
+@pytest.mark.parametrize(
+    "value, expected", [(None, (2.0818, 0.0187)), (0.0002, (1.5023, 0.06651))]
+)
+def test_twosample_poisson_diff_default_method(value, expected):
+    # the documented default method is "score" for the difference too, it
+    # used to raise an AttributeError; score test of Ng et al 2007, see
+    # cases_diff_ng
+    t = smr.test_poisson_2indep(
+        41, 28010, 15, 19017, value=value, compare="diff", alternative="larger"
+    )
+    assert t.method == "score"
+    assert_allclose((t.statistic, t.pvalue), expected, atol=0.0006)
+
+
 def test_twosample_poisson_r():
     # testing against R package `exactci
     from .results.results_rates import res_pexact_cond, res_pexact_cond_midp
