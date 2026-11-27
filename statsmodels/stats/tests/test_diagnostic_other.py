@@ -95,6 +95,31 @@ class CheckCMT:
                 actual, expected[: np.size(actual)], rtol=1e-13, err_msg=msg
             )
 
+    def test_cmt_generic_pvalues(self):
+        # pvalues of conditional_moment_test_generic are the two-sided
+        # p-values of the z-tests of the tested moments. They were
+        # norm.sf(abs(tvalues)), half of the two-sided p-value.
+        moms_obs, cov_moms = self.moms_obs, self.cov_moms
+        k = moms_obs.shape[1] - 2
+        tres = diao.conditional_moment_test_generic(
+            moms_obs[:, k:], cov_moms[k:, :k], moms_obs[:, :k], cov_moms[:k, :k]
+        )
+        _, pval_newey = CMTNewey(
+            self.moms, self.covm, self.moms_deriv, self.weights, self.L
+        ).ztest()
+        assert_allclose(tres.pvalues, pval_newey, rtol=1e-12)
+        for j in range(2):
+            # with one tested moment, the z-test is the chisquare test
+            tres_j = diao.conditional_moment_test_generic(
+                moms_obs[:, k + j : k + j + 1],
+                cov_moms[k + j : k + j + 1, :k],
+                moms_obs[:, :k],
+                cov_moms[:k, :k],
+            )
+            assert_allclose(tres_j.tvalues**2, tres_j.stat_cmt, rtol=1e-12)
+            assert_allclose(tres_j.pvalues, tres_j.pval_cmt, rtol=1e-12)
+            assert_allclose(tres.pvalues[j], tres_j.pval_cmt, rtol=1e-12)
+
     def test_scoreopg(self):
         expected = self.results_opg
         for msg, actual in self.res_opg():

@@ -785,7 +785,14 @@ def conditional_moment_test_generic(
     -------
     res : ResultsGeneric instance
         Instance with attributes ``var_cm``, ``stat_cmt``, ``pval_cmt``,
-        ``tvalues`` and ``pvalues``.
+        ``tvalues`` and ``pvalues``. ``tvalues`` are the z-statistics of
+        the individual moment conditions under test and ``pvalues`` their
+        two-sided p-values based on the normal distribution.
+
+        .. versionchanged:: 0.16.0
+
+           ``pvalues`` are two-sided. They were ``norm.sf(abs(tvalues))``,
+           half of the two-sided p-value.
 
     Notes
     -----
@@ -832,7 +839,7 @@ def conditional_moment_test_generic(
     # normal test of individual components
     se = np.sqrt(np.diag(var_cm))
     tvalues = mom_test_sum / se
-    pvalues = stats.norm.sf(np.abs(tvalues))
+    pvalues = 2 * stats.norm.sf(np.abs(tvalues))
 
     res = ResultsGeneric(
         var_cm=var_cm,
