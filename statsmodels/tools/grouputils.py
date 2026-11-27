@@ -624,10 +624,7 @@ class Grouping:
     def __init__(self, index, names=None):
         if isinstance(index, (Index, MultiIndex)):
             if names is not None:
-                if hasattr(index, "set_names"):  # newer pandas
-                    index = index.set_names(names)
-                else:
-                    index.names = names
+                index = index.set_names(names)
             self.index = index
         else:  # array_like
             if _is_hierarchical(index):
@@ -636,10 +633,7 @@ class Grouping:
                 self.index = Index(index, name=names)
             if names is None:
                 names = _make_generic_names(self.index)
-                if hasattr(self.index, "set_names"):
-                    self.index = self.index.set_names(names)
-                else:
-                    self.index.names = names
+                self.index = self.index.set_names(names)
 
         self.nobs = len(self.index)
         self.nlevels = len(self.index.names)
@@ -697,10 +691,7 @@ class Grouping:
         # this was index_int, but that's not a very good name...
         codes = getattr(self.index, "codes", None)
         if codes is None:
-            if hasattr(self.index, "labels"):
-                codes = self.index.labels
-            else:
-                codes = pd.Categorical(self.index).codes[None]
+            codes = pd.Categorical(self.index).codes[None]
         return codes
 
     @property
