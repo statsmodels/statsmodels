@@ -628,6 +628,15 @@ def test_cov_oneway():
     assert_equal(res.df_chi2, df)
 
 
+@pytest.mark.parametrize("nobs", [1, 0, -2])
+def test_cov_nobs_too_small_raises(nobs):
+    # test_cov needs nobs - 1 > 0: nobs=0 gave nan with warnings, a negative
+    # nobs a finite statistic and p-value, and nobs=1 ZeroDivisionError
+    cov = np.array([[2.0, 0.5], [0.5, 1.0]])
+    with pytest.raises(ValueError, match="nobs must be larger than 1"):
+        smmv.test_cov(cov, nobs, np.eye(2))
+
+
 @pytest.mark.parametrize("nobs", [0, -2])
 def test_cov_tests_nonpositive_nobs_raise(nobs):
     # non-positive sample sizes used to fall through to p-values of 1.0

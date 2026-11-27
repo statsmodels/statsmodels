@@ -429,7 +429,13 @@ def test_cov(cov, nobs, cov_null):
         Covariance matrix of the data, estimated with denominator ``(N - 1)``,
         i.e., `ddof=1`.
     nobs : int
-        number of observations used in the estimation of the covariance
+        number of observations used in the estimation of the covariance,
+        at least 2.
+
+        .. versionchanged:: 0.16.0
+
+            Smaller values raise ValueError. Previously 0 gave nan, a
+            negative number a test statistic and 1 ZeroDivisionError.
     cov_null : array_like
         covariance under the null hypothesis
 
@@ -458,6 +464,8 @@ def test_cov(cov, nobs, cov_null):
     # Bartlett 1954 has fewer terms
     cov = array_like(cov, "cov", ndim=2)
     nobs = int_like(nobs, "nobs")
+    if nobs < 2:
+        raise ValueError(f"nobs must be larger than 1, got {nobs}")
     cov_null = array_like(cov_null, "cov_null", ndim=2)
 
     S = cov * (nobs - 1) / nobs
