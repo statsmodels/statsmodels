@@ -43,8 +43,9 @@ def pytest_main(monkeypatch):
 def test_runner_command(pytest_main, capsys, package, extra_args):
     assert package.test(extra_args=extra_args) is True
     expected_args = DEFAULT_ARGS if extra_args is None else extra_args
-    # the tests of the package directory are run
-    expected = [str(Path(package.__path__[0])), *expected_args]
+    # the tests in the directory of the package's __init__.py are run; not
+    # __path__[0], which is a loader pseudo-path in editable installs
+    expected = [str(Path(package.__file__).parent), *expected_args]
     assert pytest_main.calls == [expected]
     assert capsys.readouterr().out == "Running pytest " + " ".join(expected) + "\n"
 
