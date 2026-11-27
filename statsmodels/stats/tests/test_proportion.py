@@ -1427,6 +1427,23 @@ def test_equivalence_2indep():
         assert_allclose(res.pvalue[0], alpha, atol=1e-10)
 
 
+@pytest.mark.parametrize("correction", [True, False])
+@pytest.mark.parametrize(
+    "counts", [(7, 34, 1, 34), (36, 40, 16, 80), (15, 40, 12, 60), (3, 20, 9, 25)]
+)
+def test_score_confint_inversion_ratio(counts, correction):
+    # Inverting the score test for the risk ratio numerically gives Koopman's
+    # interval, which has a closed form. The estimate was computed from a
+    # score test at a ratio of 0, which divided 0 by 0 with a RuntimeWarning.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = smprop._score_confint_inversion(
+            *counts, compare="ratio", correction=correction
+        )
+    res = smprop._confint_riskratio_koopman(*counts, correction=correction)
+    assert_allclose(ci, res.confint, rtol=1e-9)
+
+
 def test_score_confint_koopman_nam():
 
     # example Koopman, based on Nam 1995

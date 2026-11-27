@@ -3172,12 +3172,14 @@ def _score_confint_inversion(
         )
         return r.pvalue - alpha
 
+    # only the estimates are used. The default null value, equal proportions,
+    # avoids the degenerate ratio of 0, which divides 0 by 0.
     rt0 = test_proportions_2indep(
         count1,
         nobs1,
         count2,
         nobs2,
-        value=0,
+        value=None,
         compare=compare,
         method="score",
         correction=correction,
