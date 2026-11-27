@@ -416,7 +416,7 @@ def aic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or ndarray
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -425,7 +425,7 @@ def aic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    aic : float or ndarray
+    aic : float, ndarray or Series
         information criterion
 
     References
@@ -442,7 +442,7 @@ def aicc(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or ndarray
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -451,7 +451,7 @@ def aicc(llf, nobs, df_modelwc):
 
     Returns
     -------
-    aicc : float or ndarray
+    aicc : float, ndarray or Series
         information criterion
 
     Notes
@@ -477,7 +477,7 @@ def bic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or ndarray
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -486,7 +486,7 @@ def bic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    bic : float or ndarray
+    bic : float, ndarray or Series
         information criterion
 
     References
@@ -503,7 +503,7 @@ def hqic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or ndarray
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -512,7 +512,7 @@ def hqic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    hqic : float or ndarray
+    hqic : float, ndarray or Series
         information criterion
 
     References
@@ -532,7 +532,7 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float or ndarray
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -545,7 +545,7 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    aic : float or ndarray
+    aic : float, ndarray or Series
         information criterion
 
     Notes
@@ -587,7 +587,7 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float or ndarray
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -600,7 +600,7 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    aicc : float or ndarray
+    aicc : float, ndarray or Series
         information criterion
 
     Notes
@@ -625,7 +625,7 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float or ndarray
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -638,7 +638,7 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    bic : float or ndarray
+    bic : float, ndarray or Series
         information criterion
 
     Notes
@@ -663,7 +663,7 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float or ndarray
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -676,7 +676,7 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    hqic : float or ndarray
+    hqic : float, ndarray or Series
         information criterion
 
     Notes
