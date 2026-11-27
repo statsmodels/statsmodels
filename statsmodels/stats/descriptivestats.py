@@ -244,8 +244,9 @@ class Description:
     Parameters
     ----------
     data : array_like
-        Data to describe. Must be convertible to a pandas DataFrame.
-    stats : Sequence[str], optional
+        Data to describe, with at most 2 dimensions. Must be convertible to a
+        pandas DataFrame. 1-d input is described as a single column.
+    stats : sequence of str, optional
         Statistics to include. If not provided the full set of statistics is
         computed. This list may evolve across versions to reflect best
         practices. Supported options are:
@@ -254,16 +255,21 @@ class Description:
         "min", "skew", "kurtosis", "jarque_bera", "mode",
         "median", "percentiles", "distinct", "top", and "freq". See Notes for
         details.
-    numeric : bool, default True
+    numeric : bool, optional
         Whether to include numeric columns in the descriptive statistics.
-    categorical : bool, default True
+        Default is True.
+    categorical : bool, optional
         Whether to include categorical columns in the descriptive statistics.
-    alpha : float, default 0.05
+        Default is True.
+    alpha : float, optional
         A number between 0 and 1 representing the size used to compute the
-        confidence interval, which has coverage 1 - alpha.
-    use_t : bool, default False
-        Use the Student's t distribution to construct confidence intervals.
-    percentiles : Sequence[float], optional
+        confidence interval, which has coverage 1 - alpha. Default is 0.05.
+    use_t : bool, optional
+        Use the Student's t distribution with nobs - 1 degrees of freedom,
+        where nobs is the number of non-missing observations, to construct
+        confidence intervals. Default is False, which uses the normal
+        distribution.
+    percentiles : sequence of float, optional
         A distinct sequence of floating point values all between 0 and 100.
         The default percentiles are 1, 5, 10, 25, 50, 75, 90, 95, 99.
 
@@ -272,7 +278,7 @@ class Description:
            Non-integer percentiles are labeled with rounded values that show
            enough decimals to be distinct and to lie strictly between 0% and
            100%, instead of truncated values.
-    ntop : int, default 5
+    ntop : int, optional
         The number of top categorical labels to report. Default is 5.
 
     Attributes
@@ -301,7 +307,8 @@ class Description:
     * "std_err" - Standard Error of the mean assuming no correlation
     * "ci" - Confidence interval with coverage (1 - alpha) using the normal or
       t. This option creates two entries in any tables: lower_ci and upper_ci.
-    * "std" - Standard Deviation
+    * "std" - Standard Deviation, using the number of non-missing observations
+      minus 1 as the divisor
     * "iqr" - Interquartile range
     * "iqr_normal" - Interquartile range relative to a Normal
     * "mad" - Mean absolute deviation
@@ -310,8 +317,13 @@ class Description:
     * "range" - Range between the maximum and the minimum
     * "max" - The maximum
     * "min" - The minimum
-    * "skew" - The skewness defined as the standardized 3rd central moment
-    * "kurtosis" - The kurtosis defined as the standardized 4th central moment
+    * "skew" - The skewness defined as the standardized 3rd central moment,
+      :math:`m_3 / m_2^{3/2}`, where the central moments :math:`m_k` use the
+      number of non-missing observations as the divisor (as in
+      ``scipy.stats.skew``)
+    * "kurtosis" - The kurtosis defined as the standardized 4th central moment,
+      :math:`m_4 / m_2^2`. This is not the excess kurtosis, so that it is 3 for
+      normal data (as in ``scipy.stats.kurtosis`` with ``fisher=False``)
     * "jarque_bera" - The Jarque-Bera test statistic for normality based on
       the skewness and kurtosis. This option creates two entries, jarque_bera
       and jarque_bera_pval.
@@ -673,7 +685,7 @@ def describe(
     alpha: float = 0.05,
     use_t: bool = False,
     percentiles: Sequence[int | float] = PERCENTILES,
-    ntop: bool = 5,
+    ntop: int = 5,
 ) -> pd.DataFrame:
     return Description(
         data,

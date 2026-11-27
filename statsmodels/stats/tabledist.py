@@ -172,9 +172,10 @@ class TableDist:
 
         Returns
         -------
-        prob : array_like
+        prob : float or ndarray
             This is the probability for each value of x, the p-value in
-            underlying distribution is for a statistical test.
+            underlying distribution is for a statistical test. A float for a
+            scalar x, otherwise an array with the shape of x.
         """
         critv = self._critvals(n)
         alpha = self.alpha
