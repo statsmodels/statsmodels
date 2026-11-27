@@ -428,6 +428,33 @@ class TestOnewayEquivalenc:
         )
         assert_allclose(pow_, 0.1552, atol=0.007)
 
+    @pytest.mark.parametrize("margin_type", ["f2", "wellek"])
+    def test_equivalence_critical_effectsize(self, margin_type):
+        # the effect size and its critical value are in the units of
+        # margin_type: f_stat / nobs_t for "f2" and
+        # f_stat * (n_groups - 1) / nobs_mean for "wellek"
+        from scipy import special
+
+        nobs = self.nobs
+        nobs_t = nobs.sum()
+        n_groups = self.n_groups
+        res0 = anova_generic(self.means, self.stds**2, nobs, use_var="equal")
+        f_stat = res0.statistic
+        if margin_type == "f2":
+            margin, scale = 0.05, 1 / nobs_t
+            nc = nobs_t * margin
+        else:
+            margin, scale = 0.5, (n_groups - 1) / self.nobs_mean
+            nc = self.nobs_mean * margin**2
+        res = equivalence_oneway_generic(
+            f_stat, n_groups, nobs, margin, res0.df, margin_type=margin_type
+        )
+        assert_allclose(res.effectsize, f_stat * scale, rtol=1e-13)
+        assert_allclose(res.crit_es, res.crit_f * scale, rtol=1e-13)
+        # the critical value is the alpha quantile at the margin
+        assert_allclose(special.ncfdtr(*res0.df, nc, res.crit_f), 0.05, rtol=1e-8)
+        assert_equal(res.reject, f_stat < res.crit_f)
+
 
 class TestOnewayScale:
 
