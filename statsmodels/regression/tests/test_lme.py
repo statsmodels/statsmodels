@@ -1488,6 +1488,49 @@ def test_handle_missing():
                 assert_equal(len(result1.fittedvalues), result1.nobs)
 
 
+@pytest.mark.parametrize("groups_kind", ["name", "array"])
+@pytest.mark.parametrize("subset_kind", ["bool_series", "bool_array", "labels"])
+def test_from_formula_subset(subset_kind, groups_kind):
+    # subset was ignored, the model used all rows of data
+    rng = np.random.default_rng(1181)
+    n = 120
+    data = pd.DataFrame(
+        {
+            "y": rng.standard_normal(n),
+            "x": rng.standard_normal(n),
+            "z": rng.standard_normal(n),
+            "g": np.repeat(np.arange(12), 10),
+            "h": np.tile([0, 1], 60),
+        },
+        index=np.arange(n)[::-1] + 1000,
+    )
+    g, h = data["g"].to_numpy(), data["h"].to_numpy()
+    data["y"] += rng.standard_normal(12)[g] + rng.standard_normal((12, 2))[g, h]
+    data["y"] += 0.5 * data["x"]
+    data.loc[data.index[5], "x"] = np.nan
+    keep = (data["z"] > -0.5).to_numpy()
+    subset = {
+        "bool_series": pd.Series(keep, index=data.index),
+        "bool_array": keep,
+        "labels": data.index[keep].tolist(),
+    }[subset_kind]
+    groups = "g" if groups_kind == "name" else data["g"].to_numpy()
+    kwds = {"re_formula": "1", "vc_formula": {"h": "0 + C(h)"}, "missing": "drop"}
+    model = MixedLM.from_formula(
+        "y ~ x", data, groups=groups, subset=subset, **kwds
+    )
+    ref = MixedLM.from_formula("y ~ x", data.loc[keep], groups="g", **kwds)
+    assert model.nobs == ref.nobs
+    # the row with the missing x is dropped if it is in the subset
+    assert model.nobs == keep.sum() - int(keep[5])
+    assert_equal(model.endog, ref.endog)
+    assert_equal(model.exog, ref.exog)
+    assert model.group_labels == ref.group_labels
+    assert model.row_indices == ref.row_indices
+    res, res_ref = model.fit(), ref.fit()
+    assert_allclose(res.params, res_ref.params, rtol=1e-10)
+
+
 def test_from_formula_missing_kwarg_forwarded():
     # GH: MixedLM.from_formula captured its own `missing` argument but
     # never forwarded it to Model.from_formula's **kwargs. That meant the

@@ -1033,6 +1033,11 @@ class MixedLM(base.LikelihoodModel):
             An array-like object of booleans, integers, or index
             values that indicate the subset of df to use in the
             model. Assumes df is a `pandas.DataFrame`
+
+            .. versionchanged:: 0.16.0
+
+               `subset` selects the rows of `data` and of `groups`. It
+               was ignored and all rows were used.
         use_sparse : bool, optional
             If True, use sparse matrices for variance component design matrices.
         missing : {"none", "drop", "raise"}, optional
@@ -1141,6 +1146,12 @@ class MixedLM(base.LikelihoodModel):
         else:
             groups = np.asarray(groups)
         del kwargs["groups"]
+
+        if subset is not None:
+            # select the same rows of groups as of data
+            rows = pd.Series(np.arange(data.shape[0]), index=data.index).loc[subset]
+            data = data.loc[subset]
+            groups = groups[np.asarray(rows)]
 
         # Bypass all upstream missing data handling to properly handle
         # variance components
