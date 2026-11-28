@@ -1,21 +1,12 @@
 from __future__ import annotations
 
-from statsmodels.compat.pandas import PD_LT_2, is_numeric_dtype
+from statsmodels.compat.pandas import is_numeric_dtype
 
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 from pandas.api.types import is_extension_array_dtype
-
-if PD_LT_2:
-    from pandas.core.dtypes.common import is_categorical_dtype
-else:
-    # After pandas 2 is the minium, use the isinstance check
-    def is_categorical_dtype(dtype):
-        return isinstance(dtype, pd.CategoricalDtype)
-
-
 from scipy import stats
 
 from statsmodels.iolib.table import SimpleTable
@@ -32,6 +23,11 @@ from statsmodels.tools.validation import (
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+
+def is_categorical_dtype(dtype):
+    return isinstance(dtype, pd.CategoricalDtype)
+
 
 PERCENTILES = (1, 5, 10, 25, 50, 75, 90, 95, 99)
 QUANTILES = np.array(PERCENTILES) / 100.0
