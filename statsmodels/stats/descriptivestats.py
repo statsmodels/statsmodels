@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from statsmodels.compat.pandas import PD_LT_2, is_numeric_dtype
-from statsmodels.compat.scipy import SP_LT_19
 
 from typing import TYPE_CHECKING
 
@@ -463,11 +462,7 @@ class Description:
             if ser_no_missing.size == 0:
                 # SciPy warns that there is no sample
                 return np.nan, 0
-            kwargs = {} if SP_LT_19 else {"keepdims": True}
-            mode_res = stats.mode(ser_no_missing, **kwargs)
-            # Changes in SciPy 1.10
-            if np.isscalar(mode_res[0]):
-                return float(mode_res[0]), mode_res[1]
+            mode_res = stats.mode(ser_no_missing, keepdims=True)
             if mode_res[0].shape[0] > 0:
                 return [float(np.squeeze(val)) for val in mode_res]
             return np.nan, np.nan

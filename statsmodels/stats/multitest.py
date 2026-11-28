@@ -6,7 +6,6 @@ Author: Josef Perktold
 License: BSD-3
 
 """
-from statsmodels.compat.scipy import SP_LT_112
 
 from typing import NamedTuple
 
@@ -82,12 +81,6 @@ _alias_list = [
     ["fdr_gbs"],
     ["lfdr", "lfdr_sl"],
 ]
-
-
-if SP_LT_112:
-    # lfdr does not work with scipy < 1.12 because it uses isotonic_regression
-    del multitest_methods_names["lfdr"]
-    _alias_list.remove(["lfdr", "lfdr_sl"])
 
 
 multitest_alias = {}
@@ -572,13 +565,7 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     >>> pvals = np.random.rand(30)
     >>> lfdr = local_fdr_correction(pvals).lfdr
     """
-    try:
-        from scipy.optimize import isotonic_regression
-    except ImportError as imp_err:
-        raise ImportError(
-            "SciPy 1.12 or greater is required to provide the function "
-            "isotonic_regression in order to use local FDR."
-        ) from imp_err
+    from scipy.optimize import isotonic_regression
 
     pvals = array_like(pvals, "pvals", maxdim=1, ndim=1, dtype=float)
     null_proportion = float_like(null_proportion, "null_proportion")
