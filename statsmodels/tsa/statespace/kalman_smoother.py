@@ -1239,7 +1239,7 @@ class SmootherResults(FilterResults):
             .. deprecated:: 0.16.0
 
                `design` has no effect. It is deprecated and will be removed
-               after statsmodels 0.17 is released.
+               after statsmodels 0.18 is released.
         state_index : array_like, optional
             An optional index specifying a subset of states to use when
             constructing the impacts of revisions and news. For example, if
@@ -1330,7 +1330,7 @@ class SmootherResults(FilterResults):
         if design is not None:
             warnings.warn(
                 "design has no effect in SmootherResults.news and is"
-                " deprecated. It will be removed after statsmodels 0.17 is"
+                " deprecated. It will be removed after statsmodels 0.18 is"
                 " released.",
                 FutureWarning,
                 stacklevel=2,
