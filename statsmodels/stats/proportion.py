@@ -452,7 +452,13 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     Parameters
     ----------
     counts : array_like of int, 1-D
-        Number of observations in each category.
+        Number of observations in each category. A 2-D array with one
+        column, shape (k, 1), is used as the 1-D array of its k values.
+
+        .. versionchanged:: 0.16.0
+
+           A (k, 1) array gives a (k, 2) array of confidence intervals.
+           Before, the result had the shape (1, k, 2).
     alpha : float in (0, 1), optional
         Significance level, defaults to 0.05.
     method : {'goodman', 'sison-glaz'}, optional
@@ -534,6 +540,9 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1), bounds excluded")
     counts = np.array(counts, dtype=float)
+    if counts.ndim == 2 and counts.shape[1] == 1:
+        # one column, for example a one-column DataFrame
+        counts = counts[:, 0]
     if (counts < 0).any():
         raise ValueError("counts must be >= 0")
 

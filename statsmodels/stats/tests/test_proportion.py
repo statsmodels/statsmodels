@@ -245,6 +245,23 @@ def test_confint_multinomial_proportions():
         )
 
 
+@pytest.mark.parametrize("method", ["goodman", "sison"])
+@pytest.mark.parametrize("as_frame", [False, True], ids=["column", "DataFrame"])
+def test_confint_multinomial_proportions_column(method, as_frame):
+    # A (k, 1) column of counts gave the right values with shape (1, k, 2)
+    from .results.results_multinomial_proportions import res_multinomial
+
+    values = res_multinomial[(method, "Sison-Glaz example 1")]
+    counts = np.asarray(values.proportions).reshape(-1, 1)
+    if as_frame:
+        counts = pd.DataFrame(counts, columns=["count"])
+    cis = multinomial_proportions_confint(counts, 0.05, method=method)
+    assert cis.shape == (7, 2)
+    assert_almost_equal(cis, values.cis, decimal=values.precision)
+    cis_1d = multinomial_proportions_confint(values.proportions, 0.05, method=method)
+    assert_allclose(cis, cis_1d, rtol=1e-13)
+
+
 def test_multinomial_proportions_errors():
     # Out-of-bounds values for alpha raise a ValueError
     for alpha in [-0.1, 0, 1, 1.1]:
