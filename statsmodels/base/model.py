@@ -2661,7 +2661,7 @@ class LikelihoodModelResults(Results):
 
     def __setstate__(self, state):
         self.__dict__.update(state)
-        # Before 0.15.1, remove_data stored None in the cache for the values
+        # Before 0.16.0, remove_data stored None in the cache for the values
         # it removed, and cache_readonly computed a value cached as None again.
         # cache_readonly now caches None, so results pickled by an earlier
         # version would read the removed values as None. Dropping them means

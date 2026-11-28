@@ -1422,7 +1422,7 @@ class ARDLResults(AutoRegResults):
             offset beyond the end of the sample is the same as an offset at
             the first out-of-sample observation.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                Prediction intervals accumulate forecast uncertainty from the
                start of dynamic prediction, including in-sample steps.

@@ -576,7 +576,7 @@ class Docstring:
         methods do nothing. ``str()`` of an empty instance returns the
         blank string, or "" for None.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``str()`` of an empty instance returns the blank string, or ""
            for None. It returned "None".
@@ -733,7 +733,7 @@ def remove_parameters(docstring, parameters):
         The modified docstring, or None if `docstring` is None. A blank
         `docstring` is returned unchanged.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A blank `docstring` is returned unchanged. "None" was returned.
     """
