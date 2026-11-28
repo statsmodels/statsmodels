@@ -29,7 +29,12 @@ from statsmodels.regression.mixed_linear_model import (
     _smw_solver,
 )
 import statsmodels.tools.numdiff as nd
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, SingularMatrixWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    MissingDataError,
+    SingularMatrixWarning,
+    ValueWarning,
+)
 from statsmodels.tools.testing import warns_or_none
 
 from .results import lme_r_results, mixedlm_optimum_r_results
@@ -813,6 +818,31 @@ class TestMixedLMSummary:
         summ = self.res.summary(title=title)
         assert_equal(summ.title, title)
 
+    def test_summary_yname(self):
+        info = self.res.summary(yname="Weight").tables[0]
+        assert "Weight" in info.to_numpy().ravel().tolist()
+        info = self.res.summary().tables[0]
+        assert "y" in info.to_numpy().ravel().tolist()
+
+    @pytest.mark.parametrize("kwarg", ["xname_fe", "xname_re"])
+    def test_summary_names_wrong_length(self, kwarg):
+        length = 3 if kwarg == "xname_fe" else 1
+        with pytest.raises(ValueError, match=f"{kwarg} should be a list of length"):
+            self.res.summary(**{kwarg: ["a"] * (length + 1)})
+
+    def test_summary_alpha(self):
+        # the confidence intervals of the fixed effects are normal intervals
+        summ = self.res.summary(alpha=0.1).tables[1]
+        assert summ.columns[-2:].tolist() == ["[0.05", "0.95]"]
+        q = 1.6448536269514722  # scipy.stats.norm.ppf(0.95)
+        fe = np.asarray(self.res.fe_params)
+        bse = np.asarray(self.res.bse_fe)
+        lower = summ["[0.05"].iloc[:3].astype(float)
+        upper = summ["0.95]"].iloc[:3].astype(float)
+        # the table has 3 decimals
+        assert_allclose(lower, fe - q * bse, rtol=0, atol=5e-4)
+        assert_allclose(upper, fe + q * bse, rtol=0, atol=5e-4)
+
 
 # ------------------------------------------------------------------
 
@@ -916,6 +946,26 @@ fnames = [x for x in fnames if x.startswith("lme") and x.endswith(".csv")]
 def test_r(fname, reml, irf):
     ds_ix = int(fname[3:5])
     do1(reml, irf, ds_ix)
+
+
+def _independent_re_ml_fit():
+    rslt = R_Results("ml", "irf", 6)
+    model = MixedLM(rslt.endog, rslt.exog_fe, rslt.groups, rslt.exog_re)
+    free = MixedLMParams.from_components(fe_params=np.ones(1), cov_re=np.eye(2))
+    return model, model.fit(reml=False, free=free)
+
+
+def test_aic_bic_free_lme4():
+    # Independent random effects, the covariance is fixed at 0 by `free`, so
+    # it is not counted in the degrees of freedom. lme4 2.1.0:
+    # d <- read.csv("lme06.csv")
+    # m <- lmer(endog ~ 0 + exog_fe_0 + (0 + exog_re_0 | groups)
+    #           + (0 + exog_re_1 | groups), d, REML = FALSE)
+    # c(logLik(m), AIC(m), BIC(m)), attr(logLik(m), "df") is 4
+    _, res = _independent_re_ml_fit()
+    assert_allclose(res.llf, -382.658128917158, rtol=0, atol=1e-6)
+    assert_allclose(res.aic, 773.316257834316, rtol=1e-8)
+    assert_allclose(res.bic, 787.558984358378, rtol=1e-8)
 
 
 # ------------------------------------------------------------------
@@ -1346,6 +1396,89 @@ def test_from_formula_missing_kwarg_forwarded():
         model.fit()
 
 
+def test_init_from_formula_invalid_arguments():
+    rng = np.random.default_rng(1104)
+    df = pd.DataFrame(
+        {"y": rng.normal(size=20), "x": rng.normal(size=20), "g": np.repeat([0, 1], 10)}
+    )
+    with pytest.raises(ValueError, match="argument cov_type not permitted"):
+        MixedLM(df["y"], df[["x"]], df["g"], cov_type="HC0")
+    with pytest.raises(AttributeError, match="'groups' is a required keyword"):
+        MixedLM.from_formula("y ~ x", df)
+
+
+def _input_forms_data():
+    rng = np.random.default_rng(7171)
+    n_groups, m = 12, 5
+    groups = np.repeat(np.arange(n_groups), m)
+    x = rng.integers(0, 5, size=n_groups * m)
+    z = rng.normal(size=n_groups * m)
+    y = 1 + 0.5 * x + rng.normal(size=n_groups)[groups] * (1 + z)
+    y += rng.normal(size=n_groups * m)
+    return y, x, z, groups
+
+
+_RE2_NAMES = ["const", "x1", "x_re1 Var", "x_re1 x x_re2 Cov", "x_re2 Var"]
+
+
+@pytest.mark.parametrize(
+    "form, names",
+    [
+        ("pandas", ["const", "x", "re0 Var", "re0 x z Cov", "z Var"]),
+        ("int_exog", _RE2_NAMES),
+        ("column_endog", _RE2_NAMES),
+        ("str_groups", _RE2_NAMES),
+        ("1d_exog_re", ["const", "x1", "x_re1 Var"]),
+        ("series_exog_re", ["const", "x1", "z Var"]),
+        ("frame_exog_re", ["const", "x1", "z Var"]),
+    ],
+)
+def test_input_forms(form, names):
+    # documented input forms that hold the same data give the same fit as
+    # float ndarrays
+    y, x, z, groups = _input_forms_data()
+    exog = np.column_stack([np.ones_like(y), x])
+    exog_re = z if form.endswith("exog_re") else np.column_stack([np.ones_like(y), z])
+    ref = MixedLM(y, exog, groups, exog_re=exog_re).fit()
+    index = pd.RangeIndex(len(y))
+    args, kwds = (y, exog, groups), {"exog_re": exog_re}
+    if form == "pandas":
+        args = (
+            pd.Series(y, index=index, name="y"),
+            pd.DataFrame({"const": 1.0, "x": x}, index=index),
+            pd.Series(groups, index=index, name="g"),
+        )
+        kwds["exog_re"] = pd.DataFrame({"re0": 1.0, "z": z}, index=index)
+    elif form == "int_exog":
+        args = (y, np.column_stack([np.ones_like(x), x]), groups)
+    elif form == "column_endog":
+        args = (y[:, None], exog, groups)
+    elif form == "str_groups":
+        args = (y, exog, np.array([f"g{k:02d}" for k in groups]))
+    elif form == "series_exog_re":
+        kwds["exog_re"] = pd.Series(z, index=index, name="z")
+    elif form == "frame_exog_re":
+        kwds["exog_re"] = pd.DataFrame({"z": z}, index=index)
+    res = MixedLM(*args, **kwds).fit()
+    assert_allclose(np.asarray(res.params), ref.params, rtol=1e-10)
+    assert_allclose(np.asarray(res.bse), ref.bse, rtol=1e-8)
+    assert res.model.data.param_names == names
+    assert isinstance(res.params, pd.Series) is (form == "pandas")
+
+
+def test_missing_raise():
+    y, x, z, groups = _input_forms_data()
+    y[3] = np.nan
+    exog = np.column_stack([np.ones_like(y), x])
+    with pytest.raises(MissingDataError):
+        MixedLM(y, exog, groups, missing="raise")
+    df = pd.DataFrame({"y": y, "x": x, "g": groups})
+    # with formulas "none" also raises, the error comes from patsy or formulaic
+    for missing in ("none", "raise"):
+        with pytest.raises(Exception, match=r"missing values|null values"):
+            MixedLM.from_formula("y ~ x", df, groups="g", missing=missing)
+
+
 def test_summary_col():
     from statsmodels.iolib.summary2 import summary_col
 
@@ -1496,6 +1629,43 @@ def test_random_effects_getters():
     for g in refc.keys():
         p = ref[g].size
         assert refc[g].shape == (p, p)
+
+
+@pytest.mark.parametrize("use_sqrt", [True, False])
+def test_mixedlm_params_from_components_vcomp_only(use_sqrt):
+    # without cov_re or cov_re_sqrt there are no random effects besides the
+    # variance components, which are packed as their square roots if use_sqrt
+    fe_params = np.array([1.0, -2.0])
+    vcomp = np.array([4.0, 0.25])
+    params = MixedLMParams.from_components(fe_params=fe_params, vcomp=vcomp)
+    assert (params.k_fe, params.k_re, params.k_vc) == (2, 0, 2)
+    assert params.cov_re.shape == (0, 0)
+    expected = np.sqrt(vcomp) if use_sqrt else vcomp
+    packed = params.get_packed(use_sqrt=use_sqrt, has_fe=True)
+    assert_allclose(packed, np.r_[fe_params, expected], rtol=1e-15)
+    assert_allclose(params.get_packed(use_sqrt=use_sqrt), expected, rtol=1e-15)
+
+
+def test_mixedlm_params_from_components_cov_re_sqrt():
+    # cov_re_sqrt is the lower triangular Cholesky factor of cov_re
+    cov_re_sqrt = np.array([[2.0, 0.0], [1.0, 3.0]])
+    params = MixedLMParams.from_components(cov_re_sqrt=cov_re_sqrt)
+    assert_allclose(params.cov_re, [[4.0, 2.0], [2.0, 10.0]], rtol=1e-15)
+    # packing with use_sqrt gives the factor back (its diagonal is positive),
+    # without use_sqrt the lower triangle of cov_re
+    assert_allclose(params.get_packed(use_sqrt=True), [2.0, 1.0, 3.0], rtol=1e-14)
+    assert_allclose(params.get_packed(use_sqrt=False), [4.0, 2.0, 10.0], rtol=1e-15)
+
+
+def test_mixedlm_params_get_packed_not_positive_definite():
+    # the Cholesky factor of [[1, 2], [2, 4.5]] is [[1, 0], [2, sqrt(0.5)]]
+    params = MixedLMParams.from_components(cov_re=np.array([[1.0, 2.0], [2.0, 4.5]]))
+    expected = [1.0, 2.0, np.sqrt(0.5)]
+    assert_allclose(params.get_packed(use_sqrt=True), expected, rtol=1e-14)
+    # [[1, 2], [2, 1]] has no Cholesky factor (an eigenvalue is -1), so the
+    # square roots of its diagonal are packed, as documented in MixedLM.score
+    params.cov_re = np.array([[1.0, 2.0], [2.0, 1.0]])
+    assert_allclose(params.get_packed(use_sqrt=True), [1.0, 0.0, 1.0], rtol=1e-15)
 
 
 def check_smw_solver(p, q, r, s):
@@ -1938,6 +2108,98 @@ def test_fit_unsupported_kwargs_warns():
         model.fit(cov_type="hc1")
 
 
+def _fit_options_model():
+    rng = np.random.default_rng(2567)
+    groups = np.repeat(np.arange(20), 6)
+    x = rng.standard_normal(120)
+    z = rng.standard_normal(120)
+    y = 1 + x + rng.standard_normal(20)[groups] * (1 + 0.5 * z)
+    y += rng.standard_normal(120)
+    exog = np.column_stack([np.ones(120), x])
+    exog_re = np.column_stack([np.ones(120), z])
+    return MixedLM(y, exog, groups, exog_re=exog_re)
+
+
+def test_fit_method_and_start_params_forms():
+    model = _fit_options_model()
+    ref = model.fit(method="lbfgs")
+    # a list with one method is the same as the method
+    res = model.fit(method=["lbfgs"])
+    assert_allclose(res.params, ref.params, rtol=1e-12)
+    for method in ("newton", "NCG"):
+        with pytest.raises(ValueError, match=f"method {method} not available"):
+            model.fit(method=["bfgs", method])
+
+    # the fixed effects in start_params are not used, they are profiled out
+    start = MixedLMParams.from_components(
+        fe_params=np.array([5.0, -5.0]), cov_re=np.array([[2.0, 0.5], [0.5, 1.0]])
+    )
+    res_obj = model.fit(start_params=start)
+    for has_fe in (True, False):
+        packed = start.get_packed(use_sqrt=True, has_fe=has_fe)
+        res = model.fit(start_params=packed)
+        assert_allclose(res.params, res_obj.params, rtol=1e-12)
+    # the same optimum from another start, the likelihood is flat near it
+    assert_allclose(res_obj.llf, ref.llf, rtol=0, atol=1e-6)
+    with pytest.raises(ValueError, match="invalid start_params"):
+        model.fit(start_params=np.ones(4))
+
+    # disp=False is the default, niter_sa is ignored with a warning
+    res = model.fit(method="lbfgs", disp=False)
+    assert_allclose(res.params, ref.params, rtol=1e-12)
+    with pytest.warns(ValueWarning, match="niter_sa is currently ignored"):
+        res = model.fit(method="lbfgs", niter_sa=5)
+    assert_allclose(res.params, ref.params, rtol=1e-12)
+
+    # full_output keeps the return values of the optimizer
+    assert ref.hist is None
+    res = model.fit(method="bfgs", full_output=True)
+    assert len(res.hist) == 1
+    allvecs = res.hist[0]["allvecs"]
+    packed = res.params_object.get_packed(use_sqrt=True, has_fe=False)
+    assert_allclose(np.abs(allvecs[-1]), np.abs(packed), rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_sqrt", [True, False])
+def test_hessian_packed_params(use_sqrt):
+    # a packed vector has the fixed effects in front and the covariance
+    # parameters packed as in the optimization
+    model = _singular_model(True, use_sqrt=use_sqrt)
+    _prepare(model, True)
+    params = MixedLMParams.from_components(
+        np.array([1.0, 2.0, -0.5]),
+        cov_re=np.array([[1.2, 0.3], [0.3, 0.8]]),
+        vcomp=np.array([0.5, 1.5]),
+    )
+    hess, sing = model.hessian(params)
+    hess_packed, sing_packed = model.hessian(
+        params.get_packed(use_sqrt=use_sqrt, has_fe=True)
+    )
+    assert not sing
+    assert not sing_packed
+    assert_allclose(hess_packed, hess, rtol=1e-12)
+
+
+def test_fit_not_converged_warns():
+    model = _fit_options_model()
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        res = model.fit(method=["bfgs", "cg"], maxiter=1)
+    messages = [str(w.message) for w in record if w.category is ConvergenceWarning]
+    assert "Retrying MixedLM optimization with cg" in messages
+    assert any(m.startswith("MixedLM optimization failed") for m in messages)
+    assert not res.converged
+    # the warning reports the norm of the score at the last iterate, which
+    # does not depend on the signs of the columns of the Cholesky factor; the
+    # message has 6 decimals
+    msg = [m for m in messages if m.startswith("Gradient optimization failed")]
+    assert len(msg) == 1
+    packed = res.params_object.get_packed(use_sqrt=True, has_fe=False)
+    grad_norm = np.sqrt(np.sum(model.score(packed) ** 2))
+    assert grad_norm > 1e-3
+    assert_allclose(float(msg[0].split("= ")[1]), grad_norm, rtol=0, atol=1e-6)
+
+
 def test_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
     pid = np.repeat([0, 1], 5)
@@ -2060,6 +2322,51 @@ def test_profile_re_likelihood_peaks_at_mle():
     assert_allclose(mle_row[1], res.llf, rtol=1e-6)
     assert np.all(likev[:, 1] <= mle_row[1] + 1e-6)
 
+    with pytest.raises(ValueError, match="dist_low is too large"):
+        res.profile_re(0, vtype="re", dist_low=res.cov_re[0, 0] + 0.1)
+
+
+def test_profile_re_free_re():
+    # the profile keeps the parameters that `free` fixed: with independent
+    # random effects the likelihood at the estimate is the one of the fit with
+    # the covariance fixed at 0, which is lower than the one of the fit with a
+    # free covariance
+    model, res = _independent_re_ml_fit()
+    res_cov = model.fit(reml=False)
+    assert res_cov.llf - res.llf > 0.05
+    # profile the second random effect, so that the columns are permuted
+    likev = res.profile_re(1, "re", num_low=1, dist_low=0.1, num_high=1, dist_high=0.1)
+    assert_allclose(likev[1, 0], np.asarray(res.cov_re)[1, 1], rtol=1e-6)
+    assert_allclose(likev[1, 1], res.llf, rtol=0, atol=1e-6)
+    assert np.all(likev[[0, 2], 1] < res.llf)
+
+
+def test_profile_re_free_vc():
+    # profile a variance component of a model whose random intercept variance
+    # (relative to the scale) is fixed by `free`
+    rng = np.random.default_rng(3391)
+    groups = np.repeat(np.arange(15), 8)
+    sub = np.tile([0, 0, 1, 1], 30)
+    y = rng.standard_normal(15)[groups] + rng.standard_normal((15, 2))[groups, sub]
+    y += rng.standard_normal(120)
+    data = pd.DataFrame({"y": y, "g": groups, "sub": sub})
+    model = MixedLM.from_formula(
+        "y ~ 1", data, groups="g", re_formula="1", vc_formula={"sub": "0 + C(sub)"}
+    )
+    start = MixedLMParams.from_components(cov_re=np.eye(1), vcomp=np.ones(1))
+    free = MixedLMParams.from_components(
+        fe_params=np.ones(1), cov_re=np.zeros((1, 1)), vcomp=np.ones(1)
+    )
+    res = model.fit(start_params=start, free=free)
+    assert_allclose(res.cov_re_unscaled, np.eye(1), rtol=1e-15)
+    assert model.fit().llf - res.llf > 0.5
+    likev = res.profile_re(
+        "sub", "vc", num_low=1, dist_low=0.2, num_high=1, dist_high=0.2
+    )
+    assert_allclose(likev[1, 0], res.vcomp[0], rtol=1e-6)
+    assert_allclose(likev[1, 1], res.llf, rtol=0, atol=1e-6)
+    assert np.all(likev[[0, 2], 1] < res.llf)
+
 
 def test_fit_do_cg_false():
     # GH#7980 - do_cg=False skips optimization and returns results at the
@@ -2078,6 +2385,28 @@ def test_fit_do_cg_false():
 
     result0 = model.fit(do_cg=False)
     assert_allclose(result0.cov_re_unscaled, np.eye(1))
+
+
+@pytest.mark.parametrize("reml", [True, False])
+def test_fit_free_nothing_estimated(reml):
+    # with every parameter fixed by `free` the covariance parameters stay at
+    # their starting values, and the fixed effects are their GLS estimates
+    rs = np.random.RandomState(789)
+    groups = np.repeat(np.arange(20), 10)
+    x = rs.normal(size=200)
+    y = 1 + x + rs.normal(size=20)[groups] + rs.normal(size=200)
+    model = MixedLM(y, np.column_stack((np.ones(200), x)), groups=groups)
+    cov_re = np.array([[0.5]])
+    start = MixedLMParams.from_components(fe_params=np.zeros(2), cov_re=cov_re)
+    free = MixedLMParams.from_components(fe_params=np.zeros(2), cov_re=np.zeros((1, 1)))
+    result = model.fit(start_params=start, free=free, reml=reml)
+    assert result.converged
+    assert_allclose(result.cov_re_unscaled, cov_re, rtol=1e-15)
+    assert_allclose(result.fe_params, _dense_gls(model, cov_re), rtol=1e-10)
+    ll, scale = _dense_profile(model, None, cov_re, np.empty(0), reml)
+    assert_allclose(result.scale, scale, rtol=1e-10)
+    assert_allclose(result.cov_re, scale * cov_re, rtol=1e-10)
+    assert_allclose(result.llf, ll, rtol=1e-10)
 
 
 def _dense_profile(model, fe_params, cov_re, vcomp, reml):
@@ -2316,6 +2645,28 @@ def test_fit_regularized_pandas(alpha):
     assert "x1" in summ.as_text()
 
 
+def test_fit_regularized_invalid_method_and_no_iterations():
+    rng = np.random.default_rng(1331)
+    groups = np.repeat(np.arange(30), 4)
+    exog = rng.standard_normal((120, 3))
+    endog = exog[:, 0] + np.repeat(rng.standard_normal(30), 4)
+    endog += rng.standard_normal(120)
+    model = MixedLM(endog, exog, groups)
+    with pytest.raises(ValueError, match="Invalid regularization method"):
+        model.fit_regularized(method="l2")
+    # without coordinate descent iterations the fixed effects are those of the
+    # unpenalized fit, whatever the penalty
+    res = model.fit()
+    res_reg = model.fit_regularized(alpha=100.0, maxit=0)
+    assert_allclose(res_reg.fe_params, res.fe_params, rtol=1e-12)
+    assert_allclose(res_reg.cov_re, res.cov_re, rtol=1e-12)
+    # "L1" is the same method as "l1"
+    res_l1 = model.fit_regularized(method="L1", alpha=10.0)
+    res_l1_lower = model.fit_regularized(method="l1", alpha=10.0)
+    assert_allclose(res_l1.fe_params, res_l1_lower.fe_params, rtol=1e-12)
+    assert np.any(np.abs(res_l1.fe_params - res.fe_params) > 1e-3)
+
+
 def _missing_data(pandas):
     rng = np.random.default_rng(7978)
     n_groups, n_per_group = 20, 6
@@ -2415,6 +2766,37 @@ def test_score_singular_cov_warns(with_vc):
         model.score(params)
 
 
+@pytest.mark.parametrize("use_sqrt", [True, False])
+@pytest.mark.parametrize("profile_fe", [True, False])
+def test_loglike_score_penalized(profile_fe, use_sqrt):
+    # The penalties are subtracted from the log-likelihood: the PSD penalty
+    # -w * log det(cov_re) and, if the fixed effects are not profiled out, the
+    # L2 penalty on them. The score is their derivative.
+    model = _singular_model(True, use_sqrt=use_sqrt)
+    cov_pen = penalties.PSD(0.7)
+    fe_pen = None if profile_fe else penalties.L2(weights=np.array([0.0, 0.5, 2.0]))
+    cov_re = np.array([[1.2, 0.3], [0.3, 0.8]])
+    vcomp = np.array([0.5, 1.5])
+    fe_params = np.array([1.0, 2.0, -0.5])
+    params = MixedLMParams.from_components(fe_params, cov_re=cov_re, vcomp=vcomp)
+    _prepare(model, True)
+    ll0 = model.loglike(params, profile_fe=profile_fe)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        model.fit(do_cg=False, cov_pen=cov_pen, fe_pen=fe_pen)
+    ll = model.loglike(params, profile_fe=profile_fe)
+    pen = -0.7 * np.linalg.slogdet(cov_re)[1]
+    if not profile_fe:
+        pen += 0.5 * 2.0**2 + 2.0 * 0.5**2
+    assert_allclose(ll, ll0 - pen, rtol=1e-12)
+
+    loglike = loglike_function(model, profile_fe=profile_fe, has_fe=not profile_fe)
+    params_vec = params.get_packed(use_sqrt=use_sqrt, has_fe=not profile_fe)
+    numeric_score = nd.approx_fprime(params_vec, loglike, centered=True)
+    score = model.score(params, profile_fe=profile_fe)
+    assert_allclose(-score, numeric_score, rtol=1e-6, atol=1e-6)
+
+
 @pytest.mark.parametrize("case", sorted(mixedlm_optimum_r_results.mixedlm_optimum))
 def test_fit_reaches_lme4_optimum_random_slope_vc(case):
     # The Cholesky factor of a random slope and the square roots of variance
@@ -2444,6 +2826,52 @@ def test_fit_reaches_lme4_optimum_random_slope_vc(case):
         assert_allclose(res.cov_re, ref["cov_re"], rtol=1e-3, atol=1e-4)
     else:
         assert_allclose(res.vcomp, ref["vcomp"], rtol=1e-3, atol=1e-4)
+
+
+@pytest.mark.parametrize("reml", [True, False])
+def test_fit_no_fixed_effects_lme4(reml):
+    # A model without fixed effects, REML is the same as ML. lme4 2.1.0 on the
+    # data below written to a csv file:
+    # m <- lmer(y ~ 0 + (1 | g), d, REML = reml)
+    # VarCorr(m)$g[1], sigma(m)^2, logLik(m), ranef(m)$g[[1]], fitted(m)
+    rng = np.random.default_rng(5150)
+    groups = np.repeat(np.arange(10), 5)
+    y = rng.normal(size=10)[groups] + 0.5 * rng.normal(size=50)
+    data = pd.DataFrame({"g": groups, "y": y})
+    ranef = [
+        1.252415534427908, -0.121557497948224, 2.019396688300826,
+        1.064118062430006, -1.817086055056063, 0.682623856848374,
+        -0.406448340150555, 0.308914024521568, -1.065658156715350,
+        -0.895339097919804,
+    ]
+    model = MixedLM.from_formula("y ~ 0", data, groups="g")
+    assert model.k_fe == 0
+    res = model.fit(reml=reml)
+    assert res.converged
+    assert res.fe_params.shape == (0,)
+    # the likelihood is flat near the optimum
+    assert_allclose(res.llf, -58.573326839368534, rtol=0, atol=1e-6)
+    assert_allclose(res.cov_re.iloc[0, 0], 1.338984402573707, rtol=1e-4)
+    assert_allclose(res.scale, 0.330854549068922, rtol=1e-4)
+    re = np.array([res.random_effects[k].iloc[0] for k in range(10)])
+    assert_allclose(re, ranef, rtol=1e-4)
+    assert_allclose(res.fittedvalues, np.repeat(ranef, 5), rtol=1e-4)
+
+    # the log-likelihood, the scale and the Hessian at the estimates
+    cov_re = res.cov_re_unscaled.to_numpy()
+    ll, scale = _dense_profile(model, np.empty(0), cov_re, np.empty(0), reml)
+    assert_allclose(res.llf, ll, rtol=1e-12)
+    assert_allclose(model.get_scale(np.empty(0), cov_re, np.empty(0)), scale, rtol=1e-12)
+    hess, sing = model.hessian(res.params_object)
+    assert not sing
+
+    def ll_cov(theta):
+        return _dense_profile(model, np.empty(0), theta[:, None], np.empty(0), reml)[0]
+
+    # central second difference, accurate to about 1e-6 relative here
+    h = 1e-3
+    num_hess = (ll_cov(cov_re[0] + h) - 2 * ll + ll_cov(cov_re[0] - h)) / h**2
+    assert_allclose(hess, [[num_hess]], rtol=1e-4)
 
 
 # lme4 2.1.0 on _intercept_data(seed), m <- lmer(y ~ x + (1 | g), d)
