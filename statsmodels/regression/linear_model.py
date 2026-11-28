@@ -1794,6 +1794,11 @@ class GLSAR(GLS):
        missing values are handled. Before, ``-inf`` in exog, and inf or nan in
        the other arrays, were not detected until the model was fit.
 
+    .. versionchanged:: 0.16.0
+
+       `hasconst` is used. Before, it was ignored and the constant was
+       always detected from the data.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1861,11 +1866,13 @@ class GLSAR(GLS):
                 endog,
                 np.ones((endog.shape[0], 1)),
                 missing=missing,
-                hasconst=None,
+                hasconst=hasconst,
                 **kwargs,
             )
         else:
-            super().__init__(endog, exog, missing=missing, **kwargs)
+            super().__init__(
+                endog, exog, missing=missing, hasconst=hasconst, **kwargs
+            )
 
     def iterative_fit(self, maxiter=3, rtol=1e-4, **kwargs):
         """

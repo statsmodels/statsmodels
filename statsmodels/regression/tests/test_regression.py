@@ -2910,6 +2910,35 @@ def test_hessian_factor_glsar_raises(order):
 
 
 @pytest.mark.parametrize(
+    "design, hasconst, k_constant",
+    [
+        ("constant", False, 0),
+        ("no constant", True, 1),
+        ("constant", None, 1),
+        ("no constant", None, 0),
+        ("none", False, 0),
+        ("none", None, 1),
+    ],
+)
+def test_glsar_hasconst(design, hasconst, k_constant):
+    # hasconst was ignored, the constant was always detected from the data.
+    # The results of GLSAR are those of OLS on the whitened data, and OLS
+    # uses hasconst.
+    rng = np.random.default_rng(20261130)
+    nobs = 40
+    x = rng.standard_normal((nobs, 2))
+    endog = x @ [0.5, -0.5] + 1.0 + rng.standard_normal(nobs)
+    exog = {"constant": add_constant(x), "no constant": x, "none": None}[design]
+    model = GLSAR(endog, exog, rho=[0.3], hasconst=hasconst)
+    assert model.k_constant == k_constant
+    res = model.fit()
+    expected = OLS(model.wendog, model.wexog, hasconst=hasconst).fit()
+    assert expected.model.k_constant == k_constant
+    for attr in ("rsquared", "rsquared_adj", "fvalue", "df_model", "df_resid"):
+        assert_allclose(getattr(res, attr), getattr(expected, attr), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
     "rho, order, coefs",
     [
         (2, 2, [0.0, 0.0]),
@@ -3092,10 +3121,12 @@ def _set_value(arr, idx, value):
         arr[idx] = value
 
 
-def _glsar_inf_warns(model, name, bad_value):
+def _glsar_inf_warns(model, name, bad_value, hasconst=None):
     # GLSAR whitens the data with the initial rho of 0 before the check of the
-    # data, and 0 * inf is invalid
-    if model is GLSAR and name == "endog" and np.isinf(bad_value):
+    # data, and 0 * inf is invalid. exog is checked before the whitening when
+    # the constant is detected, which hasconst=False skips.
+    exog_whitened = name == "exog" and hasconst is False
+    if model is GLSAR and (name == "endog" or exog_whitened) and np.isinf(bad_value):
         return warns_or_none(RuntimeWarning, match="invalid value encountered in mul")
     return contextlib.nullcontext()
 
@@ -3109,7 +3140,7 @@ def test_nonfinite_data_raises(model, bad_value, use_pandas, name, hasconst):
     endog, exog = _finite_check_data(use_pandas)
     data = {"endog": endog, "exog": exog}
     _set_value(data[name], 50 if name == "endog" else (3, 1), bad_value)
-    with _glsar_inf_warns(model, name, bad_value):
+    with _glsar_inf_warns(model, name, bad_value, hasconst):
         with pytest.raises(MissingDataError, match=f"{name} contains inf or nans"):
             model(data["endog"], data["exog"], hasconst=hasconst)
 
