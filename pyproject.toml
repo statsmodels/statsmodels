@@ -494,6 +494,8 @@ omit = [
     "*/tests/s*",
     "*/_version.py",
     "*/_pss_critical_values/*",
+    # Imported only for type checking
+    "*/tools/typing.py",
 ]
 
 [tool.coverage.report]
