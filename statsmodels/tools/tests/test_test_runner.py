@@ -10,6 +10,7 @@ import pytest
 
 import statsmodels
 import statsmodels.tools
+from statsmodels.tools._test_runner import PytestTester
 import statsmodels.tsa.statespace
 
 DEFAULT_ARGS = ["--tb=short", "--disable-pytest-warnings"]
@@ -36,6 +37,15 @@ def pytest_main(monkeypatch):
     main = _PytestMain()
     monkeypatch.setattr(pytest, "main", main)
     return main
+
+
+def test_runner_path_from_caller():
+    # A function's locals, unlike a module's, have no __file__, so the
+    # path must be given
+    with pytest.raises(ValueError, match="Unable to determine path"):
+        PytestTester()
+    tester = PytestTester(package_path=__file__)
+    assert tester.package_path == str(Path(__file__).parent)
 
 
 @pytest.mark.parametrize("package", PACKAGES, ids=PACKAGE_IDS)
