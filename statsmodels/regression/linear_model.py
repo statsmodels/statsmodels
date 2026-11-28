@@ -97,12 +97,12 @@ _fit_regularized_doc = r"""
         ----------
         method : {'elastic_net', 'sqrt_lasso'}, optional
             Either 'elastic_net' or 'sqrt_lasso'.
-        alpha : scalar or array_like, optional
+        alpha : float or array_like, optional
             The penalty weight.  If a scalar, the same penalty weight
             applies to all variables in the model.  If a vector, it
             must have the same length as `params`, and contains a
             penalty weight for each coefficient.
-        L1_wt : scalar, optional
+        L1_wt : float, optional
             The fraction of the penalty given to the L1 penalty term.
             Must be between 0 and 1 (inclusive).  If 0, the fit is a
             ridge fit, if 1 it is a lasso fit.
@@ -117,8 +117,7 @@ _fit_regularized_doc = r"""
             have non-zero coefficients in the regularized fit.  The
             refitted model is not regularized.
         **kwargs
-            Additional keyword arguments that contain information used when
-            constructing a model using the formula interface.
+            Additional keyword arguments of the estimation method, see Notes.
 
         Returns
         -------
@@ -141,7 +140,9 @@ _fit_regularized_doc = r"""
         norms.
 
         For WLS and GLS, the RSS is calculated using the whitened endog and
-        exog data.
+        exog data, and n is replaced by the sum of the weights (WLS) or by
+        the sum of the inverse diagonal elements of ``sigma`` (GLS), so that
+        an observation with weight 2 counts as two observations with weight 1.
 
         Every element of ``params`` is penalized, including the coefficient
         of the constant, and the columns of ``exog`` are used as they are. R's
@@ -275,7 +276,19 @@ class RegressionModel(base.LikelihoodModel):
     """
     Base class for linear regression models. Should not be directly called.
 
-    Intended for subclassing.
+    Intended for subclassing. A subclass implements ``whiten``.
+
+    Parameters
+    ----------
+    endog : array_like
+        A 1-d endogenous response variable. The dependent variable.
+    exog : array_like
+        A nobs x k array where `nobs` is the number of observations and `k`
+        is the number of regressors.
+    **kwargs
+        Keyword arguments of :class:`statsmodels.base.model.Model`, for
+        example ``missing`` and ``hasconst``, and extra data arrays such as
+        ``weights`` or ``sigma`` that are stored as attributes of the model.
     """
 
     # Class-level defaults for the attributes read by the results classes.
@@ -507,7 +520,7 @@ class RegressionModel(base.LikelihoodModel):
         cov_type : str, optional
             See `regression.linear_model.RegressionResults` for a description
             of the available covariance estimators.
-        cov_kwds : dict or None, optional
+        cov_kwds : dict, optional
             See `linear_model.RegressionResults.get_robustcov_results` for a
             description required keywords for alternative covariance
             estimators.
@@ -739,30 +752,33 @@ class RegressionModel(base.LikelihoodModel):
         ----------
         params : array_like
             The model parameters (regression coefficients).
-        scale : scalar
+        scale : float
             The variance parameter.
         exog : array_like, optional
             The predictor variable matrix.
         dist_class : callable, optional
             A random number generator class.  Must take 'loc' and 'scale'
             as arguments and return a random number generator implementing
-            an ``rvs`` method for simulating random values. Defaults to normal.
+            an ``rvs`` method for simulating random values. Defaults to
+            ``scipy.stats.norm``. Any distribution of ``scipy.stats`` with
+            only a location and a scale parameter, such as
+            ``scipy.stats.laplace``, can be used.
 
         Returns
         -------
-        gen
-            Frozen random number generator object with mean and variance
-            determined by the fitted linear model.  Use the ``rvs`` method
-            to generate random values.
+        scipy.stats distribution
+            Frozen distribution with the predicted values ``exog @ params``
+            as location and the square root of ``scale`` as scale, with one
+            element for each row of ``exog``. Use the ``rvs`` method to
+            generate random values.
 
         Notes
         -----
-        Due to the behavior of ``scipy.stats.distributions objects``,
-        the returned random number generator must be called with
-        ``gen.rvs(n)`` where ``n`` is the number of observations in
-        the data set used to fit the model.  If any other value is
-        used for ``n``, misleading results will be produced.
-
+        The distribution has the shape of the predicted values, so
+        ``gen.rvs()`` draws one value for each row of ``exog``, and
+        ``gen.rvs(size=(m, nobs))`` draws ``m`` such samples. Any other
+        ``size`` whose last dimension is not the number of rows of ``exog``
+        raises a ``ValueError``.
         """
         fit = self.predict(params, exog)
         if dist_class is None:
@@ -778,36 +794,40 @@ class GLS(RegressionModel):
     Generalized Least Squares
 
     {base._model_params_doc}
-    sigma : scalar or array_like, optional
+    sigma : float or array_like, optional
         The array or scalar `sigma` is the weighting matrix of the covariance.
         The default is None for no scaling.  If `sigma` is a scalar, it is
         assumed that `sigma` is an n x n diagonal matrix with the given
         scalar, `sigma` as the value of each diagonal element.  If `sigma`
         is an n-length vector, then `sigma` is assumed to be a diagonal
         matrix with the given `sigma` on the diagonal.  This should be the
-        same as WLS.
+        same as WLS.  If `sigma` is an n x n array, it is the covariance
+        matrix of the errors up to a scale factor, and must be positive
+        definite.
     {base._missing_param_doc + base._extra_param_doc}
 
     Attributes
     ----------
-    pinv_wexog : ndarray
+    pinv_wexog : ndarray or None
         `pinv_wexog` is the p x n Moore-Penrose pseudoinverse of `wexog`.
+        None before the model is fit.
     cholsigmainv : ndarray or None
-        The transpose of the Cholesky decomposition of the pseudoinverse.
-        None if `sigma` is None.
+        The inverse of the lower triangular Cholesky factor of `sigma`, which
+        whitens the data, or ``1 / sqrt(sigma)`` if `sigma` is 1-d. None if
+        `sigma` is None.
     df_model : float
         p - 1, where p is the number of regressors including the intercept.
     df_resid : float
         Number of observations n less the number of parameters p.
-    llf : float
-        The value of the likelihood function of the fitted model.
     nobs : float
         The number of observations n.
-    normalized_cov_params : ndarray
-        p x p array :math:`(X^{{T}}\Sigma^{{-1}}X)^{{-1}}`
+    normalized_cov_params : ndarray or None
+        p x p array :math:`(X^{{T}}\Sigma^{{-1}}X)^{{-1}}`. None before the
+        model is fit.
     sigma : ndarray or None
-        `sigma` is the n x n covariance structure of the error terms.
-        None if `sigma` was not provided.
+        `sigma` is the n x n covariance structure of the error terms, or its
+        diagonal if a scalar or 1-d `sigma` was provided. None if `sigma`
+        was not provided.
     wexog : ndarray
         Design matrix whitened by `cholsigmainv`
     wendog : ndarray
@@ -1065,10 +1085,11 @@ class WLS(RegressionModel):
     to be transformed by 1/sqrt(W) you must supply weights = 1/W.
 
     {base._model_params_doc}
-    weights : array_like, optional
+    weights : float or array_like, optional
         A 1d array of weights.  If you supply 1/W then the variables are
         pre- multiplied by 1/sqrt(W).  If no weights are supplied the
-        default value is 1 and WLS results are the same as OLS.
+        default value is 1 and WLS results are the same as OLS.  A scalar
+        is the weight of every observation.
     {base._missing_param_doc + base._extra_param_doc}
 
     Attributes
@@ -1374,7 +1395,7 @@ class OLS(WLS):
         ----------
         params : array_like
             The coefficients with which to estimate the log-likelihood.
-        scale : None or float
+        scale : float, optional
             If None, return the profile (concentrated) log likelihood
             (profiled over the scale parameter), else return the
             log-likelihood using the given scale value.
@@ -1433,10 +1454,10 @@ class OLS(WLS):
         params : array_like
             The parameter vector at which the score function is
             computed.
-        scale : None or float
-            If None, return the profile (concentrated) log likelihood
-            (profiled over the scale parameter), else return the
-            log-likelihood using the given scale value.
+        scale : float, optional
+            If None, return the score of the profile (concentrated) log
+            likelihood (profiled over the scale parameter), else return the
+            score of the log-likelihood using the given scale value.
 
         Returns
         -------
@@ -1718,8 +1739,11 @@ class GLSAR(GLS):
     Notes
     -----
     GLSAR is considered to be experimental.
-    The linear autoregressive process of order p--AR(p)--is defined as:
-    TODO
+    The errors follow a linear autoregressive process of order p, AR(p),
+    :math:`u_t = \\rho_1 u_{{t-1}} + \\cdots + \\rho_p u_{{t-p}} + \\epsilon_t`,
+    see ``whiten``. The first p observations are dropped by the whitening.
+
+    If `exog` is None, the model is a regression on a constant.
 
     .. versionchanged:: 0.16.0
 
@@ -1820,7 +1844,11 @@ class GLSAR(GLS):
         Returns
         -------
         RegressionResults
-            The results computed using an iterative fit.
+            The results computed using an iterative fit. The results have
+            the attributes ``iter``, the number of iterations,
+            ``converged``, True if the iterations stopped because of `rtol`,
+            and ``history``, a dict with the lists of estimated ``params``
+            and ``rho``.
 
         """
         # TODO: update this after going through example.
@@ -1937,7 +1965,20 @@ class GLSAR(GLS):
 
 
 class YuleWalkerResult(NamedTuple):
-    """Result of :func:`yule_walker`."""
+    """
+    Result of :func:`yule_walker`.
+
+    Parameters
+    ----------
+    rho : ndarray
+        The AR(p) coefficients.
+    sigma : float
+        The estimate of the standard deviation of the innovations, nan if
+        the estimated innovation variance is not positive.
+    Rinv : ndarray or None
+        The inverse of the autocovariance matrix ``R``, or None if
+        ``yule_walker`` was called with ``inv=False``.
+    """
 
     rho: np.ndarray
     sigma: float
@@ -1955,7 +1996,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     Parameters
     ----------
     x : array_like
-        A 1d array.
+        A 1d array, or a 2d array with a single column.
     order : int, optional
         The order of the autoregressive process.  Default is 1.
     method : {'adjusted', 'mle'}, optional
@@ -2000,7 +2041,8 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     rho : ndarray
         AR(p) coefficients computed using the Yule-Walker method.
     sigma : float
-        The estimate of the residual standard deviation.
+        The estimate of the residual standard deviation, nan if the
+        estimated residual variance is not positive.
     Rinv : ndarray, optional
         The inverse of R. Only returned if ``inv`` is True, otherwise ``None``.
 
