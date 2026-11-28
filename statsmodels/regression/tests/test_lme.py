@@ -2867,6 +2867,30 @@ def test_missing_drop_exog_vc():
     assert_equal(model.nobs, 120)
 
 
+@pytest.mark.parametrize("method", ["l1", "l2"])
+def test_fit_regularized_start_params(method):
+    # start_params was ignored. Without optimization (do_cg=False) the
+    # covariance parameters are the starting values.
+    rng = np.random.default_rng(1347)
+    groups = np.repeat(np.arange(30), 4)
+    exog = rng.standard_normal((120, 2))
+    endog = exog[:, 0] + np.repeat(rng.standard_normal(30), 4)
+    endog += rng.standard_normal(120)
+    model = MixedLM(endog, exog, groups)
+    penalty = "l1" if method == "l1" else penalties.L2()
+    start = MixedLMParams.from_components(np.zeros(2), cov_re=np.array([[0.3]]))
+    for start_params in (start, np.array([np.sqrt(0.3)])):
+        with warnings.catch_warnings():
+            # the starting values are not the estimates
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            res = model.fit_regularized(
+                start_params=start_params, method=penalty, alpha=0.0, do_cg=False
+            )
+        assert_allclose(res.cov_re_unscaled, [[0.3]], rtol=1e-12)
+        ll, scale = _dense_profile(model, None, np.array([[0.3]]), np.empty(0), True)
+        assert_allclose(res.scale, scale, rtol=1e-10)
+
+
 @pytest.mark.parametrize("reml", [True, False])
 @pytest.mark.parametrize("with_vc", [True, False])
 @pytest.mark.parametrize("flip", [1.0, -1.0])

@@ -1282,8 +1282,12 @@ class MixedLM(base.LikelihoodModel):
 
         Parameters
         ----------
-        start_params : array_like, optional
-            Starting values for the optimization.
+        start_params : array_like or MixedLMParams, optional
+            Starting values for the optimization, passed to `fit`.
+
+            .. versionchanged:: 0.16.0
+
+               `start_params` is passed to `fit`, it was ignored.
         method : str or Penalty object, optional
             Method for regularization.  If a string, must be 'l1'.
         alpha : scalar or array_like, optional
@@ -1339,7 +1343,7 @@ class MixedLM(base.LikelihoodModel):
             # Scale the penalty weights by alpha
             method.alpha = alpha
             fit_kwargs.update({"fe_pen": method})
-            return self.fit(**fit_kwargs)
+            return self.fit(start_params=start_params, **fit_kwargs)
 
         if np.isscalar(alpha):
             alpha = alpha * np.ones(self.k_fe, dtype=np.float64)
@@ -1347,7 +1351,7 @@ class MixedLM(base.LikelihoodModel):
         # Fit the unpenalized model to get the dependence structure.
         # Use the unwrapped results so that the estimates are arrays and
         # not pandas objects when the model has pandas data.
-        mdf = self.fit(**fit_kwargs)._results
+        mdf = self.fit(start_params=start_params, **fit_kwargs)._results
         fe_params = mdf.fe_params
         cov_re = mdf.cov_re
         vcomp = mdf.vcomp
