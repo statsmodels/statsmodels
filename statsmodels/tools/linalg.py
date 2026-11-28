@@ -164,21 +164,38 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=1e-15
         ``mat = U diag(s) V``, which is symmetric if `mat` is positive
         semi-definite.
     nullspace : bool, optional
-        If nullspace is true, then the matrix square root of the null space
-        of the matrix is returned.
+        If nullspace is True, then an orthonormal basis of the null space of
+        the matrix is returned instead of a square root. Its rows are the
+        right singular vectors of the singular values that are treated as
+        zero, which are the eigenvectors of the eigenvalues treated as zero
+        if `mat` is symmetric. The basis R has ``R R' = I``, and ``R' R`` is
+        the orthogonal projection onto the null space. If full is True, then
+        the projection ``R' R`` is returned. inverse must be False.
+
+        .. versionchanged:: 0.16.0
+
+           The basis is returned. Its rows were multiplied by the square
+           roots of the singular values, which are close to zero, so the
+           result was close to zero, or by their inverses if inverse was
+           True, which amplified rounding errors. A singular value equal to
+           the threshold is now in the null space. nullspace and inverse
+           both True raise a ``ValueError``.
     threshold : float, optional
         Singular values that are not larger than the threshold are treated as
-        zero and dropped. If nullspace is true, then only the singular values
-        below the threshold are kept.
+        zero and dropped. If nullspace is True, then only the singular values
+        that are not larger than the threshold are kept.
 
     Returns
     -------
     msqrt : ndarray
-        matrix square root or square root of inverse matrix. It has shape
-        (r, n) if full is False, where n is the size of `mat` and r is the
-        number of singular values kept, and (n, n) if full is True.
+        matrix square root or square root of inverse matrix, or the basis of
+        the null space if nullspace is True. It has shape (r, n) if full is
+        False, where n is the size of `mat` and r is the number of singular
+        values kept, and (n, n) if full is True.
 
     """
+    if nullspace and inverse:
+        raise ValueError("inverse cannot be True if nullspace is True.")
     # see also scipy.linalg null_space
     u, s, v = np.linalg.svd(mat)
     # The singular values are the absolute values of the eigenvalues, so a
@@ -197,11 +214,15 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=1e-15
             stacklevel=2,
         )
 
-    if not nullspace:
-        mask = s > threshold
-    else:
-        mask = s < threshold
+    if nullspace:
+        # the rows of v of the singular values treated as zero, which are
+        # dropped below, are an orthonormal basis of the null space
+        basis = v[s <= threshold]
+        if full:
+            return basis.T @ basis
+        return basis
 
+    mask = s > threshold
     sqrt_s = np.sqrt(s[mask])
     if inverse:
         sqrt_s = 1 / np.sqrt(s[mask])
