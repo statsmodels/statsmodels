@@ -1318,6 +1318,14 @@ class OLS(WLS):
        missing values are handled. Before, ``-inf`` in exog, and inf or nan in
        the other arrays, were not detected until the model was fit.
 
+    .. versionchanged:: 0.16.0
+
+       ``weights`` passed as a keyword argument are ignored, as the warning
+       says. Before, they were stored as the ``weights`` of the model and
+       used by the results in ``centered_tss``, ``ess``, ``rsquared``,
+       ``rsquared_adj`` and the F statistic, and observations with a
+       missing weight were dropped with ``missing="drop"``.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1365,6 +1373,9 @@ class OLS(WLS):
                 "An exception will be raised in the next version."
             )
             warnings.warn(msg, ValueWarning, stacklevel=2)
+            # Passed on to WLS, the weights would be stored in the model and
+            # used by the results, for example in centered_tss and rsquared
+            kwargs.pop("weights")
         self.offset: Float64Array | None = None  # set by _handle_data if passed
         super().__init__(endog, exog, missing=missing, hasconst=hasconst, **kwargs)
         if "weights" in self._init_keys:

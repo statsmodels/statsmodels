@@ -2068,6 +2068,39 @@ def test_ols_constant():
     assert len(recording) == 0
 
 
+@pytest.mark.parametrize("missing", ["none", "drop"])
+def test_ols_weights_ignored(missing):
+    # OLS warns that weights are ignored. They were stored in the model and
+    # used in centered_tss, so rsquared and the F statistic were those of a
+    # weighted total sum of squares, and a nan weight dropped its row.
+    from statsmodels.tools.sm_exceptions import ValueWarning
+
+    rng = np.random.default_rng(20261128)
+    nobs = 30
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(nobs)
+    weights = rng.uniform(0.2, 5.0, nobs)
+    if missing == "drop":
+        weights[3] = np.nan
+    with pytest.warns(ValueWarning, match="Weights are not supported in OLS"):
+        model = OLS(endog, exog, weights=weights, missing=missing)
+    res = model.fit()
+    assert_allclose(model.weights, np.ones(nobs))
+    assert res.nobs == nobs
+
+    resid = endog - exog @ np.linalg.lstsq(exog, endog, rcond=None)[0]
+    ssr = resid @ resid
+    tss = np.sum((endog - endog.mean()) ** 2)
+    df_model, df_resid = 2, nobs - 3
+    assert_allclose(res.centered_tss, tss, rtol=1e-12)
+    assert_allclose(res.ess, tss - ssr, rtol=1e-10)
+    assert_allclose(res.rsquared, 1 - ssr / tss, rtol=1e-10)
+    assert_allclose(res.rsquared_adj, 1 - ssr / df_resid / (tss / (nobs - 1)),
+                    rtol=1e-10)
+    assert_allclose(res.fvalue, (tss - ssr) / df_model / (ssr / df_resid),
+                    rtol=1e-10)
+
+
 def test_summary_no_constant():
     rs = np.random.RandomState(0)
     x = rs.standard_normal((100, 2))
