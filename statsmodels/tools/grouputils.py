@@ -419,6 +419,13 @@ class Group:
         """
         Return a new Group formed from the intersection with another grouping
 
+        .. deprecated:: 0.16.0
+
+           ``interaction`` is not used by statsmodels and will be removed
+           after statsmodels 0.18 is released. Create the Group from a tuple
+           of the group labels instead, for example
+           ``Group((first.group, second.group))`` for two Group instances.
+
         Parameters
         ----------
         other : Group or array_like
@@ -436,6 +443,13 @@ class Group:
                `interaction` returns the intersection. It raised a
                ValueError.
         """
+        warnings.warn(
+            "Group.interaction is deprecated and will be removed after "
+            "statsmodels 0.18 is released. Create the Group from a tuple of "
+            "the group labels instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
         if isinstance(other, Group):
             other = other.group
         return self.__class__((self.group, other))

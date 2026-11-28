@@ -1262,12 +1262,18 @@ def test_group_interaction(other_is_group):
     second = np.array([1, 0, 0, 0, 1, 0])
     third = np.array([0, 0, 0, 1, 1, 1])
     zeros = pd.Series(np.zeros(6))
-    pair = Group(first).interaction(Group(second) if other_is_group else second)
+    other = Group(second) if other_is_group else second
+    with pytest.warns(FutureWarning, match="interaction is deprecated") as record:
+        pair = Group(first).interaction(other)
+    # the warning points at the caller
+    assert record[0].filename == __file__
     assert isinstance(pair, Group)
     assert_equal(pair.group_int, zeros.groupby([first, second]).ngroup().to_numpy())
     assert pair.labels() == ["a.0", "b.0", "b.1", "c.0"]
     # The interaction with a third grouping adds a column
-    triple = pair.interaction(Group(third) if other_is_group else third)
+    other = Group(third) if other_is_group else third
+    with pytest.warns(FutureWarning, match="interaction is deprecated"):
+        triple = pair.interaction(other)
     expected = zeros.groupby([first, second, third]).ngroup().to_numpy()
     assert triple.n_groups == 6
     assert_equal(triple.group_int, expected)
