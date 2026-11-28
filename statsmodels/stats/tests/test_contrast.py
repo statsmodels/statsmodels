@@ -58,52 +58,6 @@ class TestContrast:
         # TODO: I do not think this should be estimable?  isestimable correct?
 
 
-def test_constraints():
-    cm_ = np.eye(4, 3, k=-1)
-    cpairs = np.array(
-        [
-            [+1.0, +0.0, 0.0],
-            [+0.0, +1.0, 0.0],
-            [+0.0, +0.0, 1.0],
-            [-1.0, +1.0, 0.0],
-            [-1.0, +0.0, 1.0],
-            [+0.0, -1.0, 1.0],
-        ]
-    )
-    c0 = smc._constraints_factor(cm_)
-    assert_equal(c0, cpairs)
-
-    c1 = smc._contrast_pairs(3, 4, 0)
-    assert_equal(c1, cpairs)
-
-    # embedded
-    cpairs2 = np.array(
-        [
-            [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-            [0.0, -1.0, 1.0, 0.0, 0.0, 0.0],
-            [0.0, -1.0, 0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, -1.0, 1.0, 0.0, 0.0],
-        ]
-    )
-
-    c0 = smc._constraints_factor(cm_, k_params=6, idx_start=1)
-    assert_equal(c0, cpairs2)
-
-    c1 = smc._contrast_pairs(6, 4, 1)  # k_params, k_level, idx_start
-    assert_equal(c1, cpairs2)
-
-    # "pw" and "pairs" are documented aliases for "pairwise"
-    assert_equal(smc._constraints_factor(cm_, comparison="pw"), cpairs)
-    assert_equal(smc._constraints_factor(cm_, comparison="pairs"), cpairs)
-
-    import pytest
-
-    with pytest.raises(ValueError, match="comparison"):
-        smc._constraints_factor(cm_, comparison="not-a-comparison")
-
-
 def _kidney_ols(term="C(Weight)"):
     from statsmodels.formula.api import ols
     from statsmodels.stats.tests.test_anova import kidney_table

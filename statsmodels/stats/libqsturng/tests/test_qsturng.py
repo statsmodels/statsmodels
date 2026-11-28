@@ -106,26 +106,6 @@ class TestQsturng:
         for p, r, v, q in cases:
             assert_almost_equal(q, qsturng(p, r, v), 5)
 
-    # TODO: do something with this?
-    # remove from testsuite, used only for table generation and fails on
-    # Debian S390, no idea why
-    @pytest.mark.skip
-    def test_all_to_tbl(self):
-        from statsmodels.stats.libqsturng.make_tbls import R, T
-
-        ps, rs, vs, qs = [], [], [], []
-        for p in T:
-            for v in T[p]:
-                for r in R.keys():
-                    ps.append(p)
-                    vs.append(v)
-                    rs.append(r)
-                    qs.append(T[p][v][R[r]])
-
-        qs = np.array(qs)
-        errors = np.abs(qs - qsturng(ps, rs, vs)) / qs
-        assert_equal(np.array([]), np.where(errors > 0.03)[0])
-
     def test_handful_to_ch(self):
         cases = [
             (0.8699908, 10.0, 465.4956, 3.997799075635331),
