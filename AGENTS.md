@@ -16,7 +16,7 @@ merged."
   are accepted only when the performance gain over pure Python is significant.
 - Build backend is `meson-python`; the package is normally developed via an
   **editable install** so pure-Python edits are picked up immediately.
-- Target Python: `py310`+ (see `[tool.ruff] target-version` /
+- Target Python: `py311`+ (see `[tool.ruff] target-version` /
   `[tool.black] target-version` in `pyproject.toml`).
 - Upstream repo is `statsmodels/statsmodels`; when linking issues/PRs in
   commit messages or docs, link that repo, not a personal fork.
@@ -37,7 +37,7 @@ if the source `.pyx` file is newer than the compiled `.so` or `.dll` file.
 
 ## Code style & linting
 
-- Formatting: `ruff` (line-length 88, `py310` target, isort-equivalent import sorting via
+- Formatting: `ruff` (line-length 88, `py311` target, isort-equivalent import sorting via
   `[tool.ruff.lint.isort]`). Import sections: `future`, `compat`,
   `standard-library`, `third-party`, `first-party`, `local-folder` — with
   `statsmodels.compat` treated as its own `compat` section.
