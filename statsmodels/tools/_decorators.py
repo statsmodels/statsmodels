@@ -173,7 +173,7 @@ class cache_readonly:
     Vendored to replace pandas._libs.properties.cache_readonly
     which is a private C extension.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        A result of None is cached again, as in statsmodels 0.14, instead of
        being computed on every access. ``remove_data`` deletes the cached
