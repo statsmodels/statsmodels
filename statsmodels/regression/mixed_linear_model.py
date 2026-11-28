@@ -347,6 +347,7 @@ class MixedLMParams:
             The MixedLMParams object built from the packed parameters.
 
         """
+        params = np.asarray(params)
         k_re2 = int(k_re * (k_re + 1) / 2)
 
         # The number of covariance parameters.
@@ -780,6 +781,12 @@ class MixedLM(base.LikelihoodModel):
             exog_vc = _convert_vc(exog_vc)
 
         if exog_vc is not None:
+            # The design matrices are used as arrays, sparse arrays are kept
+            mats = [
+                [x if sparse.issparse(x) else np.asarray(x, dtype=float) for x in mk]
+                for mk in exog_vc.mats
+            ]
+            exog_vc = VCSpec(exog_vc.names, exog_vc.colnames, mats)
             self.k_vc = len(exog_vc.names)
             self.exog_vc = exog_vc
         else:
@@ -796,6 +803,9 @@ class MixedLM(base.LikelihoodModel):
             and exog.ndim == 1
         ):
             exog = exog[:, None]
+        if exog_re is not None and not isinstance(exog_re, (pd.Series, pd.DataFrame)):
+            # A list would be taken as the names of the random effects
+            exog_re = np.asarray(exog_re)
         if (
             exog_re is not None
             and data_tools._is_using_ndarray_type(exog_re, None)
@@ -827,8 +837,8 @@ class MixedLM(base.LikelihoodModel):
 
         self._init_keys.extend(["use_sqrt", "exog_vc"])
 
-        # Number of fixed effects parameters
-        self.k_fe = exog.shape[1]
+        # Number of fixed effects parameters, exog can be a list or 1-d
+        self.k_fe = self.exog.shape[1]
 
         if exog_re is None and len(self.exog_vc.names) == 0:
             # Default random effects structure (random intercepts).
@@ -1256,10 +1266,19 @@ class MixedLM(base.LikelihoodModel):
         list of ndarray or None
             The list of subarrays, one per group, or None if `array`
             is None.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The rows are selected by position. A Series or DataFrame was
+           indexed by label (a Series with an index other than 0, ..., n - 1
+           gave wrong rows), and a list raised an AttributeError.
         """
         if array is None:
             return None
 
+        array = np.asarray(array)
         if array.ndim == 1:
             return [np.array(array[self.row_indices[k]]) for k in self.group_labels]
         else:

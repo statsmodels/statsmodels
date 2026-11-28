@@ -1017,6 +1017,107 @@ def test_mixed_lm_wrapper():
     assert_(bse_re.index.tolist() == re_names_full)
 
 
+def _array_like_data():
+    rng = np.random.default_rng(825)
+    n_groups, m = 12, 6
+    groups = np.repeat(np.arange(n_groups), m)
+    x = rng.standard_normal(n_groups * m)
+    z = rng.standard_normal(n_groups * m)
+    h = np.tile([0, 0, 0, 1, 1, 1], n_groups)
+    y = x + rng.standard_normal(n_groups)[groups] * (1 + z)
+    y += rng.standard_normal((n_groups, 2))[groups, h] + rng.standard_normal(len(x))
+    return y, x, z, h, groups
+
+
+@pytest.mark.parametrize(
+    "form", ["list", "tuple", "1d_list", "series", "1d_series", "exog_re_list"]
+)
+def test_array_like_exog(form):
+    # exog as a list or tuple or as a 1-d Series, and exog_re as a list, are
+    # documented, but raised errors (a list exog_re was taken as names)
+    y, x, z, _, groups = _array_like_data()
+    exog = np.column_stack([np.ones_like(x), x])
+    exog_re = np.column_stack([np.ones_like(z), z])
+    one_column = form.startswith("1d")
+    if one_column:
+        exog, exog_re = x, z
+    ref = MixedLM(y, exog, groups, exog_re=exog_re).fit()
+    if form in ("list", "1d_list"):
+        args = (y.tolist(), exog.tolist(), groups.tolist())
+    elif form == "tuple":
+        args = (tuple(y), tuple(map(tuple, exog)), tuple(groups))
+    elif form in ("series", "1d_series"):
+        exog = pd.DataFrame(exog) if form == "series" else pd.Series(exog, name="x")
+        args = (pd.Series(y), exog, pd.Series(groups))
+    else:
+        args = (y, exog, groups)
+    res = MixedLM(*args, exog_re=exog_re.tolist()).fit()
+    assert_allclose(np.asarray(res.params), ref.params, rtol=1e-10)
+    assert_allclose(np.asarray(res.bse), ref.bse, rtol=1e-8)
+    assert res.model.k_fe == (1 if one_column else 2)
+    assert len(res.model.data.param_names) == len(ref.params)
+
+
+@pytest.mark.parametrize("form", ["list", "frame", "int", "dict_frame"])
+def test_array_like_exog_vc(form):
+    # The design matrices of the variance components are documented as
+    # array_like, lists and DataFrames raised errors
+    y, x, _, h, groups = _array_like_data()
+    exog = np.column_stack([np.ones_like(x), x])
+    mats = [np.column_stack([h[groups == g] == 0, h[groups == g] == 1]) for g in range(12)]
+    mats = [mat.astype(float) for mat in mats]
+    colnames = [["h0", "h1"]] * 12
+    ref = MixedLM(y, exog, groups, exog_vc=VCSpec(["h"], [colnames], [mats])).fit()
+    if form == "list":
+        mats = [mat.tolist() for mat in mats]
+    elif form == "frame":
+        mats = [pd.DataFrame(mat, columns=["h0", "h1"]) for mat in mats]
+    elif form == "int":
+        mats = [mat.astype(int) for mat in mats]
+    if form == "dict_frame":
+        exog_vc = {"h": {g: pd.DataFrame(mats[g], columns=["h0", "h1"]) for g in range(12)}}
+        with pytest.warns(FutureWarning, match="Using deprecated variance"):
+            model = MixedLM(y, exog, groups, exog_vc=exog_vc)
+    else:
+        model = MixedLM(y, exog, groups, exog_vc=VCSpec(["h"], [colnames], [mats]))
+    res = model.fit()
+    assert_allclose(res.params, ref.params, rtol=1e-10)
+    assert_allclose(res.bse, ref.bse, rtol=1e-8)
+    assert_allclose(res.fittedvalues, ref.fittedvalues, rtol=1e-10)
+    assert list(res.random_effects[0].index) == ["h[h0]", "h[h1]"]
+
+
+def test_array_like_group_list_from_packed_t_test():
+    y, x, _, _, groups = _array_like_data()
+    model = MixedLM(y, np.column_stack([np.ones_like(x), x]), groups)
+    expected = [y[groups == g] for g in range(12)]
+    # positions, not labels, of a Series with another index were used
+    index = np.arange(len(y))[::-1]
+    for array in (y.tolist(), pd.Series(y, index=index)):
+        out = model.group_list(array)
+        for a, b in zip(out, expected, strict=True):
+            assert_equal(a, b)
+    exog = pd.DataFrame(model.exog, index=index)
+    out = model.group_list(exog)
+    for g in range(12):
+        assert_equal(out[g], model.exog[groups == g])
+
+    # a list of packed parameters, with variance components
+    params = MixedLMParams.from_packed([1.0, 2.0, 0.5, 0.3], 1, 1, True, True)
+    assert_allclose(params.fe_params, [1.0])
+    assert_allclose(params.cov_re, [[4.0]])
+    assert_allclose(params.vcomp, [0.25, 0.09])
+
+    # a 1-d r_matrix and a list are a single restriction
+    res = model.fit()
+    expected = res.t_test(np.array([[0.0, 1.0]]))
+    for r_matrix in (np.array([0.0, 1.0]), [[0.0, 1.0]], [0, 1]):
+        tt = res.t_test(r_matrix)
+        assert_allclose(tt.effect, expected.effect, rtol=1e-12)
+        assert_allclose(tt.sd, expected.sd, rtol=1e-12)
+        assert_allclose(tt.effect, [res.fe_params[1]], rtol=1e-12)
+
+
 def _vc_noise_data():
     rng = np.random.default_rng(0)
     return pd.DataFrame(
