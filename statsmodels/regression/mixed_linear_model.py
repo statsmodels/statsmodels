@@ -1066,7 +1066,14 @@ class MixedLM(base.LikelihoodModel):
         `data` must define __getitem__ with the keys in the formula
         terms args and kwargs are passed on to the model
         instantiation. E.g., a numpy structured or rec array, a
-        dictionary, or a pandas DataFrame.
+        dictionary, or a pandas DataFrame. Other data than a DataFrame is
+        converted to a DataFrame.
+
+        .. versionchanged:: 0.16.0
+
+           Data that is not a DataFrame is converted. A dictionary or a
+           structured array raised an AttributeError with
+           ``re_formula="1"``, `vc_formula` or ``missing="drop"``.
 
         If the variance component is intended to produce random
         intercepts for disjoint subsets of a group, specified by
@@ -1121,6 +1128,9 @@ class MixedLM(base.LikelihoodModel):
                 "'groups' is a required keyword argument " + "in MixedLM.from_formula"
             )
         groups = kwargs["groups"]
+        if not isinstance(data, pd.DataFrame):
+            # re_formula="1", vc_formula and missing="drop" use DataFrame methods
+            data = pd.DataFrame(data)
 
         # If `groups` is a variable name, retrieve the data for the
         # groups variable.

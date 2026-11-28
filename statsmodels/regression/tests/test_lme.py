@@ -1157,6 +1157,36 @@ def test_bse_re_names_direct():
     assert model.fit().bse_re.index.tolist() == ["re Var", "h Var"]
 
 
+@pytest.mark.parametrize("kind", ["dict", "recarray"])
+@pytest.mark.parametrize("case", ["re_formula", "vc_formula", "drop"])
+def test_from_formula_data_not_frame(case, kind):
+    # A dict or a structured array is documented, but re_formula="1",
+    # vc_formula and missing="drop" used DataFrame methods
+    rng = np.random.default_rng(1104)
+    groups = np.repeat(np.arange(12), 6)
+    h = np.tile([0, 0, 0, 1, 1, 1], 12)
+    x = rng.standard_normal(72)
+    y = x + rng.standard_normal(12)[groups] + rng.standard_normal((12, 2))[groups, h]
+    y += rng.standard_normal(72)
+    df = pd.DataFrame({"y": y, "x": x, "g": groups, "h": h})
+    kwds = {"re_formula": "1"}
+    if case == "vc_formula":
+        kwds["vc_formula"] = {"h": "0 + C(h)"}
+    elif case == "drop":
+        df.loc[[3, 40], "x"] = np.nan
+        kwds["missing"] = "drop"
+    if kind == "dict":
+        data = {col: df[col].to_numpy() for col in df.columns}
+    else:
+        data = df.to_records(index=False)
+    model = MixedLM.from_formula("y ~ x", data, groups="g", **kwds)
+    ref = MixedLM.from_formula("y ~ x", df, groups="g", **kwds)
+    assert_equal(model.endog, ref.endog)
+    assert_equal(model.exog, ref.exog)
+    assert model.row_indices == ref.row_indices
+    assert_allclose(model.fit().params, ref.fit().params, rtol=1e-10)
+
+
 def _bse_re_labels_data():
     # 20 groups of 10 observations with a random intercept, a random slope
     # on x and two crossed variance components, h (5 levels) and k (2 levels)
