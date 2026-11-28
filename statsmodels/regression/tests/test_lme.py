@@ -2828,6 +2828,26 @@ def test_singular_variance_sparse(cov_re, vcomp, reml):
     assert_allclose(out[0][2], scale, rtol=1e-10)
 
 
+@pytest.mark.parametrize("use_sqrt", [True, False])
+def test_loglike_score_before_fit(use_sqrt):
+    # loglike and score are defined before fit is called. They raised
+    # AttributeError, because only fit set the covariance penalty and the
+    # pattern of the free parameters.
+    vcomp = np.array([0.5, 1.5])
+    for cov_re in (np.diag([0.0, 2.0]), np.array([[1.2, 0.3], [0.3, 0.8]])):
+        model = _singular_model(True, use_sqrt=use_sqrt)
+        params = MixedLMParams.from_components(cov_re=cov_re, vcomp=vcomp)
+        ll, _ = _dense_profile(model, None, cov_re, vcomp, True)
+        with warnings.catch_warnings():
+            # the first covariance matrix is singular
+            warnings.simplefilter("ignore", SingularMatrixWarning)
+            assert_allclose(model.loglike(params), ll, rtol=1e-12)
+    packed = params.get_packed(use_sqrt=use_sqrt)
+    numeric_score = nd.approx_fprime(packed, model.loglike, centered=True)
+    model = _singular_model(True, use_sqrt=use_sqrt)
+    assert_allclose(model.score(packed), numeric_score, rtol=1e-6, atol=1e-6)
+
+
 @pytest.mark.parametrize("alpha", [0.0, 1.0, 40.0])
 def test_fit_regularized_pandas(alpha):
     # GH 8902: fit_regularized used the pandas output of the unpenalized fit

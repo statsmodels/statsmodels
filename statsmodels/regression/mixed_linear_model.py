@@ -766,10 +766,13 @@ class MixedLM(base.LikelihoodModel):
 
         self.use_sqrt = use_sqrt
 
-        # Some defaults
+        # Some defaults, fit sets them again
         self.reml = True
         self.fe_pen = None
         self.re_pen = None
+        self.cov_pen = None
+        self._freepat = None
+        self._cov_sing = 0
 
         if isinstance(exog_vc, dict):
             warnings.warn(
