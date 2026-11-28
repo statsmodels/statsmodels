@@ -15,7 +15,7 @@ Instructions for installing from PyPI, source or a development version are also 
 Python Support
 --------------
 
-statsmodels supports Python 3.10, 3.11, 3.12, 3.13, 3.14, and 3.15, as well
+statsmodels supports Python 3.11, 3.12, 3.13, 3.14, and 3.15, as well
 as the free-threaded builds of Python 3.14 (3.14t) and 3.15 (3.15t).
 
 Anaconda
@@ -137,10 +137,10 @@ Dependencies
 
 The current minimum dependencies are:
 
-* `Python <https://www.python.org>`__ >= 3.10
+* `Python <https://www.python.org>`__ >= 3.11
 * `NumPy <https://numpy.org/>`__ >= 2.0
-* `SciPy <https://www.scipy.org/>`__ >= 1.13
-* `Pandas <https://pandas.pydata.org/>`__ >= 2.2.2
+* `SciPy <https://www.scipy.org/>`__ >= 1.14
+* `Pandas <https://pandas.pydata.org/>`__ >= 2.2.3
 * `Patsy <https://patsy.readthedocs.io/en/latest/>`__ >= 0.5.6
 * `packaging <https://packaging.pypa.io/>`__ >= 21.3
 * `formulaic <https://matthewwardrop.github.io/formulaic/>`__ >= 1.1.0

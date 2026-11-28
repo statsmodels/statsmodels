@@ -17,9 +17,8 @@ deprecations and enhancements that were merged into ``main`` after the
 ``v0.15.0`` tag (2026-08-27). Most changes correct results or error messages
 that were wrong or unhelpful in 0.15.0.
 
-statsmodels 0.16.0 requires NumPy 2.0, SciPy 1.13 and pandas 2.2.2 or later,
-the first releases of each that support NumPy 2. See
-`Minimum dependency versions raised`_ below.
+statsmodels 0.16.0 requires Python 3.11, NumPy 2.0, SciPy 1.14 and pandas
+2.2.3 or later. See `Minimum dependency versions raised`_ below.
 
 statsmodels is using github to store the updated documentation. Two versions
 are available:
@@ -39,12 +38,14 @@ Breaking Changes and Deprecations
 Minimum dependency versions raised
 ----------------------------------
 
+- Python: 3.10 -> 3.11
 - NumPy: 1.23.5 -> 2.0.0
-- SciPy: 1.8 -> 1.13
-- pandas: 1.4 -> 2.2.2
+- SciPy: 1.8 -> 1.14
+- pandas: 1.4 -> 2.2.3
 
-These are the first releases of SciPy and pandas that support NumPy 2.
-:pr:`11316`
+SciPy 1.14.0 and pandas 2.2.3 are the first releases of each after NumPy
+2.0.0. Building from source requires SciPy 1.14.
+:pr:`11316`, :pr:`11321`
 
 Deprecations
 ------------
