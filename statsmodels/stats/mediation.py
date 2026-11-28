@@ -75,7 +75,7 @@ class Mediation:
     >>> import statsmodels.genmod.families.links as links
     >>> from statsmodels.stats.mediation import Mediation
     >>> data = sm.datasets.get_rdataset("framing", "mediation")
-    >>> probit = links.probit()
+    >>> probit = links.Probit()
     >>> outcome_model = sm.GLM.from_formula("cong_mesg ~ emo + treat + age + educ + gender + income",
     ...                                     data, family=sm.families.Binomial(link=probit))
     >>> mediator_model = sm.OLS.from_formula("emo ~ treat + age + educ + gender + income", data)
@@ -91,7 +91,7 @@ class Mediation:
     >>> outcome = np.asarray(data["cong_mesg"])
     >>> outcome_exog = patsy.dmatrix("emo + treat + age + educ + gender + income", data,
     ...                              return_type='dataframe')
-    >>> probit = sm.families.links.probit()
+    >>> probit = sm.families.links.Probit()
     >>> outcome_model = sm.GLM(outcome, outcome_exog, family=sm.families.Binomial(link=probit))
     >>> mediator = np.asarray(data["emo"])
     >>> mediator_exog = patsy.dmatrix("treat + age + educ + gender + income", data,

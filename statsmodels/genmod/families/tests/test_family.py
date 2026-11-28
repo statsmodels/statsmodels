@@ -18,52 +18,40 @@ from statsmodels.tools.sm_exceptions import ValueWarning
 
 all_links = {
     L.Logit,
-    L.logit,
     L.Power,
-    L.inverse_power,
-    L.sqrt,
-    L.inverse_squared,
-    L.identity,
+    L.InversePower,
+    L.Sqrt,
+    L.InverseSquared,
+    L.Identity,
     L.Log,
-    L.log,
     L.CDFLink,
-    L.probit,
-    L.cauchy,
+    L.Probit,
+    L.Cauchy,
     L.LogLog,
-    L.loglog,
     L.CLogLog,
-    L.cloglog,
     L.NegativeBinomial,
-    L.nbinom,
 }
-poisson_links = {L.Log, L.log, L.identity, L.sqrt}
-gaussian_links = {L.Log, L.log, L.identity, L.inverse_power}
-gamma_links = {L.Log, L.log, L.identity, L.inverse_power}
+poisson_links = {L.Log, L.Identity, L.Sqrt}
+gaussian_links = {L.Log, L.Identity, L.InversePower}
+gamma_links = {L.Log, L.Identity, L.InversePower}
 binomial_links = {
     L.Logit,
-    L.logit,
-    L.probit,
-    L.cauchy,
+    L.Probit,
+    L.Cauchy,
     L.Log,
-    L.log,
     L.CLogLog,
-    L.cloglog,
     L.LogLog,
-    L.loglog,
-    L.identity,
+    L.Identity,
 }
-inverse_gaussian_links = {L.inverse_squared, L.inverse_power, L.identity, L.Log, L.log}
+inverse_gaussian_links = {L.InverseSquared, L.InversePower, L.Identity, L.Log}
 negative_binomial_links = {
     L.Log,
-    L.log,
     L.CLogLog,
-    L.cloglog,
-    L.identity,
+    L.Identity,
     L.NegativeBinomial,
-    L.nbinom,
     L.Power,
 }
-tweedie_links = {L.Log, L.log, L.Power}
+tweedie_links = {L.Log, L.Power}
 
 link_cases = [
     (F.Poisson, poisson_links),
