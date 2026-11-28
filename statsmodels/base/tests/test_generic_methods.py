@@ -1117,6 +1117,38 @@ def test_conf_int_alpha_validation():
     assert np.isfinite(res.conf_int()).all()
 
 
+@pytest.mark.parametrize("use_t", [False, True])
+def test_wald_test_chi2_dist_args(use_t):
+    # The chi2 Wald test holds its degrees of freedom in dist_args, as the F
+    # and t tests do, so that dist and dist_args give its p-value. They were
+    # passed as distargs, which ContrastResults ignored, so dist_args was ().
+    from scipy import stats
+
+    rng = np.random.default_rng(20261128)
+    exog = sm.add_constant(rng.standard_normal((50, 3)))
+    endog = exog @ [1.0, 0.5, 0.0, -0.25] + rng.standard_normal(50)
+    res = sm.OLS(endog, exog).fit(use_t=use_t)
+    r_matrix = np.eye(4)[1:]
+
+    wt = res.wald_test(r_matrix, use_f=False, scalar=True)
+    assert wt.distribution == "chi2"
+    assert wt.dist_args == (3,)
+    assert wt.df_denom == 3
+    assert_allclose(wt.pvalue, stats.chi2.sf(wt.statistic, 3), rtol=1e-12)
+    assert_allclose(wt.dist.sf(wt.statistic, *wt.dist_args), wt.pvalue, rtol=1e-12)
+    ft = res.wald_test(r_matrix, use_f=True, scalar=True)
+    assert ft.dist_args == (3, 46)
+
+    # the degrees of freedom given or reduced to the rank of the constraints
+    wt = res.wald_test(r_matrix, use_f=False, scalar=True, df_constraints=2)
+    assert wt.dist_args == (2,)
+    assert_allclose(wt.dist.sf(wt.statistic, *wt.dist_args), wt.pvalue, rtol=1e-12)
+    with pytest.warns(ValueWarning, match="covariance of constraints"):
+        wt = res.wald_test(r_matrix[[0, 0, 1]], use_f=False, scalar=True)
+    assert wt.dist_args == (2,)
+    assert_allclose(wt.pvalue, stats.chi2.sf(wt.statistic, 2), rtol=1e-12)
+
+
 def test_invalid_missing_option_raises():
     # an unknown missing option was previously silently treated as 'none'
     rng = np.random.RandomState(0)
