@@ -586,6 +586,18 @@ def test_cochranq():
     assert_equal(b1.df, 1)
 
 
+@pytest.mark.parametrize(
+    "data",
+    [[[1], [0], [1], [1]], np.ones((4, 1)), np.empty((4, 0))],
+    ids=["list-1-column", "1-column", "0-columns"],
+)
+def test_cochrans_q_fewer_than_two_columns_raises(data):
+    # The test compares k >= 2 proportions. One column gave a statistic of
+    # 0 / 0 = nan with a RuntimeWarning, no column an IndexError.
+    with pytest.raises(ValueError, match=r"at least 2 columns, got [01]"):
+        ctab.cochrans_q(data)
+
+
 def test_cochrans_q_return_object_deprecated():
     # return_object no longer changes the result, but still warns
     rs = np.random.RandomState(12345)

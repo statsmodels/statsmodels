@@ -1649,6 +1649,16 @@ def cochrans_q(x, return_object=None):
         attributes as the bunch that ``return_object=True`` returned. See
         :class:`~statsmodels.stats.contingency_tables.CochransQResult`.
 
+    Raises
+    ------
+    ValueError
+        If `x` has fewer than 2 columns.
+
+        .. versionchanged:: 0.16.0
+
+           Before, a single column gave a statistic and p-value of nan
+           with a RuntimeWarning.
+
     Notes
     -----
     Cochran's Q is a k-sample extension of the McNemar test. If there
@@ -1686,6 +1696,11 @@ def cochrans_q(x, return_object=None):
     x = np.asarray(x, dtype=np.float64)
     gruni = np.unique(x)
     N, k = x.shape
+    if k < 2:
+        raise ValueError(
+            "Cochran's Q test compares the proportions of at least 2 "
+            f"variables, x must have at least 2 columns, got {k}"
+        )
     count_row_success = (x == gruni[-1]).sum(1, float)
     count_col_success = (x == gruni[-1]).sum(0, float)
     count_row_ss = count_row_success.sum()
