@@ -2388,6 +2388,35 @@ def test_predict_reflects_only_fixed_effects():
     assert_allclose(mod.predict(packed), exog @ res.fe_params)
 
 
+@pytest.mark.parametrize("vtype", ["vc", "re"])
+def test_profile_re_keeps_free(vtype):
+    # profile_re with vtype="vc" set the variance component to fixed in the
+    # `free` pattern of the results, which is the `free` passed to fit, so
+    # that AIC and BIC computed later counted one parameter less
+    rng = np.random.default_rng(3399)
+    groups = np.repeat(np.arange(15), 8)
+    sub = np.tile([0, 0, 1, 1], 30)
+    y = rng.standard_normal(15)[groups] + rng.standard_normal((15, 2))[groups, sub]
+    y += rng.standard_normal(120)
+    data = pd.DataFrame({"y": y, "g": groups, "sub": sub})
+    model = MixedLM.from_formula(
+        "y ~ 1", data, groups="g", re_formula="1", vc_formula={"sub": "0 + C(sub)"}
+    )
+    free = MixedLMParams.from_components(
+        fe_params=np.ones(1), cov_re=np.ones((1, 1)), vcomp=np.ones(1)
+    )
+    res = model.fit(free=free, reml=False)
+    re_ix = "sub" if vtype == "vc" else 0
+    res.profile_re(re_ix, vtype, num_low=1, dist_low=0.1, num_high=1, dist_high=0.1)
+    for pattern in (free, res.freepat):
+        assert_equal(pattern.fe_params, [1.0])
+        assert_equal(pattern.cov_re, [[1.0]])
+        assert_equal(pattern.vcomp, [1.0])
+    # the intercept, the two variances and the scale
+    assert_allclose(res.aic, -2 * res.llf + 2 * 4, rtol=1e-12)
+    assert_allclose(res.bic, -2 * res.llf + np.log(120) * 4, rtol=1e-12)
+
+
 def test_profile_re_likelihood_peaks_at_mle():
     # MixedLMResults.profile_re had no test coverage in the standard suite:
     # the only existing call, test_profile_inference above, is marked both

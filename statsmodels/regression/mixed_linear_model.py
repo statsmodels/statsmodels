@@ -3499,9 +3499,10 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             mat = np.ones((k_re, k_re))
         else:
             # If a freepat already has been specified, we add the
-            # constraint to it.
+            # constraint to a copy of it (mat is changed only for "re",
+            # after the indexing below copies it).
             free.fe_params = self.freepat.fe_params
-            vcomp = self.freepat.vcomp
+            vcomp = np.array(self.freepat.vcomp, dtype=float)
             mat = self.freepat.cov_re
             if vtype == "re":
                 mat = mat[np.ix_(ix, ix)]
