@@ -2200,6 +2200,49 @@ def test_get_distribution():
     assert_allclose(np.var(yr - ey), v, rtol=1e-2, atol=1e-4)
 
 
+@pytest.mark.parametrize("case", ["vc_only", "zero_intercept", "rank_one"])
+def test_get_distribution_degenerate_random_effects(case):
+    # rvs failed for a model with only variance components (exog_re is None)
+    # and for a singular cov_re, which has no Cholesky factor. With a tiny
+    # scale, the simulated values minus the fixed effects are in the column
+    # space of the random effects of each group that have a variance.
+    rng = np.random.default_rng(2833)
+    n_groups, m = 10, 6
+    groups = np.repeat(np.arange(n_groups), m)
+    x = rng.standard_normal(n_groups * m)
+    h = np.tile([0, 0, 0, 1, 1, 1], n_groups)
+    data = pd.DataFrame({"y": rng.standard_normal(n_groups * m), "x": x})
+    data["g"], data["h"] = groups, h
+    scale = 1e-12
+    if case == "vc_only":
+        model = MixedLM.from_formula(
+            "y ~ x", data, groups="g", vc_formula={"h": "0 + C(h)"}
+        )
+        params = np.r_[1.0, 2.0, 0.5 / scale]
+        basis = np.column_stack([h == 0, h == 1]).astype(float)
+    else:
+        model = MixedLM.from_formula("y ~ x", data, groups="g", re_formula="1 + x")
+        if case == "zero_intercept":
+            # the random intercept has no variance
+            cov_re = np.diag([0.0, 2.0])
+            basis = x[:, None]
+        else:
+            # the random intercept and slope are the same
+            cov_re = 0.8 * np.ones((2, 2))
+            basis = 1 + x[:, None]
+        params = np.r_[1.0, 2.0, cov_re[np.tril_indices(2)] / scale]
+    y = model.get_distribution(params, scale, None).rvs(0, rng=rng)
+    resid = y - model.exog @ [1.0, 2.0]
+    coefs = []
+    for g in range(n_groups):
+        ix = groups == g
+        coef, ssr = np.linalg.lstsq(basis[ix], resid[ix], rcond=None)[:2]
+        # the residual standard deviation is 1e-6
+        assert_allclose(np.sqrt(ssr), 0, atol=1e-4)
+        coefs.append(coef)
+    assert np.std(coefs, axis=0).min() > 0.1
+
+
 def test_fit_unsupported_kwargs_ignored():
     # GH#9677 - passing cov_type to MixedLM.fit should warn but not crash
     rs = np.random.RandomState(123)

@@ -2872,11 +2872,18 @@ class _mixedlm_distribution:
         # Fixed effects
         y = np.dot(self.exog, self.fe_params)
 
-        # Random effects
+        # Random effects, a model with only variance components has none
         rng = check_random_state(rng)
         u = rng.normal(size=(model.n_groups, model.k_re))
-        u = np.dot(u, np.linalg.cholesky(self.cov_re).T)
-        y += (u[self.group_idx, :] * model.exog_re).sum(1)
+        if model.k_re > 0:
+            try:
+                factor = np.linalg.cholesky(self.cov_re)
+            except np.linalg.LinAlgError:
+                # A singular covariance matrix has no Cholesky factor
+                w, v = np.linalg.eigh(self.cov_re)
+                factor = v * np.sqrt(np.clip(w, 0, None))
+            u = np.dot(u, factor.T)
+            y += (u[self.group_idx, :] * model.exog_re).sum(1)
 
         # Variance components
         for j, _ in enumerate(model.exog_vc.names):
