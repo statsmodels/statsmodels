@@ -526,6 +526,10 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     ----------
     pvals : array_like, 1d
         List of p-values of the individual tests.
+
+        .. versionchanged:: 0.16.0
+
+           P-values of 0 are allowed, see Notes. They raised a ValueError.
     null_proportion : float, optional
         Estimate of :math:`\pi_0`, the proportion of true null hypotheses.
         Defaults to the conservative choice ``1.0``, i.e. all hypotheses
@@ -569,6 +573,11 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
 
     Tied p-values are treated as repeated observations at a single support
     point of the empirical distribution function.
+
+    P-values of exactly 0 are an atom of the empirical distribution
+    function. Their tail and local false discovery rates are 0, and the
+    LCM starts at the proportion of p-values that are 0 and is fitted to
+    the positive p-values, as ``grenander`` in the R package fdrtool does.
 
     This method assumes that the p-values are independent, are uniformly
     distributed under the null, and have non-increasing densities under
@@ -618,6 +627,12 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     # Grenander fit is computed on the distinct values weighted by their
     # multiplicities (ties otherwise produce zero-width, zero-weight gaps)
     uniq_pvals, counts = np.unique(pvals_sorted, return_counts=True)
+    # p-values of exactly 0 are an atom of the empirical cdf, with local and
+    # tail fdr 0. The majorant starts at their mass, F(0), and is fitted to
+    # the positive p-values (a gap of width 0 has no density)
+    n_zero = counts[0] if uniq_pvals.size and uniq_pvals[0] == 0 else 0
+    if n_zero:
+        uniq_pvals, counts = uniq_pvals[1:], counts[1:]
 
     # compute left-hand slopes of least concave majorant of empirical cdf
     gaps = np.diff(uniq_pvals, prepend=0)
@@ -627,9 +642,9 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     y = np.require(counts / (nobs * gaps), dtype=float, requirements=requirements)
     weights = np.require(gaps, dtype=float, requirements=requirements)
 
-    # Special case when y is empty, which can happen if pvals is empty.
-    # In that case, we should avoid calling isotonic_regression and
-    # just set slopes_uniq to an empty array.
+    # Special case when y is empty, which can happen if pvals is empty or
+    # all p-values are 0. In that case, we should avoid calling
+    # isotonic_regression and just set slopes_uniq to an empty array.
     if y.size:
         slope_reg = isotonic_regression(y, weights=weights, increasing=False)
         slopes_uniq = slope_reg.x
@@ -641,8 +656,10 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     keep[:-1] = ~np.isclose(slopes_uniq[:-1], slopes_uniq[1:])
     knots_ = np.hstack([0, uniq_pvals[keep]])
     heights_ = np.hstack([0, np.cumsum(counts)[keep] / nobs])
+    if n_zero:
+        heights_ += n_zero / nobs
     lcm_cdf = np.interp(pvals_sorted, knots_, heights_)
-    slopes = np.repeat(slopes_uniq, counts)
+    slopes = np.hstack([np.full(n_zero, np.inf), np.repeat(slopes_uniq, counts)])
 
     # return fitted values in original order
     if not is_sorted:
