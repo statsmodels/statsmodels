@@ -45,6 +45,20 @@ class TestMinimalWLS:
         assert_allclose(res.params, minres.params)
         assert_allclose(res.resid, minres.resid)
 
+    @pytest.mark.parametrize("wls_method", ["lstsq", "pinv", "qr"])
+    def test_glm_irls_wls_method(self, wls_method):
+        # GLM's IRLS solves each step with _MinimalWLS.fit(method=wls_method).
+        # For the Gaussian family with the identity link and variance weights
+        # the IRLS solution is the WLS estimate.
+        from statsmodels.genmod.families import Gaussian
+        from statsmodels.genmod.generalized_linear_model import GLM
+
+        res = GLM(
+            self.endog1, self.exog1, family=Gaussian(), var_weights=self.weights1
+        ).fit(wls_method=wls_method)
+        expected = WLS(self.endog1, self.exog1, weights=self.weights1).fit()
+        assert_allclose(res.params, expected.params, rtol=1e-10)
+
     @pytest.mark.parametrize("bad_value", [np.nan, np.inf])
     def test_inf_nan(self, bad_value):
         with pytest.raises(
