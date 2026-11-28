@@ -2827,6 +2827,19 @@ def test_fit_reaches_lme4_optimum_random_slope_vc(case):
         assert_allclose(res.vcomp, ref["vcomp"], rtol=1e-3, atol=1e-4)
 
 
+def _rank_of_empty_matrix():
+    # The data handling of the models computes the rank of exog, which
+    # raises for a matrix without columns in older NumPy (2.0 and 2.2)
+    try:
+        np.linalg.matrix_rank(np.empty((2, 0)))
+    except ValueError:
+        return False
+    return True
+
+
+@pytest.mark.skipif(
+    not _rank_of_empty_matrix(), reason="NumPy cannot compute the rank of exog"
+)
 @pytest.mark.parametrize("reml", [True, False])
 def test_fit_no_fixed_effects_lme4(reml):
     # A model without fixed effects, REML is the same as ML. lme4 2.1.0 on the
