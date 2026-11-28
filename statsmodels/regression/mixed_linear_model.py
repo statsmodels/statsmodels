@@ -424,7 +424,7 @@ class MixedLMParams:
         pa.fe_params = fe_params
         if cov_re_sqrt is not None:
             pa.cov_re = np.dot(cov_re_sqrt, cov_re_sqrt.T)
-        elif cov_re is not None:
+        else:
             pa.cov_re = cov_re
 
         pa.vcomp = vcomp
@@ -903,10 +903,6 @@ class MixedLM(base.LikelihoodModel):
         self.nobs = len(self.endog)
         self.n_totobs = self.nobs
 
-        # Set the fixed effects parameter names
-        if self.exog_names is None:
-            self.exog_names = [f"FE{k + 1:d}" for k in range(self.exog.shape[1])]
-
         # Precompute this
         self._aex_r = []
         self._aex_r2 = []
@@ -1148,8 +1144,6 @@ class MixedLM(base.LikelihoodModel):
                     x.replace("Intercept", group_name) for x in exog_re_names
                 ]
                 exog_re = np.asarray(exog_re)
-            if exog_re.ndim == 1:
-                exog_re = exog_re[:, None]
         else:
             exog_re = None
             if vc_formula is None:
@@ -1593,17 +1587,13 @@ class MixedLM(base.LikelihoodModel):
             parameter is copied as many times as there are independent
             realizations of the variance component in the given group.
         """
-        if len(vcomp) == 0:
+        if len(vcomp) == 0 or len(self.exog_vc.names) == 0:
             return np.empty(0)
         vc_var = []
         for j in range(len(self.exog_vc.names)):
             d = self.exog_vc.mats[j][group_ix].shape[1]
             vc_var.append(vcomp[j] * np.ones(d))
-        if len(vc_var) > 0:
-            return np.concatenate(vc_var)
-        else:
-            # Cannot reach here?
-            return np.empty(0)
+        return np.concatenate(vc_var)
 
     def _augment_exog(self, group_ix):
         """
@@ -3536,8 +3526,6 @@ def _handle_missing(data, groups, formula, re_formula, vc_formula):
     if vc_formula is not None:
         forms.extend(vc_formula.values())
 
-    skiptoks = {"(", ")", "*", ":", "+", "-", "**", "/"}
-
     for fml in forms:
         # Unicode conversion is for Py2 compatability
         def _line_reader(_fml):
@@ -3550,14 +3538,13 @@ def _handle_missing(data, groups, formula, re_formula, vc_formula):
 
         lr = _line_reader(fml)
         g = tokenize.generate_tokens(lr)
+        # The tokens that are not variables are removed below
         for tok in g:
-            if tok not in skiptoks:
-                tokens.add(tok.string)
+            tokens.add(tok.string)
     tokens = sorted(tokens & set(data.columns))
 
     data = data[tokens]
-    ii = pd.notna(data).all(axis=1)
-    if type(groups) is not str:
-        ii &= pd.notna(groups)
+    # groups is an array
+    ii = pd.notna(data).all(axis=1) & pd.notna(groups)
 
     return data.loc[ii, :], groups[np.asarray(ii)]
