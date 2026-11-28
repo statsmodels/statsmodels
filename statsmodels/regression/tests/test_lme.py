@@ -29,12 +29,7 @@ from statsmodels.regression.mixed_linear_model import (
     _smw_solver,
 )
 import statsmodels.tools.numdiff as nd
-from statsmodels.tools.sm_exceptions import (
-    ConvergenceWarning,
-    MissingDataError,
-    SingularMatrixWarning,
-    ValueWarning,
-)
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, SingularMatrixWarning
 from statsmodels.tools.testing import warns_or_none
 
 from .results import lme_r_results, mixedlm_optimum_r_results
@@ -1467,6 +1462,8 @@ def test_input_forms(form, names):
 
 
 def test_missing_raise():
+    from statsmodels.tools.sm_exceptions import MissingDataError
+
     y, x, z, groups = _input_forms_data()
     y[3] = np.nan
     exog = np.column_stack([np.ones_like(y), x])
@@ -2121,6 +2118,8 @@ def _fit_options_model():
 
 
 def test_fit_method_and_start_params_forms():
+    from statsmodels.tools.sm_exceptions import ValueWarning
+
     model = _fit_options_model()
     ref = model.fit(method="lbfgs")
     # a list with one method is the same as the method
