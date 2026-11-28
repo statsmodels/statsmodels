@@ -21,15 +21,20 @@ merged."
 - Upstream repo is `statsmodels/statsmodels`; when linking issues/PRs in
   commit messages or docs, link that repo, not a personal fork.
 - Ensure features taken from upstream packages, `numpy`, `scipy`, `pandas`, etc.,
-  are compatible with the minimum versions in `pyproject.toml` and `requirements.txt`.
+  are compatible with the minimum versions in `pyproject.toml`.
 
 ## Environment setup
 
 ```bash
-python -m pip install -r requirements.txt
-python -m pip install -r requirements-dev.txt
-python -m pip install -e . --no-build-isolation
+python -m pip install --group dev
+python -m pip install --no-build-isolation -e .
 ```
+
+The development dependencies are the dependency groups in
+`[dependency-groups]` of `pyproject.toml`: `build`, `test`, `lint`, `doc`,
+and `dev`, which includes `build`, `test` and `lint`. `--group` needs pip
+25.1 or later. The runtime dependencies come from `[project] dependencies`
+when statsmodels itself is installed.
 
 Using an editable install mean changes in both Python and Cython are live
 immediately; Cython extensions are rebuilt automatically on import
