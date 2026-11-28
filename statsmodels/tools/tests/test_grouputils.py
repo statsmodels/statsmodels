@@ -247,7 +247,11 @@ def test_group_sorted_lag_indices(sizes, lag):
         positions = np.flatnonzero(group == g)
         if positions.shape[0] >= lag:
             expected.append(positions[-lag])
-    assert_equal(GroupSorted(group).lag_indices(lag), expected)
+    with pytest.warns(FutureWarning, match="lag_indices is deprecated") as record:
+        result = GroupSorted(group).lag_indices(lag)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    assert_equal(result, expected)
 
 
 def test_check_index_sorted_detection():

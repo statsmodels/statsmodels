@@ -29,6 +29,8 @@ GroupSorted.group_iter.
 
 from statsmodels.compat.python import lrange, lzip
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from pandas import Index, MultiIndex
@@ -488,6 +490,13 @@ class GroupSorted(Group):
         """
         Return the index array for lagged values
 
+        .. deprecated:: 0.16.0
+
+           ``lag_indices`` is not used by statsmodels and will be removed
+           after statsmodels 0.18 is released. Compute the positions from
+           `groupidx` instead: with ``low, upp = np.asarray(groupidx).T``,
+           they are ``(upp - lag)[upp - lag >= low]``.
+
         Parameters
         ----------
         lag : int
@@ -523,6 +532,13 @@ class GroupSorted(Group):
         equivalent of ``lagmat`` in ``tsa``, which supports multiple
         lags at once.
         """
+        warnings.warn(
+            "GroupSorted.lag_indices is deprecated and will be removed after "
+            "statsmodels 0.18 is released. Compute the positions from "
+            "groupidx instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
         low, upp = np.asarray(self.groupidx).T
         lag_idx = upp - lag
         # still an observation that belongs to the same individual
