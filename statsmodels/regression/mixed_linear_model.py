@@ -2935,14 +2935,11 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         for group_ix, group in enumerate(self.model.group_labels):
             ix = self.model.row_indices[group]
 
-            mat = []
-            if self.model.exog_re_li is not None:
-                mat.append(self.model.exog_re_li[group_ix])
-            for j in range(self.k_vc):
-                mat.append(self.model.exog_vc.mats[j][group_ix])
-            mat = np.concatenate(mat, axis=1)
+            # The columns of exog_re and of the variance components, a sparse
+            # array if the variance components are sparse
+            mat = self.model._aex_r[group_ix]
 
-            fit[ix] += np.dot(mat, re[group])
+            fit[ix] += _dot(mat, re[group].to_numpy())
 
         return fit
 
@@ -3131,8 +3128,9 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             n = ex_r.shape[0]
             m = cov_re.shape[0]
             mat1 = np.empty((n, m + len(vc_var)))
-            mat1[:, 0:m] = np.dot(ex_r[:, 0:m], cov_re)
-            mat1[:, m:] = np.dot(ex_r[:, m:], np.diag(vc_var))
+            # ex_r is sparse if the variance components are
+            mat1[:, 0:m] = _dot(ex_r[:, 0:m], cov_re)
+            mat1[:, m:] = _dot(ex_r[:, m:], np.diag(vc_var))
             mat2 = solver(mat1)
             mat2 = np.dot(mat1.T, mat2)
 

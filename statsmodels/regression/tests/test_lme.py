@@ -1336,6 +1336,29 @@ def test_random_effects_boundary_fit():
     assert_allclose(ranef_cov, cov_re, rtol=1e-6, atol=1e-8)
 
 
+def test_random_effects_sparse():
+    # fittedvalues, resid and random_effects_cov failed for sparse variance
+    # components, they equal those of the dense model
+    cur_dir = Path(__file__).resolve().parent
+    data = pd.read_csv(Path(cur_dir).joinpath("results", "pastes.csv"))
+    kwds = {"groups": "batch", "re_formula": "1", "vc_formula": {"cask": "0 + cask"}}
+    dense = MixedLM.from_formula("strength ~ 1", data, **kwds).fit()
+    model = MixedLM.from_formula("strength ~ 1", data, use_sparse=True, **kwds)
+    # at the same estimates, so that the comparison does not depend on where
+    # the optimizer stops
+    sp = model.fit(start_params=dense.params_object, do_cg=False)
+    assert_allclose(sp.fittedvalues, dense.fittedvalues, rtol=1e-12)
+    assert_allclose(sp.resid, dense.resid, rtol=1e-10, atol=1e-12)
+    for group in dense.model.group_labels:
+        assert_allclose(sp.random_effects[group], dense.random_effects[group], rtol=1e-10)
+        assert_allclose(
+            sp.random_effects_cov[group], dense.random_effects_cov[group], rtol=1e-10
+        )
+    # lme4: predict(r)[1:5] of test_pastes_vcomp
+    fit = np.r_[62.62866, 62.62866, 61.18663, 61.18663, 62.82094]
+    assert_allclose(sp.fittedvalues[:5], fit, rtol=1e-4)
+
+
 @pytest.mark.slow
 def test_handle_missing():
 
