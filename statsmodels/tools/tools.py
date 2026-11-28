@@ -1,5 +1,7 @@
 """Utility functions used by statsmodels models"""
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import scipy.linalg
@@ -12,6 +14,12 @@ def asstr2(s):
     """
     Return s as a text string
 
+    .. deprecated:: 0.16.0
+
+       ``asstr2`` is not used by statsmodels and will be removed after
+       statsmodels 0.18 is released. Use ``str``, or
+       ``bytes.decode("latin1")`` for bytes.
+
     Parameters
     ----------
     s : str, bytes or object
@@ -23,6 +31,12 @@ def asstr2(s):
     str
         `s` as a text string.
     """
+    warnings.warn(
+        "asstr2 is deprecated and will be removed after statsmodels 0.18 is "
+        'released. Use str, or bytes.decode("latin1") for bytes.',
+        FutureWarning,
+        stacklevel=2,
+    )
     if isinstance(s, str):
         return s
     elif isinstance(s, bytes):
