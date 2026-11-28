@@ -7,7 +7,7 @@ The one parameter exponential family distributions used by GLM.
 # http://www.biostat.jhsph.edu/~qli/biostatistics_r_doc/library/stats/html/family.html
 # for comparison to R, and McCullagh and Nelder
 from statsmodels.compat.platform import PLATFORM_32
-from statsmodels.compat.scipy import SP_LT_114
+from statsmodels.compat.scipy import SP_LT_115
 
 import inspect
 import warnings
@@ -1804,8 +1804,10 @@ class Tweedie(Family):
                     scale = scale[idx]
                 x = ((p - 1) * scale / endog) ** alpha
                 x /= (2 - p) * scale
-                if PLATFORM_32 or SP_LT_114:
-                    # In accurate on WASM/32 bit and first available in SciPy 1.14.0
+                if PLATFORM_32 or SP_LT_115:
+                    # log_wright_bessel is inaccurate on WASM/32 bit, first
+                    # available in SciPy 1.14.0 and wrong for some arguments
+                    # in SciPy 1.14 (for example a=1, b=0, x=2)
                     wb = special.wright_bessel(-alpha, 0, x)
                     ll_obs[idx] += np.log(1 / endog * wb)
                 else:

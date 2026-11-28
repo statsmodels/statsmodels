@@ -2,7 +2,7 @@
 Test functions for genmod.families.family
 """
 from statsmodels.compat.platform import PLATFORM_32
-from statsmodels.compat.scipy import SP_LT_114
+from statsmodels.compat.scipy import SP_LT_115
 
 import warnings
 
@@ -175,10 +175,10 @@ def test_binomial_varfunc_deriv():
 
 
 @pytest.mark.skipif(
-    PLATFORM_32 or SP_LT_114,
+    PLATFORM_32 or SP_LT_115,
     reason=(
             "scipy.special.log_wright_bessel does not have sufficient accuracy on "
-            "32-bit platforms and is only available in SciPy 1.14.0 and later"
+            "32-bit platforms or in SciPy 1.14, and is used with SciPy 1.15 and later"
     )
 )
 def test_tweedie_log_wright_bessel():
