@@ -997,7 +997,7 @@ def test_arma_periodogram_normalization_default_deprecated(method):
     match = (
         f"^The spectral density returned by {name} is divided by "
         r"sqrt\(2 \* pi\), not by 2 \* pi as in the usual definition\. The "
-        r"default will change to 2 \* pi after statsmodels 0\.17 is released\."
+        r"default will change to 2 \* pi after statsmodels 0\.18 is released\."
     )
     with pytest.warns(FutureWarning, match=match) as record:
         w, sd = periodogram()
@@ -1198,7 +1198,7 @@ def _warns_2d(arg):
     # The message for input with more than one dimension that returned before
     return (
         f"^{arg} must be 1-D. Passing an array with 2 dimensions is deprecated "
-        "and will raise a ValueError after statsmodels 0.17 is released.$"
+        "and will raise a ValueError after statsmodels 0.18 is released.$"
     )
 
 

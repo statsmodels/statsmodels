@@ -189,7 +189,7 @@ def run_spec(x12path, specpath, outname=None, meta=None, datameta=None):
 
         .. deprecated:: 0.16.0
            ``meta`` is deprecated and will be removed after statsmodels
-           0.17 is released. X-13ARIMA-SEATS does not accept the option and
+           0.18 is released. X-13ARIMA-SEATS does not accept the option and
            the file name as a single argument.
     datameta : bool, optional
         Whether ``specpath`` is a data metafile, passed to X-12/X-13 as
@@ -197,7 +197,7 @@ def run_spec(x12path, specpath, outname=None, meta=None, datameta=None):
 
         .. deprecated:: 0.16.0
            ``datameta`` is deprecated and will be removed after statsmodels
-           0.17 is released. X-13ARIMA-SEATS does not accept the option and
+           0.18 is released. X-13ARIMA-SEATS does not accept the option and
            the file name as a single argument.
 
     Returns
@@ -208,7 +208,7 @@ def run_spec(x12path, specpath, outname=None, meta=None, datameta=None):
     if meta is not None or datameta is not None:
         warn(
             "The meta and datameta arguments of run_spec are deprecated and "
-            "will be removed after statsmodels 0.17 is released.",
+            "will be removed after statsmodels 0.18 is released.",
             FutureWarning,
             stacklevel=2,
         )

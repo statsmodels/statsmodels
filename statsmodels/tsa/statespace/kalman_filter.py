@@ -1258,7 +1258,7 @@ class KalmanFilter(Representation):
             .. deprecated:: 0.16.0
 
                `direct` has no effect. It is deprecated and will be removed
-               after statsmodels 0.17 is released.
+               after statsmodels 0.18 is released.
 
         Returns
         -------
@@ -1288,7 +1288,7 @@ class KalmanFilter(Representation):
         if direct is not None:
             warn(
                 "direct is not used by impulse_responses and is deprecated. It"
-                " will be removed after statsmodels 0.17 is released.",
+                " will be removed after statsmodels 0.18 is released.",
                 FutureWarning,
                 stacklevel=2,
             )

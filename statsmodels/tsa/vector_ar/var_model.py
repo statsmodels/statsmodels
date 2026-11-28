@@ -381,7 +381,7 @@ def var_loglike(resid, omega, nobs):
         .. deprecated:: 0.16.0
 
            ``resid`` has no effect and will be removed after statsmodels
-           0.17 is released. Passing any value other than None issues a
+           0.18 is released. Passing any value other than None issues a
            FutureWarning.
     omega : ndarray
         Sigma hat matrix.  Each element i,j is the average product of the
@@ -406,7 +406,7 @@ def var_loglike(resid, omega, nobs):
     """
     if resid is not None:
         warnings.warn(
-            "resid has no effect and will be removed after statsmodels 0.17 "
+            "resid has no effect and will be removed after statsmodels 0.18 "
             "is released. Pass resid=None to silence this warning.",
             FutureWarning,
             stacklevel=2,
@@ -882,7 +882,7 @@ class VAR(TimeSeriesModel):
 
                Other values were ignored and the model was estimated by OLS.
                They issue a FutureWarning and will raise a ValueError after
-               statsmodels 0.17 is released.
+               statsmodels 0.18 is released.
         ic : {'aic', 'fpe', 'hqic', 'bic', None}, optional
             Information criterion to use for VAR order selection.
             aic : Akaike
@@ -934,7 +934,7 @@ class VAR(TimeSeriesModel):
             warnings.warn(
                 f'method={method!r} is ignored and the model is estimated by '
                 'OLS. Values other than "ols" are deprecated and will raise a '
-                "ValueError after statsmodels 0.17 is released.",
+                "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
                 stacklevel=2,
             )
@@ -2140,7 +2140,7 @@ class VARResults(VARProcess):
 
                "auto" with another trend or with exog returns the MSE and
                issues a FutureWarning. It will raise a ValueError after
-               statsmodels 0.17 is released.
+               statsmodels 0.18 is released.
 
         Returns
         -------
@@ -2180,7 +2180,7 @@ class VARResults(VARProcess):
                     'method="auto" supports only trend "n" or "c" without exog '
                     "and returns the forecast MSE in other cases. This is "
                     "deprecated and will raise a ValueError after statsmodels "
-                    '0.17 is released. Use method="mse" instead.',
+                    '0.18 is released. Use method="mse" instead.',
                     FutureWarning,
                     stacklevel=2,
                 )

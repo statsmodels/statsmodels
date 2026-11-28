@@ -38,7 +38,7 @@ def distance_indicators(x, epsilon=None, distance=1.5):
         .. deprecated:: 0.16.0
 
            Input with more than one dimension is deprecated. After
-           statsmodels 0.17 is released, a column with shape (nobs, 1)
+           statsmodels 0.18 is released, a column with shape (nobs, 1)
            will give the result of the 1-D series, and other input with
            more than one dimension will raise a ValueError.
     epsilon : float, optional
@@ -67,11 +67,11 @@ def distance_indicators(x, epsilon=None, distance=1.5):
         # indicators of each column with one epsilon, (nobs, nobs, k)
         if x.ndim == 2 and x.shape[1] == 1:
             future = (
-                "After statsmodels 0.17 is released, a column with shape "
+                "After statsmodels 0.18 is released, a column with shape "
                 "(nobs, 1) will give the (nobs, nobs) result of the 1-D series."
             )
         else:
-            future = "It will raise a ValueError after statsmodels 0.17 is released."
+            future = "It will raise a ValueError after statsmodels 0.18 is released."
         warnings.warn(
             f"x must be 1-D. Passing an array with {x.ndim} dimensions is "
             f"deprecated. {future}",

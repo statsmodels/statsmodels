@@ -116,7 +116,7 @@ def _require_1d(*names):
                 warnings.warn(
                     f"{name} must be 1-D. Passing an array with {len(shape)} "
                     "dimensions is deprecated and will raise a ValueError after "
-                    "statsmodels 0.17 is released.",
+                    "statsmodels 0.18 is released.",
                     FutureWarning,
                     stacklevel=2,
                 )
@@ -219,7 +219,7 @@ def arma_acovf(ar, ma, nobs=10, sigma2=1, dtype=None):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     ma : array_like
         The coefficients for moving-average lag polynomial, including zero lag.
@@ -228,7 +228,7 @@ def arma_acovf(ar, ma, nobs=10, sigma2=1, dtype=None):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     nobs : int, optional
         The number of terms (lags plus zero lag) to include in returned acovf.
@@ -319,7 +319,7 @@ def arma_acf(ar, ma, lags=10):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     ma : array_like
         Coefficients for moving-average lag polynomial, including zero lag.
@@ -328,7 +328,7 @@ def arma_acf(ar, ma, lags=10):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     lags : int, optional
         The number of terms (lags plus zero lag) to include in returned acf.
@@ -362,7 +362,7 @@ def arma_pacf(ar, ma, lags=10):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     ma : array_like
         The coefficients for moving-average lag polynomial, including zero lag.
@@ -371,7 +371,7 @@ def arma_pacf(ar, ma, lags=10):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     lags : int, optional
         The number of terms (lags plus zero lag) to include in returned pacf.
@@ -404,7 +404,7 @@ def arma_pacf(ar, ma, lags=10):
 
 
 # The values of normalization in arma_periodogram. Omitting it gives
-# "sqrt(2pi)" with a FutureWarning; the default will be "2pi" after 0.17.
+# "sqrt(2pi)" with a FutureWarning; the default will be "2pi" after 0.18.
 _PERIODOGRAM_NORMALIZATIONS = ("sqrt(2pi)", "2pi")
 
 
@@ -421,7 +421,7 @@ def _periodogram_normalization(normalization, func, stacklevel):
         warnings.warn(
             f"The spectral density returned by {func} is divided by "
             "sqrt(2 * pi), not by 2 * pi as in the usual definition. The "
-            "default will change to 2 * pi after statsmodels 0.17 is "
+            "default will change to 2 * pi after statsmodels 0.18 is "
             'released. Set normalization="2pi" to switch now, or '
             'normalization="sqrt(2pi)" to keep the current result and '
             "silence this warning.",
@@ -447,7 +447,7 @@ def arma_periodogram(ar, ma, worN=None, whole=0, *, normalization=None):
 
            2-D input that returned a result, such as a column with shape
            (n, 1), is deprecated and will raise a ValueError after
-           statsmodels 0.17 is released. Other 2-D input raises a
+           statsmodels 0.18 is released. Other 2-D input raises a
            ValueError.
     ma : array_like
         The moving average lag-polynomial with leading 1. Must be 1-D.
@@ -456,7 +456,7 @@ def arma_periodogram(ar, ma, worN=None, whole=0, *, normalization=None):
 
            2-D input that returned a result, such as a column with shape
            (n, 1), is deprecated and will raise a ValueError after
-           statsmodels 0.17 is released. Other 2-D input raises a
+           statsmodels 0.18 is released. Other 2-D input raises a
            ValueError.
     worN : int or array_like, optional
         An option for scipy.signal.freqz (read "w or N").
@@ -486,7 +486,7 @@ def arma_periodogram(ar, ma, worN=None, whole=0, *, normalization=None):
 
         .. deprecated:: 0.16.0
 
-           The default will change to "2pi" after statsmodels 0.17 is
+           The default will change to "2pi" after statsmodels 0.18 is
            released. Set ``normalization="2pi"`` to switch now, or
            ``normalization="sqrt(2pi)"`` to keep the current result and
            silence the warning.
@@ -757,7 +757,7 @@ def lpol2index(ar):
         .. deprecated:: 0.16.0
 
            2-D input is deprecated and will raise a ValueError after
-           statsmodels 0.17 is released. It returns the rows with a
+           statsmodels 0.18 is released. It returns the rows with a
            non-zero element and their index.
 
     Returns
@@ -789,7 +789,7 @@ def index2lpol(coeffs, index):
 
            2-D input that returned a result, such as a row with shape
            (1, n), is deprecated and will raise a ValueError after
-           statsmodels 0.17 is released. Other 2-D input raises a
+           statsmodels 0.18 is released. Other 2-D input raises a
            ValueError.
     index : array_like of int
         index (lags) of lag polynomial with non-zero elements. Must be 1-D.
@@ -797,7 +797,7 @@ def index2lpol(coeffs, index):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
 
     Returns
@@ -906,7 +906,7 @@ def deconvolve(num, den, n=None):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     den : array_like
         coefficients of lag polynomial (linear filter). Must be 1-D.
@@ -914,7 +914,7 @@ def deconvolve(num, den, n=None):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.17 is released. Other 2-D input
+           ValueError after statsmodels 0.18 is released. Other 2-D input
            raises a ValueError.
     n : int, optional
         number of terms of quotient

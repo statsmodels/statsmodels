@@ -199,7 +199,7 @@ def _check_which(which, linear):
     if linear is not None:
         warnings.warn(
             "The linear keyword is deprecated and will be removed in "
-            "statsmodels 0.17.0. Use which='linear' instead of linear=True "
+            "statsmodels 0.18.0. Use which='linear' instead of linear=True "
             "and which='mean' instead of linear=False.",
             FutureWarning,
             stacklevel=3,
@@ -594,7 +594,7 @@ class _BayesMixedGLM(base.Model):
 
                 Use ``which="linear"`` instead of ``linear=True`` and
                 ``which="mean"`` instead of ``linear=False``. ``linear`` will
-                be removed in statsmodels 0.17.0.
+                be removed in statsmodels 0.18.0.
         which : {"mean", "linear"}, optional
             Statistic to predict. Default is "mean".
 
@@ -1140,7 +1140,7 @@ class BayesMixedGLMResults:
 
                 Use ``which="linear"`` instead of ``linear=True`` and
                 ``which="mean"`` instead of ``linear=False``. ``linear`` will
-                be removed in statsmodels 0.17.0.
+                be removed in statsmodels 0.18.0.
         which : {"mean", "linear"}, optional
             Statistic to predict. Default is "mean".
 

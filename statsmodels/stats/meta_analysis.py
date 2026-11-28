@@ -531,7 +531,7 @@ def effectsize_2proportions(
             "arcsine": "arcsin",
             "as": "arcsin",
         },
-        removed_after="0.16",
+        removed_after="0.17",
     )
     # lists and tuples are converted so that the zero cell masks below work
     # elementwise, arrays and pandas objects are used as they are

@@ -1,7 +1,7 @@
 """
 Tests for the deprecated statsmodels.tsa.mlemodel.TSMLEModel
 
-TSMLEModel will be removed after statsmodels 0.16. It is a base class, so
+TSMLEModel will be removed after statsmodels 0.17. It is a base class, so
 it is tested through a conditional Gaussian AR(1) subclass whose maximum
 likelihood estimates have a closed form: OLS of y_t on (1, y_{t-1}) for the
 mean parameters and RSS / (nobs - 1) for the variance.

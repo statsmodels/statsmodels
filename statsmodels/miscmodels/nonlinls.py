@@ -133,7 +133,7 @@ class NonlinearLS(Model):  # or subclass a model
         warnings.warn(
             "NonlinearLS is deprecated and is not exported from any public "
             "statsmodels API; it has had no test coverage and its behavior "
-            "is not guaranteed. It will be removed after statsmodels 0.16 "
+            "is not guaranteed. It will be removed after statsmodels 0.17 "
             "is released. If you rely on this class, please open an issue "
             "at https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,

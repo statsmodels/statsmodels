@@ -317,7 +317,7 @@ class TestKDEUnivariate(KDETestBase):
 class TestKDEMultivariate(KDETestBase):
     @pytest.mark.slow
     def test_pdf_mixeddata_CV_LS(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens_u = nparam.KDEMultivariate(
                 data=[self.c1, self.o, self.o2], var_type="coo", bw="cv_ls"
             )
@@ -338,11 +338,11 @@ class TestKDEMultivariate(KDETestBase):
 
     @pytest.mark.slow
     def test_pdf_mixeddata_LS_vs_ML(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens_ls = nparam.KDEMultivariate(
                 data=[self.c1, self.o, self.o2], var_type="coo", bw="cv_ls"
             )
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens_ml = nparam.KDEMultivariate(
                 data=[self.c1, self.o, self.o2], var_type="coo", bw="cv_ml"
             )
@@ -350,7 +350,7 @@ class TestKDEMultivariate(KDETestBase):
 
     def test_pdf_mixeddata_CV_ML(self):
         # Test ML cross-validation
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens_ml = nparam.KDEMultivariate(
                 data=[self.c1, self.o, self.c2], var_type="coc", bw="cv_ml"
             )
@@ -360,7 +360,7 @@ class TestKDEMultivariate(KDETestBase):
     @pytest.mark.slow
     def test_pdf_continuous(self):
         # Test for only continuous data
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens = nparam.KDEMultivariate(
                 data=[self.growth, self.Italy_gdp], var_type="cc", bw="cv_ls"
             )
@@ -380,7 +380,7 @@ class TestKDEMultivariate(KDETestBase):
 
     def test_pdf_ordered(self):
         # Test for only ordered data
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens = nparam.KDEMultivariate(data=[self.oecd], var_type="o", bw="cv_ls")
         sm_result = np.squeeze(dens.pdf()[0:5])
         R_result = [0.7236395, 0.7236395, 0.2763605, 0.2763605, 0.7236395]
@@ -389,7 +389,7 @@ class TestKDEMultivariate(KDETestBase):
 
     @pytest.mark.slow
     def test_unordered_CV_LS(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens = nparam.KDEMultivariate(
                 data=[self.growth, self.oecd], var_type="cu", bw="cv_ls"
             )
@@ -397,7 +397,7 @@ class TestKDEMultivariate(KDETestBase):
         npt.assert_allclose(dens.bw, R_result, atol=1e-2)
 
     def test_continuous_cdf(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens = nparam.KDEMultivariate(
                 data=[self.Italy_gdp, self.growth], var_type="cc", bw="cv_ml"
             )
@@ -406,7 +406,7 @@ class TestKDEMultivariate(KDETestBase):
         npt.assert_allclose(sm_result, R_result, atol=1e-3)
 
     def test_mixeddata_cdf(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens = nparam.KDEMultivariate(
                 data=[self.Italy_gdp, self.oecd], var_type="cu", bw="cv_ml"
             )
@@ -422,7 +422,7 @@ class TestKDEMultivariate(KDETestBase):
         C1 = rs.normal(size=(nobs,))
         C2 = rs.normal(2, 1, size=(nobs,))
         Y = 0.3 + 1.2 * C1 - 0.9 * C2
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens_efficient = nparam.KDEMultivariate(
                 data=[Y, C1],
                 var_type="cc",
@@ -444,7 +444,7 @@ class TestKDEMultivariate(KDETestBase):
         C2 = rs.normal(2, 1, size=(nobs,))
         Y = 0.3 + 1.2 * C1 - 0.9 * C2
 
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens_efficient = nparam.KDEMultivariate(
                 data=[Y, C1],
                 var_type="cc",
@@ -466,7 +466,7 @@ class TestKDEMultivariate(KDETestBase):
         C2 = rs.normal(2, 1, size=(nobs,))
         Y = 0.3 + 1.2 * C1 - 0.9 * C2
 
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens_efficient = nparam.KDEMultivariate(
                 data=[Y, C1],
                 var_type="cc",
@@ -475,7 +475,7 @@ class TestKDEMultivariate(KDETestBase):
                     efficient=True, randomize=False, n_sub=100, n_jobs=2
                 ),
             )
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens = nparam.KDEMultivariate(data=[Y, C1], var_type="cc", bw="cv_ml")
         npt.assert_allclose(dens.bw, dens_efficient.bw, atol=0.1, rtol=0.2)
 
@@ -486,7 +486,7 @@ class TestKDEMultivariate(KDETestBase):
         C2 = rs.normal(2, 1, size=(nobs,))
         bw_user = [0.23, 434697.22]
 
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens = nparam.KDEMultivariate(
                 data=[C1, C2],
                 var_type="cc",
@@ -540,7 +540,7 @@ class TestKDEMultivariate(KDETestBase):
 class TestKDEMultivariateConditional(KDETestBase):
     @pytest.mark.slow
     def test_mixeddata_CV_LS(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens_ls = nparam.KDEMultivariateConditional(
                 endog=[self.Italy_gdp],
                 exog=[self.Italy_year],
@@ -553,7 +553,7 @@ class TestKDEMultivariateConditional(KDETestBase):
         npt.assert_allclose(dens_ls.bw, R_bw, atol=1e-3)
 
     def test_continuous_CV_ML(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens_ml = nparam.KDEMultivariateConditional(
                 endog=[self.Italy_gdp],
                 exog=[self.growth],
@@ -566,7 +566,7 @@ class TestKDEMultivariateConditional(KDETestBase):
 
     @pytest.mark.slow
     def test_unordered_CV_LS(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             nparam.KDEMultivariateConditional(
                 endog=[self.oecd],
                 exog=[self.growth],
@@ -580,7 +580,7 @@ class TestKDEMultivariateConditional(KDETestBase):
         # Hardcode here the bw that will be calculated is we had used
         # ``bw='cv_ml'``.  That calculation is slow, and tested in other tests.
         bw_cv_ml = np.array([0.010043, 12095254.7])  # TODO: odd numbers (?!)
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens = nparam.KDEMultivariateConditional(
                 endog=[self.growth],
                 exog=[self.Italy_gdp],
@@ -594,7 +594,7 @@ class TestKDEMultivariateConditional(KDETestBase):
 
     @pytest.mark.slow
     def test_pdf_mixeddata(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens = nparam.KDEMultivariateConditional(
                 endog=[self.Italy_gdp],
                 exog=[self.Italy_year],
@@ -616,7 +616,7 @@ class TestKDEMultivariateConditional(KDETestBase):
 
     def test_continuous_normal_ref(self):
         # test for normal reference rule of thumb with continuous data
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens_nm = nparam.KDEMultivariateConditional(
                 endog=[self.Italy_gdp],
                 exog=[self.growth],
@@ -630,7 +630,7 @@ class TestKDEMultivariateConditional(KDETestBase):
         npt.assert_allclose(sm_result, R_result, atol=1e-1)
 
         # test default bandwidth method, should be normal_reference
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens_nm2 = nparam.KDEMultivariateConditional(
                 endog=[self.Italy_gdp],
                 exog=[self.growth],
@@ -645,7 +645,7 @@ class TestKDEMultivariateConditional(KDETestBase):
         repr(dens_nm2)
 
     def test_continuous_cdf(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
 
             dens_nm = nparam.KDEMultivariateConditional(
                 endog=[self.Italy_gdp],
@@ -660,7 +660,7 @@ class TestKDEMultivariateConditional(KDETestBase):
 
     @pytest.mark.slow
     def test_mixeddata_cdf(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens = nparam.KDEMultivariateConditional(
                 endog=[self.Italy_gdp],
                 exog=[self.Italy_year],
@@ -707,7 +707,7 @@ class TestKDEMultivariateConditional(KDETestBase):
         C1 = rs.normal(size=(nobs,))
         C2 = rs.normal(2, 1, size=(nobs,))
         bw_user = [0.23, 434697.22]
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             dens = nparam.KDEMultivariate(
                 data=[C1, C2],
                 var_type="cc",

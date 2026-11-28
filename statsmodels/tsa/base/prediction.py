@@ -172,7 +172,7 @@ class PredictionResults:
                 "l": "larger",
                 "s": "smaller",
             },
-            removed_after="0.16",
+            removed_after="0.17",
         )
         # assumes symmetric distribution
         stat = (self.predicted_mean - value) / self.se_mean

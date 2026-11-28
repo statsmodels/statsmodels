@@ -1981,12 +1981,12 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to returning a ``YuleWalkerResult``.
             Set ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
             current return type. ``YuleWalkerResult`` will become mandatory
-            in release 0.17.0 or after July 2028, whichever is later.
+            in release 0.18.0 or after July 2028, whichever is later.
 
     Returns
     -------
@@ -2104,7 +2104,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
     if result_object is None and not inv:
         warnings.warn(
             "yule_walker currently returns a plain tuple whose length "
-            "depends on the inv argument. In release 0.16 or after July "
+            "depends on the inv argument. In release 0.17 or after July "
             "2028, whichever is later, the default behavior will switch "
             "to returning a YuleWalkerResult NamedTuple. Set "
             "result_object=True to switch now, or result_object=False "
@@ -3933,12 +3933,12 @@ class OLSResults(RegressionResults):
 
             .. deprecated:: 0.15.0
 
-                In release 0.16.0 or after July 2027, whichever is later,
+                In release 0.17.0 or after July 2027, whichever is later,
                 the default will change to returning an ``ELTestResult``.
                 Set ``result_object=True`` to opt in now, or
                 ``result_object=False`` to silence the warning and keep the
                 current return type.  ``ELTestResult`` will become mandatory
-                in release 0.17.0 or after July 2028, whichever is later.
+                in release 0.18.0 or after July 2028, whichever is later.
 
         Returns
         -------
@@ -4054,7 +4054,7 @@ class OLSResults(RegressionResults):
             warnings.warn(
                 "el_test currently returns a plain tuple whose length "
                 "depends on the return_weights and ret_params arguments. "
-                "In release 0.16 or after July 2027, whichever is later, "
+                "In release 0.17 or after July 2027, whichever is later, "
                 "the default behavior will switch to always returning an "
                 "ELTestResult NamedTuple. Set result_object=True to "
                 "switch now, or result_object=False to keep the current "

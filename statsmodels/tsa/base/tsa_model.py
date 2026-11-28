@@ -89,7 +89,7 @@ def get_index_loc(key, index):
            between two of its dates, such as "2000-02" for quarterly dates
            starting on 2000-01-01, gives an empty slice, so that prediction
            starts at the next date or ends at the previous one. This is
-           deprecated and will raise a KeyError after statsmodels 0.17 is
+           deprecated and will raise a KeyError after statsmodels 0.18 is
            released.
 
         .. versionchanged:: 0.16.0
@@ -315,7 +315,7 @@ def get_index_loc(key, index):
             warnings.warn(
                 f"No date of the index matches the key {key!r}. Keys that "
                 "match no date are deprecated and will raise a KeyError "
-                "after statsmodels 0.17 is released.",
+                "after statsmodels 0.18 is released.",
                 FutureWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
@@ -352,7 +352,7 @@ def get_index_label_loc(key, index, row_labels):
            2000-01-24 and 2000-03-06, gives an empty slice, so that
            prediction starts at the next date or ends at the previous one.
            This is deprecated and will raise a KeyError after statsmodels
-           0.17 is released.
+           0.18 is released.
     index : pd.Index
         The index to search.
     row_labels : pd.Index
@@ -417,7 +417,7 @@ def get_index_label_loc(key, index, row_labels):
                 warnings.warn(
                     f"No date of the index matches the key {key!r}. Keys that "
                     "match no date are deprecated and will raise a KeyError "
-                    "after statsmodels 0.17 is released.",
+                    "after statsmodels 0.18 is released.",
                     FutureWarning,
                     stacklevel=_stacklevel_outside_statsmodels(),
                 )

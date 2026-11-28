@@ -756,7 +756,7 @@ class ConditionalMNLogit(_ConditionalModel):
 
             .. deprecated:: 0.15
 
-               After statsmodels 0.15 is released, the default
+               After statsmodels 0.16 is released, the default
                (``rng=None``) method for producing random start_params
                will change to a new instance of a
                ``numpy.random.Generator``. To obtain deterministic
@@ -793,7 +793,7 @@ class ConditionalMNLogit(_ConditionalModel):
             else:
                 warnings.warn(
                     "When start_params is not specified, random values are "
-                    "used. After statsmodels 0.15 is released, the default method "
+                    "used. After statsmodels 0.16 is released, the default method "
                     "for producing random values will be a new instance of a "
                     "numpy.random.Generator. To control the generation of "
                     "start_param using random values, pass a Generator or "

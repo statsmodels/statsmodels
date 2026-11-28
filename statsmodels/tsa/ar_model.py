@@ -1282,7 +1282,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             of estimated parameters, which includes the deterministic terms
             and any exogenous regressors. If None, uses "regressors" and
             warns that the default will change to "ar" after statsmodels
-            0.17 is released.
+            0.18 is released.
 
             .. versionchanged:: 0.16.0
 
@@ -1321,7 +1321,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             warnings.warn(
                 'The default model_df will change from "regressors" (df_model, '
                 "the number of estimated parameters) to \"ar\" (the number of "
-                "autoregressive lags) after statsmodels 0.17 is released. Pass "
+                "autoregressive lags) after statsmodels 0.18 is released. Pass "
                 'model_df="ar" to use the future default now, or '
                 'model_df="regressors" to keep the current one and silence '
                 "this warning.",

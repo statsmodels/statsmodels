@@ -427,7 +427,7 @@ class _Var:
             "_Var is deprecated (its own docstring already called it "
             "\"Obsolete\" -- use tsa.VAR instead). It has had no test "
             "coverage and its behavior is not guaranteed. It will be "
-            "removed after statsmodels 0.16 is released. If you rely on "
+            "removed after statsmodels 0.17 is released. If you rely on "
             "this class, please open an issue at "
             "https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,

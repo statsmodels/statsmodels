@@ -209,7 +209,7 @@ def normality_summary(results):
 
     .. deprecated:: 0.16.0
         ``normality_summary`` has no callers in statsmodels. It will be
-        removed after statsmodels 0.17 is released. Use the ``summary``
+        removed after statsmodels 0.18 is released. Use the ``summary``
         method of the result of ``VARResults.test_normality`` instead.
 
     Parameters
@@ -226,7 +226,7 @@ def normality_summary(results):
     warnings.warn(
         "statsmodels.tsa.vector_ar.output.normality_summary is deprecated and "
         "is not exported from any public statsmodels API; it has no callers "
-        "in statsmodels. It will be removed after statsmodels 0.17 is "
+        "in statsmodels. It will be removed after statsmodels 0.18 is "
         "released. If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
@@ -243,7 +243,7 @@ def hypothesis_test_table(results, title, null_hyp):
 
     .. deprecated:: 0.16.0
         ``hypothesis_test_table`` has no callers in statsmodels. It will be
-        removed after statsmodels 0.17 is released.
+        removed after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -263,7 +263,7 @@ def hypothesis_test_table(results, title, null_hyp):
     warnings.warn(
         "statsmodels.tsa.vector_ar.output.hypothesis_test_table is deprecated "
         "and is not exported from any public statsmodels API; it has no "
-        "callers in statsmodels. It will be removed after statsmodels 0.17 "
+        "callers in statsmodels. It will be removed after statsmodels 0.18 "
         "is released. If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,

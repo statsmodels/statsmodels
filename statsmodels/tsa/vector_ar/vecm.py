@@ -72,7 +72,7 @@ def select_order(
         .. deprecated:: 0.16.0
 
            Other values, which VECM does not accept, are deprecated and will
-           raise a ValueError after statsmodels 0.17 is released. They add a
+           raise a ValueError after statsmodels 0.18 is released. They add a
            constant if they contain "co" or "ci", and a linear trend if they
            contain "lo" or "li".
     seasons : int, optional
@@ -102,7 +102,7 @@ def select_order(
         warnings.warn(
             f"deterministic must be one of {options}, got {deterministic!r}. "
             "Other values are deprecated and will raise a ValueError after "
-            "statsmodels 0.17 is released.",
+            "statsmodels 0.18 is released.",
             FutureWarning,
             stacklevel=2,
         )
@@ -1040,7 +1040,7 @@ class VECM(tsbase.TimeSeriesModel):
     .. deprecated:: 0.16.0
 
        A `coint_rank` larger than the number of variables is deprecated and
-       will raise a ValueError after statsmodels 0.17 is released. Such a
+       will raise a ValueError after statsmodels 0.18 is released. Such a
        model is estimated with the rank equal to the number of variables,
        but the larger rank is kept in the results (for example in the
        degrees of freedom of ``test_whiteness``).
@@ -1087,7 +1087,7 @@ class VECM(tsbase.TimeSeriesModel):
                 f"coint_rank must be between 0 and neqs ({self.neqs}), got "
                 f"{coint_rank}. The model is estimated with rank {self.neqs}. "
                 "A coint_rank larger than neqs is deprecated and will raise a "
-                "ValueError after statsmodels 0.17 is released.",
+                "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
                 stacklevel=2,
             )

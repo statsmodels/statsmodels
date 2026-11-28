@@ -677,19 +677,19 @@ def test_simulate_keywords_warnings(austourists_model_fit):
     )
 
     # test anchor
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_0 = fit.simulate(4, anchor=-1, rng=0).values
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_1 = fit.simulate(4, anchor="2015-12-31", rng=0).values
     assert_almost_equal(sim_0, sim_1)
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_2 = fit.simulate(4, anchor="end", rng=0).values
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_3 = fit.simulate(4, anchor="2015-12-31", rng=0).values
     assert_almost_equal(sim_2, sim_3)
 
     # test seeding
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         res = fit.simulate(4, repetitions=10, rng=10).values
     res2 = fit.simulate(4, repetitions=10, rng=np.random.RandomState(10)).values
     assert np.all(res == res2)
@@ -2663,7 +2663,7 @@ def test_param_index_default_warns(austourists_model, method):
     assert len(found) == 1
     assert found[0].filename == __file__
     message = str(found[0].message)
-    assert "after statsmodels 0.17 is released" in message
+    assert "after statsmodels 0.18 is released" in message
     assert 'param_index="names"' in message
     assert 'param_index="integer"' in message
 

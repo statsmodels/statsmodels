@@ -707,7 +707,7 @@ def _tstat_generic(value1, value2, std_diff, dof, alternative, diff=0):
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated=_ALTERNATIVE_ALIASES,
-        removed_after="0.16",
+        removed_after="0.17",
     )
     tstat = (value1 - value2 - diff) / std_diff
     if alternative == "two-sided":
@@ -758,7 +758,7 @@ def _tconfint_generic(mean, std_mean, dof, alpha, alternative):
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated=_ALTERNATIVE_ALIASES,
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -821,7 +821,7 @@ def _zstat_generic(value1, value2, std_diff, alternative, diff=0):
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated=_ALTERNATIVE_ALIASES,
-        removed_after="0.16",
+        removed_after="0.17",
     )
     zstat = (value1 - value2 - diff) / std_diff
     if alternative == "two-sided":
@@ -870,7 +870,7 @@ def _zstat_generic2(value, std, alternative):
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated=_ALTERNATIVE_ALIASES,
-        removed_after="0.16",
+        removed_after="0.17",
     )
     zstat = value / std
     if alternative == "two-sided":
@@ -919,7 +919,7 @@ def _zconfint_generic(mean, std_mean, alpha, alternative):
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated=_ALTERNATIVE_ALIASES,
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")

@@ -114,7 +114,7 @@ def dentonm(indicator, benchmark, freq="aq", **kwargs):
         .. deprecated:: 0.16.0
 
            Keyword arguments other than `k` are ignored. Passing them is
-           deprecated, and they will raise a TypeError after statsmodels 0.17
+           deprecated, and they will raise a TypeError after statsmodels 0.18
            is released.
 
     Returns
@@ -174,7 +174,7 @@ def dentonm(indicator, benchmark, freq="aq", **kwargs):
         warnings.warn(
             f"Unknown keyword arguments are ignored: {names}. This is "
             "deprecated, and they will raise a TypeError after statsmodels "
-            "0.17 is released.",
+            "0.18 is released.",
             FutureWarning,
             stacklevel=2,
         )

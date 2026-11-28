@@ -84,7 +84,7 @@ def _warn_invalid_fft_mode(mode):
     warnings.warn(
         f"mode must be 'full', 'same' or 'valid', but is {mode!r}. An "
         "invalid mode returns None, but this is deprecated and will raise a "
-        "ValueError in statsmodels 0.17.0.",
+        "ValueError in statsmodels 0.18.0.",
         FutureWarning,
         stacklevel=3,
     )
@@ -113,7 +113,7 @@ def fftconvolveinv(in1, in2, mode="full"):
         .. deprecated:: 0.16.0
 
            Any other mode returns None, which is deprecated and will raise a
-           ValueError in statsmodels 0.17.0.
+           ValueError in statsmodels 0.18.0.
 
     Returns
     -------
@@ -124,7 +124,7 @@ def fftconvolveinv(in1, in2, mode="full"):
     -----
     FutureWarning
         If ``mode`` is not 'full', 'same' or 'valid'. None is returned, but
-        this is deprecated and will raise a ValueError in statsmodels 0.17.0.
+        this is deprecated and will raise a ValueError in statsmodels 0.18.0.
 
     Notes
     -----
@@ -203,7 +203,7 @@ def fftconvolve3(in1, in2=None, in3=None, mode="full"):
         .. deprecated:: 0.16.0
 
            Any other mode returns None, which is deprecated and will raise a
-           ValueError in statsmodels 0.17.0.
+           ValueError in statsmodels 0.18.0.
 
     Returns
     -------
@@ -214,7 +214,7 @@ def fftconvolve3(in1, in2=None, in3=None, mode="full"):
     -----
     FutureWarning
         If ``mode`` is not 'full', 'same' or 'valid'. None is returned, but
-        this is deprecated and will raise a ValueError in statsmodels 0.17.0.
+        this is deprecated and will raise a ValueError in statsmodels 0.18.0.
 
     Notes
     -----
@@ -312,7 +312,7 @@ def recursive_filter(x, ar_coeff, init=None):
            filtered along its last axis, as a 1-D series of n observations,
            and returned with the shape of ``x``. ``x`` must have the correct
            shape, 1-D or an (n, 1) column, so a row now warns and will raise
-           a ValueError in statsmodels 0.17.0. Pass the row as a 1-D array
+           a ValueError in statsmodels 0.18.0. Pass the row as a 1-D array
            instead.
     ar_coeff : array_like
         AR coefficients in reverse time order. See Notes for details.
@@ -378,7 +378,7 @@ def recursive_filter(x, ar_coeff, init=None):
                 f"x must be 1-D or an (n, 1) column, but has shape {shape}. "
                 "A row with shape (1, n) or (1, ..., 1, n) is filtered as a "
                 "1-D series of n observations, but this is deprecated and "
-                "will raise a ValueError in statsmodels 0.17.0. Pass the row "
+                "will raise a ValueError in statsmodels 0.18.0. Pass the row "
                 "as a 1-D array instead.",
                 FutureWarning,
                 stacklevel=2,
@@ -438,7 +438,7 @@ def convolution_filter(x, filt, nsides=2):
            ``x``, warns and returns the same result as before: the first
            nvars columns of filt if it has more than one row, and a
            convolution across the columns of ``x`` if it has one row. This
-           will raise a ValueError in statsmodels 0.17.0.
+           will raise a ValueError in statsmodels 0.18.0.
     nsides : int, optional
         If 2, a centered moving average is computed using the filter
         coefficients. If 1, the filter coefficients are for past values only.
@@ -474,7 +474,7 @@ def convolution_filter(x, filt, nsides=2):
         or has one row and fewer columns than ``x`` (or ``x`` has one row).
         The result does not filter each column of ``x`` with its own column
         of filt. This is deprecated and will raise a ValueError in
-        statsmodels 0.17.0.
+        statsmodels 0.18.0.
 
     Notes
     -----
@@ -539,7 +539,7 @@ def convolution_filter(x, filt, nsides=2):
         warnings.warn(
             f"{msg}. The result does not filter each column of x with its "
             "own column of filt. This is deprecated and will raise a "
-            "ValueError in statsmodels 0.17.0.",
+            "ValueError in statsmodels 0.18.0.",
             FutureWarning,
             stacklevel=2,
         )
@@ -606,7 +606,7 @@ def miso_lfilter(ar, ma, x, useic=False):
            ``useic=True`` is not a set of initial values. With two or more
            AR lags it is used as ``y[-1] = 1``, with zero for the further
            lags, as before, but this is deprecated and will raise a
-           ValueError in statsmodels 0.17.0. With no or one AR lag, where it
+           ValueError in statsmodels 0.18.0. With no or one AR lag, where it
            raised an error from scipy, it raises a ValueError.
 
     Returns
@@ -629,11 +629,11 @@ def miso_lfilter(ar, ma, x, useic=False):
         If ``ma`` and ``x`` are 2-d and ``ma`` does not have one column per
         column of ``x``. The result does not filter each column of ``x`` with
         its own column of ``ma``. This is deprecated and will raise a
-        ValueError in statsmodels 0.17.0.
+        ValueError in statsmodels 0.18.0.
     FutureWarning
         If ``useic`` is True and ``ar`` has two or more AR lags. True is used
         as ``y[-1] = 1``, with zero for the further lags. This is deprecated
-        and will raise a ValueError in statsmodels 0.17.0.
+        and will raise a ValueError in statsmodels 0.18.0.
 
     Notes
     -----
@@ -666,7 +666,7 @@ def miso_lfilter(ar, ma, x, useic=False):
         warnings.warn(
             f"{msg}. The result does not filter each column of x with its "
             "own column of ma. This is deprecated and will raise a "
-            "ValueError in statsmodels 0.17.0.",
+            "ValueError in statsmodels 0.18.0.",
             FutureWarning,
             stacklevel=2,
         )
@@ -681,7 +681,7 @@ def miso_lfilter(ar, ma, x, useic=False):
         warnings.warn(
             f"{msg}. True is used as y[-1] = 1, with zero for the further "
             "lags. This is deprecated and will raise a ValueError in "
-            "statsmodels 0.17.0.",
+            "statsmodels 0.18.0.",
             FutureWarning,
             stacklevel=2,
         )

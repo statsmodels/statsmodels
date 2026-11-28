@@ -70,7 +70,7 @@ def test_qmc_engine_passthrough():
 
 
 def test_deprecated_int_warns_and_returns_randomstate():
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16"):
         rng = check_random_state(0, deprecated=True)
     assert isinstance(rng, np.random.RandomState)
 
@@ -123,7 +123,7 @@ def test_non_integer_scalar_seed_deprecated(seed, value):
     # int(seed) converted these silently; they now warn with the same result
     match = (
         rf"Passing seed of type {type(seed).__name__} is deprecated and will "
-        rf"raise a TypeError in statsmodels 0\.17\. Pass seed={value} as an int"
+        rf"raise a TypeError in statsmodels 0\.18\. Pass seed={value} as an int"
     )
     with pytest.warns(FutureWarning, match=match):
         rng = check_random_state(seed)

@@ -13,7 +13,7 @@ def test_import_deprecated(monkeypatch):
     with pytest.warns(
         FutureWarning,
         match=r"validation\.decorators is deprecated and will be removed in "
-        r"statsmodels 0\.17\.0",
+        r"statsmodels 0\.18\.0",
     ) as record:
         import statsmodels.tools.validation.decorators as module
     # the warning points at the import

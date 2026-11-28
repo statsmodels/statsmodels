@@ -187,7 +187,7 @@ class SVAR(tsbase.TimeSeriesModel):
 
                Other values were ignored and the VAR was estimated by OLS.
                They issue a FutureWarning and will raise a ValueError after
-               statsmodels 0.17 is released.
+               statsmodels 0.18 is released.
         ic : {'aic', 'fpe', 'hqic', 'bic', None}, optional
             Information criterion to use for VAR order selection.
             aic : Akaike
@@ -222,7 +222,7 @@ class SVAR(tsbase.TimeSeriesModel):
 
                Other values were ignored and the structural parameters were
                estimated by maximum likelihood. They issue a FutureWarning
-               and will raise a ValueError after statsmodels 0.17 is
+               and will raise a ValueError after statsmodels 0.18 is
                released.
         solver : {'bfgs', 'newton', 'nm', 'lbfgs', 'powell', 'cg', 'ncg', 'basinhopping', 'minimize'}, optional
             The optimizer that maximizes the log-likelihood of the structural
@@ -249,7 +249,7 @@ class SVAR(tsbase.TimeSeriesModel):
             .. deprecated:: 0.16.0
 
                maxfun was ignored. Passing it issues a FutureWarning, and it
-               will be removed after statsmodels 0.17 is released. Use
+               will be removed after statsmodels 0.18 is released. Use
                maxiter.
 
         Returns
@@ -281,7 +281,7 @@ class SVAR(tsbase.TimeSeriesModel):
             warnings.warn(
                 f"method={method!r} is ignored and the VAR is estimated by OLS. "
                 'Values other than "ols" are deprecated and will raise a '
-                "ValueError after statsmodels 0.17 is released.",
+                "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
                 stacklevel=2,
             )
@@ -292,14 +292,14 @@ class SVAR(tsbase.TimeSeriesModel):
                 f"s_method={s_method!r} is ignored and the structural "
                 "parameters are estimated by maximum likelihood. Values other "
                 'than "mle" are deprecated and will raise a ValueError after '
-                "statsmodels 0.17 is released.",
+                "statsmodels 0.18 is released.",
                 FutureWarning,
                 stacklevel=2,
             )
         if maxfun is not None:
             warnings.warn(
                 "maxfun is ignored and deprecated, and will be removed after "
-                "statsmodels 0.17 is released. Use maxiter.",
+                "statsmodels 0.18 is released. Use maxiter.",
                 FutureWarning,
                 stacklevel=2,
             )
@@ -1101,7 +1101,7 @@ class SVARResults(SVARProcess, VARResults):
 
                True was ignored and gave the bands of the structural
                responses. It issues a FutureWarning and will raise a
-               ValueError after statsmodels 0.17 is released.
+               ValueError after statsmodels 0.18 is released.
         repl : int, optional
             number of Monte Carlo replications to perform
         steps : int, optional
@@ -1156,7 +1156,7 @@ class SVARResults(SVARProcess, VARResults):
             warnings.warn(
                 "orth=True is ignored and the error bands are those of the "
                 "structural responses. It is deprecated and will raise a "
-                "ValueError after statsmodels 0.17 is released.",
+                "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
                 stacklevel=3,
             )

@@ -42,7 +42,7 @@ class TSMLEModel(LikelihoodModel):
             "statsmodels API; it has had no test coverage, its docstring "
             "says \"This is not working yet\", and it has been superseded "
             "by statsmodels.tsa.statespace. It will be removed after "
-            "statsmodels 0.16 is released. If you rely on this class, "
+            "statsmodels 0.17 is released. If you rely on this class, "
             "please open an issue at "
             "https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,

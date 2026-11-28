@@ -823,7 +823,7 @@ def unintegrate_levels(x, d):
 
     .. deprecated:: 0.16.0
         ``unintegrate_levels`` has no callers in statsmodels. It will be
-        removed after statsmodels 0.17 is released.
+        removed after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -845,7 +845,7 @@ def unintegrate_levels(x, d):
     warnings.warn(
         "statsmodels.tsa.tsatools.unintegrate_levels is deprecated and is not "
         "exported from any public statsmodels API; it has no callers in "
-        "statsmodels. It will be removed after statsmodels 0.17 is released. "
+        "statsmodels. It will be removed after statsmodels 0.18 is released. "
         "If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
@@ -862,7 +862,7 @@ def unintegrate(x, levels):
 
     .. deprecated:: 0.16.0
         ``unintegrate`` has no callers in statsmodels. It will be removed
-        after statsmodels 0.17 is released.
+        after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -890,7 +890,7 @@ def unintegrate(x, levels):
     warnings.warn(
         "statsmodels.tsa.tsatools.unintegrate is deprecated and is not "
         "exported from any public statsmodels API; it has no callers in "
-        "statsmodels. It will be removed after statsmodels 0.17 is released. "
+        "statsmodels. It will be removed after statsmodels 0.18 is released. "
         "If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,

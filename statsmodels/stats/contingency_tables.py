@@ -1621,7 +1621,7 @@ def cochrans_q(x, return_object=None):
         .. deprecated:: 0.15.0
 
             ``return_object`` no longer affects the return value and will be
-            removed in statsmodels 0.16.0. Passing it raises a
+            removed in statsmodels 0.17.0. Passing it raises a
             ``FutureWarning``; simply stop passing it.
 
     Returns
@@ -1667,7 +1667,7 @@ def cochrans_q(x, return_object=None):
     if return_object is not None:
         warnings.warn(
             "The return_object keyword of cochrans_q no longer changes the "
-            "return value and will be removed in statsmodels 0.16.0. "
+            "return value and will be removed in statsmodels 0.17.0. "
             "cochrans_q now always returns a CochransQResult, which unpacks "
             "as (statistic, pvalue, df) and also exposes .statistic, "
             ".pvalue and .df. Stop passing return_object to silence this "
