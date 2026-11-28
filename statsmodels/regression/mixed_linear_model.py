@@ -2857,7 +2857,7 @@ class _mixedlm_distribution:
                 exg = ex[i]
                 ii = model.row_indices[g]
                 u = rng.normal(size=exg.shape[1])
-                y[ii] += np.sqrt(v) * np.dot(exg, u)
+                y[ii] += np.sqrt(v) * _dot(exg, u)
 
         # Residual variance
         y += np.sqrt(self.scale) * rng.normal(size=len(y))

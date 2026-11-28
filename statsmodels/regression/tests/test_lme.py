@@ -1337,8 +1337,9 @@ def test_random_effects_boundary_fit():
 
 
 def test_random_effects_sparse():
-    # fittedvalues, resid and random_effects_cov failed for sparse variance
-    # components, they equal those of the dense model
+    # fittedvalues, resid, random_effects_cov and the simulation of
+    # get_distribution failed for sparse variance components, they equal
+    # those of the dense model
     cur_dir = Path(__file__).resolve().parent
     data = pd.read_csv(Path(cur_dir).joinpath("results", "pastes.csv"))
     kwds = {"groups": "batch", "re_formula": "1", "vc_formula": {"cask": "0 + cask"}}
@@ -1357,6 +1358,11 @@ def test_random_effects_sparse():
     # lme4: predict(r)[1:5] of test_pastes_vcomp
     fit = np.r_[62.62866, 62.62866, 61.18663, 61.18663, 62.82094]
     assert_allclose(sp.fittedvalues[:5], fit, rtol=1e-4)
+    # the same draws give the same simulated values
+    params = dense.params.to_numpy()
+    y = dense.model.get_distribution(params, dense.scale, None).rvs(0, rng=1)
+    y_sp = model.get_distribution(params, dense.scale, None).rvs(0, rng=1)
+    assert_allclose(y_sp, y, rtol=1e-12)
 
 
 @pytest.mark.slow
