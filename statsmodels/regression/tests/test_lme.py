@@ -2891,6 +2891,65 @@ def test_fit_regularized_start_params(method):
         assert_allclose(res.scale, scale, rtol=1e-10)
 
 
+@pytest.mark.parametrize(
+    "cov_re, vcomp", [(0.0, None), (0.0, 0.0), (0.5, 0.0), (0.5, 0.3), (0.0, 0.3)]
+)
+def test_fit_regularized_variances_dense(cov_re, vcomp):
+    # The L1 penalized fixed effects minimize
+    # (y - X b)' V^{-1} (y - X b) + alpha * |b|_1, where V is the covariance
+    # of the observations at the variances of the unpenalized fit, which are
+    # fixed here by `free`. With the whitened data this is the elastic net of
+    # OLS with L1_wt=1 and alpha / (2 * nobs). A singular cov_re raised an
+    # AttributeError and a variance component of zero gave a RuntimeWarning.
+    rng = np.random.default_rng(1385)
+    groups = np.repeat(np.arange(30), 4)
+    exog = rng.standard_normal((120, 3))
+    endog = exog @ [1.0, 0.2, -0.5] + np.repeat(rng.standard_normal(30), 4)
+    endog += rng.standard_normal(120)
+    data = pd.DataFrame(exog, columns=["x0", "x1", "x2"])
+    data["y"], data["g"], data["h"] = endog, groups, np.tile([0, 0, 1, 1], 30)
+    kwds = {"re_formula": "1"}
+    if vcomp is not None:
+        kwds["vc_formula"] = {"h": "0 + C(h)"}
+    model = MixedLM.from_formula("y ~ 0 + x0 + x1 + x2", data, groups="g", **kwds)
+    cov_re = np.array([[cov_re]])
+    vcomp = np.empty(0) if vcomp is None else np.array([vcomp])
+    start = MixedLMParams.from_components(np.zeros(3), cov_re=cov_re, vcomp=vcomp)
+    free = MixedLMParams.from_components(
+        np.ones(3), cov_re=np.zeros((1, 1)), vcomp=np.zeros_like(vcomp)
+    )
+    alpha = 80.0
+    kwds = {"start_params": start, "free": free, "alpha": alpha, "ptol": 1e-12}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        if np.any(np.r_[cov_re.ravel(), vcomp] == 0):
+            # the variances are on the boundary of the parameter space
+            warnings.filterwarnings("ignore", "The MLE may be on the boundary")
+            with pytest.warns(SingularMatrixWarning):
+                res = model.fit_regularized(**kwds)
+        else:
+            res = model.fit_regularized(**kwds)
+    assert_allclose(res.cov_re_unscaled, cov_re, rtol=1e-15)
+
+    # whitened data, V = scale * V0 at the scale of the unpenalized fit
+    scale = _dense_profile(model, None, cov_re, vcomp, True)[1]
+    wendog, wexog = [], []
+    for group_ix, _ in enumerate(model.group_labels):
+        z = model.exog_re_li[group_ix]
+        v0 = np.eye(len(z)) + z @ cov_re @ z.T
+        if len(vcomp) > 0:
+            mat = model.exog_vc.mats[0][group_ix]
+            v0 += vcomp[0] * mat @ mat.T
+        w = np.linalg.cholesky(np.linalg.inv(scale * v0)).T
+        wendog.append(w @ model.endog_li[group_ix])
+        wexog.append(w @ model.exog_li[group_ix])
+    lasso = OLS(np.concatenate(wendog), np.concatenate(wexog)).fit_regularized(
+        alpha=alpha / (2 * 120), L1_wt=1.0, cnvrg_tol=1e-12
+    )
+    assert np.sum(lasso.params == 0) >= 1
+    assert_allclose(res.fe_params, lasso.params, rtol=1e-6, atol=1e-10)
+
+
 @pytest.mark.parametrize("reml", [True, False])
 @pytest.mark.parametrize("with_vc", [True, False])
 @pytest.mark.parametrize("flip", [1.0, -1.0])

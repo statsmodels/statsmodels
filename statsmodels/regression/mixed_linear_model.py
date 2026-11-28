@@ -1356,10 +1356,15 @@ class MixedLM(base.LikelihoodModel):
         cov_re = mdf.cov_re
         vcomp = mdf.vcomp
         scale = mdf.scale
-        try:
-            cov_re_inv = np.linalg.inv(cov_re)
-        except np.linalg.LinAlgError:
-            cov_re_inv = None
+        # The covariance of the observations is scale times the one of the
+        # solver for the variances divided by scale, which drops the
+        # directions with a variance below 1e-10 relative to scale
+        cov_re_unscaled = cov_re / scale
+        vcomp_unscaled = vcomp / scale
+        re_good = self._re_degenerate(cov_re_unscaled)
+        cov_re_inv = np.empty((0, 0))
+        if self.k_re > 0 and re_good is None:
+            cov_re_inv = np.linalg.inv(cov_re_unscaled)
 
         for _itr in range(maxit):
 
@@ -1379,16 +1384,15 @@ class MixedLM(base.LikelihoodModel):
                 a, b = 0.0, 0.0
                 for group_ix, group in enumerate(self.group_labels):
 
-                    vc_var = self._expand_vcomp(vcomp, group_ix)
+                    vc_var = self._expand_vcomp(vcomp_unscaled, group_ix)
 
                     exog = self.exog_li[group_ix]
-                    ex_r, ex2_r = self._aex_r[group_ix], self._aex_r2[group_ix]
 
                     resid = resid_all[self.row_indices[group]]
-                    solver = _smw_solver(scale, ex_r, ex2_r, cov_re_inv, 1 / vc_var)
+                    solver, _ = self._group_solver(group_ix, cov_re_inv, re_good, vc_var)
 
                     x = exog[:, j]
-                    u = solver(x)
+                    u = solver(x) / scale
                     a += np.dot(u, x)
                     b -= 2 * np.dot(u, resid)
 
