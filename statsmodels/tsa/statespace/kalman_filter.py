@@ -2014,7 +2014,7 @@ class FilterResults(FrozenRepresentation):
                raise a TypeError in dynamic prediction and out-of-sample
                forecasting, but in-sample prediction ignored them. There,
                they are deprecated and will raise a TypeError after
-               statsmodels 0.17 is released.
+               statsmodels 0.18 is released.
 
         Returns
         -------
@@ -2540,7 +2540,7 @@ def _warn_unknown_kwargs(model, kwargs):
                 f"{exc} In-sample prediction ignores keyword arguments that "
                 "the state space model does not use, while dynamic prediction "
                 "and forecasting raise a TypeError for them. They are "
-                "deprecated and will raise a TypeError after statsmodels 0.17 "
+                "deprecated and will raise a TypeError after statsmodels 0.18 "
                 "is released.",
                 FutureWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),

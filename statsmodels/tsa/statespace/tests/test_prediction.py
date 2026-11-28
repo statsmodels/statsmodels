@@ -781,7 +781,7 @@ def test_in_sample_prediction_unknown_kwargs(model, method, case):
             kwargs[case] = np.ones((1, 1, 2))
     unknown = re.escape(f"Unknown keyword arguments: {list(kwargs)[:1]}.")
     desired = res.get_prediction()
-    with pytest.warns(FutureWarning, match=unknown + " .* after statsmodels 0.17"):
+    with pytest.warns(FutureWarning, match=unknown + " .* after statsmodels 0.18"):
         out = getattr(res, method)(**kwargs)
     if method == "get_prediction":
         assert_allclose(out.var_pred_mean, desired.var_pred_mean, rtol=1e-12)

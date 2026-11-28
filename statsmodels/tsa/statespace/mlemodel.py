@@ -4140,7 +4140,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                raise a TypeError in dynamic prediction and out-of-sample
                forecasting, but in-sample prediction ignored them. There,
                they are deprecated and will raise a TypeError after
-               statsmodels 0.17 is released.
+               statsmodels 0.18 is released.
 
         Returns
         -------
@@ -4333,7 +4333,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                raise a TypeError in dynamic prediction and out-of-sample
                forecasting, but in-sample prediction ignored them. There,
                they are deprecated and will raise a TypeError after
-               statsmodels 0.17 is released.
+               statsmodels 0.18 is released.
 
         Returns
         -------

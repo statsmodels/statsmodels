@@ -3,4 +3,4 @@
   state space model does not use, which raise a ``TypeError`` in
   dynamic prediction and forecasting. They are deprecated in
   in-sample prediction, emit a ``FutureWarning`` and will raise a
-  ``TypeError`` after statsmodels 0.17 is released. :pr:`11185`
+  ``TypeError`` after statsmodels 0.18 is released. :pr:`11185`
