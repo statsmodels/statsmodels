@@ -376,6 +376,19 @@ def test_start_params():
     assert_allclose(mod.start_params, [1.0, 0.5, 0.1, 10, -2], atol=1e-1)
 
 
+def test_start_params_ignore_stochastic_trend_without_trend():
+    # The HP filter leaves a linear series unchanged. For a model with only
+    # a stochastic level, the starting variance is the variance of that series.
+    endog = np.arange(16, dtype=float)
+    kwargs = dict(level=True, trend=False, stochastic_level=True)
+    default = UnobservedComponents(endog, **kwargs)
+    model = UnobservedComponents(endog, stochastic_trend=True, **kwargs)
+
+    assert_equal(model.param_names, ["sigma2.level"])
+    assert_allclose(default.start_params, [21.25], rtol=1e-10)
+    assert_allclose(model.start_params, default.start_params, rtol=1e-12)
+
+
 def test_forecast():
     endog = np.arange(50) + 10
     exog = np.arange(50)
