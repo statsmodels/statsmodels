@@ -4,7 +4,7 @@ requires = [
     'meson-python',
     "cython>=3.0.13,<4",  # Sync with CYTHON_MIN_VER in setup
     "numpy>=2.0.0,<3",
-    "scipy>=1.13,<2",
+    "scipy>=1.14,<2",
     "setuptools_scm>=9.2.0,<10",
 ]
 
@@ -13,7 +13,6 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Programming Language :: Cython",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -57,14 +56,14 @@ maintainers = [
 name = "statsmodels"
 dependencies = [
     "numpy>=2.0.0,<3",  # released June 2024
-    "scipy>=1.13",  # released April 2024, first release supporting NumPy 2
-    "pandas>=2.2.2",  # released April 2024, first release supporting NumPy 2
+    "scipy>=1.14",  # released June 2024, first release after NumPy 2.0
+    "pandas>=2.2.3",  # released September 2024, first release after NumPy 2.0
     "patsy>=0.5.6",  # released December 2023
     "packaging>=21.3",  # released Nov 2021
     "formulaic>=1.1.0",  # released December 2024
 ]
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 [project.optional-dependencies]
 test = [
@@ -134,9 +133,9 @@ setup = ['--vsenv']
 [tool.ruff]
 line-length = 88
 fix = false
-# Matches requires-python (>=3.10) and [tool.black]'s target-version below;
+# Matches requires-python (>=3.11) and [tool.black]'s target-version below;
 # also affects which pyupgrade (UP) rules apply.
-target-version = "py310"
+target-version = "py311"
 # archive/ is explicitly documented (archive/README) as deprecated, no
 # longer maintained legacy code; excluded so it's not linted as if it
 # were part of the active codebase.
@@ -519,4 +518,4 @@ directory = "coverage_html_report"
 
 [tool.black]
 line-length = 88
-target-version = ["py310"]
+target-version = ["py311"]

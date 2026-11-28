@@ -24,24 +24,24 @@ jobs:
       ${{ if eq(parameters.name, 'Linux') }}:
         # Linux carries the Python/dependency compatibility grid. Other
         # platforms keep sentinel jobs for OS-specific coverage.
-        python_310:
+        python_311:
           # Oldest Python and dependencies, runs the full test suite
           PYTEST_PATTERN: '(not slow or slow) and not joblib'
-          python.version: '3.10'
+          python.version: '3.11'
           python.architecture: 'x64'
           USE_MATPLOTLIB: false
           USE_CVXOPT: false
-          SCIPY_VERSION: 1.13.0
-          PANDAS_VERSION: 2.2.2
+          SCIPY_VERSION: 1.14.0
+          PANDAS_VERSION: 2.2.3
           NUMPY_VERSION: 2.0.0
           CYTHON_VERSION: 3.0.10
-        python_310_legacy_blas:
-          python.version: '3.10'
+        python_311_legacy_blas:
+          python.version: '3.11'
           python.architecture: 'x64'
           use.conda: true
           NUMPY_VERSION: 2.0.0
-          PANDAS_VERSION: 2.2.2
-          SCIPY_VERSION: 1.13.0
+          PANDAS_VERSION: 2.2.3
+          SCIPY_VERSION: 1.14.0
           CYTHON_VERSION: 3.0.12
           BLAS: "nomkl blas=*=openblas"
         python_311_wheel:
@@ -96,8 +96,8 @@ jobs:
       ${{ if eq(parameters.name, 'macOS') }}:
         # macOS keeps one editable install on an older Python and one package
         # install on the newest supported Python.
-        python310_macos_compat:
-          python.version: '3.10'
+        python311_macos_compat:
+          python.version: '3.11'
           python.architecture: 'x64'
         python314_macos_latest_install:
           python.version: '3.14'

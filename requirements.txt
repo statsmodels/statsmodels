@@ -1,7 +1,7 @@
 # Workaround for scipy build requirements
 numpy>=2.0.0,<3  # released June 2024
-scipy>=1.13  # released April 2024, first release supporting NumPy 2
-pandas>=2.2.2  # released April 2024, first release supporting NumPy 2
+scipy>=1.14  # released June 2024, first release after NumPy 2.0
+pandas>=2.2.3  # released September 2024, first release after NumPy 2.0
 patsy>=0.5.6  # released December 2023
 packaging>=21.3  # released Nov 2021
 formulaic>=1.1.0  # released December 2024
