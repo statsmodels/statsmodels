@@ -945,3 +945,13 @@ def test_predict_with_mismatched_design_matrix_exog():
     exog_other = mgr.get_matrices("Plot_treat + Week", data=data, pandas=True)
     with pytest.raises(ValueError, match="different model specification"):
         res.predict(exog=exog_other, exog_smooth=data["Week"].values)
+
+
+def test_glmgam_fit_constrained_unsupported():
+    x = np.linspace(0, 1, 20)
+    smoother = BSplines(x, df=[5], degree=[3])
+    model = GLMGam(x**2, exog=np.ones((x.size, 1)), smoother=smoother, alpha=1)
+    restriction = np.zeros((1, model.exog.shape[1]))
+    restriction[0, 0] = 1
+    with pytest.raises(NotImplementedError, match="fit_constrained is not supported for GLMGam"):
+        model.fit_constrained((restriction, np.zeros(1)))

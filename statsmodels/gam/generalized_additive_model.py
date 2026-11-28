@@ -762,6 +762,29 @@ class GLMGam(PenalizedMixin, GLM):
             alpha = list(alpha)
         return alpha
 
+    def fit_constrained(self, constraints, start_params=None, **fit_kwds):
+        """Constrained fitting is unavailable for penalized additive models.
+
+        Parameters
+        ----------
+        constraints : str, list of str or tuple
+            Linear equality constraints as accepted by GLM.
+        start_params : array_like, optional
+            Starting values in the original parameter space.
+        **fit_kwds
+            Options for the constrained fit.
+
+        Raises
+        ------
+        NotImplementedError
+            Always raised. The GLM constraint transformation does not
+            transform the spline penalty.
+
+        .. versionchanged:: 0.16.0
+           Raise a descriptive error when constrained fitting is requested.
+        """
+        raise NotImplementedError("fit_constrained is not supported for GLMGam")
+
     def fit(
         self,
         start_params=None,
