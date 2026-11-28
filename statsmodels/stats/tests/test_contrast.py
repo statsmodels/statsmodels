@@ -163,6 +163,13 @@ def test_t_test_pairwise_options():
 
     with pytest.raises(ValueError, match="factor_labels has the wrong length"):
         smc.t_test_pairwise(res, "C(Weight)", factor_labels=["A", "B"])
+    # a name that is not a term, for example the column name instead of the
+    # term name, gives the names of the terms
+    for term_name in ["Weight", "C(Weight, Sum)"]:
+        with pytest.raises(ValueError, match=r"is not a term of the model.*C\(Weight\)"):
+            smc.t_test_pairwise(res, term_name)
+        with pytest.raises(ValueError, match="is not a term of the model"):
+            res.t_test_pairwise(term_name)
 
     from statsmodels.formula.api import ols
 
@@ -326,6 +333,35 @@ def test_contrast_results_chi2_and_generic():
     assert empty.c_names is None
 
 
+@pytest.mark.parametrize(
+    "statistic",
+    [1.5, -2.5, 2, np.float64(1.5), [1.5, -2.5], (2, -3), np.array([1.5, -2.5])],
+    ids=["float", "negative", "int", "numpy-float", "list", "int-tuple", "array"],
+)
+def test_contrast_results_normal_statistic_types(statistic):
+    # a float, an int and a sequence of the normal statistic work as an array
+    from scipy import stats
+
+    cr = smc.ContrastResults(statistic=statistic, distribution="norm")
+    expected = 2 * stats.norm.sf(np.abs(np.asarray(statistic, dtype=float)))
+    assert_allclose(cr.pvalue, expected, rtol=1e-12)
+    assert np.shape(cr.pvalue) == np.shape(statistic)
+    assert cr.statistic is statistic
+    assert str(cr) == f"<Wald test: statistic={statistic}, p-value={cr.pvalue}>"
+
+    cr = smc.ContrastResults(statistic=np.nan, distribution="norm")
+    assert np.isnan(cr.pvalue)
+
+
+def test_contrast_results_empty_str_repr():
+    empty = smc.ContrastResults()
+    assert empty.distribution is None
+    assert empty.statistic is None
+    text = "<Wald test: statistic=None, p-value=nan>"
+    assert str(empty) == text
+    assert repr(empty) == str(type(empty)) + "\n" + text
+
+
 def test_wald_test_results_summary_frame_str_repr():
     import statsmodels.api as sm
 
@@ -397,6 +433,31 @@ def test_wald_test_results_pvalues_and_col_names():
     assert wa.col_names == ["chi2", "P>chi2", "df constraint"]
     wa_f = smc.WaldTestResults(stat, "F", dist_args=(4, 30))
     assert wa_f.col_names == ["F", "P>F", "df constraint", "df denom"]
+
+
+def test_wald_test_results_without_table():
+    # the summary frame and the printed table are built from the attributes
+    from scipy import stats
+
+    stat = np.array([3.5, 8.2, 1.1])
+    wa = smc.WaldTestResults(stat, "chi2", dist_args=(4,))
+    frame = wa.summary_frame()
+    assert frame.columns.tolist() == ["chi2", "P>chi2", "df constraint"]
+    assert_equal(frame["chi2"].values, stat)
+    assert_allclose(frame["P>chi2"], stats.chi2.sf(stat, 4), rtol=1e-12)
+    assert_equal(frame["df constraint"].values, [4, 4, 4])
+    assert wa.summary_frame() is frame
+    assert str(wa) == frame.to_string()
+    assert repr(wa) == str(type(wa)) + "\n" + frame.to_string()
+
+    wa_f = smc.WaldTestResults(2.1, "F", dist_args=(3, 40))
+    frame_f = wa_f.summary_frame()
+    assert frame_f.columns.tolist() == ["F", "P>F", "df constraint", "df denom"]
+    assert_allclose(frame_f["F"], [2.1], rtol=1e-12)
+    assert_allclose(frame_f["P>F"], [stats.f.sf(2.1, 3, 40)], rtol=1e-12)
+    assert_equal(frame_f["df constraint"].values, [3])
+    assert_equal(frame_f["df denom"].values, [40])
+    assert str(wa_f) == frame_f.to_string()
 
 
 def test_wald_test_results_chi2_table():
