@@ -503,6 +503,7 @@ class TestProbitPowell(CheckBinaryResults):
         cls.res1 = Probit(data.endog, data.exog).fit(method="powell", disp=0, ftol=1e-8)
 
 
+@pytest.mark.filterwarnings("ignore:StandardizeTransform is deprecated:FutureWarning")
 class TestProbitCG(CheckBinaryResults):
 
     @classmethod

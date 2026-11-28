@@ -6,12 +6,19 @@ License: BSD-3
 
 """
 
+import warnings
+
 import numpy as np
 
 
 class StandardizeTransform:
     """
     Class to reparameterize a model for standardized exog
+
+    .. deprecated:: 0.16.0
+
+       ``StandardizeTransform`` is not used by statsmodels and will be
+       removed after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -42,6 +49,12 @@ class StandardizeTransform:
     """
 
     def __init__(self, data, ddof=1, const_idx=None, demean=True):
+        warnings.warn(
+            "StandardizeTransform is deprecated and will be removed after "
+            "statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
         data = np.asarray(data)
         self.mean = data.mean(0)
         self.scale = data.std(0, ddof=ddof)
