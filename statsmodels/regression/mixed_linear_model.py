@@ -1410,12 +1410,17 @@ class MixedLM(base.LikelihoodModel):
         # state.
         params_prof = mdf.params.copy()
         params_prof[0 : self.k_fe] = fe_params
+        # The variance parameters of the profile parameterization, divided by
+        # the scale of the unpenalized fit
+        params_object = MixedLMParams.from_components(
+            fe_params, cov_re=mdf.cov_re_unscaled, vcomp=mdf.params_object.vcomp
+        )
 
-        scale = self.get_scale(fe_params, mdf.cov_re_unscaled, mdf.vcomp)
+        scale = self.get_scale(fe_params, params_object.cov_re, params_object.vcomp)
 
         # Get the Hessian including only the nonzero fixed effects,
         # then blow back up to the full size after inverting.
-        hess, sing, scale_grad = self._hessian(params_prof)
+        hess, sing, scale_grad = self._hessian(params_object)
         if sing:
             warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=2)
 
@@ -1425,8 +1430,6 @@ class MixedLM(base.LikelihoodModel):
         ii = np.flatnonzero(ii)
         hess1 = hess[ii, :][:, ii]
         pcov[np.ix_(ii, ii)] = np.linalg.inv(-hess1)
-
-        params_object = MixedLMParams.from_components(fe_params, cov_re=cov_re)
 
         results = MixedLMResults(self, params_prof, pcov / scale)
         results._cov_vparams = self._cov_vparams(

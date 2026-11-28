@@ -30,7 +30,6 @@ from statsmodels.regression.mixed_linear_model import (
 )
 import statsmodels.tools.numdiff as nd
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, SingularMatrixWarning
-from statsmodels.tools.testing import warns_or_none
 
 from .results import lme_r_results, mixedlm_optimum_r_results
 
@@ -766,6 +765,48 @@ class TestMixedLM:
         mdf5.summary()
 
 
+@pytest.mark.parametrize("use_sqrt", [True, False])
+@pytest.mark.parametrize("with_vc", [False, True])
+def test_fit_regularized_variance_units(with_vc, use_sqrt):
+    # fit_regularized used the variances in the units of the data where the
+    # ones divided by scale are needed: the Hessian, so the standard errors,
+    # was evaluated at the squared variances if use_sqrt, the log-likelihood
+    # was wrong, and with variance components the scale was wrong and the
+    # log-likelihood and summary failed.
+    rng = np.random.default_rng(1418)
+    groups = np.repeat(np.arange(30), 6)
+    exog = rng.standard_normal((180, 2))
+    sub = np.tile([0, 0, 0, 1, 1, 1], 30)
+    endog = 2 + exog @ [1.0, 0.1] + 3 * np.repeat(rng.standard_normal(30), 6)
+    endog += 2 * rng.standard_normal((30, 2))[groups, sub] + 3 * rng.standard_normal(180)
+    data = pd.DataFrame({"y": endog, "x0": exog[:, 0], "x1": exog[:, 1]})
+    data["g"], data["sub"] = groups, sub
+    kwds = {"re_formula": "1", "use_sqrt": use_sqrt}
+    if with_vc:
+        kwds["vc_formula"] = {"sub": "0 + C(sub)"}
+    model = MixedLM.from_formula("y ~ x0 + x1", data, groups="g", **kwds)
+    res = model.fit()
+    res0 = model.fit_regularized(alpha=0.0)
+    assert_allclose(res0.params, res.params, rtol=1e-10)
+    assert_allclose(res0.bse, res.bse, rtol=1e-8)
+    assert_allclose(res0.bse_re, res.bse_re, rtol=1e-8)
+    assert_allclose(res0.scale, res.scale, rtol=1e-12)
+    assert_allclose(res0.llf, res.llf, rtol=1e-12)
+    std_err = res0.summary().tables[1]["Std.Err."]
+    assert std_err.tolist() == res.summary().tables[1]["Std.Err."].tolist()
+
+    # the log-likelihood and the scale at the penalized fixed effects and the
+    # variances of the unpenalized fit
+    res1 = model.fit_regularized(alpha=5.0)
+    fe_params = res1.fe_params.to_numpy()
+    assert np.sum(fe_params == 0) == 1
+    cov_re = res.cov_re_unscaled.to_numpy()
+    vcomp = res.params_object.vcomp
+    ll, scale = _dense_profile(model, fe_params, cov_re, vcomp, True)
+    assert_allclose(res1.llf, ll, rtol=1e-12)
+    assert_allclose(res1.scale, scale, rtol=1e-12)
+
+
 # ------------------------------------------------------------------
 
 
@@ -858,16 +899,15 @@ class TestMixedLMSummaryRegularized(TestMixedLMSummary):
         exog = df[["x0", "x1", "x2"]].values
         groups = df["pid"].values
         cls.res = MixedLM(endog, exog, groups=groups).fit_regularized()
-        # The variance of the variance estimate of this small regularized fit
-        # is negative, so bse_re (cached for the summaries) is NaN with a
-        # RuntimeWarning, which Pyodide may not emit
-        with warns_or_none(RuntimeWarning, match="invalid value encountered in sqrt"):
-            cls.bse_re = cls.res.bse_re
+        cls.res_fit = MixedLM(endog, exog, groups=groups).fit()
 
-    def test_bse_re_negative_variance(self):
-        # A NaN standard error, not a number, for the negative variance
-        assert np.diag(self.res._cov_vparams)[0] < 0
-        assert np.isnan(self.bse_re).all()
+    def test_bse_equal_fit(self):
+        # Without a penalty (alpha=0) the standard errors are those of fit.
+        # The Hessian was evaluated at the squared variance, and the variance
+        # of the variance estimate was negative.
+        assert_allclose(self.res.bse, self.res_fit.bse, rtol=1e-6)
+        assert_allclose(self.res.bse_re, self.res_fit.bse_re, rtol=1e-6)
+        assert_allclose(self.res.llf, self.res_fit.llf, rtol=1e-10)
 
 
 # ------------------------------------------------------------------
