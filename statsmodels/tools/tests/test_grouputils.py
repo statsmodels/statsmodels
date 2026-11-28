@@ -23,7 +23,10 @@ class CheckGrouping:
     def test_reindex(self):
         # The same index and names give the same grouping
         index = self.grouping.index
-        self.grouping.reindex(index)
+        with pytest.warns(FutureWarning, match="reindex is deprecated") as record:
+            self.grouping.reindex(index)
+        # the warning points at the caller
+        assert record[0].filename == __file__
         assert self.grouping.index.equals(index)
         assert list(self.grouping.group_names) == list(index.names)
 
@@ -219,7 +222,8 @@ def test_grouping_reindex(kind):
         new = pd.Index(new_values) if kind == "index" else new_values
         names = ["g"]
     grouping.count_categories()
-    grouping.reindex(new)
+    with pytest.warns(FutureWarning, match="reindex is deprecated"):
+        grouping.reindex(new)
     # The names are kept and the cached counts are reset
     assert grouping.index.tolist() == new_values
     assert list(grouping.group_names) == names
@@ -230,7 +234,8 @@ def test_grouping_reindex(kind):
 
     # New names, and the current index when none is given
     new_names = ["c", "d"] if kind == "multi" else "h"
-    grouping.reindex(names=new_names)
+    with pytest.warns(FutureWarning, match="reindex is deprecated"):
+        grouping.reindex(names=new_names)
     assert grouping.index.tolist() == new_values
     assert list(grouping.group_names) == list(new_names)
 

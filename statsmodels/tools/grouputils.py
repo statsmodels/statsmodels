@@ -29,6 +29,8 @@ GroupSorted.group_iter.
 
 from statsmodels.compat.python import lrange, lzip
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from pandas import Index, MultiIndex
@@ -712,6 +714,12 @@ class Grouping:
         """
         Reset the index in-place
 
+        .. deprecated:: 0.16.0
+
+           ``reindex`` is not used by statsmodels and will be removed after
+           statsmodels 0.18 is released. Create a new Grouping instead,
+           ``Grouping(index, names)``.
+
         Parameters
         ----------
         index : index-like, optional
@@ -729,6 +737,12 @@ class Grouping:
            `reindex` replaces the index. It built a new Grouping and
            discarded it, so the index did not change.
         """
+        warnings.warn(
+            "Grouping.reindex is deprecated and will be removed after "
+            "statsmodels 0.18 is released. Create a new Grouping instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
         # NOTE: this is not of much use if the rest of the data does not change
         if index is None:
             index = self.index
