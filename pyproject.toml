@@ -429,7 +429,6 @@ filterwarnings = [
     "error:After 0.18 or January 2028:FutureWarning:",
     "error:A future version of pandas:",
     "error:The inplace keyword in::",
-    "error:Keyword arguments have been passed:FutureWarning:",
     "error:After statsmodels 0.16 is released:FutureWarning:",
     "error:Passing `None` as the seed currently:FutureWarning:",
     "error:Passing .* is deprecated and will raise a TypeError in statsmodels 0.18:FutureWarning:",

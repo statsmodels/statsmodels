@@ -125,7 +125,8 @@ class TSMLEModel(LikelihoodModel):
         method : str, optional
             The optimizer to use.  The default is "fmin".
         tol : float, optional
-            The convergence tolerance.
+            The convergence tolerance of ``method="newton"``. The other
+            methods do not take it.
 
         Returns
         -------
@@ -135,7 +136,9 @@ class TSMLEModel(LikelihoodModel):
         if start_params is None and hasattr(self, "_start_params"):
             start_params = self._start_params
         # start_params = np.concatenate((0.05*np.ones(self.nar + self.nma), [1]))
+        # Only method="newton" has a tol argument
+        kwargs = {"tol": tol} if method == "newton" else {}
         mlefit = super().fit(
-            start_params=start_params, maxiter=maxiter, method=method, tol=tol
+            start_params=start_params, maxiter=maxiter, method=method, **kwargs
         )
         return mlefit

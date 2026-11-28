@@ -125,14 +125,8 @@ def test_fit_forwards_maxiter_and_tol(endog, closed_form):
     assert_allclose(res.mle_settings["tol"], 1e-10, rtol=1e-12)
 
 
-@pytest.mark.filterwarnings("error:Keyword arguments have been passed:FutureWarning")
-@pytest.mark.xfail(
-    strict=True,
-    raises=FutureWarning,
-    reason="TSMLEModel.fit always passes tol to the optimizer, and only "
-    'method="newton" accepts it',
-)
 def test_fit_other_optimizer(endog, closed_form):
+    # tol is only passed to method="newton", the only optimizer that uses it
     params, _, _ = closed_form
     res = make(GaussianAR1Analytic, endog).fit(method="nm")
     # Nelder-Mead stops at an absolute xtol of 1e-4, which TSMLEModel.fit

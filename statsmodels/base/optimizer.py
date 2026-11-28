@@ -23,14 +23,11 @@ if TYPE_CHECKING:
 def check_kwargs(kwargs: dict[str, Any], allowed: Sequence[str], method: str):
     extra = set(kwargs.keys()).difference(list(allowed))
     if extra:
-        warnings.warn(
+        raise TypeError(
             "Keyword arguments have been passed to the optimizer that have "
             "no effect. The list of allowed keyword arguments for method "
             f"{method} is: {', '.join(allowed)}. The list of unsupported "
-            f"keyword arguments passed include: {', '.join(extra)}. After "
-            "release 0.14, this will raise.",
-            FutureWarning,
-            stacklevel=2,
+            f"keyword arguments passed include: {', '.join(sorted(extra))}."
         )
 
 
