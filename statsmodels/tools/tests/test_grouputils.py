@@ -997,7 +997,10 @@ def test_group_sums_dummy(to_dummy, group, as_list):
         dummy = dummy_sparse(group)
     else:
         dummy = to_dummy(pd.get_dummies(group).to_numpy(dtype=float))
-    result = group_sums_dummy(x.tolist() if as_list else x, dummy)
+    with pytest.warns(FutureWarning, match="group_sums_dummy is deprecated") as record:
+        result = group_sums_dummy(x.tolist() if as_list else x, dummy)
+    # the warning points at the caller
+    assert record[0].filename == __file__
     expected = pd.DataFrame(x).groupby(group).sum().to_numpy().T
     assert isinstance(result, np.ndarray)
     assert_allclose(result, expected, rtol=1e-12)

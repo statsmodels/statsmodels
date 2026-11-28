@@ -29,6 +29,8 @@ GroupSorted.group_iter.
 
 from statsmodels.compat.python import lrange, lzip
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from pandas import Index, MultiIndex
@@ -163,6 +165,12 @@ def group_sums_dummy(x, group_dummy):
     """
     Sum by groups given group dummy variable
 
+    .. deprecated:: 0.16.0
+
+       ``group_sums_dummy`` is not used by statsmodels and will be removed
+       after statsmodels 0.18 is released. Use the matrix product
+       ``np.asarray(x).T @ group_dummy`` instead.
+
     Parameters
     ----------
     x : array_like
@@ -184,6 +192,13 @@ def group_sums_dummy(x, group_dummy):
     ndarray
         Group sums of shape ``(k, n_groups)``.
     """
+    warnings.warn(
+        "group_sums_dummy is deprecated and will be removed after statsmodels "
+        "0.18 is released. Use the matrix product np.asarray(x).T @ "
+        "group_dummy instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
     x = np.asarray(x)
     # A matrix product: * is element-wise for ndarrays and scipy sparse arrays
     return x.T @ group_dummy
