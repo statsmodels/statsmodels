@@ -1300,6 +1300,42 @@ def test_random_effects():
     assert_(len(re[0]) == 2)
 
 
+def test_random_effects_boundary_fit():
+    # GH 10239, code sample 2: lbfgs ends at a random intercept variance of
+    # exactly 0, the random effects are 0 and the fitted values are those of
+    # OLS. random_effects, fittedvalues and resid raised a ValueError.
+    rng = np.random.default_rng(12345)
+    n_subj, sd, c = 74, 28.0, 0.25
+    z = rng.standard_normal((n_subj, 3))
+    e = sd * (z - c * z.mean(axis=1, keepdims=True))
+    rows = []
+    for s in range(n_subj):
+        g = s % 2
+        for k, cond in enumerate(["c1", "c2", "c3"]):
+            mu = 10 + 5 * g + (20 + 25 * g) * (k == 1) + 8 * g * (k == 2)
+            rows.append(
+                {"subj": s, "grp": "B" if g else "A", "cond": cond, "y": mu + e[s, k]}
+            )
+    df = pd.DataFrame(rows)
+    ols = OLS.from_formula("y ~ grp * cond", df).fit()
+    model = MixedLM.from_formula("y ~ grp * cond", df, groups="subj")
+    with warnings.catch_warnings():
+        # the MLE is on the boundary of the parameter space
+        warnings.simplefilter("ignore")
+        res = model.fit(reml=False, method="lbfgs")
+    cov_re = res.cov_re.iloc[0, 0]
+    assert cov_re < 1e-8
+    assert_allclose(res.fittedvalues, ols.fittedvalues, rtol=1e-8)
+    # the residuals are differences of numbers of about 50
+    assert_allclose(res.resid, ols.resid, rtol=1e-6, atol=1e-6)
+    # the conditional means and variances of the random intercepts are at
+    # most about the variance of the random intercept
+    ranef = np.array([res.random_effects[s].iloc[0] for s in range(n_subj)])
+    assert_allclose(ranef, 0, atol=1e-6)
+    ranef_cov = np.array([res.random_effects_cov[s].iloc[0, 0] for s in range(n_subj)])
+    assert_allclose(ranef_cov, cov_re, rtol=1e-6, atol=1e-8)
+
+
 @pytest.mark.slow
 def test_handle_missing():
 
@@ -2509,6 +2545,73 @@ def test_loglike_scale_singular_cov_dense(cov_re, vcomp, with_vc, reml):
         assert_allclose(model.loglike(params), ll, rtol=1e-12)
         fe_params, _ = model.get_fe_params(cov_re, vc)
         assert_allclose(model.get_scale(fe_params, cov_re, vc), scale, rtol=1e-12)
+
+
+def _dense_random_effects(result):
+    # The conditional mean G A' V^{-1} r and covariance G - G A' V^{-1} A G of
+    # the random effects of each group, where A holds the columns of exog_re
+    # and of the variance components, G is their covariance and
+    # V = scale * I + A G A'. The inverse of G is not needed.
+    model = result.model
+    out = {}
+    for group_ix, group in enumerate(model.group_labels):
+        a = [model.exog_re_li[group_ix]]
+        g_diag = []
+        for j in range(model.k_vc):
+            mat = np.asarray(model.exog_vc.mats[j][group_ix])
+            a.append(mat)
+            g_diag.extend([result.vcomp[j]] * mat.shape[1])
+        a = np.concatenate(a, axis=1)
+        k_re = model.k_re
+        g = np.zeros((a.shape[1], a.shape[1]))
+        g[:k_re, :k_re] = result.cov_re
+        g[k_re:, k_re:] = np.diag(g_diag)
+        v = result.scale * np.eye(a.shape[0]) + a @ g @ a.T
+        resid = model.endog_li[group_ix] - model.exog_li[group_ix] @ result.fe_params
+        gav = g @ a.T @ np.linalg.inv(v)
+        out[group] = (a, gav @ resid, g - gav @ a @ g)
+    return out
+
+
+@pytest.mark.parametrize("with_vc", [True, False])
+@pytest.mark.parametrize("cov_re, vcomp", _singular_cases)
+def test_random_effects_singular_cov_dense(cov_re, vcomp, with_vc):
+    # A singular random effects covariance matrix raised a ValueError in
+    # random_effects and fittedvalues and an AttributeError in
+    # random_effects_cov, and a variance component of zero gave a
+    # RuntimeWarning. The random effects with a variance of zero have a
+    # conditional mean and variance of zero.
+    model = _singular_model(with_vc)
+    vc = vcomp if with_vc else np.empty(0)
+    start = MixedLMParams.from_components(cov_re=cov_re, vcomp=vc)
+    # the variance component vc0 and the random intercept have the same
+    # design, so that the Hessian is singular, its block of the fixed effects
+    # is not
+    free = MixedLMParams.from_components(
+        np.ones(3), cov_re=np.zeros((2, 2)), vcomp=np.zeros_like(vc)
+    )
+    with warnings.catch_warnings():
+        # results at the starting values, which are not the estimates
+        warnings.simplefilter("ignore")
+        result = model.fit(start_params=start, free=free, do_cg=False)
+    expected = _dense_random_effects(result)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ranef = result.random_effects
+        ranef_cov = result.random_effects_cov
+        fittedvalues = result.fittedvalues
+    zero = np.flatnonzero(np.r_[np.diag(cov_re), vc] == 0)
+    fitted = model.exog @ result.fe_params
+    for group in model.group_labels:
+        a, mean, cov = expected[group]
+        # a variance of 1e-12 (relative to scale) is dropped, which changes
+        # the results by about that much
+        assert_allclose(ranef[group].to_numpy(), mean, rtol=1e-8, atol=1e-9)
+        assert_allclose(ranef_cov[group].to_numpy(), cov, rtol=1e-8, atol=1e-9)
+        assert_equal(ranef[group].to_numpy()[zero], 0)
+        assert_equal(ranef_cov[group].to_numpy()[zero], 0)
+        fitted[model.row_indices[group]] += a @ mean
+    assert_allclose(fittedvalues, fitted, rtol=1e-8)
 
 
 @pytest.mark.parametrize("reml", [True, False])

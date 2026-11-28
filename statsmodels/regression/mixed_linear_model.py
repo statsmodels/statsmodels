@@ -3028,24 +3028,26 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             conditional means of the random effects for the group
             given the data.
 
+        Notes
+        -----
+        If the random effects covariance matrix is singular or a variance
+        component is zero, then directions with a variance below 1e-10
+        relative to `scale` are dropped, as in the log-likelihood. Their
+        conditional means are zero.
+
+        .. versionchanged:: 0.16.0
+
+           A singular random effects covariance matrix raised a ValueError,
+           and a variance component of zero gave a RuntimeWarning.
         """
-        try:
-            cov_re_inv = np.linalg.inv(self.cov_re)
-        except np.linalg.LinAlgError as exc:
-            raise ValueError(
-                "Cannot predict random effects from singular covariance structure."
-            ) from exc
-
-        vcomp = self.vcomp
         k_re = self.k_re
-
+        cov_re, vcomp, group_solver = self._unscaled_solver()
         ranef_dict = {}
         for group_ix, group in enumerate(self.model.group_labels):
 
             endog = self.model.endog_li[group_ix]
             exog = self.model.exog_li[group_ix]
             ex_r = self.model._aex_r[group_ix]
-            ex2_r = self.model._aex_r2[group_ix]
             vc_var = self.model._expand_vcomp(vcomp, group_ix)
 
             # Get the residuals relative to fixed effects
@@ -3054,16 +3056,40 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
                 expval = np.dot(exog, self.fe_params)
                 resid = resid - expval
 
-            solver = _smw_solver(self.scale, ex_r, ex2_r, cov_re_inv, 1 / vc_var)
-            vir = solver(resid)
+            # The covariance of the observations is scale times the one of
+            # the solver, and the variances are scale times cov_re and vcomp
+            vir = group_solver(group_ix, vc_var)(resid)
 
             xtvir = _dot(ex_r.T, vir)
 
-            xtvir[0:k_re] = np.dot(self.cov_re, xtvir[0:k_re])
+            xtvir[0:k_re] = np.dot(cov_re, xtvir[0:k_re])
             xtvir[k_re:] *= vc_var
             ranef_dict[group] = pd.Series(xtvir, index=self._expand_re_names(group_ix))
 
         return ranef_dict
+
+    def _unscaled_solver(self):
+        """
+        Return cov_re and vcomp divided by scale, and the solvers of the groups
+
+        The third return value is a function that, given the index of a group
+        and the expanded variance components divided by scale, returns a
+        solver for the covariance of the observations of the group divided by
+        scale, see `MixedLM._group_solver`. Directions of cov_re with an
+        eigenvalue below 1e-10 and variance components below 1e-10 are
+        dropped.
+        """
+        model = self.model
+        cov_re = self.cov_re / self.scale
+        re_good = model._re_degenerate(cov_re)
+        cov_re_inv = np.empty((0, 0))
+        if self.k_re > 0 and re_good is None:
+            cov_re_inv = np.linalg.inv(cov_re)
+
+        def group_solver(group_ix, vc_var):
+            return model._group_solver(group_ix, cov_re_inv, re_good, vc_var)[0]
+
+        return cov_re, self.vcomp / self.scale, group_solver
 
     @cache_readonly
     def random_effects_cov(self):
@@ -3078,36 +3104,45 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             variable to the conditional covariance matrix of the
             random effects given the data.
 
-        """
-        try:
-            cov_re_inv = np.linalg.inv(self.cov_re)
-        except np.linalg.LinAlgError:
-            cov_re_inv = None
+        Notes
+        -----
+        If the random effects covariance matrix is singular or a variance
+        component is zero, then directions with a variance below 1e-10
+        relative to `scale` are dropped, as in the log-likelihood. Their
+        conditional variances are zero.
 
-        vcomp = self.vcomp
+        .. versionchanged:: 0.16.0
+
+           A singular random effects covariance matrix raised an
+           AttributeError, and a variance component of zero gave a
+           RuntimeWarning.
+        """
+        cov_re, vcomp, group_solver = self._unscaled_solver()
 
         ranef_dict = {}
         for group_ix in range(self.model.n_groups):
 
             ex_r = self.model._aex_r[group_ix]
-            ex2_r = self.model._aex_r2[group_ix]
             label = self.model.group_labels[group_ix]
             vc_var = self.model._expand_vcomp(vcomp, group_ix)
 
-            solver = _smw_solver(self.scale, ex_r, ex2_r, cov_re_inv, 1 / vc_var)
+            solver = group_solver(group_ix, vc_var)
 
             n = ex_r.shape[0]
-            m = self.cov_re.shape[0]
+            m = cov_re.shape[0]
             mat1 = np.empty((n, m + len(vc_var)))
-            mat1[:, 0:m] = np.dot(ex_r[:, 0:m], self.cov_re)
+            mat1[:, 0:m] = np.dot(ex_r[:, 0:m], cov_re)
             mat1[:, m:] = np.dot(ex_r[:, m:], np.diag(vc_var))
             mat2 = solver(mat1)
             mat2 = np.dot(mat1.T, mat2)
 
             v = -mat2
-            v[0:m, 0:m] += self.cov_re
+            v[0:m, 0:m] += cov_re
             ix = np.arange(m, v.shape[0])
             v[ix, ix] += vc_var
+            # The covariance of the solver and the variances are divided by
+            # scale
+            v *= self.scale
             na = self._expand_re_names(group_ix)
             v = pd.DataFrame(v, index=na, columns=na)
             ranef_dict[label] = v
