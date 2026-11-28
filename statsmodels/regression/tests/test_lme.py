@@ -2207,7 +2207,7 @@ def test_get_distribution_degenerate_random_effects(case):
     # scale, the simulated values minus the fixed effects are in the column
     # space of the random effects of each group that have a variance.
     rng = np.random.default_rng(2833)
-    n_groups, m = 10, 6
+    n_groups, m = 400, 6
     groups = np.repeat(np.arange(n_groups), m)
     x = rng.standard_normal(n_groups * m)
     h = np.tile([0, 0, 0, 1, 1, 1], n_groups)
@@ -2220,16 +2220,19 @@ def test_get_distribution_degenerate_random_effects(case):
         )
         params = np.r_[1.0, 2.0, 0.5 / scale]
         basis = np.column_stack([h == 0, h == 1]).astype(float)
+        var = [0.5, 0.5]
     else:
         model = MixedLM.from_formula("y ~ x", data, groups="g", re_formula="1 + x")
         if case == "zero_intercept":
             # the random intercept has no variance
             cov_re = np.diag([0.0, 2.0])
             basis = x[:, None]
+            var = [2.0]
         else:
             # the random intercept and slope are the same
             cov_re = 0.8 * np.ones((2, 2))
             basis = 1 + x[:, None]
+            var = [0.8]
         params = np.r_[1.0, 2.0, cov_re[np.tril_indices(2)] / scale]
     y = model.get_distribution(params, scale, None).rvs(0, rng=rng)
     resid = y - model.exog @ [1.0, 2.0]
@@ -2240,7 +2243,8 @@ def test_get_distribution_degenerate_random_effects(case):
         # the residual standard deviation is 1e-6
         assert_allclose(np.sqrt(ssr), 0, atol=1e-4)
         coefs.append(coef)
-    assert np.std(coefs, axis=0).min() > 0.1
+    # the variances of the random coefficients, from 400 draws
+    assert_allclose(np.var(coefs, axis=0), var, rtol=0.25)
 
 
 def test_fit_unsupported_kwargs_ignored():
