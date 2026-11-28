@@ -663,8 +663,8 @@ class AnovaRM:
     Raises
     ------
     ValueError
-        If the data need to be aggregated, but `aggregate_func` was not
-        specified.
+        If `within` is None or empty, or if the data need to be aggregated,
+        but `aggregate_func` was not specified.
 
     Notes
     -----
@@ -687,6 +687,11 @@ class AnovaRM:
         self.data = data
         self.depvar = depvar
         self.within = within
+        if within is None or len(within) == 0:
+            raise ValueError(
+                "within must be a list of the within-subject factors, with at "
+                "least one factor."
+            )
         if "C" in within:
             raise ValueError(
                 "Factor name cannot be 'C'! This is in conflict "
