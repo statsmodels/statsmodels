@@ -3171,6 +3171,20 @@ def test_nonfinite_sigma_raises(bad_value, use_pandas):
         GLS(endog, exog, sigma=bad_value)
 
 
+@pytest.mark.parametrize("bad_value", [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize("missing", ["none", "drop"])
+@pytest.mark.parametrize("use_pandas", [True, False])
+def test_nonfinite_sigma_2d_raises(bad_value, missing, use_pandas):
+    # A 2-d sigma raised the ValueError of the Cholesky factorization
+    endog, exog = _finite_check_data(use_pandas)
+    sigma = 0.5 ** toeplitz(np.arange(100))
+    sigma[3, 3] = bad_value
+    if use_pandas:
+        sigma = pd.DataFrame(sigma)
+    with pytest.raises(MissingDataError, match="sigma contains inf or nans"):
+        GLS(endog, exog, sigma=sigma, missing=missing)
+
+
 @pytest.mark.parametrize("use_pandas", [True, False])
 def test_nonfinite_weights_sigma_missing_drop(use_pandas):
     endog, exog = _finite_check_data(use_pandas)

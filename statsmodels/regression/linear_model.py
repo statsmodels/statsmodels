@@ -260,6 +260,10 @@ def _get_sigma(sigma, nobs):
                 f"Sigma must be a scalar, 1d of length {nobs} or a 2d "
                 f"array of shape {nobs} x {nobs}"
             )
+        # The Cholesky factorization would raise a ValueError first, before
+        # the check of the data in RegressionModel
+        if not np.isfinite(sigma).all():
+            raise MissingDataError("sigma contains inf or nans")
         cholsigmainv, info = dtrtri(
             cholesky(sigma, lower=True), lower=True, overwrite_c=True
         )
