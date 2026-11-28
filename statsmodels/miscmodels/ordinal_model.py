@@ -848,9 +848,9 @@ class OrderedResults(GenericLikelihoodModelResults):
         """
         Probability residual
 
-        Probability-scale residual is ``P(Y < y) − P(Y > y)`` where `Y` is the
-        observed choice and ``y`` is a random variable corresponding to the
-        predicted distribution.
+        Probability-scale residual is ``P(Y < y) − P(Y > y)`` where ``y`` is
+        the observed choice and ``Y`` is a random variable corresponding to
+        the predicted distribution.
 
         Calculations based on work by:
 
