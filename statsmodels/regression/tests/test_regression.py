@@ -596,6 +596,77 @@ class TestGLS:
         assert_equal(mod.sigma.shape, (13, 13))
 
 
+def _gls_missing_data(sigma_kind, seed):
+    rng = np.random.default_rng(seed)
+    nobs = 30
+    exog = add_constant(rng.standard_normal(nobs))
+    variances = rng.uniform(0.5, 2.0, nobs)
+    if sigma_kind == "ar1":
+        sd = np.sqrt(variances)
+        sigma = 0.7 ** toeplitz(np.arange(nobs)) * np.outer(sd, sd)
+    elif sigma_kind == "diag":
+        sigma = np.diag(variances)
+    elif sigma_kind == "1d":
+        sigma = variances
+    else:
+        sigma = 2.0
+    cov = sigma if np.ndim(sigma) == 2 else np.diag(np.broadcast_to(sigma, nobs))
+    endog = exog @ [1.0, 0.5] + np.linalg.cholesky(cov) @ rng.standard_normal(nobs)
+    endog[[4, 11, 20]] = np.nan
+    return endog, exog, sigma, cov
+
+
+def _gls_closed_form(endog, exog, cov):
+    # GLS estimate, standard errors and log-likelihood of the complete rows
+    keep = ~np.isnan(endog)
+    endog, exog = endog[keep], exog[keep]
+    cov = cov[np.ix_(keep, keep)]
+    cov_inv = np.linalg.inv(cov)
+    xtx_inv = np.linalg.inv(exog.T @ cov_inv @ exog)
+    params = xtx_inv @ exog.T @ cov_inv @ endog
+    resid = endog - exog @ params
+    ssr = resid @ cov_inv @ resid
+    nobs, k_vars = exog.shape
+    bse = np.sqrt(np.diag(xtx_inv) * ssr / (nobs - k_vars))
+    llf = (
+        -nobs / 2 * np.log(2 * np.pi * ssr / nobs)
+        - nobs / 2
+        - np.linalg.slogdet(cov)[1] / 2
+    )
+    return params, bse, llf
+
+
+@pytest.mark.parametrize("sigma_kind", ["ar1", "diag", "1d"])
+def test_gls_sigma_missing_drop(sigma_kind):
+    # With missing="drop" GLS is estimated on the complete rows with the
+    # rows and columns of sigma that remain. For a correlated sigma the
+    # whitening matrix was the remaining block of the inverse Cholesky
+    # factor of the full sigma, which is wrong.
+    endog, exog, sigma, cov = _gls_missing_data(sigma_kind, 20261128)
+    res = GLS(endog, exog, sigma=sigma, missing="drop").fit()
+    params, bse, llf = _gls_closed_form(endog, exog, cov)
+    assert res.nobs == 27
+    assert_allclose(res.params, params, rtol=1e-10)
+    assert_allclose(res.bse, bse, rtol=1e-10)
+    assert_allclose(res.llf, llf, rtol=1e-10)
+
+
+@pytest.mark.parametrize("sigma_kind", ["1d", "scalar"])
+def test_gls_formula_sigma_missing(sigma_kind):
+    # The formula interface drops the rows with missing values before the
+    # model is created, and sigma refers to all rows of the data. This
+    # raised a ValueError. (A 2-d sigma still fails in the missing value
+    # handling of statsmodels.base.data with the formula interface.)
+    endog, exog, sigma, cov = _gls_missing_data(sigma_kind, 20261129)
+    data = pd.DataFrame({"y": endog, "x": exog[:, 1]})
+    res = GLS.from_formula("y ~ x", data, sigma=sigma).fit()
+    params, bse, llf = _gls_closed_form(endog, exog, cov)
+    assert res.nobs == 27
+    assert_allclose(res.params, params, rtol=1e-10)
+    assert_allclose(res.bse, bse, rtol=1e-10)
+    assert_allclose(res.llf, llf, rtol=1e-10)
+
+
 class TestGLS_alt_sigma(CheckRegressionResults):
     """
     Test that GLS with no argument is equivalent to OLS.
