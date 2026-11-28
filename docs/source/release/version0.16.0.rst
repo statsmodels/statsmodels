@@ -53,7 +53,7 @@ Deprecations
 - The ``return_df`` argument of
   :func:`~statsmodels.stats.diagnostic.acorr_ljungbox` has no effect, since
   the function always returns a ``DataFrame``. Passing it now raises a
-  ``FutureWarning``, and it will be removed in statsmodels 0.17.0.
+  ``FutureWarning``, and it will be removed in statsmodels 0.18.0.
   :issue:`8968`, :pr:`10549`
 - The ``linear`` argument of ``predict`` in
   :class:`~statsmodels.genmod.bayes_mixed_glm.BinomialBayesMixedGLM`,
@@ -63,7 +63,7 @@ Deprecations
   :meth:`~statsmodels.genmod.generalized_linear_model.GLM.predict`. Use
   ``which="linear"`` instead of ``linear=True`` and ``which="mean"`` instead
   of ``linear=False``. Passing ``linear`` now raises a ``FutureWarning``, and
-  it will be removed in statsmodels 0.17.0. The value of ``which`` is case
+  it will be removed in statsmodels 0.18.0. The value of ``which`` is case
   sensitive and ``exog`` can be a list. :issue:`8562`, :pr:`10554`,
   :pr:`10555`
 - Passing a row, an array with shape (1, n) or (1, ..., 1, n) with n > 1, as
@@ -72,41 +72,41 @@ Deprecations
   filtered as a 1-D series of n observations and returned with the shape of
   ``x``, and ``init`` now works with it instead of raising a ``ValueError``.
   Passing a row now raises a ``FutureWarning``, and it will raise a
-  ``ValueError`` in statsmodels 0.17.0. Pass a 1-D array or an (n, 1) column
+  ``ValueError`` in statsmodels 0.18.0. Pass a 1-D array or an (n, 1) column
   instead. :pr:`10810`
 - ``statsmodels.tsa.statespace.tools.set_mode``,
   ``statsmodels.tsa.tsatools.unintegrate`` and ``unintegrate_levels``, and
   ``statsmodels.tsa.vector_ar.output.normality_summary`` and
   ``hypothesis_test_table`` are deprecated. Nothing in statsmodels uses them
   and they are neither exported nor documented. Calling them now raises a
-  ``FutureWarning``, and they will be removed after statsmodels 0.17.
+  ``FutureWarning``, and they will be removed after statsmodels 0.18.
   :pr:`10828`
 - The ``statsmodels.tsa.arima_model`` module, whose ``ARMA`` and ``ARIMA``
   classes were removed in statsmodels 0.13 and only raise
-  ``NotImplementedError``, will be removed after statsmodels 0.16. Use
+  ``NotImplementedError``, will be removed after statsmodels 0.17. Use
   ``statsmodels.tsa.arima.model.ARIMA`` or
   ``statsmodels.tsa.statespace.sarimax.SARIMAX``. :pr:`10828`
 - ``distance_indicators`` with ``x`` of more than one dimension issues a
   ``FutureWarning`` and returns the same result as before. After statsmodels
-  0.17, a column will give the result of the 1-D series and other input will
+  0.18, a column will give the result of the 1-D series and other input will
   raise. :pr:`10858`
 - A bool ``p`` in ``c_sja`` and ``c_sjt``, and so ``det_order=True`` in
   :func:`~statsmodels.tsa.vector_ar.vecm.coint_johansen`, is deprecated. It is
   still used as 0 or 1, with a ``FutureWarning``, and will raise after
-  statsmodels 0.17. :pr:`10859`
+  statsmodels 0.18. :pr:`10859`
 - The ``return_results`` argument of :func:`~statsmodels.tsa.stattools.coint`
   is deprecated. It has no effect, issues a ``FutureWarning`` when it is not
-  ``None``, and will be removed after statsmodels 0.17 is released.
+  ``None``, and will be removed after statsmodels 0.18 is released.
   :pr:`10848`
 - 2-D lag polynomials that the functions of ``statsmodels.tsa.arima_process``
   accepted, for example a column in ``arma_periodogram`` or a row in
   ``index2lpol``, are deprecated. They give the same result as before with a
-  ``FutureWarning``, and will raise after statsmodels 0.17. :pr:`10861`
+  ``FutureWarning``, and will raise after statsmodels 0.18. :pr:`10861`
 - ``arma_periodogram`` and ``ArmaProcess.periodogram`` divide by
   ``sqrt(2 * pi)`` instead of ``2 * pi``. A new ``normalization`` argument
   selects ``"2pi"`` (the spectral density) or ``"sqrt(2pi)"`` (the current
   result). Without it, a ``FutureWarning`` is issued, and the default will
-  change to ``"2pi"`` after statsmodels 0.17. :pr:`10863`
+  change to ``"2pi"`` after statsmodels 0.18. :pr:`10863`
 
 Behavior changes
 ----------------

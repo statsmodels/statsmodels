@@ -361,7 +361,7 @@ def bool_like(
         convert to a bool, such as a string (``"False"`` is True), a float,
         an integer other than 0 or 1, a list, None, or a container holding a
         single value. These are converted as before for now and will raise a
-        ``TypeError`` in statsmodels 0.17.
+        ``TypeError`` in statsmodels 0.18.
 
     See Also
     --------
@@ -393,7 +393,7 @@ def bool_like(
             ) from exc
         warnings.warn(
             f"Passing {name} of type {type(value).__name__} is deprecated and "
-            f"will raise a TypeError in statsmodels 0.17. Pass {name}={legacy} "
+            f"will raise a TypeError in statsmodels 0.18. Pass {name}={legacy} "
             "as a bool instead.",
             FutureWarning,
             stacklevel=2,
@@ -524,7 +524,7 @@ def int_like(
         If `value` is a container holding a single integer-like value (a
         size-1 ndarray, Series or DataFrame) or, unless `strict`, a number
         such as ``Decimal("3")`` that :func:`is_int_like` rejects. These are
-        accepted for now and will raise a ``TypeError`` in statsmodels 0.17.
+        accepted for now and will raise a ``TypeError`` in statsmodels 0.18.
 
     See Also
     --------
@@ -547,7 +547,7 @@ def int_like(
     if legacy is not None:
         warnings.warn(
             f"Passing {name} of type {type(value).__name__} is deprecated and "
-            f"will raise a TypeError in statsmodels 0.17. Pass {name}={legacy} "
+            f"will raise a TypeError in statsmodels 0.18. Pass {name}={legacy} "
             "as an int instead.",
             FutureWarning,
             stacklevel=2,
@@ -713,7 +713,7 @@ def float_like(
         If `value` is a container holding a single real number (a size-1
         ndarray, Series or DataFrame) or, unless `strict`, a complex number
         with a zero imaginary part. These are accepted for now and will raise
-        a ``TypeError`` in statsmodels 0.17.
+        a ``TypeError`` in statsmodels 0.18.
 
     See Also
     --------
@@ -736,7 +736,7 @@ def float_like(
     if legacy is not None:
         warnings.warn(
             f"Passing {name} of type {type(value).__name__} is deprecated and "
-            f"will raise a TypeError in statsmodels 0.17. Pass {name}={legacy} "
+            f"will raise a TypeError in statsmodels 0.18. Pass {name}={legacy} "
             "as a float instead.",
             FutureWarning,
             stacklevel=2,

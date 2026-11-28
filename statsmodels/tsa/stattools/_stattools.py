@@ -424,7 +424,7 @@ def adfuller(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``ADFullerResult``.
             Set ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -607,7 +607,7 @@ def adfuller(
     if result_object is None:
         warnings.warn(
             "adfuller currently returns a plain tuple whose length depends "
-            "on the store and autolag arguments. In release 0.16 or after "
+            "on the store and autolag arguments. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning an ADFullerResult. Set "
             "result_object=True to switch now, or result_object=False "
@@ -1093,7 +1093,7 @@ def acf(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``AcfResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -1233,7 +1233,7 @@ def acf(
     ):
         warnings.warn(
             "acf currently returns a plain tuple whose length depends on "
-            "the qstat and alpha arguments. In release 0.16 or after "
+            "the qstat and alpha arguments. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning an AcfResult. Set "
             "result_object=True to switch now, or result_object=False "
@@ -2757,7 +2757,7 @@ def breakvar_heteroskedasticity_test(
             "2": "two-sided",
             "2-sided": "two-sided",
         },
-        removed_after="0.16",
+        removed_after="0.17",
     )
     squared_resid = np.asarray(resid, dtype=float) ** 2
     if squared_resid.ndim == 1:
@@ -3133,7 +3133,7 @@ def coint(
         .. deprecated:: 0.16.0
 
             ``return_results`` has no effect and will be removed after
-            statsmodels 0.17 is released. Passing any value other than
+            statsmodels 0.18 is released. Passing any value other than
             None issues a ``FutureWarning``.
 
     Returns
@@ -3197,7 +3197,7 @@ def coint(
     if return_results is not None:
         warnings.warn(
             "return_results has no effect and will be removed after "
-            "statsmodels 0.17 is released. coint always returns a "
+            "statsmodels 0.18 is released. coint always returns a "
             "CointResult. Remove the return_results argument to silence "
             "this warning.",
             FutureWarning,
@@ -4076,7 +4076,7 @@ def kpss(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a ``KPSSResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -4242,7 +4242,7 @@ def kpss(
         warnings.warn(
             "kpss currently returns a plain tuple whose length and layout "
             "depends on the store argument (and which silently drops "
-            "`lags` when store=True). In release 0.16 or after July 2027, "
+            "`lags` when store=True). In release 0.17 or after July 2027, "
             "whichever is later, the default behavior will switch to "
             "always returning a KPSSResult. Set "
             "result_object=True to switch now, or result_object=False "
@@ -4393,7 +4393,7 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a
             ``RURResult``. Set ``result_object=True`` to opt
             in now, or ``result_object=False`` to silence the warning and
@@ -4542,7 +4542,7 @@ look-up table. The actual p-value is {direction} than the p-value returned.
     if result_object is None:
         warnings.warn(
             "range_unit_root_test currently returns a plain tuple whose "
-            "length depends on the store argument. In release 0.16 or "
+            "length depends on the store argument. In release 0.17 or "
             "after July 2027, whichever is later, the default behavior "
             "will switch to always returning a RURResult. "
             "Set result_object=True to switch now, or "

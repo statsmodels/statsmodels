@@ -363,7 +363,7 @@ class KalmanSmoother(KalmanFilter):
                     warnings.warn(
                         "smooth_univariate=True has no effect unless univariate "
                         "filtering is used (filter_univariate=True), and it is "
-                        "ignored. After statsmodels 0.17 is released, the flag "
+                        "ignored. After statsmodels 0.18 is released, the flag "
                         "will be set, and smoothing without univariate "
                         "filtering will raise a ValueError, as it does when "
                         "the smooth_univariate attribute is set.",
@@ -425,14 +425,14 @@ class KalmanSmoother(KalmanFilter):
             .. deprecated:: 0.16.0
 
                `results` has no effect. It is deprecated and will be removed
-               after statsmodels 0.17 is released.
+               after statsmodels 0.18 is released.
         run_filter : bool, optional
             Not used. The Kalman filter is always run before smoothing.
 
             .. deprecated:: 0.16.0
 
                `run_filter` has no effect. It is deprecated and will be
-               removed after statsmodels 0.17 is released.
+               removed after statsmodels 0.18 is released.
         prefix : str, optional
             Not used. The prefix of the current representation matrices is
             always used.
@@ -440,7 +440,7 @@ class KalmanSmoother(KalmanFilter):
             .. deprecated:: 0.16.0
 
                `prefix` has no effect. It is deprecated and will be removed
-               after statsmodels 0.17 is released.
+               after statsmodels 0.18 is released.
         complex_step : bool, optional
             Whether or not to compute the complex-step derivative. Default is
             False.
@@ -477,7 +477,7 @@ class KalmanSmoother(KalmanFilter):
             if value is not None:
                 warnings.warn(
                     f"{name} has no effect in KalmanSmoother.smooth and is"
-                    " deprecated. It will be removed after statsmodels 0.17"
+                    " deprecated. It will be removed after statsmodels 0.18"
                     " is released.",
                     FutureWarning,
                     stacklevel=2,
@@ -497,7 +497,7 @@ class KalmanSmoother(KalmanFilter):
                     "smooth_method cannot be used with the filter method of "
                     "this model (univariate smoothing requires univariate "
                     "filtering, and univariate filtering requires univariate "
-                    "smoothing), and it is ignored. After statsmodels 0.17 "
+                    "smoothing), and it is ignored. After statsmodels 0.18 "
                     "is released, this will raise a ValueError.",
                     FutureWarning,
                     stacklevel=2,

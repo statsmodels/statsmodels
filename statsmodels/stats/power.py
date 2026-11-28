@@ -187,7 +187,7 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated=_ALTERNATIVE_ALIASES,
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if alternative == "two-sided":
         alpha_ = alpha / 2.0  # no inplace changes, does not work
@@ -256,7 +256,7 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated=_ALTERNATIVE_ALIASES,
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if alternative == "two-sided":
         alpha_ = alpha / 2.0  # no inplace changes, does not work
@@ -323,7 +323,7 @@ def normal_power_het(
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated=_ALTERNATIVE_ALIASES,
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if alternative == "two-sided":
         alpha_ = alpha / 2.0  # no inplace changes, does not work
@@ -1063,7 +1063,7 @@ class TTestPower(Power):
             options=("two-sided", "larger", "smaller"),
             lower=False,
             deprecated=_ALTERNATIVE_ALIASES,
-            removed_after="0.16",
+            removed_after="0.17",
         )
 
         # for debugging
@@ -1293,7 +1293,7 @@ class TTestIndPower(Power):
             options=("two-sided", "larger", "smaller"),
             lower=False,
             deprecated=_ALTERNATIVE_ALIASES,
-            removed_after="0.16",
+            removed_after="0.17",
         )
 
         return super().solve_power(

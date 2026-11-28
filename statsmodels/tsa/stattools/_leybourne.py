@@ -177,7 +177,7 @@ class LeybourneMcCabeStationarity:
             of lags is selected using the empirical autolag procedure. The
             default is None for ``leybourne(x)`` and 1 for
             ``leybourne.run(x)``, which warns that its default will change
-            to None after statsmodels 0.17 is released.
+            to None after statsmodels 0.18 is released.
 
             .. versionchanged:: 0.16.0
 
@@ -207,7 +207,7 @@ class LeybourneMcCabeStationarity:
 
             The default is 'ols' for ``leybourne(x)`` and 'mle' for
             ``leybourne.run(x)``, which warns that its default will change
-            to 'ols' after statsmodels 0.17 is released.
+            to 'ols' after statsmodels 0.18 is released.
 
             .. deprecated:: 0.16.0
 
@@ -285,7 +285,7 @@ class LeybourneMcCabeStationarity:
             warnings.warn(
                 f"The default{s} of leybourne.run will change from {current} to "
                 f"{future}, the default{s} of leybourne(x), after statsmodels "
-                f"0.17 is released. Pass {future} to use the future default{s} "
+                f"0.18 is released. Pass {future} to use the future default{s} "
                 f"now, or {current} to keep the current one{s} and silence this "
                 "warning.",
                 FutureWarning,

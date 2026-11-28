@@ -475,7 +475,7 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
         options=("two-sided",),
         lower=False,
         deprecated={"2s": "two-sided", "ts": "two-sided"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
     alpha = float_like(alpha, "alpha")
     if not 0 < alpha < 1:

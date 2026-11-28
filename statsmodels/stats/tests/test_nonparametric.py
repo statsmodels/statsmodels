@@ -6,7 +6,6 @@ Aug 15 2020: add brunnermunzel, rank_compare_2indep
 Author: Josef Perktold
 """
 
-from statsmodels.compat.python import lzip
 
 from pathlib import Path
 
@@ -23,7 +22,6 @@ from scipy import stats
 
 from statsmodels.sandbox.stats.runs import (
     Runs,
-    mcnemar as sbmcnemar,
     runstest_1samp,
     runstest_2samp,
 )
@@ -109,30 +107,6 @@ def test_mcnemar_chisquare():
     assert_allclose([res.statistic, res.pvalue], res3, rtol=1e-6)
 
 
-def test_mcnemar_vectorized():
-    rs = np.random.RandomState(2328979)
-    ttk = rs.randint(5, 15, size=(2, 2, 3))
-    with pytest.warns(FutureWarning):
-        res = sbmcnemar(ttk, exact=False)
-    with pytest.warns(FutureWarning):
-        res1 = lzip(*[sbmcnemar(ttk[:, :, i], exact=False) for i in range(3)])
-    assert_allclose(res, res1, rtol=1e-13)
-
-    with pytest.warns(FutureWarning):
-        res = sbmcnemar(ttk, exact=False, correction=False)
-    with pytest.warns(FutureWarning):
-        res1 = lzip(
-            *[sbmcnemar(ttk[:, :, i], exact=False, correction=False) for i in range(3)]
-        )
-    assert_allclose(res, res1, rtol=1e-13)
-
-    with pytest.warns(FutureWarning):
-        res = sbmcnemar(ttk, exact=True)
-    with pytest.warns(FutureWarning):
-        res1 = lzip(*[sbmcnemar(ttk[:, :, i], exact=True) for i in range(3)])
-    assert_allclose(res, res1, rtol=1e-13)
-
-
 def test_symmetry_bowker():
     table = np.array(
         [0, 3, 4, 4, 2, 4, 1, 2, 4, 3, 5, 3, 0, 0, 2, 2, 3, 0, 0, 1, 5, 5, 5, 5, 5]
@@ -210,10 +184,11 @@ def test_cochransq():
     # equivalence of mcnemar and cochranq for 2 samples
     a, b = x[:, :2].T
     res = cochrans_q(x[:, :2])
-    with pytest.warns(FutureWarning):
-        assert_almost_equal(
-            sbmcnemar(a, b, exact=False, correction=False), [res.statistic, res.pvalue]
-        )
+    table = np.array([[np.sum((a == i) & (b == j)) for j in (0, 1)] for i in (0, 1)])
+    res_mcnemar = mcnemar(table, exact=False, correction=False)
+    assert_almost_equal(
+        [res_mcnemar.statistic, res_mcnemar.pvalue], [res.statistic, res.pvalue]
+    )
 
 
 def test_cochransq2():

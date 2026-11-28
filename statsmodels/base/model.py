@@ -478,6 +478,11 @@ class LikelihoodModel(Model):
                     If True, checks the model for the converged flag. If the
                     converged flag is False, a ConvergenceWarning is issued.
 
+            .. versionchanged:: 0.16.0
+
+               A keyword argument that the solver does not use raises a
+               ``TypeError``. It issued a ``FutureWarning`` before.
+
         Returns
         -------
         LikelihoodModelResults

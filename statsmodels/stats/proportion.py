@@ -968,7 +968,7 @@ def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided")
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated={"2s": "two-sided"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if not np.all(np.greater_equal(value, 0) & np.less_equal(value, 1)):
         raise ValueError(f"value must be in the range [0, 1], got {value}")
@@ -1042,7 +1042,7 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated={"2s": "two-sided", "l": "larger", "s": "smaller"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
 
     if not np.all(np.greater_equal(prop, 0) & np.less_equal(prop, 1)):
@@ -1643,7 +1643,7 @@ def proportions_chisquare_pairscontrol(
         options=("two-sided",),
         lower=False,
         deprecated={"2s": "two-sided"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if value is not None:
         raise NotImplementedError
@@ -3056,7 +3056,7 @@ def samplesize_proportions_2indep_onetail(
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated={"2s": "two-sided"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")

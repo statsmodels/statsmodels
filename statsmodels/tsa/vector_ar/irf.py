@@ -29,7 +29,7 @@ def _check_component(component, n_components):
     if np.any(component < 0):
         warnings.warn(
             "Negative values in component select eigenvalues from the end. They "
-            "are deprecated and will raise a ValueError after statsmodels 0.17 "
+            "are deprecated and will raise a ValueError after statsmodels 0.18 "
             "is released.",
             FutureWarning,
             stacklevel=4,

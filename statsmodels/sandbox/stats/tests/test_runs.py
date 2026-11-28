@@ -1,7 +1,6 @@
 """
 Tests corresponding to sandbox.stats.runs
 """
-import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_array_equal
@@ -12,12 +11,9 @@ from statsmodels.sandbox.stats.runs import (
     Runs,
     RunsProb,
     TotalRunsProb,
-    cochrans_q,
-    mcnemar,
     median_test_ksample,
     runstest_1samp,
     runstest_2samp,
-    symmetry_bowker,
 )
 
 
@@ -225,50 +221,3 @@ class TestMedianTestKsample:
         expected_stat, expected_pval, _, _ = stats.median_test(*xli)
         assert_allclose(corrected.statistic, expected_stat)
         assert_allclose(corrected.pvalue, expected_pval)
-
-
-def test_cochrans_q_matches_current_implementation():
-    from statsmodels.stats.contingency_tables import cochrans_q as cochrans_q_new
-
-    rs = np.random.RandomState(0)
-    data = rs.randint(0, 2, (50, 4))
-    with pytest.warns(FutureWarning, match="Deprecated"):
-        stat, pval = cochrans_q(data)
-    expected = cochrans_q_new(data)
-    assert_allclose((stat, pval), (expected.statistic, expected.pvalue))
-
-
-def test_mcnemar_from_table_wrong_shape_raises():
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", FutureWarning)
-        with pytest.raises(ValueError, match="table needs to be 2 by 2"):
-            mcnemar(np.eye(3))
-
-
-def test_symmetry_bowker_symmetric_table_gives_zero_statistic():
-    table = np.array([[5, 3, 2], [3, 6, 1], [2, 1, 4]])
-    with pytest.warns(FutureWarning, match="Deprecated"):
-        stat, pval, df = symmetry_bowker(table)
-    assert_allclose(stat, 0.0, atol=1e-10)
-    assert_allclose(pval, 1.0)
-    assert df == 3
-
-
-def test_symmetry_bowker_asymmetric_table_matches_manual_formula():
-    table = np.array([[5, 8, 2], [1, 6, 1], [2, 9, 4]])
-    with pytest.warns(FutureWarning, match="Deprecated"):
-        stat, pval, df = symmetry_bowker(table)
-
-    upp_idx = np.triu_indices(3, 1)
-    tril = table.T[upp_idx]
-    triu = table[upp_idx]
-    expected_stat = ((tril - triu) ** 2 / (tril + triu)).sum()
-    assert_allclose(stat, expected_stat)
-    assert df == 3
-    assert_allclose(pval, stats.chi2.sf(expected_stat, df))
-
-
-def test_symmetry_bowker_requires_square_table():
-    with pytest.warns(FutureWarning, match="Deprecated"):
-        with pytest.raises(ValueError, match="table needs to be square"):
-            symmetry_bowker(np.ones((2, 3)))

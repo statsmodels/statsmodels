@@ -306,7 +306,7 @@ class ETSModel(base.StateSpaceMLEModel):
         .. deprecated:: 0.16.0
 
            A single value, which is used for all initial seasonal states, is
-           deprecated and will raise a ValueError after statsmodels 0.17 is
+           deprecated and will raise a ValueError after statsmodels 0.18 is
            released. Other lengths raise a ValueError.
 
         .. versionchanged:: 0.16.0
@@ -622,7 +622,7 @@ class ETSModel(base.StateSpaceMLEModel):
 
                A single value, which is used for all initial seasonal states,
                is deprecated and will raise a ValueError after statsmodels
-               0.17 is released. Other lengths raise a ValueError.
+               0.18 is released. Other lengths raise a ValueError.
 
             .. versionchanged:: 0.16.0
 
@@ -664,7 +664,7 @@ class ETSModel(base.StateSpaceMLEModel):
                         "initial_seasonal has a single value, which is used "
                         f"for all {m} initial seasonal states. This is "
                         "deprecated and will raise a ValueError after "
-                        "statsmodels 0.17 is released. Pass an array of "
+                        "statsmodels 0.18 is released. Pass an array of "
                         "length seasonal_periods instead.",
                         FutureWarning,
                         stacklevel=3,
@@ -1168,7 +1168,7 @@ class ETSModel(base.StateSpaceMLEModel):
             are pandas objects. "names" uses the parameter names,
             ``param_names``; "integer" uses 0, 1, ..., k - 1. If None, uses
             "integer" and warns that the default will change to "names"
-            after statsmodels 0.17 is released. Not used for ndarray data,
+            after statsmodels 0.18 is released. Not used for ndarray data,
             whose results are ndarrays, or if `return_params` is True.
 
             .. versionadded:: 0.16.0
@@ -1514,7 +1514,7 @@ class ETSModel(base.StateSpaceMLEModel):
             are pandas objects. "names" uses the parameter names,
             ``param_names``; "integer" uses 0, 1, ..., k - 1. If None, uses
             "integer" and warns that the default will change to "names"
-            after statsmodels 0.17 is released. Not used for ndarray data,
+            after statsmodels 0.18 is released. Not used for ndarray data,
             whose results are ndarrays, or if `return_raw` is True.
 
             .. versionadded:: 0.16.0
@@ -1560,7 +1560,7 @@ class ETSModel(base.StateSpaceMLEModel):
                     'The default param_index will change from "integer" '
                     "(params, bse and the other results indexed by parameter "
                     'use 0, 1, ...) to "names" (they use the parameter names, '
-                    "model.param_names) after statsmodels 0.17 is released. "
+                    "model.param_names) after statsmodels 0.18 is released. "
                     'Pass param_index="names" to use the future default now, '
                     'or param_index="integer" to keep the current one and '
                     "silence this warning.",
@@ -2566,7 +2566,7 @@ class ETSResults(base.StateSpaceMLEResults):
             .. deprecated:: 0.16.0
 
                Other values are treated as "exact". This is deprecated and
-               they will raise a ValueError after statsmodels 0.17 is
+               they will raise a ValueError after statsmodels 0.18 is
                released.
         simulate_repetitions : int, optional
             Number of simulation repetitions for calculating prediction
@@ -2743,7 +2743,7 @@ class PredictionResults:
         .. deprecated:: 0.16.0
 
            Other values are treated as "exact". This is deprecated and they
-           will raise a ValueError after statsmodels 0.17 is released.
+           will raise a ValueError after statsmodels 0.18 is released.
     simulate_repetitions : int, optional
         Number of simulation repetitions for calculating prediction intervals
         when ``method='simulated'``, at least 2. Default is 1000.
@@ -2780,7 +2780,7 @@ class PredictionResults:
                     'method must be "exact", "simulated" or None, got '
                     f'{method!r}. Other values are treated as "exact". This is '
                     "deprecated and will raise a ValueError after statsmodels "
-                    "0.17 is released.",
+                    "0.18 is released.",
                     FutureWarning,
                     stacklevel=3,
                 )

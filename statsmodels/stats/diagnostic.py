@@ -177,7 +177,7 @@ def compare_cox(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a
             ``NonNestedTestResult``. Set ``result_object=True`` to opt in
             now, or ``result_object=False`` to silence the warning and
@@ -251,7 +251,7 @@ def compare_cox(
     if result_object is None and not store:
         warnings.warn(
             "compare_cox currently returns a plain tuple whose length "
-            "depends on the store argument. In release 0.16 or after "
+            "depends on the store argument. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning a NonNestedTestResult NamedTuple. "
             "Set result_object=True to switch now, or "
@@ -286,7 +286,7 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a
             ``NonNestedTestResult``. Set ``result_object=True`` to opt in
             now, or ``result_object=False`` to silence the warning and
@@ -346,7 +346,7 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
     if result_object is None and not store:
         warnings.warn(
             "compare_j currently returns a plain tuple whose length "
-            "depends on the store argument. In release 0.16 or after "
+            "depends on the store argument. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning a NonNestedTestResult NamedTuple. "
             "Set result_object=True to switch now, or "
@@ -849,7 +849,7 @@ def acorr_ljungbox(
         .. deprecated:: 0.16.0
 
             ``return_df`` has no effect and will be removed in statsmodels
-            0.17.0. Passing any value issues a ``FutureWarning``.
+            0.18.0. Passing any value issues a ``FutureWarning``.
     auto_lag : bool, default False
         Flag indicating whether to automatically determine the optimal lag
         length based on threshold of maximum correlation value.
@@ -914,7 +914,7 @@ def acorr_ljungbox(
 
     if return_df is not None:
         warnings.warn(
-            "return_df is unused and will be removed in statsmodels 0.17.0. "
+            "return_df is unused and will be removed in statsmodels 0.18.0. "
             "acorr_ljungbox always returns a DataFrame. Remove the return_df "
             "argument to silence this warning.",
             FutureWarning,
@@ -1101,7 +1101,7 @@ def acorr_lm(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``LMTestResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -1188,7 +1188,7 @@ def acorr_lm(
     if result_object is None and not store:
         warnings.warn(
             "acorr_lm currently returns a plain tuple whose length "
-            "depends on the store argument. In release 0.16 or after "
+            "depends on the store argument. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning an LMTestResult NamedTuple. Set "
             "result_object=True to switch now, or result_object=False "
@@ -1230,7 +1230,7 @@ def het_arch(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``LMTestResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -1294,7 +1294,7 @@ def acorr_breusch_godfrey(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``LMTestResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -1397,7 +1397,7 @@ def acorr_breusch_godfrey(
     if result_object is None and not store:
         warnings.warn(
             "acorr_breusch_godfrey currently returns a plain tuple whose "
-            "length depends on the store argument. In release 0.16 or "
+            "length depends on the store argument. In release 0.17 or "
             "after July 2027, whichever is later, the default behavior "
             "will switch to always returning an LMTestResult NamedTuple. "
             "Set result_object=True to switch now, or "
@@ -1625,7 +1625,7 @@ def het_goldfeldquandt(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a
             ``GoldfeldQuandtResult``. Set ``result_object=True`` to opt
             in now, or ``result_object=False`` to silence the warning and
@@ -1733,7 +1733,7 @@ def het_goldfeldquandt(
             "2": "two-sided",
             "2-sided": "two-sided",
         },
-        removed_after="0.16",
+        removed_after="0.17",
     )
     for name, x_sub in (("first", x[:split]), ("second", x[start2:])):
         # the residual variance of a subsample needs more observations than
@@ -1780,7 +1780,7 @@ F-statistic ={fval:8.4f} and p-value ={fpval:8.4f}"""
     if result_object is None and not store:
         warnings.warn(
             "het_goldfeldquandt currently returns a plain tuple whose "
-            "length depends on the store argument. In release 0.16 or "
+            "length depends on the store argument. In release 0.17 or "
             "after July 2027, whichever is later, the default behavior "
             "will switch to always returning a GoldfeldQuandtResult "
             "NamedTuple. Set result_object=True to switch now, or "

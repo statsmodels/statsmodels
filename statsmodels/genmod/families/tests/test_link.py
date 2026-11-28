@@ -114,7 +114,7 @@ def test_deriv2():
         for _ in range(10):
             p = rs.uniform(0, 1)
             p = np.clip(p, 0.01, 0.99)
-            if isinstance(link, links.cauchy):
+            if isinstance(link, links.Cauchy):
                 p = np.clip(p, 0.03, 0.97)
             d = link.deriv2(p)
             da = nd.approx_fprime(np.r_[p], link.deriv)

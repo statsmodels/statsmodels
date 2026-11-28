@@ -127,7 +127,7 @@ def set_mode(compatibility=None):
     .. deprecated:: 0.16.0
         ``set_mode`` has had no effect since compatibility mode was removed
         in statsmodels 0.10, and nothing in statsmodels calls it. It will be
-        removed after statsmodels 0.17 is released.
+        removed after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -145,7 +145,7 @@ def set_mode(compatibility=None):
         "statsmodels.tsa.statespace.tools.set_mode is deprecated and is not "
         "exported from any public statsmodels API; it has had no effect "
         "since compatibility mode was removed in statsmodels 0.10. It will "
-        "be removed after statsmodels 0.17 is released. If you rely on this "
+        "be removed after statsmodels 0.18 is released. If you rely on this "
         "function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,

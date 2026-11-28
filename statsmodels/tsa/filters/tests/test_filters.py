@@ -1666,7 +1666,7 @@ RF_ROWS = {
 RF_ROW_WARNING = (
     rf"x must be 1-D or an \(n, 1\) column, but has shape \((1, )+{RF_NOBS}\)\. "
     r"A row with shape \(1, n\) or \(1, \.\.\., 1, n\) .* deprecated and will "
-    r"raise a ValueError in statsmodels 0\.17\.0\."
+    r"raise a ValueError in statsmodels 0\.18\.0\."
 )
 
 
@@ -1675,7 +1675,7 @@ RF_ROW_WARNING = (
 def test_recursive_filter_row_deprecated(container, init):
     # GH10810: a row with shape (1, n) or (1, ..., 1, n) was filtered along its
     # last axis, so it gave the values of the 1d input in the shape of the
-    # row. It keeps doing so, with a warning, until it raises in 0.17.0. With
+    # row. It keeps doing so, with a warning, until it raises in 0.18.0. With
     # init it used to raise, as for a column.
     make_input, out_type, out_shape = RF_ROWS[container]
     x = _recursive_filter_data()

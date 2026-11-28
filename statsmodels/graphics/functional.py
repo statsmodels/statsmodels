@@ -261,7 +261,7 @@ def hdrboxplot(
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after January 2028, whichever comes sooner,
+            In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
     kernel_seed : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional

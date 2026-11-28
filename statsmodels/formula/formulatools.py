@@ -13,7 +13,7 @@ __all__ = ["advance_eval_env", "formula_handler", "handle_formula_data"]
 formula_handler = {}
 
 FORMULA_HANDLER_WARNING = """\
-formula_handler is deprecated and will be removed after 0.17. Pass a formula
+formula_handler is deprecated and will be removed after 0.18. Pass a formula
 string, or a formula object of the formula engine in use (patsy or formulaic).
 """
 
@@ -54,7 +54,7 @@ def handle_formula_data(Y, X, formula, depth=0, missing="drop"):
            the formula object to the function. It is called with
            ``(Y, X, formula, depth=depth, missing=missing)`` and must return
            what this function returns. The registry is deprecated and will
-           be removed after 0.17. Before 0.16.0, the registered function was
+           be removed after 0.18. Before 0.16.0, the registered function was
            returned instead of called.
     depth : int or dict, optional
         The number of stack frames to go up from this function to the

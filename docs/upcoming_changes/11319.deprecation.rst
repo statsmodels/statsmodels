@@ -1,4 +1,4 @@
 - ``statsmodels.tools.validation.decorators`` is deprecated and
-  will be removed in statsmodels 0.17.0. Importing it raises a
+  will be removed in statsmodels 0.18.0. Importing it raises a
   ``FutureWarning``. Call ``statsmodels.tools.validation.array_like``
   inside the function instead. :pr:`11319`

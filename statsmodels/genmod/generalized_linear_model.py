@@ -1056,8 +1056,7 @@ class GLM(base.LikelihoodModel):
         )
         # Probit, Cauchy, CLogLog and LogLog subclass Logit, so that isinstance
         # takes them for the canonical link of the binomial family. The class
-        # of the link is the first class in its MRO of the classes below,
-        # which also resolves the deprecated aliases such as links.log.
+        # of the link is the first class in its MRO of the classes below.
         not_canonical = (
             links.CDFLink,
             links.Probit,

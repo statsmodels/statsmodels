@@ -216,7 +216,7 @@ def _warn_unused_prefix(prefix, func_name):
     if prefix is not None:
         warnings.warn(
             f"prefix is not used by {func_name} and is deprecated. It will be "
-            "removed after statsmodels 0.17 is released.",
+            "removed after statsmodels 0.18 is released.",
             FutureWarning,
             stacklevel=3,
         )
@@ -247,7 +247,7 @@ def arma_score(endog, ar_params=None, ma_params=None, sigma2=1,
         .. deprecated:: 0.16.0
 
            `prefix` has no effect. It is deprecated and will be removed after
-           statsmodels 0.17 is released.
+           statsmodels 0.18 is released.
 
     Returns
     -------
@@ -301,7 +301,7 @@ def arma_scoreobs(endog, ar_params=None, ma_params=None, sigma2=1,
         .. deprecated:: 0.16.0
 
            `prefix` has no effect. It is deprecated and will be removed after
-           statsmodels 0.17 is released.
+           statsmodels 0.18 is released.
 
     Returns
     -------

@@ -257,7 +257,7 @@ def seasonal_decompose(
     if extrapolate_trend == "freq":
         warnings.warn(
             "`extrapolate_trend='freq'` is deprecated and will be "
-            "removed in 0.16, use `extrapolate_trend='period'` instead.",
+            "removed in 0.17, use `extrapolate_trend='period'` instead.",
             FutureWarning,
             stacklevel=2,
         )
