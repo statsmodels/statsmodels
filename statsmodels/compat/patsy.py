@@ -1,16 +1,12 @@
-from statsmodels.compat.pandas import PD_LT_2
-
 import functools
 
 import numpy as np
 
 
 def _safe_is_pandas_categorical_dtype(dt):
-    """Check whether a dtype is a pandas categorical dtype across versions"""
+    """Check whether a dtype is a pandas categorical dtype"""
     import pandas as pd
 
-    if PD_LT_2:
-        return pd.api.types.is_categorical_dtype(dt)
     return isinstance(dt, pd.CategoricalDtype)
 
 

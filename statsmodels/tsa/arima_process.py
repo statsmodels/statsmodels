@@ -17,7 +17,6 @@ Judge, ... (1985): The Theory and Practice of Econometrics
 Author: josefpktd
 License: BSD
 """
-from statsmodels.compat.numpy import ComplexWarning
 
 import functools
 import inspect
@@ -769,7 +768,7 @@ def lpol2index(ar):
         index (lags) of lag polynomial with non-zero elements
     """
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", ComplexWarning)
+        warnings.simplefilter("ignore", np.exceptions.ComplexWarning)
         ar = array_like(ar, "ar")
     index = np.nonzero(ar)[0]
     coeffs = ar[index]
@@ -1136,7 +1135,7 @@ class ArmaProcess:
         if ma is None:
             ma = np.array([1.0])
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", ComplexWarning)
+            warnings.simplefilter("ignore", np.exceptions.ComplexWarning)
             self.ar = array_like(ar, "ar")
             self.ma = array_like(ma, "ma")
         self.arcoefs = -self.ar[1:]

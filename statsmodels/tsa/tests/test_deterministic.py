@@ -1,6 +1,5 @@
 from statsmodels.compat.pandas import (
     MONTH_END,
-    PD_LT_2_2_0,
     PD_LT_3,
     QUARTER_END,
     YEAR_END,
@@ -224,17 +223,14 @@ def test_unknown_freq():
 
 
 # pandas 2.2 and 2.3 make periods of start-anchored freqs, as the end-anchored
-# freqs anchored in December ("QS-FEB" as "QE-DEC"). Earlier and later
-# versions have none.
-PD_START_ANCHORED_PERIODS = not PD_LT_2_2_0 and PD_LT_3
+# freqs anchored in December ("QS-FEB" as "QE-DEC"). pandas 3 has none.
+PD_START_ANCHORED_PERIODS = PD_LT_3
 _START_ANCHORED_SKIP = pytest.mark.skipif(
     PD_START_ANCHORED_PERIODS, reason="pandas has periods for start-anchored freqs"
 )
-# "YS-JUL", "BYS-JUL" and "YE-JUN" are "AS-JUL", "BAS-JUL" and "A-JUN" before
-# pandas 2.2
-YEAR_START_JUL = "AS-JUL" if PD_LT_2_2_0 else "YS-JUL"
-BUSINESS_YEAR_START_JUL = "BAS-JUL" if PD_LT_2_2_0 else "BYS-JUL"
-YEAR_END_JUN = "A-JUN" if PD_LT_2_2_0 else "YE-JUN"
+YEAR_START_JUL = "YS-JUL"
+BUSINESS_YEAR_START_JUL = "BYS-JUL"
+YEAR_END_JUN = "YE-JUN"
 CALENDAR_TERMS = [
     (CalendarFourier, {"order": 2}),
     (CalendarTimeTrend, {"order": 1}),
@@ -254,10 +250,7 @@ def _calendar_term_id(param):
     [
         "SMS",
         "WOM-1MON",
-        pytest.param(
-            "C",
-            marks=pytest.mark.skipif(PD_LT_2_2_0, reason="pandas has C periods"),
-        ),
+        "C",
     ],
 )
 @pytest.mark.parametrize("map_start_anchored", [True, False])

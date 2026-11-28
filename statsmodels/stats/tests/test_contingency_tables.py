@@ -1085,9 +1085,6 @@ def test_equal_odds_unrepresentable_fitted_legacy(adjust, exponent):
                     "invalid value encountered in multiply"]
     messages = [str(warning.message) for warning in caught]
     if not PYTHON_IMPL_WASM:
-        if exponent == 510 and adjust:
-            # NumPy 1.23 calls scalar division "double_scalars".
-            messages[-1] = messages[-1].replace("double_scalars", "scalar divide")
         assert messages == expected
     assert all(warning.category is RuntimeWarning for warning in caught)
     assert np.isnan(result.statistic)

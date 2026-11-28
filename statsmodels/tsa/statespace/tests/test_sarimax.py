@@ -4,10 +4,8 @@ Tests for SARIMAX models
 Author: Chad Fulton
 License: Simplified-BSD
 """
-from statsmodels.compat.pandas import PD_LT_2
 from statsmodels.compat.platform import PLATFORM_WIN
 
-import contextlib
 from pathlib import Path
 import warnings
 
@@ -3060,11 +3058,8 @@ def test_simple_differencing_strindex():
     endog = pd.Series(values, index=index)
     # statsmodels warns for the unsupported index with all versions of pandas
     unsupported = "An unsupported index was provided"
-    if PD_LT_2:
-        pandas_warns = contextlib.nullcontext()
-    else:
-        # pandas 2 also warns that it cannot infer the format of the date strings
-        pandas_warns = pytest.warns(UserWarning, match="Could not infer forma")
+    # pandas also warns that it cannot infer the format of the date strings
+    pandas_warns = pytest.warns(UserWarning, match="Could not infer forma")
     with pytest.warns(ValueWarning, match=unsupported), pandas_warns:
         mod = sarimax.SARIMAX(endog, order=(1, 1, 0), simple_differencing=True)
 

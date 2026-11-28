@@ -7,7 +7,6 @@ Author: Josef Perktold
 """
 
 from statsmodels.compat.python import lzip
-from statsmodels.compat.scipy import SP_LT_110
 
 from pathlib import Path
 
@@ -570,7 +569,7 @@ def test_jonckheere_terpstra_larger_matches_kendalltau():
         method="asymptotic",
         alternative="greater",
     )
-    expected_statistic = expected.correlation if SP_LT_110 else expected.statistic
+    expected_statistic = expected.statistic
     assert_allclose(res.statistic, expected_stat, rtol=1e-13)
     assert_allclose(res.tau, expected_statistic, rtol=1e-13)
     assert_allclose(res.pvalue, expected.pvalue, rtol=1e-13)
@@ -593,9 +592,7 @@ def test_jonckheere_terpstra_smaller_and_two_sided():
         method="asymptotic",
         alternative="less",
     )
-    expected_small_statistic = (
-        expected_small.correlation if SP_LT_110 else expected_small.statistic
-    )
+    expected_small_statistic = expected_small.statistic
     assert_allclose(res_small.statistic, _jt_statistic_bruteforce(samples))
     assert_allclose(res_small.tau, expected_small_statistic, rtol=1e-13)
     assert_allclose(res_small.pvalue, expected_small.pvalue, rtol=1e-13)
@@ -676,7 +673,7 @@ def test_jonckheere_terpstra_many_unequal_groups():
     assert res.n_groups == len(samples)
     assert res.nobs == sum(sizes)
     assert_allclose(res.statistic, expected_stat, rtol=1e-13)
-    expected_statistic = expected.correlation if SP_LT_110 else expected.statistic
+    expected_statistic = expected.statistic
     assert_allclose(res.tau, expected_statistic, rtol=1e-13)
     assert_allclose(res.pvalue, expected.pvalue, rtol=1e-13)
 

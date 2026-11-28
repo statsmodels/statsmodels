@@ -1,22 +1,12 @@
 from __future__ import annotations
 
-from statsmodels.compat.pandas import PD_LT_2, is_numeric_dtype
-from statsmodels.compat.scipy import SP_LT_19
+from statsmodels.compat.pandas import is_numeric_dtype
 
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 from pandas.api.types import is_extension_array_dtype
-
-if PD_LT_2:
-    from pandas.core.dtypes.common import is_categorical_dtype
-else:
-    # After pandas 2 is the minium, use the isinstance check
-    def is_categorical_dtype(dtype):
-        return isinstance(dtype, pd.CategoricalDtype)
-
-
 from scipy import stats
 
 from statsmodels.iolib.table import SimpleTable
@@ -33,6 +23,11 @@ from statsmodels.tools.validation import (
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+
+def is_categorical_dtype(dtype):
+    return isinstance(dtype, pd.CategoricalDtype)
+
 
 PERCENTILES = (1, 5, 10, 25, 50, 75, 90, 95, 99)
 QUANTILES = np.array(PERCENTILES) / 100.0
@@ -463,11 +458,7 @@ class Description:
             if ser_no_missing.size == 0:
                 # SciPy warns that there is no sample
                 return np.nan, 0
-            kwargs = {} if SP_LT_19 else {"keepdims": True}
-            mode_res = stats.mode(ser_no_missing, **kwargs)
-            # Changes in SciPy 1.10
-            if np.isscalar(mode_res[0]):
-                return float(mode_res[0]), mode_res[1]
+            mode_res = stats.mode(ser_no_missing, keepdims=True)
             if mode_res[0].shape[0] > 0:
                 return [float(np.squeeze(val)) for val in mode_res]
             return np.nan, np.nan

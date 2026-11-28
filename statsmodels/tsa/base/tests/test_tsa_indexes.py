@@ -12,8 +12,6 @@ License: BSD-3
 
 from statsmodels.compat.pandas import (
     MONTH_END,
-    PD_LT_2,
-    PD_LT_2_2_0,
     QUARTER_END,
     YEAR_END,
     is_int_index,
@@ -44,7 +42,7 @@ dta = [
     pd.DataFrame(base_dta),
 ]
 
-TWO_QE_DEC = "2Q-DEC" if PD_LT_2_2_0 else "2QE-DEC"
+TWO_QE_DEC = "2QE-DEC"
 base_date_indexes = [
     # (usual candidates)
     pd.date_range(start="1950-01-01", periods=nobs, freq="D"),
@@ -1194,7 +1192,7 @@ B_PERIOD_DEPRECATION = pytest.mark.filterwarnings(
     "ignore:Period with BDay freq is deprecated:FutureWarning",
     r"ignore:PeriodDtype\[B\] is deprecated:FutureWarning",
 )
-HOUR = "H" if PD_LT_2_2_0 else "h"
+HOUR = "h"
 # Starts on a Monday, so that business day periods skip a weekend in the sample
 PERIOD_START = "2000-01-03"
 PERIOD_FREQS = [
@@ -2165,10 +2163,6 @@ def test_oos_end_key_no_date(kind, key):
         index = pd.period_range("2000-01", periods=24, freq="M")
     res = constant_mean_results(pd.Series(np.zeros(24), index=index))
     error, match = KeyError, "The `end` argument could not be"
-    if PD_LT_2 and kind == "period" and key == "":
-        # pandas < 2 cannot parse "" as a period (pandas >= 2 gives NaT), so
-        # its DateParseError, a ValueError, is raised there, as before
-        error, match = ValueError, "Unable to parse datetime string"
     with pytest.raises(error, match=match):
         res.predict(start=0, end=key)
 
@@ -2613,9 +2607,6 @@ def test_period_index_nat_key_raises_key_error(key, which):
     # of an unmatched key, not an AttributeError from NaT
     from statsmodels.tsa.ar_model import AutoReg
 
-    if key == "" and PD_LT_2:
-        # pandas < 2 raises a parse error for "" instead of returning NaT
-        pytest.skip('pandas < 2 does not parse "" as NaT')
     index = pd.period_range("2000-01", periods=24, freq="M")
     y = pd.Series(np.arange(24.0) + np.sin(np.arange(24.0)), index=index)
     res = AutoReg(y, 1).fit()
@@ -2674,13 +2665,12 @@ def test_get_index_loc_tz_aware_key_after_sample(key, loc):
         ("h", "2000-01-02T05:00:00Z", "2000-01-02 00:00", 1),
         ("h", "2000-01-02T00:00:00-08:00", "2000-01-02 03:00", 4),
         # A minute (00:01 in US/Eastern) covers 60 dates: through the last
-        # one. pandas < 2.2 cannot parse the minute of a key with a UTC offset
-        # (it raised a KeyError), so it is located as the time 00:01
+        # one.
         (
             "s",
             "2000-01-01T05:01Z",
-            "2000-01-01 00:01:" + ("00" if PD_LT_2_2_0 else "59"),
-            37 if PD_LT_2_2_0 else 96,
+            "2000-01-01 00:01:59",
+            96,
         ),
         # No offset: the period in the time zone of the index
         ("MS", "2002Q1", "2002-03-01", 3),
@@ -2839,8 +2829,6 @@ def test_get_index_loc_bool_timedelta_key(kind, key):
     # A bool or a timedelta64 is not a location. A timedelta64 was one, and
     # True raised a ValueError for a date index. pandas cannot convert them
     # to a date.
-    if PD_LT_2 and kind == "int" and isinstance(key, (bool, np.bool_)):
-        pytest.skip("pandas < 2 takes a bool as a location in an integer Index")
     index = INT_LIKE_KEY_INDEXES[kind]
     error = {"datetime": TypeError, "period": ValueError}.get(kind, KeyError)
     with pytest.raises(error):

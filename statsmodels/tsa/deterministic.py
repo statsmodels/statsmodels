@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from statsmodels.compat.pandas import (
     MONTH_END,
-    PD_LT_2_2_0,
     PD_LT_3_1_0,
     QUARTER_END,
     YEAR_END,
@@ -879,24 +878,15 @@ class CalendarSeasonality(CalendarDeterministicTerm):
     _uses_periods = False
 
     # out_of: freq
-    if PD_LT_2_2_0:
-        _supported = {
-            "W": {"B": 5, "D": 7, "h": 24 * 7, "H": 24 * 7},
-            "D": {"h": 24, "H": 24},
-            "Q": {"MS": 3, "M": 3},
-            "A": {"MS": 12, "M": 12},
-            "Y": {"MS": 12, "Q": 4, "M": 12},
-        }
-    else:
-        _supported = {
-            "W": {"B": 5, "D": 7, "h": 24 * 7},
-            "D": {"h": 24},
-            "Q": {"MS": 3, "ME": 3},
-            "A": {"MS": 12, "ME": 12, "QE": 4},
-            "Y": {"MS": 12, "ME": 12, "QE": 4},
-            "QE": {"ME": 3},
-            "YE": {"ME": 12, "QE": 4},
-        }
+    _supported = {
+        "W": {"B": 5, "D": 7, "h": 24 * 7},
+        "D": {"h": 24},
+        "Q": {"MS": 3, "ME": 3},
+        "A": {"MS": 12, "ME": 12, "QE": 4},
+        "Y": {"MS": 12, "ME": 12, "QE": 4},
+        "QE": {"ME": 3},
+        "YE": {"ME": 12, "QE": 4},
+    }
 
     def __init__(self, freq: str, period: str) -> None:
         freq_options: set[str] = set()
