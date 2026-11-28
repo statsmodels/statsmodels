@@ -1,5 +1,32 @@
-"""Low discrepancy sequence tools"""
+"""
+Low discrepancy sequence tools
+
+.. deprecated:: 0.16.0
+
+   This module is not used by statsmodels and will be removed after
+   statsmodels 0.18 is released. Use :mod:`scipy.stats.qmc` instead:
+
+   * ``halton(dim, n_sample, start_index=s)`` are the points that
+     ``Halton(d=dim, scramble=False)`` returns from ``random(n_sample)``
+     after ``fast_forward(s + 1)``, and ``scale`` maps them to bounds.
+   * ``van_der_corput(n_sample, base, start_index=s)`` with a prime base is
+     the column of the unscrambled ``Halton`` sequence that uses that base,
+     after ``fast_forward(s)``.
+   * ``discrepancy(sample)`` is ``discrepancy(sample, method="CD")``.
+"""
+
+import warnings
+
 import numpy as np
+
+warnings.warn(
+    "statsmodels.tools.sequences is deprecated and will be removed after "
+    "statsmodels 0.18 is released. Use scipy.stats.qmc instead: "
+    "Halton(scramble=False) for the Halton and van der Corput sequences and "
+    'discrepancy(method="CD") for the centered discrepancy.',
+    FutureWarning,
+    stacklevel=2,
+)
 
 
 def discrepancy(sample, bounds=None):
