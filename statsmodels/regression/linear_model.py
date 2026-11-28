@@ -1864,7 +1864,7 @@ class GLSAR(GLS):
             # super(AR, self).__init__(endog, add_constant(endog))
             super().__init__(
                 endog,
-                np.ones((endog.shape[0], 1)),
+                np.ones((len(endog), 1)),
                 missing=missing,
                 hasconst=hasconst,
                 **kwargs,

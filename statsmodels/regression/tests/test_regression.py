@@ -2938,6 +2938,19 @@ def test_glsar_hasconst(design, hasconst, k_constant):
         assert_allclose(getattr(res, attr), getattr(expected, attr), rtol=1e-10)
 
 
+@pytest.mark.parametrize("container", [list, tuple, np.asarray, pd.Series])
+def test_glsar_exog_none_array_like(container):
+    # Without exog GLSAR is a regression on a constant. endog is array_like,
+    # but a list or tuple raised an AttributeError (no shape).
+    rng = np.random.default_rng(20261201)
+    values = 2.0 + rng.standard_normal(30)
+    rho = 0.4
+    res = GLSAR(container(values), rho=[rho]).fit()
+    # the whitened constant is 1 - rho
+    expected = np.mean(values[1:] - rho * values[:-1]) / (1 - rho)
+    assert_allclose(np.asarray(res.params), [expected], rtol=1e-12)
+
+
 @pytest.mark.parametrize(
     "rho, order, coefs",
     [
