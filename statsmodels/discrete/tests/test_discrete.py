@@ -5295,3 +5295,23 @@ def test_newton_step_halving_invalid(value):
         Poisson(large_exog.y_large, exog).fit(
             method="newton", disp=0, step_halving=value
         )
+
+
+def test_mnlogit_extreme_linear_predictors():
+    model = sm.MNLogit(np.arange(3), np.ones((3, 1)))
+    params = np.array([1000.0, 1000.0])
+    log_two = np.log(2.0)
+    expected = np.diag([-1000.0 - log_two, -log_two, -log_two])
+
+    with np.errstate(over="raise", divide="raise", invalid="raise", under="ignore"):
+        assert_allclose(model.loglikeobs(params), expected, rtol=1e-12)
+        assert_allclose(model.loglike(params), expected.sum(), rtol=1e-12)
+        llf, score = model.loglike_and_score(params)
+        assert_allclose(llf, expected.sum(), rtol=1e-12)
+        assert_allclose(score, [-0.5, -0.5], rtol=1e-12)
+        assert_allclose(model.score(params), score, rtol=1e-12)
+        assert_allclose(
+            model.predict(params.reshape(1, 2)),
+            np.tile([0.0, 0.5, 0.5], (3, 1)),
+            rtol=1e-12,
+        )
