@@ -49,7 +49,8 @@ class TestMinimalWLS:
     def test_glm_irls_wls_method(self, wls_method):
         # GLM's IRLS solves each step with _MinimalWLS.fit(method=wls_method).
         # For the Gaussian family with the identity link and variance weights
-        # the IRLS solution is the WLS estimate.
+        # every IRLS step is the WLS estimate. The final parameters come from
+        # a refit with WLS, the steps are in fit_history.
         from statsmodels.genmod.families import Gaussian
         from statsmodels.genmod.generalized_linear_model import GLM
 
@@ -58,6 +59,11 @@ class TestMinimalWLS:
         ).fit(wls_method=wls_method)
         expected = WLS(self.endog1, self.exog1, weights=self.weights1).fit()
         assert_allclose(res.params, expected.params, rtol=1e-10)
+        # the first two entries are the placeholder and the start parameters
+        steps = res.fit_history["params"][2:]
+        assert len(steps) > 0
+        for params in steps:
+            assert_allclose(params, expected.params, rtol=1e-10)
 
     @pytest.mark.parametrize("bad_value", [np.nan, np.inf])
     def test_inf_nan(self, bad_value):
