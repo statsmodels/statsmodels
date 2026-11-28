@@ -16,13 +16,12 @@ jobs:
     vmImage: ${{ parameters.vmImage }}
   strategy:
     matrix:
-      # Windows keeps sentinel coverage for the oldest supported Python,
-      # the newest supported Python, and free-threaded Python.
+      # Windows keeps sentinel coverage for the oldest supported Python and
+      # free-threaded Python. The newest Python with the GIL is tested on
+      # Windows by the wheel build in .github/workflows/cron-test.yml, which
+      # runs on every pull request.
       python311_win_compat:
         python.version: '3.11'
-        python.architecture: 'x64'
-      python313_win_latest:
-        python.version: '3.13'
         python.architecture: 'x64'
       python314t_win_latest:
         python.version: '3.14'
