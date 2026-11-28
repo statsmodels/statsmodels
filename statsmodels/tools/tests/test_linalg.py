@@ -243,3 +243,37 @@ def test_matrix_sqrt_gam_penalty_no_warning(smoother, kwds):
         # atol relative to the largest element for the near-zero elements
         atol = 1e-10 * np.abs(penalty).max()
         assert_allclose(msqrt.T @ msqrt, penalty, rtol=1e-10, atol=atol)
+
+
+@pytest.mark.parametrize("scale", [1e-20, 1.0, 1e20])
+@pytest.mark.parametrize("rank", [5, 3, 1])
+def test_matrix_sqrt_default_threshold(rank, scale):
+    # The default threshold is relative to the largest singular value, so the
+    # number of rows is the rank that numpy.linalg.matrix_rank and OLS report
+    # whatever the scale. The threshold of 1e-15 dropped every singular value
+    # of the small matrix and kept the rounding errors of the zero singular
+    # values of the others, which inverse amplified
+    q, d, s = _psd_matrix(rank)
+    mat = scale * s
+    msqrt = linalg.matrix_sqrt(mat)
+    assert msqrt.shape == (rank, 5)
+    assert np.linalg.matrix_rank(mat) == rank
+    # atol for the elements that are zero, which are rounding noise
+    assert_allclose(msqrt.T @ msqrt, mat, rtol=1e-12, atol=1e-14 * scale)
+    inv = linalg.matrix_sqrt(mat, inverse=True)
+    assert inv.shape == (rank, 5)
+    qr = q[:, :rank]
+    expected = (qr / (scale * d[:rank])) @ qr.T
+    assert_allclose(inv.T @ inv, expected, rtol=1e-12, atol=1e-12 / scale)
+
+
+@pytest.mark.parametrize("scale", [1e-20, 1.0, 1e20])
+def test_matrix_sqrt_nullspace_default_threshold(scale):
+    # The default threshold is that of scipy.linalg.null_space
+    _, _, s = _psd_matrix(3)
+    mat = scale * s
+    with pytest.warns(FutureWarning, match="nullspace keyword"):
+        basis = linalg.matrix_sqrt(mat, nullspace=True)
+    expected = null_space(mat)
+    assert basis.shape == (2, 5)
+    assert_allclose(basis.T @ basis, expected @ expected.T, rtol=1e-12, atol=1e-13)
