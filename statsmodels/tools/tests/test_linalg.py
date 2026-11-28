@@ -144,6 +144,7 @@ def test_matrix_sqrt_inverse(rank, full):
         assert_allclose(msqrt, expected, rtol=1e-12, atol=1e-13)
 
 
+@pytest.mark.filterwarnings("ignore:The nullspace keyword of matrix_sqrt:FutureWarning")
 @pytest.mark.parametrize("full", [False, True])
 @pytest.mark.parametrize("rank", [3, 5], ids=["singular", "full_rank"])
 def test_matrix_sqrt_nullspace(rank, full):
@@ -163,6 +164,7 @@ def test_matrix_sqrt_nullspace(rank, full):
         assert_allclose(msqrt.T @ msqrt, proj, rtol=1e-12, atol=1e-13)
 
 
+@pytest.mark.filterwarnings("ignore:The nullspace keyword of matrix_sqrt:FutureWarning")
 @pytest.mark.parametrize("threshold", [0.0, 2.0])
 def test_matrix_sqrt_nullspace_threshold(threshold):
     # A singular value that is not larger than the threshold, also one equal
@@ -185,6 +187,21 @@ def test_matrix_sqrt_nullspace_inverse(full):
     _, _, s = _psd_matrix(3)
     with pytest.raises(ValueError, match="inverse cannot be True if nullspace"):
         linalg.matrix_sqrt(s, inverse=True, full=full, nullspace=True)
+
+
+def test_matrix_sqrt_nullspace_deprecated():
+    _, d, s = _psd_matrix(3)
+    with pytest.warns(
+        FutureWarning, match="The nullspace keyword of matrix_sqrt is deprecated"
+    ) as record:
+        basis = linalg.matrix_sqrt(s, nullspace=True, threshold=1e-10)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    # scipy's null_space returns the basis as columns, and its threshold is
+    # relative to the largest singular value; atol for the elements that are
+    # zero, which are rounding noise
+    expected = null_space(s, rcond=1e-10 / d.max())
+    assert_allclose(basis.T @ basis, expected @ expected.T, rtol=1e-12, atol=1e-13)
 
 
 def test_matrix_sqrt_array_like():

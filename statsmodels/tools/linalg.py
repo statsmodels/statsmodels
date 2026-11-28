@@ -1,5 +1,7 @@
 """Linear algebra solvers and other helpers."""
 
+import warnings
+
 import numpy as np
 
 __all__ = ["logdet_symm", "matrix_sqrt", "stationary_solve", "transf_constraints"]
@@ -180,6 +182,13 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=1e-15
            True, which amplified rounding errors. A singular value equal to
            the threshold is now in the null space. nullspace and inverse
            both True raise a ``ValueError``.
+
+        .. deprecated:: 0.16.0
+
+           nullspace will be removed after statsmodels 0.18 is released. Use
+           :func:`scipy.linalg.null_space` instead, which returns the basis
+           as columns and takes a threshold relative to the largest singular
+           value.
     threshold : float, optional
         Singular values that are not larger than the threshold are treated as
         zero and dropped. If nullspace is True, then only the singular values
@@ -196,6 +205,14 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=1e-15
     """
     if nullspace and inverse:
         raise ValueError("inverse cannot be True if nullspace is True.")
+    if nullspace:
+        warnings.warn(
+            "The nullspace keyword of matrix_sqrt is deprecated and will be "
+            "removed after statsmodels 0.18 is released. Use "
+            "scipy.linalg.null_space instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
     # see also scipy.linalg null_space
     u, s, v = np.linalg.svd(mat)
     # The singular values are the absolute values of the eigenvalues, so a
@@ -205,8 +222,6 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=1e-15
     eigvals = np.linalg.eigvalsh(mat)
     tol = max(threshold, len(s) * np.finfo(s.dtype).eps * s.max(initial=0.0))
     if np.any(eigvals < -tol):
-        import warnings
-
         warnings.warn(
             "mat has negative eigenvalues. The square root is computed from "
             "its absolute value.",
