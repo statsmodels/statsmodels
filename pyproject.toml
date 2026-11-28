@@ -17,6 +17,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Operating System :: OS Independent",
     "Intended Audience :: End Users/Desktop",
     "Intended Audience :: Developers",
@@ -49,7 +50,7 @@ keywords = [
     "multivariate statistics"
 ]
 license = "BSD-3-Clause"
-license-files = [ "LICENSE.txt" ]
+license-files = ["LICENSE.txt", "COPYRIGHTS.txt"]
 maintainers = [
     { name = "statsmodels Developers", email = "pystatsmodels@googlegroups.com" },
 ]
@@ -66,19 +67,54 @@ readme = "README.md"
 requires-python = ">=3.11"
 
 [project.optional-dependencies]
+polars = [
+    # Polars support
+    "polars>=1.0.0",
+]
+
+[project.urls]
+Homepage = "https://www.statsmodels.org"
+Documentation = "https://www.statsmodels.org/stable/index.html"
+Source = "https://github.com/statsmodels/statsmodels"
+"Release Notes" = "https://www.statsmodels.org/stable/release/index.html"
+Issues = "https://github.com/statsmodels/statsmodels/issues"
+
+# Dependencies for development (PEP 735), which are not part of the published
+# metadata. Install a group with ``python -m pip install --group <name>``
+# (pip >= 25.1). For an editable install, install the build group (or dev)
+# first, then ``python -m pip install --no-build-isolation -e .``
+[dependency-groups]
+# Build an editable install without build isolation; matches [build-system]
+build = [
+    "cython>=3.0.10,<4",
+    "meson-python>=0.18.0",
+    "meson",
+    'ninja; sys_platform != "emscripten"',
+    "numpy>=2.0.0,<3",
+    "scipy>=1.14,<2",
+    "setuptools_scm>=9.2.0,<10",
+]
+# Run the test suite, including the tests of optional features
 test = [
-    # test
     "pytest>=8.4.1,<10",
     "pytest-randomly",
     "pytest-run-parallel",
     "pytest-xdist",
     "pytest-cov",
     "coverage[toml]",
-    "meson",
-    'ninja; sys_platform != "emscripten"',
+    "matplotlib>=3",
+    "colorama",
+    "joblib",
+    "jinja2",
+    # cvxopt is not installed since it failed on Azure CI
+    "polars>=1.0.0; python_version < '3.14' and sys_platform != 'darwin'",
+    "pyarrow>=14.0.0; python_version < '3.14' and sys_platform != 'darwin'",
 ]
+lint = [
+    "ruff",
+]
+# Build the documentation, in addition to the dev group
 doc = [
-    # Requirements for doc build, in addition to requirements.txt
     "sphinx",
     "pydata-sphinx-theme",
     "jupyter",
@@ -90,42 +126,20 @@ doc = [
     "simplegeneric",
     "seaborn",
     "numpydoc",
-    # "theano-pymc; os_name != 'nt'", # disabled because it is not compatible with move recent Python version
     "pymc; os_name != 'nt'",
     "arviz; os_name != 'nt'",
     "jinja2",
     "pickleshare",
     "pytest>=8.4.1,<10",
 ]
+# Everything for development: build, test and lint
 dev = [
-    # build
-    "cython>=3.0.10,<4",
-    "setuptools_scm~=9.0",
-    "meson-python>=0.18.0",
-    "meson",
-    "ninja",
-    # run
-    "matplotlib>=3",
-    "colorama",
-    "joblib",
-    # Remove due to failures on azure CI
-    # cvxopt; os_name != "win32"
-    # Pin on Win32
+    { include-group = "build" },
+    { include-group = "test" },
+    { include-group = "lint" },
+    # Pinned on Windows
     "pywinpty; os_name == 'nt'",
-    # code quality
-    "ruff",
 ]
-polars = [
-    # Polars support
-    "polars>=1.0.0",
-]
-
-[project.urls]
-homepage = "https://www.statsmodels.org"
-documentation = "https://www.statsmodels.org/stable/index.html"
-repository = "https://github.com/statsmodels/statsmodels"
-changelog = "https://bashtage.github.io/arch/changes.html"
-bugtracker = "https://github.com/statsmodels/statsmodels/issues"
 
 [tool.meson-python.args]
 setup = ['--vsenv']
@@ -384,7 +398,7 @@ compat = ["statsmodels.compat", "setuptools"]
 "**/examples/**" = ["PTH"]
 [tool.pytest.ini_options]
 minversion = "8.4.1"
-addopts = "--strict --durations=30 --junitxml=test-data.xml --randomly-dont-reset-seed"
+addopts = "--strict --durations=30 --randomly-dont-reset-seed"
 testpaths = "statsmodels"
 xfail_strict = true
 empty_parameter_set_mark = "fail_at_collect"

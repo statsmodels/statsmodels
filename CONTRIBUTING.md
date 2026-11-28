@@ -74,7 +74,7 @@ Code must pass ``ruff``,
 ruff check . --fix
 ```
 
-- Dependencies: ruff
+- Dependencies: ruff, installed by ``python -m pip install --group lint``
 
 ## How to Submit a Pull Request
 

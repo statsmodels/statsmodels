@@ -59,17 +59,16 @@ jobs:
     displayName: 'Update essentials'
 
   - pwsh: |
-      python -m pip install -r requirements.txt
-      python -m pip install -r requirements-dev.txt
+      python -m pip install --group dev
     displayName: 'Install dependencies'
-
-  - pwsh: |
-      python -m pip list
-    displayName: 'List Configuration'
 
   - pwsh: |
       python -m pip install -vv --no-build-isolation --config-settings=editable-verbose=true --editable .
     displayName: 'Build Cython Extensions'
+
+  - pwsh: |
+      python -m pip list
+    displayName: 'List Configuration'
 
   - pwsh: |
       pytest statsmodels --skip-examples --skip-slow --skip-high-memory --junitxml=junit/test-results.xml -n 2 --durations=50

@@ -4,7 +4,7 @@ CMD="python -m pip install numpy"
 
 echo "Python location: $(where python)"
 python -m pip install --upgrade pip setuptools wheel build
-python -m pip install -r requirements-dev.txt
+python -m pip install --group dev
 
 python -m pip uninstall numpy scipy pandas cython -y
 
