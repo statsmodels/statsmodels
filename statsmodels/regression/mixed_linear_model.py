@@ -1972,6 +1972,9 @@ class MixedLM(base.LikelihoodModel):
             params = MixedLMParams.from_packed(
                 params, self.k_fe, self.k_re, self.use_sqrt, has_fe=False
             )
+        elif profile_fe:
+            # Do not change the fixed effects of the caller's parameters
+            params = params.copy()
 
         if profile_fe:
             params.fe_params, sing = self.get_fe_params(params.cov_re, params.vcomp)

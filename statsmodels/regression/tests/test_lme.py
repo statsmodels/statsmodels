@@ -3033,6 +3033,25 @@ def test_score_negative_sqrt_numdiff(flip, with_vc, reml):
     assert_allclose(model.score(signed_params), numeric_score, rtol=1e-6, atol=1e-6)
 
 
+@pytest.mark.parametrize("use_sqrt", [True, False])
+def test_score_keeps_params(use_sqrt):
+    # score with profile_fe=True replaced the fixed effects of the
+    # MixedLMParams that was passed by their GLS estimates, so that a later
+    # loglike(params, profile_fe=False) gave another value
+    model = _singular_model(True, use_sqrt=use_sqrt)
+    _prepare(model, True)
+    fe_params = np.array([1.0, -1.0, 0.5])
+    params = MixedLMParams.from_components(
+        fe_params.copy(), cov_re=np.array([[1.2, 0.3], [0.3, 0.8]]), vcomp=np.ones(2)
+    )
+    ll = model.loglike(params, profile_fe=False)
+    score = model.score(params)
+    assert_equal(params.fe_params, fe_params)
+    assert_allclose(model.loglike(params, profile_fe=False), ll, rtol=1e-15)
+    packed = params.get_packed(use_sqrt=use_sqrt)
+    assert_allclose(score, model.score(packed), rtol=1e-12)
+
+
 @pytest.mark.parametrize("with_vc", [True, False])
 def test_score_singular_cov_warns(with_vc):
     # Profiling the fixed effects at a singular covariance matrix warns
