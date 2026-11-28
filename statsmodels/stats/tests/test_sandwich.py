@@ -89,7 +89,6 @@ def test_hac_simple():
     se1 = sw.se_cov(cov1)
     cov2 = sw.cov_hac_simple(res_olsg, nlags=4, use_correction=False)
     se2 = sw.se_cov(cov2)
-    # Relax precision requirements for this test due to failure in NumPy 1.23
     assert_allclose(cov1, cov1_r)
     assert_allclose(cov2, cov2_r)
     assert_allclose(np.sqrt(np.diag(cov1_r)), se1)

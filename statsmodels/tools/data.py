@@ -1,6 +1,5 @@
 """Compatibility tools for various data structure inputs"""
 
-from statsmodels.compat.numpy import NP_LT_2
 from statsmodels.compat.pandas import infer_freq
 
 import numpy as np
@@ -158,10 +157,7 @@ def _is_using_formulaic(endog, exog):
 
 def _is_recarray(data):
     """Return whether data is a recarray"""
-    if NP_LT_2:
-        return isinstance(data, np.core.recarray)
-    else:
-        return isinstance(data, np.rec.recarray)
+    return isinstance(data, np.rec.recarray)
 
 
 def _as_array_with_name(obj, default_name):
