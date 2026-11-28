@@ -1,11 +1,18 @@
 """Utilities for adding independent columns to design matrices"""
 
+import warnings
+
 import numpy as np
 
 
 def add_indep(x, varnames, dtype=None):
     """
     Construct an array with independent columns
+
+    .. deprecated:: 0.16.0
+
+       ``add_indep`` is not used by statsmodels and will be removed after
+       statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -38,6 +45,12 @@ def add_indep(x, varnames, dtype=None):
        column labels instead of its columns, so the result was wrong for
        integer labels and other labels raised a KeyError.
     """
+    warnings.warn(
+        "add_indep is deprecated and will be removed after statsmodels 0.18 "
+        "is released.",
+        FutureWarning,
+        stacklevel=2,
+    )
     # TODO: this needs tests for subclasses
 
     if not isinstance(x, (list, tuple)):
