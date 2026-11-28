@@ -3095,14 +3095,17 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
     # parameters.
     def t_test(self, r_matrix, use_t=None):
         """
-        Compute a t-test for a each linear hypothesis of the form Rb = q
+        Compute a t-test for each linear hypothesis of the form Rb = q
 
         Parameters
         ----------
-        r_matrix : ndarray
-            If an array is given, a p x k 2d array or length k 1d
-            array specifying the linear restrictions. It is assumed
-            that the linear combination is equal to zero.
+        r_matrix : ndarray or str
+            A two-dimensional restriction matrix with one column per fixed
+            effect, tested against zero, or an expression specifying linear
+            restrictions on named fixed effects.
+
+            .. versionchanged:: 0.16.0
+               Accept string expressions for fixed-effect restrictions.
         use_t : bool, optional
             If use_t is None, then the default of the model is used.
             If use_t is True, then the p-values are based on the t
@@ -3118,14 +3121,22 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             in `summary()`.
 
         """
+        q_matrix = None
+        if isinstance(r_matrix, str):
+            constraints = FormulaManager().get_linear_constraints(
+                r_matrix, self.model.exog_names
+            )
+            r_matrix = constraints.constraint_matrix
+            q_matrix = constraints.constraint_values
+
         if r_matrix.shape[1] != self.k_fe:
             raise ValueError(f"r_matrix for t-test should have {self.k_fe:d} columns")
 
         d = self.k_re2 + self.k_vc
         z0 = np.zeros((r_matrix.shape[0], d))
         r_matrix = np.concatenate((r_matrix, z0), axis=1)
-        tst_rslt = super().t_test(r_matrix, use_t=use_t)
-        return tst_rslt
+        constraints = r_matrix if q_matrix is None else (r_matrix, q_matrix)
+        return super().t_test(constraints, use_t=use_t)
 
     def summary(self, yname=None, xname_fe=None, xname_re=None, title=None, alpha=0.05):
         """

@@ -2484,3 +2484,20 @@ def test_fit_reaches_lme4_reml_optimum(seed):
     assert_allclose(res.cov_re.iloc[0, 0], ref_cov_re, rtol=1e-3, atol=1e-4)
     assert_allclose(res.scale, ref_scale, rtol=1e-4)
     assert_allclose(res.fe_params, ref_fe_params, rtol=1e-4)
+
+
+def test_mixedlm_t_test_string():
+    rng = np.random.default_rng(2900)
+    groups = np.repeat(np.arange(20), 8)
+    x = rng.normal(size=len(groups))
+    y = 1 + 2 * x + rng.normal(size=20)[groups] + rng.normal(size=len(groups))
+    exog = pd.DataFrame({"intercept": np.ones(len(groups)), "x": x})
+    res = MixedLM(y, exog, groups).fit()
+
+    contrast = res.t_test("x - intercept = 0.5", use_t=False)
+    weights = np.array([-1.0, 1.0])
+    effect = weights @ np.asarray(res.fe_params)
+    variance = weights @ np.asarray(res.cov_params())[:2, :2] @ weights
+    assert_allclose(contrast.effect, [effect], rtol=1e-12)
+    assert_allclose(contrast.sd, np.sqrt(variance), rtol=1e-12)
+    assert_allclose(contrast.tvalue, (effect - 0.5) / np.sqrt(variance), rtol=1e-12)
