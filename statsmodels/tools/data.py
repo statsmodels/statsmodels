@@ -2,6 +2,8 @@
 
 from statsmodels.compat.pandas import infer_freq
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -66,6 +68,12 @@ def interpret_data(data, colnames=None, rownames=None):
     """
     Convert a data structure to the form required by estimation classes
 
+    .. deprecated:: 0.16.0
+
+       ``interpret_data`` is not used by statsmodels and will be removed
+       after statsmodels 0.18 is released. Use the values, columns and
+       index of the DataFrame directly.
+
     Parameters
     ----------
     data : ndarray or DataFrame
@@ -89,6 +97,13 @@ def interpret_data(data, colnames=None, rownames=None):
         otherwise `rownames`.
 
     """
+    warnings.warn(
+        "interpret_data is deprecated and will be removed after statsmodels "
+        "0.18 is released. Use the values, columns and index of the "
+        "DataFrame directly.",
+        FutureWarning,
+        stacklevel=2,
+    )
     if isinstance(data, np.ndarray):
         values = np.asarray(data)
 
