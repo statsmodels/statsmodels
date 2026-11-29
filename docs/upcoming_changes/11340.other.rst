@@ -1,0 +1,2 @@
+- ``statsmodels.tools.tools.nan_dot`` accepts two 1-d arrays; it
+  raised a ``TypeError``. :pr:`11340`
