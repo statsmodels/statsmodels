@@ -836,7 +836,8 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
        TODO: this should use wexog instead
     group : array_like
         Cluster or group label of each observation. Labels that are not
-        integers, e.g. strings, are recoded to integers.
+        integers, e.g. strings, are recoded to integers. A single column,
+        with shape (nobs, 1), is used as the 1-d array of labels.
     use_correction : bool, optional
        If true (default), then the small sample correction factor is used.
     crv_type : {"cluster", "cluster-crv3", "cluster-jk"}, optional
@@ -865,6 +866,9 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
 
     xu, hessian_inv = _get_sandwich_arrays(results, cov_type="clu")
 
+    if np.ndim(group) == 2 and np.shape(group)[1] == 1:
+        # a single column of labels; the jackknife needs a 1-d group
+        group = np.asarray(group)[:, 0]
     if not hasattr(group, "dtype") or group.dtype != np.dtype("int"):
         clusters, group = np.unique(group, return_inverse=True)
     else:

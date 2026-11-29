@@ -172,6 +172,20 @@ def test_cov_cluster_group_labels(crv_type):
         assert_allclose(cov, expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize("crv_type", ["cluster", "cluster-crv3", "cluster-jk"])
+def test_cov_cluster_group_column(crv_type):
+    # A single column of labels is the 1-d group; with the jackknife types
+    # an (nobs, 1) group raised an IndexError
+    endog, exog, firm, _ = _grunfeld_firms()
+    res = OLS(endog, exog).fit()
+    expected = sw.cov_cluster(res, firm, crv_type=crv_type)
+    # integer labels with the default int dtype are used without recoding
+    codes = np.unique(firm, return_inverse=True)[1].ravel().astype(int)
+    for group in (firm[:, None], codes[:, None], codes[:, None].tolist()):
+        cov = sw.cov_cluster(res, group, crv_type=crv_type)
+        assert_allclose(cov, expected, rtol=1e-12)
+
+
 def test_cov_nw_panel_uniform_kernel_is_cluster():
     # With the uniform kernel and nlags covering all periods of a firm, the
     # panel HAC sums all products within a firm as the cluster robust
