@@ -246,6 +246,17 @@ class TestTrimmedR1:
         assert_allclose(df2, df, rtol=1e-13)
 
 
+def test_scale_transform_invalid_transform_message():
+    # the message listed "exp", which is not an option, instead of identity
+    from statsmodels.stats.robust_compare import scale_transform
+
+    msg = "transform should be abs, square, identity or a callable"
+    with pytest.raises(ValueError, match=msg):
+        scale_transform(np.ones(3), transform=5)
+    x = np.array([1.0, 2.0, 4.0])
+    assert_allclose(scale_transform(x, transform="identity"), x - 2.0)
+
+
 class TestTrimmedRAnova:
 
     @classmethod

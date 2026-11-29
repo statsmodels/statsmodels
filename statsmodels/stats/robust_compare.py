@@ -313,7 +313,7 @@ def scale_transform(data, center="median", transform="abs", trim_frac=0.2, axis=
     elif callable(transform):
         tfunc = transform
     else:
-        raise ValueError("transform should be abs, square or exp")
+        raise ValueError("transform should be abs, square, identity or a callable")
 
     if isinstance(center, str):
         center = string_like(
