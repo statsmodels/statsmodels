@@ -306,7 +306,12 @@ def multipletests(
         #        reject = ~notreject
 
         ii = np.arange(1, ntests + 1)
-        q = (ntests + 1.0 - ii) / ii * pvals / (1.0 - pvals)
+        # A valid p-value of 1 gives a ratio of +inf, which is the correct
+        # limit of the GBS formula and is clipped to 1 below. Suppress only
+        # that expected divide-by-zero, leaving other floating point errors
+        # visible to callers.
+        with np.errstate(divide="ignore"):
+            q = (ntests + 1.0 - ii) / ii * pvals / (1.0 - pvals)
         pvals_corrected_raw = np.maximum.accumulate(q)  # up requirementd
 
         pvals_corrected = np.minimum.accumulate(pvals_corrected_raw[::-1])[::-1]
