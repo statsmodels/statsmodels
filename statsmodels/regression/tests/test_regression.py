@@ -758,10 +758,12 @@ class TestLM:
         assert df_diff == 4
         assert_allclose(pval, chi2.sf(lm, 4), rtol=1e-10)
 
-    def test_LM_nonnested_small_scale(self):
+    @pytest.mark.parametrize("sign", [1.0, -1.0])
+    def test_LM_nonnested_small_scale(self, sign):
         # non-nested models with small values passed the absolute check
         rng = np.random.default_rng(4321)
-        z = rng.standard_normal(100)
+        # the sign changes the sign of the inner product with the residuals
+        z = sign * rng.standard_normal(100)
         y = self.Y[:, 0] * 1e-6
         res_full = OLS(y, self.x * 1e-6).fit()
         res_other = OLS(y, np.column_stack([self.x[:, 0], z]) * 1e-6).fit()
