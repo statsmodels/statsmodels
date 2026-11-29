@@ -947,11 +947,22 @@ def test_predict_with_mismatched_design_matrix_exog():
         res.predict(exog=exog_other, exog_smooth=data["Week"].values)
 
 
-def test_glmgam_fit_constrained_unsupported():
+@pytest.mark.parametrize("model_class", [GLMGam, LogitGam])
+@pytest.mark.parametrize("alpha", [0, 1])
+@pytest.mark.parametrize("constraint_format", ["string", "list", "tuple"])
+def test_gam_fit_constrained_unsupported(model_class, alpha, constraint_format):
     x = np.linspace(0, 1, 20)
     smoother = BSplines(x, df=[5], degree=[3])
-    model = GLMGam(x**2, exog=np.ones((x.size, 1)), smoother=smoother, alpha=1)
-    restriction = np.zeros((1, model.exog.shape[1]))
-    restriction[0, 0] = 1
-    with pytest.raises(NotImplementedError, match="fit_constrained is not supported for GLMGam"):
-        model.fit_constrained((restriction, np.zeros(1)))
+    if model_class is GLMGam:
+        model = GLMGam(x**2, exog=np.ones((x.size, 1)), smoother=smoother, alpha=alpha)
+    else:
+        model = LogitGam(np.arange(x.size) % 2, smoother=smoother, alpha=alpha)
+    expression = f"{model.exog_names[0]} = 0.5"
+    constraints = {
+        "string": expression,
+        "list": [expression],
+        "tuple": (np.eye(1, model.exog.shape[1]), np.array([0.5])),
+    }
+    msg = f"fit_constrained is not supported for {model_class.__name__}"
+    with pytest.raises(NotImplementedError, match=msg):
+        model.fit_constrained(constraints[constraint_format])

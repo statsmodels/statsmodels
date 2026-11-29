@@ -763,7 +763,7 @@ class GLMGam(PenalizedMixin, GLM):
         return alpha
 
     def fit_constrained(self, constraints, start_params=None, **fit_kwds):
-        """Constrained fitting is unavailable for penalized additive models.
+        """Constrained fitting is unavailable for GLMGam.
 
         Parameters
         ----------
@@ -777,8 +777,9 @@ class GLMGam(PenalizedMixin, GLM):
         Raises
         ------
         NotImplementedError
-            Always raised. The GLM constraint transformation does not
-            transform the spline penalty.
+            Always raised, including with zero smoothing weights. The
+            inherited GLM method cannot reconstruct the GAM with a
+            transformed design or transform the spline penalty.
 
         .. versionchanged:: 0.16.0
            Raise a descriptive error when constrained fitting is requested.
@@ -1286,6 +1287,30 @@ class LogitGam(PenalizedMixin, Logit):
         penal = MultivariateGamPenalty(smoother, alpha=alpha)
 
         super().__init__(endog, smoother.basis, *args, penal=penal, **kwargs)
+
+    def fit_constrained(self, constraints, start_params=None, **fit_kwds):
+        """Constrained fitting is unavailable for LogitGam.
+
+        Parameters
+        ----------
+        constraints : str, list of str or tuple
+            Linear equality constraints as accepted by Logit.
+        start_params : array_like, optional
+            Starting values in the original parameter space.
+        **fit_kwds
+            Options for the constrained fit.
+
+        Raises
+        ------
+        NotImplementedError
+            Always raised, including with zero smoothing weights. The
+            inherited Logit method cannot reconstruct the GAM with a
+            transformed design or transform the spline penalty.
+
+        .. versionchanged:: 0.16.0
+           Raise a descriptive error when constrained fitting is requested.
+        """
+        raise NotImplementedError("fit_constrained is not supported for LogitGam")
 
 
 def penalized_wls(endog, exog, penalty_matrix, weights):
