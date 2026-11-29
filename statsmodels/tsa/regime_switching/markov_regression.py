@@ -240,9 +240,8 @@ class MarkovRegression(markov_switching.MarkovSwitching):
                 params1[self.parameters[i, "exog"]] = coeffs[i]
 
         # Variances
-        variance = self._em_variance(result, self.endog, self.exog, coeffs, tmp)
-        self._check_em_variance(variance)
-        params1[self.parameters["variance"]] = variance
+        params1[self.parameters["variance"]] = self._em_variance(
+            result, self.endog, self.exog, coeffs, tmp)
         # params1[self.parameters['variance']] = 0.33282116
 
         return result, params1
@@ -322,6 +321,7 @@ class MarkovRegression(markov_switching.MarkovSwitching):
                     resid = tmp_endog
                 variance += np.sum(resid**2)
             variance /= self.nobs
+        self._check_em_variance(variance)
         return variance
 
     @property
