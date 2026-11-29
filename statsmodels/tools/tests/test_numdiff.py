@@ -380,6 +380,32 @@ def test_epsilon_shape_mismatch(func):
         func(x, lambda x: (x**2).sum(), epsilon=np.array([1e-6, 1e-6, 1e-6]))
 
 
+@pytest.mark.parametrize("convert", [list, tuple])
+@pytest.mark.parametrize(
+    "func",
+    [
+        numdiff.approx_hess1,
+        numdiff.approx_hess2,
+        numdiff.approx_hess3,
+        numdiff.approx_hess_cs,
+    ],
+)
+def test_approx_hess_array_like(func, convert):
+    # x documented as array_like, with one stepsize for each parameter
+    def f(x):
+        x = np.asarray(x)
+        return np.exp(x[0]) * x[1] ** 2
+
+    x = np.array([0.5, 2.0])
+    epsilon = np.array([1e-4, 2e-4])
+    expected = func(x, f, epsilon=epsilon)
+    assert_allclose(func(convert(x), f, epsilon=epsilon), expected, rtol=1e-15)
+    # the Hessian of exp(x0) * x1**2, to the precision of finite differences
+    e = np.exp(0.5)
+    hess = np.array([[4 * e, 4 * e], [4 * e, 2 * e]])
+    assert_allclose(expected, hess, rtol=1e-3)
+
+
 @pytest.mark.parametrize("centered", [False, True])
 def test_approx_fprime_scalar(centered):
     # The derivative of a vectorized function has the shape of x

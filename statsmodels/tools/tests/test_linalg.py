@@ -2,6 +2,7 @@ import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 from scipy.linalg import null_space, toeplitz
 
@@ -20,6 +21,20 @@ def test_logdet_symm(check_symm):
     sign, expected = np.linalg.slogdet(m)
     assert sign == 1
     assert_allclose(linalg.logdet_symm(m, check_symm=check_symm), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("check_symm", [False, True])
+@pytest.mark.parametrize(
+    "convert",
+    [lambda m: m.tolist(), lambda m: tuple(map(tuple, m)), pd.DataFrame],
+    ids=["list", "tuple", "DataFrame"],
+)
+def test_logdet_symm_array_like(convert, check_symm):
+    m = np.array([[4.0, 1.0, 0.5], [1.0, 3.0, 0.2], [0.5, 0.2, 2.0]])
+    expected = linalg.logdet_symm(m, check_symm=check_symm)
+    actual = linalg.logdet_symm(convert(m), check_symm=check_symm)
+    assert_allclose(actual, expected, rtol=1e-15)
+    assert_allclose(expected, np.linalg.slogdet(m)[1], rtol=1e-13)
 
 
 def test_logdet_symm_diagonal():
@@ -75,6 +90,20 @@ def test_stationary_solve_ar1(ncols, extra):
     x = linalg.stationary_solve(r, b)
     assert x.shape == shape
     assert_allclose(x, tinv @ b, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "convert",
+    [list, tuple, lambda r: pd.Series(r, index=np.arange(10, 10 + len(r)))],
+    ids=["list", "tuple", "Series"],
+)
+def test_stationary_solve_array_like(convert):
+    rng = np.random.default_rng(1128)
+    r = 0.6 ** np.arange(1, 6)
+    b = rng.standard_normal(6)
+    expected = linalg.stationary_solve(r, b)
+    assert_allclose(linalg.stationary_solve(convert(r), b), expected, rtol=1e-15)
+    assert_allclose(expected, np.linalg.solve(toeplitz(np.r_[1, r]), b), rtol=1e-10)
 
 
 @pytest.mark.parametrize("b", [np.array([2.5]), np.array([[2.5, -1.0]])])

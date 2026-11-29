@@ -85,6 +85,11 @@ _hessian_docs = """
     where e[j] is a vector with element j == 1 and the rest are zero and
     d[i] is epsilon[i].
 
+    .. versionchanged:: 0.16.0
+
+       An `x` that is not an ndarray, such as a list, is accepted with an
+       array of stepsizes. It raised an AttributeError.
+
     References
     ----------
     Ridout, M.S. (2009) Statistical applications of the complex-step method
@@ -98,7 +103,7 @@ def _get_epsilon(x, s, epsilon, n):
 
     Parameters
     ----------
-    x : ndarray
+    x : array_like
         Parameters at which the derivative is evaluated.
     s : int
         Scale exponent used to construct the default stepsize,
@@ -126,9 +131,9 @@ def _get_epsilon(x, s, epsilon, n):
     elif np.isscalar(epsilon):
         h = np.empty(n)
         h.fill(epsilon)
-    else:  # pragma : no cover
+    else:
         h = np.asarray(epsilon)
-        if h.shape != x.shape:
+        if h.shape != np.shape(x):
             raise ValueError("If h is not a scalar it must have the same shape as x.")
     return np.asarray(h)
 
@@ -371,6 +376,11 @@ def approx_hess_cs(x, f, epsilon=None, args=(), kwargs=None):
     of Numerical Differentiation, University of Kent, Canterbury, Kent, U.K.
 
     The stepsize is the same for the complex and the finite difference part.
+
+    .. versionchanged:: 0.16.0
+
+       An `x` that is not an ndarray, such as a list, is accepted with an
+       array of stepsizes. It raised an AttributeError.
 
     """
     # TODO: might want to consider lowering the step for pure derivatives
