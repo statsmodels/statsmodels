@@ -469,7 +469,9 @@ class GroupSorted(Group):
     def __init__(self, group, name=""):
         super().__init__(group, name=name)
 
-        idx = (np.nonzero(np.diff(group))[0] + 1).tolist()
+        # A group starts where the label differs from the one before it
+        group = np.asarray(group)
+        idx = (np.flatnonzero(group[1:] != group[:-1]) + 1).tolist()
         self.groupidx = lzip([0, *idx], [*idx, len(group)])
 
     def group_iter(self):
@@ -551,7 +553,8 @@ def _make_hierarchical_index(index, names):
     Parameters
     ----------
     index : array_like
-        Array-like where each row is a tuple of group values.
+        Array-like where each row is a tuple of group values, or a 2d
+        array with one row per observation.
     names : list of str
         Names to assign to the levels of the resulting MultiIndex.
 
@@ -560,7 +563,8 @@ def _make_hierarchical_index(index, names):
     MultiIndex
         MultiIndex constructed from the rows of `index`.
     """
-    return MultiIndex.from_tuples(*[index], names=names)
+    # from_tuples does not take a 2d array, so pass each row as a tuple
+    return MultiIndex.from_tuples([tuple(row) for row in index], names=names)
 
 
 def _make_generic_names(index):
@@ -594,7 +598,12 @@ class Grouping:
         Can be a pandas MultiIndex, Index, or array-like. If array-like
         and hierarchical (more than one grouping variable), groups are
         expected to be given as a tuple in each row, e.g., ``[('red', 1),
-        ('red', 2), ('green', 1), ('green', 2)]``.
+        ('red', 2), ('green', 1), ('green', 2)]``, or as the rows of a 2d
+        array.
+
+        .. versionchanged:: 0.16.0
+
+           A 2d array is accepted. It raised a ValueError.
     names : list or str, optional
         The names to use for the groups. Should be a str if only one
         grouping variable is used.
@@ -795,20 +804,26 @@ class Grouping:
 
         Raises
         ------
-        Exception
+        ValueError
             If `is_sorted` is True and the index is not sorted, or if
             `unique` is True and the index has duplicate entries.
+
+            .. versionchanged:: 0.16.0
+
+               A ValueError is raised instead of an Exception.
         """
         if index is None:
             index = self.index
+        elif not isinstance(index, Index):
+            index = Index(index)
         if is_sorted:
             test = pd.DataFrame(lrange(len(index)), index=index)
             test_sorted = test.sort_index()
             if not test.index.equals(test_sorted.index):
-                raise Exception("Data is not be sorted")
+                raise ValueError("Data is not be sorted")
         if unique:
             if len(index) != len(index.unique()):
-                raise Exception("Duplicate index entries")
+                raise ValueError("Duplicate index entries")
 
     def sort(self, data, index=None):
         """
@@ -885,11 +900,15 @@ class Grouping:
 
         Raises
         ------
-        Exception
+        ValueError
             If `dataframe` does not have `self.nobs` rows.
+
+            .. versionchanged:: 0.16.0
+
+               A ValueError is raised instead of an Exception.
         """
         if dataframe.shape[0] != self.nobs:
-            raise Exception("dataframe does not have the same shape as index")
+            raise ValueError("dataframe does not have the same shape as index")
         out = dataframe.groupby(level=level).apply(function, **kwargs)
         if 1 in out.shape:
             return np.ravel(out)
@@ -918,11 +937,16 @@ class Grouping:
 
         Raises
         ------
-        Exception
+        ValueError
             If `array` does not have `self.nobs` rows.
+
+            .. versionchanged:: 0.16.0
+
+               A ValueError is raised instead of an Exception.
         """
+        array = np.asarray(array)
         if array.shape[0] != self.nobs:
-            raise Exception("array does not have the same shape as index")
+            raise ValueError("array does not have the same shape as index")
         dataframe = pd.DataFrame(array, index=self.index)
         return self.transform_dataframe(dataframe, function, level=level, **kwargs)
 
