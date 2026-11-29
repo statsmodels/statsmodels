@@ -7,7 +7,7 @@ import pandas as pd
 import scipy.linalg
 
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 def asstr2(s):
@@ -508,7 +508,7 @@ def matrix_rank(m, tol=None, method="qr"):
         The method used. "ip" uses the inner-product of a normalized version
         of m and then computes the rank using NumPy's matrix_rank.
         "qr" uses a QR decomposition and is the default. "svd" defers to
-        NumPy's matrix_rank.
+        NumPy's matrix_rank. Not case-sensitive.
 
     Returns
     -------
@@ -521,8 +521,13 @@ def matrix_rank(m, tol=None, method="qr"):
     the rank is determined by the number of elements on the leading diagonal
     of the R matrix that are above tol in absolute value.
 
+    .. versionchanged:: 0.16.0
+
+       Any other `method` raises a ValueError. It used "svd", also for
+       spellings such as "QR" that now use the method they name.
     """
     m = array_like(m, "m", ndim=2)
+    method = string_like(method, "method", options=("ip", "qr", "svd"))
     if method == "ip":
         m = m[:, np.any(m != 0, axis=0)]
         m = m / np.sqrt((m**2).sum(0))
