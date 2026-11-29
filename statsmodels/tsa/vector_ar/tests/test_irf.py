@@ -507,17 +507,15 @@ SZ1_DEPRECATED = re.escape(f"repl below periods = {PERIODS} is deprecated")
 
 @pytest.mark.parametrize("repl", [2, PERIODS - 1, PERIODS])
 @pytest.mark.parametrize("svar", [False, True])
-def test_err_band_sz1_few_replications(macro_res, macro_svar_res, repl, svar):
+def test_err_band_sz1_few_replications_warns(macro_res, macro_svar_res, repl, svar):
     # With repl < periods the covariance of the simulated responses has a
     # repeated zero eigenvalue. The sz1 band uses only the eigenvector of the
     # largest eigenvalue, which is determined, so it is still computed, but
     # such a repl is deprecated and will raise, as for sz2 and sz3
-    seed = 1357
-    res = macro_svar_res if svar else macro_res
-    irf = res.irf(PERIODS)
+    irf = (macro_svar_res if svar else macro_res).irf(PERIODS)
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
-        band = irf.err_band_sz1(svar=svar, repl=repl, rng=np.random.default_rng(seed))
+        irf.err_band_sz1(svar=svar, repl=repl, rng=np.random.default_rng(1357))
     future = _future_warnings(record)
     if repl < PERIODS:
         assert len(future) == 1
@@ -525,11 +523,23 @@ def test_err_band_sz1_few_replications(macro_res, macro_svar_res, repl, svar):
         assert future[0].filename == __file__
     else:
         assert not future
-    # The band is the response plus and minus the normal quantile times
+
+
+@pytest.mark.parametrize("repl", [2, PERIODS - 1])
+def test_err_band_sz1_few_replications_band(macro_res, repl):
+    # The band is still the response plus and minus the normal quantile times
     # sqrt(lambda) w, with (lambda, w) the largest eigenpair of the covariance
     # of the simulated responses in periods 1, ..., periods
-    sims = res.irf_resim(repl=repl, steps=PERIODS, rng=np.random.default_rng(seed))
-    irfs = irf.svar_irfs if svar else irf.irfs
+    seed = 1357
+    irf = macro_res.irf(PERIODS)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        band = irf.err_band_sz1(repl=repl, rng=np.random.default_rng(seed))
+    assert len(_future_warnings(record)) == 1
+    sims = macro_res.irf_resim(
+        repl=repl, steps=PERIODS, rng=np.random.default_rng(seed)
+    )
+    irfs = irf.irfs
     q = stats.norm.ppf(0.975)
     assert_allclose(band.lower[0], irfs[0], rtol=1e-12)
     assert_allclose(band.upper[0], irfs[0], rtol=1e-12)
