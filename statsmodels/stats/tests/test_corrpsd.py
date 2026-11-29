@@ -592,6 +592,35 @@ class Test_Factor:
         assert_allclose(u, dsign * u2, rtol=1e-6, atol=1e-14)
         assert_allclose(s, s2, rtol=1e-6)
 
+    @pytest.mark.parametrize("case", ["maxiter=1", "ones"])
+    def test_corr_nearest_factor_zero_diag(self, case):
+        # Rows of the factor with unit norm give a zero diagonal, for which
+        # the FactoredPSDMatrix was infinite or raised a LinAlgError: the
+        # starting values when maxiter=1, and a target of ones that a rank 1
+        # factor fits exactly
+        if case == "ones":
+            corr = np.ones((5, 5))
+            rank, maxiter = 1, 1000
+        else:
+            rng = np.random.default_rng(5681944)
+            b = 1.5 - rng.random((10, 1))
+            x = rng.standard_normal((100, 1)) @ b.T + rng.standard_normal((100, 10))
+            corr = np.corrcoef(x.T)
+            corr = corr * (np.abs(corr) >= 0.3)
+            rank, maxiter = 3, 1
+        rslt = corr_nearest_factor(corr, rank, maxiter=maxiter, rng=0)
+        fac = rslt.corr
+        assert np.all(fac.diag >= np.finfo(np.float64).eps)
+        assert np.isfinite(fac.scales).all()
+        assert np.isfinite(fac.logdet())
+        mat = fac.to_matrix()
+        # a correlation matrix: unit diagonal and positive semidefinite
+        assert_allclose(np.diag(mat), np.ones(len(corr)), rtol=1e-12)
+        assert np.linalg.eigvalsh(mat).min() > -1e-12
+        if case == "ones":
+            assert rslt.Converged
+            assert_allclose(mat, corr, rtol=1e-12)
+
     @pytest.mark.parametrize("dm", [1, 2])
     def test_corr_nearest_factor(self, dm):
 

@@ -730,6 +730,17 @@ def corr_nearest_factor(
     most equal to 1.  The approximation is made in terms of the
     Frobenius norm.
 
+    The diagonal of the returned FactoredPSDMatrix, 1 minus the sum of
+    squares of each row of X, is at least machine epsilon. It would be zero
+    for rows with a sum of squares of 1, e.g. for the starting values when
+    ``maxiter=1``, or for a target with correlations of +1 or -1, and the
+    FactoredPSDMatrix is not defined for a zero diagonal.
+
+    .. versionchanged:: 0.16.0
+
+       A zero diagonal produced infinite or nan values or raised a
+       ``LinAlgError``.
+
     This routine is useful when one has an approximate correlation
     matrix that is not positive semidefinite, and there is need to
     estimate the inverse, square root, or inverse square root of the
@@ -841,6 +852,8 @@ def corr_nearest_factor(
     )
     root = rslt.params
     diag = 1 - (root**2).sum(1)
+    # rows of root with unit norm give a zero diagonal, within rounding
+    diag = np.maximum(diag, np.finfo(np.float64).eps)
     soln = FactoredPSDMatrix(diag, root)
     rslt.corr = soln
     del rslt.params
