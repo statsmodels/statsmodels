@@ -928,6 +928,16 @@ def test_svar_orth_raises(macro_svar_res, method, kwargs):
         getattr(irf, method)(**kwargs)
 
 
+def test_svar_h_raises(macro_svar_res):
+    # H is the derivative of the Cholesky factor of sigma_u; for SVAR results
+    # it was computed with P = inv(A) @ B. The structural covariances do not
+    # use it.
+    irf = macro_svar_res.irf(PERIODS)
+    with pytest.raises(ValueError, match="For SVAR system, H is not available"):
+        _ = irf.H
+    assert np.all(np.isfinite(irf.cov(svar=True)))
+
+
 def test_plot_cum_effects_svar_orth_raises(macro_svar_res):
     # It raised an AttributeError (SVAR results have no orth_cum_effects)
     irf = macro_svar_res.irf(PERIODS)

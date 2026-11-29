@@ -1557,8 +1557,19 @@ class IRAnalysis(BaseIRAnalysis):
         The (neqs ** 2, neqs * (neqs + 1) / 2) matrix
         :math:`H = \\partial vec(P) / \\partial vech(\\Sigma_u)'` of
         Lütkepohl (2005, Section 3.7), where ``P`` is the Cholesky factor of
-        sigma_u.
+        sigma_u. Not available for SVAR results, whose ``P`` is
+        ``inv(A) @ B``.
+
+        .. versionchanged:: 0.16.0
+
+           Raises a ``ValueError`` for SVAR results. It was computed with
+           ``P = inv(A) @ B`` in place of the Cholesky factor.
         """
+        if self.svar:
+            raise ValueError(
+                "For SVAR system, H is not available: it is the derivative of "
+                "the Cholesky factor of sigma_u, and P is inv(A) @ B."
+            )
         k = self.neqs
         Lk = tsa.elimination_matrix(k)
         Kkk = tsa.commutation_matrix(k, k)
