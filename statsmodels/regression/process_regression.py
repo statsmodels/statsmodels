@@ -145,7 +145,6 @@ class GaussianCovariance(ProcessCovariance):
     def jac(self, time, sc, sm):
         # Positional indexing and powers below need arrays
         time = np.asarray(time, dtype=float)
-        sc = np.asarray(sc, dtype=float)
         sm = np.asarray(sm, dtype=float)
 
         da = np.subtract.outer(time, time)
