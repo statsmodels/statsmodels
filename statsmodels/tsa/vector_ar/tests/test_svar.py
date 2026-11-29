@@ -577,6 +577,43 @@ def test_svar_override(capsys):
     assert_allclose(res_override.B, res.B, rtol=1e-12)
 
 
+def test_svar_solver_kwargs():
+    # solver_kwargs reaches the optimizer: with gtol=inf, bfgs stops at the
+    # starting values, while the default fit moves away from them
+    start = {"A_guess": [-0.5, -5.5, 3.0], "B_guess": [0.0075, 0.005, 0.02]}
+    data = _macro_data()
+    model = SVAR(data, svar_type="AB", A=_UNIT_LOWER, B=_DIAG)
+    res = model.fit(maxlags=3, solver_kwargs={"gtol": np.inf}, **start)
+    assert_allclose(res.A[model.A_mask], start["A_guess"], rtol=1e-12)
+    assert_allclose(res.B[model.B_mask], start["B_guess"], rtol=1e-12)
+    model = SVAR(data, svar_type="AB", A=_UNIT_LOWER, B=_DIAG)
+    # the ML fit may not converge, depending on the platform
+    with warns_or_none(ConvergenceWarning, match="Maximum Likelihood optim"):
+        res = model.fit(maxlags=3, **start)
+    assert np.all(np.abs(res.B[model.B_mask] / start["B_guess"] - 1) > 0.01)
+
+
+@pytest.mark.parametrize("key", ["start_params", "method", "maxiter", "disp"])
+def test_svar_solver_kwargs_set_by_fit(key):
+    model = SVAR(_macro_data(), svar_type="AB", A=_UNIT_LOWER, B=_DIAG)
+    with pytest.raises(ValueError, match=f"solver_kwargs cannot contain '{key}':"):
+        model.fit(maxlags=1, solver_kwargs={key: None})
+
+
+@pytest.mark.parametrize(
+    "solver_kwargs, match",
+    [
+        ([("gtol", 1e-8)], "solver_kwargs must be a dict"),
+        # not an option of bfgs, rejected by the optimizer
+        ({"xtol": 1e-8}, "passed to the optimizer that have no effect"),
+    ],
+)
+def test_svar_solver_kwargs_invalid(solver_kwargs, match):
+    model = SVAR(_macro_data(), svar_type="AB", A=_UNIT_LOWER, B=_DIAG)
+    with pytest.raises(TypeError, match=match):
+        model.fit(maxlags=1, solver_kwargs=solver_kwargs)
+
+
 def test_sirf_errband_mc_cumulative():
     _, res, _ = _fit_vars_model("ab")
     # with a single replication both bands are that replication

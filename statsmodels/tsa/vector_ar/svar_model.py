@@ -17,7 +17,7 @@ from numpy.linalg import slogdet
 from statsmodels.tools.numdiff import approx_hess
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import dict_like, string_like
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.vector_ar import util
 from statsmodels.tsa.vector_ar.hypothesis_test_results import ErrorBand
@@ -163,6 +163,7 @@ class SVAR(tsbase.TimeSeriesModel):
         override=False,
         maxiter=500,
         maxfun=None,
+        solver_kwargs=None,
     ):
         """
         Fit the SVAR model and solve for structural parameters
@@ -228,7 +229,10 @@ class SVAR(tsbase.TimeSeriesModel):
             The optimizer that maximizes the log-likelihood of the structural
             parameters, see the method argument of
             statsmodels.base.model.LikelihoodModel.fit. The default is
-            'bfgs'.
+            'bfgs'. The tolerances of 'nm' are absolute (``xtol`` and
+            ``ftol`` are 1e-4 by default), so with small entries in A or B
+            it can stop short of the maximum while reporting convergence.
+            `solver_kwargs` passes such options to the optimizer.
         override : bool, optional
             If True, returns estimates of A and B without checking
             order or rank condition
@@ -251,6 +255,15 @@ class SVAR(tsbase.TimeSeriesModel):
                maxfun was ignored. Passing it issues a FutureWarning, and it
                will be removed after statsmodels 0.18 is released. Use
                maxiter.
+        solver_kwargs : dict, optional
+            Keyword arguments for the optimizer of `solver`, passed to
+            statsmodels.base.model.LikelihoodModel.fit, for example
+            ``{"xtol": 1e-8, "ftol": 1e-8}`` for 'nm' or ``{"gtol": 1e-8}``
+            for 'bfgs'. `fit` sets "start_params" (from `A_guess` and
+            `B_guess`), "method" (`solver`), "maxiter" and "disp", so these
+            keys raise a ValueError.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -260,8 +273,9 @@ class SVAR(tsbase.TimeSeriesModel):
         ------
         ValueError
             If the length of `A_guess` or `B_guess` is not the number of
-            parameters to estimate in A or B, or, unless `override` is True,
-            if the order or rank condition for identification is not met.
+            parameters to estimate in A or B, if `solver_kwargs` contains a
+            key that `fit` sets, or, unless `override` is True, if the order
+            or rank condition for identification is not met.
 
         Notes
         -----
@@ -303,6 +317,16 @@ class SVAR(tsbase.TimeSeriesModel):
                 FutureWarning,
                 stacklevel=2,
             )
+        solver_kwargs = dict_like(solver_kwargs, "solver_kwargs", optional=True) or {}
+        reserved = sorted(
+            {"start_params", "method", "maxiter", "disp"} & set(solver_kwargs)
+        )
+        if reserved:
+            raise ValueError(
+                f"solver_kwargs cannot contain {', '.join(map(repr, reserved))}: "
+                "fit sets start_params (from A_guess and B_guess), method "
+                "(solver), maxiter and disp."
+            )
         lags = maxlags
         if ic is not None:
             selections = VAR(self.endog).select_order(maxlags=maxlags, trend=trend)
@@ -331,6 +355,7 @@ class SVAR(tsbase.TimeSeriesModel):
             override=override,
             maxiter=maxiter,
             maxfun=maxfun,
+            solver_kwargs=solver_kwargs,
         )
 
     def _get_init_params(self, A_guess, B_guess):
@@ -366,6 +391,7 @@ class SVAR(tsbase.TimeSeriesModel):
         lags,
         maxiter,
         maxfun,
+        solver_kwargs,
         trend="c",
         solver="nm",
         override=False,
@@ -390,6 +416,8 @@ class SVAR(tsbase.TimeSeriesModel):
         override : bool, optional
             If True, returns estimates of A and B without checking
             order or rank condition
+        solver_kwargs : dict
+            Keyword arguments for the optimizer.
         """
         k_trend = util.get_trendorder(trend)
         y = self.endog
@@ -422,7 +450,11 @@ class SVAR(tsbase.TimeSeriesModel):
         self.sigma_u = omega
 
         A, B = self._solve_AB(
-            start_params, override=override, solver=solver, maxiter=maxiter
+            start_params,
+            override=override,
+            solver=solver,
+            maxiter=maxiter,
+            solver_kwargs=solver_kwargs,
         )
         A_mask = self.A_mask
         B_mask = self.B_mask
@@ -575,7 +607,9 @@ class SVAR(tsbase.TimeSeriesModel):
             AB_mask = AB_mask.ravel()
         return approx_hess(AB_mask, loglike)
 
-    def _solve_AB(self, start_params, maxiter, override=False, solver="bfgs"):
+    def _solve_AB(
+        self, start_params, maxiter, solver_kwargs, override=False, solver="bfgs"
+    ):
         """
         Solves for MLE estimate of structural parameters
 
@@ -592,6 +626,8 @@ class SVAR(tsbase.TimeSeriesModel):
             Solver to be used. The default is 'bfgs'. Other
             choices are 'nm' (Nelder-Mead), 'newton' (Newton-Raphson), 'cg'
             conjugate, 'ncg' (non-conjugate gradient), and 'powell'.
+        solver_kwargs : dict
+            Keyword arguments for the optimizer.
 
         Returns
         -------
@@ -622,6 +658,7 @@ class SVAR(tsbase.TimeSeriesModel):
             method=solver,
             maxiter=maxiter,
             disp=False,
+            **solver_kwargs,
         )
         # used by sirf_errband_mc to count the fits that did not converge
         self.mle_retvals = mlefit.mle_retvals
