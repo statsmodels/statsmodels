@@ -3086,6 +3086,23 @@ def test_het_goldfeldquandt_empty_second_subsample(kwds):
         smsdia.het_goldfeldquandt(y, x, result_object=False, **kwds)
 
 
+@pytest.mark.parametrize("ndim", [0, 1, 3])
+def test_het_goldfeldquandt_x_not_2d(ndim):
+    # a 1-d x failed with "not enough values to unpack"
+    rng = np.random.default_rng(8446)
+    x = rng.standard_normal(60)
+    y = rng.standard_normal(60)
+    x_bad = {0: x[0], 1: x, 3: x[:, None, None]}[ndim]
+    with pytest.raises(ValueError, match=f"x must be a 2-d array.*has ndim {ndim}"):
+        smsdia.het_goldfeldquandt(y, x_bad, result_object=True)
+    # a single regressor as a column is a regression without a constant
+    res = smsdia.het_goldfeldquandt(y, x[:, None], result_object=True)
+    ssr1 = np.sum((y[:30] - x[:30] * (x[:30] @ y[:30]) / (x[:30] @ x[:30])) ** 2)
+    ssr2 = np.sum((y[30:] - x[30:] * (x[30:] @ y[30:]) / (x[30:] @ x[30:])) ** 2)
+    assert_allclose(res.fval, (ssr2 / 29) / (ssr1 / 29), rtol=1e-12)
+    assert_allclose(res.pval, stats.f.sf(res.fval, 29, 29), rtol=1e-12)
+
+
 @pytest.mark.parametrize("split", [4, 56])
 def test_het_goldfeldquandt_smallest_subsample(split):
     # one residual degree of freedom in one of the subsamples is valid
