@@ -2258,6 +2258,52 @@ def test_simulate_stationary_init_explosive_initial_state(method):
     assert_allclose(np.squeeze(actual), 7 * 1.2 ** np.arange(6) - 5, rtol=1e-12)
 
 
+def test_simulate_stationary_init_explosive_reused_simulator():
+    # A simulator keeps the initialization for which the check of an
+    # explosive stationary initialization passed, so that the repetitions of
+    # a simulation check it once. A change of the parameters or of the
+    # initialization is checked again. With zero initial state variates the
+    # initial state is the zero mean, and with unit state shocks and no
+    # measurement shocks the AR(1) process is x_t = 0.5 x_{t-1} + 1.
+    mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 0, 0))
+    kwargs = {
+        "initial_state": [0.0],
+        "pretransformed_initial_state": False,
+        "state_shocks": np.ones(4),
+        "measurement_shocks": np.zeros(4),
+    }
+    desired = 2 - 2 * 0.5 ** np.arange(4)
+    match = r"modulus 1\.2, outside the unit circle"
+    mod.update([0.5, 1.0])
+    actual, _, simulator = mod.ssm.simulate(4, return_simulator=True, **kwargs)
+    assert_allclose(np.squeeze(actual), desired, rtol=1e-12)
+    for _ in range(2):
+        mod.update([1.2, 1.0])
+        with pytest.raises(np.linalg.LinAlgError, match=match):
+            mod.ssm.simulate(4, simulator=simulator, **kwargs)
+        mod.update([0.5, 1.0])
+        actual = mod.ssm.simulate(4, simulator=simulator, **kwargs)[0]
+        assert_allclose(np.squeeze(actual), desired, rtol=1e-12)
+
+    # The same initial state covariance, -1 / 0.44, as a known initialization
+    # is used as it is (its square root is NaN), and the stationary
+    # initialization of the same transition matrix is checked again
+    mod.update([1.2, 1.0])
+    cov = mod.filter([1.2, 1.0]).filter_results.initial_state_cov
+    mod.ssm.initialize_known(np.zeros(1), cov)
+    actual = mod.ssm.simulate(4, simulator=simulator, **kwargs)[0]
+    assert np.all(np.isnan(actual))
+    mod.ssm.initialize_stationary()
+    with pytest.raises(np.linalg.LinAlgError, match=match):
+        mod.ssm.simulate(4, simulator=simulator, **kwargs)
+
+    # The repetitions of MLEModel.simulate
+    actual = mod.simulate([0.5, 1.0], 4, repetitions=3, **kwargs)
+    assert_allclose(np.squeeze(actual), np.tile(desired[:, None], 3), rtol=1e-12)
+    with pytest.raises(np.linalg.LinAlgError, match=match):
+        mod.simulate([1.2, 1.0], 4, repetitions=3, **kwargs)
+
+
 def test_stationary_init_explosive_varmax_positive_variances():
     # A VAR(1) with eigenvalues 1.1 and 0.5 and strongly negatively
     # correlated shocks: the Lyapunov solution has positive variances

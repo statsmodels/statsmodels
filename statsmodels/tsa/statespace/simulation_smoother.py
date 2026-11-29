@@ -428,6 +428,10 @@ class SimulationSmoothResults:
         self._simulated_measurement_disturbance = None
         self._simulated_state_disturbance = None
 
+        # The initialization for which the check of the stationary
+        # initialization of an explosive transition matrix last passed
+        self._explosive_checked = None
+
     @property
     def simulation_output(self):
         return self._simulation_smoother.simulation_output
@@ -746,11 +750,28 @@ class SimulationSmoothResults:
             and pretransformed_initial_state_variates
             and self.simulation_output == 0
         ):
-            _check_explosive_stationary(
-                self.model.initialization,
-                self.model._statespaces[prefix].initial_state_cov,
-                self.model._representations[prefix]["transition"][..., 0],
-            )
+            self._check_explosive_stationary(prefix)
 
         # Perform simulation smoothing
         self._simulation_smoother.simulate(simulation_output)
+
+    def _check_explosive_stationary(self, prefix):
+        # The check depends only on the blocks of states with stationary
+        # initialization, the initial state covariance and the first
+        # transition matrix. A check that passed is not repeated for the same
+        # ones, which the repetitions of MLEModel.simulate use.
+        initialization = self.model.initialization
+        initial_state_cov = np.asarray(
+            self.model._statespaces[prefix].initial_state_cov
+        )
+        transition = self.model._representations[prefix]["transition"][..., 0]
+        key = (
+            [tuple(index) for index in initialization._stationary_blocks()],
+            initial_state_cov.tobytes(),
+            transition.tobytes(),
+        )
+        if key != self._explosive_checked:
+            _check_explosive_stationary(
+                initialization, initial_state_cov, transition
+            )
+            self._explosive_checked = key
