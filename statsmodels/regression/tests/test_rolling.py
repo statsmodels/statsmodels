@@ -205,6 +205,40 @@ def test_raise(data):
     assert np.any(np.isnan(params[100:]))
 
 
+@pytest.mark.parametrize("crit", ["aic", "bic", "aicc", "hqic"])
+@pytest.mark.parametrize("dk_params", [0, 1])
+@pytest.mark.parametrize("pandas", [False, True])
+def test_info_criteria(crit, dk_params, pandas):
+    # Each window's criterion is that of WLS on the window, and the windows
+    # that are not estimated are nan without a warning. aicc raised a
+    # ValueError, and bic and hqic warned about the log of zero observations.
+    y, x, w = gen_data(60, 2, True, pandas=pandas, weights=True)
+    res = RollingWLS(y, x, window=12, weights=w).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ic = res.info_criteria(crit, dk_params=dk_params)
+    assert isinstance(ic, pd.Series if pandas else np.ndarray)
+    ic = np.asarray(ic)
+    assert np.all(np.isnan(ic[:11]))
+    for i in range(12, 61):
+        wls = WLS(get_sub(y, i, 12), get_sub(x, i, 12), weights=get_sub(w, i, 12))
+        expected = wls.fit().info_criteria(crit, dk_params=dk_params)
+        assert_allclose(ic[i - 1], expected, rtol=1e-10)
+
+
+def test_info_criteria_aicc_without_dof():
+    # aicc is inf when nobs is not larger than the parameters plus one
+    y, x, _ = gen_data(30, 2, True)
+    res = RollingOLS(y, x, window=5).fit()
+    aicc = res.info_criteria("aicc")
+    assert np.all(np.isfinite(aicc[4:]))
+    aicc = res.info_criteria("aicc", dk_params=1)
+    assert np.all(np.isnan(aicc[:4]))
+    expected = WLS(y[:5], x[:5]).fit().info_criteria("aicc", dk_params=1)
+    assert expected == np.inf
+    assert np.all(np.isposinf(aicc[4:]))
+
+
 def test_error():
     y, x, _ = gen_data(250, 2, True)
     with pytest.raises(ValueError, match="reset must be a positive integer"):

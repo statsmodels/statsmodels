@@ -894,9 +894,48 @@ class RollingRegressionResults:
             return self._wrap(call_cached_func(RegressionResults.bic, self))
 
     def info_criteria(self, crit, dk_params=0):
-        return self._wrap(
-            RegressionResults.info_criteria(self, crit, dk_params=dk_params)
-        )
+        """
+        Return an information criterion for each window
+
+        .. versionchanged:: 0.16.0
+
+           "aicc" works; it raised a ValueError. "bic" and "hqic" no longer
+           warn about the windows that are not estimated.
+
+        Parameters
+        ----------
+        crit : {"aic", "bic", "aicc", "hqic"}
+            The information criterion.
+        dk_params : int or float, optional
+            Correction to the number of parameters used in the information
+            criterion. By default, only mean parameters are included, the
+            scale parameter is not included in the parameter count.
+            Use ``dk_params=1`` to include scale in the parameter count.
+
+        Returns
+        -------
+        ndarray or Series
+            The criterion of each window, computed as in
+            ``RegressionResults.info_criteria``, and nan for the windows that
+            are not estimated. "aicc" is inf for windows whose number of
+            observations is not larger than the number of parameters plus
+            one. A Series if the model was created using pandas inputs.
+        """
+        crit = string_like(crit, "crit", options=("aic", "bic", "aicc", "hqic"))
+        if crit == "aicc":
+            k_params = self.df_model + self.k_constant + dk_params
+            dof_eff = self._nobs - k_params - 1.0
+            with np.errstate(divide="ignore", invalid="ignore"):
+                value = -2.0 * self._llf + 2.0 * k_params * self._nobs / dof_eff
+            # inf without positive degrees of freedom, as eval_measures.aicc
+            value = np.where(dof_eff > 0, value, np.inf)
+            value[np.isnan(self._llf)] = np.nan
+            return self._wrap(value)
+        # log(nobs) of the windows that are not estimated, where nobs is 0
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return self._wrap(
+                RegressionResults.info_criteria(self, crit, dk_params=dk_params)
+            )
 
     @cache_readonly
     def params(self):
