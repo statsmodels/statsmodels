@@ -103,7 +103,13 @@ def sign_test(samp, mu0=0):
     Parameters
     ----------
     samp : array_like
-        1d array. The sample for which you want to perform the sign test.
+        1d array. The sample for which you want to perform the sign test. A
+        2d array with a single column is used as a 1d array.
+
+        .. versionchanged:: 0.16.0
+
+           2d data with more than one column raises ValueError instead of
+           pooling all values into one sample.
     mu0 : float, optional
         The median under the null hypothesis. mu0 is 0 by default. Setting
         it to the sample median is not useful for data without ties, because
@@ -120,8 +126,9 @@ def sign_test(samp, mu0=0):
     Raises
     ------
     ValueError
-        If no observation differs from `mu0`. All values are then discarded
-        as ties and the test is not defined.
+        If `samp` has more than one column or more than 2 dimensions, or if
+        no observation differs from `mu0`. All values are then discarded as
+        ties and the test is not defined.
 
     See Also
     --------
@@ -142,6 +149,13 @@ def sign_test(samp, mu0=0):
     equals N(+) + N(-).
     """
     samp = np.asarray(samp)
+    if samp.ndim == 2 and samp.shape[1] == 1:
+        samp = samp[:, 0]
+    elif samp.ndim > 1:
+        raise ValueError(
+            "samp must be 1d or a 2d array with a single column, but has shape "
+            f"{samp.shape}. The sign test does not pool several samples."
+        )
     pos = np.sum(samp > mu0)
     neg = np.sum(samp < mu0)
     if pos + neg == 0:

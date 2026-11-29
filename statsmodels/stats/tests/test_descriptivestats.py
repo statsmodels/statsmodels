@@ -47,6 +47,20 @@ def test_sign_test_no_observation_differs_from_mu0():
         sign_test([], mu0=0.0)
 
 
+def test_sign_test_2d():
+    x = [7.8, 6.6, 6.5, 7.4, 7.3, 7.0, 6.4, 7.1, 6.7, 7.6, 6.8]
+    # a single column is the sample, as in test_sign_test (R's SIGN.test)
+    for samp in [np.array(x)[:, None], pd.DataFrame({"x": x})]:
+        M, p = sign_test(samp, mu0=6.5)
+        assert_equal(M, 4)
+        assert_almost_equal(p, 0.02148, 5)
+    # several columns were pooled into one sample
+    x2 = np.column_stack([x, x[::-1]])
+    for samp in [x2, x2.T, x2[:, :, None], x2[:, None, :]]:
+        with pytest.raises(ValueError, match="samp must be 1d or a 2d array"):
+            sign_test(samp, mu0=6.5)
+
+
 def test_sign_test():
     x = [7.8, 6.6, 6.5, 7.4, 7.3, 7.0, 6.4, 7.1, 6.7, 7.6, 6.8]
     M, p = sign_test(x, mu0=6.5)
