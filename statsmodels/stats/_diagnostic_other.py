@@ -239,6 +239,13 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     ----------
     result : GLMResults instance
         results instance with the constrained model
+        Models with ``freq_weights`` or ``var_weights`` are not supported.
+
+        .. versionchanged:: 0.16.0
+
+           A model with ``freq_weights`` or ``var_weights`` raises
+           NotImplementedError. The weights were ignored, so that the
+           statistics were wrong.
     exog_extra : array_like or None
         additional exogenous variables for variable addition test
         This can be set to None if mean_deriv is provided.
@@ -280,6 +287,12 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
 
     mod = result.model
     nobs = mod.endog.shape[0]
+    # the auxiliary regressions do not use the weights
+    for weights in ["freq_weights", "var_weights"]:
+        if getattr(mod, f"_has_{weights}", False):
+            raise NotImplementedError(
+                f"lm_test_glm does not support models with {weights}."
+            )
 
     # mean_func = mod.family.link.inverse
     dlinkinv = mod.family.link.inverse_deriv

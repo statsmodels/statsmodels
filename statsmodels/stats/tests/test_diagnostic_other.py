@@ -609,6 +609,18 @@ class TestLMTestGLM:
         with pytest.raises(ValueError, match="either exog_extra or mean_deriv"):
             diao.lm_test_glm(self.results["glm-poisson"], None)
 
+    @pytest.mark.parametrize("weights", ["freq_weights", "var_weights"])
+    def test_weights_raise(self, weights):
+        # The auxiliary regressions ignored the weights, e.g. frequency weights
+        # gave other statistics than the data with each observation repeated
+        # as often as its weight.
+        model = self.results["glm-poisson"].model
+        w = np.random.default_rng(80531).integers(1, 4, model.endog.shape[0])
+        kwds = {weights: w}
+        res = GLM(model.endog, model.exog, family=families.Poisson(), **kwds).fit()
+        with pytest.raises(NotImplementedError, match=f"models with {weights}"):
+            diao.lm_test_glm(res, self.exog_extra)
+
     def test_summary(self):
         # nothing independent exists for the text, the rows show the attributes
         tres = diao.lm_test_glm(self.results["glm-poisson"], self.exog_extra)
