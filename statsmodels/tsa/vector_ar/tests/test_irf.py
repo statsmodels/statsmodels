@@ -19,8 +19,10 @@ import pytest
 from scipy import linalg, stats
 
 from statsmodels.datasets import macrodata
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.vector_ar.hypothesis_test_results import ErrorBand
-from statsmodels.tsa.vector_ar.svar_model import SVAR
+from statsmodels.tsa.vector_ar.svar_model import SVAR, SVARResults
 from statsmodels.tsa.vector_ar.var_model import VAR
 
 PERIODS = 4
@@ -320,6 +322,87 @@ def test_err_band_sz2_sz3_component(macro_res, method, orth):
     assert_allclose(band.lower[0], irfs[0], rtol=1e-12)
     assert_allclose(band.upper[0], irfs[0], rtol=1e-12)
     assert np.all(band.lower <= band.upper)
+
+
+# With 16 replications and signif=0.05, round(signif / 2 * repl) is 0: the
+# lower band was the largest replication (index -1), as the upper band, and is
+# the smallest. With signif=0.25 the bands are the 2nd and the 14th smallest
+# of the 16 replications, as before.
+FEW_REPL = 16
+FEW_REPL_CASES = pytest.mark.parametrize(
+    "signif, lo, hi", [(0.05, 0, 15), (0.25, 1, 13)], ids=["few", "enough"]
+)
+
+
+@FEW_REPL_CASES
+@pytest.mark.parametrize("cum", [False, True])
+def test_irf_errband_mc_few_replications(macro_res, cum, signif, lo, hi):
+    seed = 2468
+    band = macro_res.irf_errband_mc(
+        repl=FEW_REPL,
+        steps=PERIODS,
+        signif=signif,
+        rng=np.random.default_rng(seed),
+        cum=cum,
+    )
+    sims = macro_res.irf_resim(
+        repl=FEW_REPL, steps=PERIODS, rng=np.random.default_rng(seed), cum=cum
+    )
+    srt = np.sort(sims, axis=0)
+    assert_allclose(band.lower, srt[lo], rtol=1e-12)
+    assert_allclose(band.upper, srt[hi], rtol=1e-12)
+
+
+@FEW_REPL_CASES
+def test_sirf_errband_mc_few_replications(macro_svar_res, monkeypatch, signif, lo, hi):
+    # The structural responses of the SVARs fitted to the replications
+    sims = []
+    svar_ma_rep = SVARResults.svar_ma_rep
+
+    def recording_svar_ma_rep(self, *args, **kwargs):
+        sims.append(svar_ma_rep(self, *args, **kwargs))
+        return sims[-1]
+
+    monkeypatch.setattr(SVARResults, "svar_ma_rep", recording_svar_ma_rep)
+    # the ML fits of the replications may not converge, depending on the platform
+    with warns_or_none(ConvergenceWarning, match="Maximum Likelihood optim"):
+        band = macro_svar_res.sirf_errband_mc(
+            repl=FEW_REPL,
+            steps=PERIODS,
+            signif=signif,
+            rng=np.random.default_rng(1357),
+            burn=10,
+        )
+    assert len(sims) == FEW_REPL
+    srt = np.sort(np.array(sims), axis=0)
+    assert_allclose(band.lower, srt[lo], rtol=1e-12)
+    assert_allclose(band.upper, srt[hi], rtol=1e-12)
+
+
+@FEW_REPL_CASES
+@pytest.mark.parametrize("method", ["err_band_sz2", "err_band_sz3"])
+def test_err_band_sz2_sz3_few_replications(macro_res, method, signif, lo, hi):
+    # In each period after the impact, the simulated values c of a response
+    # are all multiplied by one element w of an eigenvector (see Notes), so
+    # that the band minus the response is w times the lo-th and the hi-th
+    # smallest c if w > 0, and w times the lo-th and the hi-th largest c if
+    # w < 0
+    seed = 9753
+    irf = macro_res.irf(PERIODS)
+    band = getattr(irf, method)(
+        repl=FEW_REPL, signif=signif, rng=np.random.default_rng(seed)
+    )
+    sims = macro_res.irf_resim(
+        repl=FEW_REPL, steps=PERIODS, rng=np.random.default_rng(seed)
+    )
+    srt = np.sort(sims[:, 1:], axis=0)
+    low = band.lower[1:] - irf.irfs[1:]
+    upp = band.upper[1:] - irf.irfs[1:]
+    positive = low * srt[hi] - upp * srt[lo]
+    negative = low * srt[-1 - hi] - upp * srt[-1 - lo]
+    scale = (np.abs(low) + np.abs(upp)) * np.abs(srt).max(0)
+    assert np.all(np.minimum(np.abs(positive), np.abs(negative)) <= 1e-10 * scale)
+    assert np.all(upp > low)
 
 
 @pytest.mark.parametrize(

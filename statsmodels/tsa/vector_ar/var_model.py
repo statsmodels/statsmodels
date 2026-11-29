@@ -2212,7 +2212,16 @@ class VARResults(VARProcess):
             is False.
         repl : int, optional
             number of Monte Carlo replications to perform. The default is
-            1000.
+            1000. If ``round(signif / 2 * repl)`` is 0, the lower band is the
+            smallest of the simulated values. For ``signif=0.05`` this is the
+            case for 20 or fewer replications, and the band is then the range
+            of the simulated values.
+
+            .. versionchanged:: 0.16.0
+
+               The lower band of so few replications was the largest of the
+               simulated values, so that for ``signif=0.05`` the band had
+               zero width.
         steps : int, optional
             number of impulse response periods. The default is 10.
         signif : float, optional
@@ -2253,8 +2262,9 @@ class VARResults(VARProcess):
         )
 
         ma_sort = np.sort(ma_coll, axis=0)  # sort to get quantiles
-        # python 2: round returns float
-        low_idx = int(round(signif / 2 * repl) - 1)
+        # With few replications, round(signif / 2 * repl) is 0 and the lower
+        # band is the smallest value (-1 would select the largest)
+        low_idx = max(int(round(signif / 2 * repl) - 1), 0)
         upp_idx = int(round((1 - signif / 2) * repl) - 1)
         lower = ma_sort[low_idx, :, :, :]
         upper = ma_sort[upp_idx, :, :, :]

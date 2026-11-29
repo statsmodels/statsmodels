@@ -768,7 +768,17 @@ class IRAnalysis(BaseIRAnalysis):
         svar : bool, optional
             Use structural IRFs. The default is False.
         repl : int, optional
-            Number of MC replications. The default is 1000.
+            Number of MC replications. The default is 1000. If
+            ``round(signif / 2 * repl)`` is 0, the lower band uses the
+            smallest of the `repl` values (see Notes). For ``signif=0.05``
+            this is the case for 20 or fewer replications, and the band is
+            then the range of the values.
+
+            .. versionchanged:: 0.16.0
+
+               The lower band of so few replications used the largest of
+               the values, so that for ``signif=0.05`` the band had zero
+               width.
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
@@ -819,7 +829,7 @@ class IRAnalysis(BaseIRAnalysis):
         of ``W``, not the ``k``-th eigenvector (its ``k``-th column),
         multiplies each simulated response elementwise,
         ``g = W[k, :] * c``. In each period, ``lower`` and ``upper`` are the
-        point estimate plus the ``round(signif / 2 * repl)``-th and the
+        point estimate plus the ``max(round(signif / 2 * repl), 1)``-th and the
         ``round((1 - signif / 2) * repl)``-th smallest of the `repl` values
         of ``g``; in period 0 both equal the point estimate.
 
@@ -861,7 +871,12 @@ class IRAnalysis(BaseIRAnalysis):
                     gamma[p, 1:, i, j] = W[i, j, k[i, j], :] * irf_resim[p, 1:, i, j]
 
         gamma_sort = np.sort(gamma, axis=0)  # sort to get quantiles
-        indx = round(signif / 2 * repl) - 1, round((1 - signif / 2) * repl) - 1
+        # With few replications, round(signif / 2 * repl) is 0 and the lower
+        # band is the smallest value (-1 would select the largest)
+        indx = (
+            max(round(signif / 2 * repl) - 1, 0),
+            round((1 - signif / 2) * repl) - 1,
+        )
 
         lower = np.copy(irfs)
         upper = np.copy(irfs)
@@ -894,7 +909,17 @@ class IRAnalysis(BaseIRAnalysis):
         svar : bool, optional
             Use structural IRFs. The default is False.
         repl : int, optional
-            Number of MC replications. The default is 1000.
+            Number of MC replications. The default is 1000. If
+            ``round(signif / 2 * repl)`` is 0, the lower band uses the
+            smallest of the `repl` values (see Notes). For ``signif=0.05``
+            this is the case for 20 or fewer replications, and the band is
+            then the range of the values.
+
+            .. versionchanged:: 0.16.0
+
+               The lower band of so few replications used the largest of
+               the values, so that for ``signif=0.05`` the band had zero
+               width.
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
@@ -952,7 +977,7 @@ class IRAnalysis(BaseIRAnalysis):
         variable i elementwise,
         ``g = W[k, i * periods:(i + 1) * periods] * c``. In each period,
         ``lower`` and ``upper`` are the point estimate plus the
-        ``round(signif / 2 * repl)``-th and the
+        ``max(round(signif / 2 * repl), 1)``-th and the
         ``round((1 - signif / 2) * repl)``-th smallest of the `repl` values
         of ``g``; in period 0 both equal the point estimate. As for
         ``err_band_sz2``, the simulated responses are not centered and are
@@ -1011,7 +1036,12 @@ class IRAnalysis(BaseIRAnalysis):
                         )
 
         gamma_sort = np.sort(gamma, axis=0)  # sort to get quantiles
-        indx = round(signif / 2 * repl) - 1, round((1 - signif / 2) * repl) - 1
+        # With few replications, round(signif / 2 * repl) is 0 and the lower
+        # band is the smallest value (-1 would select the largest)
+        indx = (
+            max(round(signif / 2 * repl) - 1, 0),
+            round((1 - signif / 2) * repl) - 1,
+        )
 
         lower = np.copy(irfs)
         upper = np.copy(irfs)
