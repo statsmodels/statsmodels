@@ -4075,8 +4075,9 @@ def test_em_nan_variance_raises():
         # The EM iteration after the variance of regime 0 became zero raised
         # LinAlgError("SVD did not converge")
         [0.4522, 0.9084, 1.1283, 1.8664, 1.0751],
-        # The last EM iteration gave a variance of zero, and the fit returned
-        # NaN for the log-likelihood
+        # The last EM iteration gives a variance of zero, so the fit returned
+        # NaN for the log-likelihood (with the EM steps before #11066 an
+        # earlier EM iteration raised LinAlgError, as for the first case)
         [
             -4.902361486979078,
             -3.9713169719899586,
