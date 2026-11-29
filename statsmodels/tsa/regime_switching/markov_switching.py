@@ -1336,8 +1336,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             .. versionchanged:: 0.16.0
 
                Before, a later step raised another error, such as a
-               ``LinAlgError`` from the next EM iteration, or the fit
-               returned a log-likelihood of NaN.
+               ``LinAlgError`` from the next EM iteration.
         """
 
         if start_params is None:
