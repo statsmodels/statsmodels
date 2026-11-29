@@ -665,7 +665,20 @@ class IRAnalysis(BaseIRAnalysis):
         svar : bool, optional
             Use structural IRFs. The default is False.
         repl : int, optional
-            Number of MC replications. The default is 1000.
+            Number of MC replications. The default is 1000. It should be at
+            least `periods`, the length of the simulated responses after the
+            impact period (see Notes): with fewer replications, their
+            covariance matrix has a repeated zero eigenvalue, whose
+            eigenvectors are not determined. The band uses the eigenvector
+            of the largest eigenvalue, which is determined, unless
+            `component` selects one of the zero eigenvalues.
+
+            .. versionchanged:: 0.16.0
+
+               A `repl` below `periods` is deprecated and issues a
+               ``FutureWarning``. It will raise a ``ValueError`` after
+               statsmodels 0.18 is released, as in ``err_band_sz2`` and
+               ``err_band_sz3``.
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
@@ -724,7 +737,16 @@ class IRAnalysis(BaseIRAnalysis):
         Sims, Christopher A., and Tao Zha. 1999. "Error Bands for Impulse
         Response". Econometrica 67: 1113-1155.
         """
-
+        if repl < self.periods:
+            warnings.warn(
+                f"repl below periods = {self.periods} is deprecated and will raise "
+                "a ValueError after statsmodels 0.18 is released, as in "
+                "err_band_sz2: the covariance matrix of the simulated responses "
+                "then has a repeated zero eigenvalue, whose eigenvectors are not "
+                "determined.",
+                FutureWarning,
+                stacklevel=3,
+            )
         model = self.model
         periods = self.periods
         irfs = self._choose_irfs(orth, svar)
