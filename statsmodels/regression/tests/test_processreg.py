@@ -308,6 +308,32 @@ def test_pandas_inputs(noise):
     assert names[-1] == ("no1" if noise else "sm1")
 
 
+@pytest.mark.parametrize("noise", [False, True])
+@pytest.mark.parametrize("const", [False, True])
+def test_degrees_of_freedom(const, noise):
+    # With a constant in exog, fit warned "df_resid differs from nobs -
+    # k_params" and left the model with df_resid = nobs - k_params + 1
+    rng = np.random.default_rng(20261129)
+    y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(50, model1, noise, rng=rng)
+    nobs = y.shape[0]
+    if const:
+        x_mean = np.column_stack([np.ones(nobs), x_mean])
+    mod = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups)
+    k_params = x_mean.shape[1] + x_sc.shape[1] + x_sm.shape[1]
+    if noise:
+        k_params += x_no.shape[1]
+    assert mod.k_constant == int(const)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="df_", category=UserWarning)
+        # Only the optimizer's convergence is not checked here
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = mod.fit(method="bfgs", maxiter=50)
+    assert_equal(res.params.shape[0], k_params)
+    assert_allclose(mod.df_resid, nobs - k_params, rtol=1e-12)
+    assert_allclose(res.df_resid, nobs - k_params, rtol=1e-12)
+    assert_allclose(res.df_model, k_params - int(const), rtol=1e-12)
+
+
 def test_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
     rs = np.random.RandomState(8234)
