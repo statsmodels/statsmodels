@@ -3724,10 +3724,10 @@ class RegressionResults(base.LikelihoodModelResults):
             wstr = wstr % condno
             etext.append(wstr)
 
-        if etext:
-            etext = [f"[{i + 1}] {text}" for i, text in enumerate(etext)]
-            etext.insert(0, "Notes:")
-            smry.add_extra_txt(etext)
+        # etext always holds the covariance description
+        etext = [f"[{i + 1}] {text}" for i, text in enumerate(etext)]
+        etext.insert(0, "Notes:")
+        smry.add_extra_txt(etext)
 
         return smry
 
@@ -3835,9 +3835,9 @@ class RegressionResults(base.LikelihoodModelResults):
             )
             etext.append(warn)
 
-        if etext:
-            etext = [f"[{i + 1}] {text}" for i, text in enumerate(etext)]
-            etext.insert(0, "Notes:")
+        # etext always holds the covariance description
+        etext = [f"[{i + 1}] {text}" for i, text in enumerate(etext)]
+        etext.insert(0, "Notes:")
 
         for line in etext:
             smry.add_text(line)
