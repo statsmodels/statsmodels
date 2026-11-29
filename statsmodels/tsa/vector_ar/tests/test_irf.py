@@ -13,6 +13,9 @@ Reference values come from
   analytical derivatives used by the code.
 """
 
+import re
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
@@ -415,8 +418,79 @@ def test_err_band_sz2_sz3_few_replications(macro_res, method, signif, lo, hi):
 )
 def test_err_band_component_wrong_shape(macro_res, method, component, match):
     irf = macro_res.irf(PERIODS)
+    # err_band_sz3 needs at least neqs * periods = 12 replications
     with pytest.raises(ValueError, match=match):
-        getattr(irf, method)(repl=10, rng=np.random.default_rng(0), component=component)
+        getattr(irf, method)(repl=12, rng=np.random.default_rng(0), component=component)
+
+
+# The name and the value of the length of the simulated vectors whose covariance
+# matrix a Sims-Zha method decomposes: the response of one variable to a shock
+# after the impact period for sz2, the responses of all variables to a shock
+# stacked for sz3
+SZ_N_VALUES = {"sz2": ("periods", PERIODS), "sz3": ("neqs * periods", 3 * PERIODS)}
+
+
+@pytest.mark.parametrize("kind", list(SZ_N_VALUES))
+@pytest.mark.parametrize("one_fewer", [True, False], ids=["one_fewer", "two"])
+@pytest.mark.parametrize("svar", [False, True])
+def test_err_band_sz_too_few_replications(
+    macro_res, macro_svar_res, kind, one_fewer, svar
+):
+    # The covariance of repl simulated vectors of length n has rank repl - 1 at
+    # most, so for repl < n it has a repeated zero eigenvalue, whose eigenvectors
+    # are not determined. The bands used elements of them, and complex ones were
+    # cast to real numbers with a ComplexWarning. The check precedes the
+    # simulation.
+    name, n_values = SZ_N_VALUES[kind]
+    repl = n_values - 1 if one_fewer else 2
+    irf = (macro_svar_res if svar else macro_res).irf(PERIODS)
+    rng = np.random.default_rng(0)
+    state = rng.bit_generator.state
+    match = re.escape(f"repl must be at least {name} = {n_values}:")
+    with pytest.raises(ValueError, match=match):
+        getattr(irf, f"err_band_{kind}")(svar=svar, repl=repl, rng=rng)
+    assert rng.bit_generator.state == state
+
+
+@pytest.mark.parametrize("kind", list(SZ_N_VALUES))
+@pytest.mark.parametrize("svar", [False, True])
+def test_plot_sz_too_few_replications(macro_res, macro_svar_res, kind, svar):
+    name, n_values = SZ_N_VALUES[kind]
+    irf = (macro_svar_res if svar else macro_res).irf(PERIODS)
+    match = re.escape(f"repl must be at least {name} = {n_values}:")
+    with pytest.raises(ValueError, match=match):
+        irf.plot(stderr_type=kind, repl=n_values - 1, rng=np.random.default_rng(0))
+
+
+@pytest.mark.parametrize("kind", list(SZ_N_VALUES))
+def test_err_band_sz_fewest_replications(macro_res, kind):
+    # With repl = n the covariance of the simulated vectors of length n has one
+    # zero eigenvalue, and its eigenvalues are distinct for this seed, so that
+    # its eigenvectors are real and determined (up to their signs)
+    repl, seed = SZ_N_VALUES[kind][1], 2024
+    irf = macro_res.irf(PERIODS)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", np.exceptions.ComplexWarning)
+        band = getattr(irf, f"err_band_{kind}")(
+            repl=repl, rng=np.random.default_rng(seed)
+        )
+    sims = macro_res.irf_resim(
+        repl=repl, steps=PERIODS, rng=np.random.default_rng(seed)
+    )
+    # In each period after the impact, the band minus the response is w times
+    # the smallest and the largest simulated value c if the weight w is
+    # positive, and w times the largest and the smallest c if it is negative
+    # (signif=0.05: the smallest and the largest of the repl values)
+    srt = np.sort(sims[:, 1:], axis=0)
+    low = band.lower[1:] - irf.irfs[1:]
+    upp = band.upper[1:] - irf.irfs[1:]
+    positive = low * srt[-1] - upp * srt[0]
+    negative = low * srt[0] - upp * srt[-1]
+    scale = (np.abs(low) + np.abs(upp)) * np.abs(srt).max(0)
+    assert np.all(np.minimum(np.abs(positive), np.abs(negative)) <= 1e-10 * scale)
+    assert np.all(upp > low)
+    assert_allclose(band.lower[0], irf.irfs[0], rtol=1e-12)
+    assert_allclose(band.upper[0], irf.irfs[0], rtol=1e-12)
 
 
 def _ax_lines(ax):
