@@ -878,7 +878,6 @@ def test_plot_cum_effects_svar(macro_svar_res, close_figures, stderr_type):
             band = macro_svar_res.sirf_errband_mc(
                 steps=PERIODS, rng=np.random.default_rng(5), cum=True, **kwargs
             )
-    assert fig._suptitle.get_text() == "Cumulative responses (structural)"
     for i in range(3):
         for j in range(3):
             lines = _ax_lines(fig.axes[3 * i + j])
@@ -897,6 +896,7 @@ def test_plot_cum_effects_svar(macro_svar_res, close_figures, stderr_type):
                 h0 = 1 if i < j else 0
                 assert np.all(band.lower[h0:, i, j] < cum[h0:, i, j])
                 assert np.all(cum[h0:, i, j] < band.upper[h0:, i, j])
+    assert fig._suptitle.get_text() == "Cumulative responses (structural)"
 
 
 _SVAR_COV_METHODS = [
@@ -916,14 +916,16 @@ def test_svar_true_requires_svar_results(macro_res, method):
         getattr(irf, method)(svar=True)
 
 
-@pytest.mark.parametrize("svar", [False, True])
+@pytest.mark.parametrize(
+    "kwargs", [{"orth": True}, {"orth": True, "svar": True}], ids=["orth", "both"]
+)
 @pytest.mark.parametrize("method", _SVAR_COV_METHODS)
-def test_svar_orth_raises(macro_svar_res, method, svar):
+def test_svar_orth_raises(macro_svar_res, method, kwargs):
     # SVAR results have no orthogonalized responses; the covariances were
     # computed as for a Cholesky factor of sigma_u with P = inv(A) @ B
     irf = macro_svar_res.irf(PERIODS)
     with pytest.raises(ValueError, match="For SVAR system, set orth=False"):
-        getattr(irf, method)(orth=True, svar=svar)
+        getattr(irf, method)(**kwargs)
 
 
 def test_plot_cum_effects_svar_orth_raises(macro_svar_res):

@@ -395,16 +395,44 @@ def test_vars_cov_ab(name):
     assert_allclose(res.cov_ab, expected, rtol=1e-7, atol=atol)
 
 
-@pytest.mark.parametrize("name", ["a", "b", "ab"])
+def _fit_ab_correlated():
+    # A just-identified AB model whose estimates of A and B are correlated (by
+    # up to 0.39). inv(A) B is lower triangular, so the estimate follows from
+    # the Cholesky factor of sigma_u; newton is started 1% away from it.
+    a = np.array([[1, 0, 0], ["E", 1, 0], [0, "E", 1]], dtype="U")
+    b = np.array([["E", 0, 0], [0, "E", 0], ["E", 0, "E"]], dtype="U")
+    model = SVAR(_macro_data(), "AB", A=a, B=b)
+    chol = np.linalg.cholesky(VAR(_macro_data()).fit(3).sigma_u)
+    a_hat = np.eye(3)
+    a_hat[1, 0] = -chol[1, 0] / chol[0, 0]
+    a_hat[2, 1] = -chol[2, 1] / chol[1, 1]
+    b_hat = a_hat @ chol
+    res = model.fit(
+        maxlags=3,
+        solver="newton",
+        A_guess=1.01 * a_hat[model.A_mask],
+        B_guess=1.01 * b_hat[model.B_mask],
+    )
+    return model, res
+
+
+@pytest.mark.parametrize("name", ["a", "b", "ab", "ab_correlated"])
 def test_cov_ab_inverse_hessian(name):
     # For a just-identified model the information matrix at the estimates is
     # the negative Hessian of the log-likelihood
-    model, res, _ = _fit_vars_model(name)
+    if name == "ab_correlated":
+        model, res = _fit_ab_correlated()
+    else:
+        model, res, _ = _fit_vars_model(name)
     cov = np.linalg.inv(-model.hessian(_theta(model, res.A, res.B)))
-    # numerical second derivatives (6e-5 relative here); atol for the entries
-    # that are zero in exact arithmetic
-    atol = 1e-4 * np.max(np.abs(res.cov_ab))
-    assert_allclose(res.cov_ab, cov, rtol=1e-3, atol=atol)
+    # numerical second derivatives (6e-5 relative here), compared as standard
+    # errors and correlations, since the entries of A and B differ in scale;
+    # atol: correlations are between -1 and 1, and some are zero
+    se = np.sqrt(np.diag(res.cov_ab))
+    se_hess = np.sqrt(np.diag(cov))
+    assert_allclose(se, se_hess, rtol=1e-3)
+    corr = res.cov_ab / np.outer(se, se)
+    assert_allclose(corr, cov / np.outer(se_hess, se_hess), rtol=1e-3, atol=1e-3)
 
 
 @pytest.mark.parametrize("name", list(VARS_MODELS))
