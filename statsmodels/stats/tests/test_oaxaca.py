@@ -238,6 +238,38 @@ class TestOaxacaPandasNoConstPassed:
         np.testing.assert_almost_equal(unexp, stata_results_pooled[2], 3)
 
 
+@pytest.mark.parametrize(
+    "n_boot, conf, low, high", [(50, 0.9, 5, 45), (20, 0.99, 0, 20)]
+)
+def test_variance_trimming_rounds(n_boot, conf, low, high):
+    # The bootstrap standard errors are the standard deviations (ddof=0) of
+    # the sorted replications low to high - 1, with low = round(n (1 - conf))
+    # and high = round(n conf). Truncation gave low = 4 for n=50, conf=0.9
+    # (50 * (1 - 0.9) is 4.999999999999999), and high = 19 for n=20,
+    # conf=0.99. The replications are recomputed from the same draws of the
+    # Generator: the rows are resampled with rng.integers(0, nobs, nobs) and
+    # each group (homeowners first, the group with the larger mean) is fitted
+    # by least squares.
+    seed = 2911
+    model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(seed))
+    res = model.three_fold(std=True, n=n_boot, conf=conf)
+
+    rng = np.random.default_rng(seed)
+    nobs = len(endog)
+    reps = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, nobs, size=nobs)
+        y, x = endog[idx], exog[idx]
+        owner = x[:, 3] == 1
+        x1, x2 = np.delete(x[owner], 3, axis=1), np.delete(x[~owner], 3, axis=1)
+        b1 = np.linalg.lstsq(x1, y[owner], rcond=None)[0]
+        b2 = np.linalg.lstsq(x2, y[~owner], rcond=None)[0]
+        m1, m2 = x1.mean(0), x2.mean(0)
+        reps.append([(m1 - m2) @ b2, m2 @ (b1 - b2), (m1 - m2) @ (b1 - b2)])
+    reps = np.sort(np.asarray(reps), axis=0)
+    np.testing.assert_allclose(res.std, reps[low:high].std(0), rtol=1e-8)
+
+
 class TestOaxacaPandasNoSwapNoConstPassed:
     @classmethod
     def setup_class(cls):

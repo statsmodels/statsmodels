@@ -249,7 +249,18 @@ class OaxacaBlinder:
             The confidence level used when trimming the bootstrap
             distribution before computing the standard deviation. This
             defaults to 0.99, but is overridden by ``self.submitted_conf``
-            when it is not None.
+            when it is not None. The standard deviation is that of the
+            sorted replications ``round(n * (1 - conf))`` to
+            ``round(n * conf) - 1`` (counting from 0).
+
+            .. versionchanged:: 0.16.0
+
+                The bounds are rounded. They were truncated, which depends
+                on rounding errors (``n * (1 - conf)`` is
+                499.9999999999999 for ``n=5000`` and ``conf=0.9``, which
+                dropped 499 replications at the lower end and 500 at the
+                upper end) and dropped one replication at the upper end
+                and none at the lower end for ``n=20`` and ``conf=0.99``.
 
         Returns
         -------
@@ -365,7 +376,7 @@ class OaxacaBlinder:
                 unexp_eff_list.append(unexplained)
                 exp_eff_list.append(explained)
 
-        high, low = int(n * conf), int(n * (1 - conf))
+        high, low = round(n * conf), round(n * (1 - conf))
         if decomp_type == 3:
             return [
                 np.std(np.sort(endow_eff_list)[low:high]),
