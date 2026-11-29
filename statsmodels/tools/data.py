@@ -68,12 +68,15 @@ def interpret_data(data, colnames=None, rownames=None):
 
     Parameters
     ----------
-    data : array_like
-        Data to convert.
-    colnames : sequence or None, optional
-        Column names. May be part of the data structure.
-    rownames : sequence or None, optional
-        Row names. May be part of the data structure.
+    data : ndarray or DataFrame
+        Data to convert, 2-dimensional. The rows of a DataFrame that
+        contain missing values are dropped.
+    colnames : sequence, optional
+        Column names of an ndarray. The default is ``Y_0``, ``Y_1``, ....
+        Ignored if `data` is a DataFrame, whose columns are used.
+    rownames : sequence, optional
+        Row names of an ndarray. Ignored if `data` is a DataFrame, whose
+        index is used.
 
     Returns
     -------
@@ -81,8 +84,9 @@ def interpret_data(data, colnames=None, rownames=None):
         Converted, homogeneous data values.
     colnames : list
         Column names.
-    rownames : sequence or None
-        Row names, if available.
+    rownames : Index, sequence or None
+        The index of the rows that are kept if `data` is a DataFrame,
+        otherwise `rownames`.
 
     """
     if isinstance(data, np.ndarray):
