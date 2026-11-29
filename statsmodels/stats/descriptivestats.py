@@ -285,10 +285,18 @@ class Description:
     * "median" - The median of the data.
     * "percentiles" - The percentiles. Values included depend on the input value of
       ``percentiles``.
-    * "distinct" - The number of distinct categories in a categorical.
+    * "distinct" - The number of distinct categories in a categorical. Unused
+      categories, which have no observations, are not counted.
     * "top" - The most common categories. Labeled top_n for n in 1, 2, ..., ``ntop``.
+      Unused categories are not listed.
     * "freq" - The frequency of the common categories. Labeled freq_n for n in 1,
       2, ..., ``ntop``.
+
+    .. versionchanged:: 0.16.0
+
+       "distinct", "top" and "freq" ignore unused categories, which were
+       counted as distinct and listed among the top categories with a
+       frequency of 0.
     """
 
     _int_fmt = ("nobs", "missing", "distinct")
@@ -537,7 +545,11 @@ class Description:
         df = self._data.loc[:, list(self._is_cat_like)]
         k = df.shape[1]
         cols = df.columns
-        vc = {col: df[col].value_counts(normalize=True) for col in df}
+        vc = {}
+        for col in df:
+            counts = df[col].value_counts(normalize=True)
+            # unused categories have a count of 0 (nan if all are missing)
+            vc[col] = counts[counts > 0]
         distinct = pd.Series({col: vc[col].shape[0] for col in vc}, dtype=np.int64)
         top = {}
         freq = {}

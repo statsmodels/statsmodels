@@ -503,6 +503,31 @@ def test_empty_columns(df):
     assert dropped.shape[0] == 2
 
 
+def test_description_unused_categories():
+    # Unused categories were counted as distinct and listed among the top
+    # categories with a frequency of 0 (nan if every value is missing)
+    data = pd.DataFrame(
+        {
+            "x": pd.Categorical(list("babcab"), categories=list("dcba")),
+            "y": pd.Categorical([None] * 6, categories=["a"]),
+        }
+    )
+    res = Description(data, ntop=4).frame
+    top = [f"top_{i}" for i in range(1, 5)]
+    freq = [f"freq_{i}" for i in range(1, 5)]
+    assert res.loc["distinct", "x"] == 3
+    assert list(res.loc[top, "x"]) == ["b", "a", "c", None]
+    np.testing.assert_allclose(
+        res.loc[freq, "x"].astype(float), [3 / 6, 2 / 6, 1 / 6, np.nan], rtol=1e-14
+    )
+    assert res.loc["distinct", "y"] == 0
+    assert list(res.loc[top, "y"]) == [None] * 4
+    assert res.loc[freq, "y"].isna().all()
+    # the same as for the categoricals without the unused categories
+    used = data.apply(lambda c: c.cat.remove_unused_categories())
+    pd.testing.assert_frame_equal(res, Description(used, ntop=4).frame)
+
+
 @pytest.mark.parametrize(
     "data",
     [
