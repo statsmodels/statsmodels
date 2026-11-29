@@ -307,17 +307,25 @@ def clean0(matrix):
     Parameters
     ----------
     matrix : ndarray
-        The array to clean.
+        The array to clean, 2d.
 
     Returns
     -------
     ndarray
-        The cleaned array.
+        The cleaned array, with the columns of `matrix` that are not all
+        zero.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       A column is erased only if all of its values are zero. A column with
+       values whose squares underflow to zero, such as 1e-170, was erased,
+       and a matrix of zeros gave a 1d empty array instead of one with no
+       columns.
     """
-    colsum = np.add.reduce(matrix**2, 0)
-    val = [matrix[:, i] for i in np.flatnonzero(colsum)]
-    return np.array(np.transpose(val))
+    # compare with zero, since the sum of squares can underflow
+    return matrix[:, np.any(matrix != 0, axis=0)]
 
 
 def fullrank(x, r=None):
