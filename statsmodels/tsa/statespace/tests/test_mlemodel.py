@@ -3368,3 +3368,23 @@ def test_positional_flag_also_by_keyword_raises(func):
         match = f"^got multiple values for keyword argument '{name}'$"
     with pytest.raises(TypeError, match=match):
         getattr(mod, func)([0.5, 4.0], value, **{name: value})
+
+
+@pytest.mark.parametrize("cov_type", ["approx", "oim", "opg", "robust"])
+def test_cov_params_not_calculated_summary(cov_type):
+    # With a NaN variance the information matrix is not finite and the
+    # covariance matrix cannot be calculated. The summary says so, and does
+    # not report a singular covariance matrix with condition number NaN.
+    endog = np.random.default_rng(0).standard_normal(20)
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).filter(
+        [0.5, np.nan], cov_type=cov_type
+    )
+    assert np.all(np.isnan(res.cov_params_default))
+    assert res.cov_kwds["description"].startswith(
+        "Covariance matrix could not be calculated"
+    )
+    # the heteroskedasticity test of the summary warns for NaN residuals
+    with pytest.warns(UserWarning, match="subset of data"):
+        text = res.summary().as_text()
+    assert "Covariance matrix could not be calculated" in text
+    assert "singular or near-singular" not in text
