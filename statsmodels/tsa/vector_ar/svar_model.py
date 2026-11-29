@@ -1103,7 +1103,17 @@ class SVARResults(SVARProcess, VARResults):
                responses. It issues a FutureWarning and will raise a
                ValueError after statsmodels 0.18 is released.
         repl : int, optional
-            number of Monte Carlo replications to perform
+            number of Monte Carlo replications to perform. If
+            ``round(signif / 2 * repl)`` is 0, the lower band is the smallest
+            of the simulated values. For ``signif=0.05`` this is the case for
+            20 or fewer replications, and the band is then the range of the
+            simulated values.
+
+            .. versionchanged:: 0.16.0
+
+               The lower band of so few replications was the largest of the
+               simulated values, so that for ``signif=0.05`` the band had
+               zero width.
         steps : int, optional
             number of impulse response periods
         signif : float, optional
@@ -1234,8 +1244,10 @@ class SVARResults(SVARProcess, VARResults):
             )
 
         ma_sort = np.sort(ma_coll, axis=0)  # sort to get quantiles
+        # With few replications, round(signif / 2 * repl) is 0 and the lower
+        # band is the smallest value (-1 would select the largest)
         index = (
-            int(round(signif / 2 * repl) - 1),
+            max(int(round(signif / 2 * repl) - 1), 0),
             int(round((1 - signif / 2) * repl) - 1),
         )
         lower = ma_sort[index[0], :, :, :]
