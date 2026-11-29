@@ -14,6 +14,7 @@ from statsmodels.tools.validation import string_like
 from . import tools
 from .cfa_simulation_smoother import CFASimulationSmoother
 from .kalman_smoother import KalmanSmoother
+from .representation import _check_explosive_stationary
 
 SIMULATION_STATE = 0x01
 SIMULATION_DISTURBANCE = 0x04
@@ -736,6 +737,20 @@ class SimulationSmoothResults:
             # not clear when this would be useful...
         else:
             self._simulation_smoother.draw_initial_state_variates(rng)
+
+        # The stationary initialization of an explosive transition matrix is
+        # not a distribution. Only a simulation that generates data from a
+        # given initial state, used as it is, does not use it.
+        if not (
+            initial_state_variates is not None
+            and pretransformed_initial_state_variates
+            and self.simulation_output == 0
+        ):
+            _check_explosive_stationary(
+                self.model.initialization,
+                self.model._statespaces[prefix].initial_state_cov,
+                self.model._representations[prefix]["transition"][..., 0],
+            )
 
         # Perform simulation smoothing
         self._simulation_smoother.simulate(simulation_output)

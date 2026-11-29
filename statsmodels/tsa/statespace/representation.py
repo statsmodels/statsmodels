@@ -21,6 +21,58 @@ _NOT_STATIONARY_MESSAGE = (
     " 'approximate_diffuse', for non-stationary models."
 )
 
+_EXPLOSIVE_MESSAGE = (
+    "The transition matrix of the states with stationary initialization has"
+    " an eigenvalue of modulus {modulus:.6g}, outside the unit circle, so the"
+    " states are explosive and their stationary distribution, from which the"
+    " initial state would be drawn, does not exist. Use stationary"
+    " parameters, which fit keeps in models created with"
+    " enforce_stationarity=True, or a diffuse initialization, such as"
+    " 'approximate_diffuse', for non-stationary models."
+)
+
+
+def _explosive_stationary_modulus(initialization, initial_state_cov, transition):
+    # For an explosive transition matrix, the discrete Lyapunov equation of the
+    # stationary initial state covariance has a solution, but it is not a
+    # covariance matrix if the shocks reach the explosive states. Returns the
+    # largest modulus of the eigenvalues of the transition matrix of the first
+    # block of states with stationary initialization whose solution has a
+    # negative eigenvalue and whose transition matrix is explosive, or None.
+    cov = np.asarray(initial_state_cov)
+    eps = np.finfo(float).eps
+    for index in initialization._stationary_blocks():
+        block_cov = np.real(cov[np.ix_(index, index)])
+        if not np.all(np.isfinite(block_cov)):
+            # Parameters that are not finite give a NaN loglikelihood anyway
+            continue
+        # A negative eigenvalue that is small compared with the largest one
+        # is a rounding error, with the tolerance of the unit root check
+        cov_eigvals = np.linalg.eigvalsh(block_cov)
+        if np.min(cov_eigvals) >= -np.sqrt(eps) * np.max(np.abs(cov_eigvals)):
+            continue
+        # The product of the largest eigenvalue of the transition matrix and
+        # its conjugate must exceed 1 by more than the tolerance of the unit
+        # root check, which covers moduli closer to 1 if a variance is negative
+        block = np.real(np.asarray(transition)[np.ix_(index, index)])
+        modulus = np.max(np.abs(np.linalg.eigvals(block)))
+        if modulus**2 > 1 + eps**0.25:
+            return modulus
+    return None
+
+
+def _check_explosive_stationary(initialization, initial_state_cov, transition):
+    # A simulation cannot draw the initial state from the stationary
+    # initialization of an explosive transition matrix, which is not a
+    # distribution
+    modulus = _explosive_stationary_modulus(
+        initialization, initial_state_cov, transition
+    )
+    if modulus is not None:
+        raise _StationaryInitializationError(
+            _EXPLOSIVE_MESSAGE.format(modulus=modulus)
+        )
+
 
 class OptionWrapper:
     def __init__(self, mask_attribute, mask_value):
@@ -1117,14 +1169,35 @@ class Representation:
         ``numpy.linalg.LinAlgError`` that says that the transition matrix is
         not stationary to numerical precision, and ``MLEModel.loglike``
         returns ``-inf``. Use ``initialize_approximate_diffuse`` or
-        ``initialize_diffuse`` for such models. Explosive transition matrices
-        that are not close to a unit root are not detected.
+        ``initialize_diffuse`` for such models.
+
+        If the transition matrix is explosive, with an eigenvalue outside the
+        unit circle, for example if an AR(1) coefficient is 1.2, the equation
+        has a solution, but it is not a covariance matrix if it has a negative
+        eigenvalue. The Kalman filter starts from this solution all the same.
+        The loglikelihood of a period in which the variance of the forecast
+        error of an observation is not positive is NaN, so that the
+        loglikelihood is NaN; if all variances are positive, it is finite. A
+        simulation that draws the initial state from the initialization or
+        from the predicted state distribution computed from it (``simulate``
+        without ``initial_state``, or with
+        ``pretransformed_initial_state=False``) and the simulation smoother
+        raise a ``numpy.linalg.LinAlgError``. A simulation from a given initial
+        state (``initial_state`` with ``pretransformed_initial_state=True``,
+        the default) does not use the initial state covariance and runs.
 
         .. versionchanged:: 0.16.0
 
            A transition matrix with a unit root raises or gives ``-inf``
            instead of being filtered with an initial state covariance that
            has negative variances.
+
+           For an explosive transition matrix, the loglikelihood is NaN where
+           a forecast error variance is not positive. The filter skipped such
+           observations, as those with a zero variance, which could give a
+           loglikelihood of exactly 0. Simulations that use the initial state
+           covariance raise instead of returning NaN or values drawn with a
+           matrix that is not a covariance matrix.
         """
         self.initialize("stationary")
 

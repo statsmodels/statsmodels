@@ -16,7 +16,12 @@ from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.validation import is_bool_like, is_int_like
 
 from . import tools
-from .representation import FrozenRepresentation, OptionWrapper, Representation
+from .representation import (
+    FrozenRepresentation,
+    OptionWrapper,
+    Representation,
+    _explosive_stationary_modulus,
+)
 from .tools import reorder_missing_matrix, reorder_missing_vector
 
 # Define constants
@@ -60,6 +65,53 @@ MEMORY_CONSERVE = (
 
 TIMING_INIT_PREDICTED = 0
 TIMING_INIT_FILTERED = 1
+
+
+def _explosive_with_skipped(kfilter, initialization):
+    # Whether the filter skipped an observation and the states with stationary
+    # initialization are explosive. The (univariate) filter skips an
+    # observation whose forecast error variance is not positive, as one with a
+    # zero variance, and counts it after the exact diffuse periods. Only the
+    # count is checked first, since this runs after every filter: an
+    # observation that is skipped only in the exact diffuse periods is not
+    # detected.
+    if not kfilter.nobs_kendog_univariate_singular:
+        return False
+    model = kfilter.model
+    modulus = _explosive_stationary_modulus(
+        initialization, model.initial_state_cov, np.asarray(model.transition)[..., 0]
+    )
+    return modulus is not None
+
+
+def _nonpositive_variance_periods(kfilter, initialization):
+    # The periods in which the forecast error variance of an observation is
+    # not positive, if the states with stationary initialization are explosive
+    # (see Representation.initialize_stationary), and None otherwise. The
+    # loglikelihood of these periods is NaN: a negative variance comes from an
+    # initial state covariance that is not a covariance matrix, and skipping
+    # the observation, which is right for a zero variance, gave a meaningless
+    # loglikelihood, often exactly 0.
+    if kfilter.conserve_memory & MEMORY_NO_FORECAST_COV:
+        # KalmanFilter._filter stores the forecast error covariances if they
+        # are needed here
+        return None
+    if not _explosive_with_skipped(kfilter, initialization):
+        return None
+    model = kfilter.model
+    # The univariate filter stores a negative variance as 0
+    variances = np.diagonal(np.asarray(kfilter.forecast_error_cov)).real
+    # The observed elements of each period come first; with more observed
+    # elements than states, the collapsed filter stores one for each state
+    nobserved = model.k_endog - np.asarray(model.nmissing)
+    observed = np.arange(variances.shape[1]) < nobserved[:, None]
+    nonpositive = observed & (variances <= 0)
+    # In the diffuse periods, the loglikelihood of an observation with a
+    # positive diffuse forecast error variance does not use the other variance
+    d = kfilter.nobs_diffuse
+    diffuse = np.diagonal(np.asarray(kfilter.forecast_error_diffuse_cov)).real
+    nonpositive[:d] &= diffuse[:d] <= kfilter.tolerance_diffuse
+    return np.any(nonpositive, axis=1)
 
 
 class KalmanFilter(Representation):
@@ -877,6 +929,17 @@ class KalmanFilter(Representation):
         # Run the filter
         kfilter()
 
+        # For the stationary initialization of an explosive transition matrix
+        # the loglikelihood needs the forecast error variances (see
+        # _nonpositive_variance_periods), so filter again storing them
+        if kfilter.conserve_memory & MEMORY_NO_FORECAST_COV and (
+            _explosive_with_skipped(kfilter, self.initialization)
+        ):
+            kfilter = self._filter(
+                filter_method, inversion_method, stability_method,
+                kfilter.conserve_memory & ~MEMORY_NO_FORECAST_COV,
+                filter_timing, tolerance, loglikelihood_burn, complex_step)
+
         return kfilter
 
     def filter(self, filter_method=None, inversion_method=None,
@@ -1027,6 +1090,13 @@ class KalmanFilter(Representation):
                     np.sum(kfilter.scale[loglikelihood_burn:]) / scale)
             else:
                 loglike -= 0.5 * nobs_k_endog * (1 + np.log(scale))
+
+        # NaN if a forecast error variance after the burn-in is not positive,
+        # for the stationary initialization of an explosive transition matrix
+        # (multiplying keeps both parts of a complex step NaN)
+        nonpositive = _nonpositive_variance_periods(kfilter, self.initialization)
+        if nonpositive is not None and np.any(nonpositive[loglikelihood_burn:]):
+            loglike = loglike * np.nan
         return loglike
 
     def loglikeobs(self, **kwargs):
@@ -1099,6 +1169,13 @@ class KalmanFilter(Representation):
             llf_obs += -0.5 * (
                 (self.k_endog - nmissing - nsingular) * np.log(scale) +
                 scale_obs / scale)
+
+        # NaN in the periods with a forecast error variance that is not
+        # positive, for the stationary initialization of an explosive
+        # transition matrix
+        nonpositive = _nonpositive_variance_periods(kfilter, self.initialization)
+        if nonpositive is not None:
+            llf_obs[nonpositive] *= np.nan
 
         # Set any burned observations to have zero likelihood
         llf_obs[:loglikelihood_burn] = 0
@@ -1656,6 +1733,16 @@ class FilterResults(FrozenRepresentation):
         # Note: below we will set self.llf, and in the memory_no_likelihood
         # case we will replace self.llf_obs = None at that time.
         self.llf_obs = np.array(kalman_filter.loglikelihood, copy=True)
+        # NaN in the periods with a forecast error variance that is not
+        # positive, for the stationary initialization of an explosive
+        # transition matrix (the sum after the burn-in if only that is stored)
+        nonpositive = _nonpositive_variance_periods(
+            kalman_filter, self.initialization)
+        if nonpositive is not None:
+            if self.memory_no_likelihood:
+                nonpositive = np.any(
+                    nonpositive[self.loglikelihood_burn:], keepdims=True)
+            self.llf_obs[nonpositive] *= np.nan
 
         # Diffuse objects
         self.nobs_diffuse = kalman_filter.nobs_diffuse

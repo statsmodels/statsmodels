@@ -40,6 +40,7 @@ from .initialization import Initialization, _StationaryInitializationError
 from .kalman_filter import INVERT_UNIVARIATE, MEMORY_CONSERVE, SOLVE_LU
 from .kalman_smoother import SmootherResults
 from .news import NewsResults
+from .representation import _check_explosive_stationary
 from .simulation_smoother import SimulationSmoother
 from .tools import _safe_cond, concat, get_impact_dates, prepare_exog
 
@@ -1108,7 +1109,20 @@ class MLEModel(tsbase.TimeSeriesModel):
 
         The loglikelihood is -inf if the states are initialized as stationary
         and the transition matrix has a unit root, so that the stationary
-        covariance of the initial state does not exist.
+        covariance of the initial state does not exist. If the transition
+        matrix is explosive, the initial state covariance is the solution of
+        the discrete Lyapunov equation, which is not a covariance matrix if it
+        has a negative eigenvalue. The loglikelihood is computed from it, and
+        it is NaN if the variance of the forecast error of an observation is
+        not positive in a period (see the Notes of
+        ``Representation.initialize_stationary``).
+
+        .. versionchanged:: 0.16.0
+
+           For an explosive transition matrix with the stationary
+           initialization, the loglikelihood is NaN if a forecast error
+           variance is not positive. Such observations were left out, which
+           could give a loglikelihood of exactly 0.
 
         References
         ----------
@@ -4537,6 +4551,14 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         # Setup the initial state
         if initial_state is None:
+            # The predicted state distribution is computed from the initial
+            # one, which does not exist for the stationary initialization of an
+            # explosive transition matrix
+            _check_explosive_stationary(
+                self.filter_results.initialization,
+                self.filter_results.initial_state_cov,
+                self.filter_results.transition[..., 0],
+            )
             initial_state_moments = (
                 self.predicted_state[:, iloc],
                 self.predicted_state_cov[:, :, iloc],
