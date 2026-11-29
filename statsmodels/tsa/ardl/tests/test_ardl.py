@@ -2638,7 +2638,9 @@ def _ardl_columns_res(columns, seed):
     return rng, y, x, res
 
 
-@pytest.mark.parametrize("columns", [["a", "b"], [1, 0]], ids=["str", "int"])
+@pytest.mark.parametrize(
+    "columns", [["a", "b"], [1, 0], [0, "b"]], ids=["str", "int", "mixed"]
+)
 def test_ardl_predict_replacement_exog_columns_by_name(columns):
     # The columns of a replacement exog DataFrame were used by position, so
     # that a DataFrame with the columns in another order gave wrong
@@ -2664,7 +2666,9 @@ def test_ardl_predict_replacement_exog_columns_by_name(columns):
     assert_allclose(prediction.predicted_mean, pred, rtol=1e-12)
 
 
-@pytest.mark.parametrize("columns", [["a", "b"], [1, 0]], ids=["str", "int"])
+@pytest.mark.parametrize(
+    "columns", [["a", "b"], [1, 0], [0, "b"]], ids=["str", "int", "mixed"]
+)
 def test_ardl_forecast_exog_oos_columns_by_name(columns):
     # The columns of an exog_oos DataFrame (and of a replacement exog) were
     # used by position, so that a DataFrame with the columns in another order
@@ -2912,7 +2916,8 @@ def test_uecm_1d_exog(kind):
 
 
 @pytest.mark.parametrize(
-    "kind", ["ndarray", "ndarray-frame", "frame", "frame-bool", "series"]
+    "kind",
+    ["ndarray", "ndarray-frame", "frame", "frame-bool", "frame-mixed", "series"],
 )
 def test_uecm_predict_replacement_exog(kind):
     # The replacement exog was ignored: predict(exog=x2) equalled predict()
@@ -2935,9 +2940,11 @@ def test_uecm_predict_replacement_exog(kind):
         exog, exog2 = pd.Series(x[:, 0], name="a"), pd.Series(x2[:, 0], name="a")
     else:
         dtype = bool if kind == "frame-bool" else float
-        exog = pd.DataFrame(x.astype(dtype), columns=["a", "b"])
+        # Names of different types, which cannot be sorted, raised TypeError
+        a, b = (0, "b") if kind == "frame-mixed" else ("a", "b")
+        exog = pd.DataFrame(x.astype(dtype), columns=[a, b])
         # The columns are matched by name
-        exog2 = pd.DataFrame(x2.astype(dtype), columns=["a", "b"])[["b", "a"]]
+        exog2 = pd.DataFrame(x2.astype(dtype), columns=[a, b])[[b, a]]
     res = UECM(y, 2, exog, 2).fit()
     pred = np.asarray(res.predict(exog=exog2))
 
@@ -3001,6 +3008,28 @@ def test_uecm_predict_replacement_errors():
     res = UECM(y, 2, np.asarray(x), 2).fit()
     with pytest.raises(ValueError, match="exog must have the same shape"):
         res.predict(exog=np.asarray(x)[:, :1])
+
+
+@pytest.mark.parametrize(
+    "columns", [[0, "c"], [0, "b", "b"]], ids=["other-name", "duplicated-name"]
+)
+@pytest.mark.parametrize("model", [ARDL, UECM], ids=["ARDL", "UECM"])
+def test_predict_exog_mixed_type_names_mismatch(model, columns):
+    # A replacement exog whose names differ from the names 0 and "b" of the
+    # original exog, also by a duplicated name only, raises the error for
+    # different columns. Names of different types raised a TypeError.
+    rng = np.random.default_rng(20261205)
+    nobs = 50
+    y = np.cumsum(rng.standard_normal(nobs))
+    x = rng.standard_normal((nobs, 3))
+    res = model(y, 2, pd.DataFrame(x[:, :2], columns=[0, "b"]), 2).fit()
+    repl = pd.DataFrame(x[:, : len(columns)], columns=columns)
+    msg = "must have the same columns as the original exog"
+    with pytest.raises(ValueError, match="^exog " + msg):
+        res.predict(exog=repl)
+    if model is ARDL:
+        with pytest.raises(ValueError, match="^exog_oos " + msg):
+            res.forecast(2, exog=repl.iloc[:2])
 
 
 @pytest.mark.parametrize("glob", [False, True])
