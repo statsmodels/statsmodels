@@ -651,11 +651,31 @@ cdef class {{prefix}}SimulationSmoother(object):
             blas_int n2 = n**2
             blas_int info
             blas_int blas_n = n
+            int i, j
+            {{cython_type}} scale
         if n == 1:
             destination[0] = source[0]**0.5
         else:
             blas.{{prefix}}copy(&n2, source, &inc, destination, &inc)
             lapack.{{prefix}}potrf("L", &blas_n, destination, &blas_n, &info)
+            # potrf stops at the first pivot that is not positive and leaves
+            # the later columns unfactored, which is only right if that pivot
+            # is the last one. For a positive semidefinite matrix (a zero
+            # variance, or a singular matrix), the LDL' decomposition gives a
+            # zero column for each zero pivot, so that L D^(1/2) times its
+            # transpose is the matrix. An indefinite matrix keeps the result of
+            # potrf.
+            if info > 0:
+                blas.{{prefix}}copy(&n2, source, &inc, destination, &inc)
+                if tools._{{prefix}}ldl(destination, n) >= 0:
+                    for j in range(n):
+                        scale = destination[j + j*n]**0.5
+                        destination[j + j*n] = scale
+                        for i in range(j + 1, n):
+                            destination[i + j*n] = destination[i + j*n] * scale
+                else:
+                    blas.{{prefix}}copy(&n2, source, &inc, destination, &inc)
+                    lapack.{{prefix}}potrf("L", &blas_n, destination, &blas_n, &info)
 
     cdef void transform_variates(self, {{cython_type}} * variates, {{cython_type}} * cholesky_factor, int n):
         cdef:
