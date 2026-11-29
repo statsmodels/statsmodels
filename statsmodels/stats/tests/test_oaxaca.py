@@ -415,6 +415,34 @@ class TestOmegaModel:
         np.testing.assert_almost_equal(exp_std, nue_std_stata_results[1], 3)
 
 
+@pytest.mark.parametrize("two_fold_type", ["neumark", "Pooled", None])
+def test_two_fold_unknown_type_warns(two_fold_type):
+    # A two_fold_type other than the five types ran the pooled decomposition
+    # silently. It warns now and will raise in statsmodels 0.18.0, except
+    # "neumark", which will be an alias of "nuemark". Stata values of the
+    # pooled (test_oaxaca_results) and Neumark (TestOmegaModel) decompositions.
+    import warnings
+
+    pooled_stata = [27.94091, 130.8095, 158.7504]
+    model = OaxacaBlinder(endog, exog, 3)
+    if two_fold_type == "neumark":
+        match = 'In statsmodels 0.18.0 it will be an alias of "nuemark"'
+    else:
+        match = "It will raise a ValueError in statsmodels 0.18.0"
+    with pytest.warns(FutureWarning, match=match):
+        res = model.two_fold(two_fold_type=two_fold_type)
+    np.testing.assert_allclose(res.params, pooled_stata, rtol=1e-6)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res_pooled = model.two_fold(two_fold_type="pooled")
+        res_nuemark = model.two_fold(two_fold_type="nuemark")
+    np.testing.assert_allclose(res_pooled.params, res.params, rtol=1e-13)
+    np.testing.assert_allclose(
+        res_nuemark.params, [19.52467, 139.22577, 158.75044], rtol=1e-6
+    )
+
+
 @pytest.mark.slow
 class TestPooledModel:
     @classmethod
