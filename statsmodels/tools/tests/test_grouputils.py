@@ -20,9 +20,16 @@ from statsmodels.tools.grouputils import (
 
 class CheckGrouping:
 
-    @pytest.mark.smoke
+    @pytest.mark.thread_unsafe(reason="Modifies self.grouping in-place")
     def test_reindex(self):
-        self.grouping.reindex(self.grouping.index)
+        # The same index and names give the same grouping
+        index = self.grouping.index
+        with pytest.warns(FutureWarning, match="reindex is deprecated") as record:
+            self.grouping.reindex(index)
+        # the warning points at the caller
+        assert record[0].filename == __file__
+        assert self.grouping.index.equals(index)
+        assert list(self.grouping.group_names) == list(index.names)
 
     def test_count_categories(self):
         self.grouping.count_categories(level=0)
@@ -199,6 +206,39 @@ class TestIndexGrouping(CheckGrouping):
         cls.data = index_data
 
         cls.expected_counts = [20] * 11
+
+
+@pytest.mark.parametrize("kind", ["index", "list", "multi"])
+def test_grouping_reindex(kind):
+    # reindex built a new Grouping and discarded it, so the index did not
+    # change
+    if kind == "multi":
+        names = ["a", "b"]
+        grouping = Grouping(pd.MultiIndex.from_tuples([(1, 1), (1, 2)], names=names))
+        new = pd.MultiIndex.from_tuples([(5, 1), (5, 2), (5, 3), (7, 1)])
+        new_values = new.tolist()
+    else:
+        grouping = Grouping(pd.Index([1, 1, 2], name="g"))
+        new_values = [5, 5, 5, 7]
+        new = pd.Index(new_values) if kind == "index" else new_values
+        names = ["g"]
+    grouping.count_categories()
+    with pytest.warns(FutureWarning, match="reindex is deprecated"):
+        grouping.reindex(new)
+    # The names are kept and the cached counts are reset
+    assert grouping.index.tolist() == new_values
+    assert list(grouping.group_names) == names
+    assert grouping.nobs == 4
+    assert grouping.counts is None
+    grouping.count_categories()
+    assert_equal(grouping.counts, [3, 1])
+
+    # New names, and the current index when none is given
+    new_names = ["c", "d"] if kind == "multi" else "h"
+    with pytest.warns(FutureWarning, match="reindex is deprecated"):
+        grouping.reindex(names=new_names)
+    assert grouping.index.tolist() == new_values
+    assert list(grouping.group_names) == list(new_names)
 
 
 def test_group_sorted_subclass_no_infinite_recursion():
