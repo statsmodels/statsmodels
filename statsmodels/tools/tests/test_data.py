@@ -13,7 +13,7 @@ from statsmodels.base.data import (
     handle_data,
     handle_data_class_factory,
 )
-from statsmodels.formula._manager import FormulaManager
+from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY, FormulaManager
 from statsmodels.graphics.tsaplots import month_plot, quarter_plot
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import data
@@ -295,9 +295,17 @@ def _formula_matrices(engine):
             PandasData,
             id="ndarray-dataframe",
         ),
-        pytest.param(lambda: _formula_matrices("patsy"), PatsyData, id="patsy"),
         pytest.param(
-            lambda: _formula_matrices("formulaic"), FormulaicData, id="formulaic"
+            lambda: _formula_matrices("patsy"),
+            PatsyData,
+            id="patsy",
+            marks=pytest.mark.skipif(not HAVE_PATSY, reason="patsy required"),
+        ),
+        pytest.param(
+            lambda: _formula_matrices("formulaic"),
+            FormulaicData,
+            id="formulaic",
+            marks=pytest.mark.skipif(not HAVE_FORMULAIC, reason="formulaic required"),
         ),
         # neither is an ndarray or a pandas Series or DataFrame, and both have
         # __array__
