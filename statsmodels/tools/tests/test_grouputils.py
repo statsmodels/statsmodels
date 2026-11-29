@@ -14,6 +14,7 @@ from statsmodels.tools.grouputils import (
     combine_indices,
     dummy_sparse,
     group_sums,
+    group_sums_dummy,
 )
 
 
@@ -212,6 +213,34 @@ def test_group_sorted_subclass_no_infinite_recursion():
     assert g.groupidx == [(0, 2), (2, 4), (4, 5)]
 
 
+def test_group_sorted_group_iter():
+    # Each slice selects the positions of one group
+    group = np.array([3, 3, 5, 7, 7, 7])
+    positions = np.arange(group.shape[0])
+    slices = list(GroupSorted(group).group_iter())
+    expected = [np.flatnonzero(group == g) for g in np.unique(group)]
+    for idx, exp in zip(slices, expected, strict=True):
+        assert isinstance(idx, slice)
+        assert_equal(positions[idx], exp)
+
+
+@pytest.mark.parametrize(
+    "sizes, lag",
+    [([6, 3, 4], 1), ([6, 3, 4], 2), ([6, 3, 4], 3), ([1, 4, 3], 2)],
+)
+def test_group_sorted_lag_indices(sizes, lag):
+    # The position of the lag-th last observation of each group. A group
+    # with fewer than lag observations is left out (the first group of
+    # [1, 4, 3] for lag=2).
+    group = np.repeat(np.arange(len(sizes)), sizes)
+    expected = []
+    for g in range(len(sizes)):
+        positions = np.flatnonzero(group == g)
+        if positions.shape[0] >= lag:
+            expected.append(positions[-lag])
+    assert_equal(GroupSorted(group).lag_indices(lag), expected)
+
+
 def test_check_index_sorted_detection():
     # GH: check_index used to raise AttributeError (DataFrame has no
     # attribute "sort") on any call with the default is_sorted=True, and
@@ -227,6 +256,48 @@ def test_check_index_sorted_detection():
         unsorted_grouping.check_index(unique=False)
     with pytest.raises(Exception, match="not be sorted"):
         unsorted_grouping.check_index(unique=False, index=pd.Index([2, 1, 3]))
+
+
+@pytest.mark.parametrize(
+    "index",
+    [
+        pd.Index([1, 2, 3]),
+        pd.Index([1, 2, 2]),
+        pd.MultiIndex.from_tuples([(1, 1), (1, 2), (2, 1)]),
+        pd.MultiIndex.from_tuples([(1, 1), (1, 1), (2, 1)]),
+    ],
+    ids=["unique", "duplicated", "multi-unique", "multi-duplicated"],
+)
+def test_check_index_unique(index):
+    # The indexes are sorted, so only the duplicate check can raise
+    grouping = Grouping(index)
+    if index.is_unique:
+        grouping.check_index()
+    else:
+        with pytest.raises(Exception, match="Duplicate index entries"):
+            grouping.check_index()
+
+
+@pytest.mark.parametrize("ndim", [1, 2])
+def test_sort_array_with_index(ndim):
+    # An explicit index sets the order instead of the grouping's index
+    rng = np.random.default_rng(20261127)
+    grouping = Grouping(pd.Index([1, 1, 2, 2, 3]))
+    index = pd.Index([4, 0, 3, 1, 2])
+    data = rng.standard_normal((5, 2))
+    if ndim == 1:
+        data = data[:, 0]
+    out, out_index = grouping.sort(data, index=index)
+    assert isinstance(out, np.ndarray)
+    # The rows are moved, not computed, so they compare exactly
+    assert_equal(out, data[np.argsort(index.to_numpy())])
+    assert out_index.tolist() == [0, 1, 2, 3, 4]
+
+
+def test_sort_invalid_data():
+    grouping = Grouping(pd.Index([2, 1, 3]))
+    with pytest.raises(ValueError, match="Numpy array or a Pandas"):
+        grouping.sort([3.0, 1.0, 2.0])
 
 
 def test_transform_slices_1d():
@@ -252,6 +323,33 @@ def test_transform_slices_invalid_shape(shape, match):
     grouping = Grouping(pd.Index([1, 1, 2, 2, 3, 3]))
     with pytest.raises(ValueError, match=match):
         grouping.transform_slices(np.ones(shape), lambda x, idx: x.sum(0))
+
+
+@pytest.mark.parametrize("method", ["transform_dataframe", "transform_array"])
+def test_transform_one_column(method):
+    # Group sums of one column are returned as a 1d array; kwargs are passed
+    # on to the function
+    rng = np.random.default_rng(20261127)
+    labels = np.array([2, 1, 2, 3, 1, 2])
+    grouping = Grouping(pd.Index(labels))
+    values = rng.standard_normal((6, 1))
+    data = values
+    if method == "transform_dataframe":
+        data = pd.DataFrame(values, index=grouping.index)
+    out = getattr(grouping, method)(data, lambda x, scale: scale * x.sum(), scale=2.0)
+    expected = [2.0 * values[labels == g, 0].sum() for g in (1, 2, 3)]
+    assert out.shape == (3,)
+    assert_allclose(out, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["transform_dataframe", "transform_array"])
+def test_transform_rows_mismatch(method):
+    grouping = Grouping(pd.Index([1, 1, 2, 2, 3, 3]))
+    data = np.ones((5, 2))
+    if method == "transform_dataframe":
+        data = pd.DataFrame(data)
+    with pytest.raises(Exception, match="does not have the same shape as index"):
+        getattr(grouping, method)(data, lambda x: x.sum())
 
 
 def test_init_api():
@@ -789,6 +887,30 @@ def test_combine_indices():
     assert_equal(group_joint, group_joint_expected)
 
 
+@pytest.mark.parametrize("layout", ["C", "F", "strided"])
+def test_combine_indices_2d_layout(layout):
+    # A 2d array that is not C-contiguous is copied before the rows are
+    # viewed as records
+    rng = np.random.default_rng(20261127)
+    groups = rng.integers(0, 3, size=(12, 2))
+    if layout == "F":
+        arg = np.asfortranarray(groups)
+    elif layout == "strided":
+        wide = np.zeros((12, 4), dtype=groups.dtype)
+        wide[:, ::2] = groups
+        arg = wide[:, ::2]
+    else:
+        arg = groups
+    assert arg.flags.c_contiguous == (layout == "C")
+
+    uni_inv, uni_idx, uni = combine_indices(arg)
+    rows = [tuple(row) for row in groups.tolist()]
+    expected_uni = sorted(set(rows))
+    assert_equal(uni, np.array(expected_uni))
+    assert_equal(uni_inv.ravel(), [expected_uni.index(row) for row in rows])
+    assert_equal(uni_idx, [rows.index(row) for row in expected_uni])
+
+
 @pytest.mark.smoke
 def test_group_sums():
     # Moved from grouputils __main__ section
@@ -821,6 +943,54 @@ def test_group_sums_orientation_consistent():
     assert_allclose(a, b)
 
 
+@pytest.mark.parametrize(
+    "shape, use_bincount",
+    [((9,), True), ((9,), False), ((9, 2), True), ((9, 2), False), ((9, 2, 3), False)],
+)
+def test_group_sums_values(shape, use_bincount):
+    # Integer-valued data, so that the sums are exact in any order
+    rng = np.random.default_rng(20261127)
+    group = np.array([2, 0, 1, 1, 0, 2, 2, 0, 1])
+    x = rng.integers(-5, 6, size=shape).astype(float)
+    result = group_sums(x, group, use_bincount=use_bincount)
+    # 1d x is one feature; higher dimensions are kept after the group axis
+    flat = pd.DataFrame(x.reshape(shape[0], -1)).groupby(group).sum().to_numpy()
+    expected = flat.reshape((3, *shape[1:])) if len(shape) > 1 else flat
+    assert result.shape == expected.shape
+    assert_allclose(result, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("use_bincount", [True, False])
+def test_group_sums_large_labels(use_bincount):
+    # max(group) > 2 * nobs, so the bincount path relabels the groups instead
+    # of returning 701 rows. The labels first appear in sorted order.
+    group = np.array([100, 100, 300, 300, 300, 700])
+    x = np.arange(1.0, 13.0).reshape(6, 2)
+    result = group_sums(x, group, use_bincount=use_bincount)
+    expected = pd.DataFrame(x).groupby(group).sum().to_numpy()
+    assert result.shape == (3, 2)
+    assert_allclose(result, expected, rtol=1e-12)
+
+
+def test_group_sums_3d_bincount():
+    with pytest.raises(ValueError, match="not implemented"):
+        group_sums(np.ones((4, 2, 2)), np.array([0, 0, 1, 1]))
+
+
+@pytest.mark.parametrize(
+    "to_dummy", [np.asarray, sparse.csr_matrix], ids=["ndarray", "csr_matrix"]
+)
+def test_group_sums_dummy(to_dummy):
+    rng = np.random.default_rng(20261127)
+    group = np.array([2, 0, 1, 1, 0, 2, 2, 0, 1])
+    x = rng.integers(-5, 6, size=(9, 2)).astype(float)
+    dummy = pd.get_dummies(group).to_numpy(dtype=float)
+    result = group_sums_dummy(x, to_dummy(dummy))
+    expected = pd.DataFrame(x).groupby(group).sum().to_numpy().T
+    assert isinstance(result, np.ndarray)
+    assert_allclose(result, expected, rtol=1e-12)
+
+
 def test_group_demean_default():
     """group_demean works with default use_bincount and demeans by group size (GH9921)."""
     g = np.array([0, 0, 1, 1, 1, 2, 2, 2])
@@ -830,6 +1000,68 @@ def test_group_demean_default():
     expected = x - np.array([2, 2, 2, 2, 2, 20, 20, 20])
     assert_allclose(demeaned, expected)
     assert_allclose(means, [2.0, 2.0, 20.0])
+
+
+@pytest.mark.parametrize("use_bincount", [True, False])
+@pytest.mark.parametrize("ndim", [1, 2])
+def test_group_demean_values(ndim, use_bincount):
+    rng = np.random.default_rng(20261127)
+    group = np.array(["b", "a", "c", "a", "b", "b", "c"])
+    x = rng.standard_normal((7, 3))
+    if ndim == 1:
+        x = x[:, 0]
+    demeaned, means = Group(group).group_demean(x, use_bincount=use_bincount)
+    frame = pd.DataFrame(x)
+    expected_means = frame.groupby(group).mean().to_numpy()
+    expected = (frame - frame.groupby(group).transform("mean")).to_numpy()
+    if ndim == 1:
+        expected_means = expected_means[:, 0]
+        expected = expected[:, 0]
+    assert means.shape == expected_means.shape
+    assert demeaned.shape == x.shape
+    assert_allclose(means, expected_means, rtol=1e-12)
+    assert_allclose(demeaned, expected, rtol=1e-10)
+
+
+def test_group_counts_and_labels():
+    group = np.array(["b", "a", "c", "a", "b", "b"])
+    assert_equal(Group(group).counts(), [2, 3, 1])
+    assert Group(group).labels() == ["a", "b", "c"]
+    # A name becomes the prefix of the labels
+    assert Group(group, name="g").labels() == ["g=a", "g=b", "g=c"]
+
+
+@pytest.mark.parametrize("as_tuple", [True, False])
+def test_group_labels_2d(as_tuple):
+    # The unique pairs are (1, 1), (2, 0) and (2, 1)
+    first = np.array([2, 1, 2, 1, 2])
+    second = np.array([0, 1, 1, 1, 0])
+    group = (first, second) if as_tuple else np.column_stack((first, second))
+    grp = Group(group, name="ab")
+    assert grp.n_groups == 3
+    assert grp.labels() == ["ab=1.1", "ab=2.0", "ab=2.1"]
+    # separator and prefix can be changed before the labels are built
+    grp.separator = "-"
+    grp.prefix = ""
+    assert grp.labels() == ["1-1", "2-0", "2-1"]
+
+
+@pytest.mark.parametrize(
+    "drop_idx, is_sparse, dtype",
+    [(None, False, int), (None, False, float), (1, False, int), (None, True, np.int8)],
+    ids=["dense", "dense-float", "drop", "sparse"],
+)
+def test_group_dummy(drop_idx, is_sparse, dtype):
+    group = np.array(["b", "a", "c", "a", "b", "b"])
+    expected = pd.get_dummies(pd.Series(group)).to_numpy(dtype=dtype)
+    if drop_idx is not None:
+        expected = np.delete(expected, drop_idx, axis=1)
+    result = Group(group).dummy(drop_idx=drop_idx, sparse=is_sparse, dtype=dtype)
+    if is_sparse:
+        assert sparse.issparse(result)
+        result = result.toarray()
+    assert result.dtype == np.dtype(dtype)
+    assert_equal(result, expected)
 
 
 @pytest.mark.smoke
