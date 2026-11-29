@@ -947,7 +947,15 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     minabs : non-negative real, optional
         The threshold value; correlation coefficients smaller in
         magnitude than minabs are set to zero.  If None, defaults
-        to 1 / sqrt(n), see Notes for more information.
+        to 1 / n, where n is the number of columns of `data` (the
+        observations), see Notes for more information.
+
+        .. versionchanged:: 0.16.0
+
+           The default of 1 / n is a mistake for 1 / sqrt(n), the default
+           that the documentation described. It will change to
+           1 / sqrt(n) in statsmodels 0.18.0. Until then a FutureWarning
+           is issued if `minabs` is not given.
     max_elt : scalar, optional
         The maximum number of data values that can be processed in one
         pass; used to control memory use for very tall data matrices.
@@ -964,10 +972,11 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
 
     If the data are jointly Gaussian, the marginal sampling
     distributions of the elements of the sample correlation matrix are
-    approximately Gaussian with standard deviation 1 / sqrt(n).  The
-    default value of ``minabs`` is thus equal to 1 standard error, which
-    will set to zero approximately 68% of the estimated correlation
-    coefficients for which the population value is zero.
+    approximately Gaussian with standard deviation 1 / sqrt(n).  A
+    ``minabs`` of 1 / sqrt(n), the default from statsmodels 0.18.0, is
+    thus equal to 1 standard error, which will set to zero approximately
+    68% of the estimated correlation coefficients for which the population
+    value is zero.
 
     No intermediate matrix with more than ``max_elt`` values will be
     constructed.  However memory use could still be high if a large
@@ -993,6 +1002,15 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     nrow, ncol = data.shape
 
     if minabs is None:
+        warnings.warn(
+            "The default value of minabs will change from 1 / n to "
+            "1 / sqrt(n) in statsmodels 0.18.0, where n = data.shape[1] is "
+            "the number of observations. Pass minabs=1 / np.sqrt(n) to use "
+            "the future default, or minabs=1 / n to keep the current one, "
+            "and silence this warning.",
+            FutureWarning,
+            stacklevel=2,
+        )
         minabs = 1.0 / float(ncol)
 
     # Row-standardize the data, integer data in floating point

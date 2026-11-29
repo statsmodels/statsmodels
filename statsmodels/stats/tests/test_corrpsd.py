@@ -876,9 +876,29 @@ class Test_Factor:
         data = np.vstack([c1, c2, 3 * c1 + 5, -2 * c2])
         expected = np.corrcoef(data)
         expected *= np.abs(expected) > 0.5
-        tcor = corr_thresholded(data)
+        with pytest.warns(FutureWarning, match="default value of minabs"):
+            tcor = corr_thresholded(data)
         assert_allclose(tcor.toarray(), expected, rtol=1e-13)
         assert tcor.nnz == 8
+
+    def test_corr_thresholded_default_minabs_changes(self, recwarn):
+        # The default threshold is 1 / n, with n = 100 observations (the
+        # columns of data), and changes to 1 / sqrt(n) in statsmodels 0.18.0.
+        # The two thresholds keep different correlations here.
+        rng = np.random.default_rng(5681942)
+        data = rng.standard_normal((8, 100))
+        corr = np.corrcoef(data)
+        current = corr * (np.abs(corr) >= 0.01)
+        future = corr * (np.abs(corr) >= 0.1)
+        assert np.count_nonzero(current) > np.count_nonzero(future)
+        with pytest.warns(FutureWarning, match=r"from 1 / n to 1 / sqrt\(n\)"):
+            tcor = corr_thresholded(data)
+        assert_allclose(tcor.toarray(), current, rtol=1e-12)
+        # the future default, passed explicitly, does not warn
+        recwarn.clear()
+        tcor = corr_thresholded(data, minabs=1 / np.sqrt(100))
+        assert_allclose(tcor.toarray(), future, rtol=1e-12)
+        assert not [w for w in recwarn if issubclass(w.category, FutureWarning)]
 
     def test_corr_thresholded(self):
 
