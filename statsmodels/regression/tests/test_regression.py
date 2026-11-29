@@ -739,6 +739,80 @@ class TestLM:
             self.res2_restricted.compare_lm_test(self.res2_full)
 
 
+@pytest.fixture(scope="module")
+def nested_ols():
+    rng = np.random.default_rng(20261129)
+    nobs = 80
+    x = add_constant(rng.standard_normal((nobs, 2)))
+    y = x @ [1.0, 0.5, 0.3] + rng.standard_normal(nobs)
+    return OLS(y, x).fit(), OLS(y, x[:, :2]).fit()
+
+
+def _hac_bartlett(scores, nlags):
+    # Newey-West long-run covariance, Bartlett weights 1 - j / (nlags + 1)
+    s_mat = scores.T @ scores
+    for j in range(1, nlags + 1):
+        gamma = scores[j:].T @ scores[:-j]
+        s_mat += (1 - j / (nlags + 1)) * (gamma + gamma.T)
+    return s_mat / scores.shape[0]
+
+
+def test_compare_lm_test_hac(nested_ols):
+    full, restr = nested_ols
+    nlags = 3
+    full_hac = full.get_robustcov_results("HAC", maxlags=nlags)
+    scores = full.model.wexog * restr.wresid[:, None]
+    nobs = scores.shape[0]
+    s = scores.mean(0)
+    # demean=True (the default) centers the scores before the HAC sum
+    expected = nobs * s @ np.linalg.solve(_hac_bartlett(scores - s, nlags), s)
+    lm, pval, df_diff = full_hac.compare_lm_test(restr)
+    assert_allclose(lm, expected, rtol=1e-10)
+    assert_allclose(pval, chi2.sf(expected, 1), rtol=1e-10)
+    assert df_diff == 1
+
+
+@pytest.mark.parametrize(
+    "cov_type, cov_kwds",
+    [
+        ("fixed scale", {"scale": 2.0}),
+        ("hac-panel", {"groups": np.repeat(np.arange(8), 10), "maxlags": 1}),
+    ],
+)
+def test_compare_lm_test_unsupported_cov_type(nested_ols, cov_type, cov_kwds):
+    full, restr = nested_ols
+    full_robust = full.get_robustcov_results(cov_type, **cov_kwds)
+    with pytest.raises(ValueError, match="Only nonrobust, HC, HAC and cluster"):
+        full_robust.compare_lm_test(restr)
+
+
+def test_compare_lm_test_different_nobs_not_nested(nested_ols):
+    full, restr = nested_ols
+    shorter = OLS(restr.model.endog[:-1], restr.model.exog[:-1]).fit()
+    with pytest.raises(ValueError, match="not nested"):
+        full.compare_lm_test(shorter)
+
+
+def test_compare_f_test_closed_form(nested_ols):
+    from scipy.stats import f as f_dist
+
+    full, restr = nested_ols
+    nobs, k_full = full.model.exog.shape
+    ssr_full = np.sum(full.resid**2)
+    ssr_restr = np.sum(restr.resid**2)
+    expected = (ssr_restr - ssr_full) / (ssr_full / (nobs - k_full))
+    with warnings.catch_warnings():
+        # no InvalidTestWarning for two nonrobust results
+        warnings.simplefilter("error")
+        fval, pval, df_diff = full.compare_f_test(restr)
+    assert_allclose(fval, expected, rtol=1e-10)
+    assert_allclose(pval, f_dist.sf(expected, 1, nobs - k_full), rtol=1e-10)
+    assert df_diff == 1
+    # For OLS, LR = n log(ssr_restr / ssr_full), so F = (n - k) expm1(LR / n)
+    lr = full.compare_lr_test(restr).statistic
+    assert_allclose(fval, (nobs - k_full) * np.expm1(lr / nobs), rtol=1e-10)
+
+
 class TestOLS_GLS_WLS_equivalence:
     @classmethod
     def setup_class(cls):
@@ -1135,6 +1209,72 @@ class TestCompareAndElTestNamedTuple:
             )
         assert res.weights is not None
         assert res.nuisance_params is not None
+
+
+@pytest.fixture(scope="module")
+def el_ols():
+    rng = np.random.default_rng(34)
+    x = add_constant(rng.standard_normal((30, 2)))
+    y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(30)
+    return OLS(y, x).fit()
+
+
+def test_el_test_weights_identities(el_ols):
+    # Without nuisance parameters the EL weights solve the estimating
+    # equations at b0: sum(w) = 1, sum_i w_i x_i (y_i - x_i b0) = 0, and the
+    # statistic is -2 sum log(n w_i).
+    res = el_ols
+    x, y = res.model.exog, res.model.endog
+    nobs = x.shape[0]
+    b0 = [0.9, 0.4, 0.3]
+    out = res.el_test(b0, [0, 1, 2], return_weights=True, result_object=True)
+    w = out.weights
+    assert_allclose(w.sum(), 1.0, rtol=1e-10)
+    moments = (w[:, None] * x * (y - x @ b0)[:, None]).sum(0)
+    # atol: moments are zero, compare at the scale of the unweighted moments
+    scale = np.abs(x * (y - x @ b0)[:, None]).mean(0)
+    assert_allclose(moments, 0.0, atol=1e-8 * scale.max())
+    assert_allclose(out.statistic, -2 * np.sum(np.log(nobs * w)), rtol=1e-8)
+    assert_allclose(out.pvalue, chi2.sf(out.statistic, 3), rtol=1e-10)
+
+
+def test_el_test_legacy_tuple_with_weights(el_ols):
+    res = el_ols
+    out = res.el_test([0.3], [1], return_weights=True, result_object=False)
+    assert isinstance(out, tuple)
+    assert not isinstance(out, ELTestResult)
+    assert len(out) == 3
+    llr, pval, weights = out
+    assert_allclose(weights.sum(), 1.0, rtol=1e-8)
+    assert_allclose(pval, chi2.sf(llr, 1), rtol=1e-10)
+    # the statistic is -2 sum log(n w_i) at the optimal nuisance parameters
+    assert_allclose(llr, -2 * np.sum(np.log(len(weights) * weights)), rtol=1e-6)
+
+
+def test_el_test_powell_matches_nelder_mead(el_ols):
+    res = el_ols
+    nm = res.el_test([0.3], [1], result_object=True)
+    powell = res.el_test([0.3], [1], method="powell", result_object=True)
+    # two optimizers minimize the same profile function: agree to their
+    # tolerance, not to rounding
+    assert_allclose(powell.statistic, nm.statistic, rtol=1e-4)
+    assert_allclose(powell.pvalue, nm.pvalue, rtol=1e-4)
+
+
+def test_conf_int_el_explicit_bounds(el_ols):
+    # The bounds only bracket the roots; the interval is the same
+    res = el_ols
+    default = res.conf_int_el(1)
+    lower_default = res.conf_int(0.01)[1, 0]
+    upper_default = res.conf_int(0.01)[1, 1]
+    wide = res.conf_int_el(
+        1, upper_bound=upper_default + 1.0, lower_bound=lower_default - 1.0
+    )
+    assert_allclose(wide, default, rtol=1e-6)
+    crit = chi2.ppf(0.95, 1)
+    for bound in wide:
+        llr = res.el_test([bound], [1], result_object=True).statistic
+        assert_allclose(llr, crit, rtol=1e-4)
 
 
 class TestDataDimensions(CheckRegressionResults):
@@ -1548,6 +1688,51 @@ def test_fvalue_only_constant():
     res.summary()
 
 
+def test_mse_no_residual_df():
+    # n == k: no residual degrees of freedom, so mse_resid is nan, while
+    # mse_total is the centered TSS over n - 1 (model with a constant)
+    rng = np.random.default_rng(31)
+    x = add_constant(rng.standard_normal((3, 2)))
+    y = rng.standard_normal(3)
+    res = OLS(y, x).fit()
+    assert res.df_resid == 0
+    assert np.isnan(res.mse_resid)
+    assert_allclose(res.mse_total, np.var(y, ddof=1), rtol=1e-12)
+    # a single observation and a constant: n - 1 == 0 as well
+    res = OLS(y[:1], np.ones((1, 1))).fit()
+    assert res.df_resid + res.df_model == 0
+    assert np.isnan(res.mse_total)
+    assert np.isnan(res.mse_resid)
+
+
+def test_mse_total_no_constant():
+    # without a constant the uncentered TSS is divided by n
+    rng = np.random.default_rng(32)
+    x = rng.standard_normal((20, 2))
+    y = 1 + rng.standard_normal(20)
+    res = OLS(y, x).fit()
+    assert res.k_constant == 0
+    assert_allclose(res.mse_total, y @ y / 20, rtol=1e-12)
+    assert_allclose(res.mse_resid, np.sum(res.resid**2) / 18, rtol=1e-12)
+    assert_allclose(res.mse_model, (y @ y - np.sum(res.resid**2)) / 2, rtol=1e-12)
+
+
+@pytest.mark.parametrize("use_t", [None, False, True])
+def test_use_t_in_cov_kwds(use_t):
+    # use_t in cov_kwds is a fallback for the use_t argument
+    from scipy.stats import norm
+
+    rng = np.random.default_rng(33)
+    x = add_constant(rng.standard_normal((40, 2)))
+    y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(40)
+    res = OLS(y, x).fit(cov_type="HC1", cov_kwds={"use_t": True}, use_t=use_t)
+    expected_use_t = True if use_t is None else use_t
+    assert res.use_t is expected_use_t
+    dist = student_t(res.df_resid) if expected_use_t else norm
+    tstat = res.params / res.bse
+    assert_allclose(res.pvalues, 2 * dist.sf(np.abs(tstat)), rtol=1e-10)
+
+
 def test_fit_invalid_method_raises():
     rs = np.random.RandomState(89432)
     exog = add_constant(rs.normal(size=(50, 2)))
@@ -1928,6 +2113,188 @@ def test_slim_summary():
     assert len(slim_summ.tables) == 2
     assert summ.tables[0].as_text() != slim_summ.tables[0].as_text()
     assert slim_summ.tables[1].as_text() == summ.tables[1].as_text()
+
+
+def _summary_notes_case(case):
+    rng = np.random.default_rng(35)
+    if case == "rank_deficient":
+        # fewer observations than regressors (8 for omni_normtest)
+        x = add_constant(rng.standard_normal((8, 9)))
+        y = rng.standard_normal(8)
+        with pytest.warns(SingularMatrixWarning):
+            return OLS(y, x).fit()
+    elif case == "collinear":
+        # a duplicated column: X'X is singular
+        x = add_constant(rng.standard_normal((30, 2)))
+        x = np.column_stack([x, x[:, 1]])
+        y = x[:, :3] @ [1.0, 0.5, 0.2] + rng.standard_normal(30)
+        with pytest.warns(SingularMatrixWarning):
+            return OLS(y, x).fit()
+    else:
+        x = add_constant(rng.standard_normal((30, 2)))
+        y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(30)
+        if case == "no_constant":
+            x = x[:, 1:]
+        elif case == "ill_conditioned":
+            x[:, 1] *= 1e4
+    return OLS(y, x).fit()
+
+
+_SUMMARY_NOTES = {
+    "no_constant": ["R² is computed without centering"],
+    "rank_deficient": [
+        "The input rank is higher than the number of observations.",
+    ],
+    "collinear": ["The smallest eigenvalue is"],
+    "ill_conditioned": ["The condition number is large"],
+    "plain": [],
+}
+_ALL_NOTES = sorted({n for notes in _SUMMARY_NOTES.values() for n in notes})
+
+
+@pytest.mark.parametrize("case", list(_SUMMARY_NOTES))
+@pytest.mark.parametrize("method", ["summary", "summary2"])
+def test_summary_notes(case, method):
+    res = _summary_notes_case(case)
+    if case == "rank_deficient":
+        # df_resid == 0: rsquared_adj divides by zero (and multiplies inf by 0)
+        with pytest.warns(RuntimeWarning):
+            smry = getattr(res, method)()
+    else:
+        smry = getattr(res, method)()
+    extra_txt = smry.extra_txt
+    if method == "summary2":
+        # summary2 keeps a list of lines, summary a single string
+        extra_txt = " ".join(extra_txt)
+    notes = " ".join(extra_txt.split())
+    assert "Standard Errors assume that the covariance matrix" in notes
+    for note in _ALL_NOTES:
+        assert (note in notes) is (note in _SUMMARY_NOTES[case])
+    if case == "collinear":
+        # the smallest eigenvalue of X'X is numerically zero
+        assert np.linalg.eigvalsh(res.model.exog.T @ res.model.exog)[0] < 1e-10
+    if case == "ill_conditioned":
+        assert np.linalg.cond(res.model.exog) > 1000
+
+
+def test_summary_title():
+    res = _summary_notes_case("plain")
+    smry = res.summary(title="My Title")
+    assert smry.tables[0].title == "My Title"
+    assert res.summary().tables[0].title == "OLS Regression Results"
+
+
+@pytest.mark.parametrize("use_const", [True, False])
+def test_summary2_values(use_const):
+    from scipy import stats
+
+    rng = np.random.default_rng(36)
+    x = add_constant(rng.standard_normal((50, 2)))
+    y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(50)
+    if not use_const:
+        x = x[:, 1:]
+    res = OLS(y, x).fit()
+    xname = ["c", "a", "b"][-x.shape[1]:]
+    smry = res.summary2(
+        yname="yy", xname=xname, title="Title", alpha=0.1, float_format="%.6f"
+    )
+    assert smry.title == "Title"
+    params = smry.tables[1]
+    assert list(params.index) == xname
+    beta = np.linalg.lstsq(x, y, rcond=None)[0]
+    assert_allclose(params["Coef."].to_numpy(dtype=float), beta, rtol=1e-10)
+    # 90% interval for alpha=0.1
+    half = student_t.ppf(0.95, res.df_resid) * res.bse
+    assert_allclose(params["[0.05"].to_numpy(dtype=float), beta - half, rtol=1e-10)
+    assert_allclose(params["0.95]"].to_numpy(dtype=float), beta + half, rtol=1e-10)
+
+    diag = smry.tables[2].to_numpy()
+    values = dict(zip(diag[:, 0], diag[:, 1], strict=True))
+    values.update(zip(diag[:, 2], diag[:, 3], strict=True))
+    resid = y - x @ beta
+    jb = stats.jarque_bera(resid)
+    omni = stats.normaltest(resid)
+    expected = {
+        "Omnibus:": f"{omni.statistic:.3f}",
+        "Prob(Omnibus):": f"{omni.pvalue:.3f}",
+        "Skew:": f"{stats.skew(resid):.3f}",
+        "Kurtosis:": f"{stats.kurtosis(resid, fisher=False):.3f}",
+        "Durbin-Watson:": f"{np.sum(np.diff(resid) ** 2) / (resid @ resid):.3f}",
+        "Jarque-Bera (JB):": f"{jb.statistic:.3f}",
+        "Prob(JB):": f"{jb.pvalue:.3f}",
+        "Condition No.:": f"{np.linalg.cond(x):.0f}",
+    }
+    for key, value in expected.items():
+        assert values[key] == value
+
+
+def _outlier_test_data(use_pandas):
+    rng = np.random.default_rng(37)
+    nobs = 30
+    x = add_constant(rng.standard_normal((nobs, 2)))
+    y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(nobs)
+    y[3] += 6.0
+    if use_pandas:
+        index = pd.Index([f"r{i}" for i in range(nobs)])
+        x = pd.DataFrame(x, index=index, columns=["const", "a", "b"])
+        y = pd.Series(y, index=index, name="y")
+    return OLS(y, x).fit()
+
+
+def _external_studentized(res):
+    # closed form: t_i = e_i / sqrt(s_(i)^2 (1 - h_i)) with the leave-one-out
+    # variance s_(i)^2 = (ssr - e_i^2 / (1 - h_i)) / (n - k - 1)
+    x = np.asarray(res.model.exog)
+    e = np.asarray(res.model.endog) - x @ np.linalg.lstsq(x, res.model.endog)[0]
+    nobs, k = x.shape
+    h = np.einsum("ij,ji->i", x, np.linalg.solve(x.T @ x, x.T))
+    s2_i = (e @ e - e**2 / (1 - h)) / (nobs - k - 1)
+    return e / np.sqrt(s2_i * (1 - h)), h, e
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_outlier_test_closed_form(use_pandas):
+    res = _outlier_test_data(use_pandas)
+    tstat, _, _ = _external_studentized(res)
+    nobs = tstat.shape[0]
+    df = res.df_resid - 1
+    unadj = 2 * student_t.sf(np.abs(tstat), df)
+    bonf = np.minimum(nobs * unadj, 1)
+    out = res.outlier_test()
+    if use_pandas:
+        assert isinstance(out, pd.DataFrame)
+        assert list(out.columns) == ["student_resid", "unadj_p", "bonf(p)"]
+        assert list(out.index) == [f"r{i}" for i in range(nobs)]
+        out = out.to_numpy()
+    else:
+        assert isinstance(out, np.ndarray)
+    assert_allclose(out, np.column_stack([tstat, unadj, bonf]), rtol=1e-10)
+
+    # Holm step-down: p_(j) * (n - j + 1), cumulative maximum, capped at 1
+    order = np.argsort(unadj)
+    adj = np.minimum(np.maximum.accumulate(unadj[order] * (nobs - np.arange(nobs))), 1)
+    holm = np.empty(nobs)
+    holm[order] = adj
+    out = res.outlier_test(method="holm", labels=np.arange(nobs), order=True)
+    expected_order = np.argsort(-np.abs(tstat))
+    assert_equal(out.index.to_numpy(), expected_order)
+    assert_allclose(out.iloc[:, 2], holm[expected_order], rtol=1e-10)
+
+    out = res.outlier_test(cutoff=0.05)
+    assert len(out) == 1
+    assert_allclose(np.asarray(out)[0, 0], tstat[3], rtol=1e-10)
+
+
+def test_get_influence_closed_form():
+    res = _outlier_test_data(False)
+    tstat, h, e = _external_studentized(res)
+    nobs, k = res.model.exog.shape
+    s2 = e @ e / (nobs - k)
+    infl = res.get_influence()
+    assert_allclose(infl.hat_matrix_diag, h, rtol=1e-10)
+    assert_allclose(infl.resid_studentized_external, tstat, rtol=1e-10)
+    cooks = e**2 / (k * s2) * h / (1 - h) ** 2
+    assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-10)
 
 
 @pytest.mark.parametrize("method", ["pinv", "qr"])
