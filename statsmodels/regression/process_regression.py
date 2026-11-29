@@ -365,7 +365,7 @@ class ProcessMLE(base.LikelihoodModel):
         smooth_names = xnames[q : q + self.k_smooth]
 
         if self._has_noise:
-            q += self.k_noise
+            q += self.k_smooth
             noise_names = xnames[q : q + self.k_noise]
         else:
             noise_names = []

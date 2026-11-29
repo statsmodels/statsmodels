@@ -366,10 +366,15 @@ def test_summary_after_remove_data():
     assert isinstance(res.summary(), Summary)
 
 
-def test_split_param_names_partitions_xnames():
+@pytest.mark.parametrize("k_noise", [1, 2, 3])
+def test_split_param_names_partitions_xnames(k_noise):
+    # The noise names started k_noise instead of k_smooth names after the
+    # scale names, which only gave the right names when k_noise == k_smooth
     rs = np.random.RandomState(8234)
     y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(50, model1, True, rs)
+    x_no = np.column_stack([x_no, x_no[:, 1] ** 2])[:, :k_noise]
     mod = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups)
+    assert mod.k_smooth == 2
 
     mean_names, scale_names, smooth_names, noise_names = mod._split_param_names()
     assert list(mean_names) + list(scale_names) + list(smooth_names) + \
