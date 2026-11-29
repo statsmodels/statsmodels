@@ -219,6 +219,41 @@ def test_sir_regularized_1d():
     assert_equal(np.sum(np.dot(fmat, pa1) ** 2) > np.sum(np.dot(fmat, pa2) ** 2), True)
 
 
+@pytest.mark.parametrize("model", ["SIR", "SAVE"])
+def test_integer_exog(model):
+    # exog was centered in place, which raised UFuncTypeError for integers
+    rng = np.random.default_rng(20261129)
+    xmat = rng.integers(-5, 6, size=(300, 4))
+    y = xmat[:, 0] + 0.1 * xmat[:, 1] ** 2 + rng.standard_normal(300)
+    cls = {"SIR": SlicedInverseReg, "SAVE": SAVE}[model]
+    res = cls(y, xmat).fit()
+    expected = cls(y, xmat.astype(float)).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_allclose(res.eigs, expected.eigs, rtol=1e-10)
+    # The leading direction is the first covariate
+    lead = np.asarray(res.params)[:, 0]
+    assert np.abs(lead[0]) / np.linalg.norm(lead) > 0.95
+    # fit leaves the model's exog unchanged
+    assert_equal(cls(y, xmat).exog, xmat)
+
+
+def test_sir_regularized_integer_exog_and_list_pen_mat():
+    # Integer exog raised UFuncTypeError, a pen_mat list AttributeError
+    rng = np.random.default_rng(20261129)
+    p = 5
+    xmat = rng.integers(-5, 6, size=(300, p))
+    y = xmat[:, :2].sum(1) + rng.standard_normal(300)
+    fmat = np.zeros((1, p))
+    fmat[0, :2] = [10, -10]
+    expected = SlicedInverseReg(y, xmat.astype(float)).fit_regularized(1, fmat)
+    res = SlicedInverseReg(y, xmat).fit_regularized(1, fmat.tolist())
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    # The penalty makes the first two coefficients equal, the true direction
+    lead = np.asarray(res.params)[:, 0]
+    assert_allclose(lead[0], lead[1], rtol=1e-2)
+    assert np.linalg.norm(lead[:2]) / np.linalg.norm(lead) > 0.95
+
+
 def test_sir_regularized_2d():
     # Compare regularized SIR to traditional SIR when there is no penalty.
     # The two procedures should agree exactly.

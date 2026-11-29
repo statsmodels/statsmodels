@@ -8,7 +8,7 @@ import pandas as pd
 from statsmodels.base import model
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import bool_like
+from statsmodels.tools.validation import array_like, bool_like
 
 
 class _DimReductionRegression(model.Model):
@@ -23,8 +23,8 @@ class _DimReductionRegression(model.Model):
         ii = np.argsort(self.endog)
         x = self.exog[ii, :]
 
-        # Whiten the data
-        x -= x.mean(0)
+        # Whiten the data (not in place, exog can be an integer array)
+        x = x - x.mean(0)
         covx = np.dot(x.T, x) / x.shape[0]
         covxr = np.linalg.cholesky(covx)
         x = np.linalg.solve(covxr, x.T).T
@@ -230,7 +230,7 @@ class SlicedInverseReg(_DimReductionRegression):
         # Sort the data by endog
         ii = np.argsort(self.endog)
         x = self.exog[ii, :]
-        x -= x.mean(0)
+        x = x - x.mean(0)
 
         covx = np.cov(x.T)
 
@@ -244,7 +244,7 @@ class SlicedInverseReg(_DimReductionRegression):
         self._slice_props = n / n.sum()
         self.ndim = ndim
         self.k_vars = covx.shape[0]
-        self.pen_mat = pen_mat
+        self.pen_mat = array_like(pen_mat, "pen_mat", ndim=2)
         self._covx = covx
         self.n_slice = n_slice
         self._slice_means = mn
