@@ -2951,6 +2951,14 @@ class RegressionResults(base.LikelihoodModelResults):
 
         Notes
         -----
+        The covariance of the scores follows the ``cov_type`` of this
+        results instance; with "HAC" it uses the same ``maxlags`` and kernel.
+
+        .. versionchanged:: 0.16.0
+
+           With ``cov_type="HAC"`` the kernel of the results is used; before,
+           the Bartlett kernel was always used.
+
         The LM test examines whether the scores from the restricted model are
         0. If the null is true, and the restrictions are valid, then the
         parameters of the restricted model should be close to the minimum of
@@ -2995,7 +3003,9 @@ class RegressionResults(base.LikelihoodModelResults):
             s_inv = inv(np.dot(scores.T, scores) / n)
         elif cov_type == "HAC":
             maxlags = self.cov_kwds["maxlags"]
-            s_inv = inv(sw.S_hac_simple(scores, maxlags) / n)
+            weights_func = self.cov_kwds["weights_func"]
+            s_hac = sw.S_hac_simple(scores, maxlags, weights_func=weights_func)
+            s_inv = inv(s_hac / n)
         elif cov_type == "cluster":
             # cluster robust standard errors
             groups = self.cov_kwds["groups"]

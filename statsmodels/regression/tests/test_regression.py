@@ -805,6 +805,32 @@ class TestLM:
         LMstat_OLS = res_full.compare_lm_test(self.res1_restricted, demean=False)
         assert_almost_equal(LMstat, LMstat_OLS[0], DECIMAL_7)
 
+    @pytest.mark.parametrize("kernel", ["bartlett", "uniform"])
+    def test_LM_hac_kernel(self, kernel):
+        # the LM test used the Bartlett kernel whatever the kernel of the
+        # HAC results was
+        nlags = 3
+        resid = self.res1_restricted.wresid
+        scores = self.x * resid[:, None]
+        n = scores.shape[0]
+        s = scores.mean(0)
+        sc = scores - s
+        if kernel == "bartlett":
+            weights = 1 - np.arange(nlags + 1) / (nlags + 1)
+        else:
+            weights = np.ones(nlags + 1)
+        S = sc.T @ sc
+        for j in range(1, nlags + 1):
+            gamma = sc[j:].T @ sc[:-j]
+            S += weights[j] * (gamma + gamma.T)
+        LMstat = n * s @ np.linalg.solve(S / n, s)
+        res_full = self.res1_full.get_robustcov_results(
+            "HAC", maxlags=nlags, kernel=kernel
+        )
+        LMstat_OLS = res_full.compare_lm_test(self.res1_restricted)
+        assert_allclose(LMstat_OLS[0], LMstat, rtol=1e-10)
+        assert_allclose(LMstat_OLS[1], chi2.sf(LMstat, 2), rtol=1e-10)
+
     def test_LM_nonnested(self):
         with pytest.raises(ValueError):
             self.res2_restricted.compare_lm_test(self.res2_full)
