@@ -16,7 +16,7 @@ import statsmodels.datasets.macrodata
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, MissingDataError
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.vector_ar.hypothesis_test_results import ErrorBand
-from statsmodels.tsa.vector_ar.svar_model import SVAR, SVARProcess
+from statsmodels.tsa.vector_ar.svar_model import SVAR, SVARProcess, SVARResults
 from statsmodels.tsa.vector_ar.var_model import VAR
 
 from .results import results_svar_vars
@@ -364,6 +364,47 @@ def test_vars_hessian_inverse_information(name):
     assert_allclose(cov, expected, rtol=1e-2, atol=atol)
     # a column vector is accepted
     assert_allclose(model.hessian(theta_hat[:, None]), hess, rtol=1e-15)
+
+
+@pytest.mark.parametrize("name", list(VARS_MODELS))
+def test_vars_cov_ab(name):
+    # vars' cov_hat is the inverse of the information matrix of its scoring
+    # method at its estimates, in the coordinates (vec(A), vec(B)) with zero
+    # rows and columns for the fixed entries. cov_ab is compared at the
+    # estimates of vars (results with its A and B) and at those of statsmodels.
+    model, res, ref = _fit_vars_model(name)
+    idx = _vec_index(model)
+    expected = ref["cov_hat"][np.ix_(idx, idx)]
+    at_vars = SVARResults(
+        res.endog,
+        res.endog_lagged,
+        res.params,
+        res.sigma_u,
+        res.k_ar,
+        A=ref["A"],
+        B=ref["B"],
+        A_mask=res.A_mask,
+        B_mask=res.B_mask,
+        model=model,
+        names=res.names,
+    )
+    # atol: entries that are zero in exact arithmetic are at rounding level
+    atol = 1e-12 * np.max(np.abs(expected))
+    assert_allclose(at_vars.cov_ab, expected, rtol=1e-10, atol=atol)
+    # the estimates of newton agree with those of vars to about 1e-11
+    assert_allclose(res.cov_ab, expected, rtol=1e-7, atol=atol)
+
+
+@pytest.mark.parametrize("name", ["a", "b", "ab"])
+def test_cov_ab_inverse_hessian(name):
+    # For a just-identified model the information matrix at the estimates is
+    # the negative Hessian of the log-likelihood
+    model, res, _ = _fit_vars_model(name)
+    cov = np.linalg.inv(-model.hessian(_theta(model, res.A, res.B)))
+    # numerical second derivatives (6e-5 relative here); atol for the entries
+    # that are zero in exact arithmetic
+    atol = 1e-4 * np.max(np.abs(res.cov_ab))
+    assert_allclose(res.cov_ab, cov, rtol=1e-3, atol=atol)
 
 
 @pytest.mark.parametrize("name", list(VARS_MODELS))

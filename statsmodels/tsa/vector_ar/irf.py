@@ -9,7 +9,7 @@ import numpy.linalg as la
 import scipy.linalg as L
 
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import bool_like, string_like
 import statsmodels.tsa.tsatools as tsa
 from statsmodels.tsa.vector_ar import plotting, util
 from statsmodels.tsa.vector_ar.hypothesis_test_results import ErrorBand
@@ -134,6 +134,20 @@ class BaseIRAnalysis:
         else:
             return self.irfs
 
+    def _check_orth_svar(self, orth, svar=False):
+        # The structural covariances need SVAR results. SVAR results have no
+        # orthogonalized responses, and their P, inv(A) @ B, is not the
+        # Cholesky factor that the orthogonalized covariances differentiate.
+        svar = bool_like(svar, "svar", strict=True)
+        if svar and not self.svar:
+            raise ValueError(
+                "svar=True requires the impulse response analysis of SVAR "
+                "results (SVARResults.irf)."
+            )
+        if orth and self.svar:
+            raise ValueError("For SVAR system, set orth=False")
+        return svar
+
     def cov(self, *args, **kwargs):
         """Not implemented in the base class."""
         raise NotImplementedError
@@ -210,7 +224,16 @@ class BaseIRAnalysis:
             responses weighted elementwise by a row of the eigenvector
             matrix of their covariance, of each response ("sz2") or of the
             responses of all variables to a shock ("sz3"), so they need not
-            contain the impulse responses.
+            contain the impulse responses. For SVAR results, "asym" uses the
+            asymptotic covariance of the structural responses,
+            ``cov(svar=True)``.
+
+            .. versionchanged:: 0.16.0
+
+               For SVAR results, "asym" draws the asymptotic error bands of
+               the structural responses. The error bands of the reduced-form
+               responses ``irfs`` were drawn around the structural
+               responses.
         repl : int, optional
             Number of replications for Monte Carlo and Sims-Zha standard
             errors. The default is 1000.
@@ -245,8 +268,7 @@ class BaseIRAnalysis:
         """
         svar = self.svar
 
-        if orth and svar:
-            raise ValueError("For SVAR system, set orth=False")
+        self._check_orth_svar(orth)
 
         irfs = self._choose_irfs(orth, svar)
         if orth:
@@ -279,7 +301,7 @@ class BaseIRAnalysis:
                 # the bands are plotted as given
                 stderr_type = "mc"
         elif stderr_type == "asym":
-            stderr = self.cov(orth=orth)
+            stderr = self.cov(orth=orth, svar=svar)
         elif stderr_type == "mc":
             _err_band = self.errband_mc(
                 orth=orth, svar=svar, repl=repl, signif=signif, rng=rng
@@ -351,10 +373,23 @@ class BaseIRAnalysis:
         """
         Plot cumulative impulse response functions
 
+        For SVAR results, the cumulative structural responses
+        ``svar_cum_effects`` are plotted, with the structural long-run effects
+        ``svar_lr_effects`` as horizontal lines.
+
+        .. versionchanged:: 0.16.0
+
+           For SVAR results, the structural responses are plotted, with the
+           title "Cumulative responses (structural)". The reduced-form
+           ``cum_effects`` and ``lr_effects`` and their error bands were
+           plotted. ``orth=True`` raises a ``ValueError`` for SVAR results, as
+           in :meth:`plot`. It raised an ``AttributeError``.
+
         Parameters
         ----------
         orth : bool, optional
             Compute orthogonalized impulse responses. The default is False.
+            Must be False for SVAR results.
         impulse : str or int, optional
             Name or index of the variable providing the impulse. If None,
             plots impulses from all variables.
@@ -384,7 +419,16 @@ class BaseIRAnalysis:
         stderr_type : {"asym", "mc"}, optional
             The method used to compute the error bands. "asym" computes
             asymptotic standard errors and is the default. "mc" computes
-            Monte Carlo standard errors using ``repl`` replications.
+            Monte Carlo standard errors using ``repl`` replications. For SVAR
+            results, "asym" uses the asymptotic covariance of the cumulative
+            structural responses, ``cum_effect_cov(svar=True)``, and "mc" the
+            error bands of ``SVARResults.sirf_errband_mc`` with ``cum=True``.
+
+            .. versionchanged:: 0.16.0
+
+               For SVAR results, the error bands are those of the cumulative
+               structural responses. They were those of the reduced-form
+               ``cum_effects``.
         repl : int, optional
             Number of replications for Monte Carlo standard errors. The
             default is 1000.
@@ -411,11 +455,18 @@ class BaseIRAnalysis:
             internal calculation of standard errors is bypassed and
             ``stderr_type`` is used only for plot formatting.
         """
+        svar = self.svar
+
+        self._check_orth_svar(orth)
 
         if orth:
             title = "Cumulative responses (orthogonalized)"
             cum_effects = self.orth_cum_effects
             lr_effects = self.orth_lr_effects
+        elif svar:
+            title = "Cumulative responses (structural)"
+            cum_effects = self.svar_cum_effects
+            lr_effects = self.svar_lr_effects
         else:
             title = "Cumulative responses"
             cum_effects = self.cum_effects
@@ -441,7 +492,12 @@ class BaseIRAnalysis:
                 stderr_type, "stderr_type", options=("asym", "mc"), lower=False
             )
             if stderr_type == "asym":
-                stderr = self.cum_effect_cov(orth=orth)
+                stderr = self.cum_effect_cov(orth=orth, svar=svar)
+            elif svar:  # stderr_type == "mc"
+                _err_band = self.model.sirf_errband_mc(
+                    repl=repl, steps=self.periods, signif=signif, rng=rng, cum=True
+                )
+                stderr = (_err_band.lower, _err_band.upper)
             else:  # stderr_type == "mc"
                 _err_band = self.cum_errband_mc(
                     orth=orth, repl=repl, signif=signif, rng=rng
@@ -533,6 +589,15 @@ class IRAnalysis(BaseIRAnalysis):
     Notes
     -----
     Using Lütkepohl (2005) notation
+
+    The asymptotic covariances of the structural responses of SVAR results
+    (``svar=True`` in `cov`, `cum_effect_cov`, `lr_effect_cov` and the
+    standard error methods) are computed by the delta method from the
+    covariance of the VAR coefficients and ``SVARResults.cov_ab``, the
+    covariance of the estimated free entries of A and B. They assume Gaussian
+    errors, a structural model that is identified, and estimates of the VAR
+    coefficients and of A and B that are asymptotically independent, as the
+    orthogonalized covariances assume for the VAR coefficients and sigma_u.
     """
 
     def __init__(self, model, P=None, periods=10, order=None, svar=False, vecm=False):
@@ -549,14 +614,28 @@ class IRAnalysis(BaseIRAnalysis):
         # memoize dict for G matrix function
         self._g_memo = {}
 
-    def cov(self, orth=False):
-        """
+    def cov(self, orth=False, svar=False):
+        r"""
         Compute asymptotic standard errors for impulse response coefficients
 
         Parameters
         ----------
         orth : bool, optional
             Compute orthogonalized impulse responses. The default is False.
+            Must be False for SVAR results.
+
+            .. versionchanged:: 0.16.0
+
+               True raises a ``ValueError`` for SVAR results, which have no
+               orthogonalized responses. The covariance was computed as for
+               the Cholesky factor of sigma_u with ``P = inv(A) @ B``.
+        svar : bool, optional
+            Compute the covariance of the structural responses ``svar_irfs``
+            of SVAR results. The default is False, the reduced-form responses
+            ``irfs`` (or the orthogonalized ones if `orth` is True). True
+            requires SVAR results (``SVARResults.irf``).
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -568,9 +647,26 @@ class IRAnalysis(BaseIRAnalysis):
         Notes
         -----
         Lütkepohl eq 3.7.5
+
+        With `svar` True, the covariance of :math:`vec(\Phi_i P)`, with
+        :math:`P = A^{-1} B`, is
+
+        .. math::
+
+           (P' \otimes I) G_i \Sigma_\alpha G_i' (P \otimes I)
+           + (I \otimes \Phi_i) J \Sigma_{AB} J' (I \otimes \Phi_i)',
+
+        where :math:`G_i` is the derivative of :math:`vec(\Phi_i)` with
+        respect to the VAR coefficients, :math:`\Sigma_\alpha` their
+        covariance, :math:`J` the derivative of :math:`vec(P)` with respect
+        to the free entries of A and B and :math:`\Sigma_{AB}` their
+        covariance ``SVARResults.cov_ab``, as eq 3.7.8 for the
+        orthogonalized responses with the derivative of :math:`P` with
+        respect to sigma_u.
         """
-        if orth:
-            return self._orth_cov()
+        svar = self._check_orth_svar(orth, svar)
+        if orth or svar:
+            return self._orth_cov(svar)
 
         covs = self._empty_covm(self.periods + 1)
         covs[0] = np.zeros((self.neqs**2, self.neqs**2))
@@ -1161,12 +1257,23 @@ class IRAnalysis(BaseIRAnalysis):
 
         return [_make_g(i) for i in range(1, self.periods + 1)]
 
-    def _orth_cov(self):
+    def _p_piece(self, mat, svar):
+        # The covariance of vec(mat @ P) from the estimate of P: through
+        # vech(sigma_u) for the Cholesky factor, or through the free entries
+        # of A and B for an SVAR
+        matbar = np.kron(np.eye(self.neqs), mat)
+        if svar:
+            matbar = matbar @ self.model._jac_p
+            return matbar @ self.model.cov_ab @ matbar.T
+        matbar = matbar @ self.H
+        # Lutkepohl typo, cov_sig correct
+        return (matbar @ self.cov_sig @ matbar.T) / self.T
+
+    def _orth_cov(self, svar=False):
         # Lutkepohl 3.7.8
 
         Ik = np.eye(self.neqs)
         PIk = np.kron(self.P.T, Ik)
-        H = self.H
 
         covs = self._empty_covm(self.periods + 1)
         for i in range(self.periods + 1):
@@ -1176,15 +1283,11 @@ class IRAnalysis(BaseIRAnalysis):
                 Ci = np.dot(PIk, self.G[i - 1])
                 apiece = Ci @ self.cov_a @ Ci.T
 
-            Cibar = np.dot(np.kron(Ik, self.irfs[i]), H)
-            bpiece = (Cibar @ self.cov_sig @ Cibar.T) / self.T
-
-            # Lutkepohl typo, cov_sig correct
-            covs[i] = apiece + bpiece
+            covs[i] = apiece + self._p_piece(self.irfs[i], svar)
 
         return covs
 
-    def cum_effect_cov(self, orth=False):
+    def cum_effect_cov(self, orth=False, svar=False):
         """
         Compute asymptotic standard errors for cumulative impulse response
         coefficients
@@ -1193,6 +1296,21 @@ class IRAnalysis(BaseIRAnalysis):
         ----------
         orth : bool, optional
             Compute orthogonalized impulse responses. The default is False.
+            Must be False for SVAR results.
+
+            .. versionchanged:: 0.16.0
+
+               True raises a ``ValueError`` for SVAR results, which have no
+               orthogonalized responses. The covariance was computed as for
+               the Cholesky factor of sigma_u with ``P = inv(A) @ B``.
+        svar : bool, optional
+            Compute the covariance of the cumulative structural responses
+            ``svar_cum_effects`` of SVAR results. The default is False, the
+            reduced-form ``cum_effects`` (or the orthogonalized ones if
+            `orth` is True). True requires SVAR results
+            (``SVARResults.irf``).
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -1203,8 +1321,11 @@ class IRAnalysis(BaseIRAnalysis):
 
         Notes
         -----
-        eq. 3.7.7 (non-orth), 3.7.10 (orth)
+        eq. 3.7.7 (non-orth), 3.7.10 (orth). With `svar` True, as for `cov`,
+        with the cumulative responses and the sums of the derivatives
+        :math:`G_i`.
         """
+        svar = self._check_orth_svar(orth, svar)
         Ik = np.eye(self.neqs)
         PIk = np.kron(self.P.T, Ik)
 
@@ -1214,15 +1335,14 @@ class IRAnalysis(BaseIRAnalysis):
             if i > 0:
                 F = F + self.G[i - 1]
 
-            if orth:
+            if orth or svar:
                 if i == 0:
                     apiece = 0
                 else:
                     Bn = np.dot(PIk, F)
                     apiece = Bn @ self.cov_a @ Bn.T
 
-                Bnbar = np.dot(np.kron(Ik, self.cum_effects[i]), self.H)
-                bpiece = (Bnbar @ self.cov_sig @ Bnbar.T) / self.T
+                bpiece = self._p_piece(self.cum_effects[i], svar)
 
                 covs[i] = apiece + bpiece
             else:
@@ -1282,7 +1402,7 @@ class IRAnalysis(BaseIRAnalysis):
             cum=True,
         )
 
-    def lr_effect_cov(self, orth=False):
+    def lr_effect_cov(self, orth=False, svar=False):
         """
         Compute asymptotic standard errors for long-run effects
 
@@ -1290,6 +1410,7 @@ class IRAnalysis(BaseIRAnalysis):
         ----------
         orth : bool, optional
             Compute orthogonalized impulse responses. The default is False.
+            Must be False for SVAR results.
 
             .. versionchanged:: 0.16.0
 
@@ -1297,26 +1418,41 @@ class IRAnalysis(BaseIRAnalysis):
                number of observations, as in `cum_effect_cov`. It was
                not, so the orthogonalized covariance was too large.
 
+               True raises a ``ValueError`` for SVAR results, which have no
+               orthogonalized responses. The covariance was computed as for
+               the Cholesky factor of sigma_u with ``P = inv(A) @ B``.
+        svar : bool, optional
+            Compute the covariance of the structural long-run effects
+            ``svar_lr_effects`` of SVAR results. The default is False, the
+            reduced-form ``lr_effects`` (or the orthogonalized ones if `orth`
+            is True). True requires SVAR results (``SVARResults.irf``).
+
+            .. versionadded:: 0.16.0
+
         Returns
         -------
         ndarray
             The (neqs ** 2, neqs ** 2) covariance matrix of the vectorized
             long-run effects.
+
+        Notes
+        -----
+        With `svar` True, as for `cov`, with the long-run effects and their
+        derivative with respect to the VAR coefficients.
         """
+        svar = self._check_orth_svar(orth, svar)
         lre = self.lr_effects
         Finfty = np.kron(np.tile(lre.T, self.lags), lre)
-        Ik = np.eye(self.neqs)
 
-        if orth:
+        if orth or svar:
             Binf = np.dot(np.kron(self.P.T, np.eye(self.neqs)), Finfty)
-            Binfbar = np.dot(np.kron(Ik, lre), self.H)
 
-            bpiece = (Binfbar @ self.cov_sig @ Binfbar.T) / self.T
+            bpiece = self._p_piece(lre, svar)
             return Binf @ self.cov_a @ Binf.T + bpiece
         else:
             return Finfty @ self.cov_a @ Finfty.T
 
-    def stderr(self, orth=False):
+    def stderr(self, orth=False, svar=False):
         """
         Asymptotic standard errors of the impulse responses
 
@@ -1324,6 +1460,16 @@ class IRAnalysis(BaseIRAnalysis):
         ----------
         orth : bool, optional
             Compute orthogonalized impulse responses. The default is False.
+            Must be False for SVAR results.
+
+            .. versionchanged:: 0.16.0
+
+               True raises a ``ValueError`` for SVAR results, as in `cov`.
+        svar : bool, optional
+            Compute the standard errors of the structural responses
+            ``svar_irfs`` of SVAR results, see `cov`. The default is False.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -1332,9 +1478,10 @@ class IRAnalysis(BaseIRAnalysis):
             is the standard error of the response of variable ``i`` at
             horizon ``h`` to a shock in variable ``j``.
         """
-        return np.array([tsa.unvec(np.sqrt(np.diag(c))) for c in self.cov(orth=orth)])
+        covs = self.cov(orth=orth, svar=svar)
+        return np.array([tsa.unvec(np.sqrt(np.diag(c))) for c in covs])
 
-    def cum_effect_stderr(self, orth=False):
+    def cum_effect_stderr(self, orth=False, svar=False):
         """
         Asymptotic standard errors of the cumulative impulse responses
 
@@ -1342,6 +1489,18 @@ class IRAnalysis(BaseIRAnalysis):
         ----------
         orth : bool, optional
             Compute orthogonalized impulse responses. The default is False.
+            Must be False for SVAR results.
+
+            .. versionchanged:: 0.16.0
+
+               True raises a ``ValueError`` for SVAR results, as in
+               `cum_effect_cov`.
+        svar : bool, optional
+            Compute the standard errors of the cumulative structural
+            responses ``svar_cum_effects`` of SVAR results, see
+            `cum_effect_cov`. The default is False.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -1349,11 +1508,10 @@ class IRAnalysis(BaseIRAnalysis):
             Array of shape (periods + 1, neqs, neqs), arranged as
             ``cum_effects``.
         """
-        return np.array(
-            [tsa.unvec(np.sqrt(np.diag(c))) for c in self.cum_effect_cov(orth=orth)]
-        )
+        covs = self.cum_effect_cov(orth=orth, svar=svar)
+        return np.array([tsa.unvec(np.sqrt(np.diag(c))) for c in covs])
 
-    def lr_effect_stderr(self, orth=False):
+    def lr_effect_stderr(self, orth=False, svar=False):
         """
         Asymptotic standard errors of the long-run effects
 
@@ -1361,13 +1519,25 @@ class IRAnalysis(BaseIRAnalysis):
         ----------
         orth : bool, optional
             Compute orthogonalized impulse responses. The default is False.
+            Must be False for SVAR results.
+
+            .. versionchanged:: 0.16.0
+
+               True raises a ``ValueError`` for SVAR results, as in
+               `lr_effect_cov`.
+        svar : bool, optional
+            Compute the standard errors of the structural long-run effects
+            ``svar_lr_effects`` of SVAR results, see `lr_effect_cov`. The
+            default is False.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
         ndarray
             Array of shape (neqs, neqs), arranged as ``lr_effects``.
         """
-        cov = self.lr_effect_cov(orth=orth)
+        cov = self.lr_effect_cov(orth=orth, svar=svar)
         return tsa.unvec(np.sqrt(np.diag(cov)))
 
     def _empty_covm(self, periods):
