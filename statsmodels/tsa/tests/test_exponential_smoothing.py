@@ -3068,6 +3068,45 @@ def test_t_test_wald_test_constraints(use_pandas):
     assert res.model.data.cov_names is None
 
 
+@pytest.mark.parametrize("use_pandas", [True, False], ids=["pandas", "ndarray"])
+def test_wald_test_terms(use_pandas):
+    # Without a formula, every parameter is a term, named by param_names.
+    # ETS models have no exog, and wald_test_terms raised "'NoneType' object
+    # is not iterable" when it took the terms from the exog names.
+    rng = np.random.default_rng(20261123)
+    trend = 0.5 + np.cumsum(0.1 * rng.standard_normal(80))
+    level = 100 + np.cumsum(trend + rng.standard_normal(80))
+    index = pd.date_range("2000-01-01", periods=80, freq="MS")
+    data = pd.Series(level + 2 * rng.standard_normal(80), index=index)
+    if not use_pandas:
+        data = data.to_numpy()
+    model = ETSModel(data, error="add", trend="add", damped_trend=True)
+    # Close to the MLE, so that the covariance is positive definite
+    res = model.smooth([0.23, 0.09, 0.98, 99.29, 0.92], param_index="integer")
+    params = np.asarray(res.params)
+    cov = np.asarray(res.cov_params())
+
+    # One term per parameter: the Wald statistic is the squared z statistic
+    table = res.wald_test_terms().table
+    assert list(table.index) == model.param_names
+    wald = params**2 / np.diag(cov)
+    assert_allclose(table["statistic"], wald, rtol=1e-10)
+    assert_allclose(table["pvalue"], scipy.stats.chi2.sf(wald, 1), rtol=1e-10)
+    assert_array_equal(table["df_constraint"].to_numpy(), np.ones(5, dtype=int))
+
+    # The joint test of the terms whose names contain "trend": the smoothing,
+    # damping and initial trend parameters
+    table = res.wald_test_terms(combine_terms=["trend"], skip_single=True).table
+    assert list(table.index) == ["trend"]
+    idx = [1, 2, 4]
+    joint = params[idx] @ np.linalg.solve(cov[np.ix_(idx, idx)], params[idx])
+    assert_allclose(table.loc["trend", "statistic"], joint, rtol=1e-10)
+    assert_allclose(
+        table.loc["trend", "pvalue"], scipy.stats.chi2.sf(joint, 3), rtol=1e-10
+    )
+    assert table.loc["trend", "df_constraint"] == 3
+
+
 @pytest.mark.parametrize("method", ["exact", "simulated"])
 @pytest.mark.parametrize("dates", [False, True])
 def test_get_prediction_numpy(oildata, method, dates):
