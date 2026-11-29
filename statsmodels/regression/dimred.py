@@ -168,7 +168,14 @@ class SlicedInverseReg(_DimReductionRegression):
         return gr.ravel()
 
     def fit_regularized(
-        self, ndim=1, pen_mat=None, slice_n=20, maxiter=100, gtol=1e-3, **kwargs
+        self,
+        ndim=1,
+        pen_mat=None,
+        slice_n=20,
+        maxiter=100,
+        gtol=1e-3,
+        start_params=None,
+        **kwargs,
     ):
         """
         Estimate the EDR space using regularized SIR
@@ -191,9 +198,17 @@ class SlicedInverseReg(_DimReductionRegression):
         gtol : float, optional
             If the norm of the gradient of the objective function
             falls below this value, the algorithm has converged.
+        start_params : array_like, optional
+            Starting values for the EDR directions, a (k_vars, ndim) array.
+            By default, the first `ndim` coordinate axes.
+
+            .. versionchanged:: 0.16.0
+
+               It is a parameter of the signature. It was read from
+               `**kwargs`, and passing it warned that keyword arguments are
+               not taken.
         **kwargs
-            Extra keyword arguments. These trigger a RuntimeWarning; ``start_params``
-            can provide starting values.
+            Extra keyword arguments. These trigger a RuntimeWarning.
 
         Returns
         -------
@@ -221,8 +236,6 @@ class SlicedInverseReg(_DimReductionRegression):
 
         if pen_mat is None:
             raise ValueError("pen_mat is a required argument")
-
-        start_params = kwargs.get("start_params", None)
 
         # Number of slices
         n_slice = self.exog.shape[0] // slice_n
@@ -253,10 +266,13 @@ class SlicedInverseReg(_DimReductionRegression):
             params = np.zeros((self.k_vars, ndim))
             params[0:ndim, 0:ndim] = np.eye(ndim)
         else:
-            if start_params.shape[1] != ndim:
-                msg = "Shape of start_params is not compatible with ndim"
+            params = array_like(start_params, "start_params", ndim=2)
+            if params.shape != (self.k_vars, ndim):
+                msg = (
+                    "Shape of start_params is not compatible with ndim, it "
+                    f"must be ({self.k_vars}, {ndim})"
+                )
                 raise ValueError(msg)
-            params = start_params
 
         params, _, cnvrg = _grass_opt(
             params, self._regularized_objective, self._regularized_grad, maxiter, gtol
@@ -693,10 +709,15 @@ class CovarianceReduction(_DimReductionRegression):
 
         Parameters
         ----------
-        start_params : ndarray, optional
+        start_params : array_like, optional
             Starting value for the projection matrix. May be
             rectangular, or flattened. If None, an identity-based
             starting value is used.
+
+            .. versionchanged:: 0.16.0
+
+               A flattened array or a list is accepted. They raised an
+               error.
         maxiter : int, optional
             The maximum number of gradient steps to take.
         gtol : float, optional
@@ -716,7 +737,8 @@ class CovarianceReduction(_DimReductionRegression):
             params = np.zeros((p, d))
             params[0:d, 0:d] = np.eye(d)
         else:
-            params = start_params
+            params = array_like(start_params, "start_params", maxdim=2)
+            params = params.reshape((p, d))
 
         # _grass_opt is designed for minimization, we are doing maximization
         # here so everything needs to be flipped.

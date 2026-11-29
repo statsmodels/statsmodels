@@ -177,6 +177,63 @@ def test_sir_regularized_numdiff():
         assert_allclose(gn, gr, atol=1e-5, rtol=1e-4)
 
 
+def test_sir_regularized_start_params():
+    # start_params warned "does not take keyword arguments", and a list
+    # raised AttributeError
+    rng = np.random.default_rng(20261129)
+    n, p = 400, 5
+    xmat = rng.standard_normal((n, p))
+    y = xmat[:, :2].sum(1) + 0.5 * rng.standard_normal(n)
+    model = SlicedInverseReg(y, xmat)
+    fmat = np.zeros((1, p))
+    fmat[0, :2] = [1, -1]
+    default = model.fit_regularized(1, fmat)
+    start = np.asarray(default.params)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        # Starting at the converged directions, there is nothing to do
+        res = model.fit_regularized(1, fmat, start_params=start)
+        assert_allclose(res.params, start, rtol=1e-12)
+        res = model.fit_regularized(1, fmat, start_params=start.tolist())
+        assert_allclose(res.params, start, rtol=1e-12)
+        # A different start reaches the same direction
+        other = np.ones((p, 1)) / np.sqrt(p)
+        res = model.fit_regularized(1, fmat, start_params=other)
+    lead = np.asarray(res.params)[:, 0]
+    cos = np.abs(lead @ start[:, 0]) / np.linalg.norm(lead) / np.linalg.norm(start)
+    assert cos > 1 - 1e-4
+    with pytest.raises(ValueError, match=r"must be \(5, 1\)"):
+        model.fit_regularized(1, fmat, start_params=np.ones((p, 2)))
+    with pytest.raises(ValueError, match=r"must be \(5, 1\)"):
+        model.fit_regularized(1, fmat, start_params=np.ones((p - 1, 1)))
+
+
+@pytest.mark.parametrize("form", ["2d", "flat", "list"])
+def test_covreduce_start_params(form):
+    # The documented flattened start_params raised ValueError (and a list
+    # AttributeError)
+    rng = np.random.default_rng(20261129)
+    p = 4
+    groups = np.repeat(np.arange(3), 200)
+    scales = np.ones((3, p))
+    scales[:, 0] = [0.5, 1.0, 2.0]
+    exog = rng.standard_normal((600, p)) * scales[groups]
+    model = CORE(groups, exog, 1)
+    start = np.zeros((p, 1))
+    start[1] = 1.0
+    expected = model.fit(start_params=start)
+    if form == "flat":
+        start = start.ravel()
+    elif form == "list":
+        start = start.tolist()
+    res = model.fit(start_params=start)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    # The covariances differ only in the first coordinate
+    lead = np.asarray(res.params)[:, 0]
+    assert np.abs(lead[0]) / np.linalg.norm(lead) > 0.99
+
+
 def test_sir_regularized_1d():
     # Compare regularized SIR to traditional SIR, in a setting where the
     # regularization is compatible with the true parameters (i.e., there
