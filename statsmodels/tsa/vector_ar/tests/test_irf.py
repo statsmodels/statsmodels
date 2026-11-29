@@ -493,6 +493,57 @@ def test_err_band_sz_fewest_replications(macro_res, kind):
     assert_allclose(band.upper[0], irf.irfs[0], rtol=1e-12)
 
 
+def _sz1_covariances(res, repl, seed):
+    # The covariance matrices of the simulated responses in periods 1, ...,
+    # periods that err_band_sz1 decomposes, with their eigenvalues in the
+    # order of scipy.linalg.eig
+    sims = res.irf_resim(repl=repl, steps=PERIODS, rng=np.random.default_rng(seed))
+    covs = np.empty((3, 3, PERIODS, PERIODS))
+    eigvals = np.empty((3, 3, PERIODS))
+    for i in range(3):
+        for j in range(3):
+            covs[i, j] = np.cov(sims[:, 1:, i, j], rowvar=False)
+            eigvals[i, j] = np.real(linalg.eig(covs[i, j], left=True, right=False)[0])
+    return covs, eigvals
+
+
+def _assert_sz1_band(band, irfs, covs, lam):
+    # The band (signif=0.05) is the response plus and minus the normal quantile
+    # times sqrt(lam) w, with w the eigenvector of the eigenvalue lam
+    q = stats.norm.ppf(0.975)
+    assert_allclose(band.lower[0], irfs[0], rtol=1e-12)
+    assert_allclose(band.upper[0], irfs[0], rtol=1e-12)
+    assert_allclose(band.lower + band.upper, 2 * irfs, rtol=1e-10)
+    for i in range(3):
+        for j in range(3):
+            d = (band.lower[1:, i, j] - irfs[1:, i, j]) / q
+            # atol: eigenvector entries can be close to zero
+            atol = 1e-8 * lam[i, j] * np.abs(d).max()
+            assert_allclose(d @ d, lam[i, j], rtol=1e-8)
+            assert_allclose(covs[i, j] @ d, lam[i, j] * d, rtol=1e-6, atol=atol)
+
+
+@pytest.mark.parametrize("repl", [2, PERIODS - 1, PERIODS])
+@pytest.mark.parametrize("scale", [1, 1e6])
+def test_err_band_sz1_few_replications(macro_data, repl, scale):
+    # With repl < periods the covariance of the simulated responses has a
+    # repeated zero eigenvalue, whose eigenvectors can be complex (this seed
+    # gives complex ones for repl 2 and 3). The band uses only the eigenvector
+    # of the largest eigenvalue, which is real, and the others were cast to
+    # real numbers with a ComplexWarning. With realgdp scaled by 1e6, rounding
+    # can make the eigenvalues complex as well (this seed, repl 3)
+    data = macro_data.copy()
+    data["realgdp"] *= scale
+    res = VAR(data).fit(maxlags=2)
+    irf = res.irf(PERIODS)
+    seed = 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", np.exceptions.ComplexWarning)
+        band = irf.err_band_sz1(repl=repl, rng=np.random.default_rng(seed))
+    covs, eigvals = _sz1_covariances(res, repl, seed)
+    _assert_sz1_band(band, irf.irfs, covs, eigvals.max(-1))
+
+
 def _ax_lines(ax):
     return [line.get_ydata() for line in ax.lines]
 
