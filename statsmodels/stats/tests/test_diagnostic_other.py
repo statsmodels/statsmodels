@@ -301,6 +301,35 @@ class TestCMTOLS(CheckCMT):
         assert_allclose(stat_newey, tres.tvalues, rtol=1e-12)
         assert_allclose(stat_tauchen, tres.tvalues, rtol=1e-12)
 
+    def test_lm_robust_subset_score_deriv(self):
+        # score_deriv is the Hessian, cov_moms for OLS, and with the outer
+        # product covm as cov_score the test is the HC0 score test. The
+        # deprecated name score_deriv_inv gives the same result.
+        moms, covm, cov_moms = self.moms, self.covm, self.cov_moms
+        expected = self.results_hc0[:2]
+        res = diao.lm_robust_subset(moms[-2:], 2, score_deriv=cov_moms, cov_score=covm)
+        assert_allclose(res, expected, rtol=1e-13)
+        msg = "score_deriv_inv is deprecated and will be removed in statsmodels 0.18"
+        with pytest.warns(FutureWarning, match=msg):
+            res = diao.lm_robust_subset(
+                moms[-2:], 2, score_deriv_inv=cov_moms, cov_score=covm
+            )
+        assert_allclose(res, expected, rtol=1e-13)
+
+    @pytest.mark.parametrize("case", ["both", "no score_deriv", "no cov_score"])
+    def test_lm_robust_subset_arguments_raise(self, case):
+        moms, covm, cov_moms = self.moms, self.covm, self.cov_moms
+        kwds, msg = {
+            "both": (
+                {"score_deriv": cov_moms, "score_deriv_inv": cov_moms, "cov_score": covm},
+                "Pass only score_deriv",
+            ),
+            "no score_deriv": ({"cov_score": covm}, "argument: 'score_deriv'"),
+            "no cov_score": ({"score_deriv": cov_moms}, "argument: 'cov_score'"),
+        }[case]
+        with pytest.raises(TypeError, match=msg):
+            diao.lm_robust_subset(moms[-2:], 2, **kwds)
+
     def res_score(self):
         res_ols = self.res_ols
         nobs = self.nobs

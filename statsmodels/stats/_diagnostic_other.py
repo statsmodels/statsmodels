@@ -518,7 +518,9 @@ def lm_robust(score, constraint_matrix, score_deriv_inv, cov_score, cov_params=N
     return lm_stat  # , lm_stat2
 
 
-def lm_robust_subset(score, k_constraints, score_deriv_inv, cov_score):
+def lm_robust_subset(
+    score, k_constraints, score_deriv=None, cov_score=None, *, score_deriv_inv=None
+):
     """
     General formula for score/LM test
 
@@ -540,14 +542,26 @@ def lm_robust_subset(score, k_constraints, score_deriv_inv, cov_score):
         parameters is zero at these estimates and is not included.
     k_constraints : int
         number of constraints
-    score_deriv_inv : ndarray, symmetric, square
+    score_deriv : ndarray, symmetric, square
         Second derivative of the objective function with respect to all
-        parameters, i.e., the Hessian and not its inverse despite the name.
+        parameters, i.e., the Hessian.
         TODO: could be OPG or any other estimator if information matrix
         equality holds
+
+        .. versionchanged:: 0.16.0
+
+           Renamed from ``score_deriv_inv``. The argument is the Hessian and
+           not its inverse.
     cov_score : ndarray, symmetric, square
         covariance matrix of the score with respect to all parameters.
         This is the inner part of a sandwich estimator.
+    score_deriv_inv : ndarray, symmetric, square, optional
+        Deprecated name of `score_deriv`.
+
+        .. deprecated:: 0.16.0
+
+           ``score_deriv_inv`` is deprecated and will be removed in
+           statsmodels 0.18.0. Use ``score_deriv`` instead.
 
     Returns
     -------
@@ -561,6 +575,23 @@ def lm_robust_subset(score, k_constraints, score_deriv_inv, cov_score):
     The implementation is based on Boos 1992 section 4.1. The same derivation
     is also in other articles and in text books.
     """
+    if score_deriv_inv is not None:
+        if score_deriv is not None:
+            raise TypeError(
+                "score_deriv_inv is the deprecated name of score_deriv. Pass "
+                "only score_deriv."
+            )
+        warnings.warn(
+            "score_deriv_inv is deprecated and will be removed in statsmodels "
+            "0.18.0. Use score_deriv instead, the argument is the Hessian and "
+            "not its inverse.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        score_deriv = score_deriv_inv
+    for name, value in [("score_deriv", score_deriv), ("cov_score", cov_score)]:
+        if value is None:
+            raise TypeError(f"lm_robust_subset() missing required argument: '{name}'")
 
     # Notation in Boos
     # score `S = sum (s_i)
@@ -575,8 +606,8 @@ def lm_robust_subset(score, k_constraints, score_deriv_inv, cov_score):
     # submatrices of score_deriv/hessian
     # these are I22 and I12 in Boos
     # h_uu = score_deriv[-k_constraints:, -k_constraints:]
-    h_uu = score_deriv_inv[:-k_constraints, :-k_constraints]
-    h_cu = score_deriv_inv[-k_constraints:, :-k_constraints]
+    h_uu = score_deriv[:-k_constraints, :-k_constraints]
+    h_cu = score_deriv[-k_constraints:, :-k_constraints]
 
     # TODO: pinv or solve ?
     tmp_proj = h_cu.dot(np.linalg.inv(h_uu))
