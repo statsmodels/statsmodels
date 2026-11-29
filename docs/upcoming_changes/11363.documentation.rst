@@ -1,0 +1,3 @@
+- The docstring of ``statsmodels.test`` says that it returns
+  whether all tests passed (a bool), not pytest's status code.
+  :pr:`11363`
