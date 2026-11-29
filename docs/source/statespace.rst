@@ -820,7 +820,14 @@ combining different initialization types (`known`, `diffuse`,
 vector. The `stationary` initialization needs a transition matrix without a
 unit root. At a unit root the filter raises a ``LinAlgError`` and
 ``MLEModel.loglike`` returns ``-inf``; use `approximate_diffuse` or `diffuse`
-for such models.
+for such models. For an explosive transition matrix, with an eigenvalue
+outside the unit circle, the initial state covariance is the solution of the
+discrete Lyapunov equation, which is not a covariance matrix if it has a
+negative eigenvalue. The filter starts from it, and the loglikelihood is NaN
+where a forecast error variance is not positive. A simulation that draws the
+initial state from the initialization, and the simulation smoother, raise a
+``LinAlgError``; a simulation from a given initial state does not use the
+initial state covariance.
 
 .. autosummary::
    :toctree: generated/
