@@ -2850,7 +2850,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
     Four tests for Granger non-causality of 2 time series
 
     All four tests give similar results. `params_ftest` and `ssr_ftest` are
-    equivalent based on F test which is identical to lmtest:grangertest in R.
+    equivalent based on F test.
 
     Parameters
     ----------
@@ -3425,7 +3425,7 @@ def diebold_mariano_test(
         instead of the standard normal. The adjustment factor depends only
         on ``nobs`` and ``horizon``. Harvey et al. (1997) derive it for the
         uniform kernel with ``lags=horizon - 1``; with other kernels or lags
-        it is applied unchanged, as in ``dm.test`` in R. See the Notes.
+        it is applied unchanged. See the Notes.
     horizon : int, optional
         The forecast horizon used to (1) form the default number of HAC
         lags and (2) compute the Harvey et al. (1997) adjustment when
@@ -3512,15 +3512,6 @@ def diebold_mariano_test(
     ``max(horizon - 1, ceil(nobs ** (1/3)))`` lags are used with the
     Bartlett kernel and ``horizon - 1`` with the uniform kernel. Under the
     null, ``statistic`` is asymptotically standard normal.
-
-    With ``kernel="uniform"``, ``lags=horizon - 1`` and ``harvey_adj=True``,
-    the statistic and the p-values are those of ``dm.test`` in the R
-    package forecast with ``varestimator="acf"``, its default. With
-    ``kernel="bartlett"`` and ``lags=horizon - 1`` they are those of
-    ``varestimator="bartlett"``. ``alternative="larger"`` corresponds to
-    ``alternative="greater"`` in R. If the estimate of the variance with
-    the uniform kernel is not positive, ``dm.test`` warns and computes the
-    test with ``h=1`` instead, while a ``ValueError`` is raised here.
 
     The loss differential is constant up to rounding error if its range,
     ``np.ptp(d)``, is at most ``sqrt(eps) * np.max(np.abs(d))``, where
