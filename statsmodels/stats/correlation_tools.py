@@ -9,6 +9,7 @@ from typing import NamedTuple
 import warnings
 
 import numpy as np
+import pandas as pd
 from scipy import sparse
 from scipy.optimize import fminbound
 from scipy.sparse.linalg import svds
@@ -1115,16 +1116,48 @@ class MultivariateKernel:
         loc : array_like
             Values from the domain to which the kernel will
             be applied.
+
+            .. deprecated:: 0.16.0
+
+               The standard deviation of a DataFrame or Series uses
+               ``ddof=1``, as pandas does, but that of an ndarray or a list
+               ``ddof=0``. In statsmodels 0.18.0 pandas input will use
+               ``ddof=0`` too. A FutureWarning is issued if this changes the
+               bandwidth; pass ``np.asarray(loc)`` to get the future
+               bandwidth now.
         bwm : scalar, optional
             A non-negative scalar that is used to multiply
             the default bandwidth.
-        """
 
-        sd = loc.std(0)
-        q25, q75 = np.percentile(loc, [25, 75], axis=0)
+        Notes
+        -----
+        The default bandwidth of each column of `loc` is
+        ``0.9 * min(sd, iqr / 1.349) / nobs**0.2``, where ``sd`` is the
+        standard deviation and ``iqr`` the interquartile range of the
+        column.
+        """
+        loc_arr = array_like(loc, "loc")
+        sd = loc_arr.std(0)
+        q25, q75 = np.percentile(loc_arr, [25, 75], axis=0)
         iqr = (q75 - q25) / 1.349
         bw = np.where(iqr < sd, iqr, sd)
-        bw *= 0.9 / loc.shape[0] ** 0.2
+        if isinstance(loc, (pd.Series, pd.DataFrame)):
+            # pandas computes the standard deviation with ddof=1
+            sd_pandas = np.asarray(loc.std(axis=0))
+            bw_pandas = np.where(iqr < sd_pandas, iqr, sd_pandas)
+            if not np.array_equal(bw, bw_pandas, equal_nan=True):
+                warnings.warn(
+                    "set_default_bw uses the standard deviation with ddof=1 "
+                    "for a DataFrame or Series loc but with ddof=0 for an "
+                    "ndarray. In statsmodels 0.18.0 pandas input will use "
+                    "ddof=0 too, which changes the bandwidth here. Pass "
+                    "np.asarray(loc) to use the future bandwidth now and "
+                    "silence this warning.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
+                bw = bw_pandas
+        bw *= 0.9 / loc_arr.shape[0] ** 0.2
 
         if bwm is not None:
             bw *= bwm
