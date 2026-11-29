@@ -191,7 +191,7 @@ class Mediation:
         if exp_is_2:
             if model == "outcome":
                 return exp[0]
-            elif model == "mediator":
+            else:  # model == "mediator"
                 return exp[1]
         else:
             return maybe_name_or_idx(exp, mod)[1]
