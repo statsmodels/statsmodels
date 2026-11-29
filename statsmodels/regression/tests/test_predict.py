@@ -468,18 +468,24 @@ def test_get_prediction_row_labels_and_weights():
 
 
 def test_get_prediction_in_sample_explicit_weights_and_labels():
-    # Without exog the WLS weights are used unless weights are given
+    # Without exog the WLS weights and the row labels of the data are used
+    # unless weights or row_labels are given
     endog, exog = _ols_prediction_data()
     rng = np.random.default_rng(99)
     w_model = rng.uniform(0.5, 2.0, endog.shape[0])
     w_new = rng.uniform(0.5, 2.0, endog.shape[0])
-    res = WLS(endog, exog, weights=w_model).fit()
+    index = pd.Index([f"r{i}" for i in range(endog.shape[0])])
+    res = WLS(
+        pd.Series(endog, index=index), pd.DataFrame(exog, index=index),
+        weights=w_model,
+    ).fit()
     labels = [f"obs{i}" for i in range(endog.shape[0])]
     default = res.get_prediction()
     assert_allclose(default.var_resid, res.scale / w_model, rtol=1e-12)
+    assert list(default.summary_frame().index) == list(index)
     pred = res.get_prediction(weights=w_new, row_labels=labels)
     assert_allclose(pred.var_resid, res.scale / w_new, rtol=1e-12)
-    assert_allclose(pred.predicted_mean, exog @ res.params, rtol=1e-12)
+    assert_allclose(pred.predicted_mean, exog @ np.asarray(res.params), rtol=1e-12)
     assert list(pred.summary_frame().index) == labels
 
 
