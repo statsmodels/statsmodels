@@ -1103,8 +1103,8 @@ class SVARResults(SVARProcess, VARResults):
             The shares of the structural shocks in the forecast error
             variances, computed from the structural responses
             Phi_h A^{-1} B. The variances are those of the structural model,
-            the sums of the squared structural responses, as in R's vars, so
-            that the shares sum to one also for an over-identified model.
+            the sums of the squared structural responses, so that the shares
+            sum to one also for an over-identified model.
 
         Notes
         -----

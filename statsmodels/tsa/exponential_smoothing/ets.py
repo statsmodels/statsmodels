@@ -276,7 +276,7 @@ class ETSModel(base.StateSpaceMLEModel):
 
         With 'estimated', the initial seasonal states are normalized to sum
         to 0 (additive seasonality) or to ``seasonal_periods``
-        (multiplicative seasonality), as in R's ``forecast::ets``: the first
+        (multiplicative seasonality): the first
         ``seasonal_periods - 1`` initial seasonal states are estimated and
         the last one, ``initial_seasonal.<m-1>``, is computed from them.
         If ``initial_seasonal.<m-1>`` is fixed or bounded, this does not

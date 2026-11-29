@@ -294,8 +294,8 @@ class SARIMAX(MLEModel):
     `simple_differencing` (which performs differencing prior to estimation so
     that the first d + sD observations are lost) must be used.
 
-    Many other packages use the Hamilton representation, so that tests against
-    Stata and R require using it along with simple differencing (as Stata
+    Many other packages use the Hamilton representation, so that comparisons
+    with them require using it along with simple differencing (as Stata
     does).
 
     If `filter_concentrated = True` is used, then the scale of the model is

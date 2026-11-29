@@ -96,9 +96,8 @@ def hpfilter(x, lamb=1600, one_sided=False):
     1999). Because the initialization is exactly diffuse, the first
     observations differ slightly (by up to about 1e-3 for the real GDP series
     in the statsmodels tests, which has a level of about 3000) from
-    implementations that approximate it with a large finite variance, for
-    example ``hp1`` in the R package hpfilter, which uses a prior variance of
-    1e5.
+    implementations that approximate it with a large finite variance, such
+    as a prior variance of 1e5.
 
     See the notebook `Time Series Filters
     <../examples/notebooks/generated/tsa_filters.html>`__ for an overview.
