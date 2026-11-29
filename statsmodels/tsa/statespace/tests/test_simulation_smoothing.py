@@ -1297,14 +1297,15 @@ def test_simulate_ill_conditioned_cov_unchanged(cov):
     [
         [[0.0, 1.0], [1.0, 1.0]],
         [[-1.0, 0.0], [0.0, 2.0]],
-        [[1.0, 2.0], [2.0, 1.0]],
+        [[4.0, 6.0], [6.0, 4.0]],
         [[0.0, 0.0, 0.0], [0.0, 1.0, 2.0], [0.0, 2.0, 1.0]],
     ],
     ids=["zero-variance-cov", "negative-variance", "indefinite", "zero-indefinite"],
 )
 def test_simulate_indefinite_cov_unchanged(value):
     # An indefinite matrix (no positive semidefinite factor exists) keeps the
-    # partial result of potrf, as before
+    # partial result of potrf, as before. The LDL' decomposition, which
+    # detects it, has changed the first column of [[4, 6], [6, 4]] by then.
     value = np.array(value)
     partial, info = lapack.dpotrf(value, lower=True)
     assert info > 0
