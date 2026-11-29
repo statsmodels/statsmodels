@@ -237,6 +237,12 @@ def test_info_criteria_aicc_without_dof():
     expected = WLS(y[:5], x[:5]).fit().info_criteria("aicc", dk_params=1)
     assert expected == np.inf
     assert np.all(np.isposinf(aicc[4:]))
+    # Negative degrees of freedom, where the formula would give a finite value
+    res = RollingOLS(y, x, window=4).fit()
+    aicc = res.info_criteria("aicc", dk_params=1)
+    expected = WLS(y[:4], x[:4]).fit().info_criteria("aicc", dk_params=1)
+    assert expected == np.inf
+    assert np.all(np.isposinf(aicc[3:]))
 
 
 def test_error():
