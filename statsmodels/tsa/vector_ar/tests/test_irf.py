@@ -424,9 +424,10 @@ def test_err_band_component_wrong_shape(macro_res, method, component, match):
 
 
 # The name and the value of the length of the simulated vectors whose covariance
-# matrix a Sims-Zha method decomposes: the responses of all variables to a shock
+# matrix a Sims-Zha method decomposes: the response of one variable to a shock
+# after the impact period for sz2, the responses of all variables to a shock
 # stacked for sz3
-SZ_N_VALUES = {"sz3": ("neqs * periods", 3 * PERIODS)}
+SZ_N_VALUES = {"sz2": ("periods", PERIODS), "sz3": ("neqs * periods", 3 * PERIODS)}
 
 
 @pytest.mark.parametrize("kind", list(SZ_N_VALUES))
