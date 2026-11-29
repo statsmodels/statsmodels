@@ -120,6 +120,26 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
     directly specifying ``increasing`` can make it possible to move the
     expansion in the right direction.
 
+    .. versionchanged:: 0.16.0
+
+       If the function is NaN at the upper starting bound, the points tried
+       to find the direction are inside the starting interval, as for the
+       lower bound. They were above it, so a function that is only defined
+       below a point of the starting interval raised a ValueError.
+
+    .. versionchanged:: 0.16.0
+
+       ``start_low=0`` and ``start_upp=0`` raise a ValueError. Zero passed
+       the check, but the expansion cannot move it, so ``brentq`` failed
+       with a RuntimeError, or found the root only if it was on the other
+       side.
+
+    .. versionchanged:: 0.16.0
+
+       At most `max_it` expansion steps are taken, and none if `max_it` is
+       0. One more step was taken, and ``iterations_expand`` reported one
+       less than the steps taken when the limit was reached.
+
     """
     # TODO: rtol is missing, what does it do?
     left, right = low, upp  # alias
@@ -128,7 +148,7 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
     if upp is not None:
         su = upp
     elif start_upp is not None:
-        if start_upp < 0:
+        if start_upp <= 0:
             raise ValueError("start_upp needs to be positive")
         su = start_upp
     else:
@@ -137,7 +157,7 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
     if low is not None:
         sl = low
     elif start_low is not None:
-        if start_low > 0:
+        if start_low >= 0:
             raise ValueError("start_low needs to be negative")
         sl = start_low
     else:
@@ -168,7 +188,6 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
         if np.max(np.abs(f_upp - f_low)) < 1e-15 and sl == -1 and su == 1:
             sl = 1e-8
             f_low = func(sl, *args)
-            increasing = (f_low < f_upp)
 
         # possibly func returns nan
         delta = su - sl
@@ -186,8 +205,9 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
                                  "\nspecify increasing or change starting "
                                  "bounds")
         if np.isnan(f_upp):
+            # inside the starting interval, as for the lower bound
             for fraction in [0.25, 0.5, 0.75]:
-                su_ = su + fraction * delta
+                su_ = su - fraction * delta
                 f_upp = func(su_, *args)
                 if not np.isnan(f_upp):
                     break
@@ -203,24 +223,21 @@ def brentq_expanding(func, low=None, upp=None, args=(), xtol=1e-5,
         sl, su = su, sl
         left, right = right, left
 
+    # n_it counts the expansion steps, at most max_it
     n_it = 0
     if left is None and sl != 0:
         left = sl
-        while func(left, *args) > 0:
+        while n_it < max_it and func(left, *args) > 0:
             # condition is also false if func returns nan
             right = left
             left *= factor
-            if n_it >= max_it:
-                break
             n_it += 1
         # left is now such that func(left) < q
     if right is None and su != 0:
         right = su
-        while func(right, *args) < 0:
+        while n_it < max_it and func(right, *args) < 0:
             left = right
             right *= factor
-            if n_it >= max_it:
-                break
             n_it += 1
         # right is now such that func(right) > q
 
