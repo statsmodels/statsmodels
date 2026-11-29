@@ -48,8 +48,21 @@ def test_standardize1():
     assert_allclose(xs5[:, 1:], xs1, rtol=1e-13, atol=1e-20)
 
 
+def test_standardize_const_idx_given():
+    # The column given by const_idx is left as it is, also if it varies
+    rng = np.random.default_rng(527)
+    x = 1 + rng.standard_normal((10, 3))
+    transf = StandardizeTransform(x, const_idx=1)
+    xs = transf(x)
+    assert_equal(transf.const_idx, 1)
+    assert_allclose(xs[:, 1], x[:, 1], rtol=1e-15)
+    cols = [0, 2]
+    assert_allclose(xs[:, cols], stats.zscore(x[:, cols], ddof=1), rtol=1e-13)
+
+
+@pytest.mark.parametrize("const_idx", [None, 0])
 @pytest.mark.parametrize("ddof", [1, 5])
-def test_standardize_ols(ddof):
+def test_standardize_ols(ddof, const_idx):
 
     rs = np.random.RandomState(123)
     nobs = 20
@@ -58,8 +71,30 @@ def test_standardize_ols(ddof):
     endog = exog.sum(1) + rs.randn(nobs)
 
     res2 = OLS(endog, exog).fit()
-    transf = StandardizeTransform(exog, ddof=ddof)
+    transf = StandardizeTransform(exog, ddof=ddof, const_idx=const_idx)
+    assert_equal(transf.const_idx, 0)
     exog_st = transf(exog)
     res1 = OLS(endog, exog_st).fit()
     params = transf.transform_params(res1.params)
     assert_allclose(params, res2.params, rtol=1e-13)
+
+
+@pytest.mark.parametrize("ddof", [0, 1])
+def test_standardize_no_demean_ols(ddof):
+    # Without demeaning the data are only rescaled, which reparameterizes a
+    # model without a constant
+    rng = np.random.default_rng(1127)
+    nobs = 20
+    exog = 1 + rng.standard_normal((nobs, 3))
+    endog = exog.sum(1) + rng.standard_normal(nobs)
+
+    transf = StandardizeTransform(exog, ddof=ddof, demean=False)
+    assert transf.mean is None
+    assert_equal(transf.const_idx, "n")
+    exog_st = transf(exog)
+    assert_allclose(exog_st, exog / exog.std(0, ddof=ddof), rtol=1e-13)
+
+    res2 = OLS(endog, exog).fit()
+    res1 = OLS(endog, exog_st).fit()
+    params = transf.transform_params(res1.params)
+    assert_allclose(params, res2.params, rtol=1e-12)

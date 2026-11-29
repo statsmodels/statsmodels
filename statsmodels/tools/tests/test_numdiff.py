@@ -10,6 +10,7 @@ Should Hessian also work per observation, if fun returns 2d
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal
+import pytest
 
 import statsmodels.api as sm
 from statsmodels.tools import numdiff
@@ -342,6 +343,56 @@ def test_dtypes():
     assert_allclose(approx_fprime(np.array([1, 2]), f), desired)
     assert_allclose(approx_fprime(np.array([1.0, 2.0]), f), desired)
     assert_allclose(approx_fprime(np.array([1.0 + 0j, 2.0 + 0j]), f), desired)
+
+
+@pytest.mark.parametrize("centered", [False, True])
+def test_approx_fprime_one_param(centered):
+    # With one parameter the Jacobian keeps both dimensions
+    x = np.array([0.5])
+
+    def f_vec(x):
+        return np.array([np.sin(x[0]), x[0] ** 2])
+
+    jac = approx_fprime(x, f_vec, centered=centered)
+    assert jac.shape == (2, 1)
+    # finite differences, the tolerance only catches a wrong scale or sign
+    assert_allclose(jac, [[np.cos(0.5)], [1.0]], rtol=1e-6)
+
+    grad = approx_fprime(x, lambda x: np.exp(x[0]), centered=centered)
+    assert grad.shape == (1, 1)
+    assert_allclose(grad, [[np.exp(0.5)]], rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "func",
+    [
+        approx_fprime,
+        approx_fprime_cs,
+        numdiff.approx_hess1,
+        numdiff.approx_hess2,
+        numdiff.approx_hess3,
+        numdiff.approx_hess_cs,
+    ],
+)
+def test_epsilon_shape_mismatch(func):
+    x = np.array([1.0, 2.0])
+    with pytest.raises(ValueError, match="same shape as x"):
+        func(x, lambda x: (x**2).sum(), epsilon=np.array([1e-6, 1e-6, 1e-6]))
+
+
+@pytest.mark.parametrize("centered", [False, True])
+def test_approx_fprime_scalar(centered):
+    # The derivative of a vectorized function has the shape of x
+    p = np.array([[1.0, 2.0]]).T
+    deriv = _approx_fprime_scalar(p, lambda x: 2 * x, centered=centered)
+    assert deriv.shape == (2, 1)
+    assert_allclose(deriv, np.full((2, 1), 2.0), rtol=1e-8)
+    # finite differences of a nonlinear function, the tolerance only catches a
+    # wrong scale or sign
+    x = np.array([0.1, 0.5, 2.0])
+    assert_allclose(
+        _approx_fprime_scalar(x, np.exp, centered=centered), np.exp(x), rtol=1e-6
+    )
 
 
 def test_vectorized():

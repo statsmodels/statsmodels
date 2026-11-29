@@ -143,9 +143,11 @@ def approx_fprime(x, f, epsilon=None, args=(), kwargs=None, centered=False):
         parameters at which the derivative is evaluated
     f : callable
         `f(*((x,)+args), **kwargs)` returning either one value or 1d array
-    epsilon : float, optional
+    epsilon : float or array_like, optional
         Stepsize, if None, optimal stepsize is used. This is EPS**(1/2)*x for
-        `centered` == False and EPS**(1/3)*x for `centered` == True.
+        `centered` == False and EPS**(1/3)*x for `centered` == True. An
+        array_like gives one stepsize for each parameter and must have the
+        same shape as `x`.
     args : tuple, optional
         Tuple of additional arguments for function `f`.
     kwargs : dict, optional
@@ -251,9 +253,10 @@ def approx_fprime_cs(x, f, epsilon=None, args=(), kwargs=None):
         parameters at which the derivative is evaluated
     f : callable
         `f(*((x,)+args), **kwargs)` returning either one value or 1d array
-    epsilon : float, optional
+    epsilon : float or array_like, optional
         Stepsize, if None, optimal stepsize is used. Optimal step-size is
-        EPS*x. See note.
+        EPS*x. See note. An array_like gives one stepsize for each parameter
+        and must have the same shape as `x`.
     args : tuple, optional
         Tuple of additional arguments for function `f`.
     kwargs : dict, optional
@@ -347,8 +350,10 @@ def approx_hess_cs(x, f, epsilon=None, args=(), kwargs=None):
        value at which function derivative is evaluated
     f : callable
        function of one array f(x)
-    epsilon : float, optional
-       stepsize, if None, then stepsize is automatically chosen
+    epsilon : float or array_like, optional
+       stepsize, if None, then stepsize is automatically chosen. An
+       array_like gives one stepsize for each parameter and must have the
+       same shape as `x`.
     args : tuple, optional
         Arguments for function `f`.
     kwargs : dict, optional

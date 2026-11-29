@@ -47,7 +47,7 @@ def stationary_solve(r, b):
         band next to the diagonal, r[1] is the second band, etc.
     b : ndarray
         The right-hand side for which we are solving, i.e., we solve
-        Tx = b and return b, where T is the Toeplitz coefficient matrix.
+        Tx = b and return x, where T is the Toeplitz coefficient matrix.
 
     Returns
     -------
@@ -88,14 +88,16 @@ def transf_constraints(constraints):
 
     Parameters
     ----------
-    constraints : ndarray, 2-D
-        restriction matrix with one constraint per row
+    constraints : ndarray
+        2-d restriction matrix with shape (m, k), one constraint per row. It
+        needs to have full row rank.
 
     Returns
     -------
     transf : ndarray
         transformation matrix to reparameterize so that constraint is
-        imposed
+        imposed. It has shape (k, k - m) and orthonormal columns that span
+        the null space of `constraints`.
 
     Notes
     -----
@@ -142,19 +144,27 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=1e-15
         If inverse is True, then the matrix square root of the inverse
         matrix is returned.
     full : bool, optional
-        If full is False (default, then the square root has reduce number
-        of rows if the matrix is singular, i.e., has singular values below
-        the threshold.
+        If full is False (default), then the square root has one row for
+        each singular value that is kept, so it has fewer rows than columns
+        if the matrix is singular. If full is True, then the square root is
+        the square matrix ``U diag(sqrt(s)) V``, or ``U diag(1 / sqrt(s)) V``
+        if inverse is True, from the singular value decomposition
+        ``mat = U diag(s) V``, which is symmetric if `mat` is positive
+        semi-definite.
     nullspace : bool, optional
         If nullspace is true, then the matrix square root of the null space
         of the matrix is returned.
     threshold : float, optional
-        Singular values below the threshold are dropped.
+        Singular values that are not larger than the threshold are treated as
+        zero and dropped. If nullspace is true, then only the singular values
+        below the threshold are kept.
 
     Returns
     -------
     msqrt : ndarray
-        matrix square root or square root of inverse matrix.
+        matrix square root or square root of inverse matrix. It has shape
+        (r, n) if full is False, where n is the size of `mat` and r is the
+        number of singular values kept, and (n, n) if full is True.
 
     """
     # see also scipy.linalg null_space
