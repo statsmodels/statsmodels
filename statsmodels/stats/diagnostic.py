@@ -874,6 +874,33 @@ def compare_encompassing(results_x, results_z, cov_type="nonrobust", cov_kwds=No
     )
 
 
+def _warn_non_integer(value, name):
+    """
+    Warn if an array of integers was given with non-integer values
+
+    Parameters
+    ----------
+    value : array_like
+        The values as given, after their conversion to an integer array,
+        which truncated any non-integer values, has been checked.
+    name : str
+        The name of the parameter, used in the warning.
+    """
+    value = np.asarray(value)
+    if value.dtype.kind != "f":
+        return
+    non_integer = value[value != np.trunc(value)]
+    if non_integer.size:
+        warnings.warn(
+            f"{name} must be integers, but contains {non_integer.tolist()}. "
+            "Non-integer values are truncated to integers, and non-integer "
+            f"{name} will raise a ValueError in statsmodels 0.18.0. Pass "
+            f"integer {name} to silence this warning.",
+            FutureWarning,
+            stacklevel=3,
+        )
+
+
 def acorr_ljungbox(
     x,
     lags=None,
@@ -909,6 +936,13 @@ def acorr_ljungbox(
             A ``ValueError`` is raised if lags is empty or contains a value
             below 1. Previously lag 0 and negative lags silently reported the
             statistic of another lag or failed with an unrelated error.
+
+        .. deprecated:: 0.16.0
+
+            Non-integer values in a list or array of lags, such as 1.5 in
+            ``[1.5, 3]``, are truncated to integers and issue a
+            ``FutureWarning``. Non-integer lags will raise a ``ValueError`` in
+            statsmodels 0.18.0.
     boxpierce : bool, default False
         If true, then additional to the results of the Ljung-Box test also the
         Box-Pierce test results are returned.
@@ -1069,6 +1103,7 @@ def acorr_ljungbox(
                 f"lags must be positive integers, got {lags} (nobs={nobs})"
             )
         lags = np.arange(1, lags + 1)
+    lags_given = lags
     lags = array_like(lags, "lags", dtype="int")
     if lags.size == 0:
         raise ValueError(
@@ -1089,6 +1124,7 @@ def acorr_ljungbox(
             f"The maximum lag ({maxlag}) must be smaller than the number "
             f"of observations ({nobs})"
         )
+    _warn_non_integer(lags_given, "lags")
 
     # normalize by nobs not (nobs-nlags)
     # SS: unbiased=False is default now
@@ -1930,6 +1966,13 @@ def linear_reset(
         powers 2, 3, ..., power. If an list of integers, includes all powers
         in the list.
 
+        .. deprecated:: 0.16.0
+
+           Non-integer values in a list of powers, such as 2.5 in
+           ``[2.5, 3]``, are truncated to integers and issue a
+           ``FutureWarning``. Non-integer powers will raise a ``ValueError``
+           in statsmodels 0.18.0.
+
         .. versionchanged:: 0.16.0
 
            A float with an integral value, such as 3.0, is the maximum power,
@@ -2013,12 +2056,14 @@ def linear_reset(
             raise ValueError("power must be >= 2")
         power = np.arange(2, power + 1, dtype=int)
     else:
+        power_given = power
         try:
             power = np.array(power, dtype=int)
         except Exception as exc:
             raise ValueError("power must be an integer or list of integers") from exc
         if power.ndim != 1 or len(set(power)) != power.shape[0] or (power < 2).any():
             raise ValueError("power must contains distinct integers all >= 2")
+        _warn_non_integer(power_given, "power")
     exog = res.model.exog
     if test_type == "fitted":
         aug = np.asarray(res.fittedvalues)[:, None]
