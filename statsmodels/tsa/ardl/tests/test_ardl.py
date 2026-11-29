@@ -374,6 +374,33 @@ def test_ardl_no_exog(data):
     check_results(res)
 
 
+@pytest.mark.parametrize("frame", [False, True], ids=["ndarray", "DataFrame"])
+@pytest.mark.parametrize(
+    "method, kwarg, name",
+    [
+        ("predict", "exog", "exog"),
+        ("predict", "exog_oos", "exog_oos"),
+        ("get_prediction", "exog", "exog"),
+        ("get_prediction", "exog_oos", "exog_oos"),
+        ("forecast", "exog", "exog_oos"),
+    ],
+)
+def test_ardl_predict_exog_model_without_exog(data, method, kwarg, name, frame):
+    # The exog of a model without exog raised "AttributeError: 'NoneType'
+    # object has no attribute 'ndim'"
+    res = ARDL(data.y, 2).fit()
+    x = data.x.iloc[:, :2] if frame else np.asarray(data.x)[:, :2]
+    if method == "forecast":
+        args, x = (2,), x[:2]
+    elif kwarg == "exog_oos":
+        args, x = (0, data.y.shape[0] + 1), x[:2]
+    else:
+        args = ()
+    msg = f"^{name} cannot be used since the model has no exog variables"
+    with pytest.raises(ValueError, match=msg):
+        getattr(res, method)(*args, **{kwarg: x})
+
+
 def test_ardl_parameter_names(data):
     mod = ARDL(data.y, 2, data.x, 2, causal=True, trend="c")
     expected = [
