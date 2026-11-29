@@ -256,11 +256,12 @@ def test_ardl_order_keys_exceptions(data):
 def test_ardl_duplicate_exog_names(build):
     # The columns are selected by name, so that a duplicated name selected all
     # of its columns: ARDL built wrong regressors (lags of different columns
-    # labelled as the lags of one) and UECM raised a broadcasting error
+    # labelled as the lags of one) and UECM raised a broadcasting error. Each
+    # duplicated name is listed once, also "a", which is used three times.
     rng = np.random.default_rng(20261129)
     y = rng.standard_normal(50).cumsum()
     x = pd.DataFrame(
-        rng.standard_normal((50, 5)).cumsum(0), columns=["a", "b", "a", 0, 0]
+        rng.standard_normal((50, 6)).cumsum(0), columns=["a", "b", "a", 0, 0, "a"]
     )
     with pytest.raises(
         ValueError, match=r"exog must be unique\. Duplicated names: a, 0\.$"
