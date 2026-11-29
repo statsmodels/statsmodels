@@ -1,0 +1,1 @@
+- The CLogLog link, inverse link, and derivatives now avoid numerical cancellation for very small probabilities and extreme negative linear predictors. :issue:`826`, :pr:`11382`
