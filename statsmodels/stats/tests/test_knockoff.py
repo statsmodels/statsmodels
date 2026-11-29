@@ -209,7 +209,7 @@ def test_sim(method, tester, n, p, es):
         coeff = es * (-1) ** np.arange(npos)
         y = np.dot(x[:, 0:npos], coeff) + rs.normal(size=n)
 
-        kn = RegressionFDR(y, x, tester, rng=rs)
+        kn = RegressionFDR(y, x, tester, design_method=method, rng=rs)
 
         # Threshold to achieve the target FDR
         tr = kn.threshold(target_fdr)
