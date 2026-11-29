@@ -823,8 +823,10 @@ unit root. At a unit root the filter raises a ``LinAlgError`` and
 for such models. For an explosive transition matrix, with an eigenvalue
 outside the unit circle, the initial state covariance is the solution of the
 discrete Lyapunov equation, which is not a covariance matrix if it has a
-negative eigenvalue. The filter starts from it, and the loglikelihood is NaN
-where a forecast error variance is not positive. A simulation that draws the
+negative eigenvalue. The filter starts from it, and the loglikelihood of the
+filter output is NaN where a forecast error variance is not positive, while
+``MLEModel.loglike`` returns ``-inf``, so that fits do not end at such
+parameters. A simulation that draws the
 initial state from the initialization, and the simulation smoother, raise a
 ``LinAlgError``; a simulation from a given initial state does not use the
 initial state covariance.

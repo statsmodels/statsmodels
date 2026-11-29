@@ -1926,7 +1926,7 @@ def _wpi1_diff():
         "filter",
         "smooth",
         "filter_low_memory",
-        "score",
+        "complex_step",
     ],
 )
 def test_loglike_stationary_init_explosive_ar1(method):
@@ -1934,7 +1934,8 @@ def test_loglike_stationary_init_explosive_ar1(method):
     # 1 / (1 - 1.2**2) = -2.27, which is the initial state variance. It is a
     # fixed point of the prediction step, so that every forecast error
     # variance is -2.27. The filter skipped all observations, as for a zero
-    # variance, and the loglikelihood was 0.0. It is NaN in every period now.
+    # variance, and the loglikelihood was 0.0. It is NaN in every period now
+    # (MLEModel.loglike is -inf, see test_mlemodel_loglike_explosive).
     # R 4.6.2 gives NaN as well:
     #
     #   dy <- diff(wpi1)  # results_sarimax.wpi1_data
@@ -1946,7 +1947,8 @@ def test_loglike_stationary_init_explosive_ar1(method):
     mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 0, 0))
     params = [1.2, 1.0]
     if method == "loglike":
-        actual = mod.loglike(params)
+        mod.update(params)
+        actual = mod.ssm.loglike()
     elif method == "loglike_conserve_memory":
         # The forecast error variances are not stored, and the loglikelihood
         # of each period neither
@@ -1960,8 +1962,10 @@ def test_loglike_stationary_init_explosive_ar1(method):
     elif method == "filter_low_memory":
         actual = mod.filter(params, low_memory=True).llf
     else:
-        # The complex step derivatives of the loglikelihood are NaN as well
-        actual = mod.score(params, approx_complex_step=True)
+        # Both parts of a complex step are NaN, so its derivatives are NaN
+        mod.update(np.array([1.2 + 1e-20j, 1.0]), complex_step=True)
+        value = mod.ssm.loglike(complex_step=True)
+        actual = [value.real, value.imag]
     assert np.all(np.isnan(actual))
 
 
@@ -2006,7 +2010,110 @@ def test_loglike_stationary_init_explosive_arma(theta):
     assert np.all(positive) == np.isfinite(desired)
     # The explosive dynamics amplify rounding errors (1.1**123 is 1.2e5)
     assert_allclose(res.llf, desired, rtol=1e-9)
-    assert_allclose(mod.loglike(params), desired, rtol=1e-9)
+    assert_allclose(np.sum(mod.loglikeobs(params)), desired, rtol=1e-9)
+    # MLEModel.loglike is -inf, so that a fit does not end here
+    assert mod.loglike(params) == -np.inf
+
+
+def _explosive_model(name):
+    # Models whose default initialization of the autoregressive states is
+    # stationary, with explosive parameters whose Lyapunov solution has a
+    # negative eigenvalue, and whether every forecast error variance is
+    # positive, so that the loglikelihood of the filter is finite
+    rng = np.random.default_rng(87)
+    if name == "sarimax":
+        mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 0, 0))
+        return mod, [1.2, 1.0], False
+    if name == "sarimax_positive":
+        # all forecast error variances are positive, see
+        # test_loglike_stationary_init_explosive_arma
+        mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 0, 1))
+        return mod, [1.1, -1 / 1.1, 1.0], True
+    if name == "varmax":
+        # eigenvalues 1.1 and 0.5, strongly negatively correlated shocks, see
+        # test_stationary_init_explosive_varmax_positive_variances
+        mod = varmax.VARMAX(
+            rng.standard_normal((100, 2)),
+            order=(1, 0),
+            trend="n",
+            enforce_stationarity=False,
+        )
+        chol = np.linalg.cholesky([[1.0, -0.9], [-0.9, 1.0]])
+        return mod, np.r_[0.8, 0.3, 0.3, 0.8, chol[np.tril_indices(2)]], False
+    if name == "dynamic_factor":
+        mod = dynamic_factor.DynamicFactor(
+            rng.standard_normal((50, 2)),
+            k_factors=1,
+            factor_order=1,
+            enforce_stationarity=False,
+        )
+        return mod, [1.0, 1.0, 1.0, 1.0, 1.1], False
+    # AR(2) states with roots 1.1 and 0.5 next to an approximate diffuse level
+    # (variance 1e6), whose forecast error variances are all positive
+    mod = structural.UnobservedComponents(
+        rng.standard_normal(50), "llevel", autoregressive=2
+    )
+    return mod, [1.0, 1.0, 1e-4, 1.6, -0.55], True
+
+
+@pytest.mark.parametrize(
+    "name", ["sarimax", "sarimax_positive", "varmax", "dynamic_factor", "uc"]
+)
+def test_mlemodel_loglike_explosive(name):
+    # MLEModel.loglike is -inf for the stationary initialization of an
+    # explosive transition matrix, as at a unit root, so that a fit does not
+    # end there, whatever the forecast error variances. The filter computes
+    # the loglikelihood from the Lyapunov solution: finite if every forecast
+    # error variance is positive, and NaN otherwise. It was 0.0 (SARIMAX,
+    # DynamicFactor), NaN (VARMAX) or finite (the others).
+    mod, params, positive = _explosive_model(name)
+    llf = mod.filter(params).llf
+    assert np.isfinite(llf) == positive
+    assert np.isnan(llf) != positive
+    assert_allclose(np.sum(mod.loglikeobs(params)), llf, rtol=1e-12)
+    assert mod.loglike(params) == -np.inf
+
+    # other initializations do not use the stationary covariance
+    mod.ssm.initialize_approximate_diffuse()
+    assert np.isfinite(mod.loglike(params))
+
+
+def test_mlemodel_loglike_explosive_complex_step():
+    # With complex_step=True, which the score and the Hessian use, loglike
+    # returns -inf as a real number for an explosive transition matrix, for
+    # real and complex parameters, as at a unit root with real parameters
+    mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 0, 0))
+    actual = mod.loglike([1.0, 1.0], complex_step=True)
+    assert actual == -np.inf
+    assert not np.iscomplexobj(actual)
+    for params in ([1.2, 1.0], np.array([1.2 + 1e-20j, 1.0])):
+        actual = mod.loglike(params, complex_step=True)
+        assert actual == -np.inf
+        assert not np.iscomplexobj(actual)
+
+
+def test_dynamic_factor_fit_explosive_region():
+    # A fit with the stationary initialization and enforce_stationarity=False
+    # on data close to a random walk. Nelder-Mead ended at an explosive
+    # factor, AR coefficient 1.046, with llf 0.0. With loglike -inf there,
+    # it ends at the stationary maximum, which the fit with
+    # enforce_stationarity=True finds as well. The tolerance is well above
+    # the precision of the two optimizers (their llf agreed to 6.5e-10
+    # relative here).
+    rng = np.random.default_rng(4)
+    shocks = rng.standard_normal((200, 2))
+    endog = np.zeros((200, 2))
+    for t in range(1, 200):
+        endog[t] = 0.99 * endog[t - 1] + shocks[t]
+    mod = dynamic_factor.DynamicFactor(
+        endog, k_factors=1, factor_order=1, enforce_stationarity=False
+    )
+    res = mod.fit(method="nm", maxiter=20000, disp=False)
+    mod_stationary = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
+    res_stationary = mod_stationary.fit(disp=False)
+    assert res.mle_retvals["converged"]
+    assert abs(res.params[-1]) < 1
+    assert_allclose(res.llf, res_stationary.llf, rtol=1e-6)
 
 
 def _ar1_llf_obs(endog, obs_cov):

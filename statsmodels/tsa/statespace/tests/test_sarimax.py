@@ -1888,6 +1888,31 @@ class Test_seasonal_arma_diff_seasonal_diff(SARIMAXCoverageTest):
         assert isinstance(self.result.cov_params_opg, np.ndarray)
 
 
+@pytest.mark.thread_unsafe(reason="statespace cython is not thread safe")
+@pytest.mark.parametrize(
+    "cls", [Test_seasonal_arma_trend_ct, Test_seasonal_arma_diff_seasonal_diff]
+)
+def test_loglike_explosive_stata_estimates(cls):
+    # Stata's estimates of these models have a seasonal AR root outside the
+    # unit circle. The filter computes the loglikelihood from the Lyapunov
+    # solution, which is not a covariance matrix there, and reproduces
+    # Stata's (-277.6305 and -166.3303, see test_loglike of the classes),
+    # but MLEModel.loglike is -inf, so that a fit does not end there.
+    test = cls()
+    test.setup_class()
+    params = dict(zip(test.model.param_names, test.true_params, strict=True))
+    # The eigenvalues of the transition matrix of the AR states are the roots
+    # of z**12 - phi_4 z**8 - phi_8 z**4 - phi_12
+    polynomial = np.zeros(13)
+    polynomial[0] = 1
+    polynomial[[4, 8, 12]] = [-params[f"ar.S.L{lag}"] for lag in (4, 8, 12)]
+    assert np.max(np.abs(np.roots(polynomial))) > 1.005
+
+    llf = test.model.filter(test.true_params).llf
+    assert_allclose(llf, test.true_loglike, atol=0.7 * 10 ** (-test.decimal))
+    assert test.model.loglike(test.true_params) == -np.inf
+
+
 class TestSeasonalARMADiffuse(SARIMAXCoverageTest):
     # // SARMA and diffuse initialization
     # arima wpi, sarima(3, 0, 2, 4) noconstant vce(oim) diffuse

@@ -7,6 +7,7 @@ License: Simplified-BSD
 from statsmodels.compat.numpy import inplace_reshape
 
 import numpy as np
+from scipy.linalg import lapack
 
 from statsmodels.tools.validation import array_like
 
@@ -42,9 +43,17 @@ def _explosive_stationary_modulus(initialization, initial_state_cov, transition)
     cov = np.asarray(initial_state_cov)
     eps = np.finfo(float).eps
     for index in initialization._stationary_blocks():
-        block_cov = np.real(cov[np.ix_(index, index)])
+        if len(index) == cov.shape[0]:
+            block_cov = np.real(cov)
+        else:
+            block_cov = np.real(cov[np.ix_(index, index)])
         if not np.all(np.isfinite(block_cov)):
             # Parameters that are not finite give a NaN loglikelihood anyway
+            continue
+        # A positive definite solution, the usual case, is a covariance
+        # matrix. Its Cholesky factorization tells this apart cheaply, which
+        # matters since MLEModel.loglike checks every evaluation.
+        if lapack.dpotrf(block_cov, lower=1, clean=0)[1] == 0:
             continue
         # A negative eigenvalue that is small compared with the largest one
         # is a rounding error, with the tolerance of the unit root check
@@ -1177,7 +1186,9 @@ class Representation:
         eigenvalue. The Kalman filter starts from this solution all the same.
         The loglikelihood of a period in which the variance of the forecast
         error of an observation is not positive is NaN, so that the
-        loglikelihood is NaN; if all variances are positive, it is finite. A
+        loglikelihood of the filter output is NaN; if all variances are
+        positive, it is finite. ``MLEModel.loglike`` returns ``-inf``, as at a
+        unit root, so that a fit does not end at such parameters. A
         simulation that draws the initial state from the initialization or
         from the predicted state distribution computed from it (``simulate``
         without ``initial_state``, or with
@@ -1192,8 +1203,9 @@ class Representation:
            instead of being filtered with an initial state covariance that
            has negative variances.
 
-           For an explosive transition matrix, the loglikelihood is NaN where
-           a forecast error variance is not positive. The filter skipped such
+           For an explosive transition matrix, the loglikelihood of the filter
+           output is NaN where a forecast error variance is not positive, and
+           ``MLEModel.loglike`` returns ``-inf``. The filter skipped such
            observations, as those with a zero variance, which could give a
            loglikelihood of exactly 0. Simulations that use the initial state
            covariance raise instead of returning NaN or values drawn with a
@@ -1325,6 +1337,18 @@ class Representation:
                     "The stationary initial state covariance has negative"
                     f" variances. {_NOT_STATIONARY_MESSAGE}"
                 )
+
+    def _check_explosive_stationary_initialization(self):
+        # Raises for the stationary initialization of an explosive transition
+        # matrix, whose Lyapunov solution is not a covariance matrix, after
+        # the state has been initialized. MLEModel.loglike turns this into
+        # -inf, as at a unit root; filtering does not raise.
+        prefix = self.prefix
+        _check_explosive_stationary(
+            self.initialization,
+            self._statespaces[prefix].initial_state_cov,
+            self._representations[prefix]["transition"][..., 0],
+        )
 
 
 class FrozenRepresentation:
