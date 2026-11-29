@@ -2693,6 +2693,47 @@ def test_order_by_not_a_permutation(test, kind):
         assert_allclose(func(res, order_by), expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize("pandas", [False, True], ids=["ndarray", "DataFrame"])
+@pytest.mark.parametrize("kind", ["list", "Series", "Series-index"])
+def test_rainbow_order_by_list_or_series(kind, pandas):
+    # A list or a Series of positions was read as column names, which raised
+    # an IndexError or a TypeError. It holds positions, as an ndarray does,
+    # also when exog is a DataFrame with integer column labels.
+    rs = np.random.default_rng(38342096)
+    nobs = 60
+    x = add_constant(rs.standard_normal((nobs, 2)))
+    y = x.sum(1) + 0.3 * x[:, 1] ** 2 + rs.standard_normal(nobs)
+    order = np.argsort(x[:, 1])
+    # the reordered data in its own order is the reference
+    expected = smsdia.linear_rainbow(OLS(y[order], x[order]).fit())
+    res = OLS(y, pd.DataFrame(x) if pandas else x).fit()
+    repeated = np.r_[order[:-1], order[0]]
+    convert = {
+        "list": lambda a: a.tolist(),
+        "Series": pd.Series,
+        # the values are the positions, the index is not used
+        "Series-index": lambda a: pd.Series(a, index=rs.permutation(nobs)),
+    }[kind]
+    actual = smsdia.linear_rainbow(res, order_by=convert(order))
+    assert_allclose(actual, expected, rtol=1e-12)
+    # positions that are not a permutation raise, as in an ndarray
+    with pytest.raises(ValueError, match="order_by must contain each position"):
+        smsdia.linear_rainbow(res, order_by=convert(repeated))
+
+
+def test_rainbow_order_by_integer_column_labels():
+    # a list of integers with fewer elements than observations holds column
+    # labels, as before
+    rs = np.random.default_rng(38342096)
+    nobs = 60
+    x = add_constant(rs.standard_normal((nobs, 2)))
+    y = x.sum(1) + 0.3 * x[:, 1] ** 2 + rs.standard_normal(nobs)
+    order = np.argsort(x[:, 1])
+    expected = smsdia.linear_rainbow(OLS(y[order], x[order]).fit())
+    res = OLS(y, pd.DataFrame(x)).fit()
+    assert_allclose(smsdia.linear_rainbow(res, order_by=[1]), expected, rtol=1e-12)
+
+
 def _recursive_residuals_reference(y, x, skip):
     """
     Reference transcription of the recursion in recursive_olsresiduals.

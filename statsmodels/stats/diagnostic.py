@@ -2159,8 +2159,9 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
         A results instance from a linear regression.
     frac : float, default 0.5
         The fraction of the data to include in the center model.
-    order_by : ndarray, str or list of str, optional
-        If an ndarray, it holds the position of each observation in the order
+    order_by : ndarray, Series, list of int, str or list of str, optional
+        If an ndarray, or a Series or a list of integers with one element per
+        observation, it holds the position of each observation in the order
         to use, a permutation of 0, 1, ..., nobs - 1 such as ``np.argsort(x)``
         to order by ``x``. If a string or a list of strings, these are
         interpreted as column name(s) which are then used to
@@ -2171,6 +2172,10 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
            An ndarray that is not such a permutation raises a ValueError.
            Non-integer values used to be truncated and repeated positions
            used to repeat observations.
+
+           A Series or a list of integers with one element per observation
+           holds positions, as an ndarray does. It used to be read as column
+           names, which raised an error.
     use_distance : bool, default False
         Flag indicating whether the data should be ordered by the Mahalanobis
         distance to the exog centroid (the multivariate mean). This makes the
@@ -2247,7 +2252,17 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
     if order_by is not None and use_distance:
         raise ValueError("order_by and use_distance cannot be simultaneously used.")
     if order_by is not None:
-        if isinstance(order_by, np.ndarray):
+        positions = isinstance(order_by, np.ndarray)
+        if isinstance(order_by, (pd.Series, list)):
+            # integers, one for each observation, are positions as in an
+            # ndarray; other lists hold column names
+            values = np.asarray(order_by)
+            positions = (
+                values.ndim == 1
+                and values.shape[0] == nobs
+                and values.dtype.kind in "iu"
+            )
+        if positions:
             order_by = _check_order_by(order_by, nobs)
         else:
             if isinstance(order_by, str):
