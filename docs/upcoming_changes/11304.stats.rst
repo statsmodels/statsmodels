@@ -1,0 +1,4 @@
+- ``ECDFDiscrete`` avoids overflow when frequency weights are large but finite,
+  which could previously raise ``AssertionError`` for integer weights or return
+  invalid probabilities for floating-point weights. Behavior for non-finite
+  weights is unchanged. :pr:`11304`
