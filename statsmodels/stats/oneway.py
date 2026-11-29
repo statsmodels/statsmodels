@@ -441,6 +441,11 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
     ----------
     f_stat : float
         F-statistic for which the noncentrality parameter is inverted.
+
+        .. versionchanged:: 0.16.0
+
+           More than one F-statistic raises ValueError. Each value of an
+           array was paired with one of the two confidence limits.
     df : tuple
         degrees of freedom ``df = (df1, df2)`` where
 
@@ -487,6 +492,11 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
     alpha = float_like(alpha, "alpha")
     if not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if np.size(f_stat) != 1:
+        # an array would be broadcast against the two confidence levels
+        raise ValueError(
+            f"f_stat must be a single F-statistic, got {np.size(f_stat)} values"
+        )
     alpha1s = alpha / 2
     ci = ncfdtrinc(df1, df2, [1 - alpha1s, alpha1s], f_stat)
 
@@ -539,6 +549,11 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     f_stat : float
         F-statistic for which the effect size confidence interval is
         computed.
+
+        .. versionchanged:: 0.16.0
+
+           More than one F-statistic raises ValueError, as in
+           `confint_noncentrality`.
     df : tuple
         degrees of freedom ``df = (df1, df2)`` where
 

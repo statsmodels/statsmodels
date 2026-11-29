@@ -1125,6 +1125,27 @@ def test_confint_noncentrality_invalid_alpha_raises():
         smo.confint_effectsize_oneway(2.0, (3, 57), alpha=2)
 
 
+@pytest.mark.parametrize("f_stat", [[5.0, 1.0], np.array([5.0, 1.0, 2.0])])
+def test_confint_noncentrality_array_f_stat_raises(f_stat):
+    # two F-statistics were each paired with one of the two confidence
+    # levels, [0.42, 9.97] for [5, 1], other lengths raised a broadcast error
+    from scipy import stats
+
+    df = (2, 30)
+    with pytest.raises(ValueError, match="f_stat must be a single F-statistic"):
+        confint_noncentrality(f_stat, df)
+    with pytest.raises(ValueError, match="f_stat must be a single F-statistic"):
+        confint_effectsize_oneway(f_stat, df)
+
+    # one F-statistic, also in an array: the noncentral F cdf at the limits is
+    # 1 - alpha / 2 and alpha / 2, scipy.stats.ncf is a separate implementation,
+    # the tolerance is that of the root search in ncfdtrinc
+    for f in [f_stat[0], np.asarray(f_stat[:1])]:
+        ci = confint_noncentrality(f, df, alpha=0.1)
+        assert ci.shape == (2,)
+        assert_allclose(stats.ncf.cdf(5.0, *df, ci), [0.95, 0.05], rtol=1e-4)
+
+
 def test_effectsize_oneway_invalid_inputs_raise():
     means = np.array([1.0, 2.0, 3.0])
     # negative group variances are invalid; previously they silently
