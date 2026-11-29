@@ -934,18 +934,21 @@ class KalmanFilter(Representation):
         conserve_memory_cache = self.conserve_memory
         self.set_conserve_memory(conserve_memory)
 
-        # Run the filter
-        kfilter = self._filter(
-            filter_method, inversion_method, stability_method, conserve_memory,
-            filter_timing, tolerance, loglikelihood_burn, complex_step)
+        try:
+            # Run the filter
+            kfilter = self._filter(
+                filter_method, inversion_method, stability_method,
+                conserve_memory, filter_timing, tolerance, loglikelihood_burn,
+                complex_step)
 
-        # Create the results object
-        results = self.results_class(self)
-        results.update_representation(self)
-        results.update_filter(kfilter)
-
-        # Resent memory conservation
-        self.set_conserve_memory(conserve_memory_cache)
+            # Create the results object
+            results = self.results_class(self)
+            results.update_representation(self)
+            results.update_filter(kfilter)
+        finally:
+            # Reset memory conservation, also if the filter raised, so that
+            # the model can still be smoothed
+            self.set_conserve_memory(conserve_memory_cache)
 
         return results
 
