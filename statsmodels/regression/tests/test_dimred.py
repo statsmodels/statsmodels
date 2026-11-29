@@ -249,6 +249,26 @@ def test_sir_regularized_2d():
         assert_allclose(np.sum(s), d, atol=1e-1, rtol=1e-1)
 
 
+@pytest.mark.parametrize("bc", [True, np.True_, 1, False, np.False_, 0])
+def test_save_bc_bool_like(bc):
+    # Only bc=True selected the bias-corrected method; np.True_ and 1 were
+    # silently treated as False
+    rng = np.random.default_rng(20261129)
+    xmat = rng.standard_normal((400, 4))
+    y = xmat[:, 0] + 0.5 * xmat[:, 1] ** 2 + 0.3 * rng.standard_normal(400)
+    corrected = SAVE(y, xmat, bc=True).fit(slice_n=50)
+    cook = SAVE(y, xmat).fit(slice_n=50)
+    # The two methods differ on these data
+    assert not np.allclose(corrected.eigs, cook.eigs, rtol=1e-2)
+    model = SAVE(y, xmat, bc=bc)
+    assert model.bc is bool(bc)
+    assert model._get_init_kwds()["bc"] is bool(bc)
+    expected = corrected if bc else cook
+    res = model.fit(slice_n=50)
+    assert_allclose(res.eigs, expected.eigs, rtol=1e-12)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
 def test_covreduce():
 
     rs = np.random.RandomState(34324)

@@ -8,6 +8,7 @@ import pandas as pd
 from statsmodels.base import model
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.validation import bool_like
 
 
 class _DimReductionRegression(model.Model):
@@ -358,6 +359,13 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
     bc : bool, optional
         If True, use the bias-corrected CSAVE method of Li and Zhu.
 
+        .. versionchanged:: 0.16.0
+
+           ``np.True_`` and 1 also select the bias-corrected method (only
+           ``True`` did, anything else was silently treated as False).
+    **kwargs
+        Keyword arguments of the base model, such as `missing`.
+
     References
     ----------
     RD Cook.  SAVE: A method for dimension reduction and graphics
@@ -369,12 +377,11 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
     https://arxiv.org/pdf/0708.0462.pdf
     """
 
-    def __init__(self, endog, exog, **kwargs):
-        super(SAVE, self).__init__(endog, exog, **kwargs)
+    def __init__(self, endog, exog, bc=False, **kwargs):
+        super().__init__(endog, exog, **kwargs)
 
-        self.bc = False
-        if "bc" in kwargs and kwargs["bc"] is True:
-            self.bc = True
+        self.bc = bool_like(bc, "bc")
+        self._init_keys.append("bc")
 
     def fit(self, slice_n=50, **kwargs):
         """
