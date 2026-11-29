@@ -1,9 +1,13 @@
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
 from scipy.linalg import null_space, toeplitz
 
+from statsmodels.gam.api import BSplines, CyclicCubicSplines
 from statsmodels.tools import linalg
+from statsmodels.tools.sm_exceptions import SingularMatrixWarning
 
 
 @pytest.mark.parametrize("check_symm", [False, True])
@@ -153,3 +157,39 @@ def test_matrix_sqrt_nullspace(full):
 def test_matrix_sqrt_array_like():
     _, _, s = _psd_matrix(5)
     assert_allclose(linalg.matrix_sqrt(s.tolist()), linalg.matrix_sqrt(s), rtol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "mat",
+    [np.diag([1.0, -1.0]), np.array([[1.0, 2.0], [2.0, 1.0]])],
+    ids=["diagonal", "full"],
+)
+def test_matrix_sqrt_indefinite(mat):
+    with pytest.warns(SingularMatrixWarning, match="negative eigenvalues"):
+        msqrt = linalg.matrix_sqrt(mat)
+    # the square root is that of |S|, which has the absolute eigenvalues of S;
+    # atol because |S| of the diagonal matrix has exact zeros
+    eigvals, eigvecs = np.linalg.eigh(mat)
+    abs_mat = (eigvecs * np.abs(eigvals)) @ eigvecs.T
+    assert_allclose(msqrt.T @ msqrt, abs_mat, rtol=1e-12, atol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "smoother, kwds",
+    [(BSplines, {"degree": [3, 3]}), (CyclicCubicSplines, {})],
+    ids=["BSplines", "CyclicCubicSplines"],
+)
+def test_matrix_sqrt_gam_penalty_no_warning(smoother, kwds):
+    # The penalty matrices of GAM smoothers are singular, and the rounding
+    # errors of their zero eigenvalues can be negative, down to -2e-13 for
+    # these, which is far below -threshold. They are positive semi-definite
+    # and must not warn.
+    rng = np.random.default_rng(0)
+    x = rng.uniform(-1, 1, (200, 2))
+    for penalty in smoother(x, df=[10, 8], **kwds).penalty_matrices:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            msqrt = linalg.matrix_sqrt(penalty)
+        # atol relative to the largest element for the near-zero elements
+        atol = 1e-10 * np.abs(penalty).max()
+        assert_allclose(msqrt.T @ msqrt, penalty, rtol=1e-10, atol=atol)
