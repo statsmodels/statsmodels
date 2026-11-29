@@ -388,7 +388,11 @@ class TestCMTOLS(CheckCMT):
         res_all.append(("scoreV QMLE", tres))
 
         moms_test, moms_incl = moms_obs[:, -2:], moms_obs[:, :-2]
-        tres = diao.conditional_moment_test_regression(moms_test, mom_incl=moms_incl)
+        # deprecated, the result is unchanged
+        with pytest.warns(FutureWarning, match="conditional_moment_test_regression"):
+            tres = diao.conditional_moment_test_regression(
+                moms_test, mom_incl=moms_incl
+            )
         res_all.append(("cmt regression OPG", tres))
 
         # OPG estimates of the derivatives of the moment conditions
@@ -598,7 +602,10 @@ def test_conditional_moment_test_regression_no_mom_incl(cov_type):
         xtx_inv = np.linalg.inv(mom_test.T @ mom_test)
         cov = xtx_inv @ (mom_test.T * resid**2) @ mom_test @ xtx_inv
         stat = params @ np.linalg.solve(cov, params)
-    res = diao.conditional_moment_test_regression(mom_test, cov_type=cov_type)
+    # deprecated, the result is unchanged
+    msg = "conditional_moment_test_regression is deprecated and will be removed"
+    with pytest.warns(FutureWarning, match=msg):
+        res = diao.conditional_moment_test_regression(mom_test, cov_type=cov_type)
     assert_allclose(res[0], stat, rtol=1e-10)
     assert_allclose(res[1], stats.chi2.sf(stat, 2), rtol=1e-10)
 

@@ -150,6 +150,8 @@ press, 2010.
 
 """
 
+import warnings
+
 import numpy as np
 from scipy import stats
 
@@ -865,6 +867,14 @@ def conditional_moment_test_regression(
     """
     Generic conditional moment test based artificial regression
 
+    .. deprecated:: 0.16.0
+
+       conditional_moment_test_regression is deprecated and will be removed
+       in statsmodels 0.18.0. Use :func:`conditional_moment_test_generic`
+       instead. With ``cov_type="OPG"``, it gives the same statistic when
+       the derivatives of the moment conditions are the outer product
+       estimates ``mom_test.T @ mom_incl`` and ``mom_incl.T @ mom_incl``.
+
     this is very experimental, no options implemented yet
 
     so far
@@ -912,6 +922,12 @@ def conditional_moment_test_regression(
     pval : float
         p-value of the test based on the chi-square distribution.
     """
+    warnings.warn(
+        "conditional_moment_test_regression is deprecated and will be removed "
+        "in statsmodels 0.18.0. Use conditional_moment_test_generic instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
     # so far coded from memory
     nobs, k_constraints = mom_test.shape
 
