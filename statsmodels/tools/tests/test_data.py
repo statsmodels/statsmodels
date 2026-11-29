@@ -122,6 +122,19 @@ def test_check_period_index_rejects(plot, index, match):
         plot(x)
 
 
+INTERPRET_DATA_DEPRECATED = "ignore:interpret_data is deprecated:FutureWarning"
+
+
+def test_interpret_data_deprecated():
+    with pytest.warns(
+        FutureWarning, match="interpret_data is deprecated"
+    ) as record:
+        data.interpret_data(np.zeros((5, 3)))
+    # the warning points at the caller
+    assert record[0].filename == __file__
+
+
+@pytest.mark.filterwarnings(INTERPRET_DATA_DEPRECATED)
 def test_missing_data_pandas():
     """
     Fixes GH: #144
@@ -134,6 +147,7 @@ def test_missing_data_pandas():
     np.testing.assert_equal(rnames.tolist(), [0, 2, 3, 4, 5, 6, 7, 8, 9])
 
 
+@pytest.mark.filterwarnings(INTERPRET_DATA_DEPRECATED)
 def test_dataframe():
     rs = np.random.RandomState(89099431)
     X = rs.random((10, 5))
@@ -144,6 +158,7 @@ def test_dataframe():
     np.testing.assert_equal(cnames, df.columns.tolist())
 
 
+@pytest.mark.filterwarnings(INTERPRET_DATA_DEPRECATED)
 @pytest.mark.parametrize(
     "colnames, expected",
     [(None, ["Y_0", "Y_1", "Y_2"]), (("a", "b", "c"), ["a", "b", "c"])],
@@ -160,6 +175,7 @@ def test_interpret_data_ndarray(colnames, expected):
     assert rnames is rownames
 
 
+@pytest.mark.filterwarnings(INTERPRET_DATA_DEPRECATED)
 @pytest.mark.parametrize(
     "colnames, rownames, match",
     [

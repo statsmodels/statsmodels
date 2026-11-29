@@ -52,7 +52,10 @@ def string_var():
     ],
 )
 def test_asstr2(value, expected):
-    out = tools.asstr2(value)
+    with pytest.warns(FutureWarning, match="asstr2 is deprecated") as record:
+        out = tools.asstr2(value)
+    # the warning points at the caller
+    assert record[0].filename == __file__
     assert type(out) is str
     assert out == expected
 
