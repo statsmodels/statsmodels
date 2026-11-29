@@ -127,6 +127,10 @@ class GaussianCovariance(ProcessCovariance):
     """
 
     def get_cov(self, time, sc, sm):
+        # ufunc.outer does not take pandas objects
+        time = np.asarray(time, dtype=float)
+        sc = np.asarray(sc, dtype=float)
+        sm = np.asarray(sm, dtype=float)
 
         da = np.subtract.outer(time, time)
         ds = np.add.outer(sm, sm) / 2
@@ -139,6 +143,10 @@ class GaussianCovariance(ProcessCovariance):
         return cm
 
     def jac(self, time, sc, sm):
+        # Positional indexing and powers below need arrays
+        time = np.asarray(time, dtype=float)
+        sc = np.asarray(sc, dtype=float)
+        sm = np.asarray(sm, dtype=float)
 
         da = np.subtract.outer(time, time)
         ds = np.add.outer(sm, sm) / 2

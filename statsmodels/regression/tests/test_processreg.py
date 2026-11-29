@@ -95,6 +95,39 @@ def run_arrays(n, get_model, noise, rng):
     return preg.fit()
 
 
+@pytest.mark.parametrize("form", ["ndarray", "list", "series"])
+def test_gaussian_covariance_jac(form):
+    # jac is the derivative of get_cov. With lists jac raised TypeError, and
+    # with Series both raised (pandas does not support ufunc.outer)
+    time = np.array([0.0, 0.7, 1.5, 3.0])
+    sc = np.array([1.0, 2.0, 1.5, 0.5])
+    sm = np.array([0.8, 0.5, 2.0, 1.2])
+    gc = GaussianCovariance()
+    if form == "list":
+        args = (time.tolist(), sc.tolist(), sm.tolist())
+    elif form == "series":
+        index = np.arange(10, 14)
+        args = tuple(pd.Series(v, index=index) for v in (time, sc, sm))
+    else:
+        args = (time, sc, sm)
+    jsc, jsm = gc.jac(*args)
+    assert_allclose(gc.get_cov(*args), gc.get_cov(time, sc, sm), rtol=1e-14)
+    eps = 1e-6
+    for i in range(4):
+        step = np.zeros(4)
+        step[i] = eps
+        dsc = (gc.get_cov(time, sc + step, sm) - gc.get_cov(time, sc - step, sm)) / (
+            2 * eps
+        )
+        dsm = (gc.get_cov(time, sc, sm + step) - gc.get_cov(time, sc, sm - step)) / (
+            2 * eps
+        )
+        # atol: the entries outside row and column i are exactly zero, and
+        # the central difference leaves rounding noise of about 1e-10 there
+        assert_allclose(jsc[i], dsc, rtol=1e-6, atol=1e-8)
+        assert_allclose(jsm[i], dsm, rtol=1e-6, atol=1e-8)
+
+
 @pytest.mark.slow
 @pytest.mark.high_memory
 @pytest.mark.parametrize("noise", [False, True])
