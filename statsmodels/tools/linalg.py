@@ -6,6 +6,7 @@ import numpy as np
 
 __all__ = ["logdet_symm", "matrix_sqrt", "stationary_solve", "transf_constraints"]
 
+from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning
 
 
@@ -123,7 +124,7 @@ def transf_constraints(constraints):
     return transf
 
 
-def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=1e-15):
+def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=None):
     """
     Matrix square root for symmetric matrices
 
@@ -192,7 +193,20 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=1e-15
     threshold : float, optional
         Singular values that are not larger than the threshold are treated as
         zero and dropped. If nullspace is True, then only the singular values
-        that are not larger than the threshold are kept.
+        that are not larger than the threshold are kept. If None (default),
+        the threshold is ``n * eps * max(s)``, where n is the size of `mat`,
+        eps is the machine precision and s are the singular values. This is
+        the rule that OLS uses for the rank of the design matrix, and the
+        default of :func:`numpy.linalg.matrix_rank` and
+        :func:`scipy.linalg.null_space`.
+
+        .. versionchanged:: 0.16.0
+
+           The default is relative to the largest singular value. It was
+           1e-15, so the result depended on the scale of `mat`. The rounding
+           errors of the zero singular values of a singular matrix with large
+           values were kept, and inverse amplified them. The singular values
+           of a matrix with small values were dropped.
 
     Returns
     -------
@@ -215,12 +229,17 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=1e-15
         )
     # see also scipy.linalg null_space
     u, s, v = np.linalg.svd(mat)
+    # The zero singular values of a singular matrix have rounding errors of
+    # the order of eps * max(s). Those at or below rcond * max(s) are zero, as
+    # in OLS (see tools._lstsq)
+    floor = default_rcond(*np.shape(mat)) * s.max(initial=0.0)
+    if threshold is None:
+        threshold = floor
     # The singular values are the absolute values of the eigenvalues, so a
-    # negative eigenvalue only shows in the eigenvalues. The tolerance is
-    # relative because the zero eigenvalues of a singular matrix have rounding
-    # errors of the order of eps * max(s) and can be slightly negative.
+    # negative eigenvalue only shows in the eigenvalues. The zero eigenvalues
+    # can be slightly negative.
     eigvals = np.linalg.eigvalsh(mat)
-    tol = max(threshold, len(s) * np.finfo(s.dtype).eps * s.max(initial=0.0))
+    tol = max(threshold, floor)
     if np.any(eigvals < -tol):
         warnings.warn(
             "mat has negative eigenvalues. The square root is computed from "
