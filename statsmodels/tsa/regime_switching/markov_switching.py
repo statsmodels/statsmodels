@@ -1324,6 +1324,19 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         Returns
         -------
         MarkovSwitchingResults
+
+        Raises
+        ------
+        ValueError
+            If an iteration of the EM algorithm (see `em_iter`) of a
+            MarkovRegression or MarkovAutoregression model estimates a
+            variance that is zero, on the boundary of the parameter space
+            where the likelihood is unbounded, or NaN.
+
+            .. versionchanged:: 0.16.0
+
+               Before, the next EM iteration raised a ``LinAlgError`` or a
+               ``RuntimeError``, or the fit returned a log-likelihood of NaN.
         """
 
         if start_params is None:
