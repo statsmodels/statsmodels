@@ -1,0 +1,5 @@
+- ``statsmodels.tools.linalg.matrix_sqrt`` with ``nullspace=True``
+  returns an orthonormal basis of the null space, or with
+  ``full=True`` the projection onto it. It returned values close
+  to zero, or amplified rounding errors with ``inverse=True``, a
+  combination that now raises ``ValueError``. :pr:`11358`

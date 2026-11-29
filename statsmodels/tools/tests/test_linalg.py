@@ -144,14 +144,64 @@ def test_matrix_sqrt_inverse(rank, full):
         assert_allclose(msqrt, expected, rtol=1e-12, atol=1e-13)
 
 
+@pytest.mark.filterwarnings("ignore:The nullspace keyword of matrix_sqrt:FutureWarning")
 @pytest.mark.parametrize("full", [False, True])
-def test_matrix_sqrt_nullspace(full):
-    q, _, s = _psd_matrix(3)
+@pytest.mark.parametrize("rank", [3, 5], ids=["singular", "full_rank"])
+def test_matrix_sqrt_nullspace(rank, full):
+    q, _, s = _psd_matrix(rank)
     msqrt = linalg.matrix_sqrt(s, full=full, nullspace=True, threshold=1e-10)
-    # one row for each of the two zero eigenvalues, and the rows are in the
-    # null space, orthogonal to the eigenvectors of the nonzero eigenvalues
-    assert msqrt.shape == ((5, 5) if full else (2, 5))
-    assert_allclose(msqrt @ q[:, :3], 0, atol=1e-12)
+    # the eigenvectors of the zero eigenvalues span the null space; atol for
+    # the elements that are zero, which are rounding noise in the SVD
+    proj = q[:, rank:] @ q[:, rank:].T
+    if full:
+        # the orthogonal projection onto the null space
+        assert msqrt.shape == (5, 5)
+        assert_allclose(msqrt, proj, rtol=1e-12, atol=1e-13)
+    else:
+        # an orthonormal basis, one row for each zero eigenvalue
+        assert msqrt.shape == (5 - rank, 5)
+        assert_allclose(msqrt @ msqrt.T, np.eye(5 - rank), rtol=1e-12, atol=1e-13)
+        assert_allclose(msqrt.T @ msqrt, proj, rtol=1e-12, atol=1e-13)
+
+
+@pytest.mark.filterwarnings("ignore:The nullspace keyword of matrix_sqrt:FutureWarning")
+@pytest.mark.parametrize("threshold", [0.0, 2.0])
+def test_matrix_sqrt_nullspace_threshold(threshold):
+    # A singular value that is not larger than the threshold, also one equal
+    # to it, is dropped from the square root and kept in the null space, so
+    # that every singular value is in one of them
+    d = np.array([4.0, 1.0, 0.0])
+    kept = d > threshold
+    msqrt = linalg.matrix_sqrt(np.diag(d), threshold=threshold)
+    basis = linalg.matrix_sqrt(np.diag(d), nullspace=True, threshold=threshold)
+    assert msqrt.shape == (kept.sum(), 3)
+    assert basis.shape == ((~kept).sum(), 3)
+    # atol for the elements that are exactly zero
+    assert_allclose(msqrt.T @ msqrt, np.diag(d * kept), rtol=1e-15, atol=1e-15)
+    assert_allclose(basis.T @ basis, np.diag(~kept * 1.0), rtol=1e-15, atol=1e-15)
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_matrix_sqrt_nullspace_inverse(full):
+    # the null space has no inverse square root
+    _, _, s = _psd_matrix(3)
+    with pytest.raises(ValueError, match="inverse cannot be True if nullspace"):
+        linalg.matrix_sqrt(s, inverse=True, full=full, nullspace=True)
+
+
+def test_matrix_sqrt_nullspace_deprecated():
+    _, d, s = _psd_matrix(3)
+    with pytest.warns(
+        FutureWarning, match="The nullspace keyword of matrix_sqrt is deprecated"
+    ) as record:
+        basis = linalg.matrix_sqrt(s, nullspace=True, threshold=1e-10)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    # scipy's null_space returns the basis as columns, and its threshold is
+    # relative to the largest singular value; atol for the elements that are
+    # zero, which are rounding noise
+    expected = null_space(s, rcond=1e-10 / d.max())
+    assert_allclose(basis.T @ basis, expected @ expected.T, rtol=1e-12, atol=1e-13)
 
 
 def test_matrix_sqrt_array_like():
