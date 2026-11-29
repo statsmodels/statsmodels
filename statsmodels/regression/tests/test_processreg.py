@@ -275,6 +275,28 @@ def test_score_numdiff(noise):
         assert_allclose(score, score_nd, atol=atol, rtol=1e-4)
 
 
+@pytest.mark.parametrize(
+    "method, maxiter",
+    [("Powell", 1), ("nelder-mead", 12), ("Nelder-Mead", 12), ("cobyla", 12)],
+)
+def test_fit_gradient_free_methods(method, maxiter):
+    # Gradient-free methods get no jac (SciPy warned that it is unused), and
+    # when they stop early the warning has no gradient norm (it raised an
+    # AttributeError, since their results have no jac)
+    rng = np.random.default_rng(20261129)
+    mod = ProcessMLE(*setup1(50, model1, False, rng=rng))
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        res = mod.fit(method=method, maxiter=maxiter)
+    assert [str(wi.message) for wi in w] == ["Fitting did not converge"]
+    assert issubclass(w[0].category, ConvergenceWarning)
+    assert not res.optim_retvals.success
+    # The estimates improve on the start values
+    start = mod._get_start()
+    assert mod.loglike(res.params) > mod.loglike(start)
+    assert_allclose(res.optim_retvals.fun, -mod.loglike(res.params), rtol=1e-12)
+
+
 @pytest.mark.parametrize("noise", [False, True])
 def test_pandas_inputs(noise):
     # pandas inputs, with an index that is not 0, 1, ..., give the same model

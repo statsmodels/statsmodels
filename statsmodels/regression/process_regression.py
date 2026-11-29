@@ -776,7 +776,7 @@ class ProcessMLE(base.LikelihoodModel):
 
         for j, meth in enumerate(method):
 
-            if meth != "powell":
+            if meth.lower() not in ("powell", "nelder-mead", "cobyla", "cobyqa"):
 
                 def jac(x):
                     return -self.score(x)
@@ -800,7 +800,7 @@ class ProcessMLE(base.LikelihoodModel):
 
             if not f.success:
                 msg = "Fitting did not converge"
-                if jac is not None:
+                if getattr(f, "jac", None) is not None:
                     msg += f", |gradient|={np.sqrt(np.sum(f.jac**2)):.6f}"
                 if j < len(method) - 1:
                     msg += f", trying {method[j + 1]} next..."
