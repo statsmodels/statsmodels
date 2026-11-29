@@ -2224,7 +2224,21 @@ def burg(endog, order=1, demean=True):
 
 
 class CompareLRTestResult(NamedTuple):
-    """Result of :meth:`RegressionResults.compare_lr_test`."""
+    """
+    Result of :meth:`RegressionResults.compare_lr_test`.
+
+    Attributes
+    ----------
+    statistic : float
+        The likelihood ratio statistic, or its large sample (LM) version if
+        ``large_sample`` is True.
+    pvalue : float
+        The p-value of the statistic from the chi-square distribution with
+        ``df_diff`` degrees of freedom.
+    df_diff : float
+        The degrees of freedom of the restriction, the difference between
+        the residual degrees of freedom of the two models.
+    """
 
     statistic: float
     pvalue: float
@@ -2232,7 +2246,26 @@ class CompareLRTestResult(NamedTuple):
 
 
 class ELTestResult(NamedTuple):
-    """Result of :meth:`RegressionResults.el_test`."""
+    """
+    Result of :meth:`OLSResults.el_test`.
+
+    Attributes
+    ----------
+    statistic : float
+        -2 times the empirical log-likelihood ratio at the hypothesized
+        values.
+    pvalue : float
+        The p-value of the statistic from the chi-square distribution with
+        ``len(param_nums)`` degrees of freedom.
+    weights : ndarray or None
+        The empirical likelihood weights at the hypothesized values if
+        ``return_weights`` or ``ret_params`` is True, otherwise None.
+    nuisance_params : ndarray or None
+        The parameter vector that maximizes the empirical likelihood at the
+        hypothesized values if ``ret_params`` is True and there are nuisance
+        parameters, otherwise None.
+    """
+
     statistic: float
     pvalue: float
     weights: np.ndarray | None
@@ -2351,12 +2384,15 @@ class RegressionResults(base.LikelihoodModelResults):
 
         Returns
         -------
-        array_like
-            The confidence intervals.
+        ndarray or DataFrame
+            The lower (column 0) and upper (column 1) bounds of the
+            confidence intervals, one row per parameter. A DataFrame indexed
+            by the parameter names if the model was fit with pandas data.
 
         Notes
         -----
-        The confidence interval is based on Student's t-distribution.
+        The confidence interval is based on Student's t-distribution if
+        ``use_t`` is True and on the normal distribution otherwise.
 
         """
         # keep method for docstring for now
@@ -2510,8 +2546,9 @@ class RegressionResults(base.LikelihoodModelResults):
         """
         Total mean squared error.
 
-        The uncentered total sum of squares divided by the number of
-        observations.
+        The centered total sum of squares divided by ``nobs - 1`` if the
+        model has a constant, and the uncentered total sum of squares divided
+        by ``nobs`` if it does not.
         """
         if np.all(self.df_resid + self.df_model == 0.0):
             return np.full_like(self.centered_tss, np.nan)
@@ -2774,7 +2811,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
         Returns
         -------
-        array_like
+        ndarray
             The array `wresid` normalized by the sqrt of the scale to have
             unit variance.
         """
@@ -3084,14 +3121,16 @@ class RegressionResults(base.LikelihoodModelResults):
 
         Parameters
         ----------
-        cov_type : str
+        cov_type : str, optional
             The type of robust sandwich estimator to use. See Notes below.
-        use_t : bool
+            The default is "HC1".
+        use_t : bool, optional
             If true, then the t distribution is used for inference.
             If false, then the normal distribution is used.
-            If `use_t` is None, then an appropriate default is used, which is
-            `True` if the cov_type is nonrobust, and `False` in all other
-            cases.
+            If `use_t` is None, then the `use_t` of this results instance is
+            kept. That is True for the default (nonrobust) fit and False
+            for a fit with a robust ``cov_type``, unless ``use_t`` was
+            passed to ``fit``.
         **kwargs
             Required or optional arguments for robust covariance calculation.
             See Notes below.
@@ -3123,7 +3162,7 @@ class RegressionResults(base.LikelihoodModelResults):
           ``maxlags`` : int, required
             number of lags to use
 
-          ``kernel`` : {callable, str}, optional
+          ``kernel`` : callable or str, optional
             kernels currently available kernels are ['bartlett', 'uniform'],
             default is Bartlett
 
@@ -3217,7 +3256,7 @@ class RegressionResults(base.LikelihoodModelResults):
             index of time periods
           ``maxlags`` : int, required
             number of lags to use
-          ``kernel`` : {callable, str}, optional
+          ``kernel`` : callable or str, optional
             The available kernels are ['bartlett', 'uniform']. The default is
             Bartlett.
           ``use_correction`` : {False, 'hac', 'cluster'}, optional
@@ -3241,7 +3280,7 @@ class RegressionResults(base.LikelihoodModelResults):
             index of time periods
           ``maxlags`` : int, required
             number of lags to use
-          ``kernel`` : {callable, str}, optional
+          ``kernel`` : callable or str, optional
             Available kernels are ['bartlett', 'uniform'], default
             is Bartlett
           ``use_correction`` : {False, 'hac', 'cluster'}, optional
@@ -3490,7 +3529,7 @@ class RegressionResults(base.LikelihoodModelResults):
         ----------
         yname : str, optional
             Name of endogenous (response) variable. The Default is `y`.
-        xname : list[str], optional
+        xname : list of str, optional
             Names for the exogenous variables. Default is `var_##` for ## in
             the number of regressors. Must match the number of parameters
             in the model.
@@ -3707,7 +3746,7 @@ class RegressionResults(base.LikelihoodModelResults):
         ----------
         yname : str, optional
             The name of the dependent variable (optional).
-        xname : list[str], optional
+        xname : list of str, optional
             Names for the exogenous variables. Default is `var_##` for ## in
             the number of regressors. Must match the number of parameters
             in the model.
@@ -3893,30 +3932,31 @@ class OLSResults(RegressionResults):
             See `statsmodels.stats.multitest.multipletests` for details.
         alpha : float, optional
             The familywise error rate (FWER).
-        labels : None or array_like, optional
+        labels : array_like, optional
             If `labels` is not None, then it will be used as index to the
             returned pandas DataFrame. See also Returns below.
         order : bool, optional
             Whether or not to order the results by the absolute value of the
             studentized residuals. If labels are provided they will also be
             sorted.
-        cutoff : None or float in [0, 1], optional
-            If cutoff is not None, then the return only includes observations
-            with multiple testing corrected p-values strictly below the cutoff.
-            The returned array or dataframe can be empty if t.
+        cutoff : float, optional
+            A value in [0, 1]. If cutoff is not None, then the return only
+            includes observations with multiple testing corrected p-values
+            strictly below the cutoff. The returned array or DataFrame can be
+            empty.
 
         Returns
         -------
-        array_like
-            Returns either an ndarray or a DataFrame if labels is not None.
-            Will attempt to get labels from model_results if available. The
-            columns are the Studentized residuals, the unadjusted p-value,
-            and the corrected p-value according to method.
+        ndarray or DataFrame
+            A DataFrame if labels is not None or the model was fit with
+            pandas data (its row labels are then used), otherwise an ndarray.
+            The columns are the externally studentized residuals, the
+            unadjusted p-value, and the corrected p-value according to method.
 
         Notes
         -----
-        The unadjusted p-value is stats.t.sf(abs(resid), df) where
-        df = df_resid - 1.
+        The unadjusted p-value is ``2 * stats.t.sf(abs(resid), df)`` where
+        ``df = df_resid - 1``.
 
         """
         from statsmodels.stats.outliers_influence import outlier_test
@@ -3941,10 +3981,11 @@ class OLSResults(RegressionResults):
 
         Parameters
         ----------
-        b0_vals : 1darray
-            The hypothesized value of the parameter to be tested.
-        param_nums : 1darray
-            The parameter number to be tested.
+        b0_vals : array_like
+            The hypothesized values of the parameters to be tested, one for
+            each entry of `param_nums`.
+        param_nums : array_like of int
+            The positions of the parameters to be tested.
         return_weights : bool, optional
             If true, returns the weights that optimize the likelihood
             ratio at b0_vals. The default is False.
@@ -4022,12 +4063,19 @@ class OLSResults(RegressionResults):
         >>> model = sm.OLS(endog, exog)
         >>> fitted = model.fit()
         >>> fitted.params
-        >>> array([-39.91967442,   0.7156402 ,   1.29528612,  -0.15212252])
+        const       -39.919674
+        AIRFLOW       0.715640
+        WATERTEMP     1.295286
+        ACIDCONC     -0.152123
+        dtype: float64
         >>> fitted.rsquared
-        >>> 0.91357690446068196
-        >>> # Test that the slope on the first variable is 0
-        >>> fitted.el_test([0], [1])
-        >>> (27.248146353888796, 1.7894660442330235e-07)
+        0.9135769044606818
+
+        Test that the slope on the first variable is 0
+
+        >>> fitted.el_test([0], [1], result_object=True)
+        ELTestResult(statistic=27.24814635388..., pvalue=1.78946604419...e-07,
+                     weights=None, nuisance_params=None)
 
         """
         result_object = bool_like(result_object, "result_object", optional=True)
@@ -4206,6 +4254,18 @@ class OLSResults(RegressionResults):
 
 
 class RegressionResultsWrapper(wrap.ResultsWrapper):
+    """
+    Wrapper that attaches pandas metadata to regression results.
+
+    Attributes and methods of the wrapped results are returned as pandas
+    objects, with the row labels and parameter names of the data, when the
+    model was fit with pandas data.
+
+    Parameters
+    ----------
+    results : RegressionResults
+        The results instance to wrap.
+    """
 
     _attrs = {
         "chisq": "columns",
