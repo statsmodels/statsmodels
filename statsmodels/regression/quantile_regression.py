@@ -90,7 +90,19 @@ class QuantReg(RegressionModel):
         super().__init__(endog, exog, **kwargs)
 
     def whiten(self, data):
-        """QuantReg model whitener does nothing: returns data"""
+        """
+        QuantReg model whitener does nothing: returns data
+
+        Parameters
+        ----------
+        data : array_like
+            Data to whiten.
+
+        Returns
+        -------
+        array_like
+            `data`, unchanged.
+        """
         return data
 
     def fit(
@@ -302,6 +314,44 @@ kernels["par"] = _parzen
 
 
 def hall_sheather(n, q, alpha=0.05):
+    r"""
+    Hall-Sheather bandwidth for the sparsity estimate
+
+    Parameters
+    ----------
+    n : int
+        The number of observations.
+    q : float or array_like
+        The quantile, strictly between 0 and 1.
+    alpha : float, optional
+        The significance level of the confidence intervals that the
+        bandwidth is chosen for.
+
+    Returns
+    -------
+    float or ndarray
+        The bandwidth, on the probability scale. An ndarray if `q` is
+        array_like.
+
+    Notes
+    -----
+    The bandwidth is
+
+    .. math::
+
+       h = n^{-1/3} z_{1 - \alpha / 2}^{2/3}
+           \left(\frac{1.5 \phi(z_q)^2}{2 z_q^2 + 1}\right)^{1/3}
+
+    where :math:`z_p` is the :math:`p` quantile and :math:`\phi` the density
+    of the standard normal distribution. It is the same as
+    ``bandwidth.rq(q, n, hs=TRUE, alpha=alpha)`` in the R package quantreg.
+
+    References
+    ----------
+    Hall, P., and S. Sheather. (1988). On the distribution of the
+    Studentized quantile. Journal of the Royal Statistical Society,
+    Series B 50: 381-391.
+    """
     z = norm.ppf(q)
     num = 1.5 * norm.pdf(z) ** 2.0
     den = 2.0 * z**2.0 + 1.0
@@ -321,6 +371,43 @@ def bofinger(n, q):
 
 
 def chamberlain(n, q, alpha=0.05):
+    r"""
+    Chamberlain bandwidth for the sparsity estimate
+
+    Parameters
+    ----------
+    n : int
+        The number of observations.
+    q : float or array_like
+        The quantile, strictly between 0 and 1.
+    alpha : float, optional
+        The significance level of the confidence intervals that the
+        bandwidth is chosen for.
+
+    Returns
+    -------
+    float or ndarray
+        The bandwidth, on the probability scale. An ndarray if `q` is
+        array_like.
+
+    Notes
+    -----
+    The bandwidth is
+
+    .. math::
+
+       h = z_{1 - \alpha / 2} \sqrt{q (1 - q) / n}
+
+    where :math:`z_p` is the :math:`p` quantile of the standard normal
+    distribution.
+
+    References
+    ----------
+    Chamberlain, G. (1994). Quantile regression, censoring, and the
+    structure of wages. In Advances in Econometrics, Vol. 1: Sixth World
+    Congress, ed. C. A. Sims, 171-209. Cambridge: Cambridge University
+    Press.
+    """
     return norm.ppf(1 - alpha / 2) * np.sqrt(q * (1 - q) / n)
 
 
@@ -413,7 +500,7 @@ class QuantRegResults(RegressionResults):
         ----------
         yname : str, optional
             Default is `y`.
-        xname : list[str], optional
+        xname : list of str, optional
             Names for the exogenous variables. Default is `var_##` where
             `##` is the 0-based index of the regressor. Must match the
             number of parameters in the model.
@@ -425,7 +512,7 @@ class QuantRegResults(RegressionResults):
 
         Returns
         -------
-        smry : Summary instance
+        Summary
             This holds the summary tables and text, which can be printed or
             converted to various output formats.
 
