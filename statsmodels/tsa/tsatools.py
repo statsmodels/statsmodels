@@ -172,7 +172,8 @@ def add_trend(x, trend="c", prepend=False, has_constant="skip"):
     order = 1 if prepend else -1
     if is_pandas:
         trendarr = pd.DataFrame(trendarr, index=x.index, columns=columns)
-        x = [trendarr, x]
+        # Concatenating an empty frame is deprecated in pandas
+        x = [trendarr, x] if trendarr.shape[1] else [x]
         x = pd.concat(x[::order], axis=1)
     else:
         x = [trendarr, x]

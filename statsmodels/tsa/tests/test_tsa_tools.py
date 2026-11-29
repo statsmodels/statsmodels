@@ -1120,6 +1120,18 @@ class TestAddTrend:
             add_trend_to = pd.DataFrame([self.t, self.c]).T
             tools.add_trend(x=add_trend_to, trend="ct", has_constant="raise")
 
+    # pandas 2.2 and 2.3 warn when an empty frame is concatenated
+    @pytest.mark.filterwarnings("error:The behavior of array concatenation")
+    @pytest.mark.parametrize("prepend", [True, False])
+    @pytest.mark.parametrize("name", [None, "x"])
+    def test_skip_only_constant_pandas(self, name, prepend):
+        s = pd.Series(self.c, name=name)
+        res = tools.add_trend(s, trend="c", prepend=prepend, has_constant="skip")
+        assert_frame_equal(res, s.to_frame(0 if name is None else name))
+        df = pd.DataFrame({"a": self.c, "b": self.t})
+        res = tools.add_trend(df, trend="c", prepend=prepend, has_constant="skip")
+        assert_frame_equal(res, df)
+
     def test_dataframe_duplicate(self):
         df = pd.DataFrame(self.arr_2d, columns=["const", "trend"])
         tools.add_trend(df, trend="ct")

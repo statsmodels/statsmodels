@@ -125,7 +125,17 @@ def add_constant(data, prepend=True, has_constant="skip"):
     When the input is a pandas Series or DataFrame, the added column's name
     is 'const'.
 
+    .. versionchanged:: 0.16.0
+
+       A bool ndarray is accepted. It raised a TypeError.
+
+       `has_constant` is checked, and is not case-sensitive, for an ndarray
+       as for pandas input. Any value other than 'raise' or 'skip' used to
+       add a constant to an ndarray, as 'add' does.
     """
+    has_constant = string_like(
+        has_constant, "has_constant", options=("raise", "add", "skip")
+    )
     if _is_using_pandas(data, None):
         from statsmodels.tsa.tsatools import add_trend
 
@@ -139,7 +149,8 @@ def add_constant(data, prepend=True, has_constant="skip"):
     elif x.ndim > 2:
         raise ValueError("Only implemented for 2-dimensional arrays")
 
-    is_nonzero_const = np.ptp(x, axis=0) == 0
+    # max equal to min, since np.ptp does not support bool arrays
+    is_nonzero_const = np.max(x, axis=0) == np.min(x, axis=0)
     is_nonzero_const &= np.all(x != 0.0, axis=0)
     if is_nonzero_const.any():
         if has_constant == "skip":

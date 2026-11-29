@@ -98,6 +98,38 @@ class TestTools:
             np.column_stack((np.ones(4), x)),
         )
 
+    @pytest.mark.parametrize(
+        "has_constant, expected",
+        [
+            ("Skip", [[2.0]] * 3),
+            ("ADD", [[1.0, 2.0]] * 3),
+            ("Raise", None),
+        ],
+    )
+    def test_add_constant_has_constant_case(self, has_constant, expected):
+        # has_constant is not case-sensitive, as in add_trend, which
+        # add_constant uses for pandas input
+        x = np.full(3, 2.0)
+        for data in (x, pd.Series(x)):
+            if expected is None:
+                with pytest.raises(ValueError, match="constant"):
+                    tools.add_constant(data, has_constant=has_constant)
+            else:
+                out = tools.add_constant(data, has_constant=has_constant)
+                assert_equal(np.asarray(out), np.array(expected))
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            pytest.param(np.full(3, 2.0), id="constant-ndarray"),
+            pytest.param(np.arange(3.0), id="ndarray"),
+            pytest.param(pd.Series(np.arange(3.0)), id="series"),
+        ],
+    )
+    def test_add_constant_has_constant_invalid(self, data):
+        with pytest.raises(ValueError, match="has_constant must be one of"):
+            tools.add_constant(data, has_constant="bad")
+
     def test_add_constant_series(self):
         s = pd.Series([1.0, 2.0, 3.0])
         output = tools.add_constant(s)
@@ -138,6 +170,25 @@ class TestTools:
     def test_add_constant_3d(self):
         with pytest.raises(ValueError, match="Only implemented for 2-dimensional"):
             tools.add_constant(np.ones((4, 2, 2)))
+
+    @pytest.mark.parametrize(
+        "x",
+        [
+            pytest.param(np.array([True, False, True, True]), id="1d"),
+            pytest.param(np.array([[True, False], [False, False], [True, True]]), id="2d"),
+        ],
+    )
+    def test_add_constant_bool(self, x):
+        out = tools.add_constant(x)
+        expected = np.column_stack([np.ones(x.shape[0]), x.astype(np.float64)])
+        assert_equal(out, expected)
+
+    def test_add_constant_bool_constant(self):
+        # a column that is all True is a constant, as a column of ones is
+        x = np.ones(3, dtype=bool)
+        assert_equal(tools.add_constant(x), x[:, None])
+        with pytest.raises(ValueError, match="data is constant"):
+            tools.add_constant(x, has_constant="raise")
 
     def test_drop_missing(self):
         _y = np.array([[1.0, 2.0, np.nan], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]])
