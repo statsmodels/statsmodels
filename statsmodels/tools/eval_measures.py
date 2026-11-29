@@ -457,7 +457,14 @@ def aicc(llf, nobs, df_modelwc):
     Notes
     -----
     Returns +inf if the effective degrees of freedom, defined as
-    ``nobs - df_modelwc - 1.0``, is <= 0.
+    ``nobs - df_modelwc - 1.0``, is <= 0, with the type and shape of `llf`.
+
+    .. versionchanged:: 0.16.0
+
+       An ndarray or Series `llf` gives an ndarray or Series of +inf when
+       the effective degrees of freedom are <= 0. A float +inf was
+       returned. A nan `llf` gives nan, as when the degrees of freedom are
+       positive.
 
     References
     ----------
@@ -468,7 +475,8 @@ def aicc(llf, nobs, df_modelwc):
     if dof_eff > 0:
         return -2.0 * llf + 2.0 * df_modelwc * nobs / dof_eff
     else:
-        return np.inf
+        # the correction is +inf; adding it keeps the type and shape of llf
+        return -2.0 * llf + np.inf
 
 
 def bic(llf, nobs, df_modelwc):
