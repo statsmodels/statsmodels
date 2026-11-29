@@ -739,6 +739,35 @@ class TestLM:
         cls.x = x
         cls.Y = y
 
+    @pytest.mark.parametrize("scale", [1.0, 1e-3])
+    def test_LM_nested_check_scale_free_longley(self, scale):
+        # GH-1787: the nesting check had an absolute tolerance, so Longley
+        # (values up to 1e5) was reported as not nested
+        data = longley.load()
+        exog = add_constant(np.asarray(data.exog)) * scale
+        endog = np.asarray(data.endog) * scale
+        res_full = OLS(endog, exog).fit()
+        res_restr = OLS(endog, exog[:, :3]).fit()
+        lm, pval, df_diff = res_full.compare_lm_test(res_restr)
+        # nonrobust LM = n times the uncentered R2 of the restricted residuals
+        # regressed on the full regressors
+        e = res_restr.resid
+        fitted = exog @ np.linalg.lstsq(exog, e, rcond=None)[0]
+        expected = len(e) * (fitted @ fitted) / (e @ e)
+        assert_allclose(lm, expected, rtol=1e-6)
+        assert df_diff == 4
+        assert_allclose(pval, chi2.sf(lm, 4), rtol=1e-10)
+
+    def test_LM_nonnested_small_scale(self):
+        # non-nested models with small values passed the absolute check
+        rng = np.random.default_rng(4321)
+        z = rng.standard_normal(100)
+        y = self.Y[:, 0] * 1e-6
+        res_full = OLS(y, self.x * 1e-6).fit()
+        res_other = OLS(y, np.column_stack([self.x[:, 0], z]) * 1e-6).fit()
+        with pytest.raises(ValueError, match="not nested"):
+            res_full.compare_lm_test(res_other)
+
     def test_LM_homoskedastic(self):
         resid = self.res1_restricted.wresid
         n = resid.shape[0]

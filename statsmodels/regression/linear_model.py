@@ -2912,11 +2912,13 @@ class RegressionResults(base.LikelihoodModelResults):
         restricted_exog = restricted.model.wexog
         full_wresid = self.wresid
 
-        scores = restricted_exog * full_wresid[:, None]
-        score_l2 = np.sqrt(np.mean(scores.mean(0) ** 2))
-        # TODO: Could be improved, and may fail depending on scale of
-        # regressors
-        return np.allclose(score_l2, 0)
+        # If the restricted regressors are spanned by the full ones, the full
+        # residuals are orthogonal to each of them. Compare each inner product
+        # with the norms so that the check does not depend on the scale of the
+        # data (GH-1787).
+        scores = np.abs(restricted_exog.T @ full_wresid)
+        bound = np.linalg.norm(restricted_exog, axis=0) * np.linalg.norm(full_wresid)
+        return bool(np.all(scores <= 1e-8 * bound))
 
     def compare_lm_test(self, restricted, demean=True, use_lr=False):
         """
@@ -2948,6 +2950,20 @@ class RegressionResults(base.LikelihoodModelResults):
         df_diff : int
             The degrees of freedom of the restriction, i.e., difference in df
             between models.
+
+        Raises
+        ------
+        ValueError
+            If the restricted model is not nested in the current model: the
+            number of observations differs, its rank is not smaller, or the
+            residuals of the current model are not orthogonal to its
+            regressors.
+
+            .. versionchanged:: 0.16.0
+
+               The orthogonality check is relative to the scale of the data.
+               Before, nested models with large values (Longley) raised and
+               non-nested models with small values passed.
 
         Notes
         -----
