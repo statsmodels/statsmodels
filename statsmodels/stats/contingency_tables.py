@@ -964,7 +964,7 @@ class Table2x2(SquareTable):
 
 class StratifiedTable:
     """
-    Analyses for a collection of 2x2 contingency tables
+    Analyses for a collection of 2x2 contingency tables.
 
     Such a collection may arise by stratifying a single 2x2 table with
     respect to another factor.  This class implements the
@@ -985,6 +985,17 @@ class StratifiedTable:
     -----
     These results are based on a sampling model in which the units are
     independent both within and between strata.
+
+    The input tables are interpreted as follows:
+    row 0 represents the compared group,
+    row 1 represents the reference group,
+    column 0 represents the event,
+    column 1 represents the non-event.
+
+    The risk ratio and odds ratio compare the risk and odds, respectively,
+    in row 0 with those in row 1. The risk difference is defined as:
+
+    RD = risk(row 0) - risk(row 1).
     """
 
     def __init__(self, tables, shift_zeros=False):
@@ -1145,7 +1156,11 @@ class StratifiedTable:
     @cache_readonly
     def logriskratio_pooled(self):
         """
-        Returns the logarithm of the pooled risk ratio
+        Returns the logarithm of the pooled risk ratio.
+
+        Notes
+        -----
+        .. versionadded:: 0.15.1
         """
         return np.log(self.riskratio_pooled)
 
@@ -1156,7 +1171,12 @@ class StratifiedTable:
 
         The estimate is the Mantel-Haenszel estimate of the common
         risk difference across the stratified tables.
+
+        Notes
+        -----
+        .. versionadded:: 0.15.1
         """
+
         rd = (
             np.sum((self._ad - self._bc) / self._n)
             / np.sum(self._apb * self._cpd / self._n)
@@ -1166,7 +1186,7 @@ class StratifiedTable:
     @cache_readonly
     def logodds_pooled_se(self):
         """
-        Estimated standard error of the pooled log odds ratio
+        Estimated standard error of the pooled log odds ratio.
 
         Based on work by:
 
@@ -1190,7 +1210,7 @@ class StratifiedTable:
 
     def logodds_pooled_confint(self, alpha=0.05, method="normal"):
         """
-        A confidence interval for the pooled log odds ratio
+        A confidence interval for the pooled log odds ratio.
 
         Parameters
         ----------
@@ -1208,6 +1228,7 @@ class StratifiedTable:
         ucb : float
             The upper confidence limit.
         """
+
         _ = string_like(method, "method", options=("normal",))
         lor = np.log(self.oddsratio_pooled)
         lor_se = self.logodds_pooled_se
@@ -1221,7 +1242,7 @@ class StratifiedTable:
 
     def oddsratio_pooled_confint(self, alpha=0.05, method="normal"):
         """
-        A confidence interval for the pooled odds ratio
+        A confidence interval for the pooled odds ratio.
 
         Parameters
         ----------
@@ -1239,6 +1260,7 @@ class StratifiedTable:
         ucb : float
             The upper confidence limit.
         """
+
         _ = string_like(method, "method", options=("normal",))
         lcb, ucb = self.logodds_pooled_confint(alpha, method=method)
         lcb = np.exp(lcb)
@@ -1247,7 +1269,7 @@ class StratifiedTable:
 
     def test_equal_odds(self, adjust=False):
         """
-        Test that all odds ratios are identical
+        Test that all odds ratios are identical.
 
         This is the 'Breslow-Day' testing procedure.
 
@@ -1307,13 +1329,18 @@ class StratifiedTable:
     @cache_readonly
     def logriskratio_pooled_se(self):
         """
-        Estimated standard error of the pooled log risk ratio
+        Estimated standard error of the pooled log risk ratio.
 
         The standard error is based on the Greenland-Robins variance
         estimator:
         S. Greenland, J.M. Robins “Estimation of a Common Effect Parameter
-        from Sparse Follow-Up Data.” Biometrics 41, no. 1 (1985): 55–68.
+        from Sparse Follow-Up Data”. Biometrics 41, no. 1 (1985): 55–68.
+
+        Notes
+        -----
+        .. versionadded:: 0.15.1
         """
+
         acdns = np.sum(self.table[0, 0, :] * self._cpd / self._n)
         cabns = np.sum(self.table[1, 0, :] * self._apb / self._n)
 
@@ -1328,7 +1355,7 @@ class StratifiedTable:
 
     def logriskratio_pooled_confint(self, alpha=0.05, method="normal"):
         """
-        A confidence interval for the pooled log risk ratio
+        A confidence interval for the pooled log risk ratio.
 
         Parameters
         ----------
@@ -1345,7 +1372,12 @@ class StratifiedTable:
             The lower confidence limit.
         ucb : float
             The upper confidence limit.
+
+        Notes
+        -----
+        .. versionadded:: 0.15.1
         """
+
         _ = string_like(method, "method", options=("normal",))
 
         f = -stats.norm.ppf(alpha / 2)
@@ -1356,6 +1388,30 @@ class StratifiedTable:
         return lcb, ucb
 
     def riskratio_pooled_confint(self, alpha=0.05, method="normal"):
+        """
+        A confidence interval for the pooled risk ratio.
+
+        Parameters
+        ----------
+        alpha : float, optional
+            `1 - alpha` is the nominal coverage probability of the
+            interval.
+        method : {"normal"}, optional
+            The method for producing the confidence interval. Currently
+            must be 'normal' which uses the normal approximation.
+
+        Returns
+        -------
+        lcb : float
+            The lower confidence limit.
+        ucb : float
+            The upper confidence limit.
+
+        Notes
+        -----
+        .. versionadded:: 0.15.1
+        """
+
         lcb, ucb = self.logriskratio_pooled_confint(alpha, method=method)
         lcb = np.exp(lcb)
         ucb = np.exp(ucb)
@@ -1369,8 +1425,13 @@ class StratifiedTable:
         The variance is estimated using the Sato variance estimator
         for the Mantel-Haenszel common risk difference:
         T. Sato. "On the variance estimator for the Mantel-Haenszel
-        risk difference. Biometrics, 45, no. 4 (1989): 1323-1324.
+        risk difference". Biometrics, 45, no. 4 (1989): 1323-1324.
+
+        Notes
+        -----
+        .. versionadded:: 0.15.1
         """
+
         w = self._apb * self._cpd / self._n
 
         ph = (
@@ -1406,7 +1467,12 @@ class StratifiedTable:
             The lower confidence limit.
         ucb : float
             The upper confidence limit.
+
+        Notes
+        -----
+        .. versionadded:: 0.15.1
         """
+
         _ = string_like(method, "method", options=("normal",))
 
         rd = self.riskdiff_pooled
@@ -1421,7 +1487,7 @@ class StratifiedTable:
 
     def test_riskdiff_pooled(self):
         """
-        Test that the pooled risk difference is equal to 0
+        Test that the pooled risk difference is equal to 0.
 
         This is the Mantel-Haenszel test for the common risk difference.
 
@@ -1429,7 +1495,12 @@ class StratifiedTable:
         -------
         Bunch
             A bunch containing the z test statistic and p-value.
+
+        Notes
+        -----
+        .. versionadded:: 0.15.1
         """
+
         statistic = self.riskdiff_pooled / self.riskdiff_pooled_se
         pvalue = 2 * stats.norm.cdf(-np.abs(statistic))
 
@@ -1453,7 +1524,12 @@ class StratifiedTable:
         method : {"normal"}, optional
             The method for producing the confidence interval.  Currently
             must be 'normal' which uses the normal approximation.
+
+        Notes
+        -----
+        .. versionchanged:: 0.15.1
         """
+
         _ = string_like(method, "method", options=("normal",))
 
         def fmt(x):

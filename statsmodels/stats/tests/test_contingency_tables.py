@@ -385,21 +385,21 @@ class CheckStratifiedMixin:
 
     def test_oddsratio_pooled(self):
         if not hasattr(self, "oddsratio_pooled"):
-            return
+            pytest.skip("Not applicable to this test case")
         assert_allclose(
             self.rslt.oddsratio_pooled, self.oddsratio_pooled, rtol=1e-4, atol=1e-4
         )
 
     def test_logodds_pooled(self):
         if not hasattr(self, "logodds_pooled"):
-            return
+            pytest.skip("Not applicable to this test case")
         assert_allclose(
             self.rslt.logodds_pooled, self.logodds_pooled, rtol=1e-4, atol=1e-4
         )
 
     def test_null_odds(self):
         if not hasattr(self, "mh_stat"):
-            return
+            pytest.skip("Not applicable to this test case")
         correction = getattr(self, "mh_correction", True)
         rslt = self.rslt.test_null_odds(correction=correction)
         assert_allclose(rslt.statistic, self.mh_stat, rtol=1e-4, atol=1e-5)
@@ -407,77 +407,84 @@ class CheckStratifiedMixin:
 
     def test_oddsratio_pooled_confint(self):
         if not hasattr(self, "or_lcb"):
-            return
+            pytest.skip("Not applicable to this test case")
         lcb, ucb = self.rslt.oddsratio_pooled_confint()
         assert_allclose(lcb, self.or_lcb, rtol=1e-4, atol=1e-4)
         assert_allclose(ucb, self.or_ucb, rtol=1e-4, atol=1e-4)
 
     def test_logodds_pooled_confint(self):
         if not hasattr(self, "or_lcb"):
-            return
+            pytest.skip("Not applicable to this test case")
         lcb, ucb = self.rslt.logodds_pooled_confint()
         assert_allclose(lcb, np.log(self.or_lcb), rtol=1e-4, atol=1e-4)
         assert_allclose(ucb, np.log(self.or_ucb), rtol=1e-4, atol=1e-4)
 
     def test_equal_odds(self):
         if not hasattr(self, "or_homog"):
-            return
+            pytest.skip("Not applicable to this test case")
         rslt = self.rslt.test_equal_odds(adjust=False)
         assert_allclose(rslt.statistic, self.or_homog, rtol=1e-4, atol=1e-4)
         assert_allclose(rslt.pvalue, self.or_homog_p, rtol=1e-4, atol=1e-4)
 
     def test_equal_odds_adj(self):
         if not hasattr(self, "or_homog_adj"):
-            return
+            pytest.skip("Not applicable to this test case")
         rslt = self.rslt.test_equal_odds(adjust=True)
         assert_allclose(rslt.statistic, self.or_homog_adj, rtol=1e-4, atol=1e-4)
         assert_allclose(rslt.pvalue, self.or_homog_adj_p, rtol=1e-4, atol=1e-4)
 
     def test_riskratio_pooled(self):
         if not hasattr(self, "riskratio_pooled"):
-            return
+            pytest.skip("Not applicable to this test case")
         assert_allclose(
             self.rslt.riskratio_pooled, self.riskratio_pooled, rtol=1e-4, atol=1e-4
         )
 
     def test_logriskratio_pooled(self):
         if not hasattr(self, "logriskratio_pooled"):
-            return
+            pytest.skip("Not applicable to this test case")
         assert_allclose(
             self.rslt.logriskratio_pooled, self.logriskratio_pooled, rtol=1e-4, atol=1e-4
         )
 
     def test_riskratio_pooled_confint(self):
         if not hasattr(self, "rr_lcb"):
-            return
+            pytest.skip("Not applicable to this test case")
         lcb, ucb = self.rslt.riskratio_pooled_confint()
         assert_allclose(lcb, self.rr_lcb, rtol=1e-4, atol=1e-4)
         assert_allclose(ucb, self.rr_ucb, rtol=1e-4, atol=1e-4)
 
     def test_logriskratio_pooled_confint(self):
         if not hasattr(self, "rr_lcb"):
-            return
+            pytest.skip("Not applicable to this test case")
         lcb, ucb = self.rslt.logriskratio_pooled_confint()
         assert_allclose(lcb, np.log(self.rr_lcb), rtol=1e-4, atol=1e-4)
         assert_allclose(ucb, np.log(self.rr_ucb), rtol=1e-4, atol=1e-4)
 
     def test_riskdiff_pooled(self):
         if not hasattr(self, "riskdiff_pooled"):
-            return
+            pytest.skip("Not applicable to this test case")
         assert_allclose(
             self.rslt.riskdiff_pooled, self.riskdiff_pooled, rtol=1e-4, atol=1e-4
         )
 
+    def test_riskdiff_pooled_se(self):
+        if not hasattr(self, "riskdiff_pooled_se"):
+            pytest.skip("Not applicable to this test case")
+        assert_allclose(
+            self.rslt.riskdiff_pooled_se, self.riskdiff_pooled_se, rtol=1e-4, atol=1e-4
+        )
+
     def test_riskdiff_pooled_confint(self):
         if not hasattr(self, "rd_lcb"):
-            return
+            pytest.skip("Not applicable to this test case")
         lcb, ucb = self.rslt.riskdiff_pooled_confint()
         assert_allclose(lcb, self.rd_lcb, rtol=1e-4, atol=1e-4)
         assert_allclose(ucb, self.rd_ucb, rtol=1e-4, atol=1e-4)
 
     def test_null_riskdiff_pooled(self):
         if not hasattr(self, "rd_stat"):
-            return
+            pytest.skip("Not applicable to this test case")
         rslt = self.rslt.test_riskdiff_pooled()
         assert_allclose(rslt.statistic, self.rd_stat, rtol=1e-4, atol=1e-4)
         assert_allclose(rslt.pvalue, self.rd_pvalue, rtol=1e-4, atol=1e-4)
@@ -669,8 +676,8 @@ class TestStratified4(CheckStratifiedMixin):
         cls.rr_lcb = 1.233568
         cls.rr_ucb = 3.794806
 
-        cls.risk_diff = 0.27376
-        cls.risk_diff_se = 0.090439
+        cls.riskdiff_pooled = 0.27376
+        cls.riskdiff_pooled_se = 0.090439
         cls.rd_lcb = 0.096503
         cls.rd_ucb = 0.451017
         cls.rd_stat = 3.027014
@@ -718,8 +725,8 @@ class TestStratified5(CheckStratifiedMixin):
         cls.rr_lcb = 1.019767
         cls.rr_ucb = 1.144719
 
-        cls.risk_diff = 0.055852
-        cls.risk_diff_se = 0.021181
+        cls.riskdiff_pooled = 0.055852
+        cls.riskdiff_pooled_se = 0.021181
         cls.rd_lcb = 0.014338
         cls.rd_ucb = 0.097366
         cls.rd_stat = 2.636904

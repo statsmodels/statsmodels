@@ -1,12 +1,12 @@
 library(metafor)
 
 # TestStratified4
-data = array(c(16, 11, 5, 20,
+data4 = array(c(16, 11, 5, 20,
                12, 16, 7, 19),
              dim=c(2, 2, 2))
 
 # TestStratified5
-data = array(c(185, 33, 189, 26,
+data5 = array(c(185, 33, 189, 26,
                169, 49, 165, 57,
                156, 48, 104, 58,
                130, 80, 123, 118),
@@ -21,37 +21,54 @@ data = array(c(185, 33, 189, 26,
 # [1,]   a    c
 # [2,]   b    d
 
-a <- data[1, 1, ]
-b <- data[2, 1, ]
-c <- data[1, 2, ]
-d <- data[2, 2, ]
+check_data <- function(data, label) {
 
-or <- rma.mh( ai = a, bi = b, ci = c, di = d, measure = "OR", correct = FALSE )
-rr <- rma.mh( ai = a, bi = b, ci = c, di = d, measure = "RR" )
-rd <- rma.mh( ai = a, bi = b, ci = c, di = d, measure = "RD" )
+  a <- data[1, 1, ]
+  b <- data[2, 1, ]
+  c <- data[1, 2, ]
+  d <- data[2, 2, ]
 
-invisible(
-  cat(
-    "cls.oddsratio_pooled = ", round( exp( or$b ), 6 ), "\n",
-    "cls.logodds_pooled = ", round( or$b, 6 ), "\n",
-    "cls.or_lcb = ", round( exp( or$ci.lb ), 6 ), "\n",
-    "cls.or_ucb = ", round( exp( or$ci.ub ), 6 ), "\n",
-    "cls.mh_stat = ", round( or$MH, 6 ), "\n",
-    "cls.mh_pvalue = ",round( or$MHp, 6 ), "\n",
-    "cls.or_homog_adj = ", round( or$TA, 6 ), "\n",
-    "cls.or_homog_adj_p = ", round( or$TAp, 6 ), "\n",
-    "\n",
-    "cls.riskratio_pooled = ", round( exp( rr$b ), 6 ), "\n",
-    "cls.logriskratio_pooled = ", round( rr$b, 6 ), "\n",
-    "cls.rr_lcb = ", round( exp( rr$ci.lb ), 6 ), "\n",
-    "cls.rr_ucb = ", round( exp( rr$ci.ub ), 6 ), "\n",
-    "\n",
-    "cls.risk_diff = ", round( rd$b, 6 ), "\n",
-    "cls.risk_diff_se = ", round( rd$se, 6 ), "\n",
-    "cls.rd_lcb = ", round( rd$ci.lb, 6 ), "\n",
-    "cls.rd_ucb = ", round( rd$ci.ub, 6 ), "\n",
-    "cls.rd_stat = ", round( rd$zval, 6 ), "\n",
-    "cls.rd_pvalue = ", round( rd$pval, 6 ), "\n",
-    sep=''
+  or <- rma.mh(
+    ai = a, bi = b, ci = c, di = d,
+    measure = "OR", correct = FALSE
   )
-)
+
+  rr <- rma.mh(
+    ai = a, bi = b, ci = c, di = d,
+    measure = "RR"
+  )
+
+  rd <- rma.mh(
+    ai = a, bi = b, ci = c, di = d,
+    measure = "RD"
+  )
+
+  cat("\n", label, "\n\n", sep = "")
+
+  cat(
+    "cls.oddsratio_pooled = ", round(exp(or$beta), 6), "\n",
+    "cls.logodds_pooled = ", round(or$beta, 6), "\n",
+    "cls.or_lcb = ", round(exp(or$ci.lb), 6), "\n",
+    "cls.or_ucb = ", round(exp(or$ci.ub), 6), "\n",
+    "cls.mh_stat = ", round(or$MH, 6), "\n",
+    "cls.mh_pvalue = ", round(or$MHp, 6), "\n",
+    "cls.or_homog_adj = ", round(or$TA, 6), "\n",
+    "cls.or_homog_adj_p = ", round(or$TAp, 6), "\n",
+    "\n",
+    "cls.riskratio_pooled = ", round(exp(rr$beta), 6), "\n",
+    "cls.logriskratio_pooled = ", round(rr$beta, 6), "\n",
+    "cls.rr_lcb = ", round(exp(rr$ci.lb), 6), "\n",
+    "cls.rr_ucb = ", round(exp(rr$ci.ub), 6), "\n",
+    "\n",
+    "cls.riskdiff_pooled = ", round(rd$beta, 6), "\n",
+    "cls.riskdiff_pooled_se = ", round(rd$se, 6), "\n",
+    "cls.rd_lcb = ", round(rd$ci.lb, 6), "\n",
+    "cls.rd_ucb = ", round(rd$ci.ub, 6), "\n",
+    "cls.rd_stat = ", round(rd$zval, 6), "\n",
+    "cls.rd_pvalue = ", round(rd$pval, 6), "\n",
+    sep = ""
+  )
+}
+
+check_data(data4, "TestStratified4")
+check_data(data5, "TestStratified5")
