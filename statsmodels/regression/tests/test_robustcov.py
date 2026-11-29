@@ -912,6 +912,34 @@ class TestWLSOLSRobustSmall:
         assert_allclose(res3.tvalues, tt.tvalue, rtol=1e-13)
 
 
+@pytest.mark.parametrize("form", ["list", "tuple", "series"])
+def test_hac_groupsum_time_array_like(form):
+    # time is documented as array_like; a list or tuple raised in
+    # np.nonzero and a Series in the comparison of misaligned slices
+    rng = np.random.default_rng(41)
+    nobs = 60
+    x = add_constant(rng.standard_normal((nobs, 2)))
+    y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(nobs)
+    time = np.tile(np.arange(10), 6)
+    alt = {"list": time.tolist(), "tuple": tuple(time), "series": pd.Series(time)}
+    res = OLS(y, x).fit()
+    expected = res.get_robustcov_results("hac-groupsum", time=time, maxlags=1)
+    robust = res.get_robustcov_results("hac-groupsum", time=alt[form], maxlags=1)
+    # Driscoll-Kraay by hand: sum the scores by period, Bartlett-weighted
+    # autocovariances of the period sums, cluster small sample correction
+    scores = x * res.resid[:, None]
+    sums = np.array([scores[time == t].sum(0) for t in range(10)])
+    s_mat = sums.T @ sums
+    gamma = sums[1:].T @ sums[:-1]
+    s_mat += 0.5 * (gamma + gamma.T)
+    xpxi = np.linalg.inv(x.T @ x)
+    corr = 10 / 9 * (nobs - 1) / (nobs - 3)
+    cov = corr * xpxi @ s_mat @ xpxi
+    assert_allclose(robust.cov_params(), cov, rtol=1e-10)
+    assert_allclose(expected.cov_params(), cov, rtol=1e-10)
+    assert robust.df_resid_inference == expected.df_resid_inference
+
+
 def test_cov_type_fixed_scale():
     # this is a unit test from scipy curvefit for `absolute_sigma` keyword
     xdata = np.array([0, 1, 2, 3, 4, 5])

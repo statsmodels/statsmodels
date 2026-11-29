@@ -3375,6 +3375,11 @@ class RegressionResults(base.LikelihoodModelResults):
         .. todo:: Currently there is no check for extra or misspelled keywords,
              except in the case of cov_type `HCx`
 
+        .. versionchanged:: 0.16.0
+
+           ``time`` of "hac-groupsum" accepts a list, a Series or another
+           array_like; before, only an ndarray worked.
+
         """
         from statsmodels.base.covtype import descriptions, normalize_cov_type
         import statsmodels.stats.sandwich_covariance as sw
@@ -3545,7 +3550,7 @@ class RegressionResults(base.LikelihoodModelResults):
         elif cov_type.lower() == "hac-groupsum":
             # Driscoll-Kraay standard errors
 
-            res.cov_kwds["time"] = time = kwargs["time"]
+            res.cov_kwds["time"] = time = np.asarray(kwargs["time"])
             # TODO: nlags is currently required
             # nlags = kwargs.get('nlags', True)
             # res.cov_kwds['nlags'] = nlags
