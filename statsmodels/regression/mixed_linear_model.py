@@ -3099,10 +3099,11 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
         Parameters
         ----------
-        r_matrix : ndarray or str
+        r_matrix : ndarray, str or list of str
             A two-dimensional restriction matrix with one column per fixed
-            effect, tested against zero, or an expression specifying linear
-            restrictions on named fixed effects.
+            effect, tested against zero, or linear restrictions on named
+            fixed effects given as a comma-separated string or a list of
+            strings.
 
             .. versionchanged:: 0.16.0
                Accept string expressions for fixed-effect restrictions.
@@ -3122,7 +3123,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
         """
         q_matrix = None
-        if isinstance(r_matrix, str):
+        if isinstance(r_matrix, (str, list)):
             constraints = FormulaManager().get_linear_constraints(
                 r_matrix, self.model.exog_names
             )
