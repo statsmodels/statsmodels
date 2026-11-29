@@ -257,6 +257,22 @@ def test_glm(constraints):
     # assert_allclose(actual_bic, res_glm.bic)
 
 
+@pytest.mark.parametrize("const", [True, False])
+def test_mean_squares(const):
+    # The mean squares match OLS, whose df_model does not count a constant.
+    # RecursiveLS divided by its df_model, which counts it.
+    x = add_constant(dta["m1"]) if const else dta["m1"]
+    res = RecursiveLS(endog, x).fit()
+    res_ols = OLS(endog, x).fit()
+    assert res.k_constant == int(const)
+    assert_allclose(res.mse_model, res_ols.mse_model, rtol=1e-8)
+    assert_allclose(res.mse_resid, res_ols.mse_resid, rtol=1e-8)
+    assert_allclose(res.mse_total, res_ols.mse_total, rtol=1e-8)
+    if const:
+        # The sample variance of endog
+        assert_allclose(res.mse_total, np.var(endog, ddof=1), rtol=1e-10)
+
+
 def test_filter():
     # Basic test for filtering
     mod = RecursiveLS(endog, exog)

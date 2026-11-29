@@ -648,8 +648,19 @@ class RecursiveLSResults(MLEResults):
 
     @cache_readonly
     def mse_model(self):
-        """Mean squared error of the model"""
-        return self.ess / self.df_model
+        """
+        Mean squared error of the model
+
+        The explained sum of squares divided by the number of regression
+        coefficients less the number of constraints, not counting the
+        constant, as in OLS.
+
+        .. versionchanged:: 0.16.0
+
+           The constant is not counted for a model that has one. The
+           divisor was ``df_model``, which counts it.
+        """
+        return self.ess / (self.df_model - self.k_constant)
 
     @cache_readonly
     def mse_resid(self):
@@ -658,9 +669,20 @@ class RecursiveLSResults(MLEResults):
 
     @cache_readonly
     def mse_total(self):
-        """Total mean squared error"""
+        """
+        Total mean squared error
+
+        The centered total sum of squares divided by ``df_resid + df_model -
+        1`` for a model with a constant, and the uncentered one divided by
+        ``df_resid + df_model`` otherwise, as in OLS.
+
+        .. versionchanged:: 0.16.0
+
+           For a model with a constant, the divisor is ``df_resid + df_model
+           - 1``. It was ``df_resid + df_model``.
+        """
         if self.k_constant:
-            return self.centered_tss / (self.df_resid + self.df_model)
+            return self.centered_tss / (self.df_resid + self.df_model - 1)
         else:
             return self.uncentered_tss / (self.df_resid + self.df_model)
 
