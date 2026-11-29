@@ -272,19 +272,32 @@ def test_group_sorted_group_iter(group):
 
 @pytest.mark.parametrize(
     "sizes, lag",
-    [([6, 3, 4], 1), ([6, 3, 4], 2), ([6, 3, 4], 3), ([1, 4, 3], 2)],
+    [
+        ([6, 3, 4], 1),
+        ([6, 3, 4], 2),
+        ([6, 3, 4], 3),
+        ([1, 4, 3], 2),
+        ([3, 3, 3], 2),
+        ([6, 2, 5], 3),
+    ],
 )
 def test_group_sorted_lag_indices(sizes, lag):
     # The position of the lag-th last observation of each group. A group
     # with fewer than lag observations is left out (the first group of
-    # [1, 4, 3] for lag=2).
+    # [1, 4, 3] for lag=2). lag was compared with the position in the whole
+    # array, which dropped the first group of [3, 3, 3] for lag=2 and kept
+    # the second group of [6, 2, 5] for lag=3 with position 5 of group 0.
     group = np.repeat(np.arange(len(sizes)), sizes)
     expected = []
     for g in range(len(sizes)):
         positions = np.flatnonzero(group == g)
         if positions.shape[0] >= lag:
             expected.append(positions[-lag])
-    assert_equal(GroupSorted(group).lag_indices(lag), expected)
+    with pytest.warns(FutureWarning, match="lag_indices is deprecated") as record:
+        result = GroupSorted(group).lag_indices(lag)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    assert_equal(result, expected)
 
 
 def test_check_index_sorted_detection():
