@@ -900,7 +900,7 @@ class RecursiveLSResults(MLEResults):
         elif alpha == 0.05:
             scalar = 0.948
         elif alpha == 0.10:
-            scalar = 0.950
+            scalar = 0.850
         else:
             raise ValueError("Invalid significance level.")
 
@@ -922,8 +922,14 @@ class RecursiveLSResults(MLEResults):
 
         Parameters
         ----------
-        alpha : float, optional
-            The plotted significance bounds are alpha %.
+        alpha : {0.01, 0.05, 0.1}, optional
+            The significance level of the plotted bounds. Default is 0.05.
+
+            .. versionchanged:: 0.16.0
+
+               The bounds for 0.1 use the critical value 0.850 of Brown et
+               al. (1975). They used 0.950, which is close to the value for
+               0.05, so they were too wide.
         legend_loc : str, optional
             The location of the legend in the plot. Default is upper left.
         fig : Figure, optional
@@ -937,7 +943,11 @@ class RecursiveLSResults(MLEResults):
         Notes
         -----
         Evidence of parameter instability may be found if the CUSUM statistic
-        moves out of the significance bounds.
+        moves out of the significance bounds. The bounds are the lines through
+        :math:`(d, \pm a \sqrt{T - d})` and :math:`(T, \pm 3 a \sqrt{T - d})`
+        where :math:`d` is the number of observations excluded from the
+        statistic and :math:`a` is 1.143, 0.948 and 0.850 for alpha 0.01, 0.05
+        and 0.1.
 
         References
         ----------

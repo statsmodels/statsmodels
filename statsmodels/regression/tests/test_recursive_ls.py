@@ -442,6 +442,30 @@ def test_plot_recursive_coefficient_bool(variables, close_figures):
         res.plot_recursive_coefficient(variables=variables)
 
 
+@pytest.mark.thread_unsafe(reason="uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("alpha", [0.01, 0.05, 0.1])
+def test_plot_cusum_bounds(alpha, close_figures):
+    # The bounds are the lines through (d, +-a sqrt(T - d)) and
+    # (T, +-3a sqrt(T - d)) (Brown, Durbin and Evans, 1975). The probability
+    # that a standard Brownian motion crosses a (1 + 2t) for some 0 <= t <= 1
+    # is 2 [1 - Phi(3a) + exp(-4a^2) Phi(a)], which is alpha for the right a.
+    # The value for alpha = 0.1 was 0.950 instead of 0.850.
+    res = RecursiveLS(endog, exog).fit()
+    fig = res.plot_cusum(alpha=alpha)
+    lines = fig.axes[0].get_lines()
+    assert lines[1].get_label() == f"{int(alpha * 100)}% significance"
+    upper, lower = lines[1].get_ydata(), lines[2].get_ydata()
+    d = res.nobs_diffuse
+    scale = np.sqrt(res.nobs - d)
+    a = upper[0] / scale
+    assert_allclose(upper[1], 3 * a * scale, rtol=1e-12)
+    assert_allclose(lower, -upper, rtol=1e-12)
+    prob = 2 * (norm.sf(3 * a) + np.exp(-4 * a**2) * norm.cdf(a))
+    # a is tabulated to three decimals
+    assert_allclose(prob, alpha, rtol=5e-3)
+
+
 def test_from_formula():
     mod = RecursiveLS.from_formula("cpi ~ m1", data=dta)
 
