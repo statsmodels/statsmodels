@@ -2277,10 +2277,12 @@ def test_simulate_stationary_init_explosive_reused_simulator():
     mod.update([0.5, 1.0])
     actual, _, simulator = mod.ssm.simulate(4, return_simulator=True, **kwargs)
     assert_allclose(np.squeeze(actual), desired, rtol=1e-12)
-    for _ in range(2):
+    for _cycle in range(2):
         mod.update([1.2, 1.0])
-        with pytest.raises(np.linalg.LinAlgError, match=match):
-            mod.ssm.simulate(4, simulator=simulator, **kwargs)
+        # a check that raised is not kept
+        for _attempt in range(2):
+            with pytest.raises(np.linalg.LinAlgError, match=match):
+                mod.ssm.simulate(4, simulator=simulator, **kwargs)
         mod.update([0.5, 1.0])
         actual = mod.ssm.simulate(4, simulator=simulator, **kwargs)[0]
         assert_allclose(np.squeeze(actual), desired, rtol=1e-12)
