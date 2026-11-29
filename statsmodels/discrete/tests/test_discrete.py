@@ -5315,3 +5315,76 @@ def test_mnlogit_extreme_linear_predictors():
             np.tile([0.0, 0.5, 0.5], (3, 1)),
             rtol=1e-12,
         )
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        [0.4, -0.3, -0.5, 0.7],
+        [1000.0, 0.0, 999.0, 0.0],
+        [-1000.0, 0.0, -1001.0, 0.0],
+        [950.0, -1100.0, -950.0, 900.0],
+    ],
+    ids=["ordinary", "positive", "negative", "mixed"],
+)
+def test_mnlogit_likelihood_derivatives_and_normalization(params):
+    exog = np.column_stack((np.ones(3), [-1.0, 0.0, 1.0]))
+    endog = np.arange(3)
+    model = MNLogit(endog, exog)
+    params = np.asarray(params)
+    coefficients = params.reshape(2, 2, order="F")
+    linear = np.column_stack((np.zeros(3), exog @ coefficients))
+    # Use the original probability formula where exponentiation is safe.
+    if np.abs(linear).max() < 10:
+        weights = np.exp(linear)
+        probability = weights / weights.sum(axis=1, keepdims=True)
+        log_probability = np.log(probability)
+    else:
+        log_probability = linear - np.logaddexp.reduce(linear, axis=1)[:, None]
+        probability = np.exp(log_probability)
+
+    observed = np.eye(3)
+    expected_llobs = observed * log_probability
+    expected_score = ((observed - probability)[:, 1:].T @ exog).ravel()
+    expected_hessian = np.zeros((params.size, params.size))
+    for row, p in zip(exog, probability[:, 1:], strict=True):
+        covariance = np.diag(p) - np.outer(p, p)
+        expected_hessian -= np.kron(covariance, np.outer(row, row))
+
+    with np.errstate(over="raise", divide="raise", invalid="raise", under="ignore"):
+        predicted = model.predict(coefficients)
+        llf, score = model.loglike_and_score(params)
+        assert_allclose(predicted, probability, rtol=1e-12)
+        assert_allclose(predicted.sum(axis=1), np.ones(3), rtol=1e-15)
+        assert_allclose(model.loglikeobs(params), expected_llobs, rtol=1e-12)
+        assert_allclose(model.loglike(params), expected_llobs.sum(), rtol=1e-12)
+        assert_allclose(llf, model.loglike(params), rtol=1e-15)
+        # Near saturation, cancellation can leave residuals of roundoff size.
+        assert_allclose(score, expected_score, rtol=1e-12, atol=2e-15)
+        assert_allclose(model.score(params), score, rtol=1e-15)
+        assert_allclose(
+            model.hessian(params), expected_hessian, rtol=1e-12, atol=2e-15
+        )
+
+
+def test_mnlogit_probability_underflow():
+    model = MNLogit(np.arange(3), np.ones((3, 1)))
+    params = np.array([-744.0, -746.0])
+    with np.errstate(under="ignore", divide="raise", invalid="raise"):
+        probability = model.predict(params.reshape(1, 2))
+        assert_equal(probability, np.tile([1.0, np.exp(-744.0), 0.0], (3, 1)))
+        assert_equal(model.loglikeobs(params), np.diag([0.0, -744.0, -746.0]))
+        assert_equal(model.loglike(params), -1490.0)
+
+
+def test_mnlogit_unrepresentable_log_probability():
+    model = MNLogit(np.arange(3), np.ones((3, 1)))
+    limit = np.finfo(float).max
+    params = np.array([limit, -limit])
+    # Subtracting the largest logit from the smallest exceeds the float range.
+    with np.errstate(over="ignore", under="ignore", invalid="raise"):
+        assert_equal(model.loglikeobs(params), np.diag([-limit, 0.0, -np.inf]))
+        assert_equal(model.loglike(params), -np.inf)
+        llf, score = model.loglike_and_score(params)
+        assert_equal(llf, -np.inf)
+        assert_equal(score, [-2.0, 1.0])

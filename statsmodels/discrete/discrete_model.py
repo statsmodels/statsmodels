@@ -3475,6 +3475,10 @@ class MNLogit(MultinomialModel):
            Evaluate log probabilities directly so that large finite linear
            predictors do not overflow the probability normalization.
 
+        A predicted probability can round to zero while its logarithm
+        is still representable. Log probabilities below the floating-point
+        range are represented as negative infinity.
+
         .. math::
 
            \\ln L=\\sum_{i=1}^{n}\\sum_{j=0}^{J}d_{ij}\\ln
