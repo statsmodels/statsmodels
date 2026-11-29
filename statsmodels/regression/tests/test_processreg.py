@@ -450,6 +450,22 @@ def test_covariance_matches_gaussian_kernel_formula():
     assert_allclose(cv_res, cv, rtol=1e-12)
 
 
+def test_fit_does_not_change_minim_opts():
+    # fit stored maxiter in the minim_opts dict it was given, so that a
+    # later fit with the same dict and no maxiter stopped after maxiter
+    # iterations
+    rng = np.random.default_rng(20261129)
+    mod = ProcessMLE(*setup1(50, model1, False, rng=rng))
+    opts = {"gtol": 1e-5}
+    with pytest.warns(ConvergenceWarning, match="did not converge"):
+        res = mod.fit(method="bfgs", maxiter=2, minim_opts=opts)
+    assert res.optim_retvals.nit == 2
+    assert opts == {"gtol": 1e-5}
+    res = mod.fit(method="bfgs", minim_opts=opts)
+    assert res.optim_retvals.success
+    assert res.optim_retvals.nit > 2
+
+
 def test_predict_matches_mean_structure_formula():
     # ProcessMLE.predict and ProcessMLEResults.predict had no direct test
     # coverage of their own: they were previously only exercised inside the
