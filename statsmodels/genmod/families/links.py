@@ -977,7 +977,9 @@ class CLogLog(Logit):
 
     Notes
     -----
-    CLogLog is untested.
+    .. versionchanged:: 0.16.0
+        Improved numerical accuracy for small probabilities using ``log1p``
+        and ``expm1``.
     """
 
     def __call__(self, p):
@@ -999,7 +1001,7 @@ class CLogLog(Logit):
         g(p) = log(-log(1-p))
         """
         p = self._clean(p)
-        return np.log(-np.log(1 - p))
+        return np.log(-np.log1p(-p))
 
     def inverse(self, z):
         """
@@ -1020,7 +1022,7 @@ class CLogLog(Logit):
         -----
         g^(-1)(`z`) = 1-exp(-exp(`z`))
         """
-        return 1 - np.exp(-np.exp(z))
+        return -np.expm1(-np.exp(z))
 
     def deriv(self, p):
         """
@@ -1041,7 +1043,7 @@ class CLogLog(Logit):
         g'(p) = - 1 / ((p-1)*log(1-p))
         """
         p = self._clean(p)
-        return 1.0 / ((p - 1) * (np.log(1 - p)))
+        return 1.0 / ((p - 1) * (np.log1p(-p)))
 
     def deriv2(self, p):
         """
@@ -1058,7 +1060,7 @@ class CLogLog(Logit):
             The second derivative of the CLogLog link function
         """
         p = self._clean(p)
-        fl = np.log(1 - p)
+        fl = np.log1p(-p)
         d2 = -1 / ((1 - p) ** 2 * fl)
         d2 *= 1 + 1 / fl
         return d2
