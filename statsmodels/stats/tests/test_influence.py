@@ -66,6 +66,52 @@ def test_influence_glm_bernoulli():
     assert_allclose(c_bar, results_sas[:, 9], atol=6e-5)
 
 
+@pytest.mark.parametrize(
+    "container",
+    [list, tuple, pd.Series, np.asarray, lambda x: np.asarray(x)[:, None]],
+    ids=["list", "tuple", "Series", "ndarray", "column"],
+)
+@pytest.mark.parametrize("influence_class", [MLEInfluence, GLMInfluence])
+def test_mle_influence_hat_matrix_diag_array_like(container, influence_class):
+    # A leverage given as a list raised TypeError in 1 - hat_matrix_diag, a
+    # Series or a column failed in d_params
+    df = data_bin
+    res = GLM(
+        df["constrict"],
+        df[["const", "log_rate", "log_volumne"]],
+        family=families.Binomial(),
+    ).fit(tol=1e-12)
+    infl = influence_class(res)
+    hat = infl.hat_matrix_diag
+    infl_hat = influence_class(res, hat_matrix_diag=container(hat.tolist()))
+    assert isinstance(infl_hat.hat_matrix_diag, np.ndarray)
+    assert_allclose(infl_hat.hat_matrix_diag, hat, rtol=1e-15)
+    assert_allclose(infl_hat.resid_studentized, infl.resid_studentized, rtol=1e-12)
+    assert_allclose(infl_hat.d_params, infl.d_params, rtol=1e-12)
+    assert_allclose(infl_hat.cooks_distance[0], infl.cooks_distance[0], rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "container", [list, tuple, pd.Series, np.asarray], ids=lambda c: c.__name__
+)
+def test_mle_influence_resid_score_index_array_like(container):
+    # index given as a list raised TypeError in index[:, None]
+    endog = data_bin["constrict"].to_numpy()
+    exog = data_bin[["const", "log_rate", "log_volumne"]].to_numpy()
+    res = GLM(endog, exog, family=families.Binomial()).fit(tol=1e-12)
+    infl = MLEInfluence(res)
+    # score_obs and hessian of the logit model for the selected parameters
+    prob = res.fittedvalues
+    idx = [0, 2]
+    score_obs = (endog - prob)[:, None] * exog[:, idx]
+    hessian = -(exog[:, idx] * (prob * (1 - prob))[:, None]).T @ exog[:, idx]
+    joint = np.einsum("ij,jk,ik->i", score_obs, np.linalg.inv(-hessian), score_obs)
+    assert_allclose(infl.resid_score(index=container(idx)), joint, rtol=1e-8)
+    standardized = score_obs / np.sqrt(np.diag(-hessian))
+    resid = infl.resid_score(joint=False, index=container(idx))
+    assert_allclose(resid, standardized, rtol=1e-8, atol=1e-12)
+
+
 def test_glminfluence_direct_constructor():
     # GH#9415: GLMInfluence constructed directly raised AttributeError
     # on cooks_distance

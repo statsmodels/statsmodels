@@ -24,7 +24,7 @@ from statsmodels.tools.sm_exceptions import (
     SpecificationWarning,
 )
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import int_like
+from statsmodels.tools.validation import array_like, int_like
 
 # outliers test convenience wrapper
 
@@ -432,9 +432,9 @@ class MLEInfluence(_BaseInfluenceMixin):
         ``results.model.endog``.
     exog : ndarray, optional
         Exogenous (design) variable to use instead of ``results.model.exog``.
-    hat_matrix_diag : ndarray, optional
-        Diagonal of the generalized leverage to use instead of the value
-        computed internally.
+    hat_matrix_diag : array_like, optional
+        Diagonal of the generalized leverage, one value for each observation,
+        to use instead of the value computed internally.
     cov_params : ndarray, optional
         Covariance matrix of the parameter estimates to use instead of
         ``results.cov_params()``.
@@ -539,7 +539,9 @@ class MLEInfluence(_BaseInfluenceMixin):
         self.hessian = self.results.model.hessian(self.results.params)
         self.score_obs = self.results.model.score_obs(self.results.params)
         if hat_matrix_diag is not None:
-            self._hat_matrix_diag = hat_matrix_diag
+            self._hat_matrix_diag = array_like(
+                hat_matrix_diag, "hat_matrix_diag", ndim=1
+            )
 
     @cache_readonly
     def hat_matrix_diag(self):
@@ -705,9 +707,10 @@ class MLEInfluence(_BaseInfluenceMixin):
             returned for each observation.
             If joint is false, then standardized score_obs are returned. The
             returned array is two-dimensional
-        index : ndarray, optional
-            Optional index to select a subset of score_obs columns.
-            By default, all columns of score_obs will be used.
+        index : array_like of int, optional
+            Optional positions of the columns of score_obs, the parameters,
+            to select a subset. By default, all columns of score_obs will be
+            used.
         studentize : bool, optional
             If studentize is true, the scaled residuals are also
             studentized using the generalized leverage.
@@ -734,6 +737,7 @@ class MLEInfluence(_BaseInfluenceMixin):
         score_obs = self.results.model.score_obs(self.results.params)
         hess = self.results.model.hessian(self.results.params)
         if index is not None:
+            index = array_like(index, "index", dtype=None, ndim=1)
             score_obs = score_obs[:, index]
             hess = hess[index[:, None], index]
 
@@ -1528,9 +1532,9 @@ class GLMInfluence(MLEInfluence):
         ``results.model.endog``.
     exog : ndarray, optional
         Exogenous (design) variable to use instead of ``results.model.exog``.
-    hat_matrix_diag : ndarray, optional
-        Diagonal of the generalized leverage to use instead of the value
-        computed internally.
+    hat_matrix_diag : array_like, optional
+        Diagonal of the generalized leverage, one value for each observation,
+        to use instead of the value computed internally.
     cov_params : ndarray, optional
         Covariance matrix of the parameter estimates to use instead of
         ``results.cov_params()``.
