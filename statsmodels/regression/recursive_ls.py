@@ -225,6 +225,25 @@ class RecursiveLS(MLEModel):
         return res
 
     def filter(self, return_ssm=False, **kwargs):
+        """
+        Apply the Kalman filter to compute the recursive estimates
+
+        Parameters
+        ----------
+        return_ssm : bool, optional
+            If True, return the output of the state space model, a
+            ``FilterResults`` instance, instead of a results object.
+            Default is False.
+        **kwargs
+            Additional keyword arguments passed to ``MLEModel.filter``, and
+            from there to the Kalman filter.
+
+        Returns
+        -------
+        RecursiveLSResults or FilterResults
+            The results of the recursive least squares model, whose ``params``
+            and ``cov_params`` are the estimates from the entire sample.
+        """
         # Get the state space output
         result = super().filter([], transformed=True,
                                 cov_type="none",
@@ -248,6 +267,25 @@ class RecursiveLS(MLEModel):
         return result
 
     def smooth(self, return_ssm=False, **kwargs):
+        """
+        Apply the Kalman filter and smoother to compute the estimates
+
+        Parameters
+        ----------
+        return_ssm : bool, optional
+            If True, return the output of the state space model, a
+            ``SmootherResults`` instance, instead of a results object.
+            Default is False.
+        **kwargs
+            Additional keyword arguments passed to ``MLEModel.smooth``, and
+            from there to the Kalman filter and smoother.
+
+        Returns
+        -------
+        RecursiveLSResults or SmootherResults
+            The results of the recursive least squares model, whose ``params``
+            and ``cov_params`` are the estimates from the entire sample.
+        """
         # Get the state space output
         result = super().smooth([], transformed=True,
                                 cov_type="none",
@@ -358,12 +396,23 @@ class RecursiveLSResults(MLEResults):
     ----------
     model : RecursiveLS instance
         The fitted model instance
+    params : ndarray
+        The regression coefficients estimated from the entire sample.
+    filter_results : KalmanFilter results
+        The output of the Kalman filter or smoother of the model.
+    cov_type : str, optional
+        The covariance estimator. ``RecursiveLS.filter`` and
+        ``RecursiveLS.smooth`` use "custom", with the covariance of the
+        recursive estimates passed through ``cov_kwds``.
+    **kwargs
+        Additional keyword arguments passed to ``MLEResults``, such as
+        ``cov_kwds``.
 
     Attributes
     ----------
-    specification : dictionary
-        Dictionary including all attributes from the recursive least squares
-        model instance.
+    specification : Bunch
+        The number of regressors, ``k_exog``, and of linear constraints,
+        ``k_constraints``, of the model.
 
     See Also
     --------
@@ -411,9 +460,11 @@ class RecursiveLSResults(MLEResults):
             - `filtered_cov`: a time series array with the filtered estimate of
                           the variance/covariance of the component
             - `smoothed`: a time series array with the smoothed estimate of
-                          the component
+                          the component, or None if the results come from
+                          ``RecursiveLS.filter``
             - `smoothed_cov`: a time series array with the smoothed estimate of
-                          the variance/covariance of the component
+                          the variance/covariance of the component, or None
+                          if the results come from ``RecursiveLS.filter``
             - `offset`: an integer giving the offset in the state vector where
                         this component begins
 
@@ -468,18 +519,21 @@ class RecursiveLSResults(MLEResults):
         r"""
         Cumulative sum of standardized recursive residuals statistics
 
-        An array of length `nobs - k_exog` holding the CUSUM statistics.
-        The CUSUM statistic takes the form:
+        An array of length `nobs - d` holding the CUSUM statistics, where
+        `d` is ``max(nobs_diffuse, loglikelihood_burn)``, which is `k_exog`
+        less the number of linear constraints by default. The CUSUM
+        statistic takes the form:
 
         .. math::
 
-            W_t = \frac{1}{\hat \sigma} \sum_{j=k+1}^t w_j
+            W_t = \frac{1}{\hat \sigma} \sum_{j=d+1}^t w_j
 
         where :math:`w_j` is the recursive residual at time :math:`j` and
-        :math:`\hat \sigma` is the estimate of the standard deviation
-        from the full sample.
+        :math:`\hat \sigma` is the sample standard deviation (with `T - d - 1`
+        degrees of freedom) of the recursive residuals :math:`w_{d+1}, \dots,
+        w_T`.
 
-        Excludes the first `k_exog` datapoints.
+        Excludes the first `d` datapoints.
 
         Due to differences in the way :math:`\hat \sigma` is calculated, the
         output of this function differs slightly from the output in the
@@ -509,19 +563,21 @@ class RecursiveLSResults(MLEResults):
         Returns
         -------
         cusum_squares : ndarray
-            An array of length `nobs - k_exog` holding the
-            CUSUM of squares statistics.
+            An array of length `nobs - d` holding the CUSUM of squares
+            statistics, where `d` is ``max(nobs_diffuse, loglikelihood_burn)``,
+            which is `k_exog` less the number of linear constraints by
+            default.
 
         The CUSUM of squares statistic takes the form:
 
         .. math::
 
-            s_t = \left ( \sum_{j=k+1}^t w_j^2 \right ) \Bigg /
-                  \left ( \sum_{j=k+1}^T w_j^2 \right )
+            s_t = \left ( \sum_{j=d+1}^t w_j^2 \right ) \Bigg /
+                  \left ( \sum_{j=d+1}^T w_j^2 \right )
 
         where :math:`w_j` is the recursive residual at time :math:`j`.
 
-        Excludes the first `k_exog` datapoints.
+        Excludes the first `d` datapoints.
 
         Based on the work of:
 
@@ -1024,6 +1080,15 @@ class RecursiveLSResults(MLEResults):
 
 
 class RecursiveLSResultsWrapper(MLEResultsWrapper):
+    """
+    Wrapper that attaches pandas labels to the output of RecursiveLSResults
+
+    Parameters
+    ----------
+    results : RecursiveLSResults
+        The results instance to wrap.
+    """
+
     _attrs = {}
     _wrap_attrs = wrap.union_dicts(MLEResultsWrapper._wrap_attrs,
                                    _attrs)
