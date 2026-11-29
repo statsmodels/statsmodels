@@ -544,6 +544,66 @@ def test_err_band_sz1_few_replications(macro_data, repl, scale):
     _assert_sz1_band(band, irf.irfs, covs, eigvals.max(-1))
 
 
+@pytest.mark.parametrize("repl", [2, PERIODS - 1])
+@pytest.mark.parametrize("negative", [False, True])
+def test_err_band_sz1_component_zero_eigenvalue(macro_res, repl, negative):
+    # With repl < periods the covariance of the simulated responses has rank
+    # repl - 1 at most, so its periods - repl + 1 smallest eigenvalues are zero
+    # and their eigenvectors are not determined. The component selects the
+    # largest of them for one response (from the end if negative, which is
+    # deprecated) and the largest eigenvalue for the others
+    seed = 0
+    _, eigvals = _sz1_covariances(macro_res, repl, seed)
+    order = np.argsort(eigvals, axis=-1)
+    comp = order[..., -1].copy()
+    comp[1, 2] = order[1, 2, PERIODS - repl] - (PERIODS if negative else 0)
+    match = re.escape(
+        f"component[1, 2] = {comp[1, 2]} selects one of the {PERIODS - repl + 1} "
+        "zero eigenvalues"
+    )
+    irf = macro_res.irf(PERIODS)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match=match):
+            irf.err_band_sz1(repl=repl, rng=np.random.default_rng(seed), component=comp)
+    assert [w.category for w in record] == ([FutureWarning] if negative else [])
+
+
+@pytest.mark.parametrize("repl", [2, PERIODS - 1])
+def test_err_band_sz1_component_nonzero_eigenvalue(macro_res, repl):
+    # The smallest of the repl - 1 nonzero eigenvalues can be selected, and the
+    # band is that of its eigenvector, which is real
+    seed = 0
+    covs, eigvals = _sz1_covariances(macro_res, repl, seed)
+    comp = np.argsort(eigvals, axis=-1)[..., PERIODS - repl + 1]
+    irf = macro_res.irf(PERIODS)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", np.exceptions.ComplexWarning)
+        band = irf.err_band_sz1(
+            repl=repl, rng=np.random.default_rng(seed), component=comp
+        )
+    lam = np.take_along_axis(eigvals, comp[..., None], axis=-1)[..., 0]
+    _assert_sz1_band(band, irf.irfs, covs, lam)
+
+
+def test_err_band_sz1_component_single_zero_eigenvalue(macro_res):
+    # With repl = periods the covariance of the simulated responses has a
+    # single zero eigenvalue, whose eigenvector is determined (up to its
+    # sign), so selecting it does not raise
+    seed = 0
+    _, eigvals = _sz1_covariances(macro_res, PERIODS, seed)
+    comp = np.argsort(eigvals, axis=-1)[..., 0]
+    irf = macro_res.irf(PERIODS)
+    with warnings.catch_warnings():
+        # sqrt of a zero eigenvalue that rounding made negative
+        warnings.simplefilter("ignore", RuntimeWarning)
+        band = irf.err_band_sz1(
+            repl=PERIODS, rng=np.random.default_rng(seed), component=comp
+        )
+    assert_allclose(band.lower[0], irf.irfs[0], rtol=1e-12)
+    assert_allclose(band.upper[0], irf.irfs[0], rtol=1e-12)
+
+
 def _ax_lines(ax):
     return [line.get_ydata() for line in ax.lines]
 

@@ -670,7 +670,9 @@ class IRAnalysis(BaseIRAnalysis):
             responses after the impact period (see Notes) has rank
             ``repl - 1`` at most, so its ``periods - repl + 1`` smallest
             eigenvalues are zero, and their eigenvectors are not determined.
-            The band of the largest eigenvalue is still determined.
+            The band of the largest eigenvalue is still determined; a
+            `component` that selects one of the zero eigenvalues raises a
+            ``ValueError``.
 
             .. versionchanged:: 0.16.0
 
@@ -711,6 +713,11 @@ class IRAnalysis(BaseIRAnalysis):
                component could be rejected and a value of periods or more
                could pass the check. Negative values select eigenvalues
                from the end; they are deprecated and issue a FutureWarning.
+
+               With fewer than `periods` replications, a value that selects
+               one of the zero eigenvalues (see `repl`) raises a
+               ``ValueError``. The band used one of their eigenvectors,
+               which are not determined.
 
         Returns
         -------
@@ -754,6 +761,23 @@ class IRAnalysis(BaseIRAnalysis):
                     "Component array must be " + str(neqs) + " x " + str(neqs)
                 )
             k = _check_component(component, periods)
+            if repl < periods:
+                # The covariance of repl simulated responses is positive
+                # semidefinite with rank repl - 1 at most: its periods - repl + 1
+                # smallest eigenvalues are zero and their eigenvectors are not
+                # determined
+                n_zero = periods - repl + 1
+                zero = np.argsort(eigva[..., 0], axis=-1)[..., :n_zero]
+                selects_zero = np.any(zero == np.mod(k, periods)[..., None], axis=-1)
+                if np.any(selects_zero):
+                    i, j = np.argwhere(selects_zero)[0]
+                    raise ValueError(
+                        f"component[{i}, {j}] = {k[i, j]} selects one of the "
+                        f"{n_zero} zero eigenvalues of the covariance matrix of the "
+                        "simulated responses, whose eigenvectors are not "
+                        f"determined for repl < periods = {periods}. Select one "
+                        f"of the other {repl - 1} eigenvalues or increase repl."
+                    )
 
         # The band uses the k-th column of W, the eigenvector of the k-th
         # eigenvalue. W is complex only if the covariance matrix has a repeated
