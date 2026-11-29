@@ -772,6 +772,24 @@ class Test_Factor:
         dcr = fac.decorrelate(rhs)
         assert_allclose(dcr.T @ dcr, rhs.T @ np.linalg.solve(mat, rhs), rtol=1e-10)
 
+    @pytest.mark.parametrize("kind", ["array", "list"])
+    def test_root_one_dimensional(self, kind):
+        # A 1-d root is a single column, Diag + root root'. It added
+        # sum(root**2) to every element in to_matrix instead.
+        d = 6
+        dg = np.linspace(1, 2, d)
+        rng = np.random.default_rng(5681943)
+        root = rng.standard_normal(d)
+        fac = FactoredPSDMatrix(dg, root if kind == "array" else root.tolist())
+        mat = np.diag(dg) + np.outer(root, root)
+        assert fac.root.shape == (d, 1)
+        assert_allclose(fac.to_matrix(), mat, rtol=1e-13)
+        rhs = rng.standard_normal((d, 2))
+        assert_allclose(fac.solve(rhs), np.linalg.solve(mat, rhs), rtol=1e-10)
+        assert_allclose(fac.logdet(), np.linalg.slogdet(mat)[1], rtol=1e-12)
+        dcr = fac.decorrelate(rhs)
+        assert_allclose(dcr.T @ dcr, rhs.T @ np.linalg.solve(mat, rhs), rtol=1e-10)
+
     def test_solve(self):
 
         d = 30

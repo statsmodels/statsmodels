@@ -571,7 +571,12 @@ class FactoredPSDMatrix:
     diag : 1d array_like
         See above
     root : 2d array_like
-        See above
+        See above. A 1d `root` is used as a single column.
+
+        .. versionchanged:: 0.16.0
+
+           A 1d `root` gave wrong results instead of being used as a
+           single column.
 
     Notes
     -----
@@ -582,7 +587,7 @@ class FactoredPSDMatrix:
 
     def __init__(self, diag, root):
         self.diag = array_like(diag, "diag", dtype=None)
-        self.root = array_like(root, "root", dtype=None)
+        self.root = array_like(root, "root", dtype=None, ndim=2)
         root = self.root / np.sqrt(self.diag)[:, None]
         u, s, vt = np.linalg.svd(root, 0)
         self.factor = u
