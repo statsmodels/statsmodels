@@ -465,6 +465,21 @@ class TestDiagnosticG:
         res3 = smsdia.het_arch(resid, nlags=5, result_object=False)
         assert_almost_equal(res3[:4], res1[:4], decimal=12)
 
+    @pytest.mark.parametrize("kind", ["list", "tuple", "Series", "column"])
+    def test_het_arch_array_like(self, kind):
+        # A list or a tuple failed at resid ** 2. The reference is R's
+        # ArchTest(residuals(fm), lags=4) of test_het_arch.
+        resid = np.asarray(self.res.resid)
+        resid = {
+            "list": resid.tolist(),
+            "tuple": tuple(resid),
+            "Series": pd.Series(resid),
+            "column": resid[:, None],
+        }[kind]
+        at4 = smsdia.het_arch(resid, nlags=4, result_object=True)
+        assert_allclose(at4.lm, 3.43473400836259, rtol=1e-11)
+        assert_allclose(at4.lmpval, 0.487871315392619, rtol=1e-11)
+
     def test_acorr_breusch_godfrey(self):
         res = self.res
 

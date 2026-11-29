@@ -1303,8 +1303,13 @@ def het_arch(
 
     Parameters
     ----------
-    resid : ndarray
-        residuals from an estimation, or time series
+    resid : array_like
+        residuals from an estimation, or time series, 1-d or a column with
+        shape (nobs, 1).
+
+        .. versionchanged:: 0.16.0
+
+           A list or a tuple is accepted. It used to raise a TypeError.
     nlags : int, default None
         Highest lag to use.
     store : bool, default False
@@ -1356,6 +1361,7 @@ def het_arch(
     -----
     verified against R:FinTS::ArchTest
     """
+    resid = array_like(resid, "resid", ndim=1)
     return acorr_lm(
         resid**2, nlags=nlags, store=store, ddof=ddof, result_object=result_object
     )
