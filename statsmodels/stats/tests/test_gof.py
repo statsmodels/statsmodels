@@ -9,6 +9,11 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
+
+try:
+    from numpy.exceptions import AxisError
+except ImportError:
+    from numpy import AxisError
 from scipy import stats
 
 from statsmodels.stats.gof import (
@@ -529,7 +534,7 @@ def test_chisquare_power_invalid_inputs_raises():
 def test_powerdiscrepancy_invalid_axis_rejected(observed, expected, axis):
     # Out-of-range axes must remain errors; only in-range negative axes
     # are normalized to their positive equivalents.
-    with pytest.raises(np.exceptions.AxisError):
+    with pytest.raises(AxisError):
         powerdiscrepancy(observed, expected, axis=axis)
 
 
