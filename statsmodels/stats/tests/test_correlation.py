@@ -50,6 +50,59 @@ def test_kernel_covariance_bandwidth_vector():
             assert_allclose(cv(x, y), cov_by_hand(x, y), rtol=1e-12)
 
 
+def test_gaussian_kernel_product():
+    # The multivariate Gaussian kernel is the product of the univariate
+    # kernels. The univariate kernels were summed, so that a location far
+    # away in one dimension still got a large weight.
+    rng = np.random.default_rng(4417)
+    loc = rng.standard_normal((6, 2))
+    x = np.array([0.3, -0.2])
+    bw = np.array([0.8, 1.5])
+    kernel = GaussianMultivariateKernel()
+    kernel.set_bandwidth(bw)
+    expected = np.ones(6)
+    for j in range(2):
+        kernel_j = GaussianMultivariateKernel()
+        kernel_j.set_bandwidth(bw[j : j + 1])
+        expected *= kernel_j.call(x[j], loc[:, j : j + 1])
+    assert_allclose(kernel.call(x, loc), expected, rtol=1e-12)
+    dist2 = (((x - loc) / bw) ** 2).sum(1)
+    expected = np.exp(-dist2 / 2) / bw.prod()
+    assert_allclose(kernel.call(x, loc), expected, rtol=1e-12)
+
+    kernel.set_bandwidth(np.ones(2))
+    assert kernel.call(np.zeros(2), np.array([[0.0, 100.0]]))[0] < 1e-100
+
+
+def test_kernel_covariance_two_location_columns():
+    # kernel_covariance with the product kernel, against a computation by
+    # hand as in test_kernel_covariance_bandwidth_vector
+    rng = np.random.default_rng(4418)
+    exog = rng.standard_normal((12, 2))
+    loc = rng.uniform(0, 3, size=(12, 2))
+    groups = np.repeat([10, 20, 30], 4)
+    bw = np.array([0.8, 1.2])
+
+    def kern(x):
+        return np.exp(-(((x - loc) / bw) ** 2).sum(1) / 2) / bw.prod()
+
+    def cov_by_hand(x, y):
+        kx, ky = kern(x), kern(y)
+        num, den = np.zeros((2, 2)), 0.0
+        for g in np.unique(groups):
+            idx = np.flatnonzero(groups == g)
+            for j1 in idx:
+                for j2 in idx:
+                    num += kx[j1] * ky[j2] * np.outer(exog[j1], exog[j2])
+                    den += kx[j1] * ky[j2]
+        return num / den
+
+    cv = kernel_covariance(exog, loc, groups, bw=bw)
+    for x, y in [([0.5, 1.0], [2.0, 0.5]), ([1.5, 1.5], [1.5, 1.5])]:
+        x, y = np.array(x), np.array(y)
+        assert_allclose(cv(x, y), cov_by_hand(x, y), rtol=1e-12)
+
+
 def test_kernel_covariance_no_nearby_data():
     # Far outside the locations all kernel weights are zero
     exog, loc, groups = _kernel_data()

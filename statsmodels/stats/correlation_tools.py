@@ -1131,8 +1131,18 @@ class GaussianMultivariateKernel(MultivariateKernel):
         -------
         ndarray
             The kernel weight for each row of `loc`.
+
+        Notes
+        -----
+        The weight is the product of the univariate Gaussian kernels,
+        ``exp(-sum_j (x_j - loc_ij)**2 / (2 * bw_j**2)) / prod_j bw_j``.
+
+        .. versionchanged:: 0.16.0
+
+           The univariate kernels were summed instead of multiplied, which
+           gave wrong weights if `loc` has more than one column.
         """
-        return np.exp(-((x - loc) ** 2) / (2 * self.bw2)).sum(1) / self.bwk
+        return np.exp(-(((x - loc) ** 2) / (2 * self.bw2)).sum(1)) / self.bwk
 
 
 def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
@@ -1147,6 +1157,12 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
     The data used for estimation can be observed at arbitrary values of the
     position vector, and there can be multiple independent observations
     from the process.
+
+    .. versionchanged:: 0.16.0
+
+       The default kernel, `GaussianMultivariateKernel`, summed the
+       univariate kernels instead of multiplying them, which gave wrong
+       estimates if `loc` has more than one column.
 
     Parameters
     ----------
