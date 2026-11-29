@@ -291,7 +291,6 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
                     self.parameters.switching["autoregressive"])
                 variance = self._em_variance(
                     result, self.endog, self.exog_ar, ar_coeffs, tmp)
-            self._check_em_variance(variance)
             for i in range(self.k_regimes):
                 params1[self.parameters[i, "autoregressive"]] = ar_coeffs[i]
             params1[self.parameters["variance"]] = variance
@@ -335,6 +334,7 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
         if not self.switching_variance:
             variance = variance.sum() / self.nobs
 
+        self._check_em_variance(variance)
         return coeffs, variance
 
     @property
