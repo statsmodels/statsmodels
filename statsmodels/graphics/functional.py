@@ -2,8 +2,11 @@
 
 from statsmodels.compat.pandas import deprecate_kwarg
 
+import copy
 import itertools
 from multiprocessing import Pool
+import os
+from pathlib import Path
 
 import numpy as np
 from scipy.optimize import brute, differential_evolution, fmin
@@ -14,7 +17,7 @@ from statsmodels.graphics.utils import _import_mpl
 from statsmodels.multivariate.pca import PCA
 from statsmodels.nonparametric.kernel_density import KDEMultivariate
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, int_like, string_like
 
 from . import utils
 
@@ -105,6 +108,68 @@ def _curve_constrained(x, idx, sign, band, pca, ks_gaussian):
     return value
 
 
+_HDR_MAX_DEFAULT_JOBS = 8
+_CPUINFO = Path("/proc/cpuinfo")
+
+
+def _usable_cpu_count():
+    """Number of logical CPUs this process may run on (at least 1)."""
+    if hasattr(os, "process_cpu_count"):  # Python 3.13+
+        count = os.process_cpu_count()
+    elif hasattr(os, "sched_getaffinity"):
+        count = len(os.sched_getaffinity(0))
+    else:
+        count = os.cpu_count()
+    return max(count or 1, 1)
+
+
+def _physical_cpu_count():
+    """
+    Number of physical CPU cores, or None when it cannot be determined.
+
+    Uses psutil when it is installed, else the (physical id, core id) pairs
+    in /proc/cpuinfo on Linux.
+    """
+    try:
+        import psutil
+    except ImportError:
+        pass
+    else:
+        count = psutil.cpu_count(logical=False)
+        if count:
+            return count
+    try:
+        lines = _CPUINFO.read_text(encoding="ascii", errors="replace").splitlines()
+    except OSError:
+        return None
+    cores = set()
+    physical_id = core_id = None
+    for line in lines + [""]:
+        key, _, value = line.partition(":")
+        key = key.strip()
+        if key == "physical id":
+            physical_id = value.strip()
+        elif key == "core id":
+            core_id = value.strip()
+        elif not key:  # a blank line ends one processor's block
+            if core_id is not None:
+                cores.add((physical_id, core_id))
+            physical_id = core_id = None
+    return len(cores) or None
+
+
+def _default_hdr_jobs():
+    """
+    Default number of hdrboxplot worker processes.
+
+    The smaller of the number of physical CPU cores and 8, and never more
+    than the number of CPUs this process may use.
+    """
+    usable = _usable_cpu_count()
+    physical = _physical_cpu_count() or usable
+    return max(min(physical, usable, _HDR_MAX_DEFAULT_JOBS), 1)
+
+
 def _min_max_band(args):
     """
     Min and max values at `idx`
@@ -192,6 +257,7 @@ def hdrboxplot(
     rng=None,
     *,
     kernel_rng=None,
+    n_jobs=None,
 ):
     """
     High Density Region boxplot
@@ -269,6 +335,15 @@ def hdrboxplot(
 
            kernel_seed has been deprecated. In-line with SPEC-007, use
            kernel_rng for passing a random number generator or seed.
+    n_jobs : int, optional
+        Number of worker processes used to find the quantile band curves.
+        If None (default), the smaller of the number of physical CPU cores
+        and 8, and never more than the number of CPUs available to the
+        process. If 1, the curves are computed in the calling process and
+        no worker processes are started. The results do not depend on
+        `n_jobs`.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -368,6 +443,12 @@ def hdrboxplot(
 
     .. plot:: plots/graphics_functional_hdrboxplot.py
     """
+    n_jobs = int_like(n_jobs, "n_jobs", optional=True, strict=True)
+    if n_jobs is None:
+        n_jobs = _default_hdr_jobs()
+    elif n_jobs < 1:
+        raise ValueError(f"n_jobs must be a positive integer or None, got {n_jobs}.")
+
     fig, ax = utils.create_mpl_ax(ax)
 
     rng = check_random_state(rng)
@@ -464,14 +545,22 @@ def hdrboxplot(
             max_pdf = 1e6
         band = [min_pdf, max_pdf]
 
-        pool = Pool()
-        data = zip(
-            range(dim),
-            itertools.repeat((band, pca, bounds, ks_gaussian, use_brute, rng)),
-        )
-        band_quantiles = pool.map(_min_max_band, data)
-        pool.terminate()
-        pool.close()
+        shared = (band, pca, bounds, ks_gaussian, use_brute, rng)
+        if n_jobs == 1:
+            # Each task gets its own copy of the shared arguments, as each
+            # task in a pool does, so the results do not depend on n_jobs.
+            band_quantiles = [
+                _min_max_band((idx, copy.deepcopy(shared))) for idx in range(dim)
+            ]
+        else:
+            # chunksize=1: tasks in one chunk would share one unpickled copy
+            # of rng, which would make the results depend on n_jobs.
+            with Pool(min(n_jobs, dim)) as pool:
+                band_quantiles = pool.map(
+                    _min_max_band,
+                    zip(range(dim), itertools.repeat(shared)),
+                    chunksize=1,
+                )
 
         band_quantiles = list(zip(*band_quantiles, strict=True))
 
