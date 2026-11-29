@@ -154,6 +154,15 @@ def _format_order(
         exog = array_like(exog, "exog", ndim=2, maxdim=2)
         keys = list(range(exog.shape[1]))
     else:
+        if not exog.columns.is_unique:
+            # The columns are selected by name, so that a duplicated name
+            # selects several columns
+            duplicated = exog.columns[exog.columns.duplicated()].unique()
+            raise ValueError(
+                "The column names of exog must be unique. Duplicated names: "
+                + ", ".join(str(name) for name in duplicated)
+                + "."
+            )
         keys = list(exog.columns)
     if order is None:
         exog_order = dict.fromkeys(keys)
@@ -236,6 +245,12 @@ class ARDL(AutoReg):
     exog : array_like, optional
         Exogenous variables to include in the model. Either a DataFrame or
         an 2-d array-like structure that can be converted to a NumPy array.
+        The column names of a DataFrame must be unique.
+
+        .. versionchanged:: 0.16.0
+
+            A DataFrame with duplicated column names raises a ValueError.
+            The regressors of such a DataFrame and their names were wrong.
     order : int, sequence of int, or dict, optional
         If int, uses lags 0, 1, ..., order for all exog variables. If
         sequence of int, uses the ``order`` for all variables. If a dict,
@@ -1779,6 +1794,13 @@ def ardl_select_order(
     exog : array_like
         Exogenous variables to include in the model. Either a DataFrame or
         an 2-d array-like structure that can be converted to a NumPy array.
+        The column names of a DataFrame must be unique.
+
+        .. versionchanged:: 0.16.0
+
+            A DataFrame with duplicated column names raises a ValueError.
+            The models of such a DataFrame were selected from wrong
+            regressors.
     maxorder : int or dict
         If int, sets a common max lag length for all exog variables. If
         a dict, then sets individual lag length. They keys are column names
@@ -2088,7 +2110,8 @@ class UECM(ARDL):
             100, for example), wrapped around, so that a change from 3 to 1
             of a uint8 variable was 254 instead of -2. A 1-d array or a
             Series is a single variable with the key 0, as in ARDL. They
-            raised a ValueError.
+            raised a ValueError. A DataFrame with duplicated column names
+            raises a ValueError that names them, as in ARDL.
     order : int or dict, optional
         If int, uses lags 0, 1, ..., order for all exog variables. If a
         dict, applies the lags series by series. If ``exog`` is anything
