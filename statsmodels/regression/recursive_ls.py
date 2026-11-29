@@ -612,9 +612,18 @@ class RecursiveLSResults(MLEResults):
 
     @cache_readonly
     def centered_tss(self):
-        """Centered total sum of squares"""
-        return np.sum((self.filter_results.endog[0] -
-                       np.mean(self.filter_results.endog))**2)
+        """
+        Centered total sum of squares
+
+        .. versionchanged:: 0.16.0
+
+           With constraints, the mean is that of the dependent variable. It
+           included the constraint values, which are imposed through extra
+           rows of the endog of the state space model, so that the total sum
+           of squares, ``ess`` and ``rsquared`` were wrong.
+        """
+        endog = self.filter_results.endog[0]
+        return np.sum((endog - np.mean(endog)) ** 2)
 
     @cache_readonly
     def uncentered_tss(self):

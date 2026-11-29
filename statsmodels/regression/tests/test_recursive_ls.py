@@ -631,6 +631,27 @@ def test_constraints_stata():
     assert_allclose(llf_alternative, desired)
 
 
+@pytest.mark.parametrize("value", [1, 25])
+def test_constraints_sums_of_squares(value):
+    # The constraints are imposed through extra endog rows holding their
+    # values. The total sums of squares are those of the dependent variable;
+    # the centered one used the mean over all rows.
+    endog = dta["infl"]
+    exog = add_constant(dta[["m1", "unemp"]])
+    res = RecursiveLS(endog, exog, constraints=f"m1 + unemp = {value}").fit()
+    params = np.asarray(res.params)
+    assert_allclose(params[1] + params[2], value, rtol=1e-8)
+    y = endog.to_numpy()
+    resid = y - exog.to_numpy() @ params
+    ssr = resid @ resid
+    tss = np.sum((y - y.mean()) ** 2)
+    assert_allclose(res.ssr, ssr, rtol=1e-6)
+    assert_allclose(res.centered_tss, tss, rtol=1e-10)
+    assert_allclose(res.uncentered_tss, y @ y, rtol=1e-10)
+    assert_allclose(res.ess, tss - ssr, rtol=1e-6)
+    assert_allclose(res.rsquared, 1 - ssr / tss, rtol=1e-6)
+
+
 def test_multiple_constraints():
     endog = dta["infl"]
     exog = add_constant(dta[["m1", "unemp", "cpi"]])
