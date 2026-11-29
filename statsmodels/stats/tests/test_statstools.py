@@ -1,5 +1,7 @@
 # TODO: Test robust skewness
 # TODO: Test robust kurtosis
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
@@ -507,6 +509,29 @@ class TestStattools:
     def test_medcouple_nan_propagation(self):
         x = np.array([1, 2, np.nan, 4, 5])
         assert np.isnan(medcouple(x, use_fast=True))
+
+    @pytest.mark.parametrize("n_inf", [1, 20])
+    @pytest.mark.parametrize("sign", ["inf", "-inf", "both"])
+    def test_medcouple_inf(self, n_inf, sign):
+        # With an infinite value, the fast algorithm divided the data by an
+        # infinite scale and returned 0.0, or raised an IndexError when most
+        # values were infinite. The O(N**2) algorithm returns nan.
+        y = np.random.default_rng(20261129).standard_normal(30)
+        z = y.copy()
+        values = {"inf": [np.inf], "-inf": [-np.inf], "both": [np.inf, -np.inf]}
+        z[:n_inf] = np.resize(values[sign], n_inf)
+        with warnings.catch_warnings():
+            # the O(N**2) algorithm computes inf / inf
+            warnings.simplefilter("ignore", RuntimeWarning)
+            assert np.isnan(medcouple(z, use_fast=False))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert np.isnan(medcouple(z, use_fast=True))
+            # each column on its own, the one without infinite values is
+            # unchanged
+            mc = medcouple(np.column_stack([y, z]), use_fast=True)
+        assert np.isnan(mc[1])
+        assert_allclose(mc[0], medcouple(y, use_fast=False), rtol=1e-10)
 
     def test_medcouple_short_input(self):
         x = np.array([1, 2])

@@ -671,14 +671,16 @@ def _medcouple_nlogn(X, eps1=2**-52, eps2=2**-1022):
     Notes
     -----
 
-    NaNs are not automatically removed. If present in the input, the result
-    will be NaN.
+    NaNs and infinite values are not automatically removed. If present in the
+    input, the result will be NaN.
 
     .. [*] Guy Brys, Mia Hubert and Anja Struyf (2004) A Robust Measure
        of Skewness; JCGS 13 (4), 996-1017.
     """
 
-    if np.any(np.isnan(X)):
+    # an infinite value gives nan, as in the O(N**2) algorithm, instead of
+    # an infinite scale that turned the data into nan and zeros
+    if not np.all(np.isfinite(X)):
         return np.nan
 
     n = X.shape[0]
@@ -900,6 +902,14 @@ def medcouple(y, axis=0, use_fast=True):
     If NaNs are present in the input when use_fast=True, the result will be
     NaN. To preserve legacy behavior, a number may be returned when
     use_fast=False.
+
+    If infinite values are present in the input, the result is NaN with either
+    algorithm.
+
+    .. versionchanged:: 0.16.0
+
+       ``use_fast=True`` returns NaN for input with an infinite value, as
+       ``use_fast=False`` does. It used to return 0.0 or raise an IndexError.
 
     If the size of ``y`` is less than 3 and ``use_fast=True``, the result will
     be NaN. To preserve legacy behavior, a value may be returned when
