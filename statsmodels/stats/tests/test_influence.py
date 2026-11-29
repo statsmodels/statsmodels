@@ -960,6 +960,75 @@ def test_olsinfluence_looo_loop_matches_closed_form():
     assert_allclose(infl_loop.cov_ratio, infl_closed.cov_ratio, rtol=1e-10)
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "attribute", ["resid_studentized_external", "dfbetas", "cov_ratio"]
+)
+def test_olsinfluence_plot_influence_external_after_looo(attribute, close_figures):
+    # By default, plot_influence uses the externally studentized residuals
+    # once the leave-one-observation-out results are computed, by any of the
+    # measures that need them. It checked a wrong cache key and always used
+    # the internally studentized residuals.
+    rng = np.random.default_rng(27503)
+    n = 25
+    exog = np.column_stack([np.ones(n), rng.standard_normal((n, 2))])
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(n)
+    endog[4] += 4  # an outlier, where the two residuals differ most
+    res = OLS(endog, exog).fit()
+    # closed forms, e.g. Belsley, Kuh and Welsch (1980)
+    q, _ = np.linalg.qr(exog)
+    hat = (q**2).sum(1)
+    resid = res.resid
+    ssr = resid @ resid
+    resid_int = resid / np.sqrt(ssr / (n - 3) * (1 - hat))
+    sigma2_looo = (ssr - resid**2 / (1 - hat)) / (n - 3 - 1)
+    resid_ext = resid / np.sqrt(sigma2_looo * (1 - hat))
+
+    infl = OLSInfluence(res)
+    fig = infl.plot_influence()
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert_allclose(offsets[:, 1], resid_int, rtol=1e-10)
+
+    getattr(infl, attribute)
+    fig = infl.plot_influence()
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert_allclose(offsets[:, 0], hat, rtol=1e-10)
+    assert_allclose(offsets[:, 1], resid_ext, rtol=1e-10)
+    fig = infl.plot_influence(external=False)
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert_allclose(offsets[:, 1], resid_int, rtol=1e-10)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("influence_class", [MLEInfluence, GLMInfluence])
+def test_mle_influence_plot_influence_default_internal(
+    influence_class, close_figures
+):
+    # MLEInfluence and GLMInfluence have no externally studentized residuals.
+    # The default must not use them, also if leave-one-observation-out
+    # results are cached under the name that OLSInfluence uses.
+    endog = data_bin["constrict"].to_numpy()
+    exog = data_bin[["const", "log_rate", "log_volumne"]].to_numpy()
+    res = GLM(endog, exog, family=families.Binomial()).fit(tol=1e-12)
+    # internally studentized pearson residuals of the logit model
+    prob = res.fittedvalues
+    weights = prob * (1 - prob)
+    q, _ = np.linalg.qr(exog * np.sqrt(weights)[:, None])
+    hat = (q**2).sum(1)
+    resid_int = (endog - prob) / np.sqrt(weights * (1 - hat))
+
+    infl = influence_class(res)
+    assert_allclose(infl.resid_studentized, resid_int, rtol=1e-8)
+    infl._cache["_res_looo"] = {}
+    fig = infl.plot_influence()
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert_allclose(offsets[:, 0], hat, rtol=1e-8)
+    assert_allclose(offsets[:, 1], resid_int, rtol=1e-8)
+    assert fig.axes[0].get_ylabel() == "Studentized Residuals"
+
+
 @pytest.mark.parametrize("model_type", ["WLS", "WLS subclass"])
 def test_olsinfluence_wls_matches_weighted_looo(model_type):
     # GH#9067: OLSInfluence on WLS results refit the leave-one-observation-out

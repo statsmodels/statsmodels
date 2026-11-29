@@ -281,7 +281,14 @@ class _BaseInfluenceMixin:
     ):
 
         if external is None:
-            external = hasattr(self, "_cache") and "res_looo" in self._cache
+            # Use the externally studentized residuals if the leave one
+            # observation out results that they need are already computed.
+            # MLEInfluence and GLMInfluence do not have them.
+            external = (
+                hasattr(self, "_cache")
+                and "_res_looo" in self._cache
+                and hasattr(self, "resid_studentized_external")
+            )
         from statsmodels.graphics.regressionplots import _influence_plot
 
         if self.hat_matrix_diag is not None:
