@@ -411,6 +411,31 @@ def test_pandas_const_df_prepend():
     assert_equal(dta.var(axis=0).iloc[0], 0)
 
 
+@pytest.mark.parametrize(
+    "a, b, expected",
+    [
+        # nan * 0 = 0
+        pytest.param([1.0, np.nan], [2.0, 0.0], 2.0, id="1d-nan-zero"),
+        # nan * x = nan if x != 0
+        pytest.param([1.0, np.nan], [2.0, 3.0], np.nan, id="1d-nan-nonzero"),
+        pytest.param([1.0, 4.0], [2.0, 0.5], 4.0, id="1d"),
+        pytest.param(
+            [[np.nan, 1.0], [2.0, 3.0]], [0.0, 1.0], [1.0, 3.0], id="2d-1d-nan-zero"
+        ),
+        pytest.param(
+            [[np.nan, 1.0], [2.0, 3.0]], [1.0, 0.0], [np.nan, 2.0], id="2d-1d-nan"
+        ),
+    ],
+)
+def test_nan_dot_vector(a, b, expected):
+    a, b = np.array(a), np.array(b)
+    res = tools.nan_dot(a, b)
+    # the type and shape np.dot gives, a scalar for two 1d arrays
+    assert type(res) is type(np.dot(a, b))
+    # products of small integers are exact
+    assert_equal(res, np.array(expected))
+
+
 class TestNanDot:
     @classmethod
     def setup_class(cls):

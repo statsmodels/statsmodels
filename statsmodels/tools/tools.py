@@ -405,9 +405,15 @@ def nan_dot(A, B):
 
     Returns
     -------
-    ndarray
-        Dot product using the NaN convention.
+    ndarray or float
+        Dot product using the NaN convention. A float if `A` and `B` are
+        both 1d, as for np.dot.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Two 1d arrays are accepted. They raised a TypeError.
     """
     # Find out who should be nan due to nan * nonzero
     should_be_nan_1 = np.dot(np.isnan(A), (B != 0))
@@ -416,11 +422,13 @@ def nan_dot(A, B):
 
     # Multiply after setting all nan to 0
     # This is what happens if there were no nan * nonzero conflicts
-    C = np.dot(np.nan_to_num(A), np.nan_to_num(B))
+    # An array, so that the product of two 1d arrays can be set
+    C = np.asarray(np.dot(np.nan_to_num(A), np.nan_to_num(B)))
 
     C[should_be_nan] = np.nan
 
-    return C
+    # a scalar for two 1d arrays, as np.dot returns
+    return C[()]
 
 
 def maybe_unwrap_results(results):
