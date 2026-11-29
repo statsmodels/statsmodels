@@ -793,24 +793,27 @@ def test_compare_lm_test_different_nobs_not_nested(nested_ols):
         full.compare_lm_test(shorter)
 
 
-def test_compare_f_test_closed_form(nested_ols):
+@pytest.mark.parametrize("k_restr", [2, 1])
+def test_compare_f_test_closed_form(nested_ols, k_restr):
     from scipy.stats import f as f_dist
 
-    full, restr = nested_ols
+    full = nested_ols[0]
+    restr = OLS(full.model.endog, full.model.exog[:, :k_restr]).fit()
     nobs, k_full = full.model.exog.shape
+    q = k_full - k_restr
     ssr_full = np.sum(full.resid**2)
     ssr_restr = np.sum(restr.resid**2)
-    expected = (ssr_restr - ssr_full) / (ssr_full / (nobs - k_full))
+    expected = (ssr_restr - ssr_full) / q / (ssr_full / (nobs - k_full))
     with warnings.catch_warnings():
         # no InvalidTestWarning for two nonrobust results
         warnings.simplefilter("error")
         fval, pval, df_diff = full.compare_f_test(restr)
     assert_allclose(fval, expected, rtol=1e-10)
-    assert_allclose(pval, f_dist.sf(expected, 1, nobs - k_full), rtol=1e-10)
-    assert df_diff == 1
-    # For OLS, LR = n log(ssr_restr / ssr_full), so F = (n - k) expm1(LR / n)
+    assert_allclose(pval, f_dist.sf(expected, q, nobs - k_full), rtol=1e-10)
+    assert df_diff == q
+    # For OLS, LR = n log(ssr_restr / ssr_full), so F = (n - k) / q expm1(LR / n)
     lr = full.compare_lr_test(restr).statistic
-    assert_allclose(fval, (nobs - k_full) * np.expm1(lr / nobs), rtol=1e-10)
+    assert_allclose(fval, (nobs - k_full) / q * np.expm1(lr / nobs), rtol=1e-10)
 
 
 class TestOLS_GLS_WLS_equivalence:
@@ -2118,9 +2121,9 @@ def test_slim_summary():
 def _summary_notes_case(case):
     rng = np.random.default_rng(35)
     if case == "rank_deficient":
-        # fewer observations than regressors (8 for omni_normtest)
-        x = add_constant(rng.standard_normal((8, 9)))
-        y = rng.standard_normal(8)
+        # fewer observations than regressors (20 for scipy's kurtosistest)
+        x = add_constant(rng.standard_normal((20, 21)))
+        y = rng.standard_normal(20)
         with pytest.warns(SingularMatrixWarning):
             return OLS(y, x).fit()
     elif case == "collinear":
