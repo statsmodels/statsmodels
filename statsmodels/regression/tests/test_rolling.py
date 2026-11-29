@@ -14,6 +14,7 @@ import pytest
 from statsmodels import tools
 from statsmodels.regression.linear_model import WLS
 from statsmodels.regression.rolling import RollingOLS, RollingWLS
+from statsmodels.tools.sm_exceptions import MissingDataError
 from statsmodels.tools.testing import warns_or_none
 
 
@@ -723,6 +724,36 @@ def test_get_resid_formula():
     assert_allclose(
         res.get_resid(out_of_sample=True), alt.get_resid(out_of_sample=True)
     )
+
+
+@pytest.mark.parametrize("missing", [None, "drop", "skip"])
+def test_formula_missing(missing):
+    # Rows with missing values are kept by the formula and handled by the
+    # model, "skip" by default. With formulaic, any missing value raised.
+    y, x, _ = gen_data(40, 2, True, pandas=True)
+    data = pd.concat([y, x], axis=1)
+    data.loc[data.index[20], "x0"] = np.nan
+    kwargs = {} if missing is None else {"missing": missing}
+    res = RollingOLS.from_formula("y ~ x0 + x1", data, window=10, **kwargs).fit()
+    pd.testing.assert_index_equal(res.params.index, data.index)
+    yv, xv = y.to_numpy(), x.to_numpy()
+    for end in range(10, 41):
+        rows = np.arange(end - 10, end)
+        rows = rows[rows != 20]
+        params = res.params.iloc[end - 1]
+        if missing in (None, "skip") and rows.shape[0] < 10:
+            assert np.all(np.isnan(params))
+        else:
+            expected = WLS(yv[rows], xv[rows]).fit().params
+            assert_allclose(params, expected, rtol=1e-10)
+
+
+def test_formula_missing_raise():
+    y, x, _ = gen_data(40, 2, True, pandas=True)
+    data = pd.concat([y, x], axis=1)
+    data.loc[data.index[20], "x0"] = np.nan
+    with pytest.raises(MissingDataError):
+        RollingOLS.from_formula("y ~ x0 + x1", data, window=10, missing="raise")
 
 
 @pytest.mark.parametrize("pandas", [False, True])

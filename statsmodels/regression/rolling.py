@@ -700,18 +700,69 @@ class RollingWLS:
         )
 
     @classmethod
-    @Appender(Model.from_formula.__doc__)
     def from_formula(
         cls, formula, data, window, weights=None, subset=None, *args, **kwargs
     ):
+        """
+        Create a model from a formula and dataframe
+
+        Parameters
+        ----------
+        formula : str or generic Formula object
+            The formula specifying the model.
+        data : DataFrame
+            The data for the model.
+        window : int or None
+            Length of the rolling window. See the model for details. None uses
+            the entire sample.
+        weights : array_like, optional
+            A 1d array of weights with one value for each row of ``data``,
+            or for each row selected by ``subset`` when it is given. See
+            ``RollingWLS``.
+        subset : array_like, optional
+            An array-like object of booleans, integers, or index values that
+            indicate the subset of ``data`` to use in the model.
+        *args
+            Additional positional arguments that are passed to the model.
+        **kwargs
+            Keyword arguments passed to the model, such as ``min_nobs``,
+            ``missing`` and ``expanding``, with one exception: ``eval_env``,
+            the namespace in which variables of the formula that are not in
+            ``data`` are looked up. None (the default) or 1 is the namespace
+            that calls ``from_formula``, an integer k the namespace k stack
+            frames above it, -1 an empty namespace, and a dict maps names to
+            values.
+
+        Returns
+        -------
+        RollingWLS or RollingOLS
+            The model instance.
+
+        Notes
+        -----
+        Rows of ``data`` with missing values are not removed when the formula
+        is evaluated, so that the windows keep their positions in the data.
+        The model handles them according to ``missing``, which is "skip" by
+        default here, unlike the "drop" default of the model.
+
+        .. versionchanged:: 0.16.0
+
+           With the formulaic engine, missing values are kept as with patsy.
+           They raised an error.
+        """
         if subset is not None:
             data = data.loc[subset]
         eval_env = get_matrices_eval_env(kwargs.pop("eval_env", None))
         missing = kwargs.get("missing", "skip")
 
-        na_action = FormulaManager().get_na_action(action="raise", types=[])
-
+        # Keep rows with missing values so that the windows keep their
+        # positions; the model handles them according to missing
         mgr = FormulaManager()
+        if mgr.engine == "patsy":
+            # No value counts as missing
+            na_action = mgr.get_na_action(action="raise", types=[])
+        else:
+            na_action = "ignore"
         result = mgr.get_matrices(
             formula,
             data,
