@@ -1482,7 +1482,12 @@ def ttest_ind(
         of freedom is used
     weights : tuple of array_like, optional
         Case weights for the two samples. For details on weights see
-        ``DescrStatsW``
+        ``DescrStatsW``. None, the same as the default ``(None, None)``,
+        uses unit weights for both samples.
+
+        .. versionchanged:: 0.16.0
+
+           None is accepted.
     value : float, optional
         difference between the means under the Null hypothesis.
 
@@ -1495,6 +1500,8 @@ def ttest_ind(
     df : int or float
         degrees of freedom used in the t-test
     """
+    if weights is None:
+        weights = (None, None)
     cm = CompareMeans(
         DescrStatsW(x1, weights=weights[0], ddof=0),
         DescrStatsW(x2, weights=weights[1], ddof=0),

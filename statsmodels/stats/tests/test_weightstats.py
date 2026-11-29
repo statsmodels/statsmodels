@@ -556,6 +556,18 @@ def test_ttest_ind_with_uneq_var():
 
 
 @pytest.mark.parametrize("usevar", ["pooled", "unequal"])
+def test_ttest_ind_weights_none(usevar):
+    # weights=None raised TypeError ("'NoneType' object is not subscriptable"),
+    # it is the same as the default (None, None), unit weights
+    a = [1.0, 2.0, 3.0, 4.0]
+    b = [1.1, 2.9, 4.2]
+    res = ttest_ind(a, b, usevar=usevar, weights=None)
+    res_sp = stats.ttest_ind(a, b, equal_var=usevar == "pooled")
+    assert_allclose(res[:2], res_sp, rtol=1e-12)
+    assert_allclose(res, ttest_ind(a, b, usevar=usevar), rtol=1e-15)
+
+
+@pytest.mark.parametrize("usevar", ["pooled", "unequal"])
 def test_ttest_ind_extreme_scale(usevar):
     # At this scale the deviations and their squares are finite, but their
     # weighted sum overflows. The variance and the test result are still
