@@ -1,5 +1,6 @@
 import numpy as np
 from numpy.testing import assert_equal
+import pandas as pd
 import pytest
 from scipy import linalg
 
@@ -19,12 +20,20 @@ def _candidates():
     return x, varnames, np.column_stack((x0, x1, x2))
 
 
+@pytest.mark.filterwarnings("ignore:add_indep is deprecated:FutureWarning")
 @pytest.mark.parametrize(
     "convert",
-    [lambda x: x, lambda x: list(x.T), lambda x: tuple(x.T)],
-    ids=["ndarray", "list", "tuple"],
+    [
+        lambda x: x,
+        lambda x: list(x.T),
+        lambda x: tuple(x.T),
+        pd.DataFrame,
+        lambda x: pd.DataFrame(x, columns=list("abcdef")),
+    ],
+    ids=["ndarray", "list", "tuple", "DataFrame", "DataFrame_labels"],
 )
 def test_add_indep(convert):
+    # A DataFrame has the variables in columns, as a 2-d ndarray
     x, varnames, expected = _candidates()
     xo, vo = add_indep(convert(x), varnames)
 
@@ -33,6 +42,7 @@ def test_add_indep(convert):
     assert_equal(vo, ["const", "var1_1", "var2_1"])
 
 
+@pytest.mark.filterwarnings("ignore:add_indep is deprecated:FutureWarning")
 @pytest.mark.parametrize("dtype", [None, np.float64])
 def test_add_indep_dtype(dtype):
     # Without dtype the output has the dtype of the first column
@@ -40,5 +50,15 @@ def test_add_indep_dtype(dtype):
     columns = [col.astype(np.int64) for col in x.T]
     xo, vo = add_indep(columns, varnames, dtype=dtype)
     assert xo.dtype == (np.int64 if dtype is None else np.float64)
+    assert_equal(xo, expected)
+    assert_equal(vo, ["const", "var1_1", "var2_1"])
+
+
+def test_add_indep_deprecated():
+    x, varnames, expected = _candidates()
+    with pytest.warns(FutureWarning, match="add_indep is deprecated") as record:
+        xo, vo = add_indep(x, varnames)
+    # the warning points at the caller
+    assert record[0].filename == __file__
     assert_equal(xo, expected)
     assert_equal(vo, ["const", "var1_1", "var2_1"])
