@@ -896,6 +896,43 @@ def test_combine_effects_list_input(convert):
         combine_effects(convert(eff), convert([0.04, -0.09, 0.05, 0.06]))
 
 
+@pytest.mark.parametrize("column", ["ndarray", "list", "DataFrame"])
+def test_combine_effects_one_column(column):
+    # A single column is a 1-d sample. An (n, 1) array gave arrays as results,
+    # one-column DataFrames with different names wrong values, and
+    # summary_frame raised. R metafor values of ex_het6, see
+    # test_combine_effects_dl_metafor.
+    eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+    var = np.array([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+    if column == "ndarray":
+        effect, variance = eff[:, None], var[:, None]
+    elif column == "list":
+        effect, variance = eff[:, None].tolist(), var[:, None].tolist()
+    else:
+        effect, variance = pd.DataFrame({"eff": eff}), pd.DataFrame({"var": var})
+    res = combine_effects(effect, variance, method_re="dl")
+    res_dl, res_fe = results_meta.ex_het6_dl, results_meta.ex_het6_fe
+
+    assert np.ndim(res.mean_effect_re) == 0
+    assert_allclose(res.tau2, res_dl.tau2, rtol=1e-12)
+    assert_allclose(res.mean_effect_re, res_dl.b, rtol=1e-13)
+    assert_allclose(res.sd_eff_w_re, res_dl.se, rtol=1e-12)
+    assert_allclose(res.mean_effect_fe, res_fe.b, rtol=1e-13)
+    assert_allclose(res.q, res_dl.QE, rtol=1e-12)
+    frame = res.summary_frame()
+    assert frame.shape == (10, 6)
+    assert_allclose(frame.loc["random effect", "eff"], res_dl.b, rtol=1e-13)
+    assert isinstance(res.eff, pd.Series) is (column == "DataFrame")
+
+
+def test_combine_effects_one_sample_raises():
+    # one sample gave nan with RuntimeWarnings: k - 1 = 0 degrees of freedom
+    with pytest.raises(ValueError, match="at least two samples, got 1"):
+        combine_effects(np.array([0.1]), np.array([0.02]))
+    with pytest.raises(ValueError, match="at least two samples, got 1"):
+        combine_effects(pd.DataFrame({"eff": [0.1]}), pd.DataFrame({"var": [0.02]}))
+
+
 def test_combine_effects_series_input():
     # pandas input is used as it is
     eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])

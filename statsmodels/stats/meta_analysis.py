@@ -631,12 +631,19 @@ def combine_effects(
     Combining effect sizes for effect sizes using meta-analysis
 
     Lists and tuples are converted to arrays, arrays and pandas objects are
-    used as they are.
+    used as they are. A single column, an (n, 1) array or a one-column
+    DataFrame, is used as a 1-d array or a Series.
 
     Parameters
     ----------
     effect : array_like
-        Mean of effect size measure for all samples.
+        Mean of effect size measure for all samples, at least two.
+
+        .. versionchanged:: 0.16.0
+
+            A single sample raises ValueError, and a single column is
+            used as 1-d. A single sample gave nan with warnings, a column
+            gave results that were arrays or wrong.
     variance : array_like
         Variance of mean or effect size measure for all samples.
     method_re : {"iterated", "pm", "chi2", "dl"}, optional
@@ -733,7 +740,16 @@ def combine_effects(
     effect, variance = (
         np.asarray(v) if isinstance(v, (list, tuple)) else v for v in (effect, variance)
     )
+    # a single column is a 1-d sample, a Series for a one-column DataFrame
+    effect, variance = (
+        (v.iloc[:, 0] if isinstance(v, pd.DataFrame) else v[:, 0])
+        if np.ndim(v) == 2 and v.shape[1] == 1
+        else v
+        for v in (effect, variance)
+    )
     k = len(effect)
+    if k < 2:
+        raise ValueError(f"combine_effects needs at least two samples, got {k}")
     if row_names is None:
         row_names = list(range(k))
     alpha = float_like(alpha, "alpha")
