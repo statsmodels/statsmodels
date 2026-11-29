@@ -837,7 +837,35 @@ def S_crosssection(x, group):
 
 
 def cov_crosssection_0(results, group):
-    """this one is still wrong, use cov_cluster instead"""
+    """
+    Cluster robust covariance matrix, an early version that is not correct
+
+    .. deprecated:: 0.16.0
+
+       cov_crosssection_0 is deprecated and will be removed in statsmodels
+       0.18.0. Use :func:`cov_cluster` instead.
+
+    Parameters
+    ----------
+    results : result instance
+       Result of a regression, uses ``results.model.pinv_wexog`` and
+       ``results.resid``.
+    group : array_like of int
+        Integer-valued index of clusters or groups.
+
+    Returns
+    -------
+    ndarray
+        ``pinv_wexog @ pinv_wexog.T``, the inverse of X'X for OLS, scaled by
+        the sum over the groups of the squared group sums of the residuals.
+        This is not the cluster robust covariance matrix.
+    """
+    warnings.warn(
+        "cov_crosssection_0 is deprecated and will be removed in statsmodels "
+        "0.18.0. Use cov_cluster instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
 
     # TODO: currently used version of groupsums requires 2d resid
 
