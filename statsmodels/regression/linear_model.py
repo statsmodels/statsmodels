@@ -2981,6 +2981,9 @@ class RegressionResults(base.LikelihoodModelResults):
         the sum of squared errors, and so the scores should be close to zero,
         on average.
 
+        .. versionchanged:: 0.16.0
+
+           A restricted model fit with pandas data no longer raises.
         """
         from numpy.linalg import inv
 
@@ -2989,7 +2992,8 @@ class RegressionResults(base.LikelihoodModelResults):
         if not self._is_nested(restricted):
             raise ValueError("Restricted model is not nested by full model.")
 
-        wresid = restricted.wresid
+        # restricted may be a wrapped results instance with a Series wresid
+        wresid = np.asarray(restricted.wresid)
         wexog = self.model.wexog
         scores = wexog * wresid[:, None]
 

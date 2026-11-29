@@ -824,6 +824,23 @@ class TestLM:
         LMstat2 = LMstat_OLS[0]
         assert_almost_equal(LMstat, LMstat2, DECIMAL_7)
 
+    @pytest.mark.parametrize("pandas_full", [True, False])
+    @pytest.mark.parametrize("use_lr", [False, True])
+    def test_LM_pandas(self, pandas_full, use_lr):
+        # a restricted model fit with pandas data used to raise because its
+        # wresid is a Series
+        y = pd.Series(self.Y[:, 0], name="y")
+        x = pd.DataFrame(self.x, columns=["a", "b", "c"])
+        res_restr = OLS(y, x[["a"]]).fit(cov_type="HC0")
+        res_full = OLS(y, x) if pandas_full else OLS(self.Y, self.x)
+        res_full = res_full.fit(cov_type="HC0")
+        lm = res_full.compare_lm_test(res_restr, use_lr=use_lr)
+        expected = self.res2_full.compare_lm_test(self.res2_restricted, use_lr=use_lr)
+        assert_allclose(lm, expected, rtol=1e-10)
+        if use_lr:
+            lr = res_full.compare_lr_test(res_restr, large_sample=True)
+            assert_allclose(lr, expected, rtol=1e-10)
+
     def test_LM_cluster_nodemean(self):
         # GH-10284, LM = (sum_i s_i)' (sum_g S_g S_g')^-1 (sum_i s_i)
         resid = self.res1_restricted.wresid
