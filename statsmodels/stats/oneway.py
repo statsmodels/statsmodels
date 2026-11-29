@@ -792,14 +792,22 @@ def anova_oneway(
 
     Parameters
     ----------
-    data : tuple of array_like or DataFrame or Series
+    data : sequence of array_like, array_like, DataFrame or Series
         Data for k independent samples, with k >= 2.
-        The data can be provided as a tuple or list of arrays or in long
-        format with outcome observations in ``data`` and group membership in
-        ``groups``.
-    groups : ndarray or Series, optional
+        If ``groups`` is None, then each element of a tuple or list of arrays,
+        or each column of a DataFrame, is one sample.
+        If ``groups`` is given, then the data are in long format: ``data``
+        holds the outcome observations, as a 1-d array_like, Series or
+        one-column DataFrame, and ``groups`` the group membership.
+
+        .. versionchanged:: 0.16.0
+
+           Lists and one-column DataFrames in long format and DataFrames with
+           one sample per column are accepted.
+    groups : array_like or Series, optional
         If data is in long format, then groups is needed as indicator to which
-        group or sample and observations belongs.
+        group or sample and observations belongs. The samples are ordered by
+        the sorted unique values of ``groups``.
     use_var : {"unequal", "equal", "bf"}, optional
         `use_var` specified how to treat heteroscedasticity, unequal variance,
         across samples. Three approaches are available
@@ -871,15 +879,7 @@ def anova_oneway(
     Simulation and Computation 26 (3): 1139-1145.
     doi:10.1080/03610919708813431.
     """
-    if groups is not None:
-        uniques = np.unique(groups)
-        data = [data[groups == uni] for uni in uniques]
-    else:
-        # uniques = None  # not used yet, add to info?
-        pass
-    args = [np.asarray(x) for x in data]
-    if any(x.ndim != 1 for x in args):
-        raise ValueError("data arrays have to be one-dimensional")
+    args = _oneway_samples(data, groups)
 
     nobs = np.array([len(x) for x in args], float)
     # n_groups = len(args)  # not used
@@ -905,6 +905,43 @@ def anova_oneway(
     )
 
     return res
+
+
+def _oneway_samples(data, groups):
+    """
+    Split the data of a oneway comparison into a list of 1-d samples
+
+    Parameters
+    ----------
+    data : sequence of array_like, array_like, DataFrame or Series
+        The samples in wide format if `groups` is None, one sample per
+        element of a sequence or per column of a DataFrame, otherwise the
+        outcome observations in long format.
+    groups : array_like or Series or None
+        Group membership of the observations in long format.
+
+    Returns
+    -------
+    list of ndarray
+        One 1-d array per sample, ordered by the sorted unique values of
+        `groups` in long format.
+    """
+    if groups is not None:
+        if isinstance(data, pd.DataFrame) and data.shape[1] == 1:
+            # keep the index, a Series of groups aligns with it as for a Series
+            data = data.iloc[:, 0]
+        if not isinstance(data, pd.Series):
+            data = array_like(data, "data", dtype=None, ndim=1)
+        if not isinstance(groups, pd.Series):
+            groups = array_like(groups, "groups", dtype=None, ndim=1)
+        data = [data[groups == uni] for uni in np.unique(groups)]
+    elif isinstance(data, pd.DataFrame):
+        # wide format, one sample per column
+        data = [data.iloc[:, i] for i in range(data.shape[1])]
+    args = [np.asarray(x) for x in data]
+    if any(x.ndim != 1 for x in args):
+        raise ValueError("data arrays have to be one-dimensional")
+    return args
 
 
 @dataclass(frozen=True, slots=True)
@@ -1340,17 +1377,25 @@ def equivalence_oneway(
 
     Parameters
     ----------
-    data : tuple of array_like or DataFrame or Series
+    data : sequence of array_like, array_like, DataFrame or Series
         Data for k independent samples, with k >= 2.
-        The data can be provided as a tuple or list of arrays or in long
-        format with outcome observations in ``data`` and group membership in
-        ``groups``.
+        If ``groups`` is None, then each element of a tuple or list of arrays,
+        or each column of a DataFrame, is one sample.
+        If ``groups`` is given, then the data are in long format: ``data``
+        holds the outcome observations, as a 1-d array_like, Series or
+        one-column DataFrame, and ``groups`` the group membership.
+
+        .. versionchanged:: 0.16.0
+
+           Lists and one-column DataFrames in long format and DataFrames with
+           one sample per column are accepted.
     equiv_margin : float or array_like
         Equivalence margin in terms of effect size. Effect size can be chosen
         with `margin_type`. default is squared Cohen's f.
-    groups : ndarray or Series, optional
+    groups : array_like or Series, optional
         If data is in long format, then groups is needed as indicator to which
-        group or sample and observations belongs.
+        group or sample and observations belongs. The samples are ordered by
+        the sorted unique values of ``groups``.
     use_var : {"unequal", "equal", "bf"}, optional
         `use_var` specified how to treat heteroscedasticity, unequal variance,
         across samples. Three approaches are available

@@ -1048,6 +1048,88 @@ def test_effectsize_oneway_list_inputs(use_var):
         effectsize_oneway(means, vars_, [10, -1, 10], use_var=use_var)
 
 
+# R 4.6.2
+# > y <- c(4.1, 3.3, 5.0, 2.8, 4.4, 3.9, 5.6, 4.8, 3.1, 4.0, 6.2, 5.1, 4.7,
+# +        3.6, 5.9, 4.3)
+# > g <- c("z", "x", "y", "z", "x", "y", "z", "x", "y", "z", "x", "y", "x",
+# +        "x", "y", "z")
+# > oneway.test(y ~ g, var.equal = FALSE)  # use_var="unequal"
+# > oneway.test(y ~ g, var.equal = TRUE)  # use_var="equal"
+ONEWAY_LONG_Y = [4.1, 3.3, 5.0, 2.8, 4.4, 3.9, 5.6, 4.8, 3.1, 4.0, 6.2, 5.1, 4.7]
+ONEWAY_LONG_Y += [3.6, 5.9, 4.3]
+ONEWAY_LONG_G = list("zxyzxyzxyzxyxxyz")
+ONEWAY_LONG_R = {
+    "unequal": [0.236258097451707, 2, 8.448180202459019, 0.794623011663240],
+    "equal": [0.248154981549815, 2, 13, 0.783851880358720],
+}
+
+
+@pytest.mark.parametrize("use_var", ["unequal", "equal"])
+@pytest.mark.parametrize(
+    "container",
+    ["list", "tuple", "series", "frame", "column", "list groups"],
+)
+def test_anova_oneway_long_format_containers(use_var, container):
+    # groups given means long format, data was indexed with the boolean
+    # group masks and only worked for a 1-d ndarray or Series
+    y, g = ONEWAY_LONG_Y, np.array(ONEWAY_LONG_G)
+    data = {
+        "list": y,
+        "tuple": tuple(y),
+        "series": pd.Series(y),
+        "frame": pd.DataFrame({"y": y}),
+        "column": np.array(y)[:, None],
+        "list groups": np.array(y),
+    }[container]
+    groups = list(g) if container == "list groups" else g
+    res = anova_oneway(data, groups=groups, use_var=use_var)
+    assert_allclose(
+        [res.statistic, *res.df, res.pvalue], ONEWAY_LONG_R[use_var], rtol=1e-12
+    )
+    # samples in the order of the sorted labels x, y, z
+    assert_equal(res.nobs, [6, 5, 5])
+
+    res_eq = equivalence_oneway(data, 0.5, groups=groups, use_var=use_var)
+    assert_allclose(res_eq.f_stat, ONEWAY_LONG_R[use_var][0], rtol=1e-12)
+
+
+def test_anova_oneway_long_format_index_alignment():
+    # a Series or one-column DataFrame aligns with a Series of groups on the
+    # index, the order of the rows does not matter
+    y, g = ONEWAY_LONG_Y, ONEWAY_LONG_G
+    index = np.arange(100, 116)
+    groups = pd.Series(g, index=index).iloc[::-1]
+    expected = ONEWAY_LONG_R["unequal"]
+    for data in [pd.Series(y, index=index), pd.DataFrame({"y": y}, index=index)]:
+        res = anova_oneway(data, groups=groups)
+        assert_allclose([res.statistic, *res.df, res.pvalue], expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("use_var", ["unequal", "equal", "bf"])
+def test_anova_oneway_wide_dataframe(use_var):
+    # groups None and a DataFrame: one sample per column, the columns were
+    # iterated as labels and raised
+    from scipy import stats
+
+    rng = np.random.default_rng(3984521)
+    values = rng.standard_normal((12, 3)) * [1.0, 2.0, 0.5] + [0.0, 0.5, 0.2]
+    data = pd.DataFrame(values, columns=["c", "a", "b"])
+    res = anova_oneway(data, use_var=use_var)
+    res_list = anova_oneway(list(values.T), use_var=use_var)
+    assert_allclose(res.statistic, res_list.statistic, rtol=1e-13)
+    assert_allclose(res.pvalue, res_list.pvalue, rtol=1e-13)
+    assert_allclose(res.means, values.mean(0), rtol=1e-13)
+    if use_var == "equal":
+        res_sp = stats.f_oneway(*values.T)
+        assert_allclose([res.statistic, res.pvalue], res_sp, rtol=1e-12)
+
+
+def test_anova_oneway_long_format_two_columns_raises():
+    data = pd.DataFrame({"y": ONEWAY_LONG_Y, "z": ONEWAY_LONG_Y})
+    with pytest.raises(ValueError, match="data is required to have ndim 1"):
+        anova_oneway(data, groups=ONEWAY_LONG_G)
+
+
 def test_equivalence_oneway_nonpositive_margin_raises():
     rs = np.random.RandomState(3654365799)
     g = [rs.standard_normal(30), rs.standard_normal(30), rs.standard_normal(30)]
