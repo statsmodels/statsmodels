@@ -2,9 +2,9 @@
 
 from statsmodels.compat.pandas import deprecate_kwarg
 
+from concurrent.futures import ProcessPoolExecutor
 import copy
 import itertools
-from multiprocessing import Pool
 import os
 from pathlib import Path
 
@@ -341,7 +341,8 @@ def hdrboxplot(
         and 8, and never more than the number of CPUs available to the
         process. If 1, the curves are computed in the calling process and
         no worker processes are started. The results do not depend on
-        `n_jobs`.
+        `n_jobs`. If a worker process dies, ``hdrboxplot`` raises
+        ``concurrent.futures.process.BrokenProcessPool``.
 
         .. versionadded:: 0.16.0
 
@@ -555,11 +556,17 @@ def hdrboxplot(
         else:
             # chunksize=1: tasks in one chunk would share one unpickled copy
             # of rng, which would make the results depend on n_jobs.
-            with Pool(min(n_jobs, dim)) as pool:
-                band_quantiles = pool.map(
-                    _min_max_band,
-                    zip(range(dim), itertools.repeat(shared)),
-                    chunksize=1,
+            # ProcessPoolExecutor rather than multiprocessing.Pool: if a
+            # worker dies (killed, or failing to import in a fresh
+            # interpreter), the executor raises BrokenProcessPool, while
+            # Pool replaces the worker, loses its task and waits forever.
+            with ProcessPoolExecutor(max_workers=min(n_jobs, dim)) as executor:
+                band_quantiles = list(
+                    executor.map(
+                        _min_max_band,
+                        zip(range(dim), itertools.repeat(shared)),
+                        chunksize=1,
+                    )
                 )
 
         band_quantiles = list(zip(*band_quantiles, strict=True))
