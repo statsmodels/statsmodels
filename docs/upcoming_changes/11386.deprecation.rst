@@ -1,0 +1,9 @@
+- :meth:`~statsmodels.tsa.vector_ar.irf.IRAnalysis.err_band_sz1` with ``repl`` less
+  than ``periods``, and so
+  :meth:`~statsmodels.tsa.vector_ar.irf.IRAnalysis.plot` with ``stderr_type="sz1"``,
+  is deprecated and issues a ``FutureWarning``. It will raise a
+  ``ValueError`` after statsmodels 0.18 is released, as
+  ``err_band_sz2`` and ``err_band_sz3`` do: with fewer replications
+  the covariance matrix of the simulated responses has a repeated
+  zero eigenvalue, whose eigenvectors are not determined. The band
+  is unchanged. :pr:`11386`
