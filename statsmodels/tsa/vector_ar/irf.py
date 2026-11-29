@@ -37,6 +37,18 @@ def _check_component(component, n_components):
     return component
 
 
+def _check_sz_replications(repl, n_values, name):
+    # The covariance of repl simulated vectors of length n_values has rank
+    # repl - 1 at most. For repl < n_values it has a repeated zero eigenvalue,
+    # whose eigenvectors are not determined.
+    if repl < n_values:
+        raise ValueError(
+            f"repl must be at least {name} = {n_values}: the eigenvectors of the "
+            "covariance matrix of the simulated responses are not determined for "
+            "fewer replications."
+        )
+
+
 class BaseIRAnalysis:
     """
     Base class for plotting and computing IRF-related statistics, designed
@@ -909,10 +921,11 @@ class IRAnalysis(BaseIRAnalysis):
         svar : bool, optional
             Use structural IRFs. The default is False.
         repl : int, optional
-            Number of MC replications. The default is 1000. It must be
-            larger than ``neqs * periods``, the length of the stacked
-            responses (see Notes), whose covariance matrix is singular
-            otherwise. If ``round(signif / 2 * repl)`` is 0, the lower band
+            Number of MC replications. The default is 1000. It must be at
+            least ``neqs * periods``, the length of the stacked responses
+            (see Notes): with fewer replications, their covariance matrix
+            has a repeated zero eigenvalue, whose eigenvectors are not
+            determined. If ``round(signif / 2 * repl)`` is 0, the lower band
             uses the smallest of the `repl` values (see Notes). For
             ``signif=0.05`` this is the case for 20 or fewer replications,
             and the band is then the range of the values.
@@ -923,12 +936,10 @@ class IRAnalysis(BaseIRAnalysis):
                the values, so that for ``signif=0.05`` the band had zero
                width.
 
-               A `repl` of ``neqs * periods`` or less raises a
-               ``ValueError``. The band used the eigenvectors of the
-               singular covariance matrix. With fewer than
-               ``neqs * periods`` replications, those of its repeated zero
-               eigenvalue are not determined, and complex ones were cast to
-               real numbers with a ``ComplexWarning``.
+               A `repl` below ``neqs * periods`` raises a ``ValueError``.
+               The band used elements of the eigenvectors of the repeated
+               zero eigenvalue, which are not determined, and complex ones
+               were cast to real numbers with a ``ComplexWarning``.
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
@@ -998,14 +1009,7 @@ class IRAnalysis(BaseIRAnalysis):
         Sims, Christopher A., and Tao Zha. 1999. "Error Bands for Impulse
         Response". Econometrica 67: 1113-1155.
         """
-        n_stacked = self.neqs * self.periods
-        if repl <= n_stacked:
-            # The covariance of repl stacked responses has rank repl - 1 at most
-            raise ValueError(
-                f"repl must be larger than neqs * periods = {n_stacked}, the "
-                "length of the stacked responses, whose covariance matrix is "
-                f"singular otherwise. Use at least {n_stacked + 1} replications."
-            )
+        _check_sz_replications(repl, self.neqs * self.periods, "neqs * periods")
 
         model = self.model
         periods = self.periods

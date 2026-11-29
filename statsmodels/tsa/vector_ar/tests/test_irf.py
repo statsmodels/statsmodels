@@ -13,6 +13,7 @@ Reference values come from
   analytical derivatives used by the code.
 """
 
+import re
 import warnings
 
 import numpy as np
@@ -417,50 +418,68 @@ def test_err_band_sz2_sz3_few_replications(macro_res, method, signif, lo, hi):
 )
 def test_err_band_component_wrong_shape(macro_res, method, component, match):
     irf = macro_res.irf(PERIODS)
-    # err_band_sz3 needs more than neqs * periods = 12 replications
+    # err_band_sz3 needs at least neqs * periods = 12 replications
     with pytest.raises(ValueError, match=match):
-        getattr(irf, method)(repl=13, rng=np.random.default_rng(0), component=component)
+        getattr(irf, method)(repl=12, rng=np.random.default_rng(0), component=component)
 
 
-@pytest.mark.parametrize("repl", [3 * PERIODS - 1, 3 * PERIODS])
+# The name and the value of the length of the simulated vectors whose covariance
+# matrix a Sims-Zha method decomposes: the responses of all variables to a shock
+# stacked for sz3
+SZ_N_VALUES = {"sz3": ("neqs * periods", 3 * PERIODS)}
+
+
+@pytest.mark.parametrize("kind", list(SZ_N_VALUES))
+@pytest.mark.parametrize("one_fewer", [True, False], ids=["one_fewer", "two"])
 @pytest.mark.parametrize("svar", [False, True])
-def test_err_band_sz3_too_few_replications(macro_res, macro_svar_res, svar, repl):
-    # The covariance of the simulated responses stacked into vectors of length
-    # neqs * periods = 12 has rank repl - 1 at most, so it is singular for 12 or
-    # fewer replications. With 11 or fewer the eigenvectors of its repeated zero
-    # eigenvalue are not determined, and complex ones were cast to real numbers
-    # with a ComplexWarning. The check precedes the simulation.
+def test_err_band_sz_too_few_replications(
+    macro_res, macro_svar_res, kind, one_fewer, svar
+):
+    # The covariance of repl simulated vectors of length n has rank repl - 1 at
+    # most, so for repl < n it has a repeated zero eigenvalue, whose eigenvectors
+    # are not determined. The bands used elements of them, and complex ones were
+    # cast to real numbers with a ComplexWarning. The check precedes the
+    # simulation.
+    name, n_values = SZ_N_VALUES[kind]
+    repl = n_values - 1 if one_fewer else 2
     irf = (macro_svar_res if svar else macro_res).irf(PERIODS)
     rng = np.random.default_rng(0)
     state = rng.bit_generator.state
-    with pytest.raises(ValueError, match=r"repl must be larger than neqs \* periods"):
-        irf.err_band_sz3(svar=svar, repl=repl, rng=rng)
+    match = re.escape(f"repl must be at least {name} = {n_values}:")
+    with pytest.raises(ValueError, match=match):
+        getattr(irf, f"err_band_{kind}")(svar=svar, repl=repl, rng=rng)
     assert rng.bit_generator.state == state
 
 
+@pytest.mark.parametrize("kind", list(SZ_N_VALUES))
 @pytest.mark.parametrize("svar", [False, True])
-def test_plot_sz3_too_few_replications(macro_res, macro_svar_res, svar):
+def test_plot_sz_too_few_replications(macro_res, macro_svar_res, kind, svar):
+    name, n_values = SZ_N_VALUES[kind]
     irf = (macro_svar_res if svar else macro_res).irf(PERIODS)
-    with pytest.raises(ValueError, match="Use at least 13 replications"):
-        irf.plot(stderr_type="sz3", repl=3 * PERIODS, rng=np.random.default_rng(0))
+    match = re.escape(f"repl must be at least {name} = {n_values}:")
+    with pytest.raises(ValueError, match=match):
+        irf.plot(stderr_type=kind, repl=n_values - 1, rng=np.random.default_rng(0))
 
 
-def test_err_band_sz3_fewest_replications(macro_res):
-    # neqs * periods + 1 = 13 replications give a nonsingular covariance of the
-    # stacked responses (its eigenvalues are distinct for this seed), so that
-    # its eigenvectors are real
-    repl, seed = 3 * PERIODS + 1, 2024
+@pytest.mark.parametrize("kind", list(SZ_N_VALUES))
+def test_err_band_sz_fewest_replications(macro_res, kind):
+    # With repl = n the covariance of the simulated vectors of length n has one
+    # zero eigenvalue, and its eigenvalues are distinct for this seed, so that
+    # its eigenvectors are real and determined (up to their signs)
+    repl, seed = SZ_N_VALUES[kind][1], 2024
     irf = macro_res.irf(PERIODS)
     with warnings.catch_warnings():
         warnings.simplefilter("error", np.exceptions.ComplexWarning)
-        band = irf.err_band_sz3(repl=repl, rng=np.random.default_rng(seed))
+        band = getattr(irf, f"err_band_{kind}")(
+            repl=repl, rng=np.random.default_rng(seed)
+        )
     sims = macro_res.irf_resim(
         repl=repl, steps=PERIODS, rng=np.random.default_rng(seed)
     )
     # In each period after the impact, the band minus the response is w times
     # the smallest and the largest simulated value c if the weight w is
     # positive, and w times the largest and the smallest c if it is negative
-    # (signif=0.05: the 1st and the 13th of the 13 values)
+    # (signif=0.05: the smallest and the largest of the repl values)
     srt = np.sort(sims[:, 1:], axis=0)
     low = band.lower[1:] - irf.irfs[1:]
     upp = band.upper[1:] - irf.irfs[1:]
