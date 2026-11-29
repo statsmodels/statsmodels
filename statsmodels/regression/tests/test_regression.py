@@ -2844,3 +2844,23 @@ def test_ill_conditioned_full_rank_not_flagged(method):
         warnings.simplefilter("error", SingularMatrixWarning)
         mod.fit(method=method)
     assert mod.rank == k
+
+
+def test_rsquared_constant_endog():
+    # GH#10647: a constant dependent variable should not produce a large
+    # negative or infinite R-squared when a constant is in the model.
+    # This includes values whose mean is not exactly representable.
+    import statsmodels.api as sm
+
+    nobs = 250
+    trend = sm.add_constant(np.arange(nobs, dtype=float))
+    for value in (101.37, 123.456):
+        y = np.full(nobs, value)
+        res = sm.OLS(y, trend).fit()
+        assert np.isnan(res.rsquared)
+        assert np.isnan(res.rsquared_adj)
+
+    y = np.arange(nobs, dtype=float)
+    res = sm.OLS(y, trend).fit()
+    assert np.isfinite(res.rsquared)
+    assert res.rsquared > 0.99

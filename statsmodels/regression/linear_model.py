@@ -2423,9 +2423,13 @@ class RegressionResults(base.LikelihoodModelResults):
         omitted.
         """
         if self.k_constant:
+            endog = self.model.endog
+            if endog.size and np.max(endog) == np.min(endog):
+                return np.nan
             return 1 - self.ssr / self.centered_tss
-        else:
-            return 1 - self.ssr / self.uncentered_tss
+        if self.uncentered_tss == 0:
+            return np.nan
+        return 1 - self.ssr / self.uncentered_tss
 
     @cache_readonly
     def rsquared_adj(self):
