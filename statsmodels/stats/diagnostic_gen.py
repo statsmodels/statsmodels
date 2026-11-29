@@ -100,7 +100,13 @@ def test_chisquare_binning(
         ``counts`` and ``expected`` is used for binning instead.
     bins : int, optional
         Number of bins or groups to use for binning the data based on
-        ``sort_var``. Default is 10.
+        ``sort_var``. Default is 10. It must not be larger than the number
+        of observations.
+
+        .. versionchanged:: 0.16.0
+
+           A ``bins`` larger than the number of observations raises
+           ValueError. Before, the empty bins gave a nan statistic.
     df : int, optional
         Degrees of freedom of the chisquare distribution used to compute
         the p-value of the test. If None, then the degrees of freedom are
@@ -142,6 +148,14 @@ def test_chisquare_binning(
 
     observed = np.asarray(counts)
     expected = np.asarray(expected)
+    nobs = observed.shape[0]
+    # a scalar is the number of bins, an array the indices that split the
+    # observations as in np.array_split
+    if np.ndim(bins) == 0 and bins > nobs:
+        raise ValueError(
+            f"bins={bins} is larger than the number of observations, {nobs}. "
+            "bins must be at most nobs, so that no bin is empty."
+        )
     n_observed = observed.sum()
     n_expected = expected.sum()
     if not np.allclose(n_observed, n_expected, atol=1e-13):

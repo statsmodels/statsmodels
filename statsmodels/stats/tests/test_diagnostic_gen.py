@@ -174,6 +174,37 @@ class TestChisquareBinning:
         with pytest.raises(ValueError, match="total counts of expected"):
             dia.test_chisquare_binning(counts, 3 * expected, sort_var=prob, bins=5)
 
+    @pytest.mark.parametrize("bins", [51, np.int64(51), 51.0])
+    def test_bins_larger_than_nobs_raises(self, bins):
+        # more bins than observations left empty bins, and the statistic and
+        # p-value were nan
+        counts, expected, prob = binary_data()
+        msg = "bins=51.* larger than the number of observations, 50"
+        with pytest.raises(ValueError, match=msg):
+            dia.test_chisquare_binning(counts, expected, sort_var=prob, bins=bins)
+
+    def test_bins_nobs_and_split_indices(self):
+        # with bins equal to nobs, each observation is a bin and the statistic
+        # is the sum of the Pearson chisquare terms of all observations
+        counts, expected, prob = binary_data()
+        res = dia.test_chisquare_binning(counts, expected, sort_var=prob, bins=50)
+        stat = ((counts - expected) ** 2 / expected).sum()
+        assert_allclose(res.statistic, stat, rtol=1e-12)
+        assert res.df == 48
+        assert_allclose(res.pvalue, stats.chi2.sf(stat, 48), rtol=1e-12)
+        # an array is the indices at which the sorted observations are split,
+        # as in np.array_split, not a number of bins
+        res = dia.test_chisquare_binning(
+            counts, expected, sort_var=prob, bins=np.array([20, 35])
+        )
+        order = np.argsort(prob)
+        groups = [order[:20], order[20:35], order[35:]]
+        freqs = np.array([counts[idx].sum(0) for idx in groups])
+        probs = np.array([expected[idx].sum(0) for idx in groups])
+        stat = ((freqs - probs) ** 2 / probs).sum()
+        assert_allclose(res.statistic, stat, rtol=1e-12)
+        assert res.df == 1
+
 
 def mid_cdf_reference(prob):
     # P(x < j) + 0.5 * P(x = j) and P(x < j) - P(x > j) for x ~ prob
