@@ -17,7 +17,10 @@ from numpy.linalg import slogdet
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.numdiff import approx_hess
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    HessianInversionWarning,
+)
 from statsmodels.tools.validation import dict_like, string_like
 import statsmodels.tsa.base.tsa_model as tsbase
 import statsmodels.tsa.tsatools as tsa
@@ -951,7 +954,8 @@ class SVARResults(SVARProcess, VARResults):
         Estimated A_i matrices, A_i = coefs[i-1]
     cov_ab : ndarray
         The asymptotic covariance of the estimated free entries of A and B,
-        in the order of the parameters of `SVAR.loglike`.
+        in the order of the parameters of `SVAR.loglike`. NaN if the model
+        is not identified at the estimates.
 
         .. versionadded:: 0.16.0
     dates : pandas.Index or None
@@ -1114,11 +1118,19 @@ class SVARResults(SVARProcess, VARResults):
 
         It assumes Gaussian errors and a model that is identified at the
         estimates (the order and rank conditions that `SVAR.fit` checks at
-        the starting values unless ``override`` is True). The information
-        matrix of the VAR coefficients and the structural parameters is block
-        diagonal, so the estimates of A and B are asymptotically independent
-        of those of the VAR coefficients. The structural impulse response
-        analysis uses both covariances (``irf().cov(svar=True)``).
+        the starting values unless ``override`` is True). If the model is not
+        identified at the estimates, that is if :math:`D` has a rank (as
+        :func:`numpy.linalg.matrix_rank` decides it, the rule of
+        `SVAR.check_rank`) below the number of free entries, the information
+        matrix is singular and the covariance does not exist: `cov_ab` is
+        NaN, with a ``HessianInversionWarning``. This can happen only for
+        results of ``fit`` with ``override=True``.
+
+        The information matrix of the VAR coefficients and the structural
+        parameters is block diagonal, so the estimates of A and B are
+        asymptotically independent of those of the VAR coefficients. The
+        structural impulse response analysis uses both covariances
+        (``irf().cov(svar=True)``).
 
         References
         ----------
@@ -1131,6 +1143,17 @@ class SVARResults(SVARProcess, VARResults):
         # derivative of vec(P P') with respect to the free entries
         commutation = tsa.commutation_matrix(neqs, neqs)
         d_sigma = (np.eye(neqs**2) + commutation) @ np.kron(p, np.eye(neqs)) @ jac
+        n_free = d_sigma.shape[1]
+        if np.linalg.matrix_rank(d_sigma) < n_free:
+            warnings.warn(
+                "The SVAR is not identified at the estimates (the rank "
+                "condition fails there), so the information matrix of the "
+                "estimates of A and B is singular and their covariance cov_ab "
+                "does not exist. It is NaN.",
+                HessianInversionWarning,
+                stacklevel=3,
+            )
+            return np.full((n_free, n_free), np.nan)
         inv_sigma = npl.inv(p @ p.T)
         information = (
             self.nobs / 2 * d_sigma.T @ np.kron(inv_sigma, inv_sigma) @ d_sigma

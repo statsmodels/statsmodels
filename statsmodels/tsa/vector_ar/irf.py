@@ -226,7 +226,8 @@ class BaseIRAnalysis:
             responses of all variables to a shock ("sz3"), so they need not
             contain the impulse responses. For SVAR results, "asym" uses the
             asymptotic covariance of the structural responses,
-            ``cov(svar=True)``.
+            ``cov(svar=True)``, which is NaN, and so are the bands, if the
+            SVAR is not identified at the estimates.
 
             .. versionchanged:: 0.16.0
 
@@ -421,8 +422,9 @@ class BaseIRAnalysis:
             asymptotic standard errors and is the default. "mc" computes
             Monte Carlo standard errors using ``repl`` replications. For SVAR
             results, "asym" uses the asymptotic covariance of the cumulative
-            structural responses, ``cum_effect_cov(svar=True)``, and "mc" the
-            error bands of ``SVARResults.sirf_errband_mc`` with ``cum=True``.
+            structural responses, ``cum_effect_cov(svar=True)`` (NaN if the
+            SVAR is not identified at the estimates), and "mc" the error
+            bands of ``SVARResults.sirf_errband_mc`` with ``cum=True``.
 
             .. versionchanged:: 0.16.0
 
@@ -633,7 +635,9 @@ class IRAnalysis(BaseIRAnalysis):
             Compute the covariance of the structural responses ``svar_irfs``
             of SVAR results. The default is False, the reduced-form responses
             ``irfs`` (or the orthogonalized ones if `orth` is True). True
-            requires SVAR results (``SVARResults.irf``).
+            requires SVAR results (``SVARResults.irf``). If the SVAR is not
+            identified at the estimates, ``SVARResults.cov_ab`` and so the
+            covariance are NaN, with a ``HessianInversionWarning``.
 
             .. versionadded:: 0.16.0
 
@@ -1308,7 +1312,8 @@ class IRAnalysis(BaseIRAnalysis):
             ``svar_cum_effects`` of SVAR results. The default is False, the
             reduced-form ``cum_effects`` (or the orthogonalized ones if
             `orth` is True). True requires SVAR results
-            (``SVARResults.irf``).
+            (``SVARResults.irf``). NaN if the SVAR is not identified at the
+            estimates, as in `cov`.
 
             .. versionadded:: 0.16.0
 
@@ -1425,7 +1430,8 @@ class IRAnalysis(BaseIRAnalysis):
             Compute the covariance of the structural long-run effects
             ``svar_lr_effects`` of SVAR results. The default is False, the
             reduced-form ``lr_effects`` (or the orthogonalized ones if `orth`
-            is True). True requires SVAR results (``SVARResults.irf``).
+            is True). True requires SVAR results (``SVARResults.irf``). NaN
+            if the SVAR is not identified at the estimates, as in `cov`.
 
             .. versionadded:: 0.16.0
 
