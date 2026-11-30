@@ -485,6 +485,15 @@ def test_summary_params_2d_defaults():
     assert _row(table, "endog_2") == ["endog_2", "0.7500", "3.5000"]
 
 
+def test_summary_params_2d_default_names_not_square():
+    # one default name for each column of params, three exog and two equations
+    res = _two_by_two_stub()
+    res.params = np.column_stack([res.params, [1.0, 2.0]])
+    table = summary_params_2d(res)
+    assert str(table).splitlines()[1].split() == ["var0", "var1", "var2"]
+    assert _row(table, "endog_2") == ["endog_2", "0.7500", "3.5000", "2.0000"]
+
+
 def test_summary_params_2d_extras():
     res = _two_by_two_stub()
     table = summary_params_2d(

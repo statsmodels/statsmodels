@@ -699,7 +699,7 @@ def summary_params_2d(result, extras=None, endog_names=None, exog_names=None,
         endog_names = [f"endog_{i:d}" for i in
                        np.unique(result.model.endog)[1:]]
     if exog_names is None:
-        exog_names = [f"var{i:d}" for i in range(len(result.params))]
+        exog_names = [f"var{i:d}" for i in range(result.params.shape[1])]
 
     # TODO: check formatting options with different values
     res_params = [[forg(item, prec=4) for item in row] for row in result.params]
