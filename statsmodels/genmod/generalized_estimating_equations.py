@@ -54,7 +54,7 @@ from statsmodels.discrete.discrete_margins import (
     margeff_cov_with_se,
 )
 from statsmodels.formula._manager import FormulaManager
-from statsmodels.formula.formulatools import advance_eval_env
+from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.genmod import cov_struct as cov_structs, families
 from statsmodels.genmod.families import varfuncs
 from statsmodels.genmod.families.links import Link
@@ -78,6 +78,7 @@ from statsmodels.tools.sm_exceptions import (
     SpecificationWarning,
     ValueWarning,
 )
+from statsmodels.tools.validation import is_float_like
 
 
 class ParameterConstraint:
@@ -320,7 +321,7 @@ _gee_fit_doc = """
         DeRouen, Kauermann and Carroll, Fay and Graubard, and Morel,
         Bokossa and Neerchal. See Notes.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
            Added "kauermann_carroll", "fay_graubard" and
            "morel_bokossa_neerchal".
 
@@ -354,12 +355,24 @@ _gee_fit_doc = """
         groups. A ``ValueError`` is raised if the number of groups is not
         larger than the number of parameters.
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
 
     Returns
     -------
     results : GEEResultsWrapper
         An instance of the GEEResults class or subclass.
+
+    Raises
+    ------
+    ValueError
+        If `cov_type` is "bias_reduced" or "kauermann_carroll" and a group
+        has leverage 1, for example a single observation with its own dummy
+        variable, or if the covariance of the parameter estimates is not
+        finite, so that the leverages cannot be computed.
+
+        .. versionchanged:: 0.16.0
+           The ``ValueError`` replaces a ``LinAlgError`` and, for some
+           families, a meaningless covariance.
 
     Notes
     -----
@@ -382,7 +395,8 @@ _gee_fit_doc = """
     principal square root is used. Its eigenvalues are positive, so the
     root is real, unless a group has leverage 1, for example a single
     observation with its own dummy variable. Both corrections are then
-    not defined and a ``ValueError`` is raised. Each group needs an
+    not defined and a ``ValueError`` is raised. A leverage larger than
+    ``1 - 1e-8`` counts as 1. Each group needs an
     ``O(m^3)`` matrix root, where ``m`` is the group size, which can be
     slow for large groups.
 
@@ -839,17 +853,23 @@ class GEE(GLM):
             These are passed to the model
         kwargs : extra keyword arguments
             These are passed to the model with two exceptions. `dep_data`
-            is processed as described below.  The ``eval_env`` keyword is
-            passed to patsy. It can be either a
-            :class:`patsy:patsy.EvalEnvironment` object or an integer
-            indicating the depth of the namespace to use. For example, the
-            default ``eval_env=0`` uses the calling namespace.
-            If you wish to use a "clean" environment set ``eval_env=-1``.
+            is processed as described below. ``eval_env`` is the namespace
+            in which variables of the formula that are not in ``data`` are
+            looked up. None (the default) or 1 is the namespace that calls
+            ``from_formula``, and an integer k is the namespace k stack
+            frames above ``from_formula``. -1 is an empty namespace, and a
+            dict maps names to values.
+
+            .. versionchanged:: 0.16.0
+
+               An integer counts stack frames as in other models. Before, it
+               referred to one frame lower: 2 was the calling namespace.
         dep_data : str or array_like, optional
             Data used for estimating the dependence structure.  See
             specific dependence structure classes (e.g., Nested) for
             details.  If `dep_data` is a string, it is interpreted as
-            a formula that is applied to `data`. If it is an array, it
+            a formula that is applied to `data`, with the same
+            ``eval_env`` as the formula. If it is an array, it
             must be an array of strings corresponding to column names in
             `data`.  Otherwise it must be an array-like with the same
             number of rows as data.
@@ -884,7 +904,10 @@ class GEE(GLM):
         dep_data_names = None
         if dep_data is not None:
             if isinstance(dep_data, str):
-                dep_data = FormulaManager().get_matrices(dep_data, data, pandas=True)
+                eval_env = get_matrices_eval_env(kwargs.get("eval_env"))
+                dep_data = FormulaManager().get_matrices(
+                    dep_data, data, eval_env=eval_env, pandas=True
+                )
                 dep_data_names = dep_data.columns.tolist()
             else:
                 dep_data_names = list(dep_data)
@@ -1093,8 +1116,8 @@ class GEE(GLM):
                 ),
             ):
                 return 1.0
-        elif isinstance(self.scaletype, float):
-            return np.array(self.scaletype)
+        elif is_float_like(self.scaletype):
+            return np.array(float(self.scaletype))
 
         endog = self.endog_li
         cached_means = self.cached_means
@@ -1337,6 +1360,12 @@ class GEE(GLM):
         """Mancl-DeRouen ("md") or Kauermann-Carroll ("kc") covariance."""
 
         cov_naive = cov_naive / self.scaling_factor
+        if not np.isfinite(cov_naive).all():
+            name = {"md": "bias_reduced", "kc": "kauermann_carroll"}[method]
+            raise ValueError(
+                f"The covariance of the parameters is not finite, so the "
+                f'leverages needed by cov_type="{name}" cannot be computed.'
+            )
         endog = self.endog_li
         exog = self.exog_li
         varfunc = self.family.variance
@@ -2064,6 +2093,12 @@ class GEE(GLM):
         When using the QIC for models with unknown scale parameter, use a
         common estimate of the scale parameter for all models being compared.
 
+        .. versionchanged:: 0.16.0
+
+           The penalty of the QIC uses the model-based information under
+           independence, which includes the inverse of the variance function
+           of the family.  It was only correct for the Gaussian family.
+
         References
         ----------
         .. [Pan2001] W. Pan (2001).  Akaike's information criterion in generalized
@@ -2074,13 +2109,14 @@ class GEE(GLM):
 
         means = []
         omega = 0.0
-        # omega^-1 is the model-based covariance assuming independence
+        # omega^-1 is the model-based covariance assuming independence,
+        # omega = D' V^-1 D with V = scale * diag(varfunc(mean))
 
         for i in range(self.num_group):
             expval, lpr = self.cached_means[i]
             means.append(expval)
             dmat = self.mean_deriv(self.exog_li[i], lpr)
-            omega += np.dot(dmat.T, dmat) / scale
+            omega += np.dot(dmat.T, dmat / varfunc(expval)[:, None]) / scale
 
         means = np.concatenate(means)
 
@@ -2478,11 +2514,21 @@ class GEEResults(GLMResults):
             ("Time:", None),
         ]
 
-        # The skew of the residuals
-        skew1 = stats.skew(self.resid)
-        kurt1 = stats.kurtosis(self.resid)
-        skew2 = stats.skew(self.centered_resid)
-        kurt2 = stats.kurtosis(self.centered_resid)
+        # The skew and kurtosis of the residuals, kept for a summary after
+        # remove_data(), which deletes the residuals
+        def _resid_moments():
+            resid = self.resid
+            centered = self.centered_resid
+            return (
+                stats.skew(resid),
+                stats.kurtosis(resid),
+                stats.skew(centered),
+                stats.kurtosis(centered),
+            )
+
+        skew1, kurt1, skew2, kurt2 = self._summary_cache(
+            "resid_moments", _resid_moments
+        )
 
         diagn_left = [
             ("Skew:", [f"{skew1:12.4f}"]),
@@ -2537,7 +2583,7 @@ class GEEResults(GLMResults):
         """
         Get marginal effects of the fitted model
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            P-values and confidence intervals follow ``use_t`` of the results.
 

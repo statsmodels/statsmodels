@@ -25,7 +25,7 @@ class HolderTuple(Holder):
         need the same limited ``(statistic, pvalue)`` unpacking are frozen
         dataclasses that subclass
         :class:`~statsmodels.stats.base.LimitedIterationMixin`.
-        ``HolderTuple`` will be removed after statsmodels 0.16 is released.
+        ``HolderTuple`` will be removed after statsmodels 0.17 is released.
 
     Parameters
     ----------
@@ -40,7 +40,7 @@ class HolderTuple(Holder):
     def __init__(self, tuple_=None, **kwds):
         warnings.warn(
             "HolderTuple is deprecated and is no longer used internally by "
-            "statsmodels. It will be removed after statsmodels 0.16 is "
+            "statsmodels. It will be removed after statsmodels 0.17 is "
             "released. Use a documented NamedTuple result class instead.",
             FutureWarning,
             stacklevel=2,

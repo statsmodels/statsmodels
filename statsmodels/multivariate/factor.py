@@ -1062,11 +1062,7 @@ class FactorResults:
                     color = "white" if np.abs(val) < threshold else "black"
                     return f"color: {color}"
 
-                try:
-                    sty = loadings_df.style.map(color_white_small)
-                except AttributeError:
-                    # Deprecated in pandas 2.1
-                    sty = loadings_df.style.applymap(color_white_small)
+                sty = loadings_df.style.map(color_white_small)
 
             if highlight_max is True:
 

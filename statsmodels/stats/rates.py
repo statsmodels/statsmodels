@@ -312,6 +312,11 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     sqrt-v is a corrected square root method attributed to vandenbrouke, which
     might also be deleted.
 
+    .. versionchanged:: 0.16.0
+       Array-like inputs are converted to ndarrays for `count`, `exposure`, and
+       `alpha`. Scalar inputs retain scalar results; pandas inputs no longer
+       preserve Series indexes or alignment.
+
     Todo:
 
     - missing dispersion,
@@ -338,6 +343,12 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        https://doi.org/10.1080/03610920802255856.
 
     """
+    count = array_like(count, "count", dtype=None, mindim=0)
+    exposure = array_like(exposure, "exposure", dtype=None, mindim=0)
+    alpha = array_like(alpha, "alpha", dtype=None, mindim=0)
+    count = count.item() if count.ndim == 0 else count
+    exposure = exposure.item() if exposure.ndim == 0 else exposure
+    alpha = alpha.item() if alpha.ndim == 0 else alpha
     if np.any(np.asarray(count) < 0):
         raise ValueError("count must be non-negative")
     if np.any(np.asarray(exposure) <= 0):
@@ -1305,7 +1316,7 @@ def etest_poisson_2indep(
             "l": "larger",
             "s": "smaller",
         },
-        removed_after="0.16",
+        removed_after="0.17",
     )
     y1, n1, y2, n2 = (
         np.asarray(count1),
@@ -1392,9 +1403,7 @@ def etest_poisson_2indep(
         threshold = max(threshold, 100)  # keep at least 100
         y_grid = np.arange(threshold + 1)
     else:
-        y_grid = np.asarray(y_grid)
-        if y_grid.ndim != 1:
-            raise ValueError("y_grid needs to be None or 1-dimensional array")
+        y_grid = array_like(y_grid, "y_grid", dtype=None, mindim=0, shape=(None,))
     pdf1 = stats.poisson.pmf(y_grid, mean1)
     pdf2 = stats.poisson.pmf(y_grid, mean2)
 
@@ -2108,7 +2117,7 @@ def power_poisson_ratio_2indep(
         positive and finite because the test is based on the log of the rate
         ratio.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             The default was changed from 0 to 1. A rate ratio of 0 made
             the power 0, 1 or nan with a divide by zero warning. Values that
@@ -2328,7 +2337,7 @@ def power_equivalence_poisson_2indep(
         Sample size ratio, nobs2 = nobs_ratio * nobs1. All values must be
         positive and finite.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             A nobs_ratio that is not positive and finite raises a
             ``ValueError``. Previously it returned nan or an arbitrary power.
@@ -2363,7 +2372,7 @@ def power_equivalence_poisson_2indep(
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
         The power is changed if ``nobs_ratio`` is not equal to 1. The variances
         of the test statistic used the wrong sample size and, for
@@ -2849,7 +2858,7 @@ def power_negbin_ratio_2indep(
         be positive and finite because the test is based on the log of the
         rate ratio.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             Values that are not positive and finite now raise a
             ``ValueError``. A rate ratio of 0 previously gave a divide by zero
@@ -3002,7 +3011,7 @@ def power_equivalence_neginb_2indep(
         Sample size ratio, nobs2 = nobs_ratio * nobs1. All values must be
         positive and finite.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             A nobs_ratio that is not positive and finite raises a
             ``ValueError``. Previously it returned nan or raised a
@@ -3038,7 +3047,7 @@ def power_equivalence_neginb_2indep(
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
         The power is changed if ``nobs_ratio`` is not equal to 1. The variances
         of the test statistic used the wrong sample size and, for

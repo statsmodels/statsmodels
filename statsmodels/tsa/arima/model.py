@@ -206,8 +206,9 @@ class ARIMA(sarimax.SARIMAX):
             seasonal_order=seasonal_order,
             enforce_stationarity=enforce_stationarity,
             enforce_invertibility=enforce_invertibility,
-            concentrate_scale=concentrate_scale, dates=dates, freq=freq,
-            missing=missing, validate_specification=validate_specification,
+            concentrate_scale=concentrate_scale, trend_offset=trend_offset,
+            dates=dates, freq=freq, missing=missing,
+            validate_specification=validate_specification,
             validate_exog=validate_exog)
         self.trend = trend
 
@@ -235,6 +236,35 @@ class ARIMA(sarimax.SARIMAX):
     def _res_classes(self):
         return {"fit": (ARIMAResults, ARIMAResultsWrapper)}
 
+    def clone(self, endog, exog=None, **kwargs):
+        """
+        Clone the model with new data and optionally a new specification
+
+        Parameters
+        ----------
+        endog : array_like
+            The observed time-series process :math:`y`.
+        exog : array_like, optional
+            Array of exogenous regressors, without the trend terms.
+        **kwargs
+            Keyword arguments to pass to the new model to change the model
+            specification. An ``initialization`` is set on the state space
+            representation of the new model.
+
+        Returns
+        -------
+        ARIMA
+            The new model.
+        """
+        # ARIMA does not accept the state space keyword arguments of SARIMAX,
+        # so an initialization, which append passes when
+        # copy_initialization=True, is set on the new model instead
+        initialization = kwargs.pop("initialization", None)
+        mod = super().clone(endog, exog=exog, **kwargs)
+        if initialization is not None:
+            mod.ssm.initialization = initialization
+        return mod
+
     def fit(self, start_params=None, transformed=True, includes_fixed=False,
             method=None, method_kwargs=None, gls=None, gls_kwargs=None,
             cov_type=None, cov_kwds=None, return_params=False,
@@ -246,7 +276,21 @@ class ARIMA(sarimax.SARIMAX):
         ----------
         start_params : array_like, optional
             Initial guess of the solution for the loglikelihood maximization.
-            If None, the default is given by Model.start_params.
+            If None, the default is given by Model.start_params. Must have one
+            element for each parameter of the model, or for each free
+            parameter if parameters were fixed and `includes_fixed` is False.
+
+            .. versionchanged:: 0.16.0
+
+               A `start_params` with the wrong number of elements raises a
+               ValueError where it previously raised another error.
+
+            .. deprecated:: 0.16.0
+
+               A `start_params` with too many elements, or with a single
+               element for several free parameters, returned a result. This
+               is deprecated and will raise a ValueError after statsmodels
+               0.18 is released.
         transformed : bool, optional
             Whether or not `start_params` is already transformed. Default is
             True.
@@ -315,7 +359,9 @@ class ARIMA(sarimax.SARIMAX):
 
         Returns
         -------
-        ARIMAResults
+        ARIMAResults or ndarray
+            The estimation results, or the array of estimated parameters if
+            `return_params` is True.
 
         Examples
         --------
@@ -376,6 +422,28 @@ class ARIMA(sarimax.SARIMAX):
                     'Starting parameters are not supported with'
                     ' method="innovations_mle" yet. Use method="statespace" to'
                     ' pass `start_params`.')
+
+            # Check the number of starting parameters
+            k_start = np.size(start_params)
+            free_only = self._has_fixed_params and not includes_fixed
+            k_params = len(self.param_names)
+            if free_only:
+                k_params -= len(self._fixed_params)
+            if k_start != k_params:
+                kind = "free parameters" if free_only else "parameters"
+                msg = (f"start_params has {k_start} elements, but the model"
+                       f" has {k_params} {kind}.")
+                # These lengths returned a result in earlier versions
+                broadcast = free_only and k_start == 1
+                extra = not free_only and k_start > k_params
+                if not (broadcast or extra):
+                    raise ValueError(msg)
+                warnings.warn(
+                    f"{msg} This is deprecated and will raise a ValueError"
+                    " after statsmodels 0.18 is released.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
 
             method_kwargs["start_params"] = start_params
             method_kwargs["transformed"] = transformed
@@ -453,12 +521,13 @@ class ARIMA(sarimax.SARIMAX):
                     )
             elif method == "innovations":
                 p, fit_details = innovations(
-                    endog, ma_order=order[2], demean=False, **method_kwargs
+                    endog, ar_order=order[0], ma_order=order[2], demean=False,
+                    **method_kwargs
                     )
                 # innovations computes estimates through the given order, so
                 # we want to take the estimate associated with the given order
                 p = p[-1]
-            elif method == "innovations_mle":
+            else:  # innovations_mle, validated above
                 p, fit_details = innovations_mle(
                     endog,
                     order=order,

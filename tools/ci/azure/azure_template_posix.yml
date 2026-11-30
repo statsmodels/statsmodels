@@ -15,57 +15,45 @@ jobs:
   pool:
     vmImage: ${{ parameters.vmImage }}
   variables:
-    # Slow tests run in only three jobs, the oldest, a middle and the newest
-    # Python and dependency combination. They set PYTEST_PATTERN to select all
-    # tests. Every other job in the pipeline skips the slow tests.
+    # Slow tests run in only two jobs, the oldest and the newest Python and
+    # dependency combination. They set PYTEST_PATTERN to select all tests.
+    # Every other job in the pipeline skips the slow tests.
     PYTEST_PATTERN: 'not slow and not joblib'
   strategy:
     matrix:
       ${{ if eq(parameters.name, 'Linux') }}:
         # Linux carries the Python/dependency compatibility grid. Other
         # platforms keep sentinel jobs for OS-specific coverage.
-        python_310:
+        python_311:
           # Oldest Python and dependencies, runs the full test suite
           PYTEST_PATTERN: '(not slow or slow) and not joblib'
-          python.version: '3.10'
+          python.version: '3.11'
           python.architecture: 'x64'
           USE_MATPLOTLIB: false
           USE_CVXOPT: false
-          SCIPY_VERSION: 1.8.1
-          PANDAS_VERSION: 1.5.3
-          NUMPY_VERSION: 1.23.5
-          CYTHON_VERSION: 3.0.10
-        python_310_legacy_blas:
-          python.version: '3.10'
-          python.architecture: 'x64'
-          use.conda: true
+          SCIPY_VERSION: 1.14.0
+          PANDAS_VERSION: 2.2.3
           NUMPY_VERSION: 2.0.0
-          PANDAS_VERSION: 2.2.2
-          SCIPY_VERSION: 1.13.0
-          CYTHON_VERSION: 3.0.12
-          BLAS: "nomkl blas=*=openblas"
-        python_311_wheel:
-          python.version: '3.11'
-          python.architecture: 'x64'
-          test.install: true
+          CYTHON_VERSION: 3.0.10
+          PATSY_VERSION: 0.5.6
+          FORMULAIC_VERSION: 1.1.0
         python_312_sdist:
+          # Builds and installs an sdist, which also covers building a wheel
+          # and testing the installed package
           python.version: '3.12'
           python.architecture: 'x64'
           test.install: true
           TEST_SDIST: true
         python_313_copy_on_write:
-          # Middle of the supported Python and dependency versions, runs the
-          # full test suite. pandas stays on 2.x, where copy-on-write is
-          # optional, since it is always on in pandas 3.
-          PYTEST_PATTERN: '(not slow or slow) and not joblib'
+          # Middle of the supported Python and dependency versions. pandas
+          # stays on 2.x, where copy-on-write is optional, since it is always
+          # on in pandas 3.
           python.version: '3.13'
           python.architecture: 'x64'
           NUMPY_VERSION: 2.2.6
           PANDAS_VERSION: 2.3.3
           SCIPY_VERSION: 1.15.3
           SM_TEST_COPY_ON_WRITE: 1
-          coverage: true
-          test.x13: true
         python_313_formulaic_no_patsy:
           python.version: '3.13'
           python.architecture: 'x64'
@@ -77,32 +65,27 @@ jobs:
           python.architecture: 'x64'
           pip.pre: true
         python_315_no_formulaic:
-          # Newest Python, runs the full test suite
+          # Newest Python, runs the full test suite. Coverage is measured on
+          # Python 3.14+ only, where it adds little to the run time.
           PYTEST_PATTERN: '(not slow or slow) and not joblib'
           python.version: '3.15'
           python.architecture: 'x64'
           PIP_UNINSTALL: "formulaic"
-        python_314t_parallel:
-          python.version: '3.14'
-          python.architecture: 'x64'
-          python.freethreaded: true
-          parallel: true
-        python_314t_latest:
-          python.version: '3.14'
-          python.architecture: 'x64'
-          python.freethreaded: true
-          PANDAS_VERSION: 3
           coverage: true
-      ${{ if eq(parameters.name, 'macOS') }}:
-        # macOS keeps one editable install on an older Python and one package
-        # install on the newest supported Python.
-        python310_macos_compat:
-          python.version: '3.10'
-          python.architecture: 'x64'
-        python314_macos_latest_install:
+          test.x13: true
+        python_314t_latest:
+          # Free-threaded Python. Before the other tests, a subset runs in
+          # several threads at once by pytest-run-parallel, without joblib.
           python.version: '3.14'
           python.architecture: 'x64'
-          test.install: true
+          python.freethreaded: true
+          coverage: true
+          parallel: true
+      ${{ if eq(parameters.name, 'macOS') }}:
+        # macOS keeps one editable install on the newest supported Python.
+        python314_macos_latest:
+          python.version: '3.14'
+          python.architecture: 'x64'
     maxParallel: 20
 
   steps:
@@ -127,19 +110,6 @@ jobs:
       echo "##vso[task.prependpath]${HOME}/venv-freethreaded/bin"
     displayName: 'Install free-threaded Python $(python.version)'
     condition: eq(variables['python.freethreaded'], 'true')
-
-  - bash: |
-      # Use Miniforge rather than the Miniconda on the hosted image, which
-      # newer images (Ubuntu 26.04) no longer provide.
-      curl -fsSL -o miniforge.sh \
-        "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh"
-      bash miniforge.sh -b -p "${HOME}/miniforge3"
-      rm miniforge.sh
-      "${HOME}/miniforge3/bin/mamba" --version
-      echo "##vso[task.prependpath]${HOME}/miniforge3/bin"
-      echo "##vso[task.prependpath]${HOME}/miniforge3/envs/statsmodels-test/bin"
-    displayName: 'Install Miniforge and add it and the env to PATH'
-    condition: eq(variables['use.conda'], 'true')
 
   - script: |
       source tools/ci/azure/install-posix.sh
@@ -174,12 +144,23 @@ jobs:
     condition: ne(variables['PIP_UNINSTALL'], '')
 
   - script: python -m pip list
-    displayName: 'List Configuration (PyPI)'
-    condition: ne(variables['use.conda'], 'true')
+    displayName: 'List Configuration'
 
-  - script: mamba list -n statsmodels-test
-    displayName: 'List Configuration (conda)'
-    condition: eq(variables['use.conda'], 'true')
+  - script: |
+      echo "Testing in parallel mode"
+      export PYTHON_GIL="0"
+      # joblib creates difficult to debug exceptions during parallel runs, so
+      # it is uninstalled. This runs before the other tests: after them, an
+      # uninstalled joblib could still be imported, without joblib.Parallel,
+      # and the kernel tests failed (build 12113).
+      python -m pip uninstall joblib -y
+      pytest statsmodels/nonparametric/tests/ --skip-slow --parallel-threads 4 --junitxml=junit/parallel/test-results.xml
+      status=$?
+      # The other tests use joblib
+      python -m pip install joblib
+      exit ${status}
+    displayName: 'Run tests (parallel)'
+    condition: eq(variables['parallel'], 'true')
 
   - ${{ if eq(parameters.name, 'macOS') }}:
     - script: python -c "import locale; locale.setlocale(locale.LC_TIME, 'de_DE.UTF-8')"
@@ -196,7 +177,7 @@ jobs:
       exit ${LAST_EXIT_CODE}
       popd
     displayName: 'Run tests (site-packages)'
-    condition: and(eq(variables['test.install'], 'true'), ne(variables['parallel'], 'true'))
+    condition: eq(variables['test.install'], 'true')
 
   - script: |
       echo "Testing editable install"
@@ -206,16 +187,8 @@ jobs:
       echo pytest -m "${PYTEST_PATTERN}" --skip-examples --junitxml=junit/test-results.xml -n auto --dist loadscope --durations=25 ${COVERAGE_OPTS} statsmodels
       pytest -m "${PYTEST_PATTERN}" --skip-examples --junitxml=junit/test-results.xml -n auto --dist loadscope --durations=25 ${COVERAGE_OPTS} statsmodels
     displayName: 'Run tests (editable)'
-    condition: and(ne(variables['test.install'], 'true'), ne(variables['pip.pre'], 'true'), ne(variables['parallel'], 'true'))
-
-  - script: |
-      echo "Testing in parallel mode"
-      export PYTHON_GIL="0"
-      # joblib creates difficult to debug exceptions during parallel runs
-      python -m pip uninstall joblib -y
-      pytest statsmodels/nonparametric/tests/ --skip-slow --parallel-threads 4 --junitxml=junit/test-results.xml
-    displayName: 'Run tests (parallel)'
-    condition: eq(variables['parallel'], 'true')
+    # Runs after a failed parallel check too, but not after a cancel
+    condition: and(succeededOrFailed(), or(succeeded(), eq(variables['parallel'], 'true')), ne(variables['test.install'], 'true'), ne(variables['pip.pre'], 'true'))
 
   - script: |
       echo "Testing pip-pre"

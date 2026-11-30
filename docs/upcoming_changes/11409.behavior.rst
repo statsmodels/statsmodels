@@ -1,0 +1,3 @@
+- :func:`~statsmodels.robust.scale.scale_trimmed` with ``nobs * alpha < 1``
+  trims no observation and returns the scale of the full sample. The trimmed
+  sample was empty and the scale was 0. :pr:`11409`

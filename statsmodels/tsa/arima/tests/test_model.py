@@ -18,15 +18,18 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy.linalg import toeplitz
 
 from statsmodels.datasets import macrodata
 from statsmodels.iolib.summary import Summary
+from statsmodels.regression.linear_model import GLS
 from statsmodels.tsa.arima.estimators.burg import burg
 from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
 from statsmodels.tsa.arima.estimators.innovations import innovations, innovations_mle
 from statsmodels.tsa.arima.estimators.statespace import statespace
 from statsmodels.tsa.arima.estimators.yule_walker import yule_walker
 from statsmodels.tsa.arima.model import ARIMA
+from statsmodels.tsa.arima_process import arma_acovf, arma_generate_sample
 
 dta = macrodata.load_pandas().data
 dta.index = pd.date_range(start="1959-01-01", end="2009-07-01", freq="QS")
@@ -149,6 +152,153 @@ def test_innovations():
     mod = ARIMA(endog, order=(0, 0, 2), trend="n")
     res = mod.fit(method="innovations")
     assert_allclose(res.params, desired_p[-1].params)
+
+
+def test_innovations_trend_n_not_demeaned():
+    # gh-11234: without a trend the series is used as given, not demeaned. For
+    # an MA(1), the innovations estimates are theta = gamma(1) / gamma(0) and
+    # sigma2 = gamma(0) * (1 - theta**2) with gamma(h) = sum_t x_t x_{t+h} / n
+    x = dta["infl"].to_numpy()
+    gamma0 = x @ x / len(x)
+    gamma1 = x[1:] @ x[:-1] / len(x)
+    theta = gamma1 / gamma0
+
+    res = ARIMA(x, order=(0, 0, 1), trend="n").fit(method="innovations")
+
+    assert_allclose(res.params, [theta, gamma0 * (1 - theta**2)])
+
+
+def test_innovations_arma():
+    # Test for basic use of innovations estimation with AR terms
+    endog = dta["infl"].diff().iloc[1:101]
+
+    # ARMA(1, 1), no trend (since trend would imply GLS estimation)
+    desired_p = innovations(endog, ar_order=1, ma_order=1, demean=False).parameters
+    mod = ARIMA(endog, order=(1, 0, 1), trend="n")
+    res = mod.fit(method="innovations")
+    assert_allclose(res.params, desired_p[-1].params)
+
+    # The recursion level is passed through method_kwargs
+    desired_p = innovations(
+        endog, ar_order=1, ma_order=1, demean=False, m=10
+    ).parameters
+    res = mod.fit(method="innovations", method_kwargs={"m": 10})
+    assert_allclose(res.params, desired_p[-1].params)
+
+    # Estimates that imply a non-stationary, non-invertible process are only
+    # accepted without enforce_stationarity and enforce_invertibility
+    endog = dta["infl"].iloc[:50]
+    mod = ARIMA(endog, order=(1, 0, 1), trend="n")
+    with pytest.raises(ValueError, match="Non-stationary autoregressive"):
+        mod.fit(method="innovations")
+    desired_p = innovations(endog, ar_order=1, ma_order=1, demean=False).parameters
+    mod = ARIMA(
+        endog,
+        order=(1, 0, 1),
+        trend="n",
+        enforce_stationarity=False,
+        enforce_invertibility=False,
+    )
+    res = mod.fit(method="innovations")
+    assert_allclose(res.params, desired_p[-1].params)
+
+
+# (order, number of exog columns, trend, seed, m). The seeds are such that the
+# preliminary estimates are stationary and invertible, so that the default
+# enforce_stationarity and enforce_invertibility of ARIMA.fit accept them. A
+# value of m is passed through method_kwargs, None leaves the default.
+INNOVATIONS_ARMA_PATHS = {
+    "trend_c": ((1, 0, 1), 0, None, 0, None),
+    "trend_c_exog_ar2": ((2, 0, 1), 1, None, 0, None),
+    "exog_trend_n_m30": ((1, 0, 1), 2, "n", 0, 30),
+    "d1": ((1, 1, 1), 0, None, 0, None),
+    "d1_m30": ((1, 1, 1), 0, None, 0, 30),
+    "d1_exog": ((1, 1, 1), 2, None, 0, None),
+}
+
+
+@pytest.mark.parametrize(
+    "order, k_exog, trend, seed, m",
+    INNOVATIONS_ARMA_PATHS.values(),
+    ids=INNOVATIONS_ARMA_PATHS.keys(),
+)
+def test_innovations_arma_trend_diff_exog(order, k_exog, trend, seed, m):
+    # ARIMA.fit(method="innovations") with AR terms for the default constant,
+    # for integration and for exog. The ARMA estimates are those of
+    # innovations() on the data that the model hands to it, and the regression
+    # coefficients are the GLS estimates for the ARMA covariance matrix of the
+    # estimated parameters.
+    p, d, q = order
+    nobs = 200
+    ar = [0.6] if p == 1 else [0.7, -0.3]
+    ma = [0.3]
+    rng = np.random.default_rng(seed)
+    e = arma_generate_sample(
+        np.r_[1, -np.array(ar)], np.r_[1, ma], nobs, distrvs=rng.standard_normal
+    )
+    z = rng.standard_normal((nobs, k_exog))
+    w = z @ np.array([1.5, -0.7])[:k_exog] + e
+    # dep and reg are the data of the ARMA model with regression: what the
+    # model hands to the estimator after the differencing
+    if d == 0:
+        endog, exog = 2.0 + w, z
+        has_const = trend != "n"
+        dep = endog
+        reg = np.c_[np.ones(nobs), z] if has_const else z
+        names = ["const"] if has_const else []
+    else:
+        endog, exog = np.cumsum(w), np.cumsum(z, axis=0)
+        dep, reg = w[1:], z[1:]
+        names = []
+    names += [f"x{i + 1}" for i in range(k_exog)]
+    k_reg = len(names)
+    names += [f"ar.L{i + 1}" for i in range(p)] + ["ma.L1", "sigma2"]
+
+    mod = ARIMA(endog, order=order, exog=exog if k_exog else None, trend=trend)
+    assert mod.param_names == names
+    method_kwargs = None if m is None else {"m": m}
+    if d > 0:
+        with pytest.warns(UserWarning, match="differenced"):
+            res = mod.fit(method="innovations", method_kwargs=method_kwargs)
+    else:
+        res = mod.fit(method="innovations", method_kwargs=method_kwargs)
+    assert res.params.shape == (len(names),)
+    arma_params = res.params[k_reg:]
+    # The order of the parameters, independent of innovations(): the estimates
+    # are preliminary but within 0.13 of the true values for these seeds, while
+    # the AR and MA values differ by at least 0.3, so atol=0.2 separates them
+    assert_allclose(arma_params[:-1], ar + ma, atol=0.2)
+
+    if k_reg == 0:
+        # Differenced by the model, no regression part
+        desired = innovations(
+            np.diff(endog), ar_order=p, ma_order=q, demean=False, m=m
+        ).parameters[-1]
+        assert_allclose(arma_params, desired.params, rtol=1e-12)
+        return
+
+    # The last iteration of feasible GLS applies innovations() to the residuals
+    # of the regression of the previous iteration, so the match is exact up to
+    # rounding
+    previous = res.fit_details.params[-2].exog_params
+    desired = innovations(
+        dep - reg @ previous, ar_order=p, ma_order=q, demean=False, m=m
+    ).parameters[-1]
+    assert_allclose(arma_params, desired.params, rtol=1e-10)
+    # The iterations stop when the regression coefficients change by less than
+    # 1e-8, which bounds the difference to the estimates from the final residuals
+    desired = innovations(
+        dep - reg @ res.params[:k_reg], ar_order=p, ma_order=q, demean=False, m=m
+    ).parameters[-1]
+    assert_allclose(arma_params, desired.params, rtol=1e-6)
+
+    # GLS with the covariance matrix of the ARMA process, which does not depend
+    # on the scale. rtol allows for the conditioning of the Toeplitz matrix.
+    acov = arma_acovf(
+        np.r_[1, -arma_params[:p]], np.r_[1, arma_params[p:-1]], len(dep), sigma2=1
+    )
+    desired = GLS(dep, reg, sigma=toeplitz(acov)).fit()
+    assert_allclose(res.params[:k_reg], desired.params, rtol=1e-8)
 
 
 def test_innovations_mle():
@@ -402,6 +552,73 @@ def test_extend_with_exog_constant_over_window():
     assert_allclose(res_e.llf_obs, res2.llf_obs[50:])
 
 
+@pytest.mark.parametrize(
+    "order, trend", [((1, 0, 0), "ct"), ((1, 1, 0), "t"), ((1, 0, 0), [0, 1, 0, 1])]
+)
+@pytest.mark.parametrize("trend_offset", [1, 0, 50])
+@pytest.mark.parametrize("use_exog", [False, True])
+def test_extend_append_apply_with_time_trend(order, trend, trend_offset, use_exog):
+    # ARIMA keeps its trend_offset, so the time trend of forecasts and of
+    # extended results continues from the end of the sample. Before,
+    # trend_offset was not stored on the model, so the trend restarted at 1
+    # in every out-of-sample period.
+    endog = dta["infl"].iloc[:100].values + 0.1 * np.arange(100)
+    exog = np.cos(np.arange(100.0)) if use_exog else None
+
+    def model(start, end, offset=trend_offset):
+        return ARIMA(
+            endog[start:end],
+            exog=None if exog is None else exog[start:end],
+            order=order,
+            trend=trend,
+            trend_offset=offset,
+        )
+
+    params = model(0, 100).start_params
+    res_full = model(0, 100).filter(params)
+    res = model(0, 50).filter(params)
+    assert_equal(res.model.trend_offset, trend_offset)
+
+    res_ext = res.extend(
+        endog[50:70], exog=None if exog is None else exog[50:70]
+    ).extend(endog[70:], exog=None if exog is None else exog[70:])
+    assert_equal(res_ext.model.trend_offset, trend_offset + 70)
+    assert_allclose(res_ext.llf_obs, res_full.llf_obs[70:])
+
+    res_app = res.append(endog[50:], exog=None if exog is None else exog[50:])
+    assert_allclose(res_app.llf, res_full.llf)
+
+    fcast_exog = np.ones(5) if use_exog else None
+    desired = res_full.get_forecast(5, exog=fcast_exog)
+    for actual in [
+        res_ext.get_forecast(5, exog=fcast_exog),
+        res_app.get_forecast(5, exog=fcast_exog),
+    ]:
+        assert_allclose(actual.predicted_mean, desired.predicted_mean)
+        assert_allclose(actual.conf_int(), desired.conf_int())
+
+    # apply uses the same trend_offset on the new data
+    res_apply = res.apply(endog[50:], exog=None if exog is None else exog[50:])
+    res_new = model(50, 100).filter(params)
+    assert_allclose(res_apply.llf, res_new.llf)
+    assert_allclose(
+        res_apply.forecast(5, exog=fcast_exog), res_new.forecast(5, exog=fcast_exog)
+    )
+
+
+def test_forecast_with_trend_offset():
+    # With trend_offset=0 the time trend is 0, ..., nobs - 1 in the sample, so
+    # the one-step forecast of a regression on a linear trend with AR(1)
+    # errors is c + b * nobs + phi * (y[-1] - c - b * (nobs - 1))
+    endog = 10 + 0.5 * np.arange(100.0) + np.sin(np.arange(100.0))
+    c, b, phi = 10.0, 0.5, 0.5
+    mod = ARIMA(endog, order=(1, 0, 0), trend="ct", trend_offset=0)
+    res = mod.filter([c, b, phi, 1.0])
+
+    desired = c + b * 100 + phi * (endog[-1] - c - b * 99)
+    assert_allclose(res.forecast(1), desired)
+
+
 def test_cov_type_none():
     endog = dta["infl"].iloc[:100].values
     mod = ARIMA(endog[:50], trend="c")
@@ -543,3 +760,423 @@ def test_summary_after_remove_data():
     assert isinstance(res.summary(), Summary)
     res.remove_data()
     assert isinstance(res.summary(), Summary)
+
+
+def _contract_arima_data(n=120):
+    rng = np.random.default_rng(20261125)
+    e = rng.standard_normal(n)
+    y = np.zeros(n)
+    for t in range(2, n):
+        y[t] = 0.5 * y[t - 1] - 0.2 * y[t - 2] + e[t]
+    return 10 + y, rng.standard_normal((n, 2))
+
+
+def _yule_walker_by_hand(x, order):
+    # Yule-Walker equations with the (biased) autocovariances of x, which is
+    # not demeaned
+    n = x.shape[0]
+    r = np.array([x[k:] @ x[: n - k] / n for k in range(order + 1)])
+    toeplitz = np.array([[r[abs(i - j)] for j in range(order)] for i in range(order)])
+    phi = np.linalg.solve(toeplitz, r[1:])
+    return np.r_[phi, r[0] - phi @ r[1:]]
+
+
+def test_arima_integrated_non_statespace_method():
+    # Methods that cannot handle integration are applied to the differenced
+    # endog
+    y, _ = _contract_arima_data()
+    y = np.cumsum(y)
+    mod = ARIMA(y, order=(2, 1, 0))
+    with pytest.warns(UserWarning, match="has been differenced"):
+        res = mod.fit(method="yule_walker")
+    assert_allclose(res.params, _yule_walker_by_hand(np.diff(y), 2), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "order, seasonal_order",
+    [((1, 1, 0), (0, 0, 0, 0)), ((1, 0, 0), (1, 1, 0, 4)), ((1, 1, 0), (0, 1, 0, 4))],
+)
+def test_arima_integrated_innovations_mle(order, seasonal_order):
+    # innovations_mle, the only one of these methods that is given the whole
+    # order, receives the differenced endog and the orders without the
+    # differencing, so the result equals the estimator applied to the
+    # differenced series with d = D = 0
+    from statsmodels.tsa.statespace.tools import diff
+
+    y, _ = _contract_arima_data()
+    y = np.cumsum(y)
+    mod = ARIMA(y, order=order, seasonal_order=seasonal_order)
+    with pytest.warns(UserWarning, match="has been differenced"):
+        res = mod.fit(method="innovations_mle")
+    p, d, q = order
+    sp, sd, sq, s = seasonal_order
+    dy = diff(y, k_diff=d, k_seasonal_diff=sd, seasonal_periods=s)
+    expected, _ = innovations_mle(
+        dy, order=(p, 0, q), seasonal_order=(sp, 0, sq, s), demean=False
+    )
+    # Both are the results of an optimizer, on objectives that agree up to
+    # rounding. Where it stops depends on the platform (up to 4.9e-6 relative
+    # on macOS), while differencing the wrong number of times changes the
+    # estimates completely.
+    assert_allclose(res.params, expected.params, rtol=1e-4)
+
+
+def test_arima_return_params_non_statespace_method():
+    y, _ = _contract_arima_data()
+    params = ARIMA(y, order=(2, 0, 0), trend="n").fit(
+        method="yule_walker", return_params=True
+    )
+    assert isinstance(params, np.ndarray)
+    assert_allclose(params, _yule_walker_by_hand(y, 2), rtol=1e-10)
+
+
+def test_arima_return_params_statespace():
+    y, x = _contract_arima_data()
+    mod = ARIMA(y, x, order=(1, 0, 0))
+    params = mod.fit(return_params=True)
+    assert isinstance(params, np.ndarray)
+    assert_allclose(params, mod.fit().params, rtol=1e-12)
+
+
+def test_arima_low_memory_non_statespace_method():
+    # The results are filtered with memory conservation, which is reset
+    # afterwards
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+    y, _ = _contract_arima_data()
+    mod = ARIMA(y, order=(2, 0, 0), trend="n")
+    conserve_memory = mod.ssm.conserve_memory
+    res = mod.fit(method="yule_walker", low_memory=True)
+    assert mod.ssm.conserve_memory == conserve_memory
+    assert res.filter_results.conserve_memory != conserve_memory
+    assert res.smoothed_state is None
+    params = _yule_walker_by_hand(y, 2)
+    assert_allclose(res.params, params, rtol=1e-10)
+    # The loglikelihood is that of the state space model at these parameters
+    expected = SARIMAX(y, order=(2, 0, 0)).loglike(params)
+    assert_allclose(res.llf, expected, rtol=1e-10)
+    full = mod.fit(method="yule_walker")
+    assert full.smoothed_state is not None
+    assert_allclose(res.forecast(3), full.forecast(3), rtol=1e-10)
+
+
+def test_arima_gls_kwargs():
+    # gls_kwargs are passed to the GLS estimator
+    from statsmodels.tools.sm_exceptions import ConvergenceWarning
+    from statsmodels.tsa.arima.estimators.gls import gls
+
+    y, x = _contract_arima_data()
+    mod = ARIMA(y, x, order=(1, 0, 0), trend="n")
+    with pytest.warns(ConvergenceWarning, match="failed to converge in 1"):
+        res = mod.fit(method="yule_walker", gls=True, gls_kwargs={"max_iter": 1})
+    with pytest.warns(ConvergenceWarning, match="failed to converge in 1"):
+        expected = gls(
+            y,
+            x,
+            order=(1, 0, 0),
+            include_constant=False,
+            arma_estimator="yule_walker",
+            max_iter=1,
+        )
+    assert res.fit_details.iterations == 1
+    assert_allclose(res.params, expected.parameters.params, rtol=1e-10)
+    converged = mod.fit(method="yule_walker", gls=True)
+    assert converged.fit_details.iterations > 1
+
+
+def test_arima_impulse_responses_kwargs():
+    # anchor and exog are passed on through kwargs. The impulse responses of
+    # an AR(1) are phi ** h, whatever the anchor
+    y, x = _contract_arima_data()
+    res = ARIMA(y, x, order=(1, 0, 0)).fit()
+    phi = res.params[res.model.param_names.index("ar.L1")]
+    expected = phi ** np.arange(4)
+    for anchor in ("start", "end", 10):
+        irf = res.impulse_responses(3, anchor=anchor, exog=x[-3:])
+        assert_allclose(irf, expected, rtol=1e-10)
+
+
+def _contract_arima_endog_forms(y):
+    from statsmodels.tsa.tests._contract import series_forms
+
+    forms = dict(series_forms(y))
+    forms["period"] = pd.Series(
+        y, index=pd.period_range("2000-01", periods=y.shape[0], freq="M")
+    )
+    forms["range"] = pd.Series(y, index=pd.RangeIndex(y.shape[0]))
+    return forms
+
+
+@pytest.mark.parametrize(
+    "form", ["list", "tuple", "series", "column", "dataframe", "period", "range"]
+)
+def test_arima_endog_input_forms(form):
+    # endog is documented as array_like: every form of a 1-D series gives the
+    # estimates of the ndarray, and pandas input gives pandas forecasts that
+    # continue the index
+    y, _ = _contract_arima_data()
+    endog = _contract_arima_endog_forms(y)[form]
+    res = ARIMA(endog, order=(2, 0, 0), trend="n").fit(method="yule_walker")
+    params = _yule_walker_by_hand(y, 2)
+    assert_allclose(np.asarray(res.params), params, rtol=1e-10)
+    fcast = res.forecast(2)
+    assert_allclose(
+        np.asarray(fcast)[0], params[0] * y[-1] + params[1] * y[-2], rtol=1e-10
+    )
+    if not isinstance(endog, (pd.Series, pd.DataFrame)):
+        assert isinstance(fcast, np.ndarray)
+    elif isinstance(endog.index, pd.RangeIndex):
+        assert list(fcast.index) == [120, 121]
+    elif isinstance(endog.index, pd.PeriodIndex):
+        expected = pd.period_range("2010-01", periods=2, freq="M")
+        assert list(fcast.index) == list(expected)
+    else:
+        expected = pd.date_range("2010-01-01", periods=2, freq="MS")
+        assert list(fcast.index) == list(expected)
+
+
+def test_arima_endog_integer():
+    # Integer endog gives the result of the same values as floats
+    y, _ = _contract_arima_data()
+    y_int = np.round(4 * y).astype(np.int64)
+    res = ARIMA(y_int, order=(2, 0, 0), trend="n").fit(method="yule_walker")
+    assert_allclose(res.params, _yule_walker_by_hand(y_int.astype(float), 2), rtol=1e-10)
+
+
+@pytest.mark.parametrize("form", ["list", "dataframe", "1d"])
+def test_arima_exog_input_forms(form):
+    # exog is documented as array_like. Compare the likelihood at fixed
+    # parameters with that of the ndarray
+    y, x = _contract_arima_data()
+    if form == "1d":
+        x = x[:, :1]
+    if form == "list":
+        exog = x.tolist()
+    elif form == "dataframe":
+        exog = pd.DataFrame(x, columns=["a", "b"])
+    else:
+        exog = x[:, 0]
+    mod = ARIMA(y, exog, order=(1, 0, 0), trend="n")
+    expected = ARIMA(y, x, order=(1, 0, 0), trend="n")
+    params = np.r_[np.linspace(0.5, -0.5, x.shape[1]), 0.6, 1.2]
+    assert_allclose(mod.loglike(params), expected.loglike(params), rtol=1e-12)
+    if form == "dataframe":
+        assert mod.exog_names == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    "order", [(2, 0, 0), [2, 0, 0], np.array([2, 0, 0]), ([1, 2], 0, 0)], ids=str
+)
+def test_arima_order_forms(order):
+    # order is documented as a tuple; lists, arrays and lists of lags work too
+    y, _ = _contract_arima_data()
+    res = ARIMA(y, order=order, trend="n").fit(method="yule_walker")
+    assert_allclose(res.params, _yule_walker_by_hand(y, 2), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "trend, n_trend",
+    [("n", 0), ("c", 1), ("t", 1), ("ct", 2), ("ctt", 3), ([1, 0, 1], 2)],
+    ids=str,
+)
+def test_arima_trend_values(trend, n_trend):
+    # The trend is part of exog: the polynomial in t = 1, 2, ..., nobs
+    y, _ = _contract_arima_data()
+    mod = ARIMA(y, order=(1, 0, 0), trend=trend)
+    assert mod.k_trend == n_trend
+    powers = {"n": [], "c": [0], "t": [1], "ct": [0, 1], "ctt": [0, 1, 2]}
+    powers = powers.get(trend, [0, 2]) if isinstance(trend, str) else [0, 2]
+    t = np.arange(1.0, 121.0)
+    expected = np.column_stack([t**p for p in powers]) if powers else None
+    if expected is None:
+        assert mod.exog is None
+    else:
+        assert_allclose(mod.exog, expected, rtol=1e-12)
+
+
+def test_arima_invalid_trend():
+    y, _ = _contract_arima_data()
+    with pytest.raises(ValueError, match="Valid trend inputs are"):
+        ARIMA(y, order=(1, 0, 0), trend="x")
+    with pytest.raises(ValueError, match="trend terms of lower order than"):
+        ARIMA(y, order=(1, 1, 0), trend="c")
+
+
+def test_arima_missing_values():
+    # missing="raise" raises if endog contains NaNs
+    from statsmodels.tools.sm_exceptions import MissingDataError
+
+    y, _ = _contract_arima_data()
+    y_nan = y.copy()
+    y_nan[5] = np.nan
+    with pytest.raises(MissingDataError):
+        ARIMA(y_nan, order=(1, 0, 0), missing="raise")
+    with pytest.raises(ValueError, match="missing must be one of"):
+        ARIMA(y_nan, order=(1, 0, 0), missing="x")
+
+
+def _start_params_model(fixed):
+    import contextlib
+
+    rng = np.random.default_rng(20261135)
+    e = rng.standard_normal(100)
+    y = np.empty(100)
+    y[0] = e[0]
+    for t in range(1, 100):
+        y[t] = 0.5 * y[t - 1] + e[t]
+    mod = ARIMA(10 + y, order=(1, 0, 0))
+    if fixed:
+        return mod, mod.fix_params({"const": 10.0})
+    return mod, contextlib.nullcontext()
+
+
+@pytest.mark.parametrize(
+    "fixed, includes_fixed, start_params",
+    [
+        (False, False, [0.5]),
+        (False, False, [10.0, 0.5]),
+        (False, True, [10.0, 0.5]),
+        (True, True, [10.0, 0.5]),
+        (True, False, []),
+        (True, False, [0.5, 1.0, 1.0]),
+        (True, False, [10.0, 0.5, 1.0, 1.0]),
+    ],
+)
+def test_fit_start_params_wrong_length(fixed, includes_fixed, start_params):
+    # These lengths raised an IndexError or a ValueError from numpy, or
+    # are too long for the free parameters
+    mod, fix = _start_params_model(fixed)
+    n_params = 2 if fixed and not includes_fixed else 3
+    msg = f"start_params has {len(start_params)} elements, but the model has"
+    with fix, pytest.raises(ValueError, match=f"{msg} {n_params} "):
+        mod.fit(start_params=start_params, includes_fixed=includes_fixed)
+
+
+@pytest.mark.parametrize("includes_fixed", [False, True])
+def test_fit_start_params_too_long_deprecated(includes_fixed):
+    # Extra elements returned a result with as many parameters as elements.
+    # They are deprecated and the result is unchanged
+    from statsmodels.tsa.statespace import sarimax
+
+    mod, _ = _start_params_model(False)
+    start_params = [10.0, 0.5, 1.0, 9.0, 9.0]
+    with pytest.warns(FutureWarning, match="start_params has 5 elements, but"):
+        res = mod.fit(start_params=start_params, includes_fixed=includes_fixed)
+    expected = sarimax.SARIMAX.fit(
+        mod, start_params=start_params, includes_fixed=includes_fixed, disp=0
+    )
+    assert res.params.shape == (5,)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "includes_fixed, start_params, expected_start",
+    [(True, [10.0, 0.5, 1.0, 9.0], [10.0, 0.5, 1.0]), (False, [0.5], [0.5, 0.5])],
+)
+def test_fit_start_params_fixed_deprecated(includes_fixed, start_params, expected_start):
+    # With fixed parameters, extra elements were ignored and a single
+    # element was used for every free parameter
+    mod, fix = _start_params_model(True)
+    with fix:
+        with pytest.warns(FutureWarning, match="This is deprecated and will raise"):
+            res = mod.fit(start_params=start_params, includes_fixed=includes_fixed)
+        expected = mod.fit(start_params=expected_start, includes_fixed=includes_fixed)
+    assert res.params.shape == (3,)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "fixed, includes_fixed, start_params",
+    [
+        (False, False, [10.0, 0.5, 1.0]),
+        (False, True, [10.0, 0.5, 1.0]),
+        (True, False, [0.5, 1.0]),
+        (True, True, [10.0, 0.5, 1.0]),
+    ],
+)
+def test_fit_start_params_right_length(fixed, includes_fixed, start_params):
+    # The right number of elements does not warn
+    import warnings
+
+    mod, fix = _start_params_model(fixed)
+    with fix, warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = mod.fit(start_params=start_params, includes_fixed=includes_fixed)
+    assert res.params.shape == (3,)
+
+
+def _arma11_data(nobs, integrated=False):
+    rng = np.random.default_rng(20261121)
+    eps = rng.standard_normal(nobs)
+    exog = rng.standard_normal(nobs)
+    endog = np.zeros(nobs)
+    for t in range(1, nobs):
+        endog[t] = 0.6 * endog[t - 1] + eps[t] + 0.3 * eps[t - 1]
+    if integrated:
+        endog = np.cumsum(endog)
+    return endog, exog
+
+
+@pytest.mark.parametrize("copy_initialization", [False, True])
+@pytest.mark.parametrize("use_exog", [False, True])
+def test_append_copy_initialization(copy_initialization, use_exog):
+    # append(copy_initialization=True) raised a TypeError since ARIMA does
+    # not accept the initialization keyword argument that append passes to
+    # clone. ARIMA without a trend is SARIMAX with the same order and exog,
+    # so SARIMAX's append with the same option is the reference. The
+    # original models have a known initialization that differs from the
+    # default, so copying it changes the results.
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+    endog, exog = _arma11_data(120)
+    exog_kwargs = {"exog": exog[:100]} if use_exog else {}
+    mod = ARIMA(endog[:100], order=(1, 0, 1), trend="n", **exog_kwargs)
+    ref_mod = SARIMAX(endog[:100], order=(1, 0, 1), **exog_kwargs)
+    initial_state = np.array([2.0, -1.0])
+    initial_state_cov = np.diag([0.5, 0.1])
+    for model in (mod, ref_mod):
+        model.ssm.initialize_known(initial_state, initial_state_cov)
+    params = [0.6, 0.3, 1.0]
+    if use_exog:
+        params = [0.5] + params
+    res = mod.smooth(params)
+    ref = ref_mod.smooth(params)
+
+    exog_kwargs = {"exog": exog[100:]} if use_exog else {}
+    res = res.append(
+        endog[100:], copy_initialization=copy_initialization, **exog_kwargs
+    )
+    ref = ref.append(
+        endog[100:], copy_initialization=copy_initialization, **exog_kwargs
+    )
+    assert_allclose(res.llf, ref.llf, rtol=1e-10)
+    assert_allclose(res.smoothed_state, ref.smoothed_state, rtol=1e-10)
+    if copy_initialization:
+        assert_allclose(res.filter_results.initial_state, initial_state)
+        assert_allclose(res.filter_results.initial_state_cov, initial_state_cov)
+    else:
+        # The default initialization is the stationary one
+        assert res.model.ssm.initialization.initialization_type == "stationary"
+
+
+def test_append_copy_initialization_integrated():
+    # With integration, the default initialization is approximate diffuse,
+    # and the loglikelihood excludes the first observation. The new model
+    # keeps the copied initialization and this burn-in, as apply does.
+    # SARIMAX's append drops the burn-in when it copies the initialization,
+    # so it is given explicitly to the reference.
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+    endog, _ = _arma11_data(120, integrated=True)
+    params = [0.6, 0.3, 1.0]
+    res = ARIMA(endog[:100], order=(1, 1, 1)).smooth(params)
+    ref = SARIMAX(endog[:100], order=(1, 1, 1)).smooth(params)
+    assert res.loglikelihood_burn == 1
+    res = res.append(endog[100:], copy_initialization=True)
+    expected = ref.apply(endog, copy_initialization=True)
+    assert res.loglikelihood_burn == 1
+    assert_allclose(res.llf, expected.llf, rtol=1e-10)
+    assert_allclose(res.smoothed_state, expected.smoothed_state, rtol=1e-10)
+    expected = ref.append(endog[100:], copy_initialization=True, loglikelihood_burn=1)
+    assert_allclose(res.llf, expected.llf, rtol=1e-10)

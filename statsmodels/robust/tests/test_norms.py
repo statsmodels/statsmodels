@@ -437,7 +437,6 @@ def test_hampel_inf_constants(a, b, c):
         [],
         # arrays do not work in the methods of the norm, a scalar is required
         np.array([2.0]),
-        np.array(2.0),
         [2.0, 2.0, 2.0, 2.0],
         np.ones(4),
     ],
@@ -447,6 +446,18 @@ def test_hampel_scalar_required(pos, value):
     constants[pos] = value
     with pytest.raises(TypeError, match=f"{pos} must be float_like"):
         norms.Hampel(**constants)
+
+
+@pytest.mark.parametrize("pos", ["a", "b", "c"])
+def test_hampel_zero_dim_constant(pos):
+    # a 0-d array is the scalar it holds, as in float_like
+    constants = dict(a=2.0, b=4.0, c=8.0)
+    ref = norms.Hampel(**constants)
+    constants[pos] = np.array(constants[pos])
+    norm = norms.Hampel(**constants)
+    z = np.linspace(-10, 10, 41)
+    for method in ("rho", "psi", "weights", "psi_deriv"):
+        assert_allclose(getattr(norm, method)(z), getattr(ref, method)(z), rtol=1e-15)
 
 
 @pytest.mark.parametrize("inplace", [False, True])
@@ -483,3 +494,56 @@ def test_hampel_set_tuning_param_wrong_type(c, inplace):
 def test_hampel_set_tuning_param_inf():
     norm = norms.Hampel()._set_tuning_param(np.inf, inplace=True)
     assert (norm.a, norm.b, norm.c) == (np.inf, np.inf, np.inf)
+
+
+@pytest.mark.parametrize("keepdims", [False, True])
+@pytest.mark.parametrize("axis", [0, 1, 2, -1, -2, -3])
+def test_estimate_location_axis(axis, keepdims):
+    # An axis other than 0 used to raise a broadcast error
+    x = np.random.default_rng(4410).standard_normal((9, 11, 13)) * 2 + 5
+    center = np.median(x, axis=axis, keepdims=True)
+    scale = np.median(np.abs(x - center), axis=axis) / 0.6745
+    norm = norms.HuberT()
+    mu = norms.estimate_location(
+        x,
+        np.expand_dims(scale, axis) if keepdims else scale,
+        norm=norm,
+        axis=axis,
+        maxiter=500,
+        tol=1e-12,
+    )
+    assert mu.shape == scale.shape
+    # mu solves the estimating equation along axis; the terms are O(1) and
+    # sum to zero at the solution, so the check needs an atol
+    z = (x - np.expand_dims(mu, axis)) / np.expand_dims(scale, axis)
+    assert_allclose(np.sum(norm.psi(z), axis=axis), 0, atol=1e-8)
+    # and each slice along axis gives the same location on its own
+    xm = np.moveaxis(x, axis, -1).reshape(-1, x.shape[axis])
+    expected = [
+        norms.estimate_location(v, sv, norm=norm, maxiter=500, tol=1e-12)
+        for v, sv in zip(xm, scale.ravel(), strict=True)
+    ]
+    assert_allclose(mu, np.reshape(expected, scale.shape), rtol=1e-10)
+
+
+def test_estimate_location_square_axis1():
+    # With a square array the location of the reduced shape used to
+    # broadcast along the last axis and gave a wrong location
+    rng = np.random.default_rng(4411)
+    x = rng.standard_normal((6, 6)) * np.arange(1.0, 7.0)[:, None] + 5
+    initial = np.median(x, axis=1)
+    mu = norms.estimate_location(
+        x, 1.0, axis=1, initial=initial, maxiter=500, tol=1e-12
+    )
+    expected = [
+        norms.estimate_location(row, 1.0, maxiter=500, tol=1e-12) for row in x
+    ]
+    assert_allclose(mu, expected, rtol=1e-10)
+
+
+def test_estimate_location_axis_none():
+    x = np.random.default_rng(4412).standard_normal((5, 4)) + 2
+    mu = norms.estimate_location(x, 1.5, axis=None, maxiter=500, tol=1e-12)
+    assert np.ndim(mu) == 0
+    expected = norms.estimate_location(x.ravel(), 1.5, maxiter=500, tol=1e-12)
+    assert_allclose(mu, expected, rtol=1e-12)

@@ -1,6 +1,8 @@
 # ### Convenience Functions to be moved to kerneltools ####
 import numpy as np
 
+from statsmodels.tools.validation import array_like
+
 
 def forrt(X, m=None):
     """
@@ -111,13 +113,27 @@ def kdesum(x, axis=0):
     ----------
     x : array_like
         The data for which pairwise differences are summed.
-    axis : int, optional
-        The axis along which the differences ``x[i] - x`` are summed.
+    axis : int or None, optional
+        The axis along which the differences ``x[i] - x`` are summed. If
+        None, the differences to all elements of `x` are summed.
 
     Returns
     -------
     ndarray
         The array of summed pairwise differences, one entry per element
         of `x`.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       An `axis` other than the first, or None, sums the differences along
+       that axis. With 2d `x`, ``axis=1`` used to return the sums over
+       columns of the differences between rows, an array of shape
+       ``(nobs, nobs)``, and ``axis=None`` one sum per row.
     """
-    return np.asarray([np.sum(x[i] - x, axis) for i in range(len(x))])
+    x = array_like(x, "x", dtype=None)
+    if axis is None:
+        return x.size * x - x.sum()
+    # The differences to every element along axis sum to nobs * x - total.
+    total = x.sum(axis=axis, keepdims=True)
+    return x.shape[axis] * x - total

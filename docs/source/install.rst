@@ -15,7 +15,7 @@ Instructions for installing from PyPI, source or a development version are also 
 Python Support
 --------------
 
-statsmodels supports Python 3.10, 3.11, 3.12, 3.13, 3.14, and 3.15, as well
+statsmodels supports Python 3.11, 3.12, 3.13, 3.14, and 3.15, as well
 as the free-threaded builds of Python 3.14 (3.14t) and 3.15 (3.15t).
 
 Anaconda
@@ -72,10 +72,10 @@ in the statsmodels directory.
 Installation from Source
 ------------------------
 
-You will need a C compiler installed to build statsmodels. If you are building
-from the github source and not a source release, then you will also need
-Cython. You can follow the instructions below to get a C compiler setup for
-Windows.
+You will need a C compiler installed to build statsmodels. pip installs the
+other build dependencies, such as Cython, NumPy and SciPy, unless build
+isolation is disabled. You can follow the instructions below to get a C
+compiler setup for Windows.
 
 If your system is already set up with pip, a compiler, and git, you can try:
 
@@ -90,17 +90,28 @@ you can also type:
 
     python -m pip install .
 
-statsmodels can also be installed in `develop` mode which installs statsmodels
+statsmodels can also be installed in editable mode, which installs statsmodels
 into the current python environment in-place. The advantage of this is that
 edited modules will immediately be re-interpreted when the python interpreter
-restarts without having to re-install statsmodels.
+restarts without having to re-install statsmodels, and changed Cython code is
+rebuilt the next time statsmodels is imported. An editable install is built
+without build isolation, so the build dependencies have to be installed
+first. They are the ``build`` dependency group of ``pyproject.toml``:
 
 .. code-block:: bash
 
-    python -m pip install -e .
+    python -m pip install --group build
+    python -m pip install --no-build-isolation -e .
 
-It is usually recommended to use the ``--no-build-isolation`` to speed up
-the build process.
+Installing a dependency group requires pip 25.1 or later. The other groups
+are ``test``, which runs the test suite, ``lint``, ``doc``, which builds the
+documentation, and ``dev``, which contains ``build``, ``test`` and ``lint``
+and so everything needed to develop statsmodels:
+
+.. code-block:: bash
+
+    python -m pip install --group dev
+    python -m pip install --no-build-isolation -e .
 
 Compilers
 ~~~~~~~~~
@@ -137,10 +148,10 @@ Dependencies
 
 The current minimum dependencies are:
 
-* `Python <https://www.python.org>`__ >= 3.10
-* `NumPy <https://numpy.org/>`__ >= 1.23.5
-* `SciPy <https://www.scipy.org/>`__ >= 1.8
-* `Pandas <https://pandas.pydata.org/>`__ >= 1.4
+* `Python <https://www.python.org>`__ >= 3.11
+* `NumPy <https://numpy.org/>`__ >= 2.0
+* `SciPy <https://www.scipy.org/>`__ >= 1.14
+* `Pandas <https://pandas.pydata.org/>`__ >= 2.2.3
 * `Patsy <https://patsy.readthedocs.io/en/latest/>`__ >= 0.5.6
 * `packaging <https://packaging.pypa.io/>`__ >= 21.3
 * `formulaic <https://matthewwardrop.github.io/formulaic/>`__ >= 1.1.0
@@ -172,12 +183,11 @@ Optional Dependencies
   estimation for certain models.
 * `jupyter <https://jupyter.org/>`__ is needed to run the notebooks.
 
-The optional dependencies can be installed along with `statsmodels` by modifying
-the installation command:
+Support for polars data frames is an optional extra of statsmodels:
 
 .. code-block:: bash
 
-    python -m pip install statsmodels[extras]
+    python -m pip install statsmodels[polars]
 
-where ``<extras>`` is a comma-separated list of extras to install (``build``,
-``develop``, ``docs``).
+The dependencies for developing statsmodels, running its tests and building
+its documentation are dependency groups, see `Installation from Source`_.

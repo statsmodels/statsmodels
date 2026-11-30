@@ -502,12 +502,17 @@ class PHReg(model.LikelihoodModel):
         args : extra arguments
             These are passed to the model
         kwargs : extra keyword arguments
-            These are passed to the model with one exception. The
-            ``eval_env`` keyword is passed to patsy. It can be either a
-            :class:`patsy:patsy.EvalEnvironment` object or an integer
-            indicating the depth of the namespace to use. For example, the
-            default ``eval_env=0`` uses the calling namespace. If you wish
-            to use a "clean" environment set ``eval_env=-1``.
+            These are passed to the model with one exception: ``eval_env``,
+            the namespace in which variables of the formula that are not in
+            ``data`` are looked up. None (the default) or 1 is the namespace
+            that calls ``from_formula``, and an integer k is the namespace k
+            stack frames above ``from_formula``. -1 is an empty namespace,
+            and a dict maps names to values.
+
+            .. versionchanged:: 0.16.0
+
+               An integer counts stack frames as in other models. Before, it
+               referred to one frame lower: 2 was the calling namespace.
 
         Returns
         -------
@@ -1986,8 +1991,11 @@ class PHRegResults(base.LikelihoodModelResults):
         info["Sample size:"] = str(self.model.surv.n_obs)
         info["Num. events:"] = str(int(sum(self.model.status)))
 
-        if self.groups is not None:
-            mn, mx, avg, num = self._group_stats(self.groups)
+        # Results pickled by statsmodels 0.14 do not keep their own groups,
+        # and summary read them from the model, as it does here
+        groups = getattr(self, "groups", self.model.groups)
+        if groups is not None:
+            mn, mx, avg, num = self._group_stats(groups)
             info["Num groups:"] = f"{num:.0f}"
             info["Min group size:"] = f"{mn:.0f}"
             info["Max group size:"] = f"{mx:.0f}"
@@ -2029,7 +2037,7 @@ class PHRegResults(base.LikelihoodModelResults):
             else:
                 smry.add_text(f"{n_entry:d} observations have positive entry times")
 
-        if self.groups is not None:
+        if groups is not None:
             smry.add_text("Standard errors account for dependence within groups")
 
         if hasattr(self, "regularized"):

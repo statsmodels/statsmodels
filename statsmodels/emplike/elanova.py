@@ -142,7 +142,7 @@ class ANOVA(_ANOVAOpt):
 
             .. deprecated:: 0.15.0
 
-                In release 0.16.0 or after July 2027, whichever is later, the
+                In release 0.17.0 or after July 2027, whichever is later, the
                 default will change to always return an ``ANOVAResult``. Set
                 ``result_object=True`` to opt in now, or
                 ``result_object=False`` to silence the warning and keep the
@@ -176,7 +176,7 @@ class ANOVA(_ANOVAOpt):
             warnings.warn(
                 "ANOVA.compute_ANOVA currently returns a plain tuple whose "
                 "length depends on the return_weights argument. In release "
-                "0.16.0 or after July 2027, whichever is later, the default "
+                "0.17.0 or after July 2027, whichever is later, the default "
                 "behavior will switch to always returning an ANOVAResult "
                 "NamedTuple. Set result_object=True to switch now, or "
                 "result_object=False to keep the current behavior and "
