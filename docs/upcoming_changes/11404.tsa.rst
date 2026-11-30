@@ -1,0 +1,8 @@
+- State space results: the covariance matrices of every ``cov_type``
+  are pseudo-inverses that cut off small singular values relative to the
+  largest, which dropped the directions of parameters with much less
+  information than others. For an AR(1) model of data with a standard
+  deviation of 1e4, the standard error of the variance was close to zero
+  and ``summary`` warned that the covariance matrix was singular. The
+  pseudo-inverses and their ranks are now computed for the matrices
+  scaled to a unit diagonal. :pr:`11404`
