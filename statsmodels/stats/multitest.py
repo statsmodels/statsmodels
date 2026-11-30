@@ -148,12 +148,25 @@ def multipletests(
     Raises
     ------
     ValueError
-        If ``alpha`` is not in the range (0, 1) or if any of the p-values is
-        not in the range [0, 1].
+        If ``alpha`` is not in the range (0, 1), if any of the p-values is
+        not in the range [0, 1], if ``pvals`` is not 1-dimensional, or if
+        ``method`` is not one of the methods or aliases listed above.
+    TypeError
+        If ``method`` is not a string, ``alpha`` is not a float, or
+        ``is_sorted`` or ``returnsorted`` is not a bool.
 
     Notes
     -----
     There may be API changes for this function in the future.
+
+    NaN p-values are not rejected as input, but their treatment is not
+    defined. A NaN p-value is counted as a test and sorted last, its corrected
+    p-value is NaN and it is not rejected. For the methods ``bonferroni``,
+    ``sidak``, ``holm``, ``holm-sidak`` and ``lfdr``, the other p-values are
+    corrected as if the NaN was a p-value of 1. For all other methods the
+    corrected p-values of all p-values are NaN and ``reject`` is not
+    meaningful. Remove NaN p-values before the call to correct for the number
+    of valid tests only.
 
     Except for 'fdr_twostage', the p-value correction is independent of the
     alpha specified as argument. In these cases the corrected p-values
@@ -181,10 +194,21 @@ def multipletests(
 
     Method='hommel' is very slow for large arrays, since it requires the
     evaluation of n partitions, where n is the number of p-values.
+
+    .. versionchanged:: 0.16.0
+
+       The arguments are validated. ``pvals`` must be 1-dimensional (a 2-d
+       array gave wrong results or an unrelated error), an unknown ``method``
+       raises a ``ValueError`` that lists the options, and a ``method`` that is
+       not a string raises a ``TypeError``. ``is_sorted`` and ``returnsorted``
+       that are not bool, for example a string, warn with a ``FutureWarning``.
     """
     import gc
 
-    pvals = np.asarray(pvals)
+    pvals = array_like(pvals, "pvals", dtype=np.double, ndim=1)
+    method = string_like(method, "method", options=tuple(multitest_alias))
+    is_sorted = bool_like(is_sorted, "is_sorted")
+    returnsorted = bool_like(returnsorted, "returnsorted")
     if pvals.size and (pvals.min() < 0 or pvals.max() > 1):
         # out-of-range p-values silently produced out-of-range adjusted
         # p-values (e.g. a negative one from the Bonferroni product)

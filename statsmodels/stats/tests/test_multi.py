@@ -22,6 +22,7 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 from packaging import version
+import pandas as pd
 import pytest
 import scipy
 from scipy.stats.distributions import norm
@@ -34,6 +35,7 @@ from statsmodels.stats.multitest import (
     local_fdr,
     local_fdr_correction,
     multipletests,
+    multitest_alias,
     multitest_methods_names,
 )
 
@@ -715,6 +717,142 @@ def test_multipletests_rejects_out_of_range_pvals():
     # NaN keeps the previous pass-through behavior
     res = multipletests(np.array([0.5, np.nan]), method="bonferroni")
     assert np.isnan(res[1][-1])
+
+
+_PVALS_ARGS = np.array([0.04, 0.001, 0.2, 0.03, 0.5])
+
+
+@pytest.mark.parametrize("method", sorted(multitest_alias))
+def test_multipletests_method_aliases(method):
+    # all aliases, in any case, give the result of the formal name
+    expected = multipletests(_PVALS_ARGS, method=multitest_alias[method])
+    res = multipletests(_PVALS_ARGS, method=method.upper())
+    for r, e in zip(res, expected, strict=True):
+        assert_allclose(r, e, rtol=1e-13)
+
+
+@pytest.mark.parametrize("method", ["foo", "", "fdr", "bonferroni "])
+def test_multipletests_method_unknown(method):
+    with pytest.raises(ValueError, match="method must be one of"):
+        multipletests(_PVALS_ARGS, method=method)
+
+
+@pytest.mark.parametrize("method", [None, 5, ["b"], b"b"])
+def test_multipletests_method_not_string(method):
+    with pytest.raises(TypeError, match="method must be a string"):
+        multipletests(_PVALS_ARGS, method=method)
+
+
+@pytest.mark.parametrize(
+    "pvals, exc, match",
+    [
+        (np.array([[0.1, 0.2], [0.3, 0.4]]), ValueError, "pvals is required"),
+        (np.array([[0.1, 0.2, 0.3]]), ValueError, "pvals is required"),
+        (np.full((2, 2, 2), 0.1), ValueError, "pvals is required"),
+        (["a", "b"], ValueError, "could not convert"),
+        (None, TypeError, "pvals must be array_like"),
+    ],
+)
+def test_multipletests_pvals_invalid(pvals, exc, match):
+    with pytest.raises(exc, match=match):
+        multipletests(pvals)
+
+
+@pytest.mark.parametrize("kind", ["list", "series", "column", "frame", "int", "0d"])
+@pytest.mark.parametrize("method", ["b", "h", "fdr_bh"])
+def test_multipletests_pvals_array_like(kind, method):
+    pvals = _PVALS_ARGS if kind != "int" else np.array([0, 1, 1, 0, 1])
+    if kind == "0d":
+        pvals = _PVALS_ARGS[1]
+    expected = multipletests(np.atleast_1d(pvals).astype(float), method=method)
+    conv = {
+        "list": list,
+        "series": pd.Series,
+        "column": lambda v: np.asarray(v)[:, None],
+        "frame": lambda v: pd.DataFrame({"p": v}),
+        "int": np.asarray,
+        "0d": np.asarray,
+    }[kind]
+    res = multipletests(conv(pvals), method=method)
+    for r, e in zip(res, expected, strict=True):
+        assert_allclose(r, e, rtol=1e-13)
+    assert res[1].dtype == np.float64
+
+
+@pytest.mark.parametrize("flag", ["is_sorted", "returnsorted"])
+@pytest.mark.parametrize("value", [True, False, 1, 0, np.True_, np.False_])
+def test_multipletests_bool_arguments(flag, value):
+    pvals = np.sort(_PVALS_ARGS)[::-1]  # not sorted
+    sorted_pvals = np.sort(_PVALS_ARGS)
+    if flag == "is_sorted":
+        pvals = sorted_pvals
+    kwargs = {flag: value}
+    res = multipletests(pvals, method="holm", **kwargs)
+    expected = multipletests(sorted_pvals, method="holm")
+    if flag == "returnsorted" and value:
+        # the corrected p-values are in the order of the sorted p-values
+        assert_allclose(res[1], expected[1], rtol=1e-13)
+    elif flag == "returnsorted":
+        assert_allclose(res[1], expected[1][::-1], rtol=1e-13)
+    else:
+        assert_allclose(res[1], expected[1], rtol=1e-13)
+
+
+@pytest.mark.parametrize("flag", ["is_sorted", "returnsorted"])
+@pytest.mark.parametrize("value", ["no", None, 2.0])
+def test_multipletests_bool_arguments_not_bool_warns(flag, value):
+    # these used to be converted by truth value, "no" and 2.0 were True
+    kwargs = {flag: value}
+    expected = multipletests(np.sort(_PVALS_ARGS), **{flag: bool(value)})
+    with pytest.warns(FutureWarning, match=flag):
+        res = multipletests(np.sort(_PVALS_ARGS), **kwargs)
+    assert_allclose(res[1], expected[1], rtol=1e-13)
+
+
+@pytest.mark.parametrize("flag", ["is_sorted", "returnsorted"])
+def test_multipletests_bool_arguments_invalid(flag):
+    with pytest.raises(TypeError, match=flag):
+        multipletests(_PVALS_ARGS, **{flag: np.array([True, False])})
+
+
+@pytest.mark.parametrize("alpha", ["a", None, [0.1, 0.2], (0.1,)])
+def test_multipletests_alpha_not_float(alpha):
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        multipletests(_PVALS_ARGS, alpha=alpha)
+
+
+_NAN_PVALS = np.array([0.01, 0.2, np.nan, 0.03, 0.5])
+
+
+@pytest.mark.parametrize("method", sorted(multitest_methods_names))
+def test_multipletests_nan_pvalues(method):
+    # NaN p-values are not rejected by the validation. This pins the current
+    # behavior, which is not designed: the NaN is counted as a test and its
+    # corrected p-value is NaN and not rejected; the other corrected p-values
+    # are NaN as well, except for the methods that work on one p-value at a
+    # time after the sorting.
+    reject, corrected, _, _ = multipletests(_NAN_PVALS, method=method)
+    assert reject.dtype == bool
+    assert not reject[2]
+    assert np.isnan(corrected[2])
+    others = np.delete(corrected, 2)
+    if method in ("b", "s", "h", "hs", "lfdr"):
+        # same as a p-value of 1 in the place of the NaN, which is sorted last
+        filled = np.where(np.isnan(_NAN_PVALS), 1.0, _NAN_PVALS)
+        ref = multipletests(filled, method=method)
+        assert np.isfinite(others).all()
+        assert_allclose(others, np.delete(ref[1], 2), rtol=1e-12)
+        assert_equal(reject, np.where(np.isnan(_NAN_PVALS), False, ref[0]))
+    else:
+        assert np.isnan(others).all()
+
+
+def test_multipletests_nan_pvalues_sorted():
+    # is_sorted=True with the NaN at the end: the same as the NaN sorted last
+    sorted_p = np.array([0.01, 0.03, 0.2, 0.5, np.nan])
+    res = multipletests(sorted_p, method="b", is_sorted=True)
+    assert_allclose(res[1][:4], [0.05, 0.15, 1.0, 1.0], rtol=1e-13)
+    assert np.isnan(res[1][4])
 
 
 def test_multitest_alpha_range():
