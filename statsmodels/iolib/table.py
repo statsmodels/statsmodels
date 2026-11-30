@@ -86,6 +86,7 @@ from statsmodels.compat.python import lmap, lrange
 import csv
 from itertools import cycle, zip_longest
 from pathlib import Path
+import warnings
 
 from statsmodels.tools.validation import is_int_like
 
@@ -376,7 +377,12 @@ class SimpleTable(list):
 
     def pad(self, s, width, align):
         """
-        DEPRECATED: just use the pad function
+        Pad a string; use the pad function of this module instead
+
+        .. deprecated:: 0.16.0
+
+           ``SimpleTable.pad`` is deprecated and will be removed after
+           statsmodels 0.18 is released. Use ``statsmodels.iolib.table.pad``.
 
         Parameters
         ----------
@@ -392,6 +398,13 @@ class SimpleTable(list):
         str
             The padded string.
         """
+        warnings.warn(
+            "SimpleTable.pad is deprecated and will be removed after "
+            "statsmodels 0.18 is released. Use statsmodels.iolib.table.pad "
+            "instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
         return pad(s, width, align)
 
     def _get_colwidths(self, output_format, **fmt_dict):
