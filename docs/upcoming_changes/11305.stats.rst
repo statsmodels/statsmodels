@@ -1,4 +1,5 @@
-- ``powerdiscrepancy`` treats in-range negative ``axis`` values as aliases of
-  their positive counterparts, giving identical statistics, p-values and output
-  shapes. Out-of-range axes are still rejected, and zero-count behavior is
-  unchanged. :pr:`11305`
+- ``powerdiscrepancy`` accepts a negative ``axis``, which counts from the
+  end, and gives the same statistics, p-values and shapes as the equivalent
+  positive ``axis``. A negative ``axis`` used to raise a ``ValueError`` or,
+  for a square table of observed counts with unequal totals, return wrong
+  statistics (including a negative Pearson statistic). :pr:`11305`

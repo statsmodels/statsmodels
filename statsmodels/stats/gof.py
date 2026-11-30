@@ -54,6 +54,11 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
         * 'cressie_read': a = 2/3
     axis : int, optional
         axis for observations of one series
+
+        .. versionchanged:: 0.16.0
+
+           A negative ``axis`` counts from the end, as in NumPy. It used to
+           raise an error or, for some shapes, give wrong statistics.
     ddof : int, optional
         degrees of freedom correction,
 

@@ -781,6 +781,8 @@ class GLMGam(PenalizedMixin, GLM):
             inherited GLM method cannot reconstruct the GAM with a
             transformed design or transform the spline penalty.
 
+        Notes
+        -----
         .. versionchanged:: 0.16.0
            Raise a descriptive error when constrained fitting is requested.
         """
@@ -1307,6 +1309,8 @@ class LogitGam(PenalizedMixin, Logit):
             inherited Logit method cannot reconstruct the GAM with a
             transformed design or transform the spline penalty.
 
+        Notes
+        -----
         .. versionchanged:: 0.16.0
            Raise a descriptive error when constrained fitting is requested.
         """
