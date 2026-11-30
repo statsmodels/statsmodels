@@ -298,3 +298,15 @@ def test_stde_axis():
     assert_almost_equal(stde(x1, x2, axis=1) ** 2, vare(x1, x2, axis=1), decimal=14)
     assert_equal(stde(x1, x2, axis=0).shape, (4,))
     assert_equal(stde(x1, x2, axis=1).shape, (6,))
+
+
+@pytest.mark.parametrize("axis, expected_shape", [(0, (1, 3)), (-1, (10, 1))])
+def test_iqr_keeps_singleton_dimensions(axis, expected_shape):
+    # The singleton dimension that is not reduced used to be squeezed away
+    rng = np.random.default_rng(35130)
+    x1 = rng.standard_normal((10, 1, 3))
+    x2 = rng.standard_normal((10, 1, 3))
+    res = iqr(x1, x2, axis=axis)
+    assert res.shape == expected_shape
+    expected = iqr(x1[:, 0], x2[:, 0], axis=0 if axis == 0 else -1)
+    assert_allclose(res, np.expand_dims(expected, 1 if axis == -1 else 0), rtol=1e-14)

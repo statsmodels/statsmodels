@@ -1,0 +1,4 @@
+- :func:`~statsmodels.robust.norms.estimate_location`, and
+  :class:`~statsmodels.robust.scale.Huber` with a ``norm``, work with any
+  ``axis``. An ``axis`` other than the first raised a broadcast error.
+  :pr:`11408`

@@ -1,0 +1,3 @@
+- :func:`~statsmodels.stats.gof.chisquare_effectsize` works with any
+  ``axis`` of the broadcast probability arrays. An ``axis`` other than the
+  first raised a broadcast error. :pr:`11408`

@@ -246,12 +246,13 @@ class TestIqrAxes:
         assert_equal(np.ndim(result), 0)
         assert_allclose(result, 2.5, rtol=1e-14)
 
-    @pytest.mark.parametrize("axis", [None, 0, -1])
-    def test_empty_returns_scalar_nan(self, axis):
-        # Preserve the existing early return for empty input.
+    @pytest.mark.parametrize("axis, shape", [(None, ()), (0, (3,)), (-1, (0,))])
+    def test_empty_returns_nan_of_reduced_shape(self, axis, shape):
+        # Empty input returns nan for each element of the reduced shape; it
+        # used to return a single nan whatever the axis.
         result = scale.iqr(np.empty((0, 3)), axis=axis)
-        assert_equal(np.shape(result), ())
-        assert np.isnan(result)
+        assert_equal(np.shape(result), shape)
+        assert np.isnan(result).all()
 
     @pytest.mark.parametrize("c", [0, -1, np.nan])
     def test_invalid_normalization(self, c):
@@ -436,6 +437,43 @@ class TestHuberAxes:
     def test_axisneg1(self):
         m, s = self.h(self.X, axis=-1)
         assert_equal(m.shape, (40, 10))
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2, -1, -2, -3])
+def test_huber_norm_axis(axis):
+    # With a norm, an axis other than 0 used to raise a broadcast error
+    x = np.random.default_rng(9317).standard_normal((15, 4, 5)) + 3
+    h = scale.Huber(maxiter=500, tol=1e-12, norm=rnorms.HuberT())
+    mu, s = h(x, axis=axis)
+    xm = np.moveaxis(x, axis, -1)
+    slices = [h(v) for v in xm.reshape(-1, xm.shape[-1])]
+    assert_allclose(mu, np.reshape([m for m, _ in slices], xm.shape[:-1]), rtol=1e-8)
+    assert_allclose(s, np.reshape([v for _, v in slices], xm.shape[:-1]), rtol=1e-8)
+
+
+@pytest.mark.parametrize("func", [scale.mad, scale.iqr, scale.qn_scale])
+@pytest.mark.parametrize(
+    "shape, axis, expected",
+    [
+        ((0, 3), 0, (3,)),
+        ((0, 3), -2, (3,)),
+        ((0, 3), 1, (0,)),
+        ((2, 0, 3), 1, (2, 3)),
+        ((2, 0, 3), -2, (2, 3)),
+    ],
+)
+def test_empty_reduced_shape(func, shape, axis, expected):
+    # An empty array returns nan for each element of the reduced shape. mad
+    # used to return an uninitialized array, iqr and qn_scale a single nan.
+    res = func(np.empty(shape), axis=axis)
+    assert_equal(np.shape(res), expected)
+    assert np.isnan(res).all()
+
+
+@pytest.mark.parametrize("func", [scale.mad, scale.iqr, scale.qn_scale])
+def test_empty_axis_out_of_range(func):
+    with pytest.raises(np.exceptions.AxisError):
+        func(np.empty((0, 3)), axis=2)
 
 
 def test_mad_axis_none():
