@@ -149,7 +149,7 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
         reader = csv.reader(fh)
         use_stubs = stubs is True
         if headers is True:
-            _headers = next(reader)
+            _headers = next(reader, [])  # none for a file without rows
             if use_stubs:
                 # The first column of the header row labels the stub
                 # column, which has no corresponding entry once the stub
@@ -170,8 +170,9 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
             for row in reader:
                 if row:
                     rows.append(row)
-    ncols = len(rows[0])
-    if any(len(row) != ncols for row in rows):
+    if not rows and not _headers:
+        raise OSError("The CSV file has no rows.")
+    if any(len(row) != len(rows[0]) for row in rows):
         raise OSError("All rows of CSV file must have same length.")
     return SimpleTable(data=rows, headers=_headers, stubs=_stubs, title=title)
 

@@ -363,6 +363,25 @@ def test_csv2st_roundtrip(tmp_path):
     assert "My Table" in str(tbl_with_title)
 
 
+def test_csv2st_header_only(tmp_path):
+    # A file with a header row only is a table without data rows
+    csv_path = tmp_path / "header.csv"
+    csv_path.write_text("a,bc\n", encoding="utf-8")
+    desired = SimpleTable([], headers=["a", "bc"]).as_text()
+    assert csv2st(csv_path, headers=True).as_text() == desired
+    assert csv2st(csv_path, headers=True).data == [["a", "bc"]]
+
+
+@pytest.mark.parametrize("headers", [False, True], ids=["no-headers", "headers"])
+@pytest.mark.parametrize("stubs", [False, True], ids=["no-stubs", "stubs"])
+def test_csv2st_no_rows(tmp_path, headers, stubs):
+    # Reading the headers of a file without rows gave StopIteration
+    csv_path = tmp_path / "empty.csv"
+    csv_path.write_text("", encoding="utf-8")
+    with pytest.raises(OSError, match="The CSV file has no rows"):
+        csv2st(csv_path, headers=headers, stubs=stubs)
+
+
 def test_csv2st_mismatched_row_lengths_raises(tmp_path):
     csv_path = tmp_path / "bad.csv"
     csv_path.write_text("a,b\n1,2\n3\n", encoding="utf-8")
