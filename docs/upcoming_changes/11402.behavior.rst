@@ -1,0 +1,1 @@
+- ``confint_poisson`` now accepts list and tuple inputs for ``count``, ``exposure``, and ``alpha``. :pr:`11402`
