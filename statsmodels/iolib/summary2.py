@@ -837,11 +837,7 @@ def _df_to_simpletable(df, align="r", float_format="%.4f", header=True,
     SimpleTable
         The formatted table.
     """
-    dat = df.copy()
-    try:
-        dat = dat.map(lambda x: _formatter(x, float_format))
-    except AttributeError:
-        dat = dat.applymap(lambda x: _formatter(x, float_format))
+    dat = df.copy().map(lambda x: _formatter(x, float_format))
     if header:
         headers = [str(x) for x in dat.columns.tolist()]
     else:
