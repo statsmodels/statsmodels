@@ -29,6 +29,13 @@ GAUSSIAN_IQR = GAUSSIAN_3_4 - Gaussian.ppf(1 / 4)
 ONE_OVER_SQRT2_GAUSSIAN_5_8 = 1 / (np.sqrt(2) * Gaussian.ppf(5 / 8))
 
 
+def _nan_reduction(a, axis):
+    # The result for an empty array: nan with the shape that reducing ``a``
+    # over ``axis`` gives. ``np.sum`` finds the shape and checks ``axis``.
+    shape = np.sum(a, axis=axis).shape
+    return np.full(shape, np.nan) if shape else np.nan
+
+
 def mad(a, c=GAUSSIAN_3_4, axis=0, center=np.median):
     # c \approx .6745
     """
@@ -52,6 +59,13 @@ def mad(a, c=GAUSSIAN_3_4, axis=0, center=np.median):
     -------
     float or ndarray
         `mad` = median(abs(`a` - center))/`c`
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       An empty `a` with more than one dimension returns nan for each
+       element of the reduced shape. It used to return an uninitialized
+       array, whose values were arbitrary.
     """
     a = array_like(a, "a", mindim=None)
     c = float_like(c, "c")
@@ -68,12 +82,7 @@ def mad(a, c=GAUSSIAN_3_4, axis=0, center=np.median):
         center_val = float_like(center, "center")
     err = (np.abs(a - center_val)) / c
     if not err.size:
-        if axis is None or err.ndim == 1:
-            return np.nan
-        else:
-            shape = list(err.shape)
-            shape.pop(axis)
-            return np.empty(shape)
+        return _nan_reduction(err, axis)
     return np.median(err, axis=axis)
 
 
@@ -101,7 +110,9 @@ def iqr(a, c=GAUSSIAN_IQR, axis=0):
     Notes
     -----
     .. versionchanged:: 0.16.0
-       Singleton dimensions that are not reduced are preserved.
+       Singleton dimensions that are not reduced are preserved. An empty
+       `a` with more than one dimension returns nan for each element of
+       the reduced shape, not a single nan.
     """
     a = array_like(a, "a", mindim=None)
     c = float_like(c, "c")
@@ -109,7 +120,7 @@ def iqr(a, c=GAUSSIAN_IQR, axis=0):
     if a.ndim == 0:
         raise ValueError("a should have at least one dimension")
     elif a.size == 0:
-        return np.nan
+        return _nan_reduction(a, axis)
     else:
         if not c > 0:
             raise ValueError(f"c must be positive, got {c}")
@@ -159,13 +170,17 @@ def qn_scale(a, c=ONE_OVER_SQRT2_GAUSSIAN_5_8, axis=0):
     The estimator is not defined if the data contains a value that is not
     finite, and the result is NaN for the data along the axis with such a
     value.
+
+    .. versionchanged:: 0.16.0
+       An empty `a` with more than one dimension returns nan for each
+       element of the reduced shape, not a single nan.
     """
     a = array_like(a, "a", mindim=None, dtype=np.float64, contiguous=True, order="C")
     c = float_like(c, "c")
     if a.ndim == 0:
         raise ValueError("a should have at least one dimension")
     elif a.size == 0:
-        return np.nan
+        return _nan_reduction(a, axis)
     else:
         out = np.apply_along_axis(_qn_finite, axis=axis, arr=a, c=c)
         if out.ndim == 0:
