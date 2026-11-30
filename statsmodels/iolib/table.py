@@ -134,11 +134,10 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
                     _stubs.append(row[0])
                     rows.append(row[1:])
         else:  # no stubs, or stubs provided
+            _stubs = () if stubs is False else tuple(str(val) for val in stubs)
             for row in reader:
                 if row:
                     rows.append(row)
-        if stubs is False:
-            _stubs = ()
     ncols = len(rows[0])
     if any(len(row) != ncols for row in rows):
         raise OSError("All rows of CSV file must have same length.")

@@ -272,6 +272,19 @@ stub2 1.95038     2.6
         assert_equal(actual, desired)
 
 
+@pytest.mark.parametrize("stubs", [("x", "y"), ["x", "y"], ("x", 2)])
+def test_csv2st_stubs_sequence(tmp_path, stubs):
+    # Stubs given directly label the rows of a file without a stub column
+    csv_path = tmp_path / "table.csv"
+    csv_path.write_text("a,b\n1,2\n3,4\n", encoding="utf-8")
+    table = csv2st(csv_path, headers=True, stubs=stubs)
+    assert table.data == [["", "a", "b"], [str(stubs[0]), "1", "2"], [str(stubs[1]), "3", "4"]]
+    # The same table as one with the stubs in the file
+    stubbed = tmp_path / "stubbed.csv"
+    stubbed.write_text(f"s,a,b\n{stubs[0]},1,2\n{stubs[1]},3,4\n", encoding="utf-8")
+    assert table.as_text() == csv2st(stubbed, headers=True, stubs=True).as_text()
+
+
 def test_csv2st_roundtrip(tmp_path):
     # csv2st is exported from statsmodels.iolib.api but had no test coverage.
     csv_path = tmp_path / "table.csv"
