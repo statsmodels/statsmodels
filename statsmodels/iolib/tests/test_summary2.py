@@ -16,6 +16,53 @@ def _rstrip_txt(txt):
     return "\n".join([line.rstrip() for line in txt.split("\n")])
 
 
+def _two_table_summary(float_format_first, float_format_second):
+    from statsmodels.iolib.summary2 import Summary
+
+    smry = Summary()
+    smry.add_df(pd.DataFrame({"a": [1.23456]}), float_format=float_format_first)
+    smry.add_df(pd.DataFrame({"b": [7.89012]}), float_format=float_format_second)
+    return smry
+
+
+@pytest.mark.parametrize(
+    "first, second, cells",
+    [
+        ("%.4f", "%.1f", ("1.2346", "7.9")),
+        ("%.1f", "%.4f", ("1.2", "7.8901")),
+        ("%.2f", "%.3f", ("1.23", "7.890")),
+    ],
+)
+def test_summary_float_format_per_table(first, second, cells):
+    # each table is formatted with the float_format given to add_df
+    smry = _two_table_summary(first, second)
+    first_cell, second_cell = cells
+    lines = smry.as_text().split("\n")
+    assert lines[4].split() == ["0", first_cell]
+    assert lines[8].split() == ["0", second_cell]
+    html = smry.as_html()
+    assert f"<td>{first_cell}</td>" in html
+    assert f"<td>{second_cell}</td>" in html
+    latex = smry.as_latex()
+    assert f"0 & {first_cell}" in latex
+    assert f"0 & {second_cell}" in latex
+
+
+@pytest.mark.parametrize("float_format", ["%.2f", "%.6f"])
+def test_summary2_float_format_params_table(float_format):
+    # add_base (used by OLS.summary2) formats the parameter table with its
+    # float_format, whatever the format of the model information table
+    rng = np.random.default_rng(20261130)
+    x = pd.DataFrame(rng.standard_normal((40, 2)), columns=["x1", "x2"])
+    y = pd.Series(1 + x["x1"] + rng.standard_normal(40), name="y")
+    res = OLS(y, add_constant(x)).fit()
+    lines = res.summary2(float_format=float_format).as_text().split("\n")
+    cells = next(line for line in lines if line.startswith("x1")).split()
+    expected = [float_format % v for v in (
+        res.params["x1"], res.bse["x1"], res.tvalues["x1"],
+        res.pvalues["x1"], *res.conf_int().loc["x1"])]
+    assert cells[1:] == expected
+
 class TestSummaryLatex:
 
     def test_summarycol(self):
