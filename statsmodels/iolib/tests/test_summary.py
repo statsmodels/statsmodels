@@ -338,6 +338,49 @@ def test_summary_top_explicit_values(ols_res):
     ]
 
 
+def test_summary_top_pairs_as_tuples_and_case(ols_res):
+    # any sequence of pairs, and the case of the labels and title is kept
+    gleft = (("MiXed Left", ["a"]), ["Other", ["b"]])
+    gright = (("MiXed Right", ["c"]),)
+    text = str(summary_top(ols_res, title="MiXed Title", gleft=gleft, gright=gright))
+    assert text.splitlines()[0].strip() == "MiXed Title"
+    assert [ln.split() for ln in text.splitlines()[2:4]] == [
+        ["MiXed", "Left", "a", "MiXed", "Right", "c"],
+        ["Other", "b"],
+    ]
+
+
+@pytest.mark.parametrize("title", [3, ["a"], b"a"])
+def test_summary_top_title_not_str(ols_res, title):
+    with pytest.raises(TypeError, match="title must be a string"):
+        summary_top(ols_res, title=title, gleft=[("Left", ["a"])])
+
+
+@pytest.mark.parametrize("side", ["gleft", "gright"])
+@pytest.mark.parametrize("items", [3, [3], ["abc"], [("a", ["b"], 1)]])
+def test_summary_top_items_not_pairs(ols_res, side, items):
+    kwargs = {"gleft": [("Left", ["a"])], "gright": [("Right", ["b"])]}
+    kwargs[side] = items
+    exception = TypeError if items == 3 else ValueError
+    with pytest.raises(exception, match=rf"{side} must be a sequence|element of {side}"):
+        summary_top(ols_res, title="T", **kwargs)
+
+
+def test_summary_top_gright_label_not_str(ols_res):
+    with pytest.raises(TypeError, match="label of gright must be a string"):
+        summary_top(
+            ols_res, title="T", gleft=[("Left", ["a"])], gright=[(1, ["b"])]
+        )
+
+
+def test_summary_top_gleft_label_not_str_deprecated(ols_res):
+    # this ran, with the label printed as it is
+    with pytest.warns(FutureWarning, match="label of gleft that is not a str") as rec:
+        text = str(summary_top(ols_res, title="T", gleft=[(1, ["a"])], gright=[]))
+    assert rec[0].filename == __file__
+    assert _row(text, "1") == ["1", "a"]
+
+
 @pytest.mark.parametrize("use_t", [True, False])
 def test_summary_params_options(ols_res, use_t):
     table = summary_params(ols_res, alpha=0.1, use_t=use_t, title="Params")

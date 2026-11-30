@@ -3,6 +3,7 @@ from statsmodels.compat.python import lmap, lrange, lzip
 import copy
 from itertools import zip_longest
 import time
+import warnings
 
 import numpy as np
 
@@ -13,6 +14,7 @@ from statsmodels.iolib.tableformatting import (
     fmt_params,
     gen_fmt,
 )
+from statsmodels.tools.validation import string_like
 
 from .summary2 import _model_types
 
@@ -305,6 +307,54 @@ def _getnames(self, yname=None, xname=None):
     return yname, xname
 
 
+def _check_items(items, name, strict):
+    """
+    Check a list of (label, value) pairs of summary_top
+
+    Parameters
+    ----------
+    items : sequence of tuple or None
+        The pairs to check.
+    name : str
+        The name of the argument, for the messages.
+    strict : bool
+        If True, a label that is not a str raises a TypeError. If False, it
+        is deprecated.
+
+    Returns
+    -------
+    list of tuple or None
+        The pairs as a list, None if `items` is None.
+    """
+    if items is None:
+        return None
+    try:
+        items = list(items)
+    except TypeError:
+        raise TypeError(f"{name} must be a sequence of (label, value) pairs") from None
+    checked = []
+    for item in items:
+        try:
+            label, value = item
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"each element of {name} must be a (label, value) pair"
+            ) from None
+        try:
+            label = string_like(label, f"a label of {name}", lower=False)
+        except TypeError:
+            if strict:
+                raise
+            warnings.warn(
+                f"A label of {name} that is not a str is deprecated and will "
+                "raise a TypeError after statsmodels 0.18 is released.",
+                FutureWarning,
+                stacklevel=3,
+            )
+        checked.append((label, value))
+    return checked
+
+
 def summary_top(results, title=None, gleft=None, gright=None, yname=None, xname=None):
     """
     Generate the top table(s) of a model summary
@@ -323,6 +373,15 @@ def summary_top(results, title=None, gleft=None, gright=None, yname=None, xname=
     gright : list of tuple, optional
         Elements for the right table, tuples are (name, value) pairs. If None
         or empty, there is no right table.
+        The labels must be str.
+
+        .. versionchanged:: 0.16.0
+
+           The elements of `gleft` and `gright` are checked. A label of
+           `gleft` that is not a str is deprecated and will raise a
+           TypeError after statsmodels 0.18 is released. Previously a label
+           of `gright` that is not a str raised a TypeError when the table
+           was built.
     yname : str, optional
         Name for the endogenous variable, default is "y".
     xname : list of str, optional
@@ -337,6 +396,9 @@ def summary_top(results, title=None, gleft=None, gright=None, yname=None, xname=
     -----
     This still uses predefined model_methods.
     """
+    title = string_like(title, "title", optional=True, lower=False)
+    gleft = _check_items(gleft, "gleft", strict=False)
+    gright = _check_items(gright, "gright", strict=True)
     # change of names ?
     gen_left, gen_right = gleft, gright
     if gen_right is None:
