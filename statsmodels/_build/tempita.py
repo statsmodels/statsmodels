@@ -18,7 +18,11 @@ def process_tempita(fromfile, outfile=None):
 
     content = template.substitute()
 
-    with Path(outfile).open("w") as f:
+    # The template is decoded as UTF-8 above and Cython reads the output as
+    # UTF-8, not in the encoding of the locale. Text mode would also turn the
+    # line endings of the template into those of the platform (a CRLF
+    # template gave CR CR LF on Windows).
+    with Path(outfile).open("w", encoding="utf-8", newline="") as f:
         f.write(content)
 
 
