@@ -276,6 +276,346 @@ def test_ols_summary_rsquared_label():
         assert r2_str in str(reg_without_constant.summary())
 
 
+@pytest.fixture(scope="module")
+def models_data():
+    # One design shared by OLS (continuous y), Logit and GLM (binary z)
+    rng = np.random.default_rng(20261130)
+    x = pd.DataFrame(rng.standard_normal((60, 2)), columns=["x1", "x2"])
+    y = pd.Series(1 + x["x1"] - 0.5 * x["x2"] + rng.standard_normal(60),
+                  name="y")
+    z = pd.Series((x["x1"] + rng.logistic(size=60) > 0).astype(int), name="z")
+    return y, z, add_constant(x)
+
+
+@pytest.fixture(scope="module")
+def ols_res(models_data):
+    y, _, exog = models_data
+    return OLS(y, exog).fit()
+
+
+@pytest.fixture(scope="module")
+def logit_res(models_data):
+    from statsmodels.discrete.discrete_model import Logit
+
+    _, z, exog = models_data
+    return Logit(z, exog).fit(disp=0)
+
+
+@pytest.fixture(scope="module")
+def glm_res(models_data):
+    from statsmodels.genmod.families import Binomial
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    _, z, exog = models_data
+    return GLM(z, exog, family=Binomial()).fit()
+
+
+@pytest.fixture
+def small_summary():
+    from statsmodels.iolib.summary2 import Summary
+
+    smry = Summary()
+    frame = pd.DataFrame({"a": [1.0, 2.5], "b": ["u", "v"]},
+                         index=["r1", "r2"])
+    smry.add_df(frame)
+    return smry
+
+
+def test_summary_add_dict_pads_last_column():
+    from statsmodels.iolib.summary2 import Summary
+
+    # 3 entries in 2 columns: the second column is padded with a blank pair
+    smry = Summary()
+    smry.add_dict({"a": 1.5, "b": "x", "c": 3.0}, ncols=2)
+    expected = [["a", "1.5000", "c", "3.0000"],
+                ["b", "x", "", ""]]
+    assert smry.tables[0].values.tolist() == expected
+
+    # 4 entries in 3 columns: two blank pairs are needed
+    smry = Summary()
+    smry.add_dict({"a": 1.0, "b": 2.0, "c": 3.0, "d": 4.0}, ncols=3)
+    expected = [["a", "1.0000", "c", "3.0000", "", ""],
+                ["b", "2.0000", "d", "4.0000", "", ""]]
+    assert smry.tables[0].values.tolist() == expected
+
+
+def test_summary_add_dict_no_padding():
+    from statsmodels.iolib.summary2 import Summary
+
+    smry = Summary()
+    smry.add_dict({"a": 1.0, "b": 2.0, "c": 3.0, "d": 4.0}, ncols=2)
+    expected = [["a", "1.0000", "c", "3.0000"],
+                ["b", "2.0000", "d", "4.0000"]]
+    assert smry.tables[0].values.tolist() == expected
+
+
+def test_summary_add_title_string_wins(ols_res):
+    from statsmodels.iolib.summary2 import Summary
+
+    smry = Summary()
+    smry.add_title(title="My title", results=ols_res)
+    assert smry.title == "My title"
+
+
+@pytest.mark.parametrize(
+    "res_name, expected",
+    [
+        ("ols_res", "Results: Ordinary least squares"),
+        ("glm_res", "Results: Generalized linear model"),
+        # not in the table of known model names: the class name is used
+        ("logit_res", "Results: Logit"),
+    ],
+)
+def test_summary_add_title_from_results(request, res_name, expected):
+    from statsmodels.iolib.summary2 import Summary
+
+    smry = Summary()
+    smry.add_title(results=request.getfixturevalue(res_name))
+    assert smry.title == expected
+
+
+def test_summary_add_title_empty():
+    from statsmodels.iolib.summary2 import Summary
+
+    smry = Summary()
+    assert smry.title is None
+    smry.add_title()
+    assert smry.title == ""
+
+
+@pytest.mark.parametrize(
+    "title, first_line",
+    [
+        # the table is 11 characters wide: a shorter title is centred, with
+        # int(11 / 2 - len(title) / 2) leading spaces
+        ("T", "     T"),
+        ("Title", "   Title"),
+        # a title as wide as, or wider than, the table is not padded
+        ("A title wider than the table", "A title wider than the table"),
+        ("Eleven char", "Eleven char"),
+        (None, ""),
+    ],
+)
+def test_summary_as_text_title(small_summary, title, first_line):
+    if title is not None:
+        small_summary.add_title(title)
+    lines = small_summary.as_text().split("\n")
+    assert lines[0] == first_line
+    assert lines[1:] == [
+        "===========",
+        "     a    b",
+        "-----------",
+        "r1 1.0000 u",
+        "r2 2.5000 v",
+        "===========",
+        "",
+    ]
+
+
+def test_summary_as_html(small_summary):
+    small_summary.add_text("line one\nline two")
+    html = small_summary.as_html()
+    assert html == (
+        '<table class="simpletable">\n'
+        "<tr>\n"
+        "   <td></td>     <th>a</th>   <th>b</th>\n"
+        "</tr>\n"
+        "<tr>\n"
+        "  <th>r1</th> <td>1.0000</td> <td>u</td>\n"
+        "</tr>\n"
+        "<tr>\n"
+        "  <th>r2</th> <td>2.5000</td> <td>v</td>\n"
+        "</tr>\n"
+        "</table><br/>\n"
+        "line one<br/>\n"
+        "line two"
+    )
+    assert small_summary._repr_html_() == html
+
+
+def test_summary_as_html_two_tables_and_notes(small_summary):
+    small_summary.add_array(np.array([[1.25, 2.5]]))
+    small_summary.add_text("first")
+    small_summary.add_text("second")
+    html = small_summary.as_html()
+    # one HTML table per added table, notes separated by line breaks
+    assert html.count('<table class="simpletable">') == 2
+    assert html.count("</table>") == 2
+    assert "<td>1.2500</td>" in html
+    assert "<td>2.5000</td>" in html
+    assert html.endswith("<br/>\nfirst<br/>\nsecond")
+
+
+def test_summary_as_latex_title_and_label(small_summary):
+    small_summary.add_title("A title")
+    small_summary.add_text("A note")
+    latex = small_summary.as_latex(label="tab:one")
+    lines = latex.split("\n")
+    assert lines[:3] == ["\\begin{table}", "\\caption{A title}",
+                         "\\label{tab:one}"]
+    assert "\\bigskip" in lines
+    assert lines[-1] == "A note"
+    assert "r2 & 2.5000 & v  \\\\" in latex
+
+
+def test_summary_as_latex_two_tables_not_merged(small_summary):
+    small_summary.add_df(pd.DataFrame({"c": [3.0]}))
+    latex = small_summary.as_latex()
+    # a plain Summary keeps one tabular per table (only summary_col merges)
+    assert latex.count("\\begin{tabular}") == 2
+    assert latex.count("\\end{tabular}") == 2
+    assert latex.count("\\caption{}") == 1
+
+
+@pytest.mark.parametrize("alpha", [0.05, 0.1])
+@pytest.mark.parametrize("use_t", [True, False])
+def test_summary_params_columns_and_values(ols_res, alpha, use_t):
+    from statsmodels.iolib.summary2 import summary_params
+
+    tab = summary_params(ols_res, alpha=alpha, use_t=use_t)
+    stat, pval = ("t", "P>|t|") if use_t else ("z", "P>|z|")
+    lower, upper = {0.05: ("[0.025", "0.975]"), 0.1: ("[0.05", "0.95]")}[alpha]
+    assert list(tab.columns) == ["Coef.", "Std.Err.", stat, pval, lower, upper]
+    assert list(tab.index) == ["const", "x1", "x2"]
+    ci = ols_res.conf_int(alpha).to_numpy()
+    expected = np.column_stack([ols_res.params, ols_res.bse, ols_res.tvalues,
+                                ols_res.pvalues, ci])
+    np.testing.assert_allclose(tab.to_numpy(), expected, rtol=1e-12)
+
+
+def test_summary_params_xname(ols_res):
+    from statsmodels.iolib.summary2 import summary_params
+
+    tab = summary_params(ols_res, xname=["a", "b", "c"])
+    assert list(tab.index) == ["a", "b", "c"]
+    # an empty list of names means the names of the model
+    tab = summary_params(ols_res, xname=[])
+    assert list(tab.index) == ["const", "x1", "x2"]
+
+
+def test_summary_params_tuple():
+    from statsmodels.iolib.summary2 import summary_params
+
+    params = np.array([1.0, 2.0])
+    bse = np.array([0.5, 0.5])
+    tvalues = np.array([2.0, 4.0])
+    pvalues = np.array([0.1, 0.01])
+    conf_int = np.array([[0.0, 2.0], [1.0, 3.0]])
+    tab = summary_params((None, params, bse, tvalues, pvalues, conf_int),
+                         xname=["p", "q"])
+    assert list(tab.index) == ["p", "q"]
+    expected = [[1.0, 0.5, 2.0, 0.1, 0.0, 2.0],
+                [2.0, 0.5, 4.0, 0.01, 1.0, 3.0]]
+    np.testing.assert_allclose(tab.to_numpy(), expected, rtol=1e-12)
+
+
+def test_summary_params_model_without_param_names():
+    from statsmodels.imputation import mice
+    from statsmodels.iolib.summary2 import summary_params
+
+    # The model of a MICE result has no data.param_names: the names of
+    # the exogenous variables are used
+    rng = np.random.default_rng(3)
+    df = pd.DataFrame(rng.standard_normal((60, 3)), columns=["a", "b", "c"])
+    df.iloc[:6, 0] = np.nan
+    imp = mice.MICEData(df, rng=7)
+    res = mice.MICE("a ~ b + c", OLS, imp).fit(2, 2)
+    tab = summary_params(res)
+    assert list(tab.index) == ["Intercept", "b", "c"]
+    expected = np.column_stack([res.params, res.bse, res.tvalues,
+                                res.pvalues, res.conf_int(0.05)])
+    np.testing.assert_allclose(tab.to_numpy(), expected, rtol=1e-12)
+
+
+def _cell_after(frame, label):
+    # The model information table holds label/value pairs side by side
+    row, col = np.argwhere(frame.to_numpy() == label)[0]
+    return frame.iloc[row, col + 1]
+
+
+@pytest.mark.parametrize("xname", [None, ["i", "j", "k"]])
+@pytest.mark.parametrize("yname", [None, "outcome"])
+def test_summary_add_base(ols_res, xname, yname):
+    from statsmodels.iolib.summary2 import Summary
+
+    smry = Summary()
+    smry.add_base(ols_res, alpha=0.1, float_format="%.2f", xname=xname,
+                  yname=yname)
+    info, params = smry.tables
+    assert smry.title == "Results: Ordinary least squares"
+    assert smry.settings[1]["float_format"] == "%.2f"
+    dependent = _cell_after(info, "Dependent Variable:")
+    assert dependent == ("y" if yname is None else yname)
+    assert _cell_after(info, "No. Observations:") == "60"
+    assert list(params.index) == (["const", "x1", "x2"] if xname is None
+                                  else xname)
+    assert list(params.columns)[-2:] == ["[0.05", "0.95]"]
+    np.testing.assert_allclose(params["Coef."], ols_res.params, rtol=1e-12)
+    np.testing.assert_allclose(params["Std.Err."], ols_res.bse, rtol=1e-12)
+
+
+def test_summary_add_base_glm_uses_z(glm_res):
+    from statsmodels.iolib.summary2 import Summary
+
+    smry = Summary()
+    smry.add_base(glm_res)
+    assert list(smry.tables[1].columns)[2:4] == ["z", "P>|z|"]
+    assert smry.title == "Results: Generalized linear model"
+    # the z statistics are the ones of the results
+    np.testing.assert_allclose(smry.tables[1]["z"], glm_res.tvalues,
+                               rtol=1e-12)
+
+
+def test_summary_col_without_r2_attributes(logit_res):
+    from statsmodels.iolib.summary2 import summary_col
+
+    # Logit results have no R-squared: no R-squared rows are added
+    tab = summary_col(logit_res).tables[0]
+    assert "R-squared" not in "".join(tab.index)
+    assert list(tab.index) == ["const", "", "x1", "", "x2", ""]
+    coefs = tab["z"].to_numpy()
+    for i, value in enumerate(logit_res.params):
+        assert coefs[2 * i] == f"{value:.4f}"
+        assert coefs[2 * i + 1] == f"({logit_res.bse.iloc[i]:.4f})"
+
+
+def test_summary_col_r2_blank_for_other_models(ols_res, logit_res):
+    from statsmodels.iolib.summary2 import summary_col
+
+    tab = summary_col([ols_res, logit_res]).tables[0]
+    assert list(tab.columns) == ["y", "z"]
+    assert tab.loc["R-squared", "y"] == f"{ols_res.rsquared:.4f}"
+    assert tab.loc["R-squared Adj.", "y"] == f"{ols_res.rsquared_adj:.4f}"
+    assert tab.loc["R-squared", "z"] == ""
+    assert tab.loc["R-squared Adj.", "z"] == ""
+
+
+def test_summary_col_info_dict_per_model(ols_res, logit_res):
+    from statsmodels.iolib.summary2 import summary_col
+
+    # A nested dict is used only for the model named by its key
+    info_dict = {
+        "N": lambda x: f"{int(x.nobs):d}",
+        "OLS": {"R2": lambda x: f"{x.rsquared:.3f}"},
+    }
+    tab = summary_col([ols_res, logit_res], info_dict=info_dict).tables[0]
+    assert tab.loc["R2", "y"] == f"{ols_res.rsquared:.3f}"
+    assert tab.loc["R2", "z"] == ""
+    assert tab.loc["N", "y"] == ""
+    assert tab.loc["N", "z"] == "60"
+    assert "OLS" not in tab.index
+
+
+def test_summary_col_info_missing_attribute(ols_res, logit_res):
+    from statsmodels.iolib.summary2 import summary_col
+
+    # An info function that raises AttributeError for a model gives a blank
+    info_dict = {"R2": lambda x: f"{x.rsquared:.3f}"}
+    tab = summary_col([ols_res, logit_res], info_dict=info_dict).tables[0]
+    assert tab.loc["R2", "y"] == f"{ols_res.rsquared:.3f}"
+    assert tab.loc["R2", "z"] == ""
+
+
 class TestSummaryLabels:
     """
     Test that the labels are correctly set in the summary table"""
