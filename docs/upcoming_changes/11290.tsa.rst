@@ -1,4 +1,5 @@
-- State space exponential smoothing models with known initialization now
-  retain the supplied initial states when cloned. Calling ``append``,
-  ``extend`` or ``apply`` previously required passing the initial values
-  again. :pr:`11290`
+- ``ExponentialSmoothing.clone`` in ``statsmodels.tsa.statespace`` now keeps
+  the supplied initial level, trend and seasonal factors when the model and
+  the clone both use known initialization. ``clone`` previously raised a
+  ``ValueError`` asking for ``initial_level``, so ``append``, ``extend`` and
+  ``apply`` failed unless the initial values were passed again. :pr:`11290`

@@ -336,10 +336,11 @@ class ExponentialSmoothing(MLEModel):
 
         Notes
         -----
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
-           Cloning a model with known initialization preserves its initial
-           level, trend and seasonal factors unless overridden.
+           A clone that also uses known initialization keeps the initial
+           level, trend and seasonal factors of this model unless they are
+           overridden.
         """
         if exog is not None:
             raise NotImplementedError(

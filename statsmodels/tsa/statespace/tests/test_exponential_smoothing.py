@@ -1068,6 +1068,35 @@ def test_clone_known_override():
     estimated = mod.clone([9, 10], initialization_method="estimated")
     assert_allclose(estimated.filter([0.4, 10]).fittedvalues, [10, 9.6])
 
+    # Trend and seasonal: explicit overrides win, and the method name is
+    # matched regardless of case.
+    y = [8, 13, 9, 12, 7, 16, 13, 18, 11]
+    new = [15, 17, 19]
+    params = [0.4, 0.2, 0.1]
+    states = dict(initial_level=10, initial_trend=0.5,
+                  initial_seasonal=[2, -1, 3, -4])
+    mod = ExponentialSmoothing(y, trend=True, seasonal=4,
+                               initialization_method="known", **states)
+
+    overrides = dict(initial_trend=-1, initial_seasonal=[1, 2, 3, -6])
+    expected = ExponentialSmoothing(
+        new, trend=True, seasonal=4, initialization_method="known",
+        **{**states, **overrides}).filter(params).fittedvalues
+    clone = mod.clone(new, **overrides)
+    assert_allclose(clone.filter(params).fittedvalues, expected)
+
+    expected = ExponentialSmoothing(
+        new, trend=True, seasonal=4, initialization_method="known",
+        **states).filter(params).fittedvalues
+    clone = mod.clone(new, initialization_method="KNOWN")
+    assert_allclose(clone.filter(params).fittedvalues, expected)
+
+    # A model without known initialization has no initial states to keep.
+    simple = ExponentialSmoothing(y, trend=True, seasonal=4,
+                                  initialization_method="simple")
+    with pytest.raises(ValueError, match="initial_trend"):
+        simple.clone(new, initialization_method="known", initial_level=10)
+
 
 def test_initial_state_pandas_without_dates():
     # With pandas data without dates, the initial state is a DataFrame with
