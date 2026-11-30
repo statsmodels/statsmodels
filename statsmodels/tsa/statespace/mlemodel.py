@@ -107,8 +107,16 @@ def _pinv_rank(matrix):
     # for it): its pseudo-inverse is empty and its rank 0.
     if matrix.size == 0:
         return np.zeros_like(matrix), 0
-    pinv, singular_values = pinv_extended(matrix)
-    return pinv, np.linalg.matrix_rank(np.diag(singular_values))
+    # Both are computed for the matrix scaled to a unit diagonal, so that they
+    # do not depend on the units of the parameters. Small singular values are
+    # cut off relative to the largest, which a parameter in large units would
+    # dominate. A parameter without information (a zero on the diagonal) is
+    # not scaled.
+    scale = np.sqrt(np.abs(np.diag(matrix)))
+    scale = np.where(scale > 0, scale, 1.0)
+    scale = np.outer(scale, scale)
+    pinv, singular_values = pinv_extended(matrix / scale)
+    return pinv / scale, np.linalg.matrix_rank(np.diag(singular_values))
 
 
 class MLEModel(tsbase.TimeSeriesModel):
@@ -3000,6 +3008,22 @@ class MLEResults(tsbase.TimeSeriesModelResults):
     MLEModel
     statsmodels.tsa.statespace.kalman_filter.FilterResults
     statsmodels.tsa.statespace.representation.FrozenRepresentation
+
+    Notes
+    -----
+    The covariance matrices are pseudo-inverses, and their rank decides
+    whether `summary` warns that the covariance matrix is singular. Both are
+    computed for the matrices scaled to a unit diagonal, so that they do not
+    depend on the units of the parameters.
+
+    .. versionchanged:: 0.16.0
+
+       The pseudo-inverses and the ranks were computed for the unscaled
+       matrices, which cut off the directions of parameters with much less
+       information than others, such as the variances of data in large
+       units: for an AR(1) model of data with a standard deviation of 1e4,
+       every covariance matrix was wrong and `summary` warned that it was
+       singular.
     """
 
     def __init__(self, model, params, results, cov_type=None, cov_kwds=None, **kwargs):
@@ -3313,7 +3337,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                 mask = np.ix_(self._free_params_index, self._free_params_index)
             else:
                 mask = np.s_[...]
-            res._rank = np.linalg.matrix_rank(res.cov_params_default[mask])
+            res._rank = _pinv_rank(res.cov_params_default[mask])[1]
         elif cov_type == "none":
             res.cov_params_default = np.zeros((k_params, k_params)) * np.nan
             res._rank = np.nan
@@ -3452,21 +3476,18 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         if no_free_params:
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
-            singular_values = np.empty(0)
+            rank = 0
         elif len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
-            (tmp, singular_values) = pinv_extended(evaluated_hessian[mask])
+            (tmp, rank) = _pinv_rank(evaluated_hessian[mask])
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
             neg_cov[mask] = tmp
         else:
-            (neg_cov, singular_values) = pinv_extended(evaluated_hessian)
+            (neg_cov, rank) = _pinv_rank(evaluated_hessian)
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
         if self._rank is None:
-            if no_free_params:
-                self._rank = 0
-            else:
-                self._rank = np.linalg.matrix_rank(np.diag(singular_values))
+            self._rank = rank
         return -neg_cov
 
     @cache_readonly

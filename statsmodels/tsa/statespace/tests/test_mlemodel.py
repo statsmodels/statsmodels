@@ -2445,6 +2445,72 @@ def test_cov_params_approx_finite_difference(approx_centered, approx_type):
     assert_allclose(res.cov_params_default, desired, rtol=0.1)
 
 
+@pytest.mark.parametrize(
+    "cov_type", ["approx", "oim", "opg", "robust_oim", "robust_approx"]
+)
+@pytest.mark.parametrize("fixed", [False, True])
+def test_cov_params_large_units_ar1(cov_type, fixed):
+    # For data in large units there is far less information about the
+    # variance than about the AR coefficient. Cutting off small singular
+    # values relative to the largest dropped the direction of the variance,
+    # so that every covariance matrix was wrong and singular.
+    scale = 1e5
+    endog = scale * _AR1_ENDOG
+    params = _AR1_PARAMS * [1, scale**2]
+    cf = _ar1_closed_form(endog, *params)
+    nobs = len(endog)
+    info = {"approx": -cf.hessian, "oim": nobs * cf.oim, "opg": nobs * cf.opg}
+    if cov_type.startswith("robust"):
+        inv = np.linalg.inv(info[cov_type.split("_")[1]])
+        desired = inv @ info["opg"] @ inv
+    else:
+        desired = np.linalg.inv(info[cov_type])
+    if fixed:
+        # With the intercept fixed at zero, the model is the same
+        mod = sarimax.SARIMAX(endog, order=(1, 0, 0), trend="c")
+        with mod.fix_params({"intercept": 0.0}):
+            res = mod.smooth(params, cov_type=cov_type)
+        actual = res.cov_params()[1:, 1:]
+    else:
+        mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+        res = mod.smooth(params, cov_type=cov_type)
+        actual = res.cov_params()
+    assert_allclose(actual, desired, rtol=1e-6)
+    assert "singular" not in str(res.summary())
+
+
+def test_apply_large_units_ar1():
+    # apply, append and extend keep the covariance matrix with cov_type
+    # "custom", whose rank decides whether summary warns that it is singular
+    scale = 1e5
+    endog = scale * _AR1_ENDOG
+    params = _AR1_PARAMS * [1, scale**2]
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).smooth(params)
+    res_apply = res.apply(endog)
+    assert res_apply.cov_type == "opg"
+    assert "singular" not in str(res_apply.summary())
+
+
+@pytest.mark.parametrize("cov_type", ["approx", "opg"])
+def test_cov_params_parameter_without_information_ar1(cov_type):
+    # The coefficient of a regressor that is zero has no information: its
+    # row of the covariance matrix is zero, the other rows are those of the
+    # model without it, and the covariance matrix is singular
+    cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
+    nobs = len(_AR1_ENDOG)
+    info = {"approx": -cf.hessian, "opg": nobs * cf.opg}[cov_type]
+    mod = sarimax.SARIMAX(_AR1_ENDOG, exog=np.zeros(nobs), order=(1, 0, 0))
+    res = mod.smooth(np.r_[1.0, _AR1_PARAMS], cov_type=cov_type)
+    cov = res.cov_params()
+    # The zeros are those of the pseudo-inverse, up to its rounding errors
+    assert_allclose(cov[0], np.zeros(3), atol=1e-12 * np.abs(cov).max())
+    assert_allclose(cov[1:, 1:], np.linalg.inv(info), rtol=1e-6)
+    # The z-statistic of the coefficient divides by its standard error of 0
+    with np.errstate(divide="ignore"):
+        summary = str(res.summary())
+    assert "singular" in summary
+
+
 def test_aicc_ar1():
     # aicc = -2 llf + 2 k n / (n - k - 1), with k = 2 parameters
     cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
