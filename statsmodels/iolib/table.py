@@ -531,7 +531,9 @@ class SimpleTable(list):
         fmt = self._get_fmt("txt", **fmt_dict)
         # get rows formatted as strings
         formatted_rows = [row.as_string("text", **fmt) for row in self]
-        rowlen = len(formatted_rows[-1])  # do not use header row
+        # The width of the last row, without the decoration line below it (a
+        # table without data rows ends with the header row and its rule)
+        rowlen = len(formatted_rows[-1].split("\n")[0])
 
         # place decoration above the table body, if desired
         table_dec_above = fmt.get("table_dec_above", "=")

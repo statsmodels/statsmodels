@@ -377,3 +377,34 @@ def test_simple_table_bool_colwidths():
     table = SimpleTable(TABLE_DATA, **TABLE_KWARGS)
     with pytest.raises(TypeError):
         table.as_text(colwidths=True)
+
+
+def test_simple_table_without_data_rows():
+    # A table without data rows ends with the header row, whose string
+    # includes the rule below it. Its length, 2 * 8 + 1, was the width of the
+    # title and of the rules above and below the table.
+    table = SimpleTable([], headers=["a", "bc", "def"], title="Ti")
+    desired = "   Ti   \n========\na bc def\n--------\n--------"
+    assert table.as_text() == desired
+    # The same lines as a table with a data row that fits the columns,
+    # without that row
+    with_row = SimpleTable([["x", "y", "z"]], headers=["a", "bc", "def"], title="Ti")
+    lines = with_row.as_text().splitlines()
+    assert table.as_text() == "\n".join(lines[:4] + lines[5:])
+    # CSV has no rules, and its title was already as wide as the header
+    assert table.as_csv() == "   Ti   \na,bc,def"
+
+
+def test_simple_table_row_decoration():
+    # With a decoration line below every row, the last data row also ends
+    # with one, and the table rules were 2 * 5 + 1 wide
+    table = SimpleTable(
+        [[1, 2, 3], [4, 5, 6]], headers=["a", "b", "c"], txt_fmt={"row_dec_below": "~"}
+    )
+    desired = "=====\na b c\n-----\n1 2 3\n~~~~~\n4 5 6\n~~~~~\n-----"
+    assert table.as_text() == desired
+    # The table without the row decoration, with a line of ~ after each row
+    plain = SimpleTable([[1, 2, 3], [4, 5, 6]], headers=["a", "b", "c"])
+    lines = plain.as_text().splitlines()
+    decorated = lines[:4] + ["~" * 5] + lines[4:5] + ["~" * 5] + lines[5:]
+    assert table.as_text() == "\n".join(decorated)
