@@ -674,6 +674,15 @@ def summary_params_2d(result, extras=None, endog_names=None, exog_names=None,
 
     This allows interleaving of parameters with bse and/or tvalues
 
+    .. deprecated:: 0.16.0
+
+       This function is deprecated and will be removed after statsmodels
+       0.18 is released. No function or method of statsmodels uses it, and
+       the params of the results of statsmodels with several equations have
+       the equations in the columns, not in the rows that it expects. Use
+       :func:`~statsmodels.iolib.summary.summary_params_2dflat`, or
+       :class:`~statsmodels.iolib.summary.Summary`, instead.
+
     Parameters
     ----------
     result : result instance
@@ -694,6 +703,16 @@ def summary_params_2d(result, extras=None, endog_names=None, exog_names=None,
         the parameter table, with any extra attribute rows interleaved
         below each parameter row
     """
+    warnings.warn(
+        "statsmodels.iolib.summary.summary_params_2d is deprecated. No "
+        "function or method of statsmodels uses it, and it expects the "
+        "equations in the rows of params, but the results of statsmodels "
+        "have them in the columns. It will be removed after statsmodels 0.18 "
+        "is released. Use summary_params_2dflat, or "
+        "statsmodels.iolib.summary.Summary, instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
     if isinstance(extras, str):
         extras = [extras]
     if extras is not None:
