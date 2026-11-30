@@ -438,6 +438,18 @@ class TestHuberAxes:
         assert_equal(m.shape, (40, 10))
 
 
+@pytest.mark.parametrize("axis", [0, 1, 2, -1, -2, -3])
+def test_huber_norm_axis(axis):
+    # With a norm, an axis other than 0 used to raise a broadcast error
+    x = np.random.default_rng(9317).standard_normal((15, 4, 5)) + 3
+    h = scale.Huber(maxiter=500, tol=1e-12, norm=rnorms.HuberT())
+    mu, s = h(x, axis=axis)
+    xm = np.moveaxis(x, axis, -1)
+    slices = [h(v) for v in xm.reshape(-1, xm.shape[-1])]
+    assert_allclose(mu, np.reshape([m for m, _ in slices], xm.shape[:-1]), rtol=1e-8)
+    assert_allclose(s, np.reshape([v for _, v in slices], xm.shape[:-1]), rtol=1e-8)
+
+
 def test_mad_axis_none():
     # GH 7027
     a = np.array([[0, 1, 2], [2, 3, 2]])
