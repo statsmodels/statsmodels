@@ -4,11 +4,14 @@ import pandas as pd
 import pytest
 
 from statsmodels.iolib.table import (
+    Cell,
+    Row,
     SimpleTable,
     csv2st,
     default_html_fmt,
     default_latex_fmt,
     default_txt_fmt,
+    get_output_format,
 )
 from statsmodels.regression.linear_model import OLS
 
@@ -302,6 +305,33 @@ def test_csv2st_mismatched_row_lengths_raises(tmp_path):
         csv2st(str(csv_path))
 
 
+def test_csv2st_headers_sequence(tmp_path):
+    # Headers given as a tuple replace the header row, and are converted to str
+    csv_path = tmp_path / "table.csv"
+    csv_path.write_text("1,2\n3,4\n", encoding="utf-8")
+    desired = "===\nx y\n---\n1 2\n3 4\n---"
+    assert csv2st(csv_path, headers=("x", "y")).as_text() == desired
+    assert csv2st(csv_path, headers=(1, 2)).as_text() == desired.replace("x y", "1 2")
+    # The data are str, as they are read
+    assert csv2st(csv_path).data == [["1", "2"], ["3", "4"]]
+
+
+@pytest.mark.parametrize("stubs", [False, True], ids=["no-stubs", "stubs"])
+def test_csv2st_skips_blank_rows(tmp_path, stubs):
+    # Blank lines of the file are not rows of the table
+    blank = tmp_path / "blank.csv"
+    blank.write_text("a,b\n\nx,1\n\ny,2\n", encoding="utf-8")
+    plain = tmp_path / "plain.csv"
+    plain.write_text("a,b\nx,1\ny,2\n", encoding="utf-8")
+    actual = csv2st(blank, headers=True, stubs=stubs)
+    assert actual.data == csv2st(plain, headers=True, stubs=stubs).data
+    if stubs:
+        # The first header labels the stubs, so its cell is empty
+        assert actual.data == [["", "b"], ["x", "1"], ["y", "2"]]
+    else:
+        assert actual.data == [["a", "b"], ["x", "1"], ["y", "2"]]
+
+
 def test_simple_table_pad():
     # SimpleTable.pad is a deprecated instance-method wrapper that simply
     # delegates to the module-level pad() function.
@@ -316,6 +346,191 @@ def test_simple_table_pad():
     for align in ("l", "r", "c"):
         assert tbl.pad("xy", 5, align) == pad_func("xy", 5, align)
 
+
+def test_simple_table_data():
+    # The data of each row, with the empty cell above the stubs
+    table = SimpleTable(
+        [[1, 2.5], [3, "x"]], headers=["a", "b"], stubs=["s", "t"], title="T"
+    )
+    assert table.data == [["", "a", "b"], ["s", 1, 2.5], ["t", 3, "x"]]
+    assert [row.data for row in table] == table.data
+
+
+def test_simple_table_repr_html():
+    table = SimpleTable([[1.26]], title="T")
+    desired = (
+        '<table class="simpletable">\n<caption>T</caption>\n'
+        "<tr>\n  <td>1.3</td>\n</tr>\n</table>"
+    )
+    # The options are those of as_html
+    options = {"data_fmts": ["<td>%.1f</td>"]}
+    assert table._repr_html_(**options) == desired
+    assert table.as_html(**options) == desired
+    assert table._repr_html_() == table.as_html()
+
+
+def test_simple_table_insert_row():
+    # A Row, whose datatype is the datatype of the new row
+    table = SimpleTable([[1, 2]])
+    table.insert(0, Row(["a", "b"], datatype="header"))
+    assert table.as_text() == "===\na b\n1 2\n---"
+    # A sequence is a row without a datatype, which labels its cells
+    table = SimpleTable([[1, 2]], headers=["a", "b"])
+    table.insert(1, [3, 4])
+    table.label_cells(lambda cell: 0 if cell.datatype is None else None)
+    assert table.as_text() == "===\na b\n---\n3 4\n1 2\n---"
+
+
+def test_simple_table_multiline_headers():
+    # The decoration is below the last line of the header only
+    table = SimpleTable([[1, 2]], headers=["a\nb", "cd"])
+    desired = ["====", "a cd", "b   ", "----", "1  2", "----"]
+    assert table.as_text() == "\n".join(desired)
+    assert [row.datatype for row in table] == ["header", "header", "data"]
+
+
+def test_simple_table_insert_stubs():
+    table = SimpleTable([[1, 2], [3, 4]], headers=["a", "b"])
+    table.insert_stubs(0, ["s", "t"])
+    desired = "=====\n  a b\n-----\ns 1 2\nt 3 4\n-----"
+    assert table.as_text() == desired
+    # Cells are inserted as they are
+    cells = [Cell("s", datatype="stub"), Cell("t", datatype="stub")]
+    table = SimpleTable([[1, 2], [3, 4]], headers=["a", "b"])
+    table.insert_stubs(0, cells)
+    assert table.as_text() == desired
+    assert table[1][0] is cells[0]
+    assert table[2][0] is cells[1]
+    # The stubs of every data row are needed
+    table = SimpleTable([[1, 2], [3, 4]], headers=["a", "b"])
+    with pytest.raises(ValueError, match="length of stubs must match"):
+        table.insert_stubs(0, ["s"])
+
+
+def test_simple_table_int_stubs_latex():
+    # Only str cells are escaped, and an int stub is shown as its str
+    table = SimpleTable([[1, 2]], stubs=[1])
+    desired = (
+        "\\begin{tabular}{lcc}\n\\toprule\n\\textbf{1} & 1 & 2  \\\\\n"
+        "\\bottomrule\n\\end{tabular}"
+    )
+    assert table.as_latex_tabular(center=False) == desired
+    same = SimpleTable([[1, 2]], stubs=["1"])
+    assert same.as_latex_tabular(center=False) == desired
+
+
+def test_simple_table_latex_replacements(monkeypatch):
+    # The characters of the replacements entry of default_latex_fmt are escaped
+    table = SimpleTable([["a#b"]])
+    desired = "\\begin{tabular}{c}\n\\toprule\n%s  \\\\\n\\bottomrule\n\\end{tabular}"
+    assert table.as_latex_tabular(center=False) == desired % "a\\#b"
+    # and nothing is escaped without the entry
+    monkeypatch.delitem(default_latex_fmt, "replacements")
+    table = SimpleTable([["a#b"]])
+    assert table.as_latex_tabular(center=False) == desired % "a#b"
+
+
+@pytest.mark.parametrize(
+    "options, desired",
+    [
+        ({"data_fmts": None, "data_fmt": "%.2f"}, "====\n2.50\n----"),
+        ({"data_fmts": None}, "===\n2.5\n---"),
+        ({"data_fmts": [lambda x: f"<{x}>"]}, "=====\n<2.5>\n-----"),
+    ],
+    ids=["data_fmt", "default", "callable"],
+)
+def test_simple_table_data_fmts(options, desired):
+    # data_fmt is the deprecated name of the single format in data_fmts
+    assert SimpleTable([[2.5]], **options).as_text() == desired
+
+
+def test_simple_table_data_fmts_invalid():
+    table = SimpleTable([[2.5]], data_fmts=[5])
+    with pytest.raises(TypeError, match="Must be a string or a callable"):
+        table.as_text()
+
+
+def test_simple_table_colwidths_zero():
+    # Without a width, cells are not padded and columns do not align
+    table = SimpleTable([[1, 22], [333, 4]])
+    assert table.as_text(colwidths=0) == "=====\n1 22\n333 4\n-----"
+    assert table.as_text() == "======\n  1 22\n333  4\n------"
+
+
+def test_simple_table_colwidths_cycle():
+    # Fewer widths than columns are repeated: 3, 5, 3
+    table = SimpleTable([[1, 2, 3]])
+    desired = "=============\n  1     2   3\n-------------"
+    assert table.as_text(colwidths=[3, 5]) == desired
+    assert table.as_text(colwidths=[3, 5, 3]) == desired
+    table = SimpleTable([[1, 2, 3, 4]])
+    desired = f"{'=' * 19}\n  1     2   3     4\n{'-' * 19}"
+    assert table.as_text(colwidths=[3, 5]) == desired
+
+
+def test_simple_table_html_decoration_unsupported():
+    # Only text and LaTeX tables have decoration lines
+    table = SimpleTable(
+        [[1, 2]], headers=["a", "b"], html_fmt={"header_dec_below": "-"}
+    )
+    with pytest.raises(ValueError, match="cannot decorate a html header"):
+        table.as_html()
+
+
+@pytest.mark.parametrize(
+    "alias, name",
+    [
+        ("text", "txt"),
+        ("htm", "html"),
+        ("ltx", "latex"),
+        ("txt", "txt"),
+        ("html", "html"),
+        ("latex", "latex"),
+        ("csv", "csv"),
+    ],
+)
+def test_get_output_format(alias, name):
+    assert get_output_format(alias) == name
+
+
+def test_output_format_unknown():
+    with pytest.raises(ValueError, match="unknown output format pdf"):
+        get_output_format("pdf")
+    row = Row(["a"], datatype="header")
+    with pytest.raises(ValueError, match="unknown output format pdf"):
+        row.as_string("pdf")
+    with pytest.raises(ValueError, match="unknown output format pdf"):
+        row.add_format("pdf", colsep="")
+
+
+class TestRow:
+    def test_without_table(self):
+        # A row without a table has no column widths unless it is given
+        row = Row(["a", "bc"], datatype="header")
+        assert row.as_string("txt") == "a bc"
+        assert Row(["", "bc"], datatype="header").as_string("txt") == " bc"
+        assert row.as_string("txt", colwidths=[3, 4]) == " a   bc "
+        # Cells with a datatype of their own use the format of the datatype
+        row = Row([Cell(1.5, datatype=0), Cell("x", datatype=0)])
+        assert row.as_string("txt", colwidths=[5, 3]) == "  1.5   x"
+        assert row.data == [1.5, "x"]
+
+    def test_add_format(self):
+        table = SimpleTable([[1.5, 2.5], [3.5, 4.5]])
+        table[0].add_format("text", colsep=" | ")
+        table[0].add_format("txt", row_dec_below="~")
+        # An alias is stored under the name of the format, and options of
+        # several calls are kept
+        assert table[0].special_fmts == {"txt": {"colsep": " | ", "row_dec_below": "~"}}
+        assert table[1].special_fmts == {}
+        lines = table.as_text().splitlines()
+        assert lines[1:4] == ["1.5 | 2.5", "~" * 9, "3.5 4.5"]
+        # The format of another output format is separate
+        table[1].add_format("html", row_pre="<tr class='b'>\n  ")
+        assert table[1].special_fmts["html"] == {"row_pre": "<tr class='b'>\n  "}
+        html = table.as_html().splitlines()
+        assert html[1] == "<tr>"
+        assert html[4] == "<tr class='b'>"
 
 TABLE_DATA = [[1.30312, 2.73999], [1.95038, 2.65765]]
 TABLE_KWARGS = dict(

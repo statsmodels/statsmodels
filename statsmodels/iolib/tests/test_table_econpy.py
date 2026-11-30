@@ -7,6 +7,7 @@ Unit tests table.py.
 """
 import numpy as np
 from numpy.testing import assert_equal
+import pytest
 
 __docformat__ = "restructuredtext en"
 
@@ -71,6 +72,25 @@ class TestCell:
                  for i, datum in enumerate(celldata)]
         for cell, datum in zip(cells, celldata, strict=True):
             assert_equal(cell.data, datum)
+
+    def test_str(self):
+        assert str(Cell(3.5)) == "3.5"
+        assert str(Cell("abc", datatype="stub")) == "abc"
+
+    def test_copy(self):
+        # A cell made from a cell has its data, datatype and formatting
+        source = Cell(3.14159, datatype=0, data_fmts=["%.2f"])
+        copy = Cell(source)
+        assert copy.data == source.data
+        assert copy.datatype == 0
+        assert copy.format(0, "txt") == source.format(0, "txt") == "3.14"
+
+    def test_unknown_datatype(self):
+        cell = Cell("x", datatype="bogus")
+        with pytest.raises(ValueError, match="Unknown cell datatype: bogus"):
+            cell.alignment("txt")
+        with pytest.raises(ValueError, match="Unknown cell datatype: bogus"):
+            cell.format(0, "txt")
 
 
 class TestSimpleTable:
