@@ -1,0 +1,4 @@
+- ``runstest_2samp`` accepts any two distinct group labels instead of requiring
+  the internal codes 0 and 1. Non-binary numeric labels, strings, and list
+  inputs now give the same result as 0/1 labels, for both tied and untied
+  observations. :pr:`11301`
