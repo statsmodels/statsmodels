@@ -692,6 +692,130 @@ def test_summary_col_info_missing_attribute(ols_res, logit_res):
     assert tab.loc["R2", "z"] == ""
 
 
+@pytest.mark.parametrize("convert", [list, tuple, np.array, pd.Series],
+                         ids=["list", "tuple", "ndarray", "Series"])
+def test_summary_col_results_sequences(ols_res, logit_res, convert):
+    from statsmodels.iolib.summary2 import summary_col
+
+    # np.array would try to build a 2-D array out of the results
+    results = pd.Series([ols_res, logit_res], dtype=object)
+    if convert is np.array:
+        results = results.to_numpy()
+    elif convert is not pd.Series:
+        results = convert(results)
+    expected = summary_col([ols_res, logit_res]).tables[0]
+    pd.testing.assert_frame_equal(summary_col(results).tables[0], expected)
+
+
+def test_summary_col_results_empty():
+    from statsmodels.iolib.summary2 import summary_col
+
+    with pytest.raises(ValueError, match="at least one"):
+        summary_col([])
+    with pytest.raises(ValueError, match="at least one"):
+        summary_col(())
+
+
+@pytest.mark.parametrize("convert", [list, tuple, np.array, pd.Index],
+                         ids=["list", "tuple", "ndarray", "Index"])
+def test_summary_col_model_names_sequences(ols_res, logit_res, convert):
+    from statsmodels.iolib.summary2 import summary_col
+
+    names = ["first", "second"]
+    tab = summary_col([ols_res, logit_res], model_names=convert(names))
+    assert list(tab.tables[0].columns) == names
+
+
+def test_summary_col_model_names_str(ols_res):
+    from statsmodels.iolib.summary2 import summary_col
+
+    tab = summary_col(ols_res, model_names="only").tables[0]
+    assert list(tab.columns) == ["only"]
+
+
+def test_summary_col_model_names_length(ols_res, logit_res):
+    from statsmodels.iolib.summary2 import summary_col
+
+    with pytest.raises(ValueError, match="1 names for 2 results"):
+        summary_col([ols_res, logit_res], model_names=["one"])
+    # extra names were ignored: they still are, with a warning
+    with pytest.warns(FutureWarning, match="more names than"):
+        tab = summary_col([ols_res], model_names=["one", "two"]).tables[0]
+    assert list(tab.columns) == ["one"]
+
+
+@pytest.mark.parametrize("order", [["x1"], ("x1",), np.array(["x1"]), "x1"],
+                         ids=["list", "tuple", "ndarray", "str"])
+def test_summary_col_regressor_order_sequences(ols_res, order):
+    from statsmodels.iolib.summary2 import summary_col
+
+    tab = summary_col(ols_res, regressor_order=order).tables[0]
+    assert list(tab.index)[:6] == ["x1", "", "const", "", "x2", ""]
+
+
+@pytest.mark.parametrize("fixed", ["occupation", ("occupation",),
+                                   np.array(["occupation"])],
+                         ids=["str", "tuple", "ndarray"])
+def test_summary_col_fixed_effects_sequences(fixed):
+    from statsmodels.datasets.fair import load_pandas
+    from statsmodels.iolib.summary2 import summary_col
+
+    df_fair = load_pandas().data
+    res = OLS.from_formula("affairs ~ yrs_married + C(occupation)",
+                           df_fair).fit()
+    expected = summary_col(res, fixed_effects=["occupation"]).tables[0]
+    tab = summary_col(res, fixed_effects=fixed).tables[0]
+    # a str is one variable, not the characters "o", "c", "c", ...
+    assert "occupation FE" in tab.index
+    assert not any(label.endswith(" FE") and len(label) == 4
+                   for label in tab.index)
+    pd.testing.assert_frame_equal(tab, expected)
+
+
+def test_summary_col_fixed_effects_elements(ols_res):
+    from statsmodels.iolib.summary2 import summary_col
+
+    with pytest.raises(TypeError, match="fixed_effects must be a string"):
+        summary_col(ols_res, fixed_effects=["x1", 1])
+
+
+@pytest.mark.parametrize("name", ["stars", "drop_omitted", "include_r2"])
+def test_summary_col_flags(ols_res, name):
+    from statsmodels.iolib.summary2 import summary_col
+
+    # NumPy bools and 0/1 are accepted ...
+    expected = summary_col(ols_res, **{name: True}).tables[0]
+    for flag in (np.True_, 1):
+        tab = summary_col(ols_res, **{name: flag}).tables[0]
+        pd.testing.assert_frame_equal(tab, expected)
+    # ... anything else warns as in the other functions
+    with pytest.warns(FutureWarning, match=name):
+        summary_col(ols_res, **{name: "yes"})
+
+
+def test_summary_col_stars_values(ols_res):
+    from statsmodels.iolib.summary2 import summary_col
+
+    tab = summary_col(ols_res, stars=np.True_).tables[0]
+    # the p-value of the constant and of x1 are below 0.01
+    assert tab.loc["x1", "y"] == f"{ols_res.params['x1']:.4f}***"
+
+
+@pytest.mark.parametrize("float_format", [1, None, 0.5, b"%.2f"])
+def test_summary_col_float_format_type(ols_res, float_format):
+    from statsmodels.iolib.summary2 import summary_col
+
+    with pytest.raises(TypeError, match="float_format must be a string"):
+        summary_col(ols_res, float_format=float_format)
+
+
+@pytest.mark.parametrize("info_dict", [[("N", len)], "N", 5])
+def test_summary_col_info_dict_type(ols_res, info_dict):
+    from statsmodels.iolib.summary2 import summary_col
+
+    with pytest.raises(TypeError, match="info_dict"):
+        summary_col(ols_res, info_dict=info_dict)
+
 class TestSummaryLabels:
     """
     Test that the labels are correctly set in the summary table"""

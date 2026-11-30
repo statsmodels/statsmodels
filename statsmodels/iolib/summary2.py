@@ -10,7 +10,13 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from statsmodels.tools.validation import array_like, bool_like, float_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    dict_like,
+    float_like,
+    string_like,
+)
 
 from .table import SimpleTable
 from .tableformatting import fmt_latex, fmt_txt
@@ -619,6 +625,14 @@ def _make_unique(list_of_names):
     return header
 
 
+def _name_list(names, name):
+    """Convert a name, a sequence of names or None to a list"""
+    if names is None:
+        return []
+    # a str is one name: array_like makes it a 1-element array
+    return array_like(names, name, dtype=object, ndim=1).tolist()
+
+
 def summary_col(results, float_format="%.4f", model_names=(), stars=False,
                 info_dict=None, regressor_order=(), drop_omitted=False,
                 include_r2=True, fixed_effects=None, fe_present="Yes",
@@ -628,12 +642,17 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
 
     Parameters
     ----------
-    results : statsmodels results instance or list of result instances
-        The results to summarize side-by-side.
+    results : statsmodels results instance or sequence of result instances
+        The results to summarize side-by-side. Must not be empty.
+
+        .. versionchanged:: 0.16.0
+
+           A tuple, an array or any other sequence of results is accepted,
+           as well as a list.
     float_format : str, optional
         float format for coefficients and standard errors
         Default : '%.4f'
-    model_names : list of str, optional
+    model_names : sequence of str, optional
         Must have same length as the number of results. If the names are not
         unique, a roman number will be appended to all model names
     stars : bool, optional
@@ -647,7 +666,7 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         additionally `N` for all other results.
         Default : None (use the info_dict specified in
         result.default_model_infos, if this property exists)
-    regressor_order : list of str, optional
+    regressor_order : sequence of str, optional
         list of names of the regressors in the desired order. All regressors
         not specified will be appended to the end of the list.
     drop_omitted : bool, optional
@@ -656,9 +675,9 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         If True, only regressors in regressor_order will be included.
     include_r2 : bool, optional
         Includes R2 and adjusted R2 in the summary table.
-    fixed_effects : list of str, optional
+    fixed_effects : str or sequence of str, optional
         List of categorical variables for which to indicate presence of
-        fixed effects.
+        fixed effects. A str is one variable, not a sequence of characters.
     fe_present : str, optional
         String to indicate the presence of fixed effects. Default is "Yes".
     fe_absent : str, optional
@@ -672,8 +691,36 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         and standard errors of all results, side-by-side.
     """
 
-    if not isinstance(results, list):
+    if hasattr(results, "params") or not hasattr(results, "__iter__"):
         results = [results]
+    else:
+        results = list(results)
+    if not results:
+        raise ValueError("results must contain at least one results instance")
+    float_format = string_like(float_format, "float_format", lower=False)
+    stars = bool_like(stars, "stars")
+    drop_omitted = bool_like(drop_omitted, "drop_omitted")
+    include_r2 = bool_like(include_r2, "include_r2")
+    info_dict = dict_like(info_dict, "info_dict", optional=True)
+    regressor_order = _name_list(regressor_order, "regressor_order")
+    fixed_effects = [
+        string_like(fe, "fixed_effects", lower=False)
+        for fe in _name_list(fixed_effects, "fixed_effects")
+    ]
+    model_names = _name_list(model_names, "model_names")
+    if model_names and len(model_names) < len(results):
+        raise ValueError(
+            f"model_names has {len(model_names)} names for "
+            f"{len(results)} results"
+        )
+    if len(model_names) > len(results):
+        warnings.warn(
+            "model_names has more names than there are results. The extra "
+            "names are ignored for now and this will raise a ValueError "
+            "after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
 
     cols = [_col_params(x, stars=stars, float_format=float_format,
                         include_r2=include_r2) for x in results]
