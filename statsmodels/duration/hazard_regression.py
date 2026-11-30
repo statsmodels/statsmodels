@@ -219,6 +219,11 @@ class PHSurvivalTime:
         # Observations with zero weight do not contribute to the fit.
         if weights is not None:
             stratum_rows = [ix[weights[ix] > 0] for ix in stratum_rows]
+            if not any(status[ix].sum() > 0 for ix in stratum_rows):
+                raise ValueError(
+                    "weights must be positive for at least one observation "
+                    "with an event"
+                )
         else:
             weights = np.ones(len(time))
 
@@ -390,10 +395,10 @@ class PHReg(model.LikelihoodModel):
         Non-negative case weights, for example inverse probability of
         treatment weights or survey weights. The partial log-likelihood, its
         score and Hessian, and the robust covariance are weighted as in R's
-        ``survival::coxph``. Observations with weight zero are not used. If
-        None, all observations have weight one.
+        ``survival::coxph``. Observations with weight zero are not used, see
+        Notes. If None, all observations have weight one.
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
     **kwargs
         Extra arguments that are used to set model properties when using the
         formula interface, for example ``hasconst``. Any other keyword
@@ -420,6 +425,11 @@ class PHReg(model.LikelihoodModel):
     residuals use the weighted risk sets, but are not multiplied by the case
     weight of the observation, as in ``residuals.coxph`` with its default
     ``weighted=FALSE``.
+
+    Observations with weight zero are dropped from the risk sets and do not
+    contribute to the fit, whereas R's ``coxph`` rejects zero weights. They
+    are still counted in ``nobs``, which ``fit_regularized`` uses to scale the
+    log-likelihood in its objective.
 
     The inclusive entry boundary differs from the ``(start, stop]``
     convention used by R's ``survival::Surv`` counting-process response.
@@ -451,6 +461,13 @@ class PHReg(model.LikelihoodModel):
         if status is None:
             status = np.ones(len(endog))
 
+        # Convert and check the weights before the missing data handling,
+        # which would otherwise drop rows before the lengths are compared.
+        if weights is not None:
+            weights = array_like(weights, "weights", ndim=1, dtype=np.float64)
+            if weights.shape[0] != len(endog):
+                raise ValueError("weights and endog must have the same length")
+
         super().__init__(
             endog,
             exog,
@@ -473,10 +490,8 @@ class PHReg(model.LikelihoodModel):
             self.strata = np.asarray(self.strata)
         if self.offset is not None:
             self.offset = np.asarray(self.offset)
-        self.weights = array_like(self.weights, "weights", optional=True)
         if self.weights is not None:
-            if len(self.weights) != len(self.endog):
-                raise ValueError("weights and endog must have the same length")
+            self.weights = np.asarray(self.weights, dtype=np.float64)
             if not np.all(np.isfinite(self.weights)) or np.any(self.weights < 0):
                 raise ValueError("weights must be finite and non-negative")
 
@@ -556,7 +571,7 @@ class PHReg(model.LikelihoodModel):
             Non-negative case weights, or the name of the column of `data`
             that contains them. See `PHReg`.
 
-            .. versionadded:: 0.15.1
+            .. versionadded:: 0.16.0
         kwargs : extra keyword arguments
             These are passed to the model with one exception. The
             ``eval_env`` keyword is passed to patsy. It can be either a

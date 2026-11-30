@@ -761,10 +761,13 @@ def test_weights_r(name):
     # R survival 3.5.8 coxph(..., weights = w), see results_phreg_weights.
     case = weights_results.results[name]
     mod = _weights_model(case)
-    res = mod.fit(disp=0)
-    assert_allclose(res.params, case["coef"], rtol=1e-7)
-    assert_allclose(res.cov_params(), case["var"], rtol=1e-7)
-    assert_allclose(res.llf, case["loglik"][1], rtol=1e-10)
+    coef = case["coef"]
+
+    # The functions of the model at R's estimate, so that the comparison does
+    # not depend on how far each optimizer converged.
+    assert_allclose(mod.loglike(coef), case["loglik"][1], rtol=1e-10)
+    assert_allclose(mod.score(coef), np.zeros(2), atol=1e-9)
+    assert_allclose(np.linalg.inv(-mod.hessian(coef)), case["var"], rtol=1e-10)
     assert_allclose(mod.loglike(np.zeros(2)), case["loglik"][0], rtol=1e-10)
     score = mod.score(np.zeros(2))
     score_test = score @ np.linalg.solve(-mod.hessian(np.zeros(2)), score)
@@ -773,12 +776,15 @@ def test_weights_r(name):
     # robust covariance with a group for each observation
     nobs = len(mod.endog)
     res = mod.fit(groups=np.arange(nobs), disp=0)
-    assert_allclose(res.cov_params(), case["var_robust"], rtol=1e-7)
+    assert_allclose(mod.robust_covariance(coef), case["var_robust"], rtol=1e-10)
+    # the fit itself
+    assert_allclose(res.params, coef, rtol=1e-7)
+    assert_allclose(res.cov_params(), case["var_robust"], rtol=1e-6)
 
     if "var_cluster" not in case:
         return
     res = mod.fit(groups=weights_results.data["cl"], disp=0)
-    assert_allclose(res.cov_params(), case["var_cluster"], rtol=1e-7)
+    assert_allclose(mod.robust_covariance(coef), case["var_cluster"], rtol=1e-10)
     # The residuals use the weighted risk sets and are not multiplied by the
     # case weights, as resid.coxph with weighted=FALSE. atol for the Schoenfeld
     # residuals of an event that is alone in its risk set, which are 0.
@@ -829,6 +835,8 @@ def test_weights_integer_replication():
     res_rep = mod_rep.fit(disp=0)
     assert_allclose(res.params, res_rep.params, rtol=1e-10)
     assert_allclose(res.bse, res_rep.bse, rtol=1e-10)
+    # atol for the Schoenfeld residuals of failures that are alone in their
+    # risk set, which are 0 up to rounding (about 1e-14)
     for name in ["score_residuals", "martingale_residuals", "schoenfeld_residuals"]:
         assert_allclose(
             getattr(res, name)[rep], getattr(res_rep, name), rtol=1e-10, atol=1e-12
@@ -914,5 +922,60 @@ def test_weights_invalid(bad):
     w[5] = bad
     with pytest.raises(ValueError, match="weights must be finite and non-negative"):
         PHReg(d["time"], d["x"], d["status"], weights=w, missing="none")
-    with pytest.raises(ValueError, match="weights and endog must have the same"):
-        PHReg(d["time"], d["x"], d["status"], weights=w[:5], missing="none")
+    for missing in ("none", "drop"):
+        with pytest.raises(ValueError, match="weights and endog must have the same"):
+            PHReg(d["time"], d["x"], d["status"], weights=w[:5], missing=missing)
+    with pytest.raises(ValueError, match="weights is required to have ndim 1"):
+        PHReg(d["time"], d["x"], d["status"], weights=np.ones((40, 2)))
+
+    # a list and an (n, 1) array of weights are accepted
+    mod_arr = PHReg(d["time"], d["x"], d["status"], weights=d["w"])
+    for weights in (list(d["w"]), d["w"][:, None]):
+        mod = PHReg(d["time"], d["x"], d["status"], weights=weights)
+        assert_equal(mod.weights, mod_arr.weights)
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_weights_zero_for_events(ties):
+    d = weights_results.data
+    exog = np.column_stack([d["x"], d["z"]])
+    msg = "weights must be positive for at least one observation with an event"
+    with pytest.raises(ValueError, match=msg):
+        PHReg(d["time"], exog, d["status"], ties=ties, weights=np.zeros(40))
+    w = np.where(d["status"] == 1, 0.0, d["w"])
+    with pytest.raises(ValueError, match=msg):
+        PHReg(d["time"], exog, d["status"], ties=ties, weights=w, strata=d["g"])
+
+    def check_dropped(w):
+        # observations with weight zero give the same fit as dropping them
+        keep = w > 0
+        mod = PHReg(d["time"], exog, d["status"], ties=ties, weights=w, strata=d["g"])
+        mod_keep = PHReg(
+            d["time"][keep],
+            exog[keep],
+            d["status"][keep],
+            ties=ties,
+            weights=w[keep],
+            strata=d["g"][keep],
+        )
+        params = np.array([0.3, -0.2])
+        assert_allclose(mod.loglike(params), mod_keep.loglike(params), rtol=1e-12)
+        assert_allclose(mod.score(params), mod_keep.score(params), rtol=1e-12)
+        assert_allclose(mod.hessian(params), mod_keep.hessian(params), rtol=1e-12)
+        res = mod.fit(disp=0)
+        assert_allclose(res.params, mod_keep.fit(disp=0).params, rtol=1e-10)
+        return mod
+
+    # a failure with weight zero that is tied with a failure with a positive
+    # weight
+    fail1 = np.flatnonzero((d["time"] == 1) & (d["status"] == 1))
+    assert len(fail1) > 2
+    w = d["w"].copy()
+    w[fail1[0]] = 0
+    check_dropped(w)
+
+    # a stratum whose events all have weight zero is not used
+    g0 = d["g"] == d["g"][0]
+    w = np.where(g0 & (d["status"] == 1), 0.0, d["w"])
+    mod = check_dropped(w)
+    assert mod.surv.nstrat == mod.surv.nstrat_orig - 1
