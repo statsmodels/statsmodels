@@ -86,8 +86,29 @@ from statsmodels.compat.python import lmap, lrange
 import csv
 from itertools import cycle, zip_longest
 from pathlib import Path
+import warnings
 
-from statsmodels.tools.validation import is_int_like
+from statsmodels.tools.validation import is_bool_like, is_int_like, string_like
+
+
+def _csv_labels(value, name):
+    """
+    Return a bool, or the headers or stubs of csv2st as a tuple of str
+    """
+    if is_bool_like(value, strict=True):
+        return bool(value)
+    if isinstance(value, str):
+        warnings.warn(
+            f"{name} that is a str is split into its characters. This is "
+            "deprecated and will raise a TypeError after statsmodels 0.18 is "
+            f"released. Pass {name} as a sequence of str.",
+            FutureWarning,
+            stacklevel=3,
+        )
+    try:
+        return tuple(str(val) for val in value)
+    except TypeError:
+        raise TypeError(f"{name} must be a bool or a sequence of str") from None
 
 
 def csv2st(csvfile, headers=False, stubs=False, title=None):
@@ -96,7 +117,7 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
 
     Parameters
     ----------
-    csvfile : str
+    csvfile : str or path-like
         Path to a file containing comma separated values.
     headers : bool or tuple of str, optional
         The first row may contain headers: set headers=True. Can also
@@ -112,6 +133,17 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
     SimpleTable
         The table created from the CSV file.
     """
+    headers = _csv_labels(headers, "headers")
+    stubs = _csv_labels(stubs, "stubs")
+    try:
+        title = string_like(title, "title", optional=True, lower=False)
+    except TypeError:
+        warnings.warn(
+            "title must be a str or None. Any other type is deprecated and "
+            "will raise a TypeError after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
     rows = list()
     with Path(csvfile).open(encoding="utf-8") as fh:
         reader = csv.reader(fh)
@@ -126,7 +158,7 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
         elif headers is False:
             _headers = ()
         else:
-            _headers = tuple(str(val) for val in headers)
+            _headers = headers
         if use_stubs:
             _stubs = list()
             for row in reader:
@@ -134,7 +166,7 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
                     _stubs.append(row[0])
                     rows.append(row[1:])
         else:  # no stubs, or stubs provided
-            _stubs = () if stubs is False else tuple(str(val) for val in stubs)
+            _stubs = () if stubs is False else stubs
             for row in reader:
                 if row:
                     rows.append(row)
