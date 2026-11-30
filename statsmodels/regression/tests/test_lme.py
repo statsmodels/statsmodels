@@ -2316,6 +2316,32 @@ def test_fit_regularized_pandas(alpha):
     assert "x1" in summ.as_text()
 
 
+@pytest.mark.parametrize("dtype", ["Float64", "Int64"])
+@pytest.mark.parametrize("container", ["frame", "series"])
+def test_exog_re_nullable(container, dtype):
+    # exog_re of a pandas nullable dtype became an object array and
+    # fit raised a casting error in numpy.linalg.solve (xref GH 7978)
+    rng = np.random.default_rng(7978)
+    n_groups, n_per_group = 20, 5
+    n = n_groups * n_per_group
+    groups = np.repeat(np.arange(n_groups), n_per_group)
+    exog = pd.DataFrame({"const": np.ones(n), "x": rng.standard_normal(n)})
+    z = rng.integers(-3, 4, size=n)
+    re_slope = rng.standard_normal(n_groups)[groups]
+    endog = exog["x"] + re_slope * z + rng.standard_normal(n)
+    exog_re = pd.DataFrame({"const": np.ones(n, dtype=int), "z": z})
+    if container == "series":
+        exog_re = exog_re["z"]
+    ref = MixedLM(endog, exog, groups, exog_re=exog_re.astype(float))
+    model = MixedLM(endog, exog, groups, exog_re=exog_re.astype(dtype))
+    assert model.exog_re.dtype == np.float64
+    assert_allclose(model.exog_re, ref.exog_re, rtol=1e-12)
+    res = model.fit()
+    res_ref = ref.fit()
+    assert_allclose(res.params, res_ref.params, rtol=1e-8)
+    assert_allclose(res.llf, res_ref.llf, rtol=1e-10)
+
+
 def _missing_data(pandas):
     rng = np.random.default_rng(7978)
     n_groups, n_per_group = 20, 6
