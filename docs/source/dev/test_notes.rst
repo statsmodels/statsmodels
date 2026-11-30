@@ -25,20 +25,22 @@ On Windows:
 
     .venv\Scripts\activate
 
-Then install statsmodels in editable mode:
+Then install the development dependencies, the ``dev`` dependency group of
+``pyproject.toml``, and statsmodels in editable mode:
 
 .. code-block:: bash
 
-    python -m pip install -e ".[develop]"
+    python -m pip install --group dev
+    python -m pip install --no-build-isolation -e .
 
-from the root directory of the git repository. The flag ``-e`` is for editable.
+from the root directory of the git repository. ``--group`` requires pip 25.1
+or later, and the flag ``-e`` is for editable.
 
 This command compiles the C code and add statsmodels to your activate python
 environment by creating links from your python environment's libraries
 to the statsmodels source code. Therefore, changes to pure python code will
 be immediately available to the user without a re-install. Changes to C code or
-Cython code require rerunning ``python -m pip install -e ".[develop]"`` before these changes are
-available.
+Cython code are compiled the next time statsmodels is imported.
 
 Test Driven Development
 -----------------------
@@ -55,8 +57,7 @@ Like many packages, statsmodels uses the `pytest testing system <https://docs.py
 Running Tests
 -------------
 Test are run from the command line by calling ``pytest``. Directly running tests using
-pytest requires that statsmodels is installed using ``python -m pip install -e ".[develop]"`` as described
-above.
+pytest requires an editable install of statsmodels as described above.
 
 Tests can be run at different levels of granularity:
 

@@ -1,22 +1,12 @@
 from __future__ import annotations
 
-from statsmodels.compat.pandas import PD_LT_2, is_numeric_dtype
-from statsmodels.compat.scipy import SP_LT_19
+from statsmodels.compat.pandas import is_numeric_dtype
 
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 from pandas.api.types import is_extension_array_dtype
-
-if PD_LT_2:
-    from pandas.core.dtypes.common import is_categorical_dtype
-else:
-    # After pandas 2 is the minium, use the isinstance check
-    def is_categorical_dtype(dtype):
-        return isinstance(dtype, pd.CategoricalDtype)
-
-
 from scipy import stats
 
 from statsmodels.iolib.table import SimpleTable
@@ -34,8 +24,33 @@ from statsmodels.tools.validation import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+
+def is_categorical_dtype(dtype):
+    return isinstance(dtype, pd.CategoricalDtype)
+
+
 PERCENTILES = (1, 5, 10, 25, 50, 75, 90, 95, 99)
 QUANTILES = np.array(PERCENTILES) / 100.0
+
+
+def _rounded_labels_are_valid(percentiles, decimals):
+    labels = [f"{val:.{decimals}f}" for val in percentiles]
+    distinct = len(set(labels)) == len(labels)
+    inside_bounds = all(0 < float(label) < 100 for label in labels)
+    return distinct and inside_bounds
+
+
+def _percentile_labels(percentiles):
+    if np.all(np.floor(percentiles) == percentiles):
+        return [f"{int(val)}%" for val in percentiles]
+    for decimals in range(1, 5):
+        if np.all(np.round(percentiles, decimals) == percentiles):
+            break
+    else:
+        decimals = 1
+        while not _rounded_labels_are_valid(percentiles, decimals):
+            decimals += 1
+    return [f"{val:.{decimals}f}%" for val in percentiles]
 
 
 def pd_ptp(df):
@@ -251,6 +266,12 @@ class Description:
     percentiles : Sequence[float], optional
         A distinct sequence of floating point values all between 0 and 100.
         The default percentiles are 1, 5, 10, 25, 50, 75, 90, 95, 99.
+
+        .. versionchanged:: 0.16.0
+
+           Non-integer percentiles are labeled with rounded values that show
+           enough decimals to be distinct and to lie strictly between 0% and
+           100%, instead of truncated values.
     ntop : int, default 5
         The number of top categorical labels to report. Default is 5.
 
@@ -376,7 +397,7 @@ class Description:
         self._percentiles = np.sort(self._percentiles)
         if np.unique(self._percentiles).shape[0] != self._percentiles.shape[0]:
             raise ValueError("percentiles must be distinct")
-        if np.any(self._percentiles >= 100) or np.any(self._percentiles <= 0):
+        if not np.all((self._percentiles > 0) & (self._percentiles < 100)):
             raise ValueError("percentiles must be strictly between 0 and 100")
         self._alpha = float_like(alpha, "alpha")
         if not 0 < self._alpha < 1:
@@ -437,11 +458,7 @@ class Description:
             if ser_no_missing.size == 0:
                 # SciPy warns that there is no sample
                 return np.nan, 0
-            kwargs = {} if SP_LT_19 else {"keepdims": True}
-            mode_res = stats.mode(ser_no_missing, **kwargs)
-            # Changes in SciPy 1.10
-            if np.isscalar(mode_res[0]):
-                return float(mode_res[0]), mode_res[1]
+            mode_res = stats.mode(ser_no_missing, keepdims=True)
             if mode_res[0].shape[0] > 0:
                 return [float(np.squeeze(val)) for val in mode_res]
             return np.nan, np.nan
@@ -532,21 +549,7 @@ class Description:
             perc = _df.quantile(self._percentiles / 100).astype(float)
         else:
             perc = pd.DataFrame(index=self._percentiles / 100, dtype=float)
-        if np.all(np.floor(100 * perc.index) == (100 * perc.index)):
-            perc.index = [f"{int(100 * idx)}%" for idx in perc.index]
-        else:
-            dupe = True
-            scale = 100
-            index = perc.index
-            while dupe:
-                scale *= 10
-                idx = np.floor(scale * perc.index)
-                if np.all(np.diff(idx) > 0):
-                    dupe = False
-            index = np.floor(scale * index) / (scale / 100)
-            fmt = f"0.{len(str(scale//100))-1}f"
-            output = f"{{0:{fmt}}}%"
-            perc.index = [output.format(val) for val in index]
+        perc.index = _percentile_labels(self._percentiles)
 
         # Add in the names of the percentiles to the output
         self._stats = self._stats + perc.index.tolist()

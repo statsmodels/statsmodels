@@ -143,24 +143,29 @@ References
 from collections import OrderedDict
 import contextlib
 import datetime as dt
+import functools
+import warnings
 
 import numpy as np
 import pandas as pd
 from scipy.stats import norm, rv_continuous, rv_discrete
 from scipy.stats.distributions import rv_frozen
 
-from statsmodels.base.covtype import descriptions
+from statsmodels.base.covtype import _stacklevel_outside_statsmodels, descriptions
 import statsmodels.base.wrapper as wrap
 from statsmodels.iolib.summary import forg
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.iolib.tableformatting import fmt_params
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.tools import Bunch, pinv_extended
+from statsmodels.tools.tools import Bunch, _pinv_extended_scaled
 from statsmodels.tools.validation import (
     array_like,
     bool_like,
     int_like,
+    is_bool_like,
+    is_int_like,
     string_like,
 )
 import statsmodels.tsa.base.tsa_model as tsbase
@@ -227,7 +232,12 @@ class ETSModel(base.StateSpaceMLEModel):
     Parameters
     ----------
     endog : array_like
-        The observed time-series process :math:`y`
+        The observed time-series process :math:`y`. A single column, an
+        (nobs, 1) array or a one-column DataFrame, is used as the series.
+
+        .. versionchanged:: 0.16.0
+
+           A single column is accepted. It used to raise a ValueError.
     error : {"add", "additive", "mul", "multiplicative"}, optional
         The error model. "add" (default) or "mul". "additive" and
         "multiplicative" are accepted as aliases for "add" and "mul".
@@ -245,8 +255,10 @@ class ETSModel(base.StateSpaceMLEModel):
     seasonal_periods : int, optional
         The number of periods in a complete seasonal cycle for seasonal
         (Holt-Winters) models. For example, 4 for quarterly data with an
-        annual cycle or 7 for daily data with a weekly cycle. Required if
-        `seasonal` is not None.
+        annual cycle or 7 for daily data with a weekly cycle. Must be larger
+        than 1. Only used if `seasonal` is not None. If None, it is inferred
+        from the frequency of the date index of `endog`, so it is required
+        if `endog` has no date index with a frequency.
     initialization_method : {"estimated", "heuristic", "known"}, optional
         Method for initialization of the state space model. One of:
 
@@ -264,7 +276,7 @@ class ETSModel(base.StateSpaceMLEModel):
 
         With 'estimated', the initial seasonal states are normalized to sum
         to 0 (additive seasonality) or to ``seasonal_periods``
-        (multiplicative seasonality), as in R's ``forecast::ets``: the first
+        (multiplicative seasonality): the first
         ``seasonal_periods - 1`` initial seasonal states are estimated and
         the last one, ``initial_seasonal.<m-1>``, is computed from them.
         If ``initial_seasonal.<m-1>`` is fixed or bounded, this does not
@@ -280,7 +292,7 @@ class ETSModel(base.StateSpaceMLEModel):
         seasonality). A fixed ``initial_level``, for example with
         ``fix_params``, is therefore a restriction of the model: the
         initial seasonals still add up to 0 or ``seasonal_periods``.
-        Versions before 0.15.1 fixed ``initial_seasonal.<m-1>`` to 0 or 1
+        Versions before 0.16.0 fixed ``initial_seasonal.<m-1>`` to 0 or 1
         instead, so a model with a fixed initial level is a different
         restriction there and gives a different fit.
     initial_level : float, optional
@@ -290,7 +302,18 @@ class ETSModel(base.StateSpaceMLEModel):
     initial_seasonal : array_like, optional
         The initial seasonal component. An array of length `seasonal_periods`.
         Only used if initialization is 'known'.
-    bounds : dict or None, optional
+
+        .. deprecated:: 0.16.0
+
+           A single value, which is used for all initial seasonal states, is
+           deprecated and will raise a ValueError after statsmodels 0.18 is
+           released. Other lengths raise a ValueError.
+
+        .. versionchanged:: 0.16.0
+
+           A single row or column is used as a 1-d array. A row was used in
+           reverse order.
+    bounds : dict, optional
         A dictionary with parameter names as keys and the respective bounds
         intervals as values (lists/tuples/arrays).
         The available parameter names are, depending on the model and
@@ -306,6 +329,18 @@ class ETSModel(base.StateSpaceMLEModel):
 
         The default option is ``None``, in which case the traditional
         (nonlinear) bounds as described in [1]_ are used.
+    dates : array_like of datetime, optional
+        The dates of the observations, used as the index if `endog` is not
+        a pandas object. Date strings and datetimes can then be used for
+        `start`, `end`, `dynamic` and `anchor` in prediction and
+        simulation, but the results are still ndarrays.
+    freq : str, optional
+        The frequency of the time series, a pandas offset alias. Only needed
+        if `dates` or the index of `endog` have no frequency of their own.
+    missing : {"none", "drop", "raise"}, optional
+        How observations with NaN in `endog` are handled. "none" (default)
+        does not check for NaN, "drop" drops these observations and "raise"
+        raises a MissingDataError.
 
     Notes
     -----
@@ -468,6 +503,10 @@ class ETSModel(base.StateSpaceMLEModel):
     ):
 
         super().__init__(endog, exog=None, dates=dates, freq=freq, missing=missing)
+        if not self.nobs >= 1:
+            # The smoothers write the states of the last observation, which
+            # would be outside the state array without observations
+            raise ValueError("endog must contain at least one observation.")
 
         # MODEL DEFINITION
         # ================
@@ -492,6 +531,11 @@ class ETSModel(base.StateSpaceMLEModel):
                 seasonal_periods, "seasonal_periods", optional=True
             )
             if seasonal_periods is None:
+                if self._index_freq is None:
+                    raise ValueError(
+                        "seasonal_periods must be given for a seasonal model if "
+                        "endog has no date index with a frequency."
+                    )
                 self.seasonal_periods = freq_to_period(self._index_freq)
             if self.seasonal_periods <= 1:
                 raise ValueError("seasonal_periods must be larger than 1.")
@@ -550,10 +594,10 @@ class ETSModel(base.StateSpaceMLEModel):
 
         Parameters
         ----------
-        initialization_method : {"estimated", "heuristic", "known"}, optional
+        initialization_method : {"estimated", "heuristic", "known"}
             Method for initialization of the state space model. One of:
 
-            * 'estimated' (default)
+            * 'estimated'
             * 'heuristic'
             * 'known'
 
@@ -563,7 +607,7 @@ class ETSModel(base.StateSpaceMLEModel):
             'heuristic' uses a heuristic based on the data to estimate initial
             level, trend, and seasonal state. 'estimated' uses the same
             heuristic as initial guesses, but then estimates the initial states
-            as part of the fitting process. Default is 'estimated'.
+            as part of the fitting process.
         initial_level : float, optional
             The initial level component. Only used if initialization is
             'known'.
@@ -573,6 +617,17 @@ class ETSModel(base.StateSpaceMLEModel):
         initial_seasonal : array_like, optional
             The initial seasonal component. An array of length
             `seasonal_periods`. Only used if initialization is 'known'.
+
+            .. deprecated:: 0.16.0
+
+               A single value, which is used for all initial seasonal states,
+               is deprecated and will raise a ValueError after statsmodels
+               0.18 is released. Other lengths raise a ValueError.
+
+            .. versionchanged:: 0.16.0
+
+               A single row or column is used as a 1-d array. A row was used
+               in reverse order.
         """
         self.initialization_method = string_like(
             initialization_method,
@@ -597,6 +652,32 @@ class ETSModel(base.StateSpaceMLEModel):
                     " for models with a seasonal component when"
                     ' initialization method is set to "known".'
                 )
+            if self.has_seasonal:
+                m = self.seasonal_periods
+                seasonal = np.asarray(initial_seasonal)
+                # A scalar or any array with a single value is broadcast to
+                # all seasonal states (a 0-d array raised an IndexError)
+                if seasonal.size == 1 and (
+                    seasonal.ndim > 0 or np.isscalar(initial_seasonal)
+                ):
+                    warnings.warn(
+                        "initial_seasonal has a single value, which is used "
+                        f"for all {m} initial seasonal states. This is "
+                        "deprecated and will raise a ValueError after "
+                        "statsmodels 0.18 is released. Pass an array of "
+                        "length seasonal_periods instead.",
+                        FutureWarning,
+                        stacklevel=3,
+                    )
+                elif seasonal.shape in ((1, m), (m, 1)):
+                    # A single row or column is used as a 1-d array (a row
+                    # was used in reverse order)
+                    initial_seasonal = seasonal.ravel()
+                elif seasonal.shape != (m,):
+                    raise ValueError(
+                        "initial_seasonal must have length seasonal_periods "
+                        f"({m}), got an array of shape {seasonal.shape}."
+                    )
         elif self.initialization_method == "heuristic":
             (
                 initial_level,
@@ -608,29 +689,29 @@ class ETSModel(base.StateSpaceMLEModel):
                 seasonal=self.seasonal,
                 seasonal_periods=self.seasonal_periods,
             )
-        elif self.initialization_method == "estimated":
-            if self.nobs < 10 + 2 * (self.seasonal_periods // 2):
-                (
-                    initial_level,
-                    initial_trend,
-                    initial_seasonal,
-                ) = _initialization_simple(
-                    self.endog,
-                    trend=self.trend,
-                    seasonal=self.seasonal,
-                    seasonal_periods=self.seasonal_periods,
-                )
-            else:
-                (
-                    initial_level,
-                    initial_trend,
-                    initial_seasonal,
-                ) = _initialization_heuristic(
-                    self.endog,
-                    trend=self.trend,
-                    seasonal=self.seasonal,
-                    seasonal_periods=self.seasonal_periods,
-                )
+        # "estimated": the start values of a short series are simple ones
+        elif self.nobs < 10 + 2 * (self.seasonal_periods // 2):
+            (
+                initial_level,
+                initial_trend,
+                initial_seasonal,
+            ) = _initialization_simple(
+                self.endog,
+                trend=self.trend,
+                seasonal=self.seasonal,
+                seasonal_periods=self.seasonal_periods,
+            )
+        else:
+            (
+                initial_level,
+                initial_trend,
+                initial_seasonal,
+            ) = _initialization_heuristic(
+                self.endog,
+                trend=self.trend,
+                seasonal=self.seasonal,
+                seasonal_periods=self.seasonal_periods,
+            )
         if not self.has_trend:
             initial_trend = 0
         if not self.has_seasonal:
@@ -653,12 +734,12 @@ class ETSModel(base.StateSpaceMLEModel):
 
         Parameters
         ----------
-        bounds : dict or None, optional
+        bounds : dict or None
             A dictionary with parameter names as keys and the respective bounds
             intervals as values (lists/tuples/arrays).
             The available parameter names are in ``self.param_names``.
-            The default option is ``None``, in which case the traditional
-            (nonlinear) bounds as described in [1]_ are used.
+            If ``None`` or an empty dictionary, the traditional (nonlinear)
+            bounds as described in [1]_ are used.
 
         References
         ----------
@@ -671,6 +752,7 @@ class ETSModel(base.StateSpaceMLEModel):
         else:
             if not isinstance(bounds, (dict, OrderedDict)):
                 raise ValueError("bounds must be a dictionary")
+            bounds = dict(bounds)
             for key in bounds:
                 if key not in self.param_names:
                     raise ValueError(f"Invalid key: {key} in bounds dictionary")
@@ -679,24 +761,44 @@ class ETSModel(base.StateSpaceMLEModel):
 
     @staticmethod
     def prepare_data(data):
-        """Prepare data for use in the state space representation"""
+        """
+        Prepare data for use in the state space representation
+
+        Parameters
+        ----------
+        data : ModelData
+            The data of the model.
+
+        Returns
+        -------
+        endog : ndarray
+            The observations as a writeable, C-contiguous float64 array.
+        exog : None
+            ETS models have no exogenous variables.
+        """
         endog = np.require(data.orig_endog, requirements="WC")
+        if endog.ndim == 2 and endog.shape[1] == 1:
+            # a single column: an (nobs, 1) array or a one-column DataFrame
+            endog = np.require(endog[:, 0], requirements="WC")
         if endog.ndim != 1:
             raise ValueError("endog must be 1-dimensional")
         if endog.dtype != np.double:
-            endog = np.require(data.orig_endog, requirements="WC", dtype=float)
+            endog = np.require(endog, requirements="WC", dtype=float)
         return endog, None
 
     @property
     def nobs_effective(self):
+        """The number of observations used in the log-likelihood"""
         return self.nobs
 
     @property
     def k_endog(self):
+        """The number of endogenous variables, always 1"""
         return 1
 
     @property
     def short_name(self):
+        """The model as a string such as "AAdA" (error, trend, seasonal)"""
         name = "".join(
             [str(s)[0].upper() for s in [self.error, self.trend, self.seasonal]]
         )
@@ -727,6 +829,7 @@ class ETSModel(base.StateSpaceMLEModel):
 
     @property
     def state_names(self):
+        """The names of the states of the model"""
         names = ["level"]
         if self.has_trend:
             names += ["trend"]
@@ -736,6 +839,7 @@ class ETSModel(base.StateSpaceMLEModel):
 
     @property
     def initial_state_names(self):
+        """The names of the initial states of the model"""
         names = ["initial_level"]
         if self.has_trend:
             names += ["initial_trend"]
@@ -986,6 +1090,7 @@ class ETSModel(base.StateSpaceMLEModel):
         disp=True,
         callback=None,
         return_params=False,
+        param_index=None,
         **kwargs,
     ):
         r"""
@@ -998,6 +1103,16 @@ class ETSModel(base.StateSpaceMLEModel):
         :math:`l_{-1}, b_{-1}, s_{-1}, \ldots, s_{-m}`.
 
         The fit is performed using the L-BFGS algorithm.
+
+        .. versionchanged:: 0.16.0
+
+           A fit does not change the bounds of the model. Before, it added
+           the values of the fixed parameters, for example from
+           ``fix_params``, and of the parameters that are not estimated,
+           such as the initial states of a "heuristic" initialization, to
+           the bounds. They stayed fixed in later fits of the model, also
+           after ``set_initialization_method``, and the dictionary passed
+           as ``bounds`` was changed.
 
         Parameters
         ----------
@@ -1047,14 +1162,31 @@ class ETSModel(base.StateSpaceMLEModel):
         return_params : bool, optional
             Whether or not to return only the array of maximizing parameters.
             Default is False.
+        param_index : {"names", "integer"}, optional
+            The index of ``params``, ``bse``, ``tvalues``, ``pvalues``,
+            ``conf_int()`` and ``cov_params()`` of the results if the data
+            are pandas objects. "names" uses the parameter names,
+            ``param_names``; "integer" uses 0, 1, ..., k - 1. If None, uses
+            "integer" and warns that the default will change to "names"
+            after statsmodels 0.18 is released. Not used for ndarray data,
+            whose results are ndarrays, or if `return_params` is True.
+
+            .. versionadded:: 0.16.0
+
+            .. deprecated:: 0.16.0
+
+               The default "integer" index is deprecated and will change to
+               "names". Pass "names" to use the future default now.
         **kwargs
             Additional keyword arguments to pass to the optimizer.
 
         Returns
         -------
-        results : ETSResults
-            The fitted model results.
+        results : ETSResults or ndarray
+            The fitted model results, or the array of fitted parameters if
+            `return_params` is True.
         """
+        param_index = self._check_param_index(param_index, not return_params)
 
         if start_params is None:
             start_params = self.start_params
@@ -1065,23 +1197,30 @@ class ETSModel(base.StateSpaceMLEModel):
             final_params = np.asarray(list(self._fixed_params.values()))
             mlefit = Bunch(params=start_params, mle_retvals=None, mle_settings=None)
         else:
-            internal_start_params = self._convert_and_bound_start_params(start_params)
-            bounds = self._setup_bounds()
+            # The bounds of the fixed parameters and of the parameters that
+            # are not in the model are added to a copy of the bounds, as they
+            # only apply to this fit
+            with self._use_copy_of_bounds():
+                internal_start_params = self._convert_and_bound_start_params(
+                    start_params
+                )
+                bounds = self._setup_bounds()
 
-            # check if we need to use the starred parameters
-            use_beta_star = "smoothing_trend" not in self.bounds
-            if use_beta_star:
-                internal_start_params[1] /= internal_start_params[0]
-            use_gamma_star = "smoothing_seasonal" not in self.bounds
-            if use_gamma_star:
-                internal_start_params[2] /= 1 - internal_start_params[0]
+                # check if we need to use the starred parameters
+                use_beta_star = "smoothing_trend" not in self.bounds
+                if use_beta_star:
+                    internal_start_params[1] /= internal_start_params[0]
+                use_gamma_star = "smoothing_seasonal" not in self.bounds
+                if use_gamma_star:
+                    internal_start_params[2] /= 1 - internal_start_params[0]
 
-            # check if we have fixed parameters and remove them from the
-            # parameter vector. The last initial seasonal is removed as well
-            # if it is computed from the other initial seasonals (see the
-            # implementation notes above); its value in `fixed_values` is
-            # updated in every call of `_loglike_internal`.
-            derive_last_seasonal = self._derive_last_initial_seasonal
+                # check if we have fixed parameters and remove them from the
+                # parameter vector. The last initial seasonal is removed as
+                # well if it is computed from the other initial seasonals (see
+                # the implementation notes above); its value in
+                # `fixed_values` is updated in every call of
+                # `_loglike_internal`.
+                derive_last_seasonal = self._derive_last_initial_seasonal
             is_fixed = np.zeros(self._k_params_internal, dtype=np.int64)
             fixed_values = np.empty_like(internal_start_params)
             params_without_fixed = []
@@ -1149,7 +1288,7 @@ class ETSModel(base.StateSpaceMLEModel):
         if return_params:
             return final_params
         else:
-            result = self.smooth(final_params)
+            result = self.smooth(final_params, param_index=param_index)
             result.mlefit = mlefit
             result.mle_retvals = mlefit.mle_retvals
             result.mle_settings = mlefit.mle_settings
@@ -1247,6 +1386,16 @@ class ETSModel(base.StateSpaceMLEModel):
         finally:
             self.loglike = external_loglike
 
+    @contextlib.contextmanager
+    def _use_copy_of_bounds(self):
+        """Work on a copy of the bounds, restoring the bounds on exit"""
+        model_bounds = self.bounds
+        self.bounds = dict(model_bounds)
+        try:
+            yield
+        finally:
+            self.bounds = model_bounds
+
     def loglike(self, params, **kwargs):
         r"""
         Log-likelihood of model
@@ -1259,6 +1408,12 @@ class ETSModel(base.StateSpaceMLEModel):
         **kwargs
             Additional keyword arguments, unused.
 
+        Returns
+        -------
+        float
+            The value of the log-likelihood at `params`, with the variance
+            of the errors concentrated out.
+
         Notes
         -----
         The log-likelihood of a exponential smoothing model is [1]_:
@@ -1266,16 +1421,18 @@ class ETSModel(base.StateSpaceMLEModel):
         .. math::
 
            l(\theta, x_0|y) = - \frac{n}{2}(\log(2\pi s^2) + 1)
-                              - \sum\limits_{t=1}^n \log(k_t)
+                              - \sum\limits_{t=1}^n \log|k_t|
 
         with
 
         .. math::
 
-           s^2 = \frac{1}{n}\sum\limits_{t=1}^n \frac{(\hat{y}_t - y_t)^2}{k_t}
+           s^2 = \frac{1}{n}\sum\limits_{t=1}^n
+                 \left(\frac{y_t - \hat{y}_t}{k_t}\right)^2
 
-        where :math:`k_t = 1` for the additive error model and
-        :math:`k_t = y_t` for the multiplicative error model.
+        where :math:`\hat{y}_t` is the one-step-ahead prediction of
+        :math:`y_t`, :math:`k_t = 1` for the additive error model and
+        :math:`k_t = \hat{y}_t` for the multiplicative error model.
 
         References
         ----------
@@ -1340,7 +1497,7 @@ class ETSModel(base.StateSpaceMLEModel):
             states = pd.DataFrame(states, index=index, columns=statenames)
         return yhat, states
 
-    def smooth(self, params, return_raw=False):
+    def smooth(self, params, return_raw=False, param_index=None):
         """
         Exponential smoothing with given parameters
 
@@ -1351,6 +1508,21 @@ class ETSModel(base.StateSpaceMLEModel):
         return_raw : bool, optional
             Whether to return only the state space results or the full results
             object. Default is ``False``.
+        param_index : {"names", "integer"}, optional
+            The index of ``params``, ``bse``, ``tvalues``, ``pvalues``,
+            ``conf_int()`` and ``cov_params()`` of the results if the data
+            are pandas objects. "names" uses the parameter names,
+            ``param_names``; "integer" uses 0, 1, ..., k - 1. If None, uses
+            "integer" and warns that the default will change to "names"
+            after statsmodels 0.18 is released. Not used for ndarray data,
+            whose results are ndarrays, or if `return_raw` is True.
+
+            .. versionadded:: 0.16.0
+
+            .. deprecated:: 0.16.0
+
+               The default "integer" index is deprecated and will change to
+               "names". Pass "names" to use the future default now.
 
         Returns
         -------
@@ -1359,9 +1531,44 @@ class ETSModel(base.StateSpaceMLEModel):
             object. Otherwise a tuple of arrays or pandas objects, depending on
             the format of the endog data.
         """
+        param_index = self._check_param_index(param_index, not return_raw)
         params = np.asarray(params)
         results = self._smooth(params)
-        return self._wrap_results(params, results, return_raw)
+        results = self._wrap_results(params, results, return_raw)
+        if not return_raw:
+            # Read by ETSResultsWrapper, which attaches the names
+            results._results._named_params = (
+                self.use_pandas and param_index == "names"
+            )
+        return results
+
+    def _check_param_index(self, param_index, warn):
+        """
+        Validate param_index; if warn, None is "integer" with a FutureWarning
+        for pandas data
+        """
+        param_index = string_like(
+            param_index,
+            "param_index",
+            optional=True,
+            options=("names", "integer"),
+            lower=False,
+        )
+        if param_index is None and warn:
+            if self.use_pandas:
+                warnings.warn(
+                    'The default param_index will change from "integer" '
+                    "(params, bse and the other results indexed by parameter "
+                    'use 0, 1, ...) to "names" (they use the parameter names, '
+                    "model.param_names) after statsmodels 0.18 is released. "
+                    'Pass param_index="names" to use the future default now, '
+                    'or param_index="integer" to keep the current one and '
+                    "silence this warning.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+            param_index = "integer"
+        return param_index
 
     @property
     def _res_classes(self):
@@ -1390,11 +1597,14 @@ class ETSModel(base.StateSpaceMLEModel):
         Returns
         -------
         hessian : ndarray
-            Hessian matrix evaluated at `params`
+            Hessian matrix evaluated at `params`, divided by the number of
+            observations (`nobs_effective`).
 
         Notes
         -----
-        This is a numerical approximation.
+        This is a numerical approximation. The finite difference
+        approximation (``approx_complex_step=False``) warns that it can have
+        a large approximation error.
         """
         method = kwargs.get("method", "approx")
 
@@ -1459,6 +1669,31 @@ class ETSModel(base.StateSpaceMLEModel):
 class ETSResults(base.StateSpaceMLEResults):
     """
     Results from an error, trend, seasonal (ETS) exponential smoothing model
+
+    Parameters
+    ----------
+    model : ETSModel
+        The model instance.
+    params : ndarray
+        The model parameters, in the order of ``model.param_names``.
+    results : tuple
+        The fitted values and the states of the model at `params`, as
+        returned by ``model.smooth(params, return_raw=True)``.
+
+    Notes
+    -----
+    The covariance matrix is a pseudo-inverse, and its rank decides whether
+    `summary` warns that the covariance matrix is singular. Both are computed
+    for the matrices scaled to a unit diagonal, so that they do not depend on
+    the units of the parameters.
+
+    .. versionchanged:: 0.16.0
+
+       The pseudo-inverse and the rank were computed for the unscaled
+       matrices, which cut off the directions of parameters with much less
+       information than others, such as the initial states of data in large
+       units: for an ETS model of data scaled by 1e6, the covariance matrix
+       could be wrong and `summary` warned that it was singular.
     """
 
     def __init__(self, model, params, results):
@@ -1534,8 +1769,7 @@ class ETSResults(base.StateSpaceMLEResults):
 
         # Setup covariance matrix notes dictionary
         # For now, only support "approx"
-        if not hasattr(self, "cov_kwds"):
-            self.cov_kwds = {}
+        self.cov_kwds = {}
         self.cov_type = "approx"
 
         # Setup the cache
@@ -1551,15 +1785,10 @@ class ETSResults(base.StateSpaceMLEResults):
         approx_type_str = "complex-step"
         try:
             self._rank = None
-            if self.k_params == 0:
-                self.cov_params_default = np.zeros((0, 0))
-                self._rank = 0
-                self.cov_kwds["description"] = "No parameters estimated."
-            else:
-                self.cov_params_default = self.cov_params_approx
-                self.cov_kwds["description"] = descriptions["approx"].format(
-                    approx_type=approx_type_str
-                )
+            self.cov_params_default = self.cov_params_approx
+            self.cov_kwds["description"] = descriptions["approx"].format(
+                approx_type=approx_type_str
+            )
         except np.linalg.LinAlgError:
             self._rank = 0
             k_params = len(self.params)
@@ -1605,33 +1834,77 @@ class ETSResults(base.StateSpaceMLEResults):
         for j, i in enumerate(reduced):
             if i in others:
                 jac[last, j] = -1
-        neg_cov_reduced, singular_values = pinv_extended(
+        neg_cov_reduced, singular_values = _pinv_extended_scaled(
             jac.T @ evaluated_hessian @ jac
         )
         neg_cov = np.zeros_like(evaluated_hessian) * np.nan
         mask = np.ix_(free, free)
         neg_cov[mask] = (jac @ neg_cov_reduced @ jac.T)[mask]
-        if self._rank is None:
-            # the derived seasonal does not add to the rank deficiency
-            self._rank = np.linalg.matrix_rank(np.diag(singular_values)) + 1
+        # the derived seasonal does not add to the rank deficiency
+        self._rank = np.linalg.matrix_rank(np.diag(singular_values)) + 1
         return -neg_cov
 
     @cache_readonly
     def nobs_effective(self):
+        """The number of observations used in the log-likelihood"""
         return self.nobs
 
     @cache_readonly
     def fittedvalues(self):
+        """The one-step-ahead predictions of the observations"""
         return self._fittedvalues
 
     @cache_readonly
     def resid(self):
+        """
+        The residuals: the one-step-ahead prediction errors, divided by the
+        predictions for multiplicative errors
+        """
         return self._residuals
 
     @cache_readonly
     def llf(self):
         """Log-likelihood function evaluated at the fitted params"""
         return self._llf
+
+    @contextlib.contextmanager
+    def _constraint_names(self):
+        # The constraint parser of t_test and wald_test reads the parameter
+        # names from the model data, which has none since ETS has no exog.
+        # They are set only during the test, as the data also labels the
+        # results of pandas data.
+        data = self.model.data
+        cov_names = data._cov_names
+        data.cov_names = self.model.param_names
+        try:
+            yield
+        finally:
+            data.cov_names = cov_names
+
+    @Appender(base.StateSpaceMLEResults.t_test.__doc__)
+    def t_test(self, r_matrix, cov_p=None, use_t=None):
+        with self._constraint_names():
+            return super().t_test(r_matrix, cov_p=cov_p, use_t=use_t)
+
+    @Appender(base.StateSpaceMLEResults.wald_test.__doc__)
+    def wald_test(
+        self,
+        r_matrix,
+        cov_p=None,
+        invcov=None,
+        use_f=None,
+        df_constraints=None,
+        scalar=True,
+    ):
+        with self._constraint_names():
+            return super().wald_test(
+                r_matrix,
+                cov_p=cov_p,
+                invcov=invcov,
+                use_f=use_f,
+                df_constraints=df_constraints,
+                scalar=scalar,
+            )
 
     def _get_prediction_params(self, start_idx):
         """Returns internal parameter representation of smoothing parameters and "initial" states for prediction/simulation, that is the states just before the first prediction/simulation step"""
@@ -1748,7 +2021,13 @@ class ETSResults(base.StateSpaceMLEResults):
         Parameters
         ----------
         nsimulations : int
-            The number of simulation steps.
+            The number of simulation steps. Must be at least 1.
+
+            .. versionchanged:: 0.16.0
+
+               ``nsimulations=0`` raises a ``ValueError``. It used to write
+               outside of an internal array, which could crash the Python
+               process.
         anchor : int, str, or datetime, optional
             First period for simulation. The simulation will be conditional on
             all existing datapoints prior to the `anchor`.  Type depends on the
@@ -1912,6 +2191,10 @@ class ETSResults(base.StateSpaceMLEResults):
            principles and practice*, 2nd edition, OTexts: Melbourne,
            Australia. OTexts.com/fpp2. Accessed on February 28th 2020.
         """
+        # The smoother writes the initial states into the last row of x, so
+        # x must have at least one row
+        if not nsimulations >= 1:
+            raise ValueError(f"nsimulations must be at least 1, got {nsimulations}")
         # Get the starting location
         start_idx = self._get_prediction_start_index(anchor)
 
@@ -2039,14 +2322,32 @@ class ETSResults(base.StateSpaceMLEResults):
             If an integer, the number of steps to forecast from the end of the
             sample. Can also be a date string to parse or a datetime type.
             However, if the dates index does not have a fixed frequency, steps
-            must be an integer. Default is 1.
+            must be an integer. Default is 1. An integer must be at least 1.
+
+            .. versionchanged:: 0.16.0
+
+               ``steps=0`` raises a ``ValueError``. It used to write outside
+               of an internal array, which could crash the Python process,
+               and otherwise returned NaN values.
+
+            .. versionchanged:: 0.16.0
+
+               A float with an integral value, such as 3.0, is a number of
+               steps, as an int is. Before, it was used as the index of the
+               last forecast, which raised a KeyError. A bool is not a number
+               of steps: True was one step.
 
         Returns
         -------
-        forecast : ndarray
-            Array of out of sample forecasts. A (steps x k_endog) array.
+        forecast : Series or ndarray
+            The out of sample forecasts, of shape (steps,). A Series indexed
+            by the forecast periods if `endog` is a pandas object, otherwise
+            an ndarray.
         """
-        return self._forecast(steps, "end")
+        if not is_int_like(steps):
+            # a date: forecast until it
+            return self.predict(start=self.nobs, end=steps)
+        return self._forecast(int(steps), "end")
 
     def _forecast(self, steps, anchor):
         """
@@ -2059,6 +2360,8 @@ class ETSResults(base.StateSpaceMLEResults):
         anchor : int, str, or datetime
             The anchor point relative to which the forecast is simulated.
         """
+        if not steps >= 1:
+            raise ValueError(f"steps must be at least 1, got {steps}")
         # forecast is the same as simulation without errors
         return self.simulate(steps, anchor=anchor, random_errors=np.zeros((steps, 1)))
 
@@ -2071,13 +2374,18 @@ class ETSResults(base.StateSpaceMLEResults):
             start, end, index
         )
         # if end was outside of the sample, it is now the last point in the
-        # sample
-        if start > end + out_of_sample + 1:
-            raise ValueError("Prediction start cannot lie outside of the sample.")
+        # sample (_get_prediction_index raises if end lies before start)
 
         # Handle `dynamic`
+        if is_bool_like(dynamic, strict=True):
+            dynamic = bool(dynamic)
+        # (False is negative below if start is after the sample)
+        check_dynamic = not isinstance(dynamic, bool)
         if isinstance(dynamic, (str, dt.datetime, pd.Timestamp)):
             dynamic, _, _ = self.model._get_index_loc(dynamic)
+            # A key that covers several dates gives a slice of locations
+            if isinstance(dynamic, slice):
+                dynamic = dynamic.start
             # Convert to offset relative to start
             dynamic = dynamic - start
         elif isinstance(dynamic, bool):
@@ -2085,6 +2393,12 @@ class ETSResults(base.StateSpaceMLEResults):
                 dynamic = 0
             else:
                 dynamic = end + 1 - start
+        if check_dynamic and dynamic < 0:
+            raise ValueError(
+                "Dynamic prediction cannot begin before start: dynamic must be "
+                "a non-negative offset relative to start, or a date not "
+                "before start."
+            )
 
         # start : index of first predicted value
         # dynamic : offset to first dynamically predicted value
@@ -2093,13 +2407,16 @@ class ETSResults(base.StateSpaceMLEResults):
             start_smooth = None
             end_smooth = None
             nsmooth = 0
-            start_dynamic = start
+            # a start after the sample is forecast from the end of the sample
+            start_dynamic = min(start, end + 1)
         else:
             # dynamic simulations from start + dynamic
             start_smooth = start
             end_smooth = min(start + dynamic - 1, end)
             nsmooth = max(end_smooth - start_smooth + 1, 0)
-            start_dynamic = start + dynamic
+            # but not after end + 1: the forecasts after the sample are
+            # dynamic anyway, and a later dynamic has no effect
+            start_dynamic = min(start + dynamic, end + 1)
         # anchor for simulations is one before start_dynamic
         if start_dynamic == 0:
             anchor_dynamic = "start"
@@ -2147,14 +2464,26 @@ class ETSResults(base.StateSpaceMLEResults):
             prediction; starting with this observation and continuing through
             the end of prediction, forecasted endogenous values will be used
             instead.
+
+            .. versionchanged:: 0.16.0
+
+               A `dynamic` before `start`, a negative offset or an earlier
+               date, raises a ValueError that says so. With numpy data, it
+               gave more predictions than the periods from `start` to `end`,
+               and pandas data raised a ValueError about their number.
         index : pd.Index, optional
             Optionally an index to associate the predicted results to. If None,
             an attempt is made to create an index for the predicted results
             from the model's index or model's row labels.
 
+            .. versionchanged:: 0.16.0
+
+               The predictions are labelled with `index`. It used to be
+               checked for its length and then ignored.
+
         Returns
         -------
-        forecast : ndarray or Series.
+        forecast : ndarray or Series
             Array of out of in-sample predictions and / or out-of-sample
             forecasts. An (npredict,) array. If original data was a Series
             or DataFrame, a Series is returned.
@@ -2190,7 +2519,7 @@ class ETSResults(base.StateSpaceMLEResults):
             y = y[ndiscard:]
 
         # Wrap data / squeeze where appropriate
-        return self.model._wrap_data(y, start, end_dynamic)
+        return self.model._wrap_data(y, start, end_dynamic, index=index)
 
     def get_prediction(
         self,
@@ -2226,17 +2555,39 @@ class ETSResults(base.StateSpaceMLEResults):
             prediction; starting with this observation and continuing through
             the end of prediction, forecasted endogenous values will be used
             instead.
+
+            .. versionchanged:: 0.16.0
+
+               A `dynamic` before `start`, a negative offset or an earlier
+               date, raises a ValueError that says so. With numpy data, it
+               gave more predictions than the periods from `start` to `end`,
+               and pandas data raised a ValueError about their number.
         index : pd.Index, optional
             Optionally an index to associate the predicted results to. If None,
             an attempt is made to create an index for the predicted results
             from the model's index or model's row labels.
+
+            .. versionchanged:: 0.16.0
+
+               The predicted mean, the prediction intervals and the summary
+               frame are labelled with `index`. It used to be checked for
+               its length and then ignored.
         method : {"exact", "simulated"} or None, optional
             Method to use for calculating prediction intervals. 'exact'
-            (default, if available) or 'simulated'.
+            (default, if available) or 'simulated'. 'exact' is available
+            for the models with additive errors and no multiplicative
+            components, "ANN", "AAN", "AAdN", "ANA", "AAA" and "AAdA".
+
+            .. deprecated:: 0.16.0
+
+               Other values are treated as "exact". This is deprecated and
+               they will raise a ValueError after statsmodels 0.18 is
+               released.
         simulate_repetitions : int, optional
             Number of simulation repetitions for calculating prediction
-            intervals when ``method='simulated'``. Default is 1000.
-        **simulate_kwargs :
+            intervals when ``method='simulated'``, at least 2. Default is
+            1000.
+        **simulate_kwargs
             Additional arguments passed to the ``simulate`` method.
 
         Returns
@@ -2289,8 +2640,6 @@ class ETSResults(base.StateSpaceMLEResults):
 
         if self.model.initialization_method != "estimated":
             params = np.array(self.initial_state)
-            if params.ndim > 1:
-                params = params[0]
             names = self.model.initial_state_names
             param_header = [
                 f"initialization method: {self.model.initialization_method}"
@@ -2319,6 +2668,45 @@ class ETSResultsWrapper(wrap.ResultsWrapper):
     _wrap_methods = wrap.union_dicts(
         tsbase.TimeSeriesResultsWrapper._wrap_methods, _methods
     )
+
+    def __getattribute__(self, attr):
+        # The base class labels the results with the model data, which all
+        # fits of a model share, so the parameter names of a fit with
+        # param_index="names" are attached here
+        how = _PARAM_INDEXED.get(attr)
+        if how is not None:
+            results = object.__getattribute__(self, "_results")
+            if getattr(results, "_named_params", False):
+                names = results.model.param_names
+                return _attach_param_names(getattr(results, attr), names, how)
+        return super().__getattribute__(attr)
+
+
+# The results indexed by parameter and how they are labelled
+_PARAM_INDEXED = {
+    "params": "columns",
+    "bse": "columns",
+    "tvalues": "columns",
+    "pvalues": "columns",
+    "conf_int": "columns",
+    "cov_params": "cov",
+}
+
+
+def _attach_param_names(value, names, how):
+    """Label a result or the output of a method with the parameter names"""
+    if callable(value):
+
+        @functools.wraps(value)
+        def method(*args, **kwargs):
+            return _attach_param_names(value(*args, **kwargs), names, how)
+
+        return method
+    if how == "cov":
+        return pd.DataFrame(value, index=names, columns=names)
+    if value.ndim == 1:
+        return pd.Series(value, index=names)
+    return pd.DataFrame(value, index=names)
 
 
 wrap.populate_wrapper(ETSResultsWrapper, ETSResults)
@@ -2351,17 +2739,30 @@ class PredictionResults:
         prediction; starting with this observation and continuing through
         the end of prediction, forecasted endogenous values will be used
         instead.
+
+        .. versionchanged:: 0.16.0
+
+           The ``endog`` attribute holds the observed values of the
+           in-sample periods also when all predictions are dynamic
+           (`dynamic` True or 0). They were NaN.
     index : pd.Index, optional
         Optionally an index to associate the predicted results to. If None,
         an attempt is made to create an index for the predicted results
         from the model's index or model's row labels.
     method : {"exact", "simulated"} or None, optional
         Method to use for calculating prediction intervals. 'exact' (default,
-        if available) or 'simulated'.
+        if available) or 'simulated'. 'exact' is available for the models
+        with additive errors and no multiplicative components, "ANN", "AAN",
+        "AAdN", "ANA", "AAA" and "AAdA".
+
+        .. deprecated:: 0.16.0
+
+           Other values are treated as "exact". This is deprecated and they
+           will raise a ValueError after statsmodels 0.18 is released.
     simulate_repetitions : int, optional
-        Number of simulation repetitions for calculating prediction intervals.
-        Default is 1000.
-    **simulate_kwargs :
+        Number of simulation repetitions for calculating prediction intervals
+        when ``method='simulated'``, at least 2. Default is 1000.
+    **simulate_kwargs
         Additional arguments passed to the ``simulate`` method.
     """
 
@@ -2384,6 +2785,20 @@ class PredictionResults:
                 method = "exact"
             else:
                 method = "simulated"
+        else:
+            try:
+                string_like(
+                    method, "method", options=("exact", "simulated"), lower=False
+                )
+            except (TypeError, ValueError):
+                warnings.warn(
+                    'method must be "exact", "simulated" or None, got '
+                    f'{method!r}. Other values are treated as "exact". This is '
+                    "deprecated and will raise a ValueError after statsmodels "
+                    "0.18 is released.",
+                    FutureWarning,
+                    stacklevel=3,
+                )
         self.method = method
 
         (
@@ -2402,9 +2817,14 @@ class PredictionResults:
         self.predicted_mean = results.predict(
             start=start, end=end_dynamic, dynamic=dynamic, index=index
         )
-        self.row_labels = self.predicted_mean.index
-        self.endog = np.empty(nsmooth + ndynamic) * np.nan
-        if nsmooth > 0:
+        # None for numpy data
+        self.row_labels = getattr(self.predicted_mean, "index", None)
+        # one value per prediction: with a start after the sample, the
+        # forecasts before start are not predictions
+        self.endog = np.empty(end_dynamic - start + 1) * np.nan
+        # the observed values of the in-sample periods, also of those that
+        # are predicted dynamically
+        if start <= end:
             self.endog[0 : (end - start + 1)] = results.data.endog[start : (end + 1)]
         self.model = Bunch(
             data=results.model.data.__class__(
@@ -2413,11 +2833,20 @@ class PredictionResults:
         )
 
         if self.method == "simulated":
+            # a single path has no variance (ddof=1) and gives no interval
+            simulate_repetitions = int_like(
+                simulate_repetitions, "simulate_repetitions"
+            )
+            if not simulate_repetitions >= 2:
+                raise ValueError(
+                    "simulate_repetitions must be at least 2 for simulated "
+                    f"prediction intervals, got {simulate_repetitions}"
+                )
 
             sim_results = []
             # first, perform "non-dynamic" simulations, i.e., simulations of
             # only one step, based on the previous step
-            if nsmooth > 1:
+            if nsmooth > 0:
                 if start_smooth == 0:
                     anchor = "start"
                 else:
@@ -2442,11 +2871,15 @@ class PredictionResults:
                         **simulate_kwargs,
                     )
                 )
+            # when we are doing out of sample only prediction, start > end + 1,
+            # and we only keep the simulations from start on, as in predict
+            ndiscard = max(start - (end + 1), 0)
             if sim_results and isinstance(sim_results[0], pd.DataFrame):
-                self.simulation_results = pd.concat(sim_results, axis=0)
+                self.simulation_results = pd.concat(sim_results, axis=0).iloc[ndiscard:]
             else:
-                self.simulation_results = np.concatenate(sim_results, axis=0)
-            self.forecast_variance = self.simulation_results.var(axis=1)
+                self.simulation_results = np.concatenate(sim_results, axis=0)[ndiscard:]
+            # ddof=1 is the default of pandas, but not of numpy
+            self.forecast_variance = self.simulation_results.var(axis=1, ddof=1)
         else:  # method == 'exact'
             steps = np.ones(ndynamic + nsmooth)
             if ndynamic > 0:
@@ -2537,7 +2970,11 @@ class PredictionResults:
         to_include = {}
         to_include["mean"] = self.predicted_mean
         if self.method == "simulated":
-            to_include["mean_numerical"] = np.mean(self.simulation_results, axis=1)
+            # the simulations are labelled with the model's index, not with
+            # an index given to get_prediction
+            to_include["mean_numerical"] = np.mean(
+                np.asarray(self.simulation_results), axis=1
+            )
         to_include["pi_lower"] = pred_int[:, 0]
         to_include["pi_upper"] = pred_int[:, 1]
 
@@ -2550,7 +2987,6 @@ class PredictionResults:
 class PredictionResultsWrapper(wrap.ResultsWrapper):
     _attrs = {
         "predicted_mean": "dates",
-        "simulation_results": "dates",
         "endog": "dates",
     }
     _wrap_attrs = wrap.union_dicts(_attrs)

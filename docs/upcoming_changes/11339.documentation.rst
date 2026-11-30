@@ -1,0 +1,4 @@
+- The docstrings of ``add_constant``, ``drop_missing``,
+  ``fullrank``, ``interpret_data``, ``string_like`` and the
+  information criteria in ``statsmodels.tools.eval_measures``
+  give the types they accept and return. :pr:`11339`

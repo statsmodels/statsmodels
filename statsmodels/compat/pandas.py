@@ -11,6 +11,7 @@ import pandas as pd
 from pandas import testing
 from pandas.api.types import is_numeric_dtype
 from pandas.tseries import offsets as frequencies
+from pandas.tseries.frequencies import to_offset
 from pandas.util._decorators import (
     cache_readonly,
     deprecate_kwarg as pd_deprecate_kwarg,
@@ -27,7 +28,6 @@ F = TypeVar("F", bound=FuncType)
 __all__ = [
     "FUTURE_STACK",
     "MONTH_END",
-    "PD_LT_2",
     "PD_LT_3",
     "PD_LT_3_1_0",
     "QUARTER_END",
@@ -50,14 +50,12 @@ __all__ = [
     "make_dataframe",
     "testing",
     "to_numpy",
+    "to_period_offset",
 ]
 
 version = parse(pd.__version__)
 
 PD_LT_3_1_0 = version < Version("3.0.99")
-PD_LT_2_2_0 = version < Version("2.1.99")
-PD_LT_2_1_0 = version < Version("2.0.99")
-PD_LT_2 = version < Version("1.99.99")
 PD_LT_3 = version < Version("2.99.99")
 
 data_klasses = (pd.Series, pd.DataFrame)
@@ -213,7 +211,7 @@ def make_dataframe(generator=None):
 
 def to_numpy(po: pd.DataFrame) -> np.ndarray:
     """
-    Workaround legacy pandas lacking to_numpy
+    Convert a pandas object to a NumPy array
 
     Parameters
     ----------
@@ -225,10 +223,7 @@ def to_numpy(po: pd.DataFrame) -> np.ndarray:
     ndarray
         A numpy array
     """
-    try:
-        return po.to_numpy()
-    except AttributeError:
-        return po.values
+    return po.to_numpy()
 
 
 def get_cached_func(cached_prop):
@@ -290,10 +285,33 @@ def get_cached_doc(cached_prop) -> str | None:
     return get_cached_func(cached_prop).__doc__
 
 
-MONTH_END = "M" if PD_LT_2_2_0 else "ME"
-QUARTER_END = "Q" if PD_LT_2_2_0 else "QE"
-YEAR_END = "Y" if PD_LT_2_2_0 else "YE"
-FUTURE_STACK = {} if PD_LT_2_1_0 else {"future_stack": True}
+MONTH_END = "ME"
+QUARTER_END = "QE"
+YEAR_END = "YE"
+FUTURE_STACK = {"future_stack": True}
+
+
+def to_period_offset(freq):
+    """
+    Convert the frequency of a PeriodIndex to a DateOffset
+
+    Parameters
+    ----------
+    freq : str, datetime.timedelta, or DateOffset
+        The frequency. A string is a period alias, such as "M" or "Q-DEC".
+
+    Returns
+    -------
+    DateOffset
+        The offset of the frequency.
+
+    Notes
+    -----
+    pandas 2.2 deprecates period aliases such as "M" as offset aliases, and
+    pandas 3 rejects them, unless ``is_period=True`` is passed to
+    ``to_offset``.
+    """
+    return to_offset(freq, is_period=True)
 
 
 def deprecate_kwarg(

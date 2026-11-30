@@ -25,6 +25,7 @@ from numpy.testing import (
 )
 import pandas as pd
 import pytest
+from scipy import stats
 from scipy.stats.distributions import norm
 
 from statsmodels import tools
@@ -35,6 +36,7 @@ from statsmodels.iolib.summary import Summary
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
+    DomainWarning,
     SingularMatrixWarning,
     SpecificationWarning,
 )
@@ -128,9 +130,15 @@ class TestGEE:
         model = gee.GEE(endog, exog, groups)
         res = model.fit(start_params=[-4.88085602e-04, 1.18501903, 4.78820100e-02])
 
-        assert isinstance(res.summary(), Summary)
+        smry = res.summary()
+        assert isinstance(smry, Summary)
         res.remove_data()
-        assert isinstance(res.summary(), Summary)
+        assert "resid_response" not in res._results._cache
+        smry2 = res.summary()
+        assert isinstance(smry2, Summary)
+        # The skew and kurtosis of the residuals are kept
+        assert smry2.tables[2].as_text() == smry.tables[2].as_text()
+        assert "Skew" in smry2.tables[2].as_text()
 
     def test_margins_gaussian_lists_tuples(self):
         # Check marginal effects for a Gaussian GEE fit using lists and
@@ -754,7 +762,9 @@ class TestGEE:
         # Mismatched family
         mod_sub = gee.GEE(endog, exog_sub, group, family=families.Gaussian())
         res_sub = mod_sub.fit()
-        mod = gee.GEE(endog, exog, group, family=families.Poisson())
+        # endog has negative values, which are outside of the Poisson support
+        with pytest.warns(DomainWarning, match="support of the Poisson"):
+            mod = gee.GEE(endog, exog, group, family=families.Poisson())
         with pytest.warns(SpecificationWarning, match="Model and submodel have"):
             mod.compare_score_test(res_sub)  # smoketest
 
@@ -2322,6 +2332,26 @@ def test_qic_warnings():
         result.qic()
 
 
+# R 4.6.2, geepack 1.3.13, on the data of simple_qic_data:
+#   m <- geeglm(y ~ x, family=family, id=g, corstr="independence")
+#   sum(diag(solve(m$geese$vbeta.naiv) %*% m$geese$vbeta)) * m$geese$gamma
+# is the penalty of the QIC at scale 1 (QIC() reports it as CIC at the
+# estimated scale gamma): 0.24 (gaussian), 4/3 (binomial), 0.4 (poisson).
+@pytest.mark.parametrize(
+    "family, trace",
+    [(families.Gaussian, 0.24), (families.Binomial, 4 / 3), (families.Poisson, 0.4)],
+)
+def test_qic_penalty(family, trace):
+    y, x1, x2, g = simple_qic_data(family)
+    exog = np.column_stack((x2, x1))
+    model = gee.GEE(
+        y, exog, family=family(), groups=g, cov_struct=cov_struct.Independence()
+    )
+    result = model.fit()
+    ql, qic, _ = model.qic(result.params, 1.0, result.cov_params())
+    assert_allclose((qic + 2 * ql) / 2, trace, rtol=1e-6)
+
+
 @pytest.mark.parametrize("reg", [False, True])
 def test_quasipoisson(reg):
 
@@ -2754,8 +2784,6 @@ def _small_cluster_data():
 @pytest.mark.parametrize("use_t", [False, True])
 def test_use_t(use_t):
     # GH 8610
-    from scipy import stats
-
     endog, exog, groups = _small_cluster_data()
 
     def fit(**kwds):
@@ -2806,8 +2834,6 @@ def test_use_t_too_few_groups(n_groups):
 @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
 def test_use_t_multicategory(model_class):
     # GH 8610
-    from scipy import stats
-
     endog, exog, groups = _small_cluster_data()
     endog = np.digitize(endog, [0.5, 1.5])
     if model_class is gee.OrdinalGEE:
@@ -2927,37 +2953,126 @@ def test_cov_type_case_weights_naive():
 
 @pytest.mark.parametrize("cov_type", ["bias_reduced", "kauermann_carroll"])
 def test_constraint_small_sample_cov_fails(cov_type, monkeypatch):
-    # the third _handle_constraint call expands the small-sample covariance
+    # The expansion fails only for the small-sample covariance. That call is
+    # found by its argument (the matrix returned by _bc_covmat), not by its
+    # position among the calls of fit.
     endog, exog, groups = _small_cluster_data()
     constraint = (np.array([[0.0, 1.0, 1.0]]), np.zeros(1))
     mod = gee.GEE(endog, exog, groups, constraint=constraint)
     handle = mod._handle_constraint
-    calls = []
+    bc_covmat = mod._bc_covmat
+    small_sample_covs = []
 
-    def fail_third(mean_params, bcov):
-        calls.append(1)
-        if len(calls) == 3:
+    def record_small_sample_cov(*args, **kwargs):
+        cov = bc_covmat(*args, **kwargs)
+        small_sample_covs.append(cov)
+        return cov
+
+    def fail_small_sample_cov(mean_params, bcov):
+        if any(bcov is cov for cov in small_sample_covs):
             return None, None
         return handle(mean_params, bcov)
 
-    monkeypatch.setattr(mod, "_handle_constraint", fail_third)
+    monkeypatch.setattr(mod, "_bc_covmat", record_small_sample_cov)
+    monkeypatch.setattr(mod, "_handle_constraint", fail_small_sample_cov)
     with pytest.warns(ConvergenceWarning, match="constrained GEE"):
         assert mod.fit(cov_type=cov_type) is None
+    # the failing call was reached
+    assert len(small_sample_covs) == 1
 
 
 @pytest.mark.parametrize("cov_type", ["bias_reduced", "kauermann_carroll"])
 @pytest.mark.parametrize("family", [families.Gaussian, families.Poisson])
 def test_small_sample_cov_leverage_one(family, cov_type):
-    # a single observation with its own dummy has leverage 1
+    # a single observation with its own dummy has leverage 1; the labels are
+    # strings, so that the message cannot show the position of the group
+    rng = np.random.default_rng(1)
+    labels = np.array([f"site_{c}" for c in "abcdefghijk"])
+    groups = np.concatenate((np.repeat(labels[:10], 4), labels[10:]))
+    n = len(groups)
+    exog = np.column_stack((np.ones(n), rng.standard_normal(n), groups == "site_k"))
+    endog = rng.poisson(2, n).astype(float)
+    mod = gee.GEE(endog, exog, groups, family=family())
+    match = f'Group site_k has leverage 1.*cov_type="{cov_type}"'
+    with pytest.raises(ValueError, match=match):
+        mod.fit(cov_type=cov_type)
+    mod.fit()
+
+
+def _full_leverage(res, exog, groups):
+    # Largest eigenvalue of the full leverage matrix D_i B^{-1} D_i' V_i^{-1}
+    # of each group, for a Gaussian family and an exchangeable correlation
+    # (D_i = X_i, V_i = R_i up to a scale that cancels), in plain numpy.
+    rho = res.cov_struct.dep_params
+    blocks = {}
+    for g in np.unique(groups):
+        m = np.sum(groups == g)
+        blocks[g] = (1 - rho) * np.eye(m) + rho * np.ones((m, m))
+    bmat = sum(
+        exog[groups == g].T @ np.linalg.solve(r, exog[groups == g])
+        for g, r in blocks.items()
+    )
+    lev = []
+    for g, r in blocks.items():
+        x = exog[groups == g]
+        hmat = x @ np.linalg.solve(bmat, x.T) @ np.linalg.inv(r)
+        lev.append(np.linalg.eigvals(hmat).real.max())
+    return np.array(lev)
+
+
+@pytest.mark.parametrize("cov_type", ["bias_reduced", "kauermann_carroll"])
+@pytest.mark.parametrize(
+    "jitter, raises",
+    [(0.0, True), (1e-5, True), (1e-4, False)],
+    ids=["exact", "within_1e-8", "outside_1e-8"],
+)
+def test_small_sample_cov_leverage_exchangeable(jitter, raises, cov_type):
+    # The leverages are the eigenvalues of the full leverage matrix of each
+    # group. A single observation with a dummy that is 1 there and `jitter`
+    # times noise elsewhere has a leverage 1 - O(jitter**2), and leverages
+    # within 1e-8 of 1 count as 1.
     rng = np.random.default_rng(1)
     groups = np.r_[np.repeat(np.arange(10), 4), 10]
     n = len(groups)
-    exog = np.column_stack((np.ones(n), rng.standard_normal(n), groups == 10))
-    endog = rng.poisson(2, n).astype(float)
-    mod = gee.GEE(endog, exog, groups, family=family())
-    with pytest.raises(ValueError, match="Group 10 has leverage 1"):
-        mod.fit(cov_type=cov_type)
-    mod.fit()
+    dummy = (groups == 10) + jitter * rng.standard_normal(n) * (groups != 10)
+    exog = np.column_stack((np.ones(n), rng.standard_normal(n), dummy))
+    endog = rng.standard_normal(n)
+    mod = gee.GEE(endog, exog, groups, cov_struct=cov_struct.Exchangeable())
+    lev = _full_leverage(mod.fit(), exog, groups)
+    assert lev[:10].max() < 0.5
+    assert bool(1 - lev[10] < 1e-8) is raises
+    if raises:
+        with pytest.raises(ValueError, match="Group 10 has leverage 1"):
+            mod.fit(cov_type=cov_type)
+    else:
+        assert np.all(np.isfinite(mod.fit(cov_type=cov_type).bse))
+
+
+@pytest.mark.parametrize("cov_type", ["bias_reduced", "kauermann_carroll"])
+def test_small_sample_cov_naive_not_finite(cov_type):
+    # An observation with y = 0 and its own dummy in a Poisson model drives
+    # the estimate of the dummy to -inf and the covariance to NaN.
+    rng = np.random.default_rng(3)
+    groups = np.repeat(np.arange(11), 4)
+    n = len(groups)
+    dummy = np.zeros(n)
+    dummy[-1] = 1.0
+    exog = np.column_stack((np.ones(n), rng.standard_normal(n), dummy))
+    endog = rng.poisson(2, n) + 1.0
+    endog[-1] = 0.0
+    mod = gee.GEE(
+        endog,
+        exog,
+        groups,
+        family=families.Poisson(),
+        cov_struct=cov_struct.Exchangeable(),
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        assert not np.isfinite(mod.fit().cov_naive).all()
+        match = f'not finite.*cov_type="{cov_type}"'
+        with pytest.raises(ValueError, match=match):
+            mod.fit(cov_type=cov_type)
 
 
 def _margeff_model(model_class, use_t=False):
@@ -2981,8 +3096,6 @@ def test_margeff_summary(model_class):
 @pytest.mark.parametrize("use_t", [False, True])
 @pytest.mark.parametrize("model_class", [gee.GEE, gee.OrdinalGEE])
 def test_margeff_use_t(model_class, use_t):
-    from scipy import stats
-
     res = _margeff_model(model_class, use_t=use_t)
     marg = res.get_margeff()
 
@@ -3218,3 +3331,24 @@ def test_morel_bokossa_neerchal_not_available():
     res = gee.GEE(endog, exog, groups).fit()
     with pytest.raises(ValueError, match="morel_bokossa_neerchal"):
         res.standard_errors("morel_bokossa_neerchal")
+
+
+@pytest.mark.parametrize(
+    "scale",
+    [2, np.int64(2), np.float32(2.0), np.array(2.0)],
+    ids=["int", "int64", "float32", "0-d array"],
+)
+def test_gee_fixed_scale_numeric_types(scale):
+    # Only a Python float was used as a fixed scale; any other number was
+    # ignored and the scale estimated from the residuals
+    rng = np.random.default_rng(20261126)
+    exog = tools.add_constant(rng.standard_normal((200, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(200)
+    groups = np.repeat(np.arange(40), 5)
+    expected = gee.GEE(endog, exog, groups).fit(scale=2.0)
+    res = gee.GEE(endog, exog, groups).fit(scale=scale)
+    assert res.scale == 2.0
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+    estimated = gee.GEE(endog, exog, groups).fit()
+    assert abs(estimated.scale - 2.0) > 0.5

@@ -1,0 +1,4 @@
+- ``Grouping.reindex`` replaces the index in place and resets the
+  cached slices, counts and dummies, as documented; it did
+  nothing. ``index=None`` keeps the current index; it raised a
+  ``TypeError``. :pr:`11365`

@@ -49,7 +49,7 @@ from statsmodels.tools.sm_exceptions import (
     HessianInversionWarning,
     PerfectSeparationWarning,
 )
-from statsmodels.tools.validation import float_like, string_like
+from statsmodels.tools.validation import float_like, is_float_like, string_like
 
 # need import in module instead of lazily to copy `__doc__`
 from . import families
@@ -276,6 +276,18 @@ class GLM(base.LikelihoodModel):
     | Working       | ``n_trials``                     |
     +---------------+----------------------------------+
 
+    A ``DomainWarning`` is issued if ``endog`` is outside of the support of the
+    distribution of the family: ``Binomial`` requires proportions in [0, 1]
+    (or successes and failures that give such proportions), ``Poisson`` and
+    ``NegativeBinomial`` require a nonnegative and ``Gamma`` and
+    ``InverseGaussian`` a positive ``endog``. The log-likelihood, the deviance
+    and the results based on them are not valid outside of the support.
+
+    .. versionchanged:: 0.16.0
+
+       The ``DomainWarning`` for ``endog`` outside of the support was added.
+       Before, such data were fit without a warning.
+
     WARNING: Log-likelihood and deviance are not valid in models where
     scale is equal to 1 (i.e., ``Binomial``, ``NegativeBinomial``, and
     ``Poisson``). If variance weights are specified, then results such as
@@ -404,6 +416,7 @@ class GLM(base.LikelihoodModel):
         self._init_keys.append("family")
 
         self._setup_binomial()
+        self._check_endog_domain()
         # internal usage for recreating a model
         if "n_trials" in kwargs:
             self.n_trials = kwargs["n_trials"]
@@ -424,6 +437,29 @@ class GLM(base.LikelihoodModel):
         # `fit` never needs to delete them afterwards.
         self._optim_hessian = None
         self._tmp_like_exog = np.empty_like(self.exog, dtype=float)
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "_has_offset" in state:
+            return
+        # Models pickled by statsmodels 0.14 deleted offset and exposure when
+        # they were not given, and lack the attributes below, which __init__
+        # has set since 0.15.0
+        self.offset = state.get("offset")
+        self.exposure = state.get("exposure")
+        self._has_offset = self.offset is not None
+        self._has_exposure = self.exposure is not None
+        self._exposure_name = None
+        self._offset_name = None
+        self._freq_weights_name = None
+        self._var_weights_name = None
+        self._optim_hessian = None
+        exog = state.get("exog")
+        # exog is None after remove_data
+        if exog is None:
+            self._tmp_like_exog = None
+        else:
+            self._tmp_like_exog = np.empty_like(exog, dtype=float)
 
     def initialize(self):
         """
@@ -943,7 +979,7 @@ class GLM(base.LikelihoodModel):
         information to the statistic but is not redundant here, so it is
         counted in the degrees of freedom.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             With `exog_extra`, the number of constraints is the rank of
             `exog_extra` after projecting out `exog` instead of its number
@@ -1020,8 +1056,7 @@ class GLM(base.LikelihoodModel):
         )
         # Probit, Cauchy, CLogLog and LogLog subclass Logit, so that isinstance
         # takes them for the canonical link of the binomial family. The class
-        # of the link is the first class in its MRO of the classes below,
-        # which also resolves the deprecated aliases such as links.log.
+        # of the link is the first class in its MRO of the classes below.
         not_canonical = (
             links.CDFLink,
             links.Probit,
@@ -1140,7 +1175,7 @@ class GLM(base.LikelihoodModel):
         -----
         The default scale for Binomial, Poisson and Negative Binomial
         families is 1.  The default for the other families is Pearson's
-        Chi-Square estimate.
+        Chi-Square estimate divided by ``df_resid``.
         """
         if not self.scaletype:
             if isinstance(
@@ -1151,8 +1186,8 @@ class GLM(base.LikelihoodModel):
             else:
                 return self._estimate_x2_scale(mu)
 
-        if isinstance(self.scaletype, float):
-            return np.array(self.scaletype)
+        if is_float_like(self.scaletype):
+            return np.array(float(self.scaletype))
 
         if isinstance(self.scaletype, str):
             scaletype = string_like(self.scaletype, "scaletype", options=("x2", "dev"))
@@ -1362,6 +1397,33 @@ class GLM(base.LikelihoodModel):
         distr = self.family.get_distribution(mu, scale, var_weights=var_weights, **kwds)
         return distr
 
+    def _check_endog_domain(self):
+        # warn if endog is outside of the support of the distribution of the
+        # family, the loglikelihood and the deviance are then not valid
+        family = self.family
+        if isinstance(family, families.Binomial):
+            # endog is the proportion of successes after _setup_binomial
+            outside = (self.endog < 0) | (self.endog > 1)
+            support = "in the interval [0, 1]"
+        elif isinstance(family, (families.Poisson, families.NegativeBinomial)):
+            outside = self.endog < 0
+            support = "nonnegative"
+        elif isinstance(family, (families.Gamma, families.InverseGaussian)):
+            outside = self.endog <= 0
+            support = "positive"
+        else:
+            return
+        n_outside = int(np.count_nonzero(outside))
+        if n_outside > 0:
+            warnings.warn(
+                f"endog has {n_outside} values outside of the support of the "
+                f"{type(family).__name__} family, which requires endog to be "
+                f"{support}. The log-likelihood, the deviance and the "
+                "results based on them are not valid.",
+                DomainWarning,
+                stacklevel=3,
+            )
+
     def _setup_binomial(self):
         # this checks what kind of data is given for Binomial.
         # family will need a reference to endog if this is to be removed from
@@ -1419,6 +1481,15 @@ class GLM(base.LikelihoodModel):
             The type of parameter estimate covariance matrix to compute.
             "HC1", "HC2" and "HC3" are not implemented for GLM and fall back
             to "HC0" with a ``SpecificationWarning``.
+            The robust (sandwich) covariance types use the inverse of the
+            observed information as the bread. With ``optim_hessian="eim"``
+            and a method other than "IRLS", they use the inverse of the
+            expected information instead. The two agree for canonical links
+            and can differ for non-canonical links, such as the log link
+            with Gamma. For GLMs, ``vcovHC(type = "HC0")`` in the R package
+            sandwich uses the expected information. It corresponds to
+            ``cov_type="HC0"`` with ``optim_hessian="eim"`` and a method
+            other than "IRLS", for example ``method="newton"``.
         cov_kwds : dict-like, optional
             Extra arguments for calculating the covariance of the parameter
             estimates.
@@ -1475,7 +1546,7 @@ class GLM(base.LikelihoodModel):
             predictor is negative. False takes the full step. See Notes of
             `LikelihoodModel.fit`.
 
-            .. versionadded:: 0.15.1
+            .. versionadded:: 0.16.0
 
         Notes
         -----
@@ -1495,7 +1566,7 @@ class GLM(base.LikelihoodModel):
         ``ValueError`` is raised if the mean or the weights at start_params
         are not finite.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Steps of IRLS and of Newton's method are halved. Before, a step
            that was not finite gave nan parameters with ``converged`` True for
@@ -1506,12 +1577,7 @@ class GLM(base.LikelihoodModel):
             scale = string_like(scale, "scale", options=("x2", "dev"))
         elif scale is not None:
             # GH-6627
-            try:
-                scale = float(scale)
-            except Exception as exc:
-                raise type(exc)(
-                    "scale must be a float if given and not a string."
-                ) from exc
+            scale = float_like(scale, "scale")
             if not scale > 0:
                 raise ValueError(f"scale must be positive, got {scale}")
         self.scaletype = scale
@@ -1882,7 +1948,7 @@ class GLM(base.LikelihoodModel):
         ``loglike``, so that multiplying ``var_weights`` by a constant changes
         the estimates. The log-likelihood is computed with a scale of 1.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``n`` is the sum of ``freq_weights``. Before, it was the number of
            rows, so that the estimates of fits with ``freq_weights`` differed
@@ -1894,12 +1960,12 @@ class GLM(base.LikelihoodModel):
            The estimates of the ridge fit (``L1_wt=0``) of a family with an
            estimated scale (all families except ``Binomial``, ``Poisson`` and
            ``NegativeBinomial``) are different from those of versions before
-           0.15.1, and the difference is large if the estimated scale is far
+           0.16.0, and the difference is large if the estimated scale is far
            from 1. The estimates of the other fits (``L1_wt`` greater than 0
            and ``method="l1_slsqp"``) and of the ridge fit of ``Binomial``,
            ``Poisson`` and ``NegativeBinomial`` are not affected.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The ridge fit uses a scale of 1 in the log-likelihood, as the other
            fits do, and so minimizes the function above. Before, it used the
@@ -1998,7 +2064,7 @@ class GLM(base.LikelihoodModel):
         >>> alpha = 1.0
         >>> res = mod.fit_regularized(alpha=alpha, L1_wt=0)
 
-        The penalty of versions before 0.15.1 is ``alpha`` multiplied by the
+        The penalty of versions before 0.16.0 is ``alpha`` multiplied by the
         scale estimated at the estimates. Iterate until the scale does not
         change:
 
@@ -2010,7 +2076,7 @@ class GLM(base.LikelihoodModel):
         ...         break
         ...     scale = new_scale
 
-        ``res_old.params`` are the estimates that versions before 0.15.1
+        ``res_old.params`` are the estimates that versions before 0.16.0
         returned for this model, to better than 1e-5. The scale estimated at
         them is about 5.6, so that the penalty weight of the earlier fit was
         about 5.6 times ``alpha`` and its coefficients are shrunk more than
@@ -2567,7 +2633,7 @@ class GLMResults(base.LikelihoodModelResults):
         repeated according to its frequency weight. ``var_weights`` do not
         change ``nobs``.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``nobs`` is the sum of the ``freq_weights`` instead of the number
            of rows.
@@ -2714,7 +2780,7 @@ class GLMResults(base.LikelihoodModelResults):
             the stored offset and exposure are not used unless they are
             passed explicitly.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                Without exog, the stored offset and exposure are now used.
         exposure : array_like, optional
@@ -2792,7 +2858,7 @@ class GLMResults(base.LikelihoodModelResults):
         is False and, if ``which`` is not None, if ``average`` is True or
         ``which`` is not "mean" or "linear".
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.

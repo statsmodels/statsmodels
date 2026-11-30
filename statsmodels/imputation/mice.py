@@ -192,7 +192,7 @@ class MICEData:
     `MICE` fits its analysis model to `MICEData.data`, so the data of the
     analysis model have this index.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        A ``ValueWarning`` is issued if rows in which all variables are
        missing are dropped.  They were dropped without a warning before.
@@ -1259,7 +1259,7 @@ class MICE:
         ``fit`` method, wrapped or not, must provide ``params``,
         ``cov_params()`` and ``scale``.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Results without a ``_results`` attribute, for example those of
            ``PHReg``, are accepted.
@@ -1328,16 +1328,15 @@ class MICE:
 
         # Impute missing values
         self.data.update_all(self.n_skip + 1)
-        start_params = None
+        fit_kwds = dict(self.fit_kwds)
         if len(self.results_list) > 0:
-            start_params = self.results_list[-1].params
+            fit_kwds["start_params"] = self.results_list[-1].params
 
         # Fit the analysis model.
         model = self.model_class.from_formula(
             self.model_formula, self.data.data, **self.init_kwds
         )
-        self.fit_kwds.update({"start_params": start_params})
-        result = model.fit(**self.fit_kwds)
+        result = model.fit(**fit_kwds)
 
         return result
 

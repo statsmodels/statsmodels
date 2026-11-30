@@ -35,7 +35,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.regression.linear_model import OLS, RegressionResultsWrapper
+from statsmodels.regression.linear_model import GLS, OLS, WLS, RegressionResultsWrapper
 from statsmodels.stats._adnorm import anderson_statistic, normal_ad
 from statsmodels.stats._lilliefors import (
     kstest_exponential,
@@ -50,6 +50,7 @@ from statsmodels.tools.validation import (
     dict_like,
     float_like,
     int_like,
+    is_int_like,
     string_like,
 )
 from statsmodels.tsa.tsatools import lagmat
@@ -176,7 +177,7 @@ def compare_cox(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a
             ``NonNestedTestResult``. Set ``result_object=True`` to opt in
             now, or ``result_object=False`` to silence the warning and
@@ -250,7 +251,7 @@ def compare_cox(
     if result_object is None and not store:
         warnings.warn(
             "compare_cox currently returns a plain tuple whose length "
-            "depends on the store argument. In release 0.16 or after "
+            "depends on the store argument. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning a NonNestedTestResult NamedTuple. "
             "Set result_object=True to switch now, or "
@@ -285,7 +286,7 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a
             ``NonNestedTestResult``. Set ``result_object=True`` to opt in
             now, or ``result_object=False`` to silence the warning and
@@ -345,7 +346,7 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
     if result_object is None and not store:
         warnings.warn(
             "compare_j currently returns a plain tuple whose length "
-            "depends on the store argument. In release 0.16 or after "
+            "depends on the store argument. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning a NonNestedTestResult NamedTuple. "
             "Set result_object=True to switch now, or "
@@ -363,7 +364,7 @@ class VuongTestResult(NamedTuple):
     """
     Result of :func:`compare_vuong`.
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
     """
 
     statistic: float
@@ -392,7 +393,7 @@ def compare_vuong(results1, results2, correction="none", alternative="two-sided"
     r"""
     Vuong test for non-nested likelihood models.
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
 
     Parameters
     ----------
@@ -823,7 +824,7 @@ def acorr_ljungbox(
         than nobs, the number of observations. An empty sequence is not
         allowed.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             A ``ValueError`` is raised if lags is empty or contains a value
             below 1. Previously lag 0 and negative lags silently reported the
@@ -845,10 +846,10 @@ def acorr_ljungbox(
     return_df : bool, optional
         Unused. A DataFrame is always returned.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
             ``return_df`` has no effect and will be removed in statsmodels
-            0.17.0. Passing any value issues a ``FutureWarning``.
+            0.18.0. Passing any value issues a ``FutureWarning``.
     auto_lag : bool, default False
         Flag indicating whether to automatically determine the optimal lag
         length based on threshold of maximum correlation value.
@@ -913,7 +914,7 @@ def acorr_ljungbox(
 
     if return_df is not None:
         warnings.warn(
-            "return_df is unused and will be removed in statsmodels 0.17.0. "
+            "return_df is unused and will be removed in statsmodels 0.18.0. "
             "acorr_ljungbox always returns a DataFrame. Remove the return_df "
             "argument to silence this warning.",
             FutureWarning,
@@ -1100,7 +1101,7 @@ def acorr_lm(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``LMTestResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -1187,7 +1188,7 @@ def acorr_lm(
     if result_object is None and not store:
         warnings.warn(
             "acorr_lm currently returns a plain tuple whose length "
-            "depends on the store argument. In release 0.16 or after "
+            "depends on the store argument. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning an LMTestResult NamedTuple. Set "
             "result_object=True to switch now, or result_object=False "
@@ -1229,7 +1230,7 @@ def het_arch(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``LMTestResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -1293,7 +1294,7 @@ def acorr_breusch_godfrey(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``LMTestResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -1396,7 +1397,7 @@ def acorr_breusch_godfrey(
     if result_object is None and not store:
         warnings.warn(
             "acorr_breusch_godfrey currently returns a plain tuple whose "
-            "length depends on the store argument. In release 0.16 or "
+            "length depends on the store argument. In release 0.17 or "
             "after July 2027, whichever is later, the default behavior "
             "will switch to always returning an LMTestResult NamedTuple. "
             "Set result_object=True to switch now, or "
@@ -1624,7 +1625,7 @@ def het_goldfeldquandt(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a
             ``GoldfeldQuandtResult``. Set ``result_object=True`` to opt
             in now, or ``result_object=False`` to silence the warning and
@@ -1664,6 +1665,19 @@ def het_goldfeldquandt(
     same. The alternative hypothesis, can be increasing, i.e., the variance
     in the second sample is larger than in the first, or decreasing or
     two-sided.
+
+    The F statistic is the ratio of the residual variance of the second
+    subsample to that of the first. Under the null hypothesis it has an F
+    distribution with the residual degrees of freedom of the second and of the
+    first subsample as numerator and denominator degrees of freedom, in this
+    order.
+
+    .. versionchanged:: 0.16.0
+
+       The p-values for ``alternative="increasing"`` and ``"decreasing"`` use
+       the degrees of freedom in this order. Before, the order was reversed,
+       and the p-values were wrong if the two subsamples had different
+       residual degrees of freedom.
 
     Results are identical to R, but the drop option is defined differently.
     (sorting by idx not tested yet)
@@ -1719,7 +1733,7 @@ def het_goldfeldquandt(
             "2": "two-sided",
             "2-sided": "two-sided",
         },
-        removed_after="0.16",
+        removed_after="0.17",
     )
     for name, x_sub in (("first", x[:split]), ("second", x[start2:])):
         # the residual variance of a subsample needs more observations than
@@ -1735,10 +1749,10 @@ def het_goldfeldquandt(
     fval = resols2.mse_resid / resols1.mse_resid
     # if fval>1:
     if alternative == "increasing":
-        fpval = stats.f.sf(fval, resols1.df_resid, resols2.df_resid)
+        fpval = stats.f.sf(fval, resols2.df_resid, resols1.df_resid)
         ordering = "increasing"
     elif alternative == "decreasing":
-        fpval = stats.f.sf(1.0 / fval, resols2.df_resid, resols1.df_resid)
+        fpval = stats.f.cdf(fval, resols2.df_resid, resols1.df_resid)
         ordering = "decreasing"
     elif alternative == "two-sided":
         fpval_sm = stats.f.cdf(fval, resols2.df_resid, resols1.df_resid)
@@ -1766,7 +1780,7 @@ F-statistic ={fval:8.4f} and p-value ={fpval:8.4f}"""
     if result_object is None and not store:
         warnings.warn(
             "het_goldfeldquandt currently returns a plain tuple whose "
-            "length depends on the store argument. In release 0.16 or "
+            "length depends on the store argument. In release 0.17 or "
             "after July 2027, whichever is later, the default behavior "
             "will switch to always returning a GoldfeldQuandtResult "
             "NamedTuple. Set result_object=True to switch now, or "
@@ -1794,6 +1808,11 @@ def linear_reset(
         The maximum power to include in the model, if an integer. Includes
         powers 2, 3, ..., power. If an list of integers, includes all powers
         in the list.
+
+        .. versionchanged:: 0.16.0
+
+           A float with an integral value, such as 3.0, is the maximum power,
+           as an int is.
     test_type : str, default "fitted"
         The type of augmentation to use:
 
@@ -1837,6 +1856,18 @@ def linear_reset(
       the principal component. In either case, the principal component
       is extracted from the correlation matrix of remaining columns.
 
+    .. versionchanged:: 0.16.0
+
+        The auxiliary regression of a ``WLS`` result now uses the weights of
+        the model and that of a ``GLS`` result uses its ``sigma``. It was an
+        unweighted regression before, so the statistic and the p-value change
+        for results of ``WLS`` and ``GLS`` but not for those of ``OLS``.
+
+    A ``GLSAR`` result has no ``sigma``, and the AR coefficients of the model
+    are not used. Its auxiliary regression is a ``GLSAR`` model of order 1 with
+    a zero AR coefficient, which is OLS without the first observation. The
+    exog and the fitted values still come from the supplied result.
+
     The test is a Wald test of the null :math:`H_0:\gamma=0`. If use_f
     is True, then the quadratic-form test statistic is divided by the
     number of restrictions and the F distribution is used to compute
@@ -1855,7 +1886,8 @@ def linear_reset(
     )
     cov_kwds = dict_like(cov_kwds, "cov_kwds", optional=True)
     use_f = bool_like(use_f, "use_f")
-    if isinstance(power, int):
+    if is_int_like(power):
+        power = int(power)
         if power < 2:
             raise ValueError("power must be >= 2")
         power = np.arange(2, power + 1, dtype=int)
@@ -1895,7 +1927,12 @@ def linear_reset(
         aug = pca.factors[:, :1]
     aug_exog = np.hstack([exog] + [aug**p for p in power])
     mod_class = res.model.__class__
-    mod = mod_class(res.model.data.endog, aug_exog)
+    mod_kwds = {}
+    if isinstance(res.model, WLS) and not isinstance(res.model, OLS):
+        mod_kwds["weights"] = res.model.weights
+    if isinstance(res.model, GLS):
+        mod_kwds["sigma"] = res.model.sigma
+    mod = mod_class(res.model.data.endog, aug_exog, **mod_kwds)
     cov_kwds = {} if cov_kwds is None else cov_kwds
     res = mod.fit(cov_type=cov_type, cov_kwds=cov_kwds)
     nrestr = aug_exog.shape[1] - exog.shape[1]
@@ -1998,6 +2035,22 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
     This test assumes residuals are homoskedastic and may reject a correct
     linear specification if the residuals are heteroskedastic.
 
+    The subset model of a ``WLS`` result is a ``WLS`` model with the weights
+    of the observations in the subset, and that of a ``GLS`` result is a
+    ``GLS`` model with the part of ``sigma`` that belongs to these
+    observations. The test is then the F test of the model of `res` against
+    the same model with a dummy variable for each observation outside of the
+    subset. The subset model of other results, including those of ``GLSAR``,
+    which have no ``sigma``, is estimated by OLS.
+
+    .. versionchanged:: 0.16.0
+
+        The subset model of a ``WLS`` or ``GLS`` result was estimated by OLS,
+        which ignored the weights or ``sigma`` of the model, although the sum
+        of squared residuals of the full sample is weighted. The statistic and
+        the p-value change for results of ``WLS`` and ``GLS`` but not for those
+        of ``OLS`` and ``GLSAR``.
+
     When ``use_distance`` is True the observations are ordered by their
     Mahalanobis distance to the centroid of ``exog``. Using the centroid (the
     multivariate mean) as the center follows Utts (1982) [1]_; the subset used
@@ -2025,6 +2078,8 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
     nobs = res.nobs
     endog = res.model.endog
     exog = res.model.exog
+    # rows of the original data in the order used to select the subset
+    perm = np.arange(endog.shape[0])
     if order_by is not None and use_distance:
         raise ValueError("order_by and use_distance cannot be simultaneously used.")
     if order_by is not None:
@@ -2049,6 +2104,7 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
             order_by = np.asarray(cols[name])
         endog = endog[order_by]
         exog = exog[order_by]
+        perm = perm[order_by]
     if use_distance:
         if center is not None:
             warnings.warn(
@@ -2075,6 +2131,7 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
         idx = np.lexsort((*exog.T[::-1], dist.ravel()))
         endog = endog[idx]
         exog = exog[idx]
+        perm = perm[idx]
 
     lowidx = np.ceil(0.5 * (1 - frac) * nobs).astype(int)
     uppidx = np.floor(lowidx + frac * nobs).astype(int)
@@ -2085,7 +2142,22 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
             "variables in the model."
         )
     mi_sl = slice(lowidx, uppidx)
-    res_mi = OLS(endog[mi_sl], exog[mi_sl]).fit()
+    # the subset model uses the weights or sigma of the subset, so that its
+    # sum of squared residuals is weighted as that of the full sample is
+    mod_class = OLS
+    mod_kwds = {}
+    sel = perm[mi_sl]
+    if isinstance(res.model, WLS) and not isinstance(res.model, OLS):
+        mod_class = WLS
+        mod_kwds["weights"] = res.model.weights[sel]
+    elif isinstance(res.model, GLS) and res.model.sigma is not None:
+        mod_class = GLS
+        sigma = res.model.sigma
+        if sigma.ndim == 1:
+            mod_kwds["sigma"] = sigma[sel]
+        else:
+            mod_kwds["sigma"] = sigma[np.ix_(sel, sel)]
+    res_mi = mod_class(endog[mi_sl], exog[mi_sl], **mod_kwds).fit()
     nobs_mi = res_mi.model.endog.shape[0]
     ss_mi = res_mi.ssr
     ss = res.ssr

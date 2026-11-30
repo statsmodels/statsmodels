@@ -1,0 +1,5 @@
+- ``add_constant`` accepts a bool ndarray and treats an all-True
+  column as a constant; it raised a ``TypeError``. For an ndarray
+  it checks ``has_constant`` as it does for pandas input
+  (case-insensitive, unknown values raise); ``"Raise"`` silently
+  added a second constant. :pr:`11344`

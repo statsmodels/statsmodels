@@ -54,6 +54,11 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
         * 'cressie_read': a = 2/3
     axis : int, optional
         axis for observations of one series
+
+        .. versionchanged:: 0.16.0
+
+           A negative ``axis`` counts from the end, as in NumPy. It used to
+           raise an error or, for some shapes, give wrong statistics.
     ddof : int, optional
         degrees of freedom correction,
 
@@ -85,7 +90,7 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
     `scipy.stats.power_divergence`. ``DescTools::GTest`` in R counts such a
     cell as 0 in the G statistic.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        For ``lambd=0``, zero observed counts used to return ``(nan, nan)``
        with a ``RuntimeWarning``. They now contribute 0 to the statistic.
@@ -145,6 +150,11 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
     """
     o = np.array(observed)
     e = np.array(expected)
+
+    # Only in-range negative axes are aliases of ``axis + o.ndim``.  Leave
+    # out-of-range axes untouched so NumPy still raises AxisError for them.
+    if -o.ndim <= axis < 0:
+        axis += o.ndim
 
     if isinstance(lambd, str):
         lambd = string_like(
@@ -250,7 +260,7 @@ def gof_chisquare_discrete(distfn, arg, rvs, alpha, msg):
     dropped. The last bin can have a very small expected count, which makes
     the chisquare approximation of the p-value unreliable.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The support of the distribution is taken from ``distfn.support(*arg)``
        instead of a fixed window of integers from -1000 to 1000. The bins
@@ -395,7 +405,7 @@ def gof_binning_discrete(rvs, distfn, arg, nsupp=20):
     methods assume that the support is integer valued and that loc is an
     integer.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The support of the distribution is taken from ``distfn.support(*arg)``
        instead of a fixed window of integers from -1000 to 1000. The bins
@@ -672,15 +682,24 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
         If True, then the square root is returned as in the definition of the
         effect size by Cohen (1977), If False, then the original effect size
         is returned.
-    axis : int, optional
+    axis : int or None, optional
         If the probability arrays broadcast to more than 1 dimension, then
-        this is the axis over which the sums are taken.
+        this is the axis over which the sums are taken. If None, the sums
+        are taken over all elements.
 
     Returns
     -------
     effectsize : float
         effect size of chisquare test
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       An `axis` other than the first works, and `axis` is an axis of the
+       broadcast probability arrays. An `axis` other than the first used to
+       raise an error, or, if the shapes happened to broadcast, return a
+       wrong effect size. Each array was normalized over its own `axis`
+       before broadcasting.
     """
     probs0 = np.asarray(probs0, float)
     probs1 = np.asarray(probs1, float)
@@ -688,8 +707,9 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
     if np.any(probs0 < 0) or np.any(probs1 < 0):
         raise ValueError("probs0 and probs1 must be non-negative")
 
-    probs0 = probs0 / probs0.sum(axis)
-    probs1 = probs1 / probs1.sum(axis)
+    probs0, probs1 = np.broadcast_arrays(probs0, probs1)
+    probs0 = probs0 / probs0.sum(axis, keepdims=True)
+    probs1 = probs1 / probs1.sum(axis, keepdims=True)
 
     d2 = ((probs1 - probs0)**2 / probs0).sum(axis)
 

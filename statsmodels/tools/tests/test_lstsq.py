@@ -1,5 +1,6 @@
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 
 from statsmodels.tools._lstsq import QRSVD, default_rcond, numerical_rank
@@ -106,6 +107,26 @@ def test_qrsvd_more_columns_than_rows():
     assert fact.cov_unscaled().shape == (6, 6)
 
 
+@pytest.mark.parametrize("shape", [(5, 0), (0, 3)])
+def test_qrsvd_empty(shape):
+    # A matrix without rows or columns has no singular values and rank 0. The
+    # pseudoinverse of a matrix of zeros is zero, so the minimum-norm solution
+    # and the covariance are zero.
+    x = np.empty(shape)
+    nobs, ncols = shape
+    fact = QRSVD(x)
+    assert fact.singular_values.shape == (0,)
+    assert fact.rank() == 0
+    y = np.ones(nobs)
+    params = fact.solve(y)
+    assert params.shape == (ncols,)
+    assert_allclose(params, np.zeros(ncols))
+    pinv = fact.pinv()
+    assert pinv.shape == (ncols, nobs)
+    assert_allclose(pinv, np.linalg.pinv(x))
+    assert_allclose(fact.cov_unscaled(), np.zeros((ncols, ncols)))
+
+
 def test_qrsvd_explicit_rcond():
     rng = np.random.default_rng(7)
     x = rng.standard_normal((100, 3))
@@ -135,6 +156,18 @@ def test_qrsvd_ill_conditioned_covariance():
     assert np.max(np.abs(cov - expected)) / np.max(np.abs(expected)) < 1e-8
 
 
-def test_qrsvd_invalid_input():
-    with pytest.raises(ValueError, match="2-dimensional"):
-        QRSVD(np.ones(5))
+@pytest.mark.parametrize(
+    "x", [np.ones(5), np.ones((5, 2, 1)), 1.0], ids=["1d", "3d", "scalar"]
+)
+def test_qrsvd_invalid_input(x):
+    with pytest.raises(ValueError, match="x must have"):
+        QRSVD(x)
+
+
+@pytest.mark.parametrize("convert", [lambda x: x.tolist(), pd.DataFrame])
+def test_qrsvd_array_like(full_rank, convert):
+    x, _ = full_rank
+    fact = QRSVD(convert(x))
+    assert fact.shape == x.shape
+    expected = np.linalg.svd(x, compute_uv=False)
+    assert_allclose(fact.singular_values, expected, rtol=1e-10)
