@@ -1322,14 +1322,20 @@ def test_untransform_params_nan_ar():
     assert np.all(np.isfinite(unconstrained[:-1]))
 
 
-def test_fit_nonstationary_em_start():
+@pytest.mark.parametrize("transformed", [True, False])
+def test_fit_nonstationary_em_start(transformed):
     from statsmodels.tools.sm_exceptions import EstimationWarning
 
     # The EM iterations of fit estimate ar.L1[1] > 1 for these data, and
     # before, fit started the optimizer from NaN and returned NaN parameters
     mod = markov_autoregression.MarkovAutoregression(mumpspc, k_regimes=2, order=1)
+    kwargs = {}
+    if not transformed:
+        # The default start parameters, given unconstrained
+        unconstrained = mod.untransform_params(mod.start_params)
+        kwargs = {"start_params": unconstrained, "transformed": False}
     with pytest.warns(EstimationWarning, match="Non-stationary starting") as record:
-        res = mod.fit()
+        res = mod.fit(**kwargs)
     # The warning points at the call of fit
     filenames = [w.filename for w in record if w.category is EstimationWarning]
     assert filenames == [__file__]
