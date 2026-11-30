@@ -283,9 +283,15 @@ def test_summary_top_two_tables(ols_res, fixed_time):
     lines = text.splitlines()
     # the left table is padded to the three rows of the right table
     assert len(lines) == 3 + 3
-    assert re.search(r"Model:\s+OLS\s+Date:\s+Thu, 02 Jan 2020$", lines[2].rstrip())
-    assert re.search(r"Dependent Variable:\s+outcome\s+Time:\s+03:04:05$",
-                     lines[3].rstrip())
+    # the labels of the right table are indented by two spaces
+    assert lines[2].rstrip() == (
+        "Model:                             OLS   Date:                 "
+        "Thu, 02 Jan 2020"
+    )
+    assert lines[3].rstrip() == (
+        "Dependent Variable:            outcome   Time:                         "
+        "03:04:05"
+    )
     assert re.search(rf"Number of Obs:\s+{ols_res.nobs:.0f}(\.0)?$", lines[4].rstrip())
     assert lines[4].split()[0] == "Number"
 
