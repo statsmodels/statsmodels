@@ -315,14 +315,28 @@ class SimpleTable(list):
             The row to insert.
         datatype : str, optional
             The datatype of the row, e.g., 'data' or 'header'. If None,
-            taken from ``row.datatype`` if available.
+            taken from ``row.datatype`` if available, otherwise 'data'.
+            The cells of a 'data' row that have no datatype of their own
+            have the datatypes of the columns of the data, as in a new table.
+
+            .. versionchanged:: 0.16.0
+
+               A row of data can be inserted: before, the table could not be
+               formatted, as its cells had no datatype that is a format.
         """
         if datatype is None:
             try:
                 datatype = row.datatype
             except AttributeError:
-                pass
+                datatype = "data"
         row = self._Row(row, datatype=datatype, table=self)
+        if datatype == "data":
+            # the cells of a data row have the datatypes of the data columns
+            dtypes = cycle(self._datatypes or lrange(len(row)))
+            for cell in row:
+                dtype = next(dtypes)
+                if cell._datatype in (None, "data"):
+                    cell.datatype = dtype
         list.insert(self, idx, row)
 
     def insert_header_row(self, rownum, headers, dec_below="header_dec_below"):

@@ -4,6 +4,8 @@ import pandas as pd
 import pytest
 
 from statsmodels.iolib.table import (
+    Cell,
+    Row,
     SimpleTable,
     csv2st,
     default_html_fmt,
@@ -445,6 +447,28 @@ def test_simple_table_bool_colwidths():
     table = SimpleTable(TABLE_DATA, **TABLE_KWARGS)
     with pytest.raises(TypeError):
         table.as_text(colwidths=True)
+
+
+@pytest.mark.parametrize("row", [[3, 4], Row([3, 4])], ids=["list", "row"])
+def test_simple_table_insert_data_row(row):
+    # The cells of a row of data are formatted as the data of the table
+    table = SimpleTable([[1, 2]], headers=["a", "b"])
+    table.insert(1, row)
+    assert table.as_text() == "===\na b\n---\n3 4\n1 2\n---"
+    assert table.data == [["a", "b"], [3, 4], [1, 2]]
+
+
+def test_simple_table_insert_data_row_formats():
+    # Datatypes are those of the columns, and the datatype of a cell is kept
+    table = SimpleTable([[1.5, 2]], data_fmts=["%.2f", "%d"])
+    table.insert(0, [3.14159, 7.9])
+    assert table.as_text() == "======\n3.14 7\n1.50 2\n------"
+    table.insert(0, Row([Cell(5.5, datatype=1), 6.5]))
+    assert table.as_text() == "======\n   5 6\n3.14 7\n1.50 2\n------"
+    # A table without data has no datatypes
+    table = SimpleTable([])
+    table.insert(0, [3, 4])
+    assert table.as_text() == "===\n3 4\n---"
 
 
 def test_simple_table_without_data_rows():
