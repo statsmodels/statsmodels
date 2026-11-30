@@ -615,6 +615,29 @@ def test_scale_trimmed_approx():
         scale_trimmed(x, alpha, center="not-a-center")
 
 
+@pytest.mark.parametrize("center", ["median", "mean", "tmean"])
+@pytest.mark.parametrize("axis", [0, -1, None])
+def test_scale_trimmed_nothing_trimmed(center, axis):
+    # With nobs * alpha < 1 no observation is trimmed (27 * 0.03 < 1 also for
+    # axis=None). The trimmed sample used to be x[0:-0], which is empty, and
+    # the scale was 0.
+    alpha = 0.03
+    x = np.random.default_rng(58301).standard_normal((9, 3)) * [1.0, 2.0, 5.0]
+    if axis == -1:
+        x = x.T
+    res = scale.scale_trimmed(x, alpha, center=center, axis=axis)
+    assert res.trim_idx == 0
+    data = x.ravel()[:, None] if axis is None else (x if axis == 0 else x.T)
+    nobs = data.shape[0]
+    centers = np.median(data, 0) if center == "median" else data.mean(0)
+    # the second moment of the standard normal truncated to (-b, b)
+    b = Gaussian.ppf(1 - alpha)
+    c_inv = (2 * Gaussian.cdf(b) - 1) - 2 * b * Gaussian.pdf(b)
+    expected = np.sqrt(((data - centers) ** 2).sum(0) / nobs / c_inv)
+    assert_allclose(res.scale, expected.squeeze(), rtol=1e-8)
+    assert_allclose(res.scale_correction, 1 / c_inv, rtol=1e-8)
+
+
 def test_scale_trimmed_distarge():
     nobs = 500
     rs = np.random.RandomState(965578)
