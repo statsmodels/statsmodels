@@ -3,7 +3,7 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import numpy as np
 from numpy import arange
-from numpy.testing import assert_allclose, assert_equal
+from numpy.testing import assert_allclose, assert_array_equal, assert_equal
 import pandas as pd
 import pytest
 from scipy import stats
@@ -35,6 +35,15 @@ methods = [
     "midp-c",
     "sqrt",
 ]
+
+
+class _ArrayLike:
+    def __init__(self, values):
+        self.values = np.asarray(values)
+
+    def __array__(self, dtype=None, copy=None):
+        values = np.asarray(self.values, dtype=dtype)
+        return values.copy() if copy else values
 
 
 @pytest.mark.parametrize("method", methods)
@@ -233,8 +242,8 @@ vectorized_methods = [
     ids=["list-list", "tuple-tuple", "list-scalar", "scalar-list", "array", "series"],
 )
 def test_confint_poisson_sequence(method, alternative, count, exposure):
-    # Lists and tuples have the same elementwise results as arrays, including
-    # scalar broadcasting. Existing ndarray and pandas behavior is unchanged.
+    # Array-like inputs have the same elementwise results as arrays, including
+    # scalar broadcasting. Pandas inputs are converted to positional ndarrays.
     count_arr, exposure_arr = np.broadcast_arrays(count, exposure)
     expected = [
         confint_poisson(c, e, method=method, alternative=alternative)
@@ -247,18 +256,71 @@ def test_confint_poisson_sequence(method, alternative, count, exposure):
     assert_allclose(actual, expected, rtol=1e-13)
 
     if isinstance(count, pd.Series):
-        index = count.index
-        assert isinstance(exposure, pd.Series)
-        assert exposure.index.equals(index)
         for bound in ci:
             if alternative != "two-sided" and np.isscalar(bound):
                 continue
-            assert isinstance(bound, pd.Series)
-            assert bound.index.equals(index)
+            assert isinstance(bound, np.ndarray)
+
+
+@pytest.mark.parametrize("container", [range, pd.Index, _ArrayLike])
+def test_confint_poisson_array_like_containers(container):
+    count = range(0, 4, 2) if container is range else container([0, 2])
+    exposure = range(1, 3) if container is range else container([1, 2])
+    ci = confint_poisson(count, exposure, method="exact-c")
+    expected = np.column_stack(
+        [
+            confint_poisson(c, e, method="exact-c")
+            for c, e in zip([0, 2], [1, 2], strict=True)
+        ]
+    )
+    assert_allclose(ci, expected, rtol=1e-14, atol=0)
+
+
+def test_confint_poisson_pandas_positional():
+    count = pd.Series([0, 2], index=["a", "b"])
+    exposure = pd.Series([2, 1], index=["b", "a"])
+    ci = confint_poisson(count, exposure, method="exact-c")
+    expected = np.column_stack(
+        [
+            confint_poisson(c, e, method="exact-c")
+            for c, e in zip([0, 2], [2, 1], strict=True)
+        ]
+    )
+    assert_allclose(ci, expected, rtol=1e-14, atol=0)
+    assert all(isinstance(bound, np.ndarray) for bound in ci)
+
+
+@pytest.mark.parametrize("container", [pd.Index, _ArrayLike])
+def test_confint_poisson_array_like_alpha(container):
+    alpha = container([0.05, 0.1])
+    ci = confint_poisson([0, 2], [1, 2], method="exact-c", alpha=alpha)
+    expected = np.column_stack(
+        [
+            confint_poisson(0, 1, method="exact-c", alpha=0.05),
+            confint_poisson(2, 2, method="exact-c", alpha=0.1),
+        ]
+    )
+    assert_allclose(ci, expected, rtol=1e-14, atol=0)
+
+
+def test_confint_poisson_array_like_inputs_not_modified():
+    count = pd.Series([0, 2], index=["a", "b"])
+    exposure = pd.Index([1, 2])
+    alpha = _ArrayLike([0.05, 0.1])
+    count_before = count.copy(deep=True)
+    exposure_before = exposure.copy()
+    alpha_before = alpha.values.copy()
+    confint_poisson(count, exposure, method="exact-c", alpha=alpha)
+    pd.testing.assert_series_equal(count, count_before)
+    assert_array_equal(exposure, exposure_before)
+    assert_array_equal(alpha.values, alpha_before)
 
 
 @pytest.mark.parametrize("method", vectorized_methods)
-@pytest.mark.parametrize("count, exposure", [(0, 1), (2, 2), (np.array(2), np.array(2.0))])
+@pytest.mark.parametrize(
+    "count, exposure",
+    [(0, 1), (2, 2), (np.array(2), np.array(2.0)), (np.float64(2), np.float64(2))],
+)
 def test_confint_poisson_scalar_result(method, count, exposure):
     ci = confint_poisson(count, exposure, method=method)
     for bound in ci:

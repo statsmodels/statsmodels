@@ -313,7 +313,9 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     might also be deleted.
 
     .. versionchanged:: 0.16.0
-       List and tuple inputs are accepted for `count`, `exposure`, and `alpha`.
+       Array-like inputs are converted to ndarrays for `count`, `exposure`, and
+       `alpha`. Scalar inputs retain scalar results; pandas inputs no longer
+       preserve Series indexes or alignment.
 
     Todo:
 
@@ -341,12 +343,12 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        https://doi.org/10.1080/03610920802255856.
 
     """
-    # Lists and tuples are converted. Scalars, arrays and pandas objects are
-    # used as they are, so that the results have the types of the arguments.
-    count, exposure, alpha = (
-        np.asarray(x) if isinstance(x, (list, tuple)) else x
-        for x in (count, exposure, alpha)
-    )
+    count = array_like(count, "count", dtype=None, mindim=0)
+    exposure = array_like(exposure, "exposure", dtype=None, mindim=0)
+    alpha = array_like(alpha, "alpha", dtype=None, mindim=0)
+    count = count.item() if count.ndim == 0 else count
+    exposure = exposure.item() if exposure.ndim == 0 else exposure
+    alpha = alpha.item() if alpha.ndim == 0 else alpha
     if np.any(np.asarray(count) < 0):
         raise ValueError("count must be non-negative")
     if np.any(np.asarray(exposure) <= 0):

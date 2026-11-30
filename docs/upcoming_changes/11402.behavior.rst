@@ -1,1 +1,1 @@
-- ``confint_poisson`` now accepts list and tuple inputs for ``count``, ``exposure``, and ``alpha``. :pr:`11402`
+- ``confint_poisson`` now converts array-like ``count``, ``exposure``, and ``alpha`` inputs to ndarrays. Scalar inputs retain scalar results, while pandas inputs use positional ndarray behavior instead of preserving Series indexes and label alignment. :pr:`11402`
