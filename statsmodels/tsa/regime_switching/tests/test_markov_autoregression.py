@@ -1361,8 +1361,11 @@ def test_fit_search_nonstationary_em_candidates():
     assert np.all(np.isfinite(res.params))
     start = mod.transform_params(res.mle_settings["start_params"])
     assert np.all(np.isfinite(start))
-    # The search keeps a candidate only if it improves the log-likelihood
-    assert mod.loglike(start) >= mod.loglike(mod.start_params)
+    # The search keeps a candidate only if it improves the log-likelihood.
+    # Here none does, so that the start is that of the model up to rounding,
+    # and the log-likelihoods differ by rounding errors.
+    llf = mod.loglike(mod.start_params)
+    assert mod.loglike(start) >= llf - 1e-12 * abs(llf)
 
 
 ENDOG_FORMS = [
