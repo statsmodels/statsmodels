@@ -123,7 +123,8 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
     `fit` estimates the autoregressive coefficients of each regime subject to
     stationarity. If the EM iterations that improve the starting parameters
     (``em_iter``) estimate coefficients that are not stationary, `fit` warns
-    and starts the optimizer from autoregressive coefficients of zero.
+    and starts the optimizer from the starting parameters before the EM
+    iterations.
 
     .. versionchanged:: 0.16.0
 
@@ -513,7 +514,7 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
 
         return unconstrained
 
-    def _em_start_params(self, params):
+    def _em_params_usable(self, params):
         # The EM step does not restrict the autoregressive coefficients, but
         # the optimizer can only start from stationary ones
         nonstationary = any(
@@ -523,14 +524,12 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
         if nonstationary:
             warnings.warn(
                 "Non-stationary starting autoregressive parameters estimated "
-                "in EM iterations. Using zeros as starting autoregressive "
-                "parameters.",
+                "in EM iterations. Using the starting parameters before the EM "
+                "iterations.",
                 EstimationWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
-            params = params.copy()
-            params[self.parameters["autoregressive"]] = 0
-        return params
+        return not nonstationary
 
 
 class MarkovAutoregressionResults(markov_regression.MarkovRegressionResults):

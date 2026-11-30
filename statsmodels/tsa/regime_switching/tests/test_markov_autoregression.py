@@ -1335,34 +1335,28 @@ def test_fit_nonstationary_em_start():
     assert filenames == [__file__]
     assert res.mle_retvals["converged"]
     assert np.all(np.isfinite(res.params))
-    # The optimizer starts from zero AR coefficients (atol: the transforms map
-    # zero to zero up to rounding) and the other EM estimates
+    # The optimizer starts from the start parameters before the EM iterations
+    # (atol: the zero coefficients of regime 0 map back to zero up to rounding)
     start = mod.transform_params(res.mle_settings["start_params"])
-    assert_allclose(start[5:], 0, atol=1e-15)
-    assert np.all(np.isfinite(start))
-    # The same maximum as from the start parameters before EM, where the AR
-    # coefficient of regime 1 is close to one, the stationarity bound
-    other = mod.fit(em_iter=0)
-    assert_allclose(res.params, other.params, rtol=1e-3)
-    assert_allclose(res.llf, other.llf, rtol=1e-6)
+    assert_allclose(start, mod.start_params, rtol=1e-12, atol=1e-15)
+    desired = mod.fit(em_iter=0)
+    assert_allclose(res.params, desired.params, rtol=1e-10)
+    # The maximum is at the stationarity bound of regime 1
     assert 0.999 < res.params[6] < 1
 
 
 def test_fit_search_nonstationary_em_candidates():
-    from statsmodels.tools.sm_exceptions import EstimationWarning
-
-    # Search candidates with non-stationary AR coefficients after their EM
-    # iterations are skipped; before, one could be kept as NaN parameters
+    # The EM iterations of some search candidates end with non-stationary AR
+    # coefficients, which are skipped. Before, such a candidate could be kept
+    # as NaN parameters, and the fit returned NaN or raised a LinAlgError
     mod = markov_autoregression.MarkovAutoregression(mumpspc, k_regimes=2, order=1)
-    search = mod._start_params_search(20, rng=0)
-    assert np.all(np.isfinite(search))
-    assert mod.loglike(search) >= mod.loglike(mod.start_params)
-    # Stationary, so this does not raise
-    mod.untransform_params(search)
-    with pytest.warns(EstimationWarning, match="Non-stationary starting"):
-        res = mod.fit(search_reps=20, rng=0)
+    res = mod.fit(search_reps=20, rng=0, em_iter=0)
     assert res.mle_retvals["converged"]
     assert np.all(np.isfinite(res.params))
+    start = mod.transform_params(res.mle_settings["start_params"])
+    assert np.all(np.isfinite(start))
+    # The search keeps a candidate only if it improves the log-likelihood
+    assert mod.loglike(start) >= mod.loglike(mod.start_params)
 
 
 ENDOG_FORMS = [

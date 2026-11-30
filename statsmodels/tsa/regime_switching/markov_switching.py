@@ -1338,15 +1338,16 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
 
         # Get better start params through EM algorithm
         if em_iter and not self.tvtp:
-            start_params = self._fit_em(
+            em_params = self._fit_em(
                 start_params,
                 transformed=transformed,
                 maxiter=em_iter,
                 tolerance=0,
                 return_params=True,
             )
-            start_params = self._em_start_params(start_params)
-            transformed = True
+            if self._em_params_usable(em_params):
+                start_params = em_params
+                transformed = True
 
         if transformed:
             start_params = self.untransform_params(start_params)
@@ -1634,9 +1635,9 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         # Return transformed parameters
         return self.transform_params(params)
 
-    def _em_start_params(self, params):
+    def _em_params_usable(self, params):
         """
-        Starting parameters for the optimizer from the EM estimates
+        Whether the optimizer can start from the parameters after EM
 
         Parameters
         ----------
@@ -1645,12 +1646,13 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
 
         Returns
         -------
-        ndarray
-            The (constrained) parameters to start the optimizer from. The base
-            class returns `params`; a model whose EM step can estimate values
-            that `untransform_params` cannot map replaces them.
+        bool
+            True in the base class. A model whose EM step can estimate
+            parameters that `untransform_params` cannot map warns and returns
+            False for them, and `fit` then starts the optimizer from the
+            parameters before the EM iterations.
         """
-        return params
+        return True
 
     @property
     def start_params(self):
