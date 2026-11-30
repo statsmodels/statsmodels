@@ -2546,3 +2546,109 @@ def test_mixedlm_t_test_multiple_named_restrictions():
         error = KeyError
     with pytest.raises(error, match="missing_coef"):
         res.t_test("x = 0, missing_coef = 0")
+
+
+@pytest.fixture(scope="module")
+def t_test_res():
+    rng = np.random.default_rng(11331)
+    groups = np.repeat(np.arange(20), 8)
+    x = rng.normal(size=len(groups))
+    y = 1 + 2 * x + rng.normal(size=20)[groups] + rng.normal(size=len(groups))
+    exog = pd.DataFrame({"Intercept": np.ones(len(groups)), "x": x})
+    return MixedLM(y, exog, groups).fit()
+
+
+_ONE = ([[0.0, 1.0]], [0.0])
+_TWO = ([[0.0, 1.0], [-1.0, 1.0]], [0.0, 0.5])
+_TWO_ZERO = ([[0.0, 1.0], [-1.0, 1.0]], [0.0, 0.0])
+_DIFF = ([[-1.0, 1.0]], [0.0])
+
+
+@pytest.mark.parametrize(
+    "r_matrix, restrictions",
+    [
+        ("x = 0", _ONE),
+        ("x = 0, x - Intercept = 0.5", _TWO),
+        (["x = 0", "x - Intercept = 0.5"], _TWO),
+        (("x = 0", "x - Intercept = 0.5"), _TWO),
+        (["x = 0"], _ONE),
+        (np.array([[0.0, 1.0], [-1.0, 1.0]]), _TWO_ZERO),
+        ([[0.0, 1.0], [-1.0, 1.0]], _TWO_ZERO),
+        (np.array([-1.0, 1.0]), _DIFF),
+        ([-1, 1], _DIFF),
+        ((-1, 1), _DIFF),
+        (pd.Series([-1.0, 1.0]), _DIFF),
+        (pd.DataFrame([[0.0, 1.0], [-1.0, 1.0]]), _TWO_ZERO),
+    ],
+    ids=[
+        "string",
+        "comma-string",
+        "list",
+        "tuple",
+        "list-one",
+        "array-2d",
+        "list-2d",
+        "array-1d",
+        "list-1d",
+        "tuple-1d",
+        "series-1d",
+        "frame-2d",
+    ],
+)
+def test_mixedlm_t_test_input_forms(t_test_res, r_matrix, restrictions):
+    # The forms of r_matrix all test R b = q and give the same results as the
+    # restriction computed from the fixed effects and their covariance.
+    weights, null = (np.array(v) for v in restrictions)
+    res = t_test_res
+    effect = weights @ np.asarray(res.fe_params)
+    cov = np.asarray(res.cov_params())[: res.k_fe, : res.k_fe]
+    sd = np.sqrt(np.diag(weights @ cov @ weights.T))
+
+    contrast = res.t_test(r_matrix, use_t=True)
+    # a single restriction has sd and tvalue of shape (1, 1)
+    assert_allclose(np.ravel(contrast.effect), effect, rtol=1e-12)
+    assert_allclose(np.ravel(contrast.sd), sd, rtol=1e-12)
+    assert_allclose(np.ravel(contrast.tvalue), (effect - null) / sd, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "r_matrix, error, message",
+    [
+        ("", ValueError, "empty restriction"),
+        ("   ", ValueError, "empty restriction"),
+        (["x = 0", ""], ValueError, "empty restriction"),
+        (("x = 0", " "), ValueError, "empty restriction"),
+        ([], ValueError, "must not be empty"),
+        (np.zeros((0, 2)), ValueError, "must not be empty"),
+        (["x = 0", 5], TypeError, r"r_matrix\[1\] must be a string"),
+        ([5, "x = 0"], TypeError, r"r_matrix\[0\] must be a string"),
+        (("x = 0", 0), TypeError, r"r_matrix\[1\] must be a string"),
+        ([["x = 0"]], ValueError, "could not convert string to float"),
+        (None, TypeError, "r_matrix must be array_like, not None"),
+        (np.zeros((1, 2, 1)), ValueError, "r_matrix must have ndim <= 2"),
+        (np.zeros((1, 3)), ValueError, "should have 2 columns"),
+        (np.ones(3), ValueError, "should have 2 columns"),
+        # (R, q) is not an accepted form
+        ((np.array([[0.0, 1.0]]), 0.0), ValueError, "inhomogeneous"),
+    ],
+    ids=[
+        "empty-string",
+        "blank-string",
+        "empty-in-list",
+        "blank-in-tuple",
+        "empty-list",
+        "empty-array",
+        "number-after-string",
+        "number-before-string",
+        "number-in-tuple",
+        "nested-string",
+        "none",
+        "three-dim",
+        "wrong-columns-2d",
+        "wrong-columns-1d",
+        "r-q-tuple",
+    ],
+)
+def test_mixedlm_t_test_invalid_r_matrix(t_test_res, r_matrix, error, message):
+    with pytest.raises(error, match=message):
+        t_test_res.t_test(r_matrix)
