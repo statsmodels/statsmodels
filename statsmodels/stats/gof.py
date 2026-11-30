@@ -677,15 +677,24 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
         If True, then the square root is returned as in the definition of the
         effect size by Cohen (1977), If False, then the original effect size
         is returned.
-    axis : int, optional
+    axis : int or None, optional
         If the probability arrays broadcast to more than 1 dimension, then
-        this is the axis over which the sums are taken.
+        this is the axis over which the sums are taken. If None, the sums
+        are taken over all elements.
 
     Returns
     -------
     effectsize : float
         effect size of chisquare test
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       An `axis` other than the first works, and `axis` is an axis of the
+       broadcast probability arrays. An `axis` other than the first used to
+       raise an error, or, if the shapes happened to broadcast, return a
+       wrong effect size. Each array was normalized over its own `axis`
+       before broadcasting.
     """
     probs0 = np.asarray(probs0, float)
     probs1 = np.asarray(probs1, float)
@@ -693,8 +702,9 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
     if np.any(probs0 < 0) or np.any(probs1 < 0):
         raise ValueError("probs0 and probs1 must be non-negative")
 
-    probs0 = probs0 / probs0.sum(axis)
-    probs1 = probs1 / probs1.sum(axis)
+    probs0, probs1 = np.broadcast_arrays(probs0, probs1)
+    probs0 = probs0 / probs0.sum(axis, keepdims=True)
+    probs1 = probs1 / probs1.sum(axis, keepdims=True)
 
     d2 = ((probs1 - probs0)**2 / probs0).sum(axis)
 
