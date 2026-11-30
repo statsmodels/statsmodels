@@ -33,16 +33,18 @@ class _NamesData:
 
 def _partition_stats(model, params):
     """
-    Information, score and robust meat of one partition at ``params``.
+    Information, score, robust meat and Pearson sum of one partition.
 
-    Returns ``(A, U, C)`` with ``A = sum_i D_i' V_i^{-1} D_i``,
-    ``U = sum_i D_i' V_i^{-1} r_i`` and ``C = sum_i s_i s_i'`` where
-    ``s_i = D_i' V_i^{-1} r_i``, summed over the clusters of the partition.
+    Returns ``(A, U, C, P)`` at ``params`` with ``A = sum_i D_i' V_i^{-1} D_i``,
+    ``U = sum_i D_i' V_i^{-1} r_i``, ``C = sum_i s_i s_i'`` where
+    ``s_i = D_i' V_i^{-1} r_i``, and ``P`` the sum of the squared Pearson
+    residuals, summed over the clusters of the partition.
     """
     model.update_cached_means(params)
     varfunc = model.family.variance
     k = len(params)
     amat, score, cmat = np.zeros((k, k)), np.zeros(k), np.zeros((k, k))
+    pearson = 0.0
     for i in range(model.num_group):
         expval, lpr = model.cached_means[i]
         resid = model.endog_li[i] - expval
@@ -58,7 +60,8 @@ def _partition_stats(model, params):
         s = dmat.T @ vinv_resid
         score += s
         cmat += np.outer(s, s)
-    return amat, score, cmat
+        pearson += np.sum((resid / sdev) ** 2)
+    return amat, score, cmat, pearson
 
 
 class DistributedGEE:
@@ -69,11 +72,16 @@ class DistributedGEE:
     holding one partition in memory at a time. A first pass fits a ``GEE``
     to each partition and combines the estimates with the aggregated
     estimating equations of Lin and Xi (2011). Further passes take Newton
-    steps on the estimating equations of all the data, so that with an
-    independence working correlation the estimate converges to the
-    full-data ``GEE`` estimate.
+    steps on the estimating equations of all the data.
 
-    .. versionadded:: 0.15.1
+    The estimate converges to the full-data ``GEE`` estimate when all
+    partitions share the dependence parameters: with an independence
+    working correlation, or with ``update_dep=False`` and a structure that
+    keeps them at initialization. Otherwise each partition estimates its
+    own dependence parameters, so the estimate is a valid GEE estimate with
+    a valid robust covariance but differs from that of ``GEE``, see Notes.
+
+    .. versionadded:: 0.16.0
 
     Parameters
     ----------
@@ -138,6 +146,12 @@ class DistributedGEE:
     with ``update_dep=False``. The partition-specific parameters change
     with ``b``, so the refinement converges more slowly than with
     independence.
+
+    The scale is estimated as in ``GEE``, from the squared Pearson residuals
+    of all the partitions, in the pass that evaluates the covariance. With
+    ``maxiter=0`` the residuals of each partition are at its own estimate
+    ``b_k``, as the covariance is. The robust covariance does not depend on
+    the scale.
 
     The first pass fits a ``GEE`` to each partition, so the design matrix
     of each partition must have full rank. A column that is constant zero
@@ -234,7 +248,7 @@ class DistributedGEE:
 
     def _first_pass(self):
         """Fit each partition and combine the estimates."""
-        amat = cmat = amat_b = 0
+        amat = cmat = amat_b = pearson = 0
         nobs = num_group = 0
         labels = set()
         dep_params = []
@@ -263,10 +277,11 @@ class DistributedGEE:
             if rslt is None:
                 raise ValueError(f"GEE failed to fit partition {len(dep_params)}.")
             params_k = np.asarray(rslt.params)
-            amat_k, _, cmat_k = _partition_stats(model, params_k)
+            amat_k, _, cmat_k, pearson_k = _partition_stats(model, params_k)
             amat = amat + amat_k
             amat_b = amat_b + amat_k @ params_k
             cmat = cmat + cmat_k
+            pearson = pearson + pearson_k
             dep_params.append(copy.deepcopy(model.cov_struct.dep_params))
 
         if self.exog_names is None:
@@ -277,11 +292,11 @@ class DistributedGEE:
         self.k_params = len(self.exog_names)
         self.data = _NamesData(self.exog_names, self.endog_names)
         params = self._solve(amat, amat_b)
-        return params, amat, cmat, dep_params
+        return params, amat, cmat, pearson, dep_params
 
     def _refine_pass(self, params):
-        """Evaluate the combined information, score and meat at ``params``."""
-        amat = score = cmat = 0
+        """Combined information, score, meat and Pearson sum at ``params``."""
+        amat = score = cmat = pearson = 0
         dep_params = []
         for model in self._iter_models():
             # set as GEE.fit does, used by estimate_scale in cov_struct.update
@@ -291,17 +306,27 @@ class DistributedGEE:
             model.update_cached_means(params)
             if model.update_dep:
                 model.cov_struct.update(params)
-            amat_k, score_k, cmat_k = _partition_stats(model, params)
+            amat_k, score_k, cmat_k, pearson_k = _partition_stats(model, params)
             amat = amat + amat_k
             score = score + score_k
             cmat = cmat + cmat_k
+            pearson = pearson + pearson_k
             dep_params.append(copy.deepcopy(model.cov_struct.dep_params))
         if len(dep_params) != self.n_partitions:
             raise ValueError(
                 f"partitions returned {len(dep_params)} partitions, but "
                 f"{self.n_partitions} in the first pass."
             )
-        return amat, score, cmat, dep_params
+        return amat, score, cmat, pearson, dep_params
+
+    def _scale(self, pearson):
+        """The scale estimate of ``GEE.estimate_scale`` without weights."""
+        if isinstance(
+            self.family,
+            (families.Binomial, families.Poisson, families.NegativeBinomial),
+        ):
+            return 1.0
+        return pearson / (self.nobs - self.k_params)
 
     def fit(self, maxiter=50, ctol=1e-8, use_t=False):
         """
@@ -333,7 +358,7 @@ class DistributedGEE:
         ctol = float_like(ctol, "ctol")
         use_t = bool_like(use_t, "use_t")
 
-        params, amat, cmat, dep_params = self._first_pass()
+        params, amat, cmat, pearson, dep_params = self._first_pass()
         if use_t and self.num_group <= self.k_params:
             raise ValueError(
                 f"use_t requires more groups ({self.num_group}) than "
@@ -344,7 +369,7 @@ class DistributedGEE:
         n_iter = 0
         while n_iter < maxiter:
             n_iter += 1
-            amat, score, cmat, dep_params = self._refine_pass(params)
+            amat, score, cmat, pearson, dep_params = self._refine_pass(params)
             step = self._solve(amat, score)
             bse = np.sqrt(np.diag(self._sandwich(amat, cmat)))
             params = params + step
@@ -358,13 +383,14 @@ class DistributedGEE:
                 stacklevel=2,
             )
             # inference at the returned params, not before the last step
-            amat, _, cmat, dep_params = self._refine_pass(params)
+            amat, _, cmat, pearson, dep_params = self._refine_pass(params)
 
         cov = self._sandwich(amat, cmat)
         return DistributedGEEResults(
             self,
             params,
             cov,
+            scale=self._scale(pearson),
             use_t=use_t,
             converged=converged,
             n_iter=n_iter,
@@ -404,7 +430,7 @@ class DistributedGEEResults(LikelihoodModelResults):
     """
     Results of a divide-and-conquer GEE fit
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
 
     Parameters
     ----------
@@ -414,6 +440,8 @@ class DistributedGEEResults(LikelihoodModelResults):
         The estimated parameters.
     cov_params : ndarray
         The robust covariance of the parameters.
+    scale : float
+        The estimated scale, 1.0 for families with a fixed scale.
     use_t : bool
         Whether inference uses the t distribution.
     converged : bool
@@ -427,6 +455,12 @@ class DistributedGEEResults(LikelihoodModelResults):
     ----------
     cov_type : str
         The covariance type, always "robust".
+    scale : float
+        The estimated scale, as ``GEEResults.scale``. It is 1.0 for the
+        binomial, Poisson and negative binomial families, and otherwise the
+        sum of the squared Pearson residuals over all partitions divided by
+        the number of observations minus the number of parameters. The
+        robust covariance does not depend on it.
     nobs : int
         The number of observations over all partitions.
     num_group : int
@@ -444,10 +478,19 @@ class DistributedGEEResults(LikelihoodModelResults):
         The dependence parameters of each partition in the last pass.
     """
 
-    def __init__(self, model, params, cov_params, use_t, converged, n_iter, dep_params):
+    def __init__(
+        self, model, params, cov_params, scale, use_t, converged, n_iter, dep_params
+    ):
+        # as GEEResults: the superclass multiplies normalized_cov_params by
+        # scale, and cov_params_default keeps the robust covariance unscaled
         super().__init__(
-            model, params, normalized_cov_params=cov_params, scale=1.0, use_t=use_t
+            model,
+            params,
+            normalized_cov_params=cov_params / scale,
+            scale=scale,
+            use_t=use_t,
         )
+        self.cov_params_default = cov_params
         self.cov_type = "robust"
         self.nobs = model.nobs
         self.num_group = model.num_group

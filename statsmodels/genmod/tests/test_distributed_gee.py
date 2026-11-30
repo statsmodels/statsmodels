@@ -100,13 +100,34 @@ def test_one_pass_gaussian_is_exact():
     assert res.n_iter == 0
 
 
-def test_one_pass_bse_close():
-    endog, exog, groups = make_data("poisson")
-    fam = families.Poisson()
+@pytest.mark.parametrize("family", ["gaussian", "poisson"])
+def test_one_pass_matches_aggregation(family):
+    # Reference built only from GEE fits of the partitions: GEE's naive
+    # covariance is scale * A^{-1} and its robust covariance A^{-1} C A^{-1},
+    # so A_k and C_k follow from them, and its scale is the Pearson sum
+    # divided by nobs minus the number of parameters.
+    endog, exog, groups = make_data(family)
+    fam = FAMILIES[family]()
+    parts = split(endog, exog, groups)
+    k = exog.shape[1]
+    amat = cmat = amat_b = pearson = 0
+    for part in parts:
+        # default tolerances, as in the first pass of DistributedGEE
+        fit_k = GEE(part["endog"], part["exog"], part["groups"], family=fam).fit()
+        amat_k = np.linalg.inv(fit_k.cov_naive / fit_k.scale)
+        amat = amat + amat_k
+        amat_b = amat_b + amat_k @ fit_k.params
+        cmat = cmat + amat_k @ fit_k.cov_robust @ amat_k
+        pearson = pearson + fit_k.scale * (len(part["endog"]) - k)
+    amati = np.linalg.inv(amat)
+    expected_scale = 1.0 if family == "poisson" else pearson / (len(endog) - k)
+
+    res = DistributedGEE(as_tuples(parts), family=fam).fit(maxiter=0)
+    assert_allclose(res.params, amati @ amat_b, rtol=1e-8)
+    assert_allclose(res.cov_params(), amati @ cmat @ amati, rtol=1e-8)
+    assert_allclose(res.scale, expected_scale, rtol=1e-8)
+    # and the one-pass estimate is already close to the full-data fit
     full = GEE(endog, exog, groups, family=fam).fit(**FULL_FIT)
-    res = DistributedGEE(as_tuples(split(endog, exog, groups)), family=fam).fit(
-        maxiter=0
-    )
     assert_allclose(res.bse, full.bse, rtol=0.1)
 
 
@@ -154,7 +175,7 @@ def test_partition_dependence_solves_equations():
     )
     res = mod.fit(ctol=1e-10, maxiter=50)
     assert res.converged
-    amat, score, _, dep_params = mod._refine_pass(res.params)
+    amat, score, _, _, dep_params = mod._refine_pass(res.params)
     assert np.all(np.abs(np.linalg.solve(amat, score)) < 1e-8 * res.bse)
     assert len(set(dep_params)) == N_PARTS
     full = GEE(
@@ -327,7 +348,7 @@ def test_not_converged_inference_at_params():
     )
     with pytest.warns(ConvergenceWarning):
         res = mod.fit(maxiter=1)
-    amat, _, cmat, dep_params = mod._refine_pass(res.params)
+    amat, _, cmat, _, dep_params = mod._refine_pass(res.params)
     assert_allclose(res.cov_params(), mod._sandwich(amat, cmat), rtol=1e-12)
 
 
@@ -396,3 +417,70 @@ def test_reserved_keys_raise(key):
     part[key] = None
     with pytest.raises(ValueError, match=f"Set {key} in DistributedGEE"):
         DistributedGEE([part]).fit()
+
+
+def test_ctol_is_in_standard_errors():
+    endog, exog, groups = make_data("poisson")
+    # Rescaled columns make every standard error about 30. The third pass
+    # moves the parameters by about 5e-9 standard errors but 2e-7 in absolute
+    # terms, so a step compared with ctol rather than ctol * bse would not
+    # stop there.
+    exog = exog * 1e-3
+    parts = as_tuples(split(endog, exog, groups))
+    ctol = 1e-8
+    res = DistributedGEE(parts, family=families.Poisson()).fit(ctol=ctol)
+    assert res.converged
+    assert res.n_iter >= 3
+
+    def at_pass(maxiter):
+        # the iterate after maxiter passes, with the standard errors at it
+        with pytest.warns(ConvergenceWarning):
+            return DistributedGEE(parts, family=families.Poisson()).fit(
+                maxiter=maxiter, ctol=0
+            )
+
+    prev, before = at_pass(res.n_iter - 1), at_pass(res.n_iter - 2)
+    # the last step is within ctol standard errors, the one before is not
+    assert np.all(np.abs(res.params - prev.params) <= ctol * prev.bse)
+    assert np.any(np.abs(prev.params - before.params) > ctol * before.bse)
+
+
+@pytest.mark.parametrize("family", ["gaussian", "gamma", "poisson"])
+def test_scale_matches_gee(family):
+    if family == "gamma":
+        rng = np.random.default_rng(1)
+        groups = np.repeat(np.arange(N_GROUPS), GROUP_SIZE)
+        exog = add_constant(rng.normal(size=(len(groups), 2)))
+        mean = np.exp(exog @ [0.3, 0.4, -0.3])
+        endog = rng.gamma(2.0, mean / 2.0)
+        fam = families.Gamma(link=families.links.Log())
+    else:
+        endog, exog, groups = make_data(family)
+        fam = FAMILIES[family]()
+    full = GEE(endog, exog, groups, family=fam).fit(**FULL_FIT)
+    res = DistributedGEE(as_tuples(split(endog, exog, groups)), family=fam).fit()
+    assert res.converged
+    # the scale is from the last pass, before its step of up to 1e-8 se
+    assert_allclose(res.scale, full.scale, rtol=1e-7)
+    if family == "poisson":
+        assert_equal(res.scale, 1.0)
+    # the robust covariance does not depend on the scale
+    assert_allclose(res.bse, full.bse, rtol=1e-7)
+
+
+def test_missing_drop_matches_gee():
+    rng = np.random.default_rng(2)
+    groups = np.repeat(np.arange(60), 4)
+    exog = add_constant(rng.normal(size=(len(groups), 2)))
+    endog = exog @ [0.3, 0.4, -0.3] + rng.normal(size=len(groups))
+    endog[5] = np.nan
+    exog[101, 2] = np.nan
+    full = GEE(endog, exog, groups, missing="drop").fit(**FULL_FIT)
+    res = DistributedGEE(
+        as_tuples(split(endog, exog, groups, n_parts=3)), missing="drop"
+    ).fit()
+    assert_equal((res.nobs, res.num_group), (238, 60))
+    assert_equal((res.nobs, res.num_group), (full.model.nobs, full.model.num_group))
+    assert_allclose(res.params, full.params, rtol=1e-10)
+    assert_allclose(res.bse, full.bse, rtol=1e-7)
+    assert_allclose(res.scale, full.scale, rtol=1e-7)
