@@ -86,6 +86,7 @@ from statsmodels.compat.python import lmap, lrange
 import csv
 from itertools import cycle, zip_longest
 from pathlib import Path
+import warnings
 
 from statsmodels.tools.validation import is_int_like
 
@@ -193,8 +194,14 @@ class SimpleTable(list):
             R rows by K columns of table elements
         headers : sequence of str, optional
             sequence of K strings, one per header
+
+            .. deprecated:: 0.16.0
+
+               A str, which is split into characters, is deprecated and will
+               raise a TypeError after statsmodels 0.18 is released.
         stubs : sequence of str, optional
-            sequence of R strings, one per stub
+            sequence of R strings, one per stub. A str is deprecated as for
+            `headers`.
         title : str, optional
             title of the table
         datatypes : list of int, optional
@@ -280,6 +287,16 @@ class SimpleTable(list):
         -----
         A header row does not receive a stub.
         """
+        for name, labels in (("headers", headers), ("stubs", stubs)):
+            if isinstance(labels, str) and labels:
+                warnings.warn(
+                    f"{name} that is a str is split into its characters. This "
+                    "is deprecated and will raise a TypeError after "
+                    f"statsmodels 0.18 is released. Pass {name} as a sequence "
+                    "of str.",
+                    FutureWarning,
+                    stacklevel=3,
+                )
         if _has_items(headers):
             self.insert_header_row(0, headers, dec_below="header_dec_below")
         if _has_items(stubs):

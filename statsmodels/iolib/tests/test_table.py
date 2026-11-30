@@ -380,6 +380,18 @@ def test_simple_table_headers_stubs_sequences(convert):
     ]
 
 
+@pytest.mark.parametrize("name", ["headers", "stubs"])
+def test_simple_table_headers_stubs_str(name, recwarn):
+    # A str is a sequence of characters, which is rarely what is meant
+    expected = SimpleTable(TABLE_DATA, **{name: ["h", "i"]}).as_text()
+    with pytest.warns(FutureWarning, match=f"{name} that is a str is split"):
+        actual = SimpleTable(TABLE_DATA, **{name: "hi"})
+    assert actual.as_text() == expected
+    # An empty str is nothing, as an empty list is
+    assert SimpleTable(TABLE_DATA, **{name: ""}).data == TABLE_DATA
+    assert len(recwarn) == 0
+
+
 @pytest.mark.parametrize("empty", [[], (), np.array([]), pd.Index([])])
 def test_simple_table_empty_headers_stubs(empty):
     # Empty headers and stubs add no row and no column
