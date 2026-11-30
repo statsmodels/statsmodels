@@ -325,7 +325,7 @@ def summary_top(results, title=None, gleft=None, gright=None, yname=None, xname=
     yname : str, optional
         Name for the endogenous variable, default is "y".
     xname : list of str, optional
-        Names for the exogenous variables, default is "var_xx".
+        Not used by the table. Names for the exogenous variables.
 
     Returns
     -------
@@ -457,9 +457,10 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
         (results, params, std_err, tvalues, pvalues, conf_int) for
         multivariate endog.
     yname : str, optional
-        Name for the endogenous variable, default is "y".
+        Not used by the table. Name for the endogenous variable.
     xname : list of str, optional
-        Names for the exogenous variables, default is "var_xx".
+        Names for the exogenous variables, default is "var_xx". Must have
+        one name for each parameter.
     alpha : float, optional
         Significance level for the confidence intervals.
     use_t : bool, optional
@@ -474,6 +475,8 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
     Returns
     -------
     params_table : SimpleTable instance
+        The table of the parameters. If there are no parameters, a table
+        with the text "No Model Parameters".
     """
 
     # Parameters part of the summary table
@@ -548,9 +551,10 @@ def summary_params_frame(results, yname=None, xname=None, alpha=.05,
         (results, params, std_err, tvalues, pvalues, conf_int) for
         multivariate endog.
     yname : str, optional
-        Name for the endogenous variable, default is "y".
-    xname : list of str, optional
-        Names for the exogenous variables, default is "var_xx".
+        Not used by the table. Name for the endogenous variable.
+    xname : array_like of str, optional
+        Names for the exogenous variables, used as the index. The default
+        is the names of the exogenous variables of the model, or "var_xx".
     alpha : float, optional
         Significance level for the confidence intervals.
     use_t : bool, optional
@@ -828,12 +832,12 @@ class Summary:
 
     Attributes
     ----------
-    tables : list of tables
+    tables : list of SimpleTable
         Contains the list of SimpleTable instances, horizontally concatenated
         tables are not saved separately.
-    extra_txt : str
+    extra_txt : str or None
         extra lines that are added to the text output, used for warnings
-        and explanations.
+        and explanations. None if there is no extra text.
     """
     def __init__(self):
         self.tables = []
@@ -873,8 +877,7 @@ class Summary:
         yname : str, optional
             optional name for the endogenous variable, default is "y"
         xname : list of str, optional
-            optional names for the exogenous variables, default is "var_xx".
-            Must match the number of parameters in the model.
+            Not used by the table. Names for the exogenous variables.
         """
 
         table = summary_top(res, title=title, gleft=gleft, gright=gright,
@@ -891,8 +894,10 @@ class Summary:
         res : results instance
             some required information is directly taken from the result
             instance
-        yname : str, optional
-            optional name for the endogenous variable, default is "y"
+        yname : str or list of str, optional
+            Not used if the parameters are 1-dimensional. For 2-dimensional
+            parameters, the names of the equations, one for each column of
+            the parameters.
         xname : list of str, optional
             optional names for the exogenous variables, default is "var_xx"
         alpha : float, optional
