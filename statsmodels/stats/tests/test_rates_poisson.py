@@ -179,6 +179,8 @@ def test_confint_poisson_midp_array_like(count):
     if count == 0:
         assert_equal(ci[0], 0)
     for count_, nobs_ in [
+        ([count], 2.5),
+        ((count,), (2.5,)),
         (pd.Series([count]), 2.5),
         (pd.Series([count]), pd.Series([2.5])),
         (np.array([count]), np.array([2.5])),
@@ -197,11 +199,168 @@ def test_confint_poisson_midp_array_like(count):
         (0, np.array([1.0, 2.0])),
         (np.array([0, 1]), np.array([1.0, 2.0])),
         (pd.Series([0, 1]), pd.Series([1.0, 2.0])),
+        ([0, 1], [1.0, 2.0]),
+        ((0, 1), (1.0, 2.0)),
+        ([0, 1], 1.0),
+        (0, [1.0, 2.0]),
     ],
 )
 def test_confint_poisson_midp_not_vectorized(count, nobs):
     with pytest.raises(ValueError, match="not vectorized"):
         confint_poisson(count, nobs, method="midp-c")
+
+
+vectorized_methods = [
+    method for method in method_names_poisson_1samp["confint"] if method != "midp-c"
+]
+
+
+@pytest.mark.parametrize("method", vectorized_methods)
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize(
+    "count, exposure",
+    [
+        ([0, 2], [1.0, 2.0]),
+        ((0, 2), (1.0, 2.0)),
+        ([0, 2], 2.0),
+        (2, [1.0, 2.0]),
+        (np.array([0, 2]), np.array([1.0, 2.0])),
+        (
+            pd.Series([0, 2], index=pd.Index(["a", "b"], name="group")),
+            pd.Series([1.0, 2.0], index=pd.Index(["a", "b"], name="group")),
+        ),
+    ],
+    ids=["list-list", "tuple-tuple", "list-scalar", "scalar-list", "array", "series"],
+)
+def test_confint_poisson_sequence(method, alternative, count, exposure):
+    # Lists and tuples have the same elementwise results as arrays, including
+    # scalar broadcasting. Existing ndarray and pandas behavior is unchanged.
+    count_arr, exposure_arr = np.broadcast_arrays(count, exposure)
+    expected = [
+        confint_poisson(c, e, method=method, alternative=alternative)
+        for c, e in zip(count_arr, exposure_arr, strict=True)
+    ]
+    ci = confint_poisson(count, exposure, method=method, alternative=alternative)
+    actual = np.column_stack(
+        [np.broadcast_to(bound, count_arr.shape) for bound in ci]
+    )
+    assert_allclose(actual, expected, rtol=1e-13)
+
+    if isinstance(count, pd.Series):
+        index = count.index
+        assert isinstance(exposure, pd.Series)
+        assert exposure.index.equals(index)
+        for bound in ci:
+            if alternative != "two-sided" and np.isscalar(bound):
+                continue
+            assert isinstance(bound, pd.Series)
+            assert bound.index.equals(index)
+
+
+@pytest.mark.parametrize("method", vectorized_methods)
+@pytest.mark.parametrize("count, exposure", [(0, 1), (2, 2), (np.array(2), np.array(2.0))])
+def test_confint_poisson_scalar_result(method, count, exposure):
+    ci = confint_poisson(count, exposure, method=method)
+    for bound in ci:
+        assert np.isscalar(bound)
+
+
+@pytest.mark.parametrize("method", vectorized_methods)
+def test_confint_poisson_broadcast(method):
+    count = np.array([[0], [2]])
+    exposure = [1.0, 2.0, 3.0]
+    expected = [
+        [confint_poisson(c, e, method=method) for e in exposure] for c in count[:, 0]
+    ]
+    ci = confint_poisson(count, exposure, method=method)
+    assert np.shape(ci) == (2, 2, 3)
+    assert_allclose(np.asarray(ci).transpose(1, 2, 0), expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("method", vectorized_methods)
+def test_confint_poisson_incompatible_shapes(method):
+    with pytest.raises(ValueError, match="broadcast"):
+        confint_poisson([0, 2], [1.0, 2.0, 3.0], method=method)
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+@pytest.mark.parametrize(
+    "count, exposure, expected",
+    [
+        # Garwood limits, independently evaluated with scipy.stats.gamma and
+        # the equivalent chi-square quantiles: chi2.ppf(q, 2*k) / (2*exposure),
+        # with q = 1 - alpha / 2 for two-sided intervals.
+        (0, 1, (0.0, 3.6888794541139363)),
+        (2, 2, (0.12110463927198245, 3.6123438338619804)),
+    ],
+)
+def test_confint_poisson_exact_c_oracle(container, count, exposure, expected):
+    ci = confint_poisson(
+        container([count]), container([exposure]), method="exact-c"
+    )
+    actual = np.column_stack([np.broadcast_to(bound, (1,)) for bound in ci])
+    assert_allclose(actual, np.asarray(expected)[None, :], rtol=1e-14, atol=0)
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+@pytest.mark.parametrize(
+    "alternative, expected",
+    [
+        ("two-sided", (0.0, 3.6888794541139363)),
+        ("larger", (0.0, 2.9957322735539913)),
+        ("smaller", (0.0, np.inf)),
+    ],
+)
+def test_confint_poisson_sequence_zero_count(container, alternative, expected):
+    ci = confint_poisson(
+        container([0]), container([1]), method="exact-c", alternative=alternative
+    )
+    actual = np.column_stack([np.broadcast_to(bound, (1,)) for bound in ci])
+    assert_allclose(actual, np.asarray(expected)[None, :], rtol=1e-14, atol=0)
+
+
+@pytest.mark.parametrize(
+    "count, exposure, message",
+    [
+        ([2, -1], [1, 2], "count must be non-negative"),
+        ((2, -1), (1, 2), "count must be non-negative"),
+        (np.array([2, -1]), np.array([1, 2]), "count must be non-negative"),
+        (pd.Series([2, -1]), pd.Series([1, 2]), "count must be non-negative"),
+        ([2, -1], 1, "count must be non-negative"),
+        ([2, 3], [1, 0], "exposure must be positive"),
+        ((2, 3), (1, -1), "exposure must be positive"),
+        (np.array([2, 3]), np.array([1, 0]), "exposure must be positive"),
+        (pd.Series([2, 3]), pd.Series([1, -1]), "exposure must be positive"),
+        (2, [1, 0], "exposure must be positive"),
+    ],
+)
+def test_confint_poisson_sequence_invalid(count, exposure, message):
+    with pytest.raises(ValueError, match=message):
+        confint_poisson(count, exposure, method="exact-c")
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+def test_confint_poisson_sequence_alpha(container, alternative):
+    count, exposure = [0, 2], [1.0, 2.0]
+    alpha = container([0.05, 0.1])
+    expected = [
+        confint_poisson(c, e, method="exact-c", alpha=a, alternative=alternative)
+        for c, e, a in zip(count, exposure, alpha, strict=True)
+    ]
+    ci = confint_poisson(
+        count, exposure, method="exact-c", alpha=alpha, alternative=alternative
+    )
+    actual = np.column_stack(
+        [np.broadcast_to(bound, (2,)) for bound in ci]
+    )
+    assert_allclose(actual, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("alpha", [[0.05, 1.5], (0.05, 0.0), [0.05, np.nan]])
+def test_confint_poisson_sequence_alpha_invalid(alpha):
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        confint_poisson([0, 2], [1.0, 2.0], method="exact-c", alpha=alpha)
 
 
 cases_tolint = [

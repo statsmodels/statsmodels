@@ -312,6 +312,9 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     sqrt-v is a corrected square root method attributed to vandenbrouke, which
     might also be deleted.
 
+    .. versionchanged:: 0.16.0
+       List and tuple inputs are accepted for `count`, `exposure`, and `alpha`.
+
     Todo:
 
     - missing dispersion,
@@ -338,6 +341,12 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        https://doi.org/10.1080/03610920802255856.
 
     """
+    # Lists and tuples are converted. Scalars, arrays and pandas objects are
+    # used as they are, so that the results have the types of the arguments.
+    count, exposure, alpha = (
+        np.asarray(x) if isinstance(x, (list, tuple)) else x
+        for x in (count, exposure, alpha)
+    )
     if np.any(np.asarray(count) < 0):
         raise ValueError("count must be non-negative")
     if np.any(np.asarray(exposure) <= 0):
