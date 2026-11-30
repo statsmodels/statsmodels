@@ -67,6 +67,41 @@ def test_get_file_obj_missing_file_raises(tmp_path):
         get_file_obj(tmp_path / "missing.txt", "r")
 
 
+class _OnlyRead:
+    def read(self):
+        return "text"
+
+
+class _OnlyWrite:
+    def write(self, text):
+        return len(text)
+
+
+@pytest.mark.parametrize("mode", ["r", "rb", "w", "wb", "a"])
+@pytest.mark.parametrize("obj", [3, None, 1.5, object()], ids=lambda o: type(o).__name__)
+def test_get_file_obj_not_a_file_raises(obj, mode):
+    with pytest.raises(ValueError, match="fname must be a string or a file-like"):
+        get_file_obj(obj, mode)
+
+
+@pytest.mark.parametrize(
+    "obj, mode",
+    [(_OnlyRead(), "w"), (_OnlyRead(), "a"), (_OnlyWrite(), "r"), (_OnlyWrite(), "rb")],
+    ids=["read-w", "read-a", "write-r", "write-rb"],
+)
+def test_get_file_obj_missing_method_raises(obj, mode):
+    with pytest.raises(ValueError, match="fname must be a string or a file-like"):
+        get_file_obj(obj, mode)
+
+
+@pytest.mark.parametrize(
+    "obj, mode", [(_OnlyRead(), "r"), (_OnlyWrite(), "w"), (_OnlyWrite(), "a")]
+)
+def test_get_file_obj_object_with_only_needed_method(obj, mode):
+    with get_file_obj(obj, mode) as fh:
+        assert fh is obj
+
+
 @pytest.mark.parametrize("mode", ["r", "w", "a"])
 def test_get_file_obj_file_object_is_not_closed(mode):
     # A file-like object passes through in a context manager that does not

@@ -58,6 +58,18 @@ def get_file_obj(fname, mode="r", encoding=None):
         was already a file-like object, the returned context manager *will
         not close the file*. Otherwise, the file that was opened is closed
         when the context manager exits.
+
+    Raises
+    ------
+    ValueError
+        If `fname` is not a string, a path object or an object with an
+        ``open`` method, and it has no ``read`` method for a read mode or no
+        ``write`` method for a write or append mode.
+
+        .. versionchanged:: 0.16.0
+
+           A ValueError is raised. Previously, an AssertionError was
+           raised, or the object was accepted if Python ran with ``-O``.
     """
 
     if _is_string_like(fname):
@@ -68,13 +80,10 @@ def get_file_obj(fname, mode="r", encoding=None):
         return fname.open(mode=mode, encoding=encoding)
     try:
         return Path(fname).open(mode, encoding=encoding)
-    except TypeError:
-        try:
-            # Make sure the object has the write methods
-            if "r" in mode:
-                assert hasattr(fname, "read")
-            if "w" in mode or "a" in mode:
-                assert hasattr(fname, "write")
-        except AttributeError as exc:
+    except TypeError as exc:
+        # Make sure the object has the read or write methods
+        if ("r" in mode and not hasattr(fname, "read")) or (
+            ("w" in mode or "a" in mode) and not hasattr(fname, "write")
+        ):
             raise ValueError("fname must be a string or a file-like object") from exc
         return EmptyContextManager(fname)
