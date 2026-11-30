@@ -165,6 +165,12 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
         group labels or indicator the data for both groups is given in a
         single 1-dimensional array, x. If group labels are not [0,1], then
         the unique values found in groups are used as the two group labels.
+
+        .. versionchanged:: 0.16.0
+
+           Any two distinct labels are accepted, for example 1 and 2, or
+           strings. Labels other than 0 and 1 used to give a wrong result
+           or raise an error.
     correction : bool
         Following the SAS manual, for samplesize below 50, the test
         statistic is corrected by 0.5. This can be turned off with
