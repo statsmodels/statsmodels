@@ -5,7 +5,9 @@ Author: Josef Perktold
 """
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 import pytest
+from scipy import stats
 
 from statsmodels.stats import weightstats
 import statsmodels.stats.multivariate as smmv  # pytest cannot import test_xxx
@@ -106,7 +108,6 @@ def test_mvmean_single_variable():
     # With one variable Hotelling's T^2 reduces to the square of the
     # Student t statistic.  np.cov returns a 0-d array in this case, which
     # used to make np.linalg.solve raise a LinAlgError.
-    from scipy import stats
 
     rng = np.random.RandomState(20261127)
     x = rng.normal(size=(20, 1))
@@ -120,6 +121,100 @@ def test_mvmean_single_variable():
     assert_allclose(res.statistic, t2, rtol=1e-12)
     assert_equal(res.df, (1, n - 1))
     assert_allclose(res.pvalue, stats.f.sf(t2, 1, n - 1), rtol=1e-12)
+
+
+def _mvmean_data(nobs=20, k_vars=3, seed=11303):
+    return np.random.default_rng(seed).standard_normal((nobs, k_vars))
+
+
+@pytest.mark.parametrize("kind", ["array_1d", "list_1d", "series", "column"])
+def test_mvmean_one_dim_data(kind):
+    # A 1-dimensional data is a single variable, Hotelling's T^2 is then
+    # the square of the t statistic of scipy.stats.ttest_1samp
+    x = _mvmean_data(20, 1)[:, 0]
+    mu0 = 0.3
+    data = {
+        "array_1d": x,
+        "list_1d": list(x),
+        "series": pd.Series(x),
+        "column": x[:, None],
+    }[kind]
+    res = smmv.test_mvmean(data, mu0)
+    t_res = stats.ttest_1samp(x, mu0)
+    assert_allclose(res.statistic, t_res.statistic**2, rtol=1e-12)
+    assert_allclose(res.t2, t_res.statistic**2, rtol=1e-12)
+    assert_allclose(res.pvalue, t_res.pvalue, rtol=1e-10)
+    assert_equal(res.df, (1, 19))
+
+
+@pytest.mark.parametrize(
+    "mean_null",
+    [
+        0.5,
+        [0.5],
+        np.array([0.5]),
+        [0.5, 0.5, 0.5],
+        np.full(3, 0.5),
+        np.full((3, 1), 0.5),
+    ],
+)
+def test_mvmean_mean_null(mean_null):
+    x = _mvmean_data()
+    expected = smmv.test_mvmean(x, np.full(3, 0.5))
+    res = smmv.test_mvmean(x, mean_null)
+    assert_allclose(res.statistic, expected.statistic, rtol=1e-12)
+    assert_allclose(res.pvalue, expected.pvalue, rtol=1e-12)
+    assert_allclose(res.t2, expected.t2, rtol=1e-12)
+    # default is zero
+    assert_allclose(
+        smmv.test_mvmean(x).statistic, smmv.test_mvmean(x, np.zeros(3)).statistic
+    )
+
+
+@pytest.mark.parametrize(
+    "kwargs, exc, match",
+    [
+        ({"data": np.ones((4, 2, 3))}, ValueError, "data is required to have ndim 2"),
+        ({"mean_null": [0.5, 0, 0, 1]}, ValueError, "mean_null must be"),
+        ({"mean_null": [0.5, 0]}, ValueError, "mean_null must be"),
+        ({"mean_null": np.zeros((1, 3))}, ValueError, "mean_null is required"),
+        ({"mean_null": "a"}, ValueError, "could not convert"),
+        ({"mean_null": None}, TypeError, "mean_null must be array_like"),
+        ({"data": np.ones((3, 3))}, ValueError, "number of observations"),
+        ({"data": np.ones((2, 3))}, ValueError, "number of observations"),
+        ({"data": np.ones((1, 3))}, ValueError, "number of observations"),
+        ({"data": np.ones((1, 1))}, ValueError, "number of observations"),
+        ({"data": np.empty((0, 3))}, ValueError, "number of observations"),
+        ({"return_results": np.array([True, False])}, TypeError, "return_results"),
+    ],
+)
+def test_mvmean_invalid_arguments(kwargs, exc, match):
+    args = {"data": _mvmean_data(), "mean_null": 0, "return_results": True}
+    args.update(kwargs)
+    with pytest.raises(exc, match=match):
+        smmv.test_mvmean(**args)
+
+
+@pytest.mark.parametrize("return_results", [True, False, 1, 0, np.True_, np.False_])
+def test_mvmean_return_results(return_results):
+    x = _mvmean_data()
+    res = smmv.test_mvmean(x, return_results=return_results)
+    full = smmv.test_mvmean(x)
+    if return_results:
+        assert isinstance(res, smmv.HotellingResult)
+        assert_allclose(res.t2, full.t2, rtol=1e-12)
+    else:
+        assert isinstance(res, tuple)
+        assert_allclose(res, (full.statistic, full.pvalue), rtol=1e-12)
+
+
+@pytest.mark.parametrize("return_results", ["no", None, 2.0])
+def test_mvmean_return_results_not_bool_warns(return_results):
+    x = _mvmean_data()
+    expected = smmv.test_mvmean(x, return_results=bool(return_results))
+    with pytest.warns(FutureWarning, match="return_results"):
+        res = smmv.test_mvmean(x, return_results=return_results)
+    assert type(res) is type(expected)
 
 
 def test_mvmean_2indep():
