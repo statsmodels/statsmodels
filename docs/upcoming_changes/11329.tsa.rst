@@ -1,0 +1,2 @@
+- ``UnobservedComponents`` now ignores ``stochastic_trend`` when choosing
+  starting parameters for a model without a trend component. :issue:`7613`, :pr:`11329`
