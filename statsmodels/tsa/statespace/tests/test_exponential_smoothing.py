@@ -1025,13 +1025,15 @@ def test_summary_after_remove_data():
 @pytest.mark.parametrize("method", ["estimated", "simple", "heuristic",
                                     "concentrated", "known"])
 @pytest.mark.parametrize("concentrate_scale", [False, True])
-def test_extend_continuation(method, concentrate_scale):
+@pytest.mark.parametrize("damped", [True, False])
+def test_extend_continuation(method, concentrate_scale, damped):
     rng = np.random.default_rng(321)
     y = pd.Series(rng.normal(10, 2, size=40))
-    options = dict(trend=True, seasonal=4, damped_trend=True,
+    options = dict(trend=True, seasonal=4, damped_trend=damped,
                    initialization_method=method, concentrate_scale=concentrate_scale)
     known = dict(initial_level=10, initial_trend=0.5, initial_seasonal=[1, -2, 3])
-    params = [0.4, 0.1, 0.2, 0.9]
+    phi = 0.9 if damped else 1.0
+    params = [0.4, 0.1, 0.2] + ([phi] if damped else [])
     if not concentrate_scale:
         params.append(2.5)
     if method == "estimated":
@@ -1046,13 +1048,13 @@ def test_extend_continuation(method, concentrate_scale):
     expected = []
     for t, obs in enumerate(y):
         j = t % 4
-        prediction = level + 0.9 * slope + season[j]
+        prediction = level + phi * slope + season[j]
         expected.append(prediction)
         error = obs - prediction
-        level += 0.9 * slope + 0.4 * error
-        slope = 0.9 * slope + 0.1 * error
+        level += phi * slope + 0.4 * error
+        slope = phi * slope + 0.1 * error
         season[j] += 0.2 * error
-    expected.append(level + 0.9 * slope + season[len(y) % 4])
+    expected.append(level + phi * slope + season[len(y) % 4])
 
     # Supply the constructor arguments needed to clone a known initialization.
     kwargs = known if method == "known" else {}

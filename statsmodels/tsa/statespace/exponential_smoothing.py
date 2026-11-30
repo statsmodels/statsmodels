@@ -756,7 +756,7 @@ class ExponentialSmoothingResults(MLEResults):
         ----------
         endog : array_like
             The new observations.
-        exog : None
+        exog : None, optional
             Exogenous regressors are not supported.
         fit_kwargs : dict, optional
             Keyword arguments to pass to the filter or smoother.
@@ -770,7 +770,7 @@ class ExponentialSmoothingResults(MLEResults):
 
         Notes
         -----
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Filtering continues from the previous level, trend and seasonal
            states, including when their initial values were estimated.
