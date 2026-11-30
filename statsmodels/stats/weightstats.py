@@ -295,6 +295,10 @@ class DescrStatsW:
         y_{j+1}.  If pW = s_j then the estimated quantile is (y_j +
         y_{j+1})/2.  If pW < s_1 then the estimated quantile is y_1.
 
+        .. versionchanged:: 0.16.0
+           Integer data at exact cumulative-weight boundaries return
+           floating-point midpoints instead of truncating fractional parts.
+
         References
         ----------
         SAS documentation for weighted quantiles:
@@ -354,7 +358,15 @@ class DescrStatsW:
         # Exact hits
         jj = np.flatnonzero(np.abs(targets - cweights[ii]) < 1e-10)
         jj = jj[ii[jj] < len(cweights) - 1]
-        rslt[jj] = (values[ii[jj]] + values[ii[jj] + 1]) / 2
+        if jj.size and values.dtype.kind in "iu":
+            # Sum as Python integers before rounding the midpoint to float.
+            dtype = np.result_type(values.dtype, np.float64)
+            rslt = rslt.astype(dtype)
+            sums = values[ii[jj]].astype(object) + values[ii[jj] + 1].astype(object)
+            midpoint = sums / 2
+        else:
+            midpoint = (values[ii[jj]] + values[ii[jj] + 1]) / 2
+        rslt[jj] = midpoint
 
         return rslt
 
