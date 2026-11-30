@@ -764,13 +764,21 @@ class Grouping:
         ndarray or FrozenList
             Integer codes for the index. For a MultiIndex, these are
             the per-level ``codes``; otherwise the Categorical codes
-            for the single level, wrapped in a length-1 sequence.
+            for the single level, wrapped in a length-1 sequence. The
+            codes of a CategoricalIndex follow the order of its
+            categories.
+
+            .. versionchanged:: 0.16.0
+
+               The codes of a CategoricalIndex are wrapped in a length-1
+               sequence. They were returned as a 1d array, so that
+               `count_categories` and `dummy_sparse` raised.
         """
         # this was index_int, but that's not a very good name...
-        codes = getattr(self.index, "codes", None)
-        if codes is None:
-            codes = pd.Categorical(self.index).codes[None]
-        return codes
+        if isinstance(self.index, MultiIndex):
+            return self.index.codes
+        # One level. A CategoricalIndex also has codes, but a single array.
+        return pd.Categorical(self.index).codes[None]
 
     @property
     def group_names(self):
