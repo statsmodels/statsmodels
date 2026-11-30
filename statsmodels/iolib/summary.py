@@ -14,7 +14,7 @@ from statsmodels.iolib.tableformatting import (
     fmt_params,
     gen_fmt,
 )
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, float_like, string_like
 
 from .summary2 import _model_types
 
@@ -755,8 +755,9 @@ def summary_params_2dflat(result, endog_names=None, exog_names=None, alpha=0.05,
            names. Previously only a list was used as given, any other
            sequence was replaced by names taken from the model, and None
            raised a TypeError.
-    exog_names : list of str, optional
-        Names for columns of the parameter array (exog).
+    exog_names : array_like of str, optional
+        Names for columns of the parameter array (exog). The default is the
+        names of the exogenous variables of the model.
     alpha : float, optional
         Level for confidence intervals, default 0.05.
     use_t : bool, optional
@@ -787,6 +788,11 @@ def summary_params_2dflat(result, endog_names=None, exog_names=None, alpha=0.05,
         endog_names = array_like(
             endog_names, "endog_names", dtype=None, ndim=1
         ).tolist()
+    if exog_names is not None:
+        exog_names = array_like(exog_names, "exog_names", dtype=None, ndim=1).tolist()
+    alpha = float_like(alpha, "alpha")
+    use_t = bool_like(use_t, "use_t")
+    keep_headers = bool_like(keep_headers, "keep_headers")
     if params.ndim == 2:  # we've got multiple equations
         n_equ = params.shape[1]
         if len(endog_names) != params.shape[1]:

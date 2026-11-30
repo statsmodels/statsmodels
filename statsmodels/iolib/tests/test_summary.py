@@ -647,6 +647,55 @@ def test_summary_params_2dflat_default_names(mnl_res):
     assert str(table_all) == str(expected)
 
 
+@pytest.mark.parametrize(
+    "to_seq",
+    [tuple, np.array, pd.Index, lambda v: pd.Series(v, index=[5, 7, 9])],
+    ids=["tuple", "ndarray", "Index", "Series"],
+)
+def test_summary_params_2dflat_sequence_exog_names(mnl_res, to_seq):
+    kwargs = {"endog_names": ["a", "b"]}
+    _, expected = summary_params_2dflat(mnl_res, exog_names=["c", "u", "v"], **kwargs)
+    _, table_all = summary_params_2dflat(
+        mnl_res, exog_names=to_seq(["c", "u", "v"]), **kwargs
+    )
+    assert str(table_all) == str(expected)
+
+
+def test_summary_params_2dflat_options(mnl_res):
+    kwargs = {"endog_names": ["a", "b"], "exog_names": ["c", "u", "v"]}
+    _, as_float = summary_params_2dflat(mnl_res, alpha=0.1, **kwargs)
+    _, as_int = summary_params_2dflat(mnl_res, alpha=np.float32(0.1), **kwargs)
+    assert "[0.05" in str(as_float)
+    assert "0.95]" in str(as_float)
+    assert str(as_int).count("[0.05") == 2
+    _, no_t = summary_params_2dflat(mnl_res, use_t=np.bool_(False), **kwargs)
+    assert "P>|z|" in str(no_t)
+    _, blanked = summary_params_2dflat(mnl_res, keep_headers=0, **kwargs)
+    assert str(blanked).count("coef") == 1
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"alpha": "0.05"}, "alpha must be float_like"),
+        ({"alpha": [0.05, 0.1]}, "alpha must be float_like"),
+        ({"exog_names": "c"}, "xnames and params"),
+    ],
+)
+def test_summary_params_2dflat_invalid_arguments(mnl_res, kwargs, match):
+    kwargs = {"endog_names": ["a", "b"], **kwargs}
+    with pytest.raises((TypeError, ValueError), match=match):
+        summary_params_2dflat(mnl_res, **kwargs)
+
+
+@pytest.mark.parametrize("name", ["use_t", "keep_headers"])
+def test_summary_params_2dflat_flag_not_bool(mnl_res, name):
+    # the validation helper deprecates what is only convertible to a bool
+    kwargs = {"endog_names": ["a", "b"], "exog_names": ["c", "u", "v"], name: "no"}
+    with pytest.warns(FutureWarning, match=name):
+        summary_params_2dflat(mnl_res, **kwargs)
+
+
 def test_summary_params_2dflat_wrong_names_length_1d(ols_res):
     with pytest.raises(ValueError, match="endog_names has wrong length"):
         summary_params_2dflat(ols_res, endog_names=["a", "b"])
