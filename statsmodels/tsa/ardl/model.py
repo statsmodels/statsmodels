@@ -816,7 +816,8 @@ class ARDL(AutoReg):
                They were used by position, so that a DataFrame with the
                columns in another order gave wrong predictions. A
                replacement for a 1-d array or Series exog raised an
-               IndexError.
+               IndexError. Column names of different types, such as 0 and
+               "b", raised a TypeError.
         exog_oos : array_like, optional
             An array containing out-of-sample values of the exogenous
             variables. Must have the same number of columns as the exog
@@ -831,7 +832,8 @@ class ARDL(AutoReg):
                The columns of a DataFrame are selected by name. They were
                used by position, so that a DataFrame with the columns in
                another order gave wrong forecasts. Values for a 1-d array
-               or Series exog raised an IndexError.
+               or Series exog raised an IndexError. Column names of
+               different types, such as 0 and "b", raised a TypeError.
         fixed : array_like, optional
             A replacement fixed array.  Must have the same shape as the
             fixed data array used when the model was created.
@@ -865,7 +867,11 @@ class ARDL(AutoReg):
                         f"{name} must be a DataFrame when the original exog "
                         "was a DataFrame"
                     )
-                if sorted(arr.columns) != sorted(self.data.orig_exog.columns):
+                # Compared as sets, since names of different types, such as 0
+                # and "b", cannot be sorted
+                if len(arr.columns) != len(orig.columns) or (
+                    set(arr.columns) != set(orig.columns)
+                ):
                     raise ValueError(
                         f"{name} must have the same columns as the original exog"
                     )
@@ -1212,7 +1218,8 @@ class ARDLResults(AutoRegResults):
                The columns of a DataFrame are selected by name. They were
                used by position, so that a DataFrame with the columns in
                another order gave wrong forecasts. Values for a 1-d array
-               or Series exog raised an IndexError.
+               or Series exog raised an IndexError. Column names of
+               different types, such as 0 and "b", raised a TypeError.
         fixed : array_like, optional
             Fixed values to use out-of-sample. Must have same number of
             columns as original fixed data and at least `steps` rows
@@ -1458,7 +1465,8 @@ class ARDLResults(AutoRegResults):
                They were used by position, so that a DataFrame with the
                columns in another order gave wrong predictions. A
                replacement for a 1-d array or Series exog raised an
-               IndexError.
+               IndexError. Column names of different types, such as 0 and
+               "b", raised a TypeError.
         exog_oos : array_like, optional
             An array containing out-of-sample values of the exogenous variable.
             Must have the same number of columns as the exog used when the
@@ -1473,7 +1481,8 @@ class ARDLResults(AutoRegResults):
                The columns of a DataFrame are selected by name. They were
                used by position, so that a DataFrame with the columns in
                another order gave wrong forecasts. Values for a 1-d array
-               or Series exog raised an IndexError.
+               or Series exog raised an IndexError. Column names of
+               different types, such as 0 and "b", raised a TypeError.
         fixed : array_like, optional
             A replacement fixed array.  Must have the same shape as the
             fixed data array used when the model was created.
@@ -2670,7 +2679,11 @@ class UECM(ARDL):
                         "exog must be a DataFrame when the original exog was a "
                         "DataFrame"
                     )
-                if sorted(exog.columns) != sorted(orig_exog.columns):
+                # Compared as sets, since names of different types, such as 0
+                # and "b", cannot be sorted
+                if len(exog.columns) != len(orig_exog.columns) or (
+                    set(exog.columns) != set(orig_exog.columns)
+                ):
                     raise ValueError(
                         "exog must have the same columns as the original exog"
                     )
