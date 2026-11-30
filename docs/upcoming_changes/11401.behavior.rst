@@ -1,0 +1,1 @@
+- ``DescrStatsW.quantile`` now preserves fractional midpoints for integer data and avoids fixed-width overflow or premature floating-point cancellation when averaging adjacent integers. :pr:`11401`
