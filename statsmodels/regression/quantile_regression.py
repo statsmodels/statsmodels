@@ -29,7 +29,7 @@ from statsmodels.regression.linear_model import (
 )
 from statsmodels.tools._decorators import cache_readonly, cache_writable
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, IterationLimitWarning
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import float_like, string_like
 
 
 class QuantReg(RegressionModel):
@@ -158,8 +158,9 @@ class QuantReg(RegressionModel):
             additional ``q``, ``iterations``, ``sparsity``, ``bandwidth``,
             and ``history`` attributes.
         """
-        if q <= 0 or q >= 1:
-            raise ValueError("q must be strictly between 0 and 1")
+        q = float_like(q, "q")
+        if not 0 < q < 1:
+            raise ValueError(f"q must be strictly between 0 and 1, got {q}")
 
         kernel = string_like(
             kernel, "kernel", options=("biw", "cos", "epa", "gau", "par"),

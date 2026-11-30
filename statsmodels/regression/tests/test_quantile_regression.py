@@ -2,6 +2,7 @@
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
 import scipy.stats
 
@@ -458,3 +459,73 @@ def test_fit_invalid_options_raise():
     # string_like(..., lower=False) preserves that
     with pytest.raises(ValueError, match="vcov"):
         mod.fit(0.5, vcov="ROBUST")
+
+
+@pytest.fixture(scope="module")
+def q_data():
+    rng = np.random.default_rng(11281)
+    x = rng.uniform(0, 2, size=100)
+    exog = sm.add_constant(x)
+    endog = 1 + x + (0.2 + x) * rng.standard_normal(100)
+    return endog, exog
+
+
+@pytest.mark.parametrize("q", [0.25, np.float32(0.25), np.array(0.25), 0.5])
+@pytest.mark.parametrize("vcov", ["robust", "iid"])
+def test_fit_q_float_like(q_data, q, vcov):
+    # a scalar q gives the same fit as the float, with no warning
+    mod = QuantReg(*q_data)
+    res = mod.fit(q=q, vcov=vcov)
+    expected = mod.fit(q=float(q), vcov=vcov)
+    assert isinstance(res.q, float)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+
+
+@pytest.mark.parametrize("q", [np.array([0.25]), pd.Series([0.25])])
+def test_fit_q_single_value_container_warns(q_data, q):
+    # these worked and keep working, with a FutureWarning from float_like
+    mod = QuantReg(*q_data)
+    with pytest.warns(FutureWarning, match="q"):
+        res = mod.fit(q=q)
+    expected = mod.fit(q=0.25)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "q, error, message",
+    [
+        (0.0, ValueError, "strictly between 0 and 1, got 0.0"),
+        (1.0, ValueError, "strictly between 0 and 1, got 1.0"),
+        (1, ValueError, "strictly between 0 and 1, got 1.0"),
+        (-0.5, ValueError, "strictly between 0 and 1, got -0.5"),
+        (2, ValueError, "strictly between 0 and 1, got 2.0"),
+        (np.float32(1.5), ValueError, "strictly between 0 and 1, got 1.5"),
+        (np.nan, ValueError, "strictly between 0 and 1, got nan"),
+        (np.inf, ValueError, "strictly between 0 and 1, got inf"),
+        ("0.5", TypeError, "q must be float_like"),
+        (None, TypeError, "q must be float_like"),
+        ([0.5], TypeError, "q must be float_like"),
+        (np.array([0.3, 0.6]), TypeError, "q must be float_like"),
+        (True, TypeError, "q must be float_like"),
+    ],
+    ids=[
+        "zero",
+        "one",
+        "int-one",
+        "negative",
+        "int-two",
+        "float32",
+        "nan",
+        "inf",
+        "string",
+        "none",
+        "list",
+        "array",
+        "bool",
+    ],
+)
+def test_fit_invalid_q(q_data, q, error, message):
+    with pytest.raises(error, match=message):
+        QuantReg(*q_data).fit(q=q)
