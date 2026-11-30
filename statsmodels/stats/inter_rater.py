@@ -542,7 +542,7 @@ def krippendorff_alpha_bootstrap(
     is given by the ``alpha / 2`` and ``1 - alpha / 2`` quantiles of these
     values.
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
 
     Parameters
     ----------
@@ -560,7 +560,7 @@ def krippendorff_alpha_bootstrap(
         ``1 - alpha``. The default 0.05 gives a 95% interval. This is not
         Krippendorff's alpha, which is the attribute ``statistic`` of the
         result.
-    rng : int, array_like of int, numpy.random.Generator, numpy.random.RandomState, optional
+    rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         Random number generator or seed for the bootstrap samples, passed to
         :func:`statsmodels.tools.rng_qrng.check_random_state`. If None, a new
         generator is seeded from the operating system, so the interval
@@ -654,7 +654,8 @@ def krippendorff_alpha_bootstrap(
     bootstrap = np.empty(nboot)
     for i in range(nboot):
         sample = draw(n_subjects, size=n_subjects)
-        freq = np.bincount(sample, minlength=n_subjects)
+        # the draws are int64, which bincount rejects where intp is 32 bit
+        freq = np.bincount(sample.astype(np.intp), minlength=n_subjects)
         bootstrap[i] = _krippendorff_from_counts(*prepared, level=level, freq=freq)
 
     valid = bootstrap[~np.isnan(bootstrap)]

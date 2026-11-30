@@ -320,7 +320,7 @@ agreement measures and tests is Cohen's Kappa. Fleiss' Kappa is currently
 only implemented as a measures but without associated results statistics.
 Krippendorff's alpha measures agreement for nominal, ordinal, interval and
 ratio data with any number of raters and missing ratings, with a bootstrap
-confidence interval in `krippendorff_alpha_bootstrap`.
+confidence interval in :func:`krippendorff_alpha_bootstrap`.
 
 .. module:: statsmodels.stats.inter_rater
 .. currentmodule:: statsmodels.stats.inter_rater

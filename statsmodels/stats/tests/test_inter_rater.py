@@ -1009,6 +1009,22 @@ def test_krippendorff_alpha_bootstrap_samples(level):
     assert_allclose(res.statistic, krippendorff_alpha(kripp_data, level=level))
 
 
+@pytest.mark.parametrize(
+    "level, expected",
+    [
+        ("nominal", [0.32992540230020334, 0.5340275274974193]),
+        ("ordinal", [0.10801219278883319, 0.5650516167388648]),
+    ],
+)
+def test_krippendorff_alpha_bootstrap_scipy(level, expected):
+    # reference: scipy.stats.bootstrap 1.18.1 on the row indices of the Fleiss
+    # diagnoses data with the statistic krippendorff_alpha(diagnoses[idx]),
+    # method="percentile", n_resamples=500 and rng=np.random.default_rng(0),
+    # which draws the same rows
+    res = krippendorff_alpha_bootstrap(diagnoses, level=level, nboot=500, rng=0)
+    assert_allclose([res.ci_low, res.ci_upp], expected, rtol=1e-12)
+
+
 def test_krippendorff_alpha_bootstrap_interval():
     res = krippendorff_alpha_bootstrap(kripp_data, nboot=500, rng=0)
     assert isinstance(res, KrippendorffAlphaBootstrapResult)
@@ -1071,18 +1087,31 @@ def test_krippendorff_alpha_bootstrap_undefined(data):
 def test_krippendorff_alpha_bootstrap_raises():
     with pytest.raises(ValueError, match="nboot"):
         krippendorff_alpha_bootstrap(kripp_data, nboot=0)
-    with pytest.raises(ValueError, match="alpha"):
-        krippendorff_alpha_bootstrap(kripp_data, alpha=1.5)
+    with pytest.raises(TypeError, match="nboot"):
+        krippendorff_alpha_bootstrap(kripp_data, nboot=2.5)
+    for alpha in (0, 1, 1.5):
+        with pytest.raises(ValueError, match="alpha"):
+            krippendorff_alpha_bootstrap(kripp_data, alpha=alpha)
+    with pytest.raises(TypeError, match="alpha"):
+        krippendorff_alpha_bootstrap(kripp_data, alpha="0.05")
     with pytest.raises(ValueError, match="level"):
         krippendorff_alpha_bootstrap(kripp_data, level="circular")
     with pytest.raises(ValueError, match="nonnegative"):
         krippendorff_alpha_bootstrap(np.array([[1, -1], [1, 2]]), level="ratio")
 
 
+class _FirstSubjectOnly(np.random.RandomState):
+    # draws the first subject every time
+    def randint(self, low, size=None):
+        return np.zeros(size, dtype=np.int64)
+
+
 def test_krippendorff_alpha_bootstrap_no_valid_sample():
-    # alpha of the two subjects is 1, but a sample that draws one subject
-    # twice has a single value; with rng=0 the only sample does
-    res = krippendorff_alpha_bootstrap(np.array([[1, 1], [2, 2]]), nboot=1, rng=0)
+    # alpha of the two subjects is 1, but every sample consists of the first
+    # subject only and has the single value 1
+    res = krippendorff_alpha_bootstrap(
+        np.array([[1, 1], [2, 2]]), nboot=5, rng=_FirstSubjectOnly(0)
+    )
     assert_allclose(res.statistic, 1.0)
     assert res.nboot_valid == 0
     assert np.isnan([res.ci_low, res.ci_upp]).all()
