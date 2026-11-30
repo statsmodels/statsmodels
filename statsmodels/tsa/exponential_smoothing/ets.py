@@ -159,7 +159,7 @@ from statsmodels.iolib.tableformatting import fmt_params
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.tools import Bunch, pinv_extended
+from statsmodels.tools.tools import Bunch, _pinv_extended_scaled
 from statsmodels.tools.validation import (
     array_like,
     bool_like,
@@ -1679,6 +1679,21 @@ class ETSResults(base.StateSpaceMLEResults):
     results : tuple
         The fitted values and the states of the model at `params`, as
         returned by ``model.smooth(params, return_raw=True)``.
+
+    Notes
+    -----
+    The covariance matrix is a pseudo-inverse, and its rank decides whether
+    `summary` warns that the covariance matrix is singular. Both are computed
+    for the matrices scaled to a unit diagonal, so that they do not depend on
+    the units of the parameters.
+
+    .. versionchanged:: 0.16.0
+
+       The pseudo-inverse and the rank were computed for the unscaled
+       matrices, which cut off the directions of parameters with much less
+       information than others, such as the initial states of data in large
+       units: for an ETS model of data scaled by 1e6, the covariance matrix
+       could be wrong and `summary` warned that it was singular.
     """
 
     def __init__(self, model, params, results):
@@ -1819,7 +1834,7 @@ class ETSResults(base.StateSpaceMLEResults):
         for j, i in enumerate(reduced):
             if i in others:
                 jac[last, j] = -1
-        neg_cov_reduced, singular_values = pinv_extended(
+        neg_cov_reduced, singular_values = _pinv_extended_scaled(
             jac.T @ evaluated_hessian @ jac
         )
         neg_cov = np.zeros_like(evaluated_hessian) * np.nan

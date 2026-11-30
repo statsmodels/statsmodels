@@ -1612,6 +1612,58 @@ def test_estimated_initial_seasonal_cov(
     assert np.all(bse > 0)
 
 
+@pytest.mark.parametrize(
+    "seasonal, fixed", [("add", False), (None, False), (None, True)]
+)
+def test_cov_params_large_units(
+    austourists,
+    oildata,
+    ets_austourists_fit_results_R,
+    ets_oildata_fit_results_R,
+    seasonal,
+    fixed,
+):
+    # Rescaling the data by c rescales the initial states by c and the
+    # covariance matrix accordingly. For data in large units there is far
+    # less information about the initial states than about the smoothing
+    # parameters, and cutting off small singular values relative to the
+    # largest dropped their directions, so that the covariance matrix was
+    # wrong and singular.
+    if seasonal:
+        data, results_R, seasonal_periods = (
+            austourists,
+            ets_austourists_fit_results_R,
+            4,
+        )
+    else:
+        data, results_R, seasonal_periods = oildata, ets_oildata_fit_results_R, None
+    results_R = results_R[True][short_model_name("add", "add", seasonal)]
+    params = np.array(get_params_from_R(results_R))
+    covs = []
+    for scale in [1, 1e6]:
+        model = ETSModel(
+            scale * data,
+            error="add",
+            trend="add",
+            damped_trend=True,
+            seasonal=seasonal,
+            seasonal_periods=seasonal_periods,
+        )
+        d = np.array(
+            [scale if p.startswith("initial") else 1 for p in model.param_names]
+        )
+        if fixed:
+            with model.fix_params({"smoothing_level": params[0]}):
+                res = model.smooth(params * d, param_index="integer")
+        else:
+            res = model.smooth(params * d, param_index="integer")
+        covs.append(np.asarray(res.cov_params()) / np.outer(d, d))
+    # The numerical errors scale with the largest element
+    atol = 1e-8 * np.nanmax(np.abs(covs[0]))
+    assert_allclose(covs[1], covs[0], rtol=1e-6, atol=atol)
+    assert "singular" not in str(res.summary())
+
+
 @pytest.mark.parametrize("dtype", [np.float32, ">f8", "<f8"])
 def test_params_dtype(austourists_model, dtype):
     # GH 10770: params that are not native float64 failed in the smoother

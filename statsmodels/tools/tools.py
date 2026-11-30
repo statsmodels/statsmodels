@@ -250,6 +250,39 @@ def pinv_extended(x, rcond=1e-15):
     return res, s_orig
 
 
+def _pinv_extended_scaled(x):
+    """
+    pinv_extended of a square matrix scaled to a unit diagonal
+
+    Parameters
+    ----------
+    x : ndarray
+        The square matrix to invert, such as an information matrix.
+
+    Returns
+    -------
+    ndarray
+        The pseudo-inverse of `x`.
+    ndarray
+        The singular values of the scaled matrix used in computing the
+        pseudo-inverse.
+
+    Notes
+    -----
+    The pseudo-inverse is computed for the matrix scaled by the square roots
+    of the absolute values of its diagonal, and scaled back, so that neither
+    it nor the singular values, and the rank decided from them, depend on the
+    units of the variables. Small singular values are cut off relative to the
+    largest, which a variable in large units would dominate. Variables with a
+    zero on the diagonal are not scaled.
+    """
+    scale = np.sqrt(np.abs(np.diag(x)))
+    scale = np.where(scale > 0, scale, 1.0)
+    scale = np.outer(scale, scale)
+    pinv, singular_values = pinv_extended(x / scale)
+    return pinv / scale, singular_values
+
+
 def recipr(x):
     """
     Reciprocal of an array with entries less than or equal to 0 set to 0
