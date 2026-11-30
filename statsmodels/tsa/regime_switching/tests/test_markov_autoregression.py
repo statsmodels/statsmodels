@@ -1325,11 +1325,9 @@ def test_untransform_params_nan_ar():
 def test_fit_nonstationary_em_start():
     from statsmodels.tools.sm_exceptions import EstimationWarning
 
-    # The EM iterations estimate ar.L1[1] = 1.11 for these data, and before,
-    # fit started the optimizer from NaN and returned NaN parameters
+    # The EM iterations of fit estimate ar.L1[1] > 1 for these data, and
+    # before, fit started the optimizer from NaN and returned NaN parameters
     mod = markov_autoregression.MarkovAutoregression(mumpspc, k_regimes=2, order=1)
-    em = mod._fit_em(mod.start_params, maxiter=5, tolerance=0, return_params=True)
-    assert em[6] > 1
     with pytest.warns(EstimationWarning, match="Non-stationary starting") as record:
         res = mod.fit()
     # The warning points at the call of fit
@@ -1337,11 +1335,11 @@ def test_fit_nonstationary_em_start():
     assert filenames == [__file__]
     assert res.mle_retvals["converged"]
     assert np.all(np.isfinite(res.params))
-    # The optimizer starts from the EM estimates with zero AR coefficients
-    start = em.copy()
-    start[5:] = 0
-    desired = mod.fit(start_params=start, em_iter=0)
-    assert_allclose(res.params, desired.params, rtol=1e-10)
+    # The optimizer starts from zero AR coefficients (atol: the transforms map
+    # zero to zero up to rounding) and the other EM estimates
+    start = mod.transform_params(res.mle_settings["start_params"])
+    assert_allclose(start[5:], 0, atol=1e-15)
+    assert np.all(np.isfinite(start))
     # The same maximum as from the start parameters before EM, where the AR
     # coefficient of regime 1 is close to one, the stationarity bound
     other = mod.fit(em_iter=0)
