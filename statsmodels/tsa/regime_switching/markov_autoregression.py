@@ -6,15 +6,27 @@ License: BSD-3
 """
 
 
+import warnings
+
 import numpy as np
 
+from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 import statsmodels.base.wrapper as wrap
+from statsmodels.tools.sm_exceptions import EstimationWarning
 from statsmodels.tsa.regime_switching import markov_regression, markov_switching
 from statsmodels.tsa.statespace.tools import (
     constrain_stationary_univariate,
+    is_invertible,
     unconstrain_stationary_univariate,
 )
 from statsmodels.tsa.tsatools import lagmat
+
+
+def _is_nonstationary(ar_params):
+    """Whether finite autoregressive coefficients are not stationary"""
+    return bool(
+        np.all(np.isfinite(ar_params)) and not is_invertible(np.r_[1, -ar_params])
+    )
 
 
 class MarkovAutoregression(markov_regression.MarkovRegression):
@@ -103,6 +115,16 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
     The `trend` is accommodated by prepending columns to the `exog` array. Thus
     if `trend='c'`, the passed `exog` array should not already have a column of
     ones.
+
+    `fit` estimates the autoregressive coefficients of each regime subject to
+    stationarity. If the EM iterations that improve the starting parameters
+    (``em_iter``) estimate coefficients that are not stationary, `fit` warns
+    and starts the optimizer from autoregressive coefficients of zero.
+
+    .. versionchanged:: 0.16.0
+
+       Before, `fit` started the optimizer from NaN and returned NaN
+       autoregressive coefficients and a NaN log-likelihood.
 
     See the notebook `Markov switching autoregression
     <../examples/notebooks/generated/markov_autoregression.html>`__
@@ -460,6 +482,16 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
         -------
         unconstrained : ndarray
             Array of unconstrained parameters used by the optimizer.
+
+        Raises
+        ------
+        ValueError
+            If the autoregressive coefficients of a regime are finite but not
+            stationary, so that no unconstrained parameters map to them.
+
+            .. versionchanged:: 0.16.0
+
+               Before, their unconstrained parameters were NaN.
         """
         constrained = np.asarray(constrained)
         # Inherited parameters
@@ -471,10 +503,34 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
         # switching
         for i in range(self.k_regimes):
             s = self.parameters[i, "autoregressive"]
+            if _is_nonstationary(constrained[s]):
+                raise ValueError(
+                    "Could not untransform parameters: the autoregressive "
+                    f"coefficients of regime {i} are not stationary."
+                )
             unconstrained[s] = unconstrain_stationary_univariate(
                 constrained[s])
 
         return unconstrained
+
+    def _em_start_params(self, params):
+        # The EM step does not restrict the autoregressive coefficients, but
+        # the optimizer can only start from stationary ones
+        nonstationary = any(
+            _is_nonstationary(params[self.parameters[i, "autoregressive"]])
+            for i in range(self.k_regimes)
+        )
+        if nonstationary:
+            warnings.warn(
+                "Non-stationary starting autoregressive parameters estimated "
+                "in EM iterations. Using zeros as starting autoregressive "
+                "parameters.",
+                EstimationWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            params = params.copy()
+            params[self.parameters["autoregressive"]] = 0
+        return params
 
 
 class MarkovAutoregressionResults(markov_regression.MarkovRegressionResults):

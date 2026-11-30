@@ -1345,6 +1345,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
                 tolerance=0,
                 return_params=True,
             )
+            start_params = self._em_start_params(start_params)
             transformed = True
 
         if transformed:
@@ -1632,6 +1633,24 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
 
         # Return transformed parameters
         return self.transform_params(params)
+
+    def _em_start_params(self, params):
+        """
+        Starting parameters for the optimizer from the EM estimates
+
+        Parameters
+        ----------
+        params : ndarray
+            The (constrained) parameters after the EM iterations of `fit`.
+
+        Returns
+        -------
+        ndarray
+            The (constrained) parameters to start the optimizer from. The base
+            class returns `params`; a model whose EM step can estimate values
+            that `untransform_params` cannot map replaces them.
+        """
+        return params
 
     @property
     def start_params(self):

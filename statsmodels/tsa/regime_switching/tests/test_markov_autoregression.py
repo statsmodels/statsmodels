@@ -15,7 +15,9 @@ import pytest
 from scipy.special import logsumexp
 
 from statsmodels.tools import add_constant
+from statsmodels.tools.sm_exceptions import EstimationWarning
 from statsmodels.tsa.regime_switching import markov_autoregression
+from statsmodels.tsa.regime_switching.tests.test_markov_regression import mumpspc
 
 current_path = Path(__file__).resolve().parent
 
@@ -1285,6 +1287,81 @@ def test_transform_params_round_trip():
         assert np.all(np.abs(roots) > 1)
     desired = np.r_[unconstrained[:4], np.abs(unconstrained[4]), unconstrained[5:]]
     assert_allclose(mod.untransform_params(constrained), desired, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "order, regime, ar", [(1, 0, [1.5]), (1, 1, [-1.0]), (2, 1, [1.2, 0.0])]
+)
+def test_untransform_params_nonstationary_raises(order, regime, ar):
+    endog, _ = two_regime_ar_data()
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=order)
+    params = mod.start_params
+    params[mod.parameters[regime, "autoregressive"]] = ar
+    match = f"autoregressive coefficients of regime {regime} are not stationary"
+    with pytest.raises(ValueError, match=match):
+        mod.untransform_params(params)
+
+
+def test_untransform_params_stationary_ar2():
+    endog, _ = two_regime_ar_data()
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=2)
+    params = mod.start_params
+    # Stationary although the first coefficient is larger than one: the roots of
+    # 1 - 1.2 z + 0.5 z^2 have modulus sqrt(2)
+    params[mod.parameters[1, "autoregressive"]] = [1.2, -0.5]
+    unconstrained = mod.untransform_params(params)
+    assert_allclose(mod.transform_params(unconstrained), params, rtol=1e-10)
+
+
+def test_untransform_params_nan_ar():
+    endog, _ = two_regime_ar_data()
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=1)
+    params = mod.start_params
+    params[mod.parameters[1, "autoregressive"]] = np.nan
+    unconstrained = mod.untransform_params(params)
+    assert np.isnan(unconstrained[-1])
+    assert np.all(np.isfinite(unconstrained[:-1]))
+
+
+def test_fit_nonstationary_em_start():
+    # The EM iterations estimate ar.L1[1] = 1.11 for these data, and before,
+    # fit started the optimizer from NaN and returned NaN parameters
+    mod = markov_autoregression.MarkovAutoregression(mumpspc, k_regimes=2, order=1)
+    em = mod._fit_em(mod.start_params, maxiter=5, tolerance=0, return_params=True)
+    assert em[6] > 1
+    with pytest.warns(EstimationWarning, match="Non-stationary starting") as record:
+        res = mod.fit()
+    # The warning points at the call of fit
+    filenames = [w.filename for w in record if w.category is EstimationWarning]
+    assert filenames == [__file__]
+    assert res.mle_retvals["converged"]
+    assert np.all(np.isfinite(res.params))
+    # The optimizer starts from the EM estimates with zero AR coefficients
+    start = em.copy()
+    start[5:] = 0
+    desired = mod.fit(start_params=start, em_iter=0)
+    assert_allclose(res.params, desired.params, rtol=1e-10)
+    # The same maximum as from the start parameters before EM, where the AR
+    # coefficient of regime 1 is close to one, the stationarity bound
+    other = mod.fit(em_iter=0)
+    assert_allclose(res.params, other.params, rtol=1e-3)
+    assert_allclose(res.llf, other.llf, rtol=1e-6)
+    assert 0.999 < res.params[6] < 1
+
+
+def test_fit_search_nonstationary_em_candidates():
+    # Search candidates with non-stationary AR coefficients after their EM
+    # iterations are skipped; before, one could be kept as NaN parameters
+    mod = markov_autoregression.MarkovAutoregression(mumpspc, k_regimes=2, order=1)
+    search = mod._start_params_search(20, rng=0)
+    assert np.all(np.isfinite(search))
+    assert mod.loglike(search) >= mod.loglike(mod.start_params)
+    # Stationary, so this does not raise
+    mod.untransform_params(search)
+    with pytest.warns(EstimationWarning, match="Non-stationary starting"):
+        res = mod.fit(search_reps=20, rng=0)
+    assert res.mle_retvals["converged"]
+    assert np.all(np.isfinite(res.params))
 
 
 ENDOG_FORMS = [
