@@ -77,6 +77,31 @@ def _handle_args(names, defaults, *args, **kwargs):
     return tuple(output_args) + (kwargs,)
 
 
+def _relative_epsilon(params, s, floor=None):
+    """
+    Steps of complex-step derivatives, relative to the parameters
+
+    Parameters
+    ----------
+    params : ndarray
+        Parameters at which the derivatives are evaluated.
+    s : float
+        Exponent of the steps, which are ``EPS**(1/s) * max(|params|, floor)``.
+    floor : ndarray, optional
+        Smallest scale of each step. The default, 0.1 for a parameter that is
+        zero and 0 for the others, makes the steps relative to the parameters.
+
+    Returns
+    -------
+    ndarray
+        The step of each parameter.
+    """
+    abs_params = np.abs(params)
+    if floor is None:
+        floor = np.where(abs_params > 0, 0.0, 0.1)
+    return np.finfo(float).eps ** (1.0 / s) * np.maximum(abs_params, floor)
+
+
 def _check_index(desired_index, dta, title="data"):
     given_index = None
     if isinstance(dta, (pd.Series, pd.DataFrame)):
@@ -1282,7 +1307,7 @@ class MLEModel(tsbase.TimeSeriesModel):
             (self.k_endog, self.k_endog, self.nobs, n)
         )
         if approx_complex_step:
-            epsilon = _get_epsilon(params, 2, None, n)
+            epsilon = _relative_epsilon(params, 2)
             increments = np.identity(n) * 1j * epsilon
 
             for i, ih in enumerate(increments):
@@ -1405,6 +1430,13 @@ class MLEModel(tsbase.TimeSeriesModel):
         is partially analytic and partially numeric approximation, therefore,
         because it uses the analytic formula for the information matrix, with
         numerically computed elements of the gradient.
+
+        .. versionchanged:: 0.16.0
+
+           Complex-step derivatives take steps relative to parameters below
+           0.1 in absolute value. Before, they took the steps of a parameter
+           of 0.1, which are far too large for parameters such as the
+           variances of data in small units, and gave wrong derivatives.
 
         References
         ----------
@@ -1555,7 +1587,7 @@ class MLEModel(tsbase.TimeSeriesModel):
     def _score_complex_step(self, params, **kwargs):
         # the default epsilon can be too small
         # inversion_method = INVERT_UNIVARIATE | SOLVE_LU
-        epsilon = _get_epsilon(params, 2.0, None, len(params))
+        epsilon = _relative_epsilon(params, 2)
         kwargs["transformed"] = True
         kwargs["complex_step"] = True
         return approx_fprime_cs(params, self.loglike, epsilon=epsilon, kwargs=kwargs)
@@ -1724,6 +1756,11 @@ class MLEModel(tsbase.TimeSeriesModel):
            With the "harvey" method and finite differences,
            ``approx_centered=True`` was ignored and forward differences were
            used.
+
+           Complex-step derivatives take steps relative to parameters below
+           0.1 in absolute value. Before, they took the steps of a parameter
+           of 0.1, which are far too large for parameters such as the
+           variances of data in small units, and gave wrong scores.
         """
         (
             transformed,
@@ -1863,6 +1900,11 @@ class MLEModel(tsbase.TimeSeriesModel):
            column for each free parameter only. It also had columns for the
            fixed parameters, and with ``transformed=False`` it was evaluated
            with the fixed values transformed as if they were unconstrained.
+
+           Complex-step derivatives take steps relative to parameters below
+           0.1 in absolute value. Before, they took the steps of a parameter
+           of 0.1, which are far too large for parameters such as the
+           variances of data in small units, and gave wrong scores.
         """
         method = string_like(method, "method", options=("approx", "harvey"))
 
@@ -1926,7 +1968,7 @@ class MLEModel(tsbase.TimeSeriesModel):
             )
         elif method == "approx" and approx_complex_step:
             # the default epsilon can be too small
-            epsilon = _get_epsilon(params, 2.0, None, len(params))
+            epsilon = _relative_epsilon(params, 2)
             kwargs["complex_step"] = True
             score = approx_fprime_cs(
                 params, self.loglikeobs, epsilon=epsilon, kwargs=kwargs
@@ -2004,6 +2046,14 @@ class MLEModel(tsbase.TimeSeriesModel):
            added. Before, it raised with ``approx_complex_step=True``, and most
            other settings gave derivatives with respect to the constrained
            parameters, or at the wrong parameters.
+
+           With ``method="approx"`` and complex-step differentiation, the step
+           of a parameter below 0.1 in absolute value is that of the larger of
+           the parameter and its scale in one observation (the inverse of the
+           root mean square of its scores), if that scale is below 0.1.
+           Before, it was always that of a parameter of 0.1, which is far too
+           large for parameters such as the variances of data in small units,
+           and gave a wrong Hessian.
         """
         transformed, method, approx_complex_step, approx_centered, kwargs = (
             _handle_args(
@@ -2153,13 +2203,35 @@ class MLEModel(tsbase.TimeSeriesModel):
         on the `loglike` function
         """
         params = np.array(params, ndmin=1)
-        # the default epsilon can be too small
-        epsilon = _get_epsilon(params, 3.0, None, len(params))
         kwargs["transformed"] = True
         kwargs["complex_step"] = True
+        nobs = self.nobs - self.ssm.loglikelihood_burn
+        # The second derivatives difference complex-step first derivatives
+        # over real steps, which must be small relative to the scale on which
+        # the loglikelihood changes with a parameter. That scale depends on the
+        # units of the data (the variance of data in small units can be far
+        # below 0.1, the usual floor of the steps), so the floor is lowered to
+        # the scale of each parameter in one observation, the inverse of the
+        # root mean square of its scores. The loglikelihood of each
+        # observation is needed even if memory conservation does not store it.
+        memory_no_likelihood = self.ssm.memory_no_likelihood
+        self.ssm.memory_no_likelihood = False
+        try:
+            score_obs = approx_fprime_cs(
+                params,
+                self.loglikeobs,
+                epsilon=_relative_epsilon(params, 2),
+                kwargs=kwargs,
+            )
+        finally:
+            self.ssm.memory_no_likelihood = memory_no_likelihood
+        # A parameter that does not change the loglikelihood keeps the floor
+        with np.errstate(divide="ignore"):
+            scale = np.sqrt(nobs / np.sum(score_obs**2, axis=0))
+        epsilon = _relative_epsilon(params, 3, floor=np.fmin(0.1, scale))
         hessian = approx_hess_cs(params, self.loglike, epsilon=epsilon, kwargs=kwargs)
 
-        return hessian / (self.nobs - self.ssm.loglikelihood_burn)
+        return hessian / nobs
 
     @property
     def start_params(self):
