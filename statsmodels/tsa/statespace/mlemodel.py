@@ -1431,13 +1431,6 @@ class MLEModel(tsbase.TimeSeriesModel):
         because it uses the analytic formula for the information matrix, with
         numerically computed elements of the gradient.
 
-        .. versionchanged:: 0.16.0
-
-           Complex-step derivatives take steps relative to parameters below
-           0.1 in absolute value. Before, they took the steps of a parameter
-           of 0.1, which are far too large for parameters such as the
-           variances of data in small units, and gave wrong derivatives.
-
         References
         ----------
         .. [Harvey1989] Harvey, Andrew C. 1989. Forecasting, Structural Time Series Models
