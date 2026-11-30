@@ -510,7 +510,7 @@ class SimpleTable(list):
         """
         # fetch the format, which may just be default_csv_format
         fmt = self._get_fmt("csv", **fmt_dict)
-        return self.as_text(**fmt)
+        return self._as_text("csv", fmt)
 
     def as_text(self, **fmt_dict):
         """
@@ -529,8 +529,26 @@ class SimpleTable(list):
         """
         # fetch the text format, override with fmt_dict
         fmt = self._get_fmt("txt", **fmt_dict)
+        return self._as_text("txt", fmt)
+
+    def _as_text(self, output_format, fmt):
+        """
+        Return the table as text, with the row formats of an output format
+
+        Parameters
+        ----------
+        output_format : str
+            One of 'txt' or 'csv'.
+        fmt : dict
+            The formatting options of the table.
+
+        Returns
+        -------
+        str
+            The table formatted as text.
+        """
         # get rows formatted as strings
-        formatted_rows = [row.as_string("text", **fmt) for row in self]
+        formatted_rows = [row.as_string(output_format, **fmt) for row in self]
         # The width of the last row, without the decoration line below it (a
         # table without data rows ends with the header row and its rule)
         rowlen = len(formatted_rows[-1].split("\n")[0])
@@ -920,7 +938,7 @@ class Row(list):
             result = row_as_string
         else:
             output_format = get_output_format(output_format)
-            if output_format == "txt":
+            if output_format in ("txt", "csv"):
                 row0len = len(row_as_string)
                 dec_len = len(dec_below)
                 repeat, addon = divmod(row0len, dec_len)
