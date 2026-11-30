@@ -303,7 +303,8 @@ class Group:
     Attributes
     ----------
     group : ndarray
-        `group` converted with ``np.asarray``.
+        The group labels, of shape ``(nobs,)`` or ``(nobs, k)``. A tuple of
+        arrays is stacked column-wise.
     name : str
         Name of the grouping variable.
     group_int : ndarray
@@ -325,7 +326,11 @@ class Group:
     def __init__(self, group, name=""):
 
         # TODO: use checks in combine_indices
-        self.group = np.asarray(group)
+        # A tuple holds one array per grouping, stacked as in combine_indices
+        if isinstance(group, tuple):
+            self.group = np.column_stack(group)
+        else:
+            self.group = np.asarray(group)
         self.name = name
         uni, uni_idx, uni_inv = combine_indices(group)
 
@@ -398,23 +403,35 @@ class Group:
             Indicator matrix of shape ``(nobs, n_groups)``, or with one
             fewer column if `drop_idx` is given. The sparse indicator has
             dtype int8.
-        """
-        uni = self.uni
-        if drop_idx is not None:
-            idx = lrange(len(uni))
-            del idx[drop_idx]
-            uni = uni[idx]
 
-        group = self.group
+            .. versionchanged:: 0.16.0
+
+               For a tuple or 2d array of groups, the dense indicator has
+               one column for each unique combination. It raised a
+               ValueError for a tuple and returned a 3d array for a 2d
+               array.
+        """
+        cols = np.arange(self.n_groups)
+        if drop_idx is not None:
+            cols = np.delete(cols, drop_idx)
 
         if not sparse:
-            return (group[:, None] == uni[None, :]).astype(dtype)
+            # Compare the integer codes, which have one value per row also
+            # when the groups have several columns
+            return (self.group_int[:, None] == cols[None, :]).astype(dtype)
         else:
             return dummy_sparse(self.group_int)
 
     def interaction(self, other):
         """
         Return a new Group formed from the intersection with another grouping
+
+        .. deprecated:: 0.16.0
+
+           ``interaction`` is not used by statsmodels and will be removed
+           after statsmodels 0.18 is released. Create the Group from a tuple
+           of the group labels instead, for example
+           ``Group((first.group, second.group))`` for two Group instances.
 
         Parameters
         ----------
@@ -427,10 +444,22 @@ class Group:
         Group
             A new instance of the same class representing the
             intersection of the two groupings.
+
+            .. versionchanged:: 0.16.0
+
+               `interaction` returns the intersection. It raised a
+               ValueError.
         """
-        if isinstance(other, self.__class__):
+        warnings.warn(
+            "Group.interaction is deprecated and will be removed after "
+            "statsmodels 0.18 is released. Create the Group from a tuple of "
+            "the group labels instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        if isinstance(other, Group):
             other = other.group
-        return self.__class__((self, other))
+        return self.__class__((self.group, other))
 
     def group_sums(self, x, use_bincount=True):
         """
