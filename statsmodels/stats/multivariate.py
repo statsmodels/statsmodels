@@ -139,7 +139,8 @@ def test_mvmean_2indep(data1, data2):
     Parameters
     ----------
     data1 : array_like
-        first sample data with observations in rows and variables in columns
+        first sample data with observations in rows and variables in columns.
+        A 1-dimensional array is treated as a single variable (one column).
     data2 : array_like
         second sample data with observations in rows and variables in columns
 
@@ -147,6 +148,21 @@ def test_mvmean_2indep(data1, data2):
     -------
     HotellingResult
         Result object with attributes statistic, pvalue, t2 and df.
+
+    Raises
+    ------
+    ValueError
+        If the samples have a different number of variables, if a sample has
+        fewer than 2 observations, or if the total number of observations is
+        not larger than the number of variables plus one.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The test works with a single variable, which raised a ``LinAlgError``.
+       Too few observations raise a ``ValueError`` instead of an unrelated
+       error or a NaN result.
     """
     x1 = array_like(data1, "x1", ndim=2)
     x2 = array_like(data2, "x2", ndim=2)
@@ -155,10 +171,17 @@ def test_mvmean_2indep(data1, data2):
     if k_vars2 != k_vars:
         msg = "both samples need to have the same number of columns"
         raise ValueError(msg)
+    if min(nobs1, nobs2) < 2 or nobs1 + nobs2 <= k_vars + 1:
+        raise ValueError(
+            "each sample needs at least 2 observations and the total number "
+            "of observations must be larger than the number of variables "
+            "plus one"
+        )
     mean1 = x1.mean(0)
     mean2 = x2.mean(0)
-    cov1 = np.cov(x1, rowvar=False, ddof=1)
-    cov2 = np.cov(x2, rowvar=False, ddof=1)
+    # np.cov returns a 0-d array when there is a single variable
+    cov1 = np.atleast_2d(np.cov(x1, rowvar=False, ddof=1))
+    cov2 = np.atleast_2d(np.cov(x2, rowvar=False, ddof=1))
     nobs_t = nobs1 + nobs2
     combined_cov = ((nobs1 - 1) * cov1 + (nobs2 - 1) * cov2) / (nobs_t - 2)
     diff = mean1 - mean2

@@ -217,6 +217,38 @@ def test_mvmean_return_results_not_bool_warns(return_results):
     assert type(res) is type(expected)
 
 
+@pytest.mark.parametrize("kind", ["array_1d", "list_1d", "column"])
+def test_mvmean_2indep_one_variable(kind):
+    # one variable: Hotelling's T^2 is the square of the pooled-variance t
+    # statistic of scipy.stats.ttest_ind
+    x = _mvmean_data(25, 1, seed=3)[:, 0]
+    x1, x2 = x[:10], x[10:] + 0.2
+    conv = {"array_1d": np.asarray, "list_1d": list, "column": lambda v: v[:, None]}
+    res = smmv.test_mvmean_2indep(conv[kind](x1), conv[kind](x2))
+    t_res = stats.ttest_ind(x1, x2)
+    assert_allclose(res.statistic, t_res.statistic**2, rtol=1e-12)
+    assert_allclose(res.pvalue, t_res.pvalue, rtol=1e-10)
+    assert_equal(res.df, (1, 23))
+
+
+@pytest.mark.parametrize(
+    "nobs1, nobs2, k_vars",
+    [(1, 10, 1), (10, 1, 1), (1, 10, 3), (2, 1, 1), (2, 2, 3), (2, 1, 2), (1, 1, 1)],
+)
+def test_mvmean_2indep_too_few_observations(nobs1, nobs2, k_vars):
+    x = _mvmean_data(nobs1 + nobs2, k_vars)
+    with pytest.raises(ValueError, match="at least 2 observations"):
+        smmv.test_mvmean_2indep(x[:nobs1], x[nobs1:])
+
+
+def test_mvmean_2indep_just_enough_observations():
+    # nobs_t = k_vars + 2, one degree of freedom for the denominator
+    x = _mvmean_data(5, 3, seed=5)
+    res = smmv.test_mvmean_2indep(x[:2], x[2:])
+    assert_equal(res.df, (3, 1))
+    assert np.isfinite(res.statistic)
+
+
 def test_mvmean_2indep():
     x = np.asarray([[1.0, 24.0, 23.5, 1.0],
                     [2.0, 25.0, 24.5, 1.0],
