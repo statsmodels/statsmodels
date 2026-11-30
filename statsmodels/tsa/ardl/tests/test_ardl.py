@@ -243,6 +243,32 @@ def test_ardl_order_keys_exceptions(data):
         ARDL(data.y, 2, data.x, {"lry": [1, 2]}, causal=False)
 
 
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda y, x: ARDL(y, 2, x, 2),
+        lambda y, x: ARDL(y, 2, x, None),
+        lambda y, x: UECM(y, 2, x, 2),
+        lambda y, x: ardl_select_order(y, 2, x, 2),
+    ],
+    ids=["ARDL", "ARDL-order-None", "UECM", "ardl_select_order"],
+)
+def test_ardl_duplicate_exog_names(build):
+    # The columns are selected by name, so that a duplicated name selected all
+    # of its columns: ARDL built wrong regressors (lags of different columns
+    # labelled as the lags of one) and UECM raised a broadcasting error. Each
+    # duplicated name is listed once, also "a", which is used three times.
+    rng = np.random.default_rng(20261129)
+    y = rng.standard_normal(50).cumsum()
+    x = pd.DataFrame(
+        rng.standard_normal((50, 6)).cumsum(0), columns=["a", "b", "a", 0, 0, "a"]
+    )
+    with pytest.raises(
+        ValueError, match=r"exog must be unique\. Duplicated names: a, 0\.$"
+    ):
+        build(y, x)
+
+
 def test_ardl_deterministic_exceptions(data):
     with pytest.raises(TypeError):
         ARDL(data.y, 2, data.x, 2, deterministic="seasonal")
