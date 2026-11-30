@@ -2454,6 +2454,10 @@ def test_aicc_ar1():
     assert_allclose(res.aicc, desired, rtol=1e-12)
 
 
+# Parameters near the maximum, where the Hessian is negative definite
+_AR1_DEFINITE_PARAMS = np.array([0.5, 0.5])
+
+
 @pytest.mark.parametrize(
     "cov_type", ["approx", "oim", "opg", "robust_oim", "robust_approx"]
 )
@@ -2465,7 +2469,7 @@ def test_cov_params_large_units_ar1(cov_type, fixed):
     # so that every covariance matrix was wrong and singular.
     scale = 1e5
     endog = scale * _AR1_ENDOG
-    params = _AR1_PARAMS * [1, scale**2]
+    params = _AR1_DEFINITE_PARAMS * [1, scale**2]
     cf = _ar1_closed_form(endog, *params)
     nobs = len(endog)
     info = {"approx": -cf.hessian, "oim": nobs * cf.oim, "opg": nobs * cf.opg}
@@ -2493,7 +2497,7 @@ def test_apply_large_units_ar1():
     # "custom", whose rank decides whether summary warns that it is singular
     scale = 1e5
     endog = scale * _AR1_ENDOG
-    params = _AR1_PARAMS * [1, scale**2]
+    params = _AR1_DEFINITE_PARAMS * [1, scale**2]
     res = sarimax.SARIMAX(endog, order=(1, 0, 0)).smooth(params)
     res_apply = res.apply(endog)
     assert res_apply.cov_type == "opg"
@@ -2505,11 +2509,11 @@ def test_cov_params_parameter_without_information_ar1(cov_type):
     # The coefficient of a regressor that is zero has no information: its
     # row of the covariance matrix is zero, the other rows are those of the
     # model without it, and the covariance matrix is singular
-    cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
+    cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_DEFINITE_PARAMS)
     nobs = len(_AR1_ENDOG)
     info = {"approx": -cf.hessian, "opg": nobs * cf.opg}[cov_type]
     mod = sarimax.SARIMAX(_AR1_ENDOG, exog=np.zeros(nobs), order=(1, 0, 0))
-    res = mod.smooth(np.r_[1.0, _AR1_PARAMS], cov_type=cov_type)
+    res = mod.smooth(np.r_[1.0, _AR1_DEFINITE_PARAMS], cov_type=cov_type)
     cov = res.cov_params()
     # The zeros are those of the pseudo-inverse, up to its rounding errors
     assert_allclose(cov[0], np.zeros(3), atol=1e-12 * np.abs(cov).max())
