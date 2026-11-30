@@ -145,6 +145,16 @@ def test_write_version_file_fields(git_version, tmp_path, version, fields):
     assert [p.name for p in tmp_path.iterdir()] == ["_version.py"]
 
 
+def test_write_version_file_last_line(git_version, tmp_path):
+    # The file ends with the version tuple and a newline, not with a line of
+    # spaces and no newline
+    path = tmp_path / "_version.py"
+    git_version.write_version_file(str(path), "1.2.3", (1, 2, 3))
+    text = path.read_text()
+    assert text.endswith("\n")
+    assert text.splitlines()[-1] == "__version_tuple__ = version_tuple = (1, 2, 3)"
+
+
 def test_write_version_file_unchanged(git_version, tmp_path):
     # An editable install runs the script whenever statsmodels is imported, so
     # an unchanged file must not be written again.

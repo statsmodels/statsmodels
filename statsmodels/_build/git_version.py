@@ -86,7 +86,7 @@ version_tuple: VERSION_TUPLE
 
 __version__ = version = '{version}'
 __version_tuple__ = version_tuple = {version_fields}
-    """
+"""
 
     # An editable install runs this script whenever a process imports
     # statsmodels, so other processes can import the file while it is written.
