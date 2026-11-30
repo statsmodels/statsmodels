@@ -840,6 +840,10 @@ class ARDL(AutoReg):
         start = min(start, self.data.endog.shape[0])
 
         def check_exog(arr, name, orig, exact):
+            if orig is None:
+                raise ValueError(
+                    f"{name} cannot be used since the model has no exog variables"
+                )
             if isinstance(orig, pd.DataFrame):
                 if not isinstance(arr, pd.DataFrame):
                     raise TypeError(
