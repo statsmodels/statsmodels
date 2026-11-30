@@ -243,6 +243,28 @@ class TestBandwidthISJ:
         with pytest.raises(RuntimeError, match="fixed point equation has no"):
             KDEUnivariate(x).fit(bw="isj")
 
+    def test_root_bracket(self):
+        # The root is searched for in (0, 0.1] on the squared bandwidth scale
+        # relative to the grid. For these samples it is between 0.05 and 0.1,
+        # and the second one has no root in (0, 0.1] but has one below 0.2.
+        x = np.array([-1.14, -1.07, -0.76, 0.77, -1.04, -1.03, -0.39, 1.39])
+        grid_range = 1.2 * (x.max() - x.min())
+        t_star = (bw_isj(x) / grid_range) ** 2
+        assert 0.05 < t_star < 0.1
+        x = np.array([0.35, 0.82, 0.33, -1.3, 0.91, 0.45, -0.54, 0.58])
+        with pytest.raises(RuntimeError, match="fixed point equation has no"):
+            bw_isj(x)
+
+    def test_failed_refit_keeps_bw_method(self):
+        x = _isj_data("xi")
+        kde = KDEUnivariate(x).fit(bw="scott")
+        bw = kde.bw
+        kde.endog = np.arange(10.0)
+        with pytest.raises(RuntimeError, match="fixed point equation has no"):
+            kde.fit(bw="isj")
+        assert kde.bw_method == "scott"
+        assert kde.bw == bw
+
     @pytest.mark.parametrize("x", [np.ones(1), np.ones(20)])
     def test_bandwidth_zero(self, x):
         assert bw_isj(x) == 0

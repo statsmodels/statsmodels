@@ -217,6 +217,8 @@ def _bw_isj(x, gridsize=2**14):
     # rescaled to the unit interval
     a2 = (fft.dct(counts / counts.sum(), type=2)[1:] / 2) ** 2
     k2 = np.arange(1, gridsize, dtype=np.float64) ** 2
+    # As in Botev's MATLAB function kde.m, the number of distinct values is
+    # used as the number of observations.
     nobs = len(np.unique(x))
     args = (nobs, k2, a2)
     t_upp = 0.1
@@ -245,7 +247,7 @@ def bw_isj(x, kernel=None):
     appropriate for densities that are far from the normal distribution, for
     example multimodal densities.
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
 
     Parameters
     ----------
@@ -282,13 +284,14 @@ def bw_isj(x, kernel=None):
     bandwidth itself and solves for the bandwidth that is a fixed point of
     the recursion.
 
-    The implementation follows the algorithm of Botev et al. (2010). The
+    The implementation follows the algorithm of Botev et al. (2010) and their
+    MATLAB function ``kde.m``, and the Python code posted in GH 7205. The
     data are counted in a histogram with ``2**14`` bins on the range of the
     data extended by one tenth on both sides, the norms of the derivatives
     are computed from the discrete cosine transform of the bin counts, and
     the fixed point equation is solved for a squared bandwidth of at most
-    one tenth of the squared length of the grid. The number of distinct
-    values in ``x`` is used as number of observations.
+    one tenth of the squared length of the grid. As in ``kde.m``, the number
+    of distinct values in ``x`` is used as number of observations.
 
     The fixed point equation often has no solution in small samples. In
     simulated samples from the normal distribution it has no solution in
