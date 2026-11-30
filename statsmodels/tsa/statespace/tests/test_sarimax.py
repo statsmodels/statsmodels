@@ -2809,10 +2809,20 @@ def test_extend_results():
         res2.extend(endog[50:])
 
 
-@pytest.mark.parametrize("d, D, s", [(1, 0, 0), (0, 1, 4), (2, 2, 4)])
+@pytest.mark.parametrize(
+    "d, D, s, q, extend_kwargs",
+    [
+        (1, 0, 0, 0, {}),
+        (0, 1, 4, 0, {}),
+        (2, 2, 4, 0, {}),
+        (1, 0, 0, 0, {"seasonal_order": None}),
+        (1, 0, 0, 0, {"order": (1.0, 1.0, 0.0)}),
+        (1, 0, 0, 1, {}),
+    ],
+)
 @pytest.mark.parametrize("use_exog", [False, True])
 @pytest.mark.parametrize("index_type", ["array", "date", "integer"])
-def test_extend_simple_differencing(d, D, s, use_exog, index_type):
+def test_extend_simple_differencing(d, D, s, q, extend_kwargs, use_exog, index_type):
     rng = np.random.default_rng(382)
     endog = rng.normal(size=32)
     exog = rng.normal(size=(32, 2)) if use_exog else None
@@ -2825,15 +2835,17 @@ def test_extend_simple_differencing(d, D, s, use_exog, index_type):
         if use_exog:
             exog = pd.DataFrame(exog, index=index, columns=["a", "b"])
 
-    spec = dict(order=(1, d, 0), seasonal_order=(0, D, 0, s),
-                simple_differencing=True)
-    params = [0.4, -0.2, 0.6, 1.0] if use_exog else [0.6, 1.0]
+    # Disable steady-state approximation so both filters update every covariance.
+    spec = dict(order=(1, d, q), seasonal_order=(0, D, 0, s),
+                simple_differencing=True, tolerance=0)
+    model_params = [0.6, -0.3, 1.0] if q else [0.6, 1.0]
+    params = [0.4, -0.2, *model_params] if use_exog else model_params
     res = sarimax.SARIMAX(
         endog[:20], exog=exog[:20] if use_exog else None, **spec
     ).filter(params)
     for start, stop in [(20, 21), (21, 25)]:
         x = exog[start:stop] if use_exog else None
-        res = res.extend(endog[start:stop], exog=x)
+        res = res.extend(endog[start:stop], exog=x, **extend_kwargs)
         # Reference: filter all raw observations to date at the same parameters.
         ref = sarimax.SARIMAX(
             endog[:stop], exog=exog[:stop] if use_exog else None, **spec
@@ -2844,6 +2856,7 @@ def test_extend_simple_differencing(d, D, s, use_exog, index_type):
         if use_exog:
             assert_allclose(res.model.exog, ref.model.exog[-n:])
         assert_allclose(res.filtered_state, ref.filtered_state[:, -n:])
+        assert_allclose(res.llf_obs, ref.llf_obs[-n:])
         future = exog[stop:stop + 2] if use_exog else None
         predicted = res.forecast(2, exog=future)
         expected = ref.forecast(2, exog=future)

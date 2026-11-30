@@ -2044,7 +2044,7 @@ class SARIMAXResults(MLEResults):
 
         Notes
         -----
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            With simple differencing, differences across the sample boundary
            are included when extending the results.
@@ -2061,10 +2061,8 @@ class SARIMAXResults(MLEResults):
         # Disable just that check and leave the rest of the validation active.
         kwargs.setdefault("validate_exog", False)
         model = self.model
-        if kwargs.get("simple_differencing", model.simple_differencing):
-            d = kwargs.get("order", model.order)[1]
-            _, D, _, s = kwargs.get("seasonal_order", model.seasonal_order)
-            history = d + D * s
+        if model.simple_differencing:
+            history = model.k_diff + model.k_seasonal_diff * model.seasonal_periods
             if history:
                 # The clone differences these raw observations together with
                 # the new data, leaving only new periods for the filter.

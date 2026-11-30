@@ -5277,7 +5277,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         can be much faster if the original dataset is large), see the `extend`
         method.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Appending pandas data to a SARIMAX model with simple differencing
            preserves the index and name of the original observations.
