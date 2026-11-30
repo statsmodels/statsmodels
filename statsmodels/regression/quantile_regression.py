@@ -247,7 +247,7 @@ class QuantReg(RegressionModel):
         # Instead, we calculate bandwidth as in Stata 12
         iqre = stats.scoreatpercentile(e, 75) - stats.scoreatpercentile(e, 25)
         h = bandwidth(nobs, q)
-        h = min(np.std(endog), iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
+        h = min(np.std(e, ddof=1), iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
 
         fhat0 = 1.0 / (nobs * h) * np.sum(kernel(e / h))
 

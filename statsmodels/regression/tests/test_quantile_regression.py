@@ -150,6 +150,27 @@ def test_robust_vcov_rquantreg(q, bse_r):
     assert_allclose(res.bse.values, bse_r, rtol=1e-7)
 
 
+@pytest.mark.parametrize(
+    "q, bse_r",
+    [
+        (0.25, [20.27609213, 0.8979677515]),
+        (0.5, [20.36516102, 0.8995273709]),
+        (0.75, [17.78571209, 0.7820646779]),
+    ],
+)
+def test_robust_vcov_rquantreg_resid_scale(q, bse_r):
+    # The bandwidth scale is min(sd(resid), IQR(resid) / 1.34). At the median,
+    # sd(resid) is the smaller term in this data.
+    # Export from Python:
+    # sm.datasets.scotland.load_pandas().data.to_csv("scotland.csv", index=False)
+    # R quantreg 6.1, with q set to each test quantile:
+    # fit <- quantreg::rq(YES ~ UNEMPF, tau=q, data=read.csv("scotland.csv"))
+    # coef(summary(fit, se="ker"))[, "Std. Error"]
+    data = sm.datasets.scotland.load_pandas().data
+    res = QuantReg.from_formula("YES ~ UNEMPF", data).fit(q=q, kernel="gau")
+    assert_allclose(res.bse.values, bse_r, rtol=1e-6)
+
+
 def test_robust_vcov_heteroskedastic():
     # the density of the errors at each observation depends on exog, so the
     # robust standard errors must differ from the iid ones also at q=0.5
