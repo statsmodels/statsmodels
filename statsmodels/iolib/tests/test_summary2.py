@@ -816,6 +816,46 @@ def test_summary_col_info_dict_type(ols_res, info_dict):
     with pytest.raises(TypeError, match="info_dict"):
         summary_col(ols_res, info_dict=info_dict)
 
+
+@pytest.mark.parametrize("name", ["model_names", "regressor_order",
+                                  "fixed_effects"])
+@pytest.mark.parametrize("empty", [0, False, "", {}],
+                         ids=["0", "False", "str", "dict"])
+def test_summary_col_falsy_names_deprecated(ols_res, name, empty):
+    from statsmodels.iolib.summary2 import summary_col
+
+    # these were treated as "no names" before 0.16.0 and still are
+    expected = summary_col(ols_res).tables[0]
+    with pytest.warns(FutureWarning, match=f"{name}=.* is not a sequence"):
+        tab = summary_col(ols_res, **{name: empty}).tables[0]
+    pd.testing.assert_frame_equal(tab, expected)
+
+
+@pytest.mark.parametrize("name", ["model_names", "regressor_order",
+                                  "fixed_effects"])
+@pytest.mark.parametrize("empty", [[], (), np.array([]), pd.Index([])],
+                         ids=["list", "tuple", "ndarray", "Index"])
+def test_summary_col_empty_names(ols_res, name, empty):
+    from statsmodels.iolib.summary2 import summary_col
+
+    # an empty sequence is "no names", without a warning
+    expected = summary_col(ols_res).tables[0]
+    tab = summary_col(ols_res, **{name: empty}).tables[0]
+    pd.testing.assert_frame_equal(tab, expected)
+
+
+@pytest.mark.parametrize("empty", [0, False, "", [], ()],
+                         ids=["0", "False", "str", "list", "tuple"])
+def test_summary_col_falsy_info_dict_deprecated(ols_res, empty):
+    from statsmodels.iolib.summary2 import summary_col
+
+    expected = summary_col(ols_res).tables[0]
+    with pytest.warns(FutureWarning, match="info_dict=.* is not a dict"):
+        tab = summary_col(ols_res, info_dict=empty).tables[0]
+    pd.testing.assert_frame_equal(tab, expected)
+    # an empty dict is a dict
+    tab = summary_col(ols_res, info_dict={}).tables[0]
+    pd.testing.assert_frame_equal(tab, expected)
 class TestSummaryLabels:
     """
     Test that the labels are correctly set in the summary table"""

@@ -1,6 +1,7 @@
 from statsmodels.compat.pandas import FUTURE_STACK
 from statsmodels.compat.python import lzip
 
+from collections.abc import Mapping
 import datetime as dt
 from functools import reduce
 import re
@@ -629,6 +630,16 @@ def _name_list(names, name):
     """Convert a name, a sequence of names or None to a list"""
     if names is None:
         return []
+    if np.ndim(names) == 0 and not names:
+        # 0, False, "" and {} were treated as no names
+        warnings.warn(
+            f"{name}={names!r} is not a sequence of names. It is treated as "
+            f"no names for now and this will raise a TypeError after "
+            f"statsmodels 0.18 is released. Use None or an empty list.",
+            FutureWarning,
+            stacklevel=3,
+        )
+        return []
     # a str is one name: array_like makes it a 1-element array
     return array_like(names, name, dtype=object, ndim=1).tolist()
 
@@ -701,6 +712,17 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
     stars = bool_like(stars, "stars")
     drop_omitted = bool_like(drop_omitted, "drop_omitted")
     include_r2 = bool_like(include_r2, "include_r2")
+    if info_dict is not None and not isinstance(info_dict, Mapping):
+        if (np.ndim(info_dict) == 0 and not info_dict) or not np.size(info_dict):
+            # 0, False, "", [] and () were treated as no info_dict
+            warnings.warn(
+                f"info_dict={info_dict!r} is not a dict. It is treated as "
+                "None for now and this will raise a TypeError after "
+                "statsmodels 0.18 is released. Use None or an empty dict.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            info_dict = None
     info_dict = dict_like(info_dict, "info_dict", optional=True)
     regressor_order = _name_list(regressor_order, "regressor_order")
     fixed_effects = [
