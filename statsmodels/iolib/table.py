@@ -96,7 +96,7 @@ def csv2st(csvfile, headers=False, stubs=False, title=None):
 
     Parameters
     ----------
-    csvfile : str
+    csvfile : str or path-like
         Path to a file containing comma separated values.
     headers : bool or tuple of str, optional
         The first row may contain headers: set headers=True. Can also
@@ -158,14 +158,15 @@ class SimpleTable(list):
 
     Examples
     --------
+    >>> from statsmodels.iolib.table import SimpleTable
     >>> mydata = [[11,12],[21,22]]  # data MUST be 2-dimensional
     >>> myheaders = [ "Column 1", "Column 2" ]
     >>> mystubs = [ "Row 1", "Row 2" ]
-    >>> tbl = text.SimpleTable(mydata, myheaders, mystubs, title="Title")
+    >>> tbl = SimpleTable(mydata, myheaders, mystubs, title="Title")
     >>> print( tbl )
     >>> print( tbl.as_html() )
         # set column specific data formatting
-    >>> tbl = text.SimpleTable(mydata, myheaders, mystubs, data_fmts=["%3.2f","%d"])
+    >>> tbl = SimpleTable(mydata, myheaders, mystubs, data_fmts=["%3.2f","%d"])
     >>> print( tbl.as_csv() )
     >>> with open('c:/temp/temp.tex','w') as fh:
     ...    fh.write( tbl.as_latex_tabular() )
