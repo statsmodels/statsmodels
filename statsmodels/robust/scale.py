@@ -19,7 +19,13 @@ from scipy import stats
 from scipy.stats import norm as Gaussian
 
 from statsmodels.tools import tools
-from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    float_like,
+    int_like,
+    is_int_like,
+    string_like,
+)
 
 from . import norms
 from ._qn import _qn
@@ -99,13 +105,19 @@ def iqr(a, c=GAUSSIAN_IQR, axis=0):
         standard deviation at the normal distribution.  Defined as
         scipy.stats.norm.ppf(3/4.) - scipy.stats.norm.ppf(1/4.), which is
         approximately 1.349.
-    axis : int, optional
-        The default is 0. Can also be None.
+    axis : int, tuple of int or None, optional
+        The default is 0. Can also be None, which uses the flattened array, or
+        a tuple of ints, which uses all of these axes.
 
     Returns
     -------
     float or ndarray
         The normalized interquartile range.
+
+    Raises
+    ------
+    TypeError
+        If ``axis`` is not an int, a tuple of ints or None.
 
     Notes
     -----
@@ -113,9 +125,20 @@ def iqr(a, c=GAUSSIAN_IQR, axis=0):
        Singleton dimensions that are not reduced are preserved. An empty
        `a` with more than one dimension returns nan for each element of
        the reduced shape, not a single nan.
+
+    .. versionchanged:: 0.16.0
+       An ``axis`` that is not an int, a sequence of ints or None raises a
+       ``TypeError`` that names ``axis``.
     """
     a = array_like(a, "a", mindim=None)
     c = float_like(c, "c")
+    if axis is not None:
+        if is_int_like(axis, strict=True):
+            axis = int_like(axis, "axis", strict=True)
+        else:
+            axis = tuple(
+                int_like(ax, "axis", strict=True) for ax in np.atleast_1d(axis)
+            )
 
     if a.ndim == 0:
         raise ValueError("a should have at least one dimension")
