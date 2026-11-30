@@ -2637,7 +2637,6 @@ class VECMResults:
             ]
             return summary_params(
                 res,
-                yname=None,
                 xname=param_names,
                 alpha=alpha,
                 use_t=False,

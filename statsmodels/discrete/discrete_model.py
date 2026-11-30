@@ -5719,7 +5719,6 @@ class DiscreteResults(base.LikelihoodModelResults):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
         smry.as_latex()
