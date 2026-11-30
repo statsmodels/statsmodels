@@ -15,7 +15,6 @@ import pytest
 from scipy.special import logsumexp
 
 from statsmodels.tools import add_constant
-from statsmodels.tools.sm_exceptions import EstimationWarning
 from statsmodels.tsa.regime_switching import markov_autoregression
 from statsmodels.tsa.regime_switching.tests.test_markov_regression import mumpspc
 
@@ -1324,6 +1323,8 @@ def test_untransform_params_nan_ar():
 
 
 def test_fit_nonstationary_em_start():
+    from statsmodels.tools.sm_exceptions import EstimationWarning
+
     # The EM iterations estimate ar.L1[1] = 1.11 for these data, and before,
     # fit started the optimizer from NaN and returned NaN parameters
     mod = markov_autoregression.MarkovAutoregression(mumpspc, k_regimes=2, order=1)
@@ -1350,6 +1351,8 @@ def test_fit_nonstationary_em_start():
 
 
 def test_fit_search_nonstationary_em_candidates():
+    from statsmodels.tools.sm_exceptions import EstimationWarning
+
     # Search candidates with non-stationary AR coefficients after their EM
     # iterations are skipped; before, one could be kept as NaN parameters
     mod = markov_autoregression.MarkovAutoregression(mumpspc, k_regimes=2, order=1)

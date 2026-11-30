@@ -112,10 +112,6 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
     regression effects) and the variance of the error term may be switching
     across regimes.
 
-    The `trend` is accommodated by prepending columns to the `exog` array. Thus
-    if `trend='c'`, the passed `exog` array should not already have a column of
-    ones.
-
     `fit` estimates the autoregressive coefficients of each regime subject to
     stationarity. If the EM iterations that improve the starting parameters
     (``em_iter``) estimate coefficients that are not stationary, `fit` warns
@@ -125,6 +121,10 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
 
        Before, `fit` started the optimizer from NaN and returned NaN
        autoregressive coefficients and a NaN log-likelihood.
+
+    The `trend` is accommodated by prepending columns to the `exog` array. Thus
+    if `trend='c'`, the passed `exog` array should not already have a column of
+    ones.
 
     See the notebook `Markov switching autoregression
     <../examples/notebooks/generated/markov_autoregression.html>`__
