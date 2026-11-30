@@ -3,11 +3,12 @@
 import warnings
 
 import numpy as np
+from numpy.lib.array_utils import normalize_axis_index
 import pandas as pd
 import scipy.linalg
 
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, int_like, string_like
 
 
 def asstr2(s):
@@ -59,7 +60,7 @@ def drop_missing(y, x=None, axis=1):
         missing in either `y` or `x`.
     axis : int, optional
         Axis along which to look for missing observations.  Default is 1, i.e.,
-        observations in rows.
+        observations in rows. -1 and -2 are the same as 1 and 0.
 
     Returns
     -------
@@ -74,10 +75,13 @@ def drop_missing(y, x=None, axis=1):
     -----
     If either y or x is 1d, it is reshaped to be 2d.
 
+    .. versionchanged:: 0.16.0
+       A negative `axis` works. It used to raise an error.
     """
     y = np.asarray(y)
     if y.ndim == 1:
         y = y[:, None]
+    axis = normalize_axis_index(int_like(axis, "axis", strict=True), 2)
     # ``axis`` is reduced when looking for missing values, so the observations
     # that are kept must be selected along the other axis.
     keep_axis = 1 - axis
