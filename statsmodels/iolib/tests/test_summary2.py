@@ -249,6 +249,31 @@ Standard errors in parentheses."""
         assert_equal(_rstrip_txt(summary2.as_text()), desired2)
 
 
+@pytest.mark.parametrize("true, false", [(True, False), (np.True_, np.False_)])
+def test_summary_add_dict_bool_values(true, false):
+    from statsmodels.iolib.summary2 import Summary
+
+    # a float format must not turn True into 1.0000
+    smry = Summary()
+    smry.add_dict({"Converged:": true, "Failed:": false, "Value:": 1.5})
+    expected = [["Converged:", "True", "Value:", "1.5000"],
+                ["Failed:", "False", "", ""]]
+    assert smry.tables[0].values.tolist() == expected
+
+
+def test_logit_summary2_converged():
+    from statsmodels.discrete.discrete_model import Logit
+
+    rng = np.random.default_rng(20261130)
+    x = add_constant(pd.DataFrame(rng.standard_normal((60, 2)),
+                                  columns=["x1", "x2"]))
+    z = pd.Series((x["x1"] + rng.logistic(size=60) > 0).astype(int), name="z")
+    res = Logit(z, x).fit(disp=0)
+    assert res.mle_retvals["converged"]
+    line = next(line for line in res.summary2().as_text().split("\n")
+                if line.startswith("Converged:"))
+    assert line.split()[1] == "True"
+
 def test_ols_summary_rsquared_label():
     # Check that the "uncentered" label is correctly added after rsquared
     x = [1, 5, 7, 3, 5, 2, 5, 3]
