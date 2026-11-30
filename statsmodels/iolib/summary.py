@@ -745,8 +745,16 @@ def summary_params_2dflat(result, endog_names=None, exog_names=None, alpha=0.05,
     ----------
     result : result instance
         the result instance with params, bse, tvalues and conf_int
-    endog_names : list of str, optional
-        Names for rows of the parameter array (multivariate endog).
+    endog_names : array_like of str, optional
+        Names for the equations, one for each column of the parameter array
+        (multivariate endog). The default is "endog_1", "endog_2", ....
+
+        .. versionchanged:: 0.16.0
+
+           Any sequence of names is accepted, and None gives the default
+           names. Previously only a list was used as given, any other
+           sequence was replaced by names taken from the model, and None
+           raised a TypeError.
     exog_names : list of str, optional
         Names for columns of the parameter array (exog).
     alpha : float, optional
@@ -773,6 +781,12 @@ def summary_params_2dflat(result, endog_names=None, exog_names=None, alpha=0.05,
 
     res = result
     params = res.params
+    if endog_names is None:
+        endog_names = [f"endog_{i:d}" for i in range(1, params.shape[-1] + 1)]
+    else:
+        endog_names = array_like(
+            endog_names, "endog_names", dtype=None, ndim=1
+        ).tolist()
     if params.ndim == 2:  # we've got multiple equations
         n_equ = params.shape[1]
         if len(endog_names) != params.shape[1]:
@@ -784,12 +798,6 @@ def summary_params_2dflat(result, endog_names=None, exog_names=None, alpha=0.05,
 
     # VAR does not have conf_int
     # params = res.params.T # this is a convention for multi-eq models
-
-    # check that we have the right length of names
-    if not isinstance(endog_names, list):
-        # TODO: this might be specific to multinomial logit type, move?
-        # TODO: note, the [1:] is specific to current MNLogit
-        endog_names = res.model.endog_names[1:]
 
     tables = []
     for eq in range(n_equ):

@@ -617,6 +617,36 @@ def test_summary_params_2dflat_wrong_names_length(mnl_res):
         summary_params_2dflat(mnl_res, endog_names=["a"], exog_names=["c", "u", "v"])
 
 
+@pytest.mark.parametrize(
+    "to_seq",
+    [tuple, np.array, pd.Index, lambda v: pd.Series(v, index=[5, 7])],
+    ids=["tuple", "ndarray", "Index", "Series"],
+)
+def test_summary_params_2dflat_sequence_names(mnl_res, to_seq):
+    # the names are used as given, not only if they are in a list
+    exog_names = ["c", "u", "v"]
+    tables, table_all = summary_params_2dflat(
+        mnl_res, endog_names=to_seq(["first", "second"]), exog_names=exog_names
+    )
+    assert [t.title for t in tables] == ["first", "second"]
+    lines = str(table_all).splitlines()
+    assert [ln.split()[0] for ln in lines if "coef" in ln] == ["first", "second"]
+    expected = summary_params_2dflat(
+        mnl_res, endog_names=["first", "second"], exog_names=exog_names
+    )[1]
+    assert str(table_all) == str(expected)
+
+
+def test_summary_params_2dflat_default_names(mnl_res):
+    exog_names = ["c", "u", "v"]
+    tables, table_all = summary_params_2dflat(mnl_res, exog_names=exog_names)
+    assert [t.title for t in tables] == ["endog_1", "endog_2"]
+    expected = summary_params_2dflat(
+        mnl_res, endog_names=["endog_1", "endog_2"], exog_names=exog_names
+    )[1]
+    assert str(table_all) == str(expected)
+
+
 def test_summary_params_2dflat_wrong_names_length_1d(ols_res):
     with pytest.raises(ValueError, match="endog_names has wrong length"):
         summary_params_2dflat(ols_res, endog_names=["a", "b"])
