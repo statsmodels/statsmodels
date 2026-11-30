@@ -786,7 +786,8 @@ def _formatter(element, float_format="%.4f"):
     ----------
     element : object
         The value to format. Formatted as a float if possible, otherwise
-        converted to a string. Booleans are always converted to a string.
+        converted to a string. Booleans and integers are never formatted as
+        floats.
     float_format : str, optional
         The format string to apply if `element` can be formatted as a
         float.
@@ -799,6 +800,9 @@ def _formatter(element, float_format="%.4f"):
     if isinstance(element, (bool, np.bool_)):
         # a float format would show True as 1.0000
         return str(element)
+    if isinstance(element, (int, np.integer)):
+        # a float format would show 5 as 5.0000
+        return str(int(element))
     try:
         out = float_format % element
     except (ValueError, TypeError):
