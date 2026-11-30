@@ -547,6 +547,40 @@ def test_powerdiscrepancy_legal_negative_axis_1d():
     assert_allclose(p_pos, p_neg, rtol=1e-13, atol=1e-13)
 
 
+@pytest.mark.parametrize("axis", [None, 1.0, -1.0, "a", "0", True, (0,), [0], 0.5])
+def test_powerdiscrepancy_axis_type_rejected(axis):
+    observed = np.array([[2.0, 4.0], [5.0, 1.0]])
+    expected = np.array([[3.0, 3.0], [3.0, 3.0]])
+    with pytest.raises(TypeError, match="axis must be integer_like"):
+        powerdiscrepancy(observed, expected, axis=axis)
+
+
+@pytest.mark.parametrize(
+    "axis, positive",
+    [(np.int64(-2), 0), (np.int32(-1), 1), (np.array(-2), 0), (np.array(-1), 1)],
+)
+def test_powerdiscrepancy_integer_like_axis(axis, positive):
+    # the counts of the two samples are in the columns for axis 0
+    observed = np.array([[2.0, 5.0], [4.0, 3.0], [4.0, 12.0]])
+    expected = np.array([0.2, 0.3, 0.5])
+    if positive == 1:
+        observed = observed.T
+    d_int, p_int = powerdiscrepancy(observed, expected, axis=positive)
+    d, p = powerdiscrepancy(observed, expected, axis=axis)
+    assert np.shape(d) == (1, 2)
+    assert_allclose(d, d_int, rtol=1e-13)
+    assert_allclose(p, p_int, rtol=1e-13)
+
+
+def test_powerdiscrepancy_axis_not_modified():
+    # a 0-d array axis used to be changed in place by ``axis += o.ndim``
+    observed = np.array([[2.0, 4.0], [5.0, 1.0]])
+    expected = np.array([[3.0, 3.0], [3.0, 3.0]])
+    axis = np.array(-1)
+    powerdiscrepancy(observed, expected, axis=axis)
+    assert axis == -1
+
+
 POWERDISCREPANCY_NEG_AXIS_CASES = [
     pytest.param(
         [[2, 4, 4], [5, 3, 12]], [0.2, 0.3, 0.5], 0.0, 1, -1, 0, 3,
