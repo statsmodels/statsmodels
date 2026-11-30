@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 import pytest
 
 from statsmodels.datasets import macrodata
@@ -492,6 +493,50 @@ def test_summary_params_2d_default_names_not_square():
     table = summary_params_2d(res)
     assert str(table).splitlines()[1].split() == ["var0", "var1", "var2"]
     assert _row(table, "endog_2") == ["endog_2", "0.7500", "3.5000", "2.0000"]
+
+
+@pytest.mark.parametrize(
+    "to_seq",
+    [tuple, np.array, pd.Index, lambda v: pd.Series(v, index=[5, 7])],
+    ids=["tuple", "ndarray", "Index", "Series"],
+)
+@pytest.mark.parametrize("extras", [None, "bse", ["bse"]])
+def test_summary_params_2d_sequence_names(to_seq, extras):
+    res = _two_by_two_stub()
+    kwargs = {"extras": ["bse"] if extras is not None else None}
+    expected = summary_params_2d(
+        res, endog_names=["a", "b"], exog_names=["x", "y"], **kwargs
+    )
+    table = summary_params_2d(
+        res,
+        endog_names=to_seq(["a", "b"]),
+        exog_names=to_seq(["x", "y"]),
+        extras=extras,
+    )
+    assert str(table) == str(expected)
+    assert _row(table, "b") == ["b", "0.7500", "3.5000"]
+
+
+def test_summary_params_2d_extras_keep_case():
+    res = _two_by_two_stub()
+    res.stdErr = res.bse
+    table = summary_params_2d(
+        res, endog_names=["a", "b"], exog_names=["x", "y"], extras="stdErr"
+    )
+    assert _row(table, "(0.250)") == ["(0.250)", "(0.500)"]
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"title": 3}, "title must be a string"),
+        ({"extras": [3]}, "extras must be a string"),
+        ({"extras": 3}, "iterable"),
+    ],
+)
+def test_summary_params_2d_invalid_arguments(kwargs, match):
+    with pytest.raises(TypeError, match=match):
+        summary_params_2d(_two_by_two_stub(), **kwargs)
 
 
 def test_summary_params_2d_extras():

@@ -14,7 +14,7 @@ from statsmodels.iolib.tableformatting import (
     fmt_params,
     gen_fmt,
 )
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 from .summary2 import _model_types
 
@@ -678,12 +678,12 @@ def summary_params_2d(result, extras=None, endog_names=None, exog_names=None,
     ----------
     result : result instance
         the result instance with params and attributes in extras
-    extras : list of str, optional
+    extras : str or list of str, optional
         Additional attributes to add below a parameter row, e.g., bse or
         tvalues.
-    endog_names : list of str, optional
+    endog_names : array_like of str, optional
         Names for rows of the parameter array (multivariate endog).
-    exog_names : list of str, optional
+    exog_names : array_like of str, optional
         Names for columns of the parameter array (exog).
     title : str, optional
         Title for the table.
@@ -694,12 +694,23 @@ def summary_params_2d(result, extras=None, endog_names=None, exog_names=None,
         the parameter table, with any extra attribute rows interleaved
         below each parameter row
     """
+    if isinstance(extras, str):
+        extras = [extras]
+    if extras is not None:
+        extras = [string_like(what, "extras", lower=False) for what in extras]
+    title = string_like(title, "title", optional=True, lower=False)
     if endog_names is None:
         # TODO: note the [1:] is specific to current MNLogit
         endog_names = [f"endog_{i:d}" for i in
                        np.unique(result.model.endog)[1:]]
+    else:
+        endog_names = array_like(
+            endog_names, "endog_names", dtype=None, ndim=1
+        ).tolist()
     if exog_names is None:
         exog_names = [f"var{i:d}" for i in range(result.params.shape[1])]
+    else:
+        exog_names = array_like(exog_names, "exog_names", dtype=None, ndim=1).tolist()
 
     # TODO: check formatting options with different values
     res_params = [[forg(item, prec=4) for item in row] for row in result.params]
