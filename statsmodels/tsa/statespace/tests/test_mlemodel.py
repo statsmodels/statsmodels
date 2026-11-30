@@ -2445,6 +2445,15 @@ def test_cov_params_approx_finite_difference(approx_centered, approx_type):
     assert_allclose(res.cov_params_default, desired, rtol=0.1)
 
 
+def test_aicc_ar1():
+    # aicc = -2 llf + 2 k n / (n - k - 1), with k = 2 parameters
+    cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
+    res = _ar1_model().filter(_AR1_PARAMS)
+    nobs, k = len(_AR1_ENDOG), 2
+    desired = -2 * cf.llf + 2 * k + 2 * k * (k + 1) / (nobs - k - 1)
+    assert_allclose(res.aicc, desired, rtol=1e-12)
+
+
 @pytest.mark.parametrize(
     "cov_type", ["approx", "oim", "opg", "robust_oim", "robust_approx"]
 )
@@ -2509,15 +2518,6 @@ def test_cov_params_parameter_without_information_ar1(cov_type):
     with np.errstate(divide="ignore"):
         summary = str(res.summary())
     assert "singular" in summary
-
-
-def test_aicc_ar1():
-    # aicc = -2 llf + 2 k n / (n - k - 1), with k = 2 parameters
-    cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
-    res = _ar1_model().filter(_AR1_PARAMS)
-    nobs, k = len(_AR1_ENDOG), 2
-    desired = -2 * cf.llf + 2 * k + 2 * k * (k + 1) / (nobs - k - 1)
-    assert_allclose(res.aicc, desired, rtol=1e-12)
 
 
 def test_lutkepohl_information_criteria_time_varying_state_cov_raises():
