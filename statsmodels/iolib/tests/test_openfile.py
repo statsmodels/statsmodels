@@ -1,6 +1,8 @@
 """Tests for statsmodels.iolib.openfile"""
+import gzip
 import io
 from pathlib import Path
+import warnings
 
 import pytest
 
@@ -61,6 +63,126 @@ def test_get_file_obj_encoding(tmp_path, as_str):
     with get_file_obj(fname, "r", encoding="utf-16") as fh:
         assert fh.read() == text
 
+
+GZ_NAMES = ["file.txt.gz", "file.gz", "archive.tar.gz"]
+
+
+@pytest.mark.parametrize("name", GZ_NAMES)
+@pytest.mark.parametrize("as_str", [True, False], ids=["str", "Path"])
+def test_get_file_obj_gz_text_roundtrip(tmp_path, name, as_str):
+    path = tmp_path / name
+    fname = str(path) if as_str else path
+    text = "line 1\nline 2 \u00e9\n"
+
+    with get_file_obj(fname, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    assert fh.closed
+    # The file is a gzip file, with the content of the text
+    raw = path.read_bytes()
+    assert raw[:2] == b"\x1f\x8b"
+    assert gzip.decompress(raw).replace(b"\r\n", b"\n") == text.encode("utf-8")
+
+    with get_file_obj(fname, "r", encoding="utf-8") as fh:
+        assert fh.read() == text
+    assert fh.closed
+
+
+def test_get_file_obj_gz_binary_roundtrip(tmp_path):
+    path = tmp_path / "file.bin.gz"
+    payload = bytes(range(256)) * 4
+    with get_file_obj(path, "wb") as fh:
+        fh.write(payload)
+    assert gzip.decompress(path.read_bytes()) == payload
+    with get_file_obj(str(path), "rb") as fh:
+        assert fh.read() == payload
+
+
+def test_get_file_obj_gz_append(tmp_path):
+    path = tmp_path / "file.txt.gz"
+    with get_file_obj(path, "w") as fh:
+        fh.write("a")
+    with get_file_obj(path, "a") as fh:
+        fh.write("b")
+    with get_file_obj(path) as fh:
+        assert fh.read() == "ab"
+
+
+def test_get_file_obj_gz_append_to_gzip_file_keeps_it_gzip(tmp_path):
+    path = tmp_path / "file.txt.gz"
+    with gzip.open(path, "wb") as fh:
+        fh.write(b"first\n")
+    with get_file_obj(path, "ab") as fh:
+        fh.write(b"second\n")
+    # Two gzip members, which gzip reads as one stream
+    assert path.read_bytes().count(b"\x1f\x8b\x08") == 2
+    with gzip.open(path, "rb") as fh:
+        assert fh.read() == b"first\nsecond\n"
+
+
+@pytest.mark.parametrize("mode", ["a", "a+", "r+"])
+def test_get_file_obj_gz_extend_plain_file_is_deprecated(tmp_path, mode):
+    # Extending a file that was written with a .gz name before gzip was
+    # supported must not add a gzip member to uncompressed text
+    path = tmp_path / "plain.txt.gz"
+    path.write_bytes(b"old\n")
+    with pytest.warns(FutureWarning, match="is not gzip compressed"):
+        fh = get_file_obj(path, mode)
+    with fh:
+        if mode == "r+":
+            fh.write("NEW")
+        else:
+            fh.write("new\n")
+    expected = b"NEW\n" if mode == "r+" else b"old\nnew\n"
+    assert path.read_bytes().replace(b"\r\n", b"\n") == expected
+
+
+@pytest.mark.parametrize("content", [b"plain\n", b""])
+def test_get_file_obj_gz_exclusive_mode_on_existing_file(tmp_path, content):
+    # Creating a file that exists fails, and an existing file is not
+    # reported as uncompressed since it is not read
+    path = tmp_path / "file.txt.gz"
+    path.write_bytes(content)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(FileExistsError):
+            get_file_obj(path, "x")
+    assert path.read_bytes() == content
+
+def test_get_file_obj_gz_empty_file_is_gzip(tmp_path):
+    # An empty file is not an uncompressed file with content: it is
+    # extended and read without a warning
+    path = tmp_path / "empty.txt.gz"
+    path.write_bytes(b"")
+    with get_file_obj(path) as fh:
+        assert fh.read() == ""
+    with get_file_obj(path, "a") as fh:
+        fh.write("text")
+    assert gzip.decompress(path.read_bytes()) == b"text"
+
+@pytest.mark.parametrize("name", ["file.gzip", "file.txt.GZ", "gz", "gz.txt"])
+def test_get_file_obj_other_names_are_not_gz(tmp_path, name):
+    path = tmp_path / name
+    with get_file_obj(path, "w", encoding="utf-8") as fh:
+        fh.write("plain")
+    assert path.read_bytes() == b"plain"
+
+
+def test_get_file_obj_gz_missing_file_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        get_file_obj(tmp_path / "missing.txt.gz")
+
+
+@pytest.mark.parametrize("mode", ["r", "rb"])
+def test_get_file_obj_gz_name_without_gzip_is_deprecated(tmp_path, mode):
+    # Files with a .gz name that were written before gzip was supported are
+    # not gzip files; they are read as uncompressed files with a warning
+    path = tmp_path / "plain.txt.gz"
+    path.write_bytes(b"not compressed\n")
+    with pytest.warns(FutureWarning, match="is not gzip compressed"):
+        fh = get_file_obj(path, mode)
+    with fh:
+        content = fh.read()
+    assert content == ("not compressed\n" if mode == "r" else b"not compressed\n")
 
 def test_get_file_obj_missing_file_raises(tmp_path):
     with pytest.raises(FileNotFoundError):

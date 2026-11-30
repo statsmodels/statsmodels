@@ -1,4 +1,5 @@
 """Tests for statsmodels.iolib.foreign"""
+import gzip
 import io
 
 import numpy as np
@@ -26,6 +27,19 @@ def test_savetxt_path_types(tmp_path, as_str):
     savetxt(str(path) if as_str else path, x, fmt="%.1f")
 
     assert path.read_text(encoding="utf-8").splitlines() == ["1.0 2.5", "3.0 4.5"]
+
+
+@pytest.mark.parametrize("as_str", [True, False], ids=["str", "Path"])
+def test_savetxt_gz_is_compressed(tmp_path, as_str):
+    # Files that end in .gz are gzip files that np.loadtxt reads
+    path = tmp_path / "out.txt.gz"
+    x = np.random.default_rng(2).standard_normal((5, 2))
+    savetxt(str(path) if as_str else path, x, names=["a", "b"], delimiter=",")
+
+    assert path.read_bytes()[:2] == b"\x1f\x8b"
+    with gzip.open(path, "rt", encoding="utf-8") as fh:
+        assert fh.readline().rstrip("\r\n") == "a,b"
+    assert_allclose(np.loadtxt(path, delimiter=",", skiprows=1), x, rtol=1e-15)
 
 
 def test_savetxt_leaves_file_object_open():
