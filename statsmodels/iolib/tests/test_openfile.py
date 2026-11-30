@@ -67,6 +67,57 @@ def test_get_file_obj_missing_file_raises(tmp_path):
         get_file_obj(tmp_path / "missing.txt", "r")
 
 
+@pytest.mark.parametrize("as_str", [True, False], ids=["str", "Path"])
+@pytest.mark.parametrize("mode", [3, None, b"r", ["r"]], ids=repr)
+def test_get_file_obj_path_mode_must_be_str(tmp_path, as_str, mode):
+    path = tmp_path / "file.txt"
+    path.write_text("text", encoding="utf-8")
+    with pytest.raises(TypeError, match="mode must be a string"):
+        get_file_obj(str(path) if as_str else path, mode)
+
+
+@pytest.mark.parametrize("as_str", [True, False], ids=["str", "Path"])
+@pytest.mark.parametrize("encoding", [3, b"utf-8", ["utf-8"]], ids=repr)
+def test_get_file_obj_path_encoding_must_be_str(tmp_path, as_str, encoding):
+    path = tmp_path / "file.txt"
+    path.write_text("text", encoding="utf-8")
+    with pytest.raises(TypeError, match="encoding must be a string or None"):
+        get_file_obj(str(path) if as_str else path, "r", encoding=encoding)
+
+
+def test_get_file_obj_file_object_ignores_encoding_but_it_is_checked():
+    # A file object ignores the encoding. A value that is not a str was
+    # accepted, and it warns before it raises
+    buffer = io.StringIO("text")
+    with pytest.warns(FutureWarning, match="encoding must be a string or None"):
+        manager = get_file_obj(buffer, "r", encoding=3)
+    with manager as fh:
+        assert fh.read() == "text"
+
+
+def test_get_file_obj_file_object_mode_not_str():
+    # "r" in ["r"] is True, so a list was accepted as the mode of a file object
+    buffer = io.StringIO("text")
+    with pytest.warns(FutureWarning, match="mode must be a string"):
+        manager = get_file_obj(buffer, ["r"])
+    with manager as fh:
+        assert fh.read() == "text"
+
+
+def test_get_file_obj_open_method_mode_not_str():
+    calls = []
+
+    class Opener:
+        def open(self, mode, encoding):
+            calls.append((mode, encoding))
+            return io.StringIO("text")
+
+    with pytest.warns(FutureWarning, match="mode must be a string"):
+        manager = get_file_obj(Opener(), mode=("r", "t"), encoding=None)
+    with manager as fh:
+        assert fh.read() == "text"
+    assert calls == [(("r", "t"), None)]
+
 class _OnlyRead:
     def read(self):
         return "text"

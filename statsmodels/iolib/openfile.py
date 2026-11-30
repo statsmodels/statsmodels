@@ -1,7 +1,10 @@
 """Handle file opening for read/write"""
 from pathlib import Path
+import warnings
 
 from numpy.lib._iotools import _is_string_like
+
+from statsmodels.tools.validation import string_like
 
 
 class EmptyContextManager:
@@ -61,6 +64,15 @@ def get_file_obj(fname, mode="r", encoding=None):
 
     Raises
     ------
+    TypeError
+        If `mode` or `encoding` is not a str and `fname` is a str or a path
+        object.
+
+        .. versionchanged:: 0.16.0
+
+           A `mode` or an `encoding` that is not a str and a `fname` that
+           is a file-like object or has an ``open`` method warns. It will
+           raise a TypeError after statsmodels 0.18 is released.
     ValueError
         If `fname` is not a string, a path object or an object with an
         ``open`` method, and it has no ``read`` method for a read mode or no
@@ -72,6 +84,20 @@ def get_file_obj(fname, mode="r", encoding=None):
            raised, or the object was accepted if Python ran with ``-O``.
     """
 
+    try:
+        mode = string_like(mode, "mode", lower=False)
+        encoding = string_like(encoding, "encoding", optional=True, lower=False)
+    except TypeError as exc:
+        # pathlib requires str, but a file object ignores the encoding and any
+        # other object has an open method of its own
+        if _is_string_like(fname) or isinstance(fname, Path):
+            raise
+        warnings.warn(
+            f"{exc}. A mode and an encoding that are not str are deprecated "
+            "and will raise a TypeError after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
     if _is_string_like(fname):
         fname = Path(fname)
     if isinstance(fname, Path):
