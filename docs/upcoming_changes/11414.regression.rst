@@ -1,0 +1,5 @@
+- :class:`~statsmodels.regression.quantile_regression.QuantReg` scales the
+  kernel bandwidth by the standard deviation of the residuals instead of that
+  of ``endog``, as R's quantreg does. The standard errors change when that
+  term is smaller than the scaled interquartile range of the residuals.
+  :pr:`11414`
