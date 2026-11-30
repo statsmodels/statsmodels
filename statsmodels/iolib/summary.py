@@ -755,8 +755,20 @@ def table_extend(tables, keep_headers=True):
     -------
     table_all : SimpleTable
         merged tables as a single SimpleTable instance
+
+    Raises
+    ------
+    ValueError
+        If `tables` is empty.
+
+        .. versionchanged:: 0.16.0
+
+           An empty `tables` raises a ValueError. It raised an
+           UnboundLocalError.
     """
     from copy import deepcopy
+    if len(tables) == 0:
+        raise ValueError("tables must contain at least one table")
     for ii, t in enumerate(tables[:]):  # [1:]:
         t = deepcopy(t)
 
@@ -798,6 +810,13 @@ def summary_return(tables, return_fmt="text"):
     str or list of SimpleTable
         The joined tables formatted according to `return_fmt`. If
         return_fmt is "tables", the input `tables` is returned unchanged.
+        The text of no tables is the empty string.
+
+        .. versionchanged:: 0.16.0
+
+           The "text" and "latex" formats of an empty list are the empty
+           string, as the "csv" and "html" formats were. They raised an
+           IndexError.
     """
     # join table parts then print
     if return_fmt == "text":
@@ -805,6 +824,8 @@ def summary_return(tables, return_fmt="text"):
         def strdrop(x):
             return str(x).rsplit("\n", 1)[0]
 
+        if len(tables) == 0:
+            return ""
         # convert to string drop last line
         return "\n".join(lmap(strdrop, tables[:-1]) + [str(tables[-1])])
     elif return_fmt == "tables":
@@ -812,6 +833,8 @@ def summary_return(tables, return_fmt="text"):
     elif return_fmt == "csv":
         return "\n".join(x.as_csv() for x in tables)
     elif return_fmt == "latex":
+        if len(tables) == 0:
+            return ""
         # TODO: insert \hline after updating SimpleTable
         table = copy.deepcopy(tables[0])
         for part in tables[1:]:

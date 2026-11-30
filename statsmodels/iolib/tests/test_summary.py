@@ -745,6 +745,33 @@ def test_summary_without_extra_txt(ols_res, method, fmt):
     assert getattr(smry, method)() == summary_return(smry.tables, return_fmt=fmt)
 
 
+@pytest.mark.parametrize("fmt", ["text", "csv", "latex", "html"])
+def test_summary_return_no_tables(fmt):
+    assert summary_return([], return_fmt=fmt) == ""
+
+
+def test_summary_return_no_tables_formats():
+    assert summary_return([], return_fmt="tables") == []
+    with pytest.raises(ValueError, match="available output formats"):
+        summary_return([], return_fmt="markdown")
+
+
+def test_table_extend_no_tables():
+    with pytest.raises(ValueError, match="at least one table"):
+        table_extend([])
+
+
+@pytest.mark.parametrize("method", ["as_text", "as_latex", "as_csv", "as_html"])
+def test_summary_no_tables(method):
+    smry = Summary()
+    assert getattr(smry, method)() == ""
+    assert str(smry) == ""
+    smry.add_extra_txt(["line one", "line two"])
+    # only the extra text is left
+    assert getattr(smry, method)().endswith("line two")
+    assert "line one" in getattr(smry, method)()
+
+
 def test_summary_repr(ols_res):
     smry = Summary()
     smry.add_table_params(ols_res)
