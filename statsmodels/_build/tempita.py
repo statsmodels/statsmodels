@@ -23,6 +23,11 @@ def process_tempita(fromfile, outfile=None):
 
 
 def main():
+    """Process the template given on the command line.
+
+    The output is `--outfile`, or the template without ".in" in `--outdir`
+    (`--outfile` is used if both are given).
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("infile", type=str, help="Path to the input file")
     parser.add_argument("-o", "--outdir", type=str, help="Path to the output directory")
