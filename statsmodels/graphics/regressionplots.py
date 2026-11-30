@@ -455,7 +455,7 @@ def plot_partregress(
 
         .. deprecated:: 0.15.0
 
-            When ``ret_coords=False``, in release 0.16.0 or after July
+            When ``ret_coords=False``, in release 0.17.0 or after July
             2027, whichever is later, the default will change to return a
             ``PartRegressPlotResult`` rather than a bare figure. Set
             ``result_object=True`` to opt in now, or
@@ -621,7 +621,7 @@ def plot_partregress(
     if result_object is None and not ret_coords:
         warnings.warn(
             "plot_partregress currently returns a bare figure when "
-            "ret_coords=False. In release 0.16 or after July 2027, "
+            "ret_coords=False. In release 0.17 or after July 2027, "
             "whichever is later, the default behavior will switch to "
             "always returning a PartRegressPlotResult NamedTuple, which "
             "also carries the coordinates. Set result_object=True to "

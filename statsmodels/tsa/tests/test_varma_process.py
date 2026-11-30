@@ -6,7 +6,7 @@ references anywhere else in the repository. These tests independently
 verify its stationarity/invertibility checks against textbook AR/MA root
 conditions rather than merely asserting the methods run.
 
-_Var is deprecated and will be removed after statsmodels 0.16. Until then
+_Var is deprecated and will be removed after statsmodels 0.17. Until then
 it is checked against statsmodels.tsa.api.VAR without a trend.
 
 varfilter is checked against explicit loops over its documented formula.

@@ -199,7 +199,7 @@ def _check_which(which, linear):
     if linear is not None:
         warnings.warn(
             "The linear keyword is deprecated and will be removed in "
-            "statsmodels 0.17.0. Use which='linear' instead of linear=True "
+            "statsmodels 0.18.0. Use which='linear' instead of linear=True "
             "and which='mean' instead of linear=False.",
             FutureWarning,
             stacklevel=3,
@@ -460,7 +460,7 @@ class _BayesMixedGLM(base.Model):
             frames above it, -1 an empty namespace, and a dict maps names to
             values.
 
-            .. versionadded:: 0.15.1
+            .. versionadded:: 0.16.0
         """
 
         ident = []
@@ -590,11 +590,11 @@ class _BayesMixedGLM(base.Model):
             If True, return the linear predictor without passing through the
             link function.
 
-            .. deprecated:: 0.15.1
+            .. deprecated:: 0.16.0
 
                 Use ``which="linear"`` instead of ``linear=True`` and
                 ``which="mean"`` instead of ``linear=False``. ``linear`` will
-                be removed in statsmodels 0.17.0.
+                be removed in statsmodels 0.18.0.
         which : {"mean", "linear"}, optional
             Statistic to predict. Default is "mean".
 
@@ -603,7 +603,7 @@ class _BayesMixedGLM(base.Model):
             - "linear" returns the linear predictor, ``exog @ params[:k_exog]``,
               without passing through the link function.
 
-            .. versionadded:: 0.15.1
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -1136,11 +1136,11 @@ class BayesMixedGLMResults:
             If True, returns the linear predictor, otherwise
             transform the linear predictor using the link function.
 
-            .. deprecated:: 0.15.1
+            .. deprecated:: 0.16.0
 
                 Use ``which="linear"`` instead of ``linear=True`` and
                 ``which="mean"`` instead of ``linear=False``. ``linear`` will
-                be removed in statsmodels 0.17.0.
+                be removed in statsmodels 0.18.0.
         which : {"mean", "linear"}, optional
             Statistic to predict. Default is "mean".
 
@@ -1149,7 +1149,7 @@ class BayesMixedGLMResults:
             - "linear" returns the linear predictor, ``exog @ params[:k_exog]``,
               without passing through the link function.
 
-            .. versionadded:: 0.15.1
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -1234,7 +1234,7 @@ class BinomialBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             frames above it, -1 an empty namespace, and a dict maps names to
             values.
 
-            .. versionadded:: 0.15.1
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -1411,7 +1411,7 @@ class PoissonBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             frames above it, -1 an empty namespace, and a dict maps names to
             values.
 
-            .. versionadded:: 0.15.1
+            .. versionadded:: 0.16.0
 
         Returns
         -------

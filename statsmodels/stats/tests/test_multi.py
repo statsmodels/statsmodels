@@ -12,7 +12,12 @@ are tested against R:multtest
     consistency only
 
 """
-from statsmodels.compat.scipy import SP_LT_112
+
+from statsmodels.compat.python import PYTHON_IMPL_WASM
+
+from fractions import Fraction
+from math import inf
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
@@ -243,7 +248,6 @@ class TestMultiTests1(CheckMultiTestsMixin):
         cls.res2 = res_multtest1
 
 
-@pytest.mark.skipif(SP_LT_112, reason="SciPy < 1.12 does not have isotonic_regression")
 def test_local_fdr_correction_reference():
     # res_multtest1[:, 8] holds reference lfdr values for pval0; this is the
     # only one of the res_multtest arrays with an lfdr reference column, the
@@ -252,7 +256,6 @@ def test_local_fdr_correction_reference():
     assert_almost_equal(lvals, np.sort(res_multtest1[:, 8]), 8)
 
 
-@pytest.mark.skipif(SP_LT_112, reason="SciPy < 1.12 does not have isotonic_regression")
 @pytest.mark.parametrize(
     "pvals, null_proportion, expected_fdr, expected_lfdr",
     [
@@ -765,3 +768,194 @@ def test_sidak_tiny_alpha(method, expected):
     assert_equal(reject, expected)
     assert_equal(reject, p_corrected <= alpha)
     assert_allclose(alpha_sidak, alpha / 3, rtol=1e-15, atol=0)
+
+
+def _fdr_gbs_fraction_oracle(pvals, alpha):
+    # Exact decimal inputs, with +infinity representing the ratio at p=1.
+    pairs = sorted((Fraction(str(p)), i) for i, p in enumerate(pvals))
+    ntests = len(pairs)
+    ratios = []
+    for ii, (p, _) in enumerate(pairs, 1):
+        ratio = inf if p == 1 else Fraction(ntests + 1 - ii, ii) * p / (1 - p)
+        ratios.append(ratio)
+
+    ratios_step_up = []
+    running_max = -inf
+    for ratio in ratios:
+        running_max = max(running_max, ratio)
+        ratios_step_up.append(running_max)
+
+    adjusted_sorted = []
+    running_min = inf
+    for ratio in reversed(ratios_step_up):
+        running_min = min(running_min, ratio)
+        adjusted_sorted.append(running_min)
+    adjusted_sorted.reverse()
+
+    adjusted = [None] * ntests
+    reject = np.zeros(ntests, dtype=bool)
+    for (_, original_index), ratio in zip(pairs, adjusted_sorted, strict=True):
+        capped = min(Fraction(1), ratio)
+        adjusted[original_index] = capped
+        reject[original_index] = capped <= Fraction(str(alpha))
+    return reject, adjusted
+
+
+def test_fdr_gbs_pvalue_one_exact():
+    pvals = [0.01, 0.2, 1.0]
+    expected = [Fraction(1, 33), Fraction(1, 4), Fraction(1)]
+    reject, _ = _fdr_gbs_fraction_oracle(pvals, alpha=0.05)
+
+    result = multipletests(pvals, method="fdr_gbs")
+    assert_equal(result[0], [True, False, False])
+    assert_equal(result[0], reject)
+    assert_allclose(result[1], [float(value) for value in expected], rtol=1e-15, atol=0)
+
+
+@pytest.mark.parametrize(
+    "pvals",
+    [
+        [0.0],
+        [1.0],
+        [1.0, 1.0, 1.0],
+        [0.001, 0.02, 0.5, 1.0],
+        [0.5, 0.01, 1.0, 0.0, 0.2],
+        [0.001, 0.02, 0.5, 0.9],
+    ],
+)
+def test_fdr_gbs_fraction_oracle(pvals):
+    alpha = 0.05
+    expected_reject, expected_adjusted = _fdr_gbs_fraction_oracle(pvals, alpha)
+    reject, adjusted, _, _ = multipletests(pvals, alpha=alpha, method="fdr_gbs")
+
+    assert_equal(reject, expected_reject)
+    assert_equal(reject, adjusted <= alpha)
+    assert_allclose(
+        adjusted, [float(value) for value in expected_adjusted], rtol=1e-15, atol=0
+    )
+
+
+def test_fdr_gbs_fraction_oracle_random():
+    rng = np.random.default_rng(20261129)
+    for _ in range(200):
+        ntests = int(rng.integers(0, 30))
+        pvals = rng.random(ntests)
+        if ntests and rng.random() < 0.5:
+            pvals[rng.integers(ntests)] = 1.0
+        expected_reject, expected_adjusted = _fdr_gbs_fraction_oracle(pvals, 0.05)
+        reject, adjusted, _, _ = multipletests(pvals, method="fdr_gbs")
+        assert_equal(reject, expected_reject)
+        assert_allclose(
+            adjusted,
+            [float(value) for value in expected_adjusted],
+            rtol=1e-14,
+            atol=0,
+        )
+
+
+@pytest.mark.parametrize(
+    "pvals, is_sorted, returnsorted, expected_adjusted, expected_reject",
+    [
+        (
+            [0.01, 0.2, 1.0],
+            True,
+            False,
+            [1 / 33, 1 / 4, 1.0],
+            [True, False, False],
+        ),
+        (
+            [1.0, 0.2, 0.01],
+            False,
+            False,
+            [1.0, 1 / 4, 1 / 33],
+            [False, False, True],
+        ),
+        (
+            [1.0, 0.2, 0.01],
+            False,
+            True,
+            [1 / 33, 1 / 4, 1.0],
+            [True, False, False],
+        ),
+        (
+            [0.01, 0.2, 1.0],
+            True,
+            True,
+            [1 / 33, 1 / 4, 1.0],
+            [True, False, False],
+        ),
+    ],
+)
+def test_fdr_gbs_ordering(
+    pvals, is_sorted, returnsorted, expected_adjusted, expected_reject
+):
+    reject, adjusted, _, _ = multipletests(
+        pvals, method="fdr_gbs", is_sorted=is_sorted, returnsorted=returnsorted
+    )
+    assert_equal(reject, expected_reject)
+    assert_allclose(adjusted, expected_adjusted, rtol=1e-15, atol=0)
+
+
+@pytest.mark.parametrize(
+    "alpha, expected_reject",
+    [
+        (0.01, [False, False, False]),
+        (0.03, [False, False, False]),
+        (0.031, [True, False, False]),
+        (0.05, [True, False, False]),
+        (0.25, [True, True, False]),
+        (0.9, [True, True, False]),
+    ],
+)
+def test_fdr_gbs_alpha_decisions(alpha, expected_reject):
+    reject, adjusted, _, _ = multipletests(
+        [0.01, 0.2, 1.0], alpha=alpha, method="fdr_gbs"
+    )
+    assert_equal(reject, expected_reject)
+    assert_equal(reject, adjusted <= alpha)
+
+
+def test_fdr_gbs_divide_as_error_preserves_results():
+    # Portable numerical regression: the valid p=1 limit must not raise even
+    # when the caller has requested floating-point divide errors.
+    with np.errstate(divide="raise"):
+        reject, adjusted, _, _ = multipletests([0.01, 0.2, 1.0], method="fdr_gbs")
+    assert_equal(reject, [True, False, False])
+    assert_allclose(adjusted, [1 / 33, 1 / 4, 1.0], rtol=1e-15, atol=0)
+
+
+def test_fdr_gbs_restores_other_error_settings():
+    # Only divide is ignored inside fdr_gbs; the caller's invalid setting and
+    # all other error settings must be restored when the statement finishes.
+    settings = np.geterr().copy()
+    with np.errstate(invalid="raise", over="raise", under="raise"):
+        multipletests([0.0, 1.0], method="fdr_gbs")
+        assert np.geterr()["invalid"] == "raise"
+        assert np.geterr()["over"] == "raise"
+        assert np.geterr()["under"] == "raise"
+    assert np.geterr() == settings
+
+
+@pytest.mark.skipif(
+    PYTHON_IMPL_WASM,
+    reason="Pyodide does not reliably expose NumPy floating-point warnings",
+)
+@pytest.mark.parametrize(
+    "pvals, expected_adjusted, expected_reject",
+    [
+        ([0.01, 0.2, 1.0], [1 / 33, 1 / 4, 1.0], [True, False, False]),
+        ([1.0], [1.0], [False]),
+        ([1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [False, False, False]),
+        (
+            [0.001, 0.02, 0.5, 1.0],
+            [4 / 999, 3 / 98, 2 / 3, 1.0],
+            [True, True, False, False],
+        ),
+    ],
+)
+def test_fdr_gbs_pvalue_one_no_warning(pvals, expected_adjusted, expected_reject):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        reject, adjusted, _, _ = multipletests(pvals, method="fdr_gbs")
+    assert_equal(reject, expected_reject)
+    assert_allclose(adjusted, expected_adjusted, rtol=1e-15, atol=0)

@@ -29,6 +29,7 @@ from statsmodels.tools.sm_exceptions import (
     MissingDataError,
     PrecisionWarning,
 )
+from statsmodels.tools.testing import warns_or_none
 from statsmodels.tools.tools import Bunch
 from statsmodels.tsa import holtwinters
 from statsmodels.tsa.exponential_smoothing.base import (
@@ -676,19 +677,19 @@ def test_simulate_keywords_warnings(austourists_model_fit):
     )
 
     # test anchor
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_0 = fit.simulate(4, anchor=-1, rng=0).values
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_1 = fit.simulate(4, anchor="2015-12-31", rng=0).values
     assert_almost_equal(sim_0, sim_1)
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_2 = fit.simulate(4, anchor="end", rng=0).values
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_3 = fit.simulate(4, anchor="2015-12-31", rng=0).values
     assert_almost_equal(sim_2, sim_3)
 
     # test seeding
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         res = fit.simulate(4, repetitions=10, rng=10).values
     res2 = fit.simulate(4, repetitions=10, rng=np.random.RandomState(10)).values
     assert np.all(res == res2)
@@ -1205,15 +1206,29 @@ def test_seasonal_order(method):
         seasonal_periods=12,
         initialization_method=method,
     )
+    # The series has no noise, so the likelihood has no maximum: it grows
+    # without bound as the residual variance goes to zero. On some CI runners
+    # (macOS) the residual variance is exactly 0, and the standardized
+    # forecast errors are 0 / 0.
+    zero_variance = warns_or_none(
+        RuntimeWarning, match="invalid value encountered in divide"
+    )
     if method == "estimated":
-        # The series has no noise, so the likelihood has no maximum: it grows
-        # without bound as the residual variance goes to zero. The start
-        # values already fit the series up to rounding, and the optimizer
-        # stops there without converging.
-        with pytest.warns(ConvergenceWarning, match="Maximum Likelihood"):
+        # The start values already fit the series up to rounding, and the
+        # optimizer stops there without converging.
+        with (
+            pytest.warns(ConvergenceWarning, match="Maximum Likelihood"),
+            zero_variance,
+        ):
             res = mod.fit()
     else:
-        res = mod.fit()
+        # Whether the optimizer reports convergence here depends on rounding:
+        # it does on some machines but not on most CI runners
+        with (
+            warns_or_none(ConvergenceWarning, match="Maximum Likelihood"),
+            zero_variance,
+        ):
+            res = mod.fit()
     assert_allclose(
         res.initial_seasonal + res.initial_level,
         seasonal,
@@ -2169,7 +2184,11 @@ def test_damped_forecast_variance(austourists, seasonal, phi):
     weights = paths[:, :-1] - paths[:, -1:]
     expected = (weights**2).sum(axis=1)
     pred = res.get_prediction(start=res.nobs, end=res.nobs + steps - 1)
-    assert_allclose(pred.var_pred_mean / res.mse, expected, rtol=1e-12)
+    relative = pred.var_pred_mean / res.mse
+    assert_allclose(relative, expected, rtol=1e-12)
+    if phi == 1.0:
+        name = "AAA" if seasonal else "AAN"
+        assert_allclose(relative, R_RELATIVE_FORECAST_VARIANCE[name], rtol=1e-12)
 
 
 def test_forecast_closed_form(setup_model):
@@ -2676,7 +2695,7 @@ def test_param_index_default_warns(austourists_model, method):
     assert len(found) == 1
     assert found[0].filename == __file__
     message = str(found[0].message)
-    assert "after statsmodels 0.17 is released" in message
+    assert "after statsmodels 0.18 is released" in message
     assert 'param_index="names"' in message
     assert 'param_index="integer"' in message
 
@@ -3282,7 +3301,7 @@ def test_ets_predict_dynamic_numpy_bool(dynamic, expected):
     # np.False_ equals 0, so it was taken as "dynamic from the start"
     rng = np.random.default_rng(20261126)
     y = pd.Series(10 + np.cumsum(rng.standard_normal(80)))
-    res = ETSModel(y, error="add", trend="add").fit(disp=False)
+    res = ETSModel(y, error="add", trend="add").fit(disp=False, param_index="integer")
     pred = res.predict(start=20, end=60, dynamic=dynamic)
     assert_allclose(pred, res.predict(start=20, end=60, dynamic=expected), rtol=1e-12)
     other = res.predict(start=20, end=60, dynamic=not expected)

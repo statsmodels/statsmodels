@@ -1,6 +1,10 @@
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
+from concurrent.futures.process import BrokenProcessPool
 from itertools import combinations
+import os
+import pickle
+import sys
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
@@ -8,6 +12,7 @@ import pandas as pd
 import pytest
 
 from statsmodels.datasets import elnino
+from statsmodels.graphics import functional
 from statsmodels.graphics.functional import (
     banddepth,
     fboxplot,
@@ -36,7 +41,7 @@ data = data.raw_data[:, 1:]
 @pytest.mark.matplotlib
 def test_hdr_basic(close_figures):
     try:
-        # Pool() forks, which warns when the process is threaded (platform dependent)
+        # The worker pool forks, which warns when the process is threaded (platform dependent)
         with warns_or_none(DeprecationWarning, match=r"This process \(pid=\d+\) is"):
             _, hdr = hdrboxplot(
                 data, labels=labels, rng=12345, kernel_rng=1234567
@@ -194,7 +199,7 @@ def test_hdr_basic(close_figures):
 @pytest.mark.matplotlib
 def test_hdr_basic_brute(close_figures):
     try:
-        # Pool() forks, which warns when the process is threaded (platform dependent)
+        # The worker pool forks, which warns when the process is threaded (platform dependent)
         with warns_or_none(DeprecationWarning, match=r"This process \(pid=\d+\) is"):
             _, hdr = hdrboxplot(
                 data, ncomp=2, labels=labels, use_brute=True, kernel_rng=1234567
@@ -231,7 +236,7 @@ def test_hdr_plot(close_figures):
     ax = fig.add_subplot(111)
 
     try:
-        # Pool() forks, which warns when the process is threaded (platform dependent)
+        # The worker pool forks, which warns when the process is threaded (platform dependent)
         with warns_or_none(DeprecationWarning, match=r"This process \(pid=\d+\) is"):
             hdrboxplot(
                 data,
@@ -260,7 +265,7 @@ def test_hdr_plot(close_figures):
 def test_hdr_alpha(close_figures):
     alpha = [0.7]
     try:
-        # Pool() forks, which warns when the process is threaded (platform dependent)
+        # The worker pool forks, which warns when the process is threaded (platform dependent)
         with warns_or_none(DeprecationWarning, match=r"This process \(pid=\d+\) is"):
             _, hdr = hdrboxplot(data, alpha=alpha, rng=12345, kernel_rng=1234567)
 
@@ -310,7 +315,7 @@ def test_hdr_alpha(close_figures):
 @pytest.mark.matplotlib
 def test_hdr_multiple_alpha(close_figures):
     try:
-        # Pool() forks, which warns when the process is threaded (platform dependent)
+        # The worker pool forks, which warns when the process is threaded (platform dependent)
         with warns_or_none(DeprecationWarning, match=r"This process \(pid=\d+\) is"):
             _, hdr = hdrboxplot(
                 data, alpha=[0.4, 0.92], rng=12345, kernel_rng=1234567
@@ -385,29 +390,28 @@ def test_hdr_multiple_alpha(close_figures):
 @pytest.mark.slow
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
-def test_hdr_alpha_repeated(close_figures):
-    alpha = [0.8]
+@pytest.mark.parametrize("make_alpha", [list, tuple, np.array])
+def test_hdr_alpha_reused(close_figures, make_alpha):
+    # A reused alpha must not collect the levels of an earlier call, here the
+    # threshold of the first call: the second call returns the extra quantiles
+    # of a call with a fresh alpha.
+    alpha = make_alpha([0.8])
+    kwargs = {"rng": 12345, "kernel_rng": 1234567}
     try:
-        # Pool() forks, which warns when the process is threaded (platform dependent)
+        # The worker pool forks, which warns when the process is threaded (platform dependent)
         with warns_or_none(DeprecationWarning, match=r"This process \(pid=\d+\) is"):
-            _, first = hdrboxplot(data, alpha=alpha, rng=12345, kernel_rng=1234567)
-        assert alpha == [0.8]
-
+            hdrboxplot(data, alpha=alpha, threshold=0.93, **kwargs)
         with warns_or_none(DeprecationWarning, match=r"This process \(pid=\d+\) is"):
-            _, second = hdrboxplot(data, alpha=alpha, rng=12345, kernel_rng=1234567)
-        assert alpha == [0.8]
-
-        for attr in (
-            "median",
-            "hdr_50",
-            "hdr_90",
-            "extra_quantiles",
-            "outliers",
-            "outliers_idx",
-        ):
-            assert_allclose(getattr(first, attr), getattr(second, attr))
+            _, reused = hdrboxplot(data, alpha=alpha, threshold=0.95, **kwargs)
+        with warns_or_none(DeprecationWarning, match=r"This process \(pid=\d+\) is"):
+            _, fresh = hdrboxplot(data, alpha=[0.8], threshold=0.95, **kwargs)
     except OSError:
         pytest.xfail("Multiprocess randomly crashes in Windows testing")
+
+    assert list(alpha) == [0.8]
+    assert np.shape(reused.extra_quantiles) == np.shape(fresh.extra_quantiles)
+    assert_allclose(reused.extra_quantiles, fresh.extra_quantiles)
+    assert_equal(reused.outliers_idx, fresh.outliers_idx)
 
 
 @pytest.mark.skipif(
@@ -419,7 +423,7 @@ def test_hdr_alpha_repeated(close_figures):
 def test_hdr_threshold(close_figures):
     alpha = [0.8]
     try:
-        # Pool() forks, which warns when the process is threaded (platform dependent)
+        # The worker pool forks, which warns when the process is threaded (platform dependent)
         with warns_or_none(DeprecationWarning, match=r"This process \(pid=\d+\) is"):
             _, hdr = hdrboxplot(
                 data, alpha=alpha, threshold=0.93, rng=12345, kernel_rng=1234567
@@ -440,7 +444,7 @@ def test_hdr_threshold(close_figures):
 @pytest.mark.matplotlib
 def test_hdr_bw(close_figures):
     try:
-        # Pool() forks, which warns when the process is threaded (platform dependent)
+        # The worker pool forks, which warns when the process is threaded (platform dependent)
         with warns_or_none(DeprecationWarning, match=r"This process \(pid=\d+\) is"):
             _, hdr = hdrboxplot(data, bw="cv_ml", rng=12345, kernel_rng=1234567)
 
@@ -471,7 +475,7 @@ def test_hdr_bw(close_figures):
 @pytest.mark.matplotlib
 def test_hdr_ncomp(close_figures):
     try:
-        # Pool() forks, which warns when the process is threaded (platform dependent)
+        # The worker pool forks, which warns when the process is threaded (platform dependent)
         with warns_or_none(DeprecationWarning, match=r"This process \(pid=\d+\) is"):
             _, hdr = hdrboxplot(data, ncomp=3, rng=12345, kernel_rng=1234567)
         median_t = [
@@ -664,3 +668,134 @@ def test_fboxplot_rainbowplot(close_figures):
     # rainbowplot test (re-uses depth variable)
     xdata = np.arange(data[0].size)
     _ = rainbowplot(data, xdata=xdata, depth=depth, cmap=plt.cm.rainbow)
+
+
+class _RecordingExecutor:
+    """Stand-in for ProcessPoolExecutor that records the number of workers."""
+
+    sizes = []
+
+    def __init__(self, max_workers=None):
+        type(self).sizes.append(max_workers)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def map(self, func, iterable, chunksize=1):
+        # Round trip each task through pickle, as a process pool does.
+        return (func(pickle.loads(pickle.dumps(task))) for task in iterable)
+
+
+def _exit_worker(args):
+    # Module level, so that a worker process can unpickle it.
+    os._exit(1)
+
+
+@pytest.mark.parametrize(
+    "physical, usable, expected",
+    [(4, 24, 4), (12, 24, 8), (16, 16, 8), (None, 6, 6), (12, 2, 2), (None, 1, 1)],
+)
+def test_hdr_default_jobs(monkeypatch, physical, usable, expected):
+    monkeypatch.setattr(functional, "_physical_cpu_count", lambda: physical)
+    monkeypatch.setattr(functional, "_usable_cpu_count", lambda: usable)
+    assert functional._default_hdr_jobs() == expected
+
+
+def test_hdr_physical_cpu_count_cpuinfo(monkeypatch, tmp_path):
+    # 2 sockets x 2 cores x 2 hyperthreads: 8 logical CPUs, 4 physical cores
+    blocks = []
+    for logical, (socket, core) in enumerate(
+        [(0, 0), (0, 1), (1, 0), (1, 1)] * 2
+    ):
+        blocks.append(
+            f"processor\t: {logical}\nphysical id\t: {socket}\n"
+            f"core id\t\t: {core}\nflags\t\t: fpu\n"
+        )
+    cpuinfo = "\n".join(blocks)
+    monkeypatch.setitem(sys.modules, "psutil", None)
+    path = tmp_path / "cpuinfo"
+    path.write_text(cpuinfo, encoding="ascii")
+    monkeypatch.setattr(functional, "_CPUINFO", path)
+    assert functional._physical_cpu_count() == 4
+
+
+def test_hdr_physical_cpu_count_unknown(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "psutil", None)
+    monkeypatch.setattr(functional, "_CPUINFO", tmp_path / "missing")
+    assert functional._physical_cpu_count() is None
+
+
+@pytest.mark.parametrize("n_jobs", [0, -1, 2.5, True, "2"])
+def test_hdr_n_jobs_invalid(n_jobs):
+    with pytest.raises((TypeError, ValueError)):
+        hdrboxplot(data, n_jobs=n_jobs)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "n_jobs, expected",
+    [(None, [3, 3]), (2, [2, 2]), (20, [4, 4]), (1, [])],
+)
+def test_hdr_pool_size(monkeypatch, close_figures, n_jobs, expected):
+    monkeypatch.setattr(functional, "_default_hdr_jobs", lambda: 3)
+    monkeypatch.setattr(_RecordingExecutor, "sizes", [])
+    monkeypatch.setattr(functional, "ProcessPoolExecutor", _RecordingExecutor)
+    # 4 curve points: never more than 4 worker processes
+    hdrboxplot(data[:, :4], rng=12345, kernel_rng=1234567, n_jobs=n_jobs)
+    # one pool per quantile band: hdr_90 and hdr_50
+    assert _RecordingExecutor.sizes == expected
+
+
+@pytest.mark.skipif(
+    PYTHON_IMPL_WASM, reason="Multiprocessing is not supported in WASM/Pyodide"
+)
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_hdr_dead_worker_raises(monkeypatch, close_figures):
+    # A worker that dies must raise, not hang (multiprocessing.Pool would
+    # replace the worker, lose its task and wait forever).
+    monkeypatch.setattr(functional, "_min_max_band", _exit_worker)
+    with warns_or_none(DeprecationWarning, match=r"This process \(pid=\d+\) is"):
+        with pytest.raises(BrokenProcessPool):
+            hdrboxplot(data[:, :4], rng=12345, kernel_rng=1234567, n_jobs=2)
+
+
+@pytest.mark.skipif(
+    PYTHON_IMPL_WASM, reason="Multiprocessing is not supported in WASM/Pyodide"
+)
+@pytest.mark.slow
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_hdr_results_do_not_depend_on_n_jobs(close_figures):
+    # 12 curve points spread over 2 and 3 workers. Tasks sent together in one
+    # chunk would share one unpickled copy of rng, and n_jobs=1 must give
+    # each task its own copy too.
+    results = {}
+    try:
+        for n_jobs in (1, 2, 3):
+            # The worker pool forks, which warns when the process is threaded
+            with warns_or_none(
+                DeprecationWarning, match=r"This process \(pid=\d+\) is"
+            ):
+                _, hdr = hdrboxplot(
+                    data,
+                    alpha=[0.7],
+                    rng=12345,
+                    kernel_rng=1234567,
+                    n_jobs=n_jobs,
+                )
+            results[n_jobs] = hdr
+    except OSError:
+        pytest.xfail("Multiprocess randomly crashes in Windows testing")
+    for n_jobs in (2, 3):
+        for attr in ("median", "hdr_50", "hdr_90", "extra_quantiles"):
+            assert_allclose(
+                np.asarray(getattr(results[n_jobs], attr)),
+                np.asarray(getattr(results[1], attr)),
+                rtol=0,
+                atol=0,
+            )

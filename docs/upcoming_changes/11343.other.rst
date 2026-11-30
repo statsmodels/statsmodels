@@ -1,0 +1,3 @@
+- ``month_plot`` and ``quarter_plot`` raise a ``ValueError`` for
+  dates whose frequency cannot be inferred; they raised an
+  ``AttributeError``. :pr:`11343`

@@ -378,7 +378,7 @@ def iqr(x1, x2, axis=0):
     integers. For other ``n``, for example 6 or 10, the results generally
     differ.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        Inputs that are broadcast, an ``x1`` of length 1 or a scalar ``x1``,
        and ``axis=None`` with ``x1`` and ``x2`` of different shapes, now use
@@ -416,7 +416,7 @@ def aic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or array_like of float
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -425,7 +425,7 @@ def aic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    aic : float
+    aic : float, ndarray or Series
         information criterion
 
     References
@@ -442,7 +442,7 @@ def aicc(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or array_like of float
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -451,13 +451,20 @@ def aicc(llf, nobs, df_modelwc):
 
     Returns
     -------
-    aicc : float
+    aicc : float, ndarray or Series
         information criterion
 
     Notes
     -----
     Returns +inf if the effective degrees of freedom, defined as
-    ``nobs - df_modelwc - 1.0``, is <= 0.
+    ``nobs - df_modelwc - 1.0``, is <= 0, with the type and shape of `llf`.
+
+    .. versionchanged:: 0.16.0
+
+       An ndarray or Series `llf` gives an ndarray or Series of +inf when
+       the effective degrees of freedom are <= 0. A float +inf was
+       returned. A nan `llf` gives nan, as when the degrees of freedom are
+       positive.
 
     References
     ----------
@@ -468,7 +475,8 @@ def aicc(llf, nobs, df_modelwc):
     if dof_eff > 0:
         return -2.0 * llf + 2.0 * df_modelwc * nobs / dof_eff
     else:
-        return np.inf
+        # the correction is +inf; adding it keeps the type and shape of llf
+        return -2.0 * llf + np.inf
 
 
 def bic(llf, nobs, df_modelwc):
@@ -477,7 +485,7 @@ def bic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or array_like of float
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -486,7 +494,7 @@ def bic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    bic : float
+    bic : float, ndarray or Series
         information criterion
 
     References
@@ -503,7 +511,7 @@ def hqic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or array_like of float
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -512,7 +520,7 @@ def hqic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    hqic : float
+    hqic : float, ndarray or Series
         information criterion
 
     References
@@ -532,7 +540,7 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -545,7 +553,7 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    aic : float
+    aic : float, ndarray or Series
         information criterion
 
     Notes
@@ -587,7 +595,7 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -600,7 +608,7 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    aicc : float
+    aicc : float, ndarray or Series
         information criterion
 
     Notes
@@ -625,7 +633,7 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -638,7 +646,7 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    bic : float
+    bic : float, ndarray or Series
         information criterion
 
     Notes
@@ -663,7 +671,7 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -676,7 +684,7 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    hqic : float
+    hqic : float, ndarray or Series
         information criterion
 
     Notes

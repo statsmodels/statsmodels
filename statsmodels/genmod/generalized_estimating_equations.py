@@ -321,7 +321,7 @@ _gee_fit_doc = """
         DeRouen, Kauermann and Carroll, Fay and Graubard, and Morel,
         Bokossa and Neerchal. See Notes.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
            Added "kauermann_carroll", "fay_graubard" and
            "morel_bokossa_neerchal".
 
@@ -355,7 +355,7 @@ _gee_fit_doc = """
         groups. A ``ValueError`` is raised if the number of groups is not
         larger than the number of parameters.
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -370,7 +370,7 @@ _gee_fit_doc = """
         variable, or if the covariance of the parameter estimates is not
         finite, so that the leverages cannot be computed.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
            The ``ValueError`` replaces a ``LinAlgError`` and, for some
            families, a meaningless covariance.
 
@@ -860,7 +860,7 @@ class GEE(GLM):
             frames above ``from_formula``. -1 is an empty namespace, and a
             dict maps names to values.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                An integer counts stack frames as in other models. Before, it
                referred to one frame lower: 2 was the calling namespace.
@@ -2093,6 +2093,12 @@ class GEE(GLM):
         When using the QIC for models with unknown scale parameter, use a
         common estimate of the scale parameter for all models being compared.
 
+        .. versionchanged:: 0.16.0
+
+           The penalty of the QIC uses the model-based information under
+           independence, which includes the inverse of the variance function
+           of the family.  It was only correct for the Gaussian family.
+
         References
         ----------
         .. [Pan2001] W. Pan (2001).  Akaike's information criterion in generalized
@@ -2103,13 +2109,14 @@ class GEE(GLM):
 
         means = []
         omega = 0.0
-        # omega^-1 is the model-based covariance assuming independence
+        # omega^-1 is the model-based covariance assuming independence,
+        # omega = D' V^-1 D with V = scale * diag(varfunc(mean))
 
         for i in range(self.num_group):
             expval, lpr = self.cached_means[i]
             means.append(expval)
             dmat = self.mean_deriv(self.exog_li[i], lpr)
-            omega += np.dot(dmat.T, dmat) / scale
+            omega += np.dot(dmat.T, dmat / varfunc(expval)[:, None]) / scale
 
         means = np.concatenate(means)
 
@@ -2507,11 +2514,21 @@ class GEEResults(GLMResults):
             ("Time:", None),
         ]
 
-        # The skew of the residuals
-        skew1 = stats.skew(self.resid)
-        kurt1 = stats.kurtosis(self.resid)
-        skew2 = stats.skew(self.centered_resid)
-        kurt2 = stats.kurtosis(self.centered_resid)
+        # The skew and kurtosis of the residuals, kept for a summary after
+        # remove_data(), which deletes the residuals
+        def _resid_moments():
+            resid = self.resid
+            centered = self.centered_resid
+            return (
+                stats.skew(resid),
+                stats.kurtosis(resid),
+                stats.skew(centered),
+                stats.kurtosis(centered),
+            )
+
+        skew1, kurt1, skew2, kurt2 = self._summary_cache(
+            "resid_moments", _resid_moments
+        )
 
         diagn_left = [
             ("Skew:", [f"{skew1:12.4f}"]),
@@ -2566,7 +2583,7 @@ class GEEResults(GLMResults):
         """
         Get marginal effects of the fitted model
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            P-values and confidence intervals follow ``use_t`` of the results.
 

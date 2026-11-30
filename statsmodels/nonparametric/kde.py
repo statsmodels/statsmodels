@@ -421,12 +421,12 @@ def kdensity(
 
         .. deprecated:: 0.15.0
 
-            When ``retgrid=False``, in release 0.16.0 or after July 2027,
+            When ``retgrid=False``, in release 0.17.0 or after July 2027,
             whichever is later, the default will change to return a
             ``KDEResult`` rather than a ``(density, bw)`` tuple. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
-            current return type. ``KDEResult`` will be mandatory in 0.17
+            current return type. ``KDEResult`` will be mandatory in 0.18
             or after July 2028, whichever is later.
 
     Returns
@@ -521,7 +521,7 @@ def kdensity(
     if result_object is None and not retgrid:
         warnings.warn(
             "kdensity currently returns a plain (density, bw) tuple when "
-            "retgrid=False. In release 0.16 or after July 2027, whichever "
+            "retgrid=False. In release 0.17 or after July 2027, whichever "
             "is later, the default behavior will switch to always "
             "returning a KDEResult NamedTuple, which also carries the "
             "grid. Set result_object=True to switch now, or "
@@ -613,12 +613,12 @@ def kdensityfft(
 
         .. deprecated:: 0.15.0
 
-            When ``retgrid=False``, in release 0.16.0 or after July 2027,
+            When ``retgrid=False``, in release 0.17.0 or after July 2027,
             whichever is later, the default will change to return a
             ``KDEResult`` rather than a ``(density, bw)`` tuple. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
-            current return type. ``KDEResult`` will be mandatory in 0.17
+            current return type. ``KDEResult`` will be mandatory in 0.18
             or after July 2028, whichever is later.
 
     Returns
@@ -731,7 +731,7 @@ def kdensityfft(
     if result_object is None and not retgrid:
         warnings.warn(
             "kdensityfft currently returns a plain (density, bw) tuple "
-            "when retgrid=False. In release 0.16 or after July 2027, "
+            "when retgrid=False. In release 0.17 or after July 2027, "
             "whichever is later, the default behavior will switch to "
             "always returning a KDEResult NamedTuple, which also carries "
             "the grid. Set result_object=True to switch now, or "

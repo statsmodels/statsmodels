@@ -25,7 +25,7 @@ def test_removed_class_raises(cls):
     assert "statsmodels.tsa.statespace.sarimax.SARIMAX" in message
     assert (
         "statsmodels.tsa.arima_model module will be removed after "
-        "statsmodels 0.16 is released" in message
+        "statsmodels 0.17 is released" in message
     )
 
 

@@ -97,6 +97,11 @@ def iqr(a, c=GAUSSIAN_IQR, axis=0):
     -------
     float or ndarray
         The normalized interquartile range.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       Singleton dimensions that are not reduced are preserved.
     """
     a = array_like(a, "a", mindim=None)
     c = float_like(c, "c")
@@ -109,7 +114,7 @@ def iqr(a, c=GAUSSIAN_IQR, axis=0):
         if not c > 0:
             raise ValueError(f"c must be positive, got {c}")
         quantiles = np.quantile(a, [0.25, 0.75], axis=axis)
-        return np.squeeze(np.diff(quantiles, axis=0) / c)
+        return np.squeeze(np.diff(quantiles, axis=0) / c, axis=0)
 
 
 def _qn_finite(a, c):

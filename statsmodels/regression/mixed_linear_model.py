@@ -1035,7 +1035,7 @@ class MixedLM(base.LikelihoodModel):
             stack frames above ``from_formula``. -1 is an empty namespace,
             and a dict maps names to values.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                An integer counts stack frames as in other models. Before, it
                referred to one frame lower for ``formula`` (2 was the
@@ -1946,7 +1946,7 @@ class MixedLM(base.LikelihoodModel):
         the returned score is not the derivative at a Cholesky factor of
         `cov_re`.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            If `use_sqrt` is True, the score is the derivative at the packed
            vector with the signs of its entries. The signs of the diagonal
@@ -2956,12 +2956,32 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         standard errors may not give meaningful confidence intervals
         or p-values if used in the usual way.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The standard errors were off by about a factor of the square
            root of `scale` and did not include the uncertainty of `scale`.
         """
-        return np.sqrt(np.diag(self._cov_vparams))
+        cov_vparams = getattr(self, "_cov_vparams", None)
+        if cov_vparams is None:
+            cov_vparams = self._cov_vparams = self._cov_vparams_from_model()
+        return np.sqrt(np.diag(cov_vparams))
+
+    def _cov_vparams_from_model(self):
+        """
+        Return the covariance of the variance parameters for old results
+
+        Results pickled by statsmodels 0.15.0 or earlier do not have it. It is
+        computed as in fit, from the Hessian at the estimates, which needs the
+        model's exog. After remove_data it is not available and is NaN.
+        """
+        model = self.model
+        k_fe = model.k_fe
+        k_vparams = len(self.params) - k_fe
+        if model.exog is None:
+            return np.full((k_vparams, k_vparams), np.nan)
+        _, _, scale_grad = model._hessian(self.params_object)
+        pcov = self.normalized_cov_params * self.scale
+        return model._cov_vparams(pcov, self.params[k_fe:], self.scale, scale_grad)
 
     def _expand_re_names(self, group_ix):
         names = list(self.model.data.exog_re_names)
@@ -3075,14 +3095,18 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
     # parameters.
     def t_test(self, r_matrix, use_t=None):
         """
-        Compute a t-test for a each linear hypothesis of the form Rb = q
+        Compute a t-test for each linear hypothesis of the form Rb = q
 
         Parameters
         ----------
-        r_matrix : ndarray
-            If an array is given, a p x k 2d array or length k 1d
-            array specifying the linear restrictions. It is assumed
-            that the linear combination is equal to zero.
+        r_matrix : ndarray, str or list of str
+            A two-dimensional restriction matrix with one column per fixed
+            effect, tested against zero, or linear restrictions on named
+            fixed effects given as a comma-separated string or a list of
+            strings.
+
+            .. versionchanged:: 0.16.0
+               Accept string expressions for fixed-effect restrictions.
         use_t : bool, optional
             If use_t is None, then the default of the model is used.
             If use_t is True, then the p-values are based on the t
@@ -3098,14 +3122,22 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             in `summary()`.
 
         """
+        q_matrix = None
+        if isinstance(r_matrix, (str, list)):
+            constraints = FormulaManager().get_linear_constraints(
+                r_matrix, self.model.exog_names
+            )
+            r_matrix = constraints.constraint_matrix
+            q_matrix = constraints.constraint_values
+
         if r_matrix.shape[1] != self.k_fe:
             raise ValueError(f"r_matrix for t-test should have {self.k_fe:d} columns")
 
         d = self.k_re2 + self.k_vc
         z0 = np.zeros((r_matrix.shape[0], d))
         r_matrix = np.concatenate((r_matrix, z0), axis=1)
-        tst_rslt = super().t_test(r_matrix, use_t=use_t)
-        return tst_rslt
+        constraints = r_matrix if q_matrix is None else (r_matrix, q_matrix)
+        return super().t_test(constraints, use_t=use_t)
 
     def summary(self, yname=None, xname_fe=None, xname_re=None, title=None, alpha=0.05):
         """

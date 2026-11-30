@@ -16,20 +16,25 @@ merged."
   are accepted only when the performance gain over pure Python is significant.
 - Build backend is `meson-python`; the package is normally developed via an
   **editable install** so pure-Python edits are picked up immediately.
-- Target Python: `py310`+ (see `[tool.ruff] target-version` /
+- Target Python: `py311`+ (see `[tool.ruff] target-version` /
   `[tool.black] target-version` in `pyproject.toml`).
 - Upstream repo is `statsmodels/statsmodels`; when linking issues/PRs in
   commit messages or docs, link that repo, not a personal fork.
 - Ensure features taken from upstream packages, `numpy`, `scipy`, `pandas`, etc.,
-  are compatible with the minimum versions in `pyproject.toml` and `requirements.txt`.
+  are compatible with the minimum versions in `pyproject.toml`.
 
 ## Environment setup
 
 ```bash
-python -m pip install -r requirements.txt
-python -m pip install -r requirements-dev.txt
-python -m pip install -e . --no-build-isolation
+python -m pip install --group dev
+python -m pip install --no-build-isolation -e .
 ```
+
+The development dependencies are the dependency groups in
+`[dependency-groups]` of `pyproject.toml`: `build`, `test`, `lint`, `doc`,
+and `dev`, which includes `build`, `test` and `lint`. `--group` needs pip
+25.1 or later. The runtime dependencies come from `[project] dependencies`
+when statsmodels itself is installed.
 
 Using an editable install mean changes in both Python and Cython are live
 immediately; Cython extensions are rebuilt automatically on import
@@ -37,7 +42,7 @@ if the source `.pyx` file is newer than the compiled `.so` or `.dll` file.
 
 ## Code style & linting
 
-- Formatting: `ruff` (line-length 88, `py310` target, isort-equivalent import sorting via
+- Formatting: `ruff` (line-length 88, `py311` target, isort-equivalent import sorting via
   `[tool.ruff.lint.isort]`). Import sections: `future`, `compat`,
   `standard-library`, `third-party`, `first-party`, `local-folder` — with
   `statsmodels.compat` treated as its own `compat` section.
@@ -64,7 +69,7 @@ if the source `.pyx` file is newer than the compiled `.so` or `.dll` file.
   3. Noted in a release-note fragment in `docs/upcoming_changes/` (see
      "Release notes and version directives" below). The fragments are
      collected into the unreleased release notes file under
-     `docs/source/release/` (currently `version0.15.1.rst`) at release time.
+     `docs/source/release/` (currently `version0.16.0.rst`) at release time.
 - If it's a substantial new feature, an example notebook is strongly encouraged.
   (see the "Add an example" step in `CONTRIBUTING.md`).
 
@@ -184,10 +189,27 @@ in review. Check before submitting:
 
 ### Inputs and edge cases
 
-- Public array arguments accept `array_like` (lists, pandas objects): coerce
-  and validate with `statsmodels.tools.validation` (`array_like`,
-  `float_like`, `int_like`, ...), and do not test a value that may be an array
-  with `if x == 0`.
+- Validate every argument of a public function or method fully before it is
+  used: its type, its dimensions or shape, and its allowed values. Always
+  prefer the helpers in `statsmodels.tools.validation` to hand-written checks
+  (`isinstance`, `np.asarray`, `int(x)`, `if x not in (...)`), and use them
+  consistently wherever an argument needs checking, so that the same kind of
+  argument accepts the same values and raises the same error throughout the
+  package:
+  - `array_like` for arrays, with the `ndim`, `shape` and `dtype` the code
+    needs. Public array arguments accept `array_like` (lists, pandas
+    objects); do not test a value that may be an array with `if x == 0`.
+  - `int_like` (or `required_int_like`), `float_like`, `bool_like`,
+    `string_like` (with `options` for a fixed set of strings) and `dict_like`
+    for other arguments.
+  - `is_int_like`, `is_float_like` and `is_bool_like` to test a value without
+    converting it, for example to tell an int from a sequence of ints. Do not
+    use `isinstance(x, int)`, which accepts `True` and rejects NumPy integers.
+  - `strict=True` for positions, indices and keys, where `3.0` is a mistake,
+    and the default for counts and sizes.
+  - Check each element of a sequence argument, not only the container.
+  - Input that gave a correct result and would now raise needs a
+    `FutureWarning` first, as with any deprecation.
 - For the degenerate input that a change touches (empty, constant, NaN,
   rank-deficient design), raise a clear error or return NaN by a documented
   rule, and test it. Do not return a plausible number silently. Silence a

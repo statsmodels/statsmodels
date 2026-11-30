@@ -71,7 +71,7 @@ def add_trend(x, trend="c", prepend=False, has_constant="skip"):
         'trend' and 'trend_squared'.  A Series is only returned when
         ``trend='n'`` and x is a Series, since no columns are added.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            With ``trend='n'``, a list or a tuple is returned as an ndarray,
            as with the other trends. A list was returned as a list, and a
@@ -172,7 +172,8 @@ def add_trend(x, trend="c", prepend=False, has_constant="skip"):
     order = 1 if prepend else -1
     if is_pandas:
         trendarr = pd.DataFrame(trendarr, index=x.index, columns=columns)
-        x = [trendarr, x]
+        # Concatenating an empty frame is deprecated in pandas
+        x = [trendarr, x] if trendarr.shape[1] else [x]
         x = pd.concat(x[::order], axis=1)
     else:
         x = [trendarr, x]
@@ -195,7 +196,7 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
         a column (e.g., a string) when `x` is a pandas DataFrame. If it's a
         1d array `col` can be None.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A 0-d integer array is a column index, as an int is. It raised a
            TypeError or was looked up as a label. A bool is a label, so it
@@ -821,9 +822,9 @@ def unintegrate_levels(x, d):
     """
     Returns the successive differences needed to unintegrate the series
 
-    .. deprecated:: 0.15.1
+    .. deprecated:: 0.16.0
         ``unintegrate_levels`` has no callers in statsmodels. It will be
-        removed after statsmodels 0.17 is released.
+        removed after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -845,7 +846,7 @@ def unintegrate_levels(x, d):
     warnings.warn(
         "statsmodels.tsa.tsatools.unintegrate_levels is deprecated and is not "
         "exported from any public statsmodels API; it has no callers in "
-        "statsmodels. It will be removed after statsmodels 0.17 is released. "
+        "statsmodels. It will be removed after statsmodels 0.18 is released. "
         "If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
@@ -860,9 +861,9 @@ def unintegrate(x, levels):
     """
     After taking n-differences of a series, return the original series
 
-    .. deprecated:: 0.15.1
+    .. deprecated:: 0.16.0
         ``unintegrate`` has no callers in statsmodels. It will be removed
-        after statsmodels 0.17 is released.
+        after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -890,7 +891,7 @@ def unintegrate(x, levels):
     warnings.warn(
         "statsmodels.tsa.tsatools.unintegrate is deprecated and is not "
         "exported from any public statsmodels API; it has no callers in "
-        "statsmodels. It will be removed after statsmodels 0.17 is released. "
+        "statsmodels. It will be removed after statsmodels 0.18 is released. "
         "If you rely on this function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,

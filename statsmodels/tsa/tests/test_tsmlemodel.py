@@ -1,7 +1,7 @@
 """
 Tests for the deprecated statsmodels.tsa.mlemodel.TSMLEModel
 
-TSMLEModel will be removed after statsmodels 0.16. It is a base class, so
+TSMLEModel will be removed after statsmodels 0.17. It is a base class, so
 it is tested through a conditional Gaussian AR(1) subclass whose maximum
 likelihood estimates have a closed form: OLS of y_t on (1, y_{t-1}) for the
 mean parameters and RSS / (nobs - 1) for the variance.
@@ -125,14 +125,8 @@ def test_fit_forwards_maxiter_and_tol(endog, closed_form):
     assert_allclose(res.mle_settings["tol"], 1e-10, rtol=1e-12)
 
 
-@pytest.mark.filterwarnings("error:Keyword arguments have been passed:FutureWarning")
-@pytest.mark.xfail(
-    strict=True,
-    raises=FutureWarning,
-    reason="TSMLEModel.fit always passes tol to the optimizer, and only "
-    'method="newton" accepts it',
-)
 def test_fit_other_optimizer(endog, closed_form):
+    # tol is only passed to method="newton", the only optimizer that uses it
     params, _, _ = closed_form
     res = make(GaussianAR1Analytic, endog).fit(method="nm")
     # Nelder-Mead stops at an absolute xtol of 1e-4, which TSMLEModel.fit

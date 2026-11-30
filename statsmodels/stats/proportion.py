@@ -670,7 +670,7 @@ def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="n
     A possible application is the number of replications in bootstrap
     samples.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        Values of ``alpha``, ``half_length`` and ``proportion`` that are out of
        range or nan raise a ``ValueError``. Previously the function returned
@@ -957,7 +957,7 @@ def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided")
     ``'smaller'`` and ``0`` for ``'larger'``, broadcast to the shape of the
     result.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
         ``value``, ``nobs`` and ``alpha`` can be array_like. Invalid
         arguments raise a ``ValueError``.
@@ -968,7 +968,7 @@ def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided")
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated={"2s": "two-sided"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if not np.all(np.greater_equal(value, 0) & np.less_equal(value, 1)):
         raise ValueError(f"value must be in the range [0, 1], got {value}")
@@ -1042,7 +1042,7 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated={"2s": "two-sided", "l": "larger", "s": "smaller"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
 
     if not np.all(np.greater_equal(prop, 0) & np.less_equal(prop, 1)):
@@ -1102,7 +1102,7 @@ def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
     empty, for example if the equivalence region is narrow relative to the
     sample size. In this case the power is zero.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
         The power is zero if the rejection region is empty. Previously a
         negative value was returned.
@@ -1643,7 +1643,7 @@ def proportions_chisquare_pairscontrol(
         options=("two-sided",),
         lower=False,
         deprecated={"2s": "two-sided"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if value is not None:
         raise NotImplementedError
@@ -3056,7 +3056,7 @@ def samplesize_proportions_2indep_onetail(
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated={"2s": "two-sided"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")

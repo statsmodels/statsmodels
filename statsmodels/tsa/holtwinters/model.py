@@ -169,7 +169,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         :meth:`fix_params` to fix some initial values and estimate the other
         parameters.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            An array of length ``seasonal_periods - 1`` is completed with the
            value that makes the average effect zero: minus the sum of the
@@ -177,7 +177,7 @@ class ExponentialSmoothing(TimeSeriesModel):
            minus their sum, so that the mean is 1, for a multiplicative one.
            It raised before. With ``seasonal_periods=2``, a single value is
            still used for both seasons, with a FutureWarning; after
-           statsmodels 0.17 it will be completed too.
+           statsmodels 0.18 it will be completed too.
     use_boxcox : {True, False, 'log', float}, optional
         Should the Box-Cox transform be applied to the data first? If True,
         lambda is estimated by maximum likelihood. If 'log' then apply the
@@ -185,7 +185,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         transform. An int is used as a bool: 0 applies no transform and any
         other int estimates lambda. Pass a float, such as 1.0, to fix lambda.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            With an int `use_boxcox`, the initial values are computed from
            the same transform as the fit. They were computed with the int as
@@ -211,7 +211,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         checking is done. If 'drop', any observations with nans are dropped.
         If 'raise', an error is raised. Default is 'none'.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            With 'drop', the initial values, the Box-Cox transformation, the
            parameter estimates and ``simulate`` use the data with the nans
@@ -396,7 +396,7 @@ class ExponentialSmoothing(TimeSeriesModel):
             "initial_trend" and "initial_seasonal.<j>" for
             j=0,...,m-1, where m is `seasonal_periods`, can be fixed too.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A fit with a fixed ``initial_seasonal.<j>`` no longer changes
                the initial values stored on the model. It previously did,
@@ -409,15 +409,15 @@ class ExponentialSmoothing(TimeSeriesModel):
 
         Notes
         -----
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A fit with ``optimized=False`` uses fixed ``initial_seasonal.<j>``
            values. It previously ignored them.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            The key ``"initial_seasonal"`` is deprecated and will raise a
-           KeyError after statsmodels 0.17 is released. Optimized fits ignore
+           KeyError after statsmodels 0.18 is released. Optimized fits ignore
            it. Use ``"initial_seasonal.<j>"`` to fix the initial seasonal
            values.
 
@@ -459,7 +459,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         if "initial_seasonal" in values:
             warnings.warn(
                 'The key "initial_seasonal" is deprecated and will raise a '
-                "KeyError after statsmodels 0.17 is released. It is ignored "
+                "KeyError after statsmodels 0.18 is released. It is ignored "
                 "when the parameters are optimized. Use "
                 '"initial_seasonal.<j>" for j=0,...,m-1, where m is '
                 "seasonal_periods, to fix the initial seasonal values.",
@@ -554,7 +554,7 @@ class ExponentialSmoothing(TimeSeriesModel):
                 warnings.warn(
                     "initial_seasonal has one value and seasonal_periods is "
                     "2, so the value is used for both seasons. After "
-                    "statsmodels 0.17, the second value will be computed to "
+                    "statsmodels 0.18, the second value will be computed to "
                     "make the average effect zero, as for longer seasons. "
                     "Pass both values to keep the current result.",
                     FutureWarning,
@@ -1056,7 +1056,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         optimized : bool, optional
             Estimate model parameters by maximizing the log-likelihood.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                If False, a ValueError is raised unless `smoothing_level`, and
                `smoothing_trend`, `smoothing_seasonal` and `damping_trend` if

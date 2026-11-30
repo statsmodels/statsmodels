@@ -38,14 +38,14 @@ def check_random_state(seed=None, deprecated=False, warn=True):
     `scipy.stats.qmc.QMCEngine` requires SciPy >=1.7. It also means that the
     generator only has the method ``random``.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        An integer seed is checked with
        :func:`~statsmodels.tools.validation.is_int_like` (``strict=True``).
        Any other scalar that ``int`` converts, such as a float (``2.5`` was
        the seed 2), a string such as ``"3"`` or a bool, is deprecated: it
        gives the same generator as before with a ``FutureWarning`` and will
-       raise a ``TypeError`` in statsmodels 0.17.
+       raise a ``TypeError`` in statsmodels 0.18.
     """
     if hasattr(stats, "qmc") and isinstance(seed, stats.qmc.QMCEngine):
         return seed
@@ -66,7 +66,7 @@ def check_random_state(seed=None, deprecated=False, warn=True):
                 raise TypeError(msg) from None
             warnings.warn(
                 f"Passing seed of type {type(seed).__name__} is deprecated and "
-                f"will raise a TypeError in statsmodels 0.17. Pass seed={legacy} "
+                f"will raise a TypeError in statsmodels 0.18. Pass seed={legacy} "
                 "as an int instead.",
                 FutureWarning,
                 stacklevel=2,
@@ -79,7 +79,7 @@ def check_random_state(seed=None, deprecated=False, warn=True):
         if deprecated:
             if warn:
                 warnings.warn(
-                    "After statsmodels 0.15 is released, passing an integer when "
+                    "After statsmodels 0.16 is released, passing an integer when "
                     "creating a random number generator will pass the value to "
                     "np.random.default_rng, rather than the current behavior of passing "
                     "it to np.random.RandomState. To continue using RandomState, directly "

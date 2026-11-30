@@ -265,7 +265,7 @@ class GLMGamResults(GLMResults):
             different transform that produces the same names, for example
             its own ``center(x1)``, is accepted silently.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A design matrix created from the fitted model's design info is
                no longer passed through the formula a second time.
@@ -352,7 +352,7 @@ class GLMGamResults(GLMResults):
             transform that produces the same names, for example its own
             ``center(x1)``, is accepted silently.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                Without exog, the stored offset and exposure are now used.
                A design matrix created from the fitted model's design info is
@@ -761,6 +761,30 @@ class GLMGam(PenalizedMixin, GLM):
             # we want alpha to be a list
             alpha = list(alpha)
         return alpha
+
+    def fit_constrained(self, constraints, start_params=None, **fit_kwds):
+        """Constrained fitting is unavailable for GLMGam.
+
+        Parameters
+        ----------
+        constraints : str, list of str or tuple
+            Linear equality constraints as accepted by GLM.
+        start_params : array_like, optional
+            Starting values in the original parameter space.
+        **fit_kwds
+            Options for the constrained fit.
+
+        Raises
+        ------
+        NotImplementedError
+            Always raised, including with zero smoothing weights. The
+            inherited GLM method cannot reconstruct the GAM with a
+            transformed design or transform the spline penalty.
+
+        .. versionchanged:: 0.16.0
+           Raise a descriptive error when constrained fitting is requested.
+        """
+        raise NotImplementedError("fit_constrained is not supported for GLMGam")
 
     def fit(
         self,
@@ -1263,6 +1287,30 @@ class LogitGam(PenalizedMixin, Logit):
         penal = MultivariateGamPenalty(smoother, alpha=alpha)
 
         super().__init__(endog, smoother.basis, *args, penal=penal, **kwargs)
+
+    def fit_constrained(self, constraints, start_params=None, **fit_kwds):
+        """Constrained fitting is unavailable for LogitGam.
+
+        Parameters
+        ----------
+        constraints : str, list of str or tuple
+            Linear equality constraints as accepted by Logit.
+        start_params : array_like, optional
+            Starting values in the original parameter space.
+        **fit_kwds
+            Options for the constrained fit.
+
+        Raises
+        ------
+        NotImplementedError
+            Always raised, including with zero smoothing weights. The
+            inherited Logit method cannot reconstruct the GAM with a
+            transformed design or transform the spline penalty.
+
+        .. versionchanged:: 0.16.0
+           Raise a descriptive error when constrained fitting is requested.
+        """
+        raise NotImplementedError("fit_constrained is not supported for LogitGam")
 
 
 def penalized_wls(endog, exog, penalty_matrix, weights):

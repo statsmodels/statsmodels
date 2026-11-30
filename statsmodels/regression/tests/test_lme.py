@@ -18,6 +18,7 @@ import pytest
 from scipy import sparse
 
 from statsmodels.base import _penalties as penalties
+from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib.summary2 import Summary
 from statsmodels.regression.linear_model import OLS
 from statsmodels.regression.mixed_linear_model import (
@@ -29,6 +30,7 @@ from statsmodels.regression.mixed_linear_model import (
 )
 import statsmodels.tools.numdiff as nd
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, SingularMatrixWarning
+from statsmodels.tools.testing import warns_or_none
 
 from .results import lme_r_results, mixedlm_optimum_r_results
 
@@ -831,6 +833,16 @@ class TestMixedLMSummaryRegularized(TestMixedLMSummary):
         exog = df[["x0", "x1", "x2"]].values
         groups = df["pid"].values
         cls.res = MixedLM(endog, exog, groups=groups).fit_regularized()
+        # The variance of the variance estimate of this small regularized fit
+        # is negative, so bse_re (cached for the summaries) is NaN with a
+        # RuntimeWarning, which Pyodide may not emit
+        with warns_or_none(RuntimeWarning, match="invalid value encountered in sqrt"):
+            cls.bse_re = cls.res.bse_re
+
+    def test_bse_re_negative_variance(self):
+        # A NaN standard error, not a number, for the negative variance
+        assert np.diag(self.res._cov_vparams)[0] < 0
+        assert np.isnan(self.bse_re).all()
 
 
 # ------------------------------------------------------------------
@@ -2473,3 +2485,64 @@ def test_fit_reaches_lme4_reml_optimum(seed):
     assert_allclose(res.cov_re.iloc[0, 0], ref_cov_re, rtol=1e-3, atol=1e-4)
     assert_allclose(res.scale, ref_scale, rtol=1e-4)
     assert_allclose(res.fe_params, ref_fe_params, rtol=1e-4)
+
+
+def test_mixedlm_t_test_string():
+    rng = np.random.default_rng(2900)
+    groups = np.repeat(np.arange(20), 8)
+    x = rng.normal(size=len(groups))
+    y = 1 + 2 * x + rng.normal(size=20)[groups] + rng.normal(size=len(groups))
+    exog = pd.DataFrame({"intercept": np.ones(len(groups)), "x": x})
+    res = MixedLM(y, exog, groups).fit()
+
+    contrast = res.t_test("x - intercept = 0.5", use_t=False)
+    weights = np.array([-1.0, 1.0])
+    effect = weights @ np.asarray(res.fe_params)
+    variance = weights @ np.asarray(res.cov_params())[:2, :2] @ weights
+    assert_allclose(contrast.effect, [effect], rtol=1e-12)
+    assert_allclose(contrast.sd, np.sqrt(variance), rtol=1e-12)
+    assert_allclose(contrast.tvalue, (effect - 0.5) / np.sqrt(variance), rtol=1e-12)
+
+
+def test_mixedlm_t_test_multiple_named_restrictions():
+    rng = np.random.default_rng(2901)
+    group = np.repeat(np.arange(24), 12)
+    batch = np.repeat(np.arange(72), 4)
+    x = rng.normal(size=group.size)
+    y = (
+        1 + 2 * x + rng.normal(size=24)[group]
+        + rng.normal(size=72)[batch] + rng.normal(size=group.size)
+    )
+    data = pd.DataFrame({"y": y, "x": x, "group": group, "batch": batch})
+    res = MixedLM.from_formula(
+        "y ~ x", data, groups="group", re_formula="1",
+        vc_formula={"batch": "0 + C(batch)"},
+    ).fit()
+    assert res.k_vc == 1
+    assert res.converged
+
+    weights = np.array([[0.0, 1.0], [-1.0, 1.0]])
+    null = np.array([0.0, 0.5])
+    effect = weights @ np.asarray(res.fe_params)
+    covariance = np.asarray(res.cov_params())[:res.k_fe, :res.k_fe]
+    sd = np.sqrt(np.diag(weights @ covariance @ weights.T))
+
+    for restrictions in ("x = 0, x - Intercept = 0.5", ["x = 0", "x - Intercept = 0.5"]):
+        contrast = res.t_test(restrictions, use_t=True)
+        assert_allclose(contrast.effect, effect, rtol=1e-12)
+        assert_allclose(contrast.sd, sd, rtol=1e-12)
+        assert_allclose(contrast.tvalue, (effect - null) / sd, rtol=1e-12)
+
+    numeric = res.t_test(weights, use_t=True)
+    assert_allclose(numeric.effect, effect, rtol=1e-12)
+    assert_allclose(numeric.sd, sd, rtol=1e-12)
+    assert_allclose(numeric.tvalue, effect / sd, rtol=1e-12)
+
+    if FormulaManager().engine == "patsy":
+        from patsy import PatsyError
+
+        error = PatsyError
+    else:
+        error = KeyError
+    with pytest.raises(error, match="missing_coef"):
+        res.t_test("x = 0, missing_coef = 0")

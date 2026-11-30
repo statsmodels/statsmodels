@@ -1,7 +1,6 @@
 """tests for some time series analysis functions"""
 
 from statsmodels.compat.pandas import (
-    PD_LT_2_2_0,
     QUARTER_END,
     YEAR_END,
     assert_frame_equal,
@@ -610,10 +609,9 @@ class TestLagmat:
         assert array.shape == expected_shape
 
 
-ANNUAL = "A" if PD_LT_2_2_0 else YEAR_END
 freqs = [
     YEAR_END,
-    f"{ANNUAL}-MAR",
+    f"{YEAR_END}-MAR",
     QUARTER_END,
     "QS",
     "QS-APR",
@@ -638,10 +636,10 @@ def test_freq_to_period(freq_expected):
     assert_equal(tools.freq_to_period(to_offset(freq)), expected)
 
 
-BUSINESS_MONTH_END = "BM" if PD_LT_2_2_0 else "BME"
-BUSINESS_QUARTER_END = "BQ" if PD_LT_2_2_0 else "BQE"
-BUSINESS_YEAR_END = "BA" if PD_LT_2_2_0 else "BYE"
-CUSTOM_BUSINESS_MONTH_END = "CBM" if PD_LT_2_2_0 else "CBME"
+BUSINESS_MONTH_END = "BME"
+BUSINESS_QUARTER_END = "BQE"
+BUSINESS_YEAR_END = "BYE"
+CUSTOM_BUSINESS_MONTH_END = "CBME"
 
 business_freqs = [
     BUSINESS_MONTH_END,
@@ -1121,6 +1119,18 @@ class TestAddTrend:
         ):
             add_trend_to = pd.DataFrame([self.t, self.c]).T
             tools.add_trend(x=add_trend_to, trend="ct", has_constant="raise")
+
+    # pandas 2.2 and 2.3 warn when an empty frame is concatenated
+    @pytest.mark.filterwarnings("error:The behavior of array concatenation")
+    @pytest.mark.parametrize("prepend", [True, False])
+    @pytest.mark.parametrize("name", [None, "x"])
+    def test_skip_only_constant_pandas(self, name, prepend):
+        s = pd.Series(self.c, name=name)
+        res = tools.add_trend(s, trend="c", prepend=prepend, has_constant="skip")
+        assert_frame_equal(res, s.to_frame(0 if name is None else name))
+        df = pd.DataFrame({"a": self.c, "b": self.t})
+        res = tools.add_trend(df, trend="c", prepend=prepend, has_constant="skip")
+        assert_frame_equal(res, df)
 
     def test_dataframe_duplicate(self):
         df = pd.DataFrame(self.arr_2d, columns=["const", "trend"])

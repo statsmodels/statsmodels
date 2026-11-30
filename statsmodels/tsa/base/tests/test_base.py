@@ -1,5 +1,3 @@
-from statsmodels.compat.pandas import PD_LT_2_2_0
-
 from datetime import datetime
 
 import numpy as np
@@ -15,7 +13,7 @@ from statsmodels.tsa.base.tsa_model import (
     TimeSeriesResultsWrapper,
 )
 
-YE_APR = "A-APR" if PD_LT_2_2_0 else "YE-APR"
+YE_APR = "YE-APR"
 
 
 def test_pandas_nodates_index():

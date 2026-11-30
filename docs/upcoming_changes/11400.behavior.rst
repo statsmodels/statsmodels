@@ -1,0 +1,1 @@
+- ``robust.scale.iqr`` now preserves singleton dimensions that are not reduced. :pr:`11400`

@@ -29,12 +29,24 @@ def _check_component(component, n_components):
     if np.any(component < 0):
         warnings.warn(
             "Negative values in component select eigenvalues from the end. They "
-            "are deprecated and will raise a ValueError after statsmodels 0.17 "
+            "are deprecated and will raise a ValueError after statsmodels 0.18 "
             "is released.",
             FutureWarning,
             stacklevel=4,
         )
     return component
+
+
+def _check_sz_replications(repl, n_values, name):
+    # The covariance of repl simulated vectors of length n_values has rank
+    # repl - 1 at most. For repl < n_values it has a repeated zero eigenvalue,
+    # whose eigenvectors are not determined.
+    if repl < n_values:
+        raise ValueError(
+            f"repl must be at least {name} = {n_values}: the eigenvectors of the "
+            "covariance matrix of the simulated responses are not determined for "
+            "fewer replications."
+        )
 
 
 class BaseIRAnalysis:
@@ -173,7 +185,7 @@ class BaseIRAnalysis:
             ``Line2D`` property raises an ``AttributeError``. Does not affect
             error bands or horizontal reference lines.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                ``plot_params`` was ignored before.
         figsize : tuple of float, optional
@@ -182,7 +194,7 @@ class BaseIRAnalysis:
             Plot standard impulse response error bands. The default is
             True.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                Any false value, such as ``numpy.False_``, turns the error
                bands off. Only ``False`` did.
@@ -361,7 +373,7 @@ class BaseIRAnalysis:
             ``Line2D`` property raises an ``AttributeError``. Does not affect
             error bands or horizontal reference lines.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                ``plot_params`` was ignored before.
         figsize : tuple of float, optional
@@ -681,7 +693,7 @@ class IRAnalysis(BaseIRAnalysis):
             eigenvalue is used for each element. The eigenvalues are in the
             order returned by :func:`scipy.linalg.eig`, which is not sorted.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                Each value must be between 0 and periods - 1. A valid
                component could be rejected and a value of periods or more
@@ -768,7 +780,25 @@ class IRAnalysis(BaseIRAnalysis):
         svar : bool, optional
             Use structural IRFs. The default is False.
         repl : int, optional
-            Number of MC replications. The default is 1000.
+            Number of MC replications. The default is 1000. It must be at
+            least `periods`, the length of the simulated responses after the
+            impact period (see Notes): with fewer replications, their
+            covariance matrix has a repeated zero eigenvalue, whose
+            eigenvectors are not determined. If ``round(signif / 2 * repl)``
+            is 0, the lower band uses the smallest of the `repl` values (see
+            Notes). For ``signif=0.05`` this is the case for 20 or fewer
+            replications, and the band is then the range of the values.
+
+            .. versionchanged:: 0.16.0
+
+               The lower band of so few replications used the largest of
+               the values, so that for ``signif=0.05`` the band had zero
+               width.
+
+               A `repl` below `periods` raises a ``ValueError``. The band
+               used elements of the eigenvectors of the repeated zero
+               eigenvalue, which are not determined, and complex ones were
+               cast to real numbers with a ``ComplexWarning``.
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
@@ -796,7 +826,7 @@ class IRAnalysis(BaseIRAnalysis):
             eigenvalue is used for each element. The eigenvalues are in the
             order returned by :func:`scipy.linalg.eig`, which is not sorted.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                Each value must be between 0 and periods - 1. A valid
                component could be rejected and a value of periods or more
@@ -819,7 +849,7 @@ class IRAnalysis(BaseIRAnalysis):
         of ``W``, not the ``k``-th eigenvector (its ``k``-th column),
         multiplies each simulated response elementwise,
         ``g = W[k, :] * c``. In each period, ``lower`` and ``upper`` are the
-        point estimate plus the ``round(signif / 2 * repl)``-th and the
+        point estimate plus the ``max(round(signif / 2 * repl), 1)``-th and the
         ``round((1 - signif / 2) * repl)``-th smallest of the `repl` values
         of ``g``; in period 0 both equal the point estimate.
 
@@ -837,6 +867,7 @@ class IRAnalysis(BaseIRAnalysis):
         Sims, Christopher A., and Tao Zha. 1999. "Error Bands for Impulse
         Response". Econometrica 67: 1113-1155.
         """
+        _check_sz_replications(repl, self.periods, "periods")
         model = self.model
         periods = self.periods
         irfs = self._choose_irfs(orth, svar)
@@ -861,7 +892,12 @@ class IRAnalysis(BaseIRAnalysis):
                     gamma[p, 1:, i, j] = W[i, j, k[i, j], :] * irf_resim[p, 1:, i, j]
 
         gamma_sort = np.sort(gamma, axis=0)  # sort to get quantiles
-        indx = round(signif / 2 * repl) - 1, round((1 - signif / 2) * repl) - 1
+        # With few replications, round(signif / 2 * repl) is 0 and the lower
+        # band is the smallest value (-1 would select the largest)
+        indx = (
+            max(round(signif / 2 * repl) - 1, 0),
+            round((1 - signif / 2) * repl) - 1,
+        )
 
         lower = np.copy(irfs)
         upper = np.copy(irfs)
@@ -894,7 +930,25 @@ class IRAnalysis(BaseIRAnalysis):
         svar : bool, optional
             Use structural IRFs. The default is False.
         repl : int, optional
-            Number of MC replications. The default is 1000.
+            Number of MC replications. The default is 1000. It must be at
+            least ``neqs * periods``, the length of the stacked responses
+            (see Notes): with fewer replications, their covariance matrix
+            has a repeated zero eigenvalue, whose eigenvectors are not
+            determined. If ``round(signif / 2 * repl)`` is 0, the lower band
+            uses the smallest of the `repl` values (see Notes). For
+            ``signif=0.05`` this is the case for 20 or fewer replications,
+            and the band is then the range of the values.
+
+            .. versionchanged:: 0.16.0
+
+               The lower band of so few replications used the largest of
+               the values, so that for ``signif=0.05`` the band had zero
+               width.
+
+               A `repl` below ``neqs * periods`` raises a ``ValueError``.
+               The band used elements of the eigenvectors of the repeated
+               zero eigenvalue, which are not determined, and complex ones
+               were cast to real numbers with a ``ComplexWarning``.
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
@@ -921,7 +975,7 @@ class IRAnalysis(BaseIRAnalysis):
             component. If None, the column of the largest eigenvalue is
             used for each element.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                Each value must be between 0 and neqs * periods - 1. Values
                of neqs * periods or more were not checked. Negative values
@@ -952,7 +1006,7 @@ class IRAnalysis(BaseIRAnalysis):
         variable i elementwise,
         ``g = W[k, i * periods:(i + 1) * periods] * c``. In each period,
         ``lower`` and ``upper`` are the point estimate plus the
-        ``round(signif / 2 * repl)``-th and the
+        ``max(round(signif / 2 * repl), 1)``-th and the
         ``round((1 - signif / 2) * repl)``-th smallest of the `repl` values
         of ``g``; in period 0 both equal the point estimate. As for
         ``err_band_sz2``, the simulated responses are not centered and are
@@ -964,6 +1018,7 @@ class IRAnalysis(BaseIRAnalysis):
         Sims, Christopher A., and Tao Zha. 1999. "Error Bands for Impulse
         Response". Econometrica 67: 1113-1155.
         """
+        _check_sz_replications(repl, self.neqs * self.periods, "neqs * periods")
 
         model = self.model
         periods = self.periods
@@ -1011,7 +1066,12 @@ class IRAnalysis(BaseIRAnalysis):
                         )
 
         gamma_sort = np.sort(gamma, axis=0)  # sort to get quantiles
-        indx = round(signif / 2 * repl) - 1, round((1 - signif / 2) * repl) - 1
+        # With few replications, round(signif / 2 * repl) is 0 and the lower
+        # band is the smallest value (-1 would select the largest)
+        indx = (
+            max(round(signif / 2 * repl) - 1, 0),
+            round((1 - signif / 2) * repl) - 1,
+        )
 
         lower = np.copy(irfs)
         upper = np.copy(irfs)
@@ -1231,6 +1291,12 @@ class IRAnalysis(BaseIRAnalysis):
         orth : bool, optional
             Compute orthogonalized impulse responses. The default is False.
 
+            .. versionchanged:: 0.16.0
+
+               The term from the estimate of sigma_u is divided by the
+               number of observations, as in `cum_effect_cov`. It was
+               not, so the orthogonalized covariance was too large.
+
         Returns
         -------
         ndarray
@@ -1245,7 +1311,8 @@ class IRAnalysis(BaseIRAnalysis):
             Binf = np.dot(np.kron(self.P.T, np.eye(self.neqs)), Finfty)
             Binfbar = np.dot(np.kron(Ik, lre), self.H)
 
-            return Binf @ self.cov_a @ Binf.T + Binfbar @ self.cov_sig @ Binfbar.T
+            bpiece = (Binfbar @ self.cov_sig @ Binfbar.T) / self.T
+            return Binf @ self.cov_a @ Binf.T + bpiece
         else:
             return Finfty @ self.cov_a @ Finfty.T
 
