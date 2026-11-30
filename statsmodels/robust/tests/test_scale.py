@@ -194,6 +194,70 @@ class TestIqrAxes:
         m = scale.iqr(self.X, axis=-1)
         assert_equal(m.shape, (40, 10))
 
+    @pytest.mark.parametrize(
+        "values, axis, expected",
+        [
+            # A singleton non-reduced dimension must be preserved.
+            # Columns [0, 2, 4] and [1, 3, 5] have Q1 [1, 2], Q3 [3, 4].
+            (np.arange(6.0).reshape(3, 1, 2), 0, [[2.0, 2.0]]),
+            (np.arange(6.0).reshape(3, 1, 2), -3, [[2.0, 2.0]]),
+            # Row [0, 2, 4] has Q1 [1, 2], Q3 [3, 4].
+            (np.arange(6.0).reshape(1, 3, 2), 1, [[2.0, 2.0]]),
+            (np.arange(6.0).reshape(1, 3, 2), -2, [[2.0, 2.0]]),
+            # Rows [0, 1, 2] and [4, 5, 6] have Q1 [0.5, 4.5],
+            # Q3 [1.5, 5.5].
+            (np.array([[[0, 1, 2]], [[4, 5, 6]]]), -1, [[1.0], [1.0]]),
+            (np.array([[[0, 1, 2]], [[4, 5, 6]]]), 2, [[1.0], [1.0]]),
+            # Only the reduced singleton dimension is removed.
+            # Each column of [0; 4; 8] has Q1 = Q3.
+            (np.arange(3.0).reshape(1, 3), 0, [0.0, 0.0, 0.0]),
+            (np.arange(3.0).reshape(1, 3), -2, [0.0, 0.0, 0.0]),
+            # Columns [0, 4, 8] and [2, 8, 32] have Q1 [2, 5],
+            # Q3 [6, 20].
+            ([[0, 2], [4, 8], [8, 32]], 0, [4.0, 15.0]),
+            ([[0, 2], [4, 8], [8, 32]], -2, [4.0, 15.0]),
+            # Rows [0, 2], [4, 8], [8, 32] have Q1 [0.5, 5, 14],
+            # Q3 [1.5, 7, 26].
+            ([[0, 2], [4, 8], [8, 32]], 1, [1.0, 2.0, 12.0]),
+            ([[0, 2], [4, 8], [8, 32]], -1, [1.0, 2.0, 12.0]),
+            # Along axis 0, paired values differ by 12: Q3 - Q1 = 6.
+            (np.arange(24.0).reshape(2, 3, 4), 0, np.full((3, 4), 6.0)),
+            (np.arange(24.0).reshape(2, 3, 4), -3, np.full((3, 4), 6.0)),
+            # Along axis 1, triplets differ by 4: Q3 - Q1 = 4.
+            (np.arange(24.0).reshape(2, 3, 4), 1, np.full((2, 4), 4.0)),
+            (np.arange(24.0).reshape(2, 3, 4), -2, np.full((2, 4), 4.0)),
+            # Along axis 2, quartets differ by 1: Q3 - Q1 = 1.5.
+            (np.arange(24.0).reshape(2, 3, 4), 2, np.full((2, 3), 1.5)),
+            (np.arange(24.0).reshape(2, 3, 4), -1, np.full((2, 3), 1.5)),
+            # All values 0 through 23: Q1 = 5.75 and Q3 = 17.25.
+            (np.arange(24.0).reshape(2, 3, 4), None, 11.5),
+        ],
+    )
+    def test_hand_calculated_axes(self, values, axis, expected):
+        result = scale.iqr(values, c=1, axis=axis)
+        assert_equal(result.shape, np.shape(expected))
+        assert_allclose(result, expected, rtol=1e-14)
+
+    @pytest.mark.parametrize("axis", [None, 0, -1])
+    def test_scalar_shape_contract(self, axis):
+        # [0, 1, 2, 3, 4, 5] has Q1 = 1.25 and Q3 = 3.75.
+        result = scale.iqr(np.arange(6.0), c=1, axis=axis)
+        assert_equal(result.shape, ())
+        assert_equal(np.ndim(result), 0)
+        assert_allclose(result, 2.5, rtol=1e-14)
+
+    @pytest.mark.parametrize("axis", [None, 0, -1])
+    def test_empty_returns_scalar_nan(self, axis):
+        # Preserve the existing early return for empty input.
+        result = scale.iqr(np.empty((0, 3)), axis=axis)
+        assert_equal(np.shape(result), ())
+        assert np.isnan(result)
+
+    @pytest.mark.parametrize("c", [0, -1, np.nan])
+    def test_invalid_normalization(self, c):
+        with pytest.raises(ValueError, match="c must be positive"):
+            scale.iqr(np.arange(6.0), c=c)
+
 
 class TestQn:
     @classmethod
