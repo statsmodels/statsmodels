@@ -25,15 +25,6 @@ class EmptyContextManager:
         return getattr(self._obj, name)
 
 
-def _open(fname, mode, encoding):
-    if fname.endswith(".gz"):
-        import gzip
-
-        return gzip.open(fname, mode, encoding=encoding)
-    else:
-        return Path(fname).open(mode, encoding=encoding)
-
-
 def get_file_obj(fname, mode="r", encoding=None):
     """
     Light wrapper to handle strings, path objects and let files (anything
