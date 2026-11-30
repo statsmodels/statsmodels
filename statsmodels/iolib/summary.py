@@ -782,8 +782,11 @@ def summary_params_2dflat(result, endog_names=None, exog_names=None, alpha=0.05,
 
     res = result
     params = res.params
+    if params.ndim != 2:
+        raise ValueError("params has to be 2d, one column for each equation")
+    n_equ = params.shape[1]
     if endog_names is None:
-        endog_names = [f"endog_{i:d}" for i in range(1, params.shape[-1] + 1)]
+        endog_names = [f"endog_{i:d}" for i in range(1, n_equ + 1)]
     else:
         endog_names = array_like(
             endog_names, "endog_names", dtype=None, ndim=1
@@ -793,14 +796,8 @@ def summary_params_2dflat(result, endog_names=None, exog_names=None, alpha=0.05,
     alpha = float_like(alpha, "alpha")
     use_t = bool_like(use_t, "use_t")
     keep_headers = bool_like(keep_headers, "keep_headers")
-    if params.ndim == 2:  # we've got multiple equations
-        n_equ = params.shape[1]
-        if len(endog_names) != params.shape[1]:
-            raise ValueError("endog_names has wrong length")
-    else:
-        if len(endog_names) != len(params):
-            raise ValueError("endog_names has wrong length")
-        n_equ = 1
+    if len(endog_names) != n_equ:
+        raise ValueError("endog_names has wrong length")
 
     # VAR does not have conf_int
     # params = res.params.T # this is a convention for multi-eq models

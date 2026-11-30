@@ -696,9 +696,13 @@ def test_summary_params_2dflat_flag_not_bool(mnl_res, name):
         summary_params_2dflat(mnl_res, **kwargs)
 
 
-def test_summary_params_2dflat_wrong_names_length_1d(ols_res):
-    with pytest.raises(ValueError, match="endog_names has wrong length"):
-        summary_params_2dflat(ols_res, endog_names=["a", "b"])
+@pytest.mark.parametrize("endog_names", [["a", "b"], ["a", "b", "c"], None])
+def test_summary_params_2dflat_1d_params(ols_res, endog_names):
+    # 1-d params (three parameters) are not equations in columns, whatever the
+    # number of names; the length check and the loop over the equations
+    # raised IndexError or TypeError for them
+    with pytest.raises(ValueError, match="params has to be 2d"):
+        summary_params_2dflat(ols_res, endog_names=endog_names)
 
 
 def _stub_tables():
