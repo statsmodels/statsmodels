@@ -961,8 +961,9 @@ class Cell:
         if isinstance(data, Cell):
             # might have passed a Cell instance
             self.data = data.data
-            self._datatype = data.datatype
-            self._fmt = data._fmt
+            # a cell without a row and a datatype has no datatype to copy
+            self._datatype = data.datatype if data.row is not None else data._datatype
+            self._fmt = dict(data._fmt)
         else:
             self.data = data
             self._datatype = datatype
