@@ -275,6 +275,15 @@ def test_summary_top_left_only(ols_res, top_items):
     assert len(text.splitlines()) == 9
 
 
+def test_summary_top_gright_none(ols_res, top_items):
+    # no gright is the same as an empty gright, one table
+    kwargs = {"title": "Top", "gleft": top_items, "yname": "outcome"}
+    text = str(summary_top(ols_res, **kwargs))
+    assert text == str(summary_top(ols_res, gright=[], **kwargs))
+    assert len(text.splitlines()) == 9
+    _check_top_items(text, ols_res, "outcome")
+
+
 def test_summary_top_two_tables(ols_res, fixed_time):
     gleft = [("Model:", None), ("Dependent Variable:", None)]
     gright = [("Date:", None), ("Time:", None), ("Number of Obs:", None)]

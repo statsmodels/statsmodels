@@ -321,7 +321,8 @@ def summary_top(results, title=None, gleft=None, gright=None, yname=None, xname=
         Elements for the left table, tuples are (name, value) pairs. If
         None, a default table is created.
     gright : list of tuple, optional
-        Elements for the right table, tuples are (name, value) pairs.
+        Elements for the right table, tuples are (name, value) pairs. If None
+        or empty, there is no right table.
     yname : str, optional
         Name for the endogenous variable, default is "y".
     xname : list of str, optional
@@ -338,6 +339,8 @@ def summary_top(results, title=None, gleft=None, gright=None, yname=None, xname=
     """
     # change of names ?
     gen_left, gen_right = gleft, gright
+    if gen_right is None:
+        gen_right = []
 
     # time and names are always included
     time_now = time.localtime()
