@@ -624,6 +624,13 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
         See :class:`ScaleTrimmedResult` for a description of the
         attributes.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       If ``nobs * alpha < 1``, no observation is trimmed and the scale is
+       that of the full sample. The trimmed sample used to be empty and the
+       scale 0.
+
     Examples
     --------
     for normal distribution
@@ -667,8 +674,9 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
 
     cut_idx = np.floor(nobs * alpha).astype(int)
     sl = [slice(None, None, None)] * x.ndim
-    sl[axis] = slice(cut_idx, -cut_idx)
-    # x_trimmed = x[cut_idx:-cut_idx]
+    # the stop is nobs - cut_idx, not -cut_idx, which is 0 if nothing is cut
+    sl[axis] = slice(cut_idx, nobs - cut_idx)
+    # x_trimmed = x[cut_idx:nobs - cut_idx]
     # cut in axis
     x_trimmed = x[tuple(sl)]
 
