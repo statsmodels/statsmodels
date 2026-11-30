@@ -44,7 +44,8 @@ def get_file_obj(fname, mode="r", encoding=None):
     Parameters
     ----------
     fname : str, path object or file-like object
-        File to open / forward
+        File to open / forward. Any object with an ``open`` method is opened
+        by calling it with ``mode`` and ``encoding``.
     mode : str, optional
         Argument passed to the 'open' or 'gzip.open' function
     encoding : str, optional
@@ -55,7 +56,8 @@ def get_file_obj(fname, mode="r", encoding=None):
     file-like object
         A file-like object that is always a context-manager. If the `fname`
         was already a file-like object, the returned context manager *will
-        not close the file*.
+        not close the file*. Otherwise, the file that was opened is closed
+        when the context manager exits.
     """
 
     if _is_string_like(fname):
