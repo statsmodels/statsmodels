@@ -90,6 +90,19 @@ from pathlib import Path
 from statsmodels.tools.validation import is_int_like
 
 
+def _has_items(seq):
+    """
+    Test whether a sequence of headers or stubs is not empty
+
+    The truth value of an array or a pandas object is ambiguous, so the length
+    is used when there is one. An iterator has no length and is not empty.
+    """
+    try:
+        return len(seq) > 0
+    except TypeError:
+        return bool(seq)
+
+
 def csv2st(csvfile, headers=False, stubs=False, title=None):
     """
     Return SimpleTable instance, created from the data in a CSV file
@@ -267,9 +280,9 @@ class SimpleTable(list):
         -----
         A header row does not receive a stub.
         """
-        if headers:
+        if _has_items(headers):
             self.insert_header_row(0, headers, dec_below="header_dec_below")
-        if stubs:
+        if _has_items(stubs):
             self.insert_stubs(0, stubs)
 
     def insert(self, idx, row, datatype=None):
