@@ -5,9 +5,12 @@ import datetime as dt
 from functools import reduce
 import re
 import textwrap
+import warnings
 
 import numpy as np
 import pandas as pd
+
+from statsmodels.tools.validation import array_like, bool_like, float_like
 
 from .table import SimpleTable
 from .tableformatting import fmt_latex, fmt_txt
@@ -422,11 +425,20 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
     yname : str, optional
         Not used. Kept for compatibility with
         statsmodels.iolib.summary.summary_params.
-    xname : list of str, optional
+    xname : array_like of str, optional
         optional names for the exogenous variables, default is the names
-        of the parameters of the model
+        of the parameters of the model. An empty xname is the same as None.
+
+        .. versionchanged:: 0.16.0
+
+           An ndarray or an Index is accepted, as well as a list.
     alpha : float, optional
-        significance level for the confidence intervals
+        significance level for the confidence intervals, in (0, 1)
+
+        .. versionchanged:: 0.16.0
+
+           An alpha outside (0, 1) is deprecated and will raise a
+           ValueError after statsmodels 0.18 is released.
     use_t : bool, optional
         indicator whether the p-values are based on the Student-t
         distribution (if True) or on the normal distribution (if False)
@@ -441,6 +453,17 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
         DataFrame with the coefficient, standard error, test statistic,
         p-value and confidence interval columns.
     """
+
+    alpha = float_like(alpha, "alpha")
+    use_t = bool_like(use_t, "use_t")
+    if not 0 < alpha < 1:
+        warnings.warn(
+            f"alpha must be in the interval (0, 1), got {alpha}. This will "
+            "raise a ValueError after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
+    xname = array_like(xname, "xname", dtype=None, ndim=1, optional=True)
 
     if isinstance(results, tuple):
         results, params, bse, tvalues, pvalues, conf_int = results
@@ -462,7 +485,7 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
         data.columns = ["Coef.", "Std.Err.", "z", "P>|z|",
                         "[" + str(alpha / 2), str(1 - alpha / 2) + "]"]
 
-    if not xname:
+    if xname is None or xname.shape[0] == 0:
         try:
             data.index = results.model.data.param_names
         except AttributeError:
