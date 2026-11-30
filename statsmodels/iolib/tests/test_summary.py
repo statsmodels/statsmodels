@@ -3,6 +3,7 @@
 import re
 import time
 from types import SimpleNamespace
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -399,6 +400,91 @@ def test_summary_params_options(ols_res, use_t):
             f"{conf_int[i, 0]:.3f}",
             f"{conf_int[i, 1]:.3f}",
         ]
+
+
+def _warns_unused(name, func):
+    return pytest.warns(
+        FutureWarning,
+        match=rf"The argument {name} of {func} has no effect.*after statsmodels 0\.18",
+    )
+
+
+@pytest.mark.parametrize("xname", [None, ["a", "b", "c"], ["a"]])
+def test_summary_top_xname_deprecated(ols_res, xname):
+    kwargs = {"title": "T", "gleft": [("Model:", None)], "gright": []}
+    expected = str(summary_top(ols_res, **kwargs))
+    with _warns_unused("xname", "summary_top") as rec:
+        table = summary_top(ols_res, xname=xname, **kwargs)
+    # the warning points at the caller, and the table does not change
+    assert rec[0].filename == __file__
+    assert str(table) == expected
+
+
+def test_summary_top_without_xname(ols_res):
+    # no warning without xname, and a results instance without params works
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        summary_top(ols_res, title="T", gleft=[("Model:", None)], gright=[])
+        res = SimpleNamespace(model=SimpleNamespace())
+        text = str(summary_top(res, title="T", gleft=[("Dep. Variable:", None)]))
+    assert _row(text, "Dep.")[2:] == ["y"]
+
+
+@pytest.mark.parametrize("yname", [None, "zz"])
+def test_summary_params_yname_deprecated(ols_res, yname):
+    expected = str(summary_params(ols_res))
+    with _warns_unused("yname", "summary_params") as rec:
+        table = summary_params(ols_res, yname=yname)
+    assert rec[0].filename == __file__
+    assert str(table) == expected
+
+
+@pytest.mark.parametrize("yname", [None, "zz"])
+def test_summary_params_frame_yname_deprecated(ols_res, yname):
+    expected = summary_params_frame(ols_res)
+    with _warns_unused("yname", "summary_params_frame") as rec:
+        frame = summary_params_frame(ols_res, yname=yname)
+    assert rec[0].filename == __file__
+    pd.testing.assert_frame_equal(frame, expected)
+
+
+@pytest.mark.parametrize("xname", [None, ["a", "b", "c"], ["q"]])
+def test_summary_add_table_2cols_xname_deprecated(ols_res, xname):
+    kwargs = {"title": "T", "gleft": [("Model:", None)], "gright": []}
+    expected = Summary()
+    expected.add_table_2cols(ols_res, **kwargs)
+    smry = Summary()
+    with _warns_unused("xname", "Summary.add_table_2cols") as rec:
+        smry.add_table_2cols(ols_res, xname=xname, **kwargs)
+    assert rec[0].filename == __file__
+    assert smry.as_text() == expected.as_text()
+
+
+def test_summary_tuple_results_none_and_names():
+    # the callers that pass (None, params, ...) and the names of the parameters
+    params = np.array([1.5, -0.25])
+    tup = (None, params, np.array([0.5, 0.125]), np.array([3.0, -2.0]),
+           np.array([0.01, 0.2]), np.array([[0.5, 2.5], [-0.5, 0.0]]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        table = summary_params(tup, xname=["a", "b"])
+        frame = summary_params_frame(tup, xname=["a", "b"])
+    assert _row(table, "a")[:3] == ["a", "1.5000", "0.500"]
+    assert list(frame.index) == ["a", "b"]
+
+
+def test_summary_params_2dflat_and_add_table_params_do_not_warn(mnl_res, ols_res):
+    # the iolib callers do not pass the deprecated arguments
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        summary_params_2dflat(
+            mnl_res, endog_names=["a", "b"], exog_names=["c", "u", "v"]
+        )
+        smry = Summary()
+        smry.add_table_params(ols_res, yname="zz", xname=["a", "b", "c"])
+        smry.add_table_params(mnl_res, yname=["a", "b"], xname=["c", "u", "v"])
+        smry.add_table_2cols(ols_res, title="T", gleft=[("Model:", None)],
+                             gright=[], yname="zz")
 
 
 def test_summary_params_skip_header(ols_res):
