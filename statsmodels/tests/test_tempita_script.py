@@ -82,6 +82,44 @@ def test_process_tempita_overwrites(tempita, template, tmp_path):
     assert out.read_text() == EXPECTED
 
 
+@pytest.fixture
+def ascii_default_encoding(monkeypatch):
+    # A file opened without an encoding uses the one of the locale. Make it
+    # ASCII, as it is in a C locale or with PYTHONUTF8=0 on a platform whose
+    # locale is not UTF-8.
+    path_open = Path.open
+
+    def open_ascii(self, mode="r", buffering=-1, encoding=None, *args, **kwargs):
+        if encoding is None and "b" not in mode:
+            encoding = "ascii"
+        return path_open(self, mode, buffering, encoding, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_ascii)
+
+
+def test_process_tempita_non_ascii(tempita, tmp_path, ascii_default_encoding):
+    # The template is read as UTF-8, and the output must be UTF-8 as well
+    # whatever the locale, because Cython reads the generated file as UTF-8
+    template = tmp_path / "x.pyx.in"
+    template.write_bytes(
+        b"# caf\xc3\xa9 {{for i in range(2)}}x{{i}} {{endfor}}\n# \xe2\x86\x92\n"
+    )
+    out = tmp_path / "x.pyx"
+    tempita["process_tempita"](str(template), out)
+    assert out.read_bytes() == b"# caf\xc3\xa9 x0 x1 \n# \xe2\x86\x92\n"
+
+
+@pytest.mark.parametrize("eol", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_process_tempita_keeps_line_endings(tempita, tmp_path, eol):
+    # A template checked out with CRLF must not give CR CR LF, and a template
+    # with LF must not give CRLF, on Windows
+    template = tmp_path / "x.pyx.in"
+    template.write_bytes(b"a {{for i in range(2)}}x{{i}}{{endfor}}" + eol + b"b" + eol)
+    out = tmp_path / "x.pyx"
+    tempita["process_tempita"](str(template), out)
+    assert out.read_bytes() == b"a x0x1" + eol + b"b" + eol
+
+
 def test_cli_outfile(monkeypatch, tmp_path, template):
     # The meson.build files: tempita @INPUT@ --outfile @OUTPUT@
     out = tmp_path / "generated.pyx"
