@@ -4,6 +4,7 @@ Tests corresponding to sandbox.stats.runs
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_array_equal
+import pandas as pd
 import pytest
 from scipy import stats
 
@@ -160,8 +161,7 @@ def test_runstest_2samp_ndarray_labels_match_two_sample_form():
 
 def test_runstest_2samp_ties_non_binary_labels():
     # Same root cause on the tie-breaking branch: labels must be normalized
-    # before Runs sees them.  Use float data so the unrelated integer-dtype
-    # tie bug (xfail test below) does not interfere.
+    # before Runs sees them.
     x = np.array([1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 5.0])
     g01 = np.array([0, 1, 0, 1, 0, 1, 0, 1])
     for labels in (g01, np.where(g01 == 0, 10, 20), [0, 1, 0, 1, 0, 1, 0, 1]):
@@ -184,8 +184,7 @@ def test_runstest_2samp_wrong_number_of_groups_raises():
 
 def test_runstest_2samp_with_ties(capsys):
     # forces the tie-breaking branch (adds/subtracts a small eps and takes
-    # the max-p-value result of the two perturbations); needs float input,
-    # see test_runstest_2samp_with_ties_integer_input_raises below
+    # the max-p-value result of the two perturbations)
     x = np.array([1, 2, 2, 3, 3, 4], dtype=float)
     y = np.array([2, 3, 3, 4, 5, 5], dtype=float)
     z, p = runstest_2samp(x, y)
@@ -195,24 +194,110 @@ def test_runstest_2samp_with_ties(capsys):
     assert "ties detected" in captured.out
 
 
-@pytest.mark.xfail(
-    reason=(
-        "BUG: runstest_2samp's tie-breaking branch does "
-        "`xx = x.copy(); xx[groups == gruni[0]] += eps` where eps is a "
-        "float. If the input arrays are integer-dtyped (a reasonable "
-        "thing to pass for count/discrete data, which is exactly when "
-        "ties are most likely), `xx` is also integer-dtyped and the "
-        "in-place += with a float eps raises UFuncTypeError under numpy's "
-        "same_kind casting rule. The same call with float-dtyped input "
-        "(otherwise identical) works fine, see test_runstest_2samp_with_ties."
-    ),
-    raises=TypeError,
-    strict=True,
-)
-def test_runstest_2samp_with_ties_integer_input_raises():
+def test_runstest_2samp_with_ties_integer_input():
+    # integer data with ties, the case where the tie-breaking noise is added
+    # to a copy of x, must give the result of the same data as floats
     x = np.array([1, 2, 2, 3, 3, 4])
     y = np.array([2, 3, 3, 4, 5, 5])
-    runstest_2samp(x, y)
+    res = runstest_2samp(x, y)
+    res_float = runstest_2samp(x.astype(float), y.astype(float))
+    assert_allclose(res, res_float, rtol=1e-12)
+
+
+def _runs_2samp_args(**kwargs):
+    rng = np.random.default_rng(11301)
+    args = {"x": rng.standard_normal(20), "groups": np.repeat([0, 1], 10)}
+    args.update(kwargs)
+    return args
+
+
+@pytest.mark.parametrize(
+    "kwargs, exc, match",
+    [
+        ({"x": np.ones((10, 2))}, ValueError, "x is required to have ndim 1"),
+        (
+            {"y": np.ones((10, 2)), "groups": None},
+            ValueError,
+            "y is required to have ndim 1",
+        ),
+        (
+            {"groups": np.repeat([0, 1], 10).reshape(10, 2)},
+            ValueError,
+            "groups is required to have ndim 1",
+        ),
+        ({"groups": np.repeat([0, 1], 11)}, ValueError, "same length as x"),
+        ({"groups": np.repeat([0, 1], 7)}, ValueError, "same length as x"),
+        (
+            {"groups": np.r_[np.zeros(19), np.nan]},
+            ValueError,
+            "groups must not contain missing",
+        ),
+        (
+            {"groups": np.r_[np.zeros(9), np.ones(10), np.nan]},
+            ValueError,
+            "groups must not contain missing",
+        ),
+        (
+            {"groups": [0] * 9 + [1] * 10 + [None]},
+            ValueError,
+            "groups must not contain missing",
+        ),
+        ({"x": np.r_[np.arange(19.0), np.nan]}, ValueError, "x and y must not"),
+        (
+            {"y": np.r_[np.arange(9.0), np.nan], "x": np.arange(10.0), "groups": None},
+            ValueError,
+            "x and y must not",
+        ),
+        ({"x": np.arange(10.0), "y": [], "groups": None}, ValueError, "empty"),
+        ({"x": [], "y": np.arange(10.0), "groups": None}, ValueError, "empty"),
+        ({"x": ["a"] * 20}, ValueError, "could not convert"),
+        ({"correction": np.array([True, False])}, TypeError, "correction"),
+    ],
+)
+def test_runstest_2samp_invalid_arguments(kwargs, exc, match):
+    args = _runs_2samp_args(**kwargs)
+    with pytest.raises(exc, match=match):
+        runstest_2samp(**args)
+
+
+@pytest.mark.parametrize("correction", ["no", None, 2.0])
+def test_runstest_2samp_correction_not_bool_warns(correction):
+    expected = runstest_2samp(**_runs_2samp_args(correction=bool(correction)))
+    with pytest.warns(FutureWarning, match="correction"):
+        res = runstest_2samp(**_runs_2samp_args(correction=correction))
+    assert_allclose(res, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("correction", [True, False, 1, 0, np.True_, np.False_])
+def test_runstest_2samp_correction_values(correction):
+    # bools, NumPy bools and the integers 0 and 1 are accepted without warning
+    res = runstest_2samp(**_runs_2samp_args(correction=correction))
+    expected = runstest_2samp(**_runs_2samp_args(correction=bool(correction)))
+    assert_allclose(res, expected, rtol=1e-12)
+    # the correction (0.5 for fewer than 50 observations) matters here
+    res_other = runstest_2samp(**_runs_2samp_args(correction=not correction))
+    assert not np.allclose(res, res_other, rtol=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["list", "series", "frame_column"])
+def test_runstest_2samp_array_like_inputs(kind):
+    args = _runs_2samp_args()
+    expected = runstest_2samp(**args)
+
+    def conv(v):
+        return {
+            "list": list(v),
+            "series": pd.Series(v, index=np.arange(len(v))[::-1]),
+            "frame_column": pd.DataFrame({"a": v}),
+        }[kind]
+
+    res = runstest_2samp(x=conv(args["x"]), groups=conv(args["groups"]))
+    assert_allclose(res, expected, rtol=1e-12)
+    # the two-sample form
+    xs, ys = args["x"][:10], args["x"][10:]
+    assert_allclose(
+        runstest_2samp(conv(xs), conv(ys)), runstest_2samp(xs, ys), rtol=1e-12
+    )
 
 
 class TestTotalRunsProb:

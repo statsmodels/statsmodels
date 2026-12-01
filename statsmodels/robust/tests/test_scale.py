@@ -238,6 +238,55 @@ class TestIqrAxes:
         assert_equal(result.shape, np.shape(expected))
         assert_allclose(result, expected, rtol=1e-14)
 
+    @pytest.mark.parametrize(
+        "axis, expected",
+        [
+            # a is arange(24).reshape(2, 3, 4)
+            # (0, 1): the values j, j + 4, ..., j + 20 have Q1 = j + 5 and
+            # Q3 = j + 15
+            ((0, 1), np.full(4, 10.0)),
+            ((-3, -2), np.full(4, 10.0)),
+            ([0, 1], np.full(4, 10.0)),
+            (np.array([0, 1]), np.full(4, 10.0)),
+            # (1, 2): the values 12 i, ..., 12 i + 11 have Q1 = 12 i + 2.75
+            # and Q3 = 12 i + 8.25
+            ((1, 2), np.full(2, 5.5)),
+            ((-1, 1), np.full(2, 5.5)),
+            # (0, 2): the values 4 j + [0, 1, 2, 3, 12, 13, 14, 15] have
+            # Q1 = 4 j + 1.75 and Q3 = 4 j + 13.25
+            ((0, 2), np.full(3, 11.5)),
+            # a tuple with one element is the same as the integer
+            ((1,), np.full((2, 4), 4.0)),
+            # numpy integers and 0-d integer arrays are integers
+            (np.int64(1), np.full((2, 4), 4.0)),
+            (np.array(-2), np.full((2, 4), 4.0)),
+            # all axes
+            ((0, 1, 2), 11.5),
+            (None, 11.5),
+        ],
+    )
+    def test_tuple_and_integer_like_axes(self, axis, expected):
+        values = np.arange(24.0).reshape(2, 3, 4)
+        result = scale.iqr(values, c=1, axis=axis)
+        assert_equal(np.shape(result), np.shape(expected))
+        assert_allclose(result, expected, rtol=1e-14)
+
+    @pytest.mark.parametrize(
+        "axis",
+        [1.0, np.float64(2.0), "0", True, np.True_, (0, 1.0), (0, "a"), [[0, 1]]],
+    )
+    @pytest.mark.parametrize("values", [np.arange(24.0).reshape(2, 3, 4), np.empty(0)])
+    def test_invalid_axis_type(self, values, axis):
+        # also for an empty array, which returns before the axis is used
+        with pytest.raises(TypeError, match="axis must be integer_like"):
+            scale.iqr(values, axis=axis)
+
+    @pytest.mark.parametrize("axis", [3, -4, (0, 3), (0, 0)])
+    def test_invalid_axis_value(self, axis):
+        # out of range and repeated axes are still reported by NumPy
+        with pytest.raises(ValueError):
+            scale.iqr(np.arange(24.0).reshape(2, 3, 4), axis=axis)
+
     @pytest.mark.parametrize("axis", [None, 0, -1])
     def test_scalar_shape_contract(self, axis):
         # [0, 1, 2, 3, 4, 5] has Q1 = 1.25 and Q3 = 3.75.

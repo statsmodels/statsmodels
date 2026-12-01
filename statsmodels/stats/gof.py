@@ -69,6 +69,13 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
     pvalue : float or ndarray
         The p-value.
 
+    Raises
+    ------
+    TypeError
+        If ``axis`` is not an integer.
+    numpy.exceptions.AxisError
+        If ``axis`` is out of bounds for ``observed``.
+
     Notes
     -----
     For ``lambd=0`` (``"loglikeratio"``, the G-test) a zero observed count
@@ -151,6 +158,7 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
     o = np.array(observed)
     e = np.array(expected)
 
+    axis = int_like(axis, "axis", strict=True)
     # Only in-range negative axes are aliases of ``axis + o.ndim``.  Leave
     # out-of-range axes untouched so NumPy still raises AxisError for them.
     if -o.ndim <= axis < 0:

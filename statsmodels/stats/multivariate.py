@@ -13,7 +13,7 @@ from scipy import stats
 
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.moment_helpers import cov2corr
-from statsmodels.tools.validation import array_like, float_like, int_like
+from statsmodels.tools.validation import array_like, bool_like, float_like, int_like
 
 
 # shortcut function
@@ -61,9 +61,14 @@ def test_mvmean(data, mean_null=0, return_results=True):
     Parameters
     ----------
     data : array_like
-        data with observations in rows and variables in columns
+        data with observations in rows and variables in columns. A
+        1-dimensional array is treated as a single variable (one column).
+        The number of observations must be larger than the number of
+        variables.
     mean_null : array_like, optional
-        mean of the multivariate data under the null hypothesis
+        mean of the multivariate data under the null hypothesis. It is either
+        a scalar, which is used for all variables, or has one element for
+        each variable.
     return_results : bool, optional
         If true, then a results instance is returned. If False, then only
         the test statistic and pvalue are returned.
@@ -76,9 +81,35 @@ def test_mvmean(data, mean_null=0, return_results=True):
         If return_results is false, then only the test statistic and the
         pvalue are returned.
 
+    Raises
+    ------
+    ValueError
+        If the number of observations is not larger than the number of
+        variables, or if ``mean_null`` does not have one element for each
+        variable.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The arguments are validated. A 1-dimensional ``data`` is treated as a
+       single variable instead of raising an unrelated error, and a
+       ``mean_null`` of the wrong shape or too few observations raise a
+       ``ValueError`` instead of an unrelated error or a meaningless result.
     """
-    x = np.asarray(data)
+    x = array_like(data, "data", ndim=2)
+    return_results = bool_like(return_results, "return_results")
     nobs, k_vars = x.shape
+    if nobs <= k_vars:
+        raise ValueError(
+            "the number of observations must be larger than the number of "
+            "variables"
+        )
+    mean_null = array_like(mean_null, "mean_null", ndim=1)
+    if mean_null.shape[0] not in (1, k_vars):
+        raise ValueError(
+            "mean_null must be a scalar or have one element for each variable"
+        )
     mean = x.mean(0)
     # np.cov returns a 0-d array when there is a single variable; keep the
     # covariance 2-d so np.linalg.solve works for k_vars == 1 as well.
@@ -108,7 +139,8 @@ def test_mvmean_2indep(data1, data2):
     Parameters
     ----------
     data1 : array_like
-        first sample data with observations in rows and variables in columns
+        first sample data with observations in rows and variables in columns.
+        A 1-dimensional array is treated as a single variable (one column).
     data2 : array_like
         second sample data with observations in rows and variables in columns
 
@@ -116,6 +148,21 @@ def test_mvmean_2indep(data1, data2):
     -------
     HotellingResult
         Result object with attributes statistic, pvalue, t2 and df.
+
+    Raises
+    ------
+    ValueError
+        If the samples have a different number of variables, if a sample has
+        fewer than 2 observations, or if the total number of observations is
+        not larger than the number of variables plus one.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The test works with a single variable, which raised a ``LinAlgError``.
+       Too few observations raise a ``ValueError`` instead of an unrelated
+       error or a NaN result.
     """
     x1 = array_like(data1, "x1", ndim=2)
     x2 = array_like(data2, "x2", ndim=2)
@@ -124,10 +171,17 @@ def test_mvmean_2indep(data1, data2):
     if k_vars2 != k_vars:
         msg = "both samples need to have the same number of columns"
         raise ValueError(msg)
+    if min(nobs1, nobs2) < 2 or nobs1 + nobs2 <= k_vars + 1:
+        raise ValueError(
+            "each sample needs at least 2 observations and the total number "
+            "of observations must be larger than the number of variables "
+            "plus one"
+        )
     mean1 = x1.mean(0)
     mean2 = x2.mean(0)
-    cov1 = np.cov(x1, rowvar=False, ddof=1)
-    cov2 = np.cov(x2, rowvar=False, ddof=1)
+    # np.cov returns a 0-d array when there is a single variable
+    cov1 = np.atleast_2d(np.cov(x1, rowvar=False, ddof=1))
+    cov2 = np.atleast_2d(np.cov(x2, rowvar=False, ddof=1))
     nobs_t = nobs1 + nobs2
     combined_cov = ((nobs1 - 1) * cov1 + (nobs2 - 1) * cov2) / (nobs_t - 2)
     diff = mean1 - mean2
