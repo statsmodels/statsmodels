@@ -3,6 +3,7 @@ import io
 
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 
 from statsmodels.iolib.foreign import savetxt
@@ -111,6 +112,23 @@ def test_savetxt_sequence_of_formats(fmt):
     assert buffer.getvalue() == "1.0|2.000e+00\n3.0|4.000e+00\n"
 
 
+def test_savetxt_array_of_formats():
+    # fmt is documented as a sequence of str, which includes an array of str
+    buffer = io.StringIO()
+    savetxt(
+        buffer,
+        np.array([[1.0, 2.0], [3.0, 4.0]]),
+        fmt=np.array(["%.1f", "%.3e"]),
+        delimiter="|",
+    )
+    assert buffer.getvalue() == "1.0|2.000e+00\n3.0|4.000e+00\n"
+
+
+def test_savetxt_array_of_formats_wrong_length():
+    with pytest.raises(ValueError, match="fmt has wrong shape"):
+        savetxt(io.StringIO(), np.ones((2, 3)), fmt=np.array(["%d", "%d"]))
+
+
 def test_savetxt_multi_format_string():
     # A single string with one % for each column is used as is, so that the
     # delimiter is ignored
@@ -124,15 +142,77 @@ def test_savetxt_multi_format_string():
     assert buffer.getvalue() == "x=1.0, y=2.00\nx=3.0, y=4.00\n"
 
 
+def test_savetxt_scalar_is_one_value():
+    buffer = io.StringIO()
+    savetxt(buffer, 2.5, fmt="%.2f")
+    assert buffer.getvalue() == "2.50\n"
+
+
+def test_savetxt_pandas_input():
+    buffer = io.StringIO()
+    frame = pd.DataFrame({"a": [1.0, 2.0], "b": [3, 4]}, index=["x", "y"])
+    savetxt(buffer, frame, names=list(frame.columns), fmt=["%.1f", "%d"], delimiter=",")
+    assert buffer.getvalue() == "a,b\n1.0,3\n2.0,4\n"
+    buffer = io.StringIO()
+    savetxt(buffer, pd.Series([1.0, 2.0]), fmt="%.1f")
+    assert buffer.getvalue() == "1.0\n2.0\n"
+
+
+def test_savetxt_x_with_three_dimensions_raises():
+    with pytest.raises(ValueError, match="ndim"):
+        savetxt(io.StringIO(), np.ones((2, 2, 2)))
+
+
+@pytest.mark.parametrize("fmt", [3, None, b"%d", [3], ["%d", None]], ids=repr)
+def test_savetxt_fmt_must_be_str_or_sequence_of_str(fmt):
+    with pytest.raises(TypeError, match="fmt must be a string"):
+        savetxt(io.StringIO(), np.ones((2, 2)), fmt=fmt)
+
+
+@pytest.mark.parametrize("names", [3, ["a", 1], [None, "b"]], ids=repr)
+def test_savetxt_names_must_be_sequence_of_str(names):
+    with pytest.raises(TypeError, match="name"):
+        savetxt(io.StringIO(), np.ones((2, 2)), names=names, fmt="%d")
+
+
+@pytest.mark.parametrize("delimiter", [None, 3, b","], ids=repr)
+def test_savetxt_delimiter_must_be_str(delimiter):
+    with pytest.raises(TypeError, match="delimiter must be a string"):
+        savetxt(io.StringIO(), np.ones((2, 2)), fmt="%d", delimiter=delimiter)
+
+
+def test_savetxt_invalid_arguments_do_not_change_the_file(tmp_path):
+    # The arguments are checked before the file is opened for writing
+    path = tmp_path / "out.txt"
+    path.write_text("keep\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="fmt has wrong shape"):
+        savetxt(path, np.ones((2, 3)), fmt=["%d", "%d"])
+    with pytest.raises(TypeError, match="delimiter must be a string"):
+        savetxt(path, np.ones((2, 2)), fmt="%d", delimiter=None)
+    assert path.read_text(encoding="utf-8") == "keep\n"
+
+
+def test_savetxt_names_length_mismatch_is_deprecated():
+    # A header that does not match the columns was written without a warning
+    buffer = io.StringIO()
+    with pytest.warns(FutureWarning, match="names has 3 elements but X has 2"):
+        savetxt(buffer, np.ones((1, 2)), names=["a", "b", "c"], fmt="%d", delimiter=",")
+    assert buffer.getvalue() == "a,b,c\n1,1\n"
+
+
+def test_savetxt_unused_delimiter_not_str_is_deprecated():
+    # With a multi-format string and no names the delimiter is not used, so
+    # that any value was accepted
+    buffer = io.StringIO()
+    with pytest.warns(FutureWarning, match="delimiter must be a str"):
+        savetxt(buffer, np.ones((1, 2)), fmt="%d,%d", delimiter=None)
+    assert buffer.getvalue() == "1,1\n"
+
 def test_savetxt_wrong_number_of_formats_in_sequence():
-    # AttributeError is what the code raises today; the match is what
-    # identifies the error
-    with pytest.raises((AttributeError, ValueError), match="fmt has wrong shape"):
+    with pytest.raises(ValueError, match="fmt has wrong shape"):
         savetxt(io.StringIO(), np.ones((2, 3)), fmt=["%d", "%d"])
 
 
 def test_savetxt_wrong_number_of_formats_in_string():
-    with pytest.raises(
-        (AttributeError, ValueError), match="fmt has wrong number of % formats"
-    ):
+    with pytest.raises(ValueError, match="fmt has wrong number of % formats"):
         savetxt(io.StringIO(), np.ones((2, 3)), fmt="%d %d")
