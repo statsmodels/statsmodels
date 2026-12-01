@@ -13,8 +13,9 @@ def save_pickle(obj, fname):
     ----------
     obj : object
         Any object that can be pickled
-    fname : str or pathlib.Path
-        Filename to pickle to
+    fname : str, path object or file-like object
+        File to pickle to. A file-like object must be opened in binary mode
+        and is not closed.
     """
     with get_file_obj(fname, "wb") as fout:
         pickle.dump(obj, fout, protocol=-1)
@@ -51,8 +52,14 @@ def load_pickle(fname):
 
     Parameters
     ----------
-    fname : str or pathlib.Path
-        Filename to unpickle
+    fname : str, path object or file-like object
+        File to unpickle. A file-like object must be opened in binary mode
+        and is not closed.
+
+    Returns
+    -------
+    object
+        The object that was pickled.
 
     Notes
     -----

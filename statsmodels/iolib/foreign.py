@@ -20,13 +20,18 @@ def savetxt(fname, X, names=None, fmt="%.18e", delimiter=" "):
     Parameters
     ----------
     fname : str, path object or file-like object
+        A file-like object must be opened in text mode and is not closed.
         If the filename ends in ``.gz``, the file is automatically saved in
         compressed gzip format.  `loadtxt` understands gzipped files
         transparently.
     X : array_like
-        Data to be saved to a text file.
+        Data to be saved to a text file. It must be 1-dimensional or
+        2-dimensional. A 1-dimensional array that is not structured is
+        written as a single column.
     names : sequence of str, optional
-        If given names will be the column header in the text file.
+        If given names will be the column header in the text file. The
+        default is the field names of a structured array and no header
+        otherwise.
     fmt : str or sequence of str, optional
         A single format (%10.5f), a sequence of formats, or a
         multi-format string, e.g., 'Iteration %d -- %10.5f', in which
