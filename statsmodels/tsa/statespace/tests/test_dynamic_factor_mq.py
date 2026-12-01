@@ -1978,6 +1978,207 @@ def test_append_extend_apply():
     assert_allclose(res6.filter_results.initial_state_cov, 1.0)
 
 
+@pytest.mark.parametrize("method", ["append", "extend"])
+@pytest.mark.parametrize("use_datetime", [False, True])
+@pytest.mark.parametrize("n_months, n_quarters", [(1, 1), (1, 2)])
+def test_append_extend_incomplete_quarter(method, use_datetime, n_months, n_quarters):
+    rng = np.random.default_rng(20261125)
+    index_m = pd.period_range("2014-02", periods=26, freq="M", name="date")
+    index_q = pd.period_range("2014-Q2", periods=8, freq="Q", name="date")
+    new_m_index = pd.period_range(
+        index_m[-1] + 1, periods=n_months, freq="M", name="date"
+    )
+    new_q_index = pd.period_range(
+        index_q[-1] + 1, periods=n_quarters, freq="Q", name="date"
+    )
+
+    endog_m = pd.DataFrame(rng.standard_normal((26, 2)), index=index_m)
+    endog_q = pd.DataFrame(rng.standard_normal((8, 1)), index=index_q)
+    new_m = pd.DataFrame(rng.standard_normal((n_months, 2)), index=new_m_index)
+    new_q = pd.DataFrame(rng.standard_normal((n_quarters, 1)), index=new_q_index)
+
+    if use_datetime:
+        index_m = pd.date_range(
+            index_m[0].to_timestamp(), periods=len(index_m), freq="MS",
+            name="date"
+        )
+        index_q = pd.date_range(
+            index_q[0].to_timestamp(), periods=len(index_q), freq="QS",
+            name="date"
+        )
+        new_m_index = pd.date_range(
+            new_m_index[0].to_timestamp(), periods=n_months, freq="MS",
+            name="date"
+        )
+        new_q_index = pd.date_range(
+            new_q_index[0].to_timestamp(), periods=n_quarters, freq="QS",
+            name="date"
+        )
+        endog_m.index = index_m
+        endog_q.index = index_q
+        new_m.index = new_m_index
+        new_q.index = new_q_index
+
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog_m, endog_quarterly=endog_q)
+    res = mod.smooth(mod.start_params)
+
+    # The explicit workaround from GH#7452 is to pad the monthly update with
+    # missing rows through the last month of the final new quarter.
+    final_month = pd.PeriodIndex(new_q_index, freq="Q")[-1].asfreq("M")
+    first_month = pd.PeriodIndex(new_m.index, freq="M")[0]
+    padded_period_index = pd.period_range(first_month, final_month, freq="M")
+    padded_m = pd.DataFrame(
+        np.nan, index=padded_period_index, columns=endog_m.columns
+    )
+    padded_m.iloc[:n_months] = new_m.values
+    if use_datetime:
+        padded_m.index = pd.date_range(
+            padded_period_index[0].to_timestamp(),
+            periods=len(padded_period_index),
+            freq="MS",
+        )
+
+    actual = getattr(res, method)(new_m, endog_quarterly=new_q)
+    expected = getattr(res, method)(padded_m, endog_quarterly=new_q)
+
+    assert_equal(actual.model.nobs, expected.model.nobs)
+    assert_(
+        actual.model.data.orig_endog.index.equals(
+            expected.model.data.orig_endog.index
+        )
+    )
+    assert_allclose(
+        actual.model.data.orig_endog,
+        expected.model.data.orig_endog,
+        equal_nan=True,
+    )
+    assert_allclose(
+        actual.filter_results.llf_obs,
+        expected.filter_results.llf_obs,
+        equal_nan=True,
+    )
+
+    # The reindex that pads the partial quarter must preserve the index name
+    # on the model and its result objects.
+    for obj in [mod.data.orig_endog, res.fittedvalues, res.predict(),
+                res.resid]:
+        assert obj.index.name == "date"
+    # The generic append/extend path rebuilds the index through
+    # _get_prediction_index (which does not carry a name); check its dates
+    # and frequency here, while the name itself is covered above.
+    assert actual.model.data.orig_endog.index.freqstr == "M"
+    assert actual.model.data.orig_endog.index[-1] == expected.model.data.orig_endog.index[-1]
+
+
+def test_dynamic_factor_mq_index_name():
+    # Regression for the reindex in construct_endog: reindexing with a bare
+    # period_range dropped the name of the user's date index.
+    rng = np.random.default_rng(20261126)
+    index_m = pd.period_range("2014-02", periods=26, freq="M", name="date")
+    index_q = pd.period_range("2014-Q2", periods=8, freq="Q", name="date")
+    endog_m = pd.DataFrame(rng.standard_normal((26, 2)), index=index_m)
+    endog_q = pd.DataFrame(rng.standard_normal((8, 1)), index=index_q)
+
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog_m, endog_quarterly=endog_q, factors=1
+    )
+    res = mod.smooth(mod.start_params)
+    for obj in [mod.data.orig_endog, res.fittedvalues, res.predict(),
+                res.resid]:
+        assert obj.index.name == "date"
+
+    index = mod.data.orig_endog.index
+    assert index.equals(index_m)
+    assert index.freqstr == "M"
+
+    # datetime indexes keep their name as well
+    endog_m.index = index_m.to_timestamp()
+    endog_q.index = index_q.to_timestamp()
+    mod2 = dynamic_factor_mq.DynamicFactorMQ(
+        endog_m, endog_quarterly=endog_q, factors=1
+    )
+    res2 = mod2.smooth(mod2.start_params)
+    for obj in [mod2.data.orig_endog, res2.fittedvalues, res2.predict(),
+                res2.resid]:
+        assert obj.index.name == "date"
+
+
+def test_construct_endog_pads_missing_months():
+    # The constructor includes the months between monthly observations and
+    # quarter ends; those additional rows are missing in the monthly columns.
+    rng = np.random.default_rng(20261127)
+    index_m = pd.period_range("2014-02", periods=25, freq="M", name="date")
+    index_q = pd.period_range("2014-Q2", periods=8, freq="Q", name="date")
+    endog_m = pd.DataFrame(rng.standard_normal((25, 2)), index=index_m)
+    endog_q = pd.DataFrame(rng.standard_normal((8, 1)), index=index_q)
+
+    combined, k_endog_monthly = dynamic_factor_mq.DynamicFactorMQ.construct_endog(
+        endog_m, endog_quarterly=endog_q
+    )
+    assert k_endog_monthly == 2
+    assert combined.index.name == "date"
+    assert combined.index.freqstr == "M"
+    assert combined.index[-1] == index_q[-1].asfreq("M")
+    # The last quarter end is one month after the monthly data stop, so the
+    # additional month is padded with NaN in the monthly columns.
+    assert combined.loc[combined.index[-1]].iloc[:2].isna().all()
+    assert combined.loc[index_m[-1]].iloc[:2].notna().all()
+
+
+@pytest.mark.parametrize("method", ["append", "extend"])
+def test_append_extend_quarterly_ends_before_monthly(method):
+    # The last monthly observation can be later than the last quarter end.
+    rng = np.random.default_rng(20261128)
+    index_m = pd.period_range("2014-02", periods=26, freq="M", name="date")
+    index_q = pd.period_range("2014-Q2", periods=7, freq="Q", name="date")
+    endog_m = pd.DataFrame(rng.standard_normal((26, 2)), index=index_m)
+    endog_q = pd.DataFrame(rng.standard_normal((7, 1)), index=index_q)
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog_m, endog_quarterly=endog_q, factors=1
+    )
+    res = mod.smooth(mod.start_params)
+
+    # The quarterly column is NaN after its last quarter end.
+    assert mod.data.orig_endog.loc["2016-01":].iloc[:, 2].isna().all()
+    assert mod.data.orig_endog.index.name == "date"
+
+    new_m = pd.DataFrame(
+        rng.standard_normal((1, 2)),
+        index=pd.period_range("2016-04", periods=1, freq="M", name="date"),
+    )
+    new_q = pd.DataFrame(
+        rng.standard_normal((1, 1)),
+        index=pd.period_range("2016-Q2", periods=1, freq="Q", name="date"),
+    )
+    actual = getattr(res, method)(new_m, endog_quarterly=new_q)
+    assert actual.model.data.orig_endog.index.freqstr == "M"
+    assert actual.model.data.orig_endog.index[-1] == new_q.index[-1].asfreq("M")
+    assert actual.fittedvalues.index[-1] == new_q.index[-1].asfreq("M")
+
+
+@pytest.mark.parametrize("method", ["append", "extend"])
+def test_append_extend_empty_monthly_update_with_new_quarter_raises(method):
+    # Padding does not make an empty monthly update valid: the index must
+    # still extend the index of the model.
+    rng = np.random.default_rng(20261129)
+    index_m = pd.period_range("2014-02", periods=26, freq="M", name="date")
+    index_q = pd.period_range("2014-Q2", periods=8, freq="Q", name="date")
+    endog_m = pd.DataFrame(rng.standard_normal((26, 2)), index=index_m)
+    endog_q = pd.DataFrame(rng.standard_normal((8, 1)), index=index_q)
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog_m, endog_quarterly=endog_q, factors=1
+    )
+    res = mod.smooth(mod.start_params)
+
+    empty_m = endog_m.iloc[:0]
+    new_q = pd.DataFrame(
+        rng.standard_normal((1, 1)),
+        index=pd.period_range("2016-Q2", periods=1, freq="Q", name="date"),
+    )
+    with pytest.raises(ValueError, match="does not have an index that extends"):
+        getattr(res, method)(empty_m, endog_quarterly=new_q)
+
+
 def test_news_monthly():
     # Most of `news` is tested in `test_standardized_{monthly,MQ}`, but here
     # we test a couple of minor things
