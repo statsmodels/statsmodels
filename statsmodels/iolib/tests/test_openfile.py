@@ -189,6 +189,92 @@ def test_get_file_obj_missing_file_raises(tmp_path):
         get_file_obj(tmp_path / "missing.txt", "r")
 
 
+@pytest.mark.parametrize("as_str", [True, False], ids=["str", "Path"])
+@pytest.mark.parametrize("mode", [3, None, b"r", ["r"]], ids=repr)
+def test_get_file_obj_path_mode_must_be_str(tmp_path, as_str, mode):
+    path = tmp_path / "file.txt"
+    path.write_text("text", encoding="utf-8")
+    with pytest.raises(TypeError, match="mode must be a string"):
+        get_file_obj(str(path) if as_str else path, mode)
+
+
+@pytest.mark.parametrize("as_str", [True, False], ids=["str", "Path"])
+@pytest.mark.parametrize("encoding", [3, b"utf-8", ["utf-8"]], ids=repr)
+def test_get_file_obj_path_encoding_must_be_str(tmp_path, as_str, encoding):
+    path = tmp_path / "file.txt"
+    path.write_text("text", encoding="utf-8")
+    with pytest.raises(TypeError, match="encoding must be a string or None"):
+        get_file_obj(str(path) if as_str else path, "r", encoding=encoding)
+
+
+def test_get_file_obj_file_object_ignores_encoding_but_it_is_checked():
+    # A file object ignores the encoding. A value that is not a str was
+    # accepted, and it warns before it raises
+    buffer = io.StringIO("text")
+    with pytest.warns(FutureWarning, match="encoding must be a string or None"):
+        manager = get_file_obj(buffer, "r", encoding=3)
+    with manager as fh:
+        assert fh.read() == "text"
+
+
+def test_get_file_obj_file_object_mode_not_str():
+    # "r" in ["r"] is True, so a list was accepted as the mode of a file object
+    buffer = io.StringIO("text")
+    with pytest.warns(FutureWarning, match="mode must be a string"):
+        manager = get_file_obj(buffer, ["r"])
+    with manager as fh:
+        assert fh.read() == "text"
+
+
+def test_get_file_obj_open_method_mode_not_str():
+    calls = []
+
+    class Opener:
+        def open(self, mode, encoding):
+            calls.append((mode, encoding))
+            return io.StringIO("text")
+
+    with pytest.warns(FutureWarning, match="mode must be a string"):
+        manager = get_file_obj(Opener(), mode=("r", "t"), encoding=None)
+    with manager as fh:
+        assert fh.read() == "text"
+    assert calls == [(("r", "t"), None)]
+
+class _OnlyRead:
+    def read(self):
+        return "text"
+
+
+class _OnlyWrite:
+    def write(self, text):
+        return len(text)
+
+
+@pytest.mark.parametrize("mode", ["r", "rb", "w", "wb", "a"])
+@pytest.mark.parametrize("obj", [3, None, 1.5, object()], ids=lambda o: type(o).__name__)
+def test_get_file_obj_not_a_file_raises(obj, mode):
+    with pytest.raises(ValueError, match="fname must be a string or a file-like"):
+        get_file_obj(obj, mode)
+
+
+@pytest.mark.parametrize(
+    "obj, mode",
+    [(_OnlyRead(), "w"), (_OnlyRead(), "a"), (_OnlyWrite(), "r"), (_OnlyWrite(), "rb")],
+    ids=["read-w", "read-a", "write-r", "write-rb"],
+)
+def test_get_file_obj_missing_method_raises(obj, mode):
+    with pytest.raises(ValueError, match="fname must be a string or a file-like"):
+        get_file_obj(obj, mode)
+
+
+@pytest.mark.parametrize(
+    "obj, mode", [(_OnlyRead(), "r"), (_OnlyWrite(), "w"), (_OnlyWrite(), "a")]
+)
+def test_get_file_obj_object_with_only_needed_method(obj, mode):
+    with get_file_obj(obj, mode) as fh:
+        assert fh is obj
+
+
 @pytest.mark.parametrize("mode", ["r", "w", "a"])
 def test_get_file_obj_file_object_is_not_closed(mode):
     # A file-like object passes through in a context manager that does not

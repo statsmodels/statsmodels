@@ -5,6 +5,8 @@ import warnings
 
 from numpy.lib._iotools import _is_string_like
 
+from statsmodels.tools.validation import string_like
+
 
 class EmptyContextManager:
     """
@@ -62,8 +64,43 @@ def get_file_obj(fname, mode="r", encoding=None):
         was already a file-like object, the returned context manager *will
         not close the file*. Otherwise, the file that was opened is closed
         when the context manager exits.
+
+    Raises
+    ------
+    TypeError
+        If `mode` or `encoding` is not a str and `fname` is a str or a path
+        object.
+
+        .. versionchanged:: 0.16.0
+
+           A `mode` or an `encoding` that is not a str and a `fname` that
+           is a file-like object or has an ``open`` method warns. It will
+           raise a TypeError after statsmodels 0.18 is released.
+    ValueError
+        If `fname` is not a string, a path object or an object with an
+        ``open`` method, and it has no ``read`` method for a read mode or no
+        ``write`` method for a write or append mode.
+
+        .. versionchanged:: 0.16.0
+
+           A ValueError is raised. Previously, an AssertionError was
+           raised, or the object was accepted if Python ran with ``-O``.
     """
 
+    try:
+        mode = string_like(mode, "mode", lower=False)
+        encoding = string_like(encoding, "encoding", optional=True, lower=False)
+    except TypeError as exc:
+        # pathlib requires str, but a file object ignores the encoding and any
+        # other object has an open method of its own
+        if _is_string_like(fname) or isinstance(fname, Path):
+            raise
+        warnings.warn(
+            f"{exc}. A mode and an encoding that are not str are deprecated "
+            "and will raise a TypeError after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
     if _is_string_like(fname):
         fname = Path(fname)
     if isinstance(fname, Path):
@@ -74,14 +111,11 @@ def get_file_obj(fname, mode="r", encoding=None):
         return fname.open(mode=mode, encoding=encoding)
     try:
         return Path(fname).open(mode, encoding=encoding)
-    except TypeError:
-        try:
-            # Make sure the object has the write methods
-            if "r" in mode:
-                assert hasattr(fname, "read")
-            if "w" in mode or "a" in mode:
-                assert hasattr(fname, "write")
-        except AttributeError as exc:
+    except TypeError as exc:
+        # Make sure the object has the read or write methods
+        if ("r" in mode and not hasattr(fname, "read")) or (
+            ("w" in mode or "a" in mode) and not hasattr(fname, "write")
+        ):
             raise ValueError("fname must be a string or a file-like object") from exc
         return EmptyContextManager(fname)
 
