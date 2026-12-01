@@ -1111,3 +1111,22 @@ def test_formula_pickle_other_columns(monkeypatch):
     _, _, pkl = formula_pickle(monkeypatch, rename)
     with pytest.raises(ValueError, match="model was estimated with"):
         pickle.loads(pkl)
+
+
+def test_formula_pickle_drop_cols():
+    # PHReg.from_formula drops the intercept with drop_cols; the pickle loads
+    # and predicts with the same columns
+    from statsmodels.duration.hazard_regression import PHReg
+
+    rs = np.random.RandomState(0)
+    df = pd.DataFrame(rs.standard_normal((50, 2)), columns=["x1", "x2"])
+    df["t"] = rs.exponential(size=50)
+    res = PHReg.from_formula("t ~ x1 + x2", data=df).fit()
+    res2 = pickle.loads(pickle.dumps(res))
+    assert res2.model.exog_names == ["x1", "x2"]
+    assert_allclose(res2.params, res.params, rtol=1e-13)
+    assert_allclose(
+        res2.predict(exog=df.iloc[:5]).predicted_values,
+        res.predict(exog=df.iloc[:5]).predicted_values,
+        rtol=1e-13,
+    )
