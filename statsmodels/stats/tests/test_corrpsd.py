@@ -10,7 +10,11 @@ from statsmodels.compat.platform import PLATFORM_OSX
 import warnings
 
 import numpy as np
-from numpy.testing import assert_allclose, assert_almost_equal
+from numpy.testing import (
+    assert_allclose,
+    assert_almost_equal,
+    assert_array_equal,
+)
 import pytest
 from scipy import sparse
 
@@ -742,3 +746,205 @@ class Test_Factor:
         fcor *= np.abs(fcor) >= 0.2
 
         assert_allclose(tcor.todense(), fcor, rtol=0.25, atol=1e-3)
+
+
+@pytest.mark.parametrize("max_elt", [0, -1, 39])
+def test_corr_thresholded_max_elt_below_nrow_rejected(max_elt):
+    # A block of one row has nrow values, so max_elt < nrow cannot be honoured.
+    data = np.arange(200, dtype=float).reshape(40, 5)
+    with pytest.raises(
+        ValueError, match="must be at least the number of rows"
+    ) as exc:
+        corr_thresholded(data, 0.2, max_elt=max_elt)
+    assert f"max_elt ({max_elt:g})" in str(exc.value)
+    assert "data (40)" in str(exc.value)
+
+
+@pytest.mark.parametrize("max_elt", [np.inf, -np.inf, np.nan])
+def test_corr_thresholded_max_elt_not_finite(max_elt):
+    data = np.arange(200, dtype=float).reshape(40, 5)
+    with pytest.raises(ValueError, match="max_elt must be finite"):
+        corr_thresholded(data, 0.2, max_elt=max_elt)
+
+
+@pytest.mark.parametrize("max_elt", ["a", None, True])
+def test_corr_thresholded_max_elt_not_real(max_elt):
+    data = np.arange(200, dtype=float).reshape(40, 5)
+    with pytest.raises(TypeError, match="max_elt"):
+        corr_thresholded(data, 0.2, max_elt=max_elt)
+
+
+@pytest.mark.parametrize("max_elt", [40, 41, 1000, np.int64(40), 1e7])
+def test_corr_thresholded_max_elt_feasible(max_elt):
+    rng = np.random.default_rng(20261127)
+    X = rng.normal(size=(40, 4))
+    tcor = corr_thresholded(X, 0.2, max_elt=max_elt).toarray()
+    expected = np.corrcoef(X)
+    expected[np.abs(expected) < 0.2] = 0.0
+    assert_allclose(tcor, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("ncol", [4, 25])
+@pytest.mark.parametrize("max_elt", [40, 41, 1000])
+def test_corr_thresholded_default_minabs(ncol, max_elt):
+    rng = np.random.default_rng(20261127)
+    X = rng.normal(size=(40, ncol))
+    threshold = 1.0 / np.sqrt(ncol)
+    expected = np.corrcoef(X)
+    expected[np.abs(expected) < threshold] = 0.0
+    for kwargs in ({}, {"minabs": None}, {"minabs": threshold}):
+        actual = corr_thresholded(X, max_elt=max_elt, **kwargs).toarray()
+        assert_allclose(actual, expected, rtol=1e-10)
+
+
+def test_corr_thresholded_default_minabs_counterexample():
+    ncol = 25
+    x = np.linspace(-1, 1, ncol)
+    x -= x.mean()
+    z = x**2 - np.mean(x**2)
+    z -= z.mean()
+    z *= np.linalg.norm(x) / np.linalg.norm(z)
+    old_threshold = 1.0 / ncol
+    new_threshold = 1.0 / np.sqrt(ncol)
+    target = (old_threshold + new_threshold) / 2
+    y = target * x + np.sqrt(1 - target**2) * z
+    data = np.vstack([x, y])
+    correlation = np.corrcoef(data)[0, 1]
+    assert old_threshold < correlation < new_threshold
+
+    default = corr_thresholded(data, max_elt=40).toarray()
+    assert default[0, 1] == 0.0
+    explicit_old = corr_thresholded(data, minabs=old_threshold, max_elt=40).toarray()
+    assert explicit_old[0, 1] != 0.0
+
+
+def test_corr_thresholded_nondefault_minabs():
+    rng = np.random.default_rng(20261127)
+    X = rng.normal(size=(40, 4))
+    expected = np.corrcoef(X)
+    expected[np.abs(expected) < 0.2] = 0.0
+    actual = corr_thresholded(X, minabs=0.2, max_elt=1000).toarray()
+    assert_allclose(actual, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("scale", [1e-12, 1e-6, 1e-5, 1, 1e6])
+def test_corr_thresholded_scale_invariance(scale):
+    rng = np.random.default_rng(20261130)
+    X = rng.normal(size=(40, 30))
+    before = X.copy()
+    expected = corr_thresholded(X, 0.2, max_elt=1000).toarray()
+    scaled = X * scale
+    actual = corr_thresholded(scaled, 0.2, max_elt=1000).toarray()
+    assert_allclose(actual, expected, rtol=1e-12, atol=0)
+    assert_array_equal(actual != 0, expected != 0)
+    assert_array_equal(X, before)
+
+
+def test_corr_thresholded_row_scale_invariance():
+    rng = np.random.default_rng(20261130)
+    X = rng.normal(size=(40, 30))
+    scales = np.geomspace(1e-12, 1e6, X.shape[0])
+    expected = corr_thresholded(X, 0.2, max_elt=1000).toarray()
+    scaled = X * scales[:, None]
+    actual = corr_thresholded(scaled, 0.2, max_elt=1000).toarray()
+    assert_allclose(actual, expected, rtol=1e-12, atol=0)
+    assert_array_equal(actual != 0, expected != 0)
+
+
+def test_corr_thresholded_constant_and_zero_rows():
+    rng = np.random.default_rng(20261130)
+    X = rng.normal(size=(40, 4))
+    X[0] = 2.0
+    X[1] = 0.0
+    X[2] = 2.0 + np.arange(4) * 1e-12
+    before = X.copy()
+    actual = corr_thresholded(X, 0.2, max_elt=40).toarray()
+    expected = np.zeros((40, 40))
+    good = np.arange(3, 40)
+    reference = np.corrcoef(X[good])
+    reference[np.abs(reference) < 0.2] = 0.0
+    expected[np.ix_(good, good)] = reference
+    assert_allclose(actual, expected, rtol=1e-10, atol=0)
+    assert_array_equal(X, before)
+
+
+def test_corr_thresholded_array_like_data():
+    data = [[1, 2, 4], [2, 1, 3], [4, 3, 1]]
+    expected = np.corrcoef(data)
+    expected[np.abs(expected) < 0.2] = 0.0
+    actual = corr_thresholded(data, 0.2, max_elt=1000).toarray()
+    assert_allclose(actual, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        np.ones((4, 1)),
+        np.empty((0, 4)),
+        np.array([[1.0, np.nan], [2.0, 3.0]]),
+        np.array([[1.0, np.inf], [2.0, 3.0]]),
+    ],
+)
+def test_corr_thresholded_invalid_data(data):
+    with pytest.raises(ValueError):
+        corr_thresholded(data, 0.2, max_elt=1000)
+
+
+@pytest.mark.parametrize("minabs", [np.inf, -np.inf, np.nan])
+def test_corr_thresholded_invalid_minabs(minabs):
+    data = np.arange(200, dtype=float).reshape(40, 5)
+    with pytest.raises(ValueError, match="minabs"):
+        corr_thresholded(data, minabs=minabs, max_elt=1000)
+
+
+@pytest.mark.parametrize("minabs", ["a", 1 + 1j, [0.2, 0.3]])
+def test_corr_thresholded_minabs_not_real(minabs):
+    data = np.arange(200, dtype=float).reshape(40, 5)
+    with pytest.raises(TypeError, match="minabs"):
+        corr_thresholded(data, minabs=minabs, max_elt=1000)
+
+
+@pytest.mark.parametrize("minabs", [0, 0.0, -0.1, -1])
+def test_corr_thresholded_nonpositive_minabs_is_dense(minabs):
+    # A non-positive threshold keeps every entry, so the result is the
+    # unthresholded dense correlation matrix.
+    rng = np.random.default_rng(20261201)
+    X = rng.normal(size=(40, 6))
+    actual = corr_thresholded(X, minabs, max_elt=1000).toarray()
+    assert_allclose(actual, np.corrcoef(X), rtol=1e-12, atol=1e-12)
+    assert_array_equal(actual != 0, np.ones((40, 40), dtype=bool))
+
+
+@pytest.mark.parametrize(
+    "minabs", [0.2, [0.2], (0.2,), np.array([0.2]), np.array(0.2), 0.2 + 0j]
+)
+def test_corr_thresholded_legacy_scalar_minabs(minabs):
+    # Containers and complex numbers with a zero imaginary part were accepted
+    # by direct comparison against the correlation matrix on main.
+    rng = np.random.default_rng(20261201)
+    X = rng.normal(size=(40, 6))
+    expected = np.corrcoef(X)
+    expected[np.abs(expected) < 0.2] = 0.0
+    actual = corr_thresholded(X, minabs, max_elt=1000).toarray()
+    assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
+    assert_array_equal(actual != 0, expected != 0)
+
+
+@pytest.mark.parametrize("minabs", [True, np.bool_(True)])
+def test_corr_thresholded_true_minabs_equals_one(minabs):
+    rng = np.random.default_rng(20261201)
+    X = rng.normal(size=(40, 6))
+    actual = corr_thresholded(X, minabs, max_elt=1000).toarray()
+    expected = corr_thresholded(X, 1.0, max_elt=1000).toarray()
+    assert_allclose(actual, expected, rtol=0, atol=0)
+    assert_array_equal(actual != 0, expected != 0)
+
+
+@pytest.mark.parametrize("minabs", [False, np.bool_(False)])
+def test_corr_thresholded_false_minabs_equals_zero(minabs):
+    rng = np.random.default_rng(20261201)
+    X = rng.normal(size=(40, 6))
+    actual = corr_thresholded(X, minabs, max_elt=1000).toarray()
+    expected = corr_thresholded(X, 0.0, max_elt=1000).toarray()
+    assert_allclose(actual, expected, rtol=0, atol=0)
+    assert_array_equal(actual != 0, expected != 0)
