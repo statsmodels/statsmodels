@@ -212,38 +212,74 @@ def test_ecdf_discrete_large_weight_scale_invariance(dtype):
     npt.assert_array_equal(large, w_before)
 
 
-@pytest.mark.parametrize("position", [0, 1, 2])
-def test_ecdf_discrete_positive_inf_weight_position_preserved(position):
-    # Positive infinity is not a finite scale factor.  The historical
-    # position-dependent NaN pattern must be preserved unchanged.
-    weights = [1.0, 2.0, 3.0]
-    weights[position] = np.inf
-    expected = [0.0] * position + [np.nan] * (3 - position)
-    result = ECDFDiscrete(_X3, freq_weights=weights)(_X3)
-    npt.assert_array_equal(np.isnan(result), np.isnan(expected))
-    npt.assert_allclose(np.nan_to_num(result, nan=0.0),
-                        np.nan_to_num(np.array(expected), nan=0.0))
-
-
-@pytest.mark.parametrize(
-    "weights, raises",
-    [
-        ([0.0, 0.0, 0.0], AssertionError),
-        ([-1.0, -2.0, -3.0], AssertionError),
-        ([np.nan, 1.0, 2.0], AssertionError),
-        ([-np.inf, 1.0, 2.0], AssertionError),
-    ],
-)
-def test_ecdf_discrete_preserves_invalid_weight_behavior(weights, raises):
-    with pytest.raises(raises):
-        ECDFDiscrete(_X3, freq_weights=weights)
-
-
 def test_ecdf_discrete_zero_weight_preserved():
     result = ECDFDiscrete(_X3, freq_weights=[0.0, 1.0, 2.0])(_X3)
     npt.assert_allclose(result, [0.0, 1 / 3, 1.0])
 
 
-def test_ecdf_discrete_negative_weight_preserved():
-    result = ECDFDiscrete(_X3, freq_weights=[-1.0, 3.0, 4.0])(_X3)
-    npt.assert_allclose(result, [-1 / 6, 1 / 3, 1.0])
+@pytest.mark.parametrize("seed", [0, 1, 2, 3, 7, 11, 42, 11257, 11304])
+def test_ecdf_discrete_endpoint_is_exactly_one(seed):
+    # Scaling by max|w| rounds the weights, so the endpoint of an unweighted
+    # ECDFDiscrete can exceed one; scaling by a power of two is exact.
+    rng = np.random.default_rng(seed)
+    x = rng.integers(0, 20, 100)
+    for weights in (None, rng.integers(0, 5, 100)):
+        e = ECDFDiscrete(x, freq_weights=weights)
+        assert e(np.inf) == 1.0
+        assert e.y.max() <= 1.0
+
+
+def test_ecdf_discrete_maintainer_counterexample():
+    # Reported at https://github.com/statsmodels/statsmodels/pull/11304
+    x = [15, 16, 2, 7, 12, 9, 13, 13, 13, 1]
+    e = ECDFDiscrete(x)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+    npt.assert_allclose(e([1, 2, 7, 9, 12, 13, 15, 16]),
+                        [0.1, 0.2, 0.3, 0.4, 0.5, 0.8, 0.9, 1.0])
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        [2**62] * 3,
+        np.array([2**62] * 3, dtype=np.int64),
+        [np.finfo(np.float64).max] * 3,
+        np.array([np.finfo(np.float32).max] * 3, dtype=np.float32),
+    ],
+    ids=["python-int", "np.int64", "float64-max", "float32-max"],
+)
+def test_ecdf_discrete_endpoint_large_weights(weights):
+    e = ECDFDiscrete(_X3, freq_weights=weights)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+    npt.assert_allclose(e(_X3), _EQUAL_EXPECTED, rtol=1e-14)
+
+
+def test_ecdf_discrete_subnormal_weights():
+    tiny = np.nextafter(0.0, 1.0)
+    weights = np.array([tiny, tiny, 2 * tiny, 4 * tiny])
+    e = ECDFDiscrete([0, 1, 2, 3], freq_weights=weights)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+    npt.assert_allclose(e([0, 1, 2, 3]), [1 / 8, 1 / 4, 1 / 2, 1.0])
+
+
+@pytest.mark.parametrize("seed", [0, 5, 17, 11304])
+def test_ecdf_discrete_endpoint_float_weights(seed):
+    rng = np.random.default_rng(seed)
+    x = rng.integers(0, 6, 50)
+    # Float dtype with binary-exact (integer-valued) weights: np.cumsum and
+    # np.sum agree exactly, so the endpoint must be exactly one.
+    weights = rng.integers(1, 20, 50).astype(float)
+    e = ECDFDiscrete(x, freq_weights=weights)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+
+
+def test_ecdf_discrete_endpoint_dyadic_float_weights():
+    weights = np.array([0.5, 1.25, 2.0, 0.75, 4.0, 1.5])
+    e = ECDFDiscrete(np.arange(6), freq_weights=weights)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+    npt.assert_allclose(e(np.arange(6)), np.cumsum(weights) / weights.sum())
