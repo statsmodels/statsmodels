@@ -6,12 +6,19 @@ import sys
 import Cython.Tempita
 
 
-def process_tempita(fromfile, outfile=None):
+def process_tempita(fromfile, outfile):
     """Process tempita templated file and write out the result.
 
-    The template file is expected to end in `.c.in` or `.pyx.in`:
-    e.g., processing `template.c.in` generates `template.c`.
+    The template file is expected to end in `.in` (for example `.c.in` or
+    `.pyx.in`). `main` names the output after it: processing `template.c.in`
+    generates `template.c`.
 
+    Parameters
+    ----------
+    fromfile : str or path-like
+        The template.
+    outfile : str or path-like
+        The file to write. It is replaced if it exists.
     """
     from_filename = Cython.Tempita.Template.from_filename
     template = from_filename(fromfile, encoding=sys.getdefaultencoding())
