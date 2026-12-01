@@ -556,6 +556,13 @@ class TestFrank:
         # theta=0 denotes the independence limit when passed to tau().
         assert copula.tau(theta=0) == 0
 
+    def test_theta_from_negative_tau_reference(self):
+        # R: copula::iTau(copula::frankCopula(), -0.5)
+        expected = -5.73628270702324
+        assert_allclose(
+            FrankCopula().theta_from_tau(-0.5), expected, rtol=1e-7, atol=0
+        )
+
 
 # The reference results are coming from the R package Copula.
 # See ``copula_r_tests.rst`` for more details.

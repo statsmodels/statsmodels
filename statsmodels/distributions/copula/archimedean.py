@@ -696,7 +696,7 @@ class FrankCopula(ArchimedeanCopula):
 
         Joe (2014), p. 166.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
            Corrected the evaluation for negative parameters below -1 and
            avoided overflow for large-magnitude parameters.
 
