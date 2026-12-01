@@ -1,3 +1,4 @@
 - ``fleiss_kappa`` raised ``UnboundLocalError`` for an unknown ``method``
-  (and ``AttributeError`` for ``method=None``); it now raises
-  ``ValueError``. :pr:`11424`
+  and ``AttributeError`` for a non-string ``method``. ``method`` is now
+  validated: an unknown value raises ``ValueError``, a non-string raises
+  ``TypeError``, and the value is case-insensitive. :pr:`11424`

@@ -275,6 +275,7 @@ def fleiss_kappa(table, method="fleiss"):
     https://doi.org/10.1007/s11634-010-0073-4.
     """
 
+    method = string_like(method, "method")
     table = 1.0 * np.asarray(table)
     if table.ndim != 2:
         # without the 2-d check a 1-d table crashed with a bare
@@ -299,7 +300,7 @@ def fleiss_kappa(table, method="fleiss"):
 
     if method == "fleiss":
         p_mean_exp = (p_cat*p_cat).sum()
-    elif isinstance(method, str) and method.startswith(("rand", "unif")):
+    elif method.startswith(("rand", "unif")):
         p_mean_exp = 1 / n_cat
     else:
         # without this an unknown method failed with UnboundLocalError
