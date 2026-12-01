@@ -495,3 +495,148 @@ def test_pca_ncomp_validation():
     with pytest.warns(ValueWarning):
         res = PCA(data, ncomp=99)
     assert res.factors.shape == (30, 5)
+
+
+@pytest.mark.parametrize(
+    "standardize,demean", [(False, False), (False, True), (True, True)]
+)
+@pytest.mark.parametrize("method", ["svd", "eig", "nipals"])
+def test_weighted_pca_rsquare_and_ic(standardize, demean, method):
+    rng = np.random.default_rng(42)
+    x = rng.standard_normal((50, 5))
+    weights = np.array([10.0, 1.0, 2.5, 0.5, 1.0])
+    ncomp = 3 if method == "nipals" else None
+
+    pc_w = PCA(
+        x,
+        ncomp=ncomp,
+        standardize=standardize,
+        demean=demean,
+        weights=weights,
+        method=method,
+    )
+
+    if standardize:
+        base = (x - x.mean(0)) / x.std(0)
+    elif demean:
+        base = x - x.mean(0)
+    else:
+        base = x
+    pc_manual = PCA(
+        base * np.sqrt(pc_w.weights),
+        ncomp=ncomp,
+        standardize=False,
+        demean=False,
+        method=method,
+    )
+
+    rtol = 1e-5 if method == "nipals" else 1e-12
+    assert_allclose(pc_w.rsquare, pc_manual.rsquare, rtol=rtol, atol=1e-12)
+    ic_rows = x.shape[1] if ncomp is None else ncomp + 1
+    assert_allclose(
+        pc_w.ic[:ic_rows], pc_manual.ic[:ic_rows], rtol=rtol, atol=1e-12
+    )
+    assert_allclose(pc_w._ess, pc_manual._ess, rtol=rtol, atol=1e-10)
+    assert_allclose(
+        pc_w._ess_indiv, pc_manual._ess_indiv, rtol=rtol, atol=1e-10
+    )
+    assert_allclose(pc_w._tss_indiv, pc_manual._tss_indiv, rtol=rtol)
+
+    if ncomp is None:
+        assert_allclose(pc_w.rsquare[-1], 1.0, rtol=1e-12)
+        assert_allclose(pc_w._ess[-1], 0.0, atol=1e-10)
+    assert np.all(pc_w.rsquare >= -1e-12)
+    assert np.all(pc_w.rsquare <= 1.0 + 1e-12)
+
+
+def test_weighted_pca_rsquare_bounded_and_nonnegative_ess():
+    rng = np.random.default_rng(42)
+    x = rng.standard_normal((50, 5))
+    x[:, 0] *= 10.0
+    weights = np.array([0.01, 1.0, 1.0, 1.0, 1.0])
+
+    pc = PCA(x, standardize=False, demean=False, weights=weights)
+    pc_manual = PCA(
+        x * np.sqrt(pc.weights), standardize=False, demean=False
+    )
+
+    assert_allclose(pc.rsquare, pc_manual.rsquare, rtol=1e-12, atol=1e-12)
+    assert_allclose(pc.rsquare[-1], 1.0, rtol=1e-12)
+    assert_allclose(pc._ess[-1], 0.0, atol=1e-10)
+    assert_allclose(
+        pc.ic[: x.shape[1]], pc_manual.ic[: x.shape[1]], rtol=1e-12
+    )
+    assert_allclose(
+        1.0 - pc._ess_indiv / pc._tss_indiv,
+        1.0 - pc_manual._ess_indiv / pc_manual._tss_indiv,
+        rtol=1e-12,
+        atol=1e-12,
+    )
+
+
+@pytest.mark.parametrize(
+    "standardize,demean", [(True, True), (False, True), (False, False)]
+)
+def test_gls_pca_rsquare_and_ic(standardize, demean):
+    rng = np.random.default_rng(123)
+    x = rng.standard_normal((60, 6))
+
+    pc_gls = PCA(x, ncomp=4, standardize=standardize, demean=demean, gls=True)
+    if standardize:
+        base = (x - x.mean(0)) / x.std(0)
+    elif demean:
+        base = x - x.mean(0)
+    else:
+        base = x
+    pc_manual = PCA(
+        base * np.sqrt(pc_gls.weights),
+        ncomp=4,
+        standardize=False,
+        demean=False,
+    )
+
+    assert_allclose(pc_gls.rsquare, pc_manual.rsquare, rtol=1e-12, atol=1e-12)
+    assert_allclose(pc_gls.ic, pc_manual.ic, rtol=1e-12)
+    assert_allclose(pc_gls._ess, pc_manual._ess, rtol=1e-12)
+    assert_allclose(
+        1.0 - pc_gls._ess_indiv / pc_gls._tss_indiv,
+        1.0 - pc_manual._ess_indiv / pc_manual._tss_indiv,
+        rtol=1e-12,
+        atol=1e-12,
+    )
+
+
+def test_gls_pca_with_initial_weights():
+    rng = np.random.default_rng(7)
+    factors = rng.standard_normal((100, 1))
+    loadings = np.array([[1.0, 2.0, -1.5, 0.5, 1.2]])
+    noise = rng.standard_normal((100, 5)) * np.array([0.1, 0.2, 0.5, 1.0, 2.0])
+    x = factors @ loadings + noise
+    init_weights = np.array([10.0, 1.0, 1.0, 1.0, 1.0])
+
+    step1 = PCA(
+        x, ncomp=1, standardize=False, demean=False, weights=init_weights
+    )
+    errors = x - step1.project(transform=False, unweight=True)
+    var = (errors**2.0).mean(0)
+    expected_weights = 1.0 / var
+    expected_weights = expected_weights / np.sqrt((expected_weights**2.0).mean())
+    expected = PCA(
+        x * np.sqrt(expected_weights),
+        ncomp=1,
+        standardize=False,
+        demean=False,
+    )
+
+    actual = PCA(
+        x,
+        ncomp=1,
+        standardize=False,
+        demean=False,
+        weights=init_weights,
+        gls=True,
+    )
+
+    assert_allclose(actual.weights, expected_weights, rtol=1e-12)
+    assert_allclose(actual.rsquare, expected.rsquare, rtol=1e-12)
+    assert_allclose(actual.ic, expected.ic, rtol=1e-12)
