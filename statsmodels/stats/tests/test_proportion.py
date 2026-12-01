@@ -41,6 +41,27 @@ probci_methods = {
     "wilson": "wilson",
     "jeffreys": "bayes",
 }
+confint_methods = [*probci_methods, "binom_test"]
+
+
+def _wilson_confint_oracle(count, nobs, alpha, alternative):
+    """Independent NumPy evaluation of the closed-form Wilson interval."""
+    count, nobs = np.broadcast_arrays(
+        np.asarray(count, dtype=float), np.asarray(nobs, dtype=float)
+    )
+    tail_probability = alpha if alternative != "two-sided" else alpha / 2
+    z = stats.norm.isf(tail_probability)
+    z2 = z**2
+    denominator = nobs + z2
+    center = (count + z2 / 2) / denominator
+    half_width = z * np.sqrt(count * (nobs - count) / nobs + z2 / 4) / denominator
+    lower = np.clip(center - half_width, 0, 1)
+    upper = np.clip(center + half_width, 0, 1)
+    if alternative == "larger":
+        lower = np.zeros_like(lower)
+    elif alternative == "smaller":
+        upper = np.ones_like(upper)
+    return lower, upper
 
 
 @pytest.mark.parametrize("case", res_binom)
@@ -105,6 +126,60 @@ def test_confint_proportion_ndim(method):
     ci_arr2 = proportion_confint(count + 1e-4, nobs[1, 2], alpha=0.05, method=method)
     # should be close to values with integer values
     assert_allclose((ci_arr2[0][1, 2], ci_arr[1][1, 2]), ci12, rtol=1e-4)
+
+
+@pytest.mark.parametrize("method", confint_methods)
+@pytest.mark.parametrize("scalar_nobs", [False, True])
+@pytest.mark.parametrize("columns", [["z_bound", "a_bound"], [17, 3]])
+def test_confint_proportion_dataframe_columns(method, scalar_nobs, columns):
+    count = pd.DataFrame(
+        [[1, 7], [12, 19], [39, 0]],
+        index=pd.Index(["third", "first", "second"], name="observation"),
+        columns=pd.Index(columns, name="bound"),
+    )
+    nobs = 40 if scalar_nobs else np.array([[40, 50], [60, 70], [80, 90]])
+    actual = proportion_confint(count, nobs, method=method)
+
+    # The old wrapper assigned only count.index. Its numerical results are
+    # recovered here by wrapping the unchanged ndarray calculation.
+    expected_arrays = proportion_confint(count.to_numpy(), nobs, method=method)
+    for result, expected in zip(actual, expected_arrays, strict=True):
+        assert isinstance(result, pd.DataFrame)
+        pd.testing.assert_index_equal(result.index, count.index)
+        pd.testing.assert_index_equal(result.columns, count.columns)
+        assert_allclose(result.to_numpy(), expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("method", confint_methods)
+def test_confint_proportion_dataframe_width_changing_broadcast(method):
+    count = pd.DataFrame(
+        [[1], [12], [19]],
+        index=pd.Index(["c", "a", "b"], name="observation"),
+        columns=["source"],
+    )
+    # Broadcasting (3, 1) with (3,) produces three columns, so source cannot
+    # label the output. The custom row index must still be retained.
+    nobs = np.array([20, 60, 80])
+    actual = proportion_confint(count, nobs, method=method)
+    expected = proportion_confint(count.to_numpy(), nobs, method=method)
+    for result, expected_bound in zip(actual, expected, strict=True):
+        assert result.shape == (3, 3)
+        pd.testing.assert_index_equal(result.index, count.index)
+        pd.testing.assert_index_equal(result.columns, pd.RangeIndex(3))
+        assert_allclose(result.to_numpy(), expected_bound, rtol=1e-13)
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize("scalar_nobs", [False, True])
+def test_confint_proportion_wilson_numpy_oracle(alternative, scalar_nobs):
+    count = pd.DataFrame([[1, 7], [12, 19], [39, 0]], columns=["z", "a"])
+    nobs = 40 if scalar_nobs else np.array([[40, 50], [60, 70], [80, 90]])
+    actual = proportion_confint(
+        count, nobs, alpha=0.1, method="wilson", alternative=alternative
+    )
+    expected = _wilson_confint_oracle(count.to_numpy(), nobs, 0.1, alternative)
+    for result, expected_bound in zip(actual, expected, strict=True):
+        assert_allclose(np.asarray(result), expected_bound, rtol=1e-13)
 
 
 def test_confint_proportion_wilson_clip():

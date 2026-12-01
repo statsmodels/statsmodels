@@ -147,7 +147,13 @@ def proportion_confint(
     ci_low, ci_upp : {float, ndarray, Series, DataFrame}
         larger and smaller confidence level with coverage (approximately) 1-alpha.
         When a pandas object is returned, then the index is taken from `count`.
-        When side is not "two-sided", lower or upper bound is set to 0 or 1 respectively.
+        For DataFrames, columns are also taken from `count` when the output has
+        the same number of columns. When side is not "two-sided", lower or upper
+        bound is set to 0 or 1 respectively.
+
+        .. versionchanged:: 0.16.0
+           DataFrame columns are preserved when the output has the same number of
+           columns as `count`.
 
     Notes
     -----
@@ -313,8 +319,14 @@ def proportion_confint(
         ci_upp = np.clip(ci_upp, 0, 1)
     if is_pandas:
         container = pd.Series if isinstance(count, pd.Series) else pd.DataFrame
-        ci_low = container(ci_low, index=count.index)
-        ci_upp = container(ci_upp, index=count.index)
+        kwargs = {"index": count.index}
+        if (
+            isinstance(count, pd.DataFrame)
+            and np.shape(ci_low)[1] == count.shape[1]
+        ):
+            kwargs["columns"] = count.columns
+        ci_low = container(ci_low, **kwargs)
+        ci_upp = container(ci_upp, **kwargs)
     if alternative == "larger":
         ci_low = 0
     elif alternative == "smaller":
