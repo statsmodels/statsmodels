@@ -122,10 +122,6 @@ if __name__ == "__main__":
         if args.meson_dist:
             outfile = Path(os.environ.get("MESON_DIST_ROOT", "")).joinpath(outfile)
 
-        # Print human readable output path
-        relpath = os.path.relpath(outfile)
-        if relpath.startswith("."):
-            relpath = outfile
-        write_version_file(relpath, version, version_tuple)
+        write_version_file(outfile, version, version_tuple)
     else:
         print(version)

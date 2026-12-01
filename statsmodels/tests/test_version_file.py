@@ -250,7 +250,8 @@ def test_cli_write_relative(monkeypatch, tmp_path, capsys, scm_calls, name):
 
 @pytest.mark.parametrize("absolute", [True, False], ids=["absolute", "relative"])
 def test_cli_write_outside_cwd(monkeypatch, tmp_path, capsys, scm_calls, absolute):
-    # The relative path of a file above the current folder starts with a dot
+    # The file is written where it was asked to, also when it is outside the
+    # current folder
     build = tmp_path / "build"
     out = tmp_path / "out"
     build.mkdir()
@@ -258,6 +259,25 @@ def test_cli_write_outside_cwd(monkeypatch, tmp_path, capsys, scm_calls, absolut
     monkeypatch.chdir(build)
     name = str(out / "_version.py") if absolute else "../out/_version.py"
     run_script(monkeypatch, GIT_VERSION, "--write", name)
+    assert capsys.readouterr().out == ""
+    check_version_file(out / "_version.py", SCM_VERSION, SCM_VERSION_FIELDS)
+    assert list(build.iterdir()) == []
+
+
+def test_cli_write_other_drive(monkeypatch, tmp_path, capsys, scm_calls):
+    # os.path.relpath raises ValueError on Windows when the file and the
+    # current folder are on different drives, and the file must be written
+    # at the path that was given
+    def relpath(path, start=None):
+        raise ValueError("path is on mount 'D:', start on mount 'C:'")
+
+    build = tmp_path / "build"
+    out = tmp_path / "out"
+    build.mkdir()
+    out.mkdir()
+    monkeypatch.chdir(build)
+    monkeypatch.setattr(os.path, "relpath", relpath)
+    run_script(monkeypatch, GIT_VERSION, "--write", str(out / "_version.py"))
     assert capsys.readouterr().out == ""
     check_version_file(out / "_version.py", SCM_VERSION, SCM_VERSION_FIELDS)
     assert list(build.iterdir()) == []
