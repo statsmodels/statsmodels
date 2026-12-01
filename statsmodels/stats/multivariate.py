@@ -248,8 +248,6 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
     """
     x = np.asarray(data)
     nobs, k_vars = x.shape
-    if lin_transf is None:
-        lin_transf = np.eye(k_vars)
     mean = x.mean(0)
     cov = np.cov(x, rowvar=False, ddof=0)
 
@@ -273,7 +271,11 @@ def confint_mvmean_fromstats(
     mean : array_like
         Mean of the multivariate data.
     cov : array_like
-        Covariance matrix of the multivariate data.
+        Covariance matrix of the multivariate data.  The pointwise interval
+        (``simult=False``) treats `cov` as a population covariance (``ddof=0``),
+        while the simultaneous interval (``simult=True``) treats it as a sample
+        covariance (``ddof=1``).  ``confint_mvmean`` constructs `cov` with
+        ``ddof=0``.
     nobs : int
         Number of observations used in the estimation of mean and cov.
     lin_transf : array_like or None, optional
@@ -311,6 +313,10 @@ def confint_mvmean_fromstats(
     Bonferroni corrected simultaneous confidence interval might be added in
     future
 
+    .. versionchanged:: 0.16.0
+       When `lin_transf` is None, the identity matrix is used as documented.
+       Previously the omitted default raised a ``ValueError``.
+
     References
     ----------
     Johnson, Richard A., and Dean W. Wichern. 2007. Applied Multivariate
@@ -326,8 +332,10 @@ def confint_mvmean_fromstats(
         raise ValueError(f"nobs must be positive, got {nobs}")
     mean = np.asarray(mean)
     cov = np.asarray(cov)
-    c = np.atleast_2d(lin_transf)
     k_vars = len(mean)
+    if lin_transf is None:
+        lin_transf = np.eye(k_vars)
+    c = np.atleast_2d(lin_transf)
 
     if simult is False:
         values = c.dot(mean)
