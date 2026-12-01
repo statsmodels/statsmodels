@@ -169,6 +169,12 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
         the unique values found in groups are used as the two group labels.
         It must have the same length as x and must not contain missing
         values. It is not used if y is given.
+
+        .. versionchanged:: 0.16.0
+
+           Any two distinct labels are accepted, for example 1 and 2, or
+           strings. Labels other than 0 and 1 used to give a wrong result
+           or raise an error.
     correction : bool, optional
         Following the SAS manual, for samplesize below 50, the test
         statistic is corrected by 0.5. This can be turned off with

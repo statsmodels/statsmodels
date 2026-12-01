@@ -1,1 +1,7 @@
-- ``robust.scale.iqr`` now preserves singleton dimensions that are not reduced. :pr:`11400`
+- ``robust.scale.iqr`` dropped every length-1 dimension of its result, not
+  only the reduced one. It now keeps the length-1 dimensions that are not
+  reduced, so the shape of the result changes for some input. For example, an
+  (n, 1) input with ``axis=0`` returned a scalar and now returns an array of
+  shape (1,), and a (3, 1, 2) input with ``axis=0`` returned shape (2,) and now
+  returns shape (1, 2). Results for 1-D input, for ``axis=None`` and for input
+  without length-1 dimensions are unchanged. :pr:`11400`

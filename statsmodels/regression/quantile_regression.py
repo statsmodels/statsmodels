@@ -120,7 +120,7 @@ class QuantReg(RegressionModel):
               R's quantreg.
             - iid : iid errors (as in Stata 12)
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                ``robust`` used a single density estimate for all
                observations, which does not allow for heteroskedasticity and
