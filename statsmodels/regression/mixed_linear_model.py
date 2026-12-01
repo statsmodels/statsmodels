@@ -147,7 +147,7 @@ the Newton-Raphson algorithm cannot be used for model fitting.
 
 """
 from statsmodels.compat.pandas import deprecate_kwarg
-from statsmodels.compat.scipy import SP_LT_2
+from statsmodels.compat.scipy import diags_array
 
 from io import StringIO
 import tokenize
@@ -518,10 +518,7 @@ def _smw_solver(s, A, AtA, Qi, di):
     qmat[0:m, 0:m] += Qi
 
     if sparse.issparse(A):
-        if SP_LT_2:
-            qmat[m:, m:] += sparse.diags(di)
-        else:
-            qmat[m:, m:] += sparse.diags_array(di)
+        qmat[m:, m:] += diags_array(di)
 
         def solver(rhs):
             ql = A.T.dot(rhs)
@@ -596,10 +593,7 @@ def _smw_logdet(s, A, AtA, Qi, di, B_logdet):
     qmat[0:m, 0:m] += Qi
 
     if sparse.issparse(qmat):
-        if SP_LT_2:
-            qmat[m:, m:] += sparse.diags(di)
-        else:
-            qmat[m:, m:] += sparse.diags_array(di)
+        qmat[m:, m:] += diags_array(di)
 
         # There are faster but much more difficult ways to do this
         # https://stackoverflow.com/questions/19107617
