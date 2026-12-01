@@ -27,6 +27,11 @@ def savetxt(fname, X, names=None, fmt="%.18e", delimiter=" "):
         If the filename ends in ``.gz``, the file is automatically saved in
         compressed gzip format.  `loadtxt` understands gzipped files
         transparently.
+
+        .. versionchanged:: 0.16.0
+
+           A name that ends in ``.gz`` is compressed. Previously, the file
+           was not compressed.
     X : array_like
         Data to be saved to a text file. It must have at most 2 dimensions.
         A scalar is one value, and a 1-dimensional array that is not

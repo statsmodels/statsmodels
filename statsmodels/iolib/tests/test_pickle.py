@@ -1,5 +1,6 @@
 from statsmodels.compat.python import lrange
 
+import gzip
 from io import BytesIO
 import pathlib
 from pathlib import Path
@@ -124,6 +125,31 @@ def test_pickle_roundtrip_data_objects(tmp_path, as_str):
     assert_allclose(loaded["array"], obj["array"], rtol=0)
     pd.testing.assert_frame_equal(loaded["frame"], obj["frame"])
     assert loaded["tuple"] == obj["tuple"]
+
+
+@pytest.mark.parametrize("as_str", [True, False], ids=["str", "Path"])
+def test_pickle_gz_is_compressed(tmp_path, as_str):
+    obj = {"x": np.arange(100.0), "y": ["a", "b"]}
+    path = tmp_path / "obj.pkl.gz"
+    save_pickle(obj, str(path) if as_str else path)
+
+    raw = path.read_bytes()
+    assert raw[:2] == b"\x1f\x8b"
+    # Independent of load_pickle
+    unpacked = pickle.loads(gzip.decompress(raw))
+    assert_equal(unpacked["x"], obj["x"])
+    loaded = load_pickle(str(path) if as_str else path)
+    assert_equal(loaded["x"], obj["x"])
+    assert loaded["y"] == obj["y"]
+
+
+def test_load_pickle_gz_name_without_gzip_is_deprecated(tmp_path):
+    # A pickle that was saved with a .gz name before it was compressed
+    path = tmp_path / "old.pkl.gz"
+    path.write_bytes(pickle.dumps([1, 2, 3], protocol=-1))
+    with pytest.warns(FutureWarning, match="is not gzip compressed"):
+        loaded = load_pickle(path)
+    assert loaded == [1, 2, 3]
 
 
 def test_pickle_missing_file_raises(tmp_path):
