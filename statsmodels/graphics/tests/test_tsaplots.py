@@ -461,7 +461,7 @@ def test_plot_quarter(close_figures):
 
     # test with a DatetimeIndex with no freq
     FREQ = "Q-OCT"
-    dta = dta.set_index(pd.PeriodIndex(dates, freq=FREQ))
+    dta = dta.set_axis(pd.PeriodIndex(dates, freq=FREQ))
     quarter_plot(dta.unemp)
 
     # w freq
