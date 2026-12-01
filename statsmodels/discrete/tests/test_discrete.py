@@ -47,7 +47,11 @@ from statsmodels.discrete.discrete_model import (
     Poisson,
     Probit,
 )
-from statsmodels.discrete.truncated_model import TruncatedLFPoisson
+from statsmodels.discrete.truncated_model import (
+    TruncatedLFGeneralizedPoisson,
+    TruncatedLFNegativeBinomialP,
+    TruncatedLFPoisson,
+)
 import statsmodels.formula.api as smf
 from statsmodels.genmod.tests.results import results_poisson_large_exog as large_exog
 from statsmodels.iolib.summary import Summary
@@ -5177,6 +5181,229 @@ def test_binary_model_scalar_offset(model, offset):
     res = model(endog, exog, offset=offset).fit(disp=0)
     expected = model(endog, exog, offset=np.full(endog.shape[0], float(offset))).fit(disp=0)
     assert_allclose(res.params, expected.params, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "model", [Poisson, NegativeBinomial, GeneralizedPoisson, NegativeBinomialP]
+)
+@pytest.mark.parametrize(
+    "extra, value",
+    [
+        ("offset", 0.3),
+        ("offset", np.float64(0.3)),
+        ("offset", np.array(0.3)),
+        ("exposure", 2),
+        ("exposure", 2.0),
+        ("exposure", np.array(2.0)),
+    ],
+    ids=[
+        "offset-float",
+        "offset-np-float",
+        "offset-0d-array",
+        "exposure-int",
+        "exposure-float",
+        "exposure-0d-array",
+    ],
+)
+def test_count_model_scalar_offset_exposure(model, extra, value):
+    endog = np.array([0, 1, 2, 1, 3, 2, 1, 4])
+    exog = np.column_stack(
+        (np.ones(endog.shape[0]), np.linspace(-1, 1, endog.shape[0]))
+    )
+    scalar_model = model(endog, exog, **{extra: value})
+    vector_model = model(endog, exog, **{extra: np.full(endog.shape[0], value)})
+
+    params = np.full(scalar_model.exog.shape[1] + scalar_model.k_extra, 0.1)
+    params[0] = 0.2
+    if scalar_model.k_extra:
+        params[-1] = 0.5
+    extra_value = np.log(float(value)) if extra == "exposure" else float(value)
+    expected_linear = exog @ params[: exog.shape[1]] + extra_value
+
+    assert_allclose(scalar_model.predict(params, which="linear"), expected_linear)
+    assert_allclose(scalar_model.predict(params), np.exp(expected_linear))
+    assert_allclose(scalar_model.predict(params), vector_model.predict(params))
+    assert_allclose(
+        scalar_model.get_distribution(params).mean(),
+        vector_model.get_distribution(params).mean(),
+    )
+
+
+@pytest.mark.parametrize("extra", ["offset", "exposure"])
+def test_count_model_scalar_offset_exposure_fit(extra):
+    endog = np.array([0, 1, 2, 1, 3, 2, 1, 4])
+    exog = np.column_stack(
+        (np.ones(endog.shape[0]), np.linspace(-1, 1, endog.shape[0]))
+    )
+    value = 0.3 if extra == "offset" else 2.0
+    scalar_res = Poisson(endog, exog, **{extra: value}).fit(disp=0)
+    vector_res = Poisson(endog, exog, **{extra: np.full(endog.shape[0], value)}).fit(
+        disp=0
+    )
+    assert_allclose(scalar_res.params, vector_res.params, rtol=1e-10)
+    assert_allclose(scalar_res.llf, vector_res.llf, rtol=1e-10)
+    assert_allclose(scalar_res.fittedvalues, vector_res.fittedvalues, rtol=1e-10)
+
+
+@pytest.mark.parametrize("extra", ["offset", "exposure"])
+def test_count_model_rejects_wrong_length_offset_exposure(extra):
+    endog = np.array([0, 1, 2, 1, 3, 2, 1, 4])
+    exog = np.column_stack(
+        (np.ones(endog.shape[0]), np.linspace(-1, 1, endog.shape[0]))
+    )
+    with pytest.raises(ValueError, match=f"{extra} is not the same length as endog"):
+        Poisson(endog, exog, **{extra: np.ones(3)})
+
+
+_TRUNCATED_SCALAR_MODELS = [
+    TruncatedLFPoisson,
+    TruncatedLFNegativeBinomialP,
+    TruncatedLFGeneralizedPoisson,
+]
+
+
+def _truncated_scalar_data():
+    rng = np.random.default_rng(321)
+    nobs = 60
+    exog = np.column_stack([np.ones(nobs), rng.normal(size=nobs)])
+    endog = rng.poisson(np.exp(0.4 + 0.3 * exog[:, 1]))
+    # zeros are dropped by the default truncation=0 mask, so masking must
+    # leave a nontrivial subset of rows
+    endog[:12] = 0
+    return endog, exog
+
+
+@pytest.mark.parametrize("model_class", _TRUNCATED_SCALAR_MODELS)
+@pytest.mark.parametrize("extra", ["offset", "exposure"])
+@pytest.mark.parametrize(
+    "value", [0.3, np.float64(0.3), np.array(0.3)],
+    ids=["float", "np-float", "0d-array"],
+)
+def test_truncated_scalar_offset_exposure(model_class, extra, value):
+    # TruncatedLFGeneric.__init__ used to index a scalar offset/exposure with
+    # a boolean mask and raised IndexError.  A scalar must broadcast just as
+    # it does for the untruncated count models.
+    endog, exog = _truncated_scalar_data()
+    scalar_mod = model_class(endog, exog, **{extra: value})
+    vector_mod = model_class(endog, exog, **{extra: np.full(len(endog), value)})
+
+    stored = getattr(scalar_mod, extra)
+    assert np.ndim(stored) == 0
+    expected = np.log(float(value)) if extra == "exposure" else float(value)
+    assert_allclose(float(stored), expected, rtol=1e-14)
+
+    params = np.full(exog.shape[1] + scalar_mod.k_extra, 0.1)
+    if scalar_mod.k_extra:
+        params[-1] = 0.5
+
+    for which in ["mean", "linear", "mean-main", "prob-base"]:
+        assert_allclose(
+            scalar_mod.predict(params, which=which),
+            vector_mod.predict(params, which=which),
+            rtol=1e-12,
+        )
+    assert_allclose(scalar_mod.loglikeobs(params), vector_mod.loglikeobs(params))
+    assert_allclose(scalar_mod.loglike(params), vector_mod.loglike(params))
+    assert_allclose(scalar_mod.score(params), vector_mod.score(params), rtol=1e-10)
+
+
+@pytest.mark.parametrize("extra", ["offset", "exposure"])
+def test_truncated_scalar_offset_exposure_nonzero_truncation(extra):
+    # same guard must work when the truncation mask removes counts > 0 too
+    endog, exog = _truncated_scalar_data()
+    value = 0.3 if extra == "offset" else 2.0
+    scalar_mod = TruncatedLFPoisson(
+        endog, exog, truncation=1, **{extra: value}
+    )
+    vector_mod = TruncatedLFPoisson(
+        endog, exog, truncation=1, **{extra: np.full(len(endog), value)}
+    )
+    params = np.array([0.2, 0.1])
+    assert_allclose(scalar_mod.loglike(params), vector_mod.loglike(params))
+    assert_allclose(scalar_mod.predict(params), vector_mod.predict(params))
+    assert_allclose(
+        scalar_mod.predict(params, which="prob"),
+        vector_mod.predict(params, which="prob"),
+    )
+
+
+def test_truncated_scalar_offset_and_exposure_together():
+    endog, exog = _truncated_scalar_data()
+    scalar_mod = TruncatedLFPoisson(endog, exog, offset=0.3, exposure=2.0)
+    vector_mod = TruncatedLFPoisson(
+        endog, exog,
+        offset=np.full(len(endog), 0.3),
+        exposure=np.full(len(endog), 2.0),
+    )
+    assert np.ndim(scalar_mod.offset) == 0
+    assert np.ndim(scalar_mod.exposure) == 0
+    # exposure is logged once by CountModel, not twice
+    assert_allclose(float(scalar_mod.exposure), np.log(2.0), rtol=1e-14)
+    params = np.array([0.2, 0.1])
+    assert_allclose(scalar_mod.loglike(params), vector_mod.loglike(params))
+    assert_allclose(scalar_mod.predict(params), vector_mod.predict(params))
+
+
+@pytest.mark.parametrize("model_class", _TRUNCATED_SCALAR_MODELS)
+def test_truncated_scalar_offset_exposure_fit(model_class):
+    endog, exog = _truncated_scalar_data()
+    kwargs = {"offset": 0.3, "exposure": 2.0}
+    scalar_res = model_class(endog, exog, **kwargs).fit(disp=0)
+    vector_kwargs = {
+        key: np.full(len(endog), val) for key, val in kwargs.items()
+    }
+    vector_res = model_class(endog, exog, **vector_kwargs).fit(disp=0)
+    assert scalar_res.nobs == vector_res.nobs
+    assert_allclose(scalar_res.params, vector_res.params, rtol=1e-8)
+    assert_allclose(scalar_res.llf, vector_res.llf, rtol=1e-8)
+    assert_allclose(scalar_res.fittedvalues, vector_res.fittedvalues, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "model_class, formula",
+    [
+        (TruncatedLFPoisson, "y ~ x"),
+        (ZeroInflatedPoisson, "y ~ x"),
+    ],
+)
+def test_count_formula_missing_drop_scalar_offset_exposure(model_class, formula):
+    # scalar offset/exposure must survive the formula row-dropping path
+    rng = np.random.default_rng(99)
+    nobs = 80
+    x = rng.normal(size=nobs)
+    y = rng.poisson(np.exp(0.5 + 0.2 * x))
+    df = pd.DataFrame({"y": y, "x": x})
+    df.loc[7, "x"] = np.nan
+
+    kwargs = {"offset": 0.3, "exposure": 2.0, "missing": "drop"}
+    scalar_mod = model_class.from_formula(formula, data=df, **kwargs)
+    # compare against a vector model built on the post-drop data, since the
+    # formula machinery does not realign bare ndarray extras when dropping
+    # rows (patsy only realigns columns found in the data frame)
+    endog, exog = scalar_mod.endog, scalar_mod.exog
+    vector_mod = model_class(
+        endog, exog,
+        offset=np.full(len(endog), 0.3),
+        exposure=np.full(len(endog), 2.0),
+    )
+    valid = np.isfinite(df["x"].to_numpy())
+    expected_nobs = int((df.loc[valid, "y"].to_numpy() > 0).sum()) if (
+        model_class is TruncatedLFPoisson
+    ) else int(valid.sum())
+    assert scalar_mod.endog.shape[0] == expected_nobs
+    assert np.ndim(scalar_mod.offset) == 0
+    assert np.ndim(scalar_mod.exposure) == 0
+
+    params = np.full(scalar_mod.exog.shape[1] + scalar_mod.k_extra, 0.1)
+    if scalar_mod.k_extra:
+        params[-1] = 0.5
+    assert_allclose(scalar_mod.predict(params), vector_mod.predict(params))
+    assert_allclose(scalar_mod.loglike(params), vector_mod.loglike(params))
+
+    scalar_res = scalar_mod.fit(disp=0)
+    vector_res = vector_mod.fit(disp=0)
+    assert_allclose(scalar_res.params, vector_res.params, rtol=1e-7)
+    assert_allclose(scalar_res.llf, vector_res.llf, rtol=1e-7)
 
 
 def test_negativebinomial_rejects_alpha_kwarg():
