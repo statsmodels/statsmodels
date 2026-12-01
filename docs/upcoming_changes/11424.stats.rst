@@ -1,0 +1,3 @@
+- ``fleiss_kappa`` raised ``UnboundLocalError`` for an unknown ``method``
+  (and ``AttributeError`` for ``method=None``); it now raises
+  ``ValueError``. :pr:`11424`
