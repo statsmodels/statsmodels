@@ -1,5 +1,7 @@
 - ``ECDFDiscrete`` avoids overflow when frequency weights are large but finite,
   which could previously raise ``AssertionError`` for integer weights or return
-  invalid probabilities for floating-point weights.  Weights are now scaled by
-  a power of two, so the scaling is exact and the ECDF endpoint stays at one.
-  Behavior for non-finite weights is unchanged. :pr:`11304`
+  invalid probabilities for floating-point weights.  Weights are scaled by a
+  power of two and cumulative probabilities share one denominator, so finite
+  nonnegative weights no longer produce an endpoint above one through scaling
+  or a mismatched denominator.  Behavior for non-finite weights is unchanged.
+  :pr:`11304`

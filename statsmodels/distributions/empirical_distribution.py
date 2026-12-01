@@ -239,7 +239,14 @@ class ECDFDiscrete(StepFunction):
             # no rescaling is applied, so positive-infinite weights still
             # produce the old NaN output.
             w = w[ax]
-        y = np.cumsum(w) / np.sum(w)
+        # Use one consistent cumulative total for both numerator and
+        # denominator. np.cumsum adds sequentially while np.sum may use a
+        # different summation order, so dividing by np.sum(w) can leave the
+        # last cumulative probability one ulp above one. Dividing every
+        # entry by the final cumulative sum makes the endpoint exactly one
+        # and keeps the CDF monotone for nonnegative weights.
+        cumulative = np.cumsum(w)
+        y = cumulative / cumulative[-1]
         super().__init__(x, y, side=side, sorted=True)
 
 

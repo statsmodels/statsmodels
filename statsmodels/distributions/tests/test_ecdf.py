@@ -283,3 +283,72 @@ def test_ecdf_discrete_endpoint_dyadic_float_weights():
     assert e(np.inf) == 1.0
     assert e.y.max() <= 1.0
     npt.assert_allclose(e(np.arange(6)), np.cumsum(weights) / weights.sum())
+
+
+def test_ecdf_discrete_fractional_float_endpoint_regression():
+    # Independent audit counterexample. With binary-power scaling alone the
+    # endpoint was 1.0000000000000002 because np.cumsum and np.sum use
+    # different summation orders. The final cumulative sum is the single
+    # denominator, so the endpoint must be exactly one.
+    from fractions import Fraction
+
+    x = [3, 7, 0, 6, 4, 5, 1, 2]
+    w = [0.9, 0.3, 0.3, 0.2, 0.2, 0.8, 0.3, 0.9]
+    e = ECDFDiscrete(x, freq_weights=w)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+    assert np.all(np.diff(e.y) >= 0)
+
+    # Exact reference from the decimal literals. Intermediate probabilities
+    # may differ by a few ulps from binary float inputs; the endpoint does not.
+    order = np.argsort(np.asarray(x))
+    total = sum(Fraction(str(value)) for value in w)
+    running = Fraction(0)
+    expected = []
+    for idx in order:
+        running += Fraction(str(w[idx]))
+        expected.append(float(running / total))
+    npt.assert_allclose(e.y[1:], expected, rtol=0, atol=2e-15)
+
+
+def test_ecdf_discrete_power_of_two_scaling_is_exact():
+    # Dividing by a power of two rounds no significand bits; dividing by
+    # max|w| does. Against an exact Fraction reference this weight vector
+    # stays within one ulp with power-of-two scaling and reaches five ulps
+    # with max-abs scaling, so the test detects either scaling regression.
+    from fractions import Fraction
+
+    weights = [
+        8.584401301312452, 7.163575221373315, 3.9187545315218375,
+        2.85376762444461, 8.530670586887997, 0.7390812617270457,
+        4.508949495502493, 0.9404558871756051, 7.572891284205915,
+        8.955842962840585, 3.863892140623078, 6.215945701072631,
+        8.067705085109946, 2.9808628264237895, 0.921936313137108,
+        3.2903285465547105, 8.884480918846023, 2.4197883742095776,
+        1.0914517807300843,
+    ]
+    running = Fraction(0)
+    total = sum(Fraction(value) for value in weights)
+    expected = []
+    for value in weights:
+        running += Fraction(value)
+        expected.append(float(running / total))
+    expected = np.asarray(expected)
+    e = ECDFDiscrete(np.arange(len(weights)), freq_weights=weights)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+    assert np.all(np.diff(e.y) >= 0)
+    assert np.all(np.abs(e.y[1:] - expected) <= 2 * np.spacing(expected))
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3, 5, 7, 11, 17, 42, 11257, 11304])
+def test_ecdf_discrete_endpoint_irregular_float_weights(seed):
+    # Ordinary non-binary float weights: independent seeds exercise the
+    # cumsum/sum ordering difference that caused the endpoint regression.
+    rng = np.random.default_rng(seed)
+    x = rng.integers(0, 20, 100)
+    weights = rng.uniform(0.1, 5.0, size=100)
+    e = ECDFDiscrete(x, freq_weights=weights)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+    assert np.all(np.diff(e.y) >= 0)
