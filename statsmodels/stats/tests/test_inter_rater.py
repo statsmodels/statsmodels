@@ -160,6 +160,12 @@ def test_fleis_randolph():
     assert_allclose(fleiss_kappa(table, method="rand"), 0.785714, atol=6e-6)
 
 
+@pytest.mark.parametrize("method", ["Fleiss", "foo", "", None])
+def test_fleiss_kappa_invalid_method(method):
+    with pytest.raises(ValueError, match="method must be"):
+        fleiss_kappa(table1, method=method)
+
+
 class CheckCohens:
 
     def test_results(self):

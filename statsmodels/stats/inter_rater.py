@@ -299,8 +299,14 @@ def fleiss_kappa(table, method="fleiss"):
 
     if method == "fleiss":
         p_mean_exp = (p_cat*p_cat).sum()
-    elif method.startswith(("rand", "unif")):
+    elif isinstance(method, str) and method.startswith(("rand", "unif")):
         p_mean_exp = 1 / n_cat
+    else:
+        # without this an unknown method failed with UnboundLocalError
+        raise ValueError(
+            "method must be 'fleiss', or 'randolph' or 'uniform' (only the "
+            f"first 4 letters are needed), got {method!r}"
+        )
 
     kappa = (p_mean - p_mean_exp) / (1 - p_mean_exp)
     return kappa
