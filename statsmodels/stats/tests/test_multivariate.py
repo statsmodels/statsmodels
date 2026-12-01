@@ -6,6 +6,7 @@ Author: Josef Perktold
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pytest
+from scipy import stats
 
 from statsmodels.stats import weightstats
 import statsmodels.stats.multivariate as smmv  # pytest cannot import test_xxx
@@ -120,6 +121,103 @@ def test_mvmean_single_variable():
     assert_allclose(res.statistic, t2, rtol=1e-12)
     assert_equal(res.df, (1, n - 1))
     assert_allclose(res.pvalue, stats.f.sf(t2, 1, n - 1), rtol=1e-12)
+def _confint_mvmean_oracle(mean, cov, nobs, lin_transf, alpha):
+    # Independent pointwise reference.  Population covariance, matching
+    # np.cov(..., ddof=0) in the data wrapper; the variance of the mean is
+    # cov / (nobs - 1).  No simultaneous oracle is kept: that would repeat
+    # the implementation formula and assumes a different cov convention
+    # than R (see the covariance-convention followup note).
+    c = np.atleast_2d(lin_transf)
+    values = c @ np.asarray(mean)
+    cov_transformed = c @ np.asarray(cov) @ c.T
+    variances = np.diag(cov_transformed)
+    critical = stats.t.isf(alpha / 2, nobs - 1)
+    half_width = np.sqrt(variances / (nobs - 1)) * critical
+    return values - half_width, values + half_width, values
+
+
+@pytest.mark.parametrize("k_vars", [1, 3])
+@pytest.mark.parametrize("simult", [False, True])
+@pytest.mark.parametrize("alpha", [0.05, 0.1])
+def test_confint_mvmean_fromstats_default_identity(k_vars, simult, alpha):
+    mean = np.array([1.5, -2.0, 0.75])[:k_vars]
+    cov = np.array(
+        [[4.0, 1.5, -0.5], [1.5, 9.0, 2.25], [-0.5, 2.25, 2.25]]
+    )[:k_vars, :k_vars]
+    nobs = 12
+    omitted = confint_mvmean_fromstats(
+        mean, cov, nobs, alpha=alpha, simult=simult
+    )
+    explicit_none = confint_mvmean_fromstats(
+        mean, cov, nobs, lin_transf=None, alpha=alpha, simult=simult
+    )
+    explicit_eye = confint_mvmean_fromstats(
+        mean, cov, nobs, lin_transf=np.eye(k_vars), alpha=alpha, simult=simult
+    )
+    if not simult:
+        expected = _confint_mvmean_oracle(mean, cov, nobs, np.eye(k_vars), alpha)
+        for actual in (omitted, explicit_none, explicit_eye):
+            assert_allclose(actual, expected, rtol=1e-12)
+    # No simultaneous reference value is asserted; see the followup note on
+    # the covariance convention.  Both paths still cover the identity default.
+    for actual in (omitted, explicit_none):
+        for actual_part, eye_part in zip(actual, explicit_eye, strict=True):
+            assert_equal(actual_part, eye_part)
+
+
+@pytest.mark.parametrize("simult", [False, True])
+@pytest.mark.parametrize("alpha", [0.05, 0.1])
+def test_confint_mvmean_fromstats_nonunit_contrast(simult, alpha):
+    mean = np.array([1.5, -2.0, 0.75])
+    cov = np.array(
+        [[4.0, 1.5, -0.5], [1.5, 9.0, 2.25], [-0.5, 2.25, 2.25]]
+    )
+    contrast = np.array([[1.0, 2.0, -1.0], [-0.5, 0.0, 1.5]])
+    nobs = 12
+    actual = confint_mvmean_fromstats(
+        mean, cov, nobs, lin_transf=contrast, alpha=alpha, simult=simult
+    )
+    if not simult:
+        expected = _confint_mvmean_oracle(mean, cov, nobs, contrast, alpha)
+        assert_allclose(actual, expected, rtol=1e-12)
+    else:
+        # Simultaneous path existence only; no independent reference value.
+        assert actual[0].shape == (2,)
+        assert np.all(np.isfinite(actual[0]))
+        assert np.all(np.isfinite(actual[1]))
+
+
+def test_confint_mvmean_fromstats_explicit_identity_unchanged():
+    # Independently validated pointwise reference (R 4.6.2 agrees to 1e-15).
+    # The simultaneous reference is intentionally not asserted here.
+    expected = (
+        [0.17275600997013107, -3.9908659850448034, -0.24543299252240169],
+        [2.8272439900298689, -0.0091340149551966121, 1.7454329925224017],
+        [1.5, -2.0, 0.75],
+    )
+    actual = confint_mvmean_fromstats(
+        [1.5, -2.0, 0.75],
+        [[4.0, 1.5, -0.5], [1.5, 9.0, 2.25], [-0.5, 2.25, 2.25]],
+        12,
+        lin_transf=np.eye(3),
+    )
+    # SciPy inverse-CDF rounding varies by about 1e-11 across supported versions.
+    assert_allclose(actual, expected, rtol=1e-12, atol=1e-10)
+
+
+@pytest.mark.parametrize("simult", [False, True])
+def test_confint_mvmean_default_matches_fromstats(simult):
+    rng = np.random.default_rng(20261130)
+    data = rng.normal(size=(20, 3)) @ np.array(
+        [[2.0, 0.0, 0.0], [0.75, 1.5, 0.0], [-0.25, 0.5, 0.8]]
+    ) + np.array([1.5, -2.0, 0.75])
+    nobs = len(data)
+    actual = smmv.confint_mvmean(data, simult=simult)
+    expected = confint_mvmean_fromstats(
+        data.mean(0), np.cov(data, rowvar=False, ddof=0), nobs,
+        lin_transf=np.eye(3), simult=simult,
+    )
+    assert_allclose(actual, expected, rtol=1e-13)
 
 
 def test_mvmean_2indep():
