@@ -815,3 +815,26 @@ def test_simple_table_row_decoration():
     lines = plain.as_text().splitlines()
     decorated = lines[:4] + ["~" * 5] + lines[4:5] + ["~" * 5] + lines[5:]
     assert table.as_text() == "\n".join(decorated)
+
+
+def test_simple_table_row_format_output_formats():
+    # The formats added to a row for text do not change the CSV of the table,
+    # and the CSV has formats of its own
+    table = SimpleTable([[1.5, 2.5], [3.5, 4.5]], headers=["a", "b"])
+    csv = " a , b \n1.5,2.5\n3.5,4.5"
+    assert table.as_csv() == csv
+    table[0].add_format("txt", colsep=" | ", header_dec_below="~")
+    table[1].add_format("txt", row_pre="* ")
+    assert table.as_csv() == csv
+    assert table.as_text().splitlines()[1:4] == [" a  |  b ", "~" * 9, "* 1.5 2.5"]
+    table[2].add_format("csv", colsep=";", row_post=";")
+    assert table.as_csv() == " a , b \n1.5,2.5\n3.5;4.5;"
+    assert table.as_text().splitlines()[-2] == "3.5 4.5"
+
+
+def test_simple_table_csv_decoration():
+    # A decoration line below the header is an option of the CSV format
+    table = SimpleTable(
+        [[1.5, 2.5]], headers=["a", "b"], csv_fmt={"header_dec_below": "-"}
+    )
+    assert table.as_csv() == " a , b \n-------\n1.5,2.5"
