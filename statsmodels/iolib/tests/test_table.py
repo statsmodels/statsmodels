@@ -407,12 +407,16 @@ def test_simple_table_pad():
 
     tbl = SimpleTable([[1, 2]], ["h1", "h2"], ["s1"])
 
-    assert tbl.pad("abc", 6, "l") == "abc   "
-    assert tbl.pad("abc", 6, "r") == "   abc"
-    assert tbl.pad("abc", 7, "c") == "  abc  "
+    with pytest.warns(FutureWarning, match="removed after statsmodels 0.18"):
+        assert tbl.pad("abc", 6, "l") == "abc   "
+    with pytest.warns(FutureWarning, match="SimpleTable.pad is deprecated"):
+        assert tbl.pad("abc", 6, "r") == "   abc"
+    with pytest.warns(FutureWarning, match="statsmodels.iolib.table.pad"):
+        assert tbl.pad("abc", 7, "c") == "  abc  "
 
     for align in ("l", "r", "c"):
-        assert tbl.pad("xy", 5, align) == pad_func("xy", 5, align)
+        with pytest.warns(FutureWarning):
+            assert tbl.pad("xy", 5, align) == pad_func("xy", 5, align)
 
 
 def test_simple_table_data():
