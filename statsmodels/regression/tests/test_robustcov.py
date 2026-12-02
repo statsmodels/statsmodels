@@ -939,6 +939,144 @@ def test_cov_type_fixed_scale():
     assert_allclose(res.bse, [3 * 0.30714756, 3 * 0.85045308], rtol=1e-3)
 
 
+@pytest.fixture(scope="module")
+def ols_panel():
+    # 6 panels of 10 periods, stacked by panel
+    rng = np.random.default_rng(40)
+    nobs = 60
+    x = add_constant(rng.standard_normal((nobs, 2)))
+    y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(nobs)
+    groups = np.repeat(np.arange(6), 10)
+    time = np.tile(np.arange(10), 6)
+    return OLS(y, x).fit(), groups, time
+
+
+def _hac_sandwich(res, nlags, weights):
+    x = res.model.exog
+    scores = x * res.resid[:, None]
+    s_mat = scores.T @ scores
+    for j in range(1, nlags + 1):
+        gamma = scores[j:].T @ scores[:-j]
+        s_mat += weights[j] * (gamma + gamma.T)
+    xpxi = np.linalg.inv(x.T @ x)
+    return xpxi @ s_mat @ xpxi
+
+
+def _crv1(res, groups):
+    # CRV1 with the small sample correction G / (G - 1) * (n - 1) / (n - k)
+    x = res.model.exog
+    nobs, k = x.shape
+    scores = x * res.resid[:, None]
+    labels = np.unique(groups)
+    sums = np.array([scores[groups == g].sum(0) for g in labels])
+    xpxi = np.linalg.inv(x.T @ x)
+    n_groups = len(labels)
+    corr = n_groups / (n_groups - 1) * (nobs - 1) / (nobs - k)
+    return corr * xpxi @ (sums.T @ sums) @ xpxi
+
+
+@pytest.mark.parametrize("kernel", ["bartlett", "uniform", sw.weights_uniform])
+@pytest.mark.parametrize("keyword", ["kernel", "weights_func"])
+def test_hac_kernel_by_name_or_callable(ols_panel, kernel, keyword):
+    res = ols_panel[0]
+    nlags = 2
+    if isinstance(kernel, str) and kernel == "bartlett":
+        weights = 1 - np.arange(nlags + 1) / (nlags + 1)
+    else:
+        weights = np.ones(nlags + 1)
+    robust = res.get_robustcov_results("HAC", maxlags=nlags, **{keyword: kernel})
+    expected = _hac_sandwich(res, nlags, weights)
+    assert_allclose(robust.cov_params(), expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("cov_type", ["HC0", "HC3"])
+def test_hc_rejects_keywords(ols_panel, cov_type):
+    with pytest.raises(ValueError, match="does not use keywords"):
+        ols_panel[0].get_robustcov_results(cov_type, maxlags=2)
+
+
+def test_unknown_cov_type_raises(ols_panel):
+    with pytest.raises(ValueError, match="cov_type not recognized"):
+        ols_panel[0].get_robustcov_results("not-a-cov-type")
+
+
+@pytest.mark.parametrize("form", ["array", "list", "column", "series"])
+def test_cluster_groups_input_forms(ols_panel, form):
+    res, groups, _ = ols_panel
+    alt = {
+        "array": groups,
+        "list": groups.tolist(),
+        "column": groups[:, None],
+        "series": pd.Series(groups),
+    }[form]
+    robust = res.get_robustcov_results("cluster", groups=alt)
+    assert_allclose(robust.cov_params(), _crv1(res, groups), rtol=1e-10)
+    assert robust.df_resid_inference == 5
+
+
+@pytest.mark.parametrize("form", ["array", "list", "frame"])
+def test_cluster_two_way_input_forms(ols_panel, form):
+    res, groups, time = ols_panel
+    alt = {
+        "array": np.column_stack([groups, time]),
+        "list": [groups, time],
+        "frame": pd.DataFrame({"g": groups, "t": time}),
+    }[form]
+    robust = res.get_robustcov_results("cluster", groups=alt)
+    # two-way: V(groups) + V(time) - V(intersection), each with its own CRV1
+    # correction
+    expected = _crv1(res, groups) + _crv1(res, time) - _crv1(res, 10 * groups + time)
+    assert_allclose(robust.cov_params(), expected, rtol=1e-10)
+    # inference uses the smaller number of clusters, min(6, 10) - 1
+    assert robust.df_resid_inference == 5
+
+
+def test_cluster_two_way_no_df_correction(ols_panel):
+    res, groups, time = ols_panel
+    groups2 = np.column_stack([groups, time])
+    adjusted = res.get_robustcov_results("cluster", groups=groups2, use_t=True)
+    robust = res.get_robustcov_results(
+        "cluster", groups=groups2, df_correction=False, use_t=True
+    )
+    assert not hasattr(robust, "df_resid_inference")
+    assert_allclose(robust.cov_params(), adjusted.cov_params(), rtol=1e-12)
+    ci_half = stats.t.ppf(0.975, res.df_resid) * robust.bse
+    assert_allclose(robust.conf_int()[:, 1] - robust.params, ci_half, rtol=1e-10)
+
+
+def test_cluster_more_than_two_dimensions_raises(ols_panel):
+    res, groups, time = ols_panel
+    groups3 = np.stack([np.column_stack([groups, time])] * 2, axis=-1)
+    with pytest.raises(ValueError, match="only two groups are supported"):
+        res.get_robustcov_results("cluster", groups=groups3)
+
+
+def test_hac_panel_requires_groups_or_time(ols_panel):
+    with pytest.raises(ValueError, match="either time or groups"):
+        ols_panel[0].get_robustcov_results("hac-panel", maxlags=1)
+
+
+def test_hac_groupsum_no_df_correction(ols_panel):
+    res, _, time = ols_panel
+    adjusted = res.get_robustcov_results(
+        "hac-groupsum", time=time, maxlags=1, use_t=True
+    )
+    robust = res.get_robustcov_results(
+        "hac-groupsum", time=time, maxlags=1, df_correction=False, use_t=True
+    )
+    # the number of panels minus one, as in Stata's xtscc
+    assert adjusted.df_resid_inference == 5
+    assert not hasattr(robust, "df_resid_inference")
+    assert_allclose(robust.cov_params(), adjusted.cov_params(), rtol=1e-12)
+    tstat = robust.params / robust.bse
+    assert_allclose(
+        robust.pvalues, 2 * stats.t.sf(np.abs(tstat), res.df_resid), rtol=1e-10
+    )
+    assert_allclose(
+        adjusted.pvalues, 2 * stats.t.sf(np.abs(tstat), 5), rtol=1e-10
+    )
+
+
 @pytest.mark.parametrize(
     "cov_info",
     [

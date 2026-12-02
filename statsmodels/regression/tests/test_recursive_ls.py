@@ -144,6 +144,21 @@ def test_ols():
     assert_allclose(actual_bic, res_ols.bic)
 
 
+def test_ols_constant():
+    # Sums of squares use the centered total sum of squares with a constant
+    mod = RecursiveLS(endog, exog)
+    res = mod.fit()
+    res_ols = OLS(endog, exog).fit()
+    assert res.k_constant == 1
+    assert_allclose(res.params, res_ols.params, rtol=1e-8)
+    assert_allclose(res.ssr, res_ols.ssr, rtol=1e-8)
+    assert_allclose(res.centered_tss, res_ols.centered_tss, rtol=1e-10)
+    assert_allclose(res.uncentered_tss, res_ols.uncentered_tss, rtol=1e-10)
+    assert_allclose(res.ess, res_ols.ess, rtol=1e-8)
+    assert_allclose(res.rsquared, res_ols.rsquared, rtol=1e-8)
+    assert_allclose(res.mse_resid, res_ols.mse_resid, rtol=1e-8)
+
+
 @pytest.mark.parametrize(
     "constraints", [None, "m1 + unemp = 1"], ids=["No constraint", "Constrained"]
 )
@@ -153,7 +168,6 @@ def test_glm(constraints):
     # `test_glm_constrained`)
     endog = dta.infl
     exog = add_constant(dta[["unemp", "m1"]])
-    constraints = None
 
     mod = RecursiveLS(endog, exog, constraints=constraints)
     res = mod.fit()
@@ -252,6 +266,38 @@ def test_filter():
     mod_ols = OLS(endog, exog)
     res_ols = mod_ols.fit()
     assert_allclose(res.params, res_ols.params)
+
+
+def test_filter_recursive_coefficients():
+    # Filtered results have no smoothed coefficients; the filtered ones are
+    # the OLS estimates of the expanding windows
+    mod = RecursiveLS(endog, exog)
+    coef = mod.filter().recursive_coefficients
+    assert coef.smoothed is None
+    assert coef.smoothed_cov is None
+    assert coef.offset == 0
+    smoothed = mod.smooth().recursive_coefficients
+    y, x = np.asarray(endog), np.asarray(exog)
+    # The coefficients are constant states, so every smoothed estimate is the
+    # full-sample estimate
+    full = OLS(y, x).fit().params
+    assert_allclose(smoothed.smoothed, np.tile(full[:, None], (1, y.shape[0])), rtol=1e-8)
+    for t in [5, 50, x.shape[0]]:
+        expected = OLS(y[:t], x[:t]).fit().params
+        assert_allclose(coef.filtered[:, t - 1], expected, rtol=1e-6)
+    assert_allclose(coef.filtered, smoothed.filtered, rtol=1e-12)
+    assert coef.filtered_cov.shape == (2, 2, x.shape[0])
+
+
+@pytest.mark.parametrize("method", ["filter", "smooth"])
+def test_return_ssm(method):
+    # return_ssm gives the state space output, whose final filtered state
+    # holds the OLS estimates
+    mod = RecursiveLS(endog, exog)
+    out = getattr(mod, method)(return_ssm=True)
+    res_ols = OLS(endog, exog).fit()
+    assert not hasattr(out, "recursive_coefficients")
+    assert_allclose(out.filtered_state[:, -1], res_ols.params, rtol=1e-8)
 
 
 def test_estimates():
@@ -488,6 +534,35 @@ def test_cusum():
     # Test for invalid calls
     with pytest.raises(ValueError):
         res._cusum_squares_significance_bounds(alpha=0.123)
+
+
+@pytest.mark.parametrize("const", [True, False])
+def test_cusum_formula(const):
+    # Recursive residuals w_t = (y_t - x_t b_{t-1}) / sqrt(1 + x_t (X'X)^-1 x_t')
+    # with b_{t-1} the OLS estimate on the first t - 1 observations (Brown,
+    # Durbin and Evans, 1975), and the CUSUM and CUSUM of squares statistics
+    rs = np.random.default_rng(20241)
+    n, k = 30, 3
+    x = rs.standard_normal((n, k))
+    if const:
+        x[:, 0] = 1.0
+    y = x @ np.array([1.0, -0.5, 0.25]) + rs.standard_normal(n)
+    res = RecursiveLS(y, x).fit()
+    w = []
+    for t in range(k, n):
+        xt = x[:t]
+        xpxi = np.linalg.inv(xt.T @ xt)
+        b = xpxi @ xt.T @ y[:t]
+        w.append((y[t] - x[t] @ b) / np.sqrt(1 + x[t] @ xpxi @ x[t]))
+    w = np.array(w)
+    assert_allclose(res.resid_recursive[k:], w, rtol=1e-7)
+    # The sum of squared recursive residuals is the OLS residual sum of squares
+    assert_allclose(np.sum(w**2), OLS(y, x).fit().ssr, rtol=1e-8)
+    sigma = np.sqrt(np.sum((w - w.mean()) ** 2) / (n - k - 1))
+    assert res.cusum.shape == (n - k,)
+    # atol: the cumulative sum can pass close to zero
+    assert_allclose(res.cusum, np.cumsum(w) / sigma, rtol=1e-7, atol=1e-9)
+    assert_allclose(res.cusum_squares, np.cumsum(w**2) / np.sum(w**2), rtol=1e-7)
 
 
 def test_stata():

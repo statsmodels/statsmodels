@@ -700,7 +700,20 @@ class ProcessMLE(base.LikelihoodModel):
         return score
 
     def hessian(self, params):
+        """
+        Calculate the Hessian matrix of the log-likelihood
 
+        Parameters
+        ----------
+        params : array_like
+            The packed parameters for the model.
+
+        Returns
+        -------
+        ndarray
+            The Hessian matrix at the given parameter point, the numerical
+            (forward difference) derivative of `score`.
+        """
         hess = approx_fprime(params, self.score)
         return hess
 
@@ -712,12 +725,18 @@ class ProcessMLE(base.LikelihoodModel):
         ----------
         start_params : array_like, optional
             Optional starting values.
-        method : str or list[str], optional
-            Method or sequence of methods for scipy optimize.
+        method : str or list of str, optional
+            Method or sequence of methods for scipy optimize. Each method
+            starts from the estimates of the previous one. The default is
+            ``["powell", "bfgs"]``.
         maxiter : int or array_like, optional
-            The maximum number of iterations in the optimization.
+            The maximum number of iterations in the optimization. A sequence
+            gives the maximum for each method in `method`, in turn.
         **kwargs
-            Additional keyword arguments passed to the optimizer.
+            The keywords ``verbose`` (bool, print the log-likelihood and the
+            norm of the score at each evaluation) and ``minim_opts`` (dict,
+            the `options` of :func:`scipy.optimize.minimize`) are used. Other
+            keyword arguments are ignored.
 
         Returns
         -------
@@ -1033,7 +1052,7 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         yname : str, optional
             Not used, retained for compatibility with other summary
             methods.
-        xname : list[str], optional
+        xname : list of str, optional
             Not used, retained for compatibility with other summary
             methods.
         title : str, optional

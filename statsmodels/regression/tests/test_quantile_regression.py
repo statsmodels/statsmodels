@@ -1,5 +1,7 @@
 """Tests for quantile regression models."""
 
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
@@ -9,7 +11,12 @@ import scipy.stats
 import statsmodels.api as sm
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib.summary import Summary
-from statsmodels.regression.quantile_regression import QuantReg
+from statsmodels.regression.quantile_regression import (
+    QuantReg,
+    chamberlain,
+    hall_sheather,
+)
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, IterationLimitWarning
 
 from .results.results_quantile_regression import (
     Rquantreg,
@@ -162,6 +169,46 @@ def test_robust_vcov_heteroskedastic():
     res_robust = QuantReg(endog, exog).fit(q=0.5)
     res_iid = QuantReg(endog, exog).fit(q=0.5, vcov="iid")
     assert res_robust.bse[1] > 1.2 * res_iid.bse[1]
+
+
+# R 4.6.2, quantreg 6.1:
+# for (q in c(0.1, 0.25, 0.5)) for (n in c(50, 235))
+#   print(c(bandwidth.rq(q, n, hs=TRUE), bandwidth.rq(q, n, hs=TRUE, alpha=0.1)))
+R_HALL_SHEATHER = {
+    (0.1, 50): (0.0939173906633611, 0.0835600699973112),
+    (0.1, 235): (0.0560677849109995, 0.0498845634303277),
+    (0.25, 50): (0.182649678466796, 0.162506856396575),
+    (0.25, 235): (0.109040112954657, 0.0970150406293215),
+    (0.5, 50): (0.263721693629313, 0.234638154060979),
+    (0.5, 235): (0.157439331420237, 0.140076736170835),
+}
+
+
+@pytest.mark.parametrize("q, n", list(R_HALL_SHEATHER))
+def test_hall_sheather_matches_r(q, n):
+    h05, h10 = R_HALL_SHEATHER[(q, n)]
+    assert_allclose(hall_sheather(n, q), h05, rtol=1e-12)
+    assert_allclose(hall_sheather(n, q, alpha=0.1), h10, rtol=1e-12)
+    # The bandwidth is symmetric in q around the median
+    assert_allclose(hall_sheather(n, 1 - q), h05, rtol=1e-12)
+
+
+def test_hall_sheather_array_q():
+    q = np.array([0.1, 0.25, 0.5])
+    expected = [R_HALL_SHEATHER[(qi, 50)][0] for qi in q]
+    assert_allclose(hall_sheather(50, q), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("alpha, z", [(0.05, 1.959963984540054), (0.1, 1.6448536269514722)])
+def test_chamberlain_closed_form(alpha, z):
+    # Chamberlain (1994): z_{1 - alpha / 2} * sqrt(q (1 - q) / n), with the
+    # normal quantiles typed in
+    q = np.array([0.1, 0.25, 0.5, 0.9])
+    n = 100
+    expected = z * np.sqrt(q * (1 - q) / n)
+    assert_allclose(chamberlain(n, q, alpha=alpha), expected, rtol=1e-12)
+    if alpha == 0.05:
+        assert_allclose(chamberlain(n, q), expected, rtol=1e-12)
 
 
 class TestEpanechnikovHsheatherQ75(CheckModelResultsMixin):
@@ -339,6 +386,74 @@ def test_alpha_summary():
     assert "[0.1        0.9]" in str(summ_20)
 
 
+def test_summary_title():
+    X = np.array([[1, 0], [0, 1], [0, 2.1], [0, 3.1]], dtype=np.float64)
+    y = np.array([0, 1, 2, 3], dtype=np.float64)
+    res = QuantReg(y, X).fit(0.5, bandwidth="chamberlain")
+    assert res.summary().tables[0].title == "QuantReg Regression Results"
+    assert res.summary(title="Median fit").tables[0].title == "Median fit"
+
+
+def test_summary_singular_design_note():
+    # A column of zeros makes exog'exog singular: its smallest eigenvalue is
+    # zero, and the summary notes it instead of the condition number
+    rng = np.random.default_rng(20261129)
+    n = 30
+    x = rng.standard_normal(n)
+    X = np.column_stack([np.ones(n), x, np.zeros(n)])
+    y = 1 + x + rng.standard_normal(n)
+    assert np.linalg.eigvalsh(X.T @ X)[0] < 1e-10
+    res = QuantReg(y, X).fit(0.5)
+    text = str(res.summary())
+    assert "The smallest eigenvalue is" in text
+    assert "design matrix is singular" in text
+    assert "The condition number is large" not in text
+    # The zero column does not change the fit
+    res2 = QuantReg(y, X[:, :2]).fit(0.5)
+    assert_allclose(res.params[:2], res2.params, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "form", ["list", "tuple", "pandas", "int", "column_endog", "missing_drop"]
+)
+def test_input_forms(form):
+    # The documented array_like inputs give the same fit as float ndarrays;
+    # pandas input gives pandas output
+    rng = np.random.default_rng(20261130)
+    n = 40
+    x = rng.integers(0, 10, n)
+    y = x + rng.integers(-3, 4, n)
+    X = np.column_stack([np.ones(n, dtype=int), x])
+    expected = QuantReg(y.astype(float), X.astype(float)).fit(0.3)
+    index = pd.date_range("2000-01-01", periods=n, freq="D")
+    if form == "list":
+        endog, exog = y.astype(float).tolist(), X.astype(float).tolist()
+    elif form == "tuple":
+        endog, exog = tuple(y.astype(float)), tuple(map(tuple, X.astype(float)))
+    elif form == "pandas":
+        endog = pd.Series(y.astype(float), index=index, name="y")
+        exog = pd.DataFrame(X.astype(float), index=index, columns=["const", "x"])
+    elif form == "int":
+        endog, exog = y, X
+    elif form == "column_endog":
+        endog, exog = y.astype(float)[:, None], X.astype(float)
+    else:
+        endog = np.r_[y.astype(float), np.nan]
+        exog = np.vstack([X.astype(float), [1.0, 2.0]])
+    kwargs = {"missing": "drop"} if form == "missing_drop" else {}
+    res = QuantReg(endog, exog, **kwargs).fit(0.3)
+    assert_allclose(np.asarray(res.params), expected.params, rtol=1e-10)
+    assert_allclose(np.asarray(res.bse), expected.bse, rtol=1e-10)
+    assert_equal(res.nobs, n)
+    if form == "pandas":
+        assert isinstance(res.params, pd.Series)
+        assert list(res.params.index) == ["const", "x"]
+        assert isinstance(res.fittedvalues, pd.Series)
+        assert res.fittedvalues.index.equals(index)
+    else:
+        assert isinstance(res.params, np.ndarray)
+
+
 def test_remove_data():
     X = np.array([[1, 0], [0, 1], [0, 2.1], [0, 3.1]], dtype=np.float64)
     y = np.array([0, 1, 2, 3], dtype=np.float64)
@@ -375,6 +490,46 @@ def test_nontrivial_singular_matrix():
     # prediction is correct even with singular exog
     res_ns = QuantReg(y, X[:, :-1]).fit(0.5)
     assert_allclose(res_singular.predict(X), res_ns.predict(X[:, :-1]), rtol=0.01)
+
+
+def test_fit_cycle_detected():
+    # With y = [0, 1] and only an intercept, every iteration returns 0.5
+    # exactly (all values are dyadic). A negative p_tol disables the
+    # tolerance stop, so the cycle check after 300 iterations ends the loop.
+    y = np.array([0.0, 1.0])
+    X = np.ones((2, 1))
+    with pytest.warns(ConvergenceWarning, match="Convergence cycle detected"):
+        res = QuantReg(y, X).fit(0.5, p_tol=-1.0)
+    assert res.iterations == 300
+    assert len(res.history["params"]) == 300
+    # The midpoint of the median interval [0, 1]
+    assert_allclose(res.params, [0.5], rtol=1e-12)
+
+
+def test_fit_iteration_limit():
+    # Heavy-tailed data at q = 0.02: the estimates still change by about
+    # 1e-4 per iteration after 300 iterations, so the cycle check finds no
+    # repeat and the iteration limit ends the loop
+    rng = np.random.default_rng(15)
+    n = 50
+    x = rng.standard_normal(n)
+    y = x + rng.standard_cauchy(n)
+    X = np.column_stack([np.ones(n), x])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        with pytest.warns(IterationLimitWarning, match=r"iterations \(300\)"):
+            res = QuantReg(y, X).fit(0.02, p_tol=0.0, max_iter=300)
+    assert res.iterations == 300
+    history = np.asarray(res.history["params"])
+    assert history.shape == (300, 2)
+    assert_allclose(res.params, history[-1], rtol=1e-12)
+    # Not a cycle: the last ten iterates all differ
+    assert np.abs(np.diff(history[-10:], axis=0)).max(1).min() > 1e-6
+
+    with pytest.warns(IterationLimitWarning, match=r"iterations \(1\)"):
+        res1 = QuantReg(y, X).fit(0.5, max_iter=1)
+    # A single iteration is the OLS fit
+    assert_allclose(res1.params, np.linalg.lstsq(X, y, rcond=None)[0], rtol=1e-8)
 
 
 def test_summary_after_remove_data():
@@ -441,6 +596,14 @@ def test_prsquared_improves_with_informative_regressors():
     res_full = QuantReg(y, exog_full).fit(0.5)
     assert 0 < res_full.prsquared <= 1
     assert res_full.prsquared > res_null.prsquared
+
+
+@pytest.mark.parametrize("q", [0, 1, -0.1, 1.5])
+def test_fit_q_out_of_range_raises(q):
+    X = np.array([[1, 0], [0, 1], [0, 2.1], [0, 3.1]], dtype=np.float64)
+    y = np.array([0, 1, 2, 3], dtype=np.float64)
+    with pytest.raises(ValueError, match="strictly between 0 and 1"):
+        QuantReg(y, X).fit(q)
 
 
 def test_fit_invalid_options_raise():

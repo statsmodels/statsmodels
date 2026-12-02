@@ -65,12 +65,57 @@ def _batched_inverse(a):
 
 
 def strip4(line):
+    """
+    Remove the first four characters of an indented line
+
+    Parameters
+    ----------
+    line : str
+        A line of a docstring.
+
+    Returns
+    -------
+    str
+        ``line`` without its first four characters if it starts with a
+        space, otherwise ``line`` unchanged.
+    """
     if line.startswith(" "):
         return line[4:]
     return line
 
 
 class RollingStore(NamedTuple):
+    """
+    Container for the raw estimates of every window
+
+    Element ``i`` of each field holds the result of the window that ends
+    at observation ``i``, and is nan (0 for ``nobs``) for windows that are
+    not estimated.
+
+    Parameters
+    ----------
+    params : ndarray
+        Estimated parameters, (nobs, k).
+    ssr : ndarray
+        Weighted sum of squared residuals, (nobs,).
+    llf : ndarray
+        Log-likelihood, (nobs,).
+    nobs : ndarray
+        Number of observations used in each window, (nobs,).
+    s2 : ndarray
+        Residual variance estimate ``ssr / (nobs - k)``, (nobs,).
+    xpxi : ndarray
+        Inverse of the weighted cross-product of the regressors, (nobs, k, k).
+    xeex : ndarray
+        Middle term ``X'diag(e**2)X`` of the heteroskedasticity-robust
+        covariance, (nobs, k, k). Only filled when a robust covariance is
+        requested.
+    centered_tss : ndarray
+        Weighted centered total sum of squares, (nobs,).
+    uncentered_tss : ndarray
+        Weighted uncentered total sum of squares, (nobs,).
+    """
+
     params: np.ndarray
     ssr: np.ndarray
     llf: np.ndarray
@@ -84,33 +129,35 @@ class RollingStore(NamedTuple):
 
 common_params = "\n".join(map(strip4, model._model_params_doc.split("\n")))
 window_parameters = """\
-window : {int, None}, optional
-    Length of the rolling window. Must be strictly larger than the number
-    of variables in the model. If None, the entire sample is used.
+window : int, optional
+    Length of the rolling window. Must be at least the number of variables
+    in the model, and at most the number of observations unless
+    ``expanding`` is True. If None, the entire sample is used.
 """
 
 weight_parameters = """
 weights : array_like, optional
     A 1d array of weights.  If you supply 1/W then the variables are
     pre-multiplied by 1/sqrt(W).  If no weights are supplied the
-    default value is 1 and WLS results are the same as OLS.
+    default value is 1 and WLS results are the same as OLS. Observations
+    with a nan weight are treated as missing.
 """
 
 _missing_param_doc = """\
-min_nobs : {int, None}, optional
+min_nobs : int, optional
     Minimum number of observations required to estimate a model when
-    data are missing.  If None, the minimum depends on the number of
-    regressors in the model. Must be smaller than window.
-missing : str, default "drop"
-    Available options are "drop", "skip" and "raise". If "drop", any
-    observations with nans are dropped and the estimates are computed using
-    only the non-missing values in each window. If 'skip' blocks containing
-    missing values are skipped and the corresponding results contain NaN.
-    If 'raise', an error is raised. Default is 'drop'.
-expanding : bool, default False
+    data are missing.  If None, the minimum is the number of regressors in
+    the model. Must be at least the number of regressors and at most
+    window.
+missing : {"drop", "skip", "raise"}, optional
+    If "drop", any observations with nans are dropped and the estimates are
+    computed using only the non-missing values in each window. If "skip",
+    windows containing missing values are skipped and the corresponding
+    results contain NaN. If "raise", an error is raised. Default is "drop".
+expanding : bool, optional
     If True, then the initial observations after min_nobs are filled using
     an expanding scheme until ``window`` observations are available, after
-    which rolling is used.
+    which rolling is used. Default is False.
 """
 
 
@@ -197,7 +244,6 @@ class RollingWLS:
         window = int_like(window, "window", optional=True)
         weights = array_like(weights, "weights", optional=True, shape=(nobs,))
         self._window = window if window is not None else self._y.shape[0]
-        self._weighted = weights is not None
         self._weights = np.ones(nobs) if weights is None else weights
         w12 = np.sqrt(self._weights)
         self._wy = w12 * self._y
@@ -596,9 +642,11 @@ class RollingWLS:
             improve accuracy, although in practice this setting is not required
             to be set. The inner products are always recomputed at least once
             every ``window`` observations.
-        use_t : bool, optional
+        use_t : bool or None, optional
             Flag indicating to use the Student's t distribution when computing
-            p-values.
+            p-values and confidence intervals. If None, the t distribution is
+            used when cov_type is "nonrobust" and the normal otherwise.
+            Default is False.
         params_only : bool, optional
             Flag indicating that only parameters should be computed. Avoids
             calculating all other statistics or performing inference.
@@ -1023,8 +1071,32 @@ class RollingRegressionResults:
         upper = params + q * bse
         return np.asarray(list(zip(lower, upper, strict=True)))
 
-    @Appender(LikelihoodModelResults.conf_int.__doc__)
     def conf_int(self, alpha=0.05):
+        """
+        Construct confidence intervals for the rolling parameters
+
+        Parameters
+        ----------
+        alpha : float, optional
+            The significance level for the confidence interval. The default
+            `alpha` = .05 returns a 95% confidence interval.
+
+        Returns
+        -------
+        ndarray or DataFrame
+            If the model was created using ndarrays, an array with shape
+            (nobs, 2, nvar) where ``ci[i, 0]`` holds the lower and ``ci[i, 1]``
+            the upper limits of the window that ends at observation ``i``. If
+            the model was created using pandas inputs, a DataFrame with one
+            row per observation and a column MultiIndex with keys
+            (variable, "lower") and (variable, "upper").
+
+        Notes
+        -----
+        The confidence interval is based on the standard normal distribution
+        if self.use_t is False. If self.use_t is True, then uses a Student's t
+        with the df_resid of each window as degrees of freedom.
+        """
         ci = self._conf_int(alpha)
         if not self._use_pandas:
             return ci

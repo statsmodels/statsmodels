@@ -27,12 +27,13 @@ class PredictionResults:
         The array of the variance of the prediction means.
     var_resid : float or ndarray
         The array of residual variances.
-    df : None or int, optional
+    df : int, optional
         The degree of freedom used if dist is 't'.
-    dist : {None, 'norm', 't', object}, optional
+    dist : {"norm", "t"} or object, optional
         Either a string for the normal or t distribution or another object
-        that exposes a `ppf` method.
-    row_labels : None or array_like, optional
+        that exposes a `ppf` method, such as a scipy distribution. The
+        default, None, is the normal distribution.
+    row_labels : array_like, optional
         Row labels used in summary frame.
 
     """
@@ -57,24 +58,33 @@ class PredictionResults:
 
     @property
     def se_obs(self):
+        """
+        Standard error of the prediction of a new observation.
+
+        The square root of ``var_pred_mean + var_resid``.
+        """
         return np.sqrt(self.var_pred_mean + self.var_resid)
 
     @property
     def se_mean(self):
+        """Standard error of the predicted mean, the square root of var_pred_mean."""
         return self.se
 
     @property
     def predicted_mean(self):
+        """The predicted mean."""
         # alias for backwards compatibility
         return self.predicted
 
     @property
     def var_pred_mean(self):
+        """The variance of the predicted mean."""
         # alias for backwards compatibility
         return self.var_pred
 
     @property
     def se(self):
+        """Standard error of the predicted mean, an alias of se_mean."""
         # alias for backwards compatibility
         return np.sqrt(self.var_pred_mean)
 
@@ -117,6 +127,24 @@ class PredictionResults:
         return np.column_stack((lower, upper))
 
     def summary_frame(self, alpha=0.05):
+        """
+        Summary frame of the predictions and their intervals.
+
+        Parameters
+        ----------
+        alpha : float, optional
+            The significance level of the intervals. The default, 0.05,
+            gives 95% intervals.
+
+        Returns
+        -------
+        DataFrame
+            The columns are the predicted mean ("mean"), its standard error
+            ("mean_se"), the confidence interval of the mean
+            ("mean_ci_lower", "mean_ci_upper") and the prediction interval of
+            a new observation ("obs_ci_lower", "obs_ci_upper"). The index is
+            ``row_labels`` if given.
+        """
         # TODO: finish and cleanup
         ci_obs = self.conf_int(alpha=alpha, obs=True)  # need to split
         ci_mean = self.conf_int(alpha=alpha, obs=False)
@@ -164,19 +192,21 @@ def get_prediction(self, exog=None, transform=True, weights=None,
         you can pass a data structure that contains x1 and x2 in
         their original form. Otherwise, you'd need to log the data
         first.
-    weights : None or array_like, optional
+    weights : array_like, optional
         Weights interpreted as in WLS, used for the variance of the predicted
-        residual.
-    row_labels : None or array_like, optional
-        A list of row labels to use.  If not provided, read `exog` is
-        available.
+        residual, ``scale / weights``: a scalar or one weight per row of
+        `exog`. If exog is None, the default is the weights of the model.
+    row_labels : array_like, optional
+        A list of row labels to use.  If not provided, the index of `exog`
+        is used if it has one, and the row labels of the model's data if
+        exog is None.
     pred_kwds : dict, optional
         Some models can take additional keyword arguments, see the predict
         method of the model for details.
 
     Returns
     -------
-    linear_model.PredictionResults
+    PredictionResults
         The prediction results instance contains prediction and prediction
         variance and can on demand calculate confidence intervals and summary
         tables for the prediction of the mean and of new observations.
