@@ -1,6 +1,7 @@
 """Tests for process regression models."""
 
 from statsmodels.compat.platform import PLATFORM_OSX
+from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import collections
 import inspect
@@ -517,6 +518,9 @@ def test_fit_minim_opts():
     assert res.optim_retvals.nit == 2
 
 
+@pytest.mark.skipif(
+    PYTHON_IMPL_WASM, reason="np.linalg.inv does not raise LinAlgError on WASM"
+)
 def test_fit_singular_hessian():
     # A column of zeros in exog has a zero score, so the Hessian has a zero
     # row and column and cannot be inverted: there is no covariance matrix

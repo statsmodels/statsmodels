@@ -1654,6 +1654,9 @@ def test_mixedlm_params_from_components_cov_re_sqrt():
     assert_allclose(params.get_packed(use_sqrt=False), [4.0, 2.0, 10.0], rtol=1e-15)
 
 
+@pytest.mark.skipif(
+    PYTHON_IMPL_WASM, reason="np.linalg.cholesky does not raise LinAlgError on WASM"
+)
 def test_mixedlm_params_get_packed_not_positive_definite():
     # the Cholesky factor of [[1, 2], [2, 4.5]] is [[1, 0], [2, sqrt(0.5)]]
     params = MixedLMParams.from_components(cov_re=np.array([[1.0, 2.0], [2.0, 4.5]]))

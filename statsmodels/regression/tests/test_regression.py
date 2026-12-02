@@ -1,7 +1,7 @@
 """
 Test functions for models.regression
 """
-from statsmodels.compat.python import lrange
+from statsmodels.compat.python import PYTHON_IMPL_WASM, lrange
 
 # TODO: Test for LM
 from statsmodels.compat.scipy import SP_LT_116
@@ -2158,6 +2158,8 @@ _ALL_NOTES = sorted({n for notes in _SUMMARY_NOTES.values() for n in notes})
 @pytest.mark.parametrize("case", list(_SUMMARY_NOTES))
 @pytest.mark.parametrize("method", ["summary", "summary2"])
 def test_summary_notes(case, method):
+    if case == "rank_deficient" and PYTHON_IMPL_WASM:
+        pytest.skip("division by zero does not warn on WASM")
     res = _summary_notes_case(case)
     if case == "rank_deficient":
         # df_resid == 0: rsquared_adj divides by zero (and multiplies inf by 0)
@@ -2961,6 +2963,9 @@ def test_yule_walker_equations(demean, method):
         yule_walker(np.column_stack([x, x]), order=2, result_object=True)
 
 
+@pytest.mark.skipif(
+    PYTHON_IMPL_WASM, reason="np.linalg.solve does not raise LinAlgError on WASM"
+)
 def test_yule_walker_singular():
     # A constant series has autocovariances that are exactly zero, so the
     # Yule-Walker equations are singular. pinv gives AR coefficients that are
