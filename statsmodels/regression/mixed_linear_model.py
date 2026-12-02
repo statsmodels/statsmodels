@@ -170,7 +170,7 @@ from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
     ValueWarning,
 )
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 _warn_cov_sing = "The random effects covariance matrix is singular."
 
@@ -3093,11 +3093,11 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
         Parameters
         ----------
-        r_matrix : ndarray, str or list of str
-            A two-dimensional restriction matrix with one column per fixed
-            effect, tested against zero, or linear restrictions on named
-            fixed effects given as a comma-separated string or a list of
-            strings.
+        r_matrix : array_like, str or list of str
+            A restriction matrix with one column per fixed effect, tested
+            against zero, or linear restrictions on named fixed effects given
+            as a comma-separated string or a list of strings. A
+            one-dimensional array is a single restriction.
 
             .. versionchanged:: 0.16.0
                Accept string expressions for fixed-effect restrictions.
@@ -3115,14 +3115,37 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             The available results have the same elements as the parameter table
             in `summary()`.
 
+        Raises
+        ------
+        TypeError
+            If an element of a list or tuple of restrictions that contains a
+            string is not a string.
+        ValueError
+            If `r_matrix` is empty, has more than two dimensions, or does not
+            have one column per fixed effect.
+
         """
         q_matrix = None
-        if isinstance(r_matrix, (str, list)):
+        if isinstance(r_matrix, str):
+            r_matrix = [r_matrix]
+        if isinstance(r_matrix, (list, tuple)) and any(
+            isinstance(r, str) for r in r_matrix
+        ):
+            restrictions = [
+                string_like(r, f"r_matrix[{i}]", lower=False)
+                for i, r in enumerate(r_matrix)
+            ]
+            if not all(r.strip() for r in restrictions):
+                raise ValueError("r_matrix must not contain an empty restriction")
             constraints = FormulaManager().get_linear_constraints(
-                r_matrix, self.model.exog_names
+                ", ".join(restrictions), self.model.exog_names
             )
             r_matrix = constraints.constraint_matrix
             q_matrix = constraints.constraint_values
+        else:
+            r_matrix = np.atleast_2d(array_like(r_matrix, "r_matrix", maxdim=2))
+            if r_matrix.size == 0:
+                raise ValueError("r_matrix must not be empty")
 
         if r_matrix.shape[1] != self.k_fe:
             raise ValueError(f"r_matrix for t-test should have {self.k_fe:d} columns")
