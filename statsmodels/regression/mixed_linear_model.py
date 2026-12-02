@@ -835,7 +835,7 @@ class MixedLM(base.LikelihoodModel):
             # upstream
             # TODO: this is wrong and should be handled upstream wholly
             self.data.exog_re = exog_re
-            self.exog_re = np.asarray(exog_re)
+            self.exog_re = np.asarray(exog_re, dtype=np.float64)
             if self.exog_re.ndim == 1:
                 self.exog_re = self.exog_re[:, None]
             # Model dimensions

@@ -29,7 +29,11 @@ from statsmodels.regression.mixed_linear_model import (
     _smw_solver,
 )
 import statsmodels.tools.numdiff as nd
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, SingularMatrixWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    MissingDataError,
+    SingularMatrixWarning,
+)
 from statsmodels.tools.testing import warns_or_none
 
 from .results import lme_r_results, mixedlm_optimum_r_results
@@ -2316,6 +2320,32 @@ def test_fit_regularized_pandas(alpha):
     assert "x1" in summ.as_text()
 
 
+@pytest.mark.parametrize("dtype", ["Float64", "Int64"])
+@pytest.mark.parametrize("container", ["frame", "series"])
+def test_exog_re_nullable(container, dtype):
+    # exog_re of a pandas nullable dtype became an object array and
+    # fit raised a casting error in numpy.linalg.solve (xref GH 7978)
+    rng = np.random.default_rng(7978)
+    n_groups, n_per_group = 20, 5
+    n = n_groups * n_per_group
+    groups = np.repeat(np.arange(n_groups), n_per_group)
+    exog = pd.DataFrame({"const": np.ones(n), "x": rng.standard_normal(n)})
+    z = rng.integers(-3, 4, size=n)
+    re_slope = rng.standard_normal(n_groups)[groups]
+    endog = exog["x"] + re_slope * z + rng.standard_normal(n)
+    exog_re = pd.DataFrame({"const": np.ones(n, dtype=int), "z": z})
+    if container == "series":
+        exog_re = exog_re["z"]
+    ref = MixedLM(endog, exog, groups, exog_re=exog_re.astype(float))
+    model = MixedLM(endog, exog, groups, exog_re=exog_re.astype(dtype))
+    assert model.exog_re.dtype == np.float64
+    assert_allclose(model.exog_re, ref.exog_re, rtol=1e-12)
+    res = model.fit()
+    res_ref = ref.fit()
+    assert_allclose(res.params, res_ref.params, rtol=1e-8)
+    assert_allclose(res.llf, res_ref.llf, rtol=1e-10)
+
+
 def _missing_data(pandas):
     rng = np.random.default_rng(7978)
     n_groups, n_per_group = 20, 6
@@ -2383,6 +2413,219 @@ def test_missing_drop_exog_vc():
     exog = np.nan_to_num(exog)
     model = MixedLM(endog, exog, groups, exog_vc=exog_vc, missing="drop")
     assert_equal(model.nobs, 120)
+
+
+def _grouped_data():
+    # 25 groups of 10 with a random intercept, a random slope for z and a
+    # random coefficient for c, so that all random effects are identified
+    rng = np.random.default_rng(11295)
+    n_groups, n_per_group = 25, 10
+    n = n_groups * n_per_group
+    group = np.repeat(np.arange(n_groups), n_per_group)
+    x, z, c = rng.standard_normal((3, n))
+    b = rng.standard_normal((n_groups, 3)) * np.array([1.0, 0.7, 0.7])
+    y = 1.0 + 0.5 * x + b[group, 0] + b[group, 1] * z + b[group, 2] * c
+    y += rng.standard_normal(n)
+    return pd.DataFrame(
+        {"y": y, "const": 1.0, "x": x, "z": z, "c": c, "g": group.astype(float)},
+        index=[f"r{i}" for i in range(n)],
+    )
+
+
+def _set_missing(df, where, cols):
+    # where is a column (three rows in different groups), "all" (one row in
+    # each of the four cols) or "empty_group" (all rows of group 4, with the
+    # missing values spread over cols)
+    df = df.copy()
+    if where == "empty_group":
+        rows = np.flatnonzero(df["g"] == 4)
+        pairs = [(row, cols[i % len(cols)]) for i, row in enumerate(rows)]
+    elif where == "all":
+        pairs = list(zip([7, 52, 133, 201], cols, strict=True))
+    else:
+        pairs = [(row, where) for row in (7, 52, 133)]
+    for row, col in pairs:
+        df.iloc[row, df.columns.get_loc(col)] = np.nan
+    return df
+
+
+def _init_args(df, kind):
+    # endog, exog, groups and exog_re (intercept and slope) of MixedLM
+    endog, exog, groups, exog_re = (
+        df["y"],
+        df[["x", "const"]],
+        df["g"],
+        df[["const", "z"]],
+    )
+    if kind == "numpy":
+        return tuple(np.asarray(a) for a in (endog, exog, groups, exog_re))
+    if kind == "nullable":
+        return (
+            endog.astype("Float64"),
+            exog.astype("Float64"),
+            groups.astype("Int64"),
+            exog_re.astype("Float64"),
+        )
+    return endog, exog, groups, exog_re
+
+
+def _assert_same_fit(res, ref, pandas=True):
+    # The model fitted with missing="drop" and the model fitted to the
+    # complete cases have the same data in the same order, so everything
+    # is equal up to the rounding of the linear algebra.
+    assert res.nobs == ref.nobs
+    assert res.model.n_groups == ref.model.n_groups
+    assert list(res.random_effects) == list(ref.random_effects)
+    for name in ("params", "bse", "cov_re", "fittedvalues", "resid"):
+        assert_allclose(
+            np.asarray(getattr(res, name)), np.asarray(getattr(ref, name)), rtol=1e-8
+        )
+    assert_allclose(res.llf, ref.llf, rtol=1e-10)
+    assert_allclose(res.scale, ref.scale, rtol=1e-8)
+    for key, value in ref.random_effects.items():
+        assert_allclose(
+            np.asarray(res.random_effects[key]), np.asarray(value), rtol=1e-8
+        )
+    if pandas:
+        # the rows that were dropped are also dropped from the index
+        assert list(res.params.index) == list(ref.params.index)
+        assert list(res.fittedvalues.index) == list(ref.fittedvalues.index)
+        assert list(res.resid.index) == list(ref.resid.index)
+
+
+@pytest.mark.parametrize("where", ["y", "x", "g", "z", "all", "empty_group"])
+@pytest.mark.parametrize("kind", ["numpy", "pandas", "nullable"])
+def test_missing_drop_complete_cases(kind, where):
+    # Every input that is dropped by row must give the model of the
+    # complete cases, also if the missing value is in groups or exog_re.
+    # With "empty_group" no row of the group is left.
+    df = _set_missing(_grouped_data(), where, ["y", "x", "g", "z"])
+    clean = df.dropna()
+    assert len(clean) < len(df)
+    endog, exog, groups, exog_re = _init_args(df, kind)
+    model = MixedLM(endog, exog, groups, exog_re=exog_re, missing="drop")
+    assert model.nobs == len(clean)
+    assert model.n_groups == clean["g"].nunique()
+    endog, exog, groups, exog_re = _init_args(clean, "pandas")
+    ref = MixedLM(endog, exog, groups, exog_re=exog_re)
+    res = model.fit()
+    res_ref = ref.fit()
+    _assert_same_fit(res, res_ref, pandas=kind != "numpy")
+
+
+@pytest.mark.parametrize("where", [None, "y", "x", "g", "z"])
+@pytest.mark.parametrize("kind", ["numpy", "pandas", "nullable"])
+def test_missing_raise(kind, where):
+    df = _grouped_data()
+    if where is not None:
+        df = _set_missing(df, where, [where])
+    endog, exog, groups, exog_re = _init_args(df, kind)
+    if where is None:
+        model = MixedLM(endog, exog, groups, exog_re=exog_re, missing="raise")
+        assert model.nobs == len(df)
+    else:
+        with pytest.raises(MissingDataError, match="NaN"):
+            MixedLM(endog, exog, groups, exog_re=exog_re, missing="raise")
+
+
+@pytest.mark.parametrize("where", ["y", "x", "g", "z"])
+def test_missing_drop_exog_vc_every_input(where):
+    # whichever input has the missing value, the rows of exog_vc cannot be
+    # dropped, from_formula is used to drop them
+    df = _set_missing(_grouped_data(), where, [where])
+    endog, exog, groups, exog_re = _init_args(df, "pandas")
+    mats = [np.ones((10, 1)) for _ in range(25)]
+    exog_vc = VCSpec(["vc0"], [[["vc0"] for _ in mats]], [mats])
+    with pytest.raises(ValueError, match="exog_vc"):
+        MixedLM(
+            endog, exog, groups, exog_re=exog_re, exog_vc=exog_vc, missing="drop"
+        )
+
+
+_VC = {"a": "0 + c"}
+_FORMULA_SPECS = [
+    # re_formula, vc_formula, the variables that are in the formulas
+    (None, None, ["y", "x", "g"]),
+    ("1", None, ["y", "x", "g"]),
+    (None, _VC, ["y", "x", "g", "c"]),
+    ("1 + z", _VC, ["y", "x", "g", "z", "c"]),
+]
+_FORMULA_CASES = [
+    pytest.param(re, vc, where, "float", id=f"{re}-{bool(vc)}-{where}-float")
+    for re, vc, cols in _FORMULA_SPECS
+    for where in [*cols, "empty_group"]
+]
+_FORMULA_CASES += [
+    pytest.param(re, vc, where, "nullable", id=f"{re}-{bool(vc)}-{where}-nullable")
+    for re, vc, cols in _FORMULA_SPECS[-1:]
+    for where in [*cols, "empty_group"]
+]
+
+
+@pytest.mark.parametrize("re_formula, vc_formula, where, dtype", _FORMULA_CASES)
+def test_from_formula_missing_drop_complete_cases(
+    re_formula, vc_formula, where, dtype
+):
+    # The variance components are split by group, so their rows must be
+    # dropped before they are split. The variables of the formulas are
+    # y, x, g, z (random slope) and c (variance component).
+    cols = ["y", "x", "g"]
+    cols += ["z"] if re_formula and "z" in re_formula else []
+    cols += ["c"] if vc_formula else []
+    df = _set_missing(_grouped_data(), where, cols)
+    clean = df.dropna()
+    assert len(clean) < len(df)
+    if dtype == "nullable":
+        df = df.astype("Float64").astype({"g": "Int64"})
+    kwargs = {"groups": "g", "re_formula": re_formula, "vc_formula": vc_formula}
+    model = MixedLM.from_formula("y ~ x", df, missing="drop", **kwargs)
+    ref = MixedLM.from_formula("y ~ x", clean, **kwargs)
+    assert model.nobs == len(clean)
+    assert model.n_groups == clean["g"].nunique()
+    if vc_formula:
+        sizes = [len(mat) for mat in model.exog_vc.mats[0]]
+        assert sizes == [len(mat) for mat in ref.exog_vc.mats[0]]
+    res = model.fit()
+    res_ref = ref.fit()
+    _assert_same_fit(res, res_ref)
+
+
+def test_from_formula_missing_drop_formula_variables_only():
+    # only the variables of the formulas decide which rows are dropped: the
+    # missing values in the unused columns "unused" and "c" are kept
+    df = _grouped_data()
+    df["w"] = 1.0 + df["z"].abs()
+    df["unused"] = np.nan
+    df.loc["r7", "w"] = np.nan
+    df.loc["r52", "x"] = np.nan
+    df.loc["r133", "c"] = np.nan
+    formula = "y ~ np.log(w) + I(x ** 2)"
+    model = MixedLM.from_formula(formula, df, groups="g", missing="drop")
+    assert model.nobs == len(df) - 2
+    ref = MixedLM.from_formula(formula, df.drop(index=["r7", "r52"]), groups="g")
+    _assert_same_fit(model.fit(), ref.fit())
+
+
+@pytest.mark.parametrize("groups_as", ["ndarray", "series", "list"])
+def test_from_formula_missing_drop_groups_not_in_data(groups_as):
+    # groups that are not a column of data are dropped like the rows of data
+    df = _set_missing(_grouped_data(), "g", ["g"])
+    df.loc["r88", "y"] = np.nan
+    clean = df.dropna()
+    convert = {"ndarray": np.asarray, "series": lambda s: s, "list": list}[groups_as]
+    kwargs = {"vc_formula": _VC, "re_formula": "1 + z"}
+    model = MixedLM.from_formula(
+        "y ~ x",
+        df.drop(columns="g"),
+        groups=convert(df["g"]),
+        missing="drop",
+        **kwargs,
+    )
+    ref = MixedLM.from_formula(
+        "y ~ x", clean.drop(columns="g"), groups=clean["g"].to_numpy(), **kwargs
+    )
+    assert model.nobs == len(clean)
+    _assert_same_fit(model.fit(), ref.fit())
 
 
 @pytest.mark.parametrize("reml", [True, False])
