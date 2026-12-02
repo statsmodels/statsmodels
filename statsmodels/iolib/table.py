@@ -88,7 +88,12 @@ from itertools import cycle, zip_longest
 from pathlib import Path
 import warnings
 
-from statsmodels.tools.validation import is_bool_like, is_int_like, string_like
+from statsmodels.tools.validation import (
+    int_like,
+    is_bool_like,
+    is_int_like,
+    string_like,
+)
 
 
 def _csv_labels(value, name):
@@ -341,19 +346,54 @@ class SimpleTable(list):
         Parameters
         ----------
         idx : int
-            The index at which to insert the row.
+            The index at which to insert the row. A bool is deprecated.
         row : sequence of data or cells
             The row to insert.
-        datatype : str, optional
-            The datatype of the row, e.g., 'data' or 'header'. If None,
-            taken from ``row.datatype`` if available.
+        datatype : str or int, optional
+            The datatype of the row, e.g., 'data' or 'header', or the index
+            of a data format, which is the datatype of its cells that have
+            none of their own. Other types are deprecated. If None,
+            taken from ``row.datatype`` if available, otherwise 'data'.
+            The cells of a 'data' row that have no datatype of their own
+            have the datatypes of the columns of the data, as in a new table.
+
+            .. versionchanged:: 0.16.0
+
+               A row of data can be inserted: before, the table could not be
+               formatted, as its cells had no datatype that is a format.
         """
+        if isinstance(idx, bool):
+            warnings.warn(
+                "idx that is a bool is deprecated and will raise a TypeError "
+                "after statsmodels 0.18 is released. Pass an int.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            idx = int(idx)
+        idx = int_like(idx, "idx", strict=True)
         if datatype is None:
+            datatype = getattr(row, "datatype", None)
+        if datatype is None:
+            datatype = "data"
+        if not is_int_like(datatype, strict=True):
             try:
-                datatype = row.datatype
-            except AttributeError:
-                pass
+                datatype = string_like(datatype, "datatype", lower=False)
+            except TypeError:
+                warnings.warn(
+                    "datatype must be a str or an int. Any other type is "
+                    "deprecated and will raise a TypeError after statsmodels "
+                    "0.18 is released.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
         row = self._Row(row, datatype=datatype, table=self)
+        if datatype == "data":
+            # the cells of a data row have the datatypes of the data columns
+            dtypes = cycle(self._datatypes or lrange(len(row)))
+            for cell in row:
+                dtype = next(dtypes)
+                if cell._datatype in (None, "data"):
+                    cell.datatype = dtype
         list.insert(self, idx, row)
 
     def insert_header_row(self, rownum, headers, dec_below="header_dec_below"):

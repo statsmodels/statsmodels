@@ -728,6 +728,64 @@ def test_simple_table_bool_colwidths():
         table.as_text(colwidths=True)
 
 
+@pytest.mark.parametrize("row", [[3, 4], Row([3, 4])], ids=["list", "row"])
+def test_simple_table_insert_data_row(row):
+    # The cells of a row of data are formatted as the data of the table
+    table = SimpleTable([[1, 2]], headers=["a", "b"])
+    table.insert(1, row)
+    assert table.as_text() == "===\na b\n---\n3 4\n1 2\n---"
+    assert table.data == [["a", "b"], [3, 4], [1, 2]]
+
+
+def test_simple_table_insert_data_row_formats():
+    # Datatypes are those of the columns, and the datatype of a cell is kept
+    table = SimpleTable([[1.5, 2]], data_fmts=["%.2f", "%d"])
+    table.insert(0, [3.14159, 7.9])
+    assert table.as_text() == "======\n3.14 7\n1.50 2\n------"
+    table.insert(0, Row([Cell(5.5, datatype=1), 6.5]))
+    assert table.as_text() == "======\n   5 6\n3.14 7\n1.50 2\n------"
+    # A table without data has no datatypes
+    table = SimpleTable([])
+    table.insert(0, [3, 4])
+    assert table.as_text() == "===\n3 4\n---"
+
+
+def test_simple_table_insert_idx():
+    def table():
+        return SimpleTable([[1, 2], [5, 6]], headers=["a", "b"])
+
+    for idx, position in [(1, 1), (np.int64(2), 2), (-1, 2)]:
+        actual = table()
+        actual.insert(idx, [3, 4])
+        assert actual.data[position] == [3, 4]
+    # A bool ran, as 0 and 1
+    actual = table()
+    with pytest.warns(FutureWarning, match="idx that is a bool"):
+        actual.insert(True, [3, 4])
+    assert actual.data[1] == [3, 4]
+    for idx in [1.0, "1", None]:
+        with pytest.raises(TypeError, match="idx must be integer_like"):
+            table().insert(idx, [3, 4])
+
+
+def test_simple_table_insert_datatype(recwarn):
+    table = SimpleTable([[1.5, 2]], data_fmts=["%.2f", "%d"])
+    # An int is the index of the format of every cell without a datatype
+    table.insert(0, [3.14159, 7.9], datatype=np.int64(1))
+    assert table.as_text() == "======\n   3 7\n1.50 2\n------"
+    # A str is a label, whose case is kept
+    table.insert(0, ["Label", "Label"], datatype="Header")
+    assert table[0].datatype == "Header"
+    assert len(recwarn) == 0
+    table.pop(0)
+    # A row that has no datatype is a row of data
+    table.insert(0, Row([3.14159, 7.9], datatype=None))
+    assert table.as_text().splitlines()[1] == "3.14 7"
+    for datatype in [1.5, ["data"], b"data"]:
+        with pytest.warns(FutureWarning, match="datatype must be a str or an int"):
+            table.insert(0, [1, 2], datatype=datatype)
+
+
 def test_simple_table_without_data_rows():
     # A table without data rows ends with the header row, whose string
     # includes the rule below it. Its length, 2 * 8 + 1, was the width of the
