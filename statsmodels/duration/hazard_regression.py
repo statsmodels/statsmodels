@@ -463,9 +463,14 @@ class PHReg(model.LikelihoodModel):
 
         # Convert and check the weights before the missing data handling,
         # which would otherwise drop rows before the lengths are compared.
+        # With a formula, endog has already lost the rows with missing values
+        # and missing_idx has one entry per original row; the base class then
+        # drops the same rows from weights.
         if weights is not None:
             weights = array_like(weights, "weights", ndim=1, dtype=np.float64)
-            if weights.shape[0] != len(endog):
+            missing_idx = kwargs.get("missing_idx")
+            nrows = len(endog) if missing_idx is None else len(missing_idx)
+            if weights.shape[0] != nrows:
                 raise ValueError("weights and endog must have the same length")
 
         super().__init__(
