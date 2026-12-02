@@ -1,9 +1,12 @@
+import gc
+import weakref
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
-from statsmodels.genmod import cov_struct as cs, families
+from statsmodels.genmod import cov_struct as cs, distributed_gee, families
 from statsmodels.genmod.api import DistributedGEE
 from statsmodels.genmod.generalized_estimating_equations import GEE
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, SingularMatrixWarning
@@ -484,3 +487,42 @@ def test_missing_drop_matches_gee():
     assert_allclose(res.params, full.params, rtol=1e-10)
     assert_allclose(res.bse, full.bse, rtol=1e-7)
     assert_allclose(res.scale, full.scale, rtol=1e-7)
+
+
+def test_one_partition_in_memory(monkeypatch):
+    endog, exog, groups = make_data("gaussian")
+    models = []
+
+    def spy_gee(*args, **kwargs):
+        # the previous partition's GEE must be freed before the next is built
+        assert all(ref() is None for ref in models)
+        model = GEE(*args, **kwargs)
+        models.append(weakref.ref(model))
+        return model
+
+    monkeypatch.setattr(distributed_gee, "GEE", spy_gee)
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        DistributedGEE(as_tuples(split(endog, exog, groups))).fit(maxiter=2)
+    finally:
+        if enabled:
+            gc.enable()
+    # the first pass and at least one refinement pass
+    assert len(models) >= 2 * N_PARTS
+
+
+@pytest.mark.parametrize("ctol", [-1.0, np.nan, np.inf])
+def test_invalid_ctol(ctol):
+    endog, exog, groups = make_data("gaussian")
+    mod = DistributedGEE(as_tuples(split(endog, exog, groups)))
+    with pytest.raises(ValueError, match="ctol must be finite"):
+        mod.fit(ctol=ctol)
+
+
+def test_predict_validates_input():
+    endog, exog, groups = make_data("gaussian")
+    res = DistributedGEE(as_tuples(split(endog, exog, groups))).fit()
+    assert_allclose(res.predict(pd.DataFrame(exog)), exog @ res.params)
+    with pytest.raises(ValueError, match="exog is required to have ndim 2"):
+        res.predict(exog[None])

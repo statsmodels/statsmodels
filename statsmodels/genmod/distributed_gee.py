@@ -9,6 +9,7 @@ Statistics and Its Interface, 4(1), 73-83.
 
 from collections.abc import Mapping
 import copy
+import gc
 import warnings
 
 import numpy as np
@@ -17,7 +18,12 @@ from statsmodels.base.model import LikelihoodModelResults
 from statsmodels.genmod import cov_struct as cov_structs, families
 from statsmodels.genmod.generalized_estimating_equations import GEE
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import bool_like, float_like, int_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    int_like,
+)
 
 _UNSUPPORTED = ("weights", "constraint")
 _RESERVED = ("family", "cov_struct", "missing", "update_dep")
@@ -283,6 +289,9 @@ class DistributedGEE:
             cmat = cmat + cmat_k
             pearson = pearson + pearson_k
             dep_params.append(copy.deepcopy(model.cov_struct.dep_params))
+            # GEE and its cov_struct form a cycle
+            del model, rslt
+            gc.collect()
 
         if self.exog_names is None:
             raise ValueError("partitions is empty.")
@@ -312,6 +321,8 @@ class DistributedGEE:
             cmat = cmat + cmat_k
             pearson = pearson + pearson_k
             dep_params.append(copy.deepcopy(model.cov_struct.dep_params))
+            del model
+            gc.collect()
         if len(dep_params) != self.n_partitions:
             raise ValueError(
                 f"partitions returned {len(dep_params)} partitions, but "
@@ -356,6 +367,8 @@ class DistributedGEE:
         if maxiter < 0:
             raise ValueError("maxiter must be non-negative.")
         ctol = float_like(ctol, "ctol")
+        if not (np.isfinite(ctol) and ctol >= 0):
+            raise ValueError("ctol must be finite and non-negative.")
         use_t = bool_like(use_t, "use_t")
 
         params, amat, cmat, pearson, dep_params = self._first_pass()
@@ -420,9 +433,12 @@ class DistributedGEE:
         ndarray
             The predicted mean.
         """
-        lin_pred = np.asarray(exog, dtype=float) @ np.asarray(params)
+        exog = array_like(exog, "exog", ndim=2)
+        params = array_like(params, "params", ndim=1)
+        offset = array_like(offset, "offset", ndim=1, optional=True)
+        lin_pred = exog @ params
         if offset is not None:
-            lin_pred = lin_pred + np.asarray(offset, dtype=float)
+            lin_pred = lin_pred + offset
         return self.family.link.inverse(lin_pred)
 
 
