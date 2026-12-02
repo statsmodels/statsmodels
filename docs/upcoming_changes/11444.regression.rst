@@ -1,0 +1,12 @@
+- :class:`~statsmodels.regression.linear_model.GLS` with a non-diagonal 2-d
+  ``sigma`` and ``missing="drop"`` factors ``sigma`` after the rows are
+  dropped; it whitened the data with the wrong matrix and gave wrong
+  parameters, standard errors and log-likelihood. A scalar or 1-d ``sigma``
+  for all rows of the data no longer raises with the formula interface when
+  rows are dropped. :pr:`11444`
+- :class:`~statsmodels.regression.linear_model.GLS` raises the documented
+  ``MissingDataError`` for a 2-d ``sigma`` with ``inf`` or ``nan`` instead of
+  SciPy's ``ValueError``. :pr:`11444`
+- :class:`~statsmodels.regression.linear_model.GLSAR` uses ``hasconst``,
+  which it documented but ignored, and accepts a list or tuple ``endog``
+  without ``exog``. :pr:`11444`
