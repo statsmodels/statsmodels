@@ -13,6 +13,7 @@ __docformat__ = "restructuredtext en"
 
 from statsmodels.iolib.table import (
     Cell,
+    Row,
     SimpleTable,
     default_html_fmt,
     default_latex_fmt,
@@ -66,6 +67,24 @@ def custom_labeller(cell):
 
 
 class TestCell:
+    def test_copy_without_datatype(self):
+        # A cell without a row and a datatype has none to copy, and takes the
+        # datatype of the row it is put in
+        source = Cell("x")
+        copy = Cell(source, row=Row([], datatype="header"))
+        assert copy.data == "x"
+        assert copy.datatype == "header"
+        # A cell in a row has the datatype of the row, which its copy keeps
+        in_row = Row(["y"], datatype="stub")[0]
+        assert Cell(in_row).datatype == "stub"
+
+    def test_copy_does_not_change_source(self):
+        # The formatting of a cell made from a cell is its own
+        source = Cell(1.5, datatype=0)
+        copy = Cell(source, data_fmts=["%.3f"])
+        assert copy.format(0, "txt") == "1.500"
+        assert source.format(0, "txt") == "1.5"
+
     def test_celldata(self):
         celldata = cell0data, cell1data, row1data[0], row1data[1]
         cells = [Cell(datum, datatype=i % 2)
