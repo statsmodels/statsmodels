@@ -237,6 +237,14 @@ def fleiss_kappa(table, method="fleiss"):
         Method 'randolph' or 'uniform' (only first 4 letters are needed)
         returns Randolph's (2005) multirater kappa which assumes a uniform
         distribution of the categories to define the chance outcome.
+        The value is case-insensitive. An unknown value raises a
+        ValueError and a value that is not a string raises a TypeError.
+
+        .. versionchanged:: 0.16.0
+
+           The value is case-insensitive, and an unknown value or a value
+           that is not a string raises a ValueError or a TypeError. Before,
+           these failed with UnboundLocalError or AttributeError.
 
     Returns
     -------
