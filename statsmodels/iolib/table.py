@@ -111,6 +111,19 @@ def _csv_labels(value, name):
         raise TypeError(f"{name} must be a bool or a sequence of str") from None
 
 
+def _has_items(seq):
+    """
+    Test whether a sequence of headers or stubs is not empty
+
+    The truth value of an array or a pandas object is ambiguous, so the length
+    is used when there is one. An iterator has no length and is not empty.
+    """
+    try:
+        return len(seq) > 0
+    except TypeError:
+        return bool(seq)
+
+
 def csv2st(csvfile, headers=False, stubs=False, title=None):
     """
     Return SimpleTable instance, created from the data in a CSV file
@@ -212,8 +225,14 @@ class SimpleTable(list):
             R rows by K columns of table elements
         headers : sequence of str, optional
             sequence of K strings, one per header
+
+            .. deprecated:: 0.16.0
+
+               A str, which is split into characters, is deprecated and will
+               raise a TypeError after statsmodels 0.18 is released.
         stubs : sequence of str, optional
-            sequence of R strings, one per stub
+            sequence of R strings, one per stub. A str is deprecated as for
+            `headers`.
         title : str, optional
             title of the table
         datatypes : list of int, optional
@@ -299,9 +318,19 @@ class SimpleTable(list):
         -----
         A header row does not receive a stub.
         """
-        if headers:
+        for name, labels in (("headers", headers), ("stubs", stubs)):
+            if isinstance(labels, str) and labels:
+                warnings.warn(
+                    f"{name} that is a str is split into its characters. This "
+                    "is deprecated and will raise a TypeError after "
+                    f"statsmodels 0.18 is released. Pass {name} as a sequence "
+                    "of str.",
+                    FutureWarning,
+                    stacklevel=3,
+                )
+        if _has_items(headers):
             self.insert_header_row(0, headers, dec_below="header_dec_below")
-        if stubs:
+        if _has_items(stubs):
             self.insert_stubs(0, stubs)
 
     def insert(self, idx, row, datatype=None):

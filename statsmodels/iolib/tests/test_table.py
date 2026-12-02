@@ -640,6 +640,49 @@ def test_simple_table_bool_datatypes(datatypes):
 
 
 @pytest.mark.parametrize(
+    "convert",
+    [tuple, np.array, pd.Index, pd.Series, iter],
+    ids=["tuple", "ndarray", "index", "series", "iterator"],
+)
+def test_simple_table_headers_stubs_sequences(convert):
+    # Headers and stubs are any sequence of str, such as the labels of a frame
+    headers = ["h1", "h2"]
+    stubs = ["s1", "s2"]
+    expected = SimpleTable(TABLE_DATA, headers, stubs).as_text()
+    assert expected.splitlines()[1:4] == [
+        "      h1      h2  ",
+        "-" * 18,
+        "s1 1.30312 2.73999",
+    ]
+    actual = SimpleTable(TABLE_DATA, convert(headers), convert(stubs))
+    assert actual.as_text() == expected
+    assert actual.data == [
+        ["", "h1", "h2"],
+        ["s1", 1.30312, 2.73999],
+        ["s2", 1.95038, 2.65765],
+    ]
+
+
+@pytest.mark.parametrize("name", ["headers", "stubs"])
+def test_simple_table_headers_stubs_str(name, recwarn):
+    # A str is a sequence of characters, which is rarely what is meant
+    expected = SimpleTable(TABLE_DATA, **{name: ["h", "i"]}).as_text()
+    with pytest.warns(FutureWarning, match=f"{name} that is a str is split"):
+        actual = SimpleTable(TABLE_DATA, **{name: "hi"})
+    assert actual.as_text() == expected
+    # An empty str is nothing, as an empty list is
+    assert SimpleTable(TABLE_DATA, **{name: ""}).data == TABLE_DATA
+    assert len(recwarn) == 0
+
+
+@pytest.mark.parametrize("empty", [[], (), np.array([]), pd.Index([])])
+def test_simple_table_empty_headers_stubs(empty):
+    # Empty headers and stubs add no row and no column
+    table = SimpleTable(TABLE_DATA, empty, empty)
+    assert table.data == TABLE_DATA
+
+
+@pytest.mark.parametrize(
     "colwidths",
     [12, np.int64(12), np.int32(12), 12.0],
     ids=["int", "int64", "int32", "float"],
