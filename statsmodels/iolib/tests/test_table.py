@@ -275,6 +275,74 @@ stub2 1.95038     2.6
         assert_equal(actual, desired)
 
 
+@pytest.mark.parametrize("stubs", [("x", "y"), ["x", "y"], ("x", 2)])
+def test_csv2st_stubs_sequence(tmp_path, stubs):
+    # Stubs given directly label the rows of a file without a stub column
+    csv_path = tmp_path / "table.csv"
+    csv_path.write_text("a,b\n1,2\n3,4\n", encoding="utf-8")
+    table = csv2st(csv_path, headers=True, stubs=stubs)
+    assert table.data == [["", "a", "b"], [str(stubs[0]), "1", "2"], [str(stubs[1]), "3", "4"]]
+    # The same table as one with the stubs in the file
+    stubbed = tmp_path / "stubbed.csv"
+    stubbed.write_text(f"s,a,b\n{stubs[0]},1,2\n{stubs[1]},3,4\n", encoding="utf-8")
+    assert table.as_text() == csv2st(stubbed, headers=True, stubs=True).as_text()
+
+
+@pytest.mark.parametrize(
+    "name, data",
+    [
+        ("headers", [["x", "y"], ["1", "2"], ["3", "4"]]),
+        ("stubs", [["x", "1", "2"], ["y", "3", "4"]]),
+    ],
+)
+def test_csv2st_labels_str(tmp_path, name, data):
+    # A str is a sequence of characters, which is rarely what is meant
+    csv_path = tmp_path / "table.csv"
+    csv_path.write_text("1,2\n3,4\n", encoding="utf-8")
+    with pytest.warns(FutureWarning, match=f"{name} that is a str is split"):
+        actual = csv2st(csv_path, **{name: "xy"})
+    assert actual.data == data
+    assert csv2st(csv_path, **{name: ("x", "y")}).data == data
+
+
+@pytest.mark.parametrize("name", ["headers", "stubs"])
+def test_csv2st_labels_invalid(tmp_path, name):
+    csv_path = tmp_path / "table.csv"
+    csv_path.write_text("1,2\n3,4\n", encoding="utf-8")
+    with pytest.raises(TypeError, match=f"{name} must be a bool or a sequence"):
+        csv2st(csv_path, **{name: 1})
+
+
+def test_csv2st_numpy_bool(tmp_path):
+    # NumPy bools are bools
+    csv_path = tmp_path / "table.csv"
+    csv_path.write_text("a,s,t\nx,1,2\ny,3,4\n", encoding="utf-8")
+    expected = csv2st(csv_path, headers=True, stubs=True)
+    actual = csv2st(csv_path, headers=np.True_, stubs=np.True_)
+    assert actual.data == expected.data == [["", "s", "t"], ["x", "1", "2"], ["y", "3", "4"]]
+    assert csv2st(csv_path, headers=np.False_, stubs=np.False_).data[0] == ["a", "s", "t"]
+
+
+def test_csv2st_title(tmp_path):
+    csv_path = tmp_path / "table.csv"
+    csv_path.write_text("1,2\n", encoding="utf-8")
+    assert csv2st(csv_path, title="Ti").title == "Ti"
+    assert csv2st(csv_path).title is None
+    # Other types ran, in HTML, where the title is formatted as a str
+    with pytest.warns(FutureWarning, match="title must be a str or None"):
+        table = csv2st(csv_path, title=5)
+    assert "<caption>5</caption>" in table.as_html()
+
+
+def test_csv2st_csvfile(tmp_path):
+    # A str and a path-like object are paths, and nothing else is
+    csv_path = tmp_path / "table.csv"
+    csv_path.write_text("1,2\n", encoding="utf-8")
+    assert csv2st(str(csv_path)).data == csv2st(csv_path).data == [["1", "2"]]
+    with pytest.raises(TypeError):
+        csv2st(1)
+
+
 def test_csv2st_roundtrip(tmp_path):
     # csv2st is exported from statsmodels.iolib.api but had no test coverage.
     csv_path = tmp_path / "table.csv"
