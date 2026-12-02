@@ -544,10 +544,7 @@ class SimpleTable(list):
         """
         output_format = get_output_format(output_format)
         # first get the default formatting
-        try:
-            fmt = self.output_formats[output_format].copy()
-        except KeyError as exc:
-            raise ValueError(f"Unknown format: {output_format}") from exc
+        fmt = self.output_formats[output_format].copy()
         # then, add formatting specific to this call
         fmt.update(fmt_dict)
         return fmt
@@ -874,10 +871,7 @@ class Row(list):
         """
         output_format = get_output_format(output_format)
         # first get the default formatting
-        try:
-            fmt = default_fmts[output_format].copy()
-        except KeyError as exc:
-            raise ValueError(f"Unknown format: {output_format}") from exc
+        fmt = default_fmts[output_format].copy()
         # second get table specific formatting (if possible)
         try:
             fmt.update(self.table.output_formats[output_format])
@@ -1054,10 +1048,7 @@ class Cell:
         """
         output_format = get_output_format(output_format)
         # first get the default formatting
-        try:
-            fmt = default_fmts[output_format].copy()
-        except KeyError as exc:
-            raise ValueError(f"Unknown format: {output_format}") from exc
+        fmt = default_fmts[output_format].copy()
         # then get any table specific formatting
         try:
             fmt.update(self.row.table.output_formats[output_format])
