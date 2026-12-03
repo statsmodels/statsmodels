@@ -6,14 +6,32 @@ from collections.abc import Mapping
 import math
 import numbers
 import operator
-from typing import Any
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Literal,
+    SupportsIndex,
+    TypeVar,
+    overload,
+)
 import warnings
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
+if TYPE_CHECKING:
+    from collections.abc import Collection, Hashable, Sequence
 
-def _right_squeeze(arr, stop_dim=0):
+_ScalarT = TypeVar("_ScalarT", bound=np.generic)
+_StrT = TypeVar("_StrT", bound=str)
+_KT = TypeVar("_KT")
+_VT = TypeVar("_VT")
+
+
+def _right_squeeze(
+    arr: npt.NDArray[_ScalarT], stop_dim: int = 0
+) -> npt.NDArray[_ScalarT]:
     """
     Remove trailing singleton dimensions
 
@@ -202,21 +220,85 @@ def _nullable_to_numpy(arr):
     return arr
 
 
+@overload
 def array_like(
-    obj,
-    name,
+    obj: None,
+    name: str,
     *,
-    dtype=np.double,
-    ndim=None,
-    maxdim=None,
-    mindim: int = 1,
-    shape=None,
-    order=None,
-    contiguous=False,
-    optional=False,
-    writeable=True,
-    allow_complex=True,
-):
+    dtype: npt.DTypeLike | None = np.double,
+    ndim: int | None = None,
+    maxdim: int | None = None,
+    mindim: int | None = 1,
+    shape: Sequence[int | None] | None = None,
+    order: Literal["C", "F"] | None = None,
+    contiguous: bool = False,
+    optional: Literal[True],
+    writeable: bool = True,
+    allow_complex: bool = True,
+) -> None: ...
+@overload
+def array_like(
+    obj: npt.ArrayLike,
+    name: str,
+    *,
+    dtype: type[np.float64] | np.dtype[np.float64] = np.double,
+    ndim: int | None = None,
+    maxdim: int | None = None,
+    mindim: int | None = 1,
+    shape: Sequence[int | None] | None = None,
+    order: Literal["C", "F"] | None = None,
+    contiguous: bool = False,
+    optional: bool = False,
+    writeable: bool = True,
+    allow_complex: bool = True,
+) -> npt.NDArray[np.float64]: ...
+@overload
+def array_like(
+    obj: npt.ArrayLike,
+    name: str,
+    *,
+    dtype: type[_ScalarT] | np.dtype[_ScalarT],
+    ndim: int | None = None,
+    maxdim: int | None = None,
+    mindim: int | None = 1,
+    shape: Sequence[int | None] | None = None,
+    order: Literal["C", "F"] | None = None,
+    contiguous: bool = False,
+    optional: bool = False,
+    writeable: bool = True,
+    allow_complex: bool = True,
+) -> npt.NDArray[_ScalarT]: ...
+@overload
+def array_like(
+    obj: npt.ArrayLike,
+    name: str,
+    *,
+    dtype: npt.DTypeLike | None,
+    ndim: int | None = None,
+    maxdim: int | None = None,
+    mindim: int | None = 1,
+    shape: Sequence[int | None] | None = None,
+    order: Literal["C", "F"] | None = None,
+    contiguous: bool = False,
+    optional: bool = False,
+    writeable: bool = True,
+    allow_complex: bool = True,
+) -> npt.NDArray[Any]: ...
+def array_like(
+    obj: npt.ArrayLike | None,
+    name: str,
+    *,
+    dtype: npt.DTypeLike | None = np.double,
+    ndim: int | None = None,
+    maxdim: int | None = None,
+    mindim: int | None = 1,
+    shape: Sequence[int | None] | None = None,
+    order: Literal["C", "F"] | None = None,
+    contiguous: bool = False,
+    optional: bool = False,
+    writeable: bool = True,
+    allow_complex: bool = True,
+) -> npt.NDArray[Any] | None:
     """
     Convert array-like to a ndarray and check conditions
 
@@ -376,11 +458,11 @@ def array_like(
         # missing values keep their dtype, so that integer labels stay integer
         obj = _nullable_to_numpy(obj) if dtype is None else _to_float(obj)
     # "E" makes np.require return a base-class ndarray, as np.asarray does
-    reqs = ["E", "W"] if writeable else ["E"]
+    reqs: list[Literal["E", "W", "C", "F"]] = ["E", "W"] if writeable else ["E"]
     if order == "C" or contiguous:
-        reqs += ["C"]
+        reqs.append("C")
     elif order == "F":
-        reqs += ["F"]
+        reqs.append("F")
     arr = np.require(obj, dtype=dtype, requirements=reqs)
     input_ndim = arr.ndim
     if maxdim is not None:
@@ -427,11 +509,18 @@ class PandasWrapper:
 
     """
 
-    def __init__(self, pandas_obj):
+    def __init__(self, pandas_obj: Any) -> None:
         self._pandas_obj = pandas_obj
         self._is_pandas = isinstance(pandas_obj, (pd.Series, pd.DataFrame))
 
-    def wrap(self, obj, columns=None, append=None, trim_start=0, trim_end=0):
+    def wrap(
+        self,
+        obj: npt.ArrayLike,
+        columns: Sequence[Hashable] | pd.Index | None = None,
+        append: str | None = None,
+        trim_start: int = 0,
+        trim_end: int = 0,
+    ) -> Any:
         """
         Wrap array_like using the index from the original input
 
@@ -483,8 +572,11 @@ class PandasWrapper:
             if columns is None:
                 columns = getattr(self._pandas_obj, "columns", None)
             if append is not None:
-                columns = [append if c is None else f"{c}_{append}" for c in columns]
-            return pd.DataFrame(obj, columns=columns, index=index)
+                columns = [
+                    append if c is None else f"{c}_{append}"
+                    for c in columns  # pyrefly: ignore[not-iterable]
+                ]
+            return pd.DataFrame(obj, columns=columns, index=index)  # pyrefly: ignore[no-matching-overload]
         else:
             raise ValueError("Can only wrap 1 or 2-d array_like")
 
@@ -542,6 +634,17 @@ def is_bool_like(value: Any, strict: bool = False) -> bool:
     return not strict and is_int_like(value, strict=True) and int(value) in (0, 1)
 
 
+@overload
+def bool_like(
+    value: None, name: str, optional: Literal[True], strict: bool = False
+) -> None: ...
+@overload
+def bool_like(
+    value: np.bool | SupportsIndex,
+    name: str,
+    optional: bool = False,
+    strict: bool = False,
+) -> bool: ...
 def bool_like(
     value: Any, name: str, optional: bool = False, strict: bool = False
 ) -> bool | None:
@@ -706,6 +809,17 @@ def _legacy_int_like(value: Any, strict: bool) -> int | None:
     return None
 
 
+@overload
+def int_like(
+    value: None, name: str, optional: Literal[True], strict: bool = False
+) -> None: ...
+@overload
+def int_like(
+    value: float | np.floating | SupportsIndex,
+    name: str,
+    optional: bool = False,
+    strict: bool = False,
+) -> int: ...
 def int_like(
     value: Any, name: str, optional: bool = False, strict: bool = False
 ) -> int | None:
@@ -894,6 +1008,17 @@ def _legacy_float_like(value: Any, strict: bool) -> float | None:
         return None
 
 
+@overload
+def float_like(
+    value: None, name: str, optional: Literal[True], strict: bool = False
+) -> None: ...
+@overload
+def float_like(
+    value: float | np.floating | SupportsIndex,
+    name: str,
+    optional: bool = False,
+    strict: bool = False,
+) -> float: ...
 def float_like(
     value: Any, name: str, optional: bool = False, strict: bool = False
 ) -> float | None:
@@ -969,15 +1094,46 @@ def float_like(
     )
 
 
+@overload
 def string_like(
-    value,
-    name,
-    optional=False,
-    options=None,
-    lower=True,
-    deprecated=None,
-    removed_after=None,
-):
+    value: None,
+    name: str,
+    optional: Literal[True],
+    options: Collection[str] | None = None,
+    lower: bool = True,
+    deprecated: Mapping[str, str] | None = None,
+    removed_after: str | None = None,
+) -> None: ...
+@overload
+def string_like(
+    value: _StrT,
+    name: str,
+    optional: bool = False,
+    options: Collection[str] | None = None,
+    *,
+    lower: Literal[False],
+    deprecated: None = None,
+    removed_after: str | None = None,
+) -> _StrT: ...
+@overload
+def string_like(
+    value: str,
+    name: str,
+    optional: bool = False,
+    options: Collection[str] | None = None,
+    lower: bool = True,
+    deprecated: Mapping[str, str] | None = None,
+    removed_after: str | None = None,
+) -> str: ...
+def string_like(
+    value: object,
+    name: str,
+    optional: bool = False,
+    options: Collection[str] | None = None,
+    lower: bool = True,
+    deprecated: Mapping[str, str] | None = None,
+    removed_after: str | None = None,
+) -> str | None:
     """
     Check if object is string-like and raise if not
 
@@ -1056,7 +1212,31 @@ def string_like(
     return value
 
 
-def dict_like(value, name, optional=False, strict=True):
+@overload
+def dict_like(
+    value: None,
+    name: str,
+    optional: Literal[True],
+    strict: bool = True,
+) -> None: ...
+@overload
+def dict_like(
+    value: dict[_KT, _VT],
+    name: str,
+    optional: bool = False,
+    strict: bool = True,
+) -> dict[_KT, _VT]: ...
+@overload
+def dict_like(
+    value: Mapping[_KT, _VT],
+    name: str,
+    optional: bool = False,
+    *,
+    strict: Literal[False],
+) -> Mapping[_KT, _VT]: ...
+def dict_like(
+    value: object, name: str, optional: bool = False, strict: bool = True
+) -> Mapping[Any, Any] | None:
     """
     Check if dict_like (dict, Mapping) or raise if not
 
