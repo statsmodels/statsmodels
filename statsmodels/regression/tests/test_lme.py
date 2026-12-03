@@ -1636,6 +1636,43 @@ def test_input_forms(form, names):
     assert isinstance(res.params, pd.Series) is (form == "pandas")
 
 
+@pytest.mark.parametrize("form", ["column", "frame", "frame_str", "series"])
+def test_groups_column(form):
+    # groups given as a column vector raised TypeError "unhashable", and the
+    # groups of a DataFrame were its column names (LinAlgError for one
+    # column). They are raveled as endog is.
+    y, x, z, groups = _input_forms_data()
+    exog = np.column_stack([np.ones_like(y), x])
+    ref = MixedLM(y, exog, groups, exog_re=z).fit()
+    if form == "column":
+        groups2 = groups[:, None]
+    elif form == "frame":
+        groups2 = pd.DataFrame({"g": groups})
+    elif form == "frame_str":
+        groups2 = pd.DataFrame({"g": [f"g{k:02d}" for k in groups]})
+    else:
+        groups2 = pd.Series(groups, name="g")
+    model = MixedLM(y, exog, groups2, exog_re=z)
+    assert model.n_groups == len(np.unique(groups))
+    res = model.fit()
+    assert_allclose(res.params, ref.params, rtol=1e-10)
+    assert_allclose(res.bse, ref.bse, rtol=1e-8)
+
+
+@pytest.mark.parametrize("form", ["array", "frame", "3d"])
+def test_groups_2d_raises(form):
+    y, x, z, groups = _input_forms_data()
+    exog = np.column_stack([np.ones_like(y), x])
+    if form == "array":
+        groups2 = np.column_stack([groups, groups])
+    elif form == "frame":
+        groups2 = pd.DataFrame({"g": groups, "h": groups})
+    else:
+        groups2 = groups[:, None, None]
+    with pytest.raises(ValueError, match="groups must be 1-dimensional or a single"):
+        MixedLM(y, exog, groups2)
+
+
 def test_missing_raise():
     from statsmodels.tools.sm_exceptions import MissingDataError
 

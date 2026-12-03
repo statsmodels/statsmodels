@@ -669,7 +669,15 @@ class MixedLM(base.LikelihoodModel):
         mean structure (the "fixed effects" covariates).
     groups : 1d array_like
         A vector of labels determining the groups -- data from
-        different groups are independent
+        different groups are independent.  A column vector or a
+        DataFrame with one column is raveled.
+
+        .. versionchanged:: 0.16.0
+
+           A column vector or a one-column DataFrame is raveled, as endog
+           is. A column vector raised a TypeError, and the groups of a
+           DataFrame were its column names. Other 2-d input raises a
+           ValueError.
     exog_re : 2d array_like, optional
         A matrix of covariates used to determine the variance and
         covariance structure (the "random effects" covariates).  If
@@ -822,6 +830,8 @@ class MixedLM(base.LikelihoodModel):
         ):
             exog_re = exog_re[:, None]
 
+        groups = self._groups_1d(groups)
+
         nobs_orig = len(endog)
         if missing == "drop":
             # The upstream missing data handling drops rows and columns of 2d
@@ -934,6 +944,33 @@ class MixedLM(base.LikelihoodModel):
 
         # Precompute this
         self._lin, self._quad = self._reparam()
+
+    @staticmethod
+    def _groups_1d(groups):
+        """
+        Return groups as a 1-d array or Series
+
+        A column vector or a DataFrame with one column is raveled, as endog
+        is. Other 2-d input raises.
+        """
+        if isinstance(groups, pd.Series):
+            return groups
+        if isinstance(groups, pd.DataFrame):
+            shape = groups.shape
+            values = groups
+        else:
+            values = np.asarray(groups)
+            shape = values.shape
+        if len(shape) < 2:
+            return groups
+        if len(shape) > 2 or shape[1] != 1:
+            raise ValueError(
+                "groups must be 1-dimensional or a single column, it has "
+                f"shape {shape}"
+            )
+        if isinstance(values, pd.DataFrame):
+            return values.iloc[:, 0]
+        return values[:, 0]
 
     @staticmethod
     def _drop_missing_rows(*arrays):
