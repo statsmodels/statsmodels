@@ -606,6 +606,8 @@ def test_expanding(basic_data):
         ("False", True, True),
         (0.0, False, True),
         (np.array([1.0]), True, True),
+        # A Series with one value is squeezed: bool() of a Series raises
+        (pd.Series([1.0]), True, True),
     ],
 )
 def test_expanding_bool_like(model, value, expected, deprecated):
