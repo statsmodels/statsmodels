@@ -1079,7 +1079,7 @@ class GLS(RegressionModel):
         if (
             self.sigma is not None
             and self.sigma.ndim == 2
-            and (self.sigma.shape[0] != nobs or sigma_2d_nan)
+            and self.sigma.shape[0] != nobs
         ):
             # Rows and columns with missing values were removed from sigma
             # and cholsigmainv. The inverse Cholesky factor of the remaining

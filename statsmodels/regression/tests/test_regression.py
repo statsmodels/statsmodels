@@ -667,10 +667,13 @@ def test_gls_formula_sigma_missing(sigma_kind):
     assert_allclose(res.llf, llf, rtol=1e-10)
 
 
-@pytest.mark.parametrize("sigma_kind", ["ar1", "diag", "1d"])
+@pytest.mark.parametrize(
+    "sigma_kind, nan_diag_only",
+    [("ar1", False), ("ar1", True), ("diag", False), ("1d", False)],
+)
 @pytest.mark.parametrize("formula", [False, True])
 @pytest.mark.parametrize("use_pandas", [False, True])
-def test_gls_sigma_nan_missing_drop(sigma_kind, formula, use_pandas):
+def test_gls_sigma_nan_missing_drop(sigma_kind, nan_diag_only, formula, use_pandas):
     # nan in sigma drops the observation with missing="drop": nan in a 1-d
     # sigma, or the row and column of the observation in a 2-d sigma (a 2-d
     # sigma with nan raised MissingDataError). Rows 4, 11 and 20 have nan in
@@ -678,7 +681,9 @@ def test_gls_sigma_nan_missing_drop(sigma_kind, formula, use_pandas):
     endog, exog, sigma, cov = _gls_missing_data(sigma_kind, 20261130)
     sigma = np.array(sigma, dtype=float)
     for i in (7, 15):
-        if sigma.ndim == 2:
+        if nan_diag_only:
+            sigma[i, i] = np.nan
+        elif sigma.ndim == 2:
             sigma[i, :] = sigma[:, i] = np.nan
         else:
             sigma[i] = np.nan
