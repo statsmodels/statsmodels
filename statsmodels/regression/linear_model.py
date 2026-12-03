@@ -296,6 +296,41 @@ def _get_sigma(sigma, nobs):
     return sigma, cholsigmainv
 
 
+def _sigma_2d_drop_nan(sigma):
+    """
+    Prepare a 2-d sigma with nan for ``missing="drop"``
+
+    Parameters
+    ----------
+    sigma : ndarray
+        The nobs x nobs sigma, with nan on the diagonal for the
+        observations that are missing.
+
+    Returns
+    -------
+    sigma : ndarray
+        `sigma` with nan in the whole row of each observation whose
+        diagonal element is nan and 0 in the rest of its column, so that the
+        data handling, which drops the rows of 2-d arrays that contain nan,
+        drops these observations and their rows and columns of `sigma`.
+    cholsigmainv : ndarray
+        A placeholder of zeros with the shape of `sigma`. GLS replaces it
+        with the inverse Cholesky factor of the block of `sigma` that
+        remains.
+    """
+    missing = np.isnan(np.diag(sigma))
+    keep = ~missing
+    if np.isnan(sigma[np.ix_(keep, keep)]).any():
+        raise MissingDataError(
+            "sigma contains nan in the rows or columns of observations whose "
+            "variance, the diagonal of sigma, is not nan"
+        )
+    sigma = sigma.copy()
+    sigma[:, missing] = 0.0
+    sigma[missing, :] = np.nan
+    return sigma, np.zeros_like(sigma)
+
+
 class RegressionModel(base.LikelihoodModel):
     """
     Base class for linear regression models. Should not be directly called.
@@ -971,6 +1006,16 @@ class GLS(RegressionModel):
        refers to all rows of the data, including those with missing values;
        before, it raised a ``ValueError`` if a row was dropped.
 
+    .. versionchanged:: 0.16.0
+
+       With ``missing="drop"``, an observation whose variance, the diagonal
+       element of a 2-d `sigma`, is nan is dropped together with its row and
+       column of `sigma`, as an observation with nan in a 1-d `sigma` is.
+       Other nan in `sigma` raise a ``MissingDataError``. Before, any nan in
+       a 2-d `sigma` raised a ``MissingDataError``. With the formula
+       interface, a 2-d `sigma` refers to all rows of the data; before, it
+       raised a ``ValueError`` if a row was dropped.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1008,7 +1053,16 @@ class GLS(RegressionModel):
         # them in the data that sigma refers to
         missing_idx = kwargs.get("missing_idx")
         nobs = len(endog) if missing_idx is None else len(missing_idx)
-        sigma, cholsigmainv = _get_sigma(sigma, nobs)
+        sigma_2d_nan = False
+        if missing == "drop" and sigma is not None:
+            sigma_arr = np.asarray(sigma, dtype=float).squeeze()
+            sigma_2d_nan = (
+                sigma_arr.shape == (nobs, nobs) and np.isnan(sigma_arr).any()
+            )
+        if sigma_2d_nan:
+            sigma, cholsigmainv = _sigma_2d_drop_nan(sigma_arr)
+        else:
+            sigma, cholsigmainv = _get_sigma(sigma, nobs)
 
         super().__init__(
             endog,
@@ -1025,7 +1079,7 @@ class GLS(RegressionModel):
         if (
             self.sigma is not None
             and self.sigma.ndim == 2
-            and self.sigma.shape[0] != nobs
+            and (self.sigma.shape[0] != nobs or sigma_2d_nan)
         ):
             # Rows and columns with missing values were removed from sigma
             # and cholsigmainv. The inverse Cholesky factor of the remaining

@@ -651,12 +651,12 @@ def test_gls_sigma_missing_drop(sigma_kind):
     assert_allclose(res.llf, llf, rtol=1e-10)
 
 
-@pytest.mark.parametrize("sigma_kind", ["1d", "scalar"])
+@pytest.mark.parametrize("sigma_kind", ["ar1", "diag", "1d", "scalar"])
 def test_gls_formula_sigma_missing(sigma_kind):
     # The formula interface drops the rows with missing values before the
     # model is created, and sigma refers to all rows of the data. This
-    # raised a ValueError. (A 2-d sigma still fails in the missing value
-    # handling of statsmodels.base.data with the formula interface.)
+    # raised a ValueError (for a 2-d sigma in the missing value handling of
+    # statsmodels.base.data).
     endog, exog, sigma, cov = _gls_missing_data(sigma_kind, 20261129)
     data = pd.DataFrame({"y": endog, "x": exog[:, 1]})
     res = GLS.from_formula("y ~ x", data, sigma=sigma).fit()
@@ -665,6 +665,53 @@ def test_gls_formula_sigma_missing(sigma_kind):
     assert_allclose(res.params, params, rtol=1e-10)
     assert_allclose(res.bse, bse, rtol=1e-10)
     assert_allclose(res.llf, llf, rtol=1e-10)
+
+
+@pytest.mark.parametrize("sigma_kind", ["ar1", "diag", "1d"])
+@pytest.mark.parametrize("formula", [False, True])
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_gls_sigma_nan_missing_drop(sigma_kind, formula, use_pandas):
+    # nan in sigma drops the observation with missing="drop": nan in a 1-d
+    # sigma, or the row and column of the observation in a 2-d sigma (a 2-d
+    # sigma with nan raised MissingDataError). Rows 4, 11 and 20 have nan in
+    # endog, rows 7 and 15 in sigma.
+    endog, exog, sigma, cov = _gls_missing_data(sigma_kind, 20261130)
+    sigma = np.array(sigma, dtype=float)
+    for i in (7, 15):
+        if sigma.ndim == 2:
+            sigma[i, :] = sigma[:, i] = np.nan
+        else:
+            sigma[i] = np.nan
+    if use_pandas:
+        sigma = pd.DataFrame(sigma) if sigma.ndim == 2 else pd.Series(sigma)
+    if formula:
+        data = pd.DataFrame({"y": endog, "x": exog[:, 1]})
+        model = GLS.from_formula("y ~ x", data, sigma=sigma, missing="drop")
+    else:
+        model = GLS(endog, exog, sigma=sigma, missing="drop")
+    res = model.fit()
+    keep = np.ones(30, dtype=bool)
+    keep[[7, 15]] = False
+    params, bse, llf = _gls_closed_form(
+        endog[keep], exog[keep], cov[np.ix_(keep, keep)]
+    )
+    assert res.nobs == 25
+    assert_allclose(res.params, params, rtol=1e-10)
+    assert_allclose(res.bse, bse, rtol=1e-10)
+    assert_allclose(res.llf, llf, rtol=1e-10)
+    if sigma_kind != "1d":
+        assert model.sigma.shape == (25, 25)
+        assert np.isfinite(model.sigma).all()
+
+
+def test_gls_sigma_2d_offdiagonal_nan_raises():
+    # only an observation with a nan variance can be dropped
+    endog, exog, sigma, _ = _gls_missing_data("ar1", 20261131)
+    sigma[2, 5] = sigma[5, 2] = np.nan
+    with pytest.raises(MissingDataError, match="sigma contains nan in the rows"):
+        GLS(endog, exog, sigma=sigma, missing="drop")
+    with pytest.raises(MissingDataError, match="sigma contains inf or nans"):
+        GLS(endog, exog, sigma=sigma, missing="raise")
 
 
 class TestGLS_alt_sigma(CheckRegressionResults):
@@ -3523,8 +3570,17 @@ def test_nonfinite_sigma_raises(bad_value, use_pandas):
         GLS(endog, exog, sigma=bad_value)
 
 
-@pytest.mark.parametrize("bad_value", [np.nan, np.inf, -np.inf])
-@pytest.mark.parametrize("missing", ["none", "drop"])
+@pytest.mark.parametrize(
+    "bad_value, missing",
+    [
+        (np.nan, "none"),
+        (np.inf, "none"),
+        (-np.inf, "none"),
+        # with missing="drop" a nan variance drops the observation
+        (np.inf, "drop"),
+        (-np.inf, "drop"),
+    ],
+)
 @pytest.mark.parametrize("use_pandas", [True, False])
 def test_nonfinite_sigma_2d_raises(bad_value, missing, use_pandas):
     # A 2-d sigma raised the ValueError of the Cholesky factorization
