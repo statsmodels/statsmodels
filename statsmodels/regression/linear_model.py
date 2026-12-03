@@ -2975,6 +2975,15 @@ class RegressionResults(base.LikelihoodModelResults):
            With ``cov_type="HAC"`` the kernel of the results is used; before,
            the Bartlett kernel was always used.
 
+        With two-way clustering (``cov_type="cluster"`` with two columns of
+        groups) the covariance of the scores is the sum of the one-way
+        cluster covariances of the two groupings minus that of their
+        intersection (Cameron, Gelbach and Miller, 2011).
+
+        .. versionchanged:: 0.16.0
+
+           Two-way clustering is supported; before, it raised.
+
         The LM test examines whether the scores from the restricted model are
         0. If the null is true, and the restrictions are valid, then the
         parameters of the restricted model should be close to the minimum of
@@ -3028,9 +3037,21 @@ class RegressionResults(base.LikelihoodModelResults):
             s_inv = inv(s_hac / n)
         elif cov_type == "cluster":
             # cluster robust standard errors
-            groups = self.cov_kwds["groups"]
+            groups = np.asarray(self.cov_kwds["groups"])
             # TODO: Might need demean option in S_crosssection by group?
-            s_inv = inv(sw.S_crosssection(scores, groups) / n)
+            if groups.ndim == 2:
+                # two-way: S(groups 0) + S(groups 1) - S(intersection),
+                # Cameron, Gelbach and Miller (2011)
+                from statsmodels.tools.grouputils import combine_indices
+
+                s_cluster = (
+                    sw.S_crosssection(scores, groups[:, 0])
+                    + sw.S_crosssection(scores, groups[:, 1])
+                    - sw.S_crosssection(scores, combine_indices(groups)[0])
+                )
+            else:
+                s_cluster = sw.S_crosssection(scores, groups)
+            s_inv = inv(s_cluster / n)
         else:
             raise ValueError(
                 "Only nonrobust, HC, HAC and cluster are " + "currently connected"
