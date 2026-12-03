@@ -427,10 +427,11 @@ class RecursiveLSResults(MLEResults):
             model, params, filter_results, cov_type, **kwargs)
 
         # Since we are overriding params with things that are not MLE params,
-        # need to adjust df's
+        # need to adjust df's. Missing values of endog are not observations.
         q = max(self.loglikelihood_burn, self.k_diffuse_states)
         self.df_model = q - self.model.k_constraints
-        self.df_resid = self.nobs_effective - self.df_model
+        n_missing = np.sum(~self._observed[self.loglikelihood_burn:])
+        self.df_resid = self.nobs_effective - n_missing - self.df_model
 
         # Save _init_kwds
         self._init_kwds = self.model._get_init_kwds()
@@ -444,6 +445,12 @@ class RecursiveLSResults(MLEResults):
                          "forecasts_error_cov", "standardized_forecasts_error",
                          "forecasts_error_diffuse_cov"]:
                 setattr(self, name, getattr(self, name)[0:1])
+
+    @property
+    def _observed(self):
+        # The periods in which the dependent variable is observed. The
+        # filter skips the others, whose recursive residual is zero.
+        return ~np.isnan(self.filter_results.endog[0])
 
     @property
     def recursive_coefficients(self):
@@ -533,7 +540,14 @@ class RecursiveLSResults(MLEResults):
         degrees of freedom) of the recursive residuals :math:`w_{d+1}, \dots,
         w_T`.
 
-        Excludes the first `d` datapoints.
+        Excludes the first `d` datapoints. :math:`\hat \sigma` uses only
+        the periods in which the dependent variable is observed, and the
+        statistic does not change in the periods in which it is missing.
+
+        .. versionchanged:: 0.16.0
+
+           :math:`\hat \sigma` excludes the periods in which the dependent
+           variable is missing. It included them with a zero residual.
 
         Due to differences in the way :math:`\hat \sigma` is calculated, the
         output of this function differs slightly from the output in the
@@ -551,8 +565,9 @@ class RecursiveLSResults(MLEResults):
 
         """
         d = max(self.nobs_diffuse, self.loglikelihood_burn)
-        return (np.cumsum(self.resid_recursive[d:]) /
-                np.std(self.resid_recursive[d:], ddof=1))
+        resid = self.resid_recursive[d:]
+        sigma = np.std(resid[self._observed[d:]], ddof=1)
+        return np.cumsum(resid) / sigma
 
     @cache_readonly
     def cusum_squares(self):
@@ -601,14 +616,32 @@ class RecursiveLSResults(MLEResults):
 
     @cache_readonly
     def llf_recursive(self):
-        """Loglikelihood defined by recursive residuals, equivalent to OLS"""
-        return np.sum(self.llf_recursive_obs)
+        """
+        Loglikelihood defined by recursive residuals, equivalent to OLS
+
+        The sum of ``llf_recursive_obs`` over the periods in which the
+        dependent variable is observed.
+
+        .. versionchanged:: 0.16.0
+
+           The periods in which the dependent variable is missing are
+           excluded. They were included with a zero residual.
+        """
+        return np.sum(self.llf_recursive_obs[self._observed])
 
     @cache_readonly
     def ssr(self):
-        """Sum of squared recursive residuals"""
+        """
+        Sum of squared recursive residuals
+
+        .. versionchanged:: 0.16.0
+
+           The periods in which the dependent variable is missing are not
+           counted. They were, so that ``ssr`` was too large.
+        """
         d = max(self.nobs_diffuse, self.loglikelihood_burn)
-        return (self.nobs - d) * self.filter_results.obs_cov[0, 0, 0]
+        n_observed = np.sum(self._observed[d:])
+        return n_observed * self.filter_results.obs_cov[0, 0, 0]
 
     @cache_readonly
     def centered_tss(self):
@@ -621,14 +654,27 @@ class RecursiveLSResults(MLEResults):
            included the constraint values, which are imposed through extra
            rows of the endog of the state space model, so that the total sum
            of squares, ``ess`` and ``rsquared`` were wrong.
+
+        .. versionchanged:: 0.16.0
+
+           Missing values of the dependent variable are excluded. It was
+           nan.
         """
-        endog = self.filter_results.endog[0]
+        endog = self.filter_results.endog[0][self._observed]
         return np.sum((endog - np.mean(endog)) ** 2)
 
     @cache_readonly
     def uncentered_tss(self):
-        """Uncentered total sum of squares"""
-        return np.sum((self.filter_results.endog[0])**2)
+        """
+        Uncentered total sum of squares
+
+        .. versionchanged:: 0.16.0
+
+           Missing values of the dependent variable are excluded. It was
+           nan.
+        """
+        endog = self.filter_results.endog[0][self._observed]
+        return np.sum(endog**2)
 
     @cache_readonly
     def ess(self):

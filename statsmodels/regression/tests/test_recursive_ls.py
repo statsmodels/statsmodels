@@ -273,6 +273,83 @@ def test_mean_squares(const):
         assert_allclose(res.mse_total, np.var(endog, ddof=1), rtol=1e-10)
 
 
+def _missing_data(missing):
+    rng = np.random.default_rng(1234)
+    n = 50
+    x = np.column_stack([np.ones(n), rng.standard_normal((n, 2))])
+    y = x @ np.array([1.0, 2.0, 0.5]) + rng.standard_normal(n)
+    y[missing] = np.nan
+    return y, x
+
+
+# Missing values after the diffuse periods, and in them (which extends them)
+MISSING = [[10, 30], [0, 2, 30, 49]]
+
+
+@pytest.mark.parametrize("missing", MISSING)
+@pytest.mark.parametrize("const", [True, False])
+def test_missing_endog_against_ols(missing, const):
+    # The statistics count only the observed periods, as OLS with
+    # missing="drop". The missing periods counted with a zero recursive
+    # residual, and the sums of squares were nan.
+    y, x = _missing_data(missing)
+    if not const:
+        x = x[:, 1:]
+    res = RecursiveLS(y, x).fit()
+    mod_ols = OLS(y, x, missing="drop")
+    res_ols = mod_ols.fit()
+    assert_allclose(res.params, res_ols.params, rtol=1e-8)
+    assert_allclose(res.scale, res_ols.scale, rtol=1e-8)
+    assert res.df_resid == res_ols.df_resid
+    for name in (
+        "ssr",
+        "centered_tss",
+        "uncentered_tss",
+        "ess",
+        "rsquared",
+        "mse_model",
+        "mse_resid",
+        "mse_total",
+    ):
+        assert_allclose(getattr(res, name), getattr(res_ols, name), rtol=1e-8)
+    # The full loglikelihood with scale = ssr / df_resid, see test_ols
+    desired = mod_ols.loglike(res_ols.params, scale=res_ols.scale)
+    assert_allclose(res.llf_recursive, desired, rtol=1e-8)
+
+
+@pytest.mark.parametrize("missing", MISSING)
+@pytest.mark.parametrize("constraints", [None, "x2 = 0.5", "x1 + x2 = 2.5"])
+def test_missing_endog_cusum(missing, constraints):
+    # The CUSUM statistics at the observed periods are those of the sample
+    # without the missing periods, and they do not change in the missing
+    # periods. The standard deviation of the CUSUM included the zero
+    # residuals of the missing periods.
+    y, x = _missing_data(missing)
+    names = ["const", "x1", "x2"]
+    exog = pd.DataFrame(x, columns=names)
+    observed = ~np.isnan(y)
+    res = RecursiveLS(pd.Series(y), exog, constraints=constraints).fit()
+    res_drop = RecursiveLS(
+        pd.Series(y[observed]),
+        exog[observed].reset_index(drop=True),
+        constraints=constraints,
+    ).fit()
+    for name in ("ssr", "df_resid", "llf_recursive", "rsquared", "mse_total"):
+        assert_allclose(getattr(res, name), getattr(res_drop, name), rtol=1e-8)
+    d = max(res.nobs_diffuse, res.loglikelihood_burn)
+    cusum = res.cusum[observed[d:]]
+    cusum_squares = res.cusum_squares[observed[d:]]
+    assert cusum.shape == res_drop.cusum.shape
+    # atol: the CUSUM is a sum of residuals and is close to zero at times
+    assert_allclose(cusum, res_drop.cusum, rtol=1e-8, atol=1e-10)
+    assert_allclose(cusum_squares, res_drop.cusum_squares, rtol=1e-8)
+    missing_after = np.flatnonzero(~observed[d:])
+    missing_after = missing_after[missing_after > 0]
+    assert_allclose(
+        res.cusum[missing_after], res.cusum[missing_after - 1], rtol=1e-15
+    )
+
+
 def test_filter():
     # Basic test for filtering
     mod = RecursiveLS(endog, exog)
