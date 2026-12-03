@@ -1846,6 +1846,76 @@ def test_get_distribution_homoskedastic(model_class):
     assert_allclose(dist_laplace.var(), np.full(nobs, 2 * scale), rtol=1e-12)
 
 
+@pytest.mark.parametrize("case", ["wls", "gls_scalar", "gls_1d", "gls_2d"])
+def test_get_distribution_weights_sigma(case):
+    # GH#8781: in sample the variance of observation i is scale / w_i for WLS
+    # and scale * Sigma_ii for GLS
+    rng = np.random.default_rng(20261203)
+    nobs = 12
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(nobs)
+    var_rel = rng.uniform(0.5, 3.0, nobs)
+    if case == "wls":
+        model = WLS(endog, exog, weights=1 / var_rel)
+    elif case == "gls_scalar":
+        var_rel = np.full(nobs, 2.5)
+        model = GLS(endog, exog, sigma=2.5)
+    elif case == "gls_1d":
+        model = GLS(endog, exog, sigma=var_rel)
+    else:
+        # AR(1) correlation with heteroskedastic variances var_rel
+        corr = 0.4 ** np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+        sd = np.sqrt(var_rel)
+        model = GLS(endog, exog, sigma=sd[:, None] * corr * sd[None, :])
+    res = model.fit()
+    params, scale = np.asarray(res.params), res.scale
+
+    dist = model.get_distribution(params, scale)
+    assert_allclose(dist.mean(), exog @ params, rtol=1e-12)
+    assert_allclose(dist.var(), scale * var_rel, rtol=1e-12)
+
+    # the Laplace distribution with scale b has variance 2 * b**2
+    dist_laplace = model.get_distribution(params, scale, dist_class=laplace)
+    assert_allclose(dist_laplace.var(), 2 * scale * var_rel, rtol=1e-12)
+
+    # new exog: weight 1 unless weights are given
+    exog_new = exog[:3] + 1.0
+    dist_new = model.get_distribution(params, scale, exog=exog_new)
+    assert_allclose(dist_new.mean(), exog_new @ params, rtol=1e-12)
+    assert_allclose(dist_new.var(), np.full(3, scale), rtol=1e-12)
+    weights_new = np.array([0.5, 1.0, 4.0])
+    dist_new = model.get_distribution(
+        params, scale, exog=exog_new, weights=weights_new
+    )
+    assert_allclose(dist_new.var(), scale / weights_new, rtol=1e-12)
+    dist_new = model.get_distribution(params, scale, exog=exog_new, weights=2)
+    assert_allclose(dist_new.var(), np.full(3, scale / 2), rtol=1e-12)
+
+    # weights given in sample replace those of the model
+    dist_w = model.get_distribution(params, scale, weights=np.full(nobs, 4.0))
+    assert_allclose(dist_w.var(), np.full(nobs, scale / 4), rtol=1e-12)
+
+    with pytest.raises(ValueError, match="weights must be a scalar"):
+        model.get_distribution(params, scale, exog=exog_new, weights=[1, 2])
+    with pytest.raises(ValueError, match="weights must be a scalar"):
+        model.get_distribution(params, scale, weights=np.ones((nobs, 1)))
+
+
+def test_get_distribution_weights_missing_drop():
+    # the weights of the rows that remain after missing="drop" are used
+    rng = np.random.default_rng(20261204)
+    nobs = 10
+    exog = add_constant(rng.standard_normal(nobs))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(nobs)
+    endog[3] = np.nan
+    weights = rng.uniform(0.5, 3.0, nobs)
+    model = WLS(endog, exog, weights=weights, missing="drop")
+    keep = np.arange(nobs) != 3
+    dist = model.get_distribution(np.array([1.0, 0.5]), 2.0)
+    assert_allclose(dist.var(), 2.0 / weights[keep], rtol=1e-12)
+    assert_allclose(dist.mean(), exog[keep] @ [1.0, 0.5], rtol=1e-12)
+
+
 def test_ridge():
     n = 100
     p = 5

@@ -748,7 +748,28 @@ class RegressionModel(base.LikelihoodModel):
 
         return np.dot(exog, params)
 
-    def get_distribution(self, params, scale, exog=None, dist_class=None):
+    def _obs_var_weights(self):
+        """
+        Inverse relative variances of the observations used in the fit.
+
+        Returns
+        -------
+        ndarray or None
+            ``weights`` for WLS (ones for OLS), ``1 / sigma`` for a scalar or
+            1-d GLS `sigma` and ``1 / diag(sigma)`` for a 2-d `sigma`, so that
+            the variance of observation i is ``scale / w[i]``. None if the
+            model has neither weights nor sigma (for example GLSAR).
+        """
+        if self.weights is not None:
+            return self.weights
+        if self.sigma is not None:
+            sigma = self.sigma
+            return 1.0 / (np.diag(sigma) if sigma.ndim == 2 else sigma)
+        return None
+
+    def get_distribution(
+        self, params, scale, exog=None, dist_class=None, weights=None
+    ):
         """
         Construct a random number generator for the predictive distribution.
 
@@ -767,14 +788,23 @@ class RegressionModel(base.LikelihoodModel):
             ``scipy.stats.norm``. Any distribution of ``scipy.stats`` with
             only a location and a scale parameter, such as
             ``scipy.stats.laplace``, can be used.
+        weights : float or array_like, optional
+            Weights interpreted as in WLS: the variance of row i is
+            ``scale / weights[i]``. A scalar or one weight for each row of
+            `exog`. If None (default), the weights of the model are used if
+            `exog` is None (``weights`` for WLS, ``1 / sigma`` for GLS with a
+            scalar or 1-d `sigma` and ``1 / diag(sigma)`` for a 2-d `sigma`),
+            and 1 if `exog` is given.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
         scipy.stats distribution
             Frozen distribution with the predicted values ``exog @ params``
-            as location and the square root of ``scale`` as scale, with one
-            element for each row of ``exog``. Use the ``rvs`` method to
-            generate random values.
+            as location and the square root of ``scale / weights`` as scale,
+            with one element for each row of ``exog``. Use the ``rvs`` method
+            to generate random values.
 
         Notes
         -----
@@ -783,13 +813,37 @@ class RegressionModel(base.LikelihoodModel):
         ``gen.rvs(size=(m, nobs))`` draws ``m`` such samples. Any other
         ``size`` whose last dimension is not the number of rows of ``exog``
         raises a ``ValueError``.
+
+        For GLS with a 2-d `sigma` the distribution is the marginal
+        distribution of each observation; the correlation between the
+        observations is not represented.
+
+        .. versionchanged:: 0.16.0
+
+           For the data of the model (`exog` is None) the variance is
+           ``scale / weights`` for WLS and ``scale * sigma`` (the diagonal of
+           a 2-d `sigma`) for GLS. Before, it was ``scale`` for every
+           observation, ignoring the weights and `sigma`.
         """
         fit = self.predict(params, exog)
+        if weights is None and exog is None:
+            weights = self._obs_var_weights()
+        var = scale
+        if weights is not None:
+            weights = np.asarray(weights, dtype=float)
+            if weights.ndim > 1 or (
+                weights.ndim == 1 and weights.shape != np.shape(fit)
+            ):
+                raise ValueError(
+                    "weights must be a scalar or have one element for each "
+                    "row of exog"
+                )
+            var = scale / weights
         if dist_class is None:
             from scipy.stats.distributions import norm
 
             dist_class = norm
-        gen = dist_class(loc=fit, scale=np.sqrt(scale))
+        gen = dist_class(loc=fit, scale=np.sqrt(var))
         return gen
 
 
