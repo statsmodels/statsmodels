@@ -257,6 +257,22 @@ def test_glm(constraints):
     # assert_allclose(actual_bic, res_glm.bic)
 
 
+@pytest.mark.parametrize("const", [True, False])
+def test_mean_squares(const):
+    # The mean squares match OLS, whose df_model does not count a constant.
+    # RecursiveLS divided by its df_model, which counts it.
+    x = add_constant(dta["m1"]) if const else dta["m1"]
+    res = RecursiveLS(endog, x).fit()
+    res_ols = OLS(endog, x).fit()
+    assert res.k_constant == int(const)
+    assert_allclose(res.mse_model, res_ols.mse_model, rtol=1e-8)
+    assert_allclose(res.mse_resid, res_ols.mse_resid, rtol=1e-8)
+    assert_allclose(res.mse_total, res_ols.mse_total, rtol=1e-8)
+    if const:
+        # The sample variance of endog
+        assert_allclose(res.mse_total, np.var(endog, ddof=1), rtol=1e-10)
+
+
 def test_filter():
     # Basic test for filtering
     mod = RecursiveLS(endog, exog)
@@ -440,6 +456,30 @@ def test_plot_recursive_coefficient_bool(variables, close_figures):
     res = RecursiveLS(endog.values, exog.values).fit()
     with pytest.raises(TypeError):
         res.plot_recursive_coefficient(variables=variables)
+
+
+@pytest.mark.thread_unsafe(reason="uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("alpha", [0.01, 0.05, 0.1])
+def test_plot_cusum_bounds(alpha, close_figures):
+    # The bounds are the lines through (d, +-a sqrt(T - d)) and
+    # (T, +-3a sqrt(T - d)) (Brown, Durbin and Evans, 1975). The probability
+    # that a standard Brownian motion crosses a (1 + 2t) for some 0 <= t <= 1
+    # is 2 [1 - Phi(3a) + exp(-4a^2) Phi(a)], which is alpha for the right a.
+    # The value for alpha = 0.1 was 0.950 instead of 0.850.
+    res = RecursiveLS(endog, exog).fit()
+    fig = res.plot_cusum(alpha=alpha)
+    lines = fig.axes[0].get_lines()
+    assert lines[1].get_label() == f"{int(alpha * 100)}% significance"
+    upper, lower = lines[1].get_ydata(), lines[2].get_ydata()
+    d = res.nobs_diffuse
+    scale = np.sqrt(res.nobs - d)
+    a = upper[0] / scale
+    assert_allclose(upper[1], 3 * a * scale, rtol=1e-12)
+    assert_allclose(lower, -upper, rtol=1e-12)
+    prob = 2 * (norm.sf(3 * a) + np.exp(-4 * a**2) * norm.cdf(a))
+    # a is tabulated to three decimals
+    assert_allclose(prob, alpha, rtol=5e-3)
 
 
 def test_from_formula():
@@ -629,6 +669,27 @@ def test_constraints_stata():
         norm.pdf(res.resid_recursive, loc=0, scale=scale_alternative**0.5)
     ).sum()
     assert_allclose(llf_alternative, desired)
+
+
+@pytest.mark.parametrize("value", [1, 25])
+def test_constraints_sums_of_squares(value):
+    # The constraints are imposed through extra endog rows holding their
+    # values. The total sums of squares are those of the dependent variable;
+    # the centered one used the mean over all rows.
+    endog = dta["infl"]
+    exog = add_constant(dta[["m1", "unemp"]])
+    res = RecursiveLS(endog, exog, constraints=f"m1 + unemp = {value}").fit()
+    params = np.asarray(res.params)
+    assert_allclose(params[1] + params[2], value, rtol=1e-8)
+    y = endog.to_numpy()
+    resid = y - exog.to_numpy() @ params
+    ssr = resid @ resid
+    tss = np.sum((y - y.mean()) ** 2)
+    assert_allclose(res.ssr, ssr, rtol=1e-6)
+    assert_allclose(res.centered_tss, tss, rtol=1e-10)
+    assert_allclose(res.uncentered_tss, y @ y, rtol=1e-10)
+    assert_allclose(res.ess, tss - ssr, rtol=1e-6)
+    assert_allclose(res.rsquared, 1 - ssr / tss, rtol=1e-6)
 
 
 def test_multiple_constraints():

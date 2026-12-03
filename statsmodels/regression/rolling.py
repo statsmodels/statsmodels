@@ -700,18 +700,69 @@ class RollingWLS:
         )
 
     @classmethod
-    @Appender(Model.from_formula.__doc__)
     def from_formula(
         cls, formula, data, window, weights=None, subset=None, *args, **kwargs
     ):
+        """
+        Create a model from a formula and dataframe
+
+        Parameters
+        ----------
+        formula : str or generic Formula object
+            The formula specifying the model.
+        data : DataFrame
+            The data for the model.
+        window : int or None
+            Length of the rolling window. See the model for details. None uses
+            the entire sample.
+        weights : array_like, optional
+            A 1d array of weights with one value for each row of ``data``,
+            or for each row selected by ``subset`` when it is given. See
+            ``RollingWLS``.
+        subset : array_like, optional
+            An array-like object of booleans, integers, or index values that
+            indicate the subset of ``data`` to use in the model.
+        *args
+            Additional positional arguments that are passed to the model.
+        **kwargs
+            Keyword arguments passed to the model, such as ``min_nobs``,
+            ``missing`` and ``expanding``, with one exception: ``eval_env``,
+            the namespace in which variables of the formula that are not in
+            ``data`` are looked up. None (the default) or 1 is the namespace
+            that calls ``from_formula``, an integer k the namespace k stack
+            frames above it, -1 an empty namespace, and a dict maps names to
+            values.
+
+        Returns
+        -------
+        RollingWLS or RollingOLS
+            The model instance.
+
+        Notes
+        -----
+        Rows of ``data`` with missing values are not removed when the formula
+        is evaluated, so that the windows keep their positions in the data.
+        The model handles them according to ``missing``, which is "skip" by
+        default here, unlike the "drop" default of the model.
+
+        .. versionchanged:: 0.16.0
+
+           With the formulaic engine, missing values are kept as with patsy.
+           They raised an error.
+        """
         if subset is not None:
             data = data.loc[subset]
         eval_env = get_matrices_eval_env(kwargs.pop("eval_env", None))
         missing = kwargs.get("missing", "skip")
 
-        na_action = FormulaManager().get_na_action(action="raise", types=[])
-
+        # Keep rows with missing values so that the windows keep their
+        # positions; the model handles them according to missing
         mgr = FormulaManager()
+        if mgr.engine == "patsy":
+            # No value counts as missing
+            na_action = mgr.get_na_action(action="raise", types=[])
+        else:
+            na_action = "ignore"
         result = mgr.get_matrices(
             formula,
             data,
@@ -843,9 +894,48 @@ class RollingRegressionResults:
             return self._wrap(call_cached_func(RegressionResults.bic, self))
 
     def info_criteria(self, crit, dk_params=0):
-        return self._wrap(
-            RegressionResults.info_criteria(self, crit, dk_params=dk_params)
-        )
+        """
+        Return an information criterion for each window
+
+        .. versionchanged:: 0.16.0
+
+           "aicc" works; it raised a ValueError. "bic" and "hqic" no longer
+           warn about the windows that are not estimated.
+
+        Parameters
+        ----------
+        crit : {"aic", "bic", "aicc", "hqic"}
+            The information criterion.
+        dk_params : int or float, optional
+            Correction to the number of parameters used in the information
+            criterion. By default, only mean parameters are included, the
+            scale parameter is not included in the parameter count.
+            Use ``dk_params=1`` to include scale in the parameter count.
+
+        Returns
+        -------
+        ndarray or Series
+            The criterion of each window, computed as in
+            ``RegressionResults.info_criteria``, and nan for the windows that
+            are not estimated. "aicc" is inf for windows whose number of
+            observations is not larger than the number of parameters plus
+            one. A Series if the model was created using pandas inputs.
+        """
+        crit = string_like(crit, "crit", options=("aic", "bic", "aicc", "hqic"))
+        if crit == "aicc":
+            k_params = self.df_model + self.k_constant + dk_params
+            dof_eff = self._nobs - k_params - 1.0
+            with np.errstate(divide="ignore", invalid="ignore"):
+                value = -2.0 * self._llf + 2.0 * k_params * self._nobs / dof_eff
+            # inf without positive degrees of freedom, as eval_measures.aicc
+            value = np.where(dof_eff > 0, value, np.inf)
+            value[np.isnan(self._llf)] = np.nan
+            return self._wrap(value)
+        # log(nobs) of the windows that are not estimated, where nobs is 0
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return self._wrap(
+                RegressionResults.info_criteria(self, crit, dk_params=dk_params)
+            )
 
     @cache_readonly
     def params(self):

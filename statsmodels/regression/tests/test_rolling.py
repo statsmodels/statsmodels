@@ -14,6 +14,7 @@ import pytest
 from statsmodels import tools
 from statsmodels.regression.linear_model import WLS
 from statsmodels.regression.rolling import RollingOLS, RollingWLS
+from statsmodels.tools.sm_exceptions import MissingDataError
 from statsmodels.tools.testing import warns_or_none
 
 
@@ -202,6 +203,46 @@ def test_raise(data):
     res = mod.fit()
     params = np.asarray(res.params)
     assert np.any(np.isnan(params[100:]))
+
+
+@pytest.mark.parametrize("crit", ["aic", "bic", "aicc", "hqic"])
+@pytest.mark.parametrize("dk_params", [0, 1])
+@pytest.mark.parametrize("pandas", [False, True])
+def test_info_criteria(crit, dk_params, pandas):
+    # Each window's criterion is that of WLS on the window, and the windows
+    # that are not estimated are nan without a warning. aicc raised a
+    # ValueError, and bic and hqic warned about the log of zero observations.
+    y, x, w = gen_data(60, 2, True, pandas=pandas, weights=True)
+    res = RollingWLS(y, x, window=12, weights=w).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ic = res.info_criteria(crit, dk_params=dk_params)
+    assert isinstance(ic, pd.Series if pandas else np.ndarray)
+    ic = np.asarray(ic)
+    assert np.all(np.isnan(ic[:11]))
+    for i in range(12, 61):
+        wls = WLS(get_sub(y, i, 12), get_sub(x, i, 12), weights=get_sub(w, i, 12))
+        expected = wls.fit().info_criteria(crit, dk_params=dk_params)
+        assert_allclose(ic[i - 1], expected, rtol=1e-10)
+
+
+def test_info_criteria_aicc_without_dof():
+    # aicc is inf when nobs is not larger than the parameters plus one
+    y, x, _ = gen_data(30, 2, True)
+    res = RollingOLS(y, x, window=5).fit()
+    aicc = res.info_criteria("aicc")
+    assert np.all(np.isfinite(aicc[4:]))
+    aicc = res.info_criteria("aicc", dk_params=1)
+    assert np.all(np.isnan(aicc[:4]))
+    expected = WLS(y[:5], x[:5]).fit().info_criteria("aicc", dk_params=1)
+    assert expected == np.inf
+    assert np.all(np.isposinf(aicc[4:]))
+    # Negative degrees of freedom, where the formula would give a finite value
+    res = RollingOLS(y, x, window=4).fit()
+    aicc = res.info_criteria("aicc", dk_params=1)
+    expected = WLS(y[:4], x[:4]).fit().info_criteria("aicc", dk_params=1)
+    assert expected == np.inf
+    assert np.all(np.isposinf(aicc[3:]))
 
 
 def test_error():
@@ -723,6 +764,36 @@ def test_get_resid_formula():
     assert_allclose(
         res.get_resid(out_of_sample=True), alt.get_resid(out_of_sample=True)
     )
+
+
+@pytest.mark.parametrize("missing", [None, "drop", "skip"])
+def test_formula_missing(missing):
+    # Rows with missing values are kept by the formula and handled by the
+    # model, "skip" by default. With formulaic, any missing value raised.
+    y, x, _ = gen_data(40, 2, True, pandas=True)
+    data = pd.concat([y, x], axis=1)
+    data.loc[data.index[20], "x0"] = np.nan
+    kwargs = {} if missing is None else {"missing": missing}
+    res = RollingOLS.from_formula("y ~ x0 + x1", data, window=10, **kwargs).fit()
+    pd.testing.assert_index_equal(res.params.index, data.index)
+    yv, xv = y.to_numpy(), x.to_numpy()
+    for end in range(10, 41):
+        rows = np.arange(end - 10, end)
+        rows = rows[rows != 20]
+        params = res.params.iloc[end - 1]
+        if missing in (None, "skip") and rows.shape[0] < 10:
+            assert np.all(np.isnan(params))
+        else:
+            expected = WLS(yv[rows], xv[rows]).fit().params
+            assert_allclose(params, expected, rtol=1e-10)
+
+
+def test_formula_missing_raise():
+    y, x, _ = gen_data(40, 2, True, pandas=True)
+    data = pd.concat([y, x], axis=1)
+    data.loc[data.index[20], "x0"] = np.nan
+    with pytest.raises(MissingDataError):
+        RollingOLS.from_formula("y ~ x0 + x1", data, window=10, missing="raise")
 
 
 @pytest.mark.parametrize("pandas", [False, True])
