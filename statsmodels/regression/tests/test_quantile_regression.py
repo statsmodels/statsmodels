@@ -771,7 +771,8 @@ def test_cov_type_is_vcov(vcov):
     q = 0.3
     res = QuantReg(y, X).fit(q, vcov=vcov)
     assert res.cov_type == vcov
-    assert "description" in res.cov_kwds
+    words = {"robust": "heteroskedasticity", "iid": "identically distributed"}
+    assert words[vcov] in res.cov_kwds["description"]
     if vcov == "iid":
         expected = res.sparsity**2 * q * (1 - q) * np.linalg.inv(X.T @ X)
         assert_allclose(res.cov_params(), expected, rtol=1e-10)
