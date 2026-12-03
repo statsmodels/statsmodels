@@ -712,10 +712,18 @@ class ProcessMLE(base.LikelihoodModel):
         -------
         ndarray
             The Hessian matrix at the given parameter point, the numerical
-            (forward difference) derivative of `score`.
+            (central difference) derivative of `score`, symmetrized.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The derivative is a central difference, and the result is
+           symmetric. It was a forward difference, which is less accurate
+           and not symmetric.
         """
-        hess = approx_fprime(params, self.score)
-        return hess
+        hess = approx_fprime(params, self.score, centered=True)
+        return (hess + hess.T) / 2
 
     def fit(self, start_params=None, method=None, maxiter=None, **kwargs):
         """
@@ -1084,6 +1092,17 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
             A summary instance that holds the summary tables and
             text, which can be printed or converted to various output
             formats.
+
+        Notes
+        -----
+        The z statistics, p-values and confidence intervals use the normal
+        distribution.
+
+        .. versionchanged:: 0.16.0
+
+           The columns of the z statistics and p-values are labelled "z" and
+           "P>|z|". They were labelled "tvalues" and "P>|t|", although they
+           use the normal distribution.
         """
         df = pd.DataFrame()
 
@@ -1105,8 +1124,9 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
 
         from scipy.stats.distributions import norm
 
-        df["tvalues"] = df.coef / df["std err"]
-        df["P>|t|"] = 2 * norm.sf(np.abs(df.tvalues))
+        # The parameters are asymptotically normal
+        df["z"] = df.coef / df["std err"]
+        df["P>|z|"] = 2 * norm.sf(np.abs(df["z"]))
 
         f = norm.ppf(1 - alpha / 2)
         df[f"[{alpha / 2:.3f}"] = df.coef - f * df["std err"]
