@@ -534,13 +534,16 @@ class RegressionModel(base.LikelihoodModel):
             implementation details.
         **kwargs
             Not used by the estimation. OLS ignores them and WLS, GLS and
-            GLSAR store them as attributes of the results.
+            GLSAR store them as attributes of the results. The keywords of
+            ``LikelihoodModel.fit`` (``start_params``, ``maxiter``,
+            ``full_output``, ``disp``, ``fargs``, ``callback``, ``retall`` and
+            ``skip_hessian``), which generic code passes to the fit of any
+            model, are accepted and not used.
 
             .. deprecated:: 0.16.0
 
-               Keyword arguments other than those above raise a
-               ``FutureWarning``. They will raise a ``TypeError`` in
-               statsmodels 0.17.0.
+               Other keyword arguments raise a ``FutureWarning``. They will
+               raise a ``TypeError`` in statsmodels 0.17.0.
 
         Returns
         -------
@@ -647,8 +650,30 @@ class RegressionModel(base.LikelihoodModel):
         ill-conditioned, such as the regressor with a large mean above, and
         it is not a guarantee of accuracy.
         """
-        # GLSAR.iterative_fit passes its history to the results
-        known = {"history"} if isinstance(self, GLSAR) else set()
+        # NOTE: pinv_wexog, normalized_cov_params, wexog_singular_values and
+        # rank are recomputed from self.wexog on every call (rather than
+        # cached based on whether they already exist) so that the model's
+        # state after fit() depends only on the current data, never on
+        # which `method` a previous fit() call happened to use.
+        method = string_like(
+            method, "method", options=("pinv", "qr", "chol"), lower=False
+        )
+        # The keywords of LikelihoodModel.fit are passed to the fit of any
+        # model by generic code such as LikelihoodModel._fit_zeros, MICE and
+        # added_variable_resids. GLSAR.iterative_fit passes its history to
+        # the results.
+        known = {
+            "start_params",
+            "maxiter",
+            "full_output",
+            "disp",
+            "fargs",
+            "callback",
+            "retall",
+            "skip_hessian",
+        }
+        if isinstance(self, GLSAR):
+            known.add("history")
         unknown = sorted(set(kwargs) - known)
         if unknown:
             names = ", ".join(repr(name) for name in unknown)
@@ -658,14 +683,6 @@ class RegressionModel(base.LikelihoodModel):
                 FutureWarning,
                 stacklevel=2,
             )
-        # NOTE: pinv_wexog, normalized_cov_params, wexog_singular_values and
-        # rank are recomputed from self.wexog on every call (rather than
-        # cached based on whether they already exist) so that the model's
-        # state after fit() depends only on the current data, never on
-        # which `method` a previous fit() call happened to use.
-        method = string_like(
-            method, "method", options=("pinv", "qr", "chol"), lower=False
-        )
         # One rank rule for "pinv" and "qr": singular values at or below
         # rcond * max(singular values) are zero, see tools._lstsq
         rcond = default_rcond(*self.wexog.shape)

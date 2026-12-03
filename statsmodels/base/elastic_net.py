@@ -1,5 +1,3 @@
-import inspect
-
 import numpy as np
 
 from statsmodels.base.l1_slsqp import fit_l1_slsqp
@@ -429,11 +427,7 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
         # order to get the correct results class.  So just fit a model
         # with one variable.
         model1 = model.__class__(model.endog, model.exog[:, 0], **init_args)
-        # Least squares models have no maxiter and warn about unknown keywords
-        fit_kwds = {}
-        if "maxiter" in inspect.signature(model1.fit).parameters:
-            fit_kwds["maxiter"] = 0
-        rslt = model1.fit(**fit_kwds)
+        rslt = model1.fit(maxiter=0)
 
     # fit may return a results or a results wrapper
     if issubclass(rslt.__class__, wrap.ResultsWrapper):

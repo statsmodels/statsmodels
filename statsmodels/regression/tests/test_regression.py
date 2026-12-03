@@ -1832,6 +1832,13 @@ def test_fit_unknown_kwargs_future_warning(model_class):
     assert_allclose(res.params, res_ref.params, rtol=1e-12)
     assert_allclose(res.bse, res_ref.bse, rtol=1e-12)
 
+    # the keywords of LikelihoodModel.fit are accepted without a warning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = model.fit(start_params=np.zeros(3), maxiter=0, disp=0,
+                        skip_hessian=True)
+    assert_allclose(res.params, model.fit().params, rtol=1e-12)
+
 
 def test_glsar_iterative_fit_history_no_warning():
     # GLSAR.iterative_fit passes history to fit internally
