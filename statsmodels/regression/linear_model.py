@@ -363,6 +363,20 @@ class RegressionModel(base.LikelihoodModel):
         super().__init__(endog, exog, **kwargs)
         self._data_attr.extend(["_pinv_wexog", "wendog", "wexog", "weights"])
         self._check_finite()
+        if (
+            isinstance(self, (GLS, WLS))
+            and np.ndim(self.endog) == 2
+            and self.endog.shape[1] > 1
+        ):
+            # the user's call is OLS/GLSAR -> WLS/GLS -> RegressionModel
+            stacklevel = 4 if isinstance(self, (OLS, GLSAR)) else 3
+            warnings.warn(
+                "endog with more than one column is deprecated and will "
+                "raise a ValueError in statsmodels 0.17.0. Fit one model "
+                "for each column instead.",
+                FutureWarning,
+                stacklevel=stacklevel,
+            )
 
     def _check_finite(self):
         """
@@ -990,6 +1004,14 @@ class GLS(RegressionModel):
     If sigma is a function of the data making one of the regressors
     a constant, then the current postestimation statistics will not be correct.
 
+    .. deprecated:: 0.16.0
+
+       An `endog` with more than one column raises a ``FutureWarning``. It
+       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
+       parameters were computed for each column; most other results, such
+       as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
+       columns. Fit one model for each column instead.
+
     .. versionchanged:: 0.16.0
 
        A ``MissingDataError`` is raised if ``endog``, ``exog`` or ``sigma`` contain inf or nan after
@@ -1304,6 +1326,14 @@ class WLS(RegressionModel):
     statistics such as fvalue and mse_model might not be correct, as the
     package does not yet support no-constant regression.
 
+    .. deprecated:: 0.16.0
+
+       An `endog` with more than one column raises a ``FutureWarning``. It
+       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
+       parameters were computed for each column; most other results, such
+       as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
+       columns. Fit one model for each column instead.
+
     .. versionchanged:: 0.16.0
 
        A ``MissingDataError`` is raised if ``endog``, ``exog`` or ``weights`` contain inf or nan after
@@ -1522,6 +1552,14 @@ class OLS(WLS):
     Notes
     -----
     No constant is added by the model unless you are using formulas.
+
+    .. deprecated:: 0.16.0
+
+       An `endog` with more than one column raises a ``FutureWarning``. It
+       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
+       parameters were computed for each column; most other results, such
+       as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
+       columns. Fit one model for each column instead.
 
     .. versionchanged:: 0.16.0
 
@@ -2009,6 +2047,14 @@ class GLSAR(GLS):
     see ``whiten``. The first p observations are dropped by the whitening.
 
     If `exog` is None, the model is a regression on a constant.
+
+    .. deprecated:: 0.16.0
+
+       An `endog` with more than one column raises a ``FutureWarning``. It
+       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
+       parameters were computed for each column; most other results, such
+       as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
+       columns. Fit one model for each column instead.
 
     .. versionchanged:: 0.16.0
 

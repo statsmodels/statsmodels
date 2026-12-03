@@ -2691,6 +2691,35 @@ def test_fit_attributes_reset_on_initialize(method):
     assert_allclose(res.bse, expected.bse)
 
 
+@pytest.mark.parametrize("model_class", [OLS, WLS, GLS, GLSAR])
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_multicolumn_endog_future_warning(model_class, use_pandas):
+    rng = np.random.default_rng(20261209)
+    exog = add_constant(rng.standard_normal(25))
+    endog = exog @ np.array([[1.0, -1.0], [0.5, 2.0]]) + rng.standard_normal(
+        (25, 2)
+    )
+    if use_pandas:
+        endog = pd.DataFrame(endog, columns=["y1", "y2"])
+    msg = "endog with more than one column is deprecated"
+    with pytest.warns(FutureWarning, match=msg) as record:
+        model = model_class(endog, exog)
+    # the warning points to the caller
+    assert record[0].filename == __file__
+    if model_class is not GLSAR:
+        # the parameters are those of one regression per column
+        params = np.asarray(model.fit().params)
+        for j in range(2):
+            expected = np.linalg.lstsq(exog, np.asarray(endog)[:, j], rcond=None)[0]
+            assert_allclose(params[:, j], expected, rtol=1e-10)
+
+    # a single column is a 1-d endog, without a warning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        model = model_class(np.asarray(endog)[:, :1], exog)
+    assert model.endog.shape == (25,)
+
+
 def test_ols_offset_and_score_cache():
     # GH#9880
     data = longley.load()
