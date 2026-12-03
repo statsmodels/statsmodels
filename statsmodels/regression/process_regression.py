@@ -736,13 +736,30 @@ class ProcessMLE(base.LikelihoodModel):
             The keywords ``verbose`` (bool, print the log-likelihood and the
             norm of the score at each evaluation) and ``minim_opts`` (dict,
             the `options` of :func:`scipy.optimize.minimize`) are used. Other
-            keyword arguments are ignored.
+            keyword arguments are ignored and warn.
+
+            .. deprecated:: 0.16.0
+
+               Keyword arguments other than ``verbose`` and ``minim_opts``
+               are deprecated and will raise a TypeError in statsmodels
+               0.17.0. They were silently ignored.
 
         Returns
         -------
         ProcessMLEResults
             The fitted results instance.
         """
+        unknown = sorted(set(kwargs) - {"verbose", "minim_opts"})
+        if unknown:
+            warnings.warn(
+                "ProcessMLE.fit does not use the keyword arguments "
+                f"{', '.join(unknown)}, which are ignored. Unknown keyword "
+                "arguments are deprecated and will raise a TypeError in "
+                "statsmodels 0.17.0.",
+                FutureWarning,
+                stacklevel=2,
+            )
+
         if "verbose" in kwargs:
             self.verbose = kwargs["verbose"]
 

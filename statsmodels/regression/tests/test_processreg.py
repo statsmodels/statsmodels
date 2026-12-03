@@ -517,6 +517,27 @@ def test_fit_minim_opts():
     assert res.optim_retvals.nit == 2
 
 
+@pytest.mark.parametrize(
+    "kwargs, names",
+    [
+        ({"disp": True}, "disp"),
+        ({"maxfun": 5, "callback": None, "verbose": False}, "callback, maxfun"),
+    ],
+)
+def test_fit_unknown_kwargs_warn(kwargs, names):
+    # Unknown keywords were silently ignored; they will raise in 0.17.0.
+    # verbose and minim_opts are used and do not warn.
+    mod = ProcessMLE(*_fit_data())
+    expected = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, verbose=False)
+    with pytest.warns(FutureWarning, match=f"keyword arguments {names}, ") as rec:
+        res = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, **kwargs)
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+    assert "TypeError in statsmodels 0.17.0" in str(rec[0].message)
+    # Still ignored: the same optimizer run
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
 def test_fit_singular_hessian():
     # A column of zeros in exog has a zero score, so the Hessian has a zero
     # row and column and cannot be inverted: there is no covariance matrix
