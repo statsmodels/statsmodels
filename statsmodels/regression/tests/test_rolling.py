@@ -14,8 +14,9 @@ import pandas as pd
 import pytest
 
 from statsmodels import tools
+from statsmodels.regression import rolling
 from statsmodels.regression.linear_model import WLS
-from statsmodels.regression.rolling import RollingOLS, RollingWLS, strip4
+from statsmodels.regression.rolling import RollingOLS, RollingWLS
 from statsmodels.tools.sm_exceptions import MissingDataError
 from statsmodels.tools.testing import warns_or_none
 
@@ -328,7 +329,7 @@ def test_error():
 )
 def test_strip4_deprecated(line, expected):
     with pytest.warns(FutureWarning, match="strip4 is deprecated") as record:
-        assert strip4(line) == expected
+        assert rolling.strip4(line) == expected
     assert record[0].filename == __file__
 
 
