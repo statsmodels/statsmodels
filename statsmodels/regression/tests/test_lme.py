@@ -1166,6 +1166,125 @@ def test_aic_bic_free_lme4():
     assert_allclose(res.bic, 787.558984358378, rtol=1e-8)
 
 
+def _free_fe_model():
+    rng = np.random.default_rng(2900)
+    n_groups, m = 20, 5
+    groups = np.repeat(np.arange(n_groups), m)
+    x = rng.standard_normal((100, 2))
+    exog = np.column_stack([np.ones(100), x])
+    endog = exog @ [1.0, 0.5, -0.3] + 0.8 * np.repeat(rng.standard_normal(n_groups), m)
+    endog += rng.standard_normal(100)
+    model = MixedLM(endog, exog, groups)
+    free = MixedLMParams.from_components(
+        fe_params=np.array([0.0, 1.0, 1.0]), cov_re=np.ones((1, 1))
+    )
+    start = MixedLMParams.from_components(
+        fe_params=np.array([1.5, 0.0, 0.0]), cov_re=np.ones((1, 1))
+    )
+    return model, free, start
+
+
+@pytest.mark.parametrize("reml", [False, True])
+def test_free_fe_params_held_fixed(reml):
+    # free.fe_params with zeros is documented to hold these fixed effects at
+    # their starting values, but they were estimated by GLS like the others
+    # (with a standard error of 0). They are held fixed, which is the model
+    # with an offset. lme4 2.1.0, with the data of _free_fe_model:
+    # m <- lmer(y ~ 0 + x1 + x2 + offset(rep(1.5, nrow(d))) + (1 | g), d,
+    #           REML = reml, control = lmerControl(optimizer = "bobyqa",
+    #           optCtrl = list(rhoend = 1e-10)))
+    # fixef(m), VarCorr(m)$g[1], sigma(m)^2, logLik(m), sqrt(diag(vcov(m)))
+    ref = {
+        False: (
+            [0.500924503584, -0.132999824956],
+            [1.14043414449, 0.874481713883, -155.364156192],
+            [0.0979933660911, 0.0922192330352],
+        ),
+        True: (
+            [0.501123039284, -0.132766852065],
+            [1.13911024387, 0.89637178023, -158.22636761],
+            [0.0991911512173, 0.0933360070154],
+        ),
+    }[reml]
+    model, free, start = _free_fe_model()
+    res = model.fit(start_params=start, free=free, reml=reml)
+    assert res.fe_params[0] == 1.5
+    # the optimizers differ, the log-likelihood is flat near the optimum
+    assert_allclose(res.fe_params[1:], ref[0], rtol=1e-5)
+    assert_allclose([res.cov_re[0, 0], res.scale], ref[1][:2], rtol=1e-5)
+    assert_allclose(res.llf, ref[1][2], rtol=1e-9)
+    # the standard errors use the observed information, lme4 the expected
+    assert_allclose(res.bse_fe[1:], ref[2], rtol=2e-3)
+    assert res.bse_fe[0] == 0
+    assert np.all(res.cov_params()[0] == 0)
+
+    # constrained GLS at the estimated variances
+    xvx, xvy = _dense_gls_moments(model, res.cov_re_unscaled, res.scale)
+    xvy_offset = xvy - xvx[:, 0] * 1.5
+    expected = np.linalg.solve(xvx[1:, 1:], xvy_offset[1:])
+    assert_allclose(res.fe_params[1:], expected, rtol=1e-8)
+
+    # two fixed effects, the variance of the random intercept and the scale
+    if reml:
+        assert np.isnan(res.aic)
+    else:
+        assert_allclose(res.aic, -2 * ref[1][2] + 2 * 4, rtol=1e-9)
+        assert_allclose(res.bic, -2 * ref[1][2] + np.log(100) * 4, rtol=1e-9)
+    # no z-statistic, p-value or confidence interval for the held effect
+    table = res.summary().tables[1]
+    assert table.loc["const"].tolist() == ["1.500", "0.000", "", "", "", ""]
+
+
+def test_free_fe_params_all_held_fixed():
+    # all fixed effects held fixed, only the variances are estimated
+    model, free, start = _free_fe_model()
+    free.fe_params = np.zeros(3)
+    start.fe_params = np.array([1.0, 0.5, -0.3])
+    res = model.fit(start_params=start, free=free, reml=False)
+    assert_allclose(res.fe_params, start.fe_params, rtol=1e-15)
+    assert np.all(res.bse_fe == 0)
+    ll, scale = _dense_profile(
+        model, start.fe_params, res.cov_re_unscaled, np.empty(0), False
+    )
+    assert_allclose(res.llf, ll, rtol=1e-12)
+    assert_allclose(res.scale, scale, rtol=1e-12)
+    assert_allclose(res.aic, -2 * ll + 2 * 2, rtol=1e-12)
+
+
+def test_free_fe_params_penalized():
+    # fit_regularized does not change the fixed effects held fixed
+    model, free, start = _free_fe_model()
+    start.fe_params = np.array([1.5, 0.0, 0.0])
+    res = model.fit(start_params=start, free=free, reml=False)
+    res1 = model.fit_regularized(
+        start_params=start, free=free, reml=False, alpha=np.array([0.0, 0.0, 60.0])
+    )
+    assert res1.fe_params[0] == 1.5
+    assert res1.fe_params[2] == 0
+    assert_allclose(res1.cov_re_unscaled, res.cov_re_unscaled, rtol=1e-12)
+    xvx, xvy = _dense_gls_moments(model, res.cov_re_unscaled, res.scale)
+    xvy_offset = xvy - xvx[:, 0] * 1.5
+    assert_allclose(res1.fe_params[1], xvy_offset[1] / xvx[1, 1], rtol=1e-6)
+    # held fixed: standard error 0, not counted; set to zero: no standard
+    # error, not counted
+    assert res1.bse_fe[0] == 0
+    assert np.isnan(res1.bse_fe[2])
+    assert_allclose(res1.aic, -2 * res1.llf + 2 * 3, rtol=1e-12)
+
+    weights = np.array([1.0, 1.0, 0.0])
+    pen = penalties.L2(weights=weights)
+    pen.alpha = 50.0
+    res2 = model.fit(start_params=start, free=free, reml=False, fe_pen=pen)
+    assert res2.fe_params[0] == 1.5
+    xvy_offset = xvy - xvx[:, 0] * 1.5
+    expected = np.linalg.solve(
+        xvx[1:, 1:] + 2 * 50.0 * np.diag(weights[1:]), xvy_offset[1:]
+    )
+    assert_allclose(res2.fe_params[1:], expected, rtol=1e-8)
+    assert res2.bse_fe[0] == 0
+    assert_allclose(res2.aic, -2 * res2.llf + 2 * 4, rtol=1e-12)
+
+
 # ------------------------------------------------------------------
 
 
@@ -2685,21 +2804,24 @@ def test_fit_do_cg_false():
 
 @pytest.mark.parametrize("reml", [True, False])
 def test_fit_free_nothing_estimated(reml):
-    # with every parameter fixed by `free` the covariance parameters stay at
-    # their starting values, and the fixed effects are their GLS estimates
+    # with every parameter fixed by `free` the covariance parameters and the
+    # fixed effects stay at their starting values. The fixed effects were
+    # GLS estimates. Without estimated fixed effects REML is ML.
     rs = np.random.RandomState(789)
     groups = np.repeat(np.arange(20), 10)
     x = rs.normal(size=200)
     y = 1 + x + rs.normal(size=20)[groups] + rs.normal(size=200)
     model = MixedLM(y, np.column_stack((np.ones(200), x)), groups=groups)
     cov_re = np.array([[0.5]])
-    start = MixedLMParams.from_components(fe_params=np.zeros(2), cov_re=cov_re)
+    fe_params = np.array([0.8, 1.1])
+    start = MixedLMParams.from_components(fe_params=fe_params, cov_re=cov_re)
     free = MixedLMParams.from_components(fe_params=np.zeros(2), cov_re=np.zeros((1, 1)))
     result = model.fit(start_params=start, free=free, reml=reml)
     assert result.converged
     assert_allclose(result.cov_re_unscaled, cov_re, rtol=1e-15)
-    assert_allclose(result.fe_params, _dense_gls(model, cov_re), rtol=1e-10)
-    ll, scale = _dense_profile(model, None, cov_re, np.empty(0), reml)
+    assert_allclose(result.fe_params, fe_params, rtol=1e-15)
+    assert np.all(result.bse == 0)
+    ll, scale = _dense_profile(model, fe_params, cov_re, np.empty(0), False)
     assert_allclose(result.scale, scale, rtol=1e-10)
     assert_allclose(result.cov_re, scale * cov_re, rtol=1e-10)
     assert_allclose(result.llf, ll, rtol=1e-10)

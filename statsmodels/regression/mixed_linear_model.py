@@ -1384,12 +1384,15 @@ class MixedLM(base.LikelihoodModel):
         if self.k_re > 0 and re_good is None:
             cov_re_inv = np.linalg.inv(cov_re_unscaled)
 
+        # The fixed effects held fixed by free are not changed
+        fe_free = self._fe_free(mdf.freepat)
+
         for _itr in range(maxit):
 
             fe_params_s = fe_params.copy()
             for j in range(self.k_fe):
 
-                if abs(fe_params[j]) < ceps:
+                if abs(fe_params[j]) < ceps or not fe_free[j]:
                     continue
 
                 # The residuals
@@ -1457,17 +1460,26 @@ class MixedLM(base.LikelihoodModel):
                 d2 = np.diag(d2 * np.ones(len(b)))
             return xvx + d2
 
+        # The fixed effects held fixed by free stay at their values
+        fe_free = self._fe_free(mdf.freepat)
+        fe_params = mdf.fe_params.copy()
+
+        def expand(b_free):
+            b = fe_params.copy()
+            b[fe_free] = b_free
+            return b
+
         # The tolerance of the gradient is relative to the size of X' V^{-1} y
         gtol = 1e-10 * max(1.0, np.max(np.abs(xvy), initial=0.0))
         opt = minimize(
-            fun,
-            mdf.fe_params,
-            jac=grad,
-            hess=hess,
+            lambda b: fun(expand(b)),
+            fe_params[fe_free],
+            jac=lambda b: grad(expand(b))[fe_free],
+            hess=lambda b: hess(expand(b))[np.ix_(fe_free, fe_free)],
             method="trust-exact",
             options={"gtol": gtol},
         )
-        return opt.x, bool(opt.success)
+        return expand(opt.x), bool(opt.success)
 
     def _penalized_results(self, mdf, fe_params, converged, ceps=None):
         """
@@ -1498,9 +1510,14 @@ class MixedLM(base.LikelihoodModel):
             warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=3)
 
         pcov = np.nan * np.ones_like(hess)
+        # The parameters held fixed by free have no variance, as in fit
         ii = np.ones(len(params_prof), dtype=bool)
+        if mdf.freepat is not None:
+            ii = mdf.freepat.get_packed(use_sqrt=False, has_fe=True) != 0
+            pcov[~ii, :] = 0
+            pcov[:, ~ii] = 0
         if ceps is not None:
-            ii[: self.k_fe] = np.abs(fe_params) > ceps
+            ii[: self.k_fe] &= np.abs(fe_params) > ceps
         ii = np.flatnonzero(ii)
         hess1 = hess[ii, :][:, ii]
         pcov[np.ix_(ii, ii)] = np.linalg.inv(-hess1)
@@ -2611,7 +2628,8 @@ class MixedLM(base.LikelihoodModel):
             parameters in front, and with the random effects covariance
             and the variance components packed as determined by
             `use_sqrt` of the model.  The fixed effects parameters are
-            not used, they are profiled out.
+            not used, they are profiled out, except for those held fixed
+            by `free`.
         reml : bool, optional
             If true, fit according to the REML likelihood, else
             fit the standard likelihood using ML.
@@ -2648,6 +2666,22 @@ class MixedLM(base.LikelihoodModel):
             independent random effects.  Note that some optimization
             methods do not respect this constraint (bfgs and lbfgs both
             work).
+
+            Fixed effects with a 0 are held at their values in
+            `start_params`, 0 if it has no fixed effects.  The model is
+            then fit to `endog` minus their contribution, with the other
+            columns of `exog`, as with an offset; with `reml` the
+            restricted likelihood only accounts for the estimated fixed
+            effects.  Parameters that are held fixed have a standard
+            error of 0 (their rows and columns of `cov_params` are 0),
+            and they are not counted in `aic` and `bic`.
+
+            .. versionchanged:: 0.16.0
+
+               Fixed effects with a 0 in `free` are held at their
+               starting values.  They were estimated by GLS like the
+               others, but got a standard error of 0 and were not counted
+               in `aic` and `bic`.
         full_output : bool, optional
             If true, the attribute `hist` of the results is a list that
             holds the return values of the last optimization
@@ -2748,6 +2782,21 @@ class MixedLM(base.LikelihoodModel):
             )
         else:
             raise ValueError("invalid start_params")
+
+        fe_free = self._fe_free(free)
+        if not fe_free.all():
+            return self._fit_fe_fixed(
+                params,
+                fe_free,
+                free,
+                reml=reml,
+                niter_sa=niter_sa,
+                do_cg=do_cg,
+                cov_pen=cov_pen,
+                full_output=full_output,
+                method=method,
+                **fit_kwargs,
+            )
 
         if do_cg:
             fit_kwargs["retall"] = hist is not None
@@ -2870,6 +2919,101 @@ class MixedLM(base.LikelihoodModel):
         results.k_vc = self.k_vc
         results.use_sqrt = self.use_sqrt
         results.freepat = self._freepat
+
+        return MixedLMResultsWrapper(results)
+
+    def _fe_free(self, free):
+        """
+        Return a boolean array that is True for the estimated fixed effects
+
+        A fixed effect with a 0 in `free.fe_params` is held fixed.
+        """
+        fe_free = np.ones(self.k_fe, dtype=bool)
+        if free is not None and free.fe_params is not None:
+            fe_free = np.asarray(free.fe_params).reshape(-1) != 0
+        return fe_free
+
+    def _fit_fe_fixed(self, params, fe_free, free, **kwargs):
+        """
+        Fit with the fixed effects where `fe_free` is False held fixed
+
+        The fixed effects are held at their values in `params`, the starting
+        values.  The model is fit to endog minus the contribution of these
+        fixed effects, with the columns of exog of the other fixed effects,
+        and the results are mapped back to this model.
+        """
+        fe_start = np.zeros(self.k_fe)
+        if params.fe_params is not None:
+            fe_start = np.asarray(params.fe_params, dtype=float).reshape(-1)
+        fe_held = ~fe_free
+        endog = self.endog - np.dot(self.exog[:, fe_held], fe_start[fe_held])
+
+        # The group labels in the order of self.group_labels, so that the
+        # variance component matrices, which are in that order, still match
+        groups = np.empty(self.nobs, dtype=np.int64)
+        for group_ix, group in enumerate(self.group_labels):
+            groups[self.row_indices[group]] = group_ix
+        model = MixedLM(
+            endog,
+            self.exog[:, fe_free],
+            groups,
+            exog_re=self.exog_re if self.k_re > 0 else None,
+            exog_vc=self.exog_vc if self.k_vc > 0 else None,
+            use_sqrt=self.use_sqrt,
+        )
+        start = MixedLMParams.from_components(
+            fe_start[fe_free], cov_re=params.cov_re, vcomp=params.vcomp
+        )
+        free_sub = MixedLMParams.from_components(
+            np.ones(int(fe_free.sum())), cov_re=free.cov_re, vcomp=free.vcomp
+        )
+        res_sub = model.fit(start_params=start, free=free_sub, **kwargs)._results
+
+        fe_params = fe_start.copy()
+        fe_params[fe_free] = res_sub.fe_params
+        params_object = MixedLMParams.from_components(
+            fe_params,
+            cov_re=res_sub.params_object.cov_re,
+            vcomp=res_sub.params_object.vcomp,
+        )
+        params_packed = params_object.get_packed(use_sqrt=False, has_fe=True)
+        # The fixed effects held fixed have no variance
+        ix = np.concatenate(
+            (np.flatnonzero(fe_free), np.arange(self.k_fe, len(params_packed)))
+        )
+        cov_params = np.zeros((len(params_packed), len(params_packed)))
+        cov_params[np.ix_(ix, ix)] = res_sub.normalized_cov_params
+
+        results = MixedLMResults(self, params_packed, cov_params)
+        # The other attributes of fit are the same as for the reduced model
+        attrs = [
+            "_cov_vparams",
+            "cov_re",
+            "vcomp",
+            "scale",
+            "cov_re_unscaled",
+            "method",
+            "converged",
+            "hist",
+            "reml",
+            "cov_pen",
+            "k_re",
+            "k_re2",
+            "k_vc",
+            "use_sqrt",
+            "mle_retvals",
+            "mle_settings",
+        ]
+        for attr in attrs:
+            if hasattr(res_sub, attr):
+                setattr(results, attr, getattr(res_sub, attr))
+        results.params_object = params_object
+        results.fe_params = fe_params
+        results.k_fe = self.k_fe
+        results.freepat = free
+        # The log-likelihood of the reduced model, the restricted one if
+        # reml, which only accounts for the estimated fixed effects
+        results._llf_fe_fixed = res_sub.llf
 
         return MixedLMResultsWrapper(results)
 
@@ -3058,6 +3202,8 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         self.df_resid = self.nobs - np.linalg.matrix_rank(self.model.exog)
         # The fixed effects that are counted in aic and bic, all if None
         self._fe_nonzero = None
+        # The log-likelihood if fixed effects are held fixed by free
+        self._llf_fe_fixed = None
 
     @cache_readonly
     def fittedvalues(self):
@@ -3444,8 +3590,12 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         # Standard errors
         sdf[0 : self.k_fe, 1] = np.sqrt(np.diag(self.cov_params()[0 : self.k_fe]))
 
-        # Z-scores
-        sdf[0 : self.k_fe, 2] = sdf[0 : self.k_fe, 0] / sdf[0 : self.k_fe, 1]
+        # Z-scores, the fixed effects held fixed by free have a standard
+        # error of 0 and get none
+        held = sdf[0 : self.k_fe, 1] == 0
+        with np.errstate(divide="ignore", invalid="ignore"):
+            sdf[0 : self.k_fe, 2] = sdf[0 : self.k_fe, 0] / sdf[0 : self.k_fe, 1]
+        sdf[np.flatnonzero(held), 2] = np.nan
 
         # p-values
         sdf[0 : self.k_fe, 3] = 2 * norm.cdf(-np.abs(sdf[0 : self.k_fe, 2]))
@@ -3454,6 +3604,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         qm = -norm.ppf(alpha / 2)
         sdf[0 : self.k_fe, 4] = sdf[0 : self.k_fe, 0] - qm * sdf[0 : self.k_fe, 1]
         sdf[0 : self.k_fe, 5] = sdf[0 : self.k_fe, 0] + qm * sdf[0 : self.k_fe, 1]
+        sdf[np.flatnonzero(held), 3:] = np.nan
 
         # All random effects variances and covariances
         jj = self.k_fe
@@ -3490,8 +3641,12 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         """
         Log-likelihood at the estimates
 
-        The restricted log-likelihood if the model was fit by REML.
+        The restricted log-likelihood if the model was fit by REML.  If
+        fixed effects are held fixed by `free`, it is the one of the model
+        for `endog` minus their contribution, with the other fixed effects.
         """
+        if self._llf_fe_fixed is not None:
+            return self._llf_fe_fixed
         return self.model.loglike(self.params_object, profile_fe=False)
 
     def _df_llf(self):
