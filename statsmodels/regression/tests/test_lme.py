@@ -910,6 +910,21 @@ def test_fe_pen_l2_closed_form(reml, alpha):
         assert_allclose(res1.aic, -2 * ll + 2 * 5, rtol=1e-10)
 
 
+def test_fe_pen_no_fixed_effects():
+    # without fixed effects there is nothing to penalize, the results are
+    # those of the unpenalized fit
+    rng = np.random.default_rng(1418)
+    groups = np.repeat(np.arange(30), 6)
+    endog = 3 * np.repeat(rng.standard_normal(30), 6) + 3 * rng.standard_normal(180)
+    model = MixedLM(endog, np.empty((180, 0)), groups)
+    res = model.fit()
+    res1 = model.fit(fe_pen=penalties.L2())
+    assert res1.fe_params.shape == (0,)
+    assert_allclose(res1.params, res.params, rtol=1e-12)
+    assert_allclose(res1.llf, res.llf, rtol=1e-12)
+    assert_allclose(res1.bse, res.bse, rtol=1e-8)
+
+
 def test_fe_pen_pseudo_huber_first_order_condition():
     # A penalty without a closed form: at the penalized fixed effects, the
     # gradient of the GLS criterion equals the one of the penalty.
