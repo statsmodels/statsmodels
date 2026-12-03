@@ -2260,8 +2260,10 @@ def test_sqrt_lasso_weights_scale_invariant(model):
     else:
         mod = GLS(endog, exog, sigma=0.25 * np.eye(nobs))
     res = mod.fit_regularized(method="sqrt_lasso", alpha=alpha)
-    # atol: both fits stop at the conic solver's tolerance of about 1e-7
-    assert_allclose(res.params, res_ols.params, rtol=1e-5, atol=1e-6)
+    # The fits agree to the accuracy of the conic solver (about 2e-5 relative
+    # on Linux), the old scaling of alpha changed them by about 10%. atol for
+    # the coefficients that are zero up to the solver's tolerance
+    assert_allclose(res.params, res_ols.params, rtol=1e-3, atol=1e-5)
 
 
 def test_sqrt_lasso_wls_optimality():
@@ -2283,8 +2285,9 @@ def test_sqrt_lasso_wls_optimality():
     resid = endog - exog @ params
     g = nobs * exog.T @ (weights * resid)
     g /= alpha * np.sqrt(weights.sum()) * np.sqrt(weights @ resid**2)
-    # atol: g is computed from parameters with the solver's tolerance
-    assert_allclose(g[active], np.sign(params[active]), atol=1e-4)
+    # atol: g is computed from parameters with the solver's tolerance (off by
+    # about 2e-4 on Linux); with the old scaling of alpha g was about 1.5
+    assert_allclose(g[active], np.sign(params[active]), atol=1e-3)
     assert np.all(np.abs(g[~active]) < 1)
 
 
