@@ -14,6 +14,7 @@ from statsmodels.compat.pandas import (
 )
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
@@ -33,6 +34,7 @@ from statsmodels.tools.validation import (
     array_like,
     bool_like,
     int_like,
+    is_bool_like,
     is_int_like,
     string_like,
 )
@@ -40,6 +42,37 @@ from statsmodels.tools.validation import (
 # Target number of float64 values in each work array of the batched fit.
 # Windows are processed in groups so that memory use does not grow with nobs.
 _BATCH_SIZE = 2**18
+
+
+def _bool_like_deprecated(value, name, optional=False):
+    """
+    Convert a bool argument, warning for values that are not bools
+
+    True, False, NumPy bools and the integers 0 and 1 are bools, and None is
+    allowed if `optional`. Anything else that Python converts to a bool,
+    such as a string, warns and is converted as before; it will raise a
+    TypeError in statsmodels 0.17.0.
+    """
+    if optional and value is None:
+        return None
+    if is_bool_like(value):
+        return bool(value)
+    legacy = value
+    if callable(getattr(legacy, "squeeze", None)):
+        legacy = legacy.squeeze()
+    try:
+        legacy = bool(legacy)
+    except Exception as exc:
+        extra = " or None" if optional else ""
+        raise TypeError(f"{name} must be a bool{extra}") from exc
+    warnings.warn(
+        f"Passing {name} of type {type(value).__name__} is deprecated and "
+        f"will raise a TypeError in statsmodels 0.17.0. Pass {name}={legacy} "
+        "as a bool instead.",
+        FutureWarning,
+        stacklevel=3,
+    )
+    return legacy
 
 
 def _batched_inverse(a):
@@ -158,6 +191,12 @@ expanding : bool, optional
     If True, then the initial observations after min_nobs are filled using
     an expanding scheme until ``window`` observations are available, after
     which rolling is used. Default is False.
+
+    .. deprecated:: 0.16.0
+
+       Values other than True, False, a NumPy bool, 0 and 1 are deprecated
+       and will raise a TypeError in statsmodels 0.17.0. They were
+       converted to a bool, so that the string "False" was True.
 """
 
 
@@ -257,6 +296,7 @@ class RollingWLS:
                 "regressors in the model and less than window"
             )
 
+        expanding = _bool_like_deprecated(expanding, "expanding")
         self._expanding = expanding
         if not expanding and self._window > nobs:
             raise ValueError(
@@ -647,9 +687,22 @@ class RollingWLS:
             p-values and confidence intervals. If None, the t distribution is
             used when cov_type is "nonrobust" and the normal otherwise.
             Default is False.
+
+            .. deprecated:: 0.16.0
+
+               Values other than True, False, None, a NumPy bool, 0 and 1
+               are deprecated and will raise a TypeError in statsmodels
+               0.17.0. They were used as given.
         params_only : bool, optional
             Flag indicating that only parameters should be computed. Avoids
             calculating all other statistics or performing inference.
+
+            .. deprecated:: 0.16.0
+
+               Values other than True, False, a NumPy bool, 0 and 1 are
+               deprecated and will raise a TypeError in statsmodels 0.17.0.
+               They were converted to a bool, so that the string "False"
+               was True.
 
         Returns
         -------
@@ -671,6 +724,8 @@ class RollingWLS:
         cov_type = string_like(
             cov_type, "cov_type", options=("nonrobust", "HCCM", "HC0"), lower=False
         )
+        use_t = _bool_like_deprecated(use_t, "use_t", optional=True)
+        params_only = _bool_like_deprecated(params_only, "params_only")
         reset = int_like(reset, "reset", optional=True)
         reset = self._y.shape[0] if reset is None else reset
         if reset < 1:
@@ -811,6 +866,7 @@ class RollingOLS(RollingWLS):
         missing="drop",
         expanding=False
     ):
+        expanding = _bool_like_deprecated(expanding, "expanding")
         super().__init__(
             endog,
             exog,

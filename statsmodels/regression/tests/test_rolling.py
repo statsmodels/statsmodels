@@ -592,6 +592,110 @@ def test_expanding(basic_data):
     assert np.all(np.isfinite(params[first:]))
 
 
+@pytest.mark.parametrize("model", [RollingOLS, RollingWLS])
+@pytest.mark.parametrize(
+    "value, expected, deprecated",
+    [
+        (True, True, False),
+        (np.True_, True, False),
+        (1, True, False),
+        (np.False_, False, False),
+        (0, False, False),
+        ("yes", True, True),
+        # Converted as before: a non-empty string is True
+        ("False", True, True),
+        (0.0, False, True),
+        (np.array([1.0]), True, True),
+    ],
+)
+def test_expanding_bool_like(model, value, expected, deprecated):
+    # Values other than bools warn and are converted as before; they will
+    # raise in 0.17.0. The warning points at the caller.
+    y, x, _ = gen_data(60, 1, True)
+    if deprecated:
+        with pytest.warns(FutureWarning, match="expanding of type") as record:
+            mod = model(y, x, 30, min_nobs=10, expanding=value)
+        assert len(record) == 1
+        assert record[0].filename == __file__
+    else:
+        mod = model(y, x, 30, min_nobs=10, expanding=value)
+    params = mod.fit().params
+    reference = RollingOLS(y, x, 30, min_nobs=10, expanding=expected).fit().params
+    assert_array_equal(np.isnan(params), np.isnan(reference))
+    # Expanding windows estimate from observation min_nobs on
+    assert np.isfinite(params[9, 0]) == expected
+    assert_allclose(params, reference, rtol=1e-12)
+
+
+def test_expanding_not_bool_like():
+    y, x, _ = gen_data(60, 1, True)
+    with pytest.raises(TypeError, match="expanding must be a bool"):
+        RollingOLS(y, x, 30, expanding=np.array([1.0, 0.0]))
+
+
+@pytest.mark.parametrize(
+    "use_t, expected, deprecated",
+    [
+        (None, True, False),
+        (True, True, False),
+        (np.False_, False, False),
+        (0, False, False),
+        ("x", True, True),
+        (0.0, False, True),
+    ],
+)
+def test_fit_use_t_bool_like(use_t, expected, deprecated):
+    # None selects the t distribution for the nonrobust covariance
+    y, x, _ = gen_data(60, 1, True)
+    mod = RollingOLS(y, x, 30)
+    if deprecated:
+        with pytest.warns(FutureWarning, match="use_t of type") as record:
+            res = mod.fit(use_t=use_t)
+        assert record[0].filename == __file__
+    else:
+        res = mod.fit(use_t=use_t)
+    assert res.use_t is expected
+    i = 40
+    wls = WLS(get_sub(y, i + 1, 30), get_sub(x, i + 1, 30)).fit(use_t=expected)
+    assert_allclose(res.pvalues[i], wls.pvalues, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "params_only, expected, deprecated",
+    [
+        (False, False, False),
+        (np.True_, True, False),
+        (1, True, False),
+        ("x", True, True),
+        ("False", True, True),
+        (0.0, False, True),
+    ],
+)
+def test_fit_params_only_bool_like(params_only, expected, deprecated):
+    # params_only skips everything but the parameters, so bse is nan
+    y, x, _ = gen_data(60, 1, True)
+    mod = RollingOLS(y, x, 30)
+    if deprecated:
+        with pytest.warns(FutureWarning, match="params_only of type") as record:
+            res = mod.fit(params_only=params_only)
+        assert record[0].filename == __file__
+    else:
+        res = mod.fit(params_only=params_only)
+    reference = mod.fit()
+    assert_allclose(res.params, reference.params, rtol=1e-12)
+    assert np.all(np.isnan(res.bse[29:])) == expected
+    assert np.all(np.isfinite(res.bse[29:])) == (not expected)
+
+
+def test_fit_bool_not_bool_like():
+    y, x, _ = gen_data(60, 1, True)
+    mod = RollingOLS(y, x, 30)
+    with pytest.raises(TypeError, match="use_t must be a bool or None"):
+        mod.fit(use_t=np.array([1.0, 0.0]))
+    with pytest.raises(TypeError, match="params_only must be a bool"):
+        mod.fit(params_only=np.array([1.0, 0.0]))
+
+
 def test_expanding_window_larger_than_nobs():
     # GH 9287: expanding with window > nobs must not raise IndexError
     rs = np.random.RandomState(987499302)
