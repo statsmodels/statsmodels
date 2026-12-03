@@ -2865,6 +2865,13 @@ class RegressionResults(base.LikelihoodModelResults):
     def cov_HC0(self):
         """
         Heteroscedasticity robust covariance matrix. See HC0_se.
+
+        A DataFrame indexed by the parameter names if the model was fit
+        with pandas data.
+
+        .. versionchanged:: 0.16.0
+
+           Wrapped for pandas data; before, an ndarray was returned.
         """
         self.het_scale = self.wresid**2
         cov_HC0 = self._HCCM(self.het_scale)
@@ -2874,6 +2881,13 @@ class RegressionResults(base.LikelihoodModelResults):
     def cov_HC1(self):
         """
         Heteroscedasticity robust covariance matrix. See HC1_se.
+
+        A DataFrame indexed by the parameter names if the model was fit
+        with pandas data.
+
+        .. versionchanged:: 0.16.0
+
+           Wrapped for pandas data; before, an ndarray was returned.
         """
         self.het_scale = self.nobs / (self.df_resid) * (self.wresid**2)
         cov_HC1 = self._HCCM(self.het_scale)
@@ -2883,6 +2897,13 @@ class RegressionResults(base.LikelihoodModelResults):
     def cov_HC2(self):
         """
         Heteroscedasticity robust covariance matrix. See HC2_se.
+
+        A DataFrame indexed by the parameter names if the model was fit
+        with pandas data.
+
+        .. versionchanged:: 0.16.0
+
+           Wrapped for pandas data; before, an ndarray was returned.
         """
         import statsmodels.stats.sandwich_covariance as sw
 
@@ -2895,6 +2916,13 @@ class RegressionResults(base.LikelihoodModelResults):
     def cov_HC3(self):
         """
         Heteroscedasticity robust covariance matrix. See HC3_se.
+
+        A DataFrame indexed by the parameter names if the model was fit
+        with pandas data.
+
+        .. versionchanged:: 0.16.0
+
+           Wrapped for pandas data; before, an ndarray was returned.
         """
         import statsmodels.stats.sandwich_covariance as sw
 
@@ -2981,9 +3009,14 @@ class RegressionResults(base.LikelihoodModelResults):
 
         Returns
         -------
-        ndarray
+        ndarray or Series
             The array `wresid` normalized by the sqrt of the scale to have
-            unit variance.
+            unit variance. A Series with the row labels of the data if the
+            model was fit with pandas data.
+
+            .. versionchanged:: 0.16.0
+
+               Wrapped for pandas data; before, an ndarray was returned.
         """
         eps = np.finfo(self.wresid.dtype).eps
         if np.sqrt(self.scale) < 10 * eps * self.model.endog.mean():
