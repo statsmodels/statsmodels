@@ -953,8 +953,6 @@ class MixedLM(base.LikelihoodModel):
         A column vector or a DataFrame with one column is raveled, as endog
         is. Other 2-d input raises.
         """
-        if isinstance(groups, pd.Series):
-            return groups
         if isinstance(groups, pd.DataFrame):
             shape = groups.shape
             values = groups
