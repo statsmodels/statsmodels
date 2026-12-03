@@ -1230,8 +1230,11 @@ def test_free_fe_params_held_fixed(reml):
     else:
         assert_allclose(res.aic, -2 * ref[1][2] + 2 * 4, rtol=1e-9)
         assert_allclose(res.bic, -2 * ref[1][2] + np.log(100) * 4, rtol=1e-9)
-    # no z-statistic, p-value or confidence interval for the held effect
-    table = res.summary().tables[1]
+    # no z-statistic, p-value or confidence interval for the held effect,
+    # and no warning for the division by its standard error
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        table = res.summary().tables[1]
     assert table.loc["const"].tolist() == ["1.500", "0.000", "", "", "", ""]
 
 
@@ -1327,6 +1330,7 @@ def test_free_fe_params_penalized():
     )
     assert_allclose(res2.fe_params[1:], expected, rtol=1e-8)
     assert res2.bse_fe[0] == 0
+    assert np.all(res2.cov_params()[0] == 0)
     assert_allclose(res2.aic, -2 * res2.llf + 2 * 4, rtol=1e-12)
 
 
