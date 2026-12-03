@@ -1812,7 +1812,8 @@ def test_use_t_in_cov_kwds(use_t):
 )
 @pytest.mark.parametrize("how", ["fit", "fit_cov", "cov_kwds", "robustcov"])
 def test_use_t_not_bool_warns(use_t, expected, how):
-    # non-bool use_t was stored as given; it warns now and raises in 0.17.0
+    # non-bool use_t was converted with bool() silently; it warns now and
+    # raises in 0.17.0
     from scipy.stats import norm
 
     rng = np.random.default_rng(34)
@@ -1826,8 +1827,10 @@ def test_use_t_not_bool_warns(use_t, expected, how):
         "cov_kwds": lambda: mod.fit(cov_type="HC1", cov_kwds={"use_t": use_t}),
         "robustcov": lambda: res_nonrobust.get_robustcov_results("HC1", use_t=use_t),
     }[how]
-    with pytest.warns(FutureWarning, match="raised in statsmodels 0.17.0"):
+    with pytest.warns(FutureWarning, match="raised in statsmodels 0.17.0") as rec:
         res = make()
+    # the warning points to the caller of fit or get_robustcov_results
+    assert [w.filename for w in rec] == [__file__]
     assert res.use_t is expected
     dist = student_t(res.df_resid) if expected else norm
     tstat = res.params / res.bse
