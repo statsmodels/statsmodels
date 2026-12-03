@@ -1128,9 +1128,9 @@ def test_formula_pickle_drop_cols(formula_engine):
     # and predicts with the same columns
     from statsmodels.duration.hazard_regression import PHReg
 
-    rs = np.random.RandomState(0)
-    df = pd.DataFrame(rs.standard_normal((50, 2)), columns=["x1", "x2"])
-    df["t"] = rs.exponential(size=50)
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.standard_normal((50, 2)), columns=["x1", "x2"])
+    df["t"] = rng.exponential(size=50)
     res = PHReg.from_formula("t ~ x1 + x2", data=df).fit()
     res2 = pickle.loads(pickle.dumps(res))
     assert res2.model.exog_names == ["x1", "x2"]
@@ -1145,9 +1145,9 @@ def test_formula_pickle_drop_cols(formula_engine):
 @pytest.mark.thread_unsafe(reason="changes the global formula engine")
 def test_formula_pickle_drop_several_cols(formula_engine):
     # Several dropped terms, one of them not leading, are all removed again
-    rs = np.random.RandomState(0)
-    df = pd.DataFrame(rs.standard_normal((50, 3)), columns=["x1", "x2", "x3"])
-    df["y"] = df["x1"] + rs.standard_normal(50)
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.standard_normal((50, 3)), columns=["x1", "x2", "x3"])
+    df["y"] = df["x1"] + rng.standard_normal(50)
     res = OLS.from_formula(
         "y ~ x1 + x2 + x3", data=df, drop_cols=["Intercept", "x2"]
     ).fit()

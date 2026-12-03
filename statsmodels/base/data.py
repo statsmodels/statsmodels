@@ -140,16 +140,16 @@ class ModelData:
                 # from_formula removes the drop_cols terms, for example the
                 # intercept of PHReg and OrderedModel; remove them again
                 kept = set(columns)
-                dropped = [col for col in design_columns if col not in kept]
-                if [col for col in design_columns if col in kept] == list(columns):
-                    spec_cols = list(mgr.get_term_names(spec))
-                    for col in dropped:
-                        if mgr.engine == "formulaic" and col == "Intercept":
-                            col = "1"
-                        if col in spec_cols:
-                            spec_cols.remove(col)
-                    spec = spec.subset(spec_cols)
-                    design_columns = list(mgr.get_column_names(spec))
+                spec_cols = list(mgr.get_term_names(spec))
+                for col in design_columns:
+                    if col in kept:
+                        continue
+                    if mgr.engine == "formulaic" and col == "Intercept":
+                        col = "1"
+                    if col in spec_cols:
+                        spec_cols.remove(col)
+                spec = spec.subset(spec_cols)
+                design_columns = list(mgr.get_column_names(spec))
             if columns is not None and design_columns != list(columns):
                 raise ValueError(
                     f"The formula {d['formula']!r} gives the columns "
