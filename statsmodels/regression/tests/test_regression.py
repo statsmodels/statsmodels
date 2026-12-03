@@ -2647,6 +2647,25 @@ def test_ols_offset_missing_and_shape():
         OLS(endog[keep], exog[keep], offset=np.ones((keep.sum(), 2)))
 
 
+@pytest.mark.parametrize("refit", [False, True])
+def test_ols_offset_sqrt_lasso(refit):
+    # the square root lasso is fit on endog - offset
+    pytest.importorskip("cvxopt")
+    rng = np.random.default_rng(7)
+    nobs = 60
+    exog = rng.standard_normal((nobs, 4))
+    offset = 2.0 + rng.standard_normal(nobs)
+    endog = exog @ [1.0, -1.0, 0.0, 0.0] + offset + 0.3 * rng.standard_normal(nobs)
+    res = OLS(endog, exog, offset=offset).fit_regularized(
+        method="sqrt_lasso", alpha=10.0, refit=refit
+    )
+    res_ref = OLS(endog - offset, exog).fit_regularized(
+        method="sqrt_lasso", alpha=10.0, refit=refit
+    )
+    assert_allclose(res.params, res_ref.params, rtol=1e-8, atol=1e-10)
+    assert np.all(np.asarray(res.params)[:2] != 0)
+
+
 def test_ols_subclass_extra_kwargs():
     # OLS warns about keyword arguments it does not use, a subclass may use
     # them: they are stored as attributes of the model without a warning
