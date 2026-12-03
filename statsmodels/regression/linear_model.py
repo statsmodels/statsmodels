@@ -4435,18 +4435,24 @@ class RegressionResultsWrapper(wrap.ResultsWrapper):
         The results instance to wrap.
     """
 
+    # chisq, sresid, weights, bcov_unscaled and bcov_scaled are attributes of
+    # RLMResults, whose wrapper inherits these
     _attrs = {
         "chisq": "columns",
         "sresid": "rows",
         "weights": "rows",
         "wresid": "rows",
+        "resid_pearson": "rows",
         "bcov_unscaled": "cov",
         "bcov_scaled": "cov",
+        "cov_HC0": "cov",
+        "cov_HC1": "cov",
+        "cov_HC2": "cov",
+        "cov_HC3": "cov",
         "HC0_se": "columns",
         "HC1_se": "columns",
         "HC2_se": "columns",
         "HC3_se": "columns",
-        "norm_resid": "rows",
     }
 
     _wrap_attrs = wrap.union_dicts(base.LikelihoodResultsWrapper._attrs, _attrs)
@@ -4456,6 +4462,23 @@ class RegressionResultsWrapper(wrap.ResultsWrapper):
     _wrap_methods = wrap.union_dicts(
         base.LikelihoodResultsWrapper._wrap_methods, _methods
     )
+
+    def __init_subclass__(cls, **kwargs):
+        # The wrappers of many other results classes (discrete, GLM, RLM, ...)
+        # derive from this one. Their resid_pearson has other shapes (2-d for
+        # MNLogit), so it is wrapped only where their own _attrs ask for it.
+        super().__init_subclass__(**kwargs)
+        declared = any(
+            "resid_pearson" in klass.__dict__.get("_attrs", {})
+            for klass in cls.__mro__
+            if klass is not RegressionResultsWrapper
+        )
+        if not declared:
+            cls._wrap_attrs = {
+                key: how
+                for key, how in cls._wrap_attrs.items()
+                if key != "resid_pearson"
+            }
 
 
 wrap.populate_wrapper(RegressionResultsWrapper, RegressionResults)

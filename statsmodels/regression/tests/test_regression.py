@@ -1890,6 +1890,86 @@ def test_ridge_pandas():
     pd.testing.assert_series_equal(result_ridge.params, result_enet.params)
 
 
+@pytest.mark.parametrize("model_name", ["OLS", "WLS", "GLSAR"])
+@pytest.mark.parametrize("use_pandas", [True, False])
+def test_resid_pearson_cov_hc_wrapped(model_name, use_pandas):
+    # resid_pearson and cov_HC0-cov_HC3 were ndarrays for pandas models
+    rng = np.random.default_rng(20261203)
+    n = 40
+    index = pd.date_range("2000-01-01", periods=n, freq="D")
+    x = pd.DataFrame(
+        {"const": 1.0, "a": rng.standard_normal(n), "b": rng.standard_normal(n)},
+        index=index,
+    )
+    y = pd.Series(x @ [1.0, 0.5, -0.2] + rng.standard_normal(n), index=index)
+    w = rng.uniform(0.5, 2.0, n)
+    data = (y, x) if use_pandas else (y.to_numpy(), x.to_numpy())
+    if model_name == "OLS":
+        res = OLS(*data).fit()
+    elif model_name == "WLS":
+        res = WLS(*data, weights=w).fit()
+    else:
+        res = GLSAR(*data, rho=[0.4]).fit()
+    # by hand from the whitened data
+    if model_name == "OLS":
+        wx, wy = x.to_numpy(), y.to_numpy()
+    elif model_name == "WLS":
+        wx = np.sqrt(w)[:, None] * x.to_numpy()
+        wy = np.sqrt(w) * y.to_numpy()
+    else:
+        wx = x.to_numpy()[1:] - 0.4 * x.to_numpy()[:-1]
+        wy = y.to_numpy()[1:] - 0.4 * y.to_numpy()[:-1]
+    nobs, k = wx.shape
+    beta = np.linalg.lstsq(wx, wy, rcond=None)[0]
+    e = wy - wx @ beta
+    xpxi = np.linalg.inv(wx.T @ wx)
+    h = np.einsum("ij,jk,ik->i", wx, xpxi, wx)
+    scales = {
+        "cov_HC0": e**2,
+        "cov_HC1": e**2 * nobs / (nobs - k),
+        "cov_HC2": e**2 / (1 - h),
+        "cov_HC3": e**2 / (1 - h) ** 2,
+    }
+    resid_pearson = e / np.sqrt(e @ e / (nobs - k))
+    assert_allclose(np.asarray(res.resid_pearson), resid_pearson, rtol=1e-10)
+    for name, scale in scales.items():
+        expected = xpxi @ (wx.T * scale) @ wx @ xpxi
+        assert_allclose(np.asarray(getattr(res, name)), expected, rtol=1e-10)
+    if use_pandas:
+        # GLSAR drops the first observation
+        pd.testing.assert_index_equal(res.resid_pearson.index, index[n - nobs :])
+        for name in scales:
+            cov = getattr(res, name)
+            assert isinstance(cov, pd.DataFrame)
+            pd.testing.assert_index_equal(cov.index, x.columns)
+            pd.testing.assert_index_equal(cov.columns, x.columns)
+    else:
+        assert isinstance(res.resid_pearson, np.ndarray)
+        assert all(isinstance(getattr(res, name), np.ndarray) for name in scales)
+
+
+def test_resid_pearson_wrapping_not_inherited():
+    # The wrappers of other results classes derive from
+    # RegressionResultsWrapper. Their resid_pearson is wrapped only where they
+    # ask for it (GLM and binary models), not for count or multinomial models.
+    from statsmodels.discrete.discrete_model import (
+        BinaryResultsWrapper,
+        MultinomialResultsWrapper,
+        PoissonResultsWrapper,
+    )
+    from statsmodels.gam.generalized_additive_model import GLMGamResultsWrapper
+    from statsmodels.genmod.generalized_linear_model import GLMResultsWrapper
+    from statsmodels.regression.linear_model import RegressionResultsWrapper
+
+    assert RegressionResultsWrapper._wrap_attrs["resid_pearson"] == "rows"
+    for wrapper in (BinaryResultsWrapper, GLMResultsWrapper, GLMGamResultsWrapper):
+        assert wrapper._wrap_attrs["resid_pearson"] == "rows"
+    for wrapper in (MultinomialResultsWrapper, PoissonResultsWrapper):
+        assert "resid_pearson" not in wrapper._wrap_attrs
+        # the other new names are inherited; these results do not have them
+        assert wrapper._wrap_attrs["cov_HC0"] == "cov"
+
+
 @pytest.mark.parametrize("model_name", ["wls", "gls_1d", "gls_2d"])
 def test_regularized_ridge_weighted_closed_form(model_name):
     # For WLS and GLS the elastic net minimizes
