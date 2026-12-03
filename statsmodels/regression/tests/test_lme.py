@@ -3446,12 +3446,19 @@ def test_fit_settings_not_kept():
     fresh = _fit_options_model()
     cov_re = np.array([[1.2, 0.3], [0.3, 0.8]])
     params = MixedLMParams.from_components(np.zeros(2), cov_re=cov_re)
+    # a penalty on the fixed effects set on the model is not used by fit and
+    # is kept
+    fe_pen = penalties.L2()
+    model.fe_pen = fe_pen
     res_reml = model.fit()
     free = MixedLMParams.from_components(np.ones(2), cov_re=np.eye(2))
-    res_ml = model.fit(reml=False, cov_pen=penalties.PSD(0.7), free=free)
+    cov_pen = penalties.PSD(0.7)
+    res_ml = model.fit(reml=False, cov_pen=cov_pen, free=free)
     assert model.reml is True
     assert model.cov_pen is None
     assert model._freepat is None
+    assert model.fe_pen is fe_pen
+    model.fe_pen = None
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConvergenceWarning)
         fresh.fit(do_cg=False)
@@ -3468,6 +3475,14 @@ def test_fit_settings_not_kept():
     ll, _ = _dense_profile(model, None, cov_re_ml, empty, False)
     ll -= -0.7 * np.linalg.slogdet(cov_re_ml)[1]
     assert_allclose(res_ml.llf, ll, rtol=1e-10)
+
+    # the standard errors of the variances of results without the stored
+    # covariance (pickled by statsmodels 0.15) use the settings of the fit
+    bse_re = res_ml.bse_re
+    del res_ml._results._cov_vparams
+    assert_allclose(res_ml.bse_re, bse_re, rtol=1e-12)
+    res_reg = model.fit_regularized(alpha=1.0, reml=False, cov_pen=cov_pen)
+    assert res_reg.cov_pen is cov_pen
 
 
 @pytest.mark.parametrize("case", sorted(mixedlm_optimum_r_results.mixedlm_optimum))
