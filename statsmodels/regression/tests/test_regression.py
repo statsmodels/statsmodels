@@ -1807,6 +1807,48 @@ def test_use_t_in_cov_kwds(use_t):
     assert_allclose(res.pvalues, 2 * dist.sf(np.abs(tstat)), rtol=1e-10)
 
 
+@pytest.mark.parametrize(
+    "use_t, expected", [(1, True), (0, False), ("yes", True), ("", False), (1.0, True)]
+)
+@pytest.mark.parametrize("how", ["fit", "fit_cov", "cov_kwds", "robustcov"])
+def test_use_t_not_bool_warns(use_t, expected, how):
+    # non-bool use_t was stored as given; it warns now and raises in 0.17.0
+    from scipy.stats import norm
+
+    rng = np.random.default_rng(34)
+    x = add_constant(rng.standard_normal((40, 2)))
+    y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(40)
+    mod = OLS(y, x)
+    with pytest.warns(FutureWarning, match="raised in statsmodels 0.17.0"):
+        if how == "fit":
+            res = mod.fit(use_t=use_t)
+        elif how == "fit_cov":
+            res = mod.fit(cov_type="HC1", use_t=use_t)
+        elif how == "cov_kwds":
+            res = mod.fit(cov_type="HC1", cov_kwds={"use_t": use_t})
+        else:
+            res = mod.fit().get_robustcov_results("HC1", use_t=use_t)
+    assert res.use_t is expected
+    dist = student_t(res.df_resid) if expected else norm
+    tstat = res.params / res.bse
+    assert_allclose(res.pvalues, 2 * dist.sf(np.abs(tstat)), rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_t", [None, True, False, np.True_, np.array(False)])
+def test_use_t_bool_no_warning(use_t):
+    rng = np.random.default_rng(35)
+    x = add_constant(rng.standard_normal((40, 2)))
+    y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(40)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = OLS(y, x).fit(use_t=use_t)
+        res_hc = res.get_robustcov_results("HC1", use_t=use_t)
+    expected = True if use_t is None else bool(use_t)
+    assert res.use_t is expected
+    # None keeps the use_t of the results
+    assert res_hc.use_t is expected
+
+
 def test_fit_invalid_method_raises():
     rs = np.random.RandomState(89432)
     exog = add_constant(rs.normal(size=(50, 2)))

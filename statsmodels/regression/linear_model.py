@@ -63,6 +63,7 @@ from statsmodels.tools.validation import (
     bool_like,
     float_like,
     int_like,
+    is_bool_like,
     is_int_like,
     string_like,
 )
@@ -2381,6 +2382,19 @@ def _constant_endog(model):
     return bool(endog.size and np.max(endog) == np.min(endog))
 
 
+def _validate_use_t(use_t, stacklevel):
+    """None or a bool, with a FutureWarning for other values"""
+    if use_t is None or is_bool_like(use_t, strict=True):
+        return bool_like(use_t, "use_t", optional=True, strict=True)
+    warnings.warn(
+        f"use_t must be a bool or None, got {use_t!r}. It is converted with "
+        "bool() for now. A TypeError will be raised in statsmodels 0.17.0.",
+        FutureWarning,
+        stacklevel=stacklevel + 1,
+    )
+    return bool(use_t)
+
+
 class RegressionResults(base.LikelihoodModelResults):
     r"""
     This class summarizes the fit of a linear regression model.
@@ -2401,8 +2415,15 @@ class RegressionResults(base.LikelihoodModelResults):
         The covariance estimator used in the results.
     cov_kwds : dict
         Additional keywords used in the covariance specification.
-    use_t : bool
-        Flag indicating to use the Student's t in inference.
+    use_t : bool, optional
+        Flag indicating to use the Student's t in inference. If None, the
+        default, True for ``cov_type="nonrobust"`` and False otherwise.
+
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool or None, such as ``1`` or ``"yes"``,
+           emits a ``FutureWarning`` and is converted with ``bool``. It will
+           raise a ``TypeError`` in statsmodels 0.17.0.
     **kwargs
         Additional keyword arguments used to initialize the results.
 
@@ -2448,6 +2469,8 @@ class RegressionResults(base.LikelihoodModelResults):
     ):
         super().__init__(model, params, normalized_cov_params, scale)
 
+        # stacklevel 3: the caller of the model's fit
+        use_t = _validate_use_t(use_t, stacklevel=3)
         self._cache = {}
         # model need not be a RegressionModel: GLM._fit_irls and GLMGam._fit_pirls
         # wrap start_params in a RegressionResults when maxiter == 0, and
@@ -2473,7 +2496,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 # TODO: we want to get rid of 'use_t' in cov_kwds
                 use_t_2 = cov_kwds.pop("use_t")
                 if use_t is None:
-                    use_t = use_t_2
+                    use_t = _validate_use_t(use_t_2, stacklevel=3)
                 # TODO: warn or not?
             self.get_robustcov_results(
                 cov_type=cov_type, use_self=True, use_t=use_t, **cov_kwds
@@ -3334,6 +3357,12 @@ class RegressionResults(base.LikelihoodModelResults):
             kept. That is True for the default (nonrobust) fit and False
             for a fit with a robust ``cov_type``, unless ``use_t`` was
             passed to ``fit``.
+
+            .. deprecated:: 0.16.0
+
+               A value that is not a bool or None emits a ``FutureWarning``
+               and is converted with ``bool``. It will raise a
+               ``TypeError`` in statsmodels 0.17.0.
         **kwargs
             Required or optional arguments for robust covariance calculation.
             See Notes below.
@@ -3530,6 +3559,7 @@ class RegressionResults(base.LikelihoodModelResults):
         res.cov_type = cov_type
         # use_t might already be defined by the class, and already set
 
+        use_t = _validate_use_t(use_t, stacklevel=2)
         if use_t is None:
             use_t = self.use_t
         res.cov_kwds = {"use_t": use_t}  # store for information
@@ -4071,8 +4101,15 @@ class OLSResults(RegressionResults):
         The covariance estimator used in the results.
     cov_kwds : dict
         Additional keywords used in the covariance specification.
-    use_t : bool
-        Flag indicating to use the Student's t in inference.
+    use_t : bool, optional
+        Flag indicating to use the Student's t in inference. If None, the
+        default, True for ``cov_type="nonrobust"`` and False otherwise.
+
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool or None, such as ``1`` or ``"yes"``,
+           emits a ``FutureWarning`` and is converted with ``bool``. It will
+           raise a ``TypeError`` in statsmodels 0.17.0.
     **kwargs
         Additional keyword arguments used to initialize the results.
 
