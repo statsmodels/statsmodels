@@ -2439,6 +2439,20 @@ def test_summary_title():
     assert res.summary().tables[0].title == "OLS Regression Results"
 
 
+@pytest.mark.parametrize("case", ["no_constant", "collinear", "ill_conditioned"])
+def test_summary2_notes_no_space_runs(case):
+    # backslash continuations left runs of 16 spaces inside the notes
+    res = _summary_notes_case(case)
+    notes = res.summary2().extra_txt
+    assert notes[0] == "Notes:"
+    assert len(notes) == 3
+    for line in notes:
+        assert "  " not in line
+    # the same notes as summary, which wraps them over two lines
+    text = " ".join(res.summary().extra_txt.split())
+    assert " ".join(notes) == text
+
+
 @pytest.mark.parametrize("use_const", [True, False])
 def test_summary2_values(use_const):
     from scipy import stats

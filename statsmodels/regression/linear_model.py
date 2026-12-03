@@ -4019,8 +4019,8 @@ class RegressionResults(base.LikelihoodModelResults):
 
         if not self.k_constant:
             etext.append(
-                "R² is computed without centering (uncentered) since the \
-                model does not contain a constant."
+                "R² is computed without centering (uncentered) since the "
+                "model does not contain a constant."
             )
         etext.append(self.cov_kwds["description"])
         if self.model.exog.shape[0] < self.model.exog.shape[1]:
@@ -4030,16 +4030,16 @@ class RegressionResults(base.LikelihoodModelResults):
         # Warnings
         if eigvals[-1] < 1e-10:
             warn = (
-                f"The smallest eigenvalue is {eigvals[-1]:6.3g}. This might indicate that\
-                there are strong multicollinearity problems or that the design\
-                matrix is singular."
+                f"The smallest eigenvalue is {eigvals[-1]:6.3g}. This might "
+                "indicate that there are strong multicollinearity problems or "
+                "that the design matrix is singular."
             )
             etext.append(warn)
         elif condno > 1000:
             warn = (
-                f"The condition number is large, {condno:6.3g}. This might indicate\
-                that there are strong multicollinearity or other numerical\
-                problems."
+                f"The condition number is large, {condno:6.3g}. This might "
+                "indicate that there are strong multicollinearity or other "
+                "numerical problems."
             )
             etext.append(warn)
 
