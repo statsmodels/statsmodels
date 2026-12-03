@@ -2572,6 +2572,81 @@ def test_ols_offset_and_score_cache():
     assert mod._wexog_xprod is None
 
 
+@pytest.mark.parametrize("scalar_offset", [False, True])
+def test_ols_offset_fit_predict(scalar_offset):
+    # The model with an offset is endog = offset + exog @ params + error, as
+    # in GLM: every result equals that of the regression of endog - offset,
+    # with the offset added to the fitted values and in-sample predictions
+    rng = np.random.default_rng(5)
+    nobs = 40
+    exog = add_constant(rng.standard_normal(nobs))
+    offset = 1.5 if scalar_offset else rng.standard_normal(nobs)
+    endog = exog @ [0.7, 0.3] + offset + rng.standard_normal(nobs)
+    model = OLS(endog, exog, offset=offset)
+    res = model.fit()
+    res_ref = OLS(endog - offset, exog).fit()
+    offset_vec = np.broadcast_to(offset, (nobs,))
+    glm_params = np.linalg.lstsq(exog, endog - offset_vec, rcond=None)[0]
+
+    assert_allclose(res.params, glm_params, rtol=1e-12)
+    assert_allclose(res.bse, res_ref.bse, rtol=1e-12)
+    assert_allclose(res.resid, endog - offset_vec - exog @ glm_params, rtol=1e-12)
+    assert_allclose(res.fittedvalues, exog @ glm_params + offset_vec, rtol=1e-12)
+    assert_allclose(res.resid + res.fittedvalues, endog, rtol=1e-12)
+    assert_allclose(res.ssr, res_ref.ssr, rtol=1e-12)
+    for name in ("centered_tss", "uncentered_tss", "ess", "rsquared", "fvalue"):
+        assert_allclose(getattr(res, name), getattr(res_ref, name), rtol=1e-12)
+    # llf from loglike, score and Hessian agree with the fit
+    assert_allclose(res.llf, res_ref.llf, rtol=1e-12)
+    assert_allclose(model.loglike(res.params), res.llf, rtol=1e-12)
+    assert_allclose(model.score(res.params), np.zeros(2), atol=1e-8)
+    assert_allclose(
+        model.hessian(res.params), res_ref.model.hessian(res.params), rtol=1e-12
+    )
+
+    # predict adds the offset of the model only without exog
+    assert_allclose(model.predict(res.params), res.fittedvalues, rtol=1e-12)
+    assert_allclose(res.predict(), res.fittedvalues, rtol=1e-12)
+    exog_new = exog[:3] + 1
+    assert_allclose(model.predict(res.params, exog_new), exog_new @ glm_params,
+                    rtol=1e-12)
+    offset_new = np.array([1.0, -1.0, 2.0])
+    assert_allclose(model.predict(res.params, exog_new, offset=offset_new),
+                    exog_new @ glm_params + offset_new, rtol=1e-12)
+    pred = res.get_prediction()
+    assert_allclose(pred.predicted_mean, res.fittedvalues, rtol=1e-12)
+    assert_allclose(pred.se_obs, res_ref.get_prediction().se_obs, rtol=1e-12)
+    pred = res.get_prediction(exog_new, pred_kwds={"offset": offset_new})
+    assert_allclose(pred.predicted_mean, exog_new @ glm_params + offset_new,
+                    rtol=1e-12)
+
+    # ridge, scalar and vector penalty, and the elastic net
+    for alpha in (0.1, np.array([0.0, 0.2])):
+        res_ridge = model.fit_regularized(alpha=alpha, L1_wt=0)
+        ref_ridge = OLS(endog - offset, exog).fit_regularized(alpha=alpha, L1_wt=0)
+        assert_allclose(res_ridge.params, ref_ridge.params, rtol=1e-12)
+    # with alpha = 0 the elastic net is the least squares fit
+    res_enet = model.fit_regularized(alpha=0.0, L1_wt=0.5)
+    assert_allclose(res_enet.params, glm_params, rtol=1e-6)
+
+
+def test_ols_offset_missing_and_shape():
+    rng = np.random.default_rng(6)
+    nobs = 20
+    exog = add_constant(rng.standard_normal(nobs))
+    offset = rng.standard_normal(nobs)
+    endog = exog @ [0.7, 0.3] + offset + rng.standard_normal(nobs)
+    endog[4] = np.nan
+    res = OLS(endog, exog, offset=offset, missing="drop").fit()
+    keep = ~np.isnan(endog)
+    res_ref = OLS(endog[keep] - offset[keep], exog[keep]).fit()
+    assert_allclose(res.params, res_ref.params, rtol=1e-12)
+    assert_allclose(res.fittedvalues, res_ref.fittedvalues + offset[keep],
+                    rtol=1e-12)
+    with pytest.raises(ValueError, match="offset must be a scalar or 1-d"):
+        OLS(endog[keep], exog[keep], offset=np.ones((keep.sum(), 2)))
+
+
 def test_ols_subclass_extra_kwargs():
     # OLS warns about keyword arguments it does not use, a subclass may use
     # them: they are stored as attributes of the model without a warning

@@ -1415,6 +1415,19 @@ class OLS(WLS):
     Ordinary Least Squares
 
     {base._model_params_doc}
+    offset : float or array_like, optional
+        A scalar or a 1-d array with one value for each observation that is
+        added to the linear prediction, as in GLM: the model is
+        ``endog = offset + exog @ params + error``. The parameters are
+        estimated by regressing ``endog - offset`` on `exog`, and the fitted
+        values and the predictions without `exog` include the offset.
+
+        .. versionchanged:: 0.16.0
+
+           The offset is used by ``fit``, ``predict``, the fitted values and
+           residuals, and the ridge (``L1_wt=0``) and square-root lasso fits
+           of ``fit_regularized``. Before, only ``loglike``, ``score``,
+           ``hessian`` and the elastic net used it.
     {base._missing_param_doc + base._extra_param_doc}
 
     Attributes
@@ -1510,6 +1523,18 @@ class OLS(WLS):
         ``hessian``.
         """
         super().initialize()
+        if self.offset is not None:
+            offset = np.asarray(self.offset, dtype=float)
+            if offset.ndim == 0:
+                offset = np.full(np.shape(self.endog), offset)
+            if offset.shape != np.shape(self.endog):
+                raise ValueError(
+                    "offset must be a scalar or 1-d with one value for each "
+                    "observation"
+                )
+            self.offset = offset
+            # the regression is estimated on endog - offset, as in GLM
+            self.wendog = self.endog - offset
         # cached by _setup_score_hess
         self._wendog_xprod: float | None = None
         self._wexog_xprod: Float64Array | None = None
@@ -1569,6 +1594,38 @@ class OLS(WLS):
         """
         return x
 
+    def predict(self, params, exog=None, offset=None):
+        """
+        Return linear predicted values from a design matrix.
+
+        Parameters
+        ----------
+        params : array_like
+            Parameters of a linear model.
+        exog : array_like, optional
+            Design / exogenous data. Model exog is used if None.
+        offset : array_like, optional
+            Offset added to the linear prediction, a scalar or one value for
+            each row of `exog`. If None, the offset of the model is used if
+            `exog` is None and no offset is used if `exog` is given, as in
+            GLM.
+
+            .. versionadded:: 0.16.0
+
+        Returns
+        -------
+        ndarray
+            An array of fitted values, ``exog @ params + offset``.
+        """
+        if exog is None:
+            exog = self.exog
+            if offset is None:
+                offset = self.offset
+        fitted = np.dot(exog, params)
+        if offset is not None:
+            fitted = fitted + np.asarray(offset, dtype=float)
+        return fitted
+
     def score(self, params, scale=None):
         """
         Evaluate the score function at a given point.
@@ -1607,9 +1664,8 @@ class OLS(WLS):
             return -sdr / scale
 
     def _setup_score_hess(self):
+        # wendog is endog - offset if the model has an offset
         y = self.wendog
-        if self.offset is not None:
-            y = y - self.offset
         self._wendog_xprod = np.sum(y * y)
         self._wexog_xprod = np.dot(self.wexog.T, self.wexog)
         self._wexog_x_wendog = np.dot(self.wexog.T, y)
@@ -1767,7 +1823,7 @@ class OLS(WLS):
 
         h0 = cvxopt.matrix(0.0, (2 * p + 1, 1))
         h1 = cvxopt.matrix(0.0, (n + 1, 1))
-        h1[1:, 0] = cvxopt.matrix(self.endog, (n, 1))
+        h1[1:, 0] = cvxopt.matrix(self.wendog, (n, 1))
 
         G0 = cvxopt.spmatrix([], [], [], (2 * p + 1, 2 * p + 1))
         for i in range(1, 2 * p + 1):
@@ -1794,7 +1850,7 @@ class OLS(WLS):
             return params
 
         ii = np.flatnonzero(np.abs(params) > zero_tol)
-        rfr = OLS(self.endog, self.exog[:, ii]).fit()
+        rfr = OLS(self.wendog, self.exog[:, ii]).fit()
         params *= 0
         params[ii] = rfr.params
 
@@ -1820,7 +1876,8 @@ class OLS(WLS):
         """
         u, s, vt = np.linalg.svd(self.exog, 0)
         v = vt.T
-        q = np.dot(u.T, self.endog) * s
+        # wendog is endog - offset if the model has an offset
+        q = np.dot(u.T, self.wendog) * s
         s2 = s * s
         if np.isscalar(alpha):
             sd = s2 + alpha * self.nobs
@@ -2563,7 +2620,11 @@ class RegressionResults(base.LikelihoodModelResults):
     @cache_readonly
     def fittedvalues(self):
         """The predicted values for the original (unwhitened) design"""
-        return self.model.predict(self.params, self.model.exog)
+        fittedvalues = self.model.predict(self.params, self.model.exog)
+        if isinstance(self.model, OLS) and self.model.offset is not None:
+            # the fitted values include the offset, as OLS.predict does
+            fittedvalues = fittedvalues + self.model.offset
+        return fittedvalues
 
     @cache_readonly
     def wresid(self):
@@ -2575,7 +2636,10 @@ class RegressionResults(base.LikelihoodModelResults):
     @cache_readonly
     def resid(self):
         """The residuals of the model"""
-        return self.model.endog - self.model.predict(self.params, self.model.exog)
+        resid = self.model.endog - self.model.predict(self.params, self.model.exog)
+        if isinstance(self.model, OLS) and self.model.offset is not None:
+            resid = resid - self.model.offset
+        return resid
 
     # TODO: fix writable example
     @cache_writable()
@@ -2602,8 +2666,12 @@ class RegressionResults(base.LikelihoodModelResults):
         weights = model.weights
         sigma = model.sigma
         if weights is not None:
-            mean = np.average(model.endog, weights=weights)
-            return np.sum(weights * (model.endog - mean) ** 2)
+            endog = model.endog
+            if isinstance(model, OLS) and model.offset is not None:
+                # the total sum of squares of endog - offset
+                endog = endog - model.offset
+            mean = np.average(endog, weights=weights)
+            return np.sum(weights * (endog - mean) ** 2)
         elif sigma is not None:
             # Exactly matches WLS when sigma is diagonal
             iota = np.ones_like(model.endog)
