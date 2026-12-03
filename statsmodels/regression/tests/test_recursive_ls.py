@@ -544,19 +544,57 @@ def test_plot_cusum_bounds(alpha, close_figures):
     # that a standard Brownian motion crosses a (1 + 2t) for some 0 <= t <= 1
     # is 2 [1 - Phi(3a) + exp(-4a^2) Phi(a)], which is alpha for the right a.
     # The value for alpha = 0.1 was 0.950 instead of 0.850.
+    # The statistic of period t = d + 1, ..., T is plotted at the date of
+    # period t, and the bounds are drawn from the first statistic to the
+    # last, so they start at the value of the line at d + 1. Their value at d
+    # was drawn at the date of period d + 1.
     res = RecursiveLS(endog, exog).fit()
     fig = res.plot_cusum(alpha=alpha)
     lines = fig.axes[0].get_lines()
     assert lines[1].get_label() == f"{int(alpha * 100)}% significance"
     upper, lower = lines[1].get_ydata(), lines[2].get_ydata()
+    xdata = lines[0].get_xdata()
+    assert list(lines[1].get_xdata()) == [xdata[0], xdata[-1]]
     d = res.nobs_diffuse
     scale = np.sqrt(res.nobs - d)
-    a = upper[0] / scale
-    assert_allclose(upper[1], 3 * a * scale, rtol=1e-12)
+    a = upper[1] / (3 * scale)
+    # The slope of the line is 2 a / sqrt(T - d) per period
+    assert_allclose(upper[0], a * scale + 2 * a / scale, rtol=1e-12)
     assert_allclose(lower, -upper, rtol=1e-12)
     prob = 2 * (norm.sf(3 * a) + np.exp(-4 * a**2) * norm.cdf(a))
     # a is tabulated to three decimals
     assert_allclose(prob, alpha, rtol=5e-3)
+
+
+@pytest.mark.thread_unsafe(reason="uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("dates", [True, False])
+def test_plot_cusum_squares_lines(dates, close_figures):
+    # The statistic of period t = d + 1, ..., T has expected value
+    # (t - d) / (T - d), from 1 / (T - d) to 1, and the bounds are that line
+    # plus and minus the critical value. The reference line ended at
+    # (T - d - 1) / (T - d).
+    if dates:
+        res = RecursiveLS(endog, exog).fit()
+    else:
+        res = RecursiveLS(endog.values, exog.values).fit()
+    fig = res.plot_cusum_squares()
+    lines = fig.axes[0].get_lines()
+    stat, ref, upper, lower = lines
+    d = res.nobs_diffuse
+    t = np.arange(d + 1, res.nobs + 1)
+    assert_allclose(stat.get_ydata(), res.cusum_squares, rtol=1e-12)
+    expected = (t - d) / (res.nobs - d)
+    assert_allclose(ref.get_ydata(), expected, rtol=1e-12)
+    assert_allclose(ref.get_ydata()[-1], 1.0, rtol=1e-12)
+    assert list(ref.get_xdata()) == list(stat.get_xdata())
+    xdata = stat.get_xdata()
+    assert list(upper.get_xdata()) == [xdata[0], xdata[-1]]
+    upper, lower = upper.get_ydata(), lower.get_ydata()
+    crit = (upper - lower) / 2
+    assert crit[0] > 0
+    assert_allclose(crit[1], crit[0], rtol=1e-12)
+    assert_allclose((upper + lower) / 2, expected[[0, -1]], rtol=1e-12)
 
 
 def test_from_formula():

@@ -1015,7 +1015,16 @@ class RecursiveLSResults(MLEResults):
         :math:`(d, \pm a \sqrt{T - d})` and :math:`(T, \pm 3 a \sqrt{T - d})`
         where :math:`d` is the number of observations excluded from the
         statistic and :math:`a` is 1.143, 0.948 and 0.850 for alpha 0.01, 0.05
-        and 0.1.
+        and 0.1. The statistic of period :math:`t`, :math:`t = d + 1, \dots,
+        T`, is plotted at the date of that period, and the bounds are drawn
+        from the first statistic to the last.
+
+        .. versionchanged:: 0.16.0
+
+           The bounds are evaluated at the periods of the statistics. Their
+           values at period :math:`d` were drawn at the date of period
+           :math:`d + 1`, the first statistic, so that the bounds were too
+           narrow there.
 
         References
         ----------
@@ -1043,8 +1052,10 @@ class RecursiveLSResults(MLEResults):
         ax.plot(dates[d:], self.cusum, label="CUSUM")
         ax.hlines(0, dates[d], dates[-1], color="k", alpha=0.3)
 
-        # Plot significance bounds
-        lower_line, upper_line = self._cusum_significance_bounds(alpha)
+        # Plot significance bounds, from the first statistic, of period d + 1
+        # at dates[d], to the last
+        lower_line, upper_line = self._cusum_significance_bounds(
+            alpha, points=np.array([d + 1, self.nobs]))
         ax.plot([dates[d], dates[-1]], upper_line, "k--",
                 label=f"{int(alpha * 100):d}% significance")
         ax.plot([dates[d], dates[-1]], lower_line, "k--")
@@ -1121,6 +1132,18 @@ class RecursiveLSResults(MLEResults):
         Evidence of parameter instability may be found if the CUSUM of squares
         statistic moves out of the significance bounds.
 
+        The statistic of period :math:`t`, :math:`t = d + 1, \dots, T`, is
+        plotted at the date of that period with the reference line
+        :math:`(t - d) / (T - d)`, its expected value, which ends at 1, and
+        the bounds around it.
+
+        .. versionchanged:: 0.16.0
+
+           The reference line and the bounds are evaluated at the periods of
+           the statistics. They were shifted by one period, so that the
+           reference line ended at :math:`(T - d - 1) / (T - d)` instead of
+           1.
+
         Critical values used in creating the significance bounds are computed
         using the approximate formula of [1]_.
 
@@ -1150,13 +1173,15 @@ class RecursiveLSResults(MLEResults):
             dates = np.arange(self.nobs)
         d = max(self.nobs_diffuse, self.loglikelihood_burn)
 
-        # Plot cusum series and reference line
+        # Plot cusum series and reference line. The statistic of period t,
+        # t = d + 1, ..., T, is at dates[t - 1]
         ax.plot(dates[d:], self.cusum_squares, label="CUSUM of squares")
-        ref_line = (np.arange(d, self.nobs) - d) / (self.nobs - d)
+        ref_line = (np.arange(d + 1, self.nobs + 1) - d) / (self.nobs - d)
         ax.plot(dates[d:], ref_line, "k", alpha=0.3)
 
         # Plot significance bounds
-        lower_line, upper_line = self._cusum_squares_significance_bounds(alpha)
+        lower_line, upper_line = self._cusum_squares_significance_bounds(
+            alpha, points=np.array([d + 1, self.nobs]))
         ax.plot([dates[d], dates[-1]], upper_line, "k--",
                 label=f"{int(alpha * 100):d}% significance")
         ax.plot([dates[d], dates[-1]], lower_line, "k--")
