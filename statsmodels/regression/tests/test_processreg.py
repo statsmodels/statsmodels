@@ -528,8 +528,11 @@ def test_fit_unknown_kwargs_warn(kwargs, names):
     # Unknown keywords were silently ignored; they will raise in 0.17.0.
     # verbose and minim_opts are used and do not warn.
     mod = ProcessMLE(*_fit_data())
-    expected = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, verbose=False)
-    with pytest.warns(FutureWarning, match=f"keyword arguments {names}, ") as rec:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        expected = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, verbose=False)
+    match = f"keyword arguments {names}, which"
+    with pytest.warns(FutureWarning, match=match) as rec:
         res = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, **kwargs)
     assert len(rec) == 1
     assert rec[0].filename == __file__
