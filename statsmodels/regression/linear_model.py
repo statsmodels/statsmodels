@@ -3346,6 +3346,13 @@ class RegressionResults(base.LikelihoodModelResults):
             the parameters.  Inferential statistics like p-values and
             hypothesis tests will be based on this covariance matrix.
 
+            .. versionchanged:: 0.16.0
+
+               ``n_groups`` (the number of clusters, groups or time
+               periods, set when the degrees of freedom are adjusted) is
+               an attribute of the new results instance. Before, it was
+               set on the results instance this method was called on.
+
         Notes
         -----
         The following covariance types and required or optional arguments are
@@ -3605,7 +3612,7 @@ class RegressionResults(base.LikelihoodModelResults):
                     # need to find number of groups
                     # duplicate work
 
-                    self.n_groups = n_groups = len(np.unique(groups))
+                    res.n_groups = n_groups = len(np.unique(groups))
                 res.cov_params_default = sw.cov_cluster(
                     self, groups, use_correction=use_correction, crv_type=crv_type
                 )
@@ -3618,7 +3625,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
                     n_groups0 = len(np.unique(groups[:, 0]))
                     n_groups1 = len(np.unique(groups[:, 1]))
-                    self.n_groups = (n_groups0, n_groups1)
+                    res.n_groups = (n_groups0, n_groups1)
                     n_groups = min(n_groups0, n_groups1)  # use for adjust_df
                 # Note: sw.cov_cluster_2groups has 3 returns
 
@@ -3656,7 +3663,7 @@ class RegressionResults(base.LikelihoodModelResults):
             else:
                 raise ValueError("either time or groups needs to be given")
             groupidx = lzip([0] + tt, tt + [nobs_])
-            self.n_groups = n_groups = len(groupidx)
+            res.n_groups = n_groups = len(groupidx)
             res.cov_params_default = sw.cov_nw_panel(
                 self,
                 maxlags,
@@ -3683,7 +3690,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 # need to find number of groups
 
                 tt = np.nonzero(time[1:] < time[:-1])[0] + 1
-                self.n_groups = n_groups = len(tt) + 1
+                res.n_groups = n_groups = len(tt) + 1
             res.cov_params_default = sw.cov_nw_groupsum(
                 self,
                 maxlags,

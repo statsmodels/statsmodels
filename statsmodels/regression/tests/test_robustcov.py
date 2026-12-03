@@ -1078,6 +1078,43 @@ def test_hac_groupsum_no_df_correction(ols_panel):
 
 
 @pytest.mark.parametrize(
+    "cov_type, kind, n_groups",
+    [
+        ("cluster", "groups", 6),
+        ("cluster", "two-way", (6, 10)),
+        ("hac-panel", "groups", 6),
+        ("hac-panel", "time", 6),
+        ("hac-groupsum", "time", 6),
+    ],
+)
+def test_robustcov_n_groups_on_new_results(cov_type, kind, n_groups):
+    # n_groups was set on the results get_robustcov_results was called on
+    rng = np.random.default_rng(42)
+    nobs = 60
+    x = add_constant(rng.standard_normal((nobs, 2)))
+    y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(nobs)
+    # 6 panels of 10 periods, stacked by panel
+    groups = np.repeat(np.arange(6), 10)
+    time = np.tile(np.arange(10), 6)
+    kwds = {
+        "groups": {"groups": groups},
+        "two-way": {"groups": np.column_stack([groups, time])},
+        "time": {"time": time},
+    }[kind]
+    if cov_type != "cluster":
+        kwds["maxlags"] = 1
+    res = OLS(y, x).fit()
+    robust = res.get_robustcov_results(cov_type, **kwds)
+    assert robust.n_groups == n_groups
+    assert not hasattr(res, "n_groups")
+    # the inference df use the (smaller) number of groups
+    assert robust.df_resid_inference == np.min(n_groups) - 1
+    # through fit, the results are created with that covariance
+    res_fit = OLS(y, x).fit(cov_type=cov_type, cov_kwds=kwds)
+    assert res_fit.n_groups == n_groups
+
+
+@pytest.mark.parametrize(
     "cov_info",
     [
         ("nonrobust", {}),
