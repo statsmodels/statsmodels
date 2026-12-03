@@ -2229,6 +2229,28 @@ def test_condition_number():
     assert_allclose(res.condition_number, np.linalg.cond(x))
 
 
+@pytest.mark.parametrize("method", ["pinv", "qr"])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_eigenvals_fewer_obs_than_params(method, weighted):
+    # X'X of an n x k design with n < k has k - n zero eigenvalues; the thin
+    # SVD only gave the n nonzero ones, so condition_number was finite
+    rng = np.random.default_rng(20261203)
+    nobs, k = 6, 9
+    x = rng.standard_normal((nobs, k))
+    y = rng.standard_normal(nobs)
+    w = rng.uniform(0.5, 2.0, nobs) if weighted else np.ones(nobs)
+    with pytest.warns(SingularMatrixWarning):
+        res = WLS(y, x, weights=w).fit(method=method)
+    wx = np.sqrt(w)[:, None] * x
+    expected = np.sort(np.linalg.eigvalsh(wx.T @ wx))[::-1]
+    assert res.eigenvals.shape == (k,)
+    assert_allclose(res.eigenvals[:nobs], expected[:nobs], rtol=1e-10)
+    # the remaining ones are exactly zero; eigvalsh gives rounding noise
+    assert_equal(res.eigenvals[nobs:], np.zeros(k - nobs))
+    assert_allclose(expected[nobs:], 0, atol=1e-12 * expected[0])
+    assert res.condition_number == np.inf
+
+
 def test_condition_number_nonpositive_eigval():
     # GH 9653
     rs = np.random.RandomState(323218)
@@ -2290,6 +2312,7 @@ _SUMMARY_NOTES = {
     "no_constant": ["R² is computed without centering"],
     "rank_deficient": [
         "The input rank is higher than the number of observations.",
+        "The smallest eigenvalue is",
     ],
     "collinear": ["The smallest eigenvalue is"],
     "ill_conditioned": ["The condition number is large"],

@@ -2807,9 +2807,24 @@ class RegressionResults(base.LikelihoodModelResults):
     def eigenvals(self):
         """
         Return eigenvalues sorted in decreasing order.
+
+        The eigenvalues of the inner product of the whitened exogenous
+        variables, ``wexog.T @ wexog``. There is one for each parameter.
+
+        .. versionchanged:: 0.16.0
+
+           With fewer observations than parameters, the zero eigenvalues are
+           included, so that ``condition_number`` is inf. Before, only one
+           eigenvalue for each observation was returned.
         """
         if self._wexog_singular_values is not None:
             eigvals = self._wexog_singular_values**2
+            # the thin SVD of an n x k wexog has min(n, k) singular values;
+            # X'X has k eigenvalues, k - n of them zero when n < k
+            k_params = self.params.shape[0]
+            if eigvals.shape[0] < k_params:
+                n_zero = k_params - eigvals.shape[0]
+                eigvals = np.concatenate([eigvals, np.zeros(n_zero)])
         else:
             wx = self.model.wexog
             eigvals = np.linalg.eigvalsh(wx.T @ wx)
@@ -2824,6 +2839,12 @@ class RegressionResults(base.LikelihoodModelResults):
         exogenous variables. This value is the same as the square root of
         the ratio of the largest to smallest eigenvalue of the inner-product
         of the exogenous variables.
+
+        .. versionchanged:: 0.16.0
+
+           inf when there are fewer observations than parameters, see
+           ``eigenvals``. Before, the zero eigenvalues were left out and a
+           finite value was returned.
         """
         eigvals = self.eigenvals
         if eigvals[-1] > 0:
