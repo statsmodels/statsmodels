@@ -1235,6 +1235,51 @@ def test_free_fe_params_held_fixed(reml):
     assert table.loc["const"].tolist() == ["1.500", "0.000", "", "", "", ""]
 
 
+def test_free_fe_params_held_fixed_slope_vc():
+    # a random slope and a variance component, the constrained GLS estimates
+    # at the estimated variances with V built densely
+    rng = np.random.default_rng(3121)
+    n_groups, m = 25, 6
+    groups = np.repeat(np.arange(n_groups), m)
+    x = rng.standard_normal((150, 2))
+    exog = np.column_stack([np.ones(150), x])
+    exog_re = np.column_stack([np.ones(150), x[:, 0]])
+    sub = np.tile([0, 0, 0, 1, 1, 1], n_groups)
+    mats = [[np.eye(2)[sub[groups == g]] for g in range(n_groups)]]
+    exog_vc = VCSpec(["sub"], [[["s0", "s1"]] * n_groups], mats)
+    re = rng.standard_normal((n_groups, 2))[groups]
+    endog = exog @ [1.0, 0.5, -0.3] + (exog_re * re).sum(1)
+    endog += rng.standard_normal((n_groups, 2))[groups, sub] + rng.standard_normal(150)
+    model = MixedLM(endog, exog, groups, exog_re=exog_re, exog_vc=exog_vc)
+    free = MixedLMParams.from_components(
+        fe_params=np.array([1.0, 0.0, 1.0]), cov_re=np.ones((2, 2)), vcomp=np.ones(1)
+    )
+    start = MixedLMParams.from_components(
+        fe_params=np.array([0.0, 0.4, 0.0]), cov_re=np.eye(2), vcomp=np.ones(1)
+    )
+    res = model.fit(start_params=start, free=free, reml=False)
+    fe_params = res.fe_params
+    assert fe_params[1] == 0.4
+    cov_re, vcomp = res.cov_re_unscaled, res.params_object.vcomp
+    ll, scale = _dense_profile(model, fe_params, cov_re, vcomp, False)
+    assert_allclose(res.llf, ll, rtol=1e-12)
+    assert_allclose(res.scale, scale, rtol=1e-12)
+    xvx, xvy = np.zeros((3, 3)), np.zeros(3)
+    for group_ix in range(n_groups):
+        zg = model.exog_re_li[group_ix]
+        mat = model.exog_vc.mats[0][group_ix]
+        v = np.eye(m) + zg @ cov_re @ zg.T + vcomp[0] * mat @ mat.T
+        xg, yg = model.exog_li[group_ix], model.endog_li[group_ix]
+        xvx += xg.T @ np.linalg.solve(v, xg)
+        xvy += xg.T @ np.linalg.solve(v, yg - 0.4 * xg[:, 1])
+    ix = [0, 2]
+    expected = np.linalg.solve(xvx[np.ix_(ix, ix)], xvy[ix])
+    assert_allclose(fe_params[ix], expected, rtol=1e-8)
+    assert res.bse_fe[1] == 0
+    assert np.all(res.bse_fe[ix] > 0)
+    assert_allclose(res.aic, -2 * ll + 2 * 7, rtol=1e-12)
+
+
 def test_free_fe_params_all_held_fixed():
     # all fixed effects held fixed, only the variances are estimated
     model, free, start = _free_fe_model()

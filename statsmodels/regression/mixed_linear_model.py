@@ -3595,7 +3595,6 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         held = sdf[0 : self.k_fe, 1] == 0
         with np.errstate(divide="ignore", invalid="ignore"):
             sdf[0 : self.k_fe, 2] = sdf[0 : self.k_fe, 0] / sdf[0 : self.k_fe, 1]
-        sdf[np.flatnonzero(held), 2] = np.nan
 
         # p-values
         sdf[0 : self.k_fe, 3] = 2 * norm.cdf(-np.abs(sdf[0 : self.k_fe, 2]))
@@ -3604,7 +3603,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         qm = -norm.ppf(alpha / 2)
         sdf[0 : self.k_fe, 4] = sdf[0 : self.k_fe, 0] - qm * sdf[0 : self.k_fe, 1]
         sdf[0 : self.k_fe, 5] = sdf[0 : self.k_fe, 0] + qm * sdf[0 : self.k_fe, 1]
-        sdf[np.flatnonzero(held), 3:] = np.nan
+        sdf[np.flatnonzero(held), 2:] = np.nan
 
         # All random effects variances and covariances
         jj = self.k_fe
