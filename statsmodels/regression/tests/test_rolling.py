@@ -200,6 +200,53 @@ def test_conf_int_layout(pandas):
     assert_allclose(upper, expected[:, 1], rtol=1e-10)
 
 
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0", "HCCM"])
+@pytest.mark.parametrize("use_t", [True, False])
+def test_pandas_return_types(cov_type, use_t):
+    # pvalues, centered_tss, uncentered_tss and fvalue are pandas for pandas
+    # input, as params, bse and tvalues are, with the values of WLS on the
+    # window. They were ndarrays (fvalue only for HC0 and HCCM).
+    y, x, _ = gen_data(250, 3, True, pandas=True)
+    res = RollingOLS(y, x, window=100).fit(cov_type=cov_type, use_t=use_t)
+    res_np = RollingOLS(np.asarray(y), np.asarray(x), window=100).fit(
+        cov_type=cov_type, use_t=use_t
+    )
+    wls_cov_type = "HC0" if cov_type == "HCCM" else cov_type
+    i = 150
+    wls = WLS(get_sub(y, i + 1, 100), get_sub(x, i + 1, 100)).fit(
+        cov_type=wls_cov_type, use_t=use_t
+    )
+    pvalues = res.pvalues
+    assert isinstance(pvalues, pd.DataFrame)
+    pd.testing.assert_index_equal(pvalues.index, y.index)
+    pd.testing.assert_index_equal(pvalues.columns, x.columns)
+    assert isinstance(res_np.pvalues, np.ndarray)
+    assert_allclose(pvalues, res_np.pvalues, rtol=1e-12)
+    assert_allclose(pvalues.iloc[i], wls.pvalues, rtol=1e-8)
+    for attr in ("centered_tss", "uncentered_tss", "fvalue"):
+        value = getattr(res, attr)
+        assert isinstance(value, pd.Series), attr
+        pd.testing.assert_index_equal(value.index, y.index)
+        assert isinstance(getattr(res_np, attr), np.ndarray), attr
+        assert_allclose(value, getattr(res_np, attr), rtol=1e-12)
+        assert_allclose(value.iloc[i], getattr(wls, attr), rtol=1e-8)
+    assert np.all(np.isnan(res.fvalue.iloc[:99]))
+    assert isinstance(res.f_pvalue, pd.Series)
+    assert_allclose(res.f_pvalue.iloc[i], wls.f_pvalue, rtol=1e-8)
+
+
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+def test_pandas_fvalue_constant_only(cov_type):
+    # A model with only a constant has no slope to test: fvalue is nan in
+    # every window, and a Series for pandas input
+    y, x, _ = gen_data(50, 0, True, pandas=True)
+    res = RollingOLS(y, x, window=20).fit(cov_type=cov_type)
+    fvalue = res.fvalue
+    assert isinstance(fvalue, pd.Series)
+    pd.testing.assert_index_equal(fvalue.index, y.index)
+    assert np.all(np.isnan(fvalue))
+
+
 def test_raise(data):
     y, x, w = data
 

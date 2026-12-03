@@ -963,14 +963,33 @@ class RollingRegressionResults:
         return self._k_constant
 
     @cache_readonly
-    @Appender(get_cached_doc(RegressionResults.centered_tss))
     def centered_tss(self):
-        return self._centered_tss
+        """
+        The total (weighted) sum of squares centered about the mean
+
+        An ndarray, or a Series if the model was created using pandas
+        inputs.
+
+        .. versionchanged:: 0.16.0
+
+           A Series for pandas inputs. It was an ndarray.
+        """
+        return self._wrap(self._centered_tss)
 
     @cache_readonly
-    @Appender(get_cached_doc(RegressionResults.uncentered_tss))
     def uncentered_tss(self):
-        return self._uncentered_tss
+        """
+        Uncentered sum of squares
+
+        The sum of the squared values of the (whitened) endogenous response
+        variable. An ndarray, or a Series if the model was created using
+        pandas inputs.
+
+        .. versionchanged:: 0.16.0
+
+           A Series for pandas inputs. It was an ndarray.
+        """
+        return self._wrap(self._uncentered_tss)
 
     @cache_readonly
     @Appender(get_cached_doc(RegressionResults.rsquared))
@@ -1095,10 +1114,25 @@ class RollingRegressionResults:
             )
 
     @cache_readonly
-    @Appender(get_cached_doc(RegressionResults.fvalue))
     def fvalue(self):
+        """
+        F-statistic of the fully specified model
+
+        Calculated as the mean squared error of the model divided by the mean
+        squared error of the residuals if the nonrobust covariance is used.
+        Otherwise computed using a Wald-like quadratic form that tests whether
+        all coefficients (excluding the constant) are zero. An ndarray, or a
+        Series if the model was created using pandas inputs.
+
+        .. versionchanged:: 0.16.0
+
+           A Series for pandas inputs with every ``cov_type``. It was an
+           ndarray for "HC0" and "HCCM".
+        """
         if self._cov_type == "nonrobust":
-            return self.mse_model / self.mse_resid
+            return self._wrap(
+                np.asarray(self.mse_model) / np.asarray(self.mse_resid)
+            )
         else:
             nobs = self._params.shape[0]
             stat = np.full(nobs, np.nan)
@@ -1108,7 +1142,7 @@ class RollingRegressionResults:
             if self.k_constant:
                 locs.pop(self.model.const_idx)
             if not locs:
-                return stat
+                return self._wrap(stat)
             r = r[locs]
             vcv = self._cov_params
             rvcvr = r @ vcv @ r.T
@@ -1118,7 +1152,7 @@ class RollingRegressionResults:
                 denom = rp.shape[1]
                 inv_cov = np.linalg.inv(rvcvr[i])
                 stat[i] = np.squeeze(rp @ inv_cov @ rp.T) / denom
-            return stat
+            return self._wrap(stat)
 
     @cache_readonly
     @Appender(get_cached_doc(RegressionResults.bse))
@@ -1135,15 +1169,25 @@ class RollingRegressionResults:
             )
 
     @cache_readonly
-    @Appender(get_cached_doc(LikelihoodModelResults.pvalues))
     def pvalues(self):
-        if self.use_t:
-            df_resid = np.asarray(self.df_resid)[:, None]
-            with np.errstate(invalid="ignore"):
-                return stats.t.sf(np.abs(self.tvalues), df_resid) * 2
-        else:
-            with np.errstate(invalid="ignore"):
-                return stats.norm.sf(np.abs(self.tvalues)) * 2
+        """
+        The two-tailed p values for the t-stats of the params
+
+        An ndarray, or a DataFrame if the model was created using pandas
+        inputs.
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame for pandas inputs. It was an ndarray.
+        """
+        tvalues = np.abs(np.asarray(self.tvalues))
+        with np.errstate(invalid="ignore"):
+            if self.use_t:
+                df_resid = np.asarray(self.df_resid)[:, None]
+                pvalues = stats.t.sf(tvalues, df_resid) * 2
+            else:
+                pvalues = stats.norm.sf(tvalues) * 2
+        return self._wrap(pvalues)
 
     def _conf_int(self, alpha):
         bse = np.asarray(self.bse)
