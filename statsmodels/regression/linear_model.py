@@ -193,6 +193,27 @@ _fit_regularized_doc = r"""
 
         where n is the sample size and p is the number of predictors.
 
+        The function that the square root lasso minimizes is:
+
+        .. math::
+
+            \sqrt{RSS/n} + \sum_j alpha_j |params_j| / n
+
+        For WLS and GLS, the RSS is calculated using the whitened endog and
+        exog data and the n under the square root is replaced by the sum of
+        the weights (WLS) or of the inverse diagonal elements of ``sigma``
+        (GLS), as for the elastic net. Multiplying all weights by a constant
+        does not change the estimates, and WLS with unit weights is OLS.
+
+        .. versionchanged:: 0.16.0
+
+           For WLS and GLS, the square root lasso scales ``alpha`` by the
+           square root of the mean weight. Before, it used the scaling of
+           the elastic net, the mean weight itself, so the estimates changed
+           when all weights were multiplied by a constant. A vector ``alpha``
+           is the penalty weight of each coefficient. Before, it raised an
+           error.
+
         The square root lasso uses the following keyword arguments:
 
         zero_tol : float
@@ -1174,7 +1195,9 @@ class GLS(RegressionModel):
             else:
                 raise ValueError("sigma should be 1-dim or 2-dim")
 
-            alpha = alpha * np.sum(1 / var_obs) / len(self.endog)
+            scale = np.sum(1 / var_obs) / len(self.endog)
+            # the square root lasso objective scales with sqrt(RSS)
+            alpha = alpha * (np.sqrt(scale) if method == "sqrt_lasso" else scale)
 
         rslt = OLS(self.wendog, self.wexog).fit_regularized(
             method=method,
@@ -1389,7 +1412,9 @@ class WLS(RegressionModel):
             alpha = np.asarray(alpha)
         # Need to adjust since RSS/n in elastic net uses nominal n in
         # denominator
-        alpha = alpha * np.sum(self.weights) / len(self.weights)
+        scale = np.sum(self.weights) / len(self.weights)
+        # the square root lasso objective scales with sqrt(RSS)
+        alpha = alpha * (np.sqrt(scale) if method == "sqrt_lasso" else scale)
 
         rslt = OLS(self.wendog, self.wexog).fit_regularized(
             method=method,
@@ -1833,8 +1858,9 @@ class OLS(WLS):
         G1[1:, 1 : p + 1] = self.exog
         G1[1:, p + 1 :] = -self.exog
 
-        c = cvxopt.matrix(alpha / n, (2 * p + 1, 1))
-        c[0] = 1 / np.sqrt(n)
+        # cost vector (t, b+, b-) of the objective t / sqrt(n) + alpha'|b| / n
+        alpha = np.broadcast_to(np.asarray(alpha, dtype=float), (p,))
+        c = cvxopt.matrix(np.r_[1 / np.sqrt(n), alpha / n, alpha / n])
 
         from cvxopt import solvers
 

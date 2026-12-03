@@ -2233,6 +2233,88 @@ def test_sqrt_lasso_optimality(refit):
         assert np.all(np.abs(g[~active]) < 1)
 
 
+def _sqrt_lasso_data(seed):
+    rng = np.random.default_rng(seed)
+    nobs, k_vars = 100, 6
+    exog = rng.standard_normal((nobs, k_vars))
+    beta = np.array([2.0, -1.5, 1.0, 0.0, 0.0, 0.0])
+    endog = exog @ beta + 0.5 * rng.standard_normal(nobs)
+    return endog, exog, beta
+
+
+@pytest.mark.parametrize("model", ["wls", "gls_1d", "gls_2d"])
+def test_sqrt_lasso_weights_scale_invariant(model):
+    # The weighted square root lasso minimizes
+    # sqrt(sum(w r**2) / sum(w)) + alpha / n * |b|_1, so constant weights
+    # give the OLS fit whatever their value. alpha was scaled by mean(w), as
+    # for the elastic net, so a weight of 4 changed the fit.
+    pytest.importorskip("cvxopt")
+    endog, exog, _ = _sqrt_lasso_data(20261210)
+    nobs = endog.shape[0]
+    alpha = 20.0
+    res_ols = OLS(endog, exog).fit_regularized(method="sqrt_lasso", alpha=alpha)
+    if model == "wls":
+        mod = WLS(endog, exog, weights=4.0)
+    elif model == "gls_1d":
+        mod = GLS(endog, exog, sigma=np.full(nobs, 0.25))
+    else:
+        mod = GLS(endog, exog, sigma=0.25 * np.eye(nobs))
+    res = mod.fit_regularized(method="sqrt_lasso", alpha=alpha)
+    # atol: both fits stop at the conic solver's tolerance of about 1e-7
+    assert_allclose(res.params, res_ols.params, rtol=1e-5, atol=1e-6)
+
+
+def test_sqrt_lasso_wls_optimality():
+    # At the minimum of sqrt(sum(w r**2) / sum(w)) + alpha / n * |b|_1,
+    # g = n X'Wr / (alpha sqrt(sum(w)) ||W^(1/2) r||) is sign(b_j) for the
+    # nonzero coefficients and at most one in absolute value otherwise
+    pytest.importorskip("cvxopt")
+    endog, exog, beta = _sqrt_lasso_data(20261211)
+    nobs = endog.shape[0]
+    rng = np.random.default_rng(20261212)
+    weights = rng.uniform(0.5, 4.0, nobs)
+    alpha = 15.0
+    res = WLS(endog, exog, weights=weights).fit_regularized(
+        method="sqrt_lasso", alpha=alpha
+    )
+    params = np.asarray(res.params)
+    active = np.abs(params) > 1e-6
+    assert_equal(active, beta != 0)
+    resid = endog - exog @ params
+    g = nobs * exog.T @ (weights * resid)
+    g /= alpha * np.sqrt(weights.sum()) * np.sqrt(weights @ resid**2)
+    # atol: g is computed from parameters with the solver's tolerance
+    assert_allclose(g[active], np.sign(params[active]), atol=1e-4)
+    assert np.all(np.abs(g[~active]) < 1)
+
+
+def test_sqrt_lasso_vector_alpha():
+    # With a penalty weight alpha_j for each coefficient, the minimum of
+    # ||r|| / sqrt(n) + sum_j alpha_j |b_j| / n has
+    # h = sqrt(n) X'r / ||r|| equal to alpha_j sign(b_j) for the nonzero
+    # coefficients and at most alpha_j in absolute value for the others. A
+    # coefficient with alpha_j = 0 is not penalized. A vector alpha raised.
+    pytest.importorskip("cvxopt")
+    endog, exog, beta = _sqrt_lasso_data(20261213)
+    nobs = endog.shape[0]
+    alpha = np.array([0.0, 20.0, 20.0, 20.0, 20.0, 1000.0])
+    res = OLS(endog, exog).fit_regularized(method="sqrt_lasso", alpha=alpha)
+    params = np.asarray(res.params)
+    active = np.abs(params) > 1e-6
+    assert_equal(active, beta != 0)
+    resid = endog - exog @ params
+    h = np.sqrt(nobs) * exog.T @ resid / np.linalg.norm(resid)
+    # atol: h is computed from parameters with the solver's tolerance
+    assert_allclose(h[active], alpha[active] * np.sign(params[active]), atol=1e-3)
+    assert np.all(np.abs(h[~active]) < alpha[~active])
+    # a scalar alpha is the vector with equal elements
+    res_scalar = OLS(endog, exog).fit_regularized(method="sqrt_lasso", alpha=20.0)
+    res_vector = OLS(endog, exog).fit_regularized(
+        method="sqrt_lasso", alpha=np.full(6, 20.0)
+    )
+    assert_allclose(res_vector.params, res_scalar.params, rtol=1e-8, atol=1e-10)
+
+
 @pytest.mark.skipif(has_cvxopt, reason="checks the error raised without cvxopt")
 def test_sqrt_lasso_requires_cvxopt():
     rng = np.random.default_rng(20261129)
