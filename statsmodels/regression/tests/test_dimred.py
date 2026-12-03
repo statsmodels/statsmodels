@@ -9,7 +9,7 @@ import pytest
 
 from statsmodels.regression.dimred import CORE, PHD, SAVE, SlicedInverseReg
 from statsmodels.tools.numdiff import approx_fprime
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, MissingDataError
 
 
 def test_poisson():
@@ -107,6 +107,57 @@ def test_input_forms(model, form):
         assert list(res.params.index) == names
     else:
         assert isinstance(res.params, np.ndarray)
+
+
+@pytest.mark.parametrize("where", ["endog", "exog"])
+@pytest.mark.parametrize("model", ["SIR", "PHD", "SAVE"])
+def test_missing_values_raise(model, where):
+    # With the default missing="none", nan in endog was used: SIR gave
+    # params and eigenvalues without an error. missing="drop" gives the
+    # estimates of the data without the rows that contain them.
+    y, xmat = _single_index_data()
+    y, xmat = y.copy(), xmat.copy()
+    if where == "endog":
+        y[[3, 50]] = np.nan
+    else:
+        xmat[3, 1] = np.nan
+        xmat[50, 0] = np.nan
+    cls = {"SIR": SlicedInverseReg, "PHD": PHD, "SAVE": SAVE}[model]
+    # nan in exog already raised in the base model
+    match = 'missing="drop"' if where == "endog" else "exog contains inf or nans"
+    with pytest.raises(MissingDataError, match=match):
+        cls(y, xmat)
+    with pytest.raises(MissingDataError, match=match):
+        cls(y, xmat, missing="none")
+    keep = np.ones(y.shape[0], dtype=bool)
+    keep[[3, 50]] = False
+    res = cls(y, xmat, missing="drop").fit()
+    expected = cls(y[keep], xmat[keep]).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.eigs, expected.eigs, rtol=1e-12)
+
+
+@pytest.mark.parametrize("where", ["endog", "exog"])
+def test_covreduce_missing_values_raise(where):
+    endog, exog = _core_data()
+    endog = endog.astype(float)
+    if where == "endog":
+        endog[10] = np.nan
+    else:
+        exog[10, 2] = np.nan
+    match = "endog contains missing" if where == "endog" else "exog contains inf"
+    with pytest.raises(MissingDataError, match=match):
+        CORE(endog, exog, 2)
+
+
+def test_covreduce_string_groups():
+    # The group labels of CORE can be strings: the check for missing values
+    # must not fail on them
+    endog, exog = _core_data()
+    labels = np.array(["a", "b", "c"])[endog]
+    res = CORE(labels, exog, 2).fit()
+    expected = CORE(endog, exog, 2).fit()
+    assert_allclose(res.llf, expected.llf, rtol=1e-10)
 
 
 def test_sir_fit_extra_keywords_warn():
