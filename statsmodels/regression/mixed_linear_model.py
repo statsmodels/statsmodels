@@ -149,6 +149,7 @@ the Newton-Raphson algorithm cannot be used for model fitting.
 from statsmodels.compat.pandas import deprecate_kwarg
 from statsmodels.compat.scipy import diags_array
 
+import contextlib
 from io import StringIO
 import tokenize
 import warnings
@@ -1426,7 +1427,8 @@ class MixedLM(base.LikelihoodModel):
             if np.abs(fe_params_s - fe_params).max() < ptol:
                 break
 
-        return self._penalized_results(mdf, fe_params, True, ceps)
+        with self._fit_state(mdf.reml, mdf.cov_pen, mdf.freepat):
+            return self._penalized_results(mdf, fe_params, True, ceps)
 
     def _penalized_fe_params(self, fe_pen, mdf):
         """
@@ -1534,7 +1536,7 @@ class MixedLM(base.LikelihoodModel):
         results.cov_re_unscaled = mdf.cov_re_unscaled
         results.method = mdf.method
         results.converged = converged
-        results.cov_pen = self.cov_pen
+        results.cov_pen = mdf.cov_pen
         results.k_fe = self.k_fe
         results.k_re = self.k_re
         results.k_re2 = self.k_re2
@@ -2633,6 +2635,16 @@ class MixedLM(base.LikelihoodModel):
         reml : bool, optional
             If true, fit according to the REML likelihood, else
             fit the standard likelihood using ML.
+
+            .. versionchanged:: 0.16.0
+
+               `reml`, `cov_pen` and `free` are used by `loglike`, `score`
+               and `hessian` of the model only during the fit, and `llf`
+               of the results uses the ones of its fit.  They were kept on
+               the model, so that later calls of these methods, and `llf`
+               of the results of an earlier fit, used the ones of the last
+               fit.  Use `llf` of the results for the log-likelihood of a
+               fit.
         niter_sa : int, optional
             Currently this argument is ignored and has no effect
             on the results.  A value greater than 0 gives a
@@ -2751,13 +2763,61 @@ class MixedLM(base.LikelihoodModel):
                 **fit_kwargs,
             )._results
             fe_params, converged = self._penalized_fe_params(fe_pen, mdf)
-            return self._penalized_results(mdf, fe_params, mdf.converged and converged)
+            with self._fit_state(mdf.reml, mdf.cov_pen, mdf.freepat):
+                return self._penalized_results(
+                    mdf, fe_params, mdf.converged and converged
+                )
 
+        # loglike, score and hessian use the settings of the fit only during
+        # the fit
+        with self._fit_state(reml, cov_pen, free):
+            return self._fit(
+                start_params,
+                reml,
+                niter_sa,
+                do_cg,
+                cov_pen,
+                free,
+                full_output,
+                method,
+                **fit_kwargs,
+            )
+
+    @contextlib.contextmanager
+    def _fit_state(self, reml, cov_pen, free):
+        """
+        Set the settings of a fit that loglike, score and hessian use
+
+        The settings before are restored afterwards, so that the settings of
+        a fit are not used by later calls.
+        """
+        names = ("reml", "cov_pen", "fe_pen", "_freepat")
+        before = [getattr(self, name, None) for name in names]
         self.reml = reml
         self.cov_pen = cov_pen
-        self.fe_pen = fe_pen
-        self._cov_sing = 0
+        # fit penalizes the fixed effects after the fit of the variances
+        self.fe_pen = None
         self._freepat = free
+        try:
+            yield
+        finally:
+            for name, value in zip(names, before, strict=True):
+                setattr(self, name, value)
+
+    def _fit(
+        self,
+        start_params,
+        reml,
+        niter_sa,
+        do_cg,
+        cov_pen,
+        free,
+        full_output,
+        method,
+        **fit_kwargs,
+    ):
+        """The fit without a penalty on the fixed effects, see `fit`"""
+        self._cov_sing = 0
 
         if full_output:
             hist = []
@@ -3282,7 +3342,8 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         k_vparams = len(self.params) - k_fe
         if model.exog is None:
             return np.full((k_vparams, k_vparams), np.nan)
-        _, _, scale_grad = model._hessian(self.params_object)
+        with model._fit_state(self.reml, self.cov_pen, self.freepat):
+            _, _, scale_grad = model._hessian(self.params_object)
         pcov = self.normalized_cov_params * self.scale
         return model._cov_vparams(pcov, self.params[k_fe:], self.scale, scale_grad)
 
@@ -3646,7 +3707,9 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         """
         if self._llf_fe_fixed is not None:
             return self._llf_fe_fixed
-        return self.model.loglike(self.params_object, profile_fe=False)
+        # The settings of the fit, which are not kept on the model
+        with self.model._fit_state(self.reml, self.cov_pen, self.freepat):
+            return self.model.loglike(self.params_object, profile_fe=False)
 
     def _df_llf(self):
         """

@@ -465,7 +465,7 @@ class TestMixedLM:
         assert_allclose(result.cov_re, 39.82097, rtol=1e-5)
 
         # logLik(rm)
-        assert_allclose(model.loglike(result.params_object), -2402.932, rtol=1e-5)
+        assert_allclose(result.llf, -2402.932, rtol=1e-5)
 
     def test_dietox_slopes(self):
         # dietox data from geepack using random intercepts
@@ -533,7 +533,7 @@ class TestMixedLM:
         )
 
         # logLik(r)
-        assert_allclose(model.loglike(result.params_object), -2215.753, rtol=1e-5)
+        assert_allclose(result.llf, -2215.753, rtol=1e-5)
 
     def test_pastes_vcomp(self):
         # pastes data from lme4
@@ -2915,11 +2915,12 @@ def _dense_profile(model, fe_params, cov_re, vcomp, reml):
 
 
 def _prepare(model, reml):
-    # fit without optimization to set the attributes that loglike uses, the
-    # starting values are not a maximum
+    # fit without optimization, the starting values are not a maximum, and
+    # set the likelihood that loglike uses, which fit does not keep
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConvergenceWarning)
         model.fit(do_cg=False, reml=reml)
+    model.reml = reml
 
 
 def _singular_model(with_vc, use_sqrt=True):
@@ -3420,8 +3421,9 @@ def test_loglike_score_penalized(profile_fe, use_sqrt):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConvergenceWarning)
         model.fit(do_cg=False, cov_pen=cov_pen)
-    # fit with fe_pen penalizes the fixed effects after an unpenalized fit,
-    # the penalty in loglike is used if it is set on the model
+    # fit does not keep the penalties on the model, loglike uses the ones
+    # that are set on the model
+    model.cov_pen = cov_pen
     model.fe_pen = fe_pen
     ll = model.loglike(params, profile_fe=profile_fe)
     pen = -0.7 * np.linalg.slogdet(cov_re)[1]
@@ -3434,6 +3436,38 @@ def test_loglike_score_penalized(profile_fe, use_sqrt):
     numeric_score = nd.approx_fprime(params_vec, loglike, centered=True)
     score = model.score(params, profile_fe=profile_fe)
     assert_allclose(-score, numeric_score, rtol=1e-6, atol=1e-6)
+
+
+def test_fit_settings_not_kept():
+    # fit left reml, cov_pen and free on the model, so that later loglike,
+    # score and hessian calls, and llf of the results of an earlier fit,
+    # used the settings of the last fit
+    model = _fit_options_model()
+    fresh = _fit_options_model()
+    cov_re = np.array([[1.2, 0.3], [0.3, 0.8]])
+    params = MixedLMParams.from_components(np.zeros(2), cov_re=cov_re)
+    res_reml = model.fit()
+    free = MixedLMParams.from_components(np.ones(2), cov_re=np.eye(2))
+    res_ml = model.fit(reml=False, cov_pen=penalties.PSD(0.7), free=free)
+    assert model.reml is True
+    assert model.cov_pen is None
+    assert model._freepat is None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        fresh.fit(do_cg=False)
+    assert_allclose(model.loglike(params), fresh.loglike(params), rtol=1e-13)
+    assert_allclose(model.score(params), fresh.score(params), rtol=1e-13)
+    assert_allclose(model.hessian(params)[0], fresh.hessian(params)[0], rtol=1e-13)
+
+    # llf of each fit with its own settings
+    empty = np.empty(0)
+    ll, _ = _dense_profile(model, None, res_reml.cov_re_unscaled, empty, True)
+    assert_allclose(res_reml.llf, ll, rtol=1e-10)
+    cov_re_ml = res_ml.cov_re_unscaled
+    assert cov_re_ml[0, 1] == 0
+    ll, _ = _dense_profile(model, None, cov_re_ml, empty, False)
+    ll -= -0.7 * np.linalg.slogdet(cov_re_ml)[1]
+    assert_allclose(res_ml.llf, ll, rtol=1e-10)
 
 
 @pytest.mark.parametrize("case", sorted(mixedlm_optimum_r_results.mixedlm_optimum))
