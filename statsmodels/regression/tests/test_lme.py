@@ -807,6 +807,49 @@ def test_fit_regularized_variance_units(with_vc, use_sqrt):
     assert_allclose(res1.scale, scale, rtol=1e-12)
 
 
+@pytest.mark.parametrize("reml", [True, False])
+def test_fit_regularized_results_attributes(reml):
+    # The results of fit_regularized had no reml, freepat, use_sqrt or hist,
+    # so aic and bic raised AttributeError 'reml' and profile_re raised
+    # AttributeError 'freepat'.
+    rng = np.random.default_rng(1418)
+    groups = np.repeat(np.arange(30), 6)
+    exog = rng.standard_normal((180, 3))
+    endog = 2 + exog @ [1.0, 0.0, 0.05] + 3 * np.repeat(rng.standard_normal(30), 6)
+    endog += 3 * rng.standard_normal(180)
+    exog = np.column_stack([np.ones(180), exog])
+    model = MixedLM(endog, exog, groups, use_sqrt=False)
+    res = model.fit(reml=reml, full_output=True)
+    res1 = model.fit_regularized(alpha=20.0, reml=reml, full_output=True)
+    assert res1.reml is reml
+    assert res1.use_sqrt is False
+    assert res1.freepat is None
+    assert len(res1.hist) == 1
+    assert_allclose(res1.hist[0]["fopt"], res.hist[0]["fopt"], rtol=1e-12)
+
+    fe_params = res1.fe_params
+    n_zero = np.sum(fe_params == 0)
+    assert n_zero == 3
+    ll, _ = _dense_profile(model, fe_params, res.cov_re_unscaled, np.empty(0), reml)
+    assert_allclose(res1.llf, ll, rtol=1e-12)
+    if reml:
+        assert np.isnan(res1.aic)
+        assert np.isnan(res1.bic)
+    else:
+        # the nonzero fixed effect, the variance of the random intercept and
+        # the scale
+        assert_allclose(res1.aic, -2 * ll + 2 * 3, rtol=1e-12)
+        assert_allclose(res1.bic, -2 * ll + np.log(180) * 3, rtol=1e-12)
+
+    # profile_re profiles the unpenalized likelihood: its maximum, at the
+    # variance of the unpenalized fit, is the log-likelihood of fit, not the
+    # one at the penalized fixed effects
+    likev = res1.profile_re(0, "re", num_low=1, dist_low=1, num_high=1, dist_high=1)
+    assert_allclose(likev[1, 1], res.llf, rtol=1e-10)
+    assert res.llf - res1.llf > 10
+    assert np.all(likev[[0, 2], 1] < likev[1, 1])
+
+
 # ------------------------------------------------------------------
 
 

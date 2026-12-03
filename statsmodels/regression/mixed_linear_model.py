@@ -1448,6 +1448,13 @@ class MixedLM(base.LikelihoodModel):
         results.k_re = self.k_re
         results.k_re2 = self.k_re2
         results.k_vc = self.k_vc
+        # The attributes of the unpenalized fit that gave the variances
+        results.hist = mdf.hist
+        results.reml = mdf.reml
+        results.use_sqrt = mdf.use_sqrt
+        results.freepat = mdf.freepat
+        # The fixed effects set to zero are not counted in aic and bic
+        results._fe_nonzero = np.abs(fe_params) > ceps
 
         return MixedLMResultsWrapper(results)
 
@@ -2935,6 +2942,8 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         super().__init__(model, params, normalized_cov_params=cov_params)
         self.nobs = self.model.nobs
         self.df_resid = self.nobs - np.linalg.matrix_rank(self.model.exog)
+        # The fixed effects that are counted in aic and bic, all if None
+        self._fe_nonzero = None
 
     @cache_readonly
     def fittedvalues(self):
@@ -3371,27 +3380,64 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         """
         return self.model.loglike(self.params_object, profile_fe=False)
 
+    def _df_llf(self):
+        """
+        The number of estimated parameters, including the scale
+
+        Parameters held fixed by `freepat` are not counted, and neither are
+        the fixed effects that `fit_regularized` with the L1 penalty set to
+        zero.
+        """
+        if self.freepat is not None:
+            pat = self.freepat.get_packed(use_sqrt=False, has_fe=True)
+        else:
+            pat = np.ones(self.params.size)
+        if self._fe_nonzero is not None:
+            pat = pat.copy()
+            pat[: self.k_fe] *= self._fe_nonzero
+        return pat.sum() + 1
+
     @cache_readonly
     def aic(self):
-        """Akaike information criterion"""
+        """
+        Akaike information criterion
+
+        NaN if the model was fit by REML.
+
+        Notes
+        -----
+        The number of parameters counts the scale and the parameters that
+        were estimated. Parameters held fixed by `free` are not counted.
+        For the results of `MixedLM.fit_regularized` with the L1 penalty,
+        only the nonzero fixed effects are counted.
+
+        .. versionchanged:: 0.16.0
+
+           Available for the results of `MixedLM.fit_regularized`, where it
+           raised an AttributeError.
+        """
         if self.reml:
             return np.nan
-        if self.freepat is not None:
-            df = self.freepat.get_packed(use_sqrt=False, has_fe=True).sum() + 1
-        else:
-            df = self.params.size + 1
-        return -2 * (self.llf - df)
+        return -2 * (self.llf - self._df_llf())
 
     @cache_readonly
     def bic(self):
-        """Bayesian information criterion"""
+        """
+        Bayesian information criterion
+
+        NaN if the model was fit by REML. The parameters are counted as in
+        `aic`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Available for the results of `MixedLM.fit_regularized`, where it
+           raised an AttributeError.
+        """
         if self.reml:
             return np.nan
-        if self.freepat is not None:
-            df = self.freepat.get_packed(use_sqrt=False, has_fe=True).sum() + 1
-        else:
-            df = self.params.size + 1
-        return -2 * self.llf + np.log(self.nobs) * df
+        return -2 * self.llf + np.log(self.nobs) * self._df_llf()
 
     def profile_re(
         self,
@@ -3445,6 +3491,16 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         -----
         Only variance parameters can be profiled.
 
+        The fixed effects are not penalized in the profile likelihood. For
+        the results of `MixedLM.fit_regularized`, this is the profile of the
+        unpenalized likelihood: at each value of the parameter of interest,
+        the model is refit by `MixedLM.fit` without a penalty on the fixed
+        effects, starting from the variances of the unpenalized fit.
+
+        .. versionchanged:: 0.16.0
+
+           Available for the results of `MixedLM.fit_regularized`, where it
+           raised an AttributeError.
         """
         vtype = string_like(vtype, "vtype", options=("re", "vc"), lower=False)
         pmodel = self.model
