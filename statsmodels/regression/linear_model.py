@@ -56,7 +56,6 @@ from statsmodels.tools.sm_exceptions import (
     InvalidTestWarning,
     MissingDataError,
     SingularMatrixWarning,
-    ValueWarning,
 )
 from statsmodels.tools.tools import pinv_extended
 from statsmodels.tools.validation import (
@@ -1406,11 +1405,12 @@ class OLS(WLS):
 
     .. versionchanged:: 0.16.0
 
-       ``weights`` passed as a keyword argument are ignored, as the warning
-       says. Before, they were stored as the ``weights`` of the model and
-       used by the results in ``centered_tss``, ``ess``, ``rsquared``,
-       ``rsquared_adj`` and the F statistic, and observations with a
-       missing weight were dropped with ``missing="drop"``.
+       ``weights`` passed as a keyword argument raise a ``ValueError``; use
+       ``WLS`` for weighted least squares. Before, they raised a
+       ``ValueWarning`` (since 0.13.0), were stored as the ``weights`` of the
+       model and used by the results in ``centered_tss``, ``ess``,
+       ``rsquared``, ``rsquared_adj`` and the F statistic, and observations
+       with a missing weight were dropped with ``missing="drop"``.
 
     Examples
     --------
@@ -1454,16 +1454,13 @@ class OLS(WLS):
 
     def __init__(self, endog, exog=None, missing="none", hasconst=None, **kwargs):
         if "weights" in kwargs:
-            msg = (
-                "Weights are not supported in OLS and will be ignored. "
-                "An exception will be raised in the next version."
+            raise ValueError(
+                "Weights are not supported in OLS. Use WLS for weighted least "
+                "squares."
             )
-            warnings.warn(msg, ValueWarning, stacklevel=2)
-            # Passed on to WLS, the weights would be stored in the model and
-            # used by the results, for example in centered_tss and rsquared
-            kwargs.pop("weights")
         self.offset: Float64Array | None = None  # set by _handle_data if passed
         super().__init__(endog, exog, missing=missing, hasconst=hasconst, **kwargs)
+        # OLS has no weights argument; WLS.__init__ adds unit weights
         if "weights" in self._init_keys:
             self._init_keys.remove("weights")
 
