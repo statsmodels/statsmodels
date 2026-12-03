@@ -1815,6 +1815,52 @@ def test_fit_invalid_method_raises():
         OLS(endog, exog).fit(method="not-a-method")
 
 
+@pytest.mark.parametrize("model_class", [OLS, WLS, GLS, GLSAR])
+def test_fit_unknown_kwargs_future_warning(model_class):
+    # GH#8758: unknown keywords were ignored (OLS) or stored as attributes
+    # of the results (WLS, GLS, GLSAR) without a warning
+    rng = np.random.default_rng(20261206)
+    exog = add_constant(rng.standard_normal((30, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(30)
+    model = model_class(endog, exog)
+    res_ref = model.fit(cov_type="HC1", use_t=False, method="qr", cov_kwds=None)
+    msg = "Unknown keyword arguments passed to fit are deprecated"
+    with pytest.warns(FutureWarning, match=msg) as record:
+        res = model.fit(cov_type="HC1", use_t=False, method="qr", extra=1, abc=2)
+    assert len(record) == 1
+    assert "0.17.0: 'abc', 'extra'." in str(record[0].message)
+    assert_allclose(res.params, res_ref.params, rtol=1e-12)
+    assert_allclose(res.bse, res_ref.bse, rtol=1e-12)
+
+
+def test_glsar_iterative_fit_history_no_warning():
+    # GLSAR.iterative_fit passes history to fit internally
+    rng = np.random.default_rng(20261207)
+    exog = add_constant(rng.standard_normal(40))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(40)
+    model = GLSAR(endog, exog, rho=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = model.iterative_fit(maxiter=4)
+    assert len(res.history["rho"]) == len(res.history["params"])
+    assert_allclose(res.history["params"][-1], res.params, rtol=1e-12)
+    # the unknown keywords of iterative_fit are those of fit
+    with pytest.warns(FutureWarning, match="0.17.0: 'extra'"):
+        GLSAR(endog, exog, rho=1).iterative_fit(maxiter=2, extra=1)
+
+
+def test_elastic_net_refit_none_selected_no_warning():
+    # the refit with no selected variable called OLS.fit(maxiter=0)
+    rng = np.random.default_rng(20261208)
+    exog = rng.standard_normal((40, 2))
+    endog = rng.standard_normal(40)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = OLS(endog, exog).fit_regularized(alpha=100.0, refit=True)
+    assert_equal(res.params, np.zeros(2))
+    assert_equal(res.bse, np.zeros(2))
+
+
 @pytest.mark.parametrize("model_class", [OLS, GLS])
 def test_get_distribution_homoskedastic(model_class):
     # With homoskedastic errors the predictive distribution of observation i

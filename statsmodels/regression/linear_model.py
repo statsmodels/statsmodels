@@ -533,8 +533,14 @@ class RegressionModel(base.LikelihoodModel):
             `linear_model.RegressionResults.get_robustcov_results` for
             implementation details.
         **kwargs
-            Additional keyword arguments that contain information used when
-            constructing a model using the formula interface.
+            Not used by the estimation. OLS ignores them and WLS, GLS and
+            GLSAR store them as attributes of the results.
+
+            .. deprecated:: 0.16.0
+
+               Keyword arguments other than those above raise a
+               ``FutureWarning``. They will raise a ``TypeError`` in
+               statsmodels 0.17.0.
 
         Returns
         -------
@@ -641,6 +647,17 @@ class RegressionModel(base.LikelihoodModel):
         ill-conditioned, such as the regressor with a large mean above, and
         it is not a guarantee of accuracy.
         """
+        # GLSAR.iterative_fit passes its history to the results
+        known = {"history"} if isinstance(self, GLSAR) else set()
+        unknown = sorted(set(kwargs) - known)
+        if unknown:
+            names = ", ".join(repr(name) for name in unknown)
+            warnings.warn(
+                "Unknown keyword arguments passed to fit are deprecated and "
+                f"will raise a TypeError in statsmodels 0.17.0: {names}.",
+                FutureWarning,
+                stacklevel=2,
+            )
         # NOTE: pinv_wexog, normalized_cov_params, wexog_singular_values and
         # rank are recomputed from self.wexog on every call (rather than
         # cached based on whether they already exist) so that the model's
