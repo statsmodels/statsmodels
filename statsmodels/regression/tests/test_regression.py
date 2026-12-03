@@ -1819,15 +1819,15 @@ def test_use_t_not_bool_warns(use_t, expected, how):
     x = add_constant(rng.standard_normal((40, 2)))
     y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(40)
     mod = OLS(y, x)
+    res_nonrobust = mod.fit()
+    make = {
+        "fit": lambda: mod.fit(use_t=use_t),
+        "fit_cov": lambda: mod.fit(cov_type="HC1", use_t=use_t),
+        "cov_kwds": lambda: mod.fit(cov_type="HC1", cov_kwds={"use_t": use_t}),
+        "robustcov": lambda: res_nonrobust.get_robustcov_results("HC1", use_t=use_t),
+    }[how]
     with pytest.warns(FutureWarning, match="raised in statsmodels 0.17.0"):
-        if how == "fit":
-            res = mod.fit(use_t=use_t)
-        elif how == "fit_cov":
-            res = mod.fit(cov_type="HC1", use_t=use_t)
-        elif how == "cov_kwds":
-            res = mod.fit(cov_type="HC1", cov_kwds={"use_t": use_t})
-        else:
-            res = mod.fit().get_robustcov_results("HC1", use_t=use_t)
+        res = make()
     assert res.use_t is expected
     dist = student_t(res.df_resid) if expected else norm
     tstat = res.params / res.bse
