@@ -918,6 +918,14 @@ class MixedLM(base.LikelihoodModel):
         # Precompute this
         self._lin, self._quad = self._reparam()
 
+    def _handle_data(self, endog, exog, missing, hasconst, **kwargs):
+        # exog without columns has no constant. Checking for one computes
+        # the rank of exog, which older NumPy (2.0 and 2.2) cannot do for a
+        # matrix without columns.
+        if exog is not None and np.ndim(exog) == 2 and np.shape(exog)[1] == 0:
+            hasconst = False
+        return super()._handle_data(endog, exog, missing, hasconst, **kwargs)
+
     @staticmethod
     def _drop_missing_rows(*arrays):
         """Drop the rows that have a missing value in any of the arrays"""
@@ -3259,7 +3267,10 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
         super().__init__(model, params, normalized_cov_params=cov_params)
         self.nobs = self.model.nobs
-        self.df_resid = self.nobs - np.linalg.matrix_rank(self.model.exog)
+        exog = self.model.exog
+        # older NumPy cannot compute the rank of a matrix without columns
+        rank = np.linalg.matrix_rank(exog) if exog.shape[1] > 0 else 0
+        self.df_resid = self.nobs - rank
         # The fixed effects that are counted in aic and bic, all if None
         self._fe_nonzero = None
         # The log-likelihood if fixed effects are held fixed by free
