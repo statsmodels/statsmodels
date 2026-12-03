@@ -97,9 +97,21 @@ def _batched_inverse(a):
         return ainv, ok
 
 
+def _strip4(line):
+    # Remove the indentation of a line of a docstring parameter section
+    if line.startswith(" "):
+        return line[4:]
+    return line
+
+
 def strip4(line):
     """
     Remove the first four characters of an indented line
+
+    .. deprecated:: 0.16.0
+
+       strip4 is a helper used to build docstrings and will be removed in
+       statsmodels 0.17.0.
 
     Parameters
     ----------
@@ -112,9 +124,12 @@ def strip4(line):
         ``line`` without its first four characters if it starts with a
         space, otherwise ``line`` unchanged.
     """
-    if line.startswith(" "):
-        return line[4:]
-    return line
+    warnings.warn(
+        "strip4 is deprecated and will be removed in statsmodels 0.17.0.",
+        FutureWarning,
+        stacklevel=2,
+    )
+    return _strip4(line)
 
 
 class RollingStore(NamedTuple):
@@ -160,7 +175,7 @@ class RollingStore(NamedTuple):
     uncentered_tss: np.ndarray
 
 
-common_params = "\n".join(map(strip4, model._model_params_doc.split("\n")))
+common_params = "\n".join(map(_strip4, model._model_params_doc.split("\n")))
 window_parameters = """\
 window : int, optional
     Length of the rolling window. Must be at least the number of variables

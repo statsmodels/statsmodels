@@ -4,6 +4,8 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 from io import BytesIO
 from itertools import product
+import subprocess
+import sys
 import warnings
 
 import numpy as np
@@ -13,7 +15,7 @@ import pytest
 
 from statsmodels import tools
 from statsmodels.regression.linear_model import WLS
-from statsmodels.regression.rolling import RollingOLS, RollingWLS
+from statsmodels.regression.rolling import RollingOLS, RollingWLS, strip4
 from statsmodels.tools.sm_exceptions import MissingDataError
 from statsmodels.tools.testing import warns_or_none
 
@@ -318,6 +320,29 @@ def test_error():
         RollingWLS(y, x, min_nobs=1)
     with pytest.raises(ValueError, match="min_nobs must be larger"):
         RollingWLS(y, x, window=60, min_nobs=100)
+
+
+@pytest.mark.parametrize(
+    "line, expected",
+    [("        indented", "    indented"), ("unindented", "unindented"), ("", "")],
+)
+def test_strip4_deprecated(line, expected):
+    with pytest.warns(FutureWarning, match="strip4 is deprecated") as record:
+        assert strip4(line) == expected
+    assert record[0].filename == __file__
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="subprocess is not available")
+def test_import_does_not_warn_strip4():
+    # The docstrings of the models are built with the private helper
+    code = (
+        "import warnings\n"
+        "warnings.filterwarnings('error', message='strip4')\n"
+        "import statsmodels.regression.rolling as rolling\n"
+        "lines = rolling.common_params.splitlines()\n"
+        "assert lines[2].startswith('endog : array_like'), lines[2]\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 def test_save_load(data):

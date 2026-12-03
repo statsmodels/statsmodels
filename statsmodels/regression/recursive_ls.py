@@ -609,10 +609,17 @@ class RecursiveLSResults(MLEResults):
 
     @cache_readonly
     def llf_recursive_obs(self):
-        """Loglikelihood at each observation, computed from recursive residuals"""
+        """
+        Loglikelihood at each observation, computed from recursive residuals
+
+        .. versionchanged:: 0.16.0
+
+           The log of the normal density is computed directly. It was the
+           log of the density, which is -inf for a recursive residual of
+           more than about 38 standard deviations.
+        """
         from scipy.stats import norm
-        return np.log(norm.pdf(self.resid_recursive, loc=0,
-                               scale=self.scale**0.5))
+        return norm.logpdf(self.resid_recursive, loc=0, scale=self.scale**0.5)
 
     @cache_readonly
     def llf_recursive(self):

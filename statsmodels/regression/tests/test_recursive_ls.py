@@ -629,6 +629,23 @@ def test_resid_recursive():
     assert_allclose(res.resid_recursive[2:], desired_resid_recursive)
 
 
+def test_llf_recursive_obs_large_residual():
+    # A recursive residual of about 70 standard deviations: the log of the
+    # normal density underflowed to -inf, the log density is finite
+    rng = np.random.default_rng(3)
+    n = 5000
+    x = np.column_stack([np.ones(n), rng.standard_normal(n)])
+    y = x @ np.array([1.0, 2.0]) + rng.standard_normal(n)
+    y[4000] += 1e4
+    res = RecursiveLS(y, x).fit()
+    resid = res.resid_recursive
+    scale = res.scale
+    assert np.max(np.abs(resid)) / np.sqrt(scale) > 40
+    desired = -0.5 * np.log(2 * np.pi * scale) - resid**2 / (2 * scale)
+    assert_allclose(res.llf_recursive_obs, desired, rtol=1e-12)
+    assert_allclose(res.llf_recursive, desired.sum(), rtol=1e-12)
+
+
 def test_recursive_olsresiduals_bad_input():
     from statsmodels.tsa.arima.model import ARIMA
 
