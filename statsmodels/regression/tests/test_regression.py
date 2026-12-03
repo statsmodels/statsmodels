@@ -596,6 +596,77 @@ class TestGLS:
         assert_equal(mod.sigma.shape, (13, 13))
 
 
+def _gls_missing_data(sigma_kind, seed):
+    rng = np.random.default_rng(seed)
+    nobs = 30
+    exog = add_constant(rng.standard_normal(nobs))
+    variances = rng.uniform(0.5, 2.0, nobs)
+    if sigma_kind == "ar1":
+        sd = np.sqrt(variances)
+        sigma = 0.7 ** toeplitz(np.arange(nobs)) * np.outer(sd, sd)
+    elif sigma_kind == "diag":
+        sigma = np.diag(variances)
+    elif sigma_kind == "1d":
+        sigma = variances
+    else:
+        sigma = 2.0
+    cov = sigma if np.ndim(sigma) == 2 else np.diag(np.broadcast_to(sigma, nobs))
+    endog = exog @ [1.0, 0.5] + np.linalg.cholesky(cov) @ rng.standard_normal(nobs)
+    endog[[4, 11, 20]] = np.nan
+    return endog, exog, sigma, cov
+
+
+def _gls_closed_form(endog, exog, cov):
+    # GLS estimate, standard errors and log-likelihood of the complete rows
+    keep = ~np.isnan(endog)
+    endog, exog = endog[keep], exog[keep]
+    cov = cov[np.ix_(keep, keep)]
+    cov_inv = np.linalg.inv(cov)
+    xtx_inv = np.linalg.inv(exog.T @ cov_inv @ exog)
+    params = xtx_inv @ exog.T @ cov_inv @ endog
+    resid = endog - exog @ params
+    ssr = resid @ cov_inv @ resid
+    nobs, k_vars = exog.shape
+    bse = np.sqrt(np.diag(xtx_inv) * ssr / (nobs - k_vars))
+    llf = (
+        -nobs / 2 * np.log(2 * np.pi * ssr / nobs)
+        - nobs / 2
+        - np.linalg.slogdet(cov)[1] / 2
+    )
+    return params, bse, llf
+
+
+@pytest.mark.parametrize("sigma_kind", ["ar1", "diag", "1d"])
+def test_gls_sigma_missing_drop(sigma_kind):
+    # With missing="drop" GLS is estimated on the complete rows with the
+    # rows and columns of sigma that remain. For a correlated sigma the
+    # whitening matrix was the remaining block of the inverse Cholesky
+    # factor of the full sigma, which is wrong.
+    endog, exog, sigma, cov = _gls_missing_data(sigma_kind, 20261128)
+    res = GLS(endog, exog, sigma=sigma, missing="drop").fit()
+    params, bse, llf = _gls_closed_form(endog, exog, cov)
+    assert res.nobs == 27
+    assert_allclose(res.params, params, rtol=1e-10)
+    assert_allclose(res.bse, bse, rtol=1e-10)
+    assert_allclose(res.llf, llf, rtol=1e-10)
+
+
+@pytest.mark.parametrize("sigma_kind", ["1d", "scalar"])
+def test_gls_formula_sigma_missing(sigma_kind):
+    # The formula interface drops the rows with missing values before the
+    # model is created, and sigma refers to all rows of the data. This
+    # raised a ValueError. (A 2-d sigma still fails in the missing value
+    # handling of statsmodels.base.data with the formula interface.)
+    endog, exog, sigma, cov = _gls_missing_data(sigma_kind, 20261129)
+    data = pd.DataFrame({"y": endog, "x": exog[:, 1]})
+    res = GLS.from_formula("y ~ x", data, sigma=sigma).fit()
+    params, bse, llf = _gls_closed_form(endog, exog, cov)
+    assert res.nobs == 27
+    assert_allclose(res.params, params, rtol=1e-10)
+    assert_allclose(res.bse, bse, rtol=1e-10)
+    assert_allclose(res.llf, llf, rtol=1e-10)
+
+
 class TestGLS_alt_sigma(CheckRegressionResults):
     """
     Test that GLS with no argument is equivalent to OLS.
@@ -2068,6 +2139,39 @@ def test_ols_constant():
     assert len(recording) == 0
 
 
+@pytest.mark.parametrize("missing", ["none", "drop"])
+def test_ols_weights_ignored(missing):
+    # OLS warns that weights are ignored. They were stored in the model and
+    # used in centered_tss, so rsquared and the F statistic were those of a
+    # weighted total sum of squares, and a nan weight dropped its row.
+    from statsmodels.tools.sm_exceptions import ValueWarning
+
+    rng = np.random.default_rng(20261128)
+    nobs = 30
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(nobs)
+    weights = rng.uniform(0.2, 5.0, nobs)
+    if missing == "drop":
+        weights[3] = np.nan
+    with pytest.warns(ValueWarning, match="Weights are not supported in OLS"):
+        model = OLS(endog, exog, weights=weights, missing=missing)
+    res = model.fit()
+    assert_allclose(model.weights, np.ones(nobs))
+    assert res.nobs == nobs
+
+    resid = endog - exog @ np.linalg.lstsq(exog, endog, rcond=None)[0]
+    ssr = resid @ resid
+    tss = np.sum((endog - endog.mean()) ** 2)
+    df_model, df_resid = 2, nobs - 3
+    assert_allclose(res.centered_tss, tss, rtol=1e-12)
+    assert_allclose(res.ess, tss - ssr, rtol=1e-10)
+    assert_allclose(res.rsquared, 1 - ssr / tss, rtol=1e-10)
+    assert_allclose(res.rsquared_adj, 1 - ssr / df_resid / (tss / (nobs - 1)),
+                    rtol=1e-10)
+    assert_allclose(res.fvalue, (tss - ssr) / df_model / (ssr / df_resid),
+                    rtol=1e-10)
+
+
 def test_summary_no_constant():
     rs = np.random.RandomState(0)
     x = rs.standard_normal((100, 2))
@@ -2806,6 +2910,48 @@ def test_hessian_factor_glsar_raises(order):
 
 
 @pytest.mark.parametrize(
+    "design, hasconst, k_constant",
+    [
+        ("constant", False, 0),
+        ("no constant", True, 1),
+        ("constant", None, 1),
+        ("no constant", None, 0),
+        ("none", False, 0),
+        ("none", None, 1),
+    ],
+)
+def test_glsar_hasconst(design, hasconst, k_constant):
+    # hasconst was ignored, the constant was always detected from the data.
+    # The results of GLSAR are those of OLS on the whitened data, and OLS
+    # uses hasconst.
+    rng = np.random.default_rng(20261130)
+    nobs = 40
+    x = rng.standard_normal((nobs, 2))
+    endog = x @ [0.5, -0.5] + 1.0 + rng.standard_normal(nobs)
+    exog = {"constant": add_constant(x), "no constant": x, "none": None}[design]
+    model = GLSAR(endog, exog, rho=[0.3], hasconst=hasconst)
+    assert model.k_constant == k_constant
+    res = model.fit()
+    expected = OLS(model.wendog, model.wexog, hasconst=hasconst).fit()
+    assert expected.model.k_constant == k_constant
+    for attr in ("rsquared", "rsquared_adj", "fvalue", "df_model", "df_resid"):
+        assert_allclose(getattr(res, attr), getattr(expected, attr), rtol=1e-10)
+
+
+@pytest.mark.parametrize("container", [list, tuple, np.asarray, pd.Series])
+def test_glsar_exog_none_array_like(container):
+    # Without exog GLSAR is a regression on a constant. endog is array_like,
+    # but a list or tuple raised an AttributeError (no shape).
+    rng = np.random.default_rng(20261201)
+    values = 2.0 + rng.standard_normal(30)
+    rho = 0.4
+    res = GLSAR(container(values), rho=[rho]).fit()
+    # the whitened constant is 1 - rho
+    expected = np.mean(values[1:] - rho * values[:-1]) / (1 - rho)
+    assert_allclose(np.asarray(res.params), [expected], rtol=1e-12)
+
+
+@pytest.mark.parametrize(
     "rho, order, coefs",
     [
         (2, 2, [0.0, 0.0]),
@@ -2988,10 +3134,12 @@ def _set_value(arr, idx, value):
         arr[idx] = value
 
 
-def _glsar_inf_warns(model, name, bad_value):
+def _glsar_inf_warns(model, name, bad_value, hasconst=None):
     # GLSAR whitens the data with the initial rho of 0 before the check of the
-    # data, and 0 * inf is invalid
-    if model is GLSAR and name == "endog" and np.isinf(bad_value):
+    # data, and 0 * inf is invalid. exog is checked before the whitening when
+    # the constant is detected, which hasconst=False skips.
+    exog_whitened = name == "exog" and hasconst is False
+    if model is GLSAR and (name == "endog" or exog_whitened) and np.isinf(bad_value):
         return warns_or_none(RuntimeWarning, match="invalid value encountered in mul")
     return contextlib.nullcontext()
 
@@ -3005,7 +3153,7 @@ def test_nonfinite_data_raises(model, bad_value, use_pandas, name, hasconst):
     endog, exog = _finite_check_data(use_pandas)
     data = {"endog": endog, "exog": exog}
     _set_value(data[name], 50 if name == "endog" else (3, 1), bad_value)
-    with _glsar_inf_warns(model, name, bad_value):
+    with _glsar_inf_warns(model, name, bad_value, hasconst):
         with pytest.raises(MissingDataError, match=f"{name} contains inf or nans"):
             model(data["endog"], data["exog"], hasconst=hasconst)
 
@@ -3065,6 +3213,20 @@ def test_nonfinite_sigma_raises(bad_value, use_pandas):
         GLS(endog, exog, sigma=sigma)
     with pytest.raises(MissingDataError, match="sigma contains inf or nans"):
         GLS(endog, exog, sigma=bad_value)
+
+
+@pytest.mark.parametrize("bad_value", [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize("missing", ["none", "drop"])
+@pytest.mark.parametrize("use_pandas", [True, False])
+def test_nonfinite_sigma_2d_raises(bad_value, missing, use_pandas):
+    # A 2-d sigma raised the ValueError of the Cholesky factorization
+    endog, exog = _finite_check_data(use_pandas)
+    sigma = 0.5 ** toeplitz(np.arange(100))
+    sigma[3, 3] = bad_value
+    if use_pandas:
+        sigma = pd.DataFrame(sigma)
+    with pytest.raises(MissingDataError, match="sigma contains inf or nans"):
+        GLS(endog, exog, sigma=sigma, missing=missing)
 
 
 @pytest.mark.parametrize("use_pandas", [True, False])

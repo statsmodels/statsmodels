@@ -260,6 +260,10 @@ def _get_sigma(sigma, nobs):
                 f"Sigma must be a scalar, 1d of length {nobs} or a 2d "
                 f"array of shape {nobs} x {nobs}"
             )
+        # The Cholesky factorization would raise a ValueError first, before
+        # the check of the data in RegressionModel
+        if not np.isfinite(sigma).all():
+            raise MissingDataError("sigma contains inf or nans")
         cholsigmainv, info = dtrtri(
             cholesky(sigma, lower=True), lower=True, overwrite_c=True
         )
@@ -849,6 +853,16 @@ class GLS(RegressionModel):
        missing values are handled. Before, ``-inf`` in exog, and inf or nan in
        the other arrays, were not detected until the model was fit.
 
+    .. versionchanged:: 0.16.0
+
+       If observations are dropped because of missing values, the data are
+       whitened with the Cholesky factor of the rows and columns of a 2-d
+       `sigma` that remain. Before, the rows and columns of the Cholesky
+       factor of the full `sigma` were used, which is wrong unless `sigma`
+       is diagonal. With the formula interface, a scalar or 1-d `sigma`
+       refers to all rows of the data, including those with missing values;
+       before, it raised a ``ValueError`` if a row was dropped.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -881,7 +895,12 @@ class GLS(RegressionModel):
             self._check_kwargs(kwargs)
         # TODO: add options igls, for iterative fgls if sigma is None
         # TODO: default if sigma is none should be two-step GLS
-        sigma, cholsigmainv = _get_sigma(sigma, len(endog))
+        # The formula interface removes the rows with missing values from
+        # endog and exog before the model is created, and missing_idx marks
+        # them in the data that sigma refers to
+        missing_idx = kwargs.get("missing_idx")
+        nobs = len(endog) if missing_idx is None else len(missing_idx)
+        sigma, cholsigmainv = _get_sigma(sigma, nobs)
 
         super().__init__(
             endog,
@@ -895,6 +914,19 @@ class GLS(RegressionModel):
 
         # store attribute names for data arrays
         self._data_attr.extend(["sigma", "cholsigmainv"])
+        if (
+            self.sigma is not None
+            and self.sigma.ndim == 2
+            and self.sigma.shape[0] != nobs
+        ):
+            # Rows and columns with missing values were removed from sigma
+            # and cholsigmainv. The inverse Cholesky factor of the remaining
+            # block of sigma is not the remaining block of the inverse
+            # Cholesky factor of sigma, unless sigma is diagonal.
+            self.sigma, self.cholsigmainv = _get_sigma(
+                self.sigma, self.sigma.shape[0]
+            )
+            self.initialize()
 
     def whiten(self, x):
         """
@@ -1318,6 +1350,14 @@ class OLS(WLS):
        missing values are handled. Before, ``-inf`` in exog, and inf or nan in
        the other arrays, were not detected until the model was fit.
 
+    .. versionchanged:: 0.16.0
+
+       ``weights`` passed as a keyword argument are ignored, as the warning
+       says. Before, they were stored as the ``weights`` of the model and
+       used by the results in ``centered_tss``, ``ess``, ``rsquared``,
+       ``rsquared_adj`` and the F statistic, and observations with a
+       missing weight were dropped with ``missing="drop"``.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1365,6 +1405,9 @@ class OLS(WLS):
                 "An exception will be raised in the next version."
             )
             warnings.warn(msg, ValueWarning, stacklevel=2)
+            # Passed on to WLS, the weights would be stored in the model and
+            # used by the results, for example in centered_tss and rsquared
+            kwargs.pop("weights")
         self.offset: Float64Array | None = None  # set by _handle_data if passed
         super().__init__(endog, exog, missing=missing, hasconst=hasconst, **kwargs)
         if "weights" in self._init_keys:
@@ -1751,6 +1794,11 @@ class GLSAR(GLS):
        missing values are handled. Before, ``-inf`` in exog, and inf or nan in
        the other arrays, were not detected until the model was fit.
 
+    .. versionchanged:: 0.16.0
+
+       `hasconst` is used. Before, it was ignored and the constant was
+       always detected from the data.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1816,13 +1864,15 @@ class GLSAR(GLS):
             # super(AR, self).__init__(endog, add_constant(endog))
             super().__init__(
                 endog,
-                np.ones((endog.shape[0], 1)),
+                np.ones((len(endog), 1)),
                 missing=missing,
-                hasconst=None,
+                hasconst=hasconst,
                 **kwargs,
             )
         else:
-            super().__init__(endog, exog, missing=missing, **kwargs)
+            super().__init__(
+                endog, exog, missing=missing, hasconst=hasconst, **kwargs
+            )
 
     def iterative_fit(self, maxiter=3, rtol=1e-4, **kwargs):
         """
