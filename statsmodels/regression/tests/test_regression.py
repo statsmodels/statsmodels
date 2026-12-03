@@ -3070,6 +3070,24 @@ def test_glsar_rho_2d_raises():
     with pytest.raises(ValueError, match="AR parameters must be a scalar or"):
         GLSAR(np.arange(10.0), exog, rho=np.full((2, 2), 0.1))
 
+
+@pytest.mark.parametrize("rho", [-1, np.int64(-3)])
+def test_glsar_negative_order_raises(rho):
+    # a negative order raised NumPy's "negative dimensions" error
+    exog = np.column_stack([np.ones(10), np.arange(10.0)])
+    with pytest.raises(ValueError, match="rho must be a non-negative AR order"):
+        GLSAR(np.arange(10.0), exog, rho=rho)
+
+
+def test_glsar_order_zero_is_gls():
+    # order 0 has no AR coefficients: nothing is whitened, as OLS
+    rng = np.random.default_rng(20261203)
+    exog = add_constant(rng.standard_normal(20))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(20)
+    res = GLSAR(endog, exog, rho=0).fit()
+    expected = np.linalg.lstsq(exog, endog, rcond=None)[0]
+    assert_allclose(res.params, expected, rtol=1e-12)
+
 def test_conf_int_el_matches_own_critical_value_and_shrinks():
     # OLSResults.conf_int_el had no test coverage in the standard (non-slow)
     # suite: the only existing calls, in emplike/tests/test_regression.py,
@@ -3154,6 +3172,29 @@ def test_yule_walker_equations(demean, method):
     assert_allclose(res_col.sigma, sigma, rtol=1e-10)
     with pytest.raises(ValueError, match="expecting a vector"):
         yule_walker(np.column_stack([x, x]), order=2, result_object=True)
+
+
+@pytest.mark.parametrize("method", ["adjusted", "mle"])
+def test_yule_walker_df(method):
+    # df replaces nobs in the divisors of the autocovariances
+    rng = np.random.default_rng(1730)
+    x = rng.standard_normal(60)
+    xc = x - x.mean()
+    df = 50
+    adj = 1 if method == "adjusted" else 0
+    r0 = xc @ xc / df
+    r1 = xc[:-1] @ xc[1:] / (df - adj)
+    res = yule_walker(x, order=1, method=method, df=df, result_object=True)
+    assert_allclose(res.rho, [r1 / r0], rtol=1e-10)
+    assert_allclose(res.sigma, np.sqrt(r0 - r1**2 / r0), rtol=1e-10)
+
+
+@pytest.mark.parametrize("df", [0, -5, np.nan])
+def test_yule_walker_df_not_positive_raises(df):
+    # df=0 was treated as None (nobs)
+    x = np.random.default_rng(1731).standard_normal(30)
+    with pytest.raises(ValueError, match="df must be positive"):
+        yule_walker(x, order=1, df=df, result_object=True)
 
 
 @pytest.mark.skipif(

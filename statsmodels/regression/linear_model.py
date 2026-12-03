@@ -1777,6 +1777,8 @@ class GLSAR(GLS):
            A 0-d integer array, such as ``np.array(2)``, is an order, as the
            integer it holds is. Before, it was a coefficient. A bool (or an
            array of bools) raises a ``TypeError``: ``True`` was an order of 1.
+           A negative order raises a ``ValueError``; before, NumPy's
+           "negative dimensions" error was raised.
     {base._missing_param_doc + base._extra_param_doc}
 
     Notes
@@ -1850,6 +1852,10 @@ class GLSAR(GLS):
         # strict: a float such as 1.0 is an AR coefficient, not an order
         if is_int_like(rho, strict=True):
             self.order = int(rho)
+            if self.order < 0:
+                raise ValueError(
+                    f"rho must be a non-negative AR order, got {self.order}"
+                )
             self.rho = np.zeros(self.order, np.float64)
         else:
             self.rho = np.squeeze(np.asarray(rho))
@@ -2058,6 +2064,11 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
        Specifies the degrees of freedom. If `df` is supplied, then it
        is assumed the X has `df` degrees of freedom rather than `n`.
        Default is None.
+
+       .. versionchanged:: 0.16.0
+
+          `df` must be positive; 0 or a negative value raises a
+          ``ValueError``. Before, ``df=0`` was treated as None.
     inv : bool, optional
         If inv is True the inverse of R is also returned.  Default is
         False.
@@ -2162,7 +2173,12 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
         if not x.flags.writeable:
             x = np.require(x, requirements="W")
         x -= x.mean()
-    n = df or x.shape[0]
+    if df is None:
+        n = x.shape[0]
+    elif df > 0:
+        n = df
+    else:
+        raise ValueError(f"df must be positive, got {df}")
 
     # this handles df_resid ie., n - p
     adj_needed = method == "adjusted"
