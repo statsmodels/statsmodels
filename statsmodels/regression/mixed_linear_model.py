@@ -156,6 +156,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import sparse
+from scipy.optimize import minimize
 from scipy.stats.distributions import norm
 
 from statsmodels.base._penalties import Penalty
@@ -1289,7 +1290,16 @@ class MixedLM(base.LikelihoodModel):
 
                `start_params` is passed to `fit`, it was ignored.
         method : str or Penalty object, optional
-            Method for regularization.  If a string, must be 'l1'.
+            Method for regularization.  If a string, must be 'l1'.  A
+            Penalty object is passed to `fit` as `fe_pen`.
+
+            .. versionchanged:: 0.16.0
+
+               A Penalty object shrinks the fixed effects, with the
+               variances held fixed at their unpenalized estimates.
+               The penalty only entered the profile likelihood, in which
+               the fixed effects are the unpenalized GLS estimates, so
+               the fixed effects were hardly changed.
         alpha : scalar or array_like, optional
             Scalar or vector of penalty weights.  If a scalar, the
             same weight is applied to all coefficients; if a vector,
@@ -1319,7 +1329,15 @@ class MixedLM(base.LikelihoodModel):
         parameters are varied.
 
         The algorithm used here for L1 regularization is a "shooting"
-        or cyclic coordinate descent algorithm.
+        or cyclic coordinate descent algorithm.  It minimizes
+        ``(y - X b)' V^{-1} (y - X b) + sum_j alpha_j |b_j|``, where `V` is
+        the covariance of the observations of the unpenalized fit.  If
+        method is a Penalty object, see `fit` for the criterion.
+
+        For both, `llf` of the results is the log-likelihood without the
+        penalty at the penalized fixed effects and the variances of the
+        unpenalized fit, and the standard errors are those of the
+        unpenalized log-likelihood at these parameters.
 
         If method is 'l1', then `fe_pen` and `cov_pen` are used to
         obtain the covariance structure, but are ignored during the
@@ -1352,7 +1370,7 @@ class MixedLM(base.LikelihoodModel):
         # Use the unwrapped results so that the estimates are arrays and
         # not pandas objects when the model has pandas data.
         mdf = self.fit(start_params=start_params, **fit_kwargs)._results
-        fe_params = mdf.fe_params
+        fe_params = mdf.fe_params.copy()
         cov_re = mdf.cov_re
         vcomp = mdf.vcomp
         scale = mdf.scale
@@ -1405,6 +1423,61 @@ class MixedLM(base.LikelihoodModel):
             if np.abs(fe_params_s - fe_params).max() < ptol:
                 break
 
+        return self._penalized_results(mdf, fe_params, True, ceps)
+
+    def _penalized_fe_params(self, fe_pen, mdf):
+        """
+        The fixed effects that maximize the GLS criterion minus a penalty
+
+        The covariance of the observations is held fixed at the one of the
+        unpenalized fit `mdf`, and the criterion is the part of the
+        log-likelihood that depends on the fixed effects,
+        ``-(y - X b)' V^{-1} (y - X b) / 2``, minus ``fe_pen.func(b)``.
+
+        Returns the fixed effects and whether the optimizer converged.
+        """
+        if self.k_fe == 0:
+            return np.empty(0), True
+        xtxy, _ = self._gls_moments(mdf.cov_re_unscaled, mdf.params_object.vcomp)
+        # X' V^{-1} X and X' V^{-1} y, V is scale times the covariance of
+        # the solver
+        xvx = xtxy[:, :-1] / mdf.scale
+        xvy = xtxy[:, -1] / mdf.scale
+
+        def fun(b):
+            return np.dot(b, np.dot(xvx, b)) / 2 - np.dot(b, xvy) + fe_pen.func(b)
+
+        def grad(b):
+            return np.dot(xvx, b) - xvy + fe_pen.deriv(b)
+
+        def hess(b):
+            d2 = np.asarray(fe_pen.deriv2(b))
+            if d2.ndim < 2:
+                # the diagonal of the Hessian of the penalty
+                d2 = np.diag(d2 * np.ones(len(b)))
+            return xvx + d2
+
+        # The tolerance of the gradient is relative to the size of X' V^{-1} y
+        gtol = 1e-10 * max(1.0, np.max(np.abs(xvy), initial=0.0))
+        opt = minimize(
+            fun,
+            mdf.fe_params,
+            jac=grad,
+            hess=hess,
+            method="trust-exact",
+            options={"gtol": gtol},
+        )
+        return opt.x, bool(opt.success)
+
+    def _penalized_results(self, mdf, fe_params, converged, ceps=None):
+        """
+        The results at penalized fixed effects
+
+        The variances are the ones of the unpenalized fit `mdf`. If `ceps` is
+        not None, the fixed effects smaller than `ceps` in magnitude are set
+        to zero by the L1 penalty: they get no standard errors and are not
+        counted in aic and bic.
+        """
         # Replace the fixed effects estimates with their penalized
         # values, leave the dependence parameters in their unpenalized
         # state.
@@ -1422,11 +1495,12 @@ class MixedLM(base.LikelihoodModel):
         # then blow back up to the full size after inverting.
         hess, sing, scale_grad = self._hessian(params_object)
         if sing:
-            warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=2)
+            warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=3)
 
         pcov = np.nan * np.ones_like(hess)
-        ii = np.abs(params_prof) > ceps
-        ii[self.k_fe :] = True
+        ii = np.ones(len(params_prof), dtype=bool)
+        if ceps is not None:
+            ii[: self.k_fe] = np.abs(fe_params) > ceps
         ii = np.flatnonzero(ii)
         hess1 = hess[ii, :][:, ii]
         pcov[np.ix_(ii, ii)] = np.linalg.inv(-hess1)
@@ -1437,12 +1511,12 @@ class MixedLM(base.LikelihoodModel):
         )
         results.params_object = params_object
         results.fe_params = fe_params
-        results.cov_re = cov_re
-        results.vcomp = vcomp
+        results.cov_re = mdf.cov_re
+        results.vcomp = mdf.vcomp
         results.scale = scale
         results.cov_re_unscaled = mdf.cov_re_unscaled
         results.method = mdf.method
-        results.converged = True
+        results.converged = converged
         results.cov_pen = self.cov_pen
         results.k_fe = self.k_fe
         results.k_re = self.k_re
@@ -1453,8 +1527,9 @@ class MixedLM(base.LikelihoodModel):
         results.reml = mdf.reml
         results.use_sqrt = mdf.use_sqrt
         results.freepat = mdf.freepat
-        # The fixed effects set to zero are not counted in aic and bic
-        results._fe_nonzero = np.abs(fe_params) > ceps
+        if ceps is not None:
+            # The fixed effects set to zero are not counted in aic and bic
+            results._fe_nonzero = np.abs(fe_params) > ceps
 
         return MixedLMResultsWrapper(results)
 
@@ -1490,6 +1565,22 @@ class MixedLM(base.LikelihoodModel):
         if self.k_fe == 0:
             return np.array([]), False
 
+        xtxy, sing = self._gls_moments(cov_re, vcomp, tol)
+
+        if sing:
+            fe_params = np.dot(np.linalg.pinv(xtxy[:, 0:-1]), xtxy[:, -1])
+        else:
+            fe_params = np.linalg.solve(xtxy[:, 0:-1], xtxy[:, -1])
+
+        return fe_params, sing
+
+    def _gls_moments(self, cov_re, vcomp, tol=1e-10):
+        """
+        Return X' V^{-1} [X, y] and whether the covariance is singular
+
+        V is the covariance of the observations for `cov_re` and `vcomp`,
+        see `get_fe_params`.
+        """
         sing = False
         re_good = None
         cov_re_inv = np.empty((0, 0))
@@ -1520,12 +1611,7 @@ class MixedLM(base.LikelihoodModel):
             u = solver(self._endex_li[group_ix])
             xtxy += np.dot(exog.T, u)
 
-        if sing:
-            fe_params = np.dot(np.linalg.pinv(xtxy[:, 0:-1]), xtxy[:, -1])
-        else:
-            fe_params = np.linalg.solve(xtxy[:, 0:-1], xtxy[:, -1])
-
-        return fe_params, sing
+        return xtxy, sing
 
     def _reparam(self):
         """
@@ -2539,7 +2625,18 @@ class MixedLM(base.LikelihoodModel):
             returned. The attribute ``converged`` of the results is
             False in this case.
         fe_pen : Penalty object, optional
-            A penalty on the fixed effects
+            A penalty on the fixed effects.  The model is first fit without
+            it.  Then, with the covariance `V` of the observations of that
+            fit held fixed, the fixed effects `b` maximize
+            ``-(y - X b)' V^{-1} (y - X b) / 2 - fe_pen.func(b)``.  The
+            other results are those of `MixedLM.fit_regularized`.
+
+            .. versionchanged:: 0.16.0
+
+               The fixed effects are penalized with the variances held
+               fixed.  The penalty only entered the profile likelihood,
+               in which the fixed effects are the unpenalized GLS
+               estimates, so the fixed effects were hardly changed.
         cov_pen : CovariancePenalty object, optional
             A penalty for the random effects covariance matrix
         free : MixedLMParams object, optional
@@ -2604,6 +2701,23 @@ class MixedLM(base.LikelihoodModel):
         for meth in method:
             if meth.lower() in ["newton", "ncg"]:
                 raise ValueError(f"method {meth} not available for MixedLM")
+
+        if fe_pen is not None:
+            # The variances of the unpenalized fit, as for the L1 penalty
+            # in fit_regularized
+            mdf = self.fit(
+                start_params=start_params,
+                reml=reml,
+                niter_sa=niter_sa,
+                do_cg=do_cg,
+                cov_pen=cov_pen,
+                free=free,
+                full_output=full_output,
+                method=method,
+                **fit_kwargs,
+            )._results
+            fe_params, converged = self._penalized_fe_params(fe_pen, mdf)
+            return self._penalized_results(mdf, fe_params, mdf.converged and converged)
 
         self.reml = reml
         self.cov_pen = cov_pen

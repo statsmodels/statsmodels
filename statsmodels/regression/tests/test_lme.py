@@ -850,6 +850,93 @@ def test_fit_regularized_results_attributes(reml):
     assert np.all(likev[[0, 2], 1] < likev[1, 1])
 
 
+def _dense_gls_moments(model, cov_re, scale):
+    # X' V^{-1} X and X' V^{-1} y with V = scale * (I + Z cov_re Z') built
+    # densely for each group
+    xvx = np.zeros((model.k_fe, model.k_fe))
+    xvy = np.zeros(model.k_fe)
+    for group_ix, _ in enumerate(model.group_labels):
+        zg = model.exog_re_li[group_ix]
+        v = scale * (np.eye(zg.shape[0]) + zg @ cov_re @ zg.T)
+        xg, yg = model.exog_li[group_ix], model.endog_li[group_ix]
+        xvx += xg.T @ np.linalg.solve(v, xg)
+        xvy += xg.T @ np.linalg.solve(v, yg)
+    return xvx, xvy
+
+
+@pytest.mark.parametrize("reml", [True, False])
+@pytest.mark.parametrize("alpha", [0.0, 10.0, 1000.0])
+def test_fe_pen_l2_closed_form(reml, alpha):
+    # fit(fe_pen=...) and fit_regularized(method=<Penalty>) only added the
+    # penalty to the profile log-likelihood, in which the fixed effects are
+    # the unpenalized GLS estimates, so the fixed effects hardly changed. Now
+    # they are the penalized GLS estimates with the variances of the
+    # unpenalized fit, which for L2 is (X'V^{-1}X + 2 alpha W)^{-1} X'V^{-1}y.
+    rng = np.random.default_rng(1418)
+    groups = np.repeat(np.arange(30), 6)
+    exog = np.column_stack([np.ones(180), rng.standard_normal((180, 2))])
+    endog = exog @ [2, 1.0, 0.1] + 3 * np.repeat(rng.standard_normal(30), 6)
+    endog += 3 * rng.standard_normal(180)
+    model = MixedLM(endog, exog, groups)
+    res = model.fit(reml=reml)
+    weights = np.array([0.0, 1.0, 2.0])
+    res1 = model.fit_regularized(
+        method=penalties.L2(weights=weights), alpha=alpha, reml=reml
+    )
+    pen = penalties.L2(weights=weights)
+    pen.alpha = alpha
+    res2 = model.fit(fe_pen=pen, reml=reml)
+
+    # the variances and the scale of the unpenalized fit
+    cov_re = res1.cov_re_unscaled
+    xvx, xvy = _dense_gls_moments(model, cov_re, res1.cov_re[0, 0] / cov_re[0, 0])
+    expected = np.linalg.solve(xvx + 2 * alpha * np.diag(weights), xvy)
+    assert_allclose(res1.fe_params, expected, rtol=1e-8)
+    assert_allclose(res2.fe_params, expected, rtol=1e-8)
+    if alpha == 1000.0:
+        assert np.all(np.abs(expected[1:]) < 0.02 * np.abs(res.fe_params[1:]))
+    # the variances are those of the unpenalized fit
+    # rtol: two optimizer runs on the same data
+    assert_allclose(res1.cov_re_unscaled, res.cov_re_unscaled, rtol=1e-5)
+    assert res1.reml is reml
+    assert res1.converged
+
+    # llf is the log-likelihood without the penalty at the penalized fixed
+    # effects, aic counts all parameters
+    ll, scale = _dense_profile(model, expected, cov_re, np.empty(0), reml)
+    assert_allclose(res1.llf, ll, rtol=1e-10)
+    assert_allclose(res1.scale, scale, rtol=1e-10)
+    if not reml:
+        assert_allclose(res1.aic, -2 * ll + 2 * 5, rtol=1e-10)
+
+
+def test_fe_pen_pseudo_huber_first_order_condition():
+    # A penalty without a closed form: at the penalized fixed effects, the
+    # gradient of the GLS criterion equals the one of the penalty.
+    rng = np.random.default_rng(1418)
+    groups = np.repeat(np.arange(30), 6)
+    exog = np.column_stack([np.ones(180), rng.standard_normal((180, 2))])
+    endog = exog @ [2, 1.0, 0.1] + 3 * np.repeat(rng.standard_normal(30), 6)
+    endog += 3 * rng.standard_normal(180)
+    model = MixedLM(endog, exog, groups)
+    res = model.fit()
+    pen = penalties.PseudoHuber(0.3)
+    res1 = model.fit_regularized(method=pen, alpha=10.0)
+    fe_params = res1.fe_params
+    # the variances and the scale of the unpenalized fit
+    cov_re = res1.cov_re_unscaled
+    xvx, xvy = _dense_gls_moments(model, cov_re, res1.cov_re[0, 0] / cov_re[0, 0])
+    gls_grad = xvy - xvx @ fe_params
+    pen_grad = pen.deriv(fe_params)
+    # atol: the optimizer stops when the gradient is below 1e-8 in absolute
+    # value, not relative to its parts
+    assert_allclose(gls_grad, pen_grad, rtol=1e-6, atol=1e-7)
+    # the penalty is active
+    assert np.all(np.abs(pen_grad) > 0.5)
+    # rtol: two optimizer runs on the same data
+    assert_allclose(res1.cov_re_unscaled, res.cov_re_unscaled, rtol=1e-5)
+
+
 # ------------------------------------------------------------------
 
 
@@ -3128,7 +3215,10 @@ def test_loglike_score_penalized(profile_fe, use_sqrt):
     ll0 = model.loglike(params, profile_fe=profile_fe)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConvergenceWarning)
-        model.fit(do_cg=False, cov_pen=cov_pen, fe_pen=fe_pen)
+        model.fit(do_cg=False, cov_pen=cov_pen)
+    # fit with fe_pen penalizes the fixed effects after an unpenalized fit,
+    # the penalty in loglike is used if it is set on the model
+    model.fe_pen = fe_pen
     ll = model.loglike(params, profile_fe=profile_fe)
     pen = -0.7 * np.linalg.slogdet(cov_re)[1]
     if not profile_fe:
