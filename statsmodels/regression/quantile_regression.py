@@ -156,6 +156,15 @@ class QuantReg(RegressionModel):
             - hsheather: Hall-Sheather (1988)
             - bofinger: Bofinger (1975)
             - chamberlain: Chamberlain (1994)
+
+            The bandwidth h, on the probability scale, is halved until
+            ``q - h`` and ``q + h`` are strictly between 0 and 1.
+
+            .. versionchanged:: 0.16.0
+
+               h is halved when ``q - h`` or ``q + h`` is outside of (0, 1),
+               which happens in small samples or for quantiles close to 0
+               or 1. The standard errors were nan.
         max_iter : int, optional
             Maximum number of iterations.
         p_tol : float, optional
@@ -260,6 +269,9 @@ class QuantReg(RegressionModel):
         # Instead, we calculate bandwidth as in Stata 12
         iqre = stats.scoreatpercentile(e, 75) - stats.scoreatpercentile(e, 25)
         h = bandwidth(nobs, q)
+        # The sparsity is estimated from the quantiles q - h and q + h
+        while q - h <= 0 or q + h >= 1:
+            h /= 2
         h = min(np.std(endog), iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
 
         fhat0 = 1.0 / (nobs * h) * np.sum(kernel(e / h))

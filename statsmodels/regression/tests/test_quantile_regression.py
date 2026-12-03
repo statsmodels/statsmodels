@@ -377,6 +377,67 @@ def test_bofinger_bandwidth_in_fit():
     assert_allclose(res_bof.bandwidth / res_hs.bandwidth, expected, rtol=1e-10)
 
 
+# n = 20, where q +- h is outside (0, 1) for q = 0.05 and 0.95
+SMALL_X = np.array(
+    [8.675, 0.785, 9.254, 5.949, 2.483, 3.838, 5.421, 6.106, 8.513, 6.91]
+    + [3.734, 5.867, 3.471, 1.706, 7.162, 5.683, 4.633, 8.186, 3.794, 8.823]
+)
+SMALL_Y = np.array(
+    [18.068, 2.341, 20.436, 13.495, 7.276, 8.014, 11.589, 13.646, 19.565]
+    + [15.388, 10.658, 13.76, 6.829, 6.399, 15.875, 13.457, 8.708, 16.972]
+    + [9.301, 19.409]
+)
+# R 4.6.2, quantreg 6.1, with d holding y = SMALL_Y and x = SMALL_X:
+# f <- rq(y ~ x, tau = q, data = d)
+# summary(f, se = "ker", hs = hs)$coefficients[, 2]
+# summary.rq halves the bandwidth until q +- h is inside (0, 1). The scale
+# of the bandwidth is iqr(resid) / 1.34 in both, since it is smaller than
+# std(endog) and std(resid).
+R_SMALL_KER_BSE = {
+    (0.05, "hsheather"): [1.4840684555e00, 1.9971221637e-01],
+    (0.05, "bofinger"): [1.6064859062e00, 2.1008991307e-01],
+    (0.95, "hsheather"): [7.1009643586e-01, 1.0180797653e-01],
+    (0.95, "bofinger"): [6.5357607057e-01, 9.0342707939e-02],
+}
+
+
+@pytest.mark.parametrize("q, bandwidth", list(R_SMALL_KER_BSE))
+def test_bandwidth_halved_matches_r(q, bandwidth):
+    # The standard errors were nan (GH 2483)
+    res = QuantReg(SMALL_Y, sm.add_constant(SMALL_X)).fit(
+        q, kernel="gau", bandwidth=bandwidth
+    )
+    # IRLS approximates the exact solution of the linear program
+    assert_allclose(res.bse, R_SMALL_KER_BSE[(q, bandwidth)], rtol=1e-5)
+
+
+@pytest.mark.parametrize("q", [0.05, 0.95])
+@pytest.mark.parametrize("bandwidth", ["hsheather", "bofinger", "chamberlain"])
+def test_bandwidth_halved(q, bandwidth):
+    # h on the probability scale is halved until q +- h is inside (0, 1):
+    # hsheather 0.0782, bofinger 0.0573 and chamberlain 0.0955 once, as in
+    # R's summary.rq for the first two
+    from statsmodels.regression import quantile_regression as qr
+
+    funcs = {
+        "hsheather": qr.hall_sheather,
+        "bofinger": qr.bofinger,
+        "chamberlain": qr.chamberlain,
+    }
+    n = SMALL_Y.shape[0]
+    h = funcs[bandwidth](n, q) / 2
+    assert min(q, 1 - q) / 2 < h < min(q, 1 - q)
+    res = QuantReg(SMALL_Y, sm.add_constant(SMALL_X)).fit(q, bandwidth=bandwidth)
+    resid = res.resid
+    iqr = np.subtract(*np.percentile(resid, [75, 25]))
+    scale = min(np.std(SMALL_Y), iqr / 1.34)
+    norm = scipy.stats.norm
+    expected = scale * (norm.ppf(q + h) - norm.ppf(q - h))
+    assert_allclose(res.bandwidth, expected, rtol=1e-12)
+    assert np.all(np.isfinite(res.bse))
+    assert np.isfinite(res.sparsity)
+
+
 def test_zero_resid():
     # smoke and regression tests
 
