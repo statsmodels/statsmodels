@@ -139,7 +139,8 @@ class TestMixedLM:
             vc["a"][i] = exog_vc[ix, 0:2]
             vc["b"][i] = exog_vc[ix, 2:3]
 
-        with pytest.warns(FutureWarning, match="Using deprecated variance"):
+        msg = "Using deprecated variance.*will raise in statsmodels 0.17.0"
+        with pytest.warns(FutureWarning, match=msg):
             model = MixedLM(
                 endog, exog_fe, groups, exog_re, exog_vc=vc, use_sqrt=use_sqrt
             )
@@ -1572,7 +1573,7 @@ def test_init_from_formula_invalid_arguments():
     )
     with pytest.raises(ValueError, match="argument cov_type not permitted"):
         MixedLM(df["y"], df[["x"]], df["g"], cov_type="HC0")
-    with pytest.raises(AttributeError, match="'groups' is a required keyword"):
+    with pytest.raises(TypeError, match="'groups' is a required keyword"):
         MixedLM.from_formula("y ~ x", df)
 
 

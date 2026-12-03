@@ -678,7 +678,12 @@ class MixedLM(base.LikelihoodModel):
         A VCSPec instance defines the structure of the variance
         components in the model.  Alternatively, see notes below
         for a dictionary-based format.  The dictionary format is
-        deprecated and may be removed at some point in the future.
+        deprecated and will raise in statsmodels 0.17.0.
+
+        .. versionchanged:: 0.16.0
+
+           The FutureWarning for a dict names statsmodels 0.17.0 as the
+           release in which a dict will raise.
     use_sqrt : bool, optional
         If True, optimization is carried out using the lower
         triangle of the square root of the random effects
@@ -769,14 +774,15 @@ class MixedLM(base.LikelihoodModel):
         # Some defaults, fit sets them again
         self.reml = True
         self.fe_pen = None
-        self.re_pen = None
         self.cov_pen = None
         self._freepat = None
         self._cov_sing = 0
 
         if isinstance(exog_vc, dict):
             warnings.warn(
-                "Using deprecated variance components format",
+                "Using deprecated variance components format. A dict for "
+                "exog_vc will raise in statsmodels 0.17.0, use a VCSpec "
+                "instance or MixedLM.from_formula with vc_formula instead.",
                 FutureWarning,
                 stacklevel=2,
             )
@@ -1069,6 +1075,16 @@ class MixedLM(base.LikelihoodModel):
         model : Model instance
             The model instance built from the formula and data.
 
+        Raises
+        ------
+        TypeError
+            If `groups` is not given.
+
+            .. versionchanged:: 0.16.0
+
+               A TypeError is raised, as for a missing argument. It was an
+               AttributeError.
+
         Notes
         -----
         `data` must define __getitem__ with the keys in the formula
@@ -1132,8 +1148,8 @@ class MixedLM(base.LikelihoodModel):
 
         """
         if "groups" not in kwargs.keys():
-            raise AttributeError(
-                "'groups' is a required keyword argument " + "in MixedLM.from_formula"
+            raise TypeError(
+                "'groups' is a required keyword argument in MixedLM.from_formula"
             )
         groups = kwargs["groups"]
         if not isinstance(data, pd.DataFrame):
