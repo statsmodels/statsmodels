@@ -2219,6 +2219,13 @@ def burg(endog, order=1, demean=True):
         The endogenous variable.
     order : int, optional
         Order of the AR.  Default is 1.
+
+        .. deprecated:: 0.16.0
+
+           A non-integral float (such as ``2.5``), a str (such as ``"2"``)
+           or a bool order emits a ``FutureWarning`` and is truncated by
+           ``int`` as before. It will raise a ``TypeError`` in statsmodels
+           0.17.0. An integral float such as ``2.0`` is still accepted.
     demean : bool, optional
         Flag indicating to subtract the mean from endog before estimation.
 
@@ -2262,7 +2269,28 @@ def burg(endog, order=1, demean=True):
     endog = np.squeeze(np.asarray(endog))
     if endog.ndim != 1:
         raise ValueError("endog must be 1-d or squeezable to 1-d.")
-    order = int(order)
+    if isinstance(order, str):
+        try:
+            int_order = int(order)
+        except ValueError:
+            raise ValueError(f"order must be an integer, got {order!r}") from None
+    elif isinstance(order, (bool, np.bool_)) or (
+        isinstance(order, (float, np.floating)) and not is_int_like(order)
+    ):
+        # int() raises for nan and inf, before any warning
+        int_order = int(order)
+    else:
+        int_order = None
+        order = int_like(order, "order")
+    if int_order is not None:
+        warnings.warn(
+            f"order must be an integer, got {order!r}, which is converted to "
+            f"{int_order} for now. A non-integral float, str or bool order "
+            "will raise a TypeError in statsmodels 0.17.0.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        order = int_order
     if order < 1:
         raise ValueError("order must be an integer larger than 1")
     if demean:

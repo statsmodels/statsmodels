@@ -2018,6 +2018,45 @@ def test_burg_errors():
         burg(rs.randn(100), "apple")
 
 
+@pytest.mark.parametrize(
+    "order, expected",
+    [(2.5, 2), (np.float64(3.7), 3), ("2", 2), (True, 1), (np.True_, 1)],
+)
+def test_burg_order_not_integer_warns(order, expected):
+    # int() truncated these silently; they warn now and raise in 0.17.0
+    y = np.random.default_rng(31415).standard_normal(200)
+    with pytest.warns(FutureWarning, match="TypeError in statsmodels 0.17.0"):
+        ar, sigma2 = burg(y, order)
+    assert len(ar) == expected
+    # the same estimates as the truncated integer order
+    ar_int, sigma2_int = burg(y, expected)
+    assert_allclose(ar, ar_int, rtol=1e-12)
+    assert_allclose(sigma2, sigma2_int, rtol=1e-12)
+
+
+@pytest.mark.parametrize("order", [2.0, np.int64(2), np.float32(2.0)])
+def test_burg_order_integer_like(order):
+    y = np.random.default_rng(27182).standard_normal(200)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ar, _ = burg(y, order)
+    assert_allclose(ar, burg(y, 2)[0], rtol=1e-12)
+
+
+@pytest.mark.parametrize("order", ["apple", "2.5"])
+def test_burg_order_bad_str(order):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="order must be an integer"):
+            burg(np.arange(10.0), order)
+
+
+@pytest.mark.parametrize("order", [[2], None])
+def test_burg_order_type_error(order):
+    with pytest.raises(TypeError, match="order"):
+        burg(np.arange(10.0), order)
+
+
 @pytest.mark.skipif(not has_cvxopt, reason="sqrt_lasso requires cvxopt")
 def test_sqrt_lasso():
 
