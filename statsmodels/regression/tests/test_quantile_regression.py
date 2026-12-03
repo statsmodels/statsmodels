@@ -478,7 +478,9 @@ def test_use_t_summary():
     X = np.array([[1, 0], [0, 1], [0, 2.1], [0, 3.1]], dtype=np.float64)
     y = np.array([0, 1, 2, 3], dtype=np.float64)
 
-    res = QuantReg(y, X).fit(0.5, bandwidth="chamberlain", use_t=True)
+    # use_t is not a parameter of fit, the t distribution is the default
+    res = QuantReg(y, X).fit(0.5, bandwidth="chamberlain")
+    assert res.use_t
     summ = res.summary()
     assert "P>|t|" in str(summ)
     assert "P>|z|" not in str(summ)
@@ -488,7 +490,7 @@ def test_alpha_summary():
     X = np.array([[1, 0], [0, 1], [0, 2.1], [0, 3.1]], dtype=np.float64)
     y = np.array([0, 1, 2, 3], dtype=np.float64)
 
-    res = QuantReg(y, X).fit(0.5, bandwidth="chamberlain", use_t=True)
+    res = QuantReg(y, X).fit(0.5, bandwidth="chamberlain")
     summ_20 = res.summary(alpha=0.2)
     assert "[0.025      0.975]" not in str(summ_20)
     assert "[0.1        0.9]" in str(summ_20)
@@ -730,6 +732,65 @@ def test_fit_invalid_options_raise():
     # string_like(..., lower=False) preserves that
     with pytest.raises(ValueError, match="vcov"):
         mod.fit(0.5, vcov="ROBUST")
+
+
+@pytest.mark.parametrize(
+    "kwargs, names",
+    [
+        ({"use_t": False}, "use_t"),
+        ({"cov_type": "HC0"}, "cov_type"),
+        ({"start_params": [0.0, 1.0], "maxiter": 5}, "maxiter, start_params"),
+    ],
+)
+def test_fit_unknown_kwargs_warn(kwargs, names):
+    # Unknown keywords were silently ignored; they will raise in 0.17.0
+    rs = np.random.default_rng(30)
+    X = sm.add_constant(rs.standard_normal(50))
+    y = X @ np.array([1.0, 2.0]) + rs.standard_normal(50)
+    expected = QuantReg(y, X).fit(0.25)
+    with pytest.warns(FutureWarning, match=f"keyword arguments {names}, ") as rec:
+        res = QuantReg(y, X).fit(0.25, **kwargs)
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+    assert "TypeError in statsmodels 0.17.0" in str(rec[0].message)
+    # Still ignored
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+    assert res.use_t
+    assert res.cov_type == "robust"
+
+
+@pytest.mark.parametrize("vcov", ["robust", "iid"])
+def test_cov_type_is_vcov(vcov):
+    # cov_type was "nonrobust" for both. The covariance is the one of vcov:
+    # with iid errors the sandwich of the robust covariance reduces to
+    # sparsity**2 q (1 - q) (X'X)^-1
+    rs = np.random.default_rng(31)
+    X = sm.add_constant(rs.standard_normal(80))
+    y = X @ np.array([1.0, 2.0]) + rs.standard_normal(80)
+    q = 0.3
+    res = QuantReg(y, X).fit(q, vcov=vcov)
+    assert res.cov_type == vcov
+    assert "description" in res.cov_kwds
+    if vcov == "iid":
+        expected = res.sparsity**2 * q * (1 - q) * np.linalg.inv(X.T @ X)
+        assert_allclose(res.cov_params(), expected, rtol=1e-10)
+    assert_allclose(res.bse, np.sqrt(np.diag(res.cov_params())), rtol=1e-12)
+    # The OLS F statistic does not apply, also not in its Wald form
+    assert np.isnan(res.fvalue)
+    assert np.isnan(res.f_pvalue)
+
+
+def test_summary_method_irls():
+    # The estimates are computed by iterated reweighted least squares; the
+    # summary said "Least Squares"
+    rs = np.random.default_rng(32)
+    X = sm.add_constant(rs.standard_normal(40))
+    y = X @ np.array([1.0, 2.0]) + rs.standard_normal(40)
+    table = QuantReg(y, X).fit(0.5).summary().tables[0]
+    method = [row for row in table.data if row[0].strip() == "Method:"]
+    assert len(method) == 1
+    assert method[0][1].strip() == "IRLS"
 
 
 @pytest.fixture(scope="module")
