@@ -925,6 +925,24 @@ def test_fe_pen_no_fixed_effects():
     assert_allclose(res1.bse, res.bse, rtol=1e-8)
 
 
+def test_fe_pen_not_converged():
+    # without the optimization of the variances the fit has not converged
+    rng = np.random.default_rng(1418)
+    groups = np.repeat(np.arange(30), 6)
+    exog = np.column_stack([np.ones(180), rng.standard_normal(180)])
+    endog = exog @ [2, 1.0] + 3 * np.repeat(rng.standard_normal(30), 6)
+    endog += 3 * rng.standard_normal(180)
+    model = MixedLM(endog, exog, groups)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = model.fit(do_cg=False)
+        res1 = model.fit(do_cg=False, fe_pen=penalties.L2())
+    assert res.converged is False
+    assert res1.converged is False
+    assert_allclose(res1.cov_re_unscaled, res.cov_re_unscaled, rtol=1e-15)
+    assert np.all(np.abs(res1.fe_params[1:]) < np.abs(res.fe_params[1:]))
+
+
 def test_fe_pen_pseudo_huber_first_order_condition():
     # A penalty without a closed form: at the penalized fixed effects, the
     # gradient of the GLS criterion equals the one of the penalty.
