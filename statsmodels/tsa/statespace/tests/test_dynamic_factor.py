@@ -1098,6 +1098,10 @@ def test_start_params_loadings_exog_ols():
     resid = endog - res_pca.factors @ res_pca.loadings.T
     beta = np.array([OLS(resid[:, j], exog).fit().params for j in range(3)])
     assert_allclose(start_params[mod._params_exog], beta.ravel(), rtol=1e-10)
+    # the error variances are those of the residuals of the exog regressions
+    resid_exog = resid - exog @ beta.T
+    assert_allclose(start_params[mod._params_error_cov], resid_exog.var(axis=0),
+                    rtol=1e-10)
 
 
 def test_summary_after_remove_data():
