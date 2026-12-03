@@ -3459,9 +3459,8 @@ def test_fit_settings_not_kept():
     assert model._freepat is None
     assert model.fe_pen is fe_pen
     model.fe_pen = None
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", ConvergenceWarning)
-        fresh.fit(do_cg=False)
+    res_fresh = fresh.fit()
+    assert_allclose(res_reml.params, res_fresh.params, rtol=1e-10)
     assert_allclose(model.loglike(params), fresh.loglike(params), rtol=1e-13)
     assert_allclose(model.score(params), fresh.score(params), rtol=1e-13)
     assert_allclose(model.hessian(params)[0], fresh.hessian(params)[0], rtol=1e-13)
@@ -3478,11 +3477,17 @@ def test_fit_settings_not_kept():
 
     # the standard errors of the variances of results without the stored
     # covariance (pickled by statsmodels 0.15) use the settings of the fit
-    bse_re = res_ml.bse_re
-    del res_ml._results._cov_vparams
-    assert_allclose(res_ml.bse_re, bse_re, rtol=1e-12)
+    res_ml2 = model.fit(reml=False)
+    bse_re = res_ml2.bse_re
+    del res_ml2._results._cov_vparams
+    del res_ml2._results._cache["bse_re"]
+    assert_allclose(res_ml2.bse_re, bse_re, rtol=1e-10)
     res_reg = model.fit_regularized(alpha=1.0, reml=False, cov_pen=cov_pen)
     assert res_reg.cov_pen is cov_pen
+    fe_params = np.asarray(res_reg.fe_params)
+    cov_re_reg = res_reg.cov_re_unscaled
+    _, scale = _dense_profile(model, fe_params, cov_re_reg, empty, False)
+    assert_allclose(res_reg.scale, scale, rtol=1e-10)
 
 
 @pytest.mark.parametrize("case", sorted(mixedlm_optimum_r_results.mixedlm_optimum))

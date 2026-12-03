@@ -3353,10 +3353,12 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         k_vparams = len(self.params) - k_fe
         if model.exog is None:
             return np.full((k_vparams, k_vparams), np.nan)
+        pcov = self.normalized_cov_params * self.scale
         with model._fit_state(self.reml, self.cov_pen, self.freepat):
             _, _, scale_grad = model._hessian(self.params_object)
-        pcov = self.normalized_cov_params * self.scale
-        return model._cov_vparams(pcov, self.params[k_fe:], self.scale, scale_grad)
+            return model._cov_vparams(
+                pcov, self.params[k_fe:], self.scale, scale_grad
+            )
 
     def _expand_re_names(self, group_ix):
         names = list(self.model.data.exog_re_names)
