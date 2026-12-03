@@ -3712,7 +3712,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
     @Appender(pred.get_prediction.__doc__)
     def get_prediction(
-        self, exog=None, transform=True, weights=None, row_labels=None, **kwargs
+        self, exog=None, transform=True, weights=None, row_labels=None, pred_kwds=None
     ):
 
         return pred.get_prediction(
@@ -3721,7 +3721,7 @@ class RegressionResults(base.LikelihoodModelResults):
             transform=transform,
             weights=weights,
             row_labels=row_labels,
-            **kwargs,
+            pred_kwds=pred_kwds,
         )
 
     def summary(

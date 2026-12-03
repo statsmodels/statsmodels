@@ -450,6 +450,33 @@ def test_get_prediction_formula_series_exog():
     assert_equal(pred.summary_frame().index.to_numpy(), new.index.to_numpy())
 
 
+class _OLSScaledPredict(OLS):
+    # a model whose predict takes an extra keyword, for pred_kwds
+    def predict(self, params, exog=None, factor=1.0):
+        return factor * super().predict(params, exog)
+
+
+@pytest.mark.parametrize("positional", [False, True])
+def test_get_prediction_pred_kwds(positional):
+    endog, exog = _ols_prediction_data()
+    res = _OLSScaledPredict(endog, exog).fit()
+    new = exog[:5]
+    if positional:
+        pred = res.get_prediction(new, True, None, None, {"factor": 2.0})
+    else:
+        pred = res.get_prediction(new, pred_kwds={"factor": 2.0})
+    params = np.linalg.lstsq(exog, endog, rcond=None)[0]
+    assert_allclose(pred.predicted_mean, 2.0 * new @ params, rtol=1e-10)
+    assert_allclose(
+        res.get_prediction(new, pred_kwds=None).predicted_mean,
+        new @ params,
+        rtol=1e-10,
+    )
+    # pred_kwds is the only keyword beyond the documented ones
+    with pytest.raises(TypeError, match="factor"):
+        res.get_prediction(new, factor=2.0)
+
+
 def test_get_prediction_row_labels_and_weights():
     endog, exog = _ols_prediction_data()
     res = OLS(endog, exog).fit()
