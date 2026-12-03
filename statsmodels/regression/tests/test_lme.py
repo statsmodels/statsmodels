@@ -2418,6 +2418,25 @@ def test_fit_method_and_start_params_forms():
     assert_allclose(np.abs(allvecs[-1]), np.abs(packed), rtol=1e-10)
 
 
+@pytest.mark.parametrize("method", ["bfgs", "lbfgs"])
+def test_fit_mle_retvals_settings(method):
+    # GH 4508: the results had no mle_retvals or mle_settings
+    model = _fit_options_model()
+    res = model.fit(method=method, maxiter=500, full_output=True)
+    assert res.mle_settings["optimizer"] == method
+    assert res.mle_settings["maxiter"] == 500
+    assert res.mle_retvals["converged"] is True
+    assert res.mle_retvals is res.hist[0]
+    # the optimizer minimizes the negative log-likelihood divided by nobs
+    assert_allclose(res.mle_retvals["fopt"], -res.llf / model.nobs, rtol=1e-10)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = model.fit(do_cg=False)
+    assert res.mle_retvals is None
+    assert res.mle_settings is None
+
+
 @pytest.mark.parametrize("use_sqrt", [True, False])
 def test_hessian_packed_params(use_sqrt):
     # a packed vector has the fixed effects in front and the covariance

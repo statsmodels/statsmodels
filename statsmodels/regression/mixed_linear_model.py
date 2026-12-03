@@ -2644,7 +2644,14 @@ class MixedLM(base.LikelihoodModel):
         Returns
         -------
         MixedLMResults
-            The model instance containing the fitted results.
+            The model instance containing the fitted results.  Its
+            attributes `mle_retvals` and `mle_settings` hold the return
+            values and the settings of the last optimization, or None if
+            `do_cg` is False.
+
+            .. versionchanged:: 0.16.0
+
+               `mle_retvals` and `mle_settings` were added to the results.
         """
         _allowed_kwargs = [
             "gtol",
@@ -2750,6 +2757,9 @@ class MixedLM(base.LikelihoodModel):
                 hist.append(rslt.mle_retvals)
 
             converged = rslt.mle_retvals["converged"]
+            # The return values and settings of the last optimization
+            mle_retvals = rslt.mle_retvals
+            mle_settings = rslt.mle_settings
             if not converged:
                 gn = self.score(rslt.params)
                 gn = np.sqrt(np.sum(gn**2))
@@ -2759,6 +2769,7 @@ class MixedLM(base.LikelihoodModel):
             # No optimization, use the starting values as the estimates
             params = params.get_packed(use_sqrt=self.use_sqrt, has_fe=False)
             converged = False
+            mle_retvals = mle_settings = None
 
         # Convert to the final parameterization (i.e., undo the square
         # root transform of the covariance matrix, and the profiling
@@ -2821,6 +2832,8 @@ class MixedLM(base.LikelihoodModel):
         results.method = "REML" if self.reml else "ML"
         results.converged = converged
         results.hist = hist
+        results.mle_retvals = mle_retvals
+        results.mle_settings = mle_settings
         results.reml = self.reml
         results.cov_pen = self.cov_pen
         results.k_fe = self.k_fe
@@ -3010,6 +3023,18 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         the variance components.  They are in the units of `cov_re` and
         `vcomp`, not of the variance parameters in `params`, and include
         the uncertainty of `scale`.
+    mle_retvals : dict or None
+        The return values of the last optimization of `MixedLM.fit`, for
+        example ``"converged"`` and ``"iterations"``, as for other
+        likelihood models.  None if no optimization was done.
+
+        .. versionadded:: 0.16.0
+    mle_settings : dict or None
+        The settings of the last optimization of `MixedLM.fit`, for
+        example ``"optimizer"`` and ``"maxiter"``.  None if no optimization
+        was done.
+
+        .. versionadded:: 0.16.0
 
     See Also
     --------
