@@ -228,28 +228,13 @@ def _exact_terms(linpred, exog, ndeath, order):
     logb = np.zeros(nb)
     mean = np.zeros((nb, p))
     mom2 = np.zeros((nb, p, p))
-    for k in range(ndeath):
+    for k in range(ndeath - 1):
         # The terms exp(linpred_m) * B(k, m - 1) of level k + 1, scaled by
         # exp(-c). Adding subject m to a subset adds x_m to x_S.
         lp, xk = linpred[k : k + nb], x[k : k + nb, :]
         logt = lp + logb
         c = logt.max()
         t = np.exp(logt - c)
-
-        if k == ndeath - 1:
-            # B(ndeath, n) is the sum of all terms.
-            tsum = t.sum()
-            logden = c + np.log(tsum)
-            if order == 0:
-                return logden, None, None
-            tx = t[:, None] * xk
-            m = (t @ mean + tx.sum(0)) / tsum
-            cov = None
-            if order == 2:
-                a = tx.T @ mean
-                cov = (np.tensordot(t, mom2, 1) + a + a.T + tx.T @ xk) / tsum
-                cov -= np.outer(m, m)
-            return logden, m + ndeath * xc, cov
 
         # Leading terms can underflow to 0 in very large risk sets. All
         # cumulative sums are then 0 there.
@@ -267,6 +252,24 @@ def _exact_terms(linpred, exog, ndeath, order):
             mean = np.cumsum(t[:, None] * (mean + xk), 0)
             mean[ok] /= cs[ok, None]
 
+    # The last level: B(ndeath, n) is the sum of all terms.
+    k = ndeath - 1
+    lp, xk = linpred[k : k + nb], x[k : k + nb, :]
+    logt = lp + logb
+    c = logt.max()
+    t = np.exp(logt - c)
+    tsum = t.sum()
+    logden = c + np.log(tsum)
+    if order == 0:
+        return logden, None, None
+    tx = t[:, None] * xk
+    m = (t @ mean + tx.sum(0)) / tsum
+    cov = None
+    if order == 2:
+        a = tx.T @ mean
+        cov = (np.tensordot(t, mom2, 1) + a + a.T + tx.T @ xk) / tsum
+        cov -= np.outer(m, m)
+    return logden, m + ndeath * xc, cov
 
 class PHSurvivalTime:
 
