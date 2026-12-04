@@ -3447,8 +3447,12 @@ class MNLogit(MultinomialModel):
         In the multinomial logit model.
         .. math:: \\frac{\\exp\\left(\\beta_{j}^{\\prime}x_{i}\\right)}{\\sum_{k=0}^{J}\\exp\\left(\\beta_{k}^{\\prime}x_{i}\\right)}
         """
-        eXB = np.column_stack((np.ones(len(X)), np.exp(X)))
-        return eXB / eXB.sum(1)[:, None]
+        return np.exp(self._log_probabilities(X))
+
+    @staticmethod
+    def _log_probabilities(linear):
+        linear = np.column_stack((np.zeros(len(linear)), linear))
+        return special.log_softmax(linear, axis=1)
 
     def loglike(self, params):
         """
@@ -3467,6 +3471,14 @@ class MNLogit(MultinomialModel):
 
         Notes
         -----
+        .. versionchanged:: 0.16.0
+           Evaluate log probabilities directly so that large finite linear
+           predictors do not overflow the probability normalization.
+
+        A predicted probability can round to zero while its logarithm
+        is still representable. Log probabilities below the floating-point
+        range are represented as negative infinity.
+
         .. math::
 
            \\ln L=\\sum_{i=1}^{n}\\sum_{j=0}^{J}d_{ij}\\ln
@@ -3477,10 +3489,7 @@ class MNLogit(MultinomialModel):
         where :math:`d_{ij}=1` if individual `i` chose alternative `j` and 0
         if not.
         """
-        params = params.reshape(self.K, -1, order="F")
-        d = self.wendog
-        logprob = np.log(self.cdf(np.dot(self.exog, params)))
-        return np.sum(d * logprob)
+        return np.sum(self.loglikeobs(params))
 
     def loglikeobs(self, params):
         """
@@ -3512,9 +3521,8 @@ class MNLogit(MultinomialModel):
         if not.
         """
         params = params.reshape(self.K, -1, order="F")
-        d = self.wendog
-        logprob = np.log(self.cdf(np.dot(self.exog, params)))
-        return d * logprob
+        logprob = self._log_probabilities(np.dot(self.exog, params))
+        return np.where(self.wendog, logprob, 0.0)
 
     def score(self, params):
         """
@@ -3554,9 +3562,9 @@ class MNLogit(MultinomialModel):
         before being minimized by the maximum likelihood fitting machinery.
         """
         params = params.reshape(self.K, -1, order="F")
-        cdf_dot_exog_params = self.cdf(np.dot(self.exog, params))
-        loglike_value = np.sum(self.wendog * np.log(cdf_dot_exog_params))
-        firstterm = self.wendog[:, 1:] - cdf_dot_exog_params[:, 1:]
+        logprob = self._log_probabilities(np.dot(self.exog, params))
+        loglike_value = np.sum(np.where(self.wendog, logprob, 0.0))
+        firstterm = self.wendog[:, 1:] - np.exp(logprob[:, 1:])
         score_array = np.dot(firstterm.T, self.exog).flatten()
         return loglike_value, score_array
 
