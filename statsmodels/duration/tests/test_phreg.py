@@ -888,17 +888,59 @@ def test_weights_r(name):
     )
 
 
-@pytest.mark.parametrize("entry", [False, True])
-def test_weights_baseline_hazard_increments(entry):
-    # The increments of the Breslow baseline cumulative hazard are the
-    # weighted number of failures over the weighted risk set, as in R
+@pytest.mark.parametrize("name", list(weights_results.baseline_cumhaz))
+def test_weights_baseline_cumulative_hazard_r(name):
+    # With case weights, the Breslow increment is the weighted number of
+    # failures over the weighted risk set, and the Efron increment uses the
+    # weighted sum of the tied failures and their weighted number, as R
     # survfit.coxph, see results_phreg_weights.
-    name = "breslow_entry" if entry else "breslow"
-    ref = weights_results.baseline_increments[name]
-    mod = _weights_model(weights_results.results[name])
-    time, cumhaz, _ = mod.fit(disp=0).baseline_cumulative_hazard[0]
-    assert_equal(time, ref["time"])
-    assert_allclose(cumhaz, np.cumsum(ref["increment"]), rtol=1e-7)
+    case = weights_results.results[name]
+    mod = _weights_model(case)
+    base = mod.baseline_cumulative_hazard(case["coef"])
+    expected = weights_results.baseline_cumhaz[name]
+    assert len(base) == len(expected)
+    for (time, cumhaz, surv), ref in zip(base, expected, strict=True):
+        assert_equal(time, ref["time"])
+        assert_allclose(cumhaz, ref["cumhaz"], rtol=1e-10)
+        assert_allclose(surv, np.exp(-cumhaz))
+
+
+def test_weights_baseline_integer_replication():
+    # With the Breslow approximation of ties, integer weights give the same
+    # baseline cumulative hazard and predictions as replicating the
+    # observations.
+    d = weights_results.data
+    case = weights_results.results["breslow_strata_offset_entry"]
+    mod = _weights_model(case, weights="wi")
+    rep = np.repeat(np.arange(len(d["wi"])), d["wi"].astype(np.intp))
+    exog = np.column_stack([d["x"], d["z"]])
+    mod_rep = PHReg(
+        d["time"][rep],
+        exog[rep],
+        d["status"][rep],
+        strata=d["g"][rep],
+        offset=d["off"][rep],
+        entry=d["entry"][rep],
+    )
+    params = np.array([0.3, -0.2])
+    for bch, bch_rep in zip(
+        mod.baseline_cumulative_hazard(params),
+        mod_rep.baseline_cumulative_hazard(params),
+        strict=True,
+    ):
+        assert_equal(bch[0], bch_rep[0])
+        assert_allclose(bch[1], bch_rep[1], rtol=1e-12)
+
+    times = np.r_[0.5, 1, 2.5, 4, 7, 12]
+    pexog = np.tile([0.5, 1.0], (len(times), 1))
+    for strata in [np.zeros(len(times)), np.ones(len(times))]:
+        for pred_type in ["cumhaz", "surv"]:
+            kwds = {"exog": pexog, "endog": times, "strata": strata}
+            pred = mod.predict(params, pred_type=pred_type, **kwds)
+            pred_rep = mod_rep.predict(params, pred_type=pred_type, **kwds)
+            assert_allclose(
+                pred.predicted_values, pred_rep.predicted_values, rtol=1e-12
+            )
 
 
 def test_weights_integer_replication():
