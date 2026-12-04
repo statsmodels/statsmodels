@@ -1,0 +1,6 @@
+- ``confint_poisson_2indep`` with the default ``method="score"`` and
+  ``compare="ratio"`` returned an interval of width zero at the upper limit
+  if ``count1`` is 0, and at the lower limit if ``count2`` is 0. The lower
+  limit is now 0 if ``count1`` is 0 and the upper limit is ``inf`` if
+  ``count2`` is 0. With both counts 0 the interval is ``(0, inf)`` instead
+  of the start values of the numerical search. :issue:`11455`, :pr:`11456`
