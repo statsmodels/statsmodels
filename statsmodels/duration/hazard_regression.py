@@ -159,6 +159,13 @@ def _tie_terms(xp0, xp1, xp0d, xp1d, ndeath, wdeath, efron):
     return haz.sum(), haz @ xbar_j, (f * haz).sum(), (f * haz) @ xbar_j, xbar_j.mean(0)
 
 
+# With one failure at a time, the exact partial likelihood uses the sums of
+# the Breslow method, unless the sum of the hazard multipliers is so small that
+# terms may have underflowed. The recursion of _exact_terms is then used, which
+# is on the log scale.
+_EXACT_MIN_SUM = np.sqrt(np.finfo(np.float64).tiny)
+
+
 def _exact_terms(linpred, exog, ndeath, order):
     """
     Terms of the exact partial likelihood at one failure time
@@ -544,9 +551,10 @@ class PHReg(model.LikelihoodModel):
     partial likelihood is the probability that the d subjects that fail at
     the time are the ones that fail, given that d subjects of the risk set
     fail. This is the likelihood of a conditional logit model with a group
-    for each risk set. It is computed with the recursion of Gail, Lubin and
-    Rubinstein (1981), whose cost at a failure time with n subjects at risk
-    is proportional to d * (n - d + 1). As in R, case weights other than one,
+    for each risk set. With one failure it is the term of the Breslow
+    method. With d > 1 failures and n subjects at risk, it is computed with
+    the recursion of Gail, Lubin and Rubinstein (1981), whose cost is
+    proportional to d * (n - d + 1). As in R, case weights other than one,
     the score and Schoenfeld residuals, and the robust covariance of
     ``fit(groups=...)`` are not available with ``ties="exact"``, and the
     baseline cumulative hazard, the predicted survival and cumulative hazard
@@ -994,20 +1002,57 @@ class PHReg(model.LikelihoodModel):
             linpred = np.dot(exog_s, params)
             if surv.offset_s is not None:
                 linpred += surv.offset_s[stx]
+            lpmax = linpred.max()
+            e_linpred = np.exp(linpred - lpmax)
 
             first, last = self._risk_range(stx)
+            xp0, xp1, xp2 = 0.0, 0.0, 0.0
 
-            # Loop over the unique failure times.
-            for i, ix in enumerate(uft_ix):
-                at_risk = (first <= i) & (i <= last)
-                logden, mean, cov = _exact_terms(
-                    linpred[at_risk], exog_s[at_risk, :], len(ix), order
-                )
-                like += linpred[ix].sum() - logden
+            # Iterate backward through the unique failure times.
+            for i in range(len(uft_ix))[::-1]:
+                # Update the sums of the Breslow method for new cases
+                # entering the risk set.
+                ix = surv.risk_enter[stx][i]
+                xp0 += e_linpred[ix].sum()
                 if order >= 1:
-                    grad += exog_s[ix, :].sum(0) - mean
+                    xp1 += np.dot(e_linpred[ix], exog_s[ix, :])
                 if order == 2:
-                    hess -= cov
+                    v = exog_s[ix, :]
+                    xp2 += np.dot(v.T * e_linpred[ix], v)
+
+                ix = uft_ix[i]
+                like += linpred[ix].sum()
+                if order >= 1:
+                    grad += exog_s[ix, :].sum(0)
+
+                if len(ix) == 1 and xp0 > _EXACT_MIN_SUM:
+                    # With one failure, the exact and the Breslow terms are
+                    # the same.
+                    like -= lpmax + np.log(xp0)
+                    if order >= 1:
+                        xbar = xp1 / xp0
+                        grad -= xbar
+                    if order == 2:
+                        hess -= xp2 / xp0 - np.outer(xbar, xbar)
+                else:
+                    at_risk = (first <= i) & (i <= last)
+                    logden, mean, cov = _exact_terms(
+                        linpred[at_risk], exog_s[at_risk, :], len(ix), order
+                    )
+                    like -= logden
+                    if order >= 1:
+                        grad -= mean
+                    if order == 2:
+                        hess -= cov
+
+                # Update for cases leaving the risk set.
+                ix = surv.risk_exit[stx][i]
+                xp0 -= e_linpred[ix].sum()
+                if order >= 1:
+                    xp1 -= np.dot(e_linpred[ix], exog_s[ix, :])
+                if order == 2:
+                    v = exog_s[ix, :]
+                    xp2 -= np.dot(v.T * e_linpred[ix], v)
 
         return like, grad, hess
 
