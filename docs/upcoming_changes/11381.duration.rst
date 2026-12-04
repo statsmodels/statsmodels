@@ -1,0 +1,1 @@
+- ``survdiff`` now subsets delayed-entry times within each stratum, fixing an ``IndexError`` when ``strata`` and ``entry`` are used together. :pr:`11381`
