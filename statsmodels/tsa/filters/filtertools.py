@@ -80,6 +80,16 @@ def _pad_nans(x, head=None, tail=None):
 # from numpy import product,array
 
 
+def _warn_invalid_fft_mode(mode):
+    warnings.warn(
+        f"mode must be 'full', 'same' or 'valid', but is {mode!r}. An "
+        "invalid mode returns None, but this is deprecated and will raise a "
+        "ValueError in statsmodels 0.18.0.",
+        FutureWarning,
+        stacklevel=3,
+    )
+
+
 # previous location in sandbox.tsa.try_var_convolve
 def fftconvolveinv(in1, in2, mode="full"):
     """
@@ -89,15 +99,32 @@ def fftconvolveinv(in1, in2, mode="full"):
     ----------
     in1 : array_like
         First input array.
+
+        .. versionchanged:: 0.16.0
+
+           ``in1`` and ``in2`` are converted with ``array_like``, keeping
+           their dtype, so a list, tuple, Series or DataFrame works where it
+           raised.
     in2 : array_like
         Second input array, used as the inverse filter.
     mode : str, optional
         Convolution mode, one of 'full', 'same', or 'valid'.
 
+        .. deprecated:: 0.16.0
+
+           Any other mode returns None, which is deprecated and will raise a
+           ValueError in statsmodels 0.18.0.
+
     Returns
     -------
     ndarray
         The convolved array.
+
+    Warns
+    -----
+    FutureWarning
+        If ``mode`` is not 'full', 'same' or 'valid'. None is returned, but
+        this is deprecated and will raise a ValueError in statsmodels 0.18.0.
 
     Notes
     -----
@@ -110,6 +137,9 @@ def fftconvolveinv(in1, in2, mode="full"):
     but it does not work for multidimensional inverse filter (fftn)
     original signal.fftconvolve also uses fftn
     """
+    # dtype=None keeps complex input complex
+    in1 = array_like(in1, "in1", dtype=None)
+    in2 = array_like(in2, "in2", dtype=None)
     s1 = np.array(in1.shape)
     s2 = np.array(in2.shape)
     complex_result = (np.issubdtype(in1.dtype, np.complexfloating) or
@@ -138,6 +168,8 @@ def fftconvolveinv(in1, in2, mode="full"):
         return trim_centered(ret, osize)
     elif mode == "valid":
         return trim_centered(ret, abs(s2-s1)+1)
+    _warn_invalid_fft_mode(mode)
+    return None
 
 
 # code duplication with fftconvolveinv
@@ -149,17 +181,40 @@ def fftconvolve3(in1, in2=None, in3=None, mode="full"):
     ----------
     in1 : array_like
         First input array.
+
+        .. versionchanged:: 0.16.0
+
+           ``in1``, ``in2`` and ``in3`` are converted with ``array_like``,
+           keeping their dtype, so a list, tuple, Series or DataFrame works
+           where it raised.
     in2 : array_like, optional
         Second input array. At least one of `in2` and `in3` must be given.
     in3 : array_like, optional
-        Third input array. At least one of `in2` and `in3` must be given.
+        Third input array, used as the inverse filter. At least one of `in2`
+        and `in3` must be given.
+
+        .. versionchanged:: 0.16.0
+
+           ``in3`` without ``in2`` filters ``in1`` with the inverse of
+           ``in3``, where it raised an AttributeError.
     mode : str, optional
         Convolution mode, one of 'full', 'same', or 'valid'.
+
+        .. deprecated:: 0.16.0
+
+           Any other mode returns None, which is deprecated and will raise a
+           ValueError in statsmodels 0.18.0.
 
     Returns
     -------
     ndarray
         The convolved array.
+
+    Warns
+    -----
+    FutureWarning
+        If ``mode`` is not 'full', 'same' or 'valid'. None is returned, but
+        this is deprecated and will raise a ValueError in statsmodels 0.18.0.
 
     Notes
     -----
@@ -180,11 +235,17 @@ def fftconvolve3(in1, in2=None, in3=None, mode="full"):
     """
     if (in2 is None) and (in3 is None):
         raise ValueError("at least one of in2 and in3 needs to be given")
-    s1 = np.array(in1.shape)
-    if in2 is not None:
-        s2 = np.array(in2.shape)
+    # dtype=None keeps complex input complex
+    in1 = array_like(in1, "in1", dtype=None)
+    if in2 is None:
+        # without in2, in1 is only filtered with the inverse of in3, which
+        # is the same as convolving it with a unit impulse first
+        in2 = np.ones((1,) * in1.ndim)
     else:
-        s2 = 0
+        in2 = array_like(in2, "in2", dtype=None)
+    in3 = array_like(in3, "in3", dtype=None, optional=True)
+    s1 = np.array(in1.shape)
+    s2 = np.array(in2.shape)
     if in3 is not None:
         s3 = np.array(in3.shape)
         s2 = max(s2, s3)  # try this looks reasonable for ARMA
@@ -197,9 +258,7 @@ def fftconvolve3(in1, in2=None, in3=None, mode="full"):
     # Always use 2**n-sized FFT
     fsize = (2 ** np.ceil(np.log2(size))).astype(int)
     # convolve shorter ones first, not sure if it matters
-    IN1 = in1.copy()  # TODO: Is this correct?
-    if in2 is not None:
-        IN1 = fft.fftn(in2, fsize)
+    IN1 = fft.fftn(in2, fsize)
     if in3 is not None:
         IN1 /= fft.fftn(in3, fsize)  # use inverse filter
     # note the inverse is elementwise not matrix inverse
@@ -220,6 +279,8 @@ def fftconvolve3(in1, in2=None, in3=None, mode="full"):
         return trim_centered(ret, osize)
     elif mode == "valid":
         return trim_centered(ret, abs(s2-s1)+1)
+    _warn_invalid_fft_mode(mode)
+    return None
 
 
 # original changes and examples in sandbox.tsa.try_var_convolve
@@ -236,7 +297,7 @@ def recursive_filter(x, ar_coeff, init=None):
         the n observations. An array with shape (1, ..., 1) is a single
         observation.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            An (n, 1) column is now filtered along its rows, the same as 1-D
            input. Previously no recursion was applied, so the column was
@@ -245,13 +306,13 @@ def recursive_filter(x, ar_coeff, init=None):
            input with more than one column or more than two dimensions now
            raises a ValueError.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            A row, an array with shape (1, n) or (1, ..., 1, n) with n > 1, is
            filtered along its last axis, as a 1-D series of n observations,
            and returned with the shape of ``x``. ``x`` must have the correct
            shape, 1-D or an (n, 1) column, so a row now warns and will raise
-           a ValueError in statsmodels 0.17.0. Pass the row as a 1-D array
+           a ValueError in statsmodels 0.18.0. Pass the row as a 1-D array
            instead.
     ar_coeff : array_like
         AR coefficients in reverse time order. See Notes for details.
@@ -259,7 +320,7 @@ def recursive_filter(x, ar_coeff, init=None):
         Initial values of the time-series prior to the first value of y.
         The default is zero.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``ar_coeff`` and ``init`` can be (n_coeff, 1) columns, which
            raised a ValueError from NumPy or SciPy. Other 2-d input raises a
@@ -296,8 +357,8 @@ def recursive_filter(x, ar_coeff, init=None):
 
     where n_coeff = len(ar_coeff). The values before the first observation
     are ``init`` in reverse time order, ``y[-1] = init[0]``, ...,
-    ``y[-n_coeff] = init[n_coeff - 1]``, or zero if ``init`` is None. This is
-    the recursive filter of ``stats::filter`` in R. For example, with
+    ``y[-n_coeff] = init[n_coeff - 1]``, or zero if ``init`` is None. For
+    example, with
     ``ar_coeff=[0.5, 0.25]``, ``init=[1, 2]`` and ``x`` zero, y starts
     ``1, 0.75, 0.625``.
     """
@@ -317,7 +378,7 @@ def recursive_filter(x, ar_coeff, init=None):
                 f"x must be 1-D or an (n, 1) column, but has shape {shape}. "
                 "A row with shape (1, n) or (1, ..., 1, n) is filtered as a "
                 "1-D series of n observations, but this is deprecated and "
-                "will raise a ValueError in statsmodels 0.17.0. Pass the row "
+                "will raise a ValueError in statsmodels 0.18.0. Pass the row "
                 "as a 1-D array instead.",
                 FutureWarning,
                 stacklevel=2,
@@ -360,12 +421,30 @@ def convolution_filter(x, filt, nsides=2):
         Linear filter coefficients in reverse time-order. Should have the
         same number of dimensions as x though if 1d and ``x`` is 2d will be
         coerced to 2d.
+
+        .. versionchanged:: 0.16.0
+
+           A filt with one row and one column per column of ``x``, shape
+           (1, nvars), filters each column of ``x`` with its own coefficient,
+           as any 2d filt with one column per column of ``x`` does.
+           Previously its coefficients were convolved across the columns of
+           ``x``, which returned one column of different values. A filt with
+           more than one row, and more than one but fewer columns than
+           ``x``, raises a ValueError instead of an IndexError.
+
+        .. deprecated:: 0.16.0
+
+           A filt with more than one column, but not one column per column of
+           ``x``, warns and returns the same result as before: the first
+           nvars columns of filt if it has more than one row, and a
+           convolution across the columns of ``x`` if it has one row. This
+           will raise a ValueError in statsmodels 0.18.0.
     nsides : int, optional
         If 2, a centered moving average is computed using the filter
         coefficients. If 1, the filter coefficients are for past values only.
         Both methods use scipy.signal.convolve.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            nsides=1 works with a 2d filter, and with 2d x and a filter of
            length one, where it raised a ValueError.
@@ -379,10 +458,26 @@ def convolution_filter(x, filt, nsides=2):
         Series or DataFrame ``x`` returns a Series or DataFrame with the
         index and the name or columns of ``x``.
 
+    Raises
+    ------
+    ValueError
+        If filt has more than one column, but not one column per column of
+        ``x``, and either has more than one row and fewer columns than
+        ``x``, or has one row and more columns than ``x`` while ``x`` has
+        more than one row.
+
+    Warns
+    -----
+    FutureWarning
+        If filt has more than one column, but not one column per column of
+        ``x``, and either has more than one row and more columns than ``x``,
+        or has one row and fewer columns than ``x`` (or ``x`` has one row).
+        The result does not filter each column of ``x`` with its own column
+        of filt. This is deprecated and will raise a ValueError in
+        statsmodels 0.18.0.
+
     Notes
     -----
-    The filters are the convolution filters of ``stats::filter`` in R.
-
     If nsides == 1, x is filtered with its current and past values ::
 
         y[n] = filt[0]*x[n] + filt[1]*x[n-1] + ...
@@ -423,9 +518,33 @@ def convolution_filter(x, filt, nsides=2):
     x = array_like(x, "x", maxdim=2)
     filt = array_like(filt, "filt", ndim=x.ndim)
 
-    if filt.ndim == 1 or min(filt.shape) == 1:
+    # a 2d filt with more than one column has a lag polynomial per column
+    by_column = filt.ndim == 2 and filt.shape[1] > 1
+    if by_column and filt.shape[1] != x.shape[1]:
+        nobs, nvar = x.shape
+        nlags, ncols = filt.shape
+        msg = (
+            "filt must have one column, or one column per column of x, but "
+            f"filt has {ncols} columns and x has {nvar}"
+        )
+        if nlags == 1 and (ncols < nvar or nobs == 1):
+            # a filt with one row was convolved across the columns of x
+            by_column = False
+        elif nlags == 1 or ncols < nvar:
+            # these raised a ValueError from scipy or an IndexError
+            raise ValueError(msg)
+        # the loop below ignores the extra columns of a filt with more rows
+        warnings.warn(
+            f"{msg}. The result does not filter each column of x with its "
+            "own column of filt. This is deprecated and will raise a "
+            "ValueError in statsmodels 0.18.0.",
+            FutureWarning,
+            stacklevel=2,
+        )
+
+    if not by_column:
         result = signal.convolve(x, filt, mode="valid")
-    else:  # filt.ndim == 2
+    else:
         nlags = filt.shape[0]
         nvar = x.shape[1]
         result = np.zeros((x.shape[0] - nlags + 1, nvar))
@@ -457,7 +576,7 @@ def miso_lfilter(ar, ma, x, useic=False):
         The input data series, time in rows, variables in columns. A 1-d
         ``x`` is a single variable.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``x``, ``ar`` and ``ma`` are converted with ``array_like``, so a
            list or tuple ``x``, a column ``ar`` and a 1-d ``x`` or ``ma``
@@ -471,6 +590,23 @@ def miso_lfilter(ar, ma, x, useic=False):
         ``y[-1]``), of length ``ar.shape[0] - 1``. Use the default, False,
         for zero initial conditions.
 
+        .. versionchanged:: 0.16.0
+
+           Without AR lags, ``ar = [1.0]``, there are no initial conditions,
+           and a non-zero ``useic`` is ignored, as values beyond
+           ``ar.shape[0] - 1`` are, where it raised a ValueError. A scalar
+           ``useic`` is the initial value ``y[-1]``, with zero for any
+           further lags, where it raised an IndexError for one AR lag (and
+           a ValueError for any number of lags with scipy 1.16 or later).
+
+        .. deprecated:: 0.16.0
+
+           ``useic=True`` is not a set of initial values. With two or more
+           AR lags it is used as ``y[-1] = 1``, with zero for the further
+           lags, as before, but this is deprecated and will raise a
+           ValueError in statsmodels 0.18.0. With no or one AR lag, where it
+           raised an error from scipy, it raises a ValueError.
+
     Returns
     -------
     y : ndarray
@@ -482,7 +618,8 @@ def miso_lfilter(ar, ma, x, useic=False):
     ------
     ValueError
         If ``ma`` or ``x`` is 1-d and ``ma`` does not have one column per
-        column of ``x``.
+        column of ``x``, or if ``useic`` is True and ``ar`` has no or one AR
+        lag.
 
     Warns
     -----
@@ -490,7 +627,11 @@ def miso_lfilter(ar, ma, x, useic=False):
         If ``ma`` and ``x`` are 2-d and ``ma`` does not have one column per
         column of ``x``. The result does not filter each column of ``x`` with
         its own column of ``ma``. This is deprecated and will raise a
-        ValueError in statsmodels 0.17.0.
+        ValueError in statsmodels 0.18.0.
+    FutureWarning
+        If ``useic`` is True and ``ar`` has two or more AR lags. True is used
+        as ``y[-1] = 1``, with zero for the further lags. This is deprecated
+        and will raise a ValueError in statsmodels 0.18.0.
 
     Notes
     -----
@@ -523,7 +664,22 @@ def miso_lfilter(ar, ma, x, useic=False):
         warnings.warn(
             f"{msg}. The result does not filter each column of x with its "
             "own column of ma. This is deprecated and will raise a "
-            "ValueError in statsmodels 0.17.0.",
+            "ValueError in statsmodels 0.18.0.",
+            FutureWarning,
+            stacklevel=2,
+        )
+    if isinstance(useic, (bool, np.bool_)) and useic:
+        msg = (
+            "useic must be False or the initial values of the filtered "
+            "series, not True"
+        )
+        if ar.shape[0] <= 2:
+            # this raised an error from scipy
+            raise ValueError(msg)
+        warnings.warn(
+            f"{msg}. True is used as y[-1] = 1, with zero for the further "
+            "lags. This is deprecated and will raise a ValueError in "
+            "statsmodels 0.18.0.",
             FutureWarning,
             stacklevel=2,
         )
@@ -537,8 +693,9 @@ def miso_lfilter(ar, ma, x, useic=False):
     # TODO: initialize also x for correlate
     # useic can be an ndarray; all-zero values are the default zero values
     if np.any(useic):
-        return signal.lfilter([1], ar, inp,
-                              zi=signal.lfiltic(np.array([1., 0.]), ar,
-                                                useic))[0][:nobs], inp[:nobs]
+        # b = [1.0] as in lfilter, so that zi has len(ar) - 1 values, also
+        # for ar = [1.0]. A scalar useic is y[-1], and lfiltic needs it 1-d.
+        zi = signal.lfiltic([1.0], ar, np.atleast_1d(useic))
+        return signal.lfilter([1], ar, inp, zi=zi)[0][:nobs], inp[:nobs]
     else:
         return signal.lfilter([1], ar, inp)[:nobs], inp[:nobs]

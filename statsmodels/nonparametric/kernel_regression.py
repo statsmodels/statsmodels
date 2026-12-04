@@ -96,7 +96,7 @@ class KernelReg(GenericKDE):
         ``levels`` is the number of distinct values of the variable, and the
         bandwidth of an ordered variable is less than 1.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             The bandwidths of discrete variables that are selected by
             'cv_ls' or 'aic' are bounded.  They were not bounded before and
@@ -122,7 +122,7 @@ class KernelReg(GenericKDE):
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after January 2028, whichever comes sooner,
+            In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
 
@@ -642,7 +642,7 @@ class KernelCensoredReg(KernelReg):
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after January 2028, whichever comes sooner,
+            In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
 
@@ -924,7 +924,7 @@ class TestRegCoefC:
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after January 2028, whichever comes sooner,
+            In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
 
@@ -1126,7 +1126,7 @@ class TestRegCoefD(TestRegCoefC):
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after January 2028, whichever comes sooner,
+            In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
 

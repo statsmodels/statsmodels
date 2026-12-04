@@ -284,6 +284,14 @@ class ProcessMLE(base.LikelihoodModel):
 
         self._has_noise = exog_noise is not None
 
+        # The model keeps these as given; they are indexed by position below,
+        # so pandas objects are converted
+        self.time = np.asarray(self.time)
+        self.exog_scale = np.asarray(self.exog_scale)
+        self.exog_smooth = np.asarray(self.exog_smooth)
+        if self._has_noise:
+            self.exog_noise = np.asarray(self.exog_noise)
+
         # Create parameter names
         xnames = []
         if hasattr(exog, "columns"):
@@ -398,7 +406,7 @@ class ProcessMLE(base.LikelihoodModel):
             The covariance model of the process. Defaults to
             GaussianCovariance.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                It is used. Before, it was ignored and GaussianCovariance
                was always used.
@@ -409,14 +417,14 @@ class ProcessMLE(base.LikelihoodModel):
             namespace k stack frames above it, -1 an empty namespace, and a
             dict maps names to values.
 
-            .. versionadded:: 0.15.1
+            .. versionadded:: 0.16.0
 
                It was ignored, and only variables in `data` were found.
         **kwargs
             Other keyword arguments, for example `hasconst`, are passed to
             the model.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                They were ignored.
 
@@ -427,7 +435,7 @@ class ProcessMLE(base.LikelihoodModel):
 
         Notes
         -----
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The arguments after `drop_cols` are keyword-only and part of the
            signature. A missing required argument raises a TypeError
@@ -692,7 +700,20 @@ class ProcessMLE(base.LikelihoodModel):
         return score
 
     def hessian(self, params):
+        """
+        Calculate the Hessian matrix of the log-likelihood
 
+        Parameters
+        ----------
+        params : array_like
+            The packed parameters for the model.
+
+        Returns
+        -------
+        ndarray
+            The Hessian matrix at the given parameter point, the numerical
+            (forward difference) derivative of `score`.
+        """
         hess = approx_fprime(params, self.score)
         return hess
 
@@ -704,12 +725,18 @@ class ProcessMLE(base.LikelihoodModel):
         ----------
         start_params : array_like, optional
             Optional starting values.
-        method : str or list[str], optional
-            Method or sequence of methods for scipy optimize.
+        method : str or list of str, optional
+            Method or sequence of methods for scipy optimize. Each method
+            starts from the estimates of the previous one. The default is
+            ``["powell", "bfgs"]``.
         maxiter : int or array_like, optional
-            The maximum number of iterations in the optimization.
+            The maximum number of iterations in the optimization. A sequence
+            gives the maximum for each method in `method`, in turn.
         **kwargs
-            Additional keyword arguments passed to the optimizer.
+            The keywords ``verbose`` (bool, print the log-likelihood and the
+            norm of the score at each evaluation) and ``minim_opts`` (dict,
+            the `options` of :func:`scipy.optimize.minimize`) are used. Other
+            keyword arguments are ignored.
 
         Returns
         -------
@@ -1025,7 +1052,7 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         yname : str, optional
             Not used, retained for compatibility with other summary
             methods.
-        xname : list[str], optional
+        xname : list of str, optional
             Not used, retained for compatibility with other summary
             methods.
         title : str, optional

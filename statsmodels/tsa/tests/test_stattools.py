@@ -1,4 +1,3 @@
-from statsmodels.compat.numpy import NP_LT_1_24
 from statsmodels.compat.pandas import MONTH_END, YEAR_END, assert_index_equal
 from statsmodels.compat.platform import PLATFORM_WIN
 from statsmodels.compat.python import PYTHON_IMPL_WASM, lrange
@@ -3578,10 +3577,12 @@ def test_pacf_burg():
 
 
 def test_pacf_burg_error():
+    # zeros, not np.empty: the series is demeaned before nlags is checked,
+    # and uninitialized memory can hold nan and inf (a RuntimeWarning)
     with pytest.raises(ValueError):
-        pacf_burg(np.empty((20, 2)), 10)
+        pacf_burg(np.zeros((20, 2)), 10)
     with pytest.raises(ValueError):
-        pacf_burg(np.empty(100), 101)
+        pacf_burg(np.zeros(100), 101)
 
 
 def _column_input_cases():
@@ -4689,9 +4690,7 @@ def test_pacf_nonfinite_per_lag_fits():
     x = np.cumsum(np.ones(30))
     x[20] = np.nan
     assert np.all(np.isnan(pacf_yw(x, 5)[1:]))
-    # NumPy 1.23 raises a SystemError instead of the LinAlgError
-    error = SystemError if NP_LT_1_24 else np.linalg.LinAlgError
-    with pytest.raises(error):
+    with pytest.raises(np.linalg.LinAlgError):
         pacf_ols(x, 5)
 
 
@@ -4706,8 +4705,12 @@ def test_zivot_andrews_change_data():
     # Zivot-Andrews test with data with type float64
     df = df.astype(float)
     df_original = df.copy()
-    zivot_andrews(df["variable1"])
-    zivot_andrews(df["variable1"], regression="c")
+    # The series is piecewise constant, so the break regressions are
+    # degenerate: on some CI runners (macOS) a variance rounds below zero and
+    # its t-value is NaN. Only the data matter here.
+    with warns_or_none(RuntimeWarning, match="invalid value encountered in sqrt"):
+        zivot_andrews(df["variable1"])
+        zivot_andrews(df["variable1"], regression="c")
     pd.testing.assert_frame_equal(df, df_original)
 
 

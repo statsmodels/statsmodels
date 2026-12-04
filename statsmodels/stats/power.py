@@ -187,7 +187,7 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated=_ALTERNATIVE_ALIASES,
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if alternative == "two-sided":
         alpha_ = alpha / 2.0  # no inplace changes, does not work
@@ -256,7 +256,7 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated=_ALTERNATIVE_ALIASES,
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if alternative == "two-sided":
         alpha_ = alpha / 2.0  # no inplace changes, does not work
@@ -323,7 +323,7 @@ def normal_power_het(
         options=("two-sided", "larger", "smaller"),
         lower=False,
         deprecated=_ALTERNATIVE_ALIASES,
-        removed_after="0.16",
+        removed_after="0.17",
     )
     if alternative == "two-sided":
         alpha_ = alpha / 2.0  # no inplace changes, does not work
@@ -1063,7 +1063,7 @@ class TTestPower(Power):
             options=("two-sided", "larger", "smaller"),
             lower=False,
             deprecated=_ALTERNATIVE_ALIASES,
-            removed_after="0.16",
+            removed_after="0.17",
         )
 
         # for debugging
@@ -1160,7 +1160,7 @@ class TTestIndPower(Power):
         If ``ratio`` is an array_like, then the one sample convention for
         ``ratio=0`` is applied to the elements that are zero.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``ratio=0`` returns the power of the one sample t-test, it used to
            raise a ``ZeroDivisionError`` or to return alpha with a
@@ -1273,7 +1273,7 @@ class TTestIndPower(Power):
         of the power equation, for example because it has no solution, a
         ``ConvergenceWarning`` is issued and ``nan`` is returned.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``ratio=0`` solves the power equation of the one sample t-test, it
            used to raise a ``ZeroDivisionError`` or to give wrong results. A
@@ -1293,7 +1293,7 @@ class TTestIndPower(Power):
             options=("two-sided", "larger", "smaller"),
             lower=False,
             deprecated=_ALTERNATIVE_ALIASES,
-            removed_after="0.16",
+            removed_after="0.17",
         )
 
         return super().solve_power(

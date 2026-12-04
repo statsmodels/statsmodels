@@ -65,12 +65,57 @@ def _batched_inverse(a):
 
 
 def strip4(line):
+    """
+    Remove the first four characters of an indented line
+
+    Parameters
+    ----------
+    line : str
+        A line of a docstring.
+
+    Returns
+    -------
+    str
+        ``line`` without its first four characters if it starts with a
+        space, otherwise ``line`` unchanged.
+    """
     if line.startswith(" "):
         return line[4:]
     return line
 
 
 class RollingStore(NamedTuple):
+    """
+    Container for the raw estimates of every window
+
+    Element ``i`` of each field holds the result of the window that ends
+    at observation ``i``, and is nan (0 for ``nobs``) for windows that are
+    not estimated.
+
+    Parameters
+    ----------
+    params : ndarray
+        Estimated parameters, (nobs, k).
+    ssr : ndarray
+        Weighted sum of squared residuals, (nobs,).
+    llf : ndarray
+        Log-likelihood, (nobs,).
+    nobs : ndarray
+        Number of observations used in each window, (nobs,).
+    s2 : ndarray
+        Residual variance estimate ``ssr / (nobs - k)``, (nobs,).
+    xpxi : ndarray
+        Inverse of the weighted cross-product of the regressors, (nobs, k, k).
+    xeex : ndarray
+        Middle term ``X'diag(e**2)X`` of the heteroskedasticity-robust
+        covariance, (nobs, k, k). Only filled when a robust covariance is
+        requested.
+    centered_tss : ndarray
+        Weighted centered total sum of squares, (nobs,).
+    uncentered_tss : ndarray
+        Weighted uncentered total sum of squares, (nobs,).
+    """
+
     params: np.ndarray
     ssr: np.ndarray
     llf: np.ndarray
@@ -84,33 +129,35 @@ class RollingStore(NamedTuple):
 
 common_params = "\n".join(map(strip4, model._model_params_doc.split("\n")))
 window_parameters = """\
-window : {int, None}, optional
-    Length of the rolling window. Must be strictly larger than the number
-    of variables in the model. If None, the entire sample is used.
+window : int, optional
+    Length of the rolling window. Must be at least the number of variables
+    in the model, and at most the number of observations unless
+    ``expanding`` is True. If None, the entire sample is used.
 """
 
 weight_parameters = """
 weights : array_like, optional
     A 1d array of weights.  If you supply 1/W then the variables are
     pre-multiplied by 1/sqrt(W).  If no weights are supplied the
-    default value is 1 and WLS results are the same as OLS.
+    default value is 1 and WLS results are the same as OLS. Observations
+    with a nan weight are treated as missing.
 """
 
 _missing_param_doc = """\
-min_nobs : {int, None}, optional
+min_nobs : int, optional
     Minimum number of observations required to estimate a model when
-    data are missing.  If None, the minimum depends on the number of
-    regressors in the model. Must be smaller than window.
-missing : str, default "drop"
-    Available options are "drop", "skip" and "raise". If "drop", any
-    observations with nans are dropped and the estimates are computed using
-    only the non-missing values in each window. If 'skip' blocks containing
-    missing values are skipped and the corresponding results contain NaN.
-    If 'raise', an error is raised. Default is 'drop'.
-expanding : bool, default False
+    data are missing.  If None, the minimum is the number of regressors in
+    the model. Must be at least the number of regressors and at most
+    window.
+missing : {"drop", "skip", "raise"}, optional
+    If "drop", any observations with nans are dropped and the estimates are
+    computed using only the non-missing values in each window. If "skip",
+    windows containing missing values are skipped and the corresponding
+    results contain NaN. If "raise", an error is raised. Default is "drop".
+expanding : bool, optional
     If True, then the initial observations after min_nobs are filled using
     an expanding scheme until ``window`` observations are available, after
-    which rolling is used.
+    which rolling is used. Default is False.
 """
 
 
@@ -197,7 +244,6 @@ class RollingWLS:
         window = int_like(window, "window", optional=True)
         weights = array_like(weights, "weights", optional=True, shape=(nobs,))
         self._window = window if window is not None else self._y.shape[0]
-        self._weighted = weights is not None
         self._weights = np.ones(nobs) if weights is None else weights
         w12 = np.sqrt(self._weights)
         self._wy = w12 * self._y
@@ -596,9 +642,11 @@ class RollingWLS:
             improve accuracy, although in practice this setting is not required
             to be set. The inner products are always recomputed at least once
             every ``window`` observations.
-        use_t : bool, optional
+        use_t : bool or None, optional
             Flag indicating to use the Student's t distribution when computing
-            p-values.
+            p-values and confidence intervals. If None, the t distribution is
+            used when cov_type is "nonrobust" and the normal otherwise.
+            Default is False.
         params_only : bool, optional
             Flag indicating that only parameters should be computed. Avoids
             calculating all other statistics or performing inference.
@@ -652,18 +700,69 @@ class RollingWLS:
         )
 
     @classmethod
-    @Appender(Model.from_formula.__doc__)
     def from_formula(
         cls, formula, data, window, weights=None, subset=None, *args, **kwargs
     ):
+        """
+        Create a model from a formula and dataframe
+
+        Parameters
+        ----------
+        formula : str or generic Formula object
+            The formula specifying the model.
+        data : DataFrame
+            The data for the model.
+        window : int or None
+            Length of the rolling window. See the model for details. None uses
+            the entire sample.
+        weights : array_like, optional
+            A 1d array of weights with one value for each row of ``data``,
+            or for each row selected by ``subset`` when it is given. See
+            ``RollingWLS``.
+        subset : array_like, optional
+            An array-like object of booleans, integers, or index values that
+            indicate the subset of ``data`` to use in the model.
+        *args
+            Additional positional arguments that are passed to the model.
+        **kwargs
+            Keyword arguments passed to the model, such as ``min_nobs``,
+            ``missing`` and ``expanding``, with one exception: ``eval_env``,
+            the namespace in which variables of the formula that are not in
+            ``data`` are looked up. None (the default) or 1 is the namespace
+            that calls ``from_formula``, an integer k the namespace k stack
+            frames above it, -1 an empty namespace, and a dict maps names to
+            values.
+
+        Returns
+        -------
+        RollingWLS or RollingOLS
+            The model instance.
+
+        Notes
+        -----
+        Rows of ``data`` with missing values are not removed when the formula
+        is evaluated, so that the windows keep their positions in the data.
+        The model handles them according to ``missing``, which is "skip" by
+        default here, unlike the "drop" default of the model.
+
+        .. versionchanged:: 0.16.0
+
+           With the formulaic engine, missing values are kept as with patsy.
+           They raised an error.
+        """
         if subset is not None:
             data = data.loc[subset]
         eval_env = get_matrices_eval_env(kwargs.pop("eval_env", None))
         missing = kwargs.get("missing", "skip")
 
-        na_action = FormulaManager().get_na_action(action="raise", types=[])
-
+        # Keep rows with missing values so that the windows keep their
+        # positions; the model handles them according to missing
         mgr = FormulaManager()
+        if mgr.engine == "patsy":
+            # No value counts as missing
+            na_action = mgr.get_na_action(action="raise", types=[])
+        else:
+            na_action = "ignore"
         result = mgr.get_matrices(
             formula,
             data,
@@ -795,9 +894,48 @@ class RollingRegressionResults:
             return self._wrap(call_cached_func(RegressionResults.bic, self))
 
     def info_criteria(self, crit, dk_params=0):
-        return self._wrap(
-            RegressionResults.info_criteria(self, crit, dk_params=dk_params)
-        )
+        """
+        Return an information criterion for each window
+
+        .. versionchanged:: 0.16.0
+
+           "aicc" works; it raised a ValueError. "bic" and "hqic" no longer
+           warn about the windows that are not estimated.
+
+        Parameters
+        ----------
+        crit : {"aic", "bic", "aicc", "hqic"}
+            The information criterion.
+        dk_params : int or float, optional
+            Correction to the number of parameters used in the information
+            criterion. By default, only mean parameters are included, the
+            scale parameter is not included in the parameter count.
+            Use ``dk_params=1`` to include scale in the parameter count.
+
+        Returns
+        -------
+        ndarray or Series
+            The criterion of each window, computed as in
+            ``RegressionResults.info_criteria``, and nan for the windows that
+            are not estimated. "aicc" is inf for windows whose number of
+            observations is not larger than the number of parameters plus
+            one. A Series if the model was created using pandas inputs.
+        """
+        crit = string_like(crit, "crit", options=("aic", "bic", "aicc", "hqic"))
+        if crit == "aicc":
+            k_params = self.df_model + self.k_constant + dk_params
+            dof_eff = self._nobs - k_params - 1.0
+            with np.errstate(divide="ignore", invalid="ignore"):
+                value = -2.0 * self._llf + 2.0 * k_params * self._nobs / dof_eff
+            # inf without positive degrees of freedom, as eval_measures.aicc
+            value = np.where(dof_eff > 0, value, np.inf)
+            value[np.isnan(self._llf)] = np.nan
+            return self._wrap(value)
+        # log(nobs) of the windows that are not estimated, where nobs is 0
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return self._wrap(
+                RegressionResults.info_criteria(self, crit, dk_params=dk_params)
+            )
 
     @cache_readonly
     def params(self):
@@ -1023,8 +1161,32 @@ class RollingRegressionResults:
         upper = params + q * bse
         return np.asarray(list(zip(lower, upper, strict=True)))
 
-    @Appender(LikelihoodModelResults.conf_int.__doc__)
     def conf_int(self, alpha=0.05):
+        """
+        Construct confidence intervals for the rolling parameters
+
+        Parameters
+        ----------
+        alpha : float, optional
+            The significance level for the confidence interval. The default
+            `alpha` = .05 returns a 95% confidence interval.
+
+        Returns
+        -------
+        ndarray or DataFrame
+            If the model was created using ndarrays, an array with shape
+            (nobs, 2, nvar) where ``ci[i, 0]`` holds the lower and ``ci[i, 1]``
+            the upper limits of the window that ends at observation ``i``. If
+            the model was created using pandas inputs, a DataFrame with one
+            row per observation and a column MultiIndex with keys
+            (variable, "lower") and (variable, "upper").
+
+        Notes
+        -----
+        The confidence interval is based on the standard normal distribution
+        if self.use_t is False. If self.use_t is True, then uses a Student's t
+        with the df_resid of each window as degrees of freedom.
+        """
         ci = self._conf_int(alpha)
         if not self._use_pandas:
             return ci
@@ -1069,11 +1231,13 @@ class RollingRegressionResults:
             to plot. Can also be an iterable of integers or strings. Default
             plots all coefficients.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A 0-d integer array selects a variable, as the integer it
                holds does. A bool raises a TypeError, and a list that holds
-               a bool raises a ValueError.
+               a bool raises a ValueError. An iterable without a length or
+               indexing, such as a generator or a set, works. It raised a
+               TypeError.
         alpha : None or float, optional
             The confidence intervals for the coefficient are (1 - alpha)%. Set
             to None to exclude confidence intervals.
@@ -1110,6 +1274,8 @@ class RollingRegressionResults:
                 variables = [variables]
             elif is_int_like(variables, strict=True):
                 variables = [int(variables)]
+            # An iterable may have no length or indexing, as a generator
+            variables = list(variables)
             variable_idx = []
             for i in range(len(variables)):
                 variable = variables[i]

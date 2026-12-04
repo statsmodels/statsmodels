@@ -14,6 +14,19 @@ from statsmodels.regression.linear_model import GLS, OLS, WLS
 
 
 def atleast_2dcols(x):
+    """
+    Return an array with at least two dimensions, a 1-d array as a column
+
+    Parameters
+    ----------
+    x : array_like
+        The data.
+
+    Returns
+    -------
+    ndarray
+        ``x`` as an array, with a 1-d array converted to a single column.
+    """
     x = np.asarray(x)
     if x.ndim == 1:
         x = x[:, None]
@@ -23,6 +36,19 @@ def atleast_2dcols(x):
 class GLSHet2(GLS):
     """
     WLS with heteroscedasticity that depends on explanatory variables
+
+    Parameters
+    ----------
+    endog : array_like
+        The dependent variable.
+    exog : array_like
+        The independent variables.
+    exog_var : array_like
+        Regressors, explanatory variables for the variance. A 1-d array is a
+        single column.
+    sigma : float or array_like, optional
+        The covariance of the errors used in the first step GLS estimation,
+        see :class:`~statsmodels.regression.linear_model.GLS`.
 
     Notes
     -----
@@ -38,7 +64,7 @@ class GLSHet2(GLS):
         warnings.warn(
             "GLSHet2 is deprecated and is not exported from any public "
             "statsmodels API; it has had no test coverage and its behavior "
-            "is not guaranteed. It will be removed after statsmodels 0.16 "
+            "is not guaranteed. It will be removed after statsmodels 0.17 "
             "is released. If you rely on this class, please open an issue "
             "at https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
@@ -48,6 +74,26 @@ class GLSHet2(GLS):
         super(self.__class__, self).__init__(endog, exog, sigma=sigma)
 
     def fit(self, lambd=1.):
+        """
+        Estimate the model in two steps
+
+        The parameters are estimated by GLS with `sigma`. The variances are
+        the fitted values of the OLS regression of the squared GLS residuals
+        on `exog_var`, and the final estimate is the WLS fit with their
+        inverse as weights.
+
+        Parameters
+        ----------
+        lambd : float, optional
+            Not used.
+
+        Returns
+        -------
+        RegressionResults
+            The results of the WLS fit of a new WLS model, with the OLS
+            results of the variance regression attached as the
+            ``results_residual_regression`` attribute.
+        """
         # maybe iterate
         # preliminary estimate
         res_gls = GLS(self.endog, self.exog, sigma=self.sigma).fit()
@@ -76,14 +122,17 @@ class GLSHet(WLS):
         The dependent variable.
     exog : array_like
         The independent variables.
-    exog_var : array_like, 1d or 2d
-        Regressors, explanatory variables for the variance.
-    weights : None or array_like, optional
+    exog_var : array_like
+        Regressors, explanatory variables for the variance. A 1-d array is a
+        single column.
+    weights : array_like, optional
         If weights are given, then they are used in the first step
         estimation.
-    link : None or callable, optional
+    link : callable, optional
         If None, then the variance is assumed to be a linear combination of
-        the exog_var. If given, then ... not tested yet.
+        the exog_var. If given, a link with an ``inverse`` method, such as
+        the links in ``statsmodels.genmod.families.links``, and the
+        variance is ``link.inverse(exog_var @ gamma)``.
 
     Attributes
     ----------
@@ -142,15 +191,13 @@ class GLSHet(WLS):
     for example for the log-link::
 
         var(u_i) = exp(z_i*gamma)
-
-    The link option is not tested yet.
     """
 
     def __init__(self, endog, exog, exog_var=None, weights=None, link=None):
         warnings.warn(
             "GLSHet is deprecated and is not exported from any public "
             "statsmodels API; it has had no test coverage and its behavior "
-            "is not guaranteed. It will be removed after statsmodels 0.16 "
+            "is not guaranteed. It will be removed after statsmodels 0.17 "
             "is released. If you rely on this class, please open an issue "
             "at https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,

@@ -4540,18 +4540,6 @@ def test_canonical_link(family, link, canonical):
     assert mod._canonical_link() is canonical
 
 
-def test_canonical_link_deprecated_alias():
-    # the deprecated aliases are subclasses of the link classes
-    with pytest.warns(FutureWarning, match="alias is deprecated"):
-        log_alias = LINKS.log()
-    with pytest.warns(FutureWarning, match="alias is deprecated"):
-        probit_alias = LINKS.probit()
-    mod = GLM(np.ones(5), np.ones((5, 1)), family=sm.families.Poisson(log_alias))
-    assert mod._canonical_link()
-    mod = GLM(np.ones(5), np.ones((5, 1)), family=sm.families.Binomial(probit_alias))
-    assert not mod._canonical_link()
-
-
 def _irls_wiring_data(family, seed=20261117):
     rng = np.random.default_rng(seed)
     exog = add_constant(rng.uniform(0.5, 1.5, size=(200, 2)))

@@ -23,14 +23,11 @@ if TYPE_CHECKING:
 def check_kwargs(kwargs: dict[str, Any], allowed: Sequence[str], method: str):
     extra = set(kwargs.keys()).difference(list(allowed))
     if extra:
-        warnings.warn(
+        raise TypeError(
             "Keyword arguments have been passed to the optimizer that have "
             "no effect. The list of allowed keyword arguments for method "
             f"{method} is: {', '.join(allowed)}. The list of unsupported "
-            f"keyword arguments passed include: {', '.join(extra)}. After "
-            "release 0.14, this will raise.",
-            FutureWarning,
-            stacklevel=2,
+            f"keyword arguments passed include: {', '.join(sorted(extra))}."
         )
 
 
@@ -636,7 +633,7 @@ def _fit_newton(
     beyond it. An iteration that only takes shortened steps ends at `maxiter`
     with `warnflag` 1, or at a point beyond which no step is found.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        Added ``step_halving``. Before, a step that left the region where the
        objective is finite continued with nan parameters and `converged` True.

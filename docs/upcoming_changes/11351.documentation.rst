@@ -1,0 +1,5 @@
+- The docstring of ``statsmodels.tools.rootfinding.brentq_expanding``
+  gives the signs and defaults of ``start_low`` (negative, -1) and
+  ``start_upp`` (positive, 1), which were swapped, and
+  ``statsmodels.tools.linalg.stationary_solve`` documents that it
+  returns the solution. :pr:`11351`

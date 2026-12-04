@@ -117,7 +117,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
         include lags 1 and 4 while lags=4 will include lags 1, 2, 3, and 4.
         None excludes all AR lags, and behaves identically to 0.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A 0-d array that holds an integer is a number of lags, as an int
            is. It raised a TypeError.
@@ -854,7 +854,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
             that all the predictions [start, start+1, ..., end-1, end] are
             returned.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                With a RangeIndex that does not start at 0 or has a step
                other than 1, the default is the last observation. It was
@@ -1282,9 +1282,9 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             of estimated parameters, which includes the deterministic terms
             and any exogenous regressors. If None, uses "regressors" and
             warns that the default will change to "ar" after statsmodels
-            0.17 is released.
+            0.18 is released.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                "ar" and "regressors" are accepted. The default will change
                from "regressors" to "ar"; leaving `model_df` unset issues a
@@ -1296,7 +1296,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             DataFrame containing three columns: the test statistic, the
             p-value of the test, and the degree of freedom used in the test.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                 The test statistics, p-values and degrees of freedom are
                 returned. Since statsmodels 0.14.0 every value was NaN.
@@ -1321,7 +1321,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             warnings.warn(
                 'The default model_df will change from "regressors" (df_model, '
                 "the number of estimated parameters) to \"ar\" (the number of "
-                "autoregressive lags) after statsmodels 0.17 is released. Pass "
+                "autoregressive lags) after statsmodels 0.18 is released. Pass "
                 'model_df="ar" to use the future default now, or '
                 'model_df="regressors" to keep the current one and silence '
                 "this warning.",
@@ -1430,7 +1430,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             A summary instance with panels for serial correlation tests,
             normality tests and heteroskedasticity tests.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                 The serial correlation panel is shown for the lags with a
                 positive test degree of freedom. Since statsmodels 0.14.0 it
@@ -1525,7 +1525,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             that all the predictions [start, start+1, ..., end-1, end] are
             returned.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                With a RangeIndex that does not start at 0 or has a step
                other than 1, the default is the last observation. It was
@@ -1541,6 +1541,11 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             Values after the end of the sample are never observed, so an
             offset beyond the end of the sample is the same as an offset at
             the first out-of-sample observation.
+
+            .. versionchanged:: 0.16.0
+
+               Prediction intervals accumulate forecast uncertainty from the
+               start of dynamic prediction, including in-sample steps.
         exog : array_like, optional
             A replacement exogenous array.  Must have the same shape as the
             exogenous data array used when the model was created.
@@ -1558,19 +1563,30 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         mean = self.predict(
             start=start, end=end, dynamic=dynamic, exog=exog, exog_oos=exog_oos
         )
-        mean_var = np.full_like(mean, self.sigma2)
-        mean_var[np.isnan(mean)] = np.nan
+        return self._prediction_results(mean, start, end, dynamic)
+
+    def _prediction_results(self, mean, start, end, dynamic):
+        """Compute forecast variances from the first recursively predicted value."""
         start = 0 if start is None else start
-        end = self.model.endog.shape[0] - 1 if end is None else end
-        _, _, oos, _ = self.model._get_prediction_index(start, end)
-        if oos > 0:
-            ar_params = self._lag_repr()
-            ma = arma2ma(ar_params, np.ones(1), lags=oos)
-            # start can be after the first out-of-sample observation
-            mean_var[-oos:] = (self.sigma2 * np.cumsum(ma**2))[-mean_var.shape[0] :]
+        end = self._n_totobs - 1 if end is None else end
+        start, end, oos, _ = self.model._get_prediction_index(start, end)
+        first_recursive = self._n_totobs
+        if is_bool_like(dynamic, strict=True):
+            dynamic = bool(dynamic)
+        if dynamic is not False and self._max_lag:
+            offset = self.model._parse_dynamic(dynamic, start)
+            first_recursive = min(first_recursive, max(start + offset, self._hold_back))
+
+        mean_var = np.full_like(mean, self.sigma2)
+        steps = end + oos - first_recursive + 1
+        if steps > 0:
+            ma = arma2ma(self._lag_repr(), np.ones(1), lags=steps)
+            variances = self.sigma2 * np.cumsum(ma**2)
+            # The requested window can start after the first recursive prediction.
+            mean_var[-steps:] = variances[-len(mean_var) :]
+        mean_var[np.isnan(mean)] = np.nan
         if isinstance(mean, pd.Series):
             mean_var = pd.Series(mean_var, index=mean.index)
-
         return PredictionResults(mean, mean_var)
 
     def forecast(self, steps=1, exog=None):
@@ -1585,7 +1601,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             However, if the dates index does not have a fixed frequency,
             steps must be an integer. The default is 1.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A float with an integral value, such as 3.0, and a 0-d integer
                array are a number of steps, as an int is. Before, they were

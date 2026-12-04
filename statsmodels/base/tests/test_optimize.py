@@ -228,6 +228,29 @@ def test_fit_invalid_method_raises():
     assert_allclose(res_upper.params, res_lower.params)
 
 
+@pytest.mark.parametrize(
+    "method, kwargs, unsupported",
+    [
+        ("bfgs", {"tol": 1e-5}, "tol"),
+        ("newton", {"gtol": 1e-5}, "gtol"),
+        ("nm", {"tol": 1e-5, "gtol": 1e-5}, "gtol, tol"),
+    ],
+)
+def test_fit_unsupported_optimizer_kwargs_raise(method, kwargs, unsupported):
+    # Keyword arguments that the optimizer of the method does not use were
+    # deprecated in 0.14 with a FutureWarning, and raise since 0.16
+    from statsmodels.discrete.discrete_model import Poisson
+
+    exog = np.column_stack((np.ones(10), np.arange(10) / 10.0))
+    endog = np.array([1, 2, 1, 3, 2, 4, 3, 5, 4, 6])
+    mod = Poisson(endog, exog)
+    with pytest.raises(TypeError, match=f"passed include: {unsupported}[.]$"):
+        mod.fit(method=method, disp=0, **kwargs)
+    # A keyword argument that the optimizer uses is accepted
+    res = mod.fit(method="bfgs", disp=0, gtol=1e-8)
+    assert res.mle_retvals["converged"]
+
+
 @pytest.fixture
 def shifted_poisson():
     from statsmodels.base.model import GenericLikelihoodModel

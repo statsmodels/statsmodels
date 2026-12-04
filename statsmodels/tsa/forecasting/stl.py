@@ -439,6 +439,15 @@ class STLForecastResults:
         period = self.period
         seasonal = np.asarray(self._result.seasonal)
         offset = self._nobs if offset is None else offset
+        if offset < period:
+            # Only dynamic prediction passes an offset before the end
+            raise ValueError(
+                "Dynamic prediction cannot begin before observation "
+                f"{period}, one seasonal period after the start of the "
+                "sample: the seasonal component is forecast by repeating "
+                "its values in the period before the dynamic prediction "
+                "begins."
+            )
         seasonal = seasonal[offset - period : offset]
         seasonal = np.tile(seasonal, steps // period + ((steps % period) != 0))
         seasonal = seasonal[:steps]
@@ -460,7 +469,7 @@ class STLForecastResults:
             However, if the dates index does not have a fixed frequency, steps
             must be an integer. Default is 1.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A float with an integral value, such as 3.0, and a 0-d integer
                array are a number of steps, as an int is. They are passed to
@@ -514,7 +523,15 @@ class STLForecastResults:
             Prior to this observation, true endogenous values will be used for
             prediction; starting with this observation and continuing through
             the end of prediction, forecasted endogenous values will be used
-            instead.
+            instead. Dynamic prediction must begin one seasonal period or
+            more after the start of the sample.
+
+            .. versionchanged:: 0.16.0
+
+               Dynamic prediction that begins in the first seasonal period
+               raises a ``ValueError``. When it began right after `start`,
+               the seasonal component at `start` was used in every period;
+               otherwise a ``ValueError`` from broadcasting was raised.
         **kwargs
             Additional arguments may be required for forecasting beyond the
             end of the sample. These arguments are passed into the time

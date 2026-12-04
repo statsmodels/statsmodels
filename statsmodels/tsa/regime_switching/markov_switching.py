@@ -423,12 +423,17 @@ class MarkovSwitchingParams:
     >>> parameters.k_parameters['exog']
     3
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        A 0-d integer array is a regime number, as an int is. It raised an
        IndexError. A bool is not a regime number, so that a tuple key such
        as ``(True, 'exog')`` raises an IndexError, as ``True`` alone did.
        It was regime 1.
+
+       The values of ``k_parameters``, ``k_params`` and the bounds of the
+       slices returned for a named type string are Python ints, as in the
+       example above. They were NumPy integers, which print as, for example,
+       ``np.int64(4)`` with NumPy 2.
     """
 
     def __init__(self, k_regimes):
@@ -469,7 +474,10 @@ class MarkovSwitchingParams:
         if _type is str:
             value = np.array(value, dtype=bool, ndmin=1)
             k_params = self.k_params
-            self.k_parameters[key] = value.size + np.sum(value) * (self.k_regimes - 1)
+            # np.sum gives a NumPy integer; keep the counts and slices Python ints
+            self.k_parameters[key] = int(
+                value.size + np.sum(value) * (self.k_regimes - 1)
+            )
             self.k_params += self.k_parameters[key]
             self.switching[key] = value
             self.slices_purpose[key] = np.s_[k_params : self.k_params]
@@ -523,7 +531,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         variable is provided. If an intercept is desired, a column of ones must
         be explicitly included in this array.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Raises ``MissingDataError`` if ``exog_tvtp`` contains NaN or inf.
            The ``missing`` option does not apply to ``exog_tvtp``.
@@ -640,8 +648,15 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         tol : float, optional
             The tolerance to use when checking that `probabilities` sums to
             one. Default is 1e-8.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           A call that raises a ValueError keeps the previous initialization.
+           It set the initialization to known without probabilities, so that
+           the model could no longer compute the initial probabilities.
         """
-        self._initialization = "known"
         # copy, so that the model does not share the caller's array
         probabilities = array_like(
             probabilities, "probabilities", dtype=None, shape=(None,)
@@ -652,6 +667,8 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             )
         if not np.abs(np.sum(probabilities) - 1) < tol:
             raise ValueError("Initial probabilities vector must sum to one.")
+        # Set only now, so that a failed call keeps the previous initialization
+        self._initialization = "known"
         self._initial_probabilities = probabilities
 
     def initial_probabilities(self, params, regime_transition=None):
@@ -807,7 +824,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             'filtered', or 'smoothed'. Otherwise can be an array of
             probabilities to use. Default is smoothed.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                An ndarray of joint probabilities, shaped like the
                ``smoothed_joint_probabilities`` of the results, is accepted.
@@ -2216,7 +2233,7 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
             'filtered', or 'smoothed'. Otherwise can be an array of
             probabilities to use. Default is smoothed.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                An ndarray of joint probabilities, shaped like the
                ``smoothed_joint_probabilities`` of the results, is accepted.
@@ -2284,7 +2301,7 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
             Whether or not to display tables of estimated parameters. Default
             is True. Usually only used internally.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                ``display_params=False`` leaves out the parameter tables.
                Before, it was ignored.

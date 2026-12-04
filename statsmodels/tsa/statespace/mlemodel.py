@@ -51,16 +51,26 @@ def _handle_args(names, defaults, *args, **kwargs):
         # the fit() method will pass a dictionary
         if isinstance(args[0], dict):
             flags = args[0]
-        # otherwise, a user may have just used positional arguments...
+        # otherwise, a user may have just used positional arguments, which
+        # can be any number of the leading flags
         else:
-            flags = dict(zip(names, args, strict=True))
-        output_args = [flags.get(names[i], defaults[i]) for i in range(len(names))]
+            if len(args) > len(names):
+                raise TypeError(
+                    f"At most {len(names)} flags can be given positionally "
+                    f"({', '.join(names)}), but {len(args)} were given."
+                )
+            flags = dict(zip(names[: len(args)], args, strict=True))
 
         for name in flags:
             if name in kwargs:
                 raise TypeError(
-                    f"loglike() got multiple values for keyword argument '{name}'"
+                    f"got multiple values for keyword argument '{name}'"
                 )
+        # the flags that were not given positionally can be given by keyword
+        output_args = [
+            flags[name] if name in flags else kwargs.pop(name, default)
+            for name, default in zip(names, defaults, strict=True)
+        ]
     else:
         output_args = [kwargs.pop(names[i], defaults[i]) for i in range(len(names))]
 
@@ -1709,7 +1719,7 @@ class MLEModel(tsbase.TimeSeriesModel):
         `fit` must call this function and only supports passing arguments via
         args (for example `scipy.optimize.fmin_l_bfgs`).
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            With the "harvey" method and finite differences,
            ``approx_centered=True`` was ignored and forward differences were
@@ -1837,7 +1847,7 @@ class MLEModel(tsbase.TimeSeriesModel):
         parameters is computed from the score with respect to the transformed
         parameters by the chain rule.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            With ``transformed=False``, the "harvey" method returned the score
            with respect to the transformed parameters, at the untransformed
@@ -1987,7 +1997,7 @@ class MLEModel(tsbase.TimeSeriesModel):
         rule, so that complex-step differentiation can be used although
         `transform_params` need not accept complex values.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The Hessian with respect to the unconstrained parameters is computed
            by the chain rule, and the keyword-only argument ``average`` was
@@ -2759,6 +2769,11 @@ class MLEModel(tsbase.TimeSeriesModel):
             the unit (1) impulse is given.
             Alternatively, a custom impulse vector may be provided; must be
             shaped `k_posdef x 1`. Default is 0.
+
+            .. versionchanged:: 0.16.0
+
+               A custom impulse vector of shape `(1, 1)` works when
+               `k_posdef` is 1. It raised a ValueError.
         orthogonalized : bool, optional
             Whether or not to perform impulse using orthogonalized innovations.
             Note that this will also affect custom `impulse` vectors. Default
@@ -4110,7 +4125,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             argument. Any arguments that are not explicitly set in this
             dictionary will be copied from the current model instance.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                The dictionary is not changed. Defaults of the extended
                model, such as its trend offset, were added to it, so
@@ -4232,7 +4247,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         Notes
         -----
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A NumPy integer, a 0-d integer array or a float with an integral
            value, such as 3.0, is the number of steps, as an int is.
@@ -4375,7 +4390,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         Notes
         -----
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A NumPy integer, a 0-d integer array or a float with an integral
            value, such as 3.0, is the number of steps, as an int is.
@@ -4576,6 +4591,11 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             the unit (1) impulse is given.
             Alternatively, a custom impulse vector may be provided; must be
             shaped `k_posdef x 1`. Default is 0.
+
+            .. versionchanged:: 0.16.0
+
+               A custom impulse vector of shape `(1, 1)` works when
+               `k_posdef` is 1. It raised a ValueError.
         orthogonalized : bool, optional
             Whether or not to perform impulse using orthogonalized innovations.
             Note that this will also affect custom `impulse` vectors. Default
@@ -4717,7 +4737,8 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                 comparison = pd.DataFrame(
                     np.concatenate([comparison, extra], axis=0),
                     index=ix,
-                    columns=self.model.endog_names,
+                    # endog_names is a str for a univariate model
+                    columns=np.atleast_1d(self.model.endog_names),
                 )
 
             # Get the results object
@@ -4817,6 +4838,11 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             An updated dataset with updated and/or revised data from which the
             news can be computed, or an updated or previous results object
             to use in computing the news.
+
+            .. versionchanged:: 0.16.0
+
+               A dataset for a univariate model works when `exog` has more
+               periods than the dataset. It raised a TypeError.
         impact_date : int, str, or datetime, optional
             A single specific period of impacts from news and revisions to
             compute. Can also be a date string to parse or a datetime type.
@@ -4864,7 +4890,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             large models, setting this to be near the beginning of the sample
             can cause this function to be slow.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A NumPy integer or a 0-d integer array is a period, as an int
                is, so that a negative value is an offset from the end of the
@@ -5205,7 +5231,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         endog : array_like
             New observations from the modeled time-series process.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A pandas Series without a name is accepted when the model's
                `endog` is a named Series; it raised ValueError.
@@ -5251,6 +5277,11 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         can be much faster if the original dataset is large), see the `extend`
         method.
 
+        .. versionchanged:: 0.16.0
+
+           Appending pandas data to a SARIMAX model with simple differencing
+           preserves the index and name of the original observations.
+
         Examples
         --------
         >>> index = pd.period_range(start='2000', periods=2, freq='Y')
@@ -5285,34 +5316,56 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         2003    0.878
         Freq: A-DEC, dtype: float64
         """
-        start = self.nobs
-        end = self.nobs + len(endog) - 1
-        _, _, _, append_ix = self.model._get_prediction_index(start, end)
+        if copy_initialization:
+            init = Initialization.from_results(self.filter_results)
+            kwargs.setdefault("initialization", init)
+
+        mod = self._get_append_model(endog, exog, 0, kwargs)
+        return self._apply(mod, refit=refit, fit_kwargs=fit_kwargs)
+
+    def _get_append_model(self, endog, exog, history_start, clone_kwargs):
+        """Clone the model with new observations appended to its original data."""
+        endog, exog = self._get_append_data(endog, exog, history_start, self.model)
+        return self.model.clone(endog, exog=exog, **clone_kwargs)
+
+    def _get_append_data(self, endog, exog, history_start, data_model):
+        """Join observations using the index and names of the untransformed data."""
+        start = len(data_model.endog)
+        end = start + len(endog) - 1
+        _, _, _, append_ix = data_model._get_prediction_index(start, end)
 
         # Check the index of the new data
         if isinstance(self.model.data, PandasData):
             _check_index(append_ix, endog, "`endog`")
 
         # Concatenate the new data to original data
-        new_endog = concat([self.model.data.orig_endog, endog], axis=0, allow_mix=True)
+        new_endog = concat(
+            [self.model.data.orig_endog[history_start:], endog], axis=0, allow_mix=True
+        )
 
         # Handle `exog`
         if exog is not None:
             _, exog = prepare_exog(exog)
             _check_index(append_ix, exog, "`exog`")
 
-            new_exog = concat([self.model.data.orig_exog, exog], axis=0, allow_mix=True)
+            orig_exog = self.model.data.orig_exog
+            if orig_exog is not None:
+                orig_exog = orig_exog[history_start:]
+            new_exog = concat([orig_exog, exog], axis=0, allow_mix=True)
         else:
             new_exog = None
 
         # Create a continuous index for the combined data
         if isinstance(self.model.data, PandasData):
-            start = 0
-            end = len(new_endog) - 1
-            _, _, _, new_index = self.model._get_prediction_index(start, end)
+            end = history_start + len(new_endog) - 1
+            _, _, _, new_index = data_model._get_prediction_index(history_start, end)
+            if history_start and data_model._index_int64:
+                # An integer Index starting above zero needs to be a RangeIndex
+                # for the new model to recognize it as extendible.
+                new_index = pd.RangeIndex(history_start, end + 1, name=new_index.name)
 
             # Standardize `endog` to have the right index and columns
-            columns = self.model.endog_names
+            columns = data_model.endog_names
             if not isinstance(columns, list):
                 columns = [columns]
             new_endog = pd.DataFrame(new_endog, index=new_index, columns=columns)
@@ -5323,14 +5376,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                     new_exog, index=new_index, columns=self.model.exog_names
                 )
 
-        if copy_initialization:
-            init = Initialization.from_results(self.filter_results)
-            kwargs.setdefault("initialization", init)
-
-        mod = self.model.clone(new_endog, exog=new_exog, **kwargs)
-        res = self._apply(mod, refit=refit, fit_kwargs=fit_kwargs)
-
-        return res
+        return new_endog, new_exog
 
     def extend(self, endog, exog=None, fit_kwargs=None, **kwargs):
         """
@@ -5421,6 +5467,10 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             endog = pd.DataFrame(endog, index=extend_ix, columns=columns)
         # Extend the current fit result to additional data
         mod = self.model.clone(endog, exog=exog, **kwargs)
+        return self._extend(mod, fit_kwargs)
+
+    def _extend(self, mod, fit_kwargs):
+        """Filter the extension starting from the last predicted state."""
         mod.ssm.initialization = Initialization(
             mod.k_states,
             "known",

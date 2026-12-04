@@ -14,7 +14,7 @@ import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.sm_exceptions import EstimationWarning
+from statsmodels.tools.sm_exceptions import EstimationWarning, SpecificationWarning
 from statsmodels.tools.tools import Bunch
 from statsmodels.tsa.arima.params import SARIMAXParams
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
@@ -77,7 +77,15 @@ class SARIMAX(MLEModel):
     time_varying_regression : bool, optional
         Used when an explanatory variables, `exog`, are provided
         to select whether or not coefficients on the exogenous regressors are
-        allowed to vary over time. Default is False.
+        allowed to vary over time. Default is False. Without `exog` it has no
+        effect: it is set to False, with a ``SpecificationWarning``.
+
+        .. versionchanged:: 0.16.0
+
+           Without `exog`, the model is the one without time-varying
+           regression. Before, a model without autoregressive or moving
+           average terms, such as ``order=(0, 1, 0)``, had no error term,
+           no parameters and a log-likelihood of 0.
     mle_regression : bool, optional
         Whether or not to use estimate the regression coefficients for the
         exogenous variables as part of maximum likelihood estimation or through
@@ -286,8 +294,8 @@ class SARIMAX(MLEModel):
     `simple_differencing` (which performs differencing prior to estimation so
     that the first d + sD observations are lost) must be used.
 
-    Many other packages use the Hamilton representation, so that tests against
-    Stata and R require using it along with simple differencing (as Stata
+    Many other packages use the Hamilton representation, so that comparisons
+    with them require using it along with simple differencing (as Stata
     does).
 
     If `filter_concentrated = True` is used, then the scale of the model is
@@ -380,6 +388,12 @@ class SARIMAX(MLEModel):
                              " must integrate the coefficients as part of the"
                              " state vector, so that `mle_regression` must"
                              " be set to False.")
+        # Without exogenous regressors there are no coefficients to vary, so
+        # the model is the one without time-varying regression
+        if self.time_varying_regression and self._spec.k_exog == 0:
+            warn("time_varying_regression has no effect without exog and is"
+                 " set to False.", SpecificationWarning, stacklevel=2)
+            self.time_varying_regression = False
 
         # Lag polynomials
         self._params.ar_params = -1
@@ -1998,6 +2012,22 @@ class SARIMAXResults(MLEResults):
         # Handle removing data
         self._data_attr_model.extend(["orig_endog", "orig_exog"])
 
+    def _get_append_model(self, endog, exog, history_start, clone_kwargs):
+        model = self.model
+        if not model.simple_differencing:
+            return super()._get_append_model(endog, exog, history_start, clone_kwargs)
+
+        # The specification retains the raw index and name from before differencing.
+        end = self.nobs + len(endog) - 1
+        endog, exog = self._get_append_data(
+            endog, exog, history_start, model._spec._model)
+        mod = model.clone(endog, exog=exog, **clone_kwargs)
+        if isinstance(model._index, pd.RangeIndex) and not model._index_generated:
+            # Integer labels on the differenced scale may start at 1,
+            # independently of the labels of the raw observations.
+            _, _, _, mod._index = model._get_prediction_index(end - mod.nobs + 1, end)
+        return mod
+
     def extend(self, endog, exog=None, **kwargs):
         """
         Recreate the results object for new data that extends the original data
@@ -2025,6 +2055,13 @@ class SARIMAXResults(MLEResults):
         See Also
         --------
         statsmodels.tsa.statespace.mlemodel.MLEResults.extend
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With simple differencing, differences across the sample boundary
+           are included when extending the results.
         """
         # The time trend continues from the end of this sample, which starts
         # at the model's trend_offset (itself shifted if the results were
@@ -2037,6 +2074,16 @@ class SARIMAXResults(MLEResults):
         # sample would raise as though it collided with a constant trend.
         # Disable just that check and leave the rest of the validation active.
         kwargs.setdefault("validate_exog", False)
+        model = self.model
+        if model.simple_differencing:
+            history = model.k_diff + model.k_seasonal_diff * model.seasonal_periods
+            if history:
+                # The clone differences these raw observations together with
+                # the new data, leaving only new periods for the filter.
+                start = max(0, len(model.data.orig_endog) - history)
+                fit_kwargs = kwargs.pop("fit_kwargs", None)
+                mod = self._get_append_model(endog, exog, start, kwargs)
+                return self._extend(mod, fit_kwargs)
         return super().extend(endog, exog=exog, **kwargs)
 
     @cache_readonly

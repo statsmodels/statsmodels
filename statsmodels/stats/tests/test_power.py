@@ -9,7 +9,6 @@ Created on Sat Mar 09 08:44:49 2013
 Author: Josef Perktold
 """
 
-from statsmodels.compat.pandas import PD_LT_2
 from statsmodels.compat.platform import PLATFORM_OSX, PLATFORM_WIN
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 from statsmodels.compat.scipy import SP_LT_115
@@ -1379,9 +1378,6 @@ def test_ttest_ind_power_ratio_series():
     assert_allclose(res, POWER_RATIO_R["two-sided"], rtol=1e-6)
 
 
-@pytest.mark.skipif(
-    PD_LT_2, reason="pandas 1.x cannot apply a SciPy ufunc to a Series and an array"
-)
 def test_ttest_ind_power_ratio_series_result():
     ind = smp.TTestIndPower()
     ratios = pd.Series(RATIOS, index=list("abc"))

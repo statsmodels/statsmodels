@@ -1,7 +1,6 @@
 """tests for some time series analysis functions"""
 
 from statsmodels.compat.pandas import (
-    PD_LT_2_2_0,
     QUARTER_END,
     YEAR_END,
     assert_frame_equal,
@@ -610,10 +609,9 @@ class TestLagmat:
         assert array.shape == expected_shape
 
 
-ANNUAL = "A" if PD_LT_2_2_0 else YEAR_END
 freqs = [
     YEAR_END,
-    f"{ANNUAL}-MAR",
+    f"{YEAR_END}-MAR",
     QUARTER_END,
     "QS",
     "QS-APR",
@@ -638,10 +636,10 @@ def test_freq_to_period(freq_expected):
     assert_equal(tools.freq_to_period(to_offset(freq)), expected)
 
 
-BUSINESS_MONTH_END = "BM" if PD_LT_2_2_0 else "BME"
-BUSINESS_QUARTER_END = "BQ" if PD_LT_2_2_0 else "BQE"
-BUSINESS_YEAR_END = "BA" if PD_LT_2_2_0 else "BYE"
-CUSTOM_BUSINESS_MONTH_END = "CBM" if PD_LT_2_2_0 else "CBME"
+BUSINESS_MONTH_END = "BME"
+BUSINESS_QUARTER_END = "BQE"
+BUSINESS_YEAR_END = "BYE"
+CUSTOM_BUSINESS_MONTH_END = "CBME"
 
 business_freqs = [
     BUSINESS_MONTH_END,
@@ -783,6 +781,39 @@ class TestDetrend:
     def test_detrend_dim_too_large(self):
         with pytest.raises(NotImplementedError):
             tools.detrend(np.ones((3, 3, 3)))
+
+    @staticmethod
+    def _polyfit_resid(data, order):
+        # Residuals of a polynomial trend fitted to each column by polyfit
+        t = np.arange(data.shape[0], dtype=float)
+        coefs = np.polynomial.polynomial.polyfit(t, data, order)
+        return data - np.polynomial.polynomial.polyval(t, coefs).T
+
+    @pytest.mark.parametrize("order", [0, 1, 2])
+    @pytest.mark.parametrize("axis", [0, 1, -1, -2])
+    def test_detrend_axis(self, axis, order):
+        # axis=-1 used to detrend along axis 0
+        data = np.random.default_rng(7024).standard_normal((12, 5))
+        data += np.arange(12.0)[:, None] ** 2 / 10
+        if axis % 2 == 0:
+            expected = self._polyfit_resid(data, order)
+        else:
+            expected = self._polyfit_resid(data.T, order).T
+        res = tools.detrend(data, order=order, axis=axis)
+        # the residuals are O(1), atol guards elements near zero
+        assert_allclose(res, expected, rtol=1e-8, atol=1e-10)
+
+    @pytest.mark.parametrize(
+        "shape, axis", [((12, 5), 2), ((12, 5), -3), ((12,), 1), ((12,), -2)]
+    )
+    def test_detrend_axis_out_of_range_warns(self, shape, axis):
+        # an axis out of range used to be used as axis 0 silently
+        data = np.random.default_rng(7025).standard_normal(shape)
+        expected = self._polyfit_resid(data.reshape(12, -1), 1).reshape(shape)
+        with pytest.warns(FutureWarning, match="out of bounds"):
+            res = tools.detrend(data, order=1, axis=axis)
+        # the residuals are O(1), atol guards elements near zero
+        assert_allclose(res, expected, rtol=1e-8, atol=1e-10)
 
 
 def _vec_ref(a):
@@ -1121,6 +1152,18 @@ class TestAddTrend:
         ):
             add_trend_to = pd.DataFrame([self.t, self.c]).T
             tools.add_trend(x=add_trend_to, trend="ct", has_constant="raise")
+
+    # pandas 2.2 and 2.3 warn when an empty frame is concatenated
+    @pytest.mark.filterwarnings("error:The behavior of array concatenation")
+    @pytest.mark.parametrize("prepend", [True, False])
+    @pytest.mark.parametrize("name", [None, "x"])
+    def test_skip_only_constant_pandas(self, name, prepend):
+        s = pd.Series(self.c, name=name)
+        res = tools.add_trend(s, trend="c", prepend=prepend, has_constant="skip")
+        assert_frame_equal(res, s.to_frame(0 if name is None else name))
+        df = pd.DataFrame({"a": self.c, "b": self.t})
+        res = tools.add_trend(df, trend="c", prepend=prepend, has_constant="skip")
+        assert_frame_equal(res, df)
 
     def test_dataframe_duplicate(self):
         df = pd.DataFrame(self.arr_2d, columns=["const", "trend"])

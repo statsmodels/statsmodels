@@ -16,20 +16,61 @@ merged."
   are accepted only when the performance gain over pure Python is significant.
 - Build backend is `meson-python`; the package is normally developed via an
   **editable install** so pure-Python edits are picked up immediately.
-- Target Python: `py310`+ (see `[tool.ruff] target-version` /
+- Target Python: `py311`+ (see `[tool.ruff] target-version` /
   `[tool.black] target-version` in `pyproject.toml`).
 - Upstream repo is `statsmodels/statsmodels`; when linking issues/PRs in
   commit messages or docs, link that repo, not a personal fork.
 - Ensure features taken from upstream packages, `numpy`, `scipy`, `pandas`, etc.,
-  are compatible with the minimum versions in `pyproject.toml` and `requirements.txt`.
+  are compatible with the minimum versions in `pyproject.toml`.
+
+## What is worth a pull request
+
+Reviewer time is the scarcest resource in this project. A change has to be
+worth more than the review, maintenance and behavior change it costs. Check
+this before you start, not after the pull request is open.
+
+- Fix bugs that a real analysis hits: data a user could plausibly have, used
+  through a documented public workflow (a model's `fit()`, a results method,
+  a documented function). The pull request needs a reproducer through the
+  public API that fails on `main`.
+- Do not open issues or pull requests for problems that no realistic
+  workflow hits. None of these justifies a change on its own:
+  - integer or boolean values where the data are continuous, for example
+    integer residuals from a regression. If such input must be handled at
+    all, convert it to a floating dtype where it enters (see "Inputs and
+    edge cases"); do not add an integer code path;
+  - overflow, underflow or loss of precision at magnitudes that no real data
+    set has;
+  - input that only a direct call to a private (`_`-prefixed) or internal
+    helper can produce, when its public callers never pass it;
+  - an unusual call order, or model or results attributes changed by hand
+    after construction;
+  - a missing check, or a clearer error message, for an argument that
+    already raises.
+- An exception on contrived input is not a bug. A silently wrong result on
+  realistic input is the most serious kind of bug, and those are the reports
+  that matter.
+- Do not search the code for edge cases to fix. If you found a problem by
+  reading the code, by static analysis or by fuzzing, show the realistic
+  workflow that reaches it, or leave it alone.
+- If you notice an unlikely edge case while working on something else,
+  mention it in the pull request description. Do not add code for it.
+- Hardening is not free. Input that worked before and would now raise needs
+  a `FutureWarning` cycle (see "Inputs and edge cases"), and every new branch
+  needs a test and has to be maintained.
 
 ## Environment setup
 
 ```bash
-python -m pip install -r requirements.txt
-python -m pip install -r requirements-dev.txt
-python -m pip install -e . --no-build-isolation
+python -m pip install --group dev
+python -m pip install --no-build-isolation -e .
 ```
+
+The development dependencies are the dependency groups in
+`[dependency-groups]` of `pyproject.toml`: `build`, `test`, `lint`, `doc`,
+and `dev`, which includes `build`, `test` and `lint`. `--group` needs pip
+25.1 or later. The runtime dependencies come from `[project] dependencies`
+when statsmodels itself is installed.
 
 Using an editable install mean changes in both Python and Cython are live
 immediately; Cython extensions are rebuilt automatically on import
@@ -37,7 +78,7 @@ if the source `.pyx` file is newer than the compiled `.so` or `.dll` file.
 
 ## Code style & linting
 
-- Formatting: `ruff` (line-length 88, `py310` target, isort-equivalent import sorting via
+- Formatting: `ruff` (line-length 88, `py311` target, isort-equivalent import sorting via
   `[tool.ruff.lint.isort]`). Import sections: `future`, `compat`,
   `standard-library`, `third-party`, `first-party`, `local-folder` — with
   `statsmodels.compat` treated as its own `compat` section.
@@ -64,7 +105,7 @@ if the source `.pyx` file is newer than the compiled `.so` or `.dll` file.
   3. Noted in a release-note fragment in `docs/upcoming_changes/` (see
      "Release notes and version directives" below). The fragments are
      collected into the unreleased release notes file under
-     `docs/source/release/` (currently `version0.15.1.rst`) at release time.
+     `docs/source/release/` (currently `version0.16.0.rst`) at release time.
 - If it's a substantial new feature, an example notebook is strongly encouraged.
   (see the "Add an example" step in `CONTRIBUTING.md`).
 
@@ -184,10 +225,41 @@ in review. Check before submitting:
 
 ### Inputs and edge cases
 
-- Public array arguments accept `array_like` (lists, pandas objects): coerce
-  and validate with `statsmodels.tools.validation` (`array_like`,
-  `float_like`, `int_like`, ...), and do not test a value that may be an array
-  with `if x == 0`.
+- In code you write or change, validate every argument of a public function
+  or method fully before it is used: its type, its dimensions or shape, and
+  its allowed values. A check missing from code you are not otherwise
+  changing is not, on its own, a reason for a pull request (see "What is
+  worth a pull request"). Always
+  prefer the helpers in `statsmodels.tools.validation` to hand-written checks
+  (`isinstance`, `np.asarray`, `int(x)`, `if x not in (...)`), and use them
+  consistently wherever an argument needs checking, so that the same kind of
+  argument accepts the same values and raises the same error throughout the
+  package:
+  - `array_like` for arrays, with the `ndim`, `shape` and `dtype` the code
+    needs. Public array arguments accept `array_like` (lists, pandas
+    objects); do not test a value that may be an array with `if x == 0`.
+  - `int_like` (or `required_int_like`), `float_like`, `bool_like`,
+    `string_like` (with `options` for a fixed set of strings) and `dict_like`
+    for other arguments.
+  - `is_int_like`, `is_float_like` and `is_bool_like` to test a value without
+    converting it, for example to tell an int from a sequence of ints. Do not
+    use `isinstance(x, int)`, which accepts `True` and rejects NumPy integers.
+  - `strict=True` for positions, indices and keys, where `3.0` is a mistake,
+    and the default for counts and sizes.
+  - Check each element of a sequence argument, not only the container.
+  - Input that gave a correct result and would now raise needs a
+    `FutureWarning` first, as with any deprecation.
+- Convert numeric input data to a floating dtype where it enters, and write
+  the computation for floating point only. Input that is already floating
+  point may keep its dtype (`float32` is fine where the code handles it).
+  Anything else, such as integer or boolean input, is converted to
+  `float64`. When in doubt, convert to `float64`; `array_like` does this by
+  default (`dtype=np.double`), so do not pass `dtype=None` only to keep an
+  integer dtype. Do not add separate code paths for integer input, or tests
+  of integer-only behavior such as integer overflow. Keep an integer dtype
+  only for values the code needs as integers: indices, lags, group or
+  category labels, and counts used as sizes or repeats (as `np.intp`, see
+  "Testing conventions").
 - For the degenerate input that a change touches (empty, constant, NaN,
   rank-deficient design), raise a clear error or return NaN by a documented
   rule, and test it. Do not return a plausible number silently. Silence a
@@ -287,7 +359,9 @@ not reimplement it standalone:
     sites. Describe the pattern once in the PR description, list the functions
     that were changed, and keep the change uniform so it can be checked
     mechanically. Each changed function still needs a test (parametrize over
-    the shared pattern where possible).
+    the shared pattern where possible). The batch must still be worth a pull
+    request: applying a fix for a contrived edge case everywhere does not
+    make it worthwhile.
 - Commit subject line under ~80 chars; prefix with the informal type tag
   used throughout `git log` (see `docs/source/dev/maintainer_notes.rst`):
   - `ENH:` new feature

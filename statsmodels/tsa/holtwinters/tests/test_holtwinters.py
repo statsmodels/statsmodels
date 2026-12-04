@@ -1719,7 +1719,8 @@ def test_simulate_expected_r(
         damped_trend=damped,
     ).fit(
         smoothing_level=state["alpha"],
-        smoothing_trend=state["beta"],
+        # R reports the coefficient on the innovation in the trend equation.
+        smoothing_trend=state["beta"] / state["alpha"],
         smoothing_seasonal=state["gamma"],
         damping_trend=state["phi"],
         optimized=False,
@@ -1743,6 +1744,40 @@ def test_simulate_expected_r(
     assert_almost_equal(expected, sim.values, 5)
 
 
+@pytest.mark.parametrize("trend", ["add", "mul"])
+@pytest.mark.parametrize("error", ["add", "mul"])
+def test_simulate_fitted_innovations(austourists, trend, error):
+    res = ExponentialSmoothing(
+        austourists,
+        trend=trend,
+        seasonal="add",
+        seasonal_periods=4,
+        damped_trend=True,
+        initialization_method="known",
+        initial_level=40,
+        initial_trend=0.5 if trend == "add" else 1.01,
+        initial_seasonal=[2, -3, 0, 1],
+    ).fit(
+        smoothing_level=0.4,
+        smoothing_trend=0.25,
+        smoothing_seasonal=0.2,
+        damping_trend=0.9,
+        optimized=False,
+    )
+    # Starting at the fitted state and replaying the observed innovations
+    # must reproduce the observations at every subsequent step.
+    start = 12
+    observed = np.asarray(austourists)[start:]
+    fitted = np.asarray(res.fittedvalues)[start:]
+    innovations = observed - fitted
+    if error == "mul":
+        innovations /= fitted
+    simulated = res.simulate(
+        len(observed), anchor=start, error=error, random_errors=innovations[:, None]
+    )
+    assert_allclose(simulated, observed)
+
+
 def test_simulate_keywords(austourists):
     """
     check whether all keywords are accepted and work without throwing errors.
@@ -1758,35 +1793,35 @@ def test_simulate_keywords(austourists):
 
     # test anchor
     rs = np.random.RandomState(1232131)
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_0 = fit.simulate(4, anchor=0, rng=0).values
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_1 = fit.simulate(4, anchor="start", rng=0).values
     assert_almost_equal(sim_0, sim_1)
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_2 = fit.simulate(4, anchor=-1, rng=0).values
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_3 = fit.simulate(4, anchor="2015-12-01", rng=0).values
 
     assert_almost_equal(sim_2, sim_3)
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_4 = fit.simulate(4, anchor="end", rng=0).values
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_5 = fit.simulate(4, anchor="2016-03-01", rng=0).values
     assert_almost_equal(sim_4, sim_5)
 
     # test different random error options
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         fit.simulate(4, repetitions=10, random_errors=scipy.stats.norm, rng=0)
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         fit.simulate(4, repetitions=10, random_errors=scipy.stats.norm(), rng=0)
 
     fit.simulate(4, repetitions=10, random_errors=rs.randn(4, 10))
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         fit.simulate(4, repetitions=10, random_errors="bootstrap", rng=0)
 
     # test seeding
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         res = fit.simulate(4, repetitions=10, rng=10).values
     res2 = fit.simulate(4, repetitions=10, rng=np.random.RandomState(10)).values
     assert np.all(res == res2)
@@ -1806,7 +1841,7 @@ def test_simulate_boxcox(austourists):
         use_boxcox=True,
     ).fit()
     expected = fit.forecast(4).values
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         res = fit.simulate(4, repetitions=10, rng=0).values
     mean = np.mean(res, axis=1)
 
@@ -2175,7 +2210,7 @@ def test_simulate(ses):
         res.simulate(10, error="unknown", rng=0)
     with pytest.raises(ValueError, match="If random"):
         res.simulate(10, error="additive", random_errors=np.empty((20, 20)), rng=0)
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         res.simulate(10, error="additive", anchor=100, rng=0)
     with pytest.raises(ValueError, match="Cannot anchor"):
         res.simulate(10, error="additive", anchor=2000, rng=0)
@@ -2184,7 +2219,7 @@ def test_simulate(ses):
     ):
         res.simulate(10, error="additive", anchor=100, rng="bad_value")
     with pytest.raises(ValueError, match="random_errors must be"):
-        with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+        with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
             res.simulate(10, error="additive", random_errors="bad_values", rng=0)
 
 
@@ -2263,13 +2298,13 @@ def test_forecast_1_simulation(austourists, random_errors, repetitions):
         initialization_method="estimated",
     ).fit()
 
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim = fit.simulate(
             1, anchor=0, random_errors=random_errors, repetitions=repetitions, rng=0
         )
     expected_shape = (1,) if repetitions == 1 else (1, repetitions)
     assert sim.shape == expected_shape
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim = fit.simulate(
             10, anchor=0, random_errors=random_errors, repetitions=repetitions, rng=0
         )
@@ -3504,3 +3539,107 @@ def test_use_boxcox_numpy_bool(austourists, use_boxcox, expected):
     )
     assert_allclose(res.fittedvalues, ref.fittedvalues, rtol=1e-10)
     assert res.params["use_boxcox"] is expected
+
+
+@pytest.mark.parametrize("seasonal", ["add", "mul"])
+@pytest.mark.parametrize(
+    "fixed",
+    [
+        {"initial_seasonal.0": 1.5},
+        {"smoothing_level": 0.3, "initial_seasonal.0": 1.5, "initial_seasonal.5": 0.8},
+    ],
+)
+def test_fix_params_initial_seasonal_leaves_model_unchanged(seasonal, fixed):
+    # A fit with fixed initial seasonal values wrote them into the initial
+    # values stored on the model, so later fits of the same model differed
+    # from fits of a fresh model
+    rng = np.random.default_rng(20261121)
+    t = np.arange(72)
+    y = 50 + 0.2 * t + 5 * np.sin(2 * np.pi * t / 12) + rng.standard_normal(72)
+    spec = {"trend": "add", "seasonal": seasonal, "seasonal_periods": 12}
+    mod = ExponentialSmoothing(y, **spec)
+    fresh = ExponentialSmoothing(y, **spec)
+    with mod.fix_params(fixed):
+        res = mod.fit()
+    seasons = res.params["initial_seasons"]
+    for key, value in fixed.items():
+        if key.startswith("initial_seasonal."):
+            assert_allclose(seasons[int(key.split(".")[1])], value, rtol=1e-12)
+
+    for value, expected in zip(
+        mod.initial_values(), fresh.initial_values(), strict=True
+    ):
+        assert_allclose(value, expected, rtol=1e-12)
+    smoothing = {
+        "smoothing_level": 0.3,
+        "smoothing_trend": 0.1,
+        "smoothing_seasonal": 0.2,
+    }
+    res = mod.fit(**smoothing, optimized=False)
+    ref = fresh.fit(**smoothing, optimized=False)
+    assert_allclose(res.fittedvalues, ref.fittedvalues, rtol=1e-12)
+    assert_allclose(res.sse, ref.sse, rtol=1e-12)
+
+
+def _trend_seasonal_data():
+    rng = np.random.default_rng(20261121)
+    t = np.arange(72)
+    return 50 + 0.2 * t + 5 * np.sin(2 * np.pi * t / 12) + rng.standard_normal(72)
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ["smoothing_level", "smoothing_trend", "smoothing_seasonal", "damping_trend"],
+)
+@pytest.mark.parametrize("use_fix_params", [False, True])
+def test_fit_not_optimized_missing_parameter(missing, use_fix_params):
+    # Without optimization, a parameter that is neither given nor fixed
+    # raised a TypeError in the recursions
+    mod = ExponentialSmoothing(
+        _trend_seasonal_data(),
+        trend="add",
+        damped_trend=True,
+        seasonal="add",
+        seasonal_periods=12,
+    )
+    values = {
+        "smoothing_level": 0.3,
+        "smoothing_trend": 0.1,
+        "smoothing_seasonal": 0.2,
+        "damping_trend": 0.95,
+    }
+    del values[missing]
+    with pytest.raises(ValueError, match=f"{missing} must be given"):
+        if use_fix_params:
+            with mod.fix_params(values):
+                mod.fit(optimized=False)
+        else:
+            mod.fit(optimized=False, **values)
+
+
+def test_fit_not_optimized_fixed_smoothing_level():
+    # A smoothing_level fixed using fix_params does not need to be given.
+    # The reference is the simple exponential smoothing recursion.
+    y = _trend_seasonal_data()
+    mod = ExponentialSmoothing(y)
+    level = mod.initial_values()[0]
+    with mod.fix_params({"smoothing_level": 0.3}):
+        res = mod.fit(optimized=False)
+    expected = np.empty_like(y)
+    for t in range(y.shape[0]):
+        expected[t] = level
+        level = 0.3 * y[t] + 0.7 * level
+    assert_allclose(res.fittedvalues, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("key", ["smoothing_level", "damping_trend"])
+@pytest.mark.parametrize(
+    "bound", [(0.1, None), (None, 0.5), (None, None), (-0.1, 0.5), (0.1, 1.5)]
+)
+def test_bounds_outside_unit_interval(key, bound):
+    # The bounds of the smoothing and damping parameters must lie in [0, 1].
+    # None, which means no bound for the initial values, raised a TypeError.
+    with pytest.raises(ValueError, match=f"{key} must have a lower bound >= 0.0"):
+        ExponentialSmoothing(
+            _trend_seasonal_data(), trend="add", damped_trend=True, bounds={key: bound}
+        )

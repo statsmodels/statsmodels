@@ -218,7 +218,7 @@ class OriginResults(RegressionResults):
 
             .. deprecated:: 0.15.0
 
-                In release 0.16.0 or after July 2027, whichever is later, the
+                In release 0.17.0 or after July 2027, whichever is later, the
                 default will change to always return an
                 ``EmpLikeTestResult``. Set ``result_object=True`` to opt in
                 now, or ``result_object=False`` to silence the warning and
@@ -266,7 +266,7 @@ class OriginResults(RegressionResults):
             warnings.warn(
                 "OriginResults.el_test currently returns a plain tuple whose "
                 "length depends on the return_weights argument. In release "
-                "0.16.0 or after July 2027, whichever is later, the default "
+                "0.17.0 or after July 2027, whichever is later, the default "
                 "behavior will switch to always returning an "
                 "EmpLikeTestResult NamedTuple. Set result_object=True to "
                 "switch now, or result_object=False to keep the current "

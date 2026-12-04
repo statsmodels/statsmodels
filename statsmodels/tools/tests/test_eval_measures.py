@@ -7,7 +7,8 @@ Created on Tue Nov 08 22:28:48 2011
 from contextlib import ExitStack, contextmanager
 
 import numpy as np
-from numpy.testing import assert_almost_equal, assert_equal
+from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
 
 from statsmodels.tools.eval_measures import (
@@ -132,6 +133,35 @@ def test_ic():
     )
     assert_almost_equal(bic(0, 10, 2), np.log(n) * k, decimal=14)
     assert_almost_equal(hqic(0, 10, 2), 2 * np.log(np.log(n)) * k, decimal=14)
+
+
+@pytest.mark.parametrize("nobs, k", [(3, 2), (3, 5)])
+def test_aicc_no_effective_dof(nobs, k):
+    # the correction 2 k (k + 1) / (n - k - 1) has a zero or negative
+    # denominator, and the documented value is +inf
+    assert aicc(-1.5, nobs, k) == np.inf
+    assert aicc_sigma(0.7, nobs, k) == np.inf
+    # with one more observation, AIC plus the correction (Wikipedia)
+    assert_allclose(aicc(-1.5, k + 2, k), 3.0 + 2 * k + 2 * k * (k + 1), rtol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "llf",
+    [
+        pytest.param(-1.5, id="float"),
+        pytest.param(np.array([-1.5, 2.0, -7.0]), id="ndarray"),
+        pytest.param(pd.Series([-1.5, 2.0, -7.0], index=["a", "b", "c"]), id="series"),
+    ],
+)
+def test_aicc_no_effective_dof_shape(llf):
+    # +inf of the same type and shape as the finite value
+    res = aicc(llf, 3, 2)
+    finite = aicc(llf, 10, 2)
+    assert type(res) is type(finite)
+    assert np.shape(res) == np.shape(llf)
+    assert_equal(np.asarray(res), np.full(np.shape(llf), np.inf))
+    if isinstance(llf, pd.Series):
+        pd.testing.assert_index_equal(res.index, llf.index)
 
 
 def test_iqr_axis():
@@ -268,3 +298,15 @@ def test_stde_axis():
     assert_almost_equal(stde(x1, x2, axis=1) ** 2, vare(x1, x2, axis=1), decimal=14)
     assert_equal(stde(x1, x2, axis=0).shape, (4,))
     assert_equal(stde(x1, x2, axis=1).shape, (6,))
+
+
+@pytest.mark.parametrize("axis, expected_shape", [(0, (1, 3)), (-1, (10, 1))])
+def test_iqr_keeps_singleton_dimensions(axis, expected_shape):
+    # The singleton dimension that is not reduced used to be squeezed away
+    rng = np.random.default_rng(35130)
+    x1 = rng.standard_normal((10, 1, 3))
+    x2 = rng.standard_normal((10, 1, 3))
+    res = iqr(x1, x2, axis=axis)
+    assert res.shape == expected_shape
+    expected = iqr(x1[:, 0], x2[:, 0], axis=0 if axis == 0 else -1)
+    assert_allclose(res, np.expand_dims(expected, 1 if axis == -1 else 0), rtol=1e-14)

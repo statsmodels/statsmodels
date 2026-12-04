@@ -29,12 +29,24 @@ def _check_component(component, n_components):
     if np.any(component < 0):
         warnings.warn(
             "Negative values in component select eigenvalues from the end. They "
-            "are deprecated and will raise a ValueError after statsmodels 0.17 "
+            "are deprecated and will raise a ValueError after statsmodels 0.18 "
             "is released.",
             FutureWarning,
             stacklevel=4,
         )
     return component
+
+
+def _check_sz_replications(repl, n_values, name):
+    # The covariance of repl simulated vectors of length n_values has rank
+    # repl - 1 at most. For repl < n_values it has a repeated zero eigenvalue,
+    # whose eigenvectors are not determined.
+    if repl < n_values:
+        raise ValueError(
+            f"repl must be at least {name} = {n_values}: the eigenvectors of the "
+            "covariance matrix of the simulated responses are not determined for "
+            "fewer replications."
+        )
 
 
 class BaseIRAnalysis:
@@ -44,8 +56,8 @@ class BaseIRAnalysis:
 
     Parameters
     ----------
-    model : VAR, SVAR, or VECM instance
-        The fitted model used to compute impulse responses.
+    model : VARResults, SVARResults, or VECMResults
+        The fitted model results used to compute impulse responses.
     P : ndarray, optional
         The matrix used for orthogonalization, satisfying sigma_u = P P'.
         If None, computed as the Cholesky decomposition of the model's
@@ -123,9 +135,11 @@ class BaseIRAnalysis:
             return self.irfs
 
     def cov(self, *args, **kwargs):
+        """Not implemented in the base class."""
         raise NotImplementedError
 
     def cum_effect_cov(self, *args, **kwargs):
+        """Not implemented in the base class."""
         raise NotImplementedError
 
     @deprecate_kwarg("seed", "rng")
@@ -163,15 +177,15 @@ class BaseIRAnalysis:
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
         subplot_params : dict, optional
-            To pass to subplot plotting functions. Example: if fonts are too big,
-            pass {'fontsize' : 8} or some number to your taste.
+            Only the key ``"fontsize"`` is used, as the font size of the
+            subplot titles. The default font size is 12.
         plot_params : dict, optional
             Properties of :class:`matplotlib.lines.Line2D` for the response
             curves, such as ``color`` and ``linewidth``. A key that is not a
             ``Line2D`` property raises an ``AttributeError``. Does not affect
             error bands or horizontal reference lines.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                ``plot_params`` was ignored before.
         figsize : tuple of float, optional
@@ -180,7 +194,7 @@ class BaseIRAnalysis:
             Plot standard impulse response error bands. The default is
             True.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                Any false value, such as ``numpy.False_``, turns the error
                bands off. Only ``False`` did.
@@ -189,7 +203,14 @@ class BaseIRAnalysis:
             asymptotic standard errors and is the default. "mc" computes
             Monte Carlo standard errors using ``repl`` replications.
             "sz1", "sz2", and "sz3" compute Sims-Zha error bands using
-            replications and, optionally, ``component``.
+            replications and, optionally, ``component``. The "sz1" bands
+            (``err_band_sz1``) are symmetric around the impulse responses.
+            The "sz2" and "sz3" bands (``err_band_sz2``, ``err_band_sz3``)
+            add to the impulse responses the quantiles of the simulated
+            responses weighted elementwise by a row of the eigenvector
+            matrix of their covariance, of each response ("sz2") or of the
+            responses of all variables to a shock ("sz3"), so they need not
+            contain the impulse responses.
         repl : int, optional
             Number of replications for Monte Carlo and Sims-Zha standard
             errors. The default is 1000.
@@ -207,17 +228,20 @@ class BaseIRAnalysis:
 
                seed has been deprecated. In-line with SPEC-007, use
                rng for passing a random number generator or seed.
-        component : array_like of int, optional
+        component : ndarray of int, optional
             Index of the principal component to use for the Sims-Zha
             "sz1"/"sz2" (shape (neqs, neqs)) or "sz3" (length neqs) error
             bands. If None, the component with the largest eigenvalue is
             used for each element. Ignored unless ``stderr_type`` is
             "sz1", "sz2", or "sz3".
-        err_bands : ndarray of shape (2, periods + 1, neqs, neqs), optional
-            Pre-computed error bands. The first dimension contains the lower
-            and upper bounds of the confidence interval, respectively. If
-            provided, the internal calculation of standard errors is bypassed
-            and ``stderr_type`` is used only for plot formatting.
+        err_bands : ndarray, ErrorBand, or tuple of ndarray, optional
+            Pre-computed error bands, an array of shape
+            (2, periods + 1, neqs, neqs), an ``ErrorBand``, such as the one
+            returned by :meth:`errband_mc`, or a tuple of the lower and upper
+            bands. The first dimension contains the lower and upper bounds of
+            the confidence interval, respectively. If provided, the internal
+            calculation of standard errors is bypassed and ``stderr_type`` is
+            used only for plot formatting.
         """
         svar = self.svar
 
@@ -341,15 +365,15 @@ class BaseIRAnalysis:
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
         subplot_params : dict, optional
-            To pass to subplot plotting functions. Example: if fonts are too big,
-            pass {'fontsize' : 8} or some number to your taste.
+            Only the key ``"fontsize"`` is used, as the font size of the
+            subplot titles. The default font size is 12.
         plot_params : dict, optional
             Properties of :class:`matplotlib.lines.Line2D` for the response
             curves, such as ``color`` and ``linewidth``. A key that is not a
             ``Line2D`` property raises an ``AttributeError``. Does not affect
             error bands or horizontal reference lines.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                ``plot_params`` was ignored before.
         figsize : tuple of float, optional
@@ -378,11 +402,14 @@ class BaseIRAnalysis:
 
                seed has been deprecated. In-line with SPEC-007, use
                rng for passing a random number generator or seed.
-        err_bands : ndarray of shape (2, periods + 1, neqs, neqs), optional
-            Pre-computed error bands. The first dimension contains the lower
-            and upper bounds of the confidence interval, respectively. If
-            provided, the internal calculation of standard errors is bypassed
-            and ``stderr_type`` is used only for plot formatting.
+        err_bands : ndarray, ErrorBand, or tuple of ndarray, optional
+            Pre-computed error bands, an array of shape
+            (2, periods + 1, neqs, neqs), an ``ErrorBand``, such as the one
+            returned by :meth:`cum_errband_mc`, or a tuple of the lower and
+            upper bands. The first dimension contains the lower and upper
+            bounds of the confidence interval, respectively. If provided, the
+            internal calculation of standard errors is bypassed and
+            ``stderr_type`` is used only for plot formatting.
         """
 
         if orth:
@@ -445,8 +472,8 @@ class IRAnalysis(BaseIRAnalysis):
 
     Parameters
     ----------
-    model : VAR, SVAR, or VECM instance
-        The fitted model used to compute impulse responses.
+    model : VARResults, SVARResults, or VECMResults
+        The fitted model results used to compute impulse responses.
     P : ndarray, optional
         The matrix used for orthogonalization, satisfying sigma_u = P P'.
         If None, computed as the Cholesky decomposition of the model's
@@ -463,6 +490,45 @@ class IRAnalysis(BaseIRAnalysis):
     vecm : bool, optional
         Flag indicating whether the model is a VECM. The default is
         False.
+
+    Attributes
+    ----------
+    irfs : ndarray
+        The impulse responses, the MA coefficient matrices, of shape
+        (periods + 1, neqs, neqs). ``irfs[h, i, j]`` is the response of
+        variable ``i`` at horizon ``h`` to a unit shock in variable ``j``.
+    orth_irfs : ndarray
+        The orthogonalized impulse responses ``irfs[h] @ P``, of shape
+        (periods + 1, neqs, neqs). Not available if `svar` is True.
+    svar_irfs : ndarray
+        The structural impulse responses ``irfs[h] @ P``, of shape
+        (periods + 1, neqs, neqs). Only available if `svar` is True.
+    cum_effects : ndarray
+        The cumulative impulse responses, the sums of ``irfs`` over the
+        horizons 0 to h, of shape (periods + 1, neqs, neqs).
+    orth_cum_effects : ndarray
+        The cumulative orthogonalized impulse responses. Not available if
+        `svar` is True.
+    svar_cum_effects : ndarray
+        The cumulative structural impulse responses. Only available if
+        `svar` is True.
+    lr_effects : ndarray
+        The long-run effects ``inv(I - A_1 - ... - A_p)``, the limit of
+        `cum_effects`, of shape (neqs, neqs). Not available if `vecm` is
+        True.
+    orth_lr_effects : ndarray
+        The orthogonalized long-run effects ``lr_effects @ P``. Not
+        available if `svar` or `vecm` is True.
+    svar_lr_effects : ndarray
+        The structural long-run effects ``lr_effects @ P``. Only available
+        if `svar` is True and `vecm` is False.
+    P : ndarray
+        The (neqs, neqs) matrix used for orthogonalization. For a
+        structural VAR, ``inv(A) @ B``.
+    periods : int
+        The number of periods after the impact period.
+    neqs : int
+        The number of variables.
 
     Notes
     -----
@@ -599,7 +665,21 @@ class IRAnalysis(BaseIRAnalysis):
         svar : bool, optional
             Use structural IRFs. The default is False.
         repl : int, optional
-            Number of MC replications. The default is 1000.
+            Number of MC replications. The default is 1000. With fewer than
+            `periods` replications, the covariance matrix of the simulated
+            responses after the impact period (see Notes) has rank
+            ``repl - 1`` at most, so its ``periods - repl + 1`` smallest
+            eigenvalues are zero, and their eigenvectors are not determined.
+            The band of the largest eigenvalue is still determined; a
+            `component` that selects one of the zero eigenvalues raises a
+            ``ValueError``.
+
+            .. versionchanged:: 0.16.0
+
+               With fewer than `periods` replications, the eigenvectors of
+               the zero eigenvalues, which the band does not use, are no
+               longer cast to real numbers, which could issue a
+               ``ComplexWarning``.
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
@@ -624,19 +704,39 @@ class IRAnalysis(BaseIRAnalysis):
             column of eigenvector/value to use for each error band. Note:
             the period of impulse (t=0) is not included when computing the
             principal component. If None, the column of the largest
-            eigenvalue is used for each element.
+            eigenvalue is used for each element. The eigenvalues are in the
+            order returned by :func:`scipy.linalg.eig`, which is not sorted.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                Each value must be between 0 and periods - 1. A valid
                component could be rejected and a value of periods or more
                could pass the check. Negative values select eigenvalues
                from the end; they are deprecated and issue a FutureWarning.
 
+               With fewer than `periods` replications, a value that selects
+               one of the zero eigenvalues (see `repl`) raises a
+               ``ValueError``. The band used one of their eigenvectors,
+               which are not determined.
+
         Returns
         -------
         ErrorBand
             A result object with fields ``lower`` and ``upper``.
+
+        Notes
+        -----
+        For the response of variable i to a shock in variable j, ``V`` is
+        the covariance matrix of the `repl` simulated responses (from
+        ``irf_resim``) in periods 1 to `periods`, and ``W[:, k]`` is the
+        eigenvector of its largest eigenvalue ``lam[k]`` (or of the one
+        that `component` selects). The bands are the point estimate plus
+        (``lower``) and minus (``upper``) ``z * sqrt(lam[k]) * W[:, k]``,
+        with ``z`` the ``1 - signif / 2`` quantile of the standard normal
+        distribution, and both equal the point estimate in period 0. They
+        are symmetric around the point estimate. The sign of an eigenvector
+        is arbitrary, so ``lower`` is above ``upper`` in the periods where
+        the element of ``W[:, k]`` is positive.
 
         References
         ----------
@@ -661,18 +761,35 @@ class IRAnalysis(BaseIRAnalysis):
                     "Component array must be " + str(neqs) + " x " + str(neqs)
                 )
             k = _check_component(component, periods)
+            if repl < periods:
+                # The covariance of repl simulated responses is positive
+                # semidefinite with rank repl - 1 at most: its periods - repl + 1
+                # smallest eigenvalues are zero and their eigenvectors are not
+                # determined
+                n_zero = periods - repl + 1
+                zero = np.argsort(eigva[..., 0], axis=-1)[..., :n_zero]
+                selects_zero = np.any(zero == np.mod(k, periods)[..., None], axis=-1)
+                if np.any(selects_zero):
+                    i, j = np.argwhere(selects_zero)[0]
+                    raise ValueError(
+                        f"component[{i}, {j}] = {k[i, j]} selects one of the "
+                        f"{n_zero} zero eigenvalues of the covariance matrix of the "
+                        "simulated responses, whose eigenvectors are not "
+                        f"determined for repl < periods = {periods}. Select one "
+                        f"of the other {repl - 1} eigenvalues or increase repl."
+                    )
 
-        # here take the kth column of W, which we determine by finding the largest eigenvalue of the covaraince matrix
+        # The band uses the k-th column of W, the eigenvector of the k-th
+        # eigenvalue. W is complex only if the covariance matrix has a repeated
+        # zero eigenvalue (repl < periods), whose eigenvectors can be complex;
+        # the eigenvector of a simple eigenvalue, such as the largest, is real
         lower = np.copy(irfs)
         upper = np.copy(irfs)
         for i in range(neqs):
             for j in range(neqs):
-                lower[1:, i, j] = irfs[1:, i, j] + W[i, j, :, k[i, j]] * q * np.sqrt(
-                    eigva[i, j, k[i, j]]
-                )
-                upper[1:, i, j] = irfs[1:, i, j] - W[i, j, :, k[i, j]] * q * np.sqrt(
-                    eigva[i, j, k[i, j]]
-                )
+                w = np.real(W[i, j, :, k[i, j]]) * q * np.sqrt(eigva[i, j, k[i, j]])
+                lower[1:, i, j] = irfs[1:, i, j] + w
+                upper[1:, i, j] = irfs[1:, i, j] - w
 
         return ErrorBand(lower, upper)
 
@@ -699,7 +816,25 @@ class IRAnalysis(BaseIRAnalysis):
         svar : bool, optional
             Use structural IRFs. The default is False.
         repl : int, optional
-            Number of MC replications. The default is 1000.
+            Number of MC replications. The default is 1000. It must be at
+            least `periods`, the length of the simulated responses after the
+            impact period (see Notes): with fewer replications, their
+            covariance matrix has a repeated zero eigenvalue, whose
+            eigenvectors are not determined. If ``round(signif / 2 * repl)``
+            is 0, the lower band uses the smallest of the `repl` values (see
+            Notes). For ``signif=0.05`` this is the case for 20 or fewer
+            replications, and the band is then the range of the values.
+
+            .. versionchanged:: 0.16.0
+
+               The lower band of so few replications used the largest of
+               the values, so that for ``signif=0.05`` the band had zero
+               width.
+
+               A `repl` below `periods` raises a ``ValueError``. The band
+               used elements of the eigenvectors of the repeated zero
+               eigenvalue, which are not determined, and complex ones were
+               cast to real numbers with a ``ComplexWarning``.
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
@@ -724,9 +859,10 @@ class IRAnalysis(BaseIRAnalysis):
             column of eigenvector/value to use for each error band. Note:
             the period of impulse (t=0) is not included when computing the
             principal component. If None, the column of the largest
-            eigenvalue is used for each element.
+            eigenvalue is used for each element. The eigenvalues are in the
+            order returned by :func:`scipy.linalg.eig`, which is not sorted.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                Each value must be between 0 and periods - 1. A valid
                component could be rejected and a value of periods or more
@@ -738,11 +874,36 @@ class IRAnalysis(BaseIRAnalysis):
         ErrorBand
             A result object with fields ``lower`` and ``upper``.
 
+        Notes
+        -----
+        For the response of variable i to a shock in variable j, ``V`` is
+        the covariance matrix of the `repl` simulated responses ``c`` (from
+        ``irf_resim``) in periods 1 to `periods`, and the columns of ``W``
+        are its eigenvectors, in the unsorted order of
+        :func:`scipy.linalg.eig`. With ``k`` the index of the largest
+        eigenvalue (or the one that `component` selects), the ``k``-th row
+        of ``W``, not the ``k``-th eigenvector (its ``k``-th column),
+        multiplies each simulated response elementwise,
+        ``g = W[k, :] * c``. In each period, ``lower`` and ``upper`` are the
+        point estimate plus the ``max(round(signif / 2 * repl), 1)``-th and the
+        ``round((1 - signif / 2) * repl)``-th smallest of the `repl` values
+        of ``g``; in period 0 both equal the point estimate.
+
+        So in period t the band is the point estimate plus the quantiles of
+        the simulated responses scaled by ``W[k, t]``, the ``k``-th element
+        of the t-th eigenvector, whose sign is arbitrary. Eq. (9) of Sims and
+        Zha (1999) instead adds to the mean ``m`` of the simulated responses
+        ``W[:, k]`` times the quantiles of the component
+        ``W[:, k]' (c - m)`` of their deviations from the mean. As the
+        simulated responses here are not centered and are weighted by a row
+        of ``W``, the band need not contain the point estimate.
+
         References
         ----------
         Sims, Christopher A., and Tao Zha. 1999. "Error Bands for Impulse
         Response". Econometrica 67: 1113-1155.
         """
+        _check_sz_replications(repl, self.periods, "periods")
         model = self.model
         periods = self.periods
         irfs = self._choose_irfs(orth, svar)
@@ -767,7 +928,12 @@ class IRAnalysis(BaseIRAnalysis):
                     gamma[p, 1:, i, j] = W[i, j, k[i, j], :] * irf_resim[p, 1:, i, j]
 
         gamma_sort = np.sort(gamma, axis=0)  # sort to get quantiles
-        indx = round(signif / 2 * repl) - 1, round((1 - signif / 2) * repl) - 1
+        # With few replications, round(signif / 2 * repl) is 0 and the lower
+        # band is the smallest value (-1 would select the largest)
+        indx = (
+            max(round(signif / 2 * repl) - 1, 0),
+            round((1 - signif / 2) * repl) - 1,
+        )
 
         lower = np.copy(irfs)
         upper = np.copy(irfs)
@@ -800,7 +966,25 @@ class IRAnalysis(BaseIRAnalysis):
         svar : bool, optional
             Use structural IRFs. The default is False.
         repl : int, optional
-            Number of MC replications. The default is 1000.
+            Number of MC replications. The default is 1000. It must be at
+            least ``neqs * periods``, the length of the stacked responses
+            (see Notes): with fewer replications, their covariance matrix
+            has a repeated zero eigenvalue, whose eigenvectors are not
+            determined. If ``round(signif / 2 * repl)`` is 0, the lower band
+            uses the smallest of the `repl` values (see Notes). For
+            ``signif=0.05`` this is the case for 20 or fewer replications,
+            and the band is then the range of the values.
+
+            .. versionchanged:: 0.16.0
+
+               The lower band of so few replications used the largest of
+               the values, so that for ``signif=0.05`` the band had zero
+               width.
+
+               A `repl` below ``neqs * periods`` raises a ``ValueError``.
+               The band used elements of the eigenvectors of the repeated
+               zero eigenvalue, which are not determined, and complex ones
+               were cast to real numbers with a ``ComplexWarning``.
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
@@ -827,7 +1011,7 @@ class IRAnalysis(BaseIRAnalysis):
             component. If None, the column of the largest eigenvalue is
             used for each element.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                Each value must be between 0 and neqs * periods - 1. Values
                of neqs * periods or more were not checked. Negative values
@@ -844,11 +1028,33 @@ class IRAnalysis(BaseIRAnalysis):
         ErrorBand
             A result object with fields ``lower`` and ``upper``.
 
+        Notes
+        -----
+        For a shock in variable j, the simulated responses (from
+        ``irf_resim``) of all variables in periods 1 to `periods` are stacked
+        variable by variable into vectors of length ``neqs * periods``.
+        ``V`` is their covariance matrix over the `repl` replications and the
+        columns of ``W`` are its eigenvectors, in the unsorted order of
+        :func:`scipy.linalg.eig`. With ``k`` the index of the largest
+        eigenvalue (or the one that `component` selects for the shock), the
+        ``k``-th row of ``W`` is split into ``neqs`` blocks of length
+        `periods`, and block i multiplies each simulated response ``c`` of
+        variable i elementwise,
+        ``g = W[k, i * periods:(i + 1) * periods] * c``. In each period,
+        ``lower`` and ``upper`` are the point estimate plus the
+        ``max(round(signif / 2 * repl), 1)``-th and the
+        ``round((1 - signif / 2) * repl)``-th smallest of the `repl` values
+        of ``g``; in period 0 both equal the point estimate. As for
+        ``err_band_sz2``, the simulated responses are not centered and are
+        weighted by a row of ``W``, not by an eigenvector as in eq. (9) of
+        Sims and Zha (1999), so the band need not contain the point estimate.
+
         References
         ----------
         Sims, Christopher A., and Tao Zha. 1999. "Error Bands for Impulse
         Response". Econometrica 67: 1113-1155.
         """
+        _check_sz_replications(repl, self.neqs * self.periods, "neqs * periods")
 
         model = self.model
         periods = self.periods
@@ -896,7 +1102,12 @@ class IRAnalysis(BaseIRAnalysis):
                         )
 
         gamma_sort = np.sort(gamma, axis=0)  # sort to get quantiles
-        indx = round(signif / 2 * repl) - 1, round((1 - signif / 2) * repl) - 1
+        # With few replications, round(signif / 2 * repl) is 0 and the lower
+        # band is the smallest value (-1 would select the largest)
+        indx = (
+            max(round(signif / 2 * repl) - 1, 0),
+            round((1 - signif / 2) * repl) - 1,
+        )
 
         lower = np.copy(irfs)
         upper = np.copy(irfs)
@@ -920,9 +1131,10 @@ class IRAnalysis(BaseIRAnalysis):
         Returns
         -------
         W : ndarray
-            Array of eigenvectors.
+            Array of eigenvectors. It is complex if an eigenvector is: the
+            eigenvectors of a repeated eigenvalue can be.
         eigva : ndarray
-            Array of eigenvalues.
+            Array of eigenvalues, real.
         k : ndarray
             Matrix indicating the column number of the largest eigenvalue
             for each c_i,j.
@@ -935,19 +1147,32 @@ class IRAnalysis(BaseIRAnalysis):
             for j in range(neqs):
                 cov_hold[i, j, :, :] = np.cov(irf_resim[:, 1:, i, j], rowvar=0)
 
-        W = np.zeros((neqs, neqs, periods, periods))
+        W = np.zeros((neqs, neqs, periods, periods), dtype=complex)
         eigva = np.zeros((neqs, neqs, periods, 1))
         k = np.zeros((neqs, neqs), dtype=int)
 
         for i in range(neqs):
             for j in range(neqs):
-                W[i, j, :, :], eigva[i, j, :, 0], k[i, j] = util.eigval_decomp(
+                W[i, j, :, :], eigva_ij, k[i, j] = util.eigval_decomp(
                     cov_hold[i, j, :, :]
                 )
+                # the eigenvalues of a symmetric matrix are real
+                eigva[i, j, :, 0] = np.real(eigva_ij)
+        if not np.any(W.imag):
+            W = W.real
         return W, eigva, k
 
     @cache_readonly
     def G(self):
+        """
+        Derivatives of the impulse responses with respect to the VAR
+        coefficients
+
+        A list of length ``periods`` whose element ``i - 1`` is the
+        (neqs ** 2, neqs ** 2 * lags) matrix
+        :math:`G_i = \\partial vec(\\Phi_i) / \\partial vec(A_1, \\dots, A_p)'`
+        of Lütkepohl (2005, p. 111).
+        """
         # Gi matrices as defined on p. 111
 
         K = self.neqs
@@ -1107,10 +1332,17 @@ class IRAnalysis(BaseIRAnalysis):
         orth : bool, optional
             Compute orthogonalized impulse responses. The default is False.
 
+            .. versionchanged:: 0.16.0
+
+               The term from the estimate of sigma_u is divided by the
+               number of observations, as in `cum_effect_cov`. It was
+               not, so the orthogonalized covariance was too large.
+
         Returns
         -------
         ndarray
-            The covariance matrix of the long-run effects.
+            The (neqs ** 2, neqs ** 2) covariance matrix of the vectorized
+            long-run effects.
         """
         lre = self.lr_effects
         Finfty = np.kron(np.tile(lre.T, self.lags), lre)
@@ -1120,19 +1352,62 @@ class IRAnalysis(BaseIRAnalysis):
             Binf = np.dot(np.kron(self.P.T, np.eye(self.neqs)), Finfty)
             Binfbar = np.dot(np.kron(Ik, lre), self.H)
 
-            return Binf @ self.cov_a @ Binf.T + Binfbar @ self.cov_sig @ Binfbar.T
+            bpiece = (Binfbar @ self.cov_sig @ Binfbar.T) / self.T
+            return Binf @ self.cov_a @ Binf.T + bpiece
         else:
             return Finfty @ self.cov_a @ Finfty.T
 
     def stderr(self, orth=False):
+        """
+        Asymptotic standard errors of the impulse responses
+
+        Parameters
+        ----------
+        orth : bool, optional
+            Compute orthogonalized impulse responses. The default is False.
+
+        Returns
+        -------
+        ndarray
+            Array of shape (periods + 1, neqs, neqs). Element ``[h, i, j]``
+            is the standard error of the response of variable ``i`` at
+            horizon ``h`` to a shock in variable ``j``.
+        """
         return np.array([tsa.unvec(np.sqrt(np.diag(c))) for c in self.cov(orth=orth)])
 
     def cum_effect_stderr(self, orth=False):
+        """
+        Asymptotic standard errors of the cumulative impulse responses
+
+        Parameters
+        ----------
+        orth : bool, optional
+            Compute orthogonalized impulse responses. The default is False.
+
+        Returns
+        -------
+        ndarray
+            Array of shape (periods + 1, neqs, neqs), arranged as
+            ``cum_effects``.
+        """
         return np.array(
             [tsa.unvec(np.sqrt(np.diag(c))) for c in self.cum_effect_cov(orth=orth)]
         )
 
     def lr_effect_stderr(self, orth=False):
+        """
+        Asymptotic standard errors of the long-run effects
+
+        Parameters
+        ----------
+        orth : bool, optional
+            Compute orthogonalized impulse responses. The default is False.
+
+        Returns
+        -------
+        ndarray
+            Array of shape (neqs, neqs), arranged as ``lr_effects``.
+        """
         cov = self.lr_effect_cov(orth=orth)
         return tsa.unvec(np.sqrt(np.diag(cov)))
 
@@ -1141,6 +1416,14 @@ class IRAnalysis(BaseIRAnalysis):
 
     @cache_readonly
     def H(self):
+        """
+        Derivative of the orthogonalization matrix with respect to sigma_u
+
+        The (neqs ** 2, neqs * (neqs + 1) / 2) matrix
+        :math:`H = \\partial vec(P) / \\partial vech(\\Sigma_u)'` of
+        Lütkepohl (2005, Section 3.7), where ``P`` is the Cholesky factor of
+        sigma_u.
+        """
         k = self.neqs
         Lk = tsa.elimination_matrix(k)
         Kkk = tsa.commutation_matrix(k, k)
@@ -1155,4 +1438,5 @@ class IRAnalysis(BaseIRAnalysis):
         return np.dot(Lk.T, L.inv(B))
 
     def fevd_table(self):
+        """Not implemented."""
         raise NotImplementedError

@@ -26,6 +26,7 @@ from pandas import (
     to_datetime,
 )
 from pandas.tseries.frequencies import to_offset
+from pandas.tseries.offsets import Tick
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.base.data import PandasData
@@ -69,7 +70,7 @@ def get_index_loc(key, index):
     """
     Get the location of a specific key in an index
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        A key within one period of a PeriodIndex, such as a day of quarterly
        periods, is the location of that period in the sample, as it already
@@ -82,16 +83,16 @@ def get_index_loc(key, index):
         a DateIndex or a location if the underlying index is a RangeIndex
         or an Index with an integer dtype.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            A partial date string that matches no date of the index but lies
            between two of its dates, such as "2000-02" for quarterly dates
            starting on 2000-01-01, gives an empty slice, so that prediction
            starts at the next date or ends at the previous one. This is
-           deprecated and will raise a KeyError after statsmodels 0.17 is
+           deprecated and will raise a KeyError after statsmodels 0.18 is
            released.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A quarter string such as "2001Q2" matches all dates of the
            quarter in a DatetimeIndex (in its time zone if it is tz-aware),
@@ -100,7 +101,7 @@ def get_index_loc(key, index):
            "2001-03". Previously it was taken as the last day of the quarter,
            or did not match periods.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A 0-d integer array is a location, as an int is, so that it can
            be the `start` or `end` of prediction with a date index, where it
@@ -109,7 +110,7 @@ def get_index_loc(key, index):
     index : pd.Index
         The index to search.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            An Index with dtype uint64 is extended with uint64 labels
            instead of float labels.
@@ -314,7 +315,7 @@ def get_index_loc(key, index):
             warnings.warn(
                 f"No date of the index matches the key {key!r}. Keys that "
                 "match no date are deprecated and will raise a KeyError "
-                "after statsmodels 0.17 is released.",
+                "after statsmodels 0.18 is released.",
                 FutureWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
@@ -336,7 +337,7 @@ def get_index_label_loc(key, index, row_labels):
         a DateIndex or is only being used as row labels, or a location if
         the underlying index is a RangeIndex or a NumericIndex.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A quarter string such as "2001Q2" for which a DatetimeIndex
            `index` has no date raises a KeyError. Previously it was looked
@@ -344,20 +345,20 @@ def get_index_label_loc(key, index, row_labels):
            match a date of another quarter, such as 2000-07-01 for
            semiannual dates starting on 2000-01-01.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            A partial date string that matches no row label but lies between
            two of them, such as "2000-02" for dates without a frequency on
            2000-01-24 and 2000-03-06, gives an empty slice, so that
            prediction starts at the next date or ends at the previous one.
            This is deprecated and will raise a KeyError after statsmodels
-           0.17 is released.
+           0.18 is released.
     index : pd.Index
         The index to search.
     row_labels : pd.Index
         Row labels to search if key not found in index
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A key that matches several consecutive row labels, such as
            "2000-01" for dates without a frequency, gives the slice of all of
@@ -416,7 +417,7 @@ def get_index_label_loc(key, index, row_labels):
                 warnings.warn(
                     f"No date of the index matches the key {key!r}. Keys that "
                     "match no date are deprecated and will raise a KeyError "
-                    "after statsmodels 0.17 is released.",
+                    "after statsmodels 0.18 is released.",
                     FutureWarning,
                     stacklevel=_stacklevel_outside_statsmodels(),
                 )
@@ -477,13 +478,22 @@ def get_prediction_index(
         period is after the sample, at the last date of the period in the
         frequency of the index.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A date string whose period is after the sample, such as "2002Q2"
            for monthly data that end in 2001, ends prediction at the last
            date of the period in the frequency of the index (2002-06).
            Previously prediction ended at the first date of the period
            (2002-04).
+
+        .. versionchanged:: 0.16.0
+
+           A date string with a UTC offset after the end of a tz-aware
+           index is taken at its time in the time zone of the index, as a
+           pd.Timestamp is. For monthly data in US/Eastern,
+           "2002-03-01T00:00:00-08:00" (03:00 in US/Eastern) ends prediction
+           at 2002-04-01, the first date after that time. Previously the
+           offset was dropped and prediction ended at 2002-03-01.
     nobs : int
         The number of observations in the model.
     base_index : pd.Index
@@ -539,7 +549,7 @@ def get_prediction_index(
     or to index locations in an ambiguous way (while for `NumericIndex`,
     since we have required them to be full indexes, there is no ambiguity).
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        A quarter string such as "2001Q2" as `start` or `end` covers the
        whole quarter of a date index, so that prediction starts at its first
@@ -644,9 +654,10 @@ def _period_end(key, index):
     A date string such as "2002Q2" covers several dates of a monthly index.
     In the sample, partial-string indexing selects all of them. If the
     period starts after the index, this returns its last date in the
-    frequency of the index, so that prediction can end there. Other keys,
-    keys whose period starts in the index, and keys of a period without a
-    date of the frequency are returned unchanged.
+    frequency of the index, so that prediction can end there. A key with a
+    UTC offset is taken at its time in the time zone of a tz-aware index.
+    Other keys, keys whose period starts in the index, and keys of a period
+    without a date of the frequency are returned unchanged.
     """
     if not (
         isinstance(key, str)
@@ -654,14 +665,31 @@ def _period_end(key, index):
         and index.freq is not None
     ):
         return key
+    aware = isinstance(index, DatetimeIndex) and index.tz is not None
     try:
-        # The period of the resolution of the string, e.g. a quarter
-        period = Period(key)
-    except ValueError:
+        with warnings.catch_warnings():
+            if aware:
+                # pandas >= 3.2 warns that the period of a key with a UTC
+                # offset drops the offset; it is applied below
+                warnings.filterwarnings(
+                    "ignore", "Converting to Period representation", UserWarning
+                )
+            # The period of the resolution of the string, e.g. a quarter
+            period = Period(key)
+    except (ValueError, KeyError):
+        # pandas < 2.2 raises KeyError for a UTC offset without seconds
         period = None
     if not isinstance(period, Period):
         # Not a date of pandas' parser, e.g. "now", or NaT, e.g. ""
         return key
+    if aware and isinstance(period.freq, Tick):
+        # Only a key with a time of day can have a UTC offset
+        stamp = Timestamp(key)
+        if stamp.tz is not None:
+            # The period of the key's time in the time zone of the index,
+            # not of its local time in its own UTC offset
+            local = stamp.tz_convert(index.tz).tz_localize(None)
+            period = Period(local, freq=period.freq)
     if isinstance(index, PeriodIndex):
         if period.asfreq(index.freq, how="start") <= index[-1]:
             return key

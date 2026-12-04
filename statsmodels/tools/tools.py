@@ -1,16 +1,25 @@
 """Utility functions used by statsmodels models"""
 
+import warnings
+
 import numpy as np
+from numpy.lib.array_utils import normalize_axis_index
 import pandas as pd
 import scipy.linalg
 
 from statsmodels.tools.data import _is_using_pandas
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation import array_like, int_like, string_like
 
 
 def asstr2(s):
     """
     Return s as a text string
+
+    .. deprecated:: 0.16.0
+
+       ``asstr2`` is not used by statsmodels and will be removed after
+       statsmodels 0.18 is released. Use ``str``, or
+       ``bytes.decode("latin1")`` for bytes.
 
     Parameters
     ----------
@@ -23,6 +32,12 @@ def asstr2(s):
     str
         `s` as a text string.
     """
+    warnings.warn(
+        "asstr2 is deprecated and will be removed after statsmodels 0.18 is "
+        'released. Use str, or bytes.decode("latin1") for bytes.',
+        FutureWarning,
+        stacklevel=2,
+    )
     if isinstance(s, str):
         return s
     elif isinstance(s, bytes):
@@ -33,7 +48,7 @@ def asstr2(s):
 
 def drop_missing(y, x=None, axis=1):
     """
-    Return views on the arrays y and x where missing observations are dropped
+    Return copies of y and x without the observations that have missing values
 
     Parameters
     ----------
@@ -45,7 +60,7 @@ def drop_missing(y, x=None, axis=1):
         missing in either `y` or `x`.
     axis : int, optional
         Axis along which to look for missing observations.  Default is 1, i.e.,
-        observations in rows.
+        observations in rows. -1 and -2 are the same as 1 and 0.
 
     Returns
     -------
@@ -60,10 +75,13 @@ def drop_missing(y, x=None, axis=1):
     -----
     If either y or x is 1d, it is reshaped to be 2d.
 
+    .. versionchanged:: 0.16.0
+       A negative `axis` works. It used to raise an error.
     """
     y = np.asarray(y)
     if y.ndim == 1:
         y = y[:, None]
+    axis = normalize_axis_index(int_like(axis, "axis", strict=True), 2)
     # ``axis`` is reduced when looking for missing values, so the observations
     # that are kept must be selected along the other axis.
     keep_axis = 1 - axis
@@ -101,16 +119,27 @@ def add_constant(data, prepend=True, has_constant="skip"):
 
     Returns
     -------
-    array_like
+    ndarray or DataFrame
         The original values with a constant (column of ones) as the first or
-        last column. Returned value type depends on input type.
+        last column. A DataFrame if `data` is a Series or DataFrame,
+        otherwise a 2-dimensional ndarray.
 
     Notes
     -----
     When the input is a pandas Series or DataFrame, the added column's name
     is 'const'.
 
+    .. versionchanged:: 0.16.0
+
+       A bool ndarray is accepted. It raised a TypeError.
+
+       `has_constant` is checked, and is not case-sensitive, for an ndarray
+       as for pandas input. Any value other than 'raise' or 'skip' used to
+       add a constant to an ndarray, as 'add' does.
     """
+    has_constant = string_like(
+        has_constant, "has_constant", options=("raise", "add", "skip")
+    )
     if _is_using_pandas(data, None):
         from statsmodels.tsa.tsatools import add_trend
 
@@ -124,7 +153,8 @@ def add_constant(data, prepend=True, has_constant="skip"):
     elif x.ndim > 2:
         raise ValueError("Only implemented for 2-dimensional arrays")
 
-    is_nonzero_const = np.ptp(x, axis=0) == 0
+    # max equal to min, since np.ptp does not support bool arrays
+    is_nonzero_const = np.max(x, axis=0) == np.min(x, axis=0)
     is_nonzero_const &= np.all(x != 0.0, axis=0)
     if is_nonzero_const.any():
         if has_constant == "skip":
@@ -224,6 +254,39 @@ def pinv_extended(x, rcond=1e-15):
     return res, s_orig
 
 
+def _pinv_extended_scaled(x):
+    """
+    pinv_extended of a square matrix scaled to a unit diagonal
+
+    Parameters
+    ----------
+    x : ndarray
+        The square matrix to invert, such as an information matrix.
+
+    Returns
+    -------
+    ndarray
+        The pseudo-inverse of `x`.
+    ndarray
+        The singular values of the scaled matrix used in computing the
+        pseudo-inverse.
+
+    Notes
+    -----
+    The pseudo-inverse is computed for the matrix scaled by the square roots
+    of the absolute values of its diagonal, and scaled back, so that neither
+    it nor the singular values, and the rank decided from them, depend on the
+    units of the variables. Small singular values are cut off relative to the
+    largest, which a variable in large units would dominate. Variables with a
+    zero on the diagonal are not scaled.
+    """
+    scale = np.sqrt(np.abs(np.diag(x)))
+    scale = np.where(scale > 0, scale, 1.0)
+    scale = np.outer(scale, scale)
+    pinv, singular_values = pinv_extended(x / scale)
+    return pinv / scale, singular_values
+
+
 def recipr(x):
     """
     Reciprocal of an array with entries less than or equal to 0 set to 0
@@ -281,17 +344,25 @@ def clean0(matrix):
     Parameters
     ----------
     matrix : ndarray
-        The array to clean.
+        The array to clean, 2d.
 
     Returns
     -------
     ndarray
-        The cleaned array.
+        The cleaned array, with the columns of `matrix` that are not all
+        zero.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       A column is erased only if all of its values are zero. A column with
+       values whose squares underflow to zero, such as 1e-170, was erased,
+       and a matrix of zeros gave a 1d empty array instead of one with no
+       columns.
     """
-    colsum = np.add.reduce(matrix**2, 0)
-    val = [matrix[:, i] for i in np.flatnonzero(colsum)]
-    return np.array(np.transpose(val))
+    # compare with zero, since the sum of squares can underflow
+    return matrix[:, np.any(matrix != 0, axis=0)]
 
 
 def fullrank(x, r=None):
@@ -300,7 +371,7 @@ def fullrank(x, r=None):
 
     Parameters
     ----------
-    x : ndarray
+    x : array_like
         The array to adjust, 2d.
     r : int, optional
         The rank of x. If not provided, determined by `np.linalg.matrix_rank`.
@@ -308,7 +379,8 @@ def fullrank(x, r=None):
     Returns
     -------
     ndarray
-        The array adjusted to have full rank.
+        The array adjusted to have full rank: the `r` left singular vectors
+        of `x` with the largest singular values, as orthonormal columns.
 
     Notes
     -----
@@ -336,7 +408,7 @@ def unsqueeze(data, axis, oldshape):
         The data to unsqueeze.
     axis : int
         The axis to unsqueeze.
-    oldshape : tuple[int]
+    oldshape : tuple of int
         The original shape before the squeeze or reduce operation.
 
     Returns
@@ -378,9 +450,15 @@ def nan_dot(A, B):
 
     Returns
     -------
-    ndarray
-        Dot product using the NaN convention.
+    ndarray or float
+        Dot product using the NaN convention. A float if `A` and `B` are
+        both 1d, as for np.dot.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       Two 1d arrays are accepted. They raised a TypeError.
     """
     # Find out who should be nan due to nan * nonzero
     should_be_nan_1 = np.dot(np.isnan(A), (B != 0))
@@ -389,11 +467,13 @@ def nan_dot(A, B):
 
     # Multiply after setting all nan to 0
     # This is what happens if there were no nan * nonzero conflicts
-    C = np.dot(np.nan_to_num(A), np.nan_to_num(B))
+    # An array, so that the product of two 1d arrays can be set
+    C = np.asarray(np.dot(np.nan_to_num(A), np.nan_to_num(B)))
 
     C[should_be_nan] = np.nan
 
-    return C
+    # a scalar for two 1d arrays, as np.dot returns
+    return C[()]
 
 
 def maybe_unwrap_results(results):
@@ -492,7 +572,7 @@ def matrix_rank(m, tol=None, method="qr"):
         The method used. "ip" uses the inner-product of a normalized version
         of m and then computes the rank using NumPy's matrix_rank.
         "qr" uses a QR decomposition and is the default. "svd" defers to
-        NumPy's matrix_rank.
+        NumPy's matrix_rank. Not case-sensitive.
 
     Returns
     -------
@@ -505,8 +585,13 @@ def matrix_rank(m, tol=None, method="qr"):
     the rank is determined by the number of elements on the leading diagonal
     of the R matrix that are above tol in absolute value.
 
+    .. versionchanged:: 0.16.0
+
+       Any other `method` raises a ValueError. It used "svd", also for
+       spellings such as "QR" that now use the method they name.
     """
     m = array_like(m, "m", ndim=2)
+    method = string_like(method, "method", options=("ip", "qr", "svd"))
     if method == "ip":
         m = m[:, np.any(m != 0, axis=0)]
         m = m / np.sqrt((m**2).sum(0))

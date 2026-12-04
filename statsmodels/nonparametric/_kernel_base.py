@@ -905,7 +905,7 @@ def initialize_generator(
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after January 2028, whichever comes sooner,
+            In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
 
@@ -918,7 +918,7 @@ def initialize_generator(
         import warnings
 
         warnings.warn(
-            "After 0.17 or January 2028, whichever comes first, the "
+            "After 0.18 or January 2028, whichever comes first, the "
             "default behavior will switch to using an entropy initialized "
             "numpy.random.Generator.",
             FutureWarning,

@@ -1,0 +1,5 @@
+- The ``test``, ``doc`` and ``dev`` extras are removed. They held the
+  dependencies for developing statsmodels, which are now the dependency groups
+  ``test``, ``doc`` and ``dev`` of ``pyproject.toml``, installed from a checkout
+  of statsmodels with ``python -m pip install --group <name>``. The ``polars``
+  extra is unchanged. :pr:`11325`

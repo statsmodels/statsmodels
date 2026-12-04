@@ -107,6 +107,26 @@ def test_qrsvd_more_columns_than_rows():
     assert fact.cov_unscaled().shape == (6, 6)
 
 
+@pytest.mark.parametrize("shape", [(5, 0), (0, 3)])
+def test_qrsvd_empty(shape):
+    # A matrix without rows or columns has no singular values and rank 0. The
+    # pseudoinverse of a matrix of zeros is zero, so the minimum-norm solution
+    # and the covariance are zero.
+    x = np.empty(shape)
+    nobs, ncols = shape
+    fact = QRSVD(x)
+    assert fact.singular_values.shape == (0,)
+    assert fact.rank() == 0
+    y = np.ones(nobs)
+    params = fact.solve(y)
+    assert params.shape == (ncols,)
+    assert_allclose(params, np.zeros(ncols))
+    pinv = fact.pinv()
+    assert pinv.shape == (ncols, nobs)
+    assert_allclose(pinv, np.linalg.pinv(x))
+    assert_allclose(fact.cov_unscaled(), np.zeros((ncols, ncols)))
+
+
 def test_qrsvd_explicit_rcond():
     rng = np.random.default_rng(7)
     x = rng.standard_normal((100, 3))

@@ -6,7 +6,6 @@ Author: Josef Perktold
 License: BSD-3
 
 """
-from statsmodels.compat.scipy import SP_LT_112
 
 from typing import NamedTuple
 
@@ -84,12 +83,6 @@ _alias_list = [
 ]
 
 
-if SP_LT_112:
-    # lfdr does not work with scipy < 1.12 because it uses isotonic_regression
-    del multitest_methods_names["lfdr"]
-    _alias_list.remove(["lfdr", "lfdr_sl"])
-
-
 multitest_alias = {}
 for _alias_sub_list in _alias_list:
     _formal_name = _alias_sub_list[0]
@@ -155,12 +148,25 @@ def multipletests(
     Raises
     ------
     ValueError
-        If ``alpha`` is not in the range (0, 1) or if any of the p-values is
-        not in the range [0, 1].
+        If ``alpha`` is not in the range (0, 1), if any of the p-values is
+        not in the range [0, 1], if ``pvals`` is not 1-dimensional, or if
+        ``method`` is not one of the methods or aliases listed above.
+    TypeError
+        If ``method`` is not a string, ``alpha`` is not a float, or
+        ``is_sorted`` or ``returnsorted`` is not a bool.
 
     Notes
     -----
     There may be API changes for this function in the future.
+
+    NaN p-values are not rejected as input, but their treatment is not
+    defined. A NaN p-value is counted as a test and sorted last, its corrected
+    p-value is NaN and it is not rejected. For the methods ``bonferroni``,
+    ``sidak``, ``holm``, ``holm-sidak`` and ``lfdr``, the other p-values are
+    corrected as if the NaN was a p-value of 1. For all other methods the
+    corrected p-values of all p-values are NaN and ``reject`` is not
+    meaningful. Remove NaN p-values before the call to correct for the number
+    of valid tests only.
 
     Except for 'fdr_twostage', the p-value correction is independent of the
     alpha specified as argument. In these cases the corrected p-values
@@ -188,10 +194,21 @@ def multipletests(
 
     Method='hommel' is very slow for large arrays, since it requires the
     evaluation of n partitions, where n is the number of p-values.
+
+    .. versionchanged:: 0.16.0
+
+       The arguments are validated. ``pvals`` must be 1-dimensional (a 2-d
+       array gave wrong results or an unrelated error), an unknown ``method``
+       raises a ``ValueError`` that lists the options, and a ``method`` that is
+       not a string raises a ``TypeError``. ``is_sorted`` and ``returnsorted``
+       that are not bool, for example a string, warn with a ``FutureWarning``.
     """
     import gc
 
-    pvals = np.asarray(pvals)
+    pvals = array_like(pvals, "pvals", dtype=np.double, ndim=1)
+    method = string_like(method, "method", options=tuple(multitest_alias))
+    is_sorted = bool_like(is_sorted, "is_sorted")
+    returnsorted = bool_like(returnsorted, "returnsorted")
     if pvals.size and (pvals.min() < 0 or pvals.max() > 1):
         # out-of-range p-values silently produced out-of-range adjusted
         # p-values (e.g. a negative one from the Bonferroni product)
@@ -313,7 +330,12 @@ def multipletests(
         #        reject = ~notreject
 
         ii = np.arange(1, ntests + 1)
-        q = (ntests + 1.0 - ii) / ii * pvals / (1.0 - pvals)
+        # A valid p-value of 1 gives a ratio of +inf, which is the correct
+        # limit of the GBS formula and is clipped to 1 below. Suppress only
+        # that expected divide-by-zero, leaving other floating point errors
+        # visible to callers.
+        with np.errstate(divide="ignore"):
+            q = (ntests + 1.0 - ii) / ii * pvals / (1.0 - pvals)
         pvals_corrected_raw = np.maximum.accumulate(q)  # up requirementd
 
         pvals_corrected = np.minimum.accumulate(pvals_corrected_raw[::-1])[::-1]
@@ -572,13 +594,7 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     >>> pvals = np.random.rand(30)
     >>> lfdr = local_fdr_correction(pvals).lfdr
     """
-    try:
-        from scipy.optimize import isotonic_regression
-    except ImportError as imp_err:
-        raise ImportError(
-            "SciPy 1.12 or greater is required to provide the function "
-            "isotonic_regression in order to use local FDR."
-        ) from imp_err
+    from scipy.optimize import isotonic_regression
 
     pvals = array_like(pvals, "pvals", maxdim=1, ndim=1, dtype=float)
     null_proportion = float_like(null_proportion, "null_proportion")

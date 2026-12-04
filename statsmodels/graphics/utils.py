@@ -42,16 +42,8 @@ def _import_mpl(stacklevel=1):
         # immediate caller rather than raising here.
         frame = sys._getframe(1)
     module = frame.f_globals.get("__name__", "")
-    # co_qualname (Python >= 3.11) already includes the enclosing class,
-    # e.g. "ProbPlot.qqplot"; on 3.10 fall back to the bare function name,
-    # adding the class name when called as a bound or class method.
-    qualname = getattr(frame.f_code, "co_qualname", None)
-    if qualname is None:
-        qualname = frame.f_code.co_name
-        caller = frame.f_locals.get("self", frame.f_locals.get("cls"))
-        if caller is not None:
-            cls = caller if isinstance(caller, type) else type(caller)
-            qualname = f"{cls.__name__}.{qualname}"
+    # co_qualname includes the enclosing class, e.g. "ProbPlot.qqplot"
+    qualname = frame.f_code.co_qualname
     fn = f"{module}.{qualname}" if module else qualname
 
     try:
@@ -159,7 +151,7 @@ def maybe_name_or_idx(idx, model):
         tuple, each element is resolved recursively and the results are
         collected into lists.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A NumPy integer or a 0-d integer array is an integer location, as
            an int is. A bool is not: True was the location 1.

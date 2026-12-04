@@ -55,18 +55,11 @@ def rankdata_2samp(x1, x2):
         raise ValueError("one sample has zero length")
 
     x_combined = np.concatenate((x1, x2))
-    if x_combined.ndim > 1:
-        rank = np.apply_along_axis(rankdata, 0, x_combined)
-    else:
-        rank = rankdata(x_combined)  # no axis in older scipy
+    rank = rankdata(x_combined, axis=0)
     rank1 = rank[:nobs1]
     rank2 = rank[nobs1:]
-    if x_combined.ndim > 1:
-        ranki1 = np.apply_along_axis(rankdata, 0, x1)
-        ranki2 = np.apply_along_axis(rankdata, 0, x2)
-    else:
-        ranki1 = rankdata(x1)
-        ranki2 = rankdata(x2)
+    ranki1 = rankdata(x1, axis=0)
+    ranki2 = rankdata(x2, axis=0)
     return rank1, rank2, ranki1, ranki2
 
 

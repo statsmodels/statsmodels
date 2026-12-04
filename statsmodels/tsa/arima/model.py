@@ -236,6 +236,35 @@ class ARIMA(sarimax.SARIMAX):
     def _res_classes(self):
         return {"fit": (ARIMAResults, ARIMAResultsWrapper)}
 
+    def clone(self, endog, exog=None, **kwargs):
+        """
+        Clone the model with new data and optionally a new specification
+
+        Parameters
+        ----------
+        endog : array_like
+            The observed time-series process :math:`y`.
+        exog : array_like, optional
+            Array of exogenous regressors, without the trend terms.
+        **kwargs
+            Keyword arguments to pass to the new model to change the model
+            specification. An ``initialization`` is set on the state space
+            representation of the new model.
+
+        Returns
+        -------
+        ARIMA
+            The new model.
+        """
+        # ARIMA does not accept the state space keyword arguments of SARIMAX,
+        # so an initialization, which append passes when
+        # copy_initialization=True, is set on the new model instead
+        initialization = kwargs.pop("initialization", None)
+        mod = super().clone(endog, exog=exog, **kwargs)
+        if initialization is not None:
+            mod.ssm.initialization = initialization
+        return mod
+
     def fit(self, start_params=None, transformed=True, includes_fixed=False,
             method=None, method_kwargs=None, gls=None, gls_kwargs=None,
             cov_type=None, cov_kwds=None, return_params=False,
@@ -251,17 +280,17 @@ class ARIMA(sarimax.SARIMAX):
             element for each parameter of the model, or for each free
             parameter if parameters were fixed and `includes_fixed` is False.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A `start_params` with the wrong number of elements raises a
                ValueError where it previously raised another error.
 
-            .. deprecated:: 0.15.1
+            .. deprecated:: 0.16.0
 
                A `start_params` with too many elements, or with a single
                element for several free parameters, returned a result. This
                is deprecated and will raise a ValueError after statsmodels
-               0.17 is released.
+               0.18 is released.
         transformed : bool, optional
             Whether or not `start_params` is already transformed. Default is
             True.
@@ -411,7 +440,7 @@ class ARIMA(sarimax.SARIMAX):
                     raise ValueError(msg)
                 warnings.warn(
                     f"{msg} This is deprecated and will raise a ValueError"
-                    " after statsmodels 0.17 is released.",
+                    " after statsmodels 0.18 is released.",
                     FutureWarning,
                     stacklevel=2,
                 )

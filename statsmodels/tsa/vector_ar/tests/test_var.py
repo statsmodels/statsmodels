@@ -17,7 +17,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
-from scipy import stats
+from scipy import linalg, stats
 
 from statsmodels.datasets import macrodata
 import statsmodels.tools.data as data_util
@@ -968,6 +968,65 @@ def test_irf_trend():
     assert_allclose(irf_t.stderr()[1:4], irf.stderr()[1:4], rtol=0.03)
 
 
+def test_irf_lr_effect_cov_orth():
+    # The orthogonalized long-run effects are Psi_inf @ P with
+    # Psi_inf = inv(I - A_1 - A_2) and P = chol(sigma_u). Their covariance
+    # (Lütkepohl 2005, Section 3.7) has a term from the estimate of sigma_u
+    # that is divided by nobs, as in cum_effect_cov
+    data = get_macrodata().view((float, 3), type=np.ndarray)
+    res = VAR(data).fit(2)
+    irf = res.irf(10)
+    cov = irf.lr_effect_cov(orth=True)
+    # The long-run effects are the limit of the cumulative effects; the
+    # largest root modulus is 0.61, so 100 periods are far past convergence
+    cum_cov = res.irf(100).cum_effect_cov(orth=True)[-1]
+    assert_allclose(cov, cum_cov, rtol=1e-8)
+
+    # Delta method with a numerical Jacobian of Psi_inf @ P
+    k, p = res.neqs, res.k_ar
+    sigma = res.sigma_u
+    pairs = [(r, c) for c in range(k) for r in range(c, k)]  # order of vech
+    alpha = np.hstack(res.coefs).ravel(order="F")
+    vech_sigma = np.array([sigma[r, c] for r, c in pairs])
+
+    def lr_orth(a, s):
+        coefs = a.reshape((k, k * p), order="F")
+        a_sum = sum(coefs[:, i * k : (i + 1) * k] for i in range(p))
+        sig = np.zeros((k, k))
+        for value, (r, c) in zip(s, pairs, strict=True):
+            sig[r, c] = sig[c, r] = value
+        lr = np.linalg.inv(np.eye(k) - a_sum) @ np.linalg.cholesky(sig)
+        return lr.ravel(order="F")
+
+    def jacobian(func, x0):
+        step = 1e-6 * np.max(np.abs(x0))
+        cols = []
+        for i in range(x0.shape[0]):
+            up, down = x0.copy(), x0.copy()
+            up[i] += step
+            down[i] -= step
+            cols.append((func(up) - func(down)) / (2 * step))
+        return np.column_stack(cols)
+
+    jac_alpha = jacobian(lambda a: lr_orth(a, vech_sigma), alpha)
+    jac_sigma = jacobian(lambda s: lr_orth(alpha, s), vech_sigma)
+    # covariance of vec([A_1, A_2]), without the constant
+    cov_alpha = np.asarray(res.cov_params())[k:, k:]
+    # asymptotic covariance of sqrt(T) vech(sigma_u) under normality
+    cov_sigma = np.array(
+        [
+            [sigma[i, m] * sigma[j, n] + sigma[i, n] * sigma[j, m] for m, n in pairs]
+            for i, j in pairs
+        ]
+    )
+    expected = jac_alpha @ cov_alpha @ jac_alpha.T
+    expected += jac_sigma @ cov_sigma @ jac_sigma.T / res.nobs
+    # rtol: the numerical Jacobian is accurate to about 1e-8 here
+    assert_allclose(cov, expected, rtol=1e-4)
+    se = np.sqrt(np.diag(expected)).reshape((k, k), order="F")
+    assert_allclose(irf.lr_effect_stderr(orth=True), se, rtol=1e-4)
+
+
 class TestVARExtras:
     @classmethod
     def setup_class(cls):
@@ -1443,6 +1502,61 @@ def test_irf_err_band_component_max_last_row(method):
         expected[:, 2, 0] = getattr(ones, attr)[:, 2, 0]
         assert_allclose(getattr(mixed, attr), expected, rtol=1e-12)
     assert not np.allclose(ones.lower[1:, 2, 0], zeros.lower[1:, 2, 0])
+
+
+@pytest.mark.parametrize("orth", [False, True])
+@pytest.mark.parametrize("method", ["err_band_sz1", "err_band_sz2", "err_band_sz3"])
+def test_irf_err_band_sims_zha_documented(method, orth):
+    # The bands as described in the Notes of the err_band_sz* docstrings,
+    # computed from the simulated responses of irf_resim
+    data = get_macrodata().view((float, 3), type=np.ndarray)
+    res = VAR(data).fit(2)
+    periods, repl, signif = 4, 60, 0.1
+    irf = res.irf(periods)
+    irfs = irf.orth_irfs if orth else irf.irfs
+    sims = res.irf_resim(orth=orth, repl=repl, steps=periods, rng=np.random.default_rng(3))
+    band = getattr(irf, method)(
+        orth=orth, repl=repl, signif=signif, rng=np.random.default_rng(3)
+    )
+    # The round(signif / 2 * repl)-th and round((1 - signif / 2) * repl)-th
+    # smallest values: the 3rd and the 57th
+    lo, hi = 2, 56
+
+    def eig(values):
+        # The eigenvectors (columns) of the covariance of the simulated values
+        eigvals, eigvecs = linalg.eig(
+            np.cov(values, rowvar=False), left=True, right=False
+        )
+        return eigvals.real, eigvecs.real, int(np.argmax(eigvals.real))
+
+    expected_lower = irfs.copy()
+    expected_upper = irfs.copy()
+    for j in range(3):
+        if method == "err_band_sz3":
+            # The responses of all variables to shock j, variable by variable
+            _, w, k = eig(np.concatenate([sims[:, 1:, i, j] for i in range(3)], 1))
+        for i in range(3):
+            c = sims[:, 1:, i, j]
+            if method == "err_band_sz1":
+                lam, w, k = eig(c)
+                dev = stats.norm.ppf(1 - signif / 2) * np.sqrt(lam[k]) * w[:, k]
+                expected_lower[1:, i, j] += dev
+                expected_upper[1:, i, j] -= dev
+                continue
+            if method == "err_band_sz2":
+                _, w, k = eig(c)
+                row = w[k]
+            else:
+                row = w[k, i * periods : (i + 1) * periods]
+            g = np.sort(row * c, axis=0)
+            expected_lower[1:, i, j] += g[lo]
+            expected_upper[1:, i, j] += g[hi]
+    assert_allclose(band.lower, expected_lower, rtol=1e-10)
+    assert_allclose(band.upper, expected_upper, rtol=1e-10)
+    if method != "err_band_sz1":
+        # The bands need not contain the point estimate
+        inside = (band.lower[1:] <= irfs[1:]) & (irfs[1:] <= band.upper[1:])
+        assert not np.all(inside)
 
 
 @pytest.mark.thread_unsafe(reason="uses matplotlib")
@@ -3312,3 +3426,100 @@ def test_pprint_matrix_col_space():
         "row2".ljust(6) + "2.000000".rjust(12) + "0.125000".rjust(12),
         "",
     ]
+
+
+def _forecast_cov_auto_data():
+    data = macrodata.load_pandas().data[["realgdp", "realcons", "realinv"]]
+    return np.diff(np.log(data.to_numpy()), axis=0)
+
+
+@pytest.mark.parametrize("trend", ["n", "c"])
+def test_forecast_cov_auto_closed_form(trend):
+    from statsmodels.tools.sm_exceptions import OutputWarning
+
+    # Lütkepohl (2005), pp. 96-97: Sigma_yhat(h) = MSE(h) + Omega(h) / T with
+    # Omega(h) = sum_{i,j<h} tr(B'^(h-1-i) G^-1 B^(h-1-j) G) Phi_i Sigma_u Phi_j'
+    # where Z_{t+1} = B Z_t for the regressors Z_t and G = Z'Z. Written out:
+    # Omega(1) = df Sigma_u and
+    # Omega(2) = tr(B' G^-1 B G) Sigma_u + tr(B) (Sigma_u A_1' + A_1 Sigma_u)
+    #            + df A_1 Sigma_u A_1'
+    y = _forecast_cov_auto_data()
+    res = VAR(y).fit(2, trend=trend)
+    k_trend = len(trend) if trend == "c" else 0
+    nobs = y.shape[0] - 2
+    z = np.column_stack([np.ones(nobs)] * k_trend + [y[1:-1], y[:-2]])
+    a1, a2 = res.coefs
+    df = 6 + k_trend
+    b = np.zeros((df, df))
+    if k_trend:
+        b[0, 0] = 1
+        b[1:4, 0] = res.intercept
+    b[k_trend : k_trend + 3, k_trend:] = np.hstack([a1, a2])
+    b[k_trend + 3 :, k_trend : k_trend + 3] = np.eye(3)
+    g = z.T @ z
+    sigma = res.sigma_u
+    omega1 = df * sigma
+    omega2 = (
+        np.trace(b.T @ np.linalg.solve(g, b @ g)) * sigma
+        + np.trace(b) * (sigma @ a1.T + a1 @ sigma)
+        + df * a1 @ sigma @ a1.T
+    )
+    expected = np.array(
+        [sigma + omega1 / nobs, sigma + a1 @ sigma @ a1.T + omega2 / nobs]
+    )
+    with pytest.warns(OutputWarning, match="parameter uncertainty"):
+        fc_cov = res.forecast_cov(3, method="auto")
+    assert_allclose(fc_cov[:2], expected, rtol=1e-10)
+
+
+def test_forecast_cov_auto_constant_exog():
+    from statsmodels.tools.sm_exceptions import OutputWarning
+
+    # trend="n" with a constant exog column is the model with trend="c"
+    y = _forecast_cov_auto_data()
+    expected = VAR(y).fit(2, trend="c")
+    res = VAR(y, exog=np.full((y.shape[0], 1), 2.0)).fit(2, trend="n")
+    with pytest.warns(OutputWarning, match="parameter uncertainty"):
+        fc_cov = res.forecast_cov(3, method="auto")
+    with pytest.warns(OutputWarning, match="parameter uncertainty"):
+        assert_allclose(fc_cov, expected.forecast_cov(3, method="auto"), rtol=1e-8)
+
+
+def test_forecast_cov_auto_stochastic_exog_raises():
+    # The exog variable was treated as a constant
+    y = _forecast_cov_auto_data()
+    exog = np.random.default_rng(3).standard_normal((y.shape[0], 1))
+    res = VAR(y, exog=exog).fit(2, trend="n")
+    with pytest.raises(ValueError, match='method="auto" does not support exog'):
+        res.forecast_cov(3, method="auto")
+
+
+@pytest.mark.parametrize(
+    "trend, k_exog, const_first",
+    [
+        ("ct", 0, False),
+        ("ctt", 0, False),
+        ("c", 1, False),
+        ("n", 2, False),
+        ("n", 2, True),  # the same model as trend="c" with one exog
+        ("ct", 2, False),
+    ],
+)
+def test_forecast_cov_auto_unsupported_deprecated(trend, k_exog, const_first):
+    # Unsupported models return the MSE, which is deprecated
+    y = _forecast_cov_auto_data()
+    exog = None
+    if k_exog:
+        exog = np.random.default_rng(4).standard_normal((y.shape[0], k_exog))
+        if const_first:
+            exog[:, 0] = 1.0
+    res = VAR(y, exog=exog).fit(2, trend=trend)
+    with pytest.warns(FutureWarning, match='method="auto" supports only trend'):
+        fc_cov = res.forecast_cov(3, method="auto")
+    a1, a2 = res.coefs
+    phi2 = a1 @ a1 + a2
+    sigma = res.sigma_u
+    mse = np.cumsum(
+        [sigma, a1 @ sigma @ a1.T, phi2 @ sigma @ phi2.T], axis=0
+    )
+    assert_allclose(fc_cov, mse, rtol=1e-10)

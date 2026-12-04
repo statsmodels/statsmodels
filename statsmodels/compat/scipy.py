@@ -10,10 +10,6 @@ if TYPE_CHECKING:
     from statsmodels.tools.typing import ArrayLike, NDArray
 
 SP_VERSION = parse(scipy.__version__)
-SP_LT_19 = SP_VERSION < Version("1.8.99")
-SP_LT_110 = SP_VERSION < Version("1.10.99")
-SP_LT_112 = SP_VERSION < Version("1.12.99")
-SP_LT_114 = SP_VERSION < Version("1.13.99")
 SP_LT_115 = SP_VERSION < Version("1.14.99")
 SP_LT_116 = SP_VERSION < Version("1.15.99")
 SP_LT_118 = SP_VERSION < Version("1.17.99")
@@ -22,6 +18,19 @@ BASINHOPPING_RNG = "seed" if SP_LT_115 else "rng"
 
 if SP_LT_2:
     from scipy.stats.mstats import mquantiles as _sp_mquantiles
+
+# Sparse classes that work in all supported versions of SciPy: the sparse
+# array classes in SciPy 2, which deprecates the sparse matrix classes, and
+# the sparse matrix classes before
+if SP_LT_2:
+    from scipy.sparse import (
+        csr_matrix as csr_array,
+        dia_matrix as dia_array,
+        diags as diags_array,
+        eye as eye_array,
+    )
+else:
+    from scipy.sparse import csr_array, dia_array, diags_array, eye_array
 
 
 def _mquantiles_numpy(
@@ -274,13 +283,13 @@ def apply_where(  # type: ignore[explicit-any] # numpydoc ignore=PR01,PR02
 __all__ = [
     "BASINHOPPING_RNG",
     "SP_LT_2",
-    "SP_LT_19",
-    "SP_LT_110",
-    "SP_LT_112",
-    "SP_LT_114",
     "SP_LT_115",
     "SP_LT_116",
     "SP_LT_118",
     "SP_VERSION",
     "apply_where",
+    "csr_array",
+    "dia_array",
+    "diags_array",
+    "eye_array",
 ]

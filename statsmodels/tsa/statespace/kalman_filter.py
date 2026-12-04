@@ -488,7 +488,7 @@ class KalmanFilter(Representation):
             matrix of a dynamic factor model with lagged factors in the state
             vector has zero columns.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                The error for a design matrix that is not of full column rank
                names this requirement.
@@ -514,7 +514,7 @@ class KalmanFilter(Representation):
         matrix gives a warning, and a matrix that is not positive
         semi-definite raises a ``LinAlgError``.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            An observation covariance matrix that is not positive
            semi-definite raises a ``LinAlgError`` with univariate filtering.
@@ -934,18 +934,21 @@ class KalmanFilter(Representation):
         conserve_memory_cache = self.conserve_memory
         self.set_conserve_memory(conserve_memory)
 
-        # Run the filter
-        kfilter = self._filter(
-            filter_method, inversion_method, stability_method, conserve_memory,
-            filter_timing, tolerance, loglikelihood_burn, complex_step)
+        try:
+            # Run the filter
+            kfilter = self._filter(
+                filter_method, inversion_method, stability_method,
+                conserve_memory, filter_timing, tolerance, loglikelihood_burn,
+                complex_step)
 
-        # Create the results object
-        results = self.results_class(self)
-        results.update_representation(self)
-        results.update_filter(kfilter)
-
-        # Resent memory conservation
-        self.set_conserve_memory(conserve_memory_cache)
+            # Create the results object
+            results = self.results_class(self)
+            results.update_representation(self)
+            results.update_filter(kfilter)
+        finally:
+            # Reset memory conservation, also if the filter raised, so that
+            # the model can still be smoothed
+            self.set_conserve_memory(conserve_memory_cache)
 
         return results
 
@@ -1238,10 +1241,12 @@ class KalmanFilter(Representation):
             space model. Alternatively, a custom impulse vector may be
             provided, shaped `(k_posdef,)` or `(k_posdef, 1)`. Default is 0.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                NumPy integers and 0-d integer arrays are accepted as the
-               index of the state innovation. They raised ValueError.
+               index of the state innovation. They raised ValueError. A
+               custom impulse vector of shape `(1, 1)` works when `k_posdef`
+               is 1. It raised a ValueError.
 
         orthogonalized : bool, optional
             Whether or not to perform impulse using orthogonalized innovations.
@@ -1253,10 +1258,10 @@ class KalmanFilter(Representation):
         direct : bool, optional
             Not used.
 
-            .. deprecated:: 0.15.1
+            .. deprecated:: 0.16.0
 
                `direct` has no effect. It is deprecated and will be removed
-               after statsmodels 0.17 is released.
+               after statsmodels 0.18 is released.
 
         Returns
         -------
@@ -1286,7 +1291,7 @@ class KalmanFilter(Representation):
         if direct is not None:
             warn(
                 "direct is not used by impulse_responses and is deprecated. It"
-                " will be removed after statsmodels 0.17 is released.",
+                " will be removed after statsmodels 0.18 is released.",
                 FutureWarning,
                 stacklevel=2,
             )
@@ -1316,7 +1321,8 @@ class KalmanFilter(Representation):
         else:
             impulse = np.array(impulse)
             if impulse.ndim > 1:
-                impulse = np.squeeze(impulse)
+                # A (1, 1) impulse for k_posdef = 1 is squeezed to 0-d
+                impulse = np.atleast_1d(np.squeeze(impulse))
             if not impulse.shape == (self.k_posdef,):
                 raise ValueError("Invalid impulse vector. Must be shaped"
                                  f" ({self.k_posdef:d},)")

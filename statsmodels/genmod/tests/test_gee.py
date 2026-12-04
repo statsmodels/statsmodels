@@ -130,9 +130,15 @@ class TestGEE:
         model = gee.GEE(endog, exog, groups)
         res = model.fit(start_params=[-4.88085602e-04, 1.18501903, 4.78820100e-02])
 
-        assert isinstance(res.summary(), Summary)
+        smry = res.summary()
+        assert isinstance(smry, Summary)
         res.remove_data()
-        assert isinstance(res.summary(), Summary)
+        assert "resid_response" not in res._results._cache
+        smry2 = res.summary()
+        assert isinstance(smry2, Summary)
+        # The skew and kurtosis of the residuals are kept
+        assert smry2.tables[2].as_text() == smry.tables[2].as_text()
+        assert "Skew" in smry2.tables[2].as_text()
 
     def test_margins_gaussian_lists_tuples(self):
         # Check marginal effects for a Gaussian GEE fit using lists and
@@ -2324,6 +2330,26 @@ def test_qic_warnings():
     result = model.fit()
     with pytest.warns(UserWarning, match="QIC values obtained using"):
         result.qic()
+
+
+# R 4.6.2, geepack 1.3.13, on the data of simple_qic_data:
+#   m <- geeglm(y ~ x, family=family, id=g, corstr="independence")
+#   sum(diag(solve(m$geese$vbeta.naiv) %*% m$geese$vbeta)) * m$geese$gamma
+# is the penalty of the QIC at scale 1 (QIC() reports it as CIC at the
+# estimated scale gamma): 0.24 (gaussian), 4/3 (binomial), 0.4 (poisson).
+@pytest.mark.parametrize(
+    "family, trace",
+    [(families.Gaussian, 0.24), (families.Binomial, 4 / 3), (families.Poisson, 0.4)],
+)
+def test_qic_penalty(family, trace):
+    y, x1, x2, g = simple_qic_data(family)
+    exog = np.column_stack((x2, x1))
+    model = gee.GEE(
+        y, exog, family=family(), groups=g, cov_struct=cov_struct.Independence()
+    )
+    result = model.fit()
+    ql, qic, _ = model.qic(result.params, 1.0, result.cov_params())
+    assert_allclose((qic + 2 * ql) / 2, trace, rtol=1e-6)
 
 
 @pytest.mark.parametrize("reg", [False, True])

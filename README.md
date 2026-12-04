@@ -140,9 +140,10 @@ python -m pip install -i https://pypi.anaconda.org/scientific-python-nightly-whe
 
 ## Installing from sources
 
-See INSTALL.txt for requirements or see the documentation
+See the installation guide, which lists the dependencies and describes how
+to build statsmodels and install the dependencies for its development
 
-<https://statsmodels.github.io/dev/install.html>
+<https://www.statsmodels.org/devel/install.html>
 
 # Contributing
 

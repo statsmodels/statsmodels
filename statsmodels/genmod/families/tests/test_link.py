@@ -2,6 +2,8 @@
 Test functions for genmod.families.links
 """
 
+from decimal import Decimal, localcontext
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_less, assert_equal
 import pytest
@@ -114,7 +116,7 @@ def test_deriv2():
         for _ in range(10):
             p = rs.uniform(0, 1)
             p = np.clip(p, 0.01, 0.99)
-            if isinstance(link, links.cauchy):
+            if isinstance(link, links.Cauchy):
                 p = np.clip(p, 0.03, 0.97)
             d = link.deriv2(p)
             da = nd.approx_fprime(np.r_[p], link.deriv)
@@ -289,3 +291,154 @@ def test_negative_binomial_link_array_alpha():
     assert_allclose(link(mu), np.log(mu / (mu + 1 / alpha)))
     with pytest.raises(ValueError, match="alpha must be positive"):
         links.NegativeBinomial(alpha=np.array([0.5, -1.0, 2.0]))
+
+
+def _cloglog_reference(p, method):
+    """Evaluate a CLogLog quantity with an independent 80-digit oracle."""
+    with localcontext() as ctx:
+        ctx.prec = 80
+        one = Decimal(1)
+        eps = Decimal(float(np.finfo(float).eps))
+
+        def as_decimal(value):
+            # Match the actual binary input, including float32 inputs, rather
+            # than the idealized decimal value used to construct that input.
+            return Decimal(float(value))
+
+        p = as_decimal(p)
+        if method == "inverse":
+            z = p
+            return float(one - (-z.exp()).exp())
+        if method == "inverse_deriv":
+            z = p
+            return float((z - z.exp()).exp())
+        if p.is_nan():
+            return float("nan")
+        p = min(max(p, eps), one - eps)
+        ell = (one - p).ln()
+        if method == "__call__":
+            return float((-ell).ln())
+        if method == "deriv":
+            return float(one / ((p - one) * ell))
+        if method == "deriv2":
+            d2 = -one / ((one - p) ** 2 * ell)
+            return float(d2 * (one + one / ell))
+        raise ValueError(f"Unknown CLogLog method: {method}")
+
+
+# All references below are nonzero, so atol=0 is intentional: relative error
+# remains meaningful for tiny probabilities and must not hide complete underflow.
+@pytest.mark.parametrize("method", ["__call__", "deriv", "deriv2"])
+@pytest.mark.parametrize("p", [1e-8, 1e-10, 1e-12])
+def test_cloglog_tiny_probability_high_precision(p, method):
+    actual = getattr(cloglog, method)(p)
+    expected = _cloglog_reference(p, method)
+    # A few binary64 ulps cover correctly rounded ufunc results without allowing
+    # the cancellation error in log(1-p), which is many orders larger here.
+    assert_allclose(actual, expected, rtol=3e-15, atol=0)
+
+
+@pytest.mark.parametrize("method", ["__call__", "deriv", "deriv2"])
+@pytest.mark.parametrize(
+    "container", [float, list, np.array], ids=["scalar", "list", "array"]
+)
+def test_cloglog_ordinary_probability_high_precision(method, container):
+    values = [0.01, 0.1, 0.5, 0.9]
+    p = values[0] if container is float else container(values)
+    actual = getattr(cloglog, method)(p)
+    expected = np.array(
+        [_cloglog_reference(value, method) for value in np.atleast_1d(p)]
+    )
+    if np.ndim(p) == 0:
+        expected = expected[0]
+    assert_allclose(actual, expected, rtol=2e-14, atol=0)
+
+
+@pytest.mark.parametrize(
+    "container", [float, list, np.array], ids=["scalar", "list", "array"]
+)
+def test_cloglog_inverse_high_precision(container):
+    values = [-50.0, -40.0, -20.0, -5.0, 0.0, 1.0]
+    z = values[1] if container is float else container(values)
+    expected = np.array(
+        [_cloglog_reference(value, "inverse") for value in np.atleast_1d(z)]
+    )
+    if np.ndim(z) == 0:
+        expected = expected[0]
+    assert_allclose(cloglog.inverse(z), expected, rtol=5e-15, atol=0)
+
+
+@pytest.mark.parametrize("method", ["__call__", "deriv", "deriv2"])
+def test_cloglog_float32_tiny_probability(method):
+    p = np.array([1e-10, 0.5], dtype=np.float32)
+    expected = np.array(
+        [_cloglog_reference(value, method) for value in p]
+    )
+    actual = getattr(cloglog, method)(p)
+    # _clean promotes these inputs to float64. Keep the references at float64
+    # precision so the old cancellation error cannot hide behind float32 ulps.
+    assert_allclose(actual, expected, rtol=3e-14, atol=0)
+
+
+@pytest.mark.parametrize("method", ["__call__", "deriv", "deriv2"])
+def test_cloglog_clipping_boundaries(method):
+    eps = np.finfo(float).eps
+    p = np.array(
+        [
+            -np.inf,
+            -1.0,
+            0.0,
+            np.nextafter(eps, 0),
+            eps,
+            0.5,
+            1.0 - eps,
+            np.nextafter(1.0 - eps, 1),
+            1.0,
+            2.0,
+            np.inf,
+            np.nan,
+        ]
+    )
+    expected = np.array([_cloglog_reference(value, method) for value in p])
+    assert_allclose(
+        getattr(cloglog, method)(p), expected, rtol=3e-14, atol=0, equal_nan=True
+    )
+
+
+def test_cloglog_inverse_remains_unclipped():
+    tiny = cloglog.inverse(-50.0)
+    assert 0 < tiny < np.finfo(float).eps
+    assert cloglog.inverse(40.0) == 1.0
+
+
+@pytest.mark.parametrize("z", [-50.0, -40.0, -5.0, 0.0, 1.0])
+def test_cloglog_inverse_deriv_high_precision(z):
+    expected = _cloglog_reference(z, "inverse_deriv")
+    assert_allclose(cloglog.inverse_deriv(z), expected, rtol=5e-15, atol=0)
+
+
+@pytest.mark.parametrize("p", [0.01, 0.1, 0.5, 0.9])
+def test_cloglog_derivatives_complex_step(p):
+    h = 1e-20
+    p_complex = p + 1j * h
+    # Complex-step differentiation has no subtractive cancellation and provides
+    # a control independent of both analytic derivative formulas. Tiny-p
+    # accuracy is checked separately against Decimal because NumPy's complex
+    # log1p path still loses real precision there.
+    d1 = cloglog(p_complex).imag / h
+    d2 = cloglog.deriv(p_complex).imag / h
+    assert_allclose(d1, _cloglog_reference(p, "deriv"), rtol=5e-14, atol=0)
+    assert_allclose(d2, _cloglog_reference(p, "deriv2"), rtol=5e-14, atol=0)
+
+
+@pytest.mark.parametrize("p", [0.05, 0.25, 0.5, 0.9])
+def test_cloglog_derivatives_finite_difference(p):
+    eps = np.finfo(float).eps
+    h1 = np.cbrt(eps)
+    h2 = eps**0.25
+    d1_numeric = (cloglog(p + h1) - cloglog(p - h1)) / (2 * h1)
+    d2_numeric = (cloglog(p + h2) - 2 * cloglog(p) + cloglog(p - h2)) / h2**2
+    # Central differences have O(h^2) truncation error; these tolerances are
+    # deliberately looser than the high-precision and complex-step controls.
+    assert_allclose(cloglog.deriv(p), d1_numeric, rtol=2e-8, atol=0)
+    assert_allclose(cloglog.deriv2(p), d2_numeric, rtol=5e-6, atol=0)

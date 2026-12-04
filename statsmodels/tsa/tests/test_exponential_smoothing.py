@@ -29,6 +29,7 @@ from statsmodels.tools.sm_exceptions import (
     MissingDataError,
     PrecisionWarning,
 )
+from statsmodels.tools.testing import warns_or_none
 from statsmodels.tools.tools import Bunch
 from statsmodels.tsa import holtwinters
 from statsmodels.tsa.exponential_smoothing.base import (
@@ -676,19 +677,19 @@ def test_simulate_keywords_warnings(austourists_model_fit):
     )
 
     # test anchor
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_0 = fit.simulate(4, anchor=-1, rng=0).values
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_1 = fit.simulate(4, anchor="2015-12-31", rng=0).values
     assert_almost_equal(sim_0, sim_1)
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_2 = fit.simulate(4, anchor="end", rng=0).values
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         sim_3 = fit.simulate(4, anchor="2015-12-31", rng=0).values
     assert_almost_equal(sim_2, sim_3)
 
     # test seeding
-    with pytest.warns(FutureWarning, match="After statsmodels 0.15 is released"):
+    with pytest.warns(FutureWarning, match="After statsmodels 0.16 is released"):
         res = fit.simulate(4, repetitions=10, rng=10).values
     res2 = fit.simulate(4, repetitions=10, rng=np.random.RandomState(10)).values
     assert np.all(res == res2)
@@ -1205,15 +1206,29 @@ def test_seasonal_order(method):
         seasonal_periods=12,
         initialization_method=method,
     )
+    # The series has no noise, so the likelihood has no maximum: it grows
+    # without bound as the residual variance goes to zero. On some CI runners
+    # (macOS) the residual variance is exactly 0, and the standardized
+    # forecast errors are 0 / 0.
+    zero_variance = warns_or_none(
+        RuntimeWarning, match="invalid value encountered in divide"
+    )
     if method == "estimated":
-        # The series has no noise, so the likelihood has no maximum: it grows
-        # without bound as the residual variance goes to zero. The start
-        # values already fit the series up to rounding, and the optimizer
-        # stops there without converging.
-        with pytest.warns(ConvergenceWarning, match="Maximum Likelihood"):
+        # The start values already fit the series up to rounding, and the
+        # optimizer stops there without converging.
+        with (
+            pytest.warns(ConvergenceWarning, match="Maximum Likelihood"),
+            zero_variance,
+        ):
             res = mod.fit()
     else:
-        res = mod.fit()
+        # Whether the optimizer reports convergence here depends on rounding:
+        # it does on some machines but not on most CI runners
+        with (
+            warns_or_none(ConvergenceWarning, match="Maximum Likelihood"),
+            zero_variance,
+        ):
+            res = mod.fit()
     assert_allclose(
         res.initial_seasonal + res.initial_level,
         seasonal,
@@ -1595,6 +1610,58 @@ def test_estimated_initial_seasonal_cov(
     bse = np.asarray(res.bse)[idx]
     assert np.all(np.isfinite(bse))
     assert np.all(bse > 0)
+
+
+@pytest.mark.parametrize(
+    "seasonal, fixed", [("add", False), (None, False), (None, True)]
+)
+def test_cov_params_large_units(
+    austourists,
+    oildata,
+    ets_austourists_fit_results_R,
+    ets_oildata_fit_results_R,
+    seasonal,
+    fixed,
+):
+    # Rescaling the data by c rescales the initial states by c and the
+    # covariance matrix accordingly. For data in large units there is far
+    # less information about the initial states than about the smoothing
+    # parameters, and cutting off small singular values relative to the
+    # largest dropped their directions, so that the covariance matrix was
+    # wrong and singular.
+    if seasonal:
+        data, results_R, seasonal_periods = (
+            austourists,
+            ets_austourists_fit_results_R,
+            4,
+        )
+    else:
+        data, results_R, seasonal_periods = oildata, ets_oildata_fit_results_R, None
+    results_R = results_R[True][short_model_name("add", "add", seasonal)]
+    params = np.array(get_params_from_R(results_R))
+    covs = []
+    for scale in [1, 1e6]:
+        model = ETSModel(
+            scale * data,
+            error="add",
+            trend="add",
+            damped_trend=True,
+            seasonal=seasonal,
+            seasonal_periods=seasonal_periods,
+        )
+        d = np.array(
+            [scale if p.startswith("initial") else 1 for p in model.param_names]
+        )
+        if fixed:
+            with model.fix_params({"smoothing_level": params[0]}):
+                res = model.smooth(params * d, param_index="integer")
+        else:
+            res = model.smooth(params * d, param_index="integer")
+        covs.append(np.asarray(res.cov_params()) / np.outer(d, d))
+    # The numerical errors scale with the largest element
+    atol = 1e-8 * np.nanmax(np.abs(covs[0]))
+    assert_allclose(covs[1], covs[0], rtol=1e-6, atol=atol)
+    assert "singular" not in str(res.summary())
 
 
 @pytest.mark.parametrize("dtype", [np.float32, ">f8", "<f8"])
@@ -2144,6 +2211,38 @@ def test_get_prediction_exact(austourists, name):
     assert_allclose(frame["mean"] - frame["pi_lower"], half_width, rtol=1e-10)
 
 
+@pytest.mark.parametrize("phi", [0.9, 0.999999, 1.0])
+@pytest.mark.parametrize("seasonal", [None, "add"])
+def test_damped_forecast_variance(austourists, seasonal, phi):
+    model = ETSModel(
+        austourists,
+        trend="add",
+        damped_trend=True,
+        seasonal=seasonal,
+        seasonal_periods=4 if seasonal else None,
+    )
+    params = fixed_params(model)
+    params[model.param_names.index("damping_trend")] = phi
+    res = model.smooth(params, param_index="integer")
+
+    # Each column adds a unit innovation at a different forecast period.
+    # Subtract the last (unperturbed) path to get the innovation weights.
+    steps = 10
+    errors = np.eye(steps, steps + 1)
+    paths = res.simulate(
+        steps, anchor="end", repetitions=steps + 1, random_errors=errors
+    )
+    paths = np.asarray(paths)
+    weights = paths[:, :-1] - paths[:, -1:]
+    expected = (weights**2).sum(axis=1)
+    pred = res.get_prediction(start=res.nobs, end=res.nobs + steps - 1)
+    relative = pred.var_pred_mean / res.mse
+    assert_allclose(relative, expected, rtol=1e-12)
+    if phi == 1.0:
+        name = "AAA" if seasonal else "AAN"
+        assert_allclose(relative, R_RELATIVE_FORECAST_VARIANCE[name], rtol=1e-12)
+
+
 def test_forecast_closed_form(setup_model):
     # The point forecasts of Hyndman et al. (2008), Table 2.1, from the last
     # states: l + phi_h b (additive trend) or l b^phi_h (multiplicative), with
@@ -2648,7 +2747,7 @@ def test_param_index_default_warns(austourists_model, method):
     assert len(found) == 1
     assert found[0].filename == __file__
     message = str(found[0].message)
-    assert "after statsmodels 0.17 is released" in message
+    assert "after statsmodels 0.18 is released" in message
     assert 'param_index="names"' in message
     assert 'param_index="integer"' in message
 
@@ -3053,6 +3152,45 @@ def test_t_test_wald_test_constraints(use_pandas):
     assert res.model.data.cov_names is None
 
 
+@pytest.mark.parametrize("use_pandas", [True, False], ids=["pandas", "ndarray"])
+def test_wald_test_terms(use_pandas):
+    # Without a formula, every parameter is a term, named by param_names.
+    # ETS models have no exog, and wald_test_terms raised "'NoneType' object
+    # is not iterable" when it took the terms from the exog names.
+    rng = np.random.default_rng(20261123)
+    trend = 0.5 + np.cumsum(0.1 * rng.standard_normal(80))
+    level = 100 + np.cumsum(trend + rng.standard_normal(80))
+    index = pd.date_range("2000-01-01", periods=80, freq="MS")
+    data = pd.Series(level + 2 * rng.standard_normal(80), index=index)
+    if not use_pandas:
+        data = data.to_numpy()
+    model = ETSModel(data, error="add", trend="add", damped_trend=True)
+    # Close to the MLE, so that the covariance is positive definite
+    res = model.smooth([0.23, 0.09, 0.98, 99.29, 0.92], param_index="integer")
+    params = np.asarray(res.params)
+    cov = np.asarray(res.cov_params())
+
+    # One term per parameter: the Wald statistic is the squared z statistic
+    table = res.wald_test_terms().table
+    assert list(table.index) == model.param_names
+    wald = params**2 / np.diag(cov)
+    assert_allclose(table["statistic"], wald, rtol=1e-10)
+    assert_allclose(table["pvalue"], scipy.stats.chi2.sf(wald, 1), rtol=1e-10)
+    assert_array_equal(table["df_constraint"].to_numpy(), np.ones(5, dtype=int))
+
+    # The joint test of the terms whose names contain "trend": the smoothing,
+    # damping and initial trend parameters
+    table = res.wald_test_terms(combine_terms=["trend"], skip_single=True).table
+    assert list(table.index) == ["trend"]
+    idx = [1, 2, 4]
+    joint = params[idx] @ np.linalg.solve(cov[np.ix_(idx, idx)], params[idx])
+    assert_allclose(table.loc["trend", "statistic"], joint, rtol=1e-10)
+    assert_allclose(
+        table.loc["trend", "pvalue"], scipy.stats.chi2.sf(joint, 3), rtol=1e-10
+    )
+    assert table.loc["trend", "df_constraint"] == 3
+
+
 @pytest.mark.parametrize("method", ["exact", "simulated"])
 @pytest.mark.parametrize("dates", [False, True])
 def test_get_prediction_numpy(oildata, method, dates):
@@ -3254,8 +3392,323 @@ def test_ets_predict_dynamic_numpy_bool(dynamic, expected):
     # np.False_ equals 0, so it was taken as "dynamic from the start"
     rng = np.random.default_rng(20261126)
     y = pd.Series(10 + np.cumsum(rng.standard_normal(80)))
-    res = ETSModel(y, error="add", trend="add").fit(disp=False)
+    res = ETSModel(y, error="add", trend="add").fit(disp=False, param_index="integer")
     pred = res.predict(start=20, end=60, dynamic=dynamic)
     assert_allclose(pred, res.predict(start=20, end=60, dynamic=expected), rtol=1e-12)
     other = res.predict(start=20, end=60, dynamic=not expected)
     assert np.max(np.abs(pred - other)) > 1e-3
+
+
+def _dynamic_results(use_pandas):
+    rng = np.random.default_rng(20261124)
+    y = 10 + 0.3 * rng.standard_normal(40).cumsum()
+    if use_pandas:
+        y = pd.Series(y, index=pd.date_range("2000-01-01", periods=40, freq="MS"))
+    return ETSModel(y).smooth([0.4, 10.0], param_index="integer")
+
+
+@pytest.mark.parametrize("end", [20, 45])
+@pytest.mark.parametrize("dynamic", [-1, -3, -10, -11])
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_dynamic_before_start(use_pandas, dynamic, end):
+    # A dynamic before start gave more predictions than the periods from
+    # start to end with numpy data, and pandas data raised a ValueError
+    # about their number
+    res = _dynamic_results(use_pandas)
+    match = "Dynamic prediction cannot begin before start"
+    with pytest.raises(ValueError, match=match):
+        res.predict(start=10, end=end, dynamic=dynamic)
+    with pytest.raises(ValueError, match=match):
+        res.get_prediction(start=10, end=end, dynamic=dynamic)
+
+
+def test_dynamic_date_before_start():
+    res = _dynamic_results(True)
+    with pytest.raises(ValueError, match="Dynamic prediction cannot begin"):
+        res.predict(start=10, end=20, dynamic="2000-08-01")
+    # Controls: the date of start is dynamic=True, and dynamic=False with a
+    # start after the sample gives the forecasts from start on
+    assert_allclose(
+        res.predict(start=10, end=20, dynamic="2000-11-01"),
+        res.predict(start=10, end=20, dynamic=True),
+        rtol=1e-13,
+    )
+    forecast = res.forecast(11)
+    predict = res.predict(start=45, end=50, dynamic=False)
+    assert_allclose(predict, forecast.iloc[5:], rtol=1e-13)
+    pd.testing.assert_index_equal(predict.index, forecast.index[5:])
+
+
+@pytest.mark.parametrize("how", ["fix_params", "fit_constrained"])
+@pytest.mark.parametrize("user_bounds", [False, True])
+def test_fit_after_fit_with_fixed_params(oildata, how, user_bounds):
+    # A fit with fixed parameters added their values to the model's bounds,
+    # so a later fit kept them fixed although fixed_params was empty, and
+    # the dictionary passed as bounds was changed
+    level_bounds = (0.1, 0.9)
+    bounds = {"smoothing_level": level_bounds} if user_bounds else None
+    model = ETSModel(oildata, trend="add", bounds=bounds)
+    if how == "fix_params":
+        with model.fix_params({"smoothing_trend": 0.05}):
+            res_fixed = model.fit(disp=False, param_index="integer")
+    else:
+        res_fixed = model.fit_constrained(
+            {"smoothing_trend": 0.05}, disp=False, param_index="integer"
+        )
+    assert res_fixed.fixed_params == ["smoothing_trend"]
+    assert_allclose(res_fixed.params.iloc[1], 0.05, rtol=1e-12)
+
+    fresh_bounds = {"smoothing_level": (0.1, 0.9)} if user_bounds else None
+    fresh = ETSModel(oildata, trend="add", bounds=fresh_bounds)
+    assert list(model.bounds) == list(fresh.bounds)
+    for key in fresh.bounds:
+        assert_allclose(model.bounds[key], fresh.bounds[key], rtol=1e-12)
+    if user_bounds:
+        # the dictionary passed by the user is not changed
+        assert list(bounds) == ["smoothing_level"]
+        assert bounds["smoothing_level"] is level_bounds
+
+    res = model.fit(disp=False, param_index="integer")
+    expected = fresh.fit(disp=False, param_index="integer")
+    assert res.fixed_params == []
+    # The same optimization from the same start; the tolerance only allows
+    # for rounding. The bug kept smoothing_trend at 0.05 instead of 1e-4.
+    assert_allclose(res.params, expected.params, rtol=1e-6)
+    assert_allclose(res.llf, expected.llf, rtol=1e-10)
+
+
+def test_fit_after_initialization_method_change(austourists):
+    # The initial states of a heuristic fit were added to the bounds, so an
+    # estimated fit after set_initialization_method("estimated") kept them
+    # at their heuristic values
+    kwargs = dict(error="add", trend="add", seasonal="add", seasonal_periods=4)
+    model = ETSModel(austourists, initialization_method="heuristic", **kwargs)
+    model.fit(disp=False, param_index="integer")
+    assert model.bounds == {}
+    model.set_initialization_method("estimated")
+    res = model.fit(disp=False, param_index="integer")
+    expected = ETSModel(austourists, **kwargs).fit(disp=False, param_index="integer")
+    # the same optimization from the same start, see above
+    assert_allclose(res.params, expected.params, rtol=1e-6)
+    assert_allclose(res.llf, expected.llf, rtol=1e-10)
+
+
+@pytest.mark.parametrize("method", ["foo", "Simulated", "EXACT", 1])
+def test_get_prediction_unknown_method(oildata, method):
+    # An unknown method was accepted silently and treated as "exact"; it
+    # still is, with a FutureWarning
+    res = ETSModel(oildata).smooth([0.3, 110.0], param_index="integer")
+    expected = res.get_prediction(start=46, end=51, method="exact")
+    with pytest.warns(FutureWarning, match='method must be "exact"') as record:
+        pred = res.get_prediction(start=46, end=51, method=method)
+    assert record[0].filename == __file__
+    assert pred.method == method
+    assert_allclose(
+        pred.summary_frame().to_numpy(),
+        expected.summary_frame().to_numpy(),
+        rtol=1e-12,
+    )
+
+
+@pytest.mark.parametrize("method", [None, "exact", "simulated"])
+def test_get_prediction_known_method_no_warning(oildata, method, recwarn):
+    res = ETSModel(oildata).smooth([0.3, 110.0], param_index="integer")
+    pred = res.get_prediction(
+        start=46, end=51, method=method, rng=np.random.default_rng(0)
+    )
+    assert len(recwarn) == 0
+    assert pred.method == ("exact" if method is None else method)
+
+
+@pytest.mark.parametrize("form", ["frame", "column", "int column"])
+def test_endog_single_column(austourists, form):
+    # A single column raised "endog must be 1-dimensional"; it is used as
+    # the series, so the results equal those of the 1-d data
+    if form == "frame":
+        series = austourists
+        endog = austourists.to_frame()
+    elif form == "column":
+        series = austourists.to_numpy()
+        endog = series[:, None]
+    else:
+        series = np.round(austourists.to_numpy()).astype(np.int64)
+        endog = series[:, None]
+    kwargs = dict(error="add", trend="add", seasonal="add", seasonal_periods=4)
+    model = ETSModel(endog, **kwargs)
+    expected_model = ETSModel(series, **kwargs)
+    assert model.endog.shape == (len(series),)
+    params = expected_model.start_params
+    assert_allclose(model.start_params, params, rtol=1e-12)
+    res = model.smooth(params, param_index="integer")
+    expected = expected_model.smooth(params, param_index="integer")
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-12)
+    assert_allclose(res.forecast(4), expected.forecast(4), rtol=1e-12)
+    if form == "frame":
+        assert_array_equal(res.forecast(4).index, expected.forecast(4).index)
+        assert_allclose(
+            res.get_prediction(start=60, end=71).summary_frame(),
+            expected.get_prediction(start=60, end=71).summary_frame(),
+            rtol=1e-12,
+        )
+
+
+@pytest.mark.parametrize("shape", [(68, 2), (1, 68)])
+def test_endog_not_single_column(austourists, shape):
+    endog = np.resize(austourists.to_numpy(), shape)
+    with pytest.raises(ValueError, match="endog must be 1-dimensional"):
+        ETSModel(endog)
+
+
+@pytest.mark.parametrize("seasonal", ["add", "mul"])
+@pytest.mark.parametrize("index", ["numpy", "range", "irregular dates"])
+def test_seasonal_periods_required(austourists, seasonal, index):
+    # Without seasonal_periods and without a date frequency to infer it
+    # from, a seasonal model raised a bare AssertionError
+    from statsmodels.tools.sm_exceptions import ValueWarning
+
+    if index == "numpy":
+        endog = austourists.to_numpy()
+    elif index == "range":
+        endog = austourists.reset_index(drop=True)
+    else:
+        dates = austourists.index.to_numpy().copy()
+        dates[-1] = dates[-1] + np.timedelta64(1, "D")
+        endog = pd.Series(austourists.to_numpy(), index=pd.DatetimeIndex(dates))
+    with pytest.raises(ValueError, match="seasonal_periods must be given"):
+        if index == "irregular dates":
+            with pytest.warns(ValueWarning, match="no associated frequency"):
+                ETSModel(endog, seasonal=seasonal)
+        else:
+            ETSModel(endog, seasonal=seasonal)
+
+
+@pytest.mark.parametrize(
+    "initial_seasonal",
+    [[5.0], 5.0, np.float64(5.0), np.array([[5.0]])],
+    ids=["list", "float", "float64", "(1, 1) array"],
+)
+def test_initial_seasonal_single_value(austourists, initial_seasonal):
+    # A single value was broadcast silently to all seasonal states; it still
+    # is, with a FutureWarning
+    kwargs = dict(
+        seasonal="add",
+        seasonal_periods=4,
+        initialization_method="known",
+        initial_level=40.0,
+    )
+    expected = ETSModel(austourists, initial_seasonal=[5.0] * 4, **kwargs)
+    expected = expected.smooth([0.3, 0.1], param_index="integer")
+    with pytest.warns(FutureWarning, match="initial_seasonal has a single") as rec:
+        model = ETSModel(austourists, initial_seasonal=initial_seasonal, **kwargs)
+    assert rec[0].filename == __file__
+    res = model.smooth([0.3, 0.1], param_index="integer")
+    assert_allclose(res.initial_seasonal, np.full(4, 5.0), rtol=1e-12)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "initial_seasonal",
+    [[1.0, 2.0], [1.0, 2.0, 3.0, 4.0, 5.0], np.ones((2, 2)), np.array(5.0)],
+    ids=["2", "5", "(2, 2)", "0-d"],
+)
+def test_initial_seasonal_wrong_length(austourists, initial_seasonal):
+    # Other lengths raised a numpy error when the model was used
+    with pytest.raises(ValueError, match="initial_seasonal must have length"):
+        ETSModel(
+            austourists,
+            seasonal="add",
+            seasonal_periods=4,
+            initialization_method="known",
+            initial_level=40.0,
+            initial_seasonal=initial_seasonal,
+        )
+
+
+@pytest.mark.parametrize(
+    "form", [list, tuple, np.asarray, pd.Series], ids=["list", "tuple", "array", "Series"]
+)
+def test_initial_seasonal_forms(austourists, form, recwarn):
+    seasonal = [3.0, -1.0, -4.0, 2.0]
+    model = ETSModel(
+        austourists,
+        seasonal="add",
+        seasonal_periods=4,
+        initialization_method="known",
+        initial_level=40.0,
+        initial_seasonal=form(seasonal),
+    )
+    res = model.smooth([0.3, 0.1], param_index="integer")
+    assert len(recwarn) == 0
+    assert_allclose(res.initial_seasonal, seasonal, rtol=1e-12)
+    # the first prediction is the initial level plus the seasonal of the
+    # first observation, the first value of initial_seasonal
+    assert_allclose(res.fittedvalues.iloc[0], 40.0 + 3.0, rtol=1e-12)
+
+
+@pytest.mark.parametrize("shape", [(1, 4), (4, 1)], ids=["row", "column"])
+def test_initial_seasonal_row_or_column(austourists, shape, recwarn):
+    # A single row was used in reverse order and a column raised when the
+    # model was used. Both are used as the 1-d array.
+    seasonal = [3.0, -1.0, -4.0, 2.0]
+    kwargs = dict(
+        seasonal="add",
+        seasonal_periods=4,
+        initialization_method="known",
+        initial_level=40.0,
+    )
+    model = ETSModel(
+        austourists, initial_seasonal=np.reshape(seasonal, shape), **kwargs
+    )
+    expected = ETSModel(austourists, initial_seasonal=seasonal, **kwargs)
+    res = model.smooth([0.3, 0.1], param_index="integer")
+    assert len(recwarn) == 0
+    assert_allclose(res.initial_seasonal, seasonal, rtol=1e-12)
+    assert_allclose(res.fittedvalues.iloc[0], 40.0 + 3.0, rtol=1e-12)
+    assert_allclose(res.llf, expected.smooth([0.3, 0.1]).llf, rtol=1e-12)
+
+
+@pytest.mark.parametrize("start, end", [(49, 51), (46, 50), (10, 12)])
+def test_predict_index(oildata, start, end):
+    # predict checked the length of `index` and then ignored it
+    from statsmodels.tools.sm_exceptions import ValueWarning
+
+    res = ETSModel(oildata).smooth([0.3, 110.0], param_index="integer")
+    index = pd.RangeIndex(100, 100 + end - start + 1)
+    expected = res.predict(start=start, end=end)
+    actual = res.predict(start=start, end=end, index=index)
+    assert isinstance(actual, pd.Series)
+    assert_array_equal(actual.index, index)
+    assert_allclose(actual.to_numpy(), expected.to_numpy(), rtol=1e-12)
+    # numpy data: the index can only be used internally, as before
+    res_np = ETSModel(oildata.to_numpy()).smooth([0.3, 110.0], param_index="integer")
+    with pytest.warns(ValueWarning, match="only be used internally"):
+        actual_np = res_np.predict(start=start, end=end, index=index)
+    assert isinstance(actual_np, np.ndarray)
+    assert_allclose(actual_np, expected.to_numpy(), rtol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["exact", "simulated"])
+def test_get_prediction_index(oildata, method):
+    # get_prediction checked the length of `index` and then ignored it
+    res = ETSModel(oildata).smooth([0.3, 110.0], param_index="integer")
+    start, end = 46, 51
+    index = pd.Index([f"p{i}" for i in range(end - start + 1)])
+    kwargs = dict(start=start, end=end, method=method, simulate_repetitions=20)
+    expected = res.get_prediction(rng=np.random.default_rng(0), **kwargs)
+    actual = res.get_prediction(index=index, rng=np.random.default_rng(0), **kwargs)
+    assert_array_equal(actual.predicted_mean.index, index)
+    assert_allclose(
+        actual.predicted_mean.to_numpy(),
+        expected.predicted_mean.to_numpy(),
+        rtol=1e-12,
+    )
+    assert_array_equal(actual.pred_int().index, index)
+    frame = actual.summary_frame()
+    expected_frame = expected.summary_frame()
+    assert_array_equal(frame.index, index)
+    assert list(frame.columns) == list(expected_frame.columns)
+    # the same values, none of them NaN
+    assert np.isfinite(expected_frame.to_numpy()).all()
+    assert_allclose(frame.to_numpy(), expected_frame.to_numpy(), rtol=1e-12)
