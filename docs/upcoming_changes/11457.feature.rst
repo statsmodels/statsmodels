@@ -1,0 +1,5 @@
+- :class:`~statsmodels.duration.hazard_regression.PHReg` accepts
+  ``ties="exact"`` for the exact partial likelihood with tied failure times,
+  as ``ties = "exact"`` in R's ``coxph``. It is computed with the recursion of
+  Gail, Lubin and Rubinstein (1981) on the log scale and works with strata,
+  offsets and entry times. :issue:`2386`, :pr:`11457`
