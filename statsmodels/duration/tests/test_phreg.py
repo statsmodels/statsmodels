@@ -1067,7 +1067,7 @@ def test_exact_enumeration_large_linpred():
     # The exact partial likelihood, its score and Hessian against the
     # enumeration of all subsets of the risk sets of the failures. With the
     # large coefficients the linear predictors in a risk set differ by up to
-    # 950 and exp overflows.
+    # 1094, so that exp overflows.
     d = exact_results.data
     n = 15
     time, status = d["time"][:n], d["status"][:n]
