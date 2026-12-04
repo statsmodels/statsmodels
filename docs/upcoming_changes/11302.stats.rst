@@ -1,0 +1,3 @@
+- ``corr_thresholded`` raises a ``ValueError`` if ``max_elt`` is smaller than
+  the number of rows of ``data``. Previously such a call never returned.
+  :pr:`11302`
