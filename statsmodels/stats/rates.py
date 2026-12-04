@@ -1903,7 +1903,8 @@ def confint_poisson_2indep(
           rates
         - 'waldcc' : like 'wald-log' with 0.5 added to both counts
         - 'score': method W2A, score test, variance based on estimate under
-          the Null hypothesis
+          the Null hypothesis. The lower limit is 0 if ``count1 = 0`` and the
+          upper limit is infinite if ``count2 = 0``.
         - 'wald-log': W3A, uses log-ratio, variance based on observed rates
         - 'score-log': W4A, uses log-ratio, variance based on estimate under
           the Null hypothesis. The p-value of this test is not monotone in
@@ -1945,6 +1946,10 @@ def confint_poisson_2indep(
             the confidence set of the ratio is unbounded, as for
             ``count2 = 0``, and the lower limit is 0 if the set contains 0.
             These limits were nan or negative.
+
+            The 'score' interval for the ratio has the lower limit 0 if
+            ``count1 = 0`` and the upper limit inf if ``count2 = 0``.
+            Previously both limits were at the other limit.
 
     compare : {'diff', 'ratio'}, optional
         Default is "ratio".
@@ -2007,6 +2012,14 @@ def confint_poisson_2indep(
                 compare="ratio",
                 method_start="waldcc",
             )
+            # With count1 = 0 the p-value is 1 at ratio 0 and decreases, there
+            # is no lower root. With count2 = 0 it increases to 1 as the ratio
+            # grows, there is no upper root. fmin would converge to the other
+            # root for both limits.
+            if y1 == 0:
+                low = 0.0
+            if y2 == 0:
+                upp = np.inf
             ci = (low, upp)
 
         elif method == "wald-log":
