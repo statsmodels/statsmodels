@@ -16,6 +16,7 @@ import pytest
 
 from statsmodels.iolib.summary import Summary, forg
 from statsmodels.multivariate.pca import PCA
+from statsmodels.tools.sm_exceptions import HessianInversionWarning
 from statsmodels.tsa.statespace import dynamic_factor
 
 from .results import results_dynamic_factor, results_varmax
@@ -213,7 +214,12 @@ class TestDynamicFactor2(CheckDynamicFactor):
         true["dynamic_predict"] = output_results.iloc[1:][
             ["dyn_predict_dfm2_1", "dyn_predict_dfm2_2", "dyn_predict_dfm2_3"]
         ]
-        return super().setup_model(true, k_factors=2, factor_order=1)
+        # Stata's MLE on this model does not converge (see test_mle): the
+        # covariance matrix at its parameters is not positive semidefinite
+        with pytest.warns(
+            HessianInversionWarning, match="Covariance matrix is not positive"
+        ):
+            return super().setup_model(true, k_factors=2, factor_order=1)
 
     def test_mle(self):
         # Stata's MLE on this model does not converge, so no reason to check

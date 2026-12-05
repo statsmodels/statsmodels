@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
+from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
@@ -29,7 +30,12 @@ from statsmodels.tools.numdiff import (
     approx_hess_cs,
 )
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ModelWarning, PrecisionWarning, ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    HessianInversionWarning,
+    ModelWarning,
+    PrecisionWarning,
+    ValueWarning,
+)
 from statsmodels.tools.tools import Bunch, pinv_extended
 from statsmodels.tools.validation import array_like, is_int_like, string_like
 import statsmodels.tsa.base.prediction as pred
@@ -41,7 +47,14 @@ from .kalman_filter import INVERT_UNIVARIATE, MEMORY_CONSERVE, SOLVE_LU
 from .kalman_smoother import SmootherResults
 from .news import NewsResults
 from .simulation_smoother import SimulationSmoother
-from .tools import _safe_cond, concat, get_impact_dates, prepare_exog
+from .tools import (
+    _COV_NOT_PSD_MESSAGE,
+    _cov_params_not_psd,
+    _safe_cond,
+    concat,
+    get_impact_dates,
+    prepare_exog,
+)
 
 
 def _handle_args(names, defaults, *args, **kwargs):
@@ -3363,6 +3376,13 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         else:
             raise NotImplementedError("Invalid covariance matrix type.")
 
+        if cov_type == "approx" and _cov_params_not_psd(res):
+            warnings.warn(
+                _COV_NOT_PSD_MESSAGE,
+                HessianInversionWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+
         return res
 
     @cache_readonly
@@ -5986,6 +6006,8 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                 f" with condition number {_safe_cond(cov_params):6.3g}. Standard errors may be"
                 " unstable."
             )
+        if self.cov_type == "approx" and _cov_params_not_psd(self):
+            etext.append(_COV_NOT_PSD_MESSAGE)
 
         if etext:
             etext = [f"[{i + 1}] {text}" for i, text in enumerate(etext)]

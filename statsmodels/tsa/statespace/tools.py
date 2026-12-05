@@ -2180,6 +2180,51 @@ def _safe_cond(a):
             return np.inf
 
 
+_COV_NOT_PSD_MESSAGE = (
+    "Covariance matrix is not positive semidefinite: the variances of some "
+    "parameters, or of linear combinations of them, are negative, so "
+    "standard errors and tests are not valid. The estimate may be on a bound "
+    "of the parameter space or not be a maximum of the likelihood."
+)
+
+
+def _cov_params_not_psd(results):
+    """
+    Check whether the covariance of the free parameters is not semidefinite
+
+    Parameters
+    ----------
+    results : MLEResults or StateSpaceMLEResults
+        Results with the attributes ``cov_params_default``, ``fixed_params``
+        and ``_free_params_index``.
+
+    Returns
+    -------
+    bool
+        True if the covariance matrix of the free parameters has a negative
+        eigenvalue, False otherwise or if it is not finite.
+
+    Notes
+    -----
+    The matrix is scaled to a unit diagonal with the square roots of the
+    absolute values of the variances (a zero variance is not scaled), so
+    that the check does not depend on the units of the parameters, and an
+    eigenvalue of the scaled matrix below ``-sqrt(eps)`` counts as negative.
+    The zero eigenvalues of a singular, positive semidefinite matrix do not.
+    """
+    cov_params = np.asarray(results.cov_params_default)
+    if len(results.fixed_params) > 0:
+        mask = np.ix_(results._free_params_index, results._free_params_index)
+        cov_params = cov_params[mask]
+    # Not every LAPACK returns NaN eigenvalues for a matrix with NaN
+    if not np.all(np.isfinite(cov_params)):
+        return False
+    scale = np.sqrt(np.abs(np.diag(cov_params)))
+    scale[scale == 0] = 1
+    eigvals = np.linalg.eigvalsh(cov_params / np.outer(scale, scale))
+    return bool(np.any(eigvals < -np.sqrt(np.finfo(float).eps)))
+
+
 def _compute_smoothed_state_weights(ssm, compute_t=None, compute_j=None,
                                     compute_prior_weights=None, scale=1.0):
     """
