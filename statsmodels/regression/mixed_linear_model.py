@@ -1282,8 +1282,12 @@ class MixedLM(base.LikelihoodModel):
 
         Parameters
         ----------
-        start_params : array_like, optional
-            Starting values for the optimization.
+        start_params : array_like or MixedLMParams, optional
+            Starting values for the optimization, passed to `fit`.
+
+            .. versionchanged:: 0.16.0
+
+               `start_params` is passed to `fit`, it was ignored.
         method : str or Penalty object, optional
             Method for regularization.  If a string, must be 'l1'.
         alpha : scalar or array_like, optional
@@ -1339,7 +1343,7 @@ class MixedLM(base.LikelihoodModel):
             # Scale the penalty weights by alpha
             method.alpha = alpha
             fit_kwargs.update({"fe_pen": method})
-            return self.fit(**fit_kwargs)
+            return self.fit(start_params=start_params, **fit_kwargs)
 
         if np.isscalar(alpha):
             alpha = alpha * np.ones(self.k_fe, dtype=np.float64)
@@ -1347,15 +1351,20 @@ class MixedLM(base.LikelihoodModel):
         # Fit the unpenalized model to get the dependence structure.
         # Use the unwrapped results so that the estimates are arrays and
         # not pandas objects when the model has pandas data.
-        mdf = self.fit(**fit_kwargs)._results
+        mdf = self.fit(start_params=start_params, **fit_kwargs)._results
         fe_params = mdf.fe_params
         cov_re = mdf.cov_re
         vcomp = mdf.vcomp
         scale = mdf.scale
-        try:
-            cov_re_inv = np.linalg.inv(cov_re)
-        except np.linalg.LinAlgError:
-            cov_re_inv = None
+        # The covariance of the observations is scale times the one of the
+        # solver for the variances divided by scale, which drops the
+        # directions with a variance below 1e-10 relative to scale
+        cov_re_unscaled = cov_re / scale
+        vcomp_unscaled = vcomp / scale
+        re_good = self._re_degenerate(cov_re_unscaled)
+        cov_re_inv = np.empty((0, 0))
+        if self.k_re > 0 and re_good is None:
+            cov_re_inv = np.linalg.inv(cov_re_unscaled)
 
         for _itr in range(maxit):
 
@@ -1375,16 +1384,15 @@ class MixedLM(base.LikelihoodModel):
                 a, b = 0.0, 0.0
                 for group_ix, group in enumerate(self.group_labels):
 
-                    vc_var = self._expand_vcomp(vcomp, group_ix)
+                    vc_var = self._expand_vcomp(vcomp_unscaled, group_ix)
 
                     exog = self.exog_li[group_ix]
-                    ex_r, ex2_r = self._aex_r[group_ix], self._aex_r2[group_ix]
 
                     resid = resid_all[self.row_indices[group]]
-                    solver = _smw_solver(scale, ex_r, ex2_r, cov_re_inv, 1 / vc_var)
+                    solver, _ = self._group_solver(group_ix, cov_re_inv, re_good, vc_var)
 
                     x = exog[:, j]
-                    u = solver(x)
+                    u = solver(x) / scale
                     a += np.dot(u, x)
                     b -= 2 * np.dot(u, resid)
 
@@ -1402,12 +1410,17 @@ class MixedLM(base.LikelihoodModel):
         # state.
         params_prof = mdf.params.copy()
         params_prof[0 : self.k_fe] = fe_params
+        # The variance parameters of the profile parameterization, divided by
+        # the scale of the unpenalized fit
+        params_object = MixedLMParams.from_components(
+            fe_params, cov_re=mdf.cov_re_unscaled, vcomp=mdf.params_object.vcomp
+        )
 
-        scale = self.get_scale(fe_params, mdf.cov_re_unscaled, mdf.vcomp)
+        scale = self.get_scale(fe_params, params_object.cov_re, params_object.vcomp)
 
         # Get the Hessian including only the nonzero fixed effects,
         # then blow back up to the full size after inverting.
-        hess, sing, scale_grad = self._hessian(params_prof)
+        hess, sing, scale_grad = self._hessian(params_object)
         if sing:
             warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=2)
 
@@ -1417,8 +1430,6 @@ class MixedLM(base.LikelihoodModel):
         ii = np.flatnonzero(ii)
         hess1 = hess[ii, :][:, ii]
         pcov[np.ix_(ii, ii)] = np.linalg.inv(-hess1)
-
-        params_object = MixedLMParams.from_components(fe_params, cov_re=cov_re)
 
         results = MixedLMResults(self, params_prof, pcov / scale)
         results._cov_vparams = self._cov_vparams(
@@ -1961,6 +1972,9 @@ class MixedLM(base.LikelihoodModel):
             params = MixedLMParams.from_packed(
                 params, self.k_fe, self.k_re, self.use_sqrt, has_fe=False
             )
+        elif profile_fe:
+            # Do not change the fixed effects of the caller's parameters
+            params = params.copy()
 
         if profile_fe:
             params.fe_params, sing = self.get_fe_params(params.cov_re, params.vcomp)
@@ -2857,7 +2871,7 @@ class _mixedlm_distribution:
                 exg = ex[i]
                 ii = model.row_indices[g]
                 u = rng.normal(size=exg.shape[1])
-                y[ii] += np.sqrt(v) * np.dot(exg, u)
+                y[ii] += np.sqrt(v) * _dot(exg, u)
 
         # Residual variance
         y += np.sqrt(self.scale) * rng.normal(size=len(y))
@@ -2935,14 +2949,11 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         for group_ix, group in enumerate(self.model.group_labels):
             ix = self.model.row_indices[group]
 
-            mat = []
-            if self.model.exog_re_li is not None:
-                mat.append(self.model.exog_re_li[group_ix])
-            for j in range(self.k_vc):
-                mat.append(self.model.exog_vc.mats[j][group_ix])
-            mat = np.concatenate(mat, axis=1)
+            # The columns of exog_re and of the variance components, a sparse
+            # array if the variance components are sparse
+            mat = self.model._aex_r[group_ix]
 
-            fit[ix] += np.dot(mat, re[group])
+            fit[ix] += _dot(mat, re[group].to_numpy())
 
         return fit
 
@@ -3028,24 +3039,26 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             conditional means of the random effects for the group
             given the data.
 
+        Notes
+        -----
+        If the random effects covariance matrix is singular or a variance
+        component is zero, then directions with a variance below 1e-10
+        relative to `scale` are dropped, as in the log-likelihood. Their
+        conditional means are zero.
+
+        .. versionchanged:: 0.16.0
+
+           A singular random effects covariance matrix raised a ValueError,
+           and a variance component of zero gave a RuntimeWarning.
         """
-        try:
-            cov_re_inv = np.linalg.inv(self.cov_re)
-        except np.linalg.LinAlgError as exc:
-            raise ValueError(
-                "Cannot predict random effects from singular covariance structure."
-            ) from exc
-
-        vcomp = self.vcomp
         k_re = self.k_re
-
+        cov_re, vcomp, group_solver = self._unscaled_solver()
         ranef_dict = {}
         for group_ix, group in enumerate(self.model.group_labels):
 
             endog = self.model.endog_li[group_ix]
             exog = self.model.exog_li[group_ix]
             ex_r = self.model._aex_r[group_ix]
-            ex2_r = self.model._aex_r2[group_ix]
             vc_var = self.model._expand_vcomp(vcomp, group_ix)
 
             # Get the residuals relative to fixed effects
@@ -3054,16 +3067,40 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
                 expval = np.dot(exog, self.fe_params)
                 resid = resid - expval
 
-            solver = _smw_solver(self.scale, ex_r, ex2_r, cov_re_inv, 1 / vc_var)
-            vir = solver(resid)
+            # The covariance of the observations is scale times the one of
+            # the solver, and the variances are scale times cov_re and vcomp
+            vir = group_solver(group_ix, vc_var)(resid)
 
             xtvir = _dot(ex_r.T, vir)
 
-            xtvir[0:k_re] = np.dot(self.cov_re, xtvir[0:k_re])
+            xtvir[0:k_re] = np.dot(cov_re, xtvir[0:k_re])
             xtvir[k_re:] *= vc_var
             ranef_dict[group] = pd.Series(xtvir, index=self._expand_re_names(group_ix))
 
         return ranef_dict
+
+    def _unscaled_solver(self):
+        """
+        Return cov_re and vcomp divided by scale, and the solvers of the groups
+
+        The third return value is a function that, given the index of a group
+        and the expanded variance components divided by scale, returns a
+        solver for the covariance of the observations of the group divided by
+        scale, see `MixedLM._group_solver`. Directions of cov_re with an
+        eigenvalue below 1e-10 and variance components below 1e-10 are
+        dropped.
+        """
+        model = self.model
+        cov_re = self.cov_re / self.scale
+        re_good = model._re_degenerate(cov_re)
+        cov_re_inv = np.empty((0, 0))
+        if self.k_re > 0 and re_good is None:
+            cov_re_inv = np.linalg.inv(cov_re)
+
+        def group_solver(group_ix, vc_var):
+            return model._group_solver(group_ix, cov_re_inv, re_good, vc_var)[0]
+
+        return cov_re, self.vcomp / self.scale, group_solver
 
     @cache_readonly
     def random_effects_cov(self):
@@ -3078,36 +3115,46 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             variable to the conditional covariance matrix of the
             random effects given the data.
 
-        """
-        try:
-            cov_re_inv = np.linalg.inv(self.cov_re)
-        except np.linalg.LinAlgError:
-            cov_re_inv = None
+        Notes
+        -----
+        If the random effects covariance matrix is singular or a variance
+        component is zero, then directions with a variance below 1e-10
+        relative to `scale` are dropped, as in the log-likelihood. Their
+        conditional variances are zero.
 
-        vcomp = self.vcomp
+        .. versionchanged:: 0.16.0
+
+           A singular random effects covariance matrix raised an
+           AttributeError, and a variance component of zero gave a
+           RuntimeWarning.
+        """
+        cov_re, vcomp, group_solver = self._unscaled_solver()
 
         ranef_dict = {}
         for group_ix in range(self.model.n_groups):
 
             ex_r = self.model._aex_r[group_ix]
-            ex2_r = self.model._aex_r2[group_ix]
             label = self.model.group_labels[group_ix]
             vc_var = self.model._expand_vcomp(vcomp, group_ix)
 
-            solver = _smw_solver(self.scale, ex_r, ex2_r, cov_re_inv, 1 / vc_var)
+            solver = group_solver(group_ix, vc_var)
 
             n = ex_r.shape[0]
-            m = self.cov_re.shape[0]
+            m = cov_re.shape[0]
             mat1 = np.empty((n, m + len(vc_var)))
-            mat1[:, 0:m] = np.dot(ex_r[:, 0:m], self.cov_re)
-            mat1[:, m:] = np.dot(ex_r[:, m:], np.diag(vc_var))
+            # ex_r is sparse if the variance components are
+            mat1[:, 0:m] = _dot(ex_r[:, 0:m], cov_re)
+            mat1[:, m:] = _dot(ex_r[:, m:], np.diag(vc_var))
             mat2 = solver(mat1)
             mat2 = np.dot(mat1.T, mat2)
 
             v = -mat2
-            v[0:m, 0:m] += self.cov_re
+            v[0:m, 0:m] += cov_re
             ix = np.arange(m, v.shape[0])
             v[ix, ix] += vc_var
+            # The covariance of the solver and the variances are divided by
+            # scale
+            v *= self.scale
             na = self._expand_re_names(group_ix)
             v = pd.DataFrame(v, index=na, columns=na)
             ranef_dict[label] = v
@@ -3455,9 +3502,10 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             mat = np.ones((k_re, k_re))
         else:
             # If a freepat already has been specified, we add the
-            # constraint to it.
+            # constraint to a copy of it (mat is changed only for "re",
+            # after the indexing below copies it).
             free.fe_params = self.freepat.fe_params
-            vcomp = self.freepat.vcomp
+            vcomp = np.array(self.freepat.vcomp, dtype=float)
             mat = self.freepat.cov_re
             if vtype == "re":
                 mat = mat[np.ix_(ix, ix)]
