@@ -970,6 +970,79 @@ def test_twosample_poisson_r():
     assert_allclose(rest.pvalue, pv2, rtol=1e-12)
 
 
+@pytest.mark.parametrize("count1", [1, 2, 3, 5, 8, 30])
+@pytest.mark.parametrize("count2", [1, 3, 4, 7, 12])
+@pytest.mark.parametrize("exposures", [(10, 10), (5, 20), (100, 3)])
+@pytest.mark.parametrize("alpha", [0.1, 0.05, 0.01])
+def test_confint_poisson_2indep_score_log_small_counts(
+    count1, count2, exposures, alpha
+):
+    # The score-log (W4A) p-value is not monotone in the ratio: it goes back
+    # to 1 for ratio -> 0 and ratio -> inf. The numerical inversion with fmin
+    # returned local minima of the p-value (where pvalue != alpha) or the outer
+    # root, e.g. (0.0738, 11.454) for counts 3 and 4 at alpha=0.05, an interval
+    # that contained rejected ratios (pvalue(9.09) = 0.0486) and excluded not
+    # rejected ones. The interval is the set of not rejected ratios that
+    # contains the estimate.
+    n1, n2 = exposures
+
+    def pv(r):
+        return smr.test_poisson_2indep(
+            count1, n1, count2, n2, value=r, method="score-log"
+        ).pvalue
+
+    low, upp = confint_poisson_2indep(
+        count1, n1, count2, n2, method="score-log", alpha=alpha
+    )
+    est = (count1 / n1) / (count2 / n2)
+    assert 0 <= low < est < upp
+    # finite limits are roots of pvalue = alpha
+    if low > 0:
+        assert_allclose(pv(low), alpha, rtol=1e-8)
+    if np.isfinite(upp):
+        assert_allclose(pv(upp), alpha, rtol=1e-8)
+    # no ratio between the estimate and the limits is rejected
+    lo_grid = est * np.geomspace(max(low / est, 1e-6), 1, 50)[1:-1]
+    up_grid = est * np.geomspace(1, min(upp / est, 1e6), 50)[1:-1]
+    for r in np.concatenate([lo_grid, up_grid]):
+        assert pv(r) > alpha
+    # swapping the samples inverts the interval
+    low2, upp2 = confint_poisson_2indep(
+        count2, n2, count1, n1, method="score-log", alpha=alpha
+    )
+    assert_allclose([low, upp], [1 / upp2, 1 / low2], rtol=1e-8)
+    # intervals are nested in alpha
+    low99, upp99 = confint_poisson_2indep(
+        count1, n1, count2, n2, method="score-log", alpha=alpha / 5
+    )
+    assert low99 <= low
+    assert upp99 >= upp
+
+
+def test_confint_poisson_2indep_score_log_values():
+    # counts 3 and 4 with equal exposure: the score-log test does not reject
+    # any ratio below the estimate at alpha = 0.05, pvalue >= 0.1207
+    ci = confint_poisson_2indep(3, 10, 4, 10, method="score-log", alpha=0.05)
+    assert_equal(ci[0], 0)
+    assert_allclose(ci[1], 7.307913482196, rtol=1e-9)
+    ci = confint_poisson_2indep(3, 10, 4, 10, method="score-log", alpha=0.01)
+    assert_equal(ci, (0, np.inf))
+    # larger counts are unchanged, values from statsmodels 0.15.0 rounded to
+    # 4 decimals, atol for the rounding
+    ci = confint_poisson_2indep(12, 10, 20, 10, method="score-log", alpha=0.05)
+    assert_allclose(ci, (0.2531, 1.2033), atol=5e-5)
+
+
+@pytest.mark.parametrize("counts", [(0, 4), (3, 0), (0, 0)])
+def test_confint_poisson_2indep_score_log_zero_count(counts):
+    # with a zero count log(count1 / count2) is not finite and the score-log
+    # test rejects every ratio, previously the waldcc start values of the
+    # numerical inversion were returned
+    count1, count2 = counts
+    ci = confint_poisson_2indep(count1, 10, count2, 10, method="score-log")
+    assert_equal(ci, (np.nan, np.nan))
+
+
 def test_confint_poisson_2indep():
     # test other confint methods
 
