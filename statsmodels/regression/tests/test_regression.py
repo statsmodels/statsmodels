@@ -3714,3 +3714,75 @@ def test_rsquared_nonconstant_endog():
     res = OLS(y, x).fit()
     assert np.isfinite(res.rsquared)
     assert res.rsquared > 0.99
+
+
+@pytest.mark.parametrize("value", [0.0, 101.37, 123.456])
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+@pytest.mark.parametrize("model", [OLS, WLS])
+def test_fvalue_constant_endog(value, cov_type, model):
+    # As rsquared in GH#10647: with a constant dependent variable, the F
+    # statistic was a number made of rounding noise: -239.6 with a p-value of
+    # 1 for 123.456, and 7.6 with a p-value of 0.006 with HC0. For 0 it was
+    # nan with a RuntimeWarning.
+    nobs = 250
+    y = np.full(nobs, value)
+    x = add_constant(np.arange(nobs, dtype=float))
+    res = model(y, x).fit(cov_type=cov_type)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert np.isnan(res.fvalue)
+        assert np.isnan(res.f_pvalue)
+    assert np.isnan(res.rsquared)
+    # the summary reports the nan; the log likelihood of an exact fit is -inf
+    with np.errstate(divide="ignore", invalid="ignore"):
+        assert "nan" in str(res.summary())
+
+
+@pytest.mark.parametrize("value", [0.0, 101.37, 123.456])
+def test_constant_endog_zero_weights(value):
+    # Observations with weight 0 do not enter the fit: the dependent variable
+    # is constant if it is constant over the others. Before, rsquared was -inf.
+    nobs = 250
+    rng = np.random.default_rng(10647)
+    y = np.full(nobs, value)
+    y[:50] = rng.standard_normal(50)
+    weights = np.ones(nobs)
+    weights[:50] = 0.0
+    x = add_constant(np.arange(nobs, dtype=float))
+    res = WLS(y, x, weights=weights).fit()
+    assert np.isnan(res.rsquared)
+    assert np.isnan(res.rsquared_adj)
+    assert np.isnan(res.fvalue)
+    assert np.isnan(res.f_pvalue)
+
+
+@pytest.mark.parametrize("value", [0.0, 123.456])
+def test_constant_endog_one_different_weighted(value):
+    # one observation that differs, and has a weight, makes y not constant
+    nobs = 250
+    y = np.full(nobs, value)
+    y[10] = value + 1.0
+    x = add_constant(np.arange(nobs, dtype=float))
+    for res in (OLS(y, x).fit(), WLS(y, x, weights=np.ones(nobs)).fit()):
+        assert np.isfinite(res.rsquared)
+        assert np.isfinite(res.fvalue)
+        assert np.isfinite(res.f_pvalue)
+    # the same observation with weight 0 is not used, y is constant
+    weights = np.ones(nobs)
+    weights[10] = 0.0
+    res = WLS(y, x, weights=weights).fit()
+    assert np.isnan(res.rsquared)
+    assert np.isnan(res.fvalue)
+
+
+@pytest.mark.parametrize("model", [OLS, WLS])
+def test_constant_endog_no_constant_in_model(model):
+    # without a constant in the model the sums of squares are not centered, and
+    # a constant y is fine
+    nobs = 250
+    y = np.full(nobs, 123.456)
+    x = np.arange(nobs, dtype=float)[:, None] % 7
+    res = model(y, x).fit()
+    assert np.isfinite(res.rsquared)
+    assert np.isfinite(res.fvalue)
+    assert np.isfinite(res.f_pvalue)
