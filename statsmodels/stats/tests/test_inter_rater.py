@@ -160,6 +160,26 @@ def test_fleis_randolph():
     assert_allclose(fleiss_kappa(table, method="rand"), 0.785714, atol=6e-6)
 
 
+@pytest.mark.parametrize("method", ["foo", ""])
+def test_fleiss_kappa_invalid_method(method):
+    with pytest.raises(ValueError, match="method must be"):
+        fleiss_kappa(table1, method=method)
+
+
+@pytest.mark.parametrize("method", [None, 1])
+def test_fleiss_kappa_method_not_string(method):
+    with pytest.raises(TypeError, match="method must be a string"):
+        fleiss_kappa(table1, method=method)
+
+
+def test_fleiss_kappa_method_case_insensitive():
+    assert_equal(fleiss_kappa(table1, method="Fleiss"), fleiss_kappa(table1))
+    assert_equal(
+        fleiss_kappa(table1, method="Uniform"),
+        fleiss_kappa(table1, method="uniform"),
+    )
+
+
 class CheckCohens:
 
     def test_results(self):

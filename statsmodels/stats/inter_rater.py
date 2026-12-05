@@ -237,6 +237,14 @@ def fleiss_kappa(table, method="fleiss"):
         Method 'randolph' or 'uniform' (only first 4 letters are needed)
         returns Randolph's (2005) multirater kappa which assumes a uniform
         distribution of the categories to define the chance outcome.
+        The value is case-insensitive. An unknown value raises a
+        ValueError and a value that is not a string raises a TypeError.
+
+        .. versionchanged:: 0.16.0
+
+           The value is case-insensitive, and an unknown value or a value
+           that is not a string raises a ValueError or a TypeError. Before,
+           these failed with UnboundLocalError or AttributeError.
 
     Returns
     -------
@@ -275,6 +283,7 @@ def fleiss_kappa(table, method="fleiss"):
     https://doi.org/10.1007/s11634-010-0073-4.
     """
 
+    method = string_like(method, "method")
     table = 1.0 * np.asarray(table)
     if table.ndim != 2:
         # without the 2-d check a 1-d table crashed with a bare
@@ -301,6 +310,12 @@ def fleiss_kappa(table, method="fleiss"):
         p_mean_exp = (p_cat*p_cat).sum()
     elif method.startswith(("rand", "unif")):
         p_mean_exp = 1 / n_cat
+    else:
+        # without this an unknown method failed with UnboundLocalError
+        raise ValueError(
+            "method must be 'fleiss', or 'randolph' or 'uniform' (only the "
+            f"first 4 letters are needed), got {method!r}"
+        )
 
     kappa = (p_mean - p_mean_exp) / (1 - p_mean_exp)
     return kappa
