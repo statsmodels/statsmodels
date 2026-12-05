@@ -68,8 +68,15 @@ class Summary:
 
         Parameters
         ----------
-        df : DataFrame
-            The DataFrame to add to the summary table.
+        df : DataFrame or array_like
+            The DataFrame to add to the summary table. Any other value is
+            converted with `pandas.DataFrame`: a 2-D array_like is a table
+            and a 1-D array_like is a single column.
+
+            .. versionchanged:: 0.16.0
+
+               An array_like is converted when it is added. Before, it was
+               accepted here and failed when the summary was formatted.
         index : bool, optional
             Reproduce the DataFrame row labels in summary table
         header : bool, optional
@@ -86,6 +93,9 @@ class Summary:
             Data alignment (l/c/r)
         """
 
+        if not isinstance(df, pd.DataFrame):
+            df = pd.DataFrame(df)
+
         settings = {"index": index, "header": header,
                     "float_format": float_format, "align": align}
         self.tables.append(df)
@@ -98,7 +108,7 @@ class Summary:
         Parameters
         ----------
         array : array_like
-            A 2D array of values.
+            A 2D array of values. A 1D array is a single column.
         align : str, optional
             Data alignment (l/c/r)
         float_format : str, optional
