@@ -306,6 +306,11 @@ def test_summary_top_pads_right_table(ols_res, top_items):
     _check_top_items(text, ols_res, "y")
 
 
+def test_summary_top_default_title(ols_res):
+    text = str(summary_top(ols_res, gleft=[("Model:", None)], gright=[]))
+    assert text.splitlines()[0].strip() == "OLS Regression Results"
+
+
 def test_summary_top_unknown_item(ols_res):
     with pytest.raises(KeyError):
         summary_top(ols_res, title="x", gleft=[("Not an item:", None)], gright=[])

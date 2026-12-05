@@ -362,7 +362,7 @@ def summary_top(results, title=None, gleft=None, gright=None, yname=None, xname=
     }
 
     if title is None:
-        title = results.model.__class__.__name__ + "Regression Results"
+        title = results.model.__class__.__name__ + " Regression Results"
 
     if gen_left is None:
         # default: General part of the summary table, Applicable to all? models
