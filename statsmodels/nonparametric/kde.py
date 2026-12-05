@@ -132,6 +132,13 @@ class KDEUnivariate:
             - "normal_reference" - C * A * nobs ** (-1/5.), where C is
               calculated from the kernel. Equivalent (up to 2 dp) to the
               "scott" bandwidth for gaussian kernels. See bandwidths.py
+            - "isj" - The improved Sheather-Jones plug-in bandwidth of
+              Botev et al. (2010), which does not use a normal reference
+              distribution. Only available for the gaussian kernel. See
+              :func:`~statsmodels.nonparametric.bandwidths.bw_isj`.
+
+              .. versionadded:: 0.16.0
+
             - If a float is given, its value is used as the bandwidth.
             - If a callable is given, its return value is used.
               The callable should take exactly two parameters, i.e.,
@@ -166,9 +173,9 @@ class KDEUnivariate:
             The instance that was fit.
         """
         if isinstance(bw, str):
-            self.bw_method = bw
+            bw_method = bw
         else:
-            self.bw_method = "user-given"
+            bw_method = "user-given"
             if not callable(bw):
                 bw = float_like(bw, "bw")
                 if not bw > 0:
@@ -206,6 +213,9 @@ class KDEUnivariate:
                 cut=cut,
                 result_object=False,
             )
+        # set only after the bandwidth was computed, so that a failed refit
+        # does not leave a bw_method that does not match bw
+        self.bw_method = bw_method
         self.density = density
         self.support = grid
         self.bw = bw
@@ -387,6 +397,13 @@ def kdensity(
         - "normal_reference" - C * A * nobs ** (-1/5.), where C is
           calculated from the kernel. Equivalent (up to 2 dp) to the
           "scott" bandwidth for gaussian kernels. See bandwidths.py
+        - "isj" - The improved Sheather-Jones plug-in bandwidth of
+          Botev et al. (2010), which does not use a normal reference
+          distribution. Only available for the gaussian kernel. See
+          :func:`~statsmodels.nonparametric.bandwidths.bw_isj`.
+
+          .. versionadded:: 0.16.0
+
         - If a float is given, its value is used as the bandwidth.
         - If a callable is given, its return value is used.
           The callable should take exactly two parameters, i.e.,
@@ -577,6 +594,13 @@ def kdensityfft(
         - "normal_reference" - C * A * nobs ** (-1/5.), where C is
           calculated from the kernel. Equivalent (up to 2 dp) to the
           "scott" bandwidth for gaussian kernels. See bandwidths.py
+        - "isj" - The improved Sheather-Jones plug-in bandwidth of
+          Botev et al. (2010), which does not use a normal reference
+          distribution. Only available for the gaussian kernel. See
+          :func:`~statsmodels.nonparametric.bandwidths.bw_isj`.
+
+          .. versionadded:: 0.16.0
+
         - If a float is given, its value is used as the bandwidth.
         - If a callable is given, its return value is used.
           The callable should take exactly two parameters, i.e.,
