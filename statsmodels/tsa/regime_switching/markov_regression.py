@@ -246,6 +246,29 @@ class MarkovRegression(markov_switching.MarkovSwitching):
 
         return result, params1
 
+    def _check_em_variance(self, variance):
+        """
+        Raise if the EM step estimated a variance that is not positive
+
+        A variance of zero is on the boundary of the parameter space, where
+        the likelihood is unbounded; it occurs when the smoothed probabilities
+        of a regime are concentrated on observations that its coefficients
+        fit exactly. A variance of NaN occurs when a regime has zero
+        probability in every period. Either makes the next EM iteration fail.
+        """
+        names = np.asarray(self.param_names)[self.parameters["variance"]]
+        for name, value in zip(names, np.atleast_1d(variance), strict=True):
+            if not value > 0:
+                raise ValueError(
+                    f"The EM step estimated {name} = {value}. A variance of "
+                    "zero is on the boundary of the parameter space, where "
+                    "the likelihood is unbounded: a regime fits the "
+                    "observations that it is assigned to exactly. A variance "
+                    "of NaN means that a regime has zero probability in every "
+                    "period. Use fewer regimes, switching_variance=False, "
+                    "other start parameters or more observations."
+                )
+
     def _em_exog(self, result, endog, exog, switching, tmp=None):
         """EM step for regression coefficients"""
         k_exog = exog.shape[1]
@@ -300,6 +323,7 @@ class MarkovRegression(markov_switching.MarkovSwitching):
                     resid = tmp_endog
                 variance += np.sum(resid**2)
             variance /= self.nobs
+        self._check_em_variance(variance)
         return variance
 
     @property
