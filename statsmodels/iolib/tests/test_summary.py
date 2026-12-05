@@ -25,6 +25,7 @@ from statsmodels.iolib.summary import (
     table_extend,
 )
 from statsmodels.regression.linear_model import OLS
+from statsmodels.robust.robust_linear_model import RLM
 from statsmodels.tools.tools import add_constant
 
 
@@ -309,6 +310,27 @@ def test_summary_top_pads_right_table(ols_res, top_items):
 def test_summary_top_unknown_item(ols_res):
     with pytest.raises(KeyError):
         summary_top(ols_res, title="x", gleft=[("Not an item:", None)], gright=[])
+
+
+def test_summary_top_default_items(ols_res, fixed_time):
+    # gleft is None: the default table is used
+    text = str(summary_top(ols_res, title="Defaults"))
+    _check_top_items(text, ols_res, "y")
+    assert re.search(r"Date:\s+Thu, 02 Jan 2020", text)
+    # the default items are one table, without a right hand side
+    assert len(text.splitlines()) == 7 + 3
+
+
+def test_summary_top_default_items_no_llf(fixed_time):
+    rng = np.random.default_rng(20261130)
+    x = add_constant(rng.standard_normal((50, 2)))
+    y = x @ [1.0, 0.5, -0.3] + rng.standard_normal(50)
+    # the log-likelihood of a RLM is not implemented
+    res = RLM(y, x).fit()
+    text = str(summary_top(res, title="No llf"))
+    assert "Log-Likelihood" not in text
+    assert re.search(r"Df Residuals:\s+47", text)
+    assert len(text.splitlines()) == 6 + 3
 
 
 def test_summary_top_default_yname():

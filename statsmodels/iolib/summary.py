@@ -367,15 +367,15 @@ def summary_top(results, title=None, gleft=None, gright=None, yname=None, xname=
     if gen_left is None:
         # default: General part of the summary table, Applicable to all? models
         gen_left = [("Dep. Variable:", None),
-                    ("Model type:", None),
+                    ("Model:", None),
                     ("Date:", None),
                     ("No. Observations:", None),
-                    ("Df model:", None),
-                    ("Df resid:", None)]
+                    ("Df Model:", None),
+                    ("Df Residuals:", None)]
 
         try:
             llf = results.llf  # noqa: F841
-            gen_left.append(("Log-Likelihood", None))
+            gen_left.append(("Log-Likelihood:", None))
         except (AttributeError, NotImplementedError):
             # Might not have a log-likelihood
             pass
