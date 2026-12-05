@@ -2412,6 +2412,69 @@ def test_hessian_complex_step_ar1():
     assert_allclose(mod.hessian(_AR1_PARAMS), cf.hessian / mod.nobs, rtol=1e-8)
 
 
+@pytest.mark.parametrize("scale", [1e-3, 1e-6])
+def test_complex_step_derivatives_small_units_ar1(scale):
+    # For data in small units, the variance is far below 0.1, the usual floor
+    # of the steps of numerical derivatives, and steps of that size are far
+    # too large for it
+    endog = scale * _AR1_ENDOG
+    params = _AR1_PARAMS * [1, scale**2]
+    cf = _ar1_closed_form(endog, *params)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    assert_allclose(mod.score(params), cf.score_obs.sum(0), rtol=1e-8)
+    assert_allclose(mod.opg_information_matrix(params), cf.opg, rtol=1e-8)
+    assert_allclose(mod.hessian(params), cf.hessian / mod.nobs, rtol=1e-7)
+    # The steps of the Hessian need the loglikelihood of each observation,
+    # which is not stored with memory conservation
+    mod.ssm.memory_no_likelihood = True
+    assert_allclose(mod.hessian(params), cf.hessian / mod.nobs, rtol=1e-7)
+    assert mod.ssm.memory_no_likelihood
+
+
+def test_hessian_complex_step_near_zero_coefficient_ar1():
+    # Steps relative to a coefficient that is near zero, but whose scale is
+    # not small, would be so small that rounding errors dominate
+    params = np.array([1e-12, 1.5])
+    cf = _ar1_closed_form(_AR1_ENDOG, *params)
+    mod = _ar1_model()
+    assert_allclose(mod.hessian(params), cf.hessian / mod.nobs, rtol=1e-8)
+
+
+def test_hessian_complex_step_natural_units():
+    # For data in natural units, where the scale of every parameter in one
+    # observation is above 0.1, the steps are the usual ones,
+    # EPS**(1/3) * max(|x|, 0.1), also for a coefficient below 0.1
+    from statsmodels.tools.numdiff import approx_hess_cs
+
+    endog = np.random.default_rng(0).standard_normal(200)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    params = np.array([0.05, 1.0])
+    epsilon = np.finfo(float).eps ** (1 / 3) * np.maximum(np.abs(params), 0.1)
+    kwargs = {"transformed": True, "complex_step": True}
+    desired = approx_hess_cs(params, mod.loglike, epsilon=epsilon, kwargs=kwargs)
+    assert_allclose(mod.hessian(params, average=False), desired, rtol=1e-14)
+
+
+@pytest.mark.parametrize("scale", [1e-3, 1e-6])
+def test_observed_information_matrix_small_units(scale):
+    # Rescaling the data by c rescales the variances by c**2 and the
+    # loglikelihood by a constant, so the information matrix scales by
+    # c**-4. In a local level model the forecast error variances are not
+    # linear in the variances, so that complex steps that are large relative
+    # to the variances give wrong derivatives. The identity is exact if the
+    # filter does not stop at a steady state, which it detects with an
+    # absolute tolerance.
+    params = np.array([1.2, 0.3])
+    info = []
+    for c in [1, scale]:
+        mod = structural.UnobservedComponents(
+            c * _AR1_ENDOG, "llevel", use_exact_diffuse=True
+        )
+        mod.ssm.tolerance = 0
+        info.append(mod.observed_information_matrix(c**2 * params))
+    assert_allclose(info[1] * scale**4, info[0], rtol=1e-8)
+
+
 @pytest.mark.parametrize("approx_centered", [False, True])
 def test_hessian_finite_difference_ar1(approx_centered):
     # Second derivatives by finite differences of finite differences are only
