@@ -157,12 +157,35 @@ class TestArrayLike:
         with pytest.raises(ValueError):
             array_like(data, "a", ndim=3)
 
+    @pytest.mark.parametrize(
+        "shape, ndim, expected",
+        [
+            ((1, 1, 1), 1, (1,)),
+            ((1, 1, 1), 2, (1, 1)),
+            ((0, 1), 1, (0,)),
+        ],
+    )
+    def test_right_squeeze_all_singleton(self, shape, ndim, expected):
+        # every dimension is 0 or 1, so the squeeze stops only at ndim
+        data = np.arange(np.prod(shape), dtype=float).reshape(shape) + 7.0
+        a = array_like(data, "a", ndim=ndim)
+        assert a.shape == expected
+        np.testing.assert_equal(a, data.reshape(expected))
+
     def test_contiguous(self):
         x = np.arange(10)
         y = x[::2]
         a = array_like(y, "a", contiguous=True)
         assert not y.flags["C_CONTIGUOUS"]
         assert a.flags["C_CONTIGUOUS"]
+
+    def test_order_f(self):
+        x = np.arange(12.0).reshape((3, 4))
+        a = array_like(x, "a", order="F")
+        assert not x.flags["F_CONTIGUOUS"]
+        assert a.flags["F_CONTIGUOUS"]
+        # the same values in a different memory layout
+        np.testing.assert_equal(a, x)
 
     def test_dtype(self):
         x = np.arange(10)
@@ -411,14 +434,14 @@ def test_string_deprecated_alias_removed_after():
     # removed_after names a concrete release in the same message
     with pytest.warns(
         FutureWarning,
-        match=r"will be removed after statsmodels 0\.16 is released",
+        match=r"will be removed after statsmodels 0\.17 is released",
     ):
         out = string_like(
             "old",
             "value",
             options=("new",),
             deprecated={"old": "new"},
-            removed_after="0.16",
+            removed_after="0.17",
         )
     assert out == "new"
 
@@ -429,7 +452,7 @@ def test_string_deprecated_alias_removed_after():
         "value",
         options=("new",),
         deprecated={"old": "new"},
-        removed_after="0.16",
+        removed_after="0.17",
     )
     assert out == "new"
 
@@ -554,7 +577,7 @@ def test_int_like_deprecated(name, value, expected, strict_too):
     assert is_int_like(value, strict=True) is False
     match = (
         rf"Passing nlags of type {type(value).__name__} is deprecated and will "
-        rf"raise a TypeError in statsmodels 0\.17\. Pass nlags={expected} as"
+        rf"raise a TypeError in statsmodels 0\.18\. Pass nlags={expected} as"
     )
     with pytest.warns(FutureWarning, match=match):
         converted = int_like(value, "nlags")
@@ -660,7 +683,7 @@ def test_bool_like_deprecated(name, value, expected):
     assert is_bool_like(value, strict=True) is False
     match = (
         rf"Passing flag of type {type(value).__name__} is deprecated and will "
-        rf"raise a TypeError in statsmodels 0\.17\. Pass flag={expected} as"
+        rf"raise a TypeError in statsmodels 0\.18\. Pass flag={expected} as"
     )
     with pytest.warns(FutureWarning, match=match):
         converted = bool_like(value, "flag")
@@ -797,7 +820,7 @@ def test_float_like_deprecated(name, value, expected, strict_too):
     assert is_float_like(value, strict=True) is False
     match = (
         rf"Passing alpha of type {type(value).__name__} is deprecated and will "
-        rf"raise a TypeError in statsmodels 0\.17\. Pass alpha={expected} as"
+        rf"raise a TypeError in statsmodels 0\.18\. Pass alpha={expected} as"
     )
     with pytest.warns(FutureWarning, match=match):
         converted = float_like(value, "alpha")

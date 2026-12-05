@@ -13,14 +13,19 @@ Reference values come from
   analytical derivatives used by the code.
 """
 
+import re
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
 from scipy import linalg, stats
 
 from statsmodels.datasets import macrodata
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.vector_ar.hypothesis_test_results import ErrorBand
-from statsmodels.tsa.vector_ar.svar_model import SVAR
+from statsmodels.tsa.vector_ar.svar_model import SVAR, SVARResults
 from statsmodels.tsa.vector_ar.var_model import VAR
 
 PERIODS = 4
@@ -322,6 +327,87 @@ def test_err_band_sz2_sz3_component(macro_res, method, orth):
     assert np.all(band.lower <= band.upper)
 
 
+# With 16 replications and signif=0.05, round(signif / 2 * repl) is 0: the
+# lower band was the largest replication (index -1), as the upper band, and is
+# the smallest. With signif=0.25 the bands are the 2nd and the 14th smallest
+# of the 16 replications, as before.
+FEW_REPL = 16
+FEW_REPL_CASES = pytest.mark.parametrize(
+    "signif, lo, hi", [(0.05, 0, 15), (0.25, 1, 13)], ids=["few", "enough"]
+)
+
+
+@FEW_REPL_CASES
+@pytest.mark.parametrize("cum", [False, True])
+def test_irf_errband_mc_few_replications(macro_res, cum, signif, lo, hi):
+    seed = 2468
+    band = macro_res.irf_errband_mc(
+        repl=FEW_REPL,
+        steps=PERIODS,
+        signif=signif,
+        rng=np.random.default_rng(seed),
+        cum=cum,
+    )
+    sims = macro_res.irf_resim(
+        repl=FEW_REPL, steps=PERIODS, rng=np.random.default_rng(seed), cum=cum
+    )
+    srt = np.sort(sims, axis=0)
+    assert_allclose(band.lower, srt[lo], rtol=1e-12)
+    assert_allclose(band.upper, srt[hi], rtol=1e-12)
+
+
+@FEW_REPL_CASES
+def test_sirf_errband_mc_few_replications(macro_svar_res, monkeypatch, signif, lo, hi):
+    # The structural responses of the SVARs fitted to the replications
+    sims = []
+    svar_ma_rep = SVARResults.svar_ma_rep
+
+    def recording_svar_ma_rep(self, *args, **kwargs):
+        sims.append(svar_ma_rep(self, *args, **kwargs))
+        return sims[-1]
+
+    monkeypatch.setattr(SVARResults, "svar_ma_rep", recording_svar_ma_rep)
+    # the ML fits of the replications may not converge, depending on the platform
+    with warns_or_none(ConvergenceWarning, match="Maximum Likelihood optim"):
+        band = macro_svar_res.sirf_errband_mc(
+            repl=FEW_REPL,
+            steps=PERIODS,
+            signif=signif,
+            rng=np.random.default_rng(1357),
+            burn=10,
+        )
+    assert len(sims) == FEW_REPL
+    srt = np.sort(np.array(sims), axis=0)
+    assert_allclose(band.lower, srt[lo], rtol=1e-12)
+    assert_allclose(band.upper, srt[hi], rtol=1e-12)
+
+
+@FEW_REPL_CASES
+@pytest.mark.parametrize("method", ["err_band_sz2", "err_band_sz3"])
+def test_err_band_sz2_sz3_few_replications(macro_res, method, signif, lo, hi):
+    # In each period after the impact, the simulated values c of a response
+    # are all multiplied by one element w of an eigenvector (see Notes), so
+    # that the band minus the response is w times the lo-th and the hi-th
+    # smallest c if w > 0, and w times the lo-th and the hi-th largest c if
+    # w < 0
+    seed = 9753
+    irf = macro_res.irf(PERIODS)
+    band = getattr(irf, method)(
+        repl=FEW_REPL, signif=signif, rng=np.random.default_rng(seed)
+    )
+    sims = macro_res.irf_resim(
+        repl=FEW_REPL, steps=PERIODS, rng=np.random.default_rng(seed)
+    )
+    srt = np.sort(sims[:, 1:], axis=0)
+    low = band.lower[1:] - irf.irfs[1:]
+    upp = band.upper[1:] - irf.irfs[1:]
+    positive = low * srt[hi] - upp * srt[lo]
+    negative = low * srt[-1 - hi] - upp * srt[-1 - lo]
+    scale = (np.abs(low) + np.abs(upp)) * np.abs(srt).max(0)
+    assert np.all(np.minimum(np.abs(positive), np.abs(negative)) <= 1e-10 * scale)
+    assert np.all(upp > low)
+
+
 @pytest.mark.parametrize(
     "method, component, match",
     [
@@ -332,8 +418,190 @@ def test_err_band_sz2_sz3_component(macro_res, method, orth):
 )
 def test_err_band_component_wrong_shape(macro_res, method, component, match):
     irf = macro_res.irf(PERIODS)
+    # err_band_sz3 needs at least neqs * periods = 12 replications
     with pytest.raises(ValueError, match=match):
-        getattr(irf, method)(repl=10, rng=np.random.default_rng(0), component=component)
+        getattr(irf, method)(repl=12, rng=np.random.default_rng(0), component=component)
+
+
+# The name and the value of the length of the simulated vectors whose covariance
+# matrix a Sims-Zha method decomposes: the response of one variable to a shock
+# after the impact period for sz2, the responses of all variables to a shock
+# stacked for sz3
+SZ_N_VALUES = {"sz2": ("periods", PERIODS), "sz3": ("neqs * periods", 3 * PERIODS)}
+
+
+@pytest.mark.parametrize("kind", list(SZ_N_VALUES))
+@pytest.mark.parametrize("one_fewer", [True, False], ids=["one_fewer", "two"])
+@pytest.mark.parametrize("svar", [False, True])
+def test_err_band_sz_too_few_replications(
+    macro_res, macro_svar_res, kind, one_fewer, svar
+):
+    # The covariance of repl simulated vectors of length n has rank repl - 1 at
+    # most, so for repl < n it has a repeated zero eigenvalue, whose eigenvectors
+    # are not determined. The bands used elements of them, and complex ones were
+    # cast to real numbers with a ComplexWarning. The check precedes the
+    # simulation.
+    name, n_values = SZ_N_VALUES[kind]
+    repl = n_values - 1 if one_fewer else 2
+    irf = (macro_svar_res if svar else macro_res).irf(PERIODS)
+    rng = np.random.default_rng(0)
+    state = rng.bit_generator.state
+    match = re.escape(f"repl must be at least {name} = {n_values}:")
+    with pytest.raises(ValueError, match=match):
+        getattr(irf, f"err_band_{kind}")(svar=svar, repl=repl, rng=rng)
+    assert rng.bit_generator.state == state
+
+
+@pytest.mark.parametrize("kind", list(SZ_N_VALUES))
+@pytest.mark.parametrize("svar", [False, True])
+def test_plot_sz_too_few_replications(macro_res, macro_svar_res, kind, svar):
+    name, n_values = SZ_N_VALUES[kind]
+    irf = (macro_svar_res if svar else macro_res).irf(PERIODS)
+    match = re.escape(f"repl must be at least {name} = {n_values}:")
+    with pytest.raises(ValueError, match=match):
+        irf.plot(stderr_type=kind, repl=n_values - 1, rng=np.random.default_rng(0))
+
+
+@pytest.mark.parametrize("kind", list(SZ_N_VALUES))
+def test_err_band_sz_fewest_replications(macro_res, kind):
+    # With repl = n the covariance of the simulated vectors of length n has one
+    # zero eigenvalue, and its eigenvalues are distinct for this seed, so that
+    # its eigenvectors are real and determined (up to their signs)
+    repl, seed = SZ_N_VALUES[kind][1], 2024
+    irf = macro_res.irf(PERIODS)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", np.exceptions.ComplexWarning)
+        band = getattr(irf, f"err_band_{kind}")(
+            repl=repl, rng=np.random.default_rng(seed)
+        )
+    sims = macro_res.irf_resim(
+        repl=repl, steps=PERIODS, rng=np.random.default_rng(seed)
+    )
+    # In each period after the impact, the band minus the response is w times
+    # the smallest and the largest simulated value c if the weight w is
+    # positive, and w times the largest and the smallest c if it is negative
+    # (signif=0.05: the smallest and the largest of the repl values)
+    srt = np.sort(sims[:, 1:], axis=0)
+    low = band.lower[1:] - irf.irfs[1:]
+    upp = band.upper[1:] - irf.irfs[1:]
+    positive = low * srt[-1] - upp * srt[0]
+    negative = low * srt[0] - upp * srt[-1]
+    scale = (np.abs(low) + np.abs(upp)) * np.abs(srt).max(0)
+    assert np.all(np.minimum(np.abs(positive), np.abs(negative)) <= 1e-10 * scale)
+    assert np.all(upp > low)
+    assert_allclose(band.lower[0], irf.irfs[0], rtol=1e-12)
+    assert_allclose(band.upper[0], irf.irfs[0], rtol=1e-12)
+
+
+def _sz1_covariances(res, repl, seed):
+    # The covariance matrices of the simulated responses in periods 1, ...,
+    # periods that err_band_sz1 decomposes, with their eigenvalues in the
+    # order of scipy.linalg.eig
+    sims = res.irf_resim(repl=repl, steps=PERIODS, rng=np.random.default_rng(seed))
+    covs = np.empty((3, 3, PERIODS, PERIODS))
+    eigvals = np.empty((3, 3, PERIODS))
+    for i in range(3):
+        for j in range(3):
+            covs[i, j] = np.cov(sims[:, 1:, i, j], rowvar=False)
+            eigvals[i, j] = np.real(linalg.eig(covs[i, j], left=True, right=False)[0])
+    return covs, eigvals
+
+
+def _assert_sz1_band(band, irfs, covs, lam):
+    # The band (signif=0.05) is the response plus and minus the normal quantile
+    # times sqrt(lam) w, with w the eigenvector of the eigenvalue lam
+    q = stats.norm.ppf(0.975)
+    assert_allclose(band.lower[0], irfs[0], rtol=1e-12)
+    assert_allclose(band.upper[0], irfs[0], rtol=1e-12)
+    assert_allclose(band.lower + band.upper, 2 * irfs, rtol=1e-10)
+    for i in range(3):
+        for j in range(3):
+            d = (band.lower[1:, i, j] - irfs[1:, i, j]) / q
+            # atol: eigenvector entries can be close to zero
+            atol = 1e-8 * lam[i, j] * np.abs(d).max()
+            assert_allclose(d @ d, lam[i, j], rtol=1e-8)
+            assert_allclose(covs[i, j] @ d, lam[i, j] * d, rtol=1e-6, atol=atol)
+
+
+@pytest.mark.parametrize("repl", [2, PERIODS - 1, PERIODS])
+@pytest.mark.parametrize("scale", [1, 1e6])
+def test_err_band_sz1_few_replications(macro_data, repl, scale):
+    # With repl < periods the covariance of the simulated responses has a
+    # repeated zero eigenvalue, whose eigenvectors can be complex (this seed
+    # gives complex ones for repl 2 and 3). The band uses only the eigenvector
+    # of the largest eigenvalue, which is real, and the others were cast to
+    # real numbers with a ComplexWarning. With realgdp scaled by 1e6, rounding
+    # can make the eigenvalues complex as well (this seed, repl 3)
+    data = macro_data.copy()
+    data["realgdp"] *= scale
+    res = VAR(data).fit(maxlags=2)
+    irf = res.irf(PERIODS)
+    seed = 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", np.exceptions.ComplexWarning)
+        band = irf.err_band_sz1(repl=repl, rng=np.random.default_rng(seed))
+    covs, eigvals = _sz1_covariances(res, repl, seed)
+    _assert_sz1_band(band, irf.irfs, covs, eigvals.max(-1))
+
+
+@pytest.mark.parametrize("repl", [2, PERIODS - 1])
+@pytest.mark.parametrize("negative", [False, True])
+def test_err_band_sz1_component_zero_eigenvalue(macro_res, repl, negative):
+    # With repl < periods the covariance of the simulated responses has rank
+    # repl - 1 at most, so its periods - repl + 1 smallest eigenvalues are zero
+    # and their eigenvectors are not determined. The component selects the
+    # largest of them for one response (from the end if negative, which is
+    # deprecated) and the largest eigenvalue for the others
+    seed = 0
+    _, eigvals = _sz1_covariances(macro_res, repl, seed)
+    order = np.argsort(eigvals, axis=-1)
+    comp = order[..., -1].copy()
+    comp[1, 2] = order[1, 2, PERIODS - repl] - (PERIODS if negative else 0)
+    match = re.escape(
+        f"component[1, 2] = {comp[1, 2]} selects one of the {PERIODS - repl + 1} "
+        "zero eigenvalues"
+    )
+    irf = macro_res.irf(PERIODS)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match=match):
+            irf.err_band_sz1(repl=repl, rng=np.random.default_rng(seed), component=comp)
+    assert [w.category for w in record] == ([FutureWarning] if negative else [])
+
+
+@pytest.mark.parametrize("repl", [2, PERIODS - 1])
+def test_err_band_sz1_component_nonzero_eigenvalue(macro_res, repl):
+    # The smallest of the repl - 1 nonzero eigenvalues can be selected, and the
+    # band is that of its eigenvector, which is real
+    seed = 0
+    covs, eigvals = _sz1_covariances(macro_res, repl, seed)
+    comp = np.argsort(eigvals, axis=-1)[..., PERIODS - repl + 1]
+    irf = macro_res.irf(PERIODS)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", np.exceptions.ComplexWarning)
+        band = irf.err_band_sz1(
+            repl=repl, rng=np.random.default_rng(seed), component=comp
+        )
+    lam = np.take_along_axis(eigvals, comp[..., None], axis=-1)[..., 0]
+    _assert_sz1_band(band, irf.irfs, covs, lam)
+
+
+def test_err_band_sz1_component_single_zero_eigenvalue(macro_res):
+    # With repl = periods the covariance of the simulated responses has a
+    # single zero eigenvalue, whose eigenvector is determined (up to its
+    # sign), so selecting it does not raise
+    seed = 0
+    _, eigvals = _sz1_covariances(macro_res, PERIODS, seed)
+    comp = np.argsort(eigvals, axis=-1)[..., 0]
+    irf = macro_res.irf(PERIODS)
+    with warnings.catch_warnings():
+        # sqrt of a zero eigenvalue that rounding made negative
+        warnings.simplefilter("ignore", RuntimeWarning)
+        band = irf.err_band_sz1(
+            repl=PERIODS, rng=np.random.default_rng(seed), component=comp
+        )
+    assert_allclose(band.lower[0], irf.irfs[0], rtol=1e-12)
+    assert_allclose(band.upper[0], irf.irfs[0], rtol=1e-12)
 
 
 def _ax_lines(ax):

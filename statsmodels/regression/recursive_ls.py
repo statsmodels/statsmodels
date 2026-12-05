@@ -189,7 +189,7 @@ class RecursiveLS(MLEModel):
             frames above it, -1 an empty namespace, and a dict maps names to
             values.
 
-            .. versionadded:: 0.15.1
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -225,6 +225,25 @@ class RecursiveLS(MLEModel):
         return res
 
     def filter(self, return_ssm=False, **kwargs):
+        """
+        Apply the Kalman filter to compute the recursive estimates
+
+        Parameters
+        ----------
+        return_ssm : bool, optional
+            If True, return the output of the state space model, a
+            ``FilterResults`` instance, instead of a results object.
+            Default is False.
+        **kwargs
+            Additional keyword arguments passed to ``MLEModel.filter``, and
+            from there to the Kalman filter.
+
+        Returns
+        -------
+        RecursiveLSResults or FilterResults
+            The results of the recursive least squares model, whose ``params``
+            and ``cov_params`` are the estimates from the entire sample.
+        """
         # Get the state space output
         result = super().filter([], transformed=True,
                                 cov_type="none",
@@ -248,6 +267,25 @@ class RecursiveLS(MLEModel):
         return result
 
     def smooth(self, return_ssm=False, **kwargs):
+        """
+        Apply the Kalman filter and smoother to compute the estimates
+
+        Parameters
+        ----------
+        return_ssm : bool, optional
+            If True, return the output of the state space model, a
+            ``SmootherResults`` instance, instead of a results object.
+            Default is False.
+        **kwargs
+            Additional keyword arguments passed to ``MLEModel.smooth``, and
+            from there to the Kalman filter and smoother.
+
+        Returns
+        -------
+        RecursiveLSResults or SmootherResults
+            The results of the recursive least squares model, whose ``params``
+            and ``cov_params`` are the estimates from the entire sample.
+        """
         # Get the state space output
         result = super().smooth([], transformed=True,
                                 cov_type="none",
@@ -318,7 +356,7 @@ _get_prediction_doc.insert_parameters(
             "the end of prediction, forecasted endogenous values will be used",
             "instead.",
             "",
-            ".. versionchanged:: 0.15.1",
+            ".. versionchanged:: 0.16.0",
             "",
             "    A date string is the date at which dynamic prediction begins.",
             "    Its location was used as an offset relative to `start`, so",
@@ -336,7 +374,7 @@ _get_prediction_doc.replace_block(
             "PredictionResults instance containing in-sample predictions /",
             "out-of-sample forecasts and results including confidence intervals.",
             "",
-            ".. versionchanged:: 0.15.1",
+            ".. versionchanged:: 0.16.0",
             "",
             "    With constraints, the predictions are those of the dependent",
             "    variable only. Before, they also held those of the extra",
@@ -358,12 +396,23 @@ class RecursiveLSResults(MLEResults):
     ----------
     model : RecursiveLS instance
         The fitted model instance
+    params : ndarray
+        The regression coefficients estimated from the entire sample.
+    filter_results : KalmanFilter results
+        The output of the Kalman filter or smoother of the model.
+    cov_type : str, optional
+        The covariance estimator. ``RecursiveLS.filter`` and
+        ``RecursiveLS.smooth`` use "custom", with the covariance of the
+        recursive estimates passed through ``cov_kwds``.
+    **kwargs
+        Additional keyword arguments passed to ``MLEResults``, such as
+        ``cov_kwds``.
 
     Attributes
     ----------
-    specification : dictionary
-        Dictionary including all attributes from the recursive least squares
-        model instance.
+    specification : Bunch
+        The number of regressors, ``k_exog``, and of linear constraints,
+        ``k_constraints``, of the model.
 
     See Also
     --------
@@ -411,9 +460,11 @@ class RecursiveLSResults(MLEResults):
             - `filtered_cov`: a time series array with the filtered estimate of
                           the variance/covariance of the component
             - `smoothed`: a time series array with the smoothed estimate of
-                          the component
+                          the component, or None if the results come from
+                          ``RecursiveLS.filter``
             - `smoothed_cov`: a time series array with the smoothed estimate of
-                          the variance/covariance of the component
+                          the variance/covariance of the component, or None
+                          if the results come from ``RecursiveLS.filter``
             - `offset`: an integer giving the offset in the state vector where
                         this component begins
 
@@ -468,18 +519,21 @@ class RecursiveLSResults(MLEResults):
         r"""
         Cumulative sum of standardized recursive residuals statistics
 
-        An array of length `nobs - k_exog` holding the CUSUM statistics.
-        The CUSUM statistic takes the form:
+        An array of length `nobs - d` holding the CUSUM statistics, where
+        `d` is ``max(nobs_diffuse, loglikelihood_burn)``, which is `k_exog`
+        less the number of linear constraints by default. The CUSUM
+        statistic takes the form:
 
         .. math::
 
-            W_t = \frac{1}{\hat \sigma} \sum_{j=k+1}^t w_j
+            W_t = \frac{1}{\hat \sigma} \sum_{j=d+1}^t w_j
 
         where :math:`w_j` is the recursive residual at time :math:`j` and
-        :math:`\hat \sigma` is the estimate of the standard deviation
-        from the full sample.
+        :math:`\hat \sigma` is the sample standard deviation (with `T - d - 1`
+        degrees of freedom) of the recursive residuals :math:`w_{d+1}, \dots,
+        w_T`.
 
-        Excludes the first `k_exog` datapoints.
+        Excludes the first `d` datapoints.
 
         Due to differences in the way :math:`\hat \sigma` is calculated, the
         output of this function differs slightly from the output in the
@@ -509,19 +563,21 @@ class RecursiveLSResults(MLEResults):
         Returns
         -------
         cusum_squares : ndarray
-            An array of length `nobs - k_exog` holding the
-            CUSUM of squares statistics.
+            An array of length `nobs - d` holding the CUSUM of squares
+            statistics, where `d` is ``max(nobs_diffuse, loglikelihood_burn)``,
+            which is `k_exog` less the number of linear constraints by
+            default.
 
         The CUSUM of squares statistic takes the form:
 
         .. math::
 
-            s_t = \left ( \sum_{j=k+1}^t w_j^2 \right ) \Bigg /
-                  \left ( \sum_{j=k+1}^T w_j^2 \right )
+            s_t = \left ( \sum_{j=d+1}^t w_j^2 \right ) \Bigg /
+                  \left ( \sum_{j=d+1}^T w_j^2 \right )
 
         where :math:`w_j` is the recursive residual at time :math:`j`.
 
-        Excludes the first `k_exog` datapoints.
+        Excludes the first `d` datapoints.
 
         Based on the work of:
 
@@ -556,9 +612,18 @@ class RecursiveLSResults(MLEResults):
 
     @cache_readonly
     def centered_tss(self):
-        """Centered total sum of squares"""
-        return np.sum((self.filter_results.endog[0] -
-                       np.mean(self.filter_results.endog))**2)
+        """
+        Centered total sum of squares
+
+        .. versionchanged:: 0.16.0
+
+           With constraints, the mean is that of the dependent variable. It
+           included the constraint values, which are imposed through extra
+           rows of the endog of the state space model, so that the total sum
+           of squares, ``ess`` and ``rsquared`` were wrong.
+        """
+        endog = self.filter_results.endog[0]
+        return np.sum((endog - np.mean(endog)) ** 2)
 
     @cache_readonly
     def uncentered_tss(self):
@@ -583,8 +648,19 @@ class RecursiveLSResults(MLEResults):
 
     @cache_readonly
     def mse_model(self):
-        """Mean squared error of the model"""
-        return self.ess / self.df_model
+        """
+        Mean squared error of the model
+
+        The explained sum of squares divided by the number of regression
+        coefficients less the number of constraints, not counting the
+        constant, as in OLS.
+
+        .. versionchanged:: 0.16.0
+
+           The constant is not counted for a model that has one. The
+           divisor was ``df_model``, which counts it.
+        """
+        return self.ess / (self.df_model - self.k_constant)
 
     @cache_readonly
     def mse_resid(self):
@@ -593,9 +669,20 @@ class RecursiveLSResults(MLEResults):
 
     @cache_readonly
     def mse_total(self):
-        """Total mean squared error"""
+        """
+        Total mean squared error
+
+        The centered total sum of squares divided by ``df_resid + df_model -
+        1`` for a model with a constant, and the uncentered one divided by
+        ``df_resid + df_model`` otherwise, as in OLS.
+
+        .. versionchanged:: 0.16.0
+
+           For a model with a constant, the divisor is ``df_resid + df_model
+           - 1``. It was ``df_resid + df_model``.
+        """
         if self.k_constant:
-            return self.centered_tss / (self.df_resid + self.df_model)
+            return self.centered_tss / (self.df_resid + self.df_model - 1)
         else:
             return self.uncentered_tss / (self.df_resid + self.df_model)
 
@@ -691,14 +778,14 @@ class RecursiveLSResults(MLEResults):
             be plotted. Can also be an iterable of integers or strings. Default
             is the first variable.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A list is no longer modified: names in it were replaced by
                their positions. A tuple that holds a name, and an iterable
                without a length such as a generator, work; they raised a
                TypeError.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A 0-d integer array selects a variable, as the integer it
                holds does. A bool raises a TypeError.
@@ -835,7 +922,7 @@ class RecursiveLSResults(MLEResults):
         elif alpha == 0.05:
             scalar = 0.948
         elif alpha == 0.10:
-            scalar = 0.950
+            scalar = 0.850
         else:
             raise ValueError("Invalid significance level.")
 
@@ -857,8 +944,14 @@ class RecursiveLSResults(MLEResults):
 
         Parameters
         ----------
-        alpha : float, optional
-            The plotted significance bounds are alpha %.
+        alpha : {0.01, 0.05, 0.1}, optional
+            The significance level of the plotted bounds. Default is 0.05.
+
+            .. versionchanged:: 0.16.0
+
+               The bounds for 0.1 use the critical value 0.850 of Brown et
+               al. (1975). They used 0.950, which is close to the value for
+               0.05, so they were too wide.
         legend_loc : str, optional
             The location of the legend in the plot. Default is upper left.
         fig : Figure, optional
@@ -872,7 +965,11 @@ class RecursiveLSResults(MLEResults):
         Notes
         -----
         Evidence of parameter instability may be found if the CUSUM statistic
-        moves out of the significance bounds.
+        moves out of the significance bounds. The bounds are the lines through
+        :math:`(d, \pm a \sqrt{T - d})` and :math:`(T, \pm 3 a \sqrt{T - d})`
+        where :math:`d` is the number of observations excluded from the
+        statistic and :math:`a` is 1.143, 0.948 and 0.850 for alpha 0.01, 0.05
+        and 0.1.
 
         References
         ----------
@@ -1024,6 +1121,15 @@ class RecursiveLSResults(MLEResults):
 
 
 class RecursiveLSResultsWrapper(MLEResultsWrapper):
+    """
+    Wrapper that attaches pandas labels to the output of RecursiveLSResults
+
+    Parameters
+    ----------
+    results : RecursiveLSResults
+        The results instance to wrap.
+    """
+
     _attrs = {}
     _wrap_attrs = wrap.union_dicts(MLEResultsWrapper._wrap_attrs,
                                    _attrs)

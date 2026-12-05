@@ -258,7 +258,7 @@ class KernelRegressionTestBase:
 
 class TestKernelReg(KernelRegressionTestBase):
     def test_ordered_lc_cvls(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             model = nparam.KernelReg(
                 endog=[self.Italy_gdp],
                 exog=[self.Italy_year],
@@ -287,7 +287,7 @@ class TestKernelReg(KernelRegressionTestBase):
         npt.assert_allclose(sm_R2, R_R2, atol=1e-2)
 
     def test_continuousdata_lc_cvls(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             # cv_ls can visit bandwidths where the kernel weights underflow to 0
             with warns_or_none(RuntimeWarning, match="invalid value encountered in"):
                 model = nparam.KernelReg(
@@ -314,7 +314,7 @@ class TestKernelReg(KernelRegressionTestBase):
         npt.assert_allclose(sm_R2, R_R2, atol=1e-2)
 
     def test_continuousdata_ll_cvls(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             model = nparam.KernelReg(
                 endog=[self.y],
                 exog=[self.c1, self.c2],
@@ -350,7 +350,7 @@ class TestKernelReg(KernelRegressionTestBase):
         b3 = 2.3
         Y = b0 + b1 * C1 + b2 * C2 + b3 * C3 + noise
         bw_cv_ls = np.array([0.96075, 0.5682, 0.29835])
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             model = nparam.KernelReg(
                 endog=[Y], exog=[C1, C2, C3], reg_type="ll", var_type="ccc", bw=bw_cv_ls
             )
@@ -371,7 +371,7 @@ class TestKernelReg(KernelRegressionTestBase):
         b3 = 2.3
         Y = b0 + b1 * C1 + b2 * C2 + b3 * ovals + noise
         bw_cv_ls = np.array([1.04726, 1.67485, 0.39852])
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             model = nparam.KernelReg(
                 endog=[Y],
                 exog=[C1, C2, ovals],
@@ -399,7 +399,7 @@ class TestKernelReg(KernelRegressionTestBase):
         b1 = 1.2
         b3 = 2.3
         Y = b0 + b1 * C1 * C2 + b3 * C3 + noise
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             model = nparam.KernelReg(
                 endog=[Y], exog=[C1, C2, C3], reg_type="ll", var_type="ccc", bw="cv_ls"
             )
@@ -437,7 +437,7 @@ class TestKernelReg(KernelRegressionTestBase):
             defaults=nparam.EstimatorSettings(efficient=True, n_sub=100, n_jobs=2),
             rng=20260111,
         )
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             model = nparam.KernelReg(
                 endog=[Y], exog=[C1], reg_type="ll", var_type="c", bw="cv_ls"
             )
@@ -452,7 +452,7 @@ class TestKernelReg(KernelRegressionTestBase):
         noise = rs.normal(size=(nobs,))
         Y = 0.3 + 1.2 * C1 - 0.9 * C2 + noise
         Y[Y > 0] = 0  # censor the data
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             model = nparam.KernelCensoredReg(
                 endog=[Y],
                 exog=[C1, C2],
@@ -479,7 +479,7 @@ class TestKernelReg(KernelRegressionTestBase):
         # data <- read.csv('RegData.csv', header=FALSE)
         # bw <- npregbw(formula=data$V1 ~ data$V2 + data$V3,
         #                bwmethod='cv.aic', regtype='lc')
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             model = nparam.KernelReg(
                 endog=[Y], exog=[C1, C2], reg_type="lc", var_type="cc", bw="aic"
             )
@@ -531,7 +531,7 @@ class TestKernelReg(KernelRegressionTestBase):
         bw = [11108137.1087194, 1333821.85150218]
         rng = 1234561
         np.random.seed(1234561)
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             model_0 = nparam.KernelReg(
                 endog=[Y], exog=[C1, C3], reg_type="ll", var_type="cc", bw=bw
             )
@@ -546,7 +546,7 @@ class TestKernelReg(KernelRegressionTestBase):
 
         nboot = 45  # Number of bootstrap samples
         # Test no longer the same since singleton random state has been removed
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             sig_var12_0 = model_0.sig_test([0, 1], nboot=nboot)  # H0: b1 = 0 and b2 = 0
 
         sig_var12_1 = model_1.sig_test([0, 1], nboot=nboot)  # H0: b1 = 0 and b2 = 0
@@ -665,7 +665,7 @@ class TestKernelReg(KernelRegressionTestBase):
         npt.assert_equal(sig_var2 == "Not Significant", True)
 
     def test_user_specified_kernel(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             model = nparam.KernelReg(
                 endog=[self.y],
                 exog=[self.c1, self.c2],
@@ -695,7 +695,7 @@ class TestKernelReg(KernelRegressionTestBase):
         npt.assert_allclose(sm_R2, res_R2, atol=1e-2)
 
     def test_censored_user_specified_kernel(self):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             model = nparam.KernelCensoredReg(
                 endog=[self.y],
                 exog=[self.c1, self.c2],
@@ -725,7 +725,7 @@ class TestKernelReg(KernelRegressionTestBase):
     def test_efficient_user_specificed_bw(self):
 
         bw_user = [0.23, 434697.22]
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             model = nparam.KernelReg(
                 endog=[self.y],
                 exog=[self.c1, self.c2],
@@ -747,7 +747,7 @@ class TestKernelReg(KernelRegressionTestBase):
         Y[Y > 0] = 0  # censor the data
 
         bw_user = [0.23, 434697.22]
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             model = nparam.KernelCensoredReg(
                 endog=[Y],
                 exog=[C1, C2],
@@ -766,7 +766,7 @@ def test_invalid_bw():
     x = np.arange(400)
     y = x**2
     with pytest.raises(ValueError):
-        with pytest.warns(FutureWarning, match="After 0.17"):
+        with pytest.warns(FutureWarning, match="After 0.18"):
             nparam.KernelReg(x, y, "c", bw=[12.5, 1.0])
 
 
@@ -860,7 +860,7 @@ def test_aic_hurvich_matches_hand_computed_trace():
     # aic_hurvich internally builds a fresh KernelReg without forwarding
     # `rng`, which triggers the same singleton-RandomState deprecation
     # warning as passing bw="aic" (see test_continuous_lc_aic above).
-    with pytest.warns(FutureWarning, match="After 0.17"):
+    with pytest.warns(FutureWarning, match="After 0.18"):
         aic = model.aic_hurvich(model.bw)
 
     # ground truth for the fitted values / residual variance: the model's

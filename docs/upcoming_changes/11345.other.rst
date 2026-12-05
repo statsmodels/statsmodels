@@ -1,0 +1,3 @@
+- ``statsmodels.tools.tools.clean0`` keeps columns whose values
+  are tiny but not zero (their squares underflowed to zero) and
+  returns shape ``(nobs, 0)`` for a matrix of zeros. :pr:`11345`

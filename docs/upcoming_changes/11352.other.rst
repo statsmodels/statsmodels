@@ -1,0 +1,6 @@
+- ``statsmodels.tools.linalg.matrix_sqrt`` warns with a
+  ``SingularMatrixWarning`` when the matrix has negative
+  eigenvalues, as documented. The warning could never be issued,
+  and the result was silently a square root of the absolute value
+  of the matrix. A non-square matrix raises ``LinAlgError``.
+  :pr:`11352`

@@ -12,10 +12,17 @@ class PytestTester:
 
         Parameters
         ----------
-        package_path : str, optional
-            Path used to locate the test suite to run. If None, the
-            path is inferred from the ``__file__`` of the module that
-            instantiated this class.
+        package_path : str or os.PathLike, optional
+            Path of a file in the package, usually its ``__init__.py``.
+            The tests in the directory that contains this file are run.
+            If None, the ``__file__`` of the module that instantiated this
+            class is used.
+
+        Raises
+        ------
+        ValueError
+            If `package_path` is None and the module that instantiated this
+            class has no ``__file__``.
         """
         f = sys._getframe(1)
         if package_path is None:
@@ -41,7 +48,8 @@ class PytestTester:
         Returns
         -------
         bool
-            True if all tests passed.
+            True if the exit status of pytest is 0, that is, if all tests
+            passed. Nothing is returned if `exit` is True.
         """
         import pytest
 

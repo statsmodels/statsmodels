@@ -84,7 +84,7 @@ def _warn_invalid_fft_mode(mode):
     warnings.warn(
         f"mode must be 'full', 'same' or 'valid', but is {mode!r}. An "
         "invalid mode returns None, but this is deprecated and will raise a "
-        "ValueError in statsmodels 0.17.0.",
+        "ValueError in statsmodels 0.18.0.",
         FutureWarning,
         stacklevel=3,
     )
@@ -100,7 +100,7 @@ def fftconvolveinv(in1, in2, mode="full"):
     in1 : array_like
         First input array.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``in1`` and ``in2`` are converted with ``array_like``, keeping
            their dtype, so a list, tuple, Series or DataFrame works where it
@@ -110,10 +110,10 @@ def fftconvolveinv(in1, in2, mode="full"):
     mode : str, optional
         Convolution mode, one of 'full', 'same', or 'valid'.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            Any other mode returns None, which is deprecated and will raise a
-           ValueError in statsmodels 0.17.0.
+           ValueError in statsmodels 0.18.0.
 
     Returns
     -------
@@ -124,7 +124,7 @@ def fftconvolveinv(in1, in2, mode="full"):
     -----
     FutureWarning
         If ``mode`` is not 'full', 'same' or 'valid'. None is returned, but
-        this is deprecated and will raise a ValueError in statsmodels 0.17.0.
+        this is deprecated and will raise a ValueError in statsmodels 0.18.0.
 
     Notes
     -----
@@ -182,7 +182,7 @@ def fftconvolve3(in1, in2=None, in3=None, mode="full"):
     in1 : array_like
         First input array.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``in1``, ``in2`` and ``in3`` are converted with ``array_like``,
            keeping their dtype, so a list, tuple, Series or DataFrame works
@@ -193,17 +193,17 @@ def fftconvolve3(in1, in2=None, in3=None, mode="full"):
         Third input array, used as the inverse filter. At least one of `in2`
         and `in3` must be given.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``in3`` without ``in2`` filters ``in1`` with the inverse of
            ``in3``, where it raised an AttributeError.
     mode : str, optional
         Convolution mode, one of 'full', 'same', or 'valid'.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            Any other mode returns None, which is deprecated and will raise a
-           ValueError in statsmodels 0.17.0.
+           ValueError in statsmodels 0.18.0.
 
     Returns
     -------
@@ -214,7 +214,7 @@ def fftconvolve3(in1, in2=None, in3=None, mode="full"):
     -----
     FutureWarning
         If ``mode`` is not 'full', 'same' or 'valid'. None is returned, but
-        this is deprecated and will raise a ValueError in statsmodels 0.17.0.
+        this is deprecated and will raise a ValueError in statsmodels 0.18.0.
 
     Notes
     -----
@@ -297,7 +297,7 @@ def recursive_filter(x, ar_coeff, init=None):
         the n observations. An array with shape (1, ..., 1) is a single
         observation.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            An (n, 1) column is now filtered along its rows, the same as 1-D
            input. Previously no recursion was applied, so the column was
@@ -306,13 +306,13 @@ def recursive_filter(x, ar_coeff, init=None):
            input with more than one column or more than two dimensions now
            raises a ValueError.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            A row, an array with shape (1, n) or (1, ..., 1, n) with n > 1, is
            filtered along its last axis, as a 1-D series of n observations,
            and returned with the shape of ``x``. ``x`` must have the correct
            shape, 1-D or an (n, 1) column, so a row now warns and will raise
-           a ValueError in statsmodels 0.17.0. Pass the row as a 1-D array
+           a ValueError in statsmodels 0.18.0. Pass the row as a 1-D array
            instead.
     ar_coeff : array_like
         AR coefficients in reverse time order. See Notes for details.
@@ -320,7 +320,7 @@ def recursive_filter(x, ar_coeff, init=None):
         Initial values of the time-series prior to the first value of y.
         The default is zero.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``ar_coeff`` and ``init`` can be (n_coeff, 1) columns, which
            raised a ValueError from NumPy or SciPy. Other 2-d input raises a
@@ -357,8 +357,8 @@ def recursive_filter(x, ar_coeff, init=None):
 
     where n_coeff = len(ar_coeff). The values before the first observation
     are ``init`` in reverse time order, ``y[-1] = init[0]``, ...,
-    ``y[-n_coeff] = init[n_coeff - 1]``, or zero if ``init`` is None. This is
-    the recursive filter of ``stats::filter`` in R. For example, with
+    ``y[-n_coeff] = init[n_coeff - 1]``, or zero if ``init`` is None. For
+    example, with
     ``ar_coeff=[0.5, 0.25]``, ``init=[1, 2]`` and ``x`` zero, y starts
     ``1, 0.75, 0.625``.
     """
@@ -378,7 +378,7 @@ def recursive_filter(x, ar_coeff, init=None):
                 f"x must be 1-D or an (n, 1) column, but has shape {shape}. "
                 "A row with shape (1, n) or (1, ..., 1, n) is filtered as a "
                 "1-D series of n observations, but this is deprecated and "
-                "will raise a ValueError in statsmodels 0.17.0. Pass the row "
+                "will raise a ValueError in statsmodels 0.18.0. Pass the row "
                 "as a 1-D array instead.",
                 FutureWarning,
                 stacklevel=2,
@@ -422,7 +422,7 @@ def convolution_filter(x, filt, nsides=2):
         same number of dimensions as x though if 1d and ``x`` is 2d will be
         coerced to 2d.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A filt with one row and one column per column of ``x``, shape
            (1, nvars), filters each column of ``x`` with its own coefficient,
@@ -432,19 +432,19 @@ def convolution_filter(x, filt, nsides=2):
            more than one row, and more than one but fewer columns than
            ``x``, raises a ValueError instead of an IndexError.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            A filt with more than one column, but not one column per column of
            ``x``, warns and returns the same result as before: the first
            nvars columns of filt if it has more than one row, and a
            convolution across the columns of ``x`` if it has one row. This
-           will raise a ValueError in statsmodels 0.17.0.
+           will raise a ValueError in statsmodels 0.18.0.
     nsides : int, optional
         If 2, a centered moving average is computed using the filter
         coefficients. If 1, the filter coefficients are for past values only.
         Both methods use scipy.signal.convolve.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            nsides=1 works with a 2d filter, and with 2d x and a filter of
            length one, where it raised a ValueError.
@@ -474,12 +474,10 @@ def convolution_filter(x, filt, nsides=2):
         or has one row and fewer columns than ``x`` (or ``x`` has one row).
         The result does not filter each column of ``x`` with its own column
         of filt. This is deprecated and will raise a ValueError in
-        statsmodels 0.17.0.
+        statsmodels 0.18.0.
 
     Notes
     -----
-    The filters are the convolution filters of ``stats::filter`` in R.
-
     If nsides == 1, x is filtered with its current and past values ::
 
         y[n] = filt[0]*x[n] + filt[1]*x[n-1] + ...
@@ -539,7 +537,7 @@ def convolution_filter(x, filt, nsides=2):
         warnings.warn(
             f"{msg}. The result does not filter each column of x with its "
             "own column of filt. This is deprecated and will raise a "
-            "ValueError in statsmodels 0.17.0.",
+            "ValueError in statsmodels 0.18.0.",
             FutureWarning,
             stacklevel=2,
         )
@@ -578,7 +576,7 @@ def miso_lfilter(ar, ma, x, useic=False):
         The input data series, time in rows, variables in columns. A 1-d
         ``x`` is a single variable.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            ``x``, ``ar`` and ``ma`` are converted with ``array_like``, so a
            list or tuple ``x``, a column ``ar`` and a 1-d ``x`` or ``ma``
@@ -592,7 +590,7 @@ def miso_lfilter(ar, ma, x, useic=False):
         ``y[-1]``), of length ``ar.shape[0] - 1``. Use the default, False,
         for zero initial conditions.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Without AR lags, ``ar = [1.0]``, there are no initial conditions,
            and a non-zero ``useic`` is ignored, as values beyond
@@ -601,12 +599,12 @@ def miso_lfilter(ar, ma, x, useic=False):
            further lags, where it raised an IndexError for one AR lag (and
            a ValueError for any number of lags with scipy 1.16 or later).
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            ``useic=True`` is not a set of initial values. With two or more
            AR lags it is used as ``y[-1] = 1``, with zero for the further
            lags, as before, but this is deprecated and will raise a
-           ValueError in statsmodels 0.17.0. With no or one AR lag, where it
+           ValueError in statsmodels 0.18.0. With no or one AR lag, where it
            raised an error from scipy, it raises a ValueError.
 
     Returns
@@ -629,11 +627,11 @@ def miso_lfilter(ar, ma, x, useic=False):
         If ``ma`` and ``x`` are 2-d and ``ma`` does not have one column per
         column of ``x``. The result does not filter each column of ``x`` with
         its own column of ``ma``. This is deprecated and will raise a
-        ValueError in statsmodels 0.17.0.
+        ValueError in statsmodels 0.18.0.
     FutureWarning
         If ``useic`` is True and ``ar`` has two or more AR lags. True is used
         as ``y[-1] = 1``, with zero for the further lags. This is deprecated
-        and will raise a ValueError in statsmodels 0.17.0.
+        and will raise a ValueError in statsmodels 0.18.0.
 
     Notes
     -----
@@ -666,7 +664,7 @@ def miso_lfilter(ar, ma, x, useic=False):
         warnings.warn(
             f"{msg}. The result does not filter each column of x with its "
             "own column of ma. This is deprecated and will raise a "
-            "ValueError in statsmodels 0.17.0.",
+            "ValueError in statsmodels 0.18.0.",
             FutureWarning,
             stacklevel=2,
         )
@@ -681,7 +679,7 @@ def miso_lfilter(ar, ma, x, useic=False):
         warnings.warn(
             f"{msg}. True is used as y[-1] = 1, with zero for the further "
             "lags. This is deprecated and will raise a ValueError in "
-            "statsmodels 0.17.0.",
+            "statsmodels 0.18.0.",
             FutureWarning,
             stacklevel=2,
         )

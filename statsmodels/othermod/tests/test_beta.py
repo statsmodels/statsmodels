@@ -124,7 +124,7 @@ class TestBetaModel:
                         expected_methylation_precision["Estimate"],
                         atol=1e-5, rtol=1e-10)
         #     expected_methylation_precision['Estimate']
-        # yield check_same, links.logit()(rslt.params[-2:]),
+        # yield check_same, links.Logit()(rslt.params[-2:]),
         #     expected_methylation_precision['Estimate'], 1e-3, "estimate"
         # yield check_same, rslt.tvalues[-2:],
         #     expected_methylation_precision['zvalue'], 0.1, "z-score"

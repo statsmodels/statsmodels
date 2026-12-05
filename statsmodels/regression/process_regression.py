@@ -131,6 +131,10 @@ class GaussianCovariance(ProcessCovariance):
     """
 
     def get_cov(self, time, sc, sm):
+        # ufunc.outer does not take pandas objects
+        time = np.asarray(time, dtype=float)
+        sc = np.asarray(sc, dtype=float)
+        sm = np.asarray(sm, dtype=float)
 
         da = np.subtract.outer(time, time)
         ds = np.add.outer(sm, sm) / 2
@@ -143,6 +147,9 @@ class GaussianCovariance(ProcessCovariance):
         return cm
 
     def jac(self, time, sc, sm):
+        # Positional indexing and powers below need arrays
+        time = np.asarray(time, dtype=float)
+        sm = np.asarray(sm, dtype=float)
 
         da = np.subtract.outer(time, time)
         ds = np.add.outer(sm, sm) / 2
@@ -209,6 +216,8 @@ def _check_args(endog, exog, exog_scale, exog_smooth, exog_noise, time, groups):
 
 def _null_rows(x):
     # True for the rows of x that have a missing value
+    if not hasattr(x, "dtype"):
+        x = np.asarray(x, dtype=object)
     mask = pd.isna(np.asarray(x))
     if mask.ndim > 1:
         mask = mask.reshape(mask.shape[0], -1).any(axis=1)
@@ -344,6 +353,18 @@ class ProcessMLE(base.LikelihoodModel):
         The group values.
     cov : ProcessCovariance instance, optional
         Defaults to GaussianCovariance.
+    missing : {"none", "drop", "raise"}, optional
+        Available options are ``"none"``, ``"drop"``, and ``"raise"``. If
+        ``"none"``, no NaN checking is done. If ``"drop"``, any
+        observations with missing values in `endog`, `exog`, `exog_scale`,
+        `exog_smooth`, `exog_noise`, `time`, or `groups` are dropped. If
+        ``"raise"``, an error is raised. Default is ``"none"``.
+
+        .. versionchanged:: 0.16.0
+
+           Rows with missing values in any of the model's arrays are
+           dropped together; previously an error was raised whenever a
+           value was missing.
     **kwargs
         Additional keyword arguments passed to the model constructor.
 
@@ -363,6 +384,7 @@ class ProcessMLE(base.LikelihoodModel):
     ):
 
         missing = kwargs.get("missing", "none")
+        # Model.from_formula sets missing_idx for rows already dropped from endog/exog
         missing_idx = kwargs.pop("missing_idx", None)
         extra = {
             "exog_scale": exog_scale,
@@ -456,6 +478,15 @@ class ProcessMLE(base.LikelihoodModel):
         if self._has_noise:
             self.k_noise = self.exog_noise.shape[1]
 
+        # All parameters are estimated: mean, scaling, smoothness and noise.
+        # Set here, since the results class would otherwise derive df_resid
+        # from df_model without subtracting the constant and warn
+        k_params = self.k_exog + self.k_scale + self.k_smooth
+        if self._has_noise:
+            k_params += self.k_noise
+        self.df_model = float(k_params - self.k_constant)
+        self.df_resid = float(self.endog.shape[0] - k_params)
+
     def _split_param_names(self):
         xnames = self.data.param_names
         q = 0
@@ -466,7 +497,7 @@ class ProcessMLE(base.LikelihoodModel):
         smooth_names = xnames[q : q + self.k_smooth]
 
         if self._has_noise:
-            q += self.k_noise
+            q += self.k_smooth
             noise_names = xnames[q : q + self.k_noise]
         else:
             noise_names = []
@@ -523,7 +554,7 @@ class ProcessMLE(base.LikelihoodModel):
             The covariance model of the process. Defaults to
             GaussianCovariance.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                It is used. Before, it was ignored and GaussianCovariance
                was always used.
@@ -534,16 +565,19 @@ class ProcessMLE(base.LikelihoodModel):
             namespace k stack frames above it, -1 an empty namespace, and a
             dict maps names to values.
 
-            .. versionadded:: 0.15.1
+            .. versionadded:: 0.16.0
 
                It was ignored, and only variables in `data` were found.
         **kwargs
-            Other keyword arguments, for example `hasconst`, are passed to
-            the model.
+            Other keyword arguments, for example `hasconst` and `missing`,
+            are passed to the model. By default, ``from_formula`` uses
+            ``missing="drop"``.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
-               They were ignored.
+               They were ignored. ``missing`` now handles missing values
+               across all formulas, `time`, and `groups` instead of raising
+               an error.
 
         Returns
         -------
@@ -552,7 +586,7 @@ class ProcessMLE(base.LikelihoodModel):
 
         Notes
         -----
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The arguments after `drop_cols` are keyword-only and part of the
            signature. A missing required argument raises a TypeError
@@ -825,7 +859,20 @@ class ProcessMLE(base.LikelihoodModel):
         return score
 
     def hessian(self, params):
+        """
+        Calculate the Hessian matrix of the log-likelihood
 
+        Parameters
+        ----------
+        params : array_like
+            The packed parameters for the model.
+
+        Returns
+        -------
+        ndarray
+            The Hessian matrix at the given parameter point, the numerical
+            (forward difference) derivative of `score`.
+        """
         hess = approx_fprime(params, self.score)
         return hess
 
@@ -837,12 +884,18 @@ class ProcessMLE(base.LikelihoodModel):
         ----------
         start_params : array_like, optional
             Optional starting values.
-        method : str or list[str], optional
-            Method or sequence of methods for scipy optimize.
+        method : str or list of str, optional
+            Method or sequence of methods for scipy optimize. Each method
+            starts from the estimates of the previous one. The default is
+            ``["powell", "bfgs"]``.
         maxiter : int or array_like, optional
-            The maximum number of iterations in the optimization.
+            The maximum number of iterations in the optimization. A sequence
+            gives the maximum for each method in `method`, in turn.
         **kwargs
-            Additional keyword arguments passed to the optimizer.
+            The keywords ``verbose`` (bool, print the log-likelihood and the
+            norm of the score at each evaluation) and ``minim_opts`` (dict,
+            the `options` of :func:`scipy.optimize.minimize`) are used. Other
+            keyword arguments are ignored.
 
         Returns
         -------
@@ -854,7 +907,8 @@ class ProcessMLE(base.LikelihoodModel):
 
         minim_opts = {}
         if "minim_opts" in kwargs:
-            minim_opts = kwargs["minim_opts"]
+            # A copy: maxiter is added below
+            minim_opts = dict(kwargs["minim_opts"])
 
         if start_params is None:
             start_params = self._get_start()
@@ -866,7 +920,7 @@ class ProcessMLE(base.LikelihoodModel):
 
         for j, meth in enumerate(method):
 
-            if meth != "powell":
+            if meth.lower() not in ("powell", "nelder-mead", "cobyla", "cobyqa"):
 
                 def jac(x):
                     return -self.score(x)
@@ -890,7 +944,7 @@ class ProcessMLE(base.LikelihoodModel):
 
             if not f.success:
                 msg = "Fitting did not converge"
-                if jac is not None:
+                if getattr(f, "jac", None) is not None:
                     msg += f", |gradient|={np.sqrt(np.sum(f.jac**2)):.6f}"
                 if j < len(method) - 1:
                     msg += f", trying {method[j + 1]} next..."
@@ -1158,7 +1212,7 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         yname : str, optional
             Not used, retained for compatibility with other summary
             methods.
-        xname : list[str], optional
+        xname : list of str, optional
             Not used, retained for compatibility with other summary
             methods.
         title : str, optional

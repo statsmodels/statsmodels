@@ -6,7 +6,7 @@ references anywhere else in the repository. These tests independently
 verify its stationarity/invertibility checks against textbook AR/MA root
 conditions rather than merely asserting the methods run.
 
-_Var is deprecated and will be removed after statsmodels 0.16. Until then
+_Var is deprecated and will be removed after statsmodels 0.17. Until then
 it is checked against statsmodels.tsa.api.VAR without a trend.
 
 varfilter is checked against explicit loops over its documented formula.
@@ -20,7 +20,13 @@ import pandas as pd
 import pytest
 
 from statsmodels.tsa.api import VAR
-from statsmodels.tsa.varma_process import VarmaPoly, _Var, varfilter
+from statsmodels.tsa.varma_process import (
+    VarmaPoly,
+    _Var,
+    padone,
+    trimone,
+    varfilter,
+)
 
 VAR_DEPRECATED = "_Var is deprecated"
 
@@ -407,3 +413,16 @@ def test_var_covmat(var_data, nlags):
     cov = np.asarray(res.cov_params())
     for eq in range(nvars):
         assert_allclose(v.paramcov[:, :, eq], cov[eq::nvars, eq::nvars], rtol=1e-8)
+
+
+@pytest.mark.parametrize("fillvalue", [0.0, np.nan])
+@pytest.mark.parametrize("axis", [0, 1, -1, -2])
+def test_padone_trimone_axis(axis, fillvalue):
+    # Both used to raise a TypeError for every input (float slice bounds)
+    x = np.arange(6.0).reshape(2, 3)
+    pad_width = [(0, 0), (0, 0)]
+    pad_width[axis] = (1, 3)
+    expected = np.pad(x, pad_width, constant_values=fillvalue)
+    padded = padone(x, 1, 3, axis=axis, fillvalue=fillvalue)
+    assert_array_equal(padded, expected)
+    assert_array_equal(trimone(padded, 1, 3, axis=axis), x)

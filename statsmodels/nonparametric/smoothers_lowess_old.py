@@ -101,7 +101,7 @@ def lowess(endog, exog, frac=2.0 / 3, it=3):
         "it has had no test coverage and has been superseded by the "
         "actively maintained statsmodels.nonparametric.lowess (used in "
         "this very function's own docstring examples). It will be "
-        "removed after statsmodels 0.16 is released. If you rely on this "
+        "removed after statsmodels 0.17 is released. If you rely on this "
         "function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,

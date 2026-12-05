@@ -154,6 +154,30 @@ class NonNestedTestResult(NamedTuple):
     res_store: ResultsStore | None
 
 
+def _check_same_whitening(results_x, results_z):
+    # the Cox test combines the whitened data of the two models, which needs
+    # both models to whiten the data in the same way
+    model_x = results_x.model
+    model_z = results_z.model
+    data = np.column_stack((model_x.endog, model_x.exog, model_z.exog))
+    whitened_x = np.asarray(model_x.whiten(data))
+    whitened_z = np.asarray(model_z.whiten(data))
+    # the same weights, sigma or rho give the same whitened data up to
+    # rounding; atol relative to the largest value, so that elements close to
+    # zero do not fail the comparison because of rounding
+    if whitened_x.shape != whitened_z.shape or not np.allclose(
+        whitened_x, whitened_z, rtol=1e-10, atol=1e-10 * np.abs(whitened_z).max()
+    ):
+        raise ValueError(
+            "the two models must whiten the data in the same way, for "
+            "example WLS models with the same weights, GLS models with the "
+            "same sigma or GLSAR models with the same rho. GLSAR results of "
+            "iterative_fit estimate rho for each model; fit the second model "
+            "with the rho of the first, for example "
+            "GLSAR(y, exog_z, rho=res_x.model.rho).fit()"
+        )
+
+
 def compare_cox(
     results_x, results_z, store=False, *, result_object: bool | None = None
 ):
@@ -177,7 +201,7 @@ def compare_cox(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a
             ``NonNestedTestResult``. Set ``result_object=True`` to opt in
             now, or ``result_object=False`` to silence the warning and
@@ -201,6 +225,14 @@ def compare_cox(
     res_store : ResultsStore, optional
         Intermediate results. Returned if store is True.
 
+    Raises
+    ------
+    TypeError
+        If a result does not come from a linear regression model.
+    ValueError
+        If the models are nested, have different ``endog`` or numbers of
+        observations, or whiten the data in different ways.
+
     Notes
     -----
     Tests of non-nested hypothesis might not provide unambiguous answers.
@@ -211,6 +243,24 @@ def compare_cox(
 
     Matches results for Example 8.3 in Greene
 
+    The test uses the whitened data of the models, ``wendog`` and ``wexog``.
+    For ``OLS`` results these are ``endog`` and ``exog``. For ``WLS``, ``GLS``
+    and ``GLSAR`` results it is the Cox test of the transformed models, whose
+    sums of squared residuals are the ``ssr`` of the results. Both models must
+    whiten the data in the same way, for example ``WLS`` models with the same
+    weights, ``GLS`` models with the same ``sigma`` or ``GLSAR`` models with
+    the same ``rho``. ``GLSAR`` results of ``iterative_fit`` estimate ``rho``
+    for each model, so fit the second model with the ``rho`` of the first, for
+    example ``GLSAR(y, exog_z, rho=res_x.model.rho).fit()``.
+
+    .. versionchanged:: 0.16.0
+
+        The auxiliary regressions used the data before whitening, although
+        the sums of squared residuals of ``WLS``, ``GLS`` and ``GLSAR``
+        results are those of the whitened data. The statistic and the p-value
+        change for these results, and models that whiten the data in
+        different ways raise a ``ValueError``. ``OLS`` results are unchanged.
+
     References
     ----------
     .. [1] Greene, W. H. Econometric Analysis. New Jersey. Prentice Hall;
@@ -219,12 +269,15 @@ def compare_cox(
     result_object = bool_like(result_object, "result_object", optional=True)
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="Cox comparison"))
-    x = results_x.model.exog
-    z = results_z.model.exog
-    nobs = results_x.model.endog.shape[0]
+    _check_same_whitening(results_x, results_z)
+    # the auxiliary regressions use the whitened data, as the sums of squared
+    # residuals of the results do; for OLS these are the data of the model
+    x = results_x.model.wexog
+    z = results_z.model.wexog
+    nobs = results_x.model.wendog.shape[0]
     sigma2_x = results_x.ssr / nobs
     sigma2_z = results_z.ssr / nobs
-    yhat_x = results_x.fittedvalues
+    yhat_x = results_x.model.whiten(results_x.fittedvalues)
     res_dx = OLS(yhat_x, z).fit()
     err_zx = res_dx.resid
     res_xzx = OLS(err_zx, x).fit()
@@ -251,7 +304,7 @@ def compare_cox(
     if result_object is None and not store:
         warnings.warn(
             "compare_cox currently returns a plain tuple whose length "
-            "depends on the store argument. In release 0.16 or after "
+            "depends on the store argument. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning a NonNestedTestResult NamedTuple. "
             "Set result_object=True to switch now, or "
@@ -286,7 +339,7 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a
             ``NonNestedTestResult``. Set ``result_object=True`` to opt in
             now, or ``result_object=False`` to silence the warning and
@@ -314,6 +367,11 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
     -----
     From description in Greene, section 8.3.3. Matches results for Example
     8.3, Greene.
+
+    The auxiliary regression is an unweighted ``OLS`` regression of ``endog``
+    on the fitted values of ``results_x`` and the ``exog`` of ``results_z``.
+    The weights of ``WLS``, ``GLS`` and ``GLSAR`` results enter the test only
+    through the fitted values.
 
     Tests of non-nested hypothesis might not provide unambiguous answers.
     The test should be performed in both directions and it is possible
@@ -346,7 +404,7 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
     if result_object is None and not store:
         warnings.warn(
             "compare_j currently returns a plain tuple whose length "
-            "depends on the store argument. In release 0.16 or after "
+            "depends on the store argument. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning a NonNestedTestResult NamedTuple. "
             "Set result_object=True to switch now, or "
@@ -364,7 +422,7 @@ class VuongTestResult(NamedTuple):
     """
     Result of :func:`compare_vuong`.
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
     """
 
     statistic: float
@@ -393,7 +451,7 @@ def compare_vuong(results1, results2, correction="none", alternative="two-sided"
     r"""
     Vuong test for non-nested likelihood models.
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
 
     Parameters
     ----------
@@ -758,6 +816,10 @@ def compare_encompassing(results_x, results_z, cov_type="nonrobust", cov_kwds=No
     Performs two Wald tests where models x and z are compared to a model
     that nests the two. The Wald tests are performed by using an OLS
     regression.
+
+    The regressions use the ``endog`` and ``exog`` of the models without
+    weights, so the test ignores the weights of ``WLS``, ``GLS`` and
+    ``GLSAR`` results.
     """
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="Testing encompassing"))
@@ -824,7 +886,7 @@ def acorr_ljungbox(
         than nobs, the number of observations. An empty sequence is not
         allowed.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
             A ``ValueError`` is raised if lags is empty or contains a value
             below 1. Previously lag 0 and negative lags silently reported the
@@ -846,10 +908,10 @@ def acorr_ljungbox(
     return_df : bool, optional
         Unused. A DataFrame is always returned.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
             ``return_df`` has no effect and will be removed in statsmodels
-            0.17.0. Passing any value issues a ``FutureWarning``.
+            0.18.0. Passing any value issues a ``FutureWarning``.
     auto_lag : bool, default False
         Flag indicating whether to automatically determine the optimal lag
         length based on threshold of maximum correlation value.
@@ -914,7 +976,7 @@ def acorr_ljungbox(
 
     if return_df is not None:
         warnings.warn(
-            "return_df is unused and will be removed in statsmodels 0.17.0. "
+            "return_df is unused and will be removed in statsmodels 0.18.0. "
             "acorr_ljungbox always returns a DataFrame. Remove the return_df "
             "argument to silence this warning.",
             FutureWarning,
@@ -1101,7 +1163,7 @@ def acorr_lm(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``LMTestResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -1188,7 +1250,7 @@ def acorr_lm(
     if result_object is None and not store:
         warnings.warn(
             "acorr_lm currently returns a plain tuple whose length "
-            "depends on the store argument. In release 0.16 or after "
+            "depends on the store argument. In release 0.17 or after "
             "July 2027, whichever is later, the default behavior will "
             "switch to always returning an LMTestResult NamedTuple. Set "
             "result_object=True to switch now, or result_object=False "
@@ -1230,7 +1292,7 @@ def het_arch(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``LMTestResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -1294,7 +1356,7 @@ def acorr_breusch_godfrey(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return an ``LMTestResult``. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -1397,7 +1459,7 @@ def acorr_breusch_godfrey(
     if result_object is None and not store:
         warnings.warn(
             "acorr_breusch_godfrey currently returns a plain tuple whose "
-            "length depends on the store argument. In release 0.16 or "
+            "length depends on the store argument. In release 0.17 or "
             "after July 2027, whichever is later, the default behavior "
             "will switch to always returning an LMTestResult NamedTuple. "
             "Set result_object=True to switch now, or "
@@ -1625,7 +1687,7 @@ def het_goldfeldquandt(
 
         .. deprecated:: 0.15.0
 
-            In release 0.16.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2027, whichever is later, the
             default will change to always return a
             ``GoldfeldQuandtResult``. Set ``result_object=True`` to opt
             in now, or ``result_object=False`` to silence the warning and
@@ -1672,7 +1734,7 @@ def het_goldfeldquandt(
     first subsample as numerator and denominator degrees of freedom, in this
     order.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The p-values for ``alternative="increasing"`` and ``"decreasing"`` use
        the degrees of freedom in this order. Before, the order was reversed,
@@ -1733,7 +1795,7 @@ def het_goldfeldquandt(
             "2": "two-sided",
             "2-sided": "two-sided",
         },
-        removed_after="0.16",
+        removed_after="0.17",
     )
     for name, x_sub in (("first", x[:split]), ("second", x[start2:])):
         # the residual variance of a subsample needs more observations than
@@ -1780,7 +1842,7 @@ F-statistic ={fval:8.4f} and p-value ={fpval:8.4f}"""
     if result_object is None and not store:
         warnings.warn(
             "het_goldfeldquandt currently returns a plain tuple whose "
-            "length depends on the store argument. In release 0.16 or "
+            "length depends on the store argument. In release 0.17 or "
             "after July 2027, whichever is later, the default behavior "
             "will switch to always returning a GoldfeldQuandtResult "
             "NamedTuple. Set result_object=True to switch now, or "
@@ -1809,7 +1871,7 @@ def linear_reset(
         powers 2, 3, ..., power. If an list of integers, includes all powers
         in the list.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A float with an integral value, such as 3.0, is the maximum power,
            as an int is.
@@ -1856,7 +1918,7 @@ def linear_reset(
       the principal component. In either case, the principal component
       is extracted from the correlation matrix of remaining columns.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
         The auxiliary regression of a ``WLS`` result now uses the weights of
         the model and that of a ``GLS`` result uses its ``sigma``. It was an
@@ -2043,7 +2105,7 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
     subset. The subset model of other results, including those of ``GLSAR``,
     which have no ``sigma``, is estimated by OLS.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
         The subset model of a ``WLS`` or ``GLS`` result was estimated by OLS,
         which ignored the weights or ``sigma`` of the model, although the sum

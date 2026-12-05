@@ -1,0 +1,4 @@
+- An ``axis`` out of range for the data in
+  :func:`~statsmodels.tsa.tsatools.detrend`, which was used as axis 0, is
+  deprecated. It gives the same result as before with a ``FutureWarning``,
+  and will raise after statsmodels 0.18 is released. :pr:`11408`

@@ -460,10 +460,8 @@ def test_plot_quarter(close_figures):
     quarter_plot(dta.unemp.values, dates)
 
     # test with a DatetimeIndex with no freq
-    from statsmodels.compat.pandas import PD_LT_2_2_0
-
-    FREQ = "Q-Oct" if PD_LT_2_2_0 else "Q-OCT"
-    dta = dta.set_index(pd.PeriodIndex(dates, freq=FREQ))
+    FREQ = "Q-OCT"
+    dta = dta.set_axis(pd.PeriodIndex(dates, freq=FREQ))
     quarter_plot(dta.unemp)
 
     # w freq

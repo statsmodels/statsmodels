@@ -503,6 +503,7 @@ class TestProbitPowell(CheckBinaryResults):
         cls.res1 = Probit(data.endog, data.exog).fit(method="powell", disp=0, ftol=1e-8)
 
 
+@pytest.mark.filterwarnings("ignore:StandardizeTransform is deprecated:FutureWarning")
 class TestProbitCG(CheckBinaryResults):
 
     @classmethod
@@ -3154,10 +3155,6 @@ def test_negative_binomial_default_alpha_param():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         sm.families.NegativeBinomial(alpha=1.0)
-    with pytest.warns(FutureWarning):
-        sm.families.NegativeBinomial(
-            link=sm.families.links.nbinom(alpha=1.0), alpha=1.0
-        )
 
 
 def test_iscount():

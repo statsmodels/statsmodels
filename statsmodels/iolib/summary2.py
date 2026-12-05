@@ -1,13 +1,23 @@
 from statsmodels.compat.pandas import FUTURE_STACK
 from statsmodels.compat.python import lzip
 
+from collections.abc import Mapping
 import datetime as dt
 from functools import reduce
 import re
 import textwrap
+import warnings
 
 import numpy as np
 import pandas as pd
+
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    dict_like,
+    float_like,
+    string_like,
+)
 
 from .table import SimpleTable
 from .tableformatting import fmt_latex, fmt_txt
@@ -28,8 +38,9 @@ class Summary:
         Formatting settings associated with each entry in `tables`.
     extra_txt : list of str
         Extra lines that are added to the text output.
-    title : str
-        Title of the summary table.
+    title : str or None
+        Title of the summary table. None until a title is added with
+        dd_title.
     """
     def __init__(self):
         self.tables = []
@@ -101,8 +112,10 @@ class Summary:
         Parameters
         ----------
         d : dict
-            Keys and values are automatically coerced to strings with str().
-            Users are encouraged to format them before using add_dict.
+            Keys and values that can be formatted with loat_format are
+            formatted as floats, all others are coerced to strings with
+            str(). Users are encouraged to format them before using
+            add_dict.
         ncols : int, optional
             Number of columns of the output table
         align : str, optional
@@ -417,19 +430,29 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
         (results, params, bse, tvalues, pvalues, conf_int) for
         multivariate endog.
     yname : str, optional
-        optional name for the endogenous variable, default is "y"
-    xname : list of str, optional
-        optional names for the exogenous variables, default is "var_xx"
+        Not used. Kept for compatibility with
+        statsmodels.iolib.summary.summary_params.
+    xname : array_like of str, optional
+        optional names for the exogenous variables, default is the names
+        of the parameters of the model. An empty xname is the same as None.
+
+        .. versionchanged:: 0.16.0
+
+           An ndarray or an Index is accepted, as well as a list.
     alpha : float, optional
-        significance level for the confidence intervals
+        significance level for the confidence intervals, in (0, 1)
+
+        .. versionchanged:: 0.16.0
+
+           An alpha outside (0, 1) is deprecated and will raise a
+           ValueError after statsmodels 0.18 is released.
     use_t : bool, optional
         indicator whether the p-values are based on the Student-t
         distribution (if True) or on the normal distribution (if False)
     skip_header : bool, optional
-        If false (default), then the header row is added. If true, then no
-        header row is added.
+        Not used. The returned DataFrame always has the column labels.
     float_format : str, optional
-        float formatting options (e.g., ".3g")
+        Not used. The values in the returned DataFrame are not formatted.
 
     Returns
     -------
@@ -437,6 +460,17 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
         DataFrame with the coefficient, standard error, test statistic,
         p-value and confidence interval columns.
     """
+
+    alpha = float_like(alpha, "alpha")
+    use_t = bool_like(use_t, "use_t")
+    if not 0 < alpha < 1:
+        warnings.warn(
+            f"alpha must be in the interval (0, 1), got {alpha}. This will "
+            "raise a ValueError after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
+    xname = array_like(xname, "xname", dtype=None, ndim=1, optional=True)
 
     if isinstance(results, tuple):
         results, params, bse, tvalues, pvalues, conf_int = results
@@ -458,7 +492,7 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
         data.columns = ["Coef.", "Std.Err.", "z", "P>|z|",
                         "[" + str(alpha / 2), str(1 - alpha / 2) + "]"]
 
-    if not xname:
+    if xname is None or xname.shape[0] == 0:
         try:
             data.index = results.model.data.param_names
         except AttributeError:
@@ -592,6 +626,24 @@ def _make_unique(list_of_names):
     return header
 
 
+def _name_list(names, name):
+    """Convert a name, a sequence of names or None to a list"""
+    if names is None:
+        return []
+    if np.ndim(names) == 0 and not names:
+        # 0, False, "" and {} were treated as no names
+        warnings.warn(
+            f"{name}={names!r} is not a sequence of names. It is treated as "
+            f"no names for now and this will raise a TypeError after "
+            f"statsmodels 0.18 is released. Use None or an empty list.",
+            FutureWarning,
+            stacklevel=3,
+        )
+        return []
+    # a str is one name: array_like makes it a 1-element array
+    return array_like(names, name, dtype=object, ndim=1).tolist()
+
+
 def summary_col(results, float_format="%.4f", model_names=(), stars=False,
                 info_dict=None, regressor_order=(), drop_omitted=False,
                 include_r2=True, fixed_effects=None, fe_present="Yes",
@@ -601,12 +653,17 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
 
     Parameters
     ----------
-    results : statsmodels results instance or list of result instances
-        The results to summarize side-by-side.
+    results : statsmodels results instance or sequence of result instances
+        The results to summarize side-by-side. Must not be empty.
+
+        .. versionchanged:: 0.16.0
+
+           A tuple, an array or any other sequence of results is accepted,
+           as well as a list.
     float_format : str, optional
         float format for coefficients and standard errors
         Default : '%.4f'
-    model_names : list of str, optional
+    model_names : sequence of str, optional
         Must have same length as the number of results. If the names are not
         unique, a roman number will be appended to all model names
     stars : bool, optional
@@ -620,18 +677,18 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         additionally `N` for all other results.
         Default : None (use the info_dict specified in
         result.default_model_infos, if this property exists)
-    regressor_order : list of str, optional
+    regressor_order : sequence of str, optional
         list of names of the regressors in the desired order. All regressors
         not specified will be appended to the end of the list.
     drop_omitted : bool, optional
-        Includes regressors that are not specified in regressor_order. If
+        Drops regressors that are not specified in regressor_order. If
         False, regressors not specified will be appended to end of the list.
         If True, only regressors in regressor_order will be included.
     include_r2 : bool, optional
         Includes R2 and adjusted R2 in the summary table.
-    fixed_effects : list of str, optional
+    fixed_effects : str or sequence of str, optional
         List of categorical variables for which to indicate presence of
-        fixed effects.
+        fixed effects. A str is one variable, not a sequence of characters.
     fe_present : str, optional
         String to indicate the presence of fixed effects. Default is "Yes".
     fe_absent : str, optional
@@ -645,8 +702,47 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         and standard errors of all results, side-by-side.
     """
 
-    if not isinstance(results, list):
+    if hasattr(results, "params") or not hasattr(results, "__iter__"):
         results = [results]
+    else:
+        results = list(results)
+    if not results:
+        raise ValueError("results must contain at least one results instance")
+    float_format = string_like(float_format, "float_format", lower=False)
+    stars = bool_like(stars, "stars")
+    drop_omitted = bool_like(drop_omitted, "drop_omitted")
+    include_r2 = bool_like(include_r2, "include_r2")
+    if info_dict is not None and not isinstance(info_dict, Mapping):
+        if (np.ndim(info_dict) == 0 and not info_dict) or not np.size(info_dict):
+            # 0, False, "", [] and () were treated as no info_dict
+            warnings.warn(
+                f"info_dict={info_dict!r} is not a dict. It is treated as "
+                "None for now and this will raise a TypeError after "
+                "statsmodels 0.18 is released. Use None or an empty dict.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            info_dict = None
+    info_dict = dict_like(info_dict, "info_dict", optional=True)
+    regressor_order = _name_list(regressor_order, "regressor_order")
+    fixed_effects = [
+        string_like(fe, "fixed_effects", lower=False)
+        for fe in _name_list(fixed_effects, "fixed_effects")
+    ]
+    model_names = _name_list(model_names, "model_names")
+    if model_names and len(model_names) < len(results):
+        raise ValueError(
+            f"model_names has {len(model_names)} names for "
+            f"{len(results)} results"
+        )
+    if len(model_names) > len(results):
+        warnings.warn(
+            "model_names has more names than there are results. The extra "
+            "names are ignored for now and this will raise a ValueError "
+            "after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
 
     cols = [_col_params(x, stars=stars, float_format=float_format,
                         include_r2=include_r2) for x in results]

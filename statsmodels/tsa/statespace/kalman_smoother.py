@@ -286,7 +286,7 @@ class KalmanSmoother(KalmanFilter):
             Keyword arguments may be used to influence the smoothing method by
             setting individual boolean flags. See notes for details.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                `smooth_univariate` sets the univariate smoothing flag if
                univariate filtering is used. Before, it was ignored. Without
@@ -363,7 +363,7 @@ class KalmanSmoother(KalmanFilter):
                     warnings.warn(
                         "smooth_univariate=True has no effect unless univariate "
                         "filtering is used (filter_univariate=True), and it is "
-                        "ignored. After statsmodels 0.17 is released, the flag "
+                        "ignored. After statsmodels 0.18 is released, the flag "
                         "will be set, and smoothing without univariate "
                         "filtering will raise a ValueError, as it does when "
                         "the smooth_univariate attribute is set.",
@@ -411,7 +411,7 @@ class KalmanSmoother(KalmanFilter):
             the smoother method specified by `smooth_method` in the current
             state space model.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                `smooth_method` is used. Before, it was ignored and the
                smoothing method of the model was always used. A method that
@@ -422,30 +422,30 @@ class KalmanSmoother(KalmanFilter):
             Not used. A new object of the model's results class is always
             returned.
 
-            .. deprecated:: 0.15.1
+            .. deprecated:: 0.16.0
 
                `results` has no effect. It is deprecated and will be removed
-               after statsmodels 0.17 is released.
+               after statsmodels 0.18 is released.
         run_filter : bool, optional
             Not used. The Kalman filter is always run before smoothing.
 
-            .. deprecated:: 0.15.1
+            .. deprecated:: 0.16.0
 
                `run_filter` has no effect. It is deprecated and will be
-               removed after statsmodels 0.17 is released.
+               removed after statsmodels 0.18 is released.
         prefix : str, optional
             Not used. The prefix of the current representation matrices is
             always used.
 
-            .. deprecated:: 0.15.1
+            .. deprecated:: 0.16.0
 
                `prefix` has no effect. It is deprecated and will be removed
-               after statsmodels 0.17 is released.
+               after statsmodels 0.18 is released.
         complex_step : bool, optional
             Whether or not to compute the complex-step derivative. Default is
             False.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                `complex_step` is passed to the Kalman filter. Before, it was
                ignored, so that a stationary initialization of the state was
@@ -477,7 +477,7 @@ class KalmanSmoother(KalmanFilter):
             if value is not None:
                 warnings.warn(
                     f"{name} has no effect in KalmanSmoother.smooth and is"
-                    " deprecated. It will be removed after statsmodels 0.17"
+                    " deprecated. It will be removed after statsmodels 0.18"
                     " is released.",
                     FutureWarning,
                     stacklevel=2,
@@ -497,7 +497,7 @@ class KalmanSmoother(KalmanFilter):
                     "smooth_method cannot be used with the filter method of "
                     "this model (univariate smoothing requires univariate "
                     "filtering, and univariate filtering requires univariate "
-                    "smoothing), and it is ignored. After statsmodels 0.17 "
+                    "smoothing), and it is ignored. After statsmodels 0.18 "
                     "is released, this will raise a ValueError.",
                     FutureWarning,
                     stacklevel=2,
@@ -1017,7 +1017,7 @@ class SmootherResults(FilterResults):
             for handling out-of-sample autocovariance computations in
             time-varying state space models.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                The result does not depend on earlier calls. Before, a cached
                result computed without `extend_kwargs` was returned for

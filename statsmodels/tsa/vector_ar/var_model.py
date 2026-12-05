@@ -114,7 +114,7 @@ def is_stable(coefs, verbose=False):
         True if all eigenvalues of the VAR(1) representation are inside the
         unit circle.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            An eigenvalue on the unit circle (a unit root) makes the process
            not stable. It counted as stable.
@@ -378,10 +378,10 @@ def var_loglike(resid, omega, nobs):
     resid : ndarray (T x K)
         Not used.
 
-        .. deprecated:: 0.15.1
+        .. deprecated:: 0.16.0
 
            ``resid`` has no effect and will be removed after statsmodels
-           0.17 is released. Passing any value other than None issues a
+           0.18 is released. Passing any value other than None issues a
            FutureWarning.
     omega : ndarray
         Sigma hat matrix.  Each element i,j is the average product of the
@@ -406,7 +406,7 @@ def var_loglike(resid, omega, nobs):
     """
     if resid is not None:
         warnings.warn(
-            "resid has no effect and will be removed after statsmodels 0.17 "
+            "resid has no effect and will be removed after statsmodels 0.18 "
             "is released. Pass resid=None to silence this warning.",
             FutureWarning,
             stacklevel=2,
@@ -730,7 +730,7 @@ class VAR(TimeSeriesModel):
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        With ``missing="drop"``, the number of observations is that after
        dropping. It was the number before, so ``nobs`` was too large and a
@@ -786,7 +786,7 @@ class VAR(TimeSeriesModel):
         available for a model with exog, since predict has no future values
         of exog; use ``VARResults.forecast`` instead.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Out-of-sample forecasts work with every trend and with a start
            after the sample, and in-sample predictions work with exog;
@@ -878,11 +878,11 @@ class VAR(TimeSeriesModel):
         method : {'ols'}, optional
             Estimation method to use
 
-            .. deprecated:: 0.15.1
+            .. deprecated:: 0.16.0
 
                Other values were ignored and the model was estimated by OLS.
                They issue a FutureWarning and will raise a ValueError after
-               statsmodels 0.17 is released.
+               statsmodels 0.18 is released.
         ic : {'aic', 'fpe', 'hqic', 'bic', None}, optional
             Information criterion to use for VAR order selection.
             aic : Akaike
@@ -917,7 +917,7 @@ class VAR(TimeSeriesModel):
         -----
         See Lütkepohl pp. 146-153 for implementation details.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Fitting a model with exog more than once gives the names of the
            first fit. Each fit added the regressor names again, which made
@@ -934,7 +934,7 @@ class VAR(TimeSeriesModel):
             warnings.warn(
                 f'method={method!r} is ignored and the model is estimated by '
                 'OLS. Values other than "ols" are deprecated and will raise a '
-                "ValueError after statsmodels 0.17 is released.",
+                "ValueError after statsmodels 0.18 is released.",
                 FutureWarning,
                 stacklevel=2,
             )
@@ -1100,7 +1100,7 @@ class VAR(TimeSeriesModel):
             if None, defaults to 12 * (nobs/100.)**(1./4). Must be at least
             1 with trend "n" and no exog, otherwise a ValueError is raised.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                maxlags=0 with trend "n" and no exog raises a ValueError. It
                raised a KeyError.
@@ -1532,7 +1532,7 @@ class VARProcess:
         trend or exog in the forecast period. Its only deterministic term
         can be the intercept, and `exog_future` must be None.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Forecasts of a VARProcess with at most an intercept work. They
            raised an AttributeError.
@@ -1636,7 +1636,7 @@ steps ({steps}) observations.
             the last k_ar values of the original endogenous variables are
             used. A VARProcess that is not estimation results needs y.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                None uses the last k_ar observations. It raised an
                AttributeError.
@@ -2129,18 +2129,18 @@ class VARResults(VARProcess):
             is currently only supported if there is no exogenous data and the
             trend is one of "n" or "c".
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                "auto" adds the parameter uncertainty for trend "n". It
                returned the MSE. With trend "n" and one exog variable that
                is not constant, "auto" raises a ValueError. It treated the
                variable as a constant.
 
-            .. deprecated:: 0.15.1
+            .. deprecated:: 0.16.0
 
                "auto" with another trend or with exog returns the MSE and
                issues a FutureWarning. It will raise a ValueError after
-               statsmodels 0.17 is released.
+               statsmodels 0.18 is released.
 
         Returns
         -------
@@ -2180,7 +2180,7 @@ class VARResults(VARProcess):
                     'method="auto" supports only trend "n" or "c" without exog '
                     "and returns the forecast MSE in other cases. This is "
                     "deprecated and will raise a ValueError after statsmodels "
-                    '0.17 is released. Use method="mse" instead.',
+                    '0.18 is released. Use method="mse" instead.',
                     FutureWarning,
                     stacklevel=2,
                 )
@@ -2212,7 +2212,16 @@ class VARResults(VARProcess):
             is False.
         repl : int, optional
             number of Monte Carlo replications to perform. The default is
-            1000.
+            1000. If ``round(signif / 2 * repl)`` is 0, the lower band is the
+            smallest of the simulated values. For ``signif=0.05`` this is the
+            case for 20 or fewer replications, and the band is then the range
+            of the simulated values.
+
+            .. versionchanged:: 0.16.0
+
+               The lower band of so few replications was the largest of the
+               simulated values, so that for ``signif=0.05`` the band had
+               zero width.
         steps : int, optional
             number of impulse response periods. The default is 10.
         signif : float, optional
@@ -2253,8 +2262,9 @@ class VARResults(VARProcess):
         )
 
         ma_sort = np.sort(ma_coll, axis=0)  # sort to get quantiles
-        # python 2: round returns float
-        low_idx = int(round(signif / 2 * repl) - 1)
+        # With few replications, round(signif / 2 * repl) is 0 and the lower
+        # band is the smallest value (-1 would select the largest)
+        low_idx = max(int(round(signif / 2 * repl) - 1), 0)
         upp_idx = int(round((1 - signif / 2) * repl) - 1)
         lower = ma_sort[low_idx, :, :, :]
         upper = ma_sort[upp_idx, :, :, :]
@@ -2467,7 +2477,7 @@ class VARResults(VARProcess):
 
         Notes
         -----
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Results with any trend and with exog can be reordered. With
            ``trend="n"`` and one exog variable the coefficients of the
@@ -2505,7 +2515,7 @@ class VARResults(VARProcess):
             variables are Granger-caused by the variable(s) specified
             by `causing`.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A 0-d integer array is an index, as an int is, in `caused`
                and `causing`. It raised a TypeError. A bool is not an index
@@ -2519,7 +2529,7 @@ class VARResults(VARProcess):
             `caused`.
             If None, `causing` is assumed to be the complement of `caused`.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                With None, the results name the complement of `caused` as
                `causing`; they named `caused`. Unless `caused` held half of
@@ -2652,7 +2662,7 @@ class VARResults(VARProcess):
             If sequence of int or str, test whether the corresponding
             variables are causing the remaining variables of the system.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A 0-d integer array is an index, as an int is. It raised a
                TypeError. A bool is not an index and raises a TypeError:
@@ -2985,7 +2995,7 @@ class FEVD:
     periods : int, optional
         Number of periods to compute the FEVD for. The default is 10.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            None gives the default. It raised a TypeError.
 
@@ -3067,7 +3077,7 @@ class FEVD:
             Defaults to number originally specified. Can be at most that number.
             The first periods horizons are plotted.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A smaller number plots the first periods horizons. It raised
                a ValueError. 0 raises a ValueError. It plotted all horizons.

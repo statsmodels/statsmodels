@@ -41,14 +41,14 @@ def innovations(endog, ma_order=0, demean=True, *, ar_order=0, m=None):
         fitting the ARMA coefficients. Default is True. If False, the sample
         autocovariances of `endog` as given are used.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
            ``demean=False`` was ignored before: the autocovariances of the
            demeaned series were always used.
     ar_order : int or list of int, optional
         Autoregressive order. Default is 0. As for `ma_order`, a list gives
         the included lags, which must be the consecutive lags 1, ..., p.
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
     m : int, optional
         Recursion level of the innovations algorithm, the order of the long
         moving average model whose coefficients give the estimates. Must
@@ -58,7 +58,7 @@ def innovations(endog, ma_order=0, demean=True, *, ar_order=0, m=None):
         ``m = max(17, ar_order + ma_order)``, reduced to ``nobs - 1`` for
         short series. See Notes.
 
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -111,8 +111,8 @@ def innovations(endog, ma_order=0, demean=True, *, ar_order=0, m=None):
 
     The estimate of the variance is :math:`\hat \sigma^2 = \hat v_m`, the
     one-step prediction error variance of the MA(m) model. It is also defined
-    when the estimated ARMA coefficients imply a non-stationary process. The
-    R package itsmr instead reports the mean squared standardized one-step
+    when the estimated ARMA coefficients imply a non-stationary process. An
+    alternative estimate is the mean squared standardized one-step
     prediction error of the fitted ARMA model,
 
     .. math::
@@ -133,8 +133,7 @@ def innovations(endog, ma_order=0, demean=True, *, ar_order=0, m=None):
 
     The default recursion level ``m = 17`` for models with AR terms is the
     default of the ITSM2000 program that accompanies [1]_, which [1]_ uses
-    for the preliminary ARMA(1, 1) estimates of the Lake Huron series. It is
-    also the default of ``ia`` in the R package itsmr.
+    for the preliminary ARMA(1, 1) estimates of the Lake Huron series.
 
     This procedure assumes that the series is stationary. The estimates may
     imply a non-stationary or non-invertible process.

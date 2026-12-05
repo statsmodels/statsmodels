@@ -1,0 +1,4 @@
+- ``eval_measures.aicc`` returns ``+inf`` with the type and shape
+  of ``llf`` (float, ndarray or Series) when ``nobs - k - 1 <= 0``;
+  an array ``llf`` gave a scalar. A nan ``llf`` gives nan.
+  :pr:`11346`

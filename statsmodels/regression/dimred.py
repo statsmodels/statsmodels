@@ -176,11 +176,12 @@ class SlicedInverseReg(_DimReductionRegression):
         ----------
         ndim : int, optional
             The number of EDR directions to estimate
-        pen_mat : None or array_like
+        pen_mat : array_like
             A 2d array such that the squared Frobenius norm of
             ``dot(pen_mat, dirs)`` is added to the objective function,
             where `dirs` is an orthogonal array whose columns span
-            the estimated EDR space.
+            the estimated EDR space. Required, a ValueError is raised if
+            it is None.
         slice_n : int, optional
             Target number of observations per slice
         maxiter : int, optional
@@ -293,7 +294,7 @@ class PrincipalHessianDirections(_DimReductionRegression):
     of Stein's lemma. JASA 87:420.
     """
 
-    def fit(self, **kwargs):
+    def fit(self, resid=False, **kwargs):
         """
         Estimate the EDR space using PHD
 
@@ -303,8 +304,13 @@ class PrincipalHessianDirections(_DimReductionRegression):
             If True, use least squares regression to remove the
             linear relationship between each covariate and the
             response, before conducting PHD.
+
+            .. versionchanged:: 0.16.0
+
+               It is a parameter of the signature and can be given by
+               position.
         **kwargs
-            Additional keyword arguments. May include ``resid``.
+            Additional keyword arguments, ignored.
 
         Returns
         -------
@@ -312,8 +318,6 @@ class PrincipalHessianDirections(_DimReductionRegression):
             Results instance that can be used to access the estimated
             parameters.
         """
-        resid = kwargs.get("resid", False)
-
         y = self.endog - self.endog.mean()
         x = self.exog - self.exog.mean(0)
 
@@ -372,7 +376,7 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
         if "bc" in kwargs and kwargs["bc"] is True:
             self.bc = True
 
-    def fit(self, **kwargs):
+    def fit(self, slice_n=50, **kwargs):
         """
         Estimate the EDR space
 
@@ -380,8 +384,13 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
         ----------
         slice_n : int, optional
             Number of observations per slice
+
+            .. versionchanged:: 0.16.0
+
+               It is a parameter of the signature and can be given by
+               position.
         **kwargs
-            Additional keyword arguments. May include ``slice_n``.
+            Additional keyword arguments, ignored.
 
         Returns
         -------
@@ -389,9 +398,6 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
             Results instance that can be used to access the estimated
             EDR space and corresponding eigenvalues.
         """
-        # Sample size per slice
-        slice_n = kwargs.get("slice_n", 50)
-
         # Number of slices
         n_slice = self.exog.shape[0] // slice_n
 

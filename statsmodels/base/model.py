@@ -203,7 +203,7 @@ class Model:
             stack frames above ``from_formula``. -1 is an empty namespace,
             and a dict maps names to values.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                ``eval_env`` means the same in every model. Before, an
                integer referred to one stack frame lower in models whose
@@ -478,6 +478,11 @@ class LikelihoodModel(Model):
                     If True, checks the model for the converged flag. If the
                     converged flag is False, a ConvergenceWarning is issued.
 
+            .. versionchanged:: 0.16.0
+
+               A keyword argument that the solver does not use raises a
+               ``TypeError``. It issued a ``FutureWarning`` before.
+
         Returns
         -------
         LikelihoodModelResults
@@ -598,7 +603,7 @@ class LikelihoodModel(Model):
                     documentation of `scipy.optimize.minimize`.
                     If no method is specified, then BFGS is used.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Added the option ``step_halving`` of ``method="newton"``. Before,
            a Newton step that gave a log-likelihood that is not finite
@@ -2219,7 +2224,7 @@ class LikelihoodModelResults(Results):
         ``param_names`` if the model has them (for example, state space
         models) and otherwise by the names of the exog columns.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            Without a formula, the terms of models that have ``param_names``
            are their parameters. Before, the names of the exog columns were
@@ -2613,20 +2618,25 @@ class LikelihoodModelResults(Results):
         result._data_attr_model : arrays attached to the model
             instance but not to the results instance
         """
+        # The cached attributes of the results class itself, and those that a
+        # base class marks as data with cached_data. The cached values of the
+        # base classes are kept otherwise, so that the statistics computed by
+        # summary() before remove_data() remain available. The class
+        # dictionaries are read because getattr would call the descriptors.
         cls = self.__class__
-        # Note: we cannot just use `getattr(cls, x)` or `getattr(self, x)`
-        # because of redirection involved with property-like accessors
-        cls_attrs = {}
-        for name in dir(cls):
-            try:
-                attr = object.__getattribute__(cls, name)
-            except AttributeError:
-                pass
-            else:
-                cls_attrs[name] = attr
-        data_attrs = [x for x in cls_attrs if isinstance(cls_attrs[x], cached_data)]
+        data_attrs = [
+            name for name, attr in vars(cls).items() if isinstance(attr, cache_readonly)
+        ]
+        seen = set(vars(cls))
+        for base in cls.__mro__[1:]:
+            for name, attr in vars(base).items():
+                if name not in seen and isinstance(attr, cached_data):
+                    data_attrs.append(name)
+            seen.update(vars(base))
+        # Delete the cached values. Storing None would not reset them, because
+        # cache_readonly caches None like any other value
         for name in data_attrs:
-            self._cache[name] = None
+            self._cache.pop(name, None)
 
         def wipe(obj, att):
             # get to last element in attribute path
@@ -2650,9 +2660,21 @@ class LikelihoodModelResults(Results):
 
         for key in self._data_in_cache:
             try:
-                self._cache[key] = None
+                self._cache.pop(key, None)
             except (AttributeError, KeyError):
                 pass
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        # Before 0.16.0, remove_data stored None in the cache for the values
+        # it removed, and cache_readonly computed a value cached as None again.
+        # cache_readonly now caches None, so results pickled by an earlier
+        # version would read the removed values as None. Dropping them means
+        # they are computed again, as before. A new dict is needed because
+        # copy.copy passes the __dict__ of the original as state.
+        cache = self.__dict__.get("_cache")
+        if isinstance(cache, dict) and any(val is None for val in cache.values()):
+            self._cache = {key: val for key, val in cache.items() if val is not None}
 
     def _summary_cache(self, key, compute):
         """
@@ -3101,7 +3123,7 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
             the stored offset and exposure are not used unless they are
             passed explicitly.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                Without exog, the stored offset and exposure are now used.
         which : str, optional
@@ -3151,7 +3173,7 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
         is False, if ``average`` is True and if ``which`` is not "mean" or
         "linear".
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The t distribution uses ``df_resid_inference`` instead of
            ``df_resid`` if the results have it.

@@ -1,0 +1,3 @@
+- ``add_trend``, and ``add_constant`` for pandas input, no longer
+  warn on pandas 2.2 and 2.3 when ``has_constant="skip"`` leaves
+  no column to add to an unnamed Series. :pr:`11344`

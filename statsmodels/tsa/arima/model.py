@@ -280,17 +280,17 @@ class ARIMA(sarimax.SARIMAX):
             element for each parameter of the model, or for each free
             parameter if parameters were fixed and `includes_fixed` is False.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                A `start_params` with the wrong number of elements raises a
                ValueError where it previously raised another error.
 
-            .. deprecated:: 0.15.1
+            .. deprecated:: 0.16.0
 
                A `start_params` with too many elements, or with a single
                element for several free parameters, returned a result. This
                is deprecated and will raise a ValueError after statsmodels
-               0.17 is released.
+               0.18 is released.
         transformed : bool, optional
             Whether or not `start_params` is already transformed. Default is
             True.
@@ -440,7 +440,7 @@ class ARIMA(sarimax.SARIMAX):
                     raise ValueError(msg)
                 warnings.warn(
                     f"{msg} This is deprecated and will raise a ValueError"
-                    " after statsmodels 0.17 is released.",
+                    " after statsmodels 0.18 is released.",
                     FutureWarning,
                     stacklevel=2,
                 )

@@ -27,7 +27,7 @@ import pytest
 from scipy.linalg import solve_discrete_lyapunov
 from scipy.linalg.blas import find_best_blas_type
 
-from statsmodels.tsa.statespace import _kalman_filter, _representation
+from statsmodels.tsa.statespace import _kalman_filter, _representation, sarimax
 from statsmodels.tsa.statespace.kalman_filter import (
     MEMORY_CONSERVE,
     MEMORY_NO_FORECAST,
@@ -931,3 +931,41 @@ def test_prediction_results_clear():
     for attr in cached_attrs:
         assert_allclose(getattr(pred, attr), values_before[attr])
         assert hasattr(pred, "_" + attr)
+
+
+@pytest.mark.parametrize("method", ["smooth", "simulate"])
+def test_filter_error_restores_conserve_memory(method):
+    # KalmanFilter.filter sets MEMORY_NO_SMOOTHING while it runs, since the
+    # filter does not keep the output that smoothing needs. If the filter
+    # raised, here because the stationary initialization does not exist at a
+    # unit root, the option stayed set, and smoothing and simulation then
+    # raised "Cannot perform smoothing without all smoothing variables". They
+    # give the results of a new model now.
+    endog = np.random.default_rng(1234).standard_normal(30)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    with pytest.raises(np.linalg.LinAlgError, match="not stationary to numerical"):
+        mod.filter([1.0, 1.0])
+
+    params = [0.5, 1.0]
+    mod_new = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    if method == "smooth":
+        actual = mod.smooth(params)
+        desired = mod_new.smooth(params)
+        assert_allclose(actual.smoothed_state, desired.smoothed_state, rtol=1e-12)
+        assert_allclose(actual.llf, desired.llf, rtol=1e-12)
+    else:
+        actual = mod.simulate(params, 10, rng=np.random.default_rng(0))
+        desired = mod_new.simulate(params, 10, rng=np.random.default_rng(0))
+        assert_allclose(actual, desired, rtol=1e-12)
+    assert mod.ssm.conserve_memory == 0
+
+
+def test_filter_error_restores_model_conserve_memory():
+    # The memory conservation option of the model is restored, not only the
+    # default
+    endog = np.random.default_rng(1234).standard_normal(30)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    mod.ssm.set_conserve_memory(MEMORY_NO_FORECAST)
+    with pytest.raises(np.linalg.LinAlgError, match="not stationary to numerical"):
+        mod.filter([1.0, 1.0])
+    assert mod.ssm.conserve_memory == MEMORY_NO_FORECAST

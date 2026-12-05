@@ -301,6 +301,30 @@ def test_get_prediction_assembled_by_hand(monthly, form, dynamic):
         pd.testing.assert_index_equal(pred.predicted_mean.index, expected_index)
 
 
+# (2, 1) and (10, 1) begin right after start: they used the seasonal at start
+# in every period; the others raised a ValueError from broadcasting
+@pytest.mark.parametrize("start, dynamic", [(2, 0), (2, 1), (2, 5), (10, 1)])
+def test_get_prediction_dynamic_first_period_raises(monthly, start, dynamic):
+    # The seasonal forecast repeats the period before the dynamic origin,
+    # which does not exist before observation PERIOD
+    res = STLForecast(monthly, AutoReg, model_kwargs=AR_KWARGS, period=PERIOD).fit()
+    with pytest.raises(ValueError, match="Dynamic prediction cannot begin before"):
+        res.get_prediction(start, NOBS + 5, dynamic=dynamic)
+
+
+def test_get_prediction_dynamic_after_first_period(monthly):
+    # The earliest dynamic origin, observation PERIOD, repeats the seasonal of
+    # the first period
+    res = STLForecast(monthly, AutoReg, model_kwargs=AR_KWARGS, period=PERIOD).fit()
+    seasonal, ar_res = _stl_ar_by_hand(monthly)
+    start, end, dynamic = PERIOD - 2, NOBS + 5, 2
+    pred = res.get_prediction(start, end, dynamic=dynamic)
+    ar_pred = ar_res.get_prediction(start, end, dynamic=dynamic)
+    locs = np.arange(start, end + 1)
+    expected = ar_pred.predicted_mean + _seasonal_by_hand(seasonal, PERIOD, locs)
+    assert_allclose(np.asarray(pred.predicted_mean), expected, rtol=1e-10)
+
+
 def test_date_string_index(monthly):
     # An index of date strings is read as dates, so that dates can locate
     # the seasonal part of the prediction

@@ -100,7 +100,7 @@ def array_like(
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        Subclasses of ndarray are converted to ndarray. They were returned
        unchanged, so ``np.matrix`` input kept matrix semantics and the mask
@@ -308,7 +308,7 @@ def is_bool_like(value: Any, strict: bool = False) -> bool:
     something else, such as ``dynamic : bool, int, str or datetime``. Test
     it with ``strict=True`` before :func:`is_int_like`, which rejects bools.
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
 
     Examples
     --------
@@ -361,7 +361,7 @@ def bool_like(
         convert to a bool, such as a string (``"False"`` is True), a float,
         an integer other than 0 or 1, a list, None, or a container holding a
         single value. These are converted as before for now and will raise a
-        ``TypeError`` in statsmodels 0.17.
+        ``TypeError`` in statsmodels 0.18.
 
     See Also
     --------
@@ -370,7 +370,7 @@ def bool_like(
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        With ``strict=True``, ``np.bool_`` and 0-d boolean arrays are
        accepted. Values that are only convertible to a bool are deprecated.
@@ -393,7 +393,7 @@ def bool_like(
             ) from exc
         warnings.warn(
             f"Passing {name} of type {type(value).__name__} is deprecated and "
-            f"will raise a TypeError in statsmodels 0.17. Pass {name}={legacy} "
+            f"will raise a TypeError in statsmodels 0.18. Pass {name}={legacy} "
             "as a bool instead.",
             FutureWarning,
             stacklevel=2,
@@ -438,7 +438,7 @@ def is_int_like(value: Any, strict: bool = False) -> bool:
     something else, such as ``lags : int or str``. Test for the other types
     first when they are unambiguous, for example ``isinstance(lags, str)``.
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
 
     Examples
     --------
@@ -466,7 +466,7 @@ def is_int_like(value: Any, strict: bool = False) -> bool:
 
 def _legacy_int_like(value: Any, strict: bool) -> int | None:
     """
-    Apply the rules int_like used before 0.15.1 to a value is_int_like rejects
+    Apply the rules int_like used before 0.16.0 to a value is_int_like rejects
 
     They accepted a container holding a single value (a size-1 ndarray,
     Series or DataFrame) and, unless strict, any number that equals its floor,
@@ -524,7 +524,7 @@ def int_like(
         If `value` is a container holding a single integer-like value (a
         size-1 ndarray, Series or DataFrame) or, unless `strict`, a number
         such as ``Decimal("3")`` that :func:`is_int_like` rejects. These are
-        accepted for now and will raise a ``TypeError`` in statsmodels 0.17.
+        accepted for now and will raise a ``TypeError`` in statsmodels 0.18.
 
     See Also
     --------
@@ -533,7 +533,7 @@ def int_like(
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        ``np.bool_`` and boolean arrays and Series are rejected, as ``bool``
        always was. Objects that support ``__index__`` are accepted.
@@ -547,7 +547,7 @@ def int_like(
     if legacy is not None:
         warnings.warn(
             f"Passing {name} of type {type(value).__name__} is deprecated and "
-            f"will raise a TypeError in statsmodels 0.17. Pass {name}={legacy} "
+            f"will raise a TypeError in statsmodels 0.18. Pass {name}={legacy} "
             "as an int instead.",
             FutureWarning,
             stacklevel=2,
@@ -630,7 +630,7 @@ def is_float_like(value: Any, strict: bool = False) -> bool:
     Use this function to dispatch on a parameter that can be a number or
     something else, such as ``scale : float or str``.
 
-    .. versionadded:: 0.15.1
+    .. versionadded:: 0.16.0
 
     Examples
     --------
@@ -652,7 +652,7 @@ def is_float_like(value: Any, strict: bool = False) -> bool:
 
 def _legacy_float_like(value: Any, strict: bool) -> float | None:
     """
-    Apply the rules float_like used before 0.15.1 to a value is_float_like rejects
+    Apply the rules float_like used before 0.16.0 to a value is_float_like rejects
 
     They accepted a container holding a single value (a size-1 ndarray,
     Series or DataFrame) and, unless strict, a complex number with a zero
@@ -713,7 +713,7 @@ def float_like(
         If `value` is a container holding a single real number (a size-1
         ndarray, Series or DataFrame) or, unless `strict`, a complex number
         with a zero imaginary part. These are accepted for now and will raise
-        a ``TypeError`` in statsmodels 0.17.
+        a ``TypeError`` in statsmodels 0.18.
 
     See Also
     --------
@@ -722,7 +722,7 @@ def float_like(
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        ``np.bool_``, ``np.timedelta64`` and boolean arrays and Series are
        rejected, as ``bool`` always was. Containers that hold a single value
@@ -736,7 +736,7 @@ def float_like(
     if legacy is not None:
         warnings.warn(
             f"Passing {name} of type {type(value).__name__} is deprecated and "
-            f"will raise a TypeError in statsmodels 0.17. Pass {name}={legacy} "
+            f"will raise a TypeError in statsmodels 0.18. Pass {name}={legacy} "
             "as a float instead.",
             FutureWarning,
             stacklevel=2,
@@ -773,11 +773,11 @@ def string_like(
         Variable name for exceptions.
     optional : bool, optional
         Flag indicating whether None is allowed.
-    options : tuple[str], optional
+    options : sequence of str, optional
         Allowed values for input parameter `value`.
     lower : bool, optional
         Convert all case-based characters in `value` into lowercase.
-    deprecated : dict[str, str], optional
+    deprecated : dict of str to str, optional
         Mapping from a deprecated, undocumented spelling of an option to
         the documented value in `options` it stands for. A `value`
         matching one of these deprecated spellings is still accepted and

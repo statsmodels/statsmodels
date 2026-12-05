@@ -2,7 +2,7 @@
 Test functions for genmod.families.family
 """
 from statsmodels.compat.platform import PLATFORM_32
-from statsmodels.compat.scipy import SP_LT_114
+from statsmodels.compat.scipy import SP_LT_115
 
 import warnings
 
@@ -18,52 +18,40 @@ from statsmodels.tools.sm_exceptions import ValueWarning
 
 all_links = {
     L.Logit,
-    L.logit,
     L.Power,
-    L.inverse_power,
-    L.sqrt,
-    L.inverse_squared,
-    L.identity,
+    L.InversePower,
+    L.Sqrt,
+    L.InverseSquared,
+    L.Identity,
     L.Log,
-    L.log,
     L.CDFLink,
-    L.probit,
-    L.cauchy,
+    L.Probit,
+    L.Cauchy,
     L.LogLog,
-    L.loglog,
     L.CLogLog,
-    L.cloglog,
     L.NegativeBinomial,
-    L.nbinom,
 }
-poisson_links = {L.Log, L.log, L.identity, L.sqrt}
-gaussian_links = {L.Log, L.log, L.identity, L.inverse_power}
-gamma_links = {L.Log, L.log, L.identity, L.inverse_power}
+poisson_links = {L.Log, L.Identity, L.Sqrt}
+gaussian_links = {L.Log, L.Identity, L.InversePower}
+gamma_links = {L.Log, L.Identity, L.InversePower}
 binomial_links = {
     L.Logit,
-    L.logit,
-    L.probit,
-    L.cauchy,
+    L.Probit,
+    L.Cauchy,
     L.Log,
-    L.log,
     L.CLogLog,
-    L.cloglog,
     L.LogLog,
-    L.loglog,
-    L.identity,
+    L.Identity,
 }
-inverse_gaussian_links = {L.inverse_squared, L.inverse_power, L.identity, L.Log, L.log}
+inverse_gaussian_links = {L.InverseSquared, L.InversePower, L.Identity, L.Log}
 negative_binomial_links = {
     L.Log,
-    L.log,
     L.CLogLog,
-    L.cloglog,
-    L.identity,
+    L.Identity,
     L.NegativeBinomial,
-    L.nbinom,
     L.Power,
 }
-tweedie_links = {L.Log, L.log, L.Power}
+tweedie_links = {L.Log, L.Power}
 
 link_cases = [
     (F.Poisson, poisson_links),
@@ -175,10 +163,10 @@ def test_binomial_varfunc_deriv():
 
 
 @pytest.mark.skipif(
-    PLATFORM_32 or SP_LT_114,
+    PLATFORM_32 or SP_LT_115,
     reason=(
             "scipy.special.log_wright_bessel does not have sufficient accuracy on "
-            "32-bit platforms and is only available in SciPy 1.14.0 and later"
+            "32-bit platforms or in SciPy 1.14, and is used with SciPy 1.15 and later"
     )
 )
 def test_tweedie_log_wright_bessel():

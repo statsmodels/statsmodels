@@ -1,4 +1,3 @@
-from statsmodels.compat.numpy import NP_LT_1_24
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 from itertools import combinations
@@ -244,6 +243,32 @@ def test_ardl_order_keys_exceptions(data):
         ARDL(data.y, 2, data.x, {"lry": [1, 2]}, causal=False)
 
 
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda y, x: ARDL(y, 2, x, 2),
+        lambda y, x: ARDL(y, 2, x, None),
+        lambda y, x: UECM(y, 2, x, 2),
+        lambda y, x: ardl_select_order(y, 2, x, 2),
+    ],
+    ids=["ARDL", "ARDL-order-None", "UECM", "ardl_select_order"],
+)
+def test_ardl_duplicate_exog_names(build):
+    # The columns are selected by name, so that a duplicated name selected all
+    # of its columns: ARDL built wrong regressors (lags of different columns
+    # labelled as the lags of one) and UECM raised a broadcasting error. Each
+    # duplicated name is listed once, also "a", which is used three times.
+    rng = np.random.default_rng(20261129)
+    y = rng.standard_normal(50).cumsum()
+    x = pd.DataFrame(
+        rng.standard_normal((50, 6)).cumsum(0), columns=["a", "b", "a", 0, 0, "a"]
+    )
+    with pytest.raises(
+        ValueError, match=r"exog must be unique\. Duplicated names: a, 0\.$"
+    ):
+        build(y, x)
+
+
 def test_ardl_deterministic_exceptions(data):
     with pytest.raises(TypeError):
         ARDL(data.y, 2, data.x, 2, deterministic="seasonal")
@@ -373,6 +398,33 @@ def test_ardl_no_exog(data):
     res = ARDL(data.y, [1, 4], data.x, None, trend="ct", seasonal=True).fit()
     assert res.params.shape[0] == 7
     check_results(res)
+
+
+@pytest.mark.parametrize("frame", [False, True], ids=["ndarray", "DataFrame"])
+@pytest.mark.parametrize(
+    "method, kwarg, name",
+    [
+        ("predict", "exog", "exog"),
+        ("predict", "exog_oos", "exog_oos"),
+        ("get_prediction", "exog", "exog"),
+        ("get_prediction", "exog_oos", "exog_oos"),
+        ("forecast", "exog", "exog_oos"),
+    ],
+)
+def test_ardl_predict_exog_model_without_exog(data, method, kwarg, name, frame):
+    # The exog of a model without exog raised "AttributeError: 'NoneType'
+    # object has no attribute 'ndim'"
+    res = ARDL(data.y, 2).fit()
+    x = data.x.iloc[:, :2] if frame else np.asarray(data.x)[:, :2]
+    if method == "forecast":
+        args, x = (2,), x[:2]
+    elif kwarg == "exog_oos":
+        args, x = (0, data.y.shape[0] + 1), x[:2]
+    else:
+        args = ()
+    msg = f"^{name} cannot be used since the model has no exog variables"
+    with pytest.raises(ValueError, match=msg):
+        getattr(res, method)(*args, **{kwarg: x})
 
 
 def test_ardl_parameter_names(data):
@@ -1750,9 +1802,7 @@ def test_ardl_select_order_nan(data):
     # Data that are not finite use the model by model fits, which raise
     y = data.y.copy()
     y.iloc[20] = np.nan
-    # NumPy 1.23 raises a SystemError instead of the LinAlgError
-    error = SystemError if NP_LT_1_24 else np.linalg.LinAlgError
-    with pytest.raises(error):
+    with pytest.raises(np.linalg.LinAlgError):
         ardl_select_order(y, 2, data.x, 2, "c")
 
 
@@ -2641,7 +2691,9 @@ def _ardl_columns_res(columns, seed):
     return rng, y, x, res
 
 
-@pytest.mark.parametrize("columns", [["a", "b"], [1, 0]], ids=["str", "int"])
+@pytest.mark.parametrize(
+    "columns", [["a", "b"], [1, 0], [0, "b"]], ids=["str", "int", "mixed"]
+)
 def test_ardl_predict_replacement_exog_columns_by_name(columns):
     # The columns of a replacement exog DataFrame were used by position, so
     # that a DataFrame with the columns in another order gave wrong
@@ -2667,7 +2719,9 @@ def test_ardl_predict_replacement_exog_columns_by_name(columns):
     assert_allclose(prediction.predicted_mean, pred, rtol=1e-12)
 
 
-@pytest.mark.parametrize("columns", [["a", "b"], [1, 0]], ids=["str", "int"])
+@pytest.mark.parametrize(
+    "columns", [["a", "b"], [1, 0], [0, "b"]], ids=["str", "int", "mixed"]
+)
 def test_ardl_forecast_exog_oos_columns_by_name(columns):
     # The columns of an exog_oos DataFrame (and of a replacement exog) were
     # used by position, so that a DataFrame with the columns in another order
@@ -2915,7 +2969,8 @@ def test_uecm_1d_exog(kind):
 
 
 @pytest.mark.parametrize(
-    "kind", ["ndarray", "ndarray-frame", "frame", "frame-bool", "series"]
+    "kind",
+    ["ndarray", "ndarray-frame", "frame", "frame-bool", "frame-mixed", "series"],
 )
 def test_uecm_predict_replacement_exog(kind):
     # The replacement exog was ignored: predict(exog=x2) equalled predict()
@@ -2938,9 +2993,11 @@ def test_uecm_predict_replacement_exog(kind):
         exog, exog2 = pd.Series(x[:, 0], name="a"), pd.Series(x2[:, 0], name="a")
     else:
         dtype = bool if kind == "frame-bool" else float
-        exog = pd.DataFrame(x.astype(dtype), columns=["a", "b"])
+        # Names of different types, which cannot be sorted, raised TypeError
+        a, b = (0, "b") if kind == "frame-mixed" else ("a", "b")
+        exog = pd.DataFrame(x.astype(dtype), columns=[a, b])
         # The columns are matched by name
-        exog2 = pd.DataFrame(x2.astype(dtype), columns=["a", "b"])[["b", "a"]]
+        exog2 = pd.DataFrame(x2.astype(dtype), columns=[a, b])[[b, a]]
     res = UECM(y, 2, exog, 2).fit()
     pred = np.asarray(res.predict(exog=exog2))
 
@@ -3004,6 +3061,28 @@ def test_uecm_predict_replacement_errors():
     res = UECM(y, 2, np.asarray(x), 2).fit()
     with pytest.raises(ValueError, match="exog must have the same shape"):
         res.predict(exog=np.asarray(x)[:, :1])
+
+
+@pytest.mark.parametrize(
+    "columns", [[0, "c"], [0, "b", "b"]], ids=["other-name", "duplicated-name"]
+)
+@pytest.mark.parametrize("model", [ARDL, UECM], ids=["ARDL", "UECM"])
+def test_predict_exog_mixed_type_names_mismatch(model, columns):
+    # A replacement exog whose names differ from the names 0 and "b" of the
+    # original exog, also by a duplicated name only, raises the error for
+    # different columns. Names of different types raised a TypeError.
+    rng = np.random.default_rng(20261205)
+    nobs = 50
+    y = np.cumsum(rng.standard_normal(nobs))
+    x = rng.standard_normal((nobs, 3))
+    res = model(y, 2, pd.DataFrame(x[:, :2], columns=[0, "b"]), 2).fit()
+    repl = pd.DataFrame(x[:, : len(columns)], columns=columns)
+    msg = "must have the same columns as the original exog"
+    with pytest.raises(ValueError, match="^exog " + msg):
+        res.predict(exog=repl)
+    if model is ARDL:
+        with pytest.raises(ValueError, match="^exog_oos " + msg):
+            res.forecast(2, exog=repl.iloc[:2])
 
 
 @pytest.mark.parametrize("glob", [False, True])

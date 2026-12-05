@@ -2,22 +2,10 @@
 Defines the link functions to be used with GLM and GEE families.
 """
 
-import warnings
-
 import numpy as np
 import scipy.stats
 
 FLOAT_EPS = np.finfo(float).eps
-
-
-def _link_deprecation_warning(old, new):
-    warnings.warn(
-        f"The {old} link alias is deprecated. Use {new} instead. The {old} "
-        f"link alias will be removed after the 0.15.0 release.",
-        FutureWarning,
-        stacklevel=2,
-    )
-    # raise
 
 
 class Link:
@@ -989,7 +977,9 @@ class CLogLog(Logit):
 
     Notes
     -----
-    CLogLog is untested.
+    .. versionchanged:: 0.16.0
+        Improved numerical accuracy for small probabilities using ``log1p``
+        and ``expm1``.
     """
 
     def __call__(self, p):
@@ -1011,7 +1001,7 @@ class CLogLog(Logit):
         g(p) = log(-log(1-p))
         """
         p = self._clean(p)
-        return np.log(-np.log(1 - p))
+        return np.log(-np.log1p(-p))
 
     def inverse(self, z):
         """
@@ -1032,7 +1022,7 @@ class CLogLog(Logit):
         -----
         g^(-1)(`z`) = 1-exp(-exp(`z`))
         """
-        return 1 - np.exp(-np.exp(z))
+        return -np.expm1(-np.exp(z))
 
     def deriv(self, p):
         """
@@ -1053,7 +1043,7 @@ class CLogLog(Logit):
         g'(p) = - 1 / ((p-1)*log(1-p))
         """
         p = self._clean(p)
-        return 1.0 / ((p - 1) * (np.log(1 - p)))
+        return 1.0 / ((p - 1) * (np.log1p(-p)))
 
     def deriv2(self, p):
         """
@@ -1070,7 +1060,7 @@ class CLogLog(Logit):
             The second derivative of the CLogLog link function
         """
         p = self._clean(p)
-        fl = np.log(1 - p)
+        fl = np.log1p(-p)
         d2 = -1 / ((1 - p) ** 2 * fl)
         d2 *= 1 + 1 / fl
         return d2
@@ -1335,209 +1325,3 @@ class NegativeBinomial(Link):
         """
         t = np.exp(z)
         return t / (self.alpha * (1 - t) ** 2)
-
-
-# TODO: Deprecated aliases, remove after 0.15
-class logit(Logit):
-    """
-    Alias of Logit
-
-    .. deprecated:: 0.14.0
-
-       Use Logit instead.
-    """
-
-    def __init__(self):
-        _link_deprecation_warning("logit", "Logit")
-        super().__init__()
-
-
-class inverse_power(InversePower):
-    """
-    Deprecated alias of InversePower.
-
-    .. deprecated:: 0.14.0
-
-        Use InversePower instead.
-    """
-
-    def __init__(self):
-        _link_deprecation_warning("inverse_power", "InversePower")
-        super().__init__()
-
-
-class sqrt(Sqrt):
-    """
-    Deprecated alias of Sqrt.
-
-    .. deprecated:: 0.14.0
-
-        Use Sqrt instead.
-    """
-
-    def __init__(self):
-        _link_deprecation_warning("sqrt", "Sqrt")
-        super().__init__()
-
-
-class inverse_squared(InverseSquared):
-    """
-    Deprecated alias of InverseSquared.
-
-    .. deprecated:: 0.14.0
-
-        Use InverseSquared instead.
-    """
-
-    def __init__(self):
-        _link_deprecation_warning("inverse_squared", "InverseSquared")
-        super().__init__()
-
-
-class identity(Identity):
-    """
-    Deprecated alias of Identity.
-
-    .. deprecated:: 0.14.0
-
-        Use Identity instead.
-    """
-
-    def __init__(self):
-        _link_deprecation_warning("identity", "Identity")
-        super().__init__()
-
-
-class log(Log):
-    """
-    The log transform
-
-    .. deprecated:: 0.14.0
-
-       Use Log instead.
-
-    Notes
-    -----
-    log is a an alias of Log.
-    """
-
-    def __init__(self):
-        _link_deprecation_warning("log", "Log")
-        super().__init__()
-
-
-class logc(LogC):
-    """
-    The log-complement transform
-
-    .. deprecated:: 0.14.0
-
-       Use LogC instead.
-
-    Notes
-    -----
-    logc is a an alias of LogC.
-    """
-
-    def __init__(self):
-        _link_deprecation_warning("logc", "LogC")
-        super().__init__()
-
-
-class probit(Probit):
-    """
-    The probit (standard normal CDF) transform
-
-    .. deprecated:: 0.14.0
-
-       Use Probit instead.
-
-    Notes
-    -----
-    probit is an alias of Probit.
-    """
-
-    def __init__(self):
-        _link_deprecation_warning("probit", "Probit")
-        super().__init__()
-
-
-class cauchy(Cauchy):
-    """
-    The Cauchy (standard Cauchy CDF) transform
-
-    .. deprecated:: 0.14.0
-
-       Use Cauchy instead.
-
-    Notes
-    -----
-    cauchy is an alias of Cauchy.
-    """
-
-    def __init__(self):
-        _link_deprecation_warning("cauchy", "Cauchy")
-        super().__init__()
-
-
-class cloglog(CLogLog):
-    """
-    The CLogLog transform link function.
-
-    .. deprecated:: 0.14.0
-
-       Use CLogLog instead.
-
-    Notes
-    -----
-    g(`p`) = log(-log(1-`p`))
-
-    cloglog is an alias for CLogLog
-    cloglog = CLogLog()
-    """
-
-    def __init__(self):
-        _link_deprecation_warning("cloglog", "CLogLog")
-        super().__init__()
-
-
-class loglog(LogLog):
-    """
-    The LogLog transform link function.
-
-    .. deprecated:: 0.14.0
-
-       Use LogLog instead.
-
-    Notes
-    -----
-    g(`p`) = -log(-log(`p`))
-
-    loglog is an alias for LogLog
-    loglog = LogLog()
-    """
-
-    def __init__(self):
-        _link_deprecation_warning("loglog", "LogLog")
-        super().__init__()
-
-
-class nbinom(NegativeBinomial):
-    """
-    The negative binomial link function.
-
-    .. deprecated:: 0.14.0
-
-       Use NegativeBinomial instead.
-
-    Notes
-    -----
-    g(p) = log(p/(p + 1/alpha))
-
-    nbinom is an alias of NegativeBinomial.
-    nbinom = NegativeBinomial(alpha=1.)
-    """
-
-    def __init__(self, alpha=1.0):
-        _link_deprecation_warning("nbinom", "NegativeBinomial")
-        super().__init__(alpha=alpha)

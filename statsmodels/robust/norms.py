@@ -421,7 +421,7 @@ class HuberT(RobustNorm):
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The tuning constant is validated. Zero, negative and nan values raise
        a ``ValueError`` instead of creating a degenerate norm.
@@ -621,7 +621,7 @@ class RamsayE(RobustNorm):
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The tuning constant is validated. Zero, negative and nan values raise
        a ``ValueError`` instead of creating a degenerate norm.
@@ -790,7 +790,7 @@ class AndrewWave(RobustNorm):
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The tuning constant is validated. Zero, negative and nan values raise
        a ``ValueError`` instead of creating a degenerate norm.
@@ -997,7 +997,7 @@ class TrimmedMean(RobustNorm):
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The tuning constant is validated. Zero, negative and nan values raise
        a ``ValueError`` instead of creating a degenerate norm.
@@ -1192,7 +1192,7 @@ class Hampel(RobustNorm):
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The tuning constants are validated. Constants that are not positive
        or not ordered, and nan values, raise a ``ValueError`` instead of
@@ -1465,7 +1465,7 @@ class TukeyBiweight(RobustNorm):
     -----
     Tukey's biweight is sometimes called bisquare.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The tuning constant is validated. Zero, negative and nan values raise
        a ``ValueError`` instead of creating a degenerate norm.
@@ -1701,7 +1701,7 @@ class TukeyQuartic(RobustNorm):
     The default value of `c` is only valid for ``k = 4``, it needs to be
     changed for other powers.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The tuning constant `c` and the power `k` are validated. Invalid
        values raise a ``TypeError`` or ``ValueError`` instead of creating a
@@ -1920,7 +1920,7 @@ class StudentT(RobustNorm):
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The constants `c` and `df` are validated. Zero, negative and nan
        values raise a ``ValueError`` instead of creating a degenerate norm.
@@ -2093,7 +2093,7 @@ class MQuantileNorm(RobustNorm):
 
     Notes
     -----
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The M-quantile `q` is validated.
 
@@ -2255,14 +2255,17 @@ def estimate_location(a, scale, norm=None, axis=0, initial=None,
     a : array_like
         Array over which the location parameter is to be estimated
     scale : ndarray
-        Scale parameter to be used in M-estimator
+        Scale parameter to be used in M-estimator. It is either a scalar, or
+        has the shape of `a` reduced over `axis`, with or without that axis
+        kept as a singleton dimension.
     norm : RobustNorm, optional
         Robust norm used in the M-estimator.  The default is HuberT().
-    axis : int, optional
+    axis : int or None, optional
         Axis along which to estimate the location parameter.  The default is 0.
+        If None, the location of all elements of `a` is estimated.
     initial : ndarray, optional
-        Initial condition for the location parameter.  Default is None, which
-        uses the median of a.
+        Initial condition for the location parameter, in a shape that
+        `scale` may have.  Default is None, which uses the median of a.
     maxiter : int, optional
         Maximum number of iterations.  The default is 30.
     tol : float, optional
@@ -2272,23 +2275,44 @@ def estimate_location(a, scale, norm=None, axis=0, initial=None,
     -------
     mu : ndarray
         Estimate of location
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       An `axis` other than the first works. It used to raise an error, or,
+       if the shapes happened to broadcast, return a wrong estimate.
     """
+    a = np.asarray(a)
     if norm is None:
         norm = HuberT()
 
+    def _keepdims(value):
+        # A value of the reduced shape only broadcasts against ``a`` along
+        # the trailing axes, so put the reduced axis back.
+        value = np.asarray(value)
+        if axis is not None and a.ndim > 1 and value.ndim == a.ndim - 1:
+            value = np.expand_dims(value, axis)
+        return value
+
+    def _reduced(value):
+        if value.ndim == a.ndim:
+            value = np.squeeze(value, axis=axis)
+        return value[()]
+
+    scale = _keepdims(scale)
     if initial is None:
-        mu = np.median(a, axis)
+        mu = np.median(a, axis=axis, keepdims=True)
     else:
-        mu = initial
+        mu = _keepdims(initial)
 
     for _ in range(maxiter):
         W = norm.weights((a-mu)/scale)
-        denom = np.sum(W, axis)
+        denom = np.sum(W, axis=axis, keepdims=True)
         if np.any(denom <= 0):
-            return mu
-        nmu = np.sum(W * a, axis) / denom
+            return _reduced(mu)
+        nmu = np.sum(W * a, axis=axis, keepdims=True) / denom
         if np.all(np.less(np.abs(mu - nmu), scale * tol)):
-            return nmu
+            return _reduced(nmu)
         else:
             mu = nmu
     raise ValueError(f"location estimator failed to converge in {maxiter:d} iterations")

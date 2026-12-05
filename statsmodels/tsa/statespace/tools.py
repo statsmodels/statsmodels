@@ -124,10 +124,10 @@ def set_mode(compatibility=None):
     """
     Set the compatibility mode
 
-    .. deprecated:: 0.15.1
+    .. deprecated:: 0.16.0
         ``set_mode`` has had no effect since compatibility mode was removed
         in statsmodels 0.10, and nothing in statsmodels calls it. It will be
-        removed after statsmodels 0.17 is released.
+        removed after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -145,7 +145,7 @@ def set_mode(compatibility=None):
         "statsmodels.tsa.statespace.tools.set_mode is deprecated and is not "
         "exported from any public statsmodels API; it has had no effect "
         "since compatibility mode was removed in statsmodels 0.10. It will "
-        "be removed after statsmodels 0.17 is released. If you rely on this "
+        "be removed after statsmodels 0.18 is released. If you rely on this "
         "function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
@@ -174,7 +174,7 @@ def companion_matrix(polynomial):
         of the companion matrix creation). A three-dimensional array holds the
         coefficient matrices along its first axis.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            A float with an integral value, such as 3.0, or a 0-d integer
            array is a size, as an int is. They raised a TypeError. A bool
@@ -360,7 +360,9 @@ def concat(series, axis=0, allow_mix=False):
     series : sequence of array_like
         A sequence of series to be concatenated
     axis : int, optional
-        The axis along which to concatenate. Default is 0 (rows).
+        The axis along which to concatenate. Default is 0 (rows). A negative
+        value counts from the last axis of the series with the most
+        dimensions.
     allow_mix : bool, optional
         Whether or not to allow a mix of pandas and non-pandas objects. Default
         is False. If true, the returned object is an ndarray, and additional
@@ -371,6 +373,12 @@ def concat(series, axis=0, allow_mix=False):
     concatenated : ndarray, Series, or DataFrame
         The concatenated array. Will be a Series or DataFrame if the series are
         pandas objects.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       A negative `axis` works with pandas objects. It used to raise an
+       error.
     """
     is_pandas = np.r_[[_is_using_pandas(s, None) for s in series]]
     ndim = np.r_[[np.ndim(s) for s in series]]
@@ -379,6 +387,11 @@ def concat(series, axis=0, allow_mix=False):
     if max_ndim > 2:
         raise ValueError("`tools.concat` does not support arrays with 3 or"
                          " more dimensions.")
+
+    # pandas does not accept a negative axis, and the checks of the columns
+    # and the index below compare axis with 0 and 1
+    if is_int_like(axis, strict=True) and -max(max_ndim, 1) <= axis < 0:
+        axis += max(max_ndim, 1)
 
     # Make sure the iterable is mutable
     if isinstance(series, tuple):
@@ -890,7 +903,7 @@ def constrain_stationary_multivariate_python(unconstrained, error_variance,
         `transform_variance` is True (otherwise this is the same as the
         input `error_variance`).
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            If `transform_variance` is False, the input `error_variance` is
            returned. Before, an internal scaled variance was returned.
@@ -1003,7 +1016,7 @@ def constrain_stationary_multivariate(unconstrained, variance,
         `transform_variance` is True (otherwise this is the same as the
         input `variance`).
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            If `transform_variance` is False, the input `variance` is
            returned. Before, an internal scaled variance was returned.
@@ -2381,7 +2394,7 @@ def compute_smoothed_state_weights(results, compute_t=None, compute_j=None,
     performance boost if they are sure that the attributes have not changed;
     see the `resmooth` argument.
 
-    .. versionchanged:: 0.15.1
+    .. versionchanged:: 0.16.0
 
        The weights of copied (pickled or deep-copied) results are right
        without ``resmooth=True``. The copied Kalman smoother held the smoothed

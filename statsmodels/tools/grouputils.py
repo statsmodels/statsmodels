@@ -29,6 +29,8 @@ GroupSorted.group_iter.
 
 from statsmodels.compat.python import lrange, lzip
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from pandas import Index, MultiIndex
@@ -61,6 +63,11 @@ def combine_indices(groups, prefix="", sep=".", return_labels=False):
     uni_inv : ndarray
         Integer codes into `uni` that reconstruct the original `groups`
         array, i.e., the group index of each observation.
+
+        .. versionchanged:: 0.16.0
+
+           `uni_inv` has shape ``(nobs,)`` for 2d groups. With numpy 2 it
+           had shape ``(nobs, 1)``.
     uni_idx : ndarray
         Indices of the first occurrence of each unique group in the
         input.
@@ -70,6 +77,12 @@ def combine_indices(groups, prefix="", sep=".", return_labels=False):
     label : list of str
         String label for each unique group in `uni`. Only returned if
         ``return_labels`` is True.
+
+        .. versionchanged:: 0.16.0
+
+           The label of a 1d group is `prefix` followed by its value. It
+           raised a TypeError, or, for strings of equal length, joined the
+           characters of each value with `sep`.
     """
     if isinstance(groups, tuple):
         groups = np.column_stack(groups)
@@ -85,7 +98,9 @@ def combine_indices(groups, prefix="", sep=".", return_labels=False):
         if not groups.flags.c_contiguous:
             groups = np.array(groups, order="C")
 
-        groups_ = groups.view([("", groups.dtype)] * groups.shape[1])
+        # One record per row. The view has shape (nobs, 1); its column is
+        # used so that np.unique returns a 1d inverse
+        groups_ = groups.view([("", groups.dtype)] * groups.shape[1])[:, 0]
     else:
         groups_ = groups
 
@@ -95,7 +110,10 @@ def combine_indices(groups, prefix="", sep=".", return_labels=False):
         uni = uni.view(dt).reshape(-1, ncols)
 
     if return_labels:
-        label = [(prefix + sep.join(["%s"] * len(uni[0]))) % tuple(ii) for ii in uni]
+        if is2d:
+            label = [(prefix + sep.join(["%s"] * ncols)) % tuple(ii) for ii in uni]
+        else:
+            label = [prefix + f"{ii}" for ii in uni]
         return uni_inv, uni_idx, uni, label
     else:
         return uni_inv, uni_idx, uni
@@ -120,11 +138,19 @@ def group_sums(x, group, use_bincount=True):
         The bincount path expects non-negative, reasonably consecutive codes
         and may re-label via ``pd.factorize`` when ``max(group)`` is large.
 
+        .. versionchanged:: 0.16.0
+
+           The re-labelled groups are in sorted order, as with
+           ``use_bincount=False``. They were in the order in which they
+           first occur.
+
     Returns
     -------
     ndarray
         Shape ``(n_groups, n_features)``. 1-d ``x`` is treated as one feature
-        and returns shape ``(n_groups, 1)``.
+        and returns shape ``(n_groups, 1)``. With ``use_bincount=False``,
+        ``x`` with more than two dimensions returns shape
+        ``(n_groups, *x.shape[1:])``.
 
     Notes
     -----
@@ -141,9 +167,10 @@ def group_sums(x, group, use_bincount=True):
 
     if use_bincount:
 
-        # re-label groups or bincount takes too much memory
+        # re-label groups or bincount takes too much memory; sorted, so that
+        # the rows are in the order of the labels
         if np.max(group) > 2 * x.shape[0]:
-            group = pd.factorize(group)[0]
+            group = pd.factorize(group, sort=True)[0]
 
         # column-wise bincount yields (n_features, n_groups); transpose
         return np.array(
@@ -161,24 +188,43 @@ def group_sums_dummy(x, group_dummy):
     """
     Sum by groups given group dummy variable
 
+    .. deprecated:: 0.16.0
+
+       ``group_sums_dummy`` is not used by statsmodels and will be removed
+       after statsmodels 0.18 is released. Use the matrix product
+       ``np.asarray(x).T @ group_dummy`` instead.
+
     Parameters
     ----------
     x : array_like
         Data of shape ``(nobs, k)`` whose columns are summed within each
         group.
-    group_dummy : ndarray or sparse matrix
+    group_dummy : ndarray, scipy sparse matrix or scipy sparse array
         Indicator/dummy matrix of shape ``(nobs, n_groups)`` with a 1 in
         the column of the group each observation belongs to.
+
+        .. versionchanged:: 0.16.0
+
+           A scipy sparse array, such as the output of :func:`dummy_sparse`,
+           gives the group sums. It raised a ValueError or, when ``x`` had
+           as many columns as there are observations and groups, returned
+           their element-wise product.
 
     Returns
     -------
     ndarray
         Group sums of shape ``(k, n_groups)``.
     """
-    if data_util._is_using_ndarray_type(group_dummy, None):
-        return np.dot(x.T, group_dummy)
-    else:  # check for sparse
-        return x.T * group_dummy
+    warnings.warn(
+        "group_sums_dummy is deprecated and will be removed after statsmodels "
+        "0.18 is released. Use the matrix product np.asarray(x).T @ "
+        "group_dummy instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
+    x = np.asarray(x)
+    # A matrix product: * is element-wise for ndarrays and scipy sparse arrays
+    return x.T @ group_dummy
 
 
 # TODO: See if this can be entirely replaced by Grouping.dummy_sparse;
@@ -189,17 +235,19 @@ def dummy_sparse(groups):
 
     Parameters
     ----------
-    groups : ndarray, int, 1d (nobs,)
-        an array of group indicators for each observation. Group levels are
-        assumed to be defined as consecutive integers, i.e., range(n_groups)
-        where n_groups is the number of group levels. A group level with no
-        observations for it will still produce a column of zeros.
+    groups : array_like of int
+        Group indicators of shape ``(nobs,)``, one for each observation.
+        Group levels are assumed to be defined as consecutive integers,
+        i.e., range(n_groups) where n_groups is the number of group levels.
+        A group level with no observations for it will still produce a
+        column of zeros.
 
     Returns
     -------
-    indi : ndarray, int8, 2d (nobs, n_groups)
-        an indicator array with one row per observation, that has 1 in the
-        column of the group level for that observation
+    indi : scipy.sparse.csr_array
+        Indicator array of dtype int8 and shape ``(nobs, n_groups)``, with
+        one row per observation, that has 1 in the column of the group level
+        for that observation.
 
     Examples
     --------
@@ -254,6 +302,9 @@ class Group:
 
     Attributes
     ----------
+    group : ndarray
+        The group labels, of shape ``(nobs,)`` or ``(nobs, k)``. A tuple of
+        arrays is stacked column-wise.
     name : str
         Name of the grouping variable.
     group_int : ndarray
@@ -275,7 +326,11 @@ class Group:
     def __init__(self, group, name=""):
 
         # TODO: use checks in combine_indices
-        self.group = np.asarray(group)
+        # A tuple holds one array per grouping, stacked as in combine_indices
+        if isinstance(group, tuple):
+            self.group = np.column_stack(group)
+        else:
+            self.group = np.asarray(group)
         self.name = name
         uni, uni_idx, uni_inv = combine_indices(group)
 
@@ -344,26 +399,39 @@ class Group:
 
         Returns
         -------
-        ndarray or sparse matrix
+        ndarray or scipy.sparse.csr_array
             Indicator matrix of shape ``(nobs, n_groups)``, or with one
-            fewer column if `drop_idx` is given.
-        """
-        uni = self.uni
-        if drop_idx is not None:
-            idx = lrange(len(uni))
-            del idx[drop_idx]
-            uni = uni[idx]
+            fewer column if `drop_idx` is given. The sparse indicator has
+            dtype int8.
 
-        group = self.group
+            .. versionchanged:: 0.16.0
+
+               For a tuple or 2d array of groups, the dense indicator has
+               one column for each unique combination. It raised a
+               ValueError for a tuple and returned a 3d array for a 2d
+               array.
+        """
+        cols = np.arange(self.n_groups)
+        if drop_idx is not None:
+            cols = np.delete(cols, drop_idx)
 
         if not sparse:
-            return (group[:, None] == uni[None, :]).astype(dtype)
+            # Compare the integer codes, which have one value per row also
+            # when the groups have several columns
+            return (self.group_int[:, None] == cols[None, :]).astype(dtype)
         else:
             return dummy_sparse(self.group_int)
 
     def interaction(self, other):
         """
         Return a new Group formed from the intersection with another grouping
+
+        .. deprecated:: 0.16.0
+
+           ``interaction`` is not used by statsmodels and will be removed
+           after statsmodels 0.18 is released. Create the Group from a tuple
+           of the group labels instead, for example
+           ``Group((first.group, second.group))`` for two Group instances.
 
         Parameters
         ----------
@@ -376,10 +444,22 @@ class Group:
         Group
             A new instance of the same class representing the
             intersection of the two groupings.
+
+            .. versionchanged:: 0.16.0
+
+               `interaction` returns the intersection. It raised a
+               ValueError.
         """
-        if isinstance(other, self.__class__):
+        warnings.warn(
+            "Group.interaction is deprecated and will be removed after "
+            "statsmodels 0.18 is released. Create the Group from a tuple of "
+            "the group labels instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        if isinstance(other, Group):
             other = other.group
-        return self.__class__((self, other))
+        return self.__class__((self.group, other))
 
     def group_sums(self, x, use_bincount=True):
         """
@@ -454,7 +534,7 @@ class GroupSorted(Group):
 
     Attributes
     ----------
-    groupidx : list[tuple[int, int]]
+    groupidx : list of tuple of int
         List of ``(start, stop)`` index pairs giving the slice bounds of
         each contiguous group.
     """
@@ -462,7 +542,9 @@ class GroupSorted(Group):
     def __init__(self, group, name=""):
         super().__init__(group, name=name)
 
-        idx = (np.nonzero(np.diff(group))[0] + 1).tolist()
+        # A group starts where the label differs from the one before it
+        group = np.asarray(group)
+        idx = (np.flatnonzero(group[1:] != group[:-1]) + 1).tolist()
         self.groupidx = lzip([0, *idx], [*idx, len(group)])
 
     def group_iter(self):
@@ -481,6 +563,13 @@ class GroupSorted(Group):
         """
         Return the index array for lagged values
 
+        .. deprecated:: 0.16.0
+
+           ``lag_indices`` is not used by statsmodels and will be removed
+           after statsmodels 0.18 is released. Compute the positions from
+           `groupidx` instead: with ``low, upp = np.asarray(groupidx).T``,
+           they are ``(upp - lag)[upp - lag >= low]``.
+
         Parameters
         ----------
         lag : int
@@ -490,7 +579,17 @@ class GroupSorted(Group):
         -------
         ndarray
             Indices into the sorted array selecting the lagged
-            observations.
+            observations: for each individual with at least `lag`
+            observations, the position of its `lag`-th last observation.
+
+            .. versionchanged:: 0.16.0
+
+               The check for enough observations compares with the start of
+               each individual. It compared `lag` with the position in the
+               whole array, so that it dropped a first individual with
+               fewer than ``2 * lag`` observations, and kept a later
+               individual with fewer than `lag` observations, with a
+               position in the individual before it.
 
         Warnings
         --------
@@ -506,10 +605,17 @@ class GroupSorted(Group):
         equivalent of ``lagmat`` in ``tsa``, which supports multiple
         lags at once.
         """
-        lag_idx = np.asarray(self.groupidx)[:, 1] - lag  # asarray or already?
-        mask_ok = lag <= lag_idx
+        warnings.warn(
+            "GroupSorted.lag_indices is deprecated and will be removed after "
+            "statsmodels 0.18 is released. Compute the positions from "
+            "groupidx instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        low, upp = np.asarray(self.groupidx).T
+        lag_idx = upp - lag
         # still an observation that belongs to the same individual
-
+        mask_ok = low <= lag_idx
         return lag_idx[mask_ok]
 
 
@@ -529,7 +635,8 @@ def _is_hierarchical(x):
         groups, i.e., its first element is itself list-like. False
         otherwise.
     """
-    item = x[0]
+    # The first item by position: x[0] looks up the label 0 in a Series
+    item = x.iloc[0] if isinstance(x, pd.Series) else x[0]
     # is there a better way to do this?
     if isinstance(item, (list, tuple, np.ndarray, pd.Series, pd.DataFrame)):
         return True
@@ -544,7 +651,8 @@ def _make_hierarchical_index(index, names):
     Parameters
     ----------
     index : array_like
-        Array-like where each row is a tuple of group values.
+        Array-like where each row is a tuple of group values, or a 2d
+        array with one row per observation.
     names : list of str
         Names to assign to the levels of the resulting MultiIndex.
 
@@ -553,7 +661,8 @@ def _make_hierarchical_index(index, names):
     MultiIndex
         MultiIndex constructed from the rows of `index`.
     """
-    return MultiIndex.from_tuples(*[index], names=names)
+    # from_tuples does not take a 2d array, so pass each row as a tuple
+    return MultiIndex.from_tuples([tuple(row) for row in index], names=names)
 
 
 def _make_generic_names(index):
@@ -587,7 +696,12 @@ class Grouping:
         Can be a pandas MultiIndex, Index, or array-like. If array-like
         and hierarchical (more than one grouping variable), groups are
         expected to be given as a tuple in each row, e.g., ``[('red', 1),
-        ('red', 2), ('green', 1), ('green', 2)]``.
+        ('red', 2), ('green', 1), ('green', 2)]``, or as the rows of a 2d
+        array.
+
+        .. versionchanged:: 0.16.0
+
+           A 2d array is accepted. It raised a ValueError.
     names : list or str, optional
         The names to use for the groups. Should be a str if only one
         grouping variable is used.
@@ -617,10 +731,7 @@ class Grouping:
     def __init__(self, index, names=None):
         if isinstance(index, (Index, MultiIndex)):
             if names is not None:
-                if hasattr(index, "set_names"):  # newer pandas
-                    index = index.set_names(names)
-                else:
-                    index.names = names
+                index = index.set_names(names)
             self.index = index
         else:  # array_like
             if _is_hierarchical(index):
@@ -629,10 +740,7 @@ class Grouping:
                 self.index = Index(index, name=names)
             if names is None:
                 names = _make_generic_names(self.index)
-                if hasattr(self.index, "set_names"):
-                    self.index = self.index.set_names(names)
-                else:
-                    self.index.names = names
+                self.index = self.index.set_names(names)
 
         self.nobs = len(self.index)
         self.nlevels = len(self.index.names)
@@ -685,16 +793,21 @@ class Grouping:
         ndarray or FrozenList
             Integer codes for the index. For a MultiIndex, these are
             the per-level ``codes``; otherwise the Categorical codes
-            for the single level, wrapped in a length-1 sequence.
+            for the single level, wrapped in a length-1 sequence. The
+            codes of a CategoricalIndex follow the order of its
+            categories.
+
+            .. versionchanged:: 0.16.0
+
+               The codes of a CategoricalIndex are wrapped in a length-1
+               sequence. They were returned as a 1d array, so that
+               `count_categories` and `dummy_sparse` raised.
         """
         # this was index_int, but that's not a very good name...
-        codes = getattr(self.index, "codes", None)
-        if codes is None:
-            if hasattr(self.index, "labels"):
-                codes = self.index.labels
-            else:
-                codes = pd.Categorical(self.index).codes[None]
-        return codes
+        if isinstance(self.index, MultiIndex):
+            return self.index.codes
+        # One level. A CategoricalIndex also has codes, but a single array.
+        return pd.Categorical(self.index).codes[None]
 
     @property
     def group_names(self):
@@ -712,20 +825,45 @@ class Grouping:
         """
         Reset the index in-place
 
+        .. deprecated:: 0.16.0
+
+           ``reindex`` is not used by statsmodels and will be removed after
+           statsmodels 0.18 is released. Create a new Grouping instead,
+           ``Grouping(index, names)``.
+
         Parameters
         ----------
         index : index-like, optional
-            The new index to use.
+            The new index to use. Defaults to the current index.
         names : list or str, optional
             The names to use for the groups. Defaults to the current
             `group_names` if not provided.
+
+        Notes
+        -----
+        The cached `slices`, `counts` and sparse dummies are reset.
+
+        .. versionchanged:: 0.16.0
+
+           `reindex` replaces the index. It built a new Grouping and
+           discarded it, so the index did not change.
         """
+        warnings.warn(
+            "Grouping.reindex is deprecated and will be removed after "
+            "statsmodels 0.18 is released. Create a new Grouping instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
         # NOTE: this is not of much use if the rest of the data does not change
-        # This needs to reset cache
+        if index is None:
+            index = self.index
         if names is None:
-            names = self.group_names
-        # Does nothing ??
-        Grouping(index, names)
+            names = list(self.group_names)
+            if len(names) == 1:
+                # An Index built from an array takes one name, not a list
+                names = names[0]
+        # Initialize again, which also resets the cached attributes
+        self.__init__(index, names)
 
     def get_slices(self, level=0):
         """
@@ -743,7 +881,7 @@ class Grouping:
         is the index where each observation is in the first (sorted)
         group.
 
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
 
            The index of a group with a single member is a slice of length
            one. It was an int, so that `transform_slices` passed the group's
@@ -797,20 +935,26 @@ class Grouping:
 
         Raises
         ------
-        Exception
+        ValueError
             If `is_sorted` is True and the index is not sorted, or if
             `unique` is True and the index has duplicate entries.
+
+            .. versionchanged:: 0.16.0
+
+               A ValueError is raised instead of an Exception.
         """
         if index is None:
             index = self.index
+        elif not isinstance(index, Index):
+            index = Index(index)
         if is_sorted:
             test = pd.DataFrame(lrange(len(index)), index=index)
             test_sorted = test.sort_index()
             if not test.index.equals(test_sorted.index):
-                raise Exception("Data is not be sorted")
+                raise ValueError("Data is not be sorted")
         if unique:
             if len(index) != len(index.unique()):
-                raise Exception("Duplicate index entries")
+                raise ValueError("Duplicate index entries")
 
     def sort(self, data, index=None):
         """
@@ -887,11 +1031,15 @@ class Grouping:
 
         Raises
         ------
-        Exception
+        ValueError
             If `dataframe` does not have `self.nobs` rows.
+
+            .. versionchanged:: 0.16.0
+
+               A ValueError is raised instead of an Exception.
         """
         if dataframe.shape[0] != self.nobs:
-            raise Exception("dataframe does not have the same shape as index")
+            raise ValueError("dataframe does not have the same shape as index")
         out = dataframe.groupby(level=level).apply(function, **kwargs)
         if 1 in out.shape:
             return np.ravel(out)
@@ -920,11 +1068,16 @@ class Grouping:
 
         Raises
         ------
-        Exception
+        ValueError
             If `array` does not have `self.nobs` rows.
+
+            .. versionchanged:: 0.16.0
+
+               A ValueError is raised instead of an Exception.
         """
+        array = np.asarray(array)
         if array.shape[0] != self.nobs:
-            raise Exception("array does not have the same shape as index")
+            raise ValueError("array does not have the same shape as index")
         dataframe = pd.DataFrame(array, index=self.index)
         return self.transform_dataframe(dataframe, function, level=level, **kwargs)
 
@@ -941,7 +1094,7 @@ class Grouping:
         array : array_like
             1d or 2d data to transform, with `self.nobs` rows.
 
-            .. versionchanged:: 0.15.1
+            .. versionchanged:: 0.16.0
 
                An array with another number of dimensions or rows raises a
                ValueError. It raised an UnboundLocalError, an IndexError or
@@ -996,7 +1149,7 @@ class Grouping:
 
         Returns
         -------
-        ndarray or sparse matrix
+        scipy.sparse.csr_array
             Sparse indicator matrix for the second (time) index level,
             as created by :meth:`dummy_sparse`.
         """
@@ -1014,7 +1167,7 @@ class Grouping:
 
         Returns
         -------
-        ndarray or sparse matrix
+        scipy.sparse.csr_array
             Sparse indicator matrix for `level`, as created by
             :meth:`dummy_sparse`.
         """
@@ -1032,18 +1185,20 @@ class Grouping:
 
         Notes
         -----
-        Sets the `_dummies` attribute to an indicator array, int8, 2d
-        (nobs, n_groups), with one row per observation, that has 1 in
-        the column of the group level for that observation.
+        Sets the `_dummies` attribute to a ``scipy.sparse.csr_array`` of
+        dtype int8 and shape ``(nobs, n_groups)``, with one row per
+        observation, that has 1 in the column of the group level for that
+        observation. The columns are the integer codes of the level in
+        `labels`.
 
         Examples
         --------
-        >>> g = np.array([0, 0, 2, 1, 1, 2, 0])
-        >>> indi = dummy_sparse(g)
-        >>> indi
+        >>> grouping = Grouping(pd.Index([0, 0, 2, 1, 1, 2, 0]))
+        >>> grouping.dummy_sparse()
+        >>> grouping._dummies
         <Compressed Sparse Row sparse array of dtype 'int8'
             with 7 stored elements and shape (7, 3)>
-        >>> indi.todense()
+        >>> grouping._dummies.toarray()
         array([[1, 0, 0],
                [1, 0, 0],
                [0, 0, 1],
@@ -1052,18 +1207,18 @@ class Grouping:
                [0, 0, 1],
                [1, 0, 0]], dtype=int8)
 
+        Unlike the function :func:`dummy_sparse`, a value that does not
+        occur in a plain Index has no column of zeros, since it has no code
 
-        current behavior with missing groups
-        >>> g = np.array([0, 0, 2, 0, 2, 0])
-        >>> indi = dummy_sparse(g)
-        >>> indi.todense()
-        array([[1, 0, 0],
-               [1, 0, 0],
-               [0, 0, 1],
-               [1, 0, 0],
-               [0, 0, 1],
-               [1, 0, 0]], dtype=int8)
-
+        >>> grouping = Grouping(pd.Index([0, 0, 2, 0, 2, 0]))
+        >>> grouping.dummy_sparse()
+        >>> grouping._dummies.toarray()
+        array([[1, 0],
+               [1, 0],
+               [0, 1],
+               [1, 0],
+               [0, 1],
+               [1, 0]], dtype=int8)
         """
         indi = dummy_sparse(self.labels[level])
         self._dummies = indi
