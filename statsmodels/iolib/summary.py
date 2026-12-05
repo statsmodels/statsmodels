@@ -3,6 +3,7 @@ from statsmodels.compat.python import lmap, lrange, lzip
 import copy
 from itertools import zip_longest
 import time
+import warnings
 
 import numpy as np
 
@@ -84,6 +85,14 @@ def summary(self, yname=None, xname=None, title=0, alpha=.05,
     """
     Create a summary table for a results instance
 
+    .. deprecated:: 0.16.0
+
+       This function is deprecated and will be removed after statsmodels
+       0.18 is released. It needs a ``t`` method that no results class of
+       statsmodels has, and it only returns a summary for
+       ``returns="print"``. Use the ``summary`` method of the results
+       instance, or :class:`~statsmodels.iolib.summary.Summary`.
+
     Parameters
     ----------
     self : results instance
@@ -131,6 +140,15 @@ def summary(self, yname=None, xname=None, title=0, alpha=.05,
     >>> print(ols_results.summary())
     ...
     """
+    warnings.warn(
+        "statsmodels.iolib.summary.summary is deprecated. It cannot be used "
+        "with the results of statsmodels, which have no t method, and it only "
+        "returns a summary if returns is 'print'. It will be removed after "
+        "statsmodels 0.18 is released. Use the summary method of the results "
+        "instance, or statsmodels.iolib.summary.Summary, instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
     if title == 0:
         title = _model_types[self.model.__class__.__name__]
 
