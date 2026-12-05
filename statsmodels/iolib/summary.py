@@ -1034,9 +1034,17 @@ class Summary:
 
         Parameters
         ----------
-        etext : list of str
-            string with lines that are added to the text output.
+        etext : str or list of str
+            The lines that are added to the text output. A str is one line.
+
+            .. versionchanged:: 0.16.0
+
+               A str is one line. Previously each of its characters was
+               written on a line of its own.
         """
+        if isinstance(etext, str):
+            etext = [etext]
+        etext = [string_like(line, "etext", lower=False) for line in etext]
         self.extra_txt = "\n".join(etext)
 
     def as_text(self):

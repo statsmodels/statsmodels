@@ -900,6 +900,29 @@ def test_summary_extra_txt_text(smry_with_extra):
     assert text.startswith(str(smry_with_extra.tables[0]).splitlines()[0])
 
 
+@pytest.mark.parametrize(
+    "etext, expected",
+    [
+        ("abc", "abc"),
+        ("Two Words", "Two Words"),
+        (["abc"], "abc"),
+        (("a", "b"), "a\nb"),
+        (np.array(["a", "bc"]), "a\nbc"),
+        ([], ""),
+    ],
+)
+def test_summary_add_extra_txt_str_is_one_line(etext, expected):
+    smry = Summary()
+    smry.add_extra_txt(etext)
+    assert smry.extra_txt == expected
+
+
+@pytest.mark.parametrize("etext", [None, 3, ["a", 3], [["a", "b"]]])
+def test_summary_add_extra_txt_not_str(etext):
+    with pytest.raises(TypeError):
+        Summary().add_extra_txt(etext)
+
+
 def test_summary_extra_txt_latex(smry_with_extra):
     latex = smry_with_extra.as_latex()
     assert latex.endswith("\n\nline one \\newline\n line two")
