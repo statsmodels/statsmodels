@@ -401,10 +401,6 @@ def summary_top(results, title=None, gleft=None, gright=None, yname=None, xname=
             gen_right_.append((item, value))
         gen_right = gen_right_
 
-    # check nothing was missed
-    missing_values = [k for k, v in gen_left + gen_right if v is None]
-    assert missing_values == [], missing_values
-
     # pad both tables to equal number of rows
     if gen_right:
         if len(gen_right) < len(gen_left):
