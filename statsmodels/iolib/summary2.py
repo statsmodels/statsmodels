@@ -4,7 +4,6 @@ from statsmodels.compat.python import lzip
 from collections.abc import Mapping
 import datetime as dt
 from functools import reduce
-import re
 import textwrap
 import warnings
 
@@ -47,7 +46,6 @@ class Summary:
         self.settings = []
         self.extra_txt = []
         self.title = None
-        self._merge_latex = False
 
     def __str__(self):
         return self.as_text()
@@ -283,13 +281,6 @@ class Summary:
         simple_tables = _simple_tables(tables, settings)
         tab = [x.as_latex_tabular() for x in simple_tables]
         tab = "\n\n".join(tab)
-
-        to_replace = ("\\\\hline\\n\\\\hline\\n\\\\"
-                      "end{tabular}\\n\\\\begin{tabular}{.*}\\n")
-
-        if self._merge_latex:
-            # create single tabular object for summary_col
-            tab = re.sub(to_replace, r"\\midrule\n", tab)
 
         non_captioned = "\\begin{table}", title, label, tab, "\\end{table}"
         non_captioned = "\n".join(non_captioned)
@@ -865,7 +856,6 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         summ = summ[~final_skip]
 
     smry = Summary()
-    smry._merge_latex = True
     smry.add_df(summ, header=True, align="l")
     smry.add_text("Standard errors in parentheses.")
     if stars:
@@ -940,11 +930,7 @@ def _df_to_simpletable(df, align="r", float_format="%.4f", header=True,
     SimpleTable
         The formatted table.
     """
-    dat = df.copy()
-    try:
-        dat = dat.map(lambda x: _formatter(x, float_format))
-    except AttributeError:
-        dat = dat.applymap(lambda x: _formatter(x, float_format))
+    dat = df.copy().map(lambda x: _formatter(x, float_format))
     if header:
         headers = [str(x) for x in dat.columns.tolist()]
     else:
