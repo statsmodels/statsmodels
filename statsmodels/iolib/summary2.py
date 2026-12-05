@@ -28,8 +28,9 @@ class Summary:
         Formatting settings associated with each entry in `tables`.
     extra_txt : list of str
         Extra lines that are added to the text output.
-    title : str
-        Title of the summary table.
+    title : str or None
+        Title of the summary table. None until a title is added with
+        dd_title.
     """
     def __init__(self):
         self.tables = []
@@ -101,8 +102,10 @@ class Summary:
         Parameters
         ----------
         d : dict
-            Keys and values are automatically coerced to strings with str().
-            Users are encouraged to format them before using add_dict.
+            Keys and values that can be formatted with loat_format are
+            formatted as floats, all others are coerced to strings with
+            str(). Users are encouraged to format them before using
+            add_dict.
         ncols : int, optional
             Number of columns of the output table
         align : str, optional
@@ -417,19 +420,20 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
         (results, params, bse, tvalues, pvalues, conf_int) for
         multivariate endog.
     yname : str, optional
-        optional name for the endogenous variable, default is "y"
+        Not used. Kept for compatibility with
+        statsmodels.iolib.summary.summary_params.
     xname : list of str, optional
-        optional names for the exogenous variables, default is "var_xx"
+        optional names for the exogenous variables, default is the names
+        of the parameters of the model
     alpha : float, optional
         significance level for the confidence intervals
     use_t : bool, optional
         indicator whether the p-values are based on the Student-t
         distribution (if True) or on the normal distribution (if False)
     skip_header : bool, optional
-        If false (default), then the header row is added. If true, then no
-        header row is added.
+        Not used. The returned DataFrame always has the column labels.
     float_format : str, optional
-        float formatting options (e.g., ".3g")
+        Not used. The values in the returned DataFrame are not formatted.
 
     Returns
     -------
@@ -624,7 +628,7 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         list of names of the regressors in the desired order. All regressors
         not specified will be appended to the end of the list.
     drop_omitted : bool, optional
-        Includes regressors that are not specified in regressor_order. If
+        Drops regressors that are not specified in regressor_order. If
         False, regressors not specified will be appended to end of the list.
         If True, only regressors in regressor_order will be included.
     include_r2 : bool, optional
