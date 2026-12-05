@@ -101,6 +101,24 @@ def _check_index(desired_index, dta, title="data"):
             )
 
 
+def _pinv_rank(matrix):
+    # The pseudo-inverse of a matrix and its rank. The matrix of the free
+    # parameters is empty if every parameter is fixed (pinv_extended raises
+    # for it): its pseudo-inverse is empty and its rank 0.
+    if matrix.size == 0:
+        return np.zeros_like(matrix), 0
+    # Both are computed for the matrix scaled to a unit diagonal, so that they
+    # do not depend on the units of the parameters. Small singular values are
+    # cut off relative to the largest, which a parameter in large units would
+    # dominate. A parameter without information (a zero on the diagonal) is
+    # not scaled.
+    scale = np.sqrt(np.abs(np.diag(matrix)))
+    scale = np.where(scale > 0, scale, 1.0)
+    scale = np.outer(scale, scale)
+    pinv, singular_values = pinv_extended(matrix / scale)
+    return pinv / scale, np.linalg.matrix_rank(np.diag(singular_values))
+
+
 class MLEModel(tsbase.TimeSeriesModel):
     r"""
     State space model for maximum likelihood estimation
@@ -1239,38 +1257,21 @@ class MLEModel(tsbase.TimeSeriesModel):
         params,
         transformed=True,
         includes_fixed=False,
-        approx_complex_step=None,
+        approx_complex_step=False,
         approx_centered=False,
-        res=None,
+        *,
+        res,
         **kwargs,
     ):
+        # `res` is the output of the filter at `params`. The callers check
+        # that complex-step differentiation is only used with transformed
+        # parameters.
         params = np.array(params, ndmin=1)
-
-        # We cannot use complex-step differentiation with non-transformed
-        # parameters
-        if approx_complex_step is None:
-            approx_complex_step = transformed
-        if not transformed and approx_complex_step:
-            raise ValueError(
-                "Cannot use complex-step approximations to"
-                " calculate the observed_information_matrix"
-                " with untransformed parameters."
-            )
 
         # If we're using complex-step differentiation, then we cannot use
         # Cholesky factorization
         if approx_complex_step:
             kwargs["inversion_method"] = INVERT_UNIVARIATE | SOLVE_LU
-
-        # Get values at the params themselves
-        if res is None:
-            self.update(
-                params,
-                transformed=transformed,
-                includes_fixed=includes_fixed,
-                complex_step=approx_complex_step,
-            )
-            res = self.ssm.filter(complex_step=approx_complex_step, **kwargs)
 
         # Setup
         n = len(params)
@@ -2639,8 +2640,6 @@ class MLEModel(tsbase.TimeSeriesModel):
             if isinstance(iloc, slice):
                 iloc = iloc.start
 
-        if iloc < 0:
-            iloc = self.nobs + iloc
         if iloc > self.nobs:
             raise ValueError("Cannot anchor simulation outside of the sample.")
 
@@ -2879,8 +2878,6 @@ class MLEModel(tsbase.TimeSeriesModel):
             if isinstance(iloc, slice):
                 iloc = iloc.start
 
-        if iloc < 0:
-            iloc = self.nobs + iloc
         if iloc >= self.nobs:
             raise ValueError(
                 "Cannot anchor impulse responses outside of the sample."
@@ -3011,6 +3008,22 @@ class MLEResults(tsbase.TimeSeriesModelResults):
     MLEModel
     statsmodels.tsa.statespace.kalman_filter.FilterResults
     statsmodels.tsa.statespace.representation.FrozenRepresentation
+
+    Notes
+    -----
+    The covariance matrices are pseudo-inverses, and their rank decides
+    whether `summary` warns that the covariance matrix is singular. Both are
+    computed for the matrices scaled to a unit diagonal, so that they do not
+    depend on the units of the parameters.
+
+    .. versionchanged:: 0.16.0
+
+       The pseudo-inverses and the ranks were computed for the unscaled
+       matrices, which cut off the directions of parameters with much less
+       information than others, such as the variances of data in large
+       units: for an AR(1) model of data with a standard deviation of 1e4,
+       every covariance matrix was wrong and `summary` warned that it was
+       singular.
     """
 
     def __init__(self, model, params, results, cov_type=None, cov_kwds=None, **kwargs):
@@ -3297,12 +3310,6 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             res = self
         else:
             raise NotImplementedError
-            res = self.__class__(
-                self.model,
-                self.params,
-                normalized_cov_params=self.normalized_cov_params,
-                scale=self.scale,
-            )
 
         # Set the new covariance type
         res.cov_type = cov_type
@@ -3330,7 +3337,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                 mask = np.ix_(self._free_params_index, self._free_params_index)
             else:
                 mask = np.s_[...]
-            res._rank = np.linalg.matrix_rank(res.cov_params_default[mask])
+            res._rank = _pinv_rank(res.cov_params_default[mask])[1]
         elif cov_type == "none":
             res.cov_params_default = np.zeros((k_params, k_params)) * np.nan
             res._rank = np.nan
@@ -3400,15 +3407,15 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         if len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
-            (tmp, singular_values) = pinv_extended(evaluated_hessian[mask])
+            (tmp, rank) = _pinv_rank(evaluated_hessian[mask])
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
             neg_cov[mask] = tmp
         else:
-            (neg_cov, singular_values) = pinv_extended(evaluated_hessian)
+            (neg_cov, rank) = _pinv_rank(evaluated_hessian)
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
         if self._rank is None:
-            self._rank = np.linalg.matrix_rank(np.diag(singular_values))
+            self._rank = rank
         return -neg_cov
 
     @cache_readonly
@@ -3433,15 +3440,15 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         if len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
-            (tmp, singular_values) = pinv_extended(evaluated_hessian[mask])
+            (tmp, rank) = _pinv_rank(evaluated_hessian[mask])
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
             neg_cov[mask] = tmp
         else:
-            (neg_cov, singular_values) = pinv_extended(evaluated_hessian)
+            (neg_cov, rank) = _pinv_rank(evaluated_hessian)
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
         if self._rank is None:
-            self._rank = np.linalg.matrix_rank(np.diag(singular_values))
+            self._rank = rank
         return -neg_cov
 
     @cache_readonly
@@ -3469,21 +3476,18 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         if no_free_params:
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
-            singular_values = np.empty(0)
+            rank = 0
         elif len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
-            (tmp, singular_values) = pinv_extended(evaluated_hessian[mask])
+            (tmp, rank) = _pinv_rank(evaluated_hessian[mask])
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
             neg_cov[mask] = tmp
         else:
-            (neg_cov, singular_values) = pinv_extended(evaluated_hessian)
+            (neg_cov, rank) = _pinv_rank(evaluated_hessian)
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
         if self._rank is None:
-            if no_free_params:
-                self._rank = 0
-            else:
-                self._rank = np.linalg.matrix_rank(np.diag(singular_values))
+            self._rank = rank
         return -neg_cov
 
     @cache_readonly
@@ -3505,6 +3509,9 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         return self.cov_params_robust_oim
 
     def _cov_params_robust_oim(self, approx_complex_step=True, approx_centered=False):
+        # If this is the covariance matrix of the results, the rank is that of
+        # this matrix, not that of the OPG matrix, which sets it first
+        set_rank = self._rank is None
         cov_opg = self._cov_params_opg(
             approx_complex_step=approx_complex_step, approx_centered=approx_centered
         )
@@ -3525,19 +3532,19 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             cov_opg = cov_opg[mask]
             evaluated_hessian = evaluated_hessian[mask]
 
-            tmp, singular_values = pinv_extended(
+            tmp, rank = _pinv_rank(
                 np.dot(np.dot(evaluated_hessian, cov_opg), evaluated_hessian)
             )
 
             cov_params[mask] = tmp
         else:
-            (cov_params, singular_values) = pinv_extended(
+            (cov_params, rank) = _pinv_rank(
                 np.dot(np.dot(evaluated_hessian, cov_opg), evaluated_hessian)
             )
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
-        if self._rank is None:
-            self._rank = np.linalg.matrix_rank(np.diag(singular_values))
+        if set_rank:
+            self._rank = rank
         return cov_params
 
     @cache_readonly
@@ -3545,6 +3552,13 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         """
         (array) The QMLE variance / covariance matrix. Computed using the
         method from Harvey (1989) as the evaluated hessian.
+
+        .. versionchanged:: 0.16.0
+
+           For results with ``cov_type="robust"`` or ``"robust_oim"``, the
+           rank of this matrix decides whether ``summary`` warns that the
+           covariance matrix is singular. The rank of the outer product of
+           gradients matrix was used.
         """
         return self._cov_params_robust_oim(
             self._cov_approx_complex_step, self._cov_approx_centered
@@ -3553,6 +3567,9 @@ class MLEResults(tsbase.TimeSeriesModelResults):
     def _cov_params_robust_approx(
         self, approx_complex_step=True, approx_centered=False
     ):
+        # If this is the covariance matrix of the results, the rank is that of
+        # this matrix, not that of the OPG matrix, which sets it first
+        set_rank = self._rank is None
         cov_opg = self._cov_params_opg(
             approx_complex_step=approx_complex_step, approx_centered=approx_centered
         )
@@ -3574,19 +3591,19 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             cov_opg = cov_opg[mask]
             evaluated_hessian = evaluated_hessian[mask]
 
-            tmp, singular_values = pinv_extended(
+            tmp, rank = _pinv_rank(
                 np.dot(np.dot(evaluated_hessian, cov_opg), evaluated_hessian)
             )
 
             cov_params[mask] = tmp
         else:
-            (cov_params, singular_values) = pinv_extended(
+            (cov_params, rank) = _pinv_rank(
                 np.dot(np.dot(evaluated_hessian, cov_opg), evaluated_hessian)
             )
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
-        if self._rank is None:
-            self._rank = np.linalg.matrix_rank(np.diag(singular_values))
+        if set_rank:
+            self._rank = rank
         return cov_params
 
     @cache_readonly
@@ -3594,6 +3611,13 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         """
         (array) The QMLE variance / covariance matrix. Computed using the
         numerical Hessian as the evaluated hessian.
+
+        .. versionchanged:: 0.16.0
+
+           For results with ``cov_type="robust_approx"``, the rank of this
+           matrix decides whether ``summary`` warns that the covariance matrix
+           is singular. The rank of the outer product of gradients matrix was
+           used.
         """
         return self._cov_params_robust_approx(
             self._cov_approx_complex_step, self._cov_approx_centered
@@ -4528,8 +4552,6 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             if isinstance(iloc, slice):
                 iloc = iloc.start
 
-        if iloc < 0:
-            iloc = self.nobs + iloc
         if iloc > self.nobs:
             raise ValueError("Cannot anchor simulation outside of the sample.")
 
