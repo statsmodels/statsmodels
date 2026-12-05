@@ -3766,7 +3766,6 @@ class RegressionResults(base.LikelihoodModelResults):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
         smry.add_table_params(
@@ -3778,7 +3777,6 @@ class RegressionResults(base.LikelihoodModelResults):
                 gleft=diagn_left,
                 gright=diagn_right,
                 yname=yname,
-                xname=xname,
                 title="",
             )
 

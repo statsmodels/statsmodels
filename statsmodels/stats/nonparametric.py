@@ -473,7 +473,6 @@ class RankCompareResult(LimitedIterationMixin[float]):
             Instance with methods to convert to different output formats.
         """
 
-        yname = "None"
         effect = np.atleast_1d(self.prob1)
         if self.pvalue is None:
             psr = self.test_prob_superior()
@@ -498,7 +497,7 @@ class RankCompareResult(LimitedIterationMixin[float]):
 
         summ = summary_params((self, effect, sd, statistic,
                                pvalues, ci),
-                              yname=yname, xname=xname2, use_t=use_t,
+                              xname=xname2, use_t=use_t,
                               title=title, alpha=alpha)
         return summ
 

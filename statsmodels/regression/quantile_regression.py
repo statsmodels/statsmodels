@@ -563,7 +563,6 @@ class QuantRegResults(RegressionResults):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
         smry.add_table_params(
