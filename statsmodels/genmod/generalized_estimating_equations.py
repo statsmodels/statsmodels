@@ -2560,7 +2560,6 @@ class GEEResults(GLMResults):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
         smry.add_table_params(
@@ -2571,7 +2570,6 @@ class GEEResults(GLMResults):
             gleft=diagn_left,
             gright=diagn_right,
             yname=yname,
-            xname=xname,
             title="",
         )
 
@@ -3743,7 +3741,7 @@ class GEEMargins:
             yname_list = [yname]
 
         smry.add_table_2cols(
-            self, gleft=top_left, gright=[], yname=yname, xname=exog_names, title=title
+            self, gleft=top_left, gright=[], yname=yname, title=title
         )
 
         # NOTE: add_table_params is not general enough yet for margeff
@@ -3767,7 +3765,6 @@ class GEEMargins:
                 )
                 tble = summary_params(
                     restup,
-                    yname=yname_list[eq],
                     xname=exog_names,
                     alpha=alpha,
                     use_t=False,
@@ -3793,7 +3790,6 @@ class GEEMargins:
             restup = (results, margeff, margeff_se, tvalues, pvalues, conf_int)
             table = summary_params(
                 restup,
-                yname=yname,
                 xname=exog_names,
                 alpha=alpha,
                 use_t=False,

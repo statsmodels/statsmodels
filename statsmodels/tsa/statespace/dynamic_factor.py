@@ -1303,7 +1303,7 @@ class DynamicFactorResults(MLEResults):
                     np.array(self.data.param_names)[mask].tolist()
                 ]
 
-                return summary_params(res, yname=None, xname=param_names,
+                return summary_params(res, xname=param_names,
                                       alpha=alpha, use_t=False, title=title)
 
             k_endog = self.model.k_endog

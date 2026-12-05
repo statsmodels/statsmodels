@@ -269,6 +269,45 @@ def summary(self, yname=None, xname=None, title=0, alpha=.05,
             return printers["OLS"]()
 
 
+class _Unused:
+    """Default of an argument that is deprecated and has no effect"""
+
+    def __repr__(self):
+        return "<unused>"
+
+
+_UNUSED = _Unused()
+
+
+def _warn_unused(name, func):
+    warnings.warn(
+        f"The argument {name} of {func} has no effect. It is deprecated and "
+        "will be removed after statsmodels 0.18 is released.",
+        FutureWarning,
+        stacklevel=3,
+    )
+
+
+def _get_yname(results, yname):
+    """Name of the endogenous variable: yname, the model's or "y" """
+    if yname is None:
+        if getattr(results.model, "endog_names", None) is not None:
+            yname = results.model.endog_names
+        else:
+            yname = "y"
+    return yname
+
+
+def _get_xname(results, xname):
+    """Names of the parameters: xname, the model's or "var_#" """
+    if xname is None:
+        if getattr(results.model, "exog_names", None) is not None:
+            xname = results.model.exog_names
+        else:
+            xname = [f"var_{i:d}" for i in range(len(results.params))]
+    return xname
+
+
 def _getnames(self, yname=None, xname=None):
     """
     Extract names from model or construct names
@@ -292,19 +331,7 @@ def _getnames(self, yname=None, xname=None):
     xname : list of str
         Names for the exogenous variables.
     """
-    if yname is None:
-        if getattr(self.model, "endog_names", None) is not None:
-            yname = self.model.endog_names
-        else:
-            yname = "y"
-
-    if xname is None:
-        if getattr(self.model, "exog_names", None) is not None:
-            xname = self.model.exog_names
-        else:
-            xname = [f"var_{i:d}" for i in range(len(self.params))]
-
-    return yname, xname
+    return _get_yname(self, yname), _get_xname(self, xname)
 
 
 def _check_items(items, name, strict):
@@ -355,7 +382,8 @@ def _check_items(items, name, strict):
     return checked
 
 
-def summary_top(results, title=None, gleft=None, gright=None, yname=None, xname=None):
+def summary_top(results, title=None, gleft=None, gright=None, yname=None,
+                xname=_UNUSED):
     """
     Generate the top table(s) of a model summary
 
@@ -385,7 +413,12 @@ def summary_top(results, title=None, gleft=None, gright=None, yname=None, xname=
     yname : str, optional
         Name for the endogenous variable, default is "y".
     xname : list of str, optional
-        Not used by the table. Names for the exogenous variables.
+        Not used.
+
+        .. deprecated:: 0.16.0
+
+           xname has no effect and will be removed after statsmodels 0.18
+           is released.
 
     Returns
     -------
@@ -409,7 +442,9 @@ def summary_top(results, title=None, gleft=None, gright=None, yname=None, xname=
     time_of_day = [time.strftime("%H:%M:%S", time_now)]
     date = time.strftime("%a, %d %b %Y", time_now)
 
-    yname, xname = _getnames(results, yname=yname, xname=xname)
+    if xname is not _UNUSED:
+        _warn_unused("xname", "summary_top")
+    yname = _get_yname(results, yname)
 
     # create dictionary with default
     # use lambdas because some values raise exception if they are not available
@@ -505,7 +540,7 @@ def summary_top(results, title=None, gleft=None, gright=None, yname=None, xname=
     return general_table
 
 
-def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
+def summary_params(results, yname=_UNUSED, xname=None, alpha=.05, use_t=True,
                    skip_header=False, title=None):
     """
     Create a summary table for the parameters
@@ -518,7 +553,12 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
         (results, params, std_err, tvalues, pvalues, conf_int) for
         multivariate endog.
     yname : str, optional
-        Not used by the table. Name for the endogenous variable.
+        Not used.
+
+        .. deprecated:: 0.16.0
+
+           yname has no effect and will be removed after statsmodels 0.18
+           is released.
     xname : list of str, optional
         Names for the exogenous variables, default is "var_xx". Must have
         one name for each parameter.
@@ -545,6 +585,8 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
     # Note: this is not necessary since we standardized names,
     #   only t versus normal
 
+    if yname is not _UNUSED:
+        _warn_unused("yname", "summary_params")
     if isinstance(results, tuple):
         # for multivariate endog
         # TODO: check whether I do not want to refactor this
@@ -570,7 +612,7 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
     if skip_header:
         param_header = None
 
-    _, xname = _getnames(results, yname=yname, xname=xname)
+    xname = _get_xname(results, xname)
 
     if len(xname) != len(params):
         raise ValueError("xnames and params do not have the same length")
@@ -599,7 +641,7 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
     return parameter_table
 
 
-def summary_params_frame(results, yname=None, xname=None, alpha=.05,
+def summary_params_frame(results, yname=_UNUSED, xname=None, alpha=.05,
                          use_t=True):
     """
     Create a summary table for the parameters
@@ -612,7 +654,12 @@ def summary_params_frame(results, yname=None, xname=None, alpha=.05,
         (results, params, std_err, tvalues, pvalues, conf_int) for
         multivariate endog.
     yname : str, optional
-        Not used by the table. Name for the endogenous variable.
+        Not used.
+
+        .. deprecated:: 0.16.0
+
+           yname has no effect and will be removed after statsmodels 0.18
+           is released.
     xname : array_like of str, optional
         Names for the exogenous variables, used as the index. The default
         is the names of the exogenous variables of the model, or "var_xx".
@@ -656,7 +703,9 @@ def summary_params_frame(results, yname=None, xname=None, alpha=.05,
         param_header = ["coef", "std err", "z", "P>|z|",
                         "Conf. Int. Low", "Conf. Int. Upp."]
 
-    _, xname = _getnames(results, yname=yname, xname=xname)
+    if yname is not _UNUSED:
+        _warn_unused("yname", "summary_params_frame")
+    xname = _get_xname(results, xname)
 
     from pandas import DataFrame
     table = np.column_stack((params, std_err, tvalues, pvalues, conf_int))
@@ -804,7 +853,7 @@ def summary_params_2dflat(result, endog_names=None, exog_names=None, alpha=0.05,
                   res.pvalues[:, eq], res.conf_int(alpha)[eq])
 
         skiph = False
-        tble = summary_params(restup, yname=endog_names[eq],
+        tble = summary_params(restup,
                               xname=exog_names, alpha=alpha, use_t=use_t,
                               skip_header=skiph)
 
@@ -964,7 +1013,7 @@ class Summary:
         return self.as_latex()
 
     def add_table_2cols(self, res,  title=None, gleft=None, gright=None,
-                        yname=None, xname=None):
+                        yname=None, xname=_UNUSED):
         """
         Add a double table, 2 tables with one column merged horizontally
 
@@ -983,11 +1032,18 @@ class Summary:
         yname : str, optional
             optional name for the endogenous variable, default is "y"
         xname : list of str, optional
-            Not used by the table. Names for the exogenous variables.
+            Not used.
+
+            .. deprecated:: 0.16.0
+
+               xname has no effect and will be removed after statsmodels
+               0.18 is released.
         """
 
+        if xname is not _UNUSED:
+            _warn_unused("xname", "Summary.add_table_2cols")
         table = summary_top(res, title=title, gleft=gleft, gright=gright,
-                            yname=yname, xname=xname)
+                            yname=yname)
         self.tables.append(table)
 
     def add_table_params(self, res, yname=None, xname=None, alpha=.05,
@@ -1018,7 +1074,7 @@ class Summary:
             The table is appended to the ``tables`` attribute.
         """
         if res.params.ndim == 1:
-            table = summary_params(res, yname=yname, xname=xname, alpha=alpha,
+            table = summary_params(res, xname=xname, alpha=alpha,
                                    use_t=use_t)
         elif res.params.ndim == 2:
             _, table = summary_params_2dflat(res, endog_names=yname,
