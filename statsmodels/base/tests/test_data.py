@@ -1111,3 +1111,78 @@ def test_formula_pickle_other_columns(monkeypatch):
     _, _, pkl = formula_pickle(monkeypatch, rename)
     with pytest.raises(ValueError, match="model was estimated with"):
         pickle.loads(pkl)
+
+
+@pytest.fixture(params=["patsy", "formulaic"])
+def formula_engine(request, monkeypatch):
+    import statsmodels.formula
+
+    pytest.importorskip(request.param)
+    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", request.param)
+    return request.param
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+def test_formula_pickle_drop_cols(formula_engine):
+    # PHReg.from_formula drops the intercept with drop_cols; the pickle loads
+    # and predicts with the same columns
+    from statsmodels.duration.hazard_regression import PHReg
+
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.standard_normal((50, 2)), columns=["x1", "x2"])
+    df["t"] = rng.exponential(size=50)
+    res = PHReg.from_formula("t ~ x1 + x2", data=df).fit()
+    res2 = pickle.loads(pickle.dumps(res))
+    assert res2.model.exog_names == ["x1", "x2"]
+    assert_allclose(res2.params, res.params, rtol=1e-13)
+    assert_allclose(
+        res2.predict(exog=df.iloc[:5]).predicted_values,
+        res.predict(exog=df.iloc[:5]).predicted_values,
+        rtol=1e-13,
+    )
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+def test_formula_pickle_drop_several_cols(formula_engine):
+    # Several dropped terms, one of them not leading, are all removed again
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.standard_normal((50, 3)), columns=["x1", "x2", "x3"])
+    df["y"] = df["x1"] + rng.standard_normal(50)
+    res = OLS.from_formula(
+        "y ~ x1 + x2 + x3", data=df, drop_cols=["Intercept", "x2"]
+    ).fit()
+    assert res.model.exog_names == ["x1", "x3"]
+    res2 = pickle.loads(pickle.dumps(res))
+    assert res2.model.exog_names == ["x1", "x3"]
+    assert_allclose(res2.params, res.params, rtol=1e-13)
+    assert_allclose(res2.predict(df.iloc[:5]), res.predict(df.iloc[:5]), rtol=1e-13)
+
+
+def test_formula_pickle_reordered_columns(monkeypatch):
+    # The rebuilt design holds every estimated column, but in another order
+    def reverse(state):
+        state["orig_exog"] = state["orig_exog"].iloc[:, ::-1]
+
+    _, _, pkl = formula_pickle(monkeypatch, reverse)
+    with pytest.raises(ValueError, match="model was estimated with"):
+        pickle.loads(pkl)
+
+
+def test_formula_pickle_extra_column(monkeypatch):
+    # The model was estimated with a column the rebuilt design does not have
+    def extra(state):
+        state["orig_exog"] = state["orig_exog"].assign(extra=1.0)
+
+    _, _, pkl = formula_pickle(monkeypatch, extra)
+    with pytest.raises(ValueError, match="model was estimated with"):
+        pickle.loads(pkl)
+
+
+def test_formula_pickle_dropped_and_reordered(monkeypatch):
+    # Columns left out and the rest reordered: not what drop_cols produces
+    def drop_and_reverse(state):
+        state["orig_exog"] = state["orig_exog"].iloc[:, 1:].iloc[:, ::-1]
+
+    _, _, pkl = formula_pickle(monkeypatch, drop_and_reverse)
+    with pytest.raises(ValueError, match="model was estimated with"):
+        pickle.loads(pkl)
