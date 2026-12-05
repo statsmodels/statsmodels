@@ -652,6 +652,17 @@ def test_summary_params_2dflat_keep_headers(mnl_res):
     assert _row(blanked, "c")[1:] == _row(kept, "c")[1:]
 
 
+@pytest.mark.parametrize("endog_cols", [False, True])
+def test_summary_params_2dflat_endog_cols_deprecated(mnl_res, endog_cols):
+    kwargs = {"endog_names": ["a", "b"], "exog_names": ["c", "u", "v"]}
+    _, expected = summary_params_2dflat(mnl_res, **kwargs)
+    with pytest.warns(FutureWarning, match="endog_cols .* deprecated") as rec:
+        _, table_all = summary_params_2dflat(mnl_res, endog_cols=endog_cols, **kwargs)
+    # the warning points at the caller, the argument has no effect
+    assert rec[0].filename == __file__
+    assert str(table_all) == str(expected)
+
+
 def test_summary_params_2dflat_wrong_names_length(mnl_res):
     with pytest.raises(ValueError, match="endog_names has wrong length"):
         summary_params_2dflat(mnl_res, endog_names=["a"], exog_names=["c", "u", "v"])
