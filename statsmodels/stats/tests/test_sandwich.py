@@ -15,7 +15,7 @@ from numpy.testing import assert_allclose, assert_almost_equal
 import pandas as pd
 import pytest
 
-from statsmodels.regression.linear_model import OLS
+from statsmodels.regression.linear_model import GLS, GLSAR, OLS, WLS
 import statsmodels.stats.sandwich_covariance as sw
 from statsmodels.tools.tools import add_constant
 
@@ -125,6 +125,73 @@ def test_cov_hc0_to_hc3_match_results_attributes():
     assert_allclose(sw.cov_hc1(res), res.cov_HC1)
     assert_allclose(sw.cov_hc2(res), res.cov_HC2)
     assert_allclose(sw.cov_hc3(res), res.cov_HC3)
+
+
+def _heteroscedastic_data():
+    rng = np.random.default_rng(20261205)
+    nobs = 60
+    exog = add_constant(rng.standard_normal((nobs, 3)))
+    noise = rng.standard_normal(nobs) * (1 + np.abs(exog[:, 1]))
+    endog = exog @ [1.0, 0.5, -0.3, 0.2] + noise
+    weights = rng.uniform(0.5, 3.0, nobs)
+    return endog, exog, weights
+
+
+@pytest.mark.parametrize(
+    ("cov_func", "se_r"),
+    [
+        (
+            sw.cov_hc2,
+            [0.26531244963934053, 0.36175321352560252,
+             0.24825161094854442, 0.22163872111063507],
+        ),
+        (
+            sw.cov_hc3,
+            [0.28367512459389421, 0.39058691126070222,
+             0.26855308788105386, 0.23462887543094826],
+        ),
+    ],
+)
+def test_cov_hc2_hc3_wls_match_r(cov_func, se_r):
+    # R 4.6.2, sandwich 3.1.3, with the data of _heteroscedastic_data written
+    # to a csv file with 17 digits:
+    #   m <- lm(y ~ x1 + x2 + x3, data = d, weights = w)
+    #   sqrt(diag(vcovHC(m, type = "HC2")))  # and type = "HC3"
+    # cov_hc2 and cov_hc3 used the unweighted residuals for WLS results
+    endog, exog, weights = _heteroscedastic_data()
+    res = WLS(endog, exog, weights=weights).fit()
+    assert_allclose(sw.se_cov(cov_func(res)), se_r, rtol=1e-12)
+
+
+@pytest.mark.parametrize("cov_name", ["cov_hc2", "cov_hc3"])
+def test_cov_hc2_hc3_gls_match_whitened_ols(cov_name):
+    # GLS with a full sigma is OLS on the whitened data, and the HC
+    # covariance of that OLS fit is the one of the GLS results
+    endog, exog, _ = _heteroscedastic_data()
+    nobs = len(endog)
+    sigma = 0.5 ** np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+    res = GLS(endog, exog, sigma=sigma).fit()
+    res_ols = OLS(res.model.whiten(endog), res.model.whiten(exog)).fit()
+    expected = getattr(res_ols, cov_name.replace("cov_hc", "cov_HC"))
+    assert_allclose(getattr(sw, cov_name)(res), expected, rtol=1e-12)
+    assert_allclose(
+        getattr(sw, cov_name)(res),
+        getattr(res, cov_name.replace("cov_hc", "cov_HC")),
+        rtol=1e-12,
+    )
+
+
+@pytest.mark.parametrize("cov_name", ["cov_hc2", "cov_hc3"])
+def test_cov_hc2_hc3_glsar_match_results(cov_name):
+    # whitening drops the first observation, so the whitened design has one
+    # row fewer than the unweighted residuals, and the function raised
+    endog, exog, _ = _heteroscedastic_data()
+    res = GLSAR(endog, exog, rho=1).iterative_fit(2)
+    assert_allclose(
+        getattr(sw, cov_name)(res),
+        getattr(res, cov_name.replace("cov_hc", "cov_HC")),
+        rtol=1e-12,
+    )
 
 
 def test_cov_hac_negative_nlags():

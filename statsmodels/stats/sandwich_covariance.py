@@ -332,11 +332,15 @@ def cov_hc2(results):
        Observations with leverage one are dropped from the sandwich with a
        ``ValueWarning``, and the variance of the parameters that depend on
        them is ``nan``. Before, it depended on floating point rounding.
+       For WLS and GLS results the weighted residuals ``results.wresid`` are
+       used, so that the covariance agrees with
+       ``RegressionResults.cov_HC2``. Before, the unweighted residuals were
+       used.
 
     Parameters
     ----------
     results : result instance
-        Results instance from an OLS regression.
+        Results instance from an OLS, WLS or GLS regression.
 
     Returns
     -------
@@ -346,7 +350,7 @@ def cov_hc2(results):
     """
 
     h, lev_one = _hc_leverage(results)
-    het_scale = results.resid**2 / (1 - h)
+    het_scale = results.wresid**2 / (1 - h)
     cov_hc2_ = _nan_lev_one_params(results, _HCCM(results, het_scale), lev_one)
     return cov_hc2_
 
@@ -363,11 +367,15 @@ def cov_hc3(results):
        Observations with leverage one are dropped from the sandwich with a
        ``ValueWarning``, and the variance of the parameters that depend on
        them is ``nan``. Before, it depended on floating point rounding.
+       For WLS and GLS results the weighted residuals ``results.wresid`` are
+       used, so that the covariance agrees with
+       ``RegressionResults.cov_HC3``. Before, the unweighted residuals were
+       used.
 
     Parameters
     ----------
     results : result instance
-        Results instance from an OLS regression.
+        Results instance from an OLS, WLS or GLS regression.
 
     Returns
     -------
@@ -377,7 +385,7 @@ def cov_hc3(results):
     """
 
     h, lev_one = _hc_leverage(results)
-    het_scale = (results.resid / (1 - h)) ** 2
+    het_scale = (results.wresid / (1 - h)) ** 2
     cov_hc3_ = _nan_lev_one_params(results, _HCCM(results, het_scale), lev_one)
     return cov_hc3_
 
