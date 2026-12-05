@@ -2262,6 +2262,8 @@ _ALL_NOTES = sorted({n for notes in _SUMMARY_NOTES.values() for n in notes})
 @pytest.mark.parametrize("case", list(_SUMMARY_NOTES))
 @pytest.mark.parametrize("method", ["summary", "summary2"])
 def test_summary_notes(case, method):
+    if case == "rank_deficient" and PYTHON_IMPL_WASM:
+        pytest.skip("division by zero does not warn on WASM")
     res = _summary_notes_case(case)
     if case == "rank_deficient":
         # df_resid == 0: rsquared_adj divides by zero (and multiplies inf by 0).
