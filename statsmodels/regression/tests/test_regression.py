@@ -739,6 +739,37 @@ class TestLM:
         cls.x = x
         cls.Y = y
 
+    @pytest.mark.parametrize("scale", [1.0, 1e-3])
+    def test_LM_nested_check_scale_free_longley(self, scale):
+        # GH-1787: the nesting check had an absolute tolerance, so Longley
+        # (values up to 1e5) was reported as not nested
+        data = longley.load()
+        exog = add_constant(np.asarray(data.exog)) * scale
+        endog = np.asarray(data.endog) * scale
+        res_full = OLS(endog, exog).fit()
+        res_restr = OLS(endog, exog[:, :3]).fit()
+        lm, pval, df_diff = res_full.compare_lm_test(res_restr)
+        # nonrobust LM = n times the uncentered R2 of the restricted residuals
+        # regressed on the full regressors
+        e = res_restr.resid
+        fitted = exog @ np.linalg.lstsq(exog, e, rcond=None)[0]
+        expected = len(e) * (fitted @ fitted) / (e @ e)
+        assert_allclose(lm, expected, rtol=1e-6)
+        assert df_diff == 4
+        assert_allclose(pval, chi2.sf(lm, 4), rtol=1e-10)
+
+    @pytest.mark.parametrize("sign", [1.0, -1.0])
+    def test_LM_nonnested_small_scale(self, sign):
+        # non-nested models with small values passed the absolute check
+        rng = np.random.default_rng(4321)
+        # the sign changes the sign of the inner product with the residuals
+        z = sign * rng.standard_normal(100)
+        y = self.Y[:, 0] * 1e-6
+        res_full = OLS(y, self.x * 1e-6).fit()
+        res_other = OLS(y, np.column_stack([self.x[:, 0], z]) * 1e-6).fit()
+        with pytest.raises(ValueError, match="not nested"):
+            res_full.compare_lm_test(res_other)
+
     def test_LM_homoskedastic(self):
         resid = self.res1_restricted.wresid
         n = resid.shape[0]
@@ -793,6 +824,23 @@ class TestLM:
         LMstat2 = LMstat_OLS[0]
         assert_almost_equal(LMstat, LMstat2, DECIMAL_7)
 
+    @pytest.mark.parametrize("pandas_full", [True, False])
+    @pytest.mark.parametrize("use_lr", [False, True])
+    def test_LM_pandas(self, pandas_full, use_lr):
+        # a restricted model fit with pandas data used to raise because its
+        # wresid is a Series
+        y = pd.Series(self.Y[:, 0], name="y")
+        x = pd.DataFrame(self.x, columns=["a", "b", "c"])
+        res_restr = OLS(y, x[["a"]]).fit(cov_type="HC0")
+        res_full = OLS(y, x) if pandas_full else OLS(self.Y, self.x)
+        res_full = res_full.fit(cov_type="HC0")
+        lm = res_full.compare_lm_test(res_restr, use_lr=use_lr)
+        expected = self.res2_full.compare_lm_test(self.res2_restricted, use_lr=use_lr)
+        assert_allclose(lm, expected, rtol=1e-10)
+        if use_lr:
+            lr = res_full.compare_lr_test(res_restr, large_sample=True)
+            assert_allclose(lr, expected, rtol=1e-10)
+
     def test_LM_cluster_nodemean(self):
         # GH-10284, LM = (sum_i s_i)' (sum_g S_g S_g')^-1 (sum_i s_i)
         resid = self.res1_restricted.wresid
@@ -804,6 +852,32 @@ class TestLM:
         res_full = self.res1_full.get_robustcov_results("cluster", groups=groups)
         LMstat_OLS = res_full.compare_lm_test(self.res1_restricted, demean=False)
         assert_almost_equal(LMstat, LMstat_OLS[0], DECIMAL_7)
+
+    @pytest.mark.parametrize("kernel", ["bartlett", "uniform"])
+    def test_LM_hac_kernel(self, kernel):
+        # the LM test used the Bartlett kernel whatever the kernel of the
+        # HAC results was
+        nlags = 3
+        resid = self.res1_restricted.wresid
+        scores = self.x * resid[:, None]
+        n = scores.shape[0]
+        s = scores.mean(0)
+        sc = scores - s
+        if kernel == "bartlett":
+            weights = 1 - np.arange(nlags + 1) / (nlags + 1)
+        else:
+            weights = np.ones(nlags + 1)
+        S = sc.T @ sc
+        for j in range(1, nlags + 1):
+            gamma = sc[j:].T @ sc[:-j]
+            S += weights[j] * (gamma + gamma.T)
+        LMstat = n * s @ np.linalg.solve(S / n, s)
+        res_full = self.res1_full.get_robustcov_results(
+            "HAC", maxlags=nlags, kernel=kernel
+        )
+        LMstat_OLS = res_full.compare_lm_test(self.res1_restricted)
+        assert_allclose(LMstat_OLS[0], LMstat, rtol=1e-10)
+        assert_allclose(LMstat_OLS[1], chi2.sf(LMstat, 2), rtol=1e-10)
 
     def test_LM_nonnested(self):
         with pytest.raises(ValueError):
