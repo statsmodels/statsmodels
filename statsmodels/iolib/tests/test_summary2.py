@@ -493,6 +493,82 @@ def test_summary_params_xname(ols_res):
     assert list(tab.index) == ["const", "x1", "x2"]
 
 
+@pytest.mark.parametrize(
+    "convert",
+    [list, tuple, np.array, pd.Index, pd.Series],
+    ids=["list", "tuple", "ndarray", "Index", "Series"],
+)
+def test_summary_params_xname_containers(ols_res, convert):
+    from statsmodels.iolib.summary2 import summary_params
+
+    tab = summary_params(ols_res, xname=convert(["a", "b", "c"]))
+    assert list(tab.index) == ["a", "b", "c"]
+    np.testing.assert_allclose(tab["Coef."], ols_res.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize("empty", [[], (), np.array([]), pd.Index([])])
+def test_summary_params_xname_empty(ols_res, empty):
+    from statsmodels.iolib.summary2 import summary_params
+
+    tab = summary_params(ols_res, xname=empty)
+    assert list(tab.index) == ["const", "x1", "x2"]
+
+
+def test_summary_params_xname_wrong_length(ols_res):
+    from statsmodels.iolib.summary2 import summary_params
+
+    with pytest.raises(ValueError, match="Length mismatch"):
+        summary_params(ols_res, xname=["a", "b"])
+    with pytest.raises(ValueError, match="ndim"):
+        summary_params(ols_res, xname=[["a", "b", "c"]])
+
+
+@pytest.mark.parametrize("use_t", [True, np.True_, 1])
+def test_summary_params_use_t_bool_like(ols_res, use_t):
+    from statsmodels.iolib.summary2 import summary_params
+
+    assert list(summary_params(ols_res, use_t=use_t).columns)[2:4] == [
+        "t", "P>|t|"]
+
+
+@pytest.mark.parametrize("use_t", [False, np.False_, 0])
+def test_summary_params_use_t_not_bool_like(ols_res, use_t):
+    from statsmodels.iolib.summary2 import summary_params
+
+    assert list(summary_params(ols_res, use_t=use_t).columns)[2:4] == [
+        "z", "P>|z|"]
+
+
+def test_summary_params_use_t_deprecated_value(ols_res):
+    from statsmodels.iolib.summary2 import summary_params
+
+    # a string was converted with bool(): "False" is True. It still is
+    with pytest.warns(FutureWarning, match="use_t"):
+        tab = summary_params(ols_res, use_t="False")
+    assert list(tab.columns)[2:4] == ["t", "P>|t|"]
+
+
+def test_summary_params_alpha_type(ols_res):
+    from statsmodels.iolib.summary2 import summary_params
+
+    with pytest.raises(TypeError, match="alpha"):
+        summary_params(ols_res, alpha="0.05")
+    tab = summary_params(ols_res, alpha=np.float32(0.5))
+    assert list(tab.columns)[-2:] == ["[0.25", "0.75]"]
+
+
+@pytest.mark.parametrize("alpha", [0.0, 1.0, 1.5, -0.1])
+def test_summary_params_alpha_out_of_range(alpha):
+    from statsmodels.iolib.summary2 import summary_params
+
+    # only the labels use alpha for a tuple: it ran, so it warns first
+    values = np.array([1.0, 2.0])
+    conf_int = np.array([[0.0, 2.0], [1.0, 3.0]])
+    with pytest.warns(FutureWarning, match=r"interval \(0, 1\)"):
+        tab = summary_params((None, values, values, values, values, conf_int),
+                             xname=["p", "q"], alpha=alpha)
+    assert list(tab.columns)[-2:] == [f"[{alpha / 2}", f"{1 - alpha / 2}]"]
+
 def test_summary_params_tuple():
     from statsmodels.iolib.summary2 import summary_params
 
@@ -616,6 +692,170 @@ def test_summary_col_info_missing_attribute(ols_res, logit_res):
     assert tab.loc["R2", "z"] == ""
 
 
+@pytest.mark.parametrize("convert", [list, tuple, np.array, pd.Series],
+                         ids=["list", "tuple", "ndarray", "Series"])
+def test_summary_col_results_sequences(ols_res, logit_res, convert):
+    from statsmodels.iolib.summary2 import summary_col
+
+    # np.array would try to build a 2-D array out of the results
+    results = pd.Series([ols_res, logit_res], dtype=object)
+    if convert is np.array:
+        results = results.to_numpy()
+    elif convert is not pd.Series:
+        results = convert(results)
+    expected = summary_col([ols_res, logit_res]).tables[0]
+    pd.testing.assert_frame_equal(summary_col(results).tables[0], expected)
+
+
+def test_summary_col_results_empty():
+    from statsmodels.iolib.summary2 import summary_col
+
+    with pytest.raises(ValueError, match="at least one"):
+        summary_col([])
+    with pytest.raises(ValueError, match="at least one"):
+        summary_col(())
+
+
+@pytest.mark.parametrize("convert", [list, tuple, np.array, pd.Index],
+                         ids=["list", "tuple", "ndarray", "Index"])
+def test_summary_col_model_names_sequences(ols_res, logit_res, convert):
+    from statsmodels.iolib.summary2 import summary_col
+
+    names = ["first", "second"]
+    tab = summary_col([ols_res, logit_res], model_names=convert(names))
+    assert list(tab.tables[0].columns) == names
+
+
+def test_summary_col_model_names_str(ols_res):
+    from statsmodels.iolib.summary2 import summary_col
+
+    tab = summary_col(ols_res, model_names="only").tables[0]
+    assert list(tab.columns) == ["only"]
+
+
+def test_summary_col_model_names_length(ols_res, logit_res):
+    from statsmodels.iolib.summary2 import summary_col
+
+    with pytest.raises(ValueError, match="1 names for 2 results"):
+        summary_col([ols_res, logit_res], model_names=["one"])
+    # extra names were ignored: they still are, with a warning
+    with pytest.warns(FutureWarning, match="more names than"):
+        tab = summary_col([ols_res], model_names=["one", "two"]).tables[0]
+    assert list(tab.columns) == ["one"]
+
+
+@pytest.mark.parametrize("order", [["x1"], ("x1",), np.array(["x1"]), "x1"],
+                         ids=["list", "tuple", "ndarray", "str"])
+def test_summary_col_regressor_order_sequences(ols_res, order):
+    from statsmodels.iolib.summary2 import summary_col
+
+    tab = summary_col(ols_res, regressor_order=order).tables[0]
+    assert list(tab.index)[:6] == ["x1", "", "const", "", "x2", ""]
+
+
+@pytest.mark.parametrize("fixed", ["occupation", ("occupation",),
+                                   np.array(["occupation"])],
+                         ids=["str", "tuple", "ndarray"])
+def test_summary_col_fixed_effects_sequences(fixed):
+    from statsmodels.datasets.fair import load_pandas
+    from statsmodels.iolib.summary2 import summary_col
+
+    df_fair = load_pandas().data
+    res = OLS.from_formula("affairs ~ yrs_married + C(occupation)",
+                           df_fair).fit()
+    expected = summary_col(res, fixed_effects=["occupation"]).tables[0]
+    tab = summary_col(res, fixed_effects=fixed).tables[0]
+    # a str is one variable, not the characters "o", "c", "c", ...
+    assert "occupation FE" in tab.index
+    assert not any(label.endswith(" FE") and len(label) == 4
+                   for label in tab.index)
+    pd.testing.assert_frame_equal(tab, expected)
+
+
+def test_summary_col_fixed_effects_elements(ols_res):
+    from statsmodels.iolib.summary2 import summary_col
+
+    with pytest.raises(TypeError, match="fixed_effects must be a string"):
+        summary_col(ols_res, fixed_effects=["x1", 1])
+
+
+@pytest.mark.parametrize("name", ["stars", "drop_omitted", "include_r2"])
+def test_summary_col_flags(ols_res, name):
+    from statsmodels.iolib.summary2 import summary_col
+
+    # NumPy bools and 0/1 are accepted ...
+    expected = summary_col(ols_res, **{name: True}).tables[0]
+    for flag in (np.True_, 1):
+        tab = summary_col(ols_res, **{name: flag}).tables[0]
+        pd.testing.assert_frame_equal(tab, expected)
+    # ... anything else warns as in the other functions
+    with pytest.warns(FutureWarning, match=name):
+        summary_col(ols_res, **{name: "yes"})
+
+
+def test_summary_col_stars_values(ols_res):
+    from statsmodels.iolib.summary2 import summary_col
+
+    tab = summary_col(ols_res, stars=np.True_).tables[0]
+    # the p-value of the constant and of x1 are below 0.01
+    assert tab.loc["x1", "y"] == f"{ols_res.params['x1']:.4f}***"
+
+
+@pytest.mark.parametrize("float_format", [1, None, 0.5, b"%.2f"])
+def test_summary_col_float_format_type(ols_res, float_format):
+    from statsmodels.iolib.summary2 import summary_col
+
+    with pytest.raises(TypeError, match="float_format must be a string"):
+        summary_col(ols_res, float_format=float_format)
+
+
+@pytest.mark.parametrize("info_dict", [[("N", len)], "N", 5])
+def test_summary_col_info_dict_type(ols_res, info_dict):
+    from statsmodels.iolib.summary2 import summary_col
+
+    with pytest.raises(TypeError, match="info_dict"):
+        summary_col(ols_res, info_dict=info_dict)
+
+
+@pytest.mark.parametrize("name", ["model_names", "regressor_order",
+                                  "fixed_effects"])
+@pytest.mark.parametrize("empty", [0, False, "", {}],
+                         ids=["0", "False", "str", "dict"])
+def test_summary_col_falsy_names_deprecated(ols_res, name, empty):
+    from statsmodels.iolib.summary2 import summary_col
+
+    # these were treated as "no names" before 0.16.0 and still are
+    expected = summary_col(ols_res).tables[0]
+    with pytest.warns(FutureWarning, match=f"{name}=.* is not a sequence"):
+        tab = summary_col(ols_res, **{name: empty}).tables[0]
+    pd.testing.assert_frame_equal(tab, expected)
+
+
+@pytest.mark.parametrize("name", ["model_names", "regressor_order",
+                                  "fixed_effects"])
+@pytest.mark.parametrize("empty", [[], (), np.array([]), pd.Index([])],
+                         ids=["list", "tuple", "ndarray", "Index"])
+def test_summary_col_empty_names(ols_res, name, empty):
+    from statsmodels.iolib.summary2 import summary_col
+
+    # an empty sequence is "no names", without a warning
+    expected = summary_col(ols_res).tables[0]
+    tab = summary_col(ols_res, **{name: empty}).tables[0]
+    pd.testing.assert_frame_equal(tab, expected)
+
+
+@pytest.mark.parametrize("empty", [0, False, "", [], ()],
+                         ids=["0", "False", "str", "list", "tuple"])
+def test_summary_col_falsy_info_dict_deprecated(ols_res, empty):
+    from statsmodels.iolib.summary2 import summary_col
+
+    expected = summary_col(ols_res).tables[0]
+    with pytest.warns(FutureWarning, match="info_dict=.* is not a dict"):
+        tab = summary_col(ols_res, info_dict=empty).tables[0]
+    pd.testing.assert_frame_equal(tab, expected)
+    # an empty dict is a dict
+    tab = summary_col(ols_res, info_dict={}).tables[0]
+    pd.testing.assert_frame_equal(tab, expected)
 class TestSummaryLabels:
     """
     Test that the labels are correctly set in the summary table"""
