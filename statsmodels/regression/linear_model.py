@@ -2322,6 +2322,21 @@ class ELTestResult(NamedTuple):
     nuisance_params: np.ndarray | None
 
 
+def _constant_endog(model):
+    """
+    Whether the dependent variable is constant over the observations used.
+
+    The centered sums of squares of a constant are only rounding noise if its
+    mean is not exactly representable, so they cannot be tested against 0.
+    Observations with a weight of 0 do not enter the fit and are left out.
+    """
+    endog = model.endog
+    weights = getattr(model, "weights", None)
+    if weights is not None:
+        endog = endog[weights != 0]
+    return bool(endog.size and np.max(endog) == np.min(endog))
+
+
 class RegressionResults(base.LikelihoodModelResults):
     r"""
     This class summarizes the fit of a linear regression model.
@@ -2556,8 +2571,7 @@ class RegressionResults(base.LikelihoodModelResults):
            large negative or non-finite value.
         """
         if self.k_constant:
-            endog = self.model.endog
-            if endog.size and np.max(endog) == np.min(endog):
+            if _constant_endog(self.model):
                 return np.nan
             return 1 - self.ssr / self.centered_tss
         if np.all(self.uncentered_tss == 0):
@@ -2625,7 +2639,15 @@ class RegressionResults(base.LikelihoodModelResults):
         squared error of the residuals if the nonrobust covariance is used.
         Otherwise computed using a Wald-like quadratic form that tests whether
         all coefficients (excluding the constant) are zero.
+
+        .. versionchanged:: 0.16.0
+
+           Returns nan when the model has a constant and the dependent
+           variable is constant, as ``rsquared`` does, instead of a number
+           computed from rounding noise.
         """
+        if self.k_constant and _constant_endog(self.model):
+            return np.nan
         if self.cov_type != "nonrobust":
             # with heteroscedasticity or correlation robustness
             k_params = self.normalized_cov_params.shape[0]
@@ -2655,7 +2677,14 @@ class RegressionResults(base.LikelihoodModelResults):
 
     @cache_readonly
     def f_pvalue(self):
-        """The p-value of the F-statistic"""
+        """
+        The p-value of the F-statistic
+
+        .. versionchanged:: 0.16.0
+
+           Nan where ``fvalue`` is nan because the dependent variable is
+           constant.
+        """
         # Special case for df_model 0
         if self.df_model == 0:
             return np.full_like(self.fvalue, np.nan)
