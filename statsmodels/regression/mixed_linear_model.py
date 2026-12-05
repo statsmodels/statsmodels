@@ -347,6 +347,7 @@ class MixedLMParams:
             The MixedLMParams object built from the packed parameters.
 
         """
+        params = np.asarray(params)
         k_re2 = int(k_re * (k_re + 1) / 2)
 
         # The number of covariance parameters.
@@ -765,10 +766,13 @@ class MixedLM(base.LikelihoodModel):
 
         self.use_sqrt = use_sqrt
 
-        # Some defaults
+        # Some defaults, fit sets them again
         self.reml = True
         self.fe_pen = None
         self.re_pen = None
+        self.cov_pen = None
+        self._freepat = None
+        self._cov_sing = 0
 
         if isinstance(exog_vc, dict):
             warnings.warn(
@@ -780,6 +784,12 @@ class MixedLM(base.LikelihoodModel):
             exog_vc = _convert_vc(exog_vc)
 
         if exog_vc is not None:
+            # The design matrices are used as arrays, sparse arrays are kept
+            mats = [
+                [x if sparse.issparse(x) else np.asarray(x, dtype=float) for x in mk]
+                for mk in exog_vc.mats
+            ]
+            exog_vc = VCSpec(exog_vc.names, exog_vc.colnames, mats)
             self.k_vc = len(exog_vc.names)
             self.exog_vc = exog_vc
         else:
@@ -796,6 +806,9 @@ class MixedLM(base.LikelihoodModel):
             and exog.ndim == 1
         ):
             exog = exog[:, None]
+        if exog_re is not None and not isinstance(exog_re, (pd.Series, pd.DataFrame)):
+            # A list would be taken as the names of the random effects
+            exog_re = np.asarray(exog_re)
         if (
             exog_re is not None
             and data_tools._is_using_ndarray_type(exog_re, None)
@@ -827,8 +840,8 @@ class MixedLM(base.LikelihoodModel):
 
         self._init_keys.extend(["use_sqrt", "exog_vc"])
 
-        # Number of fixed effects parameters
-        self.k_fe = exog.shape[1]
+        # Number of fixed effects parameters, exog can be a list or 1-d
+        self.k_fe = self.exog.shape[1]
 
         if exog_re is None and len(self.exog_vc.names) == 0:
             # Default random effects structure (random intercepts).
@@ -1023,6 +1036,11 @@ class MixedLM(base.LikelihoodModel):
             An array-like object of booleans, integers, or index
             values that indicate the subset of df to use in the
             model. Assumes df is a `pandas.DataFrame`
+
+            .. versionchanged:: 0.16.0
+
+               `subset` selects the rows of `data` and of `groups`. It
+               was ignored and all rows were used.
         use_sparse : bool, optional
             If True, use sparse matrices for variance component design matrices.
         missing : {"none", "drop", "raise"}, optional
@@ -1056,7 +1074,14 @@ class MixedLM(base.LikelihoodModel):
         `data` must define __getitem__ with the keys in the formula
         terms args and kwargs are passed on to the model
         instantiation. E.g., a numpy structured or rec array, a
-        dictionary, or a pandas DataFrame.
+        dictionary, or a pandas DataFrame. Other data than a DataFrame is
+        converted to a DataFrame.
+
+        .. versionchanged:: 0.16.0
+
+           Data that is not a DataFrame is converted. A dictionary or a
+           structured array raised an AttributeError with
+           ``re_formula="1"``, `vc_formula` or ``missing="drop"``.
 
         If the variance component is intended to produce random
         intercepts for disjoint subsets of a group, specified by
@@ -1111,6 +1136,9 @@ class MixedLM(base.LikelihoodModel):
                 "'groups' is a required keyword argument " + "in MixedLM.from_formula"
             )
         groups = kwargs["groups"]
+        if not isinstance(data, pd.DataFrame):
+            # re_formula="1", vc_formula and missing="drop" use DataFrame methods
+            data = pd.DataFrame(data)
 
         # If `groups` is a variable name, retrieve the data for the
         # groups variable.
@@ -1121,6 +1149,12 @@ class MixedLM(base.LikelihoodModel):
         else:
             groups = np.asarray(groups)
         del kwargs["groups"]
+
+        if subset is not None:
+            # select the same rows of groups as of data
+            rows = pd.Series(np.arange(data.shape[0]), index=data.index).loc[subset]
+            data = data.loc[subset]
+            groups = groups[np.asarray(rows)]
 
         # Bypass all upstream missing data handling to properly handle
         # variance components
@@ -1256,10 +1290,19 @@ class MixedLM(base.LikelihoodModel):
         list of ndarray or None
             The list of subarrays, one per group, or None if `array`
             is None.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The rows are selected by position. A Series or DataFrame was
+           indexed by label (a Series with an index other than 0, ..., n - 1
+           gave wrong rows), and a list raised an AttributeError.
         """
         if array is None:
             return None
 
+        array = np.asarray(array)
         if array.ndim == 1:
             return [np.array(array[self.row_indices[k]]) for k in self.group_labels]
         else:
@@ -2843,11 +2886,18 @@ class _mixedlm_distribution:
         # Fixed effects
         y = np.dot(self.exog, self.fe_params)
 
-        # Random effects
+        # Random effects, a model with only variance components has none
         rng = check_random_state(rng)
         u = rng.normal(size=(model.n_groups, model.k_re))
-        u = np.dot(u, np.linalg.cholesky(self.cov_re).T)
-        y += (u[self.group_idx, :] * model.exog_re).sum(1)
+        if model.k_re > 0:
+            try:
+                factor = np.linalg.cholesky(self.cov_re)
+            except np.linalg.LinAlgError:
+                # A singular covariance matrix has no Cholesky factor
+                w, v = np.linalg.eigh(self.cov_re)
+                factor = v * np.sqrt(np.clip(w, 0, None))
+            u = np.dot(u, factor.T)
+            y += (u[self.group_idx, :] * model.exog_re).sum(1)
 
         # Variance components
         for j, _ in enumerate(model.exog_vc.names):
