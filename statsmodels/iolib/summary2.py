@@ -67,6 +67,12 @@ class Summary:
             Reproduce the DataFrame column labels in summary table
         float_format : str, optional
             Formatting to float data columns
+
+            .. versionchanged:: 0.16.0
+
+               The format is applied to this table only. Before, the format
+               of the first table added to the summary was used for every
+               table.
         align : str, optional
             Data alignment (l/c/r)
         """
@@ -888,7 +894,6 @@ def _simple_tables(tables, settings, pad_col=None, pad_index=None):
         The formatted tables.
     """
     simple_tables = []
-    float_format = settings[0]["float_format"] if settings else "%.4f"
     if pad_col is None:
         pad_col = [0] * len(tables)
     if pad_index is None:
@@ -897,6 +902,7 @@ def _simple_tables(tables, settings, pad_col=None, pad_index=None):
         index = settings[i]["index"]
         header = settings[i]["header"]
         align = settings[i]["align"]
+        float_format = settings[i]["float_format"]
         simple_tables.append(_df_to_simpletable(v, align=align,
                                                 float_format=float_format,
                                                 header=header, index=index,
