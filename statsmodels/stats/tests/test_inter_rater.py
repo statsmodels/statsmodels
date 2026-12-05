@@ -129,14 +129,14 @@ def test_fleis_randolph():
     # reference numbers from online calculator
     # http://justusrandolph.net/kappa/#dInfo
     table = [[7, 0], [7, 0]]
-    assert_equal(fleiss_kappa(table, method="unif"), 1)
+    assert_equal(fleiss_kappa(table, method="uniform"), 1)
 
     table = [[6.99, 0.01], [6.99, 0.01]]
     # % Overall Agreement 0.996671
     # Fixed Marginal Kappa: -0.166667
     # Free Marginal Kappa: 0.993343
     assert_allclose(fleiss_kappa(table), -0.166667, atol=6e-6)
-    assert_allclose(fleiss_kappa(table, method="unif"), 0.993343, atol=6e-6)
+    assert_allclose(fleiss_kappa(table, method="uniform"), 0.993343, atol=6e-6)
 
     table = [[7, 1], [3, 5]]
     # % Overall Agreement 0.607143
@@ -157,10 +157,10 @@ def test_fleis_randolph():
     # Fixed Marginal Kappa: 0.708333
     # Free Marginal Kappa: 0.785714
     assert_allclose(fleiss_kappa(table), 0.708333, atol=6e-6)
-    assert_allclose(fleiss_kappa(table, method="rand"), 0.785714, atol=6e-6)
+    assert_allclose(fleiss_kappa(table, method="randolph"), 0.785714, atol=6e-6)
 
 
-@pytest.mark.parametrize("method", ["foo", ""])
+@pytest.mark.parametrize("method", ["foo", "", "flei"])
 def test_fleiss_kappa_invalid_method(method):
     with pytest.raises(ValueError, match="method must be"):
         fleiss_kappa(table1, method=method)
@@ -178,6 +178,42 @@ def test_fleiss_kappa_method_case_insensitive():
         fleiss_kappa(table1, method="Uniform"),
         fleiss_kappa(table1, method="uniform"),
     )
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["fleiss", "Fleiss", "randolph", "Randolph", "RANDOLPH", "uniform", "Uniform"],
+)
+def test_fleiss_kappa_full_method_no_warning(method):
+    # the full name, in any case, does not warn
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fleiss_kappa(table1, method=method)
+
+
+@pytest.mark.parametrize(
+    "method, full",
+    [
+        ("rand", "randolph"),
+        ("Rand", "randolph"),
+        ("randol", "randolph"),
+        ("randolphs", "randolph"),
+        ("unif", "uniform"),
+        ("UNIF", "uniform"),
+        ("unifo", "uniform"),
+        ("uniformly", "uniform"),
+    ],
+)
+def test_fleiss_kappa_abbreviated_method_warns(method, full):
+    # matching on the first 4 letters still works, but warns and names the
+    # full name that will be required
+    expected = fleiss_kappa(table1, method=full)
+    with pytest.warns(FutureWarning, match=f"Use method='{full}'") as record:
+        res = fleiss_kappa(table1, method=method)
+    assert_equal(res, expected)
+    assert len(record) == 1
+    # the warning points at the caller, not at inter_rater.py
+    assert record[0].filename == __file__
 
 
 class CheckCohens:

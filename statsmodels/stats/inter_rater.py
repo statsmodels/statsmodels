@@ -35,6 +35,7 @@ see also R package irr
 
 from dataclasses import dataclass
 from typing import ClassVar
+import warnings
 
 import numpy as np
 from scipy import stats  # get rid of this? need only norm.sf
@@ -234,9 +235,9 @@ def fleiss_kappa(table, method="fleiss"):
     method : str, optional
         Method 'fleiss' returns Fleiss' kappa which uses the sample margin
         to define the chance outcome.
-        Method 'randolph' or 'uniform' (only first 4 letters are needed)
-        returns Randolph's (2005) multirater kappa which assumes a uniform
-        distribution of the categories to define the chance outcome.
+        Method 'randolph' or 'uniform' returns Randolph's (2005) multirater
+        kappa which assumes a uniform distribution of the categories to
+        define the chance outcome.
         The value is case-insensitive. An unknown value raises a
         ValueError and a value that is not a string raises a TypeError.
 
@@ -245,6 +246,13 @@ def fleiss_kappa(table, method="fleiss"):
            The value is case-insensitive, and an unknown value or a value
            that is not a string raises a ValueError or a TypeError. Before,
            these failed with UnboundLocalError or AttributeError.
+
+        .. deprecated:: 0.16.0
+
+           Any value that starts with 'rand' or 'unif' is currently
+           accepted as 'randolph' or 'uniform'. It still is, with a
+           ``FutureWarning``, and will raise a ValueError after statsmodels
+           0.18 is released. Use the full name 'randolph' or 'uniform'.
 
     Returns
     -------
@@ -308,13 +316,25 @@ def fleiss_kappa(table, method="fleiss"):
 
     if method == "fleiss":
         p_mean_exp = (p_cat*p_cat).sum()
+    elif method in ("randolph", "uniform"):
+        p_mean_exp = 1 / n_cat
     elif method.startswith(("rand", "unif")):
+        # matching on the first 4 letters is deprecated, only the full name
+        # will be accepted
+        full_name = "randolph" if method.startswith("rand") else "uniform"
+        warnings.warn(
+            f"method={method!r} is accepted as method={full_name!r} because "
+            "it starts with the same 4 letters. Matching on the first 4 "
+            "letters is deprecated and will raise a ValueError after "
+            f"statsmodels 0.18 is released. Use method={full_name!r}.",
+            FutureWarning,
+            stacklevel=2,
+        )
         p_mean_exp = 1 / n_cat
     else:
         # without this an unknown method failed with UnboundLocalError
         raise ValueError(
-            "method must be 'fleiss', or 'randolph' or 'uniform' (only the "
-            f"first 4 letters are needed), got {method!r}"
+            f"method must be 'fleiss', 'randolph' or 'uniform', got {method!r}"
         )
 
     kappa = (p_mean - p_mean_exp) / (1 - p_mean_exp)
