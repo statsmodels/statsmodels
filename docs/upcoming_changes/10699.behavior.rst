@@ -5,5 +5,11 @@
   ``ValueWarning`` is issued, and the variance of the parameters that depend
   on them is ``nan``. The robust ``fvalue`` is then also ``nan``. The same
   applies to ``cov_hc2`` and ``cov_hc3`` in
-  ``statsmodels.stats.sandwich_covariance``. ``HC0`` and ``HC1`` are not
-  changed. :issue:`10659`, :pr:`10699`
+  ``statsmodels.stats.sandwich_covariance``. An observation is treated as
+  having leverage one when ``1 - h`` is below about ``1.5e-8``, so an
+  observation that is very far from the others, for example 1e5 standard
+  deviations, also gives ``nan``. ``anova_lm`` with ``robust="HC2"`` or
+  ``robust="HC3"``, and ``wald_test_terms`` with an ``HC2`` or ``HC3``
+  covariance, now raise a ``ValueError`` for a formula with a factor level
+  that occurs once, where they returned arbitrary p-values. ``HC0`` and
+  ``HC1`` are not changed. :issue:`10659`, :pr:`10699`
