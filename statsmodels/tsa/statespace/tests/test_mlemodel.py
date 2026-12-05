@@ -20,6 +20,7 @@ from numpy.testing import (
 )
 import pandas as pd
 import pytest
+from scipy import stats
 from scipy.linalg import solve_discrete_lyapunov
 
 from statsmodels.datasets import macrodata, nile
@@ -35,7 +36,10 @@ from statsmodels.tsa.statespace import (
     structural,
     varmax,
 )
-from statsmodels.tsa.statespace.initialization import Initialization
+from statsmodels.tsa.statespace.initialization import (
+    Initialization,
+    _StationaryInitializationError,
+)
 from statsmodels.tsa.statespace.mlemodel import (
     MLEModel,
     MLEResults,
@@ -1905,6 +1909,714 @@ def test_loglike_stationary_init_unit_root_block():
     mod["transition"] = np.diag([1.0, 1.0])
     with pytest.raises(np.linalg.LinAlgError, match="not stationary to numerical"):
         mod.ssm.loglike()
+
+
+def _wpi1_diff():
+    # The first difference of the WPI data of the SARIMAX tests, the data of
+    # the reference values from R below
+    return np.diff(np.asarray(results_sarimax.wpi1_data))
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "loglike",
+        "loglike_conserve_memory",
+        "loglikeobs",
+        "filter",
+        "smooth",
+        "filter_low_memory",
+        "complex_step",
+    ],
+)
+def test_loglike_stationary_init_explosive_ar1(method):
+    # The Lyapunov equation of an explosive AR(1) process has the solution
+    # 1 / (1 - 1.2**2) = -2.27, which is the initial state variance. It is a
+    # fixed point of the prediction step, so that every forecast error
+    # variance is -2.27. The filter skipped all observations, as for a zero
+    # variance, and the loglikelihood was 0.0. It is NaN in every period now
+    # (MLEModel.loglike is -inf, see test_mlemodel_loglike_explosive).
+    # R 4.6.2 gives NaN as well:
+    #
+    #   dy <- diff(wpi1)  # results_sarimax.wpi1_data
+    #   KalmanLike(dy, makeARIMA(1.2, numeric(), numeric()), nit = 0L)$Lik
+    #   arima(dy, c(1, 0, 0), include.mean = FALSE, fixed = 1.2,
+    #         transform.pars = FALSE)$loglik
+    #
+    # (both NaN, also with SSinit = "Rossignol2011" in makeARIMA).
+    mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 0, 0))
+    params = [1.2, 1.0]
+    if method == "loglike":
+        mod.update(params)
+        actual = mod.ssm.loglike()
+    elif method == "loglike_conserve_memory":
+        # The forecast error variances are not stored, and the loglikelihood
+        # of each period neither
+        mod.update(params)
+        actual = mod.ssm.loglike(conserve_memory=kalman_filter.MEMORY_CONSERVE)
+    elif method == "loglikeobs":
+        actual = mod.loglikeobs(params)
+    elif method in ["filter", "smooth"]:
+        res = getattr(mod, method)(params)
+        actual = np.r_[res.llf, res.llf_obs]
+    elif method == "filter_low_memory":
+        actual = mod.filter(params, low_memory=True).llf
+    else:
+        # Both parts of a complex step are NaN, so its derivatives are NaN
+        mod.update(np.array([1.2 + 1e-20j, 1.0]), complex_step=True)
+        value = mod.ssm.loglike(complex_step=True)
+        actual = [value.real, value.imag]
+    assert np.all(np.isnan(actual))
+
+
+@pytest.mark.parametrize("theta", [-1 / 1.1, -0.9])
+def test_loglike_stationary_init_explosive_arma(theta):
+    # ARMA(1, 1) processes with phi = 1.1, whose Lyapunov solution has a
+    # negative eigenvalue (-1 / 12.1 for theta = -1 / 1.1). The loglikelihood
+    # of a period is NaN if the forecast error variance is not positive, and
+    # otherwise that of the normal distribution. For theta = -1 / 1.1 all
+    # variances are positive (they converge to 1 / 1.1**2), and the
+    # loglikelihood is finite. For theta = -0.9 the variances are positive in
+    # the first periods only, and the loglikelihood was finite. R 4.6.2:
+    #
+    #   for (theta in c(-1 / 1.1, -0.9)) {
+    #     k <- KalmanLike(dy, makeARIMA(1.1, theta, numeric()), nit = 0L)
+    #     nu <- length(dy)
+    #     print(format(-0.5 * (nu * log(2 * pi) + nu * (2 * k$Lik - log(k$s2))
+    #                          + k$s2 * nu), digits = 15))
+    #   }
+    #
+    # gives "-208.143203539001" and "NaN" (the same with SSinit =
+    # "Rossignol2011"), the loglikelihood with sigma2 = 1 from the profile
+    # likelihood that KalmanLike returns.
+    desired = {-1 / 1.1: -208.143203539001, -0.9: np.nan}[theta]
+    transition = np.array([[1.1, 1.0], [0.0, 0.0]])
+    selection = np.array([[1.0], [theta]])
+    lyapunov = solve_discrete_lyapunov(transition, selection @ selection.T)
+    assert np.min(np.linalg.eigvalsh(lyapunov)) < -0.08
+
+    mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 0, 1))
+    params = [1.1, theta, 1.0]
+    res = mod.smooth(params)
+    assert_allclose(res.filter_results.initial_state_cov, lyapunov, rtol=1e-10)
+    # The filter stores a negative forecast error variance as zero
+    variance = res.filter_results.forecasts_error_cov[0, 0]
+    error = res.filter_results.forecasts_error[0]
+    positive = variance > 0
+    expected = -0.5 * (np.log(2 * np.pi * variance[positive])
+                       + error[positive] ** 2 / variance[positive])
+    assert_allclose(res.llf_obs[positive], expected, rtol=1e-12)
+    assert np.all(np.isnan(res.llf_obs[~positive]))
+    assert np.all(positive) == np.isfinite(desired)
+    # The explosive dynamics amplify rounding errors (1.1**123 is 1.2e5)
+    assert_allclose(res.llf, desired, rtol=1e-9)
+    assert_allclose(np.sum(mod.loglikeobs(params)), desired, rtol=1e-9)
+    # MLEModel.loglike is -inf, so that a fit does not end here
+    assert mod.loglike(params) == -np.inf
+
+
+def _explosive_model(name):
+    # Models whose default initialization of the autoregressive states is
+    # stationary, with explosive parameters whose Lyapunov solution has a
+    # negative eigenvalue, and whether every forecast error variance is
+    # positive, so that the loglikelihood of the filter is finite
+    rng = np.random.default_rng(87)
+    if name == "sarimax":
+        mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 0, 0))
+        return mod, [1.2, 1.0], False
+    if name == "sarimax_positive":
+        # all forecast error variances are positive, see
+        # test_loglike_stationary_init_explosive_arma
+        mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 0, 1))
+        return mod, [1.1, -1 / 1.1, 1.0], True
+    if name == "varmax":
+        # eigenvalues 1.1 and 0.5, strongly negatively correlated shocks, see
+        # test_stationary_init_explosive_varmax_positive_variances
+        mod = varmax.VARMAX(
+            rng.standard_normal((100, 2)),
+            order=(1, 0),
+            trend="n",
+            enforce_stationarity=False,
+        )
+        chol = np.linalg.cholesky([[1.0, -0.9], [-0.9, 1.0]])
+        return mod, np.r_[0.8, 0.3, 0.3, 0.8, chol[np.tril_indices(2)]], False
+    if name == "dynamic_factor":
+        mod = dynamic_factor.DynamicFactor(
+            rng.standard_normal((50, 2)),
+            k_factors=1,
+            factor_order=1,
+            enforce_stationarity=False,
+        )
+        return mod, [1.0, 1.0, 1.0, 1.0, 1.1], False
+    # AR(2) states with roots 1.1 and 0.5 next to an approximate diffuse level
+    # (variance 1e6), whose forecast error variances are all positive
+    mod = structural.UnobservedComponents(
+        rng.standard_normal(50), "llevel", autoregressive=2
+    )
+    return mod, [1.0, 1.0, 1e-4, 1.6, -0.55], True
+
+
+@pytest.mark.parametrize(
+    "name", ["sarimax", "sarimax_positive", "varmax", "dynamic_factor", "uc"]
+)
+def test_mlemodel_loglike_explosive(name):
+    # MLEModel.loglike is -inf for the stationary initialization of an
+    # explosive transition matrix, as at a unit root, so that a fit does not
+    # end there, whatever the forecast error variances. The filter computes
+    # the loglikelihood from the Lyapunov solution: finite if every forecast
+    # error variance is positive, and NaN otherwise. It was 0.0 (SARIMAX,
+    # DynamicFactor), NaN (VARMAX) or finite (the others).
+    mod, params, positive = _explosive_model(name)
+    llf = mod.filter(params).llf
+    assert np.isfinite(llf) == positive
+    assert np.isnan(llf) != positive
+    assert_allclose(np.sum(mod.loglikeobs(params)), llf, rtol=1e-12)
+    assert mod.loglike(params) == -np.inf
+
+    # other initializations do not use the stationary covariance
+    mod.ssm.initialize_approximate_diffuse()
+    assert np.isfinite(mod.loglike(params))
+
+
+def test_mlemodel_loglike_explosive_complex_step():
+    # With complex_step=True, which the score and the Hessian use, loglike
+    # returns -inf as a real number for an explosive transition matrix, for
+    # real and complex parameters, as at a unit root with real parameters
+    mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 0, 0))
+    actual = mod.loglike([1.0, 1.0], complex_step=True)
+    assert actual == -np.inf
+    assert not np.iscomplexobj(actual)
+    for params in ([1.2, 1.0], np.array([1.2 + 1e-20j, 1.0])):
+        actual = mod.loglike(params, complex_step=True)
+        assert actual == -np.inf
+        assert not np.iscomplexobj(actual)
+
+
+def test_dynamic_factor_fit_explosive_region():
+    # A fit with the stationary initialization and enforce_stationarity=False
+    # on data close to a random walk. Nelder-Mead ended at an explosive
+    # factor, AR coefficient 1.046, with llf 0.0. With loglike -inf there,
+    # it ends at the stationary maximum, which the fit with
+    # enforce_stationarity=True finds as well. The tolerance is well above
+    # the precision of the two optimizers (their llf agreed to 6.5e-10
+    # relative here).
+    rng = np.random.default_rng(4)
+    shocks = rng.standard_normal((200, 2))
+    endog = np.zeros((200, 2))
+    for t in range(1, 200):
+        endog[t] = 0.99 * endog[t - 1] + shocks[t]
+    mod = dynamic_factor.DynamicFactor(
+        endog, k_factors=1, factor_order=1, enforce_stationarity=False
+    )
+    res = mod.fit(method="nm", maxiter=20000, disp=False)
+    mod_stationary = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
+    res_stationary = mod_stationary.fit(disp=False)
+    assert res.mle_retvals["converged"]
+    assert abs(res.params[-1]) < 1
+    assert_allclose(res.llf, res_stationary.llf, rtol=1e-6)
+
+
+def _ar1_llf_obs(endog, obs_cov):
+    # The Kalman filter of an AR(1) state with coefficient 1.2 and unit
+    # innovation variance observed with error, starting from the Lyapunov
+    # solution 1 / (1 - 1.2**2), with a NaN loglikelihood in a period whose
+    # forecast error variance is not positive (and no update)
+    state, variance = 0.0, 1 / (1 - 1.2**2)
+    llf_obs = np.full(len(endog), np.nan)
+    for t in range(len(endog)):
+        forecast_variance = variance + obs_cov[t]
+        if forecast_variance > 0:
+            error = endog[t] - state
+            llf_obs[t] = -0.5 * (
+                np.log(2 * np.pi * forecast_variance)
+                + error**2 / forecast_variance
+            )
+            gain = variance / forecast_variance
+            state, variance = state + gain * error, variance - gain * variance
+        state, variance = 1.2 * state, 1.2**2 * variance + 1.0
+    return llf_obs
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["loglike", "loglike_conserve_memory", "loglikeobs", "filter",
+     "filter_conserve_memory"],
+)
+@pytest.mark.parametrize("burn", [0, 1])
+def test_loglike_stationary_init_explosive_burn(method, burn):
+    # Without measurement error in the first period, its forecast error
+    # variance is the initial state variance -2.27; a measurement error
+    # variance of 1e6 afterwards keeps the later ones positive. The
+    # loglikelihood is NaN unless the first period is burned.
+    endog = np.random.default_rng(87).standard_normal(20)
+    obs_cov = np.r_[0.0, np.full(19, 1e6)]
+    mod = MLEModel(
+        endog,
+        k_states=1,
+        k_posdef=1,
+        initialization="stationary",
+        loglikelihood_burn=burn,
+    )
+    mod["design"] = [[1.0]]
+    mod["obs_cov"] = obs_cov.reshape(1, 1, 20)
+    mod["transition"] = [[1.2]]
+    mod["selection"] = [[1.0]]
+    mod["state_cov"] = [[1.0]]
+    desired_obs = _ar1_llf_obs(endog, obs_cov)
+    assert np.isnan(desired_obs[0])
+    assert np.all(np.isfinite(desired_obs[1:]))
+    desired = np.sum(desired_obs[burn:])
+
+    if method == "loglike":
+        actual = mod.ssm.loglike()
+    elif method == "loglike_conserve_memory":
+        actual = mod.ssm.loglike(conserve_memory=kalman_filter.MEMORY_CONSERVE)
+    elif method == "loglikeobs":
+        actual = mod.ssm.loglikeobs()
+        desired = desired_obs.copy()
+        desired[:burn] = 0
+    elif method == "filter":
+        res = mod.ssm.filter()
+        assert_allclose(res.llf_obs, desired_obs, rtol=1e-10)
+        actual = res.llf
+    else:
+        res = mod.ssm.filter(conserve_memory=kalman_filter.MEMORY_CONSERVE)
+        assert res.llf_obs is None
+        actual = res.llf
+    # assert_allclose compares NaN as equal
+    assert_allclose(actual, desired, rtol=1e-10)
+
+
+def _explosive_factor_model(endog, collapsed=False):
+    # A factor with AR coefficient 1.2 and innovation variance 0.1, so that
+    # its initial variance is 0.1 / (1 - 1.2**2) = -0.227, loaded with 1 by
+    # each series, with unit measurement error variances
+    k_endog = endog.shape[1]
+    mod = MLEModel(endog, k_states=1, k_posdef=1, initialization="stationary")
+    mod["design"] = np.ones((k_endog, 1))
+    mod["obs_cov"] = np.eye(k_endog)
+    mod["transition"] = [[1.2]]
+    mod["selection"] = [[1.0]]
+    mod["state_cov"] = [[0.1]]
+    mod.ssm.filter_collapsed = collapsed
+    return mod
+
+
+def test_loglike_stationary_init_explosive_missing():
+    # Only the forecast error variances of the observed series count. In the
+    # first period only the first series is observed, with variance
+    # 1 - 0.227. In the second period the forecast error covariance matrix
+    # P_1 + I (P_1 = 1.2**2 (P_0 - P_0**2 / (P_0 + 1)) + 0.1 = -0.32) is
+    # positive definite. From the third period on it is not, and the
+    # univariate filter skipped the series.
+    endog = np.random.default_rng(87).standard_normal((10, 2))
+    endog[0, 1] = np.nan
+    variance0 = 0.1 / (1 - 1.2**2)
+    gain = variance0 / (variance0 + 1)
+    state1 = 1.2 * gain * endog[0, 0]
+    variance1 = 1.2**2 * (variance0 - gain * variance0) + 0.1
+    desired = [
+        stats.norm.logpdf(endog[0, 0], scale=np.sqrt(variance0 + 1)),
+        stats.multivariate_normal.logpdf(
+            endog[1], mean=[state1, state1], cov=variance1 + np.eye(2)
+        ),
+    ]
+    res = _explosive_factor_model(endog).ssm.filter()
+    assert_allclose(res.llf_obs[:2], desired, rtol=1e-12)
+    assert np.all(np.isnan(res.llf_obs[2:]))
+    assert np.isnan(res.llf)
+
+
+@pytest.mark.parametrize("collapsed", [False, True])
+def test_loglike_stationary_init_explosive_collapsed(collapsed):
+    # The collapsed filter has one observation for the single state, also in
+    # the third period, in which one of the three series is missing. The
+    # forecast error covariance matrix of the first period, -0.227 + I, is
+    # positive definite, so its loglikelihood is that of the normal
+    # distribution. From the second period on the variance of the collapsed
+    # observation, 3 P_1 + 1 (2 P_2 + 1 in the third period), is negative.
+    endog = np.random.default_rng(87).standard_normal((10, 3))
+    endog[2, 0] = np.nan
+    variance0 = 0.1 / (1 - 1.2**2)
+    desired = stats.multivariate_normal.logpdf(
+        endog[0], cov=variance0 + np.eye(3)
+    )
+    res = _explosive_factor_model(endog, collapsed).ssm.filter()
+    assert res.filter_collapsed == collapsed
+    assert_allclose(res.llf_obs[0], desired, rtol=1e-12)
+    assert np.all(np.isnan(res.llf_obs[1:]))
+    assert np.isnan(res.llf)
+
+
+def test_loglike_stationary_init_explosive_diffuse():
+    # In the exact diffuse periods, the loglikelihood of an observation with
+    # a positive diffuse forecast error variance does not use the other
+    # variance. SARIMAX(1, 1, 0) with an exact diffuse differencing state:
+    # in the first period the diffuse variance is 1 and the loglikelihood is
+    # -0.5 log(2 pi); the other variance is that of the AR state, -2.27.
+    mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 1, 0), use_exact_diffuse=True)
+    res = mod.filter([1.2, 1.0])
+    assert res.nobs_diffuse == 1
+    assert_allclose(res.llf_obs[0], -0.5 * np.log(2 * np.pi), rtol=1e-12)
+    assert np.all(np.isnan(res.llf_obs[1:]))
+
+
+@pytest.mark.parametrize("loading", [0.0, 1e-6])
+def test_loglike_stationary_init_explosive_diffuse_zero(loading):
+    # The first series loads on the diffuse level with a diffuse forecast
+    # error variance loading**2 that is not above the tolerance of the
+    # filter, 1e-10, and its forecast error variance in the first period is
+    # that of the AR state, -2.27, so the first period is NaN as well. The
+    # second series observes the level.
+    endog = np.random.default_rng(87).standard_normal((20, 2))
+    mod = MLEModel(endog, k_states=2, k_posdef=2)
+    mod["design"] = [[loading, 1.0], [1.0, 0.0]]
+    mod["obs_cov"] = np.diag([0.0, 1.0])
+    mod["transition"] = np.diag([1.0, 1.2])
+    mod["selection"] = np.eye(2)
+    mod["state_cov"] = np.eye(2)
+    init = Initialization(2)
+    init.set(0, "diffuse")
+    init.set(1, "stationary")
+    mod.ssm.initialization = init
+    res = mod.ssm.filter()
+    assert res.nobs_diffuse == 1
+    assert np.all(np.isnan(res.llf_obs))
+
+
+def _simulation_smoother_draw(mod, params, **kwargs):
+    mod.update(params)
+    sim = mod.simulation_smoother()
+    sim.simulate(rng=0, **kwargs)
+    return sim.simulated_state
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "model",
+        "model_variates",
+        "results",
+        "results_anchor_end",
+        "ssm",
+        "simulation_smoother",
+        "simulation_smoother_initial_state",
+    ],
+)
+def test_simulate_stationary_init_explosive(method):
+    # The stationary initialization of an explosive transition matrix is not
+    # a distribution: a simulation that draws the initial state from it, or
+    # from the predicted state distribution computed from it, raises, as does
+    # the simulation smoother, whose Kalman filter starts from it also for a
+    # given initial state. simulate returned NaN (the square root of the
+    # initial variance -2.27), and MLEResults.simulate drew from it with a
+    # RuntimeWarning of numpy. (arima.sim and simulate of R 4.6.2 raise
+    # "'ar' part of model is not stationary".)
+    mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 0, 0))
+    params = [1.2, 1.0]
+    calls = {
+        "model": lambda: mod.simulate(params, 3, rng=0),
+        "model_variates": lambda: mod.simulate(
+            params, 3, initial_state=[0.5], pretransformed_initial_state=False
+        ),
+        "results": lambda: mod.smooth(params).simulate(3, rng=0),
+        "results_anchor_end": lambda: mod.smooth(params).simulate(
+            3, anchor="end", rng=0
+        ),
+        "ssm": lambda: (mod.update(params), mod.ssm.simulate(3, rng=0)),
+        "simulation_smoother": lambda: _simulation_smoother_draw(mod, params),
+        "simulation_smoother_initial_state": lambda: _simulation_smoother_draw(
+            mod,
+            params,
+            initial_state_variates=[2.0],
+            pretransformed_initial_state_variates=True,
+        ),
+    }
+    with pytest.raises(
+        np.linalg.LinAlgError, match=r"modulus 1\.2, outside the unit circle"
+    ) as excinfo:
+        calls[method]()
+    assert isinstance(excinfo.value, _StationaryInitializationError)
+    assert "enforce_stationarity=True" in str(excinfo.value)
+    assert "'approximate_diffuse'" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("method", ["model", "model_anchor_end", "ssm", "results"])
+def test_simulate_stationary_init_explosive_initial_state(method):
+    # A simulation from a given initial state does not use the initial state
+    # covariance. With unit state shocks and no measurement shocks, the AR(1)
+    # process from 2 is x_t = 1.2 x_{t-1} + 1 = 7 * 1.2**t - 5.
+    mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 0, 0))
+    params = [1.2, 1.0]
+    kwargs = {
+        "initial_state": [2.0],
+        "state_shocks": np.ones(6),
+        "measurement_shocks": np.zeros(6),
+    }
+    if method == "model":
+        actual = mod.simulate(params, 6, **kwargs)
+    elif method == "model_anchor_end":
+        actual = mod.simulate(params, 6, anchor="end", **kwargs)
+    elif method == "ssm":
+        mod.update(params)
+        actual = mod.ssm.simulate(6, **kwargs)[0]
+    else:
+        actual = mod.smooth(params).simulate(6, **kwargs)
+    assert_allclose(np.squeeze(actual), 7 * 1.2 ** np.arange(6) - 5, rtol=1e-12)
+
+
+def test_simulate_stationary_init_explosive_reused_simulator():
+    # A simulator keeps the initialization for which the check of an
+    # explosive stationary initialization passed, so that the repetitions of
+    # a simulation check it once. A change of the parameters or of the
+    # initialization is checked again. With zero initial state variates the
+    # initial state is the zero mean, and with unit state shocks and no
+    # measurement shocks the AR(1) process is x_t = 0.5 x_{t-1} + 1.
+    mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 0, 0))
+    kwargs = {
+        "initial_state": [0.0],
+        "pretransformed_initial_state": False,
+        "state_shocks": np.ones(4),
+        "measurement_shocks": np.zeros(4),
+    }
+    desired = 2 - 2 * 0.5 ** np.arange(4)
+    match = r"modulus 1\.2, outside the unit circle"
+    mod.update([0.5, 1.0])
+    actual, _, simulator = mod.ssm.simulate(4, return_simulator=True, **kwargs)
+    assert_allclose(np.squeeze(actual), desired, rtol=1e-12)
+    for _cycle in range(2):
+        mod.update([1.2, 1.0])
+        # a check that raised is not kept
+        for _attempt in range(2):
+            with pytest.raises(np.linalg.LinAlgError, match=match):
+                mod.ssm.simulate(4, simulator=simulator, **kwargs)
+        mod.update([0.5, 1.0])
+        actual = mod.ssm.simulate(4, simulator=simulator, **kwargs)[0]
+        assert_allclose(np.squeeze(actual), desired, rtol=1e-12)
+
+    # The same initial state covariance, -1 / 0.44, as a known initialization
+    # is used as it is (its square root is NaN), and the stationary
+    # initialization of the same transition matrix is checked again
+    mod.update([1.2, 1.0])
+    cov = mod.filter([1.2, 1.0]).filter_results.initial_state_cov
+    mod.ssm.initialize_known(np.zeros(1), cov)
+    actual = mod.ssm.simulate(4, simulator=simulator, **kwargs)[0]
+    assert np.all(np.isnan(actual))
+    mod.ssm.initialize_stationary()
+    with pytest.raises(np.linalg.LinAlgError, match=match):
+        mod.ssm.simulate(4, simulator=simulator, **kwargs)
+
+    # The repetitions of MLEModel.simulate
+    actual = mod.simulate([0.5, 1.0], 4, repetitions=3, **kwargs)
+    assert_allclose(np.squeeze(actual), np.tile(desired[:, None], 3), rtol=1e-12)
+    with pytest.raises(np.linalg.LinAlgError, match=match):
+        mod.simulate([1.2, 1.0], 4, repetitions=3, **kwargs)
+
+
+def test_stationary_init_explosive_varmax_positive_variances():
+    # A VAR(1) with eigenvalues 1.1 and 0.5 and strongly negatively
+    # correlated shocks: the Lyapunov solution has positive variances
+    # (1.0286), but a negative eigenvalue, so it is not a covariance matrix.
+    # VARMAX inverts the forecast error covariance matrix by LU, and the
+    # loglikelihood is NaN through the log of its negative determinant, as
+    # before. simulate drew from the solution and raises now.
+    transition = np.array([[0.8, 0.3], [0.3, 0.8]])
+    cov = np.array([[1.0, -0.9], [-0.9, 1.0]])
+    lyapunov = solve_discrete_lyapunov(transition, cov)
+    assert np.all(np.diagonal(lyapunov) > 1)
+    assert np.min(np.linalg.eigvalsh(lyapunov)) < -0.4
+
+    endog = np.random.default_rng(87).standard_normal((100, 2))
+    chol = np.linalg.cholesky(cov)
+    params = np.r_[transition.ravel(), chol[np.tril_indices(2)]]
+    mod = varmax.VARMAX(endog, order=(1, 0), trend="n", enforce_stationarity=False)
+    res = mod.filter(params)
+    assert_allclose(res.filter_results.initial_state_cov, lyapunov, rtol=1e-10)
+    assert np.isnan(res.llf)
+    with pytest.raises(np.linalg.LinAlgError, match=r"modulus 1\.1, outside"):
+        mod.simulate(params, 3, rng=0)
+
+
+@pytest.mark.parametrize(
+    "modulus, variance, explosive",
+    [(1 + 3e-5, 1e-6, False), (1.01, 1e-4, True)],
+    ids=["unit_root_tolerance", "explosive"],
+)
+def test_stationary_init_explosive_small_negative_eigenvalue(
+    modulus, variance, explosive
+):
+    # Two states with a transition matrix with the eigenvalues `modulus`
+    # (eigenvector v) and 0.5 (eigenvector w), and shocks of variance
+    # `variance` along v and 1 along w. The Lyapunov solution is
+    # -a v v' + b w w' with a = variance / (modulus**2 - 1) and
+    # b = 1 / (1 - 0.5**2): its variances are positive, and its negative
+    # eigenvalue -a is 1.3% (0.37%) of b. A modulus of 1 + 3e-5 is within the
+    # tolerance of the unit root check (its square is below 1 + eps**0.25),
+    # so neither check applies, and a simulation from initial state variates
+    # runs as before; a modulus of 1.01 is explosive, and it raises. A third
+    # state with an approximate diffuse initialization and the transition 1.5
+    # is not checked. With zero variates the initial state is the zero mean,
+    # and the states follow x_t = T x_{t-1} + eta_t.
+    v = np.array([1.0, -1.0, 0.0]) / np.sqrt(2)
+    w = np.array([1.0, 1.0, 0.0]) / np.sqrt(2)
+    u = np.array([0.0, 0.0, 1.0])
+    transition = modulus * np.outer(v, v) + 0.5 * np.outer(w, w) + 1.5 * np.outer(u, u)
+    state_cov = variance * np.outer(v, v) + np.outer(w, w) + np.outer(u, u)
+    a = variance / (modulus**2 - 1)
+    b = 1 / (1 - 0.5**2)
+    lyapunov = -a * np.outer(v, v) + b * np.outer(w, w)
+
+    endog = np.random.default_rng(87).standard_normal((10, 3))
+    mod = MLEModel(endog, k_states=3, k_posdef=3)
+    mod["design"] = np.eye(3)
+    mod["obs_cov"] = np.eye(3)
+    mod["transition"] = transition
+    mod["selection"] = np.eye(3)
+    mod["state_cov"] = state_cov
+    init = Initialization(3)
+    init.set((0, 2), "stationary")
+    init.set(2, "approximate_diffuse")
+    mod.ssm.initialization = init
+    res = mod.ssm.filter()
+    # The relative error of the solver was 1.8e-12 for the modulus 1 + 3e-5
+    assert_allclose(res.initial_state_cov[:2, :2], lyapunov[:2, :2], rtol=1e-9)
+
+    shocks = np.random.default_rng(88).standard_normal((4, 3))
+    kwargs = {
+        "initial_state": np.zeros(3),
+        "pretransformed_initial_state": False,
+        "state_shocks": shocks,
+        "measurement_shocks": np.zeros((4, 3)),
+    }
+    if explosive:
+        with pytest.raises(np.linalg.LinAlgError, match=r"modulus 1\.01, outside"):
+            mod.ssm.simulate(4, **kwargs)
+        return
+    _, actual = mod.ssm.simulate(4, **kwargs)
+    desired = np.zeros((4, 3))
+    for t in range(1, 4):
+        desired[t] = transition @ desired[t - 1] + shocks[t - 1]
+    assert_allclose(actual, desired, rtol=1e-12)
+
+
+def test_stationary_init_explosive_impulse_responses():
+    # Impulse responses use a zero state covariance, so the stationary
+    # initial covariance is zero, which is a covariance matrix. They are
+    # computed for explosive parameters and equal the powers of the transition
+    # matrix applied to the impulse.
+    mod = sarimax.SARIMAX(_wpi1_diff(), order=(1, 0, 0))
+    actual = mod.impulse_responses([1.2, 1.0], steps=4)
+    assert_allclose(actual, 1.2 ** np.arange(5), rtol=1e-12)
+
+    endog = np.random.default_rng(87).standard_normal((50, 2))
+    mod = varmax.VARMAX(endog, order=(1, 0), trend="n", enforce_stationarity=False)
+    params = [0.8, 0.3, 0.3, 0.8, 1.0, 0.0, 1.0]
+    transition = np.reshape(params[:4], (2, 2))
+    actual = mod.impulse_responses(params, steps=4, impulse=1)
+    desired = [np.linalg.matrix_power(transition, h)[:, 1] for h in range(5)]
+    assert_allclose(actual, desired, rtol=1e-12)
+
+
+@pytest.mark.parametrize("variance", [0.0, 1e-12])
+def test_stationary_init_explosive_no_shocks(variance):
+    # If the shocks do not reach the explosive state, the Lyapunov solution is
+    # a covariance matrix: here diag(variance / (1 - 1.2**2), 1 / (1 - 0.5**2)).
+    # A negative variance that is small compared with the covariance matrix
+    # is taken for a rounding error, as in the unit root check. The forecast
+    # error variances are positive, and the loglikelihood is finite.
+    endog = np.random.default_rng(87).standard_normal(50)
+    mod = MLEModel(endog, k_states=2, k_posdef=2, initialization="stationary")
+    mod["design"] = [1.0, 1.0]
+    mod["selection"] = np.eye(2)
+    mod["state_cov"] = np.diag([variance, 1.0])
+    mod["obs_cov"] = [[1.0]]
+    mod["transition"] = np.diag([1.2, 0.5])
+    res = mod.ssm.filter()
+    desired = np.diag([variance / (1 - 1.2**2), 1 / (1 - 0.5**2)])
+    assert_allclose(res.initial_state_cov, desired, rtol=1e-12)
+    assert np.isfinite(res.llf)
+
+    # A simulation from initial state variates runs: with zero variates the
+    # initial state is the zero mean, and the states follow
+    # x_t = T x_{t-1} + eta_t
+    shocks = np.random.default_rng(88).standard_normal((4, 2))
+    _, actual = mod.ssm.simulate(
+        4,
+        initial_state=np.zeros(2),
+        pretransformed_initial_state=False,
+        state_shocks=shocks,
+        measurement_shocks=np.zeros(4),
+    )
+    desired = np.zeros((4, 2))
+    for t in range(1, 4):
+        desired[t] = np.diag([1.2, 0.5]) @ desired[t - 1] + shocks[t - 1]
+    assert_allclose(actual, desired, rtol=1e-12)
+
+
+@pytest.mark.parametrize("phi", [0.5, 1.2])
+def test_stationary_init_zero_forecast_variance(phi):
+    # The first state has no shocks, so its stationary variance is zero, also
+    # for an explosive coefficient, and so is the forecast error variance of
+    # the first series, which has no measurement error. The filter skips its
+    # observations (zeros, the forecast) as before, and the loglikelihood is
+    # that of the second series, an AR(1) process with coefficient 0.5 and
+    # unit innovation variance observed with unit measurement error variance.
+    endog = np.c_[np.zeros(20), np.random.default_rng(87).standard_normal(20)]
+    mod = MLEModel(endog, k_states=2, k_posdef=2, initialization="stationary")
+    mod["design"] = np.eye(2)
+    mod["obs_cov"] = np.diag([0.0, 1.0])
+    mod["transition"] = np.diag([phi, 0.5])
+    mod["selection"] = np.eye(2)
+    mod["state_cov"] = np.diag([0.0, 1.0])
+    state, variance = 0.0, 1 / (1 - 0.5**2)
+    desired = 0.0
+    for y in endog[:, 1]:
+        desired += stats.norm.logpdf(y, loc=state, scale=np.sqrt(variance + 1))
+        gain = variance / (variance + 1)
+        state, variance = state + gain * (y - state), variance - gain * variance
+        state, variance = 0.5 * state, 0.5**2 * variance + 1.0
+    res = mod.ssm.filter()
+    assert_allclose(res.llf, desired, rtol=1e-12)
+    assert_allclose(mod.ssm.loglike(), desired, rtol=1e-12)
+
+
+def test_stationary_init_nan_params():
+    # Parameters that are not finite give a NaN loglikelihood and simulation,
+    # as before: here the Lyapunov solution is NaN, and its eigenvalues are
+    # not computed
+    mod = sarimax.SARIMAX(np.zeros(20), order=(3, 0, 0))
+    params = [0.5, 0.1, 0.1, np.nan]
+    assert np.isnan(mod.loglike(params))
+    assert np.all(np.isnan(mod.simulate(params, 3, rng=0)))
+
+
+@pytest.mark.parametrize(
+    "ar_params",
+    [
+        [-0.999999],
+        # a complex pair of roots of modulus 0.999999
+        [2 * 0.999999 * np.cos(0.7), -(0.999999**2)],
+    ],
+)
+def test_stationary_init_near_unit_circle(ar_params):
+    # Stationary transition matrices close to the unit circle are not taken
+    # for explosive ones. The covariance of the state (y_t, phi_2 y_{t-1}) of
+    # a stationary AR(2) process with unit innovation variance, from the
+    # autocovariances gamma_0 = (1 - phi_2) / ((1 + phi_2) ((1 - phi_2)**2 -
+    # phi_1**2)) and gamma_1 = phi_1 gamma_0 / (1 - phi_2), with phi_2 = 0 for
+    # the AR(1) process. The relative error of the solver was 7.1e-11 for the
+    # complex pair (gamma_0 is 6.0e5).
+    phi1, phi2 = np.r_[ar_params, 0.0][:2]
+    gamma0 = (1 - phi2) / ((1 + phi2) * ((1 - phi2) ** 2 - phi1**2))
+    gamma1 = phi1 * gamma0 / (1 - phi2)
+    desired = np.array([[gamma0, phi2 * gamma1], [phi2 * gamma1, phi2**2 * gamma0]])
+    k_ar = len(ar_params)
+    mod = sarimax.SARIMAX(np.zeros(10), order=(k_ar, 0, 0))
+    res = mod.filter(np.r_[ar_params, 1.0])
+    assert_allclose(
+        res.filter_results.initial_state_cov, desired[:k_ar, :k_ar], rtol=1e-8
+    )
+    assert np.isfinite(res.llf)
 
 
 @pytest.mark.parametrize("kind", [list, tuple])

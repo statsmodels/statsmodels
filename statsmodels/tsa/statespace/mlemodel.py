@@ -40,6 +40,7 @@ from .initialization import Initialization, _StationaryInitializationError
 from .kalman_filter import INVERT_UNIVARIATE, MEMORY_CONSERVE, SOLVE_LU
 from .kalman_smoother import SmootherResults
 from .news import NewsResults
+from .representation import _check_explosive_stationary
 from .simulation_smoother import SimulationSmoother
 from .tools import _safe_cond, concat, get_impact_dates, prepare_exog
 
@@ -1108,7 +1109,25 @@ class MLEModel(tsbase.TimeSeriesModel):
 
         The loglikelihood is -inf if the states are initialized as stationary
         and the transition matrix has a unit root, so that the stationary
-        covariance of the initial state does not exist.
+        covariance of the initial state does not exist. It is -inf as well if
+        the transition matrix is explosive and the initial state covariance,
+        the solution of the discrete Lyapunov equation, is not a covariance
+        matrix (it has a negative eigenvalue), so that a fit does not end at
+        such parameters. The loglikelihood of the filter output (``llf`` of
+        ``filter`` and ``smooth``) and ``loglikeobs`` are computed from the
+        solution in that case: they are finite if every forecast error
+        variance is positive, and NaN in the periods in which one is not (see
+        the Notes of ``Representation.initialize_stationary``). With
+        ``complex_step=True``, -inf is returned as a real number, so that its
+        complex-step derivatives are zero.
+
+        .. versionchanged:: 0.16.0
+
+           The loglikelihood is -inf for an explosive transition matrix with
+           the stationary initialization whose Lyapunov solution is not a
+           covariance matrix. It was computed from the solution without the
+           observations with a forecast error variance that is not positive,
+           which could give exactly 0, and fits could end at such parameters.
 
         References
         ----------
@@ -1135,6 +1154,13 @@ class MLEModel(tsbase.TimeSeriesModel):
 
         try:
             loglike = self.ssm.loglike(complex_step=complex_step, **kwargs)
+            # The stationary covariance of the initial state does not exist
+            # for an explosive transition matrix either, which an optimizer
+            # can reach in models that use the stationary initialization
+            # without enforcing stationarity. The filter computes a
+            # loglikelihood from the Lyapunov solution, but it must not be
+            # maximized there.
+            self.ssm._check_explosive_stationary_initialization()
         except _StationaryInitializationError:
             # The transition matrix has a unit root, which can happen at the
             # boundary of the stationary region, for example in the line
@@ -4537,6 +4563,14 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         # Setup the initial state
         if initial_state is None:
+            # The predicted state distribution is computed from the initial
+            # one, which does not exist for the stationary initialization of an
+            # explosive transition matrix
+            _check_explosive_stationary(
+                self.filter_results.initialization,
+                self.filter_results.initial_state_cov,
+                self.filter_results.transition[..., 0],
+            )
             initial_state_moments = (
                 self.predicted_state[:, iloc],
                 self.predicted_state_cov[:, :, iloc],
