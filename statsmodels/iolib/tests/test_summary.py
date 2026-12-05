@@ -170,6 +170,19 @@ def _legacy_results(res, model_name):
     )
 
 
+def _legacy_summary(*args, **kwargs):
+    with pytest.warns(FutureWarning, match="summary is deprecated"):
+        return summary(*args, **kwargs)
+
+
+def test_legacy_summary_deprecated(ols_res):
+    res = _legacy_results(ols_res, "OLS")
+    with pytest.warns(FutureWarning, match="removed after statsmodels 0.18") as rec:
+        summary(res, returns="print")
+    # the warning points at the caller
+    assert rec[0].filename == __file__
+
+
 @pytest.mark.parametrize(
     "model_name, title, stat, prob",
     [
@@ -182,7 +195,7 @@ def _legacy_results(res, model_name):
     ],
 )
 def test_legacy_summary_print(ols_res, model_name, title, stat, prob):
-    out = summary(_legacy_results(ols_res, model_name), returns="print")
+    out = _legacy_summary(_legacy_results(ols_res, model_name), returns="print")
     assert title in out
     assert re.search(rf"Model type:\s+{model_name}\b", out)
     header = next(ln for ln in out.splitlines() if "Conf. Interval" in ln)
@@ -207,8 +220,8 @@ def test_legacy_summary_print(ols_res, model_name, title, stat, prob):
 
 def test_legacy_summary_title_and_names(ols_res):
     res = _legacy_results(ols_res, "OLS")
-    out = summary(res, xname=["a", "b", "c"], title="My title", alpha=0.1,
-                  returns="print")
+    out = _legacy_summary(res, xname=["a", "b", "c"], title="My title", alpha=0.1,
+                         returns="print")
     assert "My title" in out
     assert "Ordinary least squares" not in out
     assert [_row(out, n)[0] for n in "abc"] == ["a", "b", "c"]
@@ -227,7 +240,7 @@ def test_legacy_summary_default_names(ols_res):
     res = _legacy_results(ols_res, "OLS")
     del res.model.exog_names
     del res.model.endog_names
-    out = summary(res, returns="print")
+    out = _legacy_summary(res, returns="print")
     assert [_row(out, f"var_{i}")[0] for i in range(3)] == [
         "var_0", "var_1", "var_2"
     ]
@@ -237,7 +250,7 @@ def test_legacy_summary_default_names(ols_res):
 def test_legacy_summary_wrong_len_xname(ols_res):
     # the length of xname is checked before anything else is computed
     with pytest.raises(ValueError, match=r"number of model parameters \(3\)"):
-        summary(ols_res, xname=["x1", "x2"])
+        _legacy_summary(ols_res, xname=["x1", "x2"])
 
 
 @pytest.fixture

@@ -1,0 +1,6 @@
+- The module-level function ``summary`` of
+  ``statsmodels.iolib.summary``, which cannot be used with the
+  results of statsmodels models, is deprecated; use the
+  ``summary`` method of the results or ``Summary``. It gives a
+  ``FutureWarning``, and will be removed after statsmodels 0.18
+  is released. :pr:`11477`
