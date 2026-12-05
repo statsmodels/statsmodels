@@ -2934,8 +2934,12 @@ def test_glsar_hasconst(design, hasconst, k_constant):
     res = model.fit()
     expected = OLS(model.wendog, model.wexog, hasconst=hasconst).fit()
     assert expected.model.k_constant == k_constant
+    # atol: without exog the model has only a constant, and its R-squared is
+    # zero up to rounding, with a sign that differs between platforms
     for attr in ("rsquared", "rsquared_adj", "fvalue", "df_model", "df_resid"):
-        assert_allclose(getattr(res, attr), getattr(expected, attr), rtol=1e-10)
+        assert_allclose(
+            getattr(res, attr), getattr(expected, attr), rtol=1e-10, atol=1e-12
+        )
 
 
 @pytest.mark.parametrize("container", [list, tuple, np.asarray, pd.Series])
