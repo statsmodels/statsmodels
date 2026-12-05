@@ -857,7 +857,9 @@ def test_combine_effects_cochran_q_with_large_common_offset(offset):
 
 
 @pytest.mark.parametrize("offset", [0.0, 2.0**52, -(2.0**52)])
-@pytest.mark.parametrize(("variance", "expected_q"), [([1, 1], 0.5), ([1, 3], 0.25)])
+@pytest.mark.parametrize(
+    ("variance", "expected_q"), [([1.0, 1.0], 0.5), ([1.0, 3.0], 0.25)]
+)
 def test_combine_effects_cochran_q_resolves_sub_ulp_weighted_mean(
     offset, variance, expected_q
 ):
