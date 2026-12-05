@@ -133,8 +133,24 @@ class ModelData:
 
             # A design with other columns, from another formula engine or other
             # functions in the frame, would make predict silently wrong
+            spec = mgr.spec
             columns = getattr(d.get("orig_exog"), "columns", None)
-            if columns is not None and list(design.columns) != list(columns):
+            design_columns = list(design.columns)
+            if columns is not None and design_columns != list(columns):
+                # from_formula removes the drop_cols terms, for example the
+                # intercept of PHReg and OrderedModel; remove them again
+                kept = set(columns)
+                spec_cols = list(mgr.get_term_names(spec))
+                for col in design_columns:
+                    if col in kept:
+                        continue
+                    if mgr.engine == "formulaic" and col == "Intercept":
+                        col = "1"
+                    if col in spec_cols:
+                        spec_cols.remove(col)
+                spec = spec.subset(spec_cols)
+                design_columns = list(mgr.get_column_names(spec))
+            if columns is not None and design_columns != list(columns):
                 raise ValueError(
                     f"The formula {d['formula']!r} gives the columns "
                     f"{list(design.columns)} when the pickle is loaded, but the "
@@ -142,7 +158,7 @@ class ModelData:
                     "engine, or a function that the formula uses, differs from "
                     "the one that estimated the model."
                 )
-            self.model_spec = mgr.spec
+            self.model_spec = spec
             del d["restore_model_spec"]
         self.__dict__.update(d)
 
