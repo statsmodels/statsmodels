@@ -468,6 +468,10 @@ def test_summary_params_frame_tuple():
     )
 
 
+# the function is deprecated on a branch that stacks on this one
+_IGNORE_2D_DEPRECATION = "ignore:.*summary_params_2d is deprecated:FutureWarning"
+
+
 def _two_by_two_stub():
     # equations in the rows of params, as summary_params_2d expects
     params = np.array([[1.5, -2.25], [0.75, 3.5]])
@@ -477,9 +481,22 @@ def _two_by_two_stub():
     return SimpleNamespace(model=model, params=params, bse=bse, tvalues=tvalues)
 
 
+def _summary_params_2d(*args, **kwargs):
+    with pytest.warns(FutureWarning, match="summary_params_2d is deprecated"):
+        return summary_params_2d(*args, **kwargs)
+
+
+def test_summary_params_2d_deprecated():
+    res = _two_by_two_stub()
+    with pytest.warns(FutureWarning, match="removed after statsmodels 0.18") as rec:
+        summary_params_2d(res)
+    # the warning points at the caller
+    assert rec[0].filename == __file__
+
+
 def test_summary_params_2d_defaults():
     res = _two_by_two_stub()
-    table = summary_params_2d(res)
+    table = _summary_params_2d(res)
     assert str(table).splitlines()[1].split() == ["var0", "var1"]
     # the equations are named after the outcomes without the first one
     assert _row(table, "endog_1") == ["endog_1", "1.5000", "-2.2500"]
@@ -490,11 +507,12 @@ def test_summary_params_2d_default_names_not_square():
     # one default name for each column of params, three exog and two equations
     res = _two_by_two_stub()
     res.params = np.column_stack([res.params, [1.0, 2.0]])
-    table = summary_params_2d(res)
+    table = _summary_params_2d(res)
     assert str(table).splitlines()[1].split() == ["var0", "var1", "var2"]
     assert _row(table, "endog_2") == ["endog_2", "0.7500", "3.5000", "2.0000"]
 
 
+@pytest.mark.filterwarnings(_IGNORE_2D_DEPRECATION)
 @pytest.mark.parametrize(
     "to_seq",
     [tuple, np.array, pd.Index, lambda v: pd.Series(v, index=[5, 7])],
@@ -517,6 +535,7 @@ def test_summary_params_2d_sequence_names(to_seq, extras):
     assert _row(table, "b") == ["b", "0.7500", "3.5000"]
 
 
+@pytest.mark.filterwarnings(_IGNORE_2D_DEPRECATION)
 def test_summary_params_2d_extras_keep_case():
     res = _two_by_two_stub()
     res.stdErr = res.bse
@@ -526,6 +545,7 @@ def test_summary_params_2d_extras_keep_case():
     assert _row(table, "(0.250)") == ["(0.250)", "(0.500)"]
 
 
+@pytest.mark.filterwarnings(_IGNORE_2D_DEPRECATION)
 @pytest.mark.parametrize(
     "kwargs, match",
     [
@@ -541,7 +561,7 @@ def test_summary_params_2d_invalid_arguments(kwargs, match):
 
 def test_summary_params_2d_extras():
     res = _two_by_two_stub()
-    table = summary_params_2d(
+    table = _summary_params_2d(
         res,
         extras=["bse", "tvalues"],
         endog_names=["a", "b"],
@@ -565,7 +585,7 @@ def test_summary_params_2d_extras():
 def test_summary_params_2d_names_not_square():
     res = _two_by_two_stub()
     res.params = np.column_stack([res.params, [1.0, 2.0]])
-    table = summary_params_2d(res, endog_names=["a", "b"], exog_names=["x", "y", "z"])
+    table = _summary_params_2d(res, endog_names=["a", "b"], exog_names=["x", "y", "z"])
     assert _row(table, "b") == ["b", "0.7500", "3.5000", "2.0000"]
 
 
