@@ -302,6 +302,69 @@ class TestSummaryLabels:
         assert "R-squared Adj." not in str(table)
 
 
+def _body(smry):
+    # the rows of the table, split into cells
+    return [line.split() for line in smry.as_text().split("\n")
+            if line and not set(line) <= set("=-")]
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        np.array([[1.0, 2.5], [3.0, 4.0]]),
+        [[1.0, 2.5], [3.0, 4.0]],
+        ((1.0, 2.5), (3.0, 4.0)),
+        pd.DataFrame([[1.0, 2.5], [3.0, 4.0]]),
+    ],
+    ids=["ndarray", "list", "tuple", "DataFrame"],
+)
+def test_summary_add_df_array_like(table):
+    from statsmodels.iolib.summary2 import Summary
+
+    smry = Summary()
+    smry.add_df(table, index=False, header=False)
+    assert isinstance(smry.tables[0], pd.DataFrame)
+    assert _body(smry) == [["1.0000", "2.5000"], ["3.0000", "4.0000"]]
+
+
+@pytest.mark.parametrize(
+    "column",
+    [np.array([1.5, 2.5]), [1.5, 2.5], pd.Series([1.5, 2.5], name="s")],
+    ids=["ndarray", "list", "Series"],
+)
+def test_summary_add_df_one_dimensional(column):
+    from statsmodels.iolib.summary2 import Summary
+
+    smry = Summary()
+    smry.add_df(column, index=False, header=False)
+    assert smry.tables[0].shape == (2, 1)
+    assert _body(smry) == [["1.5000"], ["2.5000"]]
+
+
+def test_summary_add_df_array_with_index_and_header():
+    from statsmodels.iolib.summary2 import Summary
+
+    smry = Summary()
+    smry.add_df(np.array([[1.0, 2.5]]))
+    # the default labels of a DataFrame
+    assert _body(smry) == [["0", "1"], ["0", "1.0000", "2.5000"]]
+
+
+def test_summary_add_df_not_two_dimensional():
+    from statsmodels.iolib.summary2 import Summary
+
+    with pytest.raises(ValueError, match="2-d"):
+        Summary().add_df(np.ones((2, 2, 2)))
+
+
+def test_summary_add_array_one_dimensional():
+    from statsmodels.iolib.summary2 import Summary
+
+    smry = Summary()
+    smry.add_array([1.5, 2.5])
+    assert smry.tables[0].shape == (2, 1)
+    assert _body(smry) == [["1.5000"], ["2.5000"]]
+
 def test_summarycol_fixed_effects_before_info_dict():
     # gh-9282: the fixed-effects indicator rows belong with the
     # parameters, i.e. before the rows generated from info_dict
