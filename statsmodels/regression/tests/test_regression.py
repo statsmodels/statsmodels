@@ -1,7 +1,7 @@
 """
 Test functions for models.regression
 """
-from statsmodels.compat.python import lrange
+from statsmodels.compat.python import PYTHON_IMPL_WASM, lrange
 
 # TODO: Test for LM
 from statsmodels.compat.scipy import SP_LT_116
@@ -2264,8 +2264,14 @@ _ALL_NOTES = sorted({n for notes in _SUMMARY_NOTES.values() for n in notes})
 def test_summary_notes(case, method):
     res = _summary_notes_case(case)
     if case == "rank_deficient":
-        # df_resid == 0: rsquared_adj divides by zero (and multiplies inf by 0)
-        with pytest.warns(RuntimeWarning):
+        # df_resid == 0: rsquared_adj divides by zero (and multiplies inf by 0).
+        # WASM has no floating-point exceptions, so it does not warn there.
+        warns = (
+            contextlib.nullcontext()
+            if PYTHON_IMPL_WASM
+            else pytest.warns(RuntimeWarning)
+        )
+        with warns:
             smry = getattr(res, method)()
     else:
         smry = getattr(res, method)()
@@ -2934,8 +2940,12 @@ def test_glsar_hasconst(design, hasconst, k_constant):
     res = model.fit()
     expected = OLS(model.wendog, model.wexog, hasconst=hasconst).fit()
     assert expected.model.k_constant == k_constant
+    # atol: without exog the model has only a constant, and its R-squared is
+    # zero up to rounding, with a sign that differs between platforms
     for attr in ("rsquared", "rsquared_adj", "fvalue", "df_model", "df_resid"):
-        assert_allclose(getattr(res, attr), getattr(expected, attr), rtol=1e-10)
+        assert_allclose(
+            getattr(res, attr), getattr(expected, attr), rtol=1e-10, atol=1e-12
+        )
 
 
 @pytest.mark.parametrize("container", [list, tuple, np.asarray, pd.Series])
@@ -3107,6 +3117,10 @@ def test_yule_walker_equations(demean, method):
         yule_walker(np.column_stack([x, x]), order=2, result_object=True)
 
 
+@pytest.mark.skipif(
+    PYTHON_IMPL_WASM,
+    reason="np.linalg.solve does not raise for a singular matrix on WASM",
+)
 def test_yule_walker_singular():
     # A constant series has autocovariances that are exactly zero, so the
     # Yule-Walker equations are singular. pinv gives AR coefficients that are
