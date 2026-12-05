@@ -642,6 +642,27 @@ def test_summary_params_alpha_out_of_range(alpha):
                              xname=["p", "q"], alpha=alpha)
     assert list(tab.columns)[-2:] == [f"[{alpha / 2}", f"{1 - alpha / 2}]"]
 
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("yname", None),
+        ("yname", "outcome"),
+        ("skip_header", True),
+        ("skip_header", False),
+        ("float_format", "%.2f"),
+        ("float_format", None),
+    ],
+)
+def test_summary_params_deprecated_unused_arguments(ols_res, name, value):
+    from statsmodels.iolib.summary2 import summary_params
+
+    expected = summary_params(ols_res)
+    # passing one of the arguments warns, even with the old default
+    with pytest.warns(FutureWarning, match=f"argument {name} of summary_params"):
+        tab = summary_params(ols_res, **{name: value})
+    # ... and it had, and has, no effect
+    pd.testing.assert_frame_equal(tab, expected)
+
 def test_summary_params_tuple():
     from statsmodels.iolib.summary2 import summary_params
 

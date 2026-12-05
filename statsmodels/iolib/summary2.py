@@ -408,8 +408,18 @@ def summary_model(results):
     return out
 
 
-def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
-                   skip_header=False, float_format="%.4f"):
+class _Unused:
+    """Default of an argument that is deprecated and has no effect"""
+
+    def __repr__(self):
+        return "<unused>"
+
+
+_UNUSED = _Unused()
+
+
+def summary_params(results, yname=_UNUSED, xname=None, alpha=.05, use_t=True,
+                   skip_header=_UNUSED, float_format=_UNUSED):
     """
     Create a summary table of parameters from results instance
 
@@ -421,8 +431,12 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
         (results, params, bse, tvalues, pvalues, conf_int) for
         multivariate endog.
     yname : str, optional
-        Not used. Kept for compatibility with
-        statsmodels.iolib.summary.summary_params.
+        Not used.
+
+        .. deprecated:: 0.16.0
+
+           yname has no effect and will be removed after statsmodels 0.18
+           is released.
     xname : array_like of str, optional
         optional names for the exogenous variables, default is the names
         of the parameters of the model. An empty xname is the same as None.
@@ -442,8 +456,18 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
         distribution (if True) or on the normal distribution (if False)
     skip_header : bool, optional
         Not used. The returned DataFrame always has the column labels.
+
+        .. deprecated:: 0.16.0
+
+           skip_header has no effect and will be removed after statsmodels
+           0.18 is released.
     float_format : str, optional
         Not used. The values in the returned DataFrame are not formatted.
+
+        .. deprecated:: 0.16.0
+
+           float_format has no effect and will be removed after statsmodels
+           0.18 is released.
 
     Returns
     -------
@@ -452,6 +476,16 @@ def summary_params(results, yname=None, xname=None, alpha=.05, use_t=True,
         p-value and confidence interval columns.
     """
 
+    for name, value in (("yname", yname), ("skip_header", skip_header),
+                        ("float_format", float_format)):
+        if value is not _UNUSED:
+            warnings.warn(
+                f"The argument {name} of summary_params has no effect. It is "
+                "deprecated and will be removed after statsmodels 0.18 is "
+                "released.",
+                FutureWarning,
+                stacklevel=2,
+            )
     alpha = float_like(alpha, "alpha")
     use_t = bool_like(use_t, "use_t")
     if not 0 < alpha < 1:
