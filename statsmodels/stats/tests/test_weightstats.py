@@ -1288,3 +1288,35 @@ def test_ztest_zconfint_negative_ddof_raises():
     with pytest.raises(ValueError, match="ddof must be non-negative"):
         zconfint(x1, x2, ddof=-5)
     assert np.isfinite(ztest(x1, x2)[1])
+
+
+@pytest.mark.parametrize("as_series", [True, False])
+def test_quantile_pandas_series_name_preserved(as_series):
+    values = np.array([1.0, 2.0, 3.0, 4.0])
+    data = pd.Series(values, name="score") if as_series else values
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert isinstance(result, pd.Series)
+    if as_series:
+        assert result.name == "score"
+    else:
+        assert result.name is None
+    assert result.index.name == "p"
+
+
+def test_quantile_pandas_dataframe_columns_preserved():
+    data = pd.DataFrame(
+        [[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]], columns=["alpha", "beta"]
+    )
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert isinstance(result, pd.DataFrame)
+    assert result.columns.tolist() == ["alpha", "beta"]
+    assert result.index.name == "p"
+    # values are unchanged relative to the ndarray path
+    expected = DescrStatsW(data.values).quantile([0.25, 0.75], return_pandas=False)
+    assert_allclose(result.values, expected)
+
+
+def test_quantile_generic_labels_for_ndarray_unchanged():
+    data = np.array([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]])
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert result.columns.tolist() == ["col1", "col2"]
