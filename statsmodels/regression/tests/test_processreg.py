@@ -95,6 +95,39 @@ def run_arrays(n, get_model, noise, rng):
     return preg.fit()
 
 
+@pytest.mark.parametrize("form", ["ndarray", "list", "series"])
+def test_gaussian_covariance_jac(form):
+    # jac is the derivative of get_cov. With lists jac raised TypeError, and
+    # with Series both raised (pandas does not support ufunc.outer)
+    time = np.array([0.0, 0.7, 1.5, 3.0])
+    sc = np.array([1.0, 2.0, 1.5, 0.5])
+    sm = np.array([0.8, 0.5, 2.0, 1.2])
+    gc = GaussianCovariance()
+    if form == "list":
+        args = (time.tolist(), sc.tolist(), sm.tolist())
+    elif form == "series":
+        index = np.arange(10, 14)
+        args = tuple(pd.Series(v, index=index) for v in (time, sc, sm))
+    else:
+        args = (time, sc, sm)
+    jsc, jsm = gc.jac(*args)
+    assert_allclose(gc.get_cov(*args), gc.get_cov(time, sc, sm), rtol=1e-14)
+    eps = 1e-6
+    for i in range(4):
+        step = np.zeros(4)
+        step[i] = eps
+        dsc = (gc.get_cov(time, sc + step, sm) - gc.get_cov(time, sc - step, sm)) / (
+            2 * eps
+        )
+        dsm = (gc.get_cov(time, sc, sm + step) - gc.get_cov(time, sc, sm - step)) / (
+            2 * eps
+        )
+        # atol: the entries outside row and column i are exactly zero, and
+        # the central difference leaves rounding noise of about 1e-10 there
+        assert_allclose(jsc[i], dsc, rtol=1e-6, atol=1e-8)
+        assert_allclose(jsm[i], dsm, rtol=1e-6, atol=1e-8)
+
+
 @pytest.mark.slow
 @pytest.mark.high_memory
 @pytest.mark.parametrize("noise", [False, True])
@@ -242,6 +275,28 @@ def test_score_numdiff(noise):
         assert_allclose(score, score_nd, atol=atol, rtol=1e-4)
 
 
+@pytest.mark.parametrize(
+    "method, maxiter",
+    [("Powell", 1), ("nelder-mead", 12), ("Nelder-Mead", 12), ("cobyla", 12)],
+)
+def test_fit_gradient_free_methods(method, maxiter):
+    # Gradient-free methods get no jac (SciPy warned that it is unused), and
+    # when they stop early the warning has no gradient norm (it raised an
+    # AttributeError, since their results have no jac)
+    rng = np.random.default_rng(20261129)
+    mod = ProcessMLE(*setup1(50, model1, False, rng=rng))
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        res = mod.fit(method=method, maxiter=maxiter)
+    assert [str(wi.message) for wi in w] == ["Fitting did not converge"]
+    assert issubclass(w[0].category, ConvergenceWarning)
+    assert not res.optim_retvals.success
+    # The estimates improve on the start values
+    start = mod._get_start()
+    assert mod.loglike(res.params) > mod.loglike(start)
+    assert_allclose(res.optim_retvals.fun, -mod.loglike(res.params), rtol=1e-12)
+
+
 @pytest.mark.parametrize("noise", [False, True])
 def test_pandas_inputs(noise):
     # pandas inputs, with an index that is not 0, 1, ..., give the same model
@@ -275,6 +330,32 @@ def test_pandas_inputs(noise):
     assert names[-1] == ("no1" if noise else "sm1")
 
 
+@pytest.mark.parametrize("noise", [False, True])
+@pytest.mark.parametrize("const", [False, True])
+def test_degrees_of_freedom(const, noise):
+    # With a constant in exog, fit warned "df_resid differs from nobs -
+    # k_params" and left the model with df_resid = nobs - k_params + 1
+    rng = np.random.default_rng(20261129)
+    y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(50, model1, noise, rng=rng)
+    nobs = y.shape[0]
+    if const:
+        x_mean = np.column_stack([np.ones(nobs), x_mean])
+    mod = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups)
+    k_params = x_mean.shape[1] + x_sc.shape[1] + x_sm.shape[1]
+    if noise:
+        k_params += x_no.shape[1]
+    assert mod.k_constant == int(const)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="df_", category=UserWarning)
+        # Only the optimizer's convergence is not checked here
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = mod.fit(method="bfgs", maxiter=50)
+    assert_equal(res.params.shape[0], k_params)
+    assert_allclose(mod.df_resid, nobs - k_params, rtol=1e-12)
+    assert_allclose(res.df_resid, nobs - k_params, rtol=1e-12)
+    assert_allclose(res.df_model, k_params - int(const), rtol=1e-12)
+
+
 def test_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
     rs = np.random.RandomState(8234)
@@ -285,10 +366,15 @@ def test_summary_after_remove_data():
     assert isinstance(res.summary(), Summary)
 
 
-def test_split_param_names_partitions_xnames():
+@pytest.mark.parametrize("k_noise", [1, 2, 3])
+def test_split_param_names_partitions_xnames(k_noise):
+    # The noise names started k_noise instead of k_smooth names after the
+    # scale names, which only gave the right names when k_noise == k_smooth
     rs = np.random.RandomState(8234)
     y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(50, model1, True, rs)
+    x_no = np.column_stack([x_no, x_no[:, 1] ** 2])[:, :k_noise]
     mod = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups)
+    assert mod.k_smooth == 2
 
     mean_names, scale_names, smooth_names, noise_names = mod._split_param_names()
     assert list(mean_names) + list(scale_names) + list(smooth_names) + \
@@ -367,6 +453,22 @@ def test_covariance_matches_gaussian_kernel_formula():
     # fitted scale/smooth params.
     cv_res = res.covariance(t0, scale_data0, smooth_data0)
     assert_allclose(cv_res, cv, rtol=1e-12)
+
+
+def test_fit_does_not_change_minim_opts():
+    # fit stored maxiter in the minim_opts dict it was given, so that a
+    # later fit with the same dict and no maxiter stopped after maxiter
+    # iterations
+    rng = np.random.default_rng(20261129)
+    mod = ProcessMLE(*setup1(50, model1, False, rng=rng))
+    opts = {"gtol": 1e-5}
+    with pytest.warns(ConvergenceWarning, match="did not converge"):
+        res = mod.fit(method="bfgs", maxiter=2, minim_opts=opts)
+    assert res.optim_retvals.nit == 2
+    assert opts == {"gtol": 1e-5}
+    res = mod.fit(method="bfgs", minim_opts=opts)
+    assert res.optim_retvals.success
+    assert res.optim_retvals.nit > 2
 
 
 def test_predict_matches_mean_structure_formula():
