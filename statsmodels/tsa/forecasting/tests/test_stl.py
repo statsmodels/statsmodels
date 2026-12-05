@@ -1,5 +1,6 @@
 from statsmodels.compat.pandas import MONTH_END
 
+from contextlib import nullcontext
 import datetime as dt
 import re
 import warnings
@@ -639,3 +640,45 @@ def test_get_prediction_dynamic_numpy_bool(dynamic, expected):
     assert_allclose(pred, ref, rtol=1e-12)
     other = res.get_prediction(start=40, end=80, dynamic=not expected)
     assert np.max(np.abs(pred - other.predicted_mean)) > 1e-3
+
+
+AFTER_END = "Dynamic prediction specified to begin after the end of prediction"
+OUT_OF_SAMPLE = "Dynamic prediction specified to begin during out-of-sample"
+
+
+@pytest.mark.parametrize(
+    "start, end, dynamic, message",
+    [
+        # In-sample prediction of observations 100 to 110 (end is included).
+        # Dynamic prediction from 110, the last one; from 111
+        pytest.param(100, 110, 10, None, id="in-sample-last"),
+        pytest.param(100, 110, 11, AFTER_END, id="in-sample-after-end"),
+        # Prediction of observations 100 to NOBS + 5. Dynamic prediction from
+        # NOBS - 1, the last observation; from NOBS; from NOBS + 5, the last
+        # one; from NOBS + 6
+        pytest.param(100, NOBS + 5, 19, None, id="last-observation"),
+        pytest.param(100, NOBS + 5, 20, OUT_OF_SAMPLE, id="nobs"),
+        pytest.param(100, NOBS + 5, 25, OUT_OF_SAMPLE, id="last"),
+        pytest.param(100, NOBS + 5, 26, AFTER_END, id="after-end"),
+    ],
+)
+def test_get_prediction_dynamic_without_effect_warns(
+    monthly, start, end, dynamic, message
+):
+    # STL passed its in-sample end to the check of dynamic, so dynamic
+    # prediction from an out-of-sample period warned that it began after the
+    # end of prediction, also when it began before it
+    res = STLForecast(monthly, AutoReg, model_kwargs=AR_KWARGS, period=PERIOD).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        with pytest.warns(ValueWarning, match=message) if message else nullcontext():
+            pred = res.get_prediction(start, end, dynamic=dynamic)
+
+    # Without effect, the predictions are those without dynamic prediction
+    seasonal, ar_res = _stl_ar_by_hand(monthly)
+    effective = dynamic if message is None else False
+    ar_pred = ar_res.get_prediction(start, end, dynamic=effective)
+    origin = NOBS if message else start + dynamic
+    locs = np.arange(start, end + 1)
+    expected = ar_pred.predicted_mean + _seasonal_by_hand(seasonal, origin, locs)
+    assert_allclose(np.asarray(pred.predicted_mean), expected, rtol=1e-10)
