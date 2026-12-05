@@ -1655,7 +1655,9 @@ def test_mixedlm_params_from_components_cov_re_sqrt():
 
 
 @pytest.mark.skipif(
-    PYTHON_IMPL_WASM, reason="np.linalg.cholesky does not raise LinAlgError on WASM"
+    PYTHON_IMPL_WASM,
+    reason="np.linalg.cholesky does not raise for a matrix that is not positive "
+    "definite on WASM",
 )
 def test_mixedlm_params_get_packed_not_positive_definite():
     # the Cholesky factor of [[1, 2], [2, 4.5]] is [[1, 0], [2, sqrt(0.5)]]

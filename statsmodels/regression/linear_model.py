@@ -260,6 +260,10 @@ def _get_sigma(sigma, nobs):
                 f"Sigma must be a scalar, 1d of length {nobs} or a 2d "
                 f"array of shape {nobs} x {nobs}"
             )
+        # The Cholesky factorization would raise a ValueError first, before
+        # the check of the data in RegressionModel
+        if not np.isfinite(sigma).all():
+            raise MissingDataError("sigma contains inf or nans")
         cholsigmainv, info = dtrtri(
             cholesky(sigma, lower=True), lower=True, overwrite_c=True
         )
@@ -849,6 +853,16 @@ class GLS(RegressionModel):
        missing values are handled. Before, ``-inf`` in exog, and inf or nan in
        the other arrays, were not detected until the model was fit.
 
+    .. versionchanged:: 0.16.0
+
+       If observations are dropped because of missing values, the data are
+       whitened with the Cholesky factor of the rows and columns of a 2-d
+       `sigma` that remain. Before, the rows and columns of the Cholesky
+       factor of the full `sigma` were used, which is wrong unless `sigma`
+       is diagonal. With the formula interface, a scalar or 1-d `sigma`
+       refers to all rows of the data, including those with missing values;
+       before, it raised a ``ValueError`` if a row was dropped.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -881,7 +895,12 @@ class GLS(RegressionModel):
             self._check_kwargs(kwargs)
         # TODO: add options igls, for iterative fgls if sigma is None
         # TODO: default if sigma is none should be two-step GLS
-        sigma, cholsigmainv = _get_sigma(sigma, len(endog))
+        # The formula interface removes the rows with missing values from
+        # endog and exog before the model is created, and missing_idx marks
+        # them in the data that sigma refers to
+        missing_idx = kwargs.get("missing_idx")
+        nobs = len(endog) if missing_idx is None else len(missing_idx)
+        sigma, cholsigmainv = _get_sigma(sigma, nobs)
 
         super().__init__(
             endog,
@@ -895,6 +914,19 @@ class GLS(RegressionModel):
 
         # store attribute names for data arrays
         self._data_attr.extend(["sigma", "cholsigmainv"])
+        if (
+            self.sigma is not None
+            and self.sigma.ndim == 2
+            and self.sigma.shape[0] != nobs
+        ):
+            # Rows and columns with missing values were removed from sigma
+            # and cholsigmainv. The inverse Cholesky factor of the remaining
+            # block of sigma is not the remaining block of the inverse
+            # Cholesky factor of sigma, unless sigma is diagonal.
+            self.sigma, self.cholsigmainv = _get_sigma(
+                self.sigma, self.sigma.shape[0]
+            )
+            self.initialize()
 
     def whiten(self, x):
         """
@@ -1318,6 +1350,14 @@ class OLS(WLS):
        missing values are handled. Before, ``-inf`` in exog, and inf or nan in
        the other arrays, were not detected until the model was fit.
 
+    .. versionchanged:: 0.16.0
+
+       ``weights`` passed as a keyword argument are ignored, as the warning
+       says. Before, they were stored as the ``weights`` of the model and
+       used by the results in ``centered_tss``, ``ess``, ``rsquared``,
+       ``rsquared_adj`` and the F statistic, and observations with a
+       missing weight were dropped with ``missing="drop"``.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1365,6 +1405,9 @@ class OLS(WLS):
                 "An exception will be raised in the next version."
             )
             warnings.warn(msg, ValueWarning, stacklevel=2)
+            # Passed on to WLS, the weights would be stored in the model and
+            # used by the results, for example in centered_tss and rsquared
+            kwargs.pop("weights")
         self.offset: Float64Array | None = None  # set by _handle_data if passed
         super().__init__(endog, exog, missing=missing, hasconst=hasconst, **kwargs)
         if "weights" in self._init_keys:
@@ -1751,6 +1794,11 @@ class GLSAR(GLS):
        missing values are handled. Before, ``-inf`` in exog, and inf or nan in
        the other arrays, were not detected until the model was fit.
 
+    .. versionchanged:: 0.16.0
+
+       `hasconst` is used. Before, it was ignored and the constant was
+       always detected from the data.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1816,13 +1864,15 @@ class GLSAR(GLS):
             # super(AR, self).__init__(endog, add_constant(endog))
             super().__init__(
                 endog,
-                np.ones((endog.shape[0], 1)),
+                np.ones((len(endog), 1)),
                 missing=missing,
-                hasconst=None,
+                hasconst=hasconst,
                 **kwargs,
             )
         else:
-            super().__init__(endog, exog, missing=missing, **kwargs)
+            super().__init__(
+                endog, exog, missing=missing, hasconst=hasconst, **kwargs
+            )
 
     def iterative_fit(self, maxiter=3, rtol=1e-4, **kwargs):
         """
@@ -2272,6 +2322,21 @@ class ELTestResult(NamedTuple):
     nuisance_params: np.ndarray | None
 
 
+def _constant_endog(model):
+    """
+    Whether the dependent variable is constant over the observations used.
+
+    The centered sums of squares of a constant are only rounding noise if its
+    mean is not exactly representable, so they cannot be tested against 0.
+    Observations with a weight of 0 do not enter the fit and are left out.
+    """
+    endog = model.endog
+    weights = getattr(model, "weights", None)
+    if weights is not None:
+        endog = endog[weights != 0]
+    return bool(endog.size and np.max(endog) == np.min(endog))
+
+
 class RegressionResults(base.LikelihoodModelResults):
     r"""
     This class summarizes the fit of a linear regression model.
@@ -2499,11 +2564,19 @@ class RegressionResults(base.LikelihoodModelResults):
         This is defined here as 1 - `ssr`/`centered_tss` if the constant is
         included in the model and 1 - `ssr`/`uncentered_tss` if the constant is
         omitted.
+
+        .. versionchanged:: 0.16.0
+
+           Returns nan when the dependent variable is constant, instead of a
+           large negative or non-finite value.
         """
         if self.k_constant:
+            if _constant_endog(self.model):
+                return np.nan
             return 1 - self.ssr / self.centered_tss
-        else:
-            return 1 - self.ssr / self.uncentered_tss
+        if np.all(self.uncentered_tss == 0):
+            return np.nan
+        return 1 - self.ssr / self.uncentered_tss
 
     @cache_readonly
     def rsquared_adj(self):
@@ -2566,7 +2639,15 @@ class RegressionResults(base.LikelihoodModelResults):
         squared error of the residuals if the nonrobust covariance is used.
         Otherwise computed using a Wald-like quadratic form that tests whether
         all coefficients (excluding the constant) are zero.
+
+        .. versionchanged:: 0.16.0
+
+           Returns nan when the model has a constant and the dependent
+           variable is constant, as ``rsquared`` does, instead of a number
+           computed from rounding noise.
         """
+        if self.k_constant and _constant_endog(self.model):
+            return np.nan
         if self.cov_type != "nonrobust":
             # with heteroscedasticity or correlation robustness
             k_params = self.normalized_cov_params.shape[0]
@@ -2586,6 +2667,9 @@ class RegressionResults(base.LikelihoodModelResults):
                 mat = mat[idx]  # remove constant
                 if mat.size == 0:  # see  #3642
                     return np.nan
+            if np.isnan(self.cov_params(r_matrix=mat)).any():
+                # not identified, e.g. HC2/HC3 with leverage one, see #10659
+                return np.nan
             ft = self.f_test(mat)
             # using backdoor to set another attribute that we already have
             self._cache["f_pvalue"] = float(ft.pvalue)
@@ -2596,7 +2680,14 @@ class RegressionResults(base.LikelihoodModelResults):
 
     @cache_readonly
     def f_pvalue(self):
-        """The p-value of the F-statistic"""
+        """
+        The p-value of the F-statistic
+
+        .. versionchanged:: 0.16.0
+
+           Nan where ``fvalue`` is nan because the dependent variable is
+           constant.
+        """
         # Special case for df_model 0
         if self.df_model == 0:
             return np.full_like(self.fvalue, np.nan)
@@ -2728,10 +2819,11 @@ class RegressionResults(base.LikelihoodModelResults):
         """
         Heteroscedasticity robust covariance matrix. See HC2_se.
         """
-        wexog = self.model.wexog
-        h = self._abat_diagonal(wexog, self.normalized_cov_params)
+        import statsmodels.stats.sandwich_covariance as sw
+
+        h, lev_one = sw._hc_leverage(self)
         self.het_scale = self.wresid**2 / (1 - h)
-        cov_HC2 = self._HCCM(self.het_scale)
+        cov_HC2 = sw._nan_lev_one_params(self, self._HCCM(self.het_scale), lev_one)
         return cov_HC2
 
     @cache_readonly
@@ -2739,10 +2831,11 @@ class RegressionResults(base.LikelihoodModelResults):
         """
         Heteroscedasticity robust covariance matrix. See HC3_se.
         """
-        wexog = self.model.wexog
-        h = self._abat_diagonal(wexog, self.normalized_cov_params)
+        import statsmodels.stats.sandwich_covariance as sw
+
+        h, lev_one = sw._hc_leverage(self)
         self.het_scale = (self.wresid / (1 - h)) ** 2
-        cov_HC3 = self._HCCM(self.het_scale)
+        cov_HC3 = sw._nan_lev_one_params(self, self._HCCM(self.het_scale), lev_one)
         return cov_HC3
 
     @cache_readonly
@@ -2786,6 +2879,12 @@ class RegressionResults(base.LikelihoodModelResults):
         then have another attribute `het_scale`, which is in this case is
         resid^(2)/(1-h_ii).
 
+        .. versionchanged:: 0.16.0
+
+           Observations with leverage one are dropped from the sandwich with a
+           ``ValueWarning``, and the variance of the parameters that depend on
+           them is ``nan``. Before, it depended on floating point rounding.
+
         """
         return np.sqrt(np.diag(self.cov_HC2))
 
@@ -2800,6 +2899,12 @@ class RegressionResults(base.LikelihoodModelResults):
         When HC3_se or cov_HC3 is called the RegressionResults instance will
         then have another attribute `het_scale`, which is in this case is
         resid^(2)/(1-h_ii)^(2).
+
+        .. versionchanged:: 0.16.0
+
+           Observations with leverage one are dropped from the sandwich with a
+           ``ValueWarning``, and the variance of the parameters that depend on
+           them is ``nan``. Before, it depended on floating point rounding.
 
         """
         return np.sqrt(np.diag(self.cov_HC3))
@@ -3678,7 +3783,6 @@ class RegressionResults(base.LikelihoodModelResults):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
         smry.add_table_params(
@@ -3690,7 +3794,6 @@ class RegressionResults(base.LikelihoodModelResults):
                 gleft=diagn_left,
                 gright=diagn_right,
                 yname=yname,
-                xname=xname,
                 title="",
             )
 

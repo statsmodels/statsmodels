@@ -612,9 +612,18 @@ class RecursiveLSResults(MLEResults):
 
     @cache_readonly
     def centered_tss(self):
-        """Centered total sum of squares"""
-        return np.sum((self.filter_results.endog[0] -
-                       np.mean(self.filter_results.endog))**2)
+        """
+        Centered total sum of squares
+
+        .. versionchanged:: 0.16.0
+
+           With constraints, the mean is that of the dependent variable. It
+           included the constraint values, which are imposed through extra
+           rows of the endog of the state space model, so that the total sum
+           of squares, ``ess`` and ``rsquared`` were wrong.
+        """
+        endog = self.filter_results.endog[0]
+        return np.sum((endog - np.mean(endog)) ** 2)
 
     @cache_readonly
     def uncentered_tss(self):
@@ -639,8 +648,19 @@ class RecursiveLSResults(MLEResults):
 
     @cache_readonly
     def mse_model(self):
-        """Mean squared error of the model"""
-        return self.ess / self.df_model
+        """
+        Mean squared error of the model
+
+        The explained sum of squares divided by the number of regression
+        coefficients less the number of constraints, not counting the
+        constant, as in OLS.
+
+        .. versionchanged:: 0.16.0
+
+           The constant is not counted for a model that has one. The
+           divisor was ``df_model``, which counts it.
+        """
+        return self.ess / (self.df_model - self.k_constant)
 
     @cache_readonly
     def mse_resid(self):
@@ -649,9 +669,20 @@ class RecursiveLSResults(MLEResults):
 
     @cache_readonly
     def mse_total(self):
-        """Total mean squared error"""
+        """
+        Total mean squared error
+
+        The centered total sum of squares divided by ``df_resid + df_model -
+        1`` for a model with a constant, and the uncentered one divided by
+        ``df_resid + df_model`` otherwise, as in OLS.
+
+        .. versionchanged:: 0.16.0
+
+           For a model with a constant, the divisor is ``df_resid + df_model
+           - 1``. It was ``df_resid + df_model``.
+        """
         if self.k_constant:
-            return self.centered_tss / (self.df_resid + self.df_model)
+            return self.centered_tss / (self.df_resid + self.df_model - 1)
         else:
             return self.uncentered_tss / (self.df_resid + self.df_model)
 
@@ -891,7 +922,7 @@ class RecursiveLSResults(MLEResults):
         elif alpha == 0.05:
             scalar = 0.948
         elif alpha == 0.10:
-            scalar = 0.950
+            scalar = 0.850
         else:
             raise ValueError("Invalid significance level.")
 
@@ -913,8 +944,14 @@ class RecursiveLSResults(MLEResults):
 
         Parameters
         ----------
-        alpha : float, optional
-            The plotted significance bounds are alpha %.
+        alpha : {0.01, 0.05, 0.1}, optional
+            The significance level of the plotted bounds. Default is 0.05.
+
+            .. versionchanged:: 0.16.0
+
+               The bounds for 0.1 use the critical value 0.850 of Brown et
+               al. (1975). They used 0.950, which is close to the value for
+               0.05, so they were too wide.
         legend_loc : str, optional
             The location of the legend in the plot. Default is upper left.
         fig : Figure, optional
@@ -928,7 +965,11 @@ class RecursiveLSResults(MLEResults):
         Notes
         -----
         Evidence of parameter instability may be found if the CUSUM statistic
-        moves out of the significance bounds.
+        moves out of the significance bounds. The bounds are the lines through
+        :math:`(d, \pm a \sqrt{T - d})` and :math:`(T, \pm 3 a \sqrt{T - d})`
+        where :math:`d` is the number of observations excluded from the
+        statistic and :math:`a` is 1.143, 0.948 and 0.850 for alpha 0.01, 0.05
+        and 0.1.
 
         References
         ----------

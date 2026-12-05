@@ -1062,7 +1062,6 @@ class CompareMeans:
         params = np.atleast_1d(d1.mean - d2.mean - value)
 
         title = "Test for equality of means"
-        yname = "y"  # not used in params_frame
         xname = [f"subset #{ii + 1:d}" for ii in range(tstat.shape[0])]
 
         from statsmodels.iolib.summary import summary_params
@@ -1071,7 +1070,6 @@ class CompareMeans:
             (None, params, std_err, tstat, pvalue, conf_int),
             alpha=alpha,
             use_t=use_t,
-            yname=yname,
             xname=xname,
             title=title,
         )
