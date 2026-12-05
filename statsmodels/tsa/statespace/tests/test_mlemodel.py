@@ -25,7 +25,11 @@ from scipy.linalg import solve_discrete_lyapunov
 from statsmodels.datasets import macrodata, nile
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.numdiff import approx_fprime, approx_hess3
-from statsmodels.tools.sm_exceptions import PrecisionWarning, ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    HessianInversionWarning,
+    PrecisionWarning,
+    ValueWarning,
+)
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.statespace import (
     dynamic_factor,
@@ -2426,6 +2430,9 @@ def test_hessian_finite_difference_ar1(approx_centered):
     assert_allclose(actual, cf.hessian / mod.nobs, rtol=0.1)
 
 
+COV_NOT_PSD = "Covariance matrix is not positive semidefinite"
+
+
 @pytest.mark.parametrize(
     "approx_centered, approx_type",
     [(False, "finite differences"), (True, "centered finite differences")],
@@ -2434,8 +2441,11 @@ def test_cov_params_approx_finite_difference(approx_centered, approx_type):
     cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
     mod = _ar1_model()
     cov_kwds = {"approx_complex_step": False, "approx_centered": approx_centered}
+    # minus the Hessian is indefinite at these parameters (see
+    # test_cov_params_approx_not_psd_warns)
     with pytest.warns(PrecisionWarning, match="finite differences"):
-        res = mod.filter(_AR1_PARAMS, cov_type="approx", cov_kwds=cov_kwds)
+        with pytest.warns(HessianInversionWarning, match=COV_NOT_PSD):
+            res = mod.filter(_AR1_PARAMS, cov_type="approx", cov_kwds=cov_kwds)
     assert res.cov_kwds["description"] == (
         f"Covariance matrix calculated using numerical ({approx_type})"
         " differentiation."
@@ -2443,6 +2453,106 @@ def test_cov_params_approx_finite_difference(approx_centered, approx_type):
     # As above, the finite difference Hessian is only accurate to about 2%
     desired = np.linalg.inv(-cf.hessian)
     assert_allclose(res.cov_params_default, desired, rtol=0.1)
+
+
+def test_cov_params_approx_not_psd_warns():
+    # At these parameters minus the Hessian of the loglikelihood (closed
+    # form) is indefinite, so the covariance matrix computed from its inverse
+    # has a negative eigenvalue. It is returned unchanged, with a warning and
+    # a note in the summary.
+    cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
+    assert np.linalg.eigvalsh(-cf.hessian)[0] < 0
+    with pytest.warns(HessianInversionWarning, match=COV_NOT_PSD):
+        res = _ar1_model().filter(_AR1_PARAMS, cov_type="approx")
+    assert_allclose(res.cov_params_default, np.linalg.inv(-cf.hessian), rtol=1e-6)
+    assert COV_NOT_PSD in res.summary().as_text()
+
+
+def test_cov_params_approx_not_psd_fixed_params():
+    # Only the free parameters are checked. At these parameters the second
+    # derivative of the loglikelihood in sigma2 is positive (closed form): with
+    # the AR coefficient fixed, the variance of sigma2 is negative, and with
+    # sigma2 fixed, the variance of the AR coefficient is positive
+    cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
+    mod = _ar1_model()
+    with mod.fix_params({"ar.L1": _AR1_PARAMS[0]}):
+        with pytest.warns(HessianInversionWarning, match=COV_NOT_PSD):
+            res = mod.filter(_AR1_PARAMS[1:], cov_type="approx")
+    assert_allclose(res.cov_params_default[1, 1], -1 / cf.hessian[1, 1], rtol=1e-6)
+    with mod.fix_params({"sigma2": _AR1_PARAMS[1]}):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", HessianInversionWarning)
+            res = mod.filter(_AR1_PARAMS[:1], cov_type="approx")
+    assert_allclose(res.cov_params_default[0, 0], -1 / cf.hessian[0, 0], rtol=1e-6)
+
+
+def test_cov_params_approx_positive_definite_no_warning():
+    params = [0.2, 0.5]
+    cf = _ar1_closed_form(_AR1_ENDOG, *params)
+    assert np.linalg.eigvalsh(-cf.hessian)[0] > 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", HessianInversionWarning)
+        res = _ar1_model().filter(params, cov_type="approx")
+    assert_allclose(res.cov_params_default, np.linalg.inv(-cf.hessian), rtol=1e-6)
+    assert COV_NOT_PSD not in res.summary().as_text()
+
+
+@pytest.mark.parametrize("cov_type", ["oim", "opg", "robust", "robust_approx"])
+def test_cov_params_not_approx_no_psd_warning(cov_type):
+    # The other covariance matrices are positive semidefinite by
+    # construction (the information matrix of Harvey (1989) and the outer
+    # product of the scores are sums of outer products), also where the
+    # Hessian is indefinite
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", HessianInversionWarning)
+        res = _ar1_model().filter(_AR1_PARAMS, cov_type=cov_type)
+    assert np.all(np.linalg.eigvalsh(res.cov_params_default) > 0)
+    assert COV_NOT_PSD not in res.summary().as_text()
+
+
+def test_summary_cov_not_psd_only_approx():
+    # Rounding errors can give the covariance matrices that are positive
+    # semidefinite by construction small negative eigenvalues (about -1e-6
+    # after scaling to a unit diagonal, for some SARIMAX models with
+    # cov_type="opg"). The summary does not report them.
+    # the results, not their wrapper, whose attributes summary uses
+    res = _ar1_model().filter([0.2, 0.5], cov_type="opg")._results
+    eigvals, eigvecs = np.linalg.eigh(res.cov_params_default)
+    eigvals[0] = -1e-6 * eigvals[-1]
+    res.cov_params_default = (eigvecs * eigvals) @ eigvecs.T
+    assert COV_NOT_PSD not in res.summary().as_text()
+    # the same matrix from the numerical Hessian is reported
+    res.cov_type = "approx"
+    assert COV_NOT_PSD in res.summary().as_text()
+
+
+def test_cov_params_approx_zero_variance_no_warning():
+    # The coefficient of an exog column of zeros does not change the
+    # loglikelihood, so its variance is zero: the covariance matrix is
+    # singular, but positive semidefinite, and the scaling of the check
+    # leaves the zero variance alone (no division by zero)
+    endog = np.random.default_rng(1).standard_normal(50)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0), exog=np.zeros(50))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = mod.filter([0.5, 0.1, 1.0], cov_type="approx")
+    # atol: the exact row is zero; the other variances are about 0.03, 0.07
+    assert_allclose(res.cov_params_default[0], 0, atol=1e-12)
+    assert np.all(np.diag(res.cov_params_default)[1:] > 0.01)
+
+
+def test_cov_params_approx_nan_summary():
+    # With a NaN variance the covariance matrix cannot be computed and is
+    # NaN; the summary does not call it not positive semidefinite
+    endog = np.random.default_rng(0).standard_normal(20)
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).filter(
+        [0.5, np.nan], cov_type="approx"
+    )
+    assert np.all(np.isnan(res.cov_params_default))
+    # the heteroskedasticity test of the summary warns for NaN residuals
+    with pytest.warns(UserWarning, match="subset of data"):
+        text = res.summary().as_text()
+    assert COV_NOT_PSD not in text
 
 
 def test_aicc_ar1():
@@ -2805,7 +2915,10 @@ def test_get_prediction_low_memory_filtered():
     # Without the filtered states (low memory), filtered predictions are NaN,
     # while the one-step-ahead predictions phi y_{t-1} are available
     phi = _AR1_PARAMS[0]
-    res = _ar1_model().filter(_AR1_PARAMS, low_memory=True)
+    # the default covariance matrix with low memory is cov_type="approx",
+    # which is not positive semidefinite at these parameters
+    with pytest.warns(HessianInversionWarning, match=COV_NOT_PSD):
+        res = _ar1_model().filter(_AR1_PARAMS, low_memory=True)
     pred = res.get_prediction(start=1, end=5, information_set="filtered")
     assert np.all(np.isnan(pred.predicted_mean))
     assert np.all(np.isnan(pred.var_pred_mean))
