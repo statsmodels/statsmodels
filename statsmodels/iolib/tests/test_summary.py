@@ -85,7 +85,7 @@ def _row(table, label):
         tokens = line.split()
         if tokens[:1] == [label]:
             return tokens
-    pytest.fail(f"no row {label!r} in\n{table}")
+    raise AssertionError(f"no row {label!r} in\n{table}")
 
 
 def _stub_results(params, bse, tvalues, pvalues, conf_int, **kwargs):
