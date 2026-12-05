@@ -3,6 +3,7 @@ from statsmodels.compat.python import lmap, lrange, lzip
 import copy
 from itertools import zip_longest
 import time
+import warnings
 
 import numpy as np
 
@@ -657,7 +658,7 @@ def summary_params_2d(result, extras=None, endog_names=None, exog_names=None,
 
 
 def summary_params_2dflat(result, endog_names=None, exog_names=None, alpha=0.05,
-                          use_t=True, keep_headers=True, endog_cols=False):
+                          use_t=True, keep_headers=True, endog_cols=None):
     """
     Summary table for parameters that are 2d, e.g., multi-equation models
 
@@ -678,9 +679,12 @@ def summary_params_2dflat(result, endog_names=None, exog_names=None, alpha=0.05,
         If true (default), then sub-tables keep their headers. If false, then
         only the first headers are kept, the other headers are blanked out.
     endog_cols : bool, optional
-        If false (default) then params and other result statistics have
-        equations by rows. If true, then equations are assumed to be in columns.
-        Not implemented yet.
+        Not used. The parameters always have the equations in the columns.
+
+        .. deprecated:: 0.16.0
+
+           This argument is not used and will be removed after statsmodels
+           0.18 is released.
 
     Returns
     -------
@@ -691,6 +695,13 @@ def summary_params_2dflat(result, endog_names=None, exog_names=None, alpha=0.05,
         array
     """
 
+    if endog_cols is not None:
+        warnings.warn(
+            "endog_cols of summary_params_2dflat is not used and is deprecated. "
+            "It will be removed after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
     res = result
     params = res.params
     if params.ndim == 2:  # we've got multiple equations
