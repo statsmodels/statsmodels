@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 import pytest
 
 from statsmodels.datasets import macrodata
@@ -485,6 +486,59 @@ def test_summary_params_2d_defaults():
     assert _row(table, "endog_2") == ["endog_2", "0.7500", "3.5000"]
 
 
+def test_summary_params_2d_default_names_not_square():
+    # one default name for each column of params, three exog and two equations
+    res = _two_by_two_stub()
+    res.params = np.column_stack([res.params, [1.0, 2.0]])
+    table = summary_params_2d(res)
+    assert str(table).splitlines()[1].split() == ["var0", "var1", "var2"]
+    assert _row(table, "endog_2") == ["endog_2", "0.7500", "3.5000", "2.0000"]
+
+
+@pytest.mark.parametrize(
+    "to_seq",
+    [tuple, np.array, pd.Index, lambda v: pd.Series(v, index=[5, 7])],
+    ids=["tuple", "ndarray", "Index", "Series"],
+)
+@pytest.mark.parametrize("extras", [None, "bse", ["bse"]])
+def test_summary_params_2d_sequence_names(to_seq, extras):
+    res = _two_by_two_stub()
+    kwargs = {"extras": ["bse"] if extras is not None else None}
+    expected = summary_params_2d(
+        res, endog_names=["a", "b"], exog_names=["x", "y"], **kwargs
+    )
+    table = summary_params_2d(
+        res,
+        endog_names=to_seq(["a", "b"]),
+        exog_names=to_seq(["x", "y"]),
+        extras=extras,
+    )
+    assert str(table) == str(expected)
+    assert _row(table, "b") == ["b", "0.7500", "3.5000"]
+
+
+def test_summary_params_2d_extras_keep_case():
+    res = _two_by_two_stub()
+    res.stdErr = res.bse
+    table = summary_params_2d(
+        res, endog_names=["a", "b"], exog_names=["x", "y"], extras="stdErr"
+    )
+    assert _row(table, "(0.250)") == ["(0.250)", "(0.500)"]
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"title": 3}, "title must be a string"),
+        ({"extras": [3]}, "extras must be a string"),
+        ({"extras": 3}, "iterable"),
+    ],
+)
+def test_summary_params_2d_invalid_arguments(kwargs, match):
+    with pytest.raises(TypeError, match=match):
+        summary_params_2d(_two_by_two_stub(), **kwargs)
+
+
 def test_summary_params_2d_extras():
     res = _two_by_two_stub()
     table = summary_params_2d(
@@ -563,9 +617,92 @@ def test_summary_params_2dflat_wrong_names_length(mnl_res):
         summary_params_2dflat(mnl_res, endog_names=["a"], exog_names=["c", "u", "v"])
 
 
-def test_summary_params_2dflat_wrong_names_length_1d(ols_res):
-    with pytest.raises(ValueError, match="endog_names has wrong length"):
-        summary_params_2dflat(ols_res, endog_names=["a", "b"])
+@pytest.mark.parametrize(
+    "to_seq",
+    [tuple, np.array, pd.Index, lambda v: pd.Series(v, index=[5, 7])],
+    ids=["tuple", "ndarray", "Index", "Series"],
+)
+def test_summary_params_2dflat_sequence_names(mnl_res, to_seq):
+    # the names are used as given, not only if they are in a list
+    exog_names = ["c", "u", "v"]
+    tables, table_all = summary_params_2dflat(
+        mnl_res, endog_names=to_seq(["first", "second"]), exog_names=exog_names
+    )
+    assert [t.title for t in tables] == ["first", "second"]
+    lines = str(table_all).splitlines()
+    assert [ln.split()[0] for ln in lines if "coef" in ln] == ["first", "second"]
+    expected = summary_params_2dflat(
+        mnl_res, endog_names=["first", "second"], exog_names=exog_names
+    )[1]
+    assert str(table_all) == str(expected)
+
+
+def test_summary_params_2dflat_default_names(mnl_res):
+    exog_names = ["c", "u", "v"]
+    tables, table_all = summary_params_2dflat(mnl_res, exog_names=exog_names)
+    assert [t.title for t in tables] == ["endog_1", "endog_2"]
+    expected = summary_params_2dflat(
+        mnl_res, endog_names=["endog_1", "endog_2"], exog_names=exog_names
+    )[1]
+    assert str(table_all) == str(expected)
+
+
+@pytest.mark.parametrize(
+    "to_seq",
+    [tuple, np.array, pd.Index, lambda v: pd.Series(v, index=[5, 7, 9])],
+    ids=["tuple", "ndarray", "Index", "Series"],
+)
+def test_summary_params_2dflat_sequence_exog_names(mnl_res, to_seq):
+    kwargs = {"endog_names": ["a", "b"]}
+    _, expected = summary_params_2dflat(mnl_res, exog_names=["c", "u", "v"], **kwargs)
+    _, table_all = summary_params_2dflat(
+        mnl_res, exog_names=to_seq(["c", "u", "v"]), **kwargs
+    )
+    assert str(table_all) == str(expected)
+
+
+def test_summary_params_2dflat_options(mnl_res):
+    kwargs = {"endog_names": ["a", "b"], "exog_names": ["c", "u", "v"]}
+    _, as_float = summary_params_2dflat(mnl_res, alpha=0.1, **kwargs)
+    _, as_int = summary_params_2dflat(mnl_res, alpha=np.float32(0.1), **kwargs)
+    assert "[0.05" in str(as_float)
+    assert "0.95]" in str(as_float)
+    assert str(as_int).count("[0.05") == 2
+    _, no_t = summary_params_2dflat(mnl_res, use_t=np.bool_(False), **kwargs)
+    assert "P>|z|" in str(no_t)
+    _, blanked = summary_params_2dflat(mnl_res, keep_headers=0, **kwargs)
+    assert str(blanked).count("coef") == 1
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"alpha": "0.05"}, "alpha must be float_like"),
+        ({"alpha": [0.05, 0.1]}, "alpha must be float_like"),
+        ({"exog_names": "c"}, "xnames and params"),
+    ],
+)
+def test_summary_params_2dflat_invalid_arguments(mnl_res, kwargs, match):
+    kwargs = {"endog_names": ["a", "b"], **kwargs}
+    with pytest.raises((TypeError, ValueError), match=match):
+        summary_params_2dflat(mnl_res, **kwargs)
+
+
+@pytest.mark.parametrize("name", ["use_t", "keep_headers"])
+def test_summary_params_2dflat_flag_not_bool(mnl_res, name):
+    # the validation helper deprecates what is only convertible to a bool
+    kwargs = {"endog_names": ["a", "b"], "exog_names": ["c", "u", "v"], name: "no"}
+    with pytest.warns(FutureWarning, match=name):
+        summary_params_2dflat(mnl_res, **kwargs)
+
+
+@pytest.mark.parametrize("endog_names", [["a", "b"], ["a", "b", "c"], None])
+def test_summary_params_2dflat_1d_params(ols_res, endog_names):
+    # 1-d params (three parameters) are not equations in columns, whatever the
+    # number of names; the length check and the loop over the equations
+    # raised IndexError or TypeError for them
+    with pytest.raises(ValueError, match="params has to be 2d"):
+        summary_params_2dflat(ols_res, endog_names=endog_names)
 
 
 def _stub_tables():
