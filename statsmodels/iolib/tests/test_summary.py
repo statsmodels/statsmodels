@@ -1,10 +1,29 @@
 """examples to check summary, not converted to tests yet"""
 
+import re
+import time
+from types import SimpleNamespace
+
 import numpy as np
-from numpy.testing import assert_equal
+from numpy.testing import assert_allclose, assert_equal
 import pytest
 
 from statsmodels.datasets import macrodata
+from statsmodels.discrete.discrete_model import MNLogit
+from statsmodels.iolib import summary as summary_module
+from statsmodels.iolib.summary import (
+    Summary,
+    d_or_f,
+    forg,
+    summary,
+    summary_params,
+    summary_params_2d,
+    summary_params_2dflat,
+    summary_params_frame,
+    summary_return,
+    summary_top,
+    table_extend,
+)
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.tools import add_constant
 
@@ -31,6 +50,577 @@ def test_wrong_len_xname():
         res.summary(xname=["x1", "x2", "x3"])
 
 
+@pytest.fixture(scope="module")
+def ols_res():
+    rng = np.random.default_rng(20261130)
+    x = add_constant(rng.standard_normal((50, 2)))
+    y = x @ [1.0, 0.5, -0.3] + rng.standard_normal(50)
+    return OLS(y, x).fit()
+
+
+@pytest.fixture(scope="module")
+def mnl_res():
+    # Three outcomes, drawn by inverting the cdf of the multinomial logit
+    # probabilities, so that params has the shape (k_exog, 2).
+    rng = np.random.default_rng(20261130)
+    x = add_constant(rng.standard_normal((300, 2)))
+    eta = np.column_stack([np.zeros(300), x @ [0.3, 0.5, -0.5], x @ [-0.2, 0.1, 0.8]])
+    prob = np.exp(eta)
+    prob /= prob.sum(1)[:, None]
+    y = (rng.uniform(size=300)[:, None] > prob.cumsum(1)).sum(1)
+    return MNLogit(y, x).fit(disp=0)
+
+
+@pytest.fixture
+def fixed_time(monkeypatch):
+    # Thursday, 2 January 2020, 03:04:05
+    now = time.struct_time((2020, 1, 2, 3, 4, 5, 3, 2, -1))
+    fake_time = SimpleNamespace(localtime=lambda: now, strftime=time.strftime)
+    monkeypatch.setattr(summary_module, "time", fake_time)
+
+
+def _row(table, label):
+    """Whitespace separated tokens of the first line that starts with label"""
+    for line in str(table).splitlines():
+        tokens = line.split()
+        if tokens[:1] == [label]:
+            return tokens
+    raise AssertionError(f"no row {label!r} in\n{table}")
+
+
+def _stub_results(params, bse, tvalues, pvalues, conf_int, **kwargs):
+    # Results-like object without a model that has names, as used by
+    # callers of summary_params that pass the statistics as a tuple.
+    stub = SimpleNamespace(model=SimpleNamespace(), params=params, **kwargs)
+    return stub, (stub, params, bse, tvalues, pvalues, conf_int)
+
+
+@pytest.mark.parametrize(
+    "x, prec, expected",
+    [
+        (1.23456, 3, "    1.235"),
+        (-0.5, 3, "   -0.500"),
+        (9999.5, 3, " 9999.500"),
+        (1e4, 3, "    1e+04"),
+        (123456.0, 3, " 1.23e+05"),
+        (1e-4, 3, "    0.000"),
+        (1.5e-5, 3, "  1.5e-05"),
+        (2.5, 4, "    2.5000"),
+        (-0.00012, 4, "   -0.0001"),
+        (1e-4, 4, "    0.0001"),
+        (9.9e-5, 4, "   9.9e-05"),
+        (12345.678, 4, " 1.235e+04"),
+        (1e4, 4, "     1e+04"),
+        (0.0, 4, "         0"),
+        (np.array([[2.5]]), 4, "    2.5000"),
+        (np.float64(-1.5), 3, "   -1.500"),
+    ],
+)
+def test_forg(x, prec, expected):
+    assert forg(x, prec=prec) == expected
+
+
+def test_forg_default_precision():
+    assert forg(1.23456) == "    1.235"
+
+
+@pytest.mark.parametrize("prec", [2, 5])
+def test_forg_invalid_precision(prec):
+    with pytest.raises(ValueError, match="must be either 3 or 4"):
+        forg(1.0, prec=prec)
+
+
+@pytest.mark.parametrize(
+    "x, expected",
+    [
+        (5.0, "     5"),
+        (7, "     7"),
+        (np.int64(12), "    12"),
+        (123456, "123456"),
+        (5.5, "    5.50"),
+        (1234.567, " 1234.57"),
+    ],
+)
+def test_d_or_f(x, expected):
+    assert d_or_f(x) == expected
+
+
+@pytest.mark.parametrize("width, expected", [(6, "   NaN"), (8, "     NaN")])
+def test_d_or_f_nan(width, expected):
+    assert d_or_f(np.nan, width=width) == expected
+
+
+def _legacy_results(res, model_name):
+    # The old summary function calls res.t(), which no results class of
+    # statsmodels has, so it is reached with a results-like object.
+    model = type(model_name, (), {})()
+    model.endog_names = "y"
+    model.exog_names = list(res.model.exog_names)
+    return SimpleNamespace(
+        model=model,
+        params=res.params,
+        bse=res.bse,
+        pvalues=res.pvalues,
+        nobs=res.nobs,
+        df_model=res.df_model,
+        df_resid=res.df_resid,
+        t=lambda: res.tvalues,
+        conf_int=res.conf_int,
+    )
+
+
+@pytest.mark.parametrize(
+    "model_name, title, stat, prob",
+    [
+        ("OLS", "Ordinary least squares", "t", "P>|t|"),
+        ("GLS", "Generalized least squares", "t", "P>|t|"),
+        ("GLSAR", "Generalized least squares with AR(p)", "t", "P>|t|"),
+        ("WLS", "Weighted least squares", "t", "P>|t|"),
+        ("GLM", "Generalized linear model", "t", "P>|t|"),
+        ("RLM", "Robust linear model", "z", "P>|z|"),
+    ],
+)
+def test_legacy_summary_print(ols_res, model_name, title, stat, prob):
+    out = summary(_legacy_results(ols_res, model_name), returns="print")
+    assert title in out
+    assert re.search(rf"Model type:\s+{model_name}\b", out)
+    header = next(ln for ln in out.splitlines() if "Conf. Interval" in ln)
+    assert header.split() == [
+        "coef", "std", "err", stat, prob, "95.0%", "Conf.", "Interval"
+    ]
+    nobs = float(next(ln for ln in out.splitlines() if "Number of Obs:" in ln)
+                 .split("Number of Obs:")[1].split()[0])
+    assert nobs == ols_res.nobs
+    conf_int = ols_res.conf_int()
+    for i, name in enumerate(ols_res.model.exog_names):
+        tokens = _row(out, name)
+        coef, bse, tval, pval = (float(v) for v in tokens[1:5])
+        low, upp = (float(v.strip("(),")) for v in tokens[5:7])
+        # four significant digits for coef, four decimals for the others
+        assert_allclose(coef, ols_res.params[i], rtol=1e-3)
+        assert_allclose(bse, ols_res.bse[i], rtol=1e-3)
+        assert_allclose(tval, ols_res.tvalues[i], rtol=1e-3)
+        assert_allclose(pval, ols_res.pvalues[i], atol=6e-5)
+        assert_allclose([low, upp], conf_int[i], rtol=1e-4)
+
+
+def test_legacy_summary_title_and_names(ols_res):
+    res = _legacy_results(ols_res, "OLS")
+    out = summary(res, xname=["a", "b", "c"], title="My title", alpha=0.1,
+                  returns="print")
+    assert "My title" in out
+    assert "Ordinary least squares" not in out
+    assert [_row(out, n)[0] for n in "abc"] == ["a", "b", "c"]
+    header = next(ln for ln in out.splitlines() if "Conf. Interval" in ln)
+    assert "90.0% Conf. Interval" in header
+    # the confidence interval uses alpha
+    tokens = _row(out, "a")
+    assert_allclose(
+        [float(v.strip("(),")) for v in tokens[5:7]],
+        ols_res.conf_int(0.1)[0],
+        rtol=1e-4,
+    )
+
+
+def test_legacy_summary_default_names(ols_res):
+    res = _legacy_results(ols_res, "OLS")
+    del res.model.exog_names
+    del res.model.endog_names
+    out = summary(res, returns="print")
+    assert [_row(out, f"var_{i}")[0] for i in range(3)] == [
+        "var_0", "var_1", "var_2"
+    ]
+    assert "y" in next(ln for ln in out.splitlines() if "Dependent Variable:" in ln)
+
+
+def test_legacy_summary_wrong_len_xname(ols_res):
+    # the length of xname is checked before anything else is computed
+    with pytest.raises(ValueError, match=r"number of model parameters \(3\)"):
+        summary(ols_res, xname=["x1", "x2"])
+
+
+@pytest.fixture
+def top_items():
+    return [
+        ("Model:", None),
+        ("Dep. Variable:", None),
+        ("No. Observations:", None),
+        ("Df Model:", None),
+        ("Df Residuals:", None),
+        ("Log-Likelihood:", None),
+    ]
+
+
+def _check_top_items(text, res, yname):
+    def value(label):
+        match = re.search(rf"{re.escape(label)}\s+(\S+)", text)
+        assert match, f"{label} not in\n{text}"
+        return match.group(1)
+
+    assert value("Model:") == "OLS"
+    assert value("Dep. Variable:") == yname
+    assert float(value("No. Observations:")) == res.nobs
+    assert float(value("Df Model:")) == res.df_model
+    assert float(value("Df Residuals:")) == res.df_resid
+    assert_allclose(float(value("Log-Likelihood:")), res.llf, rtol=1e-5)
+
+
+def test_summary_top_left_only(ols_res, top_items):
+    table = summary_top(ols_res, title="Top", gleft=top_items, gright=[],
+                        yname="outcome")
+    text = str(table)
+    assert "Top" in text.splitlines()[0]
+    _check_top_items(text, ols_res, "outcome")
+    # one table: title, rule, six rows, rule
+    assert len(text.splitlines()) == 9
+
+
+def test_summary_top_two_tables(ols_res, fixed_time):
+    gleft = [("Model:", None), ("Dependent Variable:", None)]
+    gright = [("Date:", None), ("Time:", None), ("Number of Obs:", None)]
+    text = str(summary_top(ols_res, title="Two", gleft=gleft, gright=gright,
+                           yname="outcome"))
+    lines = text.splitlines()
+    # the left table is padded to the three rows of the right table
+    assert len(lines) == 3 + 3
+    # the labels of the right table are indented by two spaces
+    assert lines[2].rstrip() == (
+        "Model:                             OLS   Date:                 "
+        "Thu, 02 Jan 2020"
+    )
+    assert lines[3].rstrip() == (
+        "Dependent Variable:            outcome   Time:                         "
+        "03:04:05"
+    )
+    assert re.search(rf"Number of Obs:\s+{ols_res.nobs:.0f}(\.0)?$", lines[4].rstrip())
+    assert lines[4].split()[0] == "Number"
+
+
+def test_summary_top_pads_right_table(ols_res, top_items):
+    gright = [("Time:", ["12:00:00"])]
+    text = str(summary_top(ols_res, title="Pad", gleft=top_items, gright=gright))
+    lines = text.splitlines()
+    assert len(lines) == len(top_items) + 3
+    assert lines[2].rstrip().endswith("12:00:00")
+    assert not any("12:00:00" in ln for ln in lines[3:])
+    _check_top_items(text, ols_res, "y")
+
+
+def test_summary_top_unknown_item(ols_res):
+    with pytest.raises(KeyError):
+        summary_top(ols_res, title="x", gleft=[("Not an item:", None)], gright=[])
+
+
+def test_summary_top_default_yname():
+    res = SimpleNamespace(model=SimpleNamespace(), params=np.zeros(2))
+    text = str(summary_top(res, title="T", gleft=[("Dep. Variable:", None)],
+                           gright=[]))
+    assert _row(text, "Dep.")[2:] == ["y"]
+
+
+def test_summary_top_explicit_values(ols_res):
+    gleft = [("Left", ["a"])]
+    gright = [("Right 1", ["b"]), ("Right 2", ["c"])]
+    text = str(summary_top(ols_res, title="Explicit", gleft=gleft, gright=gright))
+    lines = text.splitlines()
+    assert [ln.split() for ln in lines[2:4]] == [
+        ["Left", "a", "Right", "1", "b"],
+        ["Right", "2", "c"],
+    ]
+
+
+@pytest.mark.parametrize("use_t", [True, False])
+def test_summary_params_options(ols_res, use_t):
+    table = summary_params(ols_res, alpha=0.1, use_t=use_t, title="Params")
+    lines = str(table).splitlines()
+    stat, prob = ("t", "P>|t|") if use_t else ("z", "P>|z|")
+    assert lines[0].strip() == "Params"
+    assert lines[2].split() == ["coef", "std", "err", stat, prob, "[0.05", "0.95]"]
+    conf_int = ols_res.conf_int(0.1)
+    for i, name in enumerate(ols_res.model.exog_names):
+        assert _row(table, name)[1:] == [
+            f"{ols_res.params[i]:.4f}",
+            f"{ols_res.bse[i]:.3f}",
+            f"{ols_res.tvalues[i]:.3f}",
+            f"{ols_res.pvalues[i]:.3f}",
+            f"{conf_int[i, 0]:.3f}",
+            f"{conf_int[i, 1]:.3f}",
+        ]
+
+
+def test_summary_params_skip_header(ols_res):
+    with_header = summary_params(ols_res)
+    without = summary_params(ols_res, skip_header=True)
+    assert len(without) == len(with_header) - 1
+    assert "coef" in str(with_header)
+    assert "coef" not in str(without)
+    for name in ols_res.model.exog_names:
+        assert _row(without, name) == _row(with_header, name)
+
+
+def test_summary_params_tuple_and_default_names():
+    params = np.array([1.5, -0.25])
+    bse = np.array([0.5, 0.125])
+    tvalues = np.array([3.0, -2.0])
+    pvalues = np.array([0.01, 0.2])
+    conf_int = np.array([[0.5, 2.5], [-0.5, 0.0]])
+    _, tup = _stub_results(params, bse, tvalues, pvalues, conf_int)
+    table = summary_params(tup)
+    assert _row(table, "var_0") == [
+        "var_0", "1.5000", "0.500", "3.000", "0.010", "0.500", "2.500"
+    ]
+    assert _row(table, "var_1") == [
+        "var_1", "-0.2500", "0.125", "-2.000", "0.200", "-0.500", "0"
+    ]
+
+
+def test_summary_params_no_parameters():
+    empty = np.empty(0)
+    _, tup = _stub_results(empty, empty, empty, empty, np.empty((0, 2)))
+    text = str(summary_params(tup))
+    assert "No Model Parameters" in text
+    assert "coef" not in text
+
+
+def test_summary_params_frame(ols_res):
+    frame = summary_params_frame(ols_res, alpha=0.1)
+    assert list(frame.index) == list(ols_res.model.exog_names)
+    assert list(frame.columns[:4]) == ["coef", "std err", "t", "P>|t|"]
+    assert_allclose(frame.iloc[:, 0], ols_res.params, rtol=1e-12)
+    assert_allclose(frame.iloc[:, 1], ols_res.bse, rtol=1e-12)
+    assert_allclose(frame.iloc[:, 2], ols_res.tvalues, rtol=1e-12)
+    assert_allclose(frame.iloc[:, 3], ols_res.pvalues, rtol=1e-12)
+    assert_allclose(frame.iloc[:, 4:], ols_res.conf_int(0.1), rtol=1e-12)
+
+
+def test_summary_params_frame_use_t_and_names(ols_res):
+    frame = summary_params_frame(ols_res, xname=["a", "b", "c"], use_t=False)
+    assert list(frame.index) == ["a", "b", "c"]
+    assert list(frame.columns[:4]) == ["coef", "std err", "z", "P>|z|"]
+
+
+def test_summary_params_frame_tuple():
+    params = np.array([1.5, -0.25])
+    bse = np.array([0.5, 0.125])
+    tvalues = np.array([3.0, -2.0])
+    pvalues = np.array([0.01, 0.2])
+    conf_int = np.array([[0.5, 2.5], [-0.5, 0.0]])
+    _, tup = _stub_results(params, bse, tvalues, pvalues, conf_int)
+    frame = summary_params_frame(tup, xname=["a", "b"])
+    assert list(frame.index) == ["a", "b"]
+    assert_allclose(
+        frame.to_numpy(),
+        np.column_stack([params, bse, tvalues, pvalues, conf_int]),
+        rtol=1e-12,
+    )
+
+
+def _two_by_two_stub():
+    # equations in the rows of params, as summary_params_2d expects
+    params = np.array([[1.5, -2.25], [0.75, 3.5]])
+    bse = np.array([[0.5, 0.75], [0.25, 0.5]])
+    tvalues = np.array([[3.0, -3.0], [3.0, 7.0]])
+    model = SimpleNamespace(endog=np.array([0, 1, 2, 1, 0, 2]))
+    return SimpleNamespace(model=model, params=params, bse=bse, tvalues=tvalues)
+
+
+def test_summary_params_2d_defaults():
+    res = _two_by_two_stub()
+    table = summary_params_2d(res)
+    assert str(table).splitlines()[1].split() == ["var0", "var1"]
+    # the equations are named after the outcomes without the first one
+    assert _row(table, "endog_1") == ["endog_1", "1.5000", "-2.2500"]
+    assert _row(table, "endog_2") == ["endog_2", "0.7500", "3.5000"]
+
+
+def test_summary_params_2d_extras():
+    res = _two_by_two_stub()
+    table = summary_params_2d(
+        res,
+        extras=["bse", "tvalues"],
+        endog_names=["a", "b"],
+        exog_names=["x", "y"],
+        title="Two equations",
+    )
+    lines = str(table).splitlines()
+    assert lines[0].strip() == "Two equations"
+    # the parameters, each followed by its extra rows, between the rules
+    assert [ln.split() for ln in lines[2:-1] if not ln.startswith("-")] == [
+        ["x", "y"],
+        ["a", "1.5000", "-2.2500"],
+        ["(0.500)", "(0.750)"],
+        ["(3.000)", "(-3.000)"],
+        ["b", "0.7500", "3.5000"],
+        ["(0.250)", "(0.500)"],
+        ["(3.000)", "(7.000)"],
+    ]
+
+
+def test_summary_params_2d_names_not_square():
+    res = _two_by_two_stub()
+    res.params = np.column_stack([res.params, [1.0, 2.0]])
+    table = summary_params_2d(res, endog_names=["a", "b"], exog_names=["x", "y", "z"])
+    assert _row(table, "b") == ["b", "0.7500", "3.5000", "2.0000"]
+
+
+@pytest.mark.parametrize("use_t", [True, False])
+def test_summary_params_2dflat(mnl_res, use_t):
+    exog_names = ["c", "u", "v"]
+    tables, table_all = summary_params_2dflat(
+        mnl_res, endog_names=["a", "b"], exog_names=exog_names, use_t=use_t
+    )
+    stat, prob = ("t", "P>|t|") if use_t else ("z", "P>|z|")
+    assert len(tables) == 2
+    conf_int = mnl_res.conf_int()
+    for eq, (name, table) in enumerate(zip(["a", "b"], tables, strict=True)):
+        assert table.title == name
+        assert str(table).splitlines()[2].split() == [
+            "coef", "std", "err", stat, prob, "[0.025", "0.975]"
+        ]
+        for i, xname in enumerate(exog_names):
+            assert _row(table, xname)[1:] == [
+                f"{mnl_res.params[i, eq]:.4f}",
+                f"{mnl_res.bse[i, eq]:.3f}",
+                f"{mnl_res.tvalues[i, eq]:.3f}",
+                f"{mnl_res.pvalues[i, eq]:.3f}",
+                f"{conf_int[eq][i, 0]:.3f}",
+                f"{conf_int[eq][i, 1]:.3f}",
+            ]
+    # the merged table has the rows of both tables and a title row for each
+    assert table_all.title is None
+    text = str(table_all)
+    assert len(table_all) == len(tables[0]) + len(tables[1])
+    assert [_row(table_all, n)[0] for n in ["a", "b"]] == ["a", "b"]
+    assert text.count("coef") == 2
+
+
+def test_summary_params_2dflat_keep_headers(mnl_res):
+    kwargs = {"endog_names": ["a", "b"], "exog_names": ["c", "u", "v"]}
+    _, kept = summary_params_2dflat(mnl_res, keep_headers=True, **kwargs)
+    _, blanked = summary_params_2dflat(mnl_res, keep_headers=False, **kwargs)
+    assert str(kept).count("coef") == 2
+    assert str(blanked).count("coef") == 1
+    assert str(blanked).count("std err") == 1
+    # the title of the second table is still there, in a blank header row
+    assert _row(blanked, "b") == ["b"]
+    assert _row(blanked, "c")[1:] == _row(kept, "c")[1:]
+
+
+def test_summary_params_2dflat_wrong_names_length(mnl_res):
+    with pytest.raises(ValueError, match="endog_names has wrong length"):
+        summary_params_2dflat(mnl_res, endog_names=["a"], exog_names=["c", "u", "v"])
+
+
+def test_summary_params_2dflat_wrong_names_length_1d(ols_res):
+    with pytest.raises(ValueError, match="endog_names has wrong length"):
+        summary_params_2dflat(ols_res, endog_names=["a", "b"])
+
+
+def _stub_tables():
+    params = [np.array([1.5, -0.25]), np.array([0.5, 2.0])]
+    bse = [np.array([0.5, 0.125]), np.array([0.5, 0.5])]
+    tvalues = [np.array([3.0, -2.0]), np.array([1.0, 4.0])]
+    pvalues = [np.array([0.01, 0.2]), np.array([0.3, 0.001])]
+    conf_int = [np.array([[0.5, 2.5], [-0.5, 0.0]]),
+                np.array([[-0.5, 1.5], [1.0, 3.0]])]
+    return params, bse, tvalues, pvalues, conf_int
+
+
+def _make_tables(skip_header):
+    tables = []
+    for i, args in enumerate(zip(*_stub_tables(), strict=True)):
+        stub, tup = _stub_results(*args)
+        tables.append(
+            summary_params(tup, xname=["a", "b"], skip_header=skip_header,
+                           title=f"eq{i + 1}")
+        )
+    return tables
+
+
+def test_table_extend_headers():
+    tables = _make_tables(skip_header=False)
+    text_before = [str(t) for t in tables]
+    merged = table_extend(tables)
+    assert merged.title is None
+    lines = str(merged).splitlines()
+    # the titles replace the empty first header cell of each table
+    assert [ln.split()[0] for ln in lines if "coef" in ln] == ["eq1", "eq2"]
+    assert _row(merged, "a") == _row(tables[0], "a")
+    assert len(merged) == len(tables[0]) + len(tables[1])
+    # a rule separates the tables, below the last row of the first one
+    i = next(i for i, ln in enumerate(lines) if ln.startswith("b "))
+    assert set(lines[i + 1].strip()) == {"-"}
+    # the input tables are not changed
+    assert [str(t) for t in tables] == text_before
+
+
+def test_table_extend_keep_headers_false():
+    tables = _make_tables(skip_header=False)
+    merged = table_extend(tables, keep_headers=False)
+    text = str(merged)
+    assert text.count("coef") == 1
+    assert text.count("std err") == 1
+    assert [ln.split() for ln in text.splitlines() if "eq" in ln] == [
+        ["eq1", "coef", "std", "err", "t", "P>|t|", "[0.025", "0.975]"],
+        ["eq2"],
+    ]
+
+
+def test_table_extend_without_headers():
+    tables = _make_tables(skip_header=True)
+    merged = table_extend(tables)
+    text = str(merged)
+    assert "coef" not in text
+    assert "eq1" not in text
+    assert len(merged) == 4
+    assert [_row(merged, n)[0] for n in "ab"] == ["a", "b"]
+
+
+def test_summary_return_text():
+    tables = _make_tables(skip_header=False)
+    out = summary_return(tables, return_fmt="text")
+    expected = str(tables[0]).splitlines()[:-1] + str(tables[1]).splitlines()
+    assert out.splitlines() == expected
+    # default format
+    assert summary_return(tables) == out
+
+
+def test_summary_return_tables():
+    tables = _make_tables(skip_header=False)
+    assert summary_return(tables, return_fmt="tables") is tables
+
+
+def test_summary_return_csv():
+    tables = _make_tables(skip_header=False)
+    out = summary_return(tables, return_fmt="csv")
+    assert out == tables[0].as_csv() + "\n" + tables[1].as_csv()
+    assert "a,    1.5000,    0.500,    3.000, 0.010,    0.500,    2.500" in out
+
+
+def test_summary_return_latex():
+    tables = _make_tables(skip_header=False)
+    out = summary_return(tables, return_fmt="latex")
+    # a single tabular with the rows of both tables, tables are not changed
+    assert out.count(r"\begin{tabular}") == 1
+    assert out.count(r"\textbf{a}") == 2
+    assert out.count(r"\textbf{b}") == 2
+    assert len(tables[0]) == 3
+
+
+def test_summary_return_html():
+    tables = _make_tables(skip_header=False)
+    out = summary_return(tables, return_fmt="html")
+    assert out.count('<table class="simpletable">') == 2
+    assert out.count("<caption>") == 2
+    assert out == tables[0].as_html() + "\n" + tables[1].as_html()
+
+
+def test_summary_return_unknown_format():
+    tables = _make_tables(skip_header=False)
+    with pytest.raises(ValueError, match="available output formats"):
+        summary_return(tables, return_fmt="markdown")
+
+
 class TestSummaryLatex:
     def test__repr_latex_(self):
         desired = r"""
@@ -53,6 +643,115 @@ class TestSummaryLatex:
         actual = reg.summary().tables[1]._repr_latex_()
         actual = f"\n{actual}\n"
         assert_equal(actual, desired)
+
+
+def test_summary_add_table_2cols(ols_res, fixed_time):
+    smry = Summary()
+    smry.add_table_2cols(
+        ols_res,
+        title="Top",
+        gleft=[("Model:", None)],
+        gright=[("Time:", None)],
+    )
+    assert len(smry.tables) == 1
+    text = smry.as_text()
+    assert re.search(r"Model:\s+OLS\s+Time:\s+03:04:05", text)
+
+
+def test_summary_add_table_params_1d(ols_res):
+    smry = Summary()
+    smry.add_table_params(ols_res, xname=["a", "b", "c"], alpha=0.1, use_t=False)
+    assert len(smry.tables) == 1
+    table = smry.tables[0]
+    assert str(table).splitlines()[1].split() == [
+        "coef", "std", "err", "z", "P>|z|", "[0.05", "0.95]"
+    ]
+    assert [_row(table, n)[0] for n in "abc"] == ["a", "b", "c"]
+    assert _row(table, "b")[1] == f"{ols_res.params[1]:.4f}"
+
+
+def test_summary_add_table_params_2d(mnl_res):
+    smry = Summary()
+    smry.add_table_params(
+        mnl_res, yname=["a", "b"], xname=["c", "u", "v"], alpha=0.1, use_t=False
+    )
+    _, expected = summary_params_2dflat(
+        mnl_res, endog_names=["a", "b"], exog_names=["c", "u", "v"], alpha=0.1,
+        use_t=False
+    )
+    assert str(smry.tables[0]) == str(expected)
+    conf_int = mnl_res.conf_int(0.1)
+    tokens = _row(smry.tables[0], "u")
+    assert tokens[1:3] == [f"{mnl_res.params[1, 0]:.4f}", f"{mnl_res.bse[1, 0]:.3f}"]
+    assert tokens[5:7] == [f"{conf_int[0][1, 0]:.3f}", f"{conf_int[0][1, 1]:.3f}"]
+    assert str(smry.tables[0]).splitlines()[1].split() == [
+        "a", "coef", "std", "err", "z", "P>|z|", "[0.05", "0.95]"
+    ]
+
+
+def test_summary_add_table_params_params_not_1d_or_2d():
+    res = SimpleNamespace(params=np.zeros((2, 2, 2)))
+    with pytest.raises(ValueError, match="params has to be 1d or 2d"):
+        Summary().add_table_params(res)
+
+
+@pytest.fixture
+def smry_with_extra(ols_res):
+    smry = Summary()
+    smry.add_table_params(ols_res)
+    smry.add_extra_txt(["line one", "line two"])
+    return smry
+
+
+def test_summary_extra_txt_text(smry_with_extra):
+    assert smry_with_extra.extra_txt == "line one\nline two"
+    text = smry_with_extra.as_text()
+    assert text.endswith("\n\nline one\nline two")
+    assert str(smry_with_extra) == text
+    assert text.startswith(str(smry_with_extra.tables[0]).splitlines()[0])
+
+
+def test_summary_extra_txt_latex(smry_with_extra):
+    latex = smry_with_extra.as_latex()
+    assert latex.endswith("\n\nline one \\newline\n line two")
+    assert latex.startswith("\\begin{center}")
+    assert smry_with_extra._repr_latex_() == latex
+
+
+def test_summary_extra_txt_csv(smry_with_extra):
+    csv = smry_with_extra.as_csv()
+    assert csv.endswith("\n\nline one\nline two")
+    assert csv.count("\n") > 3
+
+
+def test_summary_extra_txt_html(smry_with_extra):
+    html = smry_with_extra.as_html()
+    assert html.endswith("</table><br/><br/>line one<br/>line two")
+    assert html.startswith('<table class="simpletable">')
+    assert smry_with_extra._repr_html_() == html
+
+
+@pytest.mark.parametrize(
+    "method, fmt",
+    [("as_text", "text"), ("as_latex", "latex"), ("as_csv", "csv"),
+     ("as_html", "html")],
+)
+def test_summary_without_extra_txt(ols_res, method, fmt):
+    smry = Summary()
+    smry.add_table_params(ols_res)
+    smry.add_table_params(ols_res, xname=["a", "b", "c"])
+    assert smry.extra_txt is None
+    # only the tables, nothing is appended
+    assert getattr(smry, method)() == summary_return(smry.tables, return_fmt=fmt)
+
+
+def test_summary_repr(ols_res):
+    smry = Summary()
+    smry.add_table_params(ols_res)
+    text = repr(smry)
+    assert text.startswith("<class 'statsmodels.iolib.summary.Summary'>\n\"\"\"\n")
+    assert text.endswith('\n"""')
+    assert str(smry) in text
 
 
 def test_summary_as_csv_and_as_html():
