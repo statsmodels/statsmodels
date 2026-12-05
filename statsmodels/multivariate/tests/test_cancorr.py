@@ -1,3 +1,6 @@
+from numbers import Integral
+import re
+
 from numpy.testing import assert_almost_equal
 import pandas as pd
 
@@ -96,4 +99,7 @@ def test_cancorr():
     for df in (r.stats, r.stats_mv):
         for col in df.columns:
             for val in df[col]:
-                assert f"{val:.4f}" in text
+                # integers are shown as integers, other values with 4 decimals;
+                # match whole numbers only, so that "9" does not match "9.0000"
+                shown = str(val) if isinstance(val, Integral) else f"{val:.4f}"
+                assert re.search(rf"(?<![\d.]){re.escape(shown)}(?![\d.])", text)

@@ -249,6 +249,79 @@ Standard errors in parentheses."""
         assert_equal(_rstrip_txt(summary2.as_text()), desired2)
 
 
+@pytest.mark.parametrize("true, false", [(True, False), (np.True_, np.False_)])
+def test_summary_add_dict_bool_values(true, false):
+    from statsmodels.iolib.summary2 import Summary
+
+    # a float format must not turn True into 1.0000
+    smry = Summary()
+    smry.add_dict({"Converged:": true, "Failed:": false, "Value:": 1.5})
+    expected = [["Converged:", "True", "Value:", "1.5000"],
+                ["Failed:", "False", "", ""]]
+    assert smry.tables[0].values.tolist() == expected
+
+
+def test_logit_summary2_converged():
+    from statsmodels.discrete.discrete_model import Logit
+
+    rng = np.random.default_rng(20261130)
+    x = add_constant(pd.DataFrame(rng.standard_normal((60, 2)),
+                                  columns=["x1", "x2"]))
+    z = pd.Series((x["x1"] + rng.logistic(size=60) > 0).astype(int), name="z")
+    res = Logit(z, x).fit(disp=0)
+    assert res.mle_retvals["converged"]
+    line = next(line for line in res.summary2().as_text().split("\n")
+                if line.startswith("Converged:"))
+    assert line.split()[1] == "True"
+
+@pytest.mark.parametrize("dtype", [int, np.int64, np.int32, np.uint8])
+def test_summary_add_dict_int_values(dtype):
+    from statsmodels.iolib.summary2 import Summary
+
+    # a float format must not turn 5 into 5.0000, floats are still formatted
+    smry = Summary()
+    smry.add_dict({"Count:": dtype(5), "Value:": 2.5, "Other:": dtype(12)})
+    expected = [["Count:", "5", "Other:", "12"],
+                ["Value:", "2.5000", "", ""]]
+    assert smry.tables[0].values.tolist() == expected
+
+
+def test_summary_add_array_integers_as_integers():
+    from statsmodels.iolib.summary2 import Summary
+
+    # integers are integers in every cell, floats use the float format
+    smry = Summary()
+    smry.add_array(np.array([[1, 2], [3, 4]]), float_format="%.2f")
+    smry.add_array(np.array([[1.0, 2.5]]), float_format="%.2f")
+    lines = smry.as_text().split("\n")
+    assert [line.split() for line in lines[2:4]] == [["1", "2"], ["3", "4"]]
+    assert lines[5].split() == ["1.00", "2.50"]
+
+
+def test_summary_add_df_integer_column_and_object_column():
+    from statsmodels.iolib.summary2 import Summary
+
+    # a column of Python ints and floats in object dtype is formatted by
+    # value, not by column
+    frame = pd.DataFrame({"n": np.array([9, 4.5, np.int64(7)], dtype=object)})
+    smry = Summary()
+    smry.add_df(frame, index=False)
+    cells = [line.split()[0] for line in smry.as_text().split("\n")[4:7]]
+    assert cells == ["9", "4.5000", "7"]
+
+
+def test_logit_summary2_iterations():
+    from statsmodels.discrete.discrete_model import Logit
+
+    rng = np.random.default_rng(20261130)
+    x = add_constant(pd.DataFrame(rng.standard_normal((60, 2)),
+                                  columns=["x1", "x2"]))
+    z = pd.Series((x["x1"] + rng.logistic(size=60) > 0).astype(int), name="z")
+    res = Logit(z, x).fit(disp=0)
+    line = next(line for line in res.summary2().as_text().split("\n")
+                if line.startswith("No. Iterations:"))
+    assert line.split()[2] == str(res.mle_retvals["iterations"])
+
 def test_ols_summary_rsquared_label():
     # Check that the "uncentered" label is correctly added after rsquared
     x = [1, 5, 7, 3, 5, 2, 5, 3]
