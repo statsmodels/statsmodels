@@ -131,6 +131,17 @@ def test_weighted_against_wls(weighted_data):
         assert_allclose(get_single(res.uncentered_tss, i - 1), wls.uncentered_tss)
 
 
+def test_rsquared_no_constant():
+    # RollingOLS without a constant reuses RegressionResults.rsquared with an
+    # array uncentered_tss (GH#11332).
+    y, x, _ = gen_data(250, 3, False)
+    res = RollingOLS(y, x, window=100).fit()
+    r2 = np.asarray(res.rsquared)
+    assert r2.shape == (250,)
+    assert np.all(np.isnan(r2[:99]))
+    assert np.all(np.isfinite(r2[99:]))
+
+
 @pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
 @pytest.mark.parametrize("use_t", [None, True, False])
 def test_against_wls_inference(data, use_t, cov_type):

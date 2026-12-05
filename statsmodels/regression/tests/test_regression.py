@@ -3688,3 +3688,29 @@ def test_ill_conditioned_full_rank_not_flagged(method):
         warnings.simplefilter("error", SingularMatrixWarning)
         mod.fit(method=method)
     assert mod.rank == k
+
+
+@pytest.mark.parametrize("value", [0.0, 101.37, 123.456])
+@pytest.mark.parametrize("use_series", [False, True])
+@pytest.mark.parametrize("model", [OLS, WLS])
+def test_rsquared_constant_endog(value, use_series, model):
+    # GH#10647: a constant dependent variable should not produce a large
+    # negative or infinite R-squared when a constant is in the model.
+    # This includes values whose mean is not exactly representable.
+    nobs = 250
+    y = np.full(nobs, value)
+    if use_series:
+        y = pd.Series(y, name="y")
+    x = add_constant(np.arange(nobs, dtype=float))
+    res = model(y, x).fit()
+    assert np.isnan(res.rsquared)
+    assert np.isnan(res.rsquared_adj)
+
+
+def test_rsquared_nonconstant_endog():
+    nobs = 250
+    y = np.arange(nobs, dtype=float)
+    x = add_constant(y)
+    res = OLS(y, x).fit()
+    assert np.isfinite(res.rsquared)
+    assert res.rsquared > 0.99

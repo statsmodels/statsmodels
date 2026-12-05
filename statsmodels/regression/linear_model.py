@@ -2549,11 +2549,20 @@ class RegressionResults(base.LikelihoodModelResults):
         This is defined here as 1 - `ssr`/`centered_tss` if the constant is
         included in the model and 1 - `ssr`/`uncentered_tss` if the constant is
         omitted.
+
+        .. versionchanged:: 0.16.0
+
+           Returns nan when the dependent variable is constant, instead of a
+           large negative or non-finite value.
         """
         if self.k_constant:
+            endog = self.model.endog
+            if endog.size and np.max(endog) == np.min(endog):
+                return np.nan
             return 1 - self.ssr / self.centered_tss
-        else:
-            return 1 - self.ssr / self.uncentered_tss
+        if np.all(self.uncentered_tss == 0):
+            return np.nan
+        return 1 - self.ssr / self.uncentered_tss
 
     @cache_readonly
     def rsquared_adj(self):
