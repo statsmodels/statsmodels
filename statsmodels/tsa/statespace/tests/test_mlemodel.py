@@ -2454,6 +2454,76 @@ def test_aicc_ar1():
     assert_allclose(res.aicc, desired, rtol=1e-12)
 
 
+# Parameters near the maximum, where the Hessian is negative definite
+_AR1_DEFINITE_PARAMS = np.array([0.5, 0.5])
+
+
+@pytest.mark.parametrize(
+    "cov_type", ["approx", "oim", "opg", "robust_oim", "robust_approx"]
+)
+@pytest.mark.parametrize("fixed", [False, True])
+def test_cov_params_large_units_ar1(cov_type, fixed):
+    # For data in large units there is far less information about the
+    # variance than about the AR coefficient. Cutting off small singular
+    # values relative to the largest dropped the direction of the variance,
+    # so that every covariance matrix was wrong and singular.
+    scale = 1e5
+    endog = scale * _AR1_ENDOG
+    params = _AR1_DEFINITE_PARAMS * [1, scale**2]
+    cf = _ar1_closed_form(endog, *params)
+    nobs = len(endog)
+    info = {"approx": -cf.hessian, "oim": nobs * cf.oim, "opg": nobs * cf.opg}
+    if cov_type.startswith("robust"):
+        inv = np.linalg.inv(info[cov_type.split("_")[1]])
+        desired = inv @ info["opg"] @ inv
+    else:
+        desired = np.linalg.inv(info[cov_type])
+    if fixed:
+        # With the intercept fixed at zero, the model is the same
+        mod = sarimax.SARIMAX(endog, order=(1, 0, 0), trend="c")
+        with mod.fix_params({"intercept": 0.0}):
+            res = mod.smooth(params, cov_type=cov_type)
+        actual = res.cov_params()[1:, 1:]
+    else:
+        mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+        res = mod.smooth(params, cov_type=cov_type)
+        actual = res.cov_params()
+    assert_allclose(actual, desired, rtol=1e-6)
+    assert "singular" not in str(res.summary())
+
+
+def test_apply_large_units_ar1():
+    # apply, append and extend keep the covariance matrix with cov_type
+    # "custom", whose rank decides whether summary warns that it is singular
+    scale = 1e5
+    endog = scale * _AR1_ENDOG
+    params = _AR1_DEFINITE_PARAMS * [1, scale**2]
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).smooth(params)
+    res_apply = res.apply(endog)
+    assert res_apply.cov_type == "opg"
+    assert "singular" not in str(res_apply.summary())
+
+
+@pytest.mark.parametrize("cov_type", ["approx", "opg"])
+def test_cov_params_parameter_without_information_ar1(cov_type):
+    # The coefficient of a regressor that is zero has no information: its
+    # row of the covariance matrix is zero, the other rows are those of the
+    # model without it, and the covariance matrix is singular
+    cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_DEFINITE_PARAMS)
+    nobs = len(_AR1_ENDOG)
+    info = {"approx": -cf.hessian, "opg": nobs * cf.opg}[cov_type]
+    mod = sarimax.SARIMAX(_AR1_ENDOG, exog=np.zeros(nobs), order=(1, 0, 0))
+    res = mod.smooth(np.r_[1.0, _AR1_DEFINITE_PARAMS], cov_type=cov_type)
+    cov = res.cov_params()
+    # The zeros are those of the pseudo-inverse, up to its rounding errors
+    assert_allclose(cov[0], np.zeros(3), atol=1e-12 * np.abs(cov).max())
+    assert_allclose(cov[1:, 1:], np.linalg.inv(info), rtol=1e-6)
+    # The z-statistic of the coefficient divides by its standard error of 0
+    with np.errstate(divide="ignore"):
+        summary = str(res.summary())
+    assert "singular" in summary
+
+
 def test_lutkepohl_information_criteria_time_varying_state_cov_raises():
     endog = np.array([1.0, 2.0, 1.5])
     mod = MLEModel(
@@ -3368,3 +3438,136 @@ def test_positional_flag_also_by_keyword_raises(func):
         match = f"^got multiple values for keyword argument '{name}'$"
     with pytest.raises(TypeError, match=match):
         getattr(mod, func)([0.5, 4.0], value, **{name: value})
+
+
+@pytest.mark.parametrize("func", ["model", "results"])
+@pytest.mark.parametrize("use_dates", [False, True])
+def test_simulate_negative_anchor_is_from_the_end(func, use_dates):
+    # A negative integer anchor counts from the end of the sample, as an
+    # index does: the location from _get_index_loc is never negative. With
+    # exog, the observation intercept differs by period, so the simulations
+    # depend on the anchor.
+    rng = np.random.default_rng(9753)
+    endog = rng.standard_normal(20)
+    exog = rng.standard_normal(20)
+    if use_dates:
+        index = pd.date_range("2000-01-01", periods=20, freq="MS")
+        endog = pd.Series(endog, index=index)
+        exog = pd.Series(exog, index=index)
+    mod = sarimax.SARIMAX(endog, exog=exog, order=(1, 0, 0))
+    params = [2.0, 0.5, 1.0]
+    shocks = rng.standard_normal((4, 2))
+
+    def simulate(anchor):
+        kwds = {
+            "anchor": anchor,
+            "measurement_shocks": shocks[:, 0],
+            "state_shocks": shocks[:, 1],
+            "initial_state": [0.3],
+        }
+        if func == "model":
+            out = mod.simulate(params, 4, **kwds)
+        else:
+            out = mod.smooth(params).simulate(4, **kwds)
+        return np.asarray(out)
+
+    desired = simulate(15)
+    assert_allclose(simulate(-5), desired, rtol=1e-14)
+    assert not np.allclose(simulate(14), desired)
+
+
+@pytest.mark.parametrize(
+    "cov_type, rank_at_mle, rank_singular",
+    [
+        ("opg", 2, 2),
+        ("oim", 2, 2),
+        ("approx", 2, None),
+        ("robust", 2, 2),
+        ("robust_oim", 2, 2),
+        ("robust_approx", 2, 1),
+    ],
+)
+@pytest.mark.parametrize("at_mle", [True, False])
+def test_summary_singular_warning_follows_robust_cov_type(
+    cov_type, rank_at_mle, rank_singular, at_mle
+):
+    # White noise with a regressor, at the OLS coefficient b. With the
+    # residuals e and s2 = 2 * mean(e**2), the derivatives of the
+    # loglikelihood with respect to b and s2, -sum(x * e) / s2**2, and twice
+    # with respect to s2, nobs / (2 * s2**2) - sum(e**2) / s2**3, are zero, so
+    # the Hessian is diag(-sum(x**2) / s2, 0), of rank 1. Harvey's OIM matrix
+    # is diag(sum(x**2) / s2, nobs / (2 * s2**2)) and the scores
+    # x * e / s2 and (e**2 / s2 - 1) / (2 * s2) are not collinear, so the OIM
+    # and OPG matrices have rank 2. The robust matrix inv(H inv(OPG) H) has
+    # the rank of H: 2 with Harvey's OIM matrix as H ("robust"), 1 with the
+    # numerical Hessian ("robust_approx"). At the MLE, s2 = mean(e**2), the
+    # Hessian is diag(-sum(x**2) / s2, -nobs / (2 * s2**2)), of rank 2.
+    #
+    # The zero entry of the numerical Hessian is the difference of two
+    # complex-step evaluations that agree to within about one ulp, so it is 0
+    # or a multiple of about 3e-11 (1e-12 relative to the other entry),
+    # depending on the platform's rounding. The numerical rank of the "approx"
+    # matrix is then 1 or 2 (None below). The robust matrix squares that
+    # relative size (1e-24; it stays below the rank tolerance of 2 * eps
+    # unless the entry is off by about 3000 ulps), so the rank of
+    # "robust_approx" is 1.
+    rng = np.random.default_rng(1234)
+    nobs = 50
+    x = rng.standard_normal(nobs)
+    y = 0.5 * x + rng.standard_normal(nobs)
+    beta = (x @ y) / (x @ x)
+    resid = y - beta * x
+    sigma2 = (1 if at_mle else 2) * (resid @ resid) / nobs
+    mod = sarimax.SARIMAX(y, exog=x, order=(0, 0, 0))
+    res = mod.smooth([beta, sigma2], cov_type=cov_type)
+    # The other robust matrices (rank 2 and 1 here) do not change the rank of
+    # the results' own matrix
+    for name in ["cov_params_robust_oim", "cov_params_robust_approx"]:
+        getattr(res, name)
+
+    cov_params = res.cov_params()
+    rank = int(np.linalg.matrix_rank(cov_params))
+    expected_rank = rank_at_mle if at_mle else rank_singular
+    if expected_rank is None:
+        # Singular to the accuracy of the finite differences: the ratio of
+        # the singular values is 0 or about 1e-12, and 0.3 at the MLE
+        singular_values = np.linalg.svd(cov_params, compute_uv=False)
+        assert singular_values.min() < 1e-8 * singular_values.max()
+    else:
+        assert rank == expected_rank
+    # The warning follows the rank of the results' own matrix
+    summary = res.summary().as_text()
+    singular = "Covariance matrix is singular or near-singular" in summary
+    assert singular is (rank < 2)
+
+
+@pytest.mark.parametrize(
+    "cov_type, attribute",
+    [
+        ("oim", "cov_params_oim"),
+        ("approx", "cov_params_approx"),
+        ("robust", "cov_params_robust"),
+        ("robust_oim", "cov_params_robust_oim"),
+        ("robust_approx", "cov_params_robust_approx"),
+    ],
+)
+def test_cov_params_every_param_fixed(cov_type, attribute):
+    # With every parameter fixed, these covariance matrices raised "zero-size
+    # array to reduction operation maximum" from the pseudo-inverse of the
+    # empty matrix of the free parameters. As for "opg", the covariance matrix
+    # is NaN, and the summary does not warn that it is singular.
+    endog = np.random.default_rng(2077).standard_normal(50)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    with mod.fix_params({"ar.L1": 0.5, "sigma2": 1.0}):
+        res = mod.fit(cov_type=cov_type, disp=False)
+        desired = mod.fit(cov_type="opg", disp=False)
+    assert_allclose(res.llf, desired.llf, rtol=1e-12)
+    assert res.cov_params().shape == (2, 2)
+    assert np.isnan(res.cov_params()).all()
+    assert np.isnan(desired.cov_params()).all()
+    assert np.isnan(res.bse).all()
+    summary = res.summary().as_text()
+    assert "Covariance matrix is singular or near-singular" not in summary
+    assert "(fixed)" in summary
+    # The same matrix as an attribute of results with another type
+    assert np.isnan(getattr(desired, attribute)).all()
