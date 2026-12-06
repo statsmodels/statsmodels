@@ -42,7 +42,7 @@ def _prepare_data_corr_plot(x, lags, zero):
     irregular = False if zero else True
     if lags is None:
         # GH 4663 - use a sensible default value
-        nobs = x.shape[0]
+        nobs = len(x)
         lim = min(int(np.ceil(10 * np.log10(nobs))), nobs // 2)
         lags = np.arange(not zero, lim + 1)
     elif np.isscalar(lags):
