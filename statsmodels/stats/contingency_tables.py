@@ -35,7 +35,7 @@ from scipy import stats
 from statsmodels import iolib
 from statsmodels.tools import sm_exceptions
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import string_like, float_like
 
 
 def _make_df_square(table):
@@ -992,10 +992,18 @@ class StratifiedTable:
     column 0 represents the event,
     column 1 represents the non-event.
 
-    The risk ratio and odds ratio compare the risk and odds, respectively,
-    in row 0 with those in row 1. The risk difference is defined as:
+    The pooled risk ratio and odds ratio compare the risk and odds,
+    respectively, in row 0 with those in row 1. The pooled risk
+    difference is the Mantel-Haenszel estimate of a common risk
+    difference, with the within-stratum differences defined as the
+    risk in row 0 minus the risk in row 1.
 
-    RD = risk(row 0) - risk(row 1).
+    When events are absent from one group across all strata, the pooled
+    odds ratio and risk ratio may be zero or infinite. When events are
+    absent from both groups across all strata, these ratios are
+    undefined. Their logarithms, standard errors, and confidence
+    intervals may consequently contain infinite or undefined values.
+    These calculations may also generate NumPy RuntimeWarnings.
     """
 
     def __init__(self, tables, shift_zeros=False):
@@ -1160,7 +1168,7 @@ class StratifiedTable:
 
         Notes
         -----
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
         """
         return np.log(self.riskratio_pooled)
 
@@ -1174,7 +1182,7 @@ class StratifiedTable:
 
         Notes
         -----
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
         """
 
         rd = (
@@ -1232,6 +1240,11 @@ class StratifiedTable:
         _ = string_like(method, "method", options=("normal",))
         lor = np.log(self.oddsratio_pooled)
         lor_se = self.logodds_pooled_se
+
+        alpha = float_like(alpha, "alpha")
+
+        if not 0 < alpha < 1:
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
         f = -stats.norm.ppf(alpha / 2)
 
@@ -1338,7 +1351,7 @@ class StratifiedTable:
 
         Notes
         -----
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
         """
 
         acdns = np.sum(self.table[0, 0, :] * self._cpd / self._n)
@@ -1375,10 +1388,14 @@ class StratifiedTable:
 
         Notes
         -----
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
         """
 
         _ = string_like(method, "method", options=("normal",))
+        alpha = float_like(alpha, "alpha")
+
+        if not 0 < alpha < 1:
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
         f = -stats.norm.ppf(alpha / 2)
 
@@ -1409,7 +1426,7 @@ class StratifiedTable:
 
         Notes
         -----
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
         """
 
         lcb, ucb = self.logriskratio_pooled_confint(alpha, method=method)
@@ -1429,7 +1446,7 @@ class StratifiedTable:
 
         Notes
         -----
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
         """
 
         w = self._apb * self._cpd / self._n
@@ -1470,13 +1487,18 @@ class StratifiedTable:
 
         Notes
         -----
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
         """
 
         _ = string_like(method, "method", options=("normal",))
 
         rd = self.riskdiff_pooled
         rd_se = self.riskdiff_pooled_se
+
+        alpha = float_like(alpha, "alpha")
+
+        if not 0 < alpha < 1:
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
         f = -stats.norm.ppf(alpha / 2)
 
@@ -1498,7 +1520,7 @@ class StratifiedTable:
 
         Notes
         -----
-        .. versionadded:: 0.15.1
+        .. versionadded:: 0.16.0
         """
 
         statistic = self.riskdiff_pooled / self.riskdiff_pooled_se
@@ -1527,7 +1549,9 @@ class StratifiedTable:
 
         Notes
         -----
-        .. versionchanged:: 0.15.1
+        .. versionchanged:: 0.16.0
+           Added rows for the pooled risk ratio, pooled log risk ratio, and
+           pooled risk difference.
         """
 
         _ = string_like(method, "method", options=("normal",))
