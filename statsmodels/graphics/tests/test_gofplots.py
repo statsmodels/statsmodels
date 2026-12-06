@@ -380,27 +380,6 @@ def test_qqplot_unequal(close_figures):
     numobj2 = len(fig2.get_axes()[0].get_children())
     assert numobj1 == numobj2
 
-    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
-    @pytest.mark.matplotlib
-    def test_qqplot(self, close_figures):
-        qqplot(self.res, line="r")
-
-    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
-    @pytest.mark.matplotlib
-    def test_qqplot_2samples_prob_plot_obj(self, close_figures):
-        # also tests all values for line
-        for line in ["r", "q", "45", "s"]:
-            # test with `ProbPlot` instances
-            qqplot_2samples(self.prbplt, self.other_prbplot, line=line)
-
-    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
-    @pytest.mark.matplotlib
-    def test_qqplot_2samples_arrays(self, close_figures):
-        # also tests all values for line
-        for line in ["r", "q", "45", "s"]:
-            # test with arrays
-            qqplot_2samples(self.res, self.other_array, line=line)
-
 
 class TestCheckDist:
     def test_good(self):
