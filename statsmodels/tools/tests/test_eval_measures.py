@@ -310,3 +310,30 @@ def test_iqr_keeps_singleton_dimensions(axis, expected_shape):
     assert res.shape == expected_shape
     expected = iqr(x1[:, 0], x2[:, 0], axis=0 if axis == 0 else -1)
     assert_allclose(res, np.expand_dims(expected, 1 if axis == -1 else 0), rtol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "dtype, x1, x2",
+    [
+        pytest.param(
+            np.int16, [1000, 2000, 3000], [1000, 1000, 1000], id="int16"
+        ),
+        pytest.param(np.uint8, [1, 2, 3], [3, 2, 1], id="uint8"),
+        pytest.param(
+            np.bool_, [True, False, True], [False, False, True], id="bool"
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "measure",
+    [bias, iqr, maxabs, meanabs, medianabs, medianbias, mse, rmse, rmspe, vare, stde],
+)
+def test_measures_narrow_integer_input(measure, dtype, x1, x2):
+    # The difference, or its square, used to be computed in the input dtype,
+    # so it wrapped around for narrow integer types, GH 11500
+    x1 = np.array(x1, dtype=dtype)
+    x2 = np.array(x2, dtype=dtype)
+    expected = measure(x1.astype(np.float64), x2.astype(np.float64))
+    res = measure(x1, x2)
+    assert_allclose(res, expected, rtol=1e-14)
+    assert np.asarray(res).dtype == np.float64
