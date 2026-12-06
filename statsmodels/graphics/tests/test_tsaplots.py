@@ -639,6 +639,36 @@ def test_seasonal_diagnostic_plot(close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("nobs", [50, 59, 60, 61])
+def test_seasonal_diagnostic_plot_last_cycle(nobs, close_figures):
+    # A series that does not end with a complete cycle: the cycle-subseries of
+    # the first positions have one more observation. They did not include the
+    # last one.
+    rng = np.random.default_rng(20261207)
+    index = pd.date_range("2000-01-01", periods=nobs, freq="MS")
+    y = pd.Series(
+        np.sin(2 * np.pi * np.arange(nobs) / 12) + rng.standard_normal(nobs) / 5,
+        index=index,
+    )
+    res = STL(y, period=12).fit()
+
+    fig = seasonal_diagnostic_plot(res, period=12)
+
+    position = np.arange(nobs) % 12
+    for p, ax in enumerate(fig.get_axes()):
+        points, smooth = ax.lines
+        seasonal = res.seasonal.to_numpy()[position == p]
+        resid = res.resid.to_numpy()[position == p]
+        assert len(seasonal) == len(range(p, nobs, 12))
+        assert_equal(points.get_xdata(), index[position == p].to_numpy())
+        assert_allclose(
+            points.get_ydata(), seasonal + resid - seasonal.mean(), rtol=1e-10
+        )
+        assert_allclose(smooth.get_ydata(), seasonal - seasonal.mean(), rtol=1e-10)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 @pytest.mark.parametrize("subplots", [1, 2, 7, 12])
 @pytest.mark.parametrize("nrows", [1, 2, 7, 12])
 def test_sdp_numbers(subplots, nrows, close_figures):
