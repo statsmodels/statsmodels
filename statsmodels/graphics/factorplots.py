@@ -117,11 +117,11 @@ def interaction_plot(
     )
     fig, ax = utils.create_mpl_ax(ax)
 
-    response_name = ylabel or getattr(response, "name", "response")
+    response_name = ylabel or _series_name(response, "response")
     func_name = getattr(func, "__name__", str(func))
     ylabel = f"{func_name} of {response_name}"
-    xlabel = xlabel or getattr(x, "name", "X")
-    legendtitle = legendtitle or getattr(trace, "name", "Trace")
+    xlabel = xlabel or _series_name(x, "X")
+    legendtitle = legendtitle or _series_name(trace, "Trace")
 
     ax.set_ylabel(ylabel)
     ax.set_xlabel(xlabel)
@@ -195,6 +195,12 @@ def interaction_plot(
         ax.set_xticks(x_values)
         ax.set_xticklabels(x_levels)
     return fig
+
+
+def _series_name(obj, default):
+    """The name of a `pandas.Series`, or `default` if there is none"""
+    name = getattr(obj, "name", None)
+    return default if name is None else name
 
 
 def _recode(x, levels):
