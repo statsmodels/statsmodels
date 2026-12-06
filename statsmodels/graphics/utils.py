@@ -187,35 +187,6 @@ def maybe_name_or_idx(idx, model):
     return exog_name, exog_idx
 
 
-def get_data_names(series_or_dataframe):
-    """
-    Return the name(s) of a 1d array-like or pandas-like object
-
-    Parameters
-    ----------
-    series_or_dataframe : array_like, Series, or DataFrame
-        Input can be an array or pandas-like.  Will handle 1d array-like but
-        not 2d.
-
-    Returns
-    -------
-    str or list[str]
-        A str for 1d data or a list of strings for 2d data.
-    """
-    names = getattr(series_or_dataframe, "name", None)
-    if not names:
-        names = getattr(series_or_dataframe, "columns", None)
-    if not names:
-        shape = getattr(series_or_dataframe, "shape", [1])
-        nvars = 1 if len(shape) == 1 else series_or_dataframe.shape[1]
-        names = ["X%d" for _ in range(nvars)]
-        if nvars == 1:
-            names = names[0]
-    else:
-        names = names.tolist()
-    return names
-
-
 def annotate_axes(index, labels, points, offset_points, size, ax, **kwargs):
     """
     Annotate Axes with labels, points, offset_points according to the given index
