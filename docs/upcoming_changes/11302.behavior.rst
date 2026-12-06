@@ -1,0 +1,4 @@
+- ``corr_thresholded`` now uses the documented default ``minabs=1/sqrt(n)``,
+  changing the threshold applied to valid input. :pr:`11302`
+- ``corr_thresholded`` now identifies constant rows using a relative scale, so
+  positive rescaling of the data no longer changes the result. :pr:`11302`

@@ -20,7 +20,12 @@ from statsmodels.tools.sm_exceptions import (
     iteration_limit_doc,
 )
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import bool_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    string_like,
+)
 
 
 def clip_evals(x, value=0):  # threshold=0, value=0):
@@ -929,6 +934,51 @@ def cov_nearest_factor_homog(cov, rank, *, rng=None):
     return FactoredPSDMatrix(diag, fac_opt)
 
 
+def _coerce_minabs(minabs):
+    """
+    Convert ``minabs`` to a finite float while preserving accepted legacy input.
+
+    Parameters
+    ----------
+    minabs : object
+        Threshold passed to :func:`corr_thresholded`.
+
+    Returns
+    -------
+    float or None
+        The scalar threshold, or None to use the default.
+
+    Notes
+    -----
+    Older versions compared the threshold directly against the correlation
+    matrix, which accepted booleans, complex numbers with a zero imaginary
+    part, zero-dimensional arrays and single-element containers. Those inputs
+    keep working; only values that never produced a usable result are
+    rejected.
+    """
+    if minabs is None:
+        return None
+
+    arr = np.asarray(minabs)
+    if arr.ndim > 1 or arr.size != 1:
+        raise TypeError("minabs must be a scalar real number")
+    value = arr.item()
+
+    if isinstance(value, (bool, np.bool_)):
+        value = float(value)
+    elif isinstance(value, (complex, np.complexfloating)):
+        if np.imag(value) != 0:
+            raise TypeError("minabs must be a scalar real number")
+        value = float(np.real(value))
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        raise TypeError("minabs must be a scalar real number") from None
+    if not np.isfinite(value):
+        raise ValueError("minabs must be finite")
+    return value
+
+
 def corr_thresholded(data, minabs=None, max_elt=1e7):
     r"""
     Construct a sparse matrix containing the thresholded row-wise
@@ -936,21 +986,43 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
 
     Parameters
     ----------
-    data : ndarray
+    data : array_like
         The data from which the row-wise thresholded correlation
-        matrix is to be computed.
-    minabs : non-negative real, optional
+        matrix is to be computed. There must be at least two observations
+        per row and all values must be finite.
+    minabs : real, optional
         The threshold value; correlation coefficients smaller in
         magnitude than minabs are set to zero.  If None, defaults
-        to 1 / sqrt(n), see Notes for more information.
-    max_elt : scalar, optional
+        to 1 / sqrt(n), see Notes for more information. Booleans,
+        zero-dimensional arrays and single-element containers are also
+        accepted, and negative values keep their former meaning of retaining
+        every entry. Non-finite values are not accepted.
+    max_elt : float, optional
         The maximum number of data values that can be processed in one
-        pass; used to control memory use for very tall data matrices.
+        pass; used to control memory use for very tall data matrices. It
+        must be finite and at least the number of rows of ``data``, because
+        one row of the correlation matrix has that many values.
+
+        .. versionchanged:: 0.16.0
+
+           A ``max_elt`` smaller than the number of rows raises a
+           ``ValueError``. Previously the call never returned.
 
     Returns
     -------
     cormat : sparse.coo_matrix
         The thresholded correlation matrix, in COO format.
+
+    Raises
+    ------
+    TypeError
+        If ``minabs`` cannot be interpreted as a real scalar, or if
+        ``max_elt`` is not a real number.
+    ValueError
+        If ``data`` cannot be converted to a finite numeric two-dimensional
+        array, is empty or has fewer than two observations per row, or if
+        ``minabs`` is non-finite. Also raised if ``max_elt`` is non-finite or
+        smaller than the number of rows of ``data``.
 
     Notes
     -----
@@ -971,6 +1043,13 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     The thresholded matrix is returned in COO format, which can easily
     be converted to other sparse formats.
 
+    .. versionchanged:: 0.16.0
+
+       The default ``minabs`` is now ``1 / sqrt(n)`` as documented. Constant
+       rows are identified using a relative scale, so positive rescaling of
+       the data does not change which rows are treated as constant. Input
+       validation now rejects non-finite data and invalid thresholds.
+
     Examples
     --------
     Here X is a tall data matrix (e.g., with 100,000 rows and 50
@@ -985,22 +1064,38 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     >>> cmat = corr_thresholded(x, 0.3)
     """
 
+    data = array_like(data, "data", dtype=None, ndim=2)
+    if data.shape[0] == 0 or data.shape[1] < 2:
+        raise ValueError("data must have at least one row and two observations")
+    if not np.issubdtype(data.dtype, np.inexact):
+        data = data.astype(float)
+    if not np.isfinite(data).all():
+        raise ValueError("data must contain only finite values")
+
     nrow, ncol = data.shape
+    minabs = _coerce_minabs(minabs)
+    max_elt = float_like(max_elt, "max_elt")
+    if not np.isfinite(max_elt):
+        raise ValueError("max_elt must be finite")
+    bs = int(np.floor(max_elt / nrow))
+    if bs < 1:
+        raise ValueError(
+            f"max_elt ({max_elt:g}) must be at least the number of rows of "
+            f"data ({nrow})"
+        )
 
     if minabs is None:
-        minabs = 1.0 / float(ncol)
+        minabs = 1.0 / np.sqrt(ncol)
 
     # Row-standardize the data
+    scale = np.abs(data).max(1)
     data = data.copy()
     data -= data.mean(1)[:, None]
     sd = data.std(1, ddof=1)
-    ii = np.flatnonzero(sd > 1e-5)
+    ii = np.flatnonzero(sd > 1e-10 * scale)
     data[ii, :] /= sd[ii][:, None]
-    ii = np.flatnonzero(sd <= 1e-5)
+    ii = np.flatnonzero(sd <= 1e-10 * scale)
     data[ii, :] = 0
-
-    # Number of rows to process in one pass
-    bs = int(np.floor(max_elt / nrow))
 
     ipos_all, jpos_all, cor_values = [], [], []
 
