@@ -928,6 +928,13 @@ def month_plot(x, dates=None, ylabel=None, ax=None):
        If `ax` is provided, the Figure instance attached to `ax`. Otherwise
        a new Figure instance.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       Only the months that have observations are plotted and labeled. The
+       labels of all the months raised a ValueError when some month had no
+       observations.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -951,8 +958,8 @@ def month_plot(x, dates=None, ylabel=None, ax=None):
     else:
         x = pd.Series(x, index=pd.PeriodIndex(dates, freq="M"))
 
-    # there's no zero month
-    xticklabels = list(calendar.month_abbr)[1:]
+    # there's no zero month; only the months with observations are plotted
+    xticklabels = [calendar.month_abbr[m] for m in np.unique(x.index.month)]
     return seasonal_plot(
         x.groupby(lambda y: y.month), xticklabels, ylabel=ylabel, ax=ax
     )
@@ -981,6 +988,13 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None):
        If `ax` is provided, the Figure instance attached to `ax`. Otherwise
        a new Figure instance.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       Only the quarters that have observations are plotted and labeled. The
+       labels of all the quarters raised a ValueError when some quarter had
+       no observations.
+
     Examples
     --------
     >>> import statsmodels.api as sm
@@ -1004,7 +1018,8 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None):
     else:
         x = pd.Series(x, index=pd.PeriodIndex(dates, freq="Q"))
 
-    xticklabels = ["q1", "q2", "q3", "q4"]
+    # only the quarters with observations are plotted
+    xticklabels = [f"q{q}" for q in np.unique(x.index.quarter)]
     return seasonal_plot(
         x.groupby(lambda y: y.quarter), xticklabels, ylabel=ylabel, ax=ax
     )

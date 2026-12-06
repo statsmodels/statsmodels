@@ -474,6 +474,72 @@ def test_plot_quarter(close_figures):
     quarter_plot(dta.unemp)
 
 
+WASM_SKIP = pytest.mark.skipif(
+    PYTHON_IMPL_WASM, reason="Matplotlib uses different backend in WASM"
+)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "plot, dates, labels, seasons",
+    [
+        pytest.param(
+            month_plot,
+            ["2020-01", "2020-02", "2020-03", "2020-04", "2020-05", "2020-06"],
+            ["Jan", "Feb", "Mar", "Apr", "May", "Jun"],
+            [1, 2, 3, 4, 5, 6],
+            id="month-half-year",
+            marks=WASM_SKIP,
+        ),
+        pytest.param(
+            month_plot,
+            ["2020-06", "2020-07", "2020-08", "2021-06", "2021-07", "2021-08"],
+            ["Jun", "Jul", "Aug"],
+            [6, 7, 8, 6, 7, 8],
+            id="month-summer",
+            marks=WASM_SKIP,
+        ),
+        pytest.param(
+            quarter_plot,
+            ["2020Q1", "2020Q2", "2020Q3"],
+            ["q1", "q2", "q3"],
+            [1, 2, 3],
+            id="quarter-three",
+        ),
+        pytest.param(
+            quarter_plot,
+            ["2020Q2", "2020Q4", "2021Q2", "2021Q4"],
+            ["q2", "q4"],
+            [2, 4, 2, 4],
+            id="quarter-even",
+        ),
+    ],
+)
+@pytest.mark.parametrize("pandas_input", [True, False])
+def test_seasonal_plot_missing_seasons(
+    plot, dates, labels, seasons, pandas_input, close_figures
+):
+    # Only the seasons with observations are plotted, with their own labels.
+    # The labels of all the seasons raised a ValueError, since there were
+    # fewer ticks than labels.
+    values = np.arange(1.0, len(dates) + 1) ** 2
+    freq = "M" if plot is month_plot else "Q"
+    if pandas_input:
+        fig = plot(pd.Series(values, index=pd.PeriodIndex(dates, freq=freq)))
+    else:
+        fig = plot(values, dates=dates)
+
+    ax = fig.axes[0]
+    fig.canvas.draw()
+    assert [t.get_text() for t in ax.get_xticklabels()] == labels
+    seasons = np.array(seasons)
+    present = np.unique(seasons)
+    assert len(ax.lines) == len(present)
+    for line, season in zip(ax.lines, present, strict=True):
+        assert_allclose(line.get_ydata(), values[seasons == season])
+
+
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
 def test_seasonal_plot(close_figures):
