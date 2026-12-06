@@ -1673,6 +1673,31 @@ def test_nct_sf_upper_tail_relative_accuracy():
 
 
 @pytest.mark.parametrize(
+    "x, dfd, nc, expected",
+    [
+        # 60-digit reference values, gh-11491
+        (100.0, 100, 10.0, 1.3841058819707835982e-28),
+        (50.0, 100, 10.0, 5.7333495955282770086e-18),
+        (100.0, 20, 3.0, 5.8592762402050951572e-12),
+    ],
+)
+def test_ncf_sf_upper_tail(x, dfd, nc, expected):
+    assert_allclose(smp.ncf_sf(x, 5, dfd, nc), expected, rtol=1e-10, atol=0)
+
+
+def test_ncf_sf_central_and_series():
+    # nc == 0 is the central F distribution
+    assert_allclose(smp.ncf_sf(2.0, 5, 20, 0.0), 0.12250724468184261, rtol=1e-12)
+    nc = pd.Series([0.0, 10.0], index=["a", "b"])
+    res = smp.ncf_sf(100.0, 5, 100, nc)
+    assert isinstance(res, pd.Series)
+    assert_allclose(res, [0.0, 1.3841058819707835982e-28], rtol=1e-10, atol=1e-30)
+    assert_allclose(
+        smp.ftest_anova_power(0.0, 106, 0.05, 6), 0.05, rtol=1e-10
+    )
+
+
+@pytest.mark.parametrize(
     "power_class, solution",
     [
         (smp.TTestIndPower, 1.00851157425621),
