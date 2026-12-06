@@ -511,3 +511,63 @@ def test_added_variable_resids_bool_focus(focus_exog):
     res = sm.OLS(endog, exog).fit()
     with pytest.raises(ValueError, match="not in list"):
         added_variable_resids(res, focus_exog)
+
+
+@pytest.fixture(params=["ols", "poisson"])
+def pandas_results(request):
+    # The same model fitted to a DataFrame with named columns and a string
+    # index, and to the arrays
+    rng = np.random.default_rng(6180)
+    n = 60
+    x = rng.standard_normal((n, 2))
+    exog = sm.add_constant(x)
+    index = [f"obs{i}" for i in range(n)]
+    exog_pd = DataFrame(exog, columns=["const", "x1", "x2"], index=index)
+    if request.param == "ols":
+        endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(n)
+        model, kwds = sm.OLS, {}
+    else:
+        endog = rng.poisson(np.exp(0.3 + 0.3 * x[:, 0] - 0.2 * x[:, 1])).astype(float)
+        model, kwds = sm.GLM, {"family": sm.families.Poisson()}
+    res_pd = model(Series(endog, index=index, name="y"), exog_pd, **kwds).fit()
+    res_np = model(endog, exog, **kwds).fit()
+    return res_pd, res_np
+
+
+@pytest.mark.parametrize("focus_exog", ["x2", 2], ids=["name", "position"])
+def test_residuals_pandas_results(pandas_results, focus_exog):
+    # The residuals are the same when the model was fitted to pandas objects
+    from statsmodels.graphics.regressionplots import partial_resids
+
+    res_pd, res_np = pandas_results
+    for resid_pd, resid_np in zip(
+        added_variable_resids(res_pd, focus_exog),
+        added_variable_resids(res_np, focus_exog),
+        strict=True,
+    ):
+        assert isinstance(resid_pd, np.ndarray)
+        assert_allclose(resid_pd, resid_np, rtol=1e-6, atol=1e-8)
+    partial_pd = partial_resids(res_pd, focus_exog)
+    assert isinstance(partial_pd, np.ndarray)
+    assert_allclose(partial_pd, partial_resids(res_np, focus_exog), rtol=1e-6)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plots_pandas_results(pandas_results, close_figures):
+    res_pd, res_np = pandas_results
+    fig_pd = plot_added_variable(res_pd, "x2")
+    fig_np = plot_added_variable(res_np, "x2")
+    assert_allclose(
+        fig_pd.axes[0].lines[0].get_xydata(),
+        fig_np.axes[0].lines[0].get_xydata(),
+        rtol=1e-6,
+        atol=1e-8,
+    )
+    fig_pd = plot_partial_residuals(res_pd, "x2")
+    fig_np = plot_partial_residuals(res_np, "x2")
+    assert_allclose(
+        fig_pd.axes[0].lines[0].get_xydata(),
+        fig_np.axes[0].lines[0].get_xydata(),
+        rtol=1e-6,
+    )
