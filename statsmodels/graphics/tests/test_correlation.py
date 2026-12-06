@@ -29,3 +29,31 @@ def test_plot_corr_grid(close_figures):
     plot_corr_grid([corr_matrix] * 5, xnames=[], ynames=hie_data.names)
 
     plot_corr_grid([corr_matrix] * 3, normcolor=True, titles="", cmap="jet")
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "nplots, ncols",
+    [(1, None), (1, 1), (3, 1), (4, 2), (6, 3), (2, 2)],
+)
+def test_plot_corr_grid_names_left_column(close_figures, nplots, ncols):
+    # The names of the variables are on the vertical axis of every panel in
+    # the left column, also if there is only one column, and on the
+    # horizontal axis of the bottom panels
+    names = ["a", "b", "c", "d"]
+    rng = np.random.default_rng(0)
+    corrs = [np.corrcoef(rng.standard_normal((50, 4)).T) for _ in range(nplots)]
+    fig = plot_corr_grid(corrs, ncols=ncols, xnames=names)
+
+    panels = fig.axes[:-1]
+    geometry = panels[0].get_subplotspec().get_gridspec().get_geometry()
+    nrows, ncolumns = geometry
+    assert len(panels) == nplots
+    fig.canvas.draw()
+    for i, ax in enumerate(panels):
+        row, col = divmod(i, ncolumns)
+        ylabels = [t.get_text() for t in ax.get_yticklabels()]
+        assert ylabels == (names[::-1] if col == 0 else [])
+        xlabels = [t.get_text() for t in ax.get_xticklabels()]
+        assert xlabels == (names if row == nrows - 1 else [])
