@@ -181,6 +181,13 @@ class PCA:
 
     where the number of factors is less than the rank of X
 
+    .. versionchanged:: 0.16.0
+       ``rsquare``, ``ic``, and ``plot_rsquare`` now compute total sums of
+       squares directly from ``transformed_data`` without multiplying by
+       ``sqrt(weights)`` a second time, and ``gls=True`` with initial
+       ``weights`` computes first-step residual variances on the unweighted
+       transformed data.
+
     References
     ----------
     .. [*] J. Bai and S. Ng, "Determining the number of factors in approximate
@@ -391,7 +398,7 @@ use one of the methods for adjusting data for missing-values."""
         Computes GLS weights based on percentage of data fit
         """
         projection = np.asarray(self.project(transform=False))
-        errors = self.transformed_data - projection
+        errors = self.transformed_data / np.sqrt(self.weights) - projection
         if self._ncomp == self._nvar:
             raise ValueError(
                 "gls can only be used when ncomp < nvar "
@@ -627,11 +634,7 @@ estimates are based on only {eff_series} (effective) series."""
         Final statistics to compute
         """
         # TSS and related calculations
-        # TODO: This needs careful testing, with and without weights,
-        #   gls, standardized and demean
-        weights = self.weights
-        ss_data = self.transformed_data * np.sqrt(weights)
-        self._tss_indiv = np.sum(ss_data**2, 0)
+        self._tss_indiv = np.sum(self.transformed_data**2, 0)
         self._tss = np.sum(self._tss_indiv)
         self._ess = np.zeros(self._ncomp + 1)
         self._ess_indiv = np.zeros((self._ncomp + 1, self._nvar))
