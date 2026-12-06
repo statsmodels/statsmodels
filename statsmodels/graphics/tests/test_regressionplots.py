@@ -412,6 +412,35 @@ def test_partregress_formula_env(close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "exog_idx, grid",
+    [([1], None), ([1, 2], (2, 1)), ([1, 2, 3], (3, 1))],
+    ids=["one-regressor", "grid-2x1", "grid-3x1"],
+)
+def test_plot_partregress_grid_one_column(close_figures, exog_idx, grid):
+    # A single column of panels: one regressor, or a grid of one column
+    rng = np.random.default_rng(31415)
+    exog = sm.add_constant(rng.standard_normal((30, 3)))
+    endog = exog @ [1.0, 0.5, -0.5, 0.25] + rng.standard_normal(30)
+    res = sm.OLS(endog, exog).fit()
+    fig = plot_partregress_grid(res, exog_idx=exog_idx, grid=grid)
+    assert len(fig.axes) == len(exog_idx)
+    for ax, col in zip(fig.axes, exog_idx, strict=True):
+        assert ax.get_subplotspec().get_gridspec().ncols == 1
+        others = np.delete(exog, col, axis=1)
+        beta_x = np.linalg.lstsq(others, exog[:, col], rcond=None)[0]
+        beta_y = np.linalg.lstsq(others, endog, rcond=None)[0]
+        # The residuals are O(1); atol only guards entries that are rounding noise
+        assert_allclose(
+            ax.lines[0].get_xydata(),
+            np.column_stack([exog[:, col] - others @ beta_x, endog - others @ beta_y]),
+            rtol=1e-7,
+            atol=1e-10,
+        )
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_plot_partregress_result_object(close_figures):
     rs = np.random.RandomState(98474364)
     x1 = rs.standard_normal(50)
