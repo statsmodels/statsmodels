@@ -17,7 +17,7 @@ import pytest
 
 from statsmodels.base import data as sm_data
 from statsmodels.discrete.discrete_model import Logit
-from statsmodels.formula import handle_formula_data
+from statsmodels.formula import handle_formula_data, options as formula_options
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import OLS
@@ -1115,10 +1115,8 @@ def test_formula_pickle_other_columns(monkeypatch):
 
 @pytest.fixture(params=["patsy", "formulaic"])
 def formula_engine(request, monkeypatch):
-    import statsmodels.formula
-
     pytest.importorskip(request.param)
-    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", request.param)
+    monkeypatch.setattr(formula_options, "formula_engine", request.param)
     return request.param
 
 
