@@ -876,7 +876,6 @@ class DiscreteMargins:
             )
         else:
             yname = model.endog_names
-            yname_list = [yname]
 
         smry.add_table_2cols(
             self, gleft=top_left, gright=[], yname=yname, title=title
