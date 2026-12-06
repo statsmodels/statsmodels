@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import numpy.testing as npt
 import pandas as pd
@@ -162,3 +164,191 @@ def test_step_function_keeps_complex_values():
 def test_ecdf_rejects_2d():
     with pytest.raises(ValueError, match="x must have"):
         ECDF(np.ones((3, 2)))
+
+
+# --- Regressions: large finite weights and non-finite weight compatibility ---
+_X3 = [0, 1, 2]
+_EQUAL_EXPECTED = [1 / 3, 2 / 3, 1.0]
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        [2**62] * 3,
+        np.array([2**62] * 3, dtype=np.int64),
+    ],
+    ids=["python-int", "np.int64"],
+)
+def test_ecdf_discrete_large_int_weights(weights):
+    e = ECDFDiscrete(_X3, freq_weights=weights)
+    npt.assert_allclose(e(_X3), _EQUAL_EXPECTED, rtol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        [np.finfo(np.float64).max] * 3,
+        np.array([np.finfo(np.float32).max] * 3, dtype=np.float32),
+    ],
+    ids=["float64-max", "float32-max"],
+)
+def test_ecdf_discrete_large_finite_float_weights(weights):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        e = ECDFDiscrete(_X3, freq_weights=weights)
+    npt.assert_allclose(e(_X3), _EQUAL_EXPECTED, rtol=1e-14)
+
+
+@pytest.mark.parametrize("dtype", [int, np.int32, np.int64, np.float32, np.float64])
+def test_ecdf_discrete_large_weight_scale_invariance(dtype):
+    small = np.array([1, 2, 3], dtype=dtype)
+    large = small * np.array(2**28, dtype=dtype)
+    w_before = large.copy()
+    expected = [1 / 6, 1 / 2, 1.0]
+    npt.assert_allclose(ECDFDiscrete(_X3, freq_weights=small)(_X3),
+                        expected, rtol=1e-6)
+    npt.assert_allclose(ECDFDiscrete(_X3, freq_weights=large)(_X3),
+                        expected, rtol=1e-6)
+    npt.assert_array_equal(large, w_before)
+
+
+def test_ecdf_discrete_zero_weight_preserved():
+    result = ECDFDiscrete(_X3, freq_weights=[0.0, 1.0, 2.0])(_X3)
+    npt.assert_allclose(result, [0.0, 1 / 3, 1.0])
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3, 7, 11, 42, 11257, 11304])
+def test_ecdf_discrete_endpoint_is_exactly_one(seed):
+    # Scaling by max|w| rounds the weights, so the endpoint of an unweighted
+    # ECDFDiscrete can exceed one; scaling by a power of two is exact.
+    rng = np.random.default_rng(seed)
+    x = rng.integers(0, 20, 100)
+    for weights in (None, rng.integers(0, 5, 100)):
+        e = ECDFDiscrete(x, freq_weights=weights)
+        assert e(np.inf) == 1.0
+        assert e.y.max() <= 1.0
+
+
+def test_ecdf_discrete_maintainer_counterexample():
+    # Reported at https://github.com/statsmodels/statsmodels/pull/11304
+    x = [15, 16, 2, 7, 12, 9, 13, 13, 13, 1]
+    e = ECDFDiscrete(x)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+    npt.assert_allclose(e([1, 2, 7, 9, 12, 13, 15, 16]),
+                        [0.1, 0.2, 0.3, 0.4, 0.5, 0.8, 0.9, 1.0])
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        [2**62] * 3,
+        np.array([2**62] * 3, dtype=np.int64),
+        [np.finfo(np.float64).max] * 3,
+        np.array([np.finfo(np.float32).max] * 3, dtype=np.float32),
+    ],
+    ids=["python-int", "np.int64", "float64-max", "float32-max"],
+)
+def test_ecdf_discrete_endpoint_large_weights(weights):
+    e = ECDFDiscrete(_X3, freq_weights=weights)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+    npt.assert_allclose(e(_X3), _EQUAL_EXPECTED, rtol=1e-14)
+
+
+def test_ecdf_discrete_subnormal_weights():
+    tiny = np.nextafter(0.0, 1.0)
+    weights = np.array([tiny, tiny, 2 * tiny, 4 * tiny])
+    e = ECDFDiscrete([0, 1, 2, 3], freq_weights=weights)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+    npt.assert_allclose(e([0, 1, 2, 3]), [1 / 8, 1 / 4, 1 / 2, 1.0])
+
+
+@pytest.mark.parametrize("seed", [0, 5, 17, 11304])
+def test_ecdf_discrete_endpoint_float_weights(seed):
+    rng = np.random.default_rng(seed)
+    x = rng.integers(0, 6, 50)
+    # Float dtype with binary-exact (integer-valued) weights: np.cumsum and
+    # np.sum agree exactly, so the endpoint must be exactly one.
+    weights = rng.integers(1, 20, 50).astype(float)
+    e = ECDFDiscrete(x, freq_weights=weights)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+
+
+def test_ecdf_discrete_endpoint_dyadic_float_weights():
+    weights = np.array([0.5, 1.25, 2.0, 0.75, 4.0, 1.5])
+    e = ECDFDiscrete(np.arange(6), freq_weights=weights)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+    npt.assert_allclose(e(np.arange(6)), np.cumsum(weights) / weights.sum())
+
+
+def test_ecdf_discrete_fractional_float_endpoint_regression():
+    # Independent audit counterexample. With binary-power scaling alone the
+    # endpoint was 1.0000000000000002 because np.cumsum and np.sum use
+    # different summation orders. The final cumulative sum is the single
+    # denominator, so the endpoint must be exactly one.
+    from fractions import Fraction
+
+    x = [3, 7, 0, 6, 4, 5, 1, 2]
+    w = [0.9, 0.3, 0.3, 0.2, 0.2, 0.8, 0.3, 0.9]
+    e = ECDFDiscrete(x, freq_weights=w)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+    assert np.all(np.diff(e.y) >= 0)
+
+    # Exact reference from the decimal literals. Intermediate probabilities
+    # may differ by a few ulps from binary float inputs; the endpoint does not.
+    order = np.argsort(np.asarray(x))
+    total = sum(Fraction(str(value)) for value in w)
+    running = Fraction(0)
+    expected = []
+    for idx in order:
+        running += Fraction(str(w[idx]))
+        expected.append(float(running / total))
+    npt.assert_allclose(e.y[1:], expected, rtol=0, atol=2e-15)
+
+
+def test_ecdf_discrete_power_of_two_scaling_is_exact():
+    # Dividing by a power of two rounds no significand bits; dividing by
+    # max|w| does. Against an exact Fraction reference this weight vector
+    # stays within one ulp with power-of-two scaling and reaches five ulps
+    # with max-abs scaling, so the test detects either scaling regression.
+    from fractions import Fraction
+
+    weights = [
+        8.584401301312452, 7.163575221373315, 3.9187545315218375,
+        2.85376762444461, 8.530670586887997, 0.7390812617270457,
+        4.508949495502493, 0.9404558871756051, 7.572891284205915,
+        8.955842962840585, 3.863892140623078, 6.215945701072631,
+        8.067705085109946, 2.9808628264237895, 0.921936313137108,
+        3.2903285465547105, 8.884480918846023, 2.4197883742095776,
+        1.0914517807300843,
+    ]
+    running = Fraction(0)
+    total = sum(Fraction(value) for value in weights)
+    expected = []
+    for value in weights:
+        running += Fraction(value)
+        expected.append(float(running / total))
+    expected = np.asarray(expected)
+    e = ECDFDiscrete(np.arange(len(weights)), freq_weights=weights)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+    assert np.all(np.diff(e.y) >= 0)
+    assert np.all(np.abs(e.y[1:] - expected) <= 2 * np.spacing(expected))
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3, 5, 7, 11, 17, 42, 11257, 11304])
+def test_ecdf_discrete_endpoint_irregular_float_weights(seed):
+    # Ordinary non-binary float weights: independent seeds exercise the
+    # cumsum/sum ordering difference that caused the endpoint regression.
+    rng = np.random.default_rng(seed)
+    x = rng.integers(0, 20, 100)
+    weights = rng.uniform(0.1, 5.0, size=100)
+    e = ECDFDiscrete(x, freq_weights=weights)
+    assert e(np.inf) == 1.0
+    assert e.y.max() <= 1.0
+    assert np.all(np.diff(e.y) >= 0)
