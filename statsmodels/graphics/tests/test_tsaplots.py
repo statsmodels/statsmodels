@@ -373,6 +373,30 @@ def test_plot_accf_grid(close_figures):
     plot_accf_grid(x, fig=fig, use_vlines=False)
 
 
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("form", ["list", "tuple"])
+def test_plot_accf_grid_array_like(form, close_figures):
+    # x is array_like: a nested list or tuple gives the grid of the array. It
+    # raised an AttributeError, because the converted array was not used.
+    rng = np.random.default_rng(20261207)
+    data = rng.standard_normal((60, 3))
+    data[1:, 1] += 0.7 * data[:-1, 0]
+    nested = data.tolist() if form == "list" else tuple(map(tuple, data.tolist()))
+
+    fig_array = plot_accf_grid(data, lags=4)
+    fig = plot_accf_grid(nested, lags=4)
+
+    assert len(fig.axes) == len(fig_array.axes) == 9
+    for ax, ax_array in zip(fig.axes, fig_array.axes, strict=True):
+        assert ax.get_title() == ax_array.get_title()
+        assert_equal(ax.lines[-1].get_xdata(), ax_array.lines[-1].get_xdata())
+        assert_allclose(
+            ax.lines[-1].get_ydata(), ax_array.lines[-1].get_ydata(), rtol=1e-12
+        )
+    assert fig.axes[0].get_title() == "ACF(x[0])"
+    assert fig.axes[1].get_title() == "CCF(x[0], x[1])"
+
+
 @pytest.mark.skipif(
     PYTHON_IMPL_WASM, reason="Matplotlib uses different backend in WASM"
 )
