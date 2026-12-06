@@ -2,7 +2,7 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import numpy as np
 import numpy.testing as nptest
-from numpy.testing import assert_equal
+from numpy.testing import assert_allclose, assert_equal
 import pytest
 from scipy import stats
 
@@ -238,6 +238,31 @@ class TestProbPlotRandomNormalWithFit(BaseProbplotMixin):
         self.prbplt = ProbPlot(self.data, fit=True)
         self.line = "q"
         super().setup_method()
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "data, loc, scale",
+    [
+        # a fitted location of exactly 0
+        ([-2.25, -1.25, -0.5, -0.25, 0.25, 0.5, 1.25, 2.25, 0.75, -0.75], 0.0, None),
+        # a fitted scale of exactly 1
+        ([2.0, 4.0, 2.0, 4.0, 2.0, 4.0, 2.0, 4.0, 2.0, 4.0], 3.0, 1.0),
+    ],
+)
+def test_fit_sample_quantiles_exact_loc_or_scale(close_figures, data, loc, scale):
+    # The fitted data are always standardized by the fitted loc and scale,
+    # also when one of them is exactly 0 or 1
+    data = np.array(data)
+    pp = ProbPlot(data, fit=True)
+    assert pp.loc == loc
+    assert pp.scale == (data.std() if scale is None else scale)
+    expected = (np.sort(data) - data.mean()) / data.std()
+    assert_allclose(pp.sample_quantiles, expected, rtol=1e-12)
+    fig = pp.qqplot()
+    x, y = fig.axes[0].lines[0].get_xydata().T
+    assert_allclose(y, expected, rtol=1e-12)
 
 
 class TestProbPlotRandomNormalFullDist(BaseProbplotMixin):

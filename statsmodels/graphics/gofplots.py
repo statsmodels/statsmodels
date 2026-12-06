@@ -292,7 +292,7 @@ class ProbPlot:
     @cache_readonly
     def sample_quantiles(self):
         """Sample quantiles"""
-        if self.fit and self.loc != 0 and self.scale != 1:
+        if self.fit:
             return (self.sorted_data - self.loc) / self.scale
         else:
             return self.sorted_data
