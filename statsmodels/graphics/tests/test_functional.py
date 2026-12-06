@@ -436,6 +436,34 @@ def test_hdr_threshold(close_figures):
         pytest.xfail("Multiprocess randomly crashes in Windows testing")
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "make_data, expected_labels",
+    [
+        (list, ["4", "33", "47", "48"]),
+        (lambda x: [list(row) for row in x], ["4", "33", "47", "48"]),
+        # a DataFrame labels the curves with its index
+        (lambda x: pd.DataFrame(x, index=labels), ["1954", "1983", "1997", "1998"]),
+    ],
+    ids=["list-of-arrays", "list-of-lists", "DataFrame"],
+)
+def test_hdr_data_sequence(close_figures, make_data, expected_labels):
+    # The documented data are a sequence of curves. A list has an ``index``
+    # method, which was taken for the labels of a DataFrame.
+    # One component and the brute force optimizer in this process: fast, and
+    # the outliers are the same four curves as for the array.
+    kwargs = {"ncomp": 1, "use_brute": True, "n_jobs": 1, "kernel_rng": 1234567}
+    fig, ax = plt.subplots()
+    _, hdr = hdrboxplot(make_data(data), ax=ax, **kwargs)
+    _, expected = hdrboxplot(data, **kwargs)
+    assert_equal(hdr.outliers_idx, [4, 33, 47, 48])
+    assert_equal(hdr.outliers, data[[4, 33, 47, 48]])
+    assert_allclose(hdr.median, expected.median, rtol=1e-12)
+    legend = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert legend == expected_labels
+
+
 @pytest.mark.slow
 @pytest.mark.skipif(
     PYTHON_IMPL_WASM, reason="Multiprocessing is not supported in WASM/Pyodide"
