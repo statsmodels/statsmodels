@@ -786,6 +786,51 @@ def _invert_test_confint_2indep(
     return low[0], upp[0]
 
 
+def _confint_score_log_ratio(y1, n1, y2, n2, alpha):
+    """
+    Confidence interval for the rate ratio by inverting the 'score-log' test.
+
+    With t = log(ratio * n1 / n2), N = y1 + y2 and L = log(y1 / y2), the
+    'score-log' (W4A) statistic of ``test_poisson_2indep`` is
+
+        z(t) = sqrt(N) * (L - t) / (2 * cosh(t / 2))
+
+    |z(t)| is not monotone on either side of L: it goes back to 0 as
+    t -> -inf and t -> inf, so the set of not rejected ratios is not an
+    interval. The confidence interval is the part of that set that contains
+    the estimate. On each side of L, sqrt(N) * |L - t| - 2 * crit * cosh(t / 2)
+    is concave with its maximum at t = -+2 * arcsinh(sqrt(N) / crit). If that
+    maximum is not positive, no ratio on that side is rejected and the limit
+    is 0 or inf.
+
+    ``alpha`` is the one-tail level, ``crit = norm.isf(alpha)``.
+    """
+    y1, n1, y2, n2 = float(y1), float(n1), float(y2), float(n2)
+    crit = stats.norm.isf(alpha)
+    nt = y1 + y2
+    lr = np.log(y1 / y2)
+    s = np.sqrt(nt)
+
+    def g(t, sign):
+        return s * sign * (lr - t) - 2 * crit * np.cosh(t / 2)
+
+    t_peak = 2 * np.arcsinh(s / crit)
+    # lower limit, t < lr
+    t_lo = -t_peak
+    if t_lo < lr and g(t_lo, 1) > 0:
+        low = np.exp(optimize.brentq(g, t_lo, lr, args=(1,), xtol=1e-14))
+    else:
+        low = 0.0
+    # upper limit, t > lr
+    t_up = t_peak
+    if t_up > lr and g(t_up, -1) > 0:
+        upp = np.exp(optimize.brentq(g, lr, t_up, args=(-1,), xtol=1e-14))
+    else:
+        upp = np.inf
+    # transform from ratio of expected counts to ratio of rates
+    return low * n2 / n1, upp * n2 / n1
+
+
 method_names_poisson_2indep = {
     "test": {
         "ratio": [
@@ -1781,7 +1826,10 @@ def confint_poisson_2indep(
           the Null hypothesis
         - 'wald-log': W3A, uses log-ratio, variance based on observed rates
         - 'score-log': W4A, uses log-ratio, variance based on estimate under
-          the Null hypothesis
+          the Null hypothesis. The p-value of this test is not monotone in
+          the ratio, the interval is the set of not rejected ratios that
+          contains the estimate. The lower limit can be 0 and the upper
+          limit inf for small counts. The interval is nan if a count is 0.
         - 'sqrt': W5A, based on variance stabilizing square root transformation
         - 'sqrtcc' : Fieller interval for the square root of the ratio of the
           expected counts, based on the square roots of the counts plus 0.5
@@ -1802,6 +1850,13 @@ def confint_poisson_2indep(
         - 'waldccv'
         - 'score'
         - 'mover'
+
+        .. versionchanged:: 0.16.0
+
+            The 'score-log' interval for the ratio is the set of not rejected
+            ratios that contains the estimate. Previously the numerical
+            inversion could return limits at which the p-value was not
+            ``alpha``, for small counts. With a zero count it is nan.
 
     compare : {'diff', 'ratio'}, optional
         Default is "ratio".
@@ -1869,17 +1924,12 @@ def confint_poisson_2indep(
             ci = (center * np.exp(-crit * std), center * np.exp(crit * std))
 
         elif method == "score-log":
-            low, upp = _invert_test_confint_2indep(
-                count1,
-                exposure1,
-                count2,
-                exposure2,
-                alpha=alpha * 2,  # check how alpha is defined
-                method="score-log",
-                compare="ratio",
-                method_start="waldcc",
-            )
-            ci = (low, upp)
+            if y1 > 0 and y2 > 0:
+                ci = _confint_score_log_ratio(y1, n1, y2, n2, alpha)
+            else:
+                # log(y1 / y2) is not finite, the score-log test rejects
+                # every ratio and there is no interval to invert.
+                ci = (np.nan, np.nan)
 
         elif method == "waldcc":
             crit = stats.norm.isf(alpha)
