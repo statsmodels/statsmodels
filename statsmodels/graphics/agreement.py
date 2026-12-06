@@ -7,6 +7,8 @@ License: BSD-3
 
 import numpy as np
 
+from statsmodels.tools.validation import array_like
+
 from . import utils
 
 
@@ -33,6 +35,11 @@ def mean_diff_plot(
     ----------
     m1 : array_like
         A 1-d array.
+
+        .. versionchanged:: 0.16.0
+           A list is accepted and a single column is treated as a 1-d array.
+           Pandas objects are converted to arrays, so that the means and the
+           differences use the observations by position.
     m2 : array_like
         A 1-d array.
     sd_limit : float, optional
@@ -92,6 +99,8 @@ def mean_diff_plot(
 
     .. plot:: plots/graphics-mean_diff_plot.py
     """
+    m1 = array_like(m1, "m1", ndim=1)
+    m2 = array_like(m2, "m2", ndim=1)
     fig, ax = utils.create_mpl_ax(ax)
 
     if len(m1) != len(m2):
