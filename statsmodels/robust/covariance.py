@@ -35,7 +35,7 @@ import statsmodels.robust.norms as rnorms
 import statsmodels.robust.scale as rscale
 import statsmodels.robust.tools as rtools
 from statsmodels.stats.covariance import corr_normal_scores, corr_rank
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, float_like, string_like
 
 from .scale import mad
 
@@ -46,6 +46,54 @@ def mad0(x):
 
 def median(x):
     return np.median(x, axis=0)
+
+
+def _check_standardizing_scale(scale):
+    """
+    Raise if any coordinate of the columnwise standardizing scale is zero.
+
+    A zero MAD (or other scale) for a column means more than half of the
+    observations share one value in that column, so they lie on a hyperplane.
+    Dividing by that scale produces non-finite standardized data and leads to
+    uninformative LinAlgError or empty-subset failures downstream.
+    """
+    zeros = np.flatnonzero(np.asarray(scale) == 0)
+    if zeros.size == 0:
+        return
+    cols = ", ".join(str(int(i)) for i in zeros)
+    raise ValueError(
+        f"standardizing scale is zero for column(s) {cols}; "
+        "more than half of the observations share one value and lie "
+        "on a hyperplane"
+    )
+
+
+def _det_root(cov):
+    """
+    k-th root of the determinant of a square matrix without overflow.
+
+    Parameters
+    ----------
+    cov : ndarray, 2-D
+        Square matrix with shape (k, k), e.g. a covariance or scatter matrix.
+
+    Returns
+    -------
+    root : float
+        ``det(cov) ** (1 / k)``.
+
+    Notes
+    -----
+    ``det`` overflows to ``inf`` or underflows to ``0`` for large ``k``, so the
+    k-th root is computed from ``slogdet`` when the determinant is positive.
+    Otherwise the plain expression is kept, so ``0`` and ``nan`` still result
+    for singular and indefinite matrices.
+    """
+    k = cov.shape[0]
+    sign, logdet = np.linalg.slogdet(cov)
+    if sign > 0:
+        return np.exp(logdet / k)
+    return np.linalg.det(cov) ** (1 / k)
 
 
 class NaiveLedoitWolfResult(NamedTuple):
@@ -77,11 +125,15 @@ def _naive_ledoit_wolf_shrinkage(x, center):
     n_samples, n_features = x.shape
     xdm = x - center
     emp_cov = xdm.T.dot(xdm) / n_samples
+    if n_features == 1:
+        # the shrinkage target is the empirical covariance, so that
+        # shrinkage = 0 / 0 and the result does not depend on the shrinkage
+        return NaiveLedoitWolfResult(cov=emp_cov, method="naive ledoit wolf")
     mu = np.trace(emp_cov) / n_features
     delta_ = emp_cov.copy()
     delta_.flat[:: n_features + 1] -= mu
     delta = (delta_**2).sum() / n_features
-    x2 = x**2
+    x2 = xdm**2
     beta_ = (
         1.0
         / (n_features * n_samples)
@@ -89,8 +141,13 @@ def _naive_ledoit_wolf_shrinkage(x, center):
     )
 
     beta = min(beta_, delta)
-    shrinkage = beta / delta
-    return NaiveLedoitWolfResult(cov=shrinkage * emp_cov, method="naive ledoit wolf")
+    # delta is 0 if the empirical covariance is mu * I, as it is for a single
+    # variable. It is the shrinkage target then, so the shrinkage is arbitrary.
+    shrinkage = 0.0 if delta == 0 else beta / delta
+    # shrink towards the scaled identity matrix, mu * I
+    cov = (1.0 - shrinkage) * emp_cov
+    cov.flat[:: n_features + 1] += shrinkage * mu
+    return NaiveLedoitWolfResult(cov=cov, method="naive ledoit wolf")
 
 
 def coef_normalize_cov_truncated(frac, k_vars):
@@ -210,7 +267,7 @@ def _reweight(x, loc, cov, trim_frac=0.975, ddof=1):
     mask = d <= cutoff
     sample = x[mask]
     loc = sample.mean(0)
-    cov = np.cov(sample.T, ddof=ddof)
+    cov = np.atleast_2d(np.cov(sample.T, ddof=ddof))
     return cov, loc
 
 
@@ -341,6 +398,42 @@ def _outlier_gy(d, distr=None, k_endog=1, trim_prob=0.975):
 # # GK and OGK ###
 
 
+def _is_singular(cov):
+    """
+    Check if a covariance matrix is numerically singular
+
+    Parameters
+    ----------
+    cov : ndarray
+        Square covariance matrix.
+
+    Returns
+    -------
+    bool
+        True if a variable has a variance of zero, or if the rank of the
+        correlation matrix is below its dimension. The rank is computed with
+        the default tolerance of `numpy.linalg.matrix_rank`.
+
+    Notes
+    -----
+    LAPACK only reports a singular matrix if a pivot of the LU factorization
+    is exactly zero. A matrix that is singular but has rounding errors, for
+    example the covariance of fewer observations than variables, can have
+    pivots that are not exactly zero, depending on the platform, and
+    ``numpy.linalg.solve`` returns huge values without an error.
+
+    The rank is that of the correlation matrix so that it does not depend on
+    the scales of the variables. The rank of the covariance matrix itself is
+    too low if the ratio of the variances is above about 1e15, even if the
+    correlation matrix is well conditioned.
+    """
+    var = np.diag(cov)
+    if not np.all(var > 0):
+        return True
+    sd = np.sqrt(var)
+    return bool(np.linalg.matrix_rank(cov / np.outer(sd, sd)) < len(cov))
+
+
 def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
     """
     Mahalanobis distance squared
@@ -364,6 +457,13 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
     -------
     ndarray
         Mahalanobis distances or squared distance.
+
+    Notes
+    -----
+    If `cov` is numerically singular, then the Moore-Penrose pseudo-inverse of
+    `cov` is used. This is the case if a variable has a variance of zero, or
+    if the rank of the correlation matrix is below its dimension, using the
+    default tolerance of `numpy.linalg.matrix_rank`.
     """
     # another option would be to allow also cov^{-0.5) as keyword
     x = np.asarray(data)
@@ -371,7 +471,15 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
         # einsum might be a bit faster
         d = (x * cov_inv.dot(x.T).T).sum(1)
     elif cov is not None:
-        d = (x * np.linalg.solve(cov, x.T).T).sum(1)
+        cov = np.asarray(cov)
+        if cov.ndim == 2 and cov.shape[0] == cov.shape[1] and _is_singular(cov):
+            # A singular covariance, for example a starting covariance, must
+            # not abort the candidate.
+            sol = np.linalg.pinv(cov).dot(x.T)
+        else:
+            # raises LinAlgError if cov is not square
+            sol = np.linalg.solve(cov, x.T)
+        d = (x * sol.T).sum(1)
     else:
         raise ValueError("either cov or cov_inv needs to be given")
 
@@ -427,9 +535,7 @@ def cov_gk(data, scale_func=mad):
     This uses a loop over pairs of variables with cov_gk1 to avoid large
     intermediate arrays.
     """
-    x = np.asarray(data)
-    if x.ndim != 2:
-        raise ValueError("data needs to be two dimensional")
+    x = array_like(data, "data", dtype=None, shape=(None, None))
     nobs, k_vars = x.shape
     cov = np.diag(scale_func(x) ** 2)
     for i in range(k_vars):
@@ -563,9 +669,7 @@ def cov_ogk(
         beta = reweight  # alias, need more reweighting options
     else:
         beta = 0.9
-    x = np.asarray(data)
-    if x.ndim != 2:
-        raise ValueError("data needs to be two dimensional")
+    x = array_like(data, "data", dtype=None, shape=(None, None))
     nobs, k_vars = x.shape
     z = x
     transf0 = np.eye(k_vars)
@@ -611,7 +715,7 @@ def cov_ogk(
         n_trunc = nobs - sum(mask)
         sample = x[mask]
         loc = sample.mean(0)
-        cov = np.cov(sample.T, ddof=ddof)
+        cov = np.atleast_2d(np.cov(sample.T, ddof=ddof))
         # do we use empirical or theoretical frac, inlier/nobs or 1-beta?
         frac = beta  # n_inlier / nobs
         scale_factor = coef_normalize_cov_truncated(frac, k_vars)
@@ -753,7 +857,7 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
     elif normalize == "trace":
         c /= np.trace(c) / k_vars
     elif normalize == "det":
-        c /= np.linalg.det(c) ** (1.0 / k_vars)
+        c /= _det_root(c)
     elif normalize == "normal":
         _rescale(x, np.zeros(k_vars), c, prob=0.5)
     elif normalize == "weights":
@@ -829,6 +933,9 @@ def cov_tyler_regularized(
     If the shrinkage factor is None, then a plugin is used as described in
     Chen and Wiesel 2011. The required trace for a pilot scatter estimate is
     obtained by the covariance rescaled by MAD estimate for the variance.
+    The plugin is not defined for a single variable, the shrinkage factor is
+    set to zero in that case. The normalized scatter of a single variable is
+    always 1.
 
     References
     ----------
@@ -854,9 +961,14 @@ def cov_tyler_regularized(
         tr = np.trace(corr.dot(corr))
 
         n, k = nobs, k_vars
-        # Chen and Wiesel 2011 equation (13)
-        sf = k * k + (1 - 2.0 / k) * tr
-        sf /= (k * k - n * k - 2 * n) + (n + 1 + 2.0 * (n - 1.0) / k) * tr
+        if k == 1:
+            # The plugin is 0 / 0 for a single variable. The normalized
+            # scatter is 1 for any shrinkage factor.
+            sf = 0.0
+        else:
+            # Chen and Wiesel 2011 equation (13)
+            sf = k * k + (1 - 2.0 / k) * tr
+            sf /= (k * k - n * k - 2 * n) + (n + 1 + 2.0 * (n - 1.0) / k) * tr
         shrinkage_factor = sf
     else:
         corr = None
@@ -1068,6 +1180,13 @@ def cov_weighted(
     wmean : ndarray
         Weighted mean.
 
+    Raises
+    ------
+    numpy.linalg.LinAlgError
+        If ``weights_cov_denom="det"`` and the root of the determinant of the
+        weighted covariance is not finite and positive, for example if the
+        weighted covariance is singular.
+
     Notes
     -----
     The extra options are available to cover the general M-estimator
@@ -1110,7 +1229,14 @@ def cov_weighted(
             wsum_cov = weights_cov.sum()
         wcov /= wsum_cov - ddof  # * np.sum(weights_cov**2) / wsum_cov)
     elif weights_cov_denom == "det":
-        wcov /= np.linalg.det(wcov) ** (1 / wcov.shape[0])
+        scale = _det_root(wcov)
+        if not np.isfinite(scale) or scale <= 0:
+            # a singular or indefinite scatter cannot be normalized
+            raise np.linalg.LinAlgError(
+                "weighted covariance determinant must be positive and finite,"
+                f" got root {scale!r}"
+            )
+        wcov /= scale
     elif weights_cov_denom == 1:
         pass
     else:
@@ -1286,7 +1412,7 @@ def _cov_iter(
     nobs, k_vars = data.shape
 
     if cov_init is None:
-        cov_init = np.cov(data.T)
+        cov_init = np.atleast_2d(np.cov(data.T))
 
     converged = False
     cov = cov_old = cov_init
@@ -1387,6 +1513,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
         center = np.median(data, axis=0)
         xs = x - center
         std = mad0(data)
+        _check_standardizing_scale(std)
         xs /= std
     else:
         center = np.median(data, axis=0)
@@ -1395,11 +1522,18 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
 
     cov_all = []
     d = mahalanobis(xs, cov=None, cov_inv=np.eye(k_vars))
-    percentiles = [(k_vars + 2) / nobs * 100 * 2, 25, 50, 85]
+    # Clamp the first cutoff to a valid percentile; np.percentile rejects
+    # values above 100. A clamped cutoff uses the full sample; this only
+    # happens when nobs < 2 * k_vars + 4.
+    first_frac = (k_vars + 2) / nobs * 2
+    first_percentile = min((k_vars + 2) / nobs * 100 * 2, 100)
+    percentiles = [first_percentile, 25, 50, 85]
     cutoffs = np.percentile(d, percentiles)
     for p, cutoff in zip(percentiles, cutoffs, strict=True):
-        xsp = xs[d < cutoff]
-        c = np.cov(xsp.T)
+        # `d <= cutoff` only for a clamped percentile, i.e. strictly below
+        # nobs == 2 * k_vars + 4, so the boundary keeps the base behavior.
+        xsp = xs[d <= cutoff] if first_frac > 1 and p == 100 else xs[d < cutoff]
+        c = np.atleast_2d(np.cov(xsp.T))
         corr_factor = coef_normalize_cov_truncated(p / 100, k_vars)
         c0 = CovStartingResult(
             cov=c * corr_factor,
@@ -1449,15 +1583,18 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
 
     z_tanh = np.tanh(xs)
     c_th = CovStartingResult(
-        cov=np.corrcoef(z_tanh.T),  # not consistently scaled for cov
+        cov=np.atleast_2d(np.corrcoef(z_tanh.T)),  # not consistently scaled
         mean=center,  # TODO: do we add inverted mean z_tanh ?
         method="tanh",
     )
     cov_all.append(c_th)
 
-    x_spatial = xs / np.sqrt(np.sum(xs**2, axis=1))[:, None]
+    # the spatial sign of the zero vector is zero, a row of xs is zero for the
+    # median of a single variable if nobs is odd
+    norm = np.sqrt(np.sum(xs**2, axis=1))
+    x_spatial = xs / np.where(norm > 0, norm, 1)[:, None]
     c_th = CovStartingResult(
-        cov=np.cov(x_spatial.T),
+        cov=np.atleast_2d(np.cov(x_spatial.T)),
         mean=center,
         method="spatial",
     )
@@ -1624,7 +1761,7 @@ def _get_detcov_startidx(z, h, options_start=None, methods_cov="all"):
             continue
         method = c.method
         mean, cov = _orthogonalize_det(z, c.cov, loc_func, scale_func)
-        d = mahalanobis(z, mean, cov)
+        d = mahalanobis(z - mean, cov)
         idx_sel = np.argpartition(d, h)[:h]
         idx_all.append((idx_sel, method))
 
@@ -1871,8 +2008,8 @@ class CovM:
         if start_shape is not None:
             shape_old = start_shape
         else:
-            shape_old = np.cov(self.data.T)
-            scale = np.linalg.det(shape_old) ** (1 / self.k_vars)
+            shape_old = np.atleast_2d(np.cov(self.data.T))
+            scale = _det_root(shape_old)
             shape_old /= scale
             if start_scale is not None:
                 scale_old = scale
@@ -1941,8 +2078,11 @@ class CovDetMCDResult(NamedTuple):
         Determinants of the covariance of the evaluation subset for all
         starting sets. Only set on the non-reweighted (raw) result.
     idx_best : int or None
-        Index of the best starting set in `det_all`. Only set on the
-        non-reweighted (raw) result.
+        Index of the starting set with the smallest covariance
+        determinant. The selection is computed in log space and is
+        therefore unaffected by determinant overflow, so it equals
+        ``argmin(det_all)`` only while the determinants are finite and
+        positive. Only set on the non-reweighted (raw) result.
     tmean : ndarray or None
         Location estimate used to standardize the data before computing
         starting sets. Only set on the non-reweighted (raw) result.
@@ -1980,6 +2120,15 @@ class CovDetMCD:
 
     Notes
     -----
+    If the covariance of the selected subset of ``h`` observations is
+    numerically singular, for example in an exact fit where at least ``h``
+    observations lie on a hyperplane, then :meth:`fit` raises a ValueError.
+
+    .. versionchanged:: 0.16.0
+
+       Exact-fit data raise a ValueError. Before, the fit returned a result
+       with a singular covariance.
+
     Reproducibility: this uses deterministic starting sets and there is no
     randomness in the estimator. However, this will not be reproducible
     across statsmodels versions when the methods for starting sets or
@@ -2048,7 +2197,13 @@ class CovDetMCD:
             idx_sel = np.argpartition(d, h)[:h]
             x_sel = x[idx_sel]
             mean = x_sel.mean(0)
-            cov_new = np.cov(x_sel.T, ddof=1)
+            cov_new = np.atleast_2d(np.cov(x_sel.T, ddof=1))
+            if _is_singular(cov_new):
+                raise ValueError(
+                    "the covariance of the h-subset is singular: at least h "
+                    "of the observations lie on a hyperplane (or the data are "
+                    "numerically rank deficient)"
+                )
 
             if ((cov - cov_new) ** 2).mean() < tol:
                 cov = cov_new
@@ -2103,11 +2258,14 @@ class CovDetMCD:
         if mean is None:
             mean = x_sel.mean(0)
         if cov is None:
-            cov = np.cov(x_sel.T, ddof=1)
+            cov = np.atleast_2d(np.cov(x_sel.T, ddof=1))
 
         # updated with c-step
         mean, cov, conv = self._cstep(x, mean, cov, h, maxiter=maxiter)
-        det = np.linalg.det(cov)
+        # det can overflow to inf; it is kept as the public det_subset, while
+        # starting-set ranking uses slogdet and does not depend on it
+        with np.errstate(over="ignore"):
+            det = np.linalg.det(cov)
 
         return mean, cov, det, conv
 
@@ -2163,6 +2321,15 @@ class CovDetMCD:
             Named tuple with `mean`, `cov`, `method` and extra attributes
             depending on `reweight`. See :class:`CovDetMCDResult` for
             details.
+
+        Raises
+        ------
+        ValueError
+            If ``h`` is not larger than the number of variables.
+        ValueError
+            If the covariance of the selected h-subset is numerically
+            singular, for example if at least ``h`` observations lie on a
+            hyperplane.
         """
 
         x = self.data
@@ -2170,6 +2337,11 @@ class CovDetMCD:
 
         if h is None:
             h = (nobs + k_vars + 1) // 2  # check with literature
+        if h < k_vars + 1:
+            raise ValueError(
+                f"h must be larger than the number of variables, got h={h} "
+                f"with {k_vars} variables"
+            )
         if mean_func is None:
             def mean_func(x):
                 return np.median(x, axis=0)
@@ -2183,6 +2355,7 @@ class CovDetMCD:
 
         m = mean_func(x)
         s = scale_func(x)
+        _check_standardizing_scale(s)
         z = (x - m) / s
         # get initial mean, cov of standardized data, we only need ranking
         # of obs
@@ -2191,9 +2364,15 @@ class CovDetMCD:
         fac_trunc = coef_normalize_cov_truncated(h / nobs, k_vars)
 
         res = {}
+        logdet_all = []
         for ii, ini in enumerate(starts):
             idx_sel, method = ini
             mean, cov, det, _ = self._fit_one(x, idx_sel, h, maxiter=maxiter_step)
+            # rank by log-determinant because det overflows to inf for
+            # moderately large k_vars; candidates with a zero or negative
+            # determinant (sign <= 0) are ranked last
+            sign, logdet = np.linalg.slogdet(cov)
+            logdet_all.append(logdet if sign > 0 else np.inf)
             res[ii] = CovDetMCDResult(
                 mean=mean,
                 cov=cov * fac_trunc,
@@ -2202,7 +2381,7 @@ class CovDetMCD:
             )
 
         det_all = np.array([i.det_subset for i in res.values()])
-        idx_best = np.argmin(det_all)
+        idx_best = np.argmin(logdet_all)
         best = res[idx_best]
         # mean = best.mean
         # cov = best.cov
@@ -2237,9 +2416,60 @@ class CovDetMCD:
             return best
 
 
+def _tuning_s_biweight(k_vars, breakdown_point):
+    """
+    Validate breakdown point and compute biweight tuning parameter for S
+
+    Parameters
+    ----------
+    k_vars : int
+        Number of variables in the multivariate data.
+    breakdown_point : float
+        Breakdown point of the S-estimator. Needs to be in (0, 0.5].
+
+    Returns
+    -------
+    float
+        Tuning parameter of the Tukey biweight norm for which the expected
+        rho at the multivariate normal distribution is ``breakdown_point``
+        times the maximum of rho.
+
+    Raises
+    ------
+    ValueError
+        If ``breakdown_point`` is not in (0, 0.5] or if the tuning parameter
+        cannot be found for the combination of ``breakdown_point`` and
+        ``k_vars``.
+    """
+    bp = float_like(breakdown_point, "breakdown_point")
+    if not 0 < bp <= 0.5:
+        raise ValueError(f"breakdown_point must be in (0, 0.5], got {bp}.")
+    # The tuning parameter increases when the breakdown point decreases and
+    # it is approximately sqrt(3 * k_vars / breakdown_point) for a small
+    # breakdown point. The default upper limit of tuning_s_cov is too small
+    # for a small breakdown point in higher dimension.
+    upper = max(30.0, 2 * np.sqrt(3 * k_vars / bp))
+    try:
+        return rtools.tuning_s_cov(
+            rnorms.TukeyBiweight(), k_vars, breakdown_point=bp, limits=(0.5, upper)
+        )
+    except ValueError as exc:
+        raise ValueError(
+            "Cannot find the tuning parameter of the S-estimator for "
+            f"breakdown_point={bp} and k_vars={k_vars}. Use a larger "
+            "breakdown_point or fewer variables."
+        ) from exc
+
+
 class CovDetS:
     """
     S-estimator for mean and covariance with deterministic starts
+
+    .. versionchanged:: 0.16.0
+
+       The ``breakdown_point`` argument is now used to compute the tuning
+       parameter of the S-estimator. Before, the tuning parameter for a
+       breakdown point of 0.5 was always used.
 
     Parameters
     ----------
@@ -2250,8 +2480,18 @@ class CovDetS:
         If None, then TukeyBiweight norm is used.
         (Currently no other norms are supported for calling the initial
         S-estimator)
-    breakdown_point : float in (0, 0.5], optional
-        Breakdown point for first stage S-estimator.
+    breakdown_point : float, optional
+        Breakdown point for first stage S-estimator. Must be in the interval
+        (0, 0.5]. The tuning parameter of the norm is chosen such that the
+        expected rho under the multivariate normal model equals
+        ``breakdown_point`` times the maximum of rho.
+
+    Raises
+    ------
+    ValueError
+        If ``breakdown_point`` is not in (0, 0.5], or if the tuning parameter
+        cannot be computed for the combination of ``breakdown_point`` and the
+        number of variables.
 
     Notes
     -----
@@ -2283,7 +2523,7 @@ class CovDetS:
         # self.scale_bias = scale_bias
         if norm is None:
             norm = rnorms.TukeyBiweight()
-            c = rtools.tuning_s_cov(norm, k_vars, breakdown_point=0.5)
+            c = _tuning_s_biweight(k_vars, breakdown_point)
             norm._set_tuning_param(c, inplace=True)
             self.scale_bias = rtools.scale_bias_cov_biw(c, k_vars)[0]
         else:
@@ -2320,12 +2560,11 @@ class CovDetS:
             Scale of subsample, computed so that cov = shape * scale.
         """
         x_sel = self.data[idx]
-        k = x_sel.shape[1]
 
         mean = x_sel.mean(0)
-        cov = np.cov(x_sel.T)
+        cov = np.atleast_2d(np.cov(x_sel.T))
 
-        scale2 = np.linalg.det(cov) ** (1 / k)
+        scale2 = _det_root(cov)
         shape = cov / scale2
         scale = np.sqrt(scale2)
         return mean, shape, scale
@@ -2424,6 +2663,7 @@ class CovDetS:
 
         m = mean_func(x)
         s = scale_func(x)
+        _check_standardizing_scale(s)
         z = (x - m) / s
         # get initial mean, cov of standardized data, we only need ranking
         # of obs
@@ -2475,6 +2715,12 @@ class CovDetMM:
     efficiency. For other cases, the user has to provide the norm instance
     with desired tuning parameter.
 
+    .. versionchanged:: 0.16.0
+
+       The ``breakdown_point`` argument is now used to compute the tuning
+       parameter of the first stage S-estimator. Before, the tuning parameter
+       for a breakdown point of 0.5 was always used.
+
     Parameters
     ----------
     data : array_like
@@ -2487,10 +2733,20 @@ class CovDetMM:
         If ``norm`` is an instance of TukeyBiweight, then it will be used in
         the second stage M-estimation. The ``efficiency`` argument is ignored
         and the tuning parameter of the user provided instance is not changed.
-    breakdown_point : float in (0, 0.5], optional
-        Breakdown point for first stage S-estimator.
+    breakdown_point : float, optional
+        Breakdown point for first stage S-estimator. Must be in the interval
+        (0, 0.5]. The tuning parameter of the norm of the first stage is
+        chosen such that the expected rho under the multivariate normal model
+        equals ``breakdown_point`` times the maximum of rho.
     efficiency : float, optional
         Asymptotic efficiency of second stage M estimator.
+
+    Raises
+    ------
+    ValueError
+        If ``breakdown_point`` is not in (0, 0.5], or if the tuning parameter
+        of the first stage cannot be computed for the combination of
+        ``breakdown_point`` and the number of variables.
 
     Notes
     -----
@@ -2530,6 +2786,8 @@ class CovDetMM:
         self.nobs, k_vars = self.data.shape
         self.k_vars = k_vars
         self.breakdown_point = breakdown_point
+        # fail early, the first stage is only created in fit
+        _tuning_s_biweight(k_vars, breakdown_point)
 
         # self.scale_bias = scale_bias
         if norm is None:

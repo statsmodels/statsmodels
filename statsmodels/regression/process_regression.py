@@ -22,6 +22,7 @@ from scipy.optimize import minimize
 
 import statsmodels.base.model as base
 from statsmodels.formula._manager import FormulaManager
+from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.numdiff import approx_fprime
@@ -126,6 +127,10 @@ class GaussianCovariance(ProcessCovariance):
     """
 
     def get_cov(self, time, sc, sm):
+        # ufunc.outer does not take pandas objects
+        time = np.asarray(time, dtype=float)
+        sc = np.asarray(sc, dtype=float)
+        sm = np.asarray(sm, dtype=float)
 
         da = np.subtract.outer(time, time)
         ds = np.add.outer(sm, sm) / 2
@@ -138,6 +143,9 @@ class GaussianCovariance(ProcessCovariance):
         return cm
 
     def jac(self, time, sc, sm):
+        # Positional indexing and powers below need arrays
+        time = np.asarray(time, dtype=float)
+        sm = np.asarray(sm, dtype=float)
 
         da = np.subtract.outer(time, time)
         ds = np.add.outer(sm, sm) / 2
@@ -283,6 +291,14 @@ class ProcessMLE(base.LikelihoodModel):
 
         self._has_noise = exog_noise is not None
 
+        # The model keeps these as given; they are indexed by position below,
+        # so pandas objects are converted
+        self.time = np.asarray(self.time)
+        self.exog_scale = np.asarray(self.exog_scale)
+        self.exog_smooth = np.asarray(self.exog_smooth)
+        if self._has_noise:
+            self.exog_noise = np.asarray(self.exog_noise)
+
         # Create parameter names
         xnames = []
         if hasattr(exog, "columns"):
@@ -330,6 +346,15 @@ class ProcessMLE(base.LikelihoodModel):
         if self._has_noise:
             self.k_noise = self.exog_noise.shape[1]
 
+        # All parameters are estimated: mean, scaling, smoothness and noise.
+        # Set here, since the results class would otherwise derive df_resid
+        # from df_model without subtracting the constant and warn
+        k_params = self.k_exog + self.k_scale + self.k_smooth
+        if self._has_noise:
+            k_params += self.k_noise
+        self.df_model = float(k_params - self.k_constant)
+        self.df_resid = float(self.endog.shape[0] - k_params)
+
     def _split_param_names(self):
         xnames = self.data.param_names
         q = 0
@@ -340,7 +365,7 @@ class ProcessMLE(base.LikelihoodModel):
         smooth_names = xnames[q : q + self.k_smooth]
 
         if self._has_noise:
-            q += self.k_noise
+            q += self.k_smooth
             noise_names = xnames[q : q + self.k_noise]
         else:
             noise_names = []
@@ -348,7 +373,22 @@ class ProcessMLE(base.LikelihoodModel):
         return mean_names, scale_names, smooth_names, noise_names
 
     @classmethod
-    def from_formula(cls, formula, data, subset=None, drop_cols=None, *args, **kwargs):
+    def from_formula(
+        cls,
+        formula,
+        data,
+        subset=None,
+        drop_cols=None,
+        *,
+        scale_formula,
+        smooth_formula,
+        time,
+        groups,
+        noise_formula=None,
+        cov=None,
+        eval_env=None,
+        **kwargs,
+    ):
         """
         Create a ProcessMLE model instance using a formula.
 
@@ -364,56 +404,60 @@ class ProcessMLE(base.LikelihoodModel):
         drop_cols : array_like, optional
             Not currently supported, must be None if provided.
         scale_formula : str
-            The formula for the scaling structure (required keyword
-            argument).
+            The formula for the scaling structure.
         smooth_formula : str
-            The formula for the smoothness structure (required
-            keyword argument).
-        noise_formula : None or str, optional
-            The formula for the (log) standard deviation of the
-            additive white noise (optional keyword argument). If not
-            provided, the model does not include additive white
-            noise.
+            The formula for the smoothness structure.
         time : array_like or str
             The univariate index values used to calculate distances
-            between observations in the same group (required keyword
-            argument). If a string, this is the name of a column in
-            `data`.
+            between observations in the same group. If a string, this is
+            the name of a column in `data`.
         groups : array_like or str
-            The group values (required keyword argument). If a
-            string, this is the name of a column in `data`.
+            The group values. If a string, this is the name of a column in
+            `data`.
+        noise_formula : str, optional
+            The formula for the (log) standard deviation of the
+            additive white noise. If not provided, the model does not
+            include additive white noise.
+        cov : ProcessCovariance, optional
+            The covariance model of the process. Defaults to
+            GaussianCovariance.
+
+            .. versionchanged:: 0.16.0
+
+               It is used. Before, it was ignored and GaussianCovariance
+               was always used.
+        eval_env : int or dict, optional
+            The namespace in which variables of the formulas that are not
+            in `data` are looked up. None (the default) or 1 is the
+            namespace that calls ``from_formula``, an integer k the
+            namespace k stack frames above it, -1 an empty namespace, and a
+            dict maps names to values.
+
+            .. versionadded:: 0.16.0
+
+               It was ignored, and only variables in `data` were found.
+        **kwargs
+            Other keyword arguments, for example `hasconst`, are passed to
+            the model.
+
+            .. versionchanged:: 0.16.0
+
+               They were ignored.
 
         Returns
         -------
         ProcessMLE
             The model instance.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The arguments after `drop_cols` are keyword-only and part of the
+           signature. A missing required argument raises a TypeError
+           (before, a ValueError), and further positional arguments, which
+           were ignored, raise a TypeError.
         """
-
-        if "scale_formula" in kwargs:
-            scale_formula = kwargs["scale_formula"]
-        else:
-            raise ValueError("scale_formula is a required argument")
-
-        if "smooth_formula" in kwargs:
-            smooth_formula = kwargs["smooth_formula"]
-        else:
-            raise ValueError("smooth_formula is a required argument")
-
-        if "noise_formula" in kwargs:
-            noise_formula = kwargs["noise_formula"]
-        else:
-            noise_formula = None
-
-        if "time" in kwargs:
-            time = kwargs["time"]
-        else:
-            raise ValueError("time is a required argument")
-
-        if "groups" in kwargs:
-            groups = kwargs["groups"]
-        else:
-            raise ValueError("groups is a required argument")
-
         if subset is not None:
             warnings.warn("'subset' is ignored", ValueWarning, stacklevel=2)
 
@@ -426,24 +470,28 @@ class ProcessMLE(base.LikelihoodModel):
         if isinstance(groups, str):
             groups = np.asarray(data[groups])
         mgr = FormulaManager()
-        exog_scale = mgr.get_matrices(scale_formula, data)
+        formula_env = get_matrices_eval_env(eval_env)
+        exog_scale = mgr.get_matrices(scale_formula, data, eval_env=formula_env)
         scale_model_spec = mgr.spec
         scale_names = list(scale_model_spec.column_names)
         exog_scale = np.asarray(exog_scale)
 
-        exog_smooth = mgr.get_matrices(smooth_formula, data)
+        exog_smooth = mgr.get_matrices(smooth_formula, data, eval_env=formula_env)
         smooth_model_spec = mgr.spec
         smooth_names = list(smooth_model_spec.column_names)
         exog_smooth = np.asarray(exog_smooth)
 
         if noise_formula is not None:
-            exog_noise = mgr.get_matrices(noise_formula, data)
+            exog_noise = mgr.get_matrices(noise_formula, data, eval_env=formula_env)
             noise_model_spec = mgr.spec
             noise_names = list(noise_model_spec.column_names)
             exog_noise = np.asarray(exog_noise)
         else:
             exog_noise, noise_model_spec, noise_names = None, None, []
 
+        # The formula is evaluated one stack frame further down
+        kwargs["eval_env"] = eval_env
+        advance_eval_env(kwargs)
         mod = super().from_formula(
             formula,
             data=data,
@@ -453,6 +501,8 @@ class ProcessMLE(base.LikelihoodModel):
             exog_noise=exog_noise,
             time=time,
             groups=groups,
+            cov=cov,
+            **kwargs,
         )
 
         mod.data.scale_model_spec = scale_model_spec
@@ -666,7 +716,20 @@ class ProcessMLE(base.LikelihoodModel):
         return score
 
     def hessian(self, params):
+        """
+        Calculate the Hessian matrix of the log-likelihood
 
+        Parameters
+        ----------
+        params : array_like
+            The packed parameters for the model.
+
+        Returns
+        -------
+        ndarray
+            The Hessian matrix at the given parameter point, the numerical
+            (forward difference) derivative of `score`.
+        """
         hess = approx_fprime(params, self.score)
         return hess
 
@@ -678,12 +741,18 @@ class ProcessMLE(base.LikelihoodModel):
         ----------
         start_params : array_like, optional
             Optional starting values.
-        method : str or list[str], optional
-            Method or sequence of methods for scipy optimize.
+        method : str or list of str, optional
+            Method or sequence of methods for scipy optimize. Each method
+            starts from the estimates of the previous one. The default is
+            ``["powell", "bfgs"]``.
         maxiter : int or array_like, optional
-            The maximum number of iterations in the optimization.
+            The maximum number of iterations in the optimization. A sequence
+            gives the maximum for each method in `method`, in turn.
         **kwargs
-            Additional keyword arguments passed to the optimizer.
+            The keywords ``verbose`` (bool, print the log-likelihood and the
+            norm of the score at each evaluation) and ``minim_opts`` (dict,
+            the `options` of :func:`scipy.optimize.minimize`) are used. Other
+            keyword arguments are ignored.
 
         Returns
         -------
@@ -695,7 +764,8 @@ class ProcessMLE(base.LikelihoodModel):
 
         minim_opts = {}
         if "minim_opts" in kwargs:
-            minim_opts = kwargs["minim_opts"]
+            # A copy: maxiter is added below
+            minim_opts = dict(kwargs["minim_opts"])
 
         if start_params is None:
             start_params = self._get_start()
@@ -707,7 +777,7 @@ class ProcessMLE(base.LikelihoodModel):
 
         for j, meth in enumerate(method):
 
-            if meth != "powell":
+            if meth.lower() not in ("powell", "nelder-mead", "cobyla", "cobyqa"):
 
                 def jac(x):
                     return -self.score(x)
@@ -731,7 +801,7 @@ class ProcessMLE(base.LikelihoodModel):
 
             if not f.success:
                 msg = "Fitting did not converge"
-                if jac is not None:
+                if getattr(f, "jac", None) is not None:
                     msg += f", |gradient|={np.sqrt(np.sum(f.jac**2)):.6f}"
                 if j < len(method) - 1:
                     msg += f", trying {method[j + 1]} next..."
@@ -999,7 +1069,7 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         yname : str, optional
             Not used, retained for compatibility with other summary
             methods.
-        xname : list[str], optional
+        xname : list of str, optional
             Not used, retained for compatibility with other summary
             methods.
         title : str, optional

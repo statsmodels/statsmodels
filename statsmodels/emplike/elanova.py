@@ -142,7 +142,7 @@ class ANOVA(_ANOVAOpt):
 
             .. deprecated:: 0.15.0
 
-                In release 0.16.0 or after July 2027, whichever is later, the
+                In release 0.17.0 or after July 2027, whichever is later, the
                 default will change to always return an ``ANOVAResult``. Set
                 ``result_object=True`` to opt in now, or
                 ``result_object=False`` to silence the warning and keep the
@@ -169,13 +169,14 @@ class ANOVA(_ANOVAOpt):
             )
             llr = res[1]
             mu_common = float(np.squeeze(res[0]))
-        pval = 1 - chi2.cdf(llr, self.num_groups - 1)
+        # 1 - chi2.cdf(llr, df) loses the upper tail to cancellation
+        pval = chi2.sf(llr, self.num_groups - 1)
 
         if result_object is None and not return_weights:
             warnings.warn(
                 "ANOVA.compute_ANOVA currently returns a plain tuple whose "
                 "length depends on the return_weights argument. In release "
-                "0.16.0 or after July 2027, whichever is later, the default "
+                "0.17.0 or after July 2027, whichever is later, the default "
                 "behavior will switch to always returning an ANOVAResult "
                 "NamedTuple. Set result_object=True to switch now, or "
                 "result_object=False to keep the current behavior and "

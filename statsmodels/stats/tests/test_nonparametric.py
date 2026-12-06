@@ -6,8 +6,6 @@ Aug 15 2020: add brunnermunzel, rank_compare_2indep
 Author: Josef Perktold
 """
 
-from statsmodels.compat.python import lzip
-from statsmodels.compat.scipy import SP_LT_110
 
 from pathlib import Path
 
@@ -24,7 +22,6 @@ from scipy import stats
 
 from statsmodels.sandbox.stats.runs import (
     Runs,
-    mcnemar as sbmcnemar,
     runstest_1samp,
     runstest_2samp,
 )
@@ -110,30 +107,6 @@ def test_mcnemar_chisquare():
     assert_allclose([res.statistic, res.pvalue], res3, rtol=1e-6)
 
 
-def test_mcnemar_vectorized():
-    rs = np.random.RandomState(2328979)
-    ttk = rs.randint(5, 15, size=(2, 2, 3))
-    with pytest.warns(FutureWarning):
-        res = sbmcnemar(ttk, exact=False)
-    with pytest.warns(FutureWarning):
-        res1 = lzip(*[sbmcnemar(ttk[:, :, i], exact=False) for i in range(3)])
-    assert_allclose(res, res1, rtol=1e-13)
-
-    with pytest.warns(FutureWarning):
-        res = sbmcnemar(ttk, exact=False, correction=False)
-    with pytest.warns(FutureWarning):
-        res1 = lzip(
-            *[sbmcnemar(ttk[:, :, i], exact=False, correction=False) for i in range(3)]
-        )
-    assert_allclose(res, res1, rtol=1e-13)
-
-    with pytest.warns(FutureWarning):
-        res = sbmcnemar(ttk, exact=True)
-    with pytest.warns(FutureWarning):
-        res1 = lzip(*[sbmcnemar(ttk[:, :, i], exact=True) for i in range(3)])
-    assert_allclose(res, res1, rtol=1e-13)
-
-
 def test_symmetry_bowker():
     table = np.array(
         [0, 3, 4, 4, 2, 4, 1, 2, 4, 3, 5, 3, 0, 0, 2, 2, 3, 0, 0, 1, 5, 5, 5, 5, 5]
@@ -211,10 +184,11 @@ def test_cochransq():
     # equivalence of mcnemar and cochranq for 2 samples
     a, b = x[:, :2].T
     res = cochrans_q(x[:, :2])
-    with pytest.warns(FutureWarning):
-        assert_almost_equal(
-            sbmcnemar(a, b, exact=False, correction=False), [res.statistic, res.pvalue]
-        )
+    table = np.array([[np.sum((a == i) & (b == j)) for j in (0, 1)] for i in (0, 1)])
+    res_mcnemar = mcnemar(table, exact=False, correction=False)
+    assert_almost_equal(
+        [res_mcnemar.statistic, res_mcnemar.pvalue], [res.statistic, res.pvalue]
+    )
 
 
 def test_cochransq2():
@@ -570,7 +544,7 @@ def test_jonckheere_terpstra_larger_matches_kendalltau():
         method="asymptotic",
         alternative="greater",
     )
-    expected_statistic = expected.correlation if SP_LT_110 else expected.statistic
+    expected_statistic = expected.statistic
     assert_allclose(res.statistic, expected_stat, rtol=1e-13)
     assert_allclose(res.tau, expected_statistic, rtol=1e-13)
     assert_allclose(res.pvalue, expected.pvalue, rtol=1e-13)
@@ -593,9 +567,7 @@ def test_jonckheere_terpstra_smaller_and_two_sided():
         method="asymptotic",
         alternative="less",
     )
-    expected_small_statistic = (
-        expected_small.correlation if SP_LT_110 else expected_small.statistic
-    )
+    expected_small_statistic = expected_small.statistic
     assert_allclose(res_small.statistic, _jt_statistic_bruteforce(samples))
     assert_allclose(res_small.tau, expected_small_statistic, rtol=1e-13)
     assert_allclose(res_small.pvalue, expected_small.pvalue, rtol=1e-13)
@@ -676,7 +648,7 @@ def test_jonckheere_terpstra_many_unequal_groups():
     assert res.n_groups == len(samples)
     assert res.nobs == sum(sizes)
     assert_allclose(res.statistic, expected_stat, rtol=1e-13)
-    expected_statistic = expected.correlation if SP_LT_110 else expected.statistic
+    expected_statistic = expected.statistic
     assert_allclose(res.tau, expected_statistic, rtol=1e-13)
     assert_allclose(res.pvalue, expected.pvalue, rtol=1e-13)
 
@@ -818,7 +790,7 @@ def test_samplesize_rank_compare_onetail(reference_implementation_results):
     generated using the `generate_results_samplesize_rank_compare_onetail.R`
     script.
     """
-    for _, r_result in reference_implementation_results.iterrows():
+    for r_result in reference_implementation_results.to_dict("records"):
         synthetic_sample = np.array(
             r_result["synthetic_sample"].split(","), dtype=np.float64
         )

@@ -19,7 +19,13 @@ from scipy import stats
 from scipy.stats import norm as Gaussian
 
 from statsmodels.tools import tools
-from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    float_like,
+    int_like,
+    is_int_like,
+    string_like,
+)
 
 from . import norms
 from ._qn import _qn
@@ -27,6 +33,13 @@ from ._qn import _qn
 GAUSSIAN_3_4 = Gaussian.ppf(3 / 4.0)
 GAUSSIAN_IQR = GAUSSIAN_3_4 - Gaussian.ppf(1 / 4)
 ONE_OVER_SQRT2_GAUSSIAN_5_8 = 1 / (np.sqrt(2) * Gaussian.ppf(5 / 8))
+
+
+def _nan_reduction(a, axis):
+    # The result for an empty array: nan with the shape that reducing ``a``
+    # over ``axis`` gives. ``np.sum`` finds the shape and checks ``axis``.
+    shape = np.sum(a, axis=axis).shape
+    return np.full(shape, np.nan) if shape else np.nan
 
 
 def mad(a, c=GAUSSIAN_3_4, axis=0, center=np.median):
@@ -52,9 +65,18 @@ def mad(a, c=GAUSSIAN_3_4, axis=0, center=np.median):
     -------
     float or ndarray
         `mad` = median(abs(`a` - center))/`c`
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       An empty `a` with more than one dimension returns nan for each
+       element of the reduced shape. It used to return an uninitialized
+       array, whose values were arbitrary.
     """
     a = array_like(a, "a", mindim=None)
     c = float_like(c, "c")
+    if not c > 0:
+        raise ValueError(f"c must be positive, got {c}")
     if not a.size:
         center_val = 0.0
     elif callable(center):
@@ -66,12 +88,7 @@ def mad(a, c=GAUSSIAN_3_4, axis=0, center=np.median):
         center_val = float_like(center, "center")
     err = (np.abs(a - center_val)) / c
     if not err.size:
-        if axis is None or err.ndim == 1:
-            return np.nan
-        else:
-            shape = list(err.shape)
-            shape.pop(axis)
-            return np.empty(shape)
+        return _nan_reduction(err, axis)
     return np.median(err, axis=axis)
 
 
@@ -88,24 +105,60 @@ def iqr(a, c=GAUSSIAN_IQR, axis=0):
         standard deviation at the normal distribution.  Defined as
         scipy.stats.norm.ppf(3/4.) - scipy.stats.norm.ppf(1/4.), which is
         approximately 1.349.
-    axis : int, optional
-        The default is 0. Can also be None.
+    axis : int, tuple of int or None, optional
+        The default is 0. Can also be None, which uses the flattened array, or
+        a tuple of ints, which uses all of these axes.
 
     Returns
     -------
     float or ndarray
         The normalized interquartile range.
+
+    Raises
+    ------
+    TypeError
+        If ``axis`` is not an int, a tuple of ints or None.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       Singleton dimensions that are not reduced are preserved. An empty
+       `a` with more than one dimension returns nan for each element of
+       the reduced shape, not a single nan.
+
+    .. versionchanged:: 0.16.0
+       An ``axis`` that is not an int, a sequence of ints or None raises a
+       ``TypeError`` that names ``axis``.
     """
     a = array_like(a, "a", mindim=None)
     c = float_like(c, "c")
+    if axis is not None:
+        if is_int_like(axis, strict=True):
+            axis = int_like(axis, "axis", strict=True)
+        else:
+            axis = tuple(
+                int_like(ax, "axis", strict=True) for ax in np.atleast_1d(axis)
+            )
 
     if a.ndim == 0:
         raise ValueError("a should have at least one dimension")
     elif a.size == 0:
-        return np.nan
+        return _nan_reduction(a, axis)
     else:
+        if not c > 0:
+            raise ValueError(f"c must be positive, got {c}")
         quantiles = np.quantile(a, [0.25, 0.75], axis=axis)
-        return np.squeeze(np.diff(quantiles, axis=0) / c)
+        return np.squeeze(np.diff(quantiles, axis=0) / c, axis=0)
+
+
+def _qn_finite(a, c):
+    # _qn needs finite values. The order of the differences is not defined for
+    # NaN and the counts of the algorithm are wrong for infinite values, the
+    # result was a finite value for NaN in most cases, and a wrong value or a
+    # RuntimeError for infinite values.
+    if not np.isfinite(a).all():
+        return np.nan
+    return _qn(a, c)
 
 
 def qn_scale(a, c=ONE_OVER_SQRT2_GAUSSIAN_5_8, axis=0):
@@ -134,15 +187,25 @@ def qn_scale(a, c=ONE_OVER_SQRT2_GAUSSIAN_5_8, axis=0):
     -------
     float or ndarray
         The Qn robust estimator of scale.
+
+    Notes
+    -----
+    The estimator is not defined if the data contains a value that is not
+    finite, and the result is NaN for the data along the axis with such a
+    value.
+
+    .. versionchanged:: 0.16.0
+       An empty `a` with more than one dimension returns nan for each
+       element of the reduced shape, not a single nan.
     """
     a = array_like(a, "a", mindim=None, dtype=np.float64, contiguous=True, order="C")
     c = float_like(c, "c")
     if a.ndim == 0:
         raise ValueError("a should have at least one dimension")
     elif a.size == 0:
-        return np.nan
+        return _nan_reduction(a, axis)
     else:
-        out = np.apply_along_axis(_qn, axis=axis, arr=a, c=c)
+        out = np.apply_along_axis(_qn_finite, axis=axis, arr=a, c=c)
         if out.ndim == 0:
             return float(out)
         return out
@@ -599,6 +662,13 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
         See :class:`ScaleTrimmedResult` for a description of the
         attributes.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       If ``nobs * alpha < 1``, no observation is trimmed and the scale is
+       that of the full sample. The trimmed sample used to be empty and the
+       scale 0.
+
     Examples
     --------
     for normal distribution
@@ -642,8 +712,9 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
 
     cut_idx = np.floor(nobs * alpha).astype(int)
     sl = [slice(None, None, None)] * x.ndim
-    sl[axis] = slice(cut_idx, -cut_idx)
-    # x_trimmed = x[cut_idx:-cut_idx]
+    # the stop is nobs - cut_idx, not -cut_idx, which is 0 if nothing is cut
+    sl[axis] = slice(cut_idx, nobs - cut_idx)
+    # x_trimmed = x[cut_idx:nobs - cut_idx]
     # cut in axis
     x_trimmed = x[tuple(sl)]
 

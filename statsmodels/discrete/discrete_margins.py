@@ -484,7 +484,7 @@ def _margeff_cov_params_count(model, cov_margins, params, exog, count_ind, metho
         if dfdb.ndim >= 2:  # for overall
             dfdb = dfdb.mean(0) / 2
         if J > 1:
-            K = dfdb.shape[1] / (J - 1)
+            K = dfdb.shape[1] // (J - 1)
             cov_margins[i::K, :] = dfdb
         else:
             # dfdb could be too short if there are extra params, k_extra > 0
@@ -525,7 +525,7 @@ def margeff_cov_params(
     derivative : callable or array_like
         If callable, it returns the marginal effects of the model with
         respect to the exogenous variables evaluated at exog. Expected to be
-        called derivative(params, exog). This will be numerically
+        called derivative(params, exog, method). This will be numerically
         differentiated. Otherwise, it can be the Jacobian of the marginal
         effects with respect to the parameters.
     dummy_ind : array_like
@@ -548,21 +548,31 @@ def margeff_cov_params(
     where V is the parameter variance-covariance.
 
     The outer Jacobians are computed via numerical differentiation if
-    derivative is a function.
+    derivative is a function. For ``at="overall"`` the average of the
+    marginal effects is differentiated, so that the Jacobian has shape
+    (k_effects, k_params) and its size does not depend on the number of
+    observations.
     """
     if callable(derivative):
         from statsmodels.tools.numdiff import approx_fprime_cs
 
         params = params.ravel("F")  # for Multinomial
+        if at == "overall":
+            # Differentiate the average marginal effect directly instead of
+            # averaging the Jacobian of the effect at each observation, which
+            # would have shape (k_effects, nobs, k_params), GH#4158.
+            def func(params, exog, method):
+                return derivative(params, exog, method).mean(0)
+
+        else:
+            func = derivative
         try:
-            jacobian_mat = approx_fprime_cs(params, derivative, args=(exog, method))
+            jacobian_mat = approx_fprime_cs(params, func, args=(exog, method))
         except TypeError:  # norm.cdf does not take complex values
             from statsmodels.tools.numdiff import approx_fprime
 
-            jacobian_mat = approx_fprime(params, derivative, args=(exog, method))
-        if at == "overall":
-            jacobian_mat = np.mean(jacobian_mat, axis=1)
-        else:
+            jacobian_mat = approx_fprime(params, func, args=(exog, method))
+        if at != "overall":
             jacobian_mat = jacobian_mat.squeeze()  # exog was 2d row vector
         if dummy_ind is not None:
             jacobian_mat = _margeff_cov_params_dummy(
@@ -743,7 +753,7 @@ class DiscreteMargins:
             "z",
             "Pr(>|z|)",
             "Conf. Int. Low",
-            "Cont. Int. Hi.",
+            "Conf. Int. Hi.",
         ]
         ind = self.results.model.exog.var(0) != 0  # True if not a constant
         exog_names = self.results.model.exog_names
@@ -869,7 +879,7 @@ class DiscreteMargins:
             yname_list = [yname]
 
         smry.add_table_2cols(
-            self, gleft=top_left, gright=[], yname=yname, xname=exog_names, title=title
+            self, gleft=top_left, gright=[], yname=yname, title=title
         )
 
         # NOTE: add_table_params is not general enough yet for margeff
@@ -893,7 +903,6 @@ class DiscreteMargins:
                 )
                 tble = summary_params(
                     restup,
-                    yname=yname_list[eq],
                     xname=exog_names,
                     alpha=alpha,
                     use_t=False,
@@ -918,7 +927,6 @@ class DiscreteMargins:
             restup = (results, margeff, margeff_se, tvalues, pvalues, conf_int)
             table = summary_params(
                 restup,
-                yname=yname,
                 xname=exog_names,
                 alpha=alpha,
                 use_t=False,

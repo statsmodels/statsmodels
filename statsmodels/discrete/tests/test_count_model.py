@@ -13,9 +13,17 @@ import pytest
 
 import statsmodels.api as sm
 from statsmodels.iolib.summary import Summary
+from statsmodels.tools.numdiff import approx_fprime, approx_hess
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    HessianInversionWarning,
+)
+from statsmodels.tools.testing import warns_or_none
 
 from .results.results_discrete import RandHIE
 from .test_discrete import CheckModelMixin
+
+QC_MATCH = "QC check did not pass|Could not trim params automatically"
 
 
 class CheckGeneric(CheckModelMixin):
@@ -47,7 +55,11 @@ class CheckGeneric(CheckModelMixin):
 
         alpha = np.ones(len(self.res1.params))
         alpha[-2:] = 0
-        res_reg = model.fit_regularized(alpha=alpha * 0.01, disp=False, maxiter=500)
+        # the QC check of the SLSQP solution can fail, it depends on scipy
+        with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+            res_reg = model.fit_regularized(
+                alpha=alpha * 0.01, disp=False, maxiter=500
+            )
 
         if self.__class__.__name__ == "TestZeroInflatedModel_probit" and not SP_LT_116:
             pytest.xfail(
@@ -96,7 +108,12 @@ class TestZeroInflatedModel_logit(CheckGeneric):
         res2 = RandHIE.zero_inflated_poisson_logit
         cls.res2 = res2
 
+    def test_bse(self):
+        # tighter than CheckGeneric, needs the cross terms in the hessian
+        assert_allclose(self.res1.bse, self.res2.bse, rtol=1e-4)
 
+
+@pytest.mark.slow
 class TestZeroInflatedModel_probit(CheckGeneric):
     @classmethod
     def setup_class(cls):
@@ -137,6 +154,10 @@ class TestZeroInflatedModel_offset(CheckGeneric):
         cls.init_kwds = {"inflation": "logit"}
         res2 = RandHIE.zero_inflated_poisson_offset
         cls.res2 = res2
+
+    def test_bse(self):
+        # tighter than CheckGeneric, needs the cross terms in the hessian
+        assert_allclose(self.res1.bse, self.res2.bse, rtol=1e-4)
 
     @pytest.mark.thread_unsafe(reason="count models are not threadsafe")
     def test_exposure(self):
@@ -220,6 +241,10 @@ class TestZeroInflatedModelPandas(CheckGeneric):
         cls.init_kwds = {"inflation": "logit"}
         res2 = RandHIE.zero_inflated_poisson_logit
         cls.res2 = res2
+
+    def test_bse(self):
+        # tighter than CheckGeneric, needs the cross terms in the hessian
+        assert_allclose(self.res1.bse, self.res2.bse, rtol=1e-4)
 
     def test_names(self):
         param_names = [
@@ -400,16 +425,18 @@ class TestZeroInflatedGeneralizedPoisson(CheckGeneric):
         # Ser random_state here to improve reproducibility
         random_state = np.random.RandomState(1)
         seed = {"seed": random_state}
-        res_bh = model.fit(
-            start_params=start_params,
-            method="basinhopping",
-            niter=500,
-            stepsize=0.1,
-            niter_success=None,
-            disp=False,
-            interval=1,
-            **seed,
-        )
+        # converged is False for basinhopping, the parameters agree
+        with warns_or_none(ConvergenceWarning, match="Maximum Likelihood optim"):
+            res_bh = model.fit(
+                start_params=start_params,
+                method="basinhopping",
+                niter=500,
+                stepsize=0.1,
+                niter_success=None,
+                disp=False,
+                interval=1,
+                **seed,
+            )
 
         assert_allclose(res_bh.params, self.res2.params, atol=1e-4, rtol=1e-4)
         assert_allclose(res_bh.bse, self.res2.bse, atol=1e-3, rtol=0.6)
@@ -417,6 +444,7 @@ class TestZeroInflatedGeneralizedPoisson(CheckGeneric):
         # assert_(res_bh.mle_retvals['converged'] is True)
 
 
+@pytest.mark.slow
 class TestZeroInflatedGeneralizedPoisson_predict:
     @classmethod
     def setup_class(cls):
@@ -519,7 +547,11 @@ class TestZeroInflatedNegativeBinomialP(CheckGeneric):
 
         alpha = np.ones(len(self.res1.params))
         alpha[-2:] = 0
-        res_reg = model.fit_regularized(alpha=alpha * 0.01, disp=False, maxiter=500)
+        # the QC check of the SLSQP solution can fail, it depends on scipy
+        with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+            res_reg = model.fit_regularized(
+                alpha=alpha * 0.01, disp=False, maxiter=500
+            )
 
         assert_allclose(res_reg.params[2:], self.res1.params[2:], atol=1e-1, rtol=1e-1)
 
@@ -555,14 +587,16 @@ class TestZeroInflatedNegativeBinomialP(CheckGeneric):
         assert_(res_dog.mle_retvals["converged"] is True)
 
         rs = np.random.RandomState(328390219)
-        res_bh = model.fit(
-            start_params=start_params,
-            method="basinhopping",
-            maxiter=500,
-            niter_success=3,
-            disp=False,
-            seed=rs,
-        )
+        # converged is False when niter_success stops basinhopping early
+        with warns_or_none(ConvergenceWarning, match="Maximum Likelihood optim"):
+            res_bh = model.fit(
+                start_params=start_params,
+                method="basinhopping",
+                maxiter=500,
+                niter_success=3,
+                disp=False,
+                seed=rs,
+            )
 
         assert_allclose(res_bh.params, self.res2.params, atol=1e-4, rtol=3e-4)
         assert_allclose(res_bh.bse, self.res2.bse, atol=1e-3, rtol=1e-3)
@@ -757,9 +791,11 @@ class TestZeroInflatedNegativeBinomialP_predict2:
             ]
         )
         mod = sm.ZeroInflatedNegativeBinomialP(cls.endog, exog, exog_infl=exog, p=2)
-        res = mod.fit(
-            start_params=start_params, method="bfgs", maxiter=1000, disp=False
-        )
+        # the hessian at the bfgs solution is not invertible on some platforms
+        with warns_or_none(HessianInversionWarning, match="Inverting hessian failed"):
+            res = mod.fit(
+                start_params=start_params, method="bfgs", maxiter=1000, disp=False
+            )
         cls.res = res
 
     @pytest.mark.thread_unsafe(reason="count models are not threadsafe")
@@ -775,10 +811,60 @@ class TestZeroInflatedNegativeBinomialP_predict2:
         assert_allclose(mean1, mean2, atol=0.2)
 
 
+@pytest.mark.parametrize("infl_design", ["const", "one_x", "two_x", "exog"])
+@pytest.mark.parametrize("offset_exposure", [None, "offset", "exposure"])
+def test_zip_hessian_numdiff(offset_exposure, infl_design):
+    # cross derivatives between inflation and count parameters were dropped
+    # k_exog is 3, k_inflate is 1, 2, 3 and 3. "two_x" has a square cross
+    # block that is not symmetric. In "exog", exog_infl is exog and the block
+    # is symmetric, so it does not detect a missing transpose.
+    rng = np.random.default_rng(987125)
+    nobs = 1000
+    exog = sm.add_constant(rng.normal(size=(nobs, 2)))
+    if infl_design == "const":
+        exog_infl = None
+        z = np.ones((nobs, 1))
+    elif infl_design == "one_x":
+        exog_infl = sm.add_constant(rng.normal(size=nobs))
+        z = exog_infl
+    elif infl_design == "two_x":
+        exog_infl = sm.add_constant(rng.normal(size=(nobs, 2)))
+        z = exog_infl
+    else:
+        exog_infl = exog
+        z = exog
+    k_infl = z.shape[1]
+    kwds = {}
+    if offset_exposure == "offset":
+        kwds["offset"] = 0.2 * rng.normal(size=nobs)
+    elif offset_exposure == "exposure":
+        kwds["exposure"] = np.exp(0.2 * rng.normal(size=nobs))
+    mu = np.exp(exog @ [0.5, 0.2, -0.1])
+    prob_infl = 1 / (1 + np.exp(-z @ [-0.5, 0.3, -0.2][:k_infl]))
+    endog = rng.poisson(mu)
+    endog[rng.random(nobs) < prob_infl] = 0
+    model = sm.ZeroInflatedPoisson(endog, exog, exog_infl=exog_infl, **kwds)
+    assert model.k_inflate == k_infl
+    params = np.r_[[-0.4, 0.2, 0.3][:k_infl], [0.6, 0.1, -0.2]]
+    hess = model.hessian(params)
+    hess_num = approx_hess(params, model.loglike)
+    assert_allclose(hess, hess.T, rtol=1e-13)
+    assert_allclose(hess, hess_num, rtol=1e-5, atol=1e-5 * np.abs(hess_num).max())
+
+    score = model.score(params)
+    score_num = approx_fprime(params, model.loglike, centered=True)
+    assert_allclose(score, score_num, rtol=1e-6, atol=1e-6 * np.abs(score_num).max())
+
+    res = model.fit(method="newton", maxiter=100, disp=False)
+    hess_num = approx_hess(res.params, model.loglike)
+    bse_num = np.sqrt(np.diag(np.linalg.inv(-hess_num)))
+    assert_allclose(res.bse, bse_num, rtol=1e-5)
+
+
 class TestPandasOffset:
 
     def test_pd_offset_exposure(self):
-        endog = pd.DataFrame({"F": [0.0, 0.0, 0.0, 0.0, 1.0]})
+        endog = pd.DataFrame({"F": [0.0, 1.0, 0.0, 0.0, 1.0]})
         exog = pd.DataFrame(
             {"I": [1.0, 1.0, 1.0, 1.0, 1.0], "C": [0.0, 1.0, 0.0, 1.0, 0.0]}
         )
@@ -828,6 +914,7 @@ def _fit_zero_inflated_negative_binomial_for_summary():
     ).fit(start_params=sp, method="nm", xtol=1e-6, maxiter=5000, disp=False)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "fit_func",
     [
@@ -847,3 +934,35 @@ def test_summary_after_remove_data(fit_func):
     assert isinstance(res.summary(), Summary)
     res.remove_data()
     assert isinstance(res.summary(), Summary)
+
+
+@pytest.mark.parametrize(
+    "model_class",
+    [
+        sm.ZeroInflatedPoisson,
+        sm.ZeroInflatedNegativeBinomialP,
+        sm.ZeroInflatedGeneralizedPoisson,
+    ],
+)
+def test_predict_prob_exposure(model_class):
+    # exposure was logged twice, or raised with an array, in which="prob"
+    rng = np.random.default_rng(8842)
+    nobs = 300
+    exog = sm.add_constant(rng.normal(size=nobs))
+    exposure = rng.uniform(0.5, 2.0, size=nobs)
+    mu = exposure * np.exp(0.5 + 0.3 * exog[:, 1])
+    endog = rng.negative_binomial(2, 2 / (2 + mu)) * (rng.uniform(size=nobs) > 0.2)
+    y_values = np.arange(4)
+
+    mod_offset = model_class(endog, exog, offset=np.log(exposure))
+    # ZeroInflatedPoisson has no extra dispersion parameter
+    params = np.array([-1.0, 0.5, 0.3, 0.5])[: len(mod_offset.exog_names)]
+    expected = mod_offset.predict(params, which="prob", y_values=y_values)
+
+    mod_exposure = model_class(endog, exog, exposure=exposure)
+    pred = mod_exposure.predict(params, which="prob", y_values=y_values)
+    assert_allclose(pred, expected, rtol=1e-12)
+    pred = mod_exposure.predict(
+        params, exog=exog, exposure=exposure, which="prob", y_values=y_values
+    )
+    assert_allclose(pred, expected, rtol=1e-12)

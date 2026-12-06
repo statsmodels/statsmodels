@@ -2,18 +2,22 @@
 
 from statsmodels.compat.pandas import deprecate_kwarg
 
+from concurrent.futures import ProcessPoolExecutor
+import copy
 import itertools
-from multiprocessing import Pool
+import os
+from pathlib import Path
 
 import numpy as np
 from scipy.optimize import brute, differential_evolution, fmin
 from scipy.special import comb
+from scipy.stats import rankdata
 
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.multivariate.pca import PCA
 from statsmodels.nonparametric.kernel_density import KDEMultivariate
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, int_like, string_like
 
 from . import utils
 
@@ -104,6 +108,68 @@ def _curve_constrained(x, idx, sign, band, pca, ks_gaussian):
     return value
 
 
+_HDR_MAX_DEFAULT_JOBS = 8
+_CPUINFO = Path("/proc/cpuinfo")
+
+
+def _usable_cpu_count():
+    """Number of logical CPUs this process may run on (at least 1)."""
+    if hasattr(os, "process_cpu_count"):  # Python 3.13+
+        count = os.process_cpu_count()
+    elif hasattr(os, "sched_getaffinity"):
+        count = len(os.sched_getaffinity(0))
+    else:
+        count = os.cpu_count()
+    return max(count or 1, 1)
+
+
+def _physical_cpu_count():
+    """
+    Number of physical CPU cores, or None when it cannot be determined.
+
+    Uses psutil when it is installed, else the (physical id, core id) pairs
+    in /proc/cpuinfo on Linux.
+    """
+    try:
+        import psutil
+    except ImportError:
+        pass
+    else:
+        count = psutil.cpu_count(logical=False)
+        if count:
+            return count
+    try:
+        lines = _CPUINFO.read_text(encoding="ascii", errors="replace").splitlines()
+    except OSError:
+        return None
+    cores = set()
+    physical_id = core_id = None
+    for line in lines + [""]:
+        key, _, value = line.partition(":")
+        key = key.strip()
+        if key == "physical id":
+            physical_id = value.strip()
+        elif key == "core id":
+            core_id = value.strip()
+        elif not key:  # a blank line ends one processor's block
+            if core_id is not None:
+                cores.add((physical_id, core_id))
+            physical_id = core_id = None
+    return len(cores) or None
+
+
+def _default_hdr_jobs():
+    """
+    Default number of hdrboxplot worker processes.
+
+    The smaller of the number of physical CPU cores and 8, and never more
+    than the number of CPUs this process may use.
+    """
+    usable = _usable_cpu_count()
+    physical = _physical_cpu_count() or usable
+    return max(min(physical, usable, _HDR_MAX_DEFAULT_JOBS), 1)
+
+
 def _min_max_band(args):
     """
     Min and max values at `idx`
@@ -191,6 +257,7 @@ def hdrboxplot(
     rng=None,
     *,
     kernel_rng=None,
+    n_jobs=None,
 ):
     """
     High Density Region boxplot
@@ -206,8 +273,12 @@ def hdrboxplot(
     ncomp : int, optional
         Number of components to use.  If None, returns as many as the
         smaller of the number of rows or columns in data.
-    alpha : list of floats between 0 and 1, optional
-        Extra quantile values to compute. Default is None
+    alpha : sequence of float, optional
+        Extra quantile levels to compute, each between 0 and 1. The sequence
+        is not modified. Default is None.
+
+        .. versionchanged:: 0.16.0
+           A list is no longer modified and any sequence of float is accepted.
     threshold : float between 0 and 1, optional
         Percentile threshold value for outliers detection. High value means
         a lower sensitivity to outliers. Default is `0.95`.
@@ -256,7 +327,7 @@ def hdrboxplot(
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after January 2028, whichever comes sooner,
+            In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
     kernel_seed : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
@@ -264,6 +335,16 @@ def hdrboxplot(
 
            kernel_seed has been deprecated. In-line with SPEC-007, use
            kernel_rng for passing a random number generator or seed.
+    n_jobs : int, optional
+        Number of worker processes used to find the quantile band curves.
+        If None (default), the smaller of the number of physical CPU cores
+        and 8, and never more than the number of CPUs available to the
+        process. If 1, the curves are computed in the calling process and
+        no worker processes are started. The results do not depend on
+        `n_jobs`. If a worker process dies, ``hdrboxplot`` raises
+        ``concurrent.futures.process.BrokenProcessPool``.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -363,6 +444,12 @@ def hdrboxplot(
 
     .. plot:: plots/graphics_functional_hdrboxplot.py
     """
+    n_jobs = int_like(n_jobs, "n_jobs", optional=True, strict=True)
+    if n_jobs is None:
+        n_jobs = _default_hdr_jobs()
+    elif n_jobs < 1:
+        raise ValueError(f"n_jobs must be a positive integer or None, got {n_jobs}.")
+
     fig, ax = utils.create_mpl_ax(ax)
 
     rng = check_random_state(rng)
@@ -395,6 +482,7 @@ def hdrboxplot(
     if alpha is None:
         alpha = [threshold, 0.9, 0.5]
     else:
+        alpha = list(alpha)
         alpha.extend([threshold, 0.9, 0.5])
         alpha = list(set(alpha))
     alpha.sort(reverse=True)
@@ -458,20 +546,34 @@ def hdrboxplot(
             max_pdf = 1e6
         band = [min_pdf, max_pdf]
 
-        pool = Pool()
-        data = zip(
-            range(dim),
-            itertools.repeat((band, pca, bounds, ks_gaussian, use_brute, rng)),
-        )
-        band_quantiles = pool.map(_min_max_band, data)
-        pool.terminate()
-        pool.close()
+        shared = (band, pca, bounds, ks_gaussian, use_brute, rng)
+        if n_jobs == 1:
+            # Each task gets its own copy of the shared arguments, as each
+            # task in a pool does, so the results do not depend on n_jobs.
+            band_quantiles = [
+                _min_max_band((idx, copy.deepcopy(shared))) for idx in range(dim)
+            ]
+        else:
+            # chunksize=1: tasks in one chunk would share one unpickled copy
+            # of rng, which would make the results depend on n_jobs.
+            # ProcessPoolExecutor rather than multiprocessing.Pool: if a
+            # worker dies (killed, or failing to import in a fresh
+            # interpreter), the executor raises BrokenProcessPool, while
+            # Pool replaces the worker, loses its task and waits forever.
+            with ProcessPoolExecutor(max_workers=min(n_jobs, dim)) as executor:
+                band_quantiles = list(
+                    executor.map(
+                        _min_max_band,
+                        zip(range(dim), itertools.repeat(shared)),
+                        chunksize=1,
+                    )
+                )
 
         band_quantiles = list(zip(*band_quantiles, strict=True))
 
         return band_quantiles
 
-    extra_alpha = [i for i in alpha if 0.5 != i and 0.9 != i and threshold != i]
+    extra_alpha = [i for i in alpha if i not in (0.5, 0.9, threshold)]
     if len(extra_alpha) > 0:
         extra_quantiles = []
         for x in extra_alpha:
@@ -881,7 +983,7 @@ def banddepth(data, method="MBD"):
 
     Parameters
     ----------
-    data : ndarray
+    data : array_like
         The vectors of functions to create a functional boxplot from.
         The first axis is the function index, the second axis the one along
         which the function is defined.  So ``data[0, :]`` is the first
@@ -907,9 +1009,28 @@ def banddepth(data, method="MBD"):
     of ties.
 
     The method 'MBD' is similar to 'BD2', but checks the fraction of the curve
-    falling within the bands.  It therefore generates very few ties.
+    falling within the bands.  It therefore generates very few ties.  As in
+    'BD2', a value equal to a value of a bounding curve counts as inside the
+    band, so tied values do not make the depth depend on the order of the
+    curves.
 
-    The algorithm uses the efficient implementation proposed in [3]_.
+    .. versionchanged:: 0.16.0
+
+       For 'MBD', tied values used to be assigned arbitrary ranks, so the
+       depths of data with tied values can differ from those of earlier
+       versions.
+
+    The method 'MBD' uses the rank-based implementation proposed in [3]_. The
+    ranks at each point are not sufficient for 'BD2', since the same two curves
+    have to bound the curve at all points. The method 'BD2' therefore compares
+    each curve with all other curves at all sampled points. A value equal to a
+    value of a bounding curve counts as inside the band, so that a curve is
+    inside every band that has a curve equal to it as a boundary.
+
+    Both methods only use the values at the sampled points. The curves are not
+    interpolated, and curves that cross between two sampled points do not
+    change the depth. 'BD2' is slower than 'MBD', and its cost increases with
+    the number of points at which a curve is equal to other curves.
 
     References
     ----------
@@ -923,21 +1044,68 @@ def banddepth(data, method="MBD"):
            million curves be ranked?", Journal for the Rapid Dissemination
            of Statistics Research, vol. 1, pp. 68-74, 2012.
     """
+    data = array_like(data, "data", dtype=np.double, ndim=2)
     n, p = data.shape
-    rv = np.argsort(data, axis=0)
-    rmat = np.argsort(rv, axis=0) + 1
+
+    def _row_keys(patterns):
+        # Pack boolean rows into bytes and view each row as a single item
+        packed = np.packbits(patterns, axis=1, bitorder="little")
+        return np.ascontiguousarray(packed).view(f"V{packed.shape[1]}").ravel()
 
     # band depth
     def _fbd2():
-        down = np.min(rmat, axis=1) - 1
-        up = n - np.max(rmat, axis=1)
-        return (up * down + n - 1) / comb(n, 2)
+        depth = np.empty(n)
+        for i, curve in enumerate(data):
+            above = data > curve
+            below = data < curve
+            neither = ~(above | below)
+            equal = neither.all(axis=1)
+            strict = ~neither.any(axis=1)
+            tied = ~(equal | strict)
+
+            # Any band with an endpoint identical to the target contains it.
+            n_equal = int(equal.sum())
+            total = n_equal * (n - n_equal) + n_equal * (n_equal - 1) // 2
+
+            # Curves strictly above or below the target at every point enclose
+            # it only in pairs with complementary comparison patterns.
+            keys = _row_keys(np.concatenate([above[strict], below[strict]]))
+            found, inverse = np.unique(keys, return_inverse=True)
+            counts = np.bincount(inverse[: strict.sum()], minlength=len(found))
+            # Each pair is counted from both of its curves.
+            total += int(counts[inverse[strict.sum() :]].sum()) // 2
+
+            # Curves equal to the target at some, but not all, points enclose
+            # it in a pair unless both are strictly on the same side of it at
+            # some point.
+            if tied.any():
+                sides = np.hstack([above, below])
+                _, first, weight = np.unique(
+                    _row_keys(sides[tied]), return_index=True, return_counts=True
+                )
+                patterns = sides[tied][first].astype(np.float32)
+                strict_sides = sides[strict].astype(np.float32)
+                step = max(1, 2**22 // max(len(strict_sides), len(patterns)))
+                tied_pairs = 0
+                for start in range(0, len(patterns), step):
+                    block = patterns[start : start + step]
+                    count = weight[start : start + step]
+                    disjoint = (block @ strict_sides.T) == 0
+                    total += int(count @ disjoint.sum(axis=1))
+                    disjoint = (block @ patterns.T) == 0
+                    tied_pairs += int(count @ (disjoint @ weight))
+                # Each pair is counted from both of its curves.
+                total += tied_pairs // 2
+            depth[i] = total
+        return depth / comb(n, 2)
 
     # modified band depth
     def _fmbd():
-        down = rmat - 1
-        up = n - rmat
-        return ((np.sum(up * down, axis=1) / p) + n - 1) / comb(n, 2)
+        down = rankdata(data, method="min", axis=0) - 1
+        up = n - rankdata(data, method="max", axis=0)
+        # Exclude only pairs lying strictly on the same side of the curve.
+        outside = comb(down, 2) + comb(up, 2)
+        return 1 - np.sum(outside, axis=1) / (p * comb(n, 2))
 
     method = string_like(method, "method", options=("MBD", "BD2"), lower=False)
     if method == "BD2":

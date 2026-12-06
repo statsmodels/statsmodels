@@ -15,7 +15,7 @@ from scipy import optimize, stats
 from statsmodels.stats._inference_tools import _mover_confint
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.stats.weightstats import _zstat_generic2
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 # shorthand
 norm = stats.norm
@@ -145,6 +145,22 @@ def test_poisson(
     confint_poisson
     """
 
+    # Lists and tuples are converted. Scalars, arrays and pandas objects are
+    # used as they are, so that the results have the types of the arguments.
+    count, nobs, value = (
+        np.asarray(x) if isinstance(x, (list, tuple)) else x
+        for x in (count, nobs, value)
+    )
+    # a negative count or exposure or a zero exposure used to flow through
+    # the arithmetic silently (nan statistics, nonsense rates) or crash with
+    # a bare ZeroDivisionError
+    if np.any(np.asarray(count) < 0):
+        raise ValueError("count must be non-negative")
+    if np.any(np.asarray(nobs) <= 0):
+        raise ValueError("nobs must be positive")
+    if np.any(np.asarray(value) < 0):
+        raise ValueError("value must be non-negative")
+
     n = nobs  # short hand
     rate = count / n
 
@@ -253,7 +269,7 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     method : str, optional
         Method to use for confidence interval.
         This is required, there is currently no default method.
-    alpha : float in (0, 1), optional
+    alpha : float or array_like in (0, 1), optional
         Significance level, nominal coverage of the confidence interval is
         1 - alpha.
     alternative : {"two-sided", "larger", "smaller"}, optional
@@ -296,6 +312,11 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     sqrt-v is a corrected square root method attributed to vandenbrouke, which
     might also be deleted.
 
+    .. versionchanged:: 0.16.0
+       Array-like inputs are converted to ndarrays for `count`, `exposure`, and
+       `alpha`. Scalar inputs retain scalar results; pandas inputs no longer
+       preserve Series indexes or alignment.
+
     Todo:
 
     - missing dispersion,
@@ -322,6 +343,19 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        https://doi.org/10.1080/03610920802255856.
 
     """
+    count = array_like(count, "count", dtype=None, mindim=0)
+    exposure = array_like(exposure, "exposure", dtype=None, mindim=0)
+    alpha = array_like(alpha, "alpha", dtype=None, mindim=0)
+    count = count.item() if count.ndim == 0 else count
+    exposure = exposure.item() if exposure.ndim == 0 else exposure
+    alpha = alpha.item() if alpha.ndim == 0 else alpha
+    if np.any(np.asarray(count) < 0):
+        raise ValueError("count must be non-negative")
+    if np.any(np.asarray(exposure) <= 0):
+        raise ValueError("exposure must be positive")
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
     n = exposure  # short hand
     rate = count / exposure
 
@@ -459,7 +493,7 @@ def tolerance_int_poisson(
         Observed count, number of events.
     exposure : array_like
         Currently this is total exposure time of the count variable.
-    prob : float in (0, 1), optional
+    prob : float or array_like in (0, 1), optional
         Probability of poisson interval, often called "content".
         With known parameters, each tail would have at most probability
         ``1 - prob / 2`` in the two-sided interval.
@@ -469,7 +503,7 @@ def tolerance_int_poisson(
         Method to used for confidence interval of the estimate of the
         poisson rate, used in `confint_poisson`.
         This is required, there is currently no default method.
-    alpha : float in (0, 1), optional
+    alpha : float or array_like in (0, 1), optional
         Significance level for the confidence interval of the estimate of the
         Poisson rate. Nominal coverage of the confidence interval is
         1 - alpha.
@@ -503,6 +537,15 @@ def tolerance_int_poisson(
        Poisson and Binomial Variables.” Journal of Quality Technology 13 (2):
        100-110. https://doi.org/10.1080/00224065.1981.11980998.
     """
+    if np.any(np.asarray(count) < 0):
+        raise ValueError("count must be non-negative")
+    if np.any(np.asarray(exposure) <= 0):
+        raise ValueError("exposure must be positive")
+    if not np.all(np.greater(prob, 0) & np.less(prob, 1)):
+        raise ValueError(f"prob must be in the range (0, 1), got {prob}")
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
     alternative = string_like(
         alternative, "alternative", options=("two-sided", "larger", "smaller"),
         lower=False,
@@ -551,7 +594,7 @@ def confint_quantile_poisson(
         Observed count, number of events.
     exposure : array_like
         Currently this is total exposure time of the count variable.
-    prob : float in (0, 1)
+    prob : float or array_like in (0, 1)
         Probability for the quantile, e.g., 0.95 to get the upper 95% quantile.
         With known mean mu, the quantile would be poisson.ppf(prob, mu).
     exposure_new : float, optional
@@ -560,7 +603,7 @@ def confint_quantile_poisson(
         Method to used for confidence interval of the estimate of the
         poisson rate, used in `confint_poisson`.
         This is required, there is currently no default method.
-    alpha : float in (0, 1), optional
+    alpha : float or array_like in (0, 1), optional
         Significance level for the confidence interval of the estimate of the
         Poisson rate. Nominal coverage of the confidence interval is
         1 - alpha.
@@ -586,6 +629,15 @@ def confint_quantile_poisson(
     Hahn, Gerald J, and William Q Meeker. 2010. Statistical Intervals: A Guide
     for Practitioners.
     """
+    if np.any(np.asarray(count) < 0):
+        raise ValueError("count must be non-negative")
+    if np.any(np.asarray(exposure) <= 0):
+        raise ValueError("exposure must be positive")
+    if not np.all(np.greater(prob, 0) & np.less(prob, 1)):
+        raise ValueError(f"prob must be in the range (0, 1), got {prob}")
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
     alternative = string_like(
         alternative, "alternative", options=("two-sided", "larger", "smaller"),
         lower=False,
@@ -640,6 +692,23 @@ def _invert_test_confint(
     tuple
         Lower and upper confidence limits.
     """
+
+    count = array_like(count, "count", dtype=np.double)
+    nobs = array_like(nobs, "nobs", dtype=np.double)
+    if count.size != 1 or nobs.size != 1:
+        raise ValueError(
+            "the numerical inversion is not vectorized, count and nobs must "
+            f"each have a single element, got sizes {count.size} and "
+            f"{nobs.size}"
+        )
+    count = count.item()
+    nobs = nobs.item()
+
+    if count == 0:
+        # The two-sided mid-p value is exp(-nobs * rate), which is 1 at rate 0.
+        # There is no lower root, the lower limit is 0, and the upper limit
+        # solves exp(-nobs * rate) = alpha.
+        return np.float64(0), np.float64(-np.log(alpha) / nobs)
 
     def func(r):
         v = (test_poisson(count, nobs, value=r, method=method)[1] - alpha) ** 2
@@ -799,6 +868,14 @@ class PoissonTest2indepResult(LimitedIterationMixin[float]):
     rates_cmle: tuple | None
 
 
+def _check_counts_exposures_2indep(y1, n1, y2, n2):
+    # counts and exposures of two independent samples
+    if np.any(y1 < 0) or np.any(y2 < 0):
+        raise ValueError("count1 and count2 must be non-negative")
+    if np.any(n1 <= 0) or np.any(n2 <= 0):
+        raise ValueError("exposure1 and exposure2 must be positive")
+
+
 def test_poisson_2indep(
     count1,
     exposure1,
@@ -894,6 +971,11 @@ def test_poisson_2indep(
         The two main attributes are test statistic `statistic` and p-value
         `pvalue`. See :class:`PoissonTest2indepResult` for the full list.
 
+    Raises
+    ------
+    ValueError
+        If a count is negative or an exposure is not positive.
+
     See Also
     --------
     tost_poisson_2indep
@@ -947,6 +1029,7 @@ def test_poisson_2indep(
         np.asarray(count2),
         np.asarray(exposure2),
     )
+    _check_counts_exposures_2indep(y1, n1, y2, n2)
     d = n2 / n1
     rate1, rate2 = y1 / n1, y2 / n2
     rates_cmle = None
@@ -1209,6 +1292,11 @@ def etest_poisson_2indep(
     pvalue : float
         P-value of the e-test.
 
+    Raises
+    ------
+    ValueError
+        If a count is negative or an exposure is not positive.
+
     References
     ----------
     Gu, Ng, Tang, Schucany 2008: Testing the Ratio of Two Poisson Rates,
@@ -1228,7 +1316,7 @@ def etest_poisson_2indep(
             "l": "larger",
             "s": "smaller",
         },
-        removed_after="0.16",
+        removed_after="0.17",
     )
     y1, n1, y2, n2 = (
         np.asarray(count1),
@@ -1236,6 +1324,7 @@ def etest_poisson_2indep(
         np.asarray(count2),
         np.asarray(exposure2),
     )
+    _check_counts_exposures_2indep(y1, n1, y2, n2)
     d = n2 / n1
 
     eps = 1e-20  # avoid zero division in stat_func
@@ -1314,9 +1403,7 @@ def etest_poisson_2indep(
         threshold = max(threshold, 100)  # keep at least 100
         y_grid = np.arange(threshold + 1)
     else:
-        y_grid = np.asarray(y_grid)
-        if y_grid.ndim != 1:
-            raise ValueError("y_grid needs to be None or 1-dimensional array")
+        y_grid = array_like(y_grid, "y_grid", dtype=None, mindim=0, shape=(None,))
     pdf1 = stats.poisson.pmf(y_grid, mean1)
     pdf2 = stats.poisson.pmf(y_grid, mean2)
 
@@ -1409,7 +1496,7 @@ def tost_poisson_2indep(
         Number of events in second sample.
     exposure2 : float
         Total exposure (time * subjects) in second sample.
-    low, upp : float
+    low, upp : float or array_like
         Equivalence margin for the ratio or difference of Poisson rates.
     method : str, optional
         TOST uses ``test_poisson_2indep`` and has the same methods.
@@ -1460,6 +1547,10 @@ def tost_poisson_2indep(
     test_poisson_2indep
     confint_poisson_2indep
     """
+    if not np.all(np.less_equal(low, upp)):
+        raise ValueError(
+            f"the equivalence interval must satisfy low <= upp, got low={low}, upp={upp}"
+        )
 
     tt1 = test_poisson_2indep(
         count1,
@@ -1571,7 +1662,7 @@ def nonequivalence_poisson_2indep(
         Number of events in second sample.
     exposure2 : float
         Total exposure (time * subjects) in second sample.
-    low, upp : float
+    low, upp : float or array_like
         Equivalence margin for the ratio or difference of Poisson rates.
     method : str, optional
         TOST uses ``test_poisson_2indep`` and has the same methods.
@@ -1613,6 +1704,10 @@ def nonequivalence_poisson_2indep(
        Econometrics 7 (2): 21. https://doi.org/10.3390/econometrics7020021.
 
     """
+    if not np.all(np.less_equal(low, upp)):
+        raise ValueError(
+            f"the equivalence interval must satisfy low <= upp, got low={low}, upp={upp}"
+        )
     tt1 = test_poisson_2indep(
         count1,
         exposure1,
@@ -1681,14 +1776,20 @@ def confint_poisson_2indep(
 
         - 'wald': NOT YET, method W1A, wald test, variance based on observed
           rates
-        - 'waldcc' :
+        - 'waldcc' : like 'wald-log' with 0.5 added to both counts
         - 'score': method W2A, score test, variance based on estimate under
           the Null hypothesis
         - 'wald-log': W3A, uses log-ratio, variance based on observed rates
         - 'score-log': W4A, uses log-ratio, variance based on estimate under
           the Null hypothesis
         - 'sqrt': W5A, based on variance stabilizing square root transformation
-        - 'sqrtcc' :
+        - 'sqrtcc' : Fieller interval for the square root of the ratio of the
+          expected counts, based on the square roots of the counts plus 0.5
+          [1]_. The upper limit is infinite if ``count2 + 0.5`` is not larger
+          than ``crit**2 / 4``, where ``crit`` is the critical value of the
+          standard normal distribution (this is ``count2 = 0`` at the default
+          ``alpha``). Likewise the lower limit is 0 if ``count1 + 0.5`` is not
+          larger than ``crit**2 / 4``.
         - 'exact-cond': NOT YET, exact conditional test based on binomial
           distribution
           This uses ``binom_test`` which is minlike in the two-sided case.
@@ -1719,6 +1820,17 @@ def confint_poisson_2indep(
     -------
     tuple (low, upp)
         Confidence limits.
+
+    Raises
+    ------
+    ValueError
+        If a count is negative or an exposure is not positive.
+
+    References
+    ----------
+    .. [1] Price, Robert M., and Douglas G. Bonett. 2000. "Estimating the
+       Ratio of Two Poisson Rates." Computational Statistics & Data Analysis
+       34 (3): 345-356. https://doi.org/10.1016/S0167-9473(99)00100-0.
     """
 
     # shortcut names
@@ -1728,6 +1840,7 @@ def confint_poisson_2indep(
         np.asarray(count2),
         np.asarray(exposure2),
     )
+    _check_counts_exposures_2indep(y1, n1, y2, n2)
     rate1, rate2 = y1 / n1, y2 / n2
     alpha = alpha / 2  # two-sided only
 
@@ -1777,15 +1890,28 @@ def confint_poisson_2indep(
 
         elif method == "sqrtcc":
             # coded based on Price, Bonett 2000 equ (2.4)
+            # Fieller interval for sqrt(mu1 / mu2) of the expected counts,
+            # the bounds are then rescaled from counts to rates by n2 / n1
+            # With a = sqrt(y1 + 0.5), b = sqrt(y2 + 0.5) and th = sqrt(mu1 / mu2),
+            # the interval is the set of th >= 0 with
+            # (a - th * b)**2 <= crit**2 / 4 * (1 + th**2), a quadratic in th
+            # with leading coefficient denom = b**2 - crit**2 / 4.
             crit = stats.norm.isf(alpha)
-            center = np.sqrt((count1 + 0.5) * (count2 + 0.5))
-            std = 0.5 * np.sqrt(count1 + 0.5 + count2 + 0.5 - 0.25 * crit)
-            denom = count2 + 0.5 - 0.25 * crit**2
+            c1, c2 = y1 + 0.5, y2 + 0.5
+            center = np.sqrt(c1 * c2)
+            # the radicand is negative only if both counts are 0 and alpha is small
+            std = 0.5 * np.sqrt(np.maximum(c1 + c2 - 0.25 * crit**2, 0))
+            denom = c2 - 0.25 * crit**2
 
-            low_sqrt = (center - crit * std) / denom
-            upp_sqrt = (center + crit * std) / denom
+            # (center - crit * std) / denom, without the division by denom. It
+            # is negative if c1 < crit**2 / 4, and th is not negative.
+            low_sqrt = np.maximum((c1 - 0.25 * crit**2) / (center + crit * std), 0)
+            # If denom <= 0 the set is unbounded above.
+            with np.errstate(divide="ignore", invalid="ignore"):
+                upp_sqrt = (center + crit * std) / denom
+            upp_sqrt = np.where(denom > 0, upp_sqrt, np.inf)[()]
 
-            ci = (low_sqrt**2, upp_sqrt**2)
+            ci = (low_sqrt**2 * n2 / n1, upp_sqrt**2 * n2 / n1)
 
         elif method == "mover":
             method_p = method_mover
@@ -1925,13 +2051,39 @@ class PowerRatioResult(PowerResult):
     std_null: float
 
 
+def _check_null_ratio(value):
+    """
+    Check the rate ratio under the null of the power functions for ratios
+
+    Parameters
+    ----------
+    value : float or array_like
+        Rate ratio, rate1 / rate2, under the null hypothesis.
+
+    Returns
+    -------
+    ndarray
+        The rate ratio as an array of float.
+
+    Raises
+    ------
+    ValueError
+        If any element of ``value`` is not positive and finite. The power is
+        based on the log of the rate ratio.
+    """
+    value_arr = np.asarray(value, dtype=float)
+    if not np.all((value_arr > 0) & np.isfinite(value_arr)):
+        raise ValueError(f"value must be positive and finite, got {value}")
+    return value_arr
+
+
 def power_poisson_ratio_2indep(
     rate1,
     rate2,
     nobs1,
     nobs_ratio=1,
     exposure=1,
-    value=0,
+    value=1,
     alpha=0.05,
     dispersion=1,
     alternative="smaller",
@@ -1952,19 +2104,28 @@ def power_poisson_ratio_2indep(
     rate2 : float
         Poisson rate for the second sample, reference group, under the
         alternative hypothesis.
-    nobs1 : float or int
+    nobs1 : float or array_like
         Number of observations in sample 1.
     nobs_ratio : float, optional
         Sample size ratio, nobs2 = nobs_ratio * nobs1.
     exposure : float, optional
         Exposure for each observation. Total exposure is nobs1 * exposure
         and nobs2 * exposure.
-    value : float, optional
-        Rate ratio, rate1 / rate2, under the null hypothesis.
-    alpha : float in interval (0,1), optional
+    value : float or array_like, optional
+        Rate ratio, rate1 / rate2, under the null hypothesis. The default of
+        1 is the null hypothesis that both rates are equal. The value must be
+        positive and finite because the test is based on the log of the rate
+        ratio.
+
+        .. versionchanged:: 0.16.0
+
+            The default was changed from 0 to 1. A rate ratio of 0 made
+            the power 0, 1 or nan with a divide by zero warning. Values that
+            are not positive and finite now raise a ``ValueError``.
+    alpha : float or array_like in interval (0,1), optional
         Significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
-    dispersion : float, optional
+    dispersion : float or array_like, optional
         Dispersion coefficient for quasi-Poisson. Dispersion different from
         one can capture over or under dispersion relative to Poisson
         distribution.
@@ -1989,6 +2150,13 @@ def power_poisson_ratio_2indep(
         the scalar power in numeric comparisons (e.g., ``assert_allclose``),
         while also exposing `std_null`, `std_alt` and other attributes.
 
+    Raises
+    ------
+    ValueError
+        If ``nobs1`` is not positive, ``value`` is not positive and finite,
+        ``alpha`` is not in the interval (0, 1), or ``dispersion`` is
+        negative.
+
     References
     ----------
     .. [1] Zhu, Haiyuan. 2017. “Sample Size Calculation for Comparing Two
@@ -2000,6 +2168,15 @@ def power_poisson_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    if np.any(np.asarray(nobs1) <= 0):
+        raise ValueError("nobs1 must be positive")
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if not np.all(np.greater_equal(dispersion, 0)):
+        raise ValueError(
+            f"dispersion must be non-negative, got {dispersion}"
+        )
+    value = _check_null_ratio(value)
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 
@@ -2096,6 +2273,36 @@ class PowerEquivalenceResult(PowerResult):
     std_null_upp: float
 
 
+def _check_nobs_ratio(nobs_ratio):
+    """
+    Convert nobs_ratio to float or ndarray and check that it is valid
+
+    Parameters
+    ----------
+    nobs_ratio : float or array_like
+        Sample size ratio, nobs2 = nobs_ratio * nobs1.
+
+    Returns
+    -------
+    float or ndarray
+        The sample size ratio, a float if the input is a scalar.
+
+    Raises
+    ------
+    ValueError
+        If any element of nobs_ratio is not positive and finite, or if
+        nobs_ratio cannot be converted to float.
+    """
+    nobs_ratio = array_like(nobs_ratio, "nobs_ratio", dtype=np.double, mindim=0)
+    if not np.all(np.isfinite(nobs_ratio) & (nobs_ratio > 0)):
+        raise ValueError(
+            f"nobs_ratio must be positive and finite, got {nobs_ratio}"
+        )
+    if nobs_ratio.ndim == 0:
+        return float(nobs_ratio)
+    return nobs_ratio
+
+
 def power_equivalence_poisson_2indep(
     rate1,
     rate2,
@@ -2120,21 +2327,27 @@ def power_equivalence_poisson_2indep(
     rate2 : float
         Poisson rate for the second sample, reference group, under the
         alternative hypothesis.
-    nobs1 : float or int
+    nobs1 : float or array_like
         Number of observations in sample 1.
-    low : float
+    low : float or array_like
         Lower equivalence margin for the rate ratio, rate1 / rate2.
-    upp : float
+    upp : float or array_like
         Upper equivalence margin for the rate ratio, rate1 / rate2.
-    nobs_ratio : float, optional
-        Sample size ratio, nobs2 = nobs_ratio * nobs1.
+    nobs_ratio : float or array_like, optional
+        Sample size ratio, nobs2 = nobs_ratio * nobs1. All values must be
+        positive and finite.
+
+        .. versionchanged:: 0.16.0
+
+            A nobs_ratio that is not positive and finite raises a
+            ``ValueError``. Previously it returned nan or an arbitrary power.
     exposure : float, optional
         Exposure for each observation. Total exposure is nobs1 * exposure
         and nobs2 * exposure.
-    alpha : float in interval (0,1), optional
+    alpha : float or array_like in interval (0,1), optional
         Significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
-    dispersion : float, optional
+    dispersion : float or array_like, optional
         Dispersion coefficient for quasi-Poisson. Dispersion different from
         one can capture over or under dispersion relative to Poisson
         distribution.
@@ -2157,6 +2370,15 @@ def power_equivalence_poisson_2indep(
         ``assert_allclose``), while also exposing `std_null_low`,
         `std_null_upp`, `std_alt` and other attributes.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+        The power is changed if ``nobs_ratio`` is not equal to 1. The variances
+        of the test statistic used the wrong sample size and, for
+        ``method_var="score"``, the wrong sample size ratio. Results for
+        ``nobs_ratio=1`` are unchanged.
+
     References
     ----------
     .. [1] Zhu, Haiyuan. 2017. “Sample Size Calculation for Comparing Two
@@ -2168,6 +2390,18 @@ def power_equivalence_poisson_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    if np.any(np.asarray(nobs1) <= 0):
+        raise ValueError("nobs1 must be positive")
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if not np.all(np.greater_equal(dispersion, 0)):
+        raise ValueError(f"dispersion must be non-negative, got {dispersion}")
+    if not np.all(np.less_equal(low, upp)):
+        raise ValueError(
+            f"the equivalence interval must satisfy low <= upp, "
+            f"got low={low}, upp={upp}"
+        )
+    nobs_ratio = _check_nobs_ratio(nobs_ratio)
     rate1, rate2, nobs1 = np.asarray(rate1), np.asarray(rate2), np.asarray(nobs1)
 
     nobs2 = nobs_ratio * nobs1
@@ -2179,9 +2413,9 @@ def power_equivalence_poisson_2indep(
     if method_var == "alt":
         v0_low = v0_upp = v1
     else:  # method_var == "score"
-        v0_low = dispersion / exposure * (1 + low * nobs_ratio) ** 2
+        v0_low = dispersion / exposure * (low + nobs_ratio) ** 2
         v0_low /= low * nobs_ratio * (rate1 + (nobs_ratio * rate2))
-        v0_upp = dispersion / exposure * (1 + upp * nobs_ratio) ** 2
+        v0_upp = dispersion / exposure * (upp + nobs_ratio) ** 2
         v0_upp /= upp * nobs_ratio * (rate1 + (nobs_ratio * rate2))
 
     es_low = np.log(rate1 / rate2) - np.log(low)
@@ -2193,7 +2427,7 @@ def power_equivalence_poisson_2indep(
     pow_ = _power_equivalence_het(
         es_low,
         es_upp,
-        nobs2,
+        nobs1,
         alpha=alpha,
         std_null_low=std_null_low,
         std_null_upp=std_null_upp,
@@ -2314,7 +2548,9 @@ def _power_equivalence_het(
     # Here we compute the complement of the two tail probabilities
     p1 = norm.sf((np.sqrt(nobs) * es_low - crit * s0_low) / s1)
     p2 = norm.cdf((np.sqrt(nobs) * es_upp + crit * s0_upp) / s1)
-    pow_ = 1 - (p1 + p2)
+    # the two tail probabilities add up to more than one if the margins are
+    # too narrow for the sample size, and the power is zero then
+    pow_ = np.maximum(1 - (p1 + p2), 0)
     return pow_, p1, p2
 
 
@@ -2406,11 +2642,11 @@ def power_poisson_diff_2indep(
     rate2 : float
         Poisson rate for the second sample, reference group, under the
         alternative hypothesis.
-    nobs1 : float or int
+    nobs1 : float or array_like
         Number of observations in sample 1.
     nobs_ratio : float, optional
         Sample size ratio, nobs2 = nobs_ratio * nobs1.
-    alpha : float in interval (0,1), optional
+    alpha : float or array_like in interval (0,1), optional
         Significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
     value : float, optional
@@ -2446,6 +2682,10 @@ def power_poisson_diff_2indep(
     .. [2] PASS manual chapter 436
 
     """
+    if np.any(np.asarray(nobs1) <= 0):
+        raise ValueError("nobs1 must be positive")
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 
@@ -2606,19 +2846,27 @@ def power_negbin_ratio_2indep(
     rate2 : float
         Poisson rate for the second sample, reference group, under the
         alternative hypothesis.
-    nobs1 : float or int
+    nobs1 : float or array_like
         Number of observations in sample 1.
     nobs_ratio : float, optional
         Sample size ratio, nobs2 = nobs_ratio * nobs1.
     exposure : float, optional
         Exposure for each observation. Total exposure is nobs1 * exposure
         and nobs2 * exposure.
-    value : float, optional
-        Rate ratio, rate1 / rate2, under the null hypothesis.
-    alpha : float in interval (0,1), optional
+    value : float or array_like, optional
+        Rate ratio, rate1 / rate2, under the null hypothesis. The value must
+        be positive and finite because the test is based on the log of the
+        rate ratio.
+
+        .. versionchanged:: 0.16.0
+
+            Values that are not positive and finite now raise a
+            ``ValueError``. A rate ratio of 0 previously gave a divide by zero
+            warning and a power of 1 or ``nan``.
+    alpha : float or array_like in interval (0,1), optional
         Significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
-    dispersion : float >= 0., optional
+    dispersion : float or array_like >= 0., optional
         Dispersion parameter for Negative Binomial distribution.
         The Poisson limiting case corresponds to ``dispersion=0``.
     alternative : {'two-sided', 'larger', 'smaller'}, optional
@@ -2645,6 +2893,13 @@ def power_negbin_ratio_2indep(
         ``assert_allclose``), while also exposing `std_null`, `std_alt`
         and other attributes.
 
+    Raises
+    ------
+    ValueError
+        If ``nobs1`` is not positive, ``value`` is not positive and finite,
+        ``alpha`` is not in the interval (0, 1), or ``dispersion`` is
+        negative.
+
     References
     ----------
     .. [1] Zhu, Haiyuan. 2017. “Sample Size Calculation for Comparing Two
@@ -2656,6 +2911,15 @@ def power_negbin_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    if np.any(np.asarray(nobs1) <= 0):
+        raise ValueError("nobs1 must be positive")
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if not np.all(np.greater_equal(dispersion, 0)):
+        raise ValueError(
+            f"dispersion must be non-negative, got {dispersion}"
+        )
+    value = _check_null_ratio(value)
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
 
@@ -2671,7 +2935,7 @@ def power_negbin_ratio_2indep(
     if method_var == "alt":
         v0 = v1
     elif method_var == "ftotal":
-        v0 = (1 + value * nobs_ratio) ** 2 / (
+        v0 = (value + nobs_ratio) ** 2 / (
             exposure * nobs_ratio * value * (rate1 + nobs_ratio * rate2)
         )
         v0 += (1 + nobs_ratio) / nobs_ratio * dispersion
@@ -2737,21 +3001,28 @@ def power_equivalence_neginb_2indep(
     rate2 : float
         Poisson rate for the second sample, reference group, under the
         alternative hypothesis.
-    nobs1 : float or int
+    nobs1 : float or array_like
         Number of observations in sample 1.
-    low : float
+    low : float or array_like
         Lower equivalence margin for the rate ratio, rate1 / rate2.
-    upp : float
+    upp : float or array_like
         Upper equivalence margin for the rate ratio, rate1 / rate2.
-    nobs_ratio : float, optional
-        Sample size ratio, nobs2 = nobs_ratio * nobs1.
+    nobs_ratio : float or array_like, optional
+        Sample size ratio, nobs2 = nobs_ratio * nobs1. All values must be
+        positive and finite.
+
+        .. versionchanged:: 0.16.0
+
+            A nobs_ratio that is not positive and finite raises a
+            ``ValueError``. Previously it returned nan or raised a
+            ``ZeroDivisionError``.
     exposure : float, optional
         Exposure for each observation. Total exposure is nobs1 * exposure
         and nobs2 * exposure.
-    alpha : float in interval (0,1), optional
+    alpha : float or array_like in interval (0,1), optional
         Significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
-    dispersion : float >= 0., optional
+    dispersion : float or array_like >= 0., optional
         Dispersion parameter for Negative Binomial distribution.
         The Poisson limiting case corresponds to ``dispersion=0``.
     method_var : {"score", "alt", "ftotal"}, optional
@@ -2767,12 +3038,23 @@ def power_equivalence_neginb_2indep(
     Returns
     -------
     PowerEquivalenceResult or float
-        If return_results is False, then only the power is returned as a
-        float. If return_results is True (default), then a
+        If return_results is False (default), then only the power is returned
+        as a float. If return_results is True, then a
         :class:`PowerEquivalenceResult` result object is returned; it behaves
         like the scalar power in numeric comparisons (e.g.
         ``assert_allclose``), while also exposing `std_null_low`,
         `std_null_upp`, `std_alt` and other attributes.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+        The power is changed if ``nobs_ratio`` is not equal to 1. The variances
+        of the test statistic used the wrong sample size and, for
+        ``method_var="alt"``, the rates of the two samples were interchanged.
+        For ``method_var="ftotal"`` the variance under the null hypothesis
+        used the wrong sample size ratio; with ``dispersion=0`` it is now equal
+        to ``method_var="score"``. Results for ``nobs_ratio=1`` are unchanged.
 
     References
     ----------
@@ -2785,11 +3067,23 @@ def power_equivalence_neginb_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    if np.any(np.asarray(nobs1) <= 0):
+        raise ValueError("nobs1 must be positive")
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if not np.all(np.greater_equal(dispersion, 0)):
+        raise ValueError(f"dispersion must be non-negative, got {dispersion}")
+    if not np.all(np.less_equal(low, upp)):
+        raise ValueError(
+            f"the equivalence interval must satisfy low <= upp, "
+            f"got low={low}, upp={upp}"
+        )
+    nobs_ratio = _check_nobs_ratio(nobs_ratio)
     rate1, rate2, nobs1 = np.asarray(rate1), np.asarray(rate2), np.asarray(nobs1)
 
     nobs2 = nobs_ratio * nobs1
 
-    v1 = (1 / rate2 + 1 / (nobs_ratio * rate1)) / exposure + (
+    v1 = (1 / rate1 + 1 / (nobs_ratio * rate2)) / exposure + (
         1 + nobs_ratio
     ) / nobs_ratio * dispersion
     method_var = string_like(
@@ -2798,11 +3092,11 @@ def power_equivalence_neginb_2indep(
     if method_var == "alt":
         v0_low = v0_upp = v1
     elif method_var == "ftotal":
-        v0_low = (1 + low * nobs_ratio) ** 2 / (
+        v0_low = (low + nobs_ratio) ** 2 / (
             exposure * nobs_ratio * low * (rate1 + nobs_ratio * rate2)
         )
         v0_low += (1 + nobs_ratio) / nobs_ratio * dispersion
-        v0_upp = (1 + upp * nobs_ratio) ** 2 / (
+        v0_upp = (upp + nobs_ratio) ** 2 / (
             exposure * nobs_ratio * upp * (rate1 + nobs_ratio * rate2)
         )
         v0_upp += (1 + nobs_ratio) / nobs_ratio * dispersion

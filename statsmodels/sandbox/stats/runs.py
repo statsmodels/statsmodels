@@ -19,13 +19,13 @@ TODO
 
 """
 
-import warnings
 
 import numpy as np
+import pandas as pd
 from scipy import stats
 from scipy.special import comb
 
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, string_like
 
 
 class Runs:
@@ -158,15 +158,24 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
     Parameters
     ----------
     x : array_like
-        data, numeric, contains either one group, if y is also given, or
-        both groups, if additionally a group indicator is provided
-    y : array_like (optional)
-        data, numeric
-    groups : array_like
+        1-dimensional data, numeric, contains either one group, if y is also
+        given, or both groups, if additionally a group indicator is provided.
+        Must not contain NaN.
+    y : array_like, optional
+        1-dimensional data, numeric. Must not contain NaN.
+    groups : array_like, optional
         group labels or indicator the data for both groups is given in a
         single 1-dimensional array, x. If group labels are not [0,1], then
         the unique values found in groups are used as the two group labels.
-    correction : bool
+        It must have the same length as x and must not contain missing
+        values. It is not used if y is given.
+
+        .. versionchanged:: 0.16.0
+
+           Any two distinct labels are accepted, for example 1 and 2, or
+           strings. Labels other than 0 and 1 used to give a wrong result
+           or raise an error.
+    correction : bool, optional
         Following the SAS manual, for samplesize below 50, the test
         statistic is corrected by 0.5. This can be turned off with
         correction=False, and was included to match R, tseries, which
@@ -211,6 +220,13 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
     larger), but conservative (i.e., reject less often than nominal) with a
     sample size of 10 in each group.
 
+    .. versionchanged:: 0.16.0
+
+       The arguments are validated. A ``groups`` that does not have the same
+       length as ``x``, NaN in ``x``, ``y`` or ``groups`` and an empty ``y``
+       now raise a ``ValueError`` instead of returning a meaningless result
+       or raising an unrelated error. Integer data with ties is accepted.
+
     See Also
     --------
     runs_test_1samp
@@ -218,20 +234,35 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
     RunsProb
 
     """
-    x = np.asarray(x)
+    x = array_like(x, "x", ndim=1)
+    correction = bool_like(correction, "correction")
     if y is not None:
-        y = np.asarray(y)
+        y = array_like(y, "y", ndim=1)
+        if x.shape[0] == 0 or y.shape[0] == 0:
+            raise ValueError("x and y must not be empty")
         groups = np.concatenate((np.zeros(len(x)), np.ones(len(y))))
         # note reassigning x
         x = np.concatenate((x, y))
         gruni = np.arange(2)
     elif groups is not None:
+        groups = array_like(groups, "groups", dtype=None, ndim=1)
+        if groups.shape[0] != x.shape[0]:
+            raise ValueError("groups must have the same length as x")
+        if pd.isna(groups).any():
+            raise ValueError("groups must not contain missing values (NaN)")
         gruni = np.unique(groups)
         if gruni.size != 2:  # pylint: disable=E1103
             raise ValueError("not exactly two groups specified")
-        # require groups to be numeric ???
     else:
         raise ValueError("either y or groups is necessary")
+    if np.isnan(x).any():
+        raise ValueError("x and y must not contain missing values (NaN)")
+
+    # Runs encodes the two samples as 0 and 1, so map the two actual group
+    # labels onto those codes. This also handles non-numeric labels and
+    # python lists of labels.
+    groups = np.where(groups == gruni[1], 1, 0)
+    gruni = np.arange(2)
 
     xargsort = np.argsort(x)
     # check for ties
@@ -446,152 +477,10 @@ def median_test_ksample(x, groups):
 
     if (expected < 5).any():
         print(
-            "Warning: There are cells with less than 5 expected"
-            "observations. The chisquare distribution might not be a good"
+            "Warning: There are cells with less than 5 expected "
+            "observations. The chisquare distribution might not be a good "
             "approximation for the true distribution."
         )
 
     # check ddof
     return stats.chisquare(table.ravel(), expected.ravel(), ddof=1), table, expected
-
-
-def cochrans_q(x):
-    """
-    Deprecated. Will be removed after statsmodels 0.15.
-    """
-
-    warnings.warn(
-        "Deprecated, use stats.cochrans_q instead", FutureWarning, stacklevel=2
-    )
-
-    from statsmodels.stats.contingency_tables import cochrans_q as _cochrans_q
-
-    res = _cochrans_q(x)
-    return res.statistic, res.pvalue
-
-
-def mcnemar(x, y=None, exact=True, correction=True):
-    """McNemar test
-
-    Parameters
-    ----------
-    x, y : array_like
-        two paired data samples. If y is None, then x can be a 2 by 2
-        contingency table. x and y can have more than one dimension, then
-        the results are calculated under the assumption that axis zero
-        contains the observation for the samples.
-    exact : bool
-        If exact is true, then the binomial distribution will be used.
-        If exact is false, then the chisquare distribution will be used, which
-        is the approximation to the distribution of the test statistic for
-        large sample sizes.
-    correction : bool
-        If true, then a continuity correction is used for the chisquare
-        distribution (if exact is false.)
-
-    Returns
-    -------
-    stat : float or int, array
-        The test statistic is the chisquare statistic if exact is false. If the
-        exact binomial distribution is used, then this contains the min(n1, n2),
-        where n1, n2 are cases that are zero in one sample but one in the other
-        sample.
-
-    pvalue : float or array
-        p-value of the null hypothesis of equal effects.
-
-    Notes
-    -----
-    This is a special case of Cochran's Q test. The results when the chisquare
-    distribution is used are identical, except for continuity correction.
-
-    """
-
-    warnings.warn(
-        "Deprecated, use stats.TableSymmetry instead", FutureWarning, stacklevel=2
-    )
-
-    x = np.asarray(x)
-    if y is None and x.shape[0] == x.shape[1]:
-        if x.shape[0] != 2:
-            raise ValueError("table needs to be 2 by 2")
-        n1, n2 = x[1, 0], x[0, 1]
-    else:
-        # I'm not checking here whether x and y are binary,
-        # is not this also paired sign test
-        n1 = np.sum(x < y, 0)
-        n2 = np.sum(x > y, 0)
-
-    if exact:
-        stat = np.minimum(n1, n2)
-        # binom is symmetric with p=0.5
-        pval = stats.binom.cdf(stat, n1 + n2, 0.5) * 2
-        pval = np.minimum(pval, 1)  # limit to 1 if n1==n2
-    else:
-        corr = int(correction)  # convert bool to 0 or 1
-        stat = (np.abs(n1 - n2) - corr) ** 2 / (1.0 * (n1 + n2))
-        df = 1
-        pval = stats.chi2.sf(stat, df)
-    return stat, pval
-
-
-def symmetry_bowker(table):
-    """Test for symmetry of a (k, k) square contingency table
-
-    This is an extension of the McNemar test to test the Null hypothesis
-    that the contingency table is symmetric around the main diagonal, that is
-
-    n_{i, j} = n_{j, i}  for all i, j
-
-    Parameters
-    ----------
-    table : array_like, 2d, (k, k)
-        a square contingency table that contains the count for k categories
-        in rows and columns.
-
-    Returns
-    -------
-    statistic : float
-        chisquare test statistic
-    p-value : float
-        p-value of the test statistic based on chisquare distribution
-    df : int
-        degrees of freedom of the chisquare distribution
-
-    Notes
-    -----
-    Implementation is based on the SAS documentation, R includes it in
-    `mcnemar.test` if the table is not 2 by 2.
-
-    The pvalue is based on the chisquare distribution which requires that the
-    sample size is not very small to be a good approximation of the true
-    distribution. For 2x2 contingency tables exact distribution can be
-    obtained with `mcnemar`
-
-    See Also
-    --------
-    mcnemar
-
-
-    """
-
-    warnings.warn(
-        "Deprecated, use stats.TableSymmetry instead", FutureWarning, stacklevel=2
-    )
-
-    table = np.asarray(table)
-    k, k2 = table.shape
-    if k != k2:
-        raise ValueError("table needs to be square")
-
-    # low_idx = np.tril_indices(k, -1)  # this does not have Fortran order
-    upp_idx = np.triu_indices(k, 1)
-
-    tril = table.T[upp_idx]  # lower triangle in column order
-    triu = table[upp_idx]  # upper triangle in row order
-
-    stat = ((tril - triu) ** 2 / (tril + triu + 1e-20)).sum()
-    df = k * (k - 1) / 2.0
-    pval = stats.chi2.sf(stat, df)
-
-    return stat, pval, df

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from statsmodels.compat.python import lmap
 
-from functools import reduce
+import sys
 
 import numpy as np
 from pandas import DataFrame, MultiIndex, Series, isnull
@@ -44,14 +44,11 @@ def _nan_rows(*arrs):
     if len(arrs) == 1:
         arrs += ([[False]],)
 
-    def _nan_row_maybe_two_inputs(x, y):
-        # check for dtype bc dataframe has dtypes
-        x_is_boolean_array = hasattr(x, "dtype") and x.dtype == bool and x
-        return np.logical_or(
-            _asarray_2d_null_rows(x), (x_is_boolean_array | _asarray_2d_null_rows(y))
-        )
-
-    return reduce(_nan_row_maybe_two_inputs, arrs).squeeze()
+    nan_rows = _asarray_2d_null_rows(arrs[0])
+    for arr in arrs[1:]:
+        nan_rows = nan_rows | _asarray_2d_null_rows(arr)
+    # atleast_1d so that a single row still gives a mask, not a scalar
+    return np.atleast_1d(nan_rows.squeeze())
 
 
 class ModelData:
@@ -101,10 +98,15 @@ class ModelData:
         return d
 
     def __setstate__(self, d):
+        # Pickles written by statsmodels 0.14 mark the design to build again
+        # with restore_design_info
+        if d.pop("restore_design_info", False):
+            d["restore_model_spec"] = True
         if "restore_model_spec" in d:
             # NOTE: there may be a more performant way to do this
 
             from statsmodels.formula._manager import FormulaManager
+
             mgr = FormulaManager()
             exc = []
             try:
@@ -113,6 +115,12 @@ class ModelData:
                 data = d["orig_endog"].join(d["orig_exog"])
 
             for depth in [2, 3, 1, 0, 4]:  # sequence is a guess where to likely find it
+                try:
+                    sys._getframe(depth)
+                except ValueError:
+                    # The call stack is shorter than depth, for example when
+                    # the pickle is loaded at the top level of a script
+                    continue
                 try:
                     _, design = mgr.get_matrices(
                         d["formula"], data, eval_env=depth, pandas=True
@@ -123,7 +131,34 @@ class ModelData:
             else:
                 raise exc[-1]
 
-            self.model_spec = mgr.spec
+            # A design with other columns, from another formula engine or other
+            # functions in the frame, would make predict silently wrong
+            spec = mgr.spec
+            columns = getattr(d.get("orig_exog"), "columns", None)
+            design_columns = list(design.columns)
+            if columns is not None and design_columns != list(columns):
+                # from_formula removes the drop_cols terms, for example the
+                # intercept of PHReg and OrderedModel; remove them again
+                kept = set(columns)
+                spec_cols = list(mgr.get_term_names(spec))
+                for col in design_columns:
+                    if col in kept:
+                        continue
+                    if mgr.engine == "formulaic" and col == "Intercept":
+                        col = "1"
+                    if col in spec_cols:
+                        spec_cols.remove(col)
+                spec = spec.subset(spec_cols)
+                design_columns = list(mgr.get_column_names(spec))
+            if columns is not None and design_columns != list(columns):
+                raise ValueError(
+                    f"The formula {d['formula']!r} gives the columns "
+                    f"{list(design.columns)} when the pickle is loaded, but the "
+                    f"model was estimated with {list(columns)}. The formula "
+                    "engine, or a function that the formula uses, differs from "
+                    "the one that estimated the model."
+                )
+            self.model_spec = spec
             del d["restore_model_spec"]
         self.__dict__.update(d)
 
@@ -135,9 +170,10 @@ class ModelData:
             # detect where the constant is
             check_implicit = False
             exog_max = np.max(self.exog, axis=0)
-            if not np.isfinite(exog_max).all():
-                raise MissingDataError("exog contains inf or nans")
             exog_min = np.min(self.exog, axis=0)
+            # nan propagates in the max and min, -inf is only found by the min
+            if not (np.isfinite(exog_max).all() and np.isfinite(exog_min).all()):
+                raise MissingDataError("exog contains inf or nans")
             const_idx = np.where(exog_max == exog_min)[0].squeeze()
             self.k_constant = const_idx.size
 
@@ -299,7 +335,7 @@ class ModelData:
         else:
             nan_mask = _nan_rows(*combined)
             if combined_2d:
-                nan_mask = _nan_rows(*(nan_mask[:, None],) + combined_2d)
+                nan_mask = nan_mask | _nan_rows(*combined_2d)
 
         if not np.any(nan_mask):  # no missing do not do anything
             combined = dict(zip(combined_names, combined, strict=True))
@@ -319,6 +355,10 @@ class ModelData:
             raise MissingDataError("NaNs were encountered in the data")
 
         elif missing == "drop":
+            if np.all(nan_mask):
+                raise MissingDataError(
+                    "All observations were dropped because of missing values"
+                )
             nan_mask = ~nan_mask
 
             def drop_nans(x):
@@ -686,6 +726,10 @@ def _make_exog_names(exog):
 
 def handle_missing(endog, exog=None, missing="none", **kwargs):
     klass = handle_data_class_factory(endog, exog)
+    if missing not in ("none", "drop", "raise"):
+        raise ValueError(
+            f"missing must be one of 'none', 'drop', or 'raise', got {missing!r}"
+        )
     if missing == "none":
         ret_dict = dict(endog=endog, exog=exog)
         ret_dict.update(kwargs)
@@ -733,6 +777,11 @@ def handle_data_class_factory(endog, exog):
 
 
 def handle_data(endog, exog, missing="none", hasconst=None, **kwargs):
+    if missing not in ("none", "drop", "raise"):
+        raise ValueError(
+            f"missing must be one of 'none', 'drop', or 'raise', got {missing!r}"
+        )
+
     # Convert Polars objects to pandas
     endog = data_util._to_pandas(endog)
     exog = data_util._to_pandas(exog)

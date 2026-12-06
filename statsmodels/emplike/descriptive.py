@@ -57,7 +57,7 @@ def _warn_return_weights(name):
     """Emit the ``return_weights`` variable-arity FutureWarning for ``name``."""
     warnings.warn(
         f"{name} currently returns a plain tuple whose length depends on the "
-        "return_weights argument. In release 0.16.0 or after July 2027, "
+        "return_weights argument. In release 0.17.0 or after July 2027, "
         "whichever is later, the default behavior will switch to always "
         "returning an EmpLikeTestResult NamedTuple. Set result_object=True "
         "to switch now, or result_object=False to keep the current behavior "
@@ -258,7 +258,8 @@ class _OptFuncts:
         def hess(x0):
             return -self._hess(x0, est_vect, weights, nobs)
 
-        kwds = {"tol": 1e-8}
+        # the modified Newton method uses its own extension of the log
+        kwds = {"tol": 1e-8, "step_halving": False}
         eta = eta.squeeze()
         res = _fit_newton(f, grad, eta, (), kwds, hess=hess, maxiter=50, disp=0)
         return res[0]
@@ -637,7 +638,7 @@ class DescStatUV(_OptFuncts):
 
             .. deprecated:: 0.15.0
 
-                In release 0.16.0 or after July 2027, whichever is later, the
+                In release 0.17.0 or after July 2027, whichever is later, the
                 default will change to always return an
                 ``EmpLikeTestResult``. Set ``result_object=True`` to opt in
                 now, or ``result_object=False`` to silence the warning and
@@ -781,7 +782,7 @@ class DescStatUV(_OptFuncts):
 
             .. deprecated:: 0.15.0
 
-                In release 0.16.0 or after July 2027, whichever is later, the
+                In release 0.17.0 or after July 2027, whichever is later, the
                 default will change to always return an
                 ``EmpLikeTestResult``. Set ``result_object=True`` to opt in
                 now, or ``result_object=False`` to silence the warning and
@@ -956,7 +957,7 @@ class DescStatUV(_OptFuncts):
 
             .. deprecated:: 0.15.0
 
-                In release 0.16.0 or after July 2027, whichever is later, the
+                In release 0.17.0 or after July 2027, whichever is later, the
                 default will change to always return an
                 ``EmpLikeTestResult``. Set ``result_object=True`` to opt in
                 now, or ``result_object=False`` to silence the warning and
@@ -1010,7 +1011,7 @@ class DescStatUV(_OptFuncts):
 
             .. deprecated:: 0.15.0
 
-                In release 0.16.0 or after July 2027, whichever is later, the
+                In release 0.17.0 or after July 2027, whichever is later, the
                 default will change to always return an
                 ``EmpLikeTestResult``. Set ``result_object=True`` to opt in
                 now, or ``result_object=False`` to silence the warning and
@@ -1068,7 +1069,7 @@ class DescStatUV(_OptFuncts):
 
             .. deprecated:: 0.15.0
 
-                In release 0.16.0 or after July 2027, whichever is later, the
+                In release 0.17.0 or after July 2027, whichever is later, the
                 default will change to always return an
                 ``EmpLikeTestResult``. Set ``result_object=True`` to opt in
                 now, or ``result_object=False`` to silence the warning and
@@ -1265,7 +1266,7 @@ class DescStatMV(_OptFuncts):
 
             .. deprecated:: 0.15.0
 
-                In release 0.16.0 or after July 2027, whichever is later, the
+                In release 0.17.0 or after July 2027, whichever is later, the
                 default will change to always return an
                 ``EmpLikeTestResult``. Set ``result_object=True`` to opt in
                 now, or ``result_object=False`` to silence the warning and
@@ -1415,7 +1416,7 @@ class DescStatMV(_OptFuncts):
 
             .. deprecated:: 0.15.0
 
-                In release 0.16.0 or after July 2027, whichever is later, the
+                In release 0.17.0 or after July 2027, whichever is later, the
                 default will change to always return an
                 ``EmpLikeTestResult``. Set ``result_object=True`` to opt in
                 now, or ``result_object=False`` to silence the warning and

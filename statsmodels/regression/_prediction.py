@@ -11,6 +11,7 @@ import pandas as pd
 from scipy import stats
 
 from statsmodels.formula._manager import FormulaManager
+from statsmodels.tools.validation import float_like
 
 
 # this is similar to ContrastResults after t_test, copied and adjusted
@@ -26,12 +27,13 @@ class PredictionResults:
         The array of the variance of the prediction means.
     var_resid : float or ndarray
         The array of residual variances.
-    df : None or int, optional
+    df : int, optional
         The degree of freedom used if dist is 't'.
-    dist : {None, 'norm', 't', object}, optional
+    dist : {"norm", "t"} or object, optional
         Either a string for the normal or t distribution or another object
-        that exposes a `ppf` method.
-    row_labels : None or array_like, optional
+        that exposes a `ppf` method, such as a scipy distribution. The
+        default, None, is the normal distribution.
+    row_labels : array_like, optional
         Row labels used in summary frame.
 
     """
@@ -56,24 +58,33 @@ class PredictionResults:
 
     @property
     def se_obs(self):
+        """
+        Standard error of the prediction of a new observation.
+
+        The square root of ``var_pred_mean + var_resid``.
+        """
         return np.sqrt(self.var_pred_mean + self.var_resid)
 
     @property
     def se_mean(self):
+        """Standard error of the predicted mean, the square root of var_pred_mean."""
         return self.se
 
     @property
     def predicted_mean(self):
+        """The predicted mean."""
         # alias for backwards compatibility
         return self.predicted
 
     @property
     def var_pred_mean(self):
+        """The variance of the predicted mean."""
         # alias for backwards compatibility
         return self.var_pred
 
     @property
     def se(self):
+        """Standard error of the predicted mean, an alias of se_mean."""
         # alias for backwards compatibility
         return np.sqrt(self.var_pred_mean)
 
@@ -88,7 +99,12 @@ class PredictionResults:
             prediction, using the standard error of the mean (``se_mean``).
             If True, return the prediction interval for a new observation,
             using the standard error of the observation (``se_obs``), which
-            also accounts for the residual variance.
+            also accounts for the residual variance. Both intervals use
+            ``df_resid_inference`` degrees of freedom when the results have it,
+            for example ``n_groups - 1`` with ``cov_type="cluster"`` and
+            ``use_t=True``. For the prediction interval this is conservative,
+            because the residual variance part of ``se_obs`` is estimated with
+            more degrees of freedom.
         alpha : float, optional
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
@@ -101,6 +117,9 @@ class PredictionResults:
 
         """
         se = self.se_obs if obs else self.se_mean
+        alpha = float_like(alpha, "alpha")
+        if not 0 < alpha < 1:
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
         q = self.dist.ppf(1 - alpha / 2., *self.dist_args)
         lower = self.predicted_mean - q * se
@@ -108,6 +127,24 @@ class PredictionResults:
         return np.column_stack((lower, upper))
 
     def summary_frame(self, alpha=0.05):
+        """
+        Summary frame of the predictions and their intervals.
+
+        Parameters
+        ----------
+        alpha : float, optional
+            The significance level of the intervals. The default, 0.05,
+            gives 95% intervals.
+
+        Returns
+        -------
+        DataFrame
+            The columns are the predicted mean ("mean"), its standard error
+            ("mean_se"), the confidence interval of the mean
+            ("mean_ci_lower", "mean_ci_upper") and the prediction interval of
+            a new observation ("obs_ci_lower", "obs_ci_upper"). The index is
+            ``row_labels`` if given.
+        """
         # TODO: finish and cleanup
         ci_obs = self.conf_int(alpha=alpha, obs=True)  # need to split
         ci_mean = self.conf_int(alpha=alpha, obs=False)
@@ -140,6 +177,14 @@ def get_prediction(self, exog=None, transform=True, weights=None,
         using a formula, the columns are matched by position and not by name,
         so a DataFrame must have its columns in the same order as the exog
         used to fit the model.
+        If None, then the model's exog together with the offset and exposure
+        stored in the model are used, as in ``predict``. If exog is given,
+        then the stored offset and exposure are not used unless they are
+        passed explicitly in ``pred_kwds``.
+
+        .. versionchanged:: 0.16.0
+
+           Without exog, the stored offset and exposure are now used.
     transform : bool, optional
         If the model was fit via a formula, do you want to pass
         exog through the formula. Default is True. E.g., if you fit
@@ -147,25 +192,41 @@ def get_prediction(self, exog=None, transform=True, weights=None,
         you can pass a data structure that contains x1 and x2 in
         their original form. Otherwise, you'd need to log the data
         first.
-    weights : None or array_like, optional
+    weights : array_like, optional
         Weights interpreted as in WLS, used for the variance of the predicted
-        residual.
-    row_labels : None or array_like, optional
-        A list of row labels to use.  If not provided, read `exog` is
-        available.
+        residual, ``scale / weights``: a scalar or one weight per row of
+        `exog`. If exog is None, the default is the weights of the model.
+    row_labels : array_like, optional
+        A list of row labels to use.  If not provided, the index of `exog`
+        is used if it has one, and the row labels of the model's data if
+        exog is None.
     pred_kwds : dict, optional
         Some models can take additional keyword arguments, see the predict
         method of the model for details.
 
     Returns
     -------
-    linear_model.PredictionResults
+    PredictionResults
         The prediction results instance contains prediction and prediction
         variance and can on demand calculate confidence intervals and summary
         tables for the prediction of the mean and of new observations.
 
+    Notes
+    -----
+    The intervals of the prediction results use the t distribution if
+    ``use_t`` is True and the normal distribution otherwise. With the t
+    distribution, the degrees of freedom are ``df_resid_inference`` if the
+    results have it (``n_groups - 1`` with ``cov_type="cluster"``, for
+    example) and ``df_resid`` otherwise.
+
+    .. versionchanged:: 0.16.0
+
+       The t distribution uses ``df_resid_inference`` instead of ``df_resid``
+       if the results have it.
     """
     # prepare exog and row_labels, based on base Results.predict
+    # without exog, predict must use the model's offset and exposure
+    use_model_exog = exog is None
     if transform and hasattr(self.model, "formula") and exog is not None:
         if isinstance(exog, pd.Series):
             # GH-6509
@@ -189,21 +250,24 @@ def get_prediction(self, exog=None, transform=True, weights=None,
     else:
         exog = self.model.exog
         if weights is None:
+            # GLMResults.get_prediction shares this helper, and GLM only
+            # defines ``weights`` (the IRLS working weights) after an IRLS fit.
             weights = getattr(self.model, "weights", None)
 
         if row_labels is None:
-            row_labels = getattr(self.model.data, "row_labels", None)
+            row_labels = self.model.data.row_labels
 
     # need to handle other arrays, TODO: is delegating to model possible ?
     if weights is not None:
         weights = np.asarray(weights)
         if (weights.size > 1 and
-                (weights.ndim != 1 or weights.shape[0] == exog.shape[1])):
+                (weights.ndim != 1 or weights.shape[0] != exog.shape[0])):
             raise ValueError("weights has wrong shape")
 
     if pred_kwds is None:
         pred_kwds = {}
-    predicted_mean = self.model.predict(self.params, exog, **pred_kwds)
+    predicted_mean = self.model.predict(
+        self.params, None if use_model_exog else exog, **pred_kwds)
 
     covb = self.cov_params()
     var_pred_mean = (exog * np.dot(covb, exog.T).T).sum(1)
@@ -218,6 +282,9 @@ def get_prediction(self, exog=None, transform=True, weights=None,
         var_resid /= weights
 
     dist = ["norm", "t"][self.use_t]
+    # same df as conf_int, e.g. n_groups - 1 with cluster robust cov_type;
+    # conservative for the prediction interval of a new observation
+    df = getattr(self, "df_resid_inference", self.df_resid)
     return PredictionResults(predicted_mean, var_pred_mean, var_resid,
-                             df=self.df_resid, dist=dist,
+                             df=df, dist=dist,
                              row_labels=row_labels)

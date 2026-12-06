@@ -1,0 +1,5 @@
+- A ``method`` of ``fleiss_kappa`` that only starts with ``'rand'`` or
+  ``'unif'`` instead of being ``'randolph'`` or ``'uniform'`` is deprecated.
+  It is used as before and gives a ``FutureWarning``, and will raise a
+  ``ValueError`` after statsmodels 0.18 is released. The full name, in
+  any case, does not warn. :pr:`11486`

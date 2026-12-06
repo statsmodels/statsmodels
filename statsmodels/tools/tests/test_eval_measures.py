@@ -4,8 +4,11 @@ Created on Tue Nov 08 22:28:48 2011
 @author: josef
 """
 
+from contextlib import ExitStack, contextmanager
+
 import numpy as np
-from numpy.testing import assert_almost_equal, assert_equal
+from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
 
 from statsmodels.tools.eval_measures import (
@@ -29,6 +32,7 @@ from statsmodels.tools.eval_measures import (
     stde,
     vare,
 )
+from statsmodels.tools.testing import warns_or_none
 
 
 def test_eval_measures():
@@ -61,6 +65,18 @@ def test_eval_measures():
     err[np.where(np.isnan(err))] = 0.0
     expected = np.sqrt(np.nanmean(err**2, 0) * 100)
     assert_almost_equal(rmspe(x, y, zeros=0), expected)
+
+    # integer input must not truncate the percentage errors
+    y_int, y_hat_int = np.array([2, 4]), np.array([1, 3])
+    expected = np.sqrt(np.mean(np.array([1 / 2, 1 / 4]) ** 2) * 100)
+    assert_almost_equal(rmspe(y_int, y_hat_int), expected)
+    assert_almost_equal(rmspe(y_int, y_hat_int), rmspe(y_int * 1.0, y_hat_int))
+    # a zero in integer y uses ``zeros``, nan could not be stored in an int array
+    y_int = np.array([0, 4])
+    assert_almost_equal(rmspe(y_int, y_hat_int), np.sqrt((1 / 4) ** 2 * 100))
+    assert_almost_equal(
+        rmspe(y_int, y_hat_int, zeros=0), np.sqrt(np.mean([0, (1 / 4) ** 2]) * 100)
+    )
 
     assert_equal(maxabs(x, y), np.array([14.0, 15.0, 16.0, 17.0, 18.0]))
     assert_equal(maxabs(x, y, axis=1), np.array([3.0, 8.0, 13.0, 18.0]))
@@ -119,6 +135,35 @@ def test_ic():
     assert_almost_equal(hqic(0, 10, 2), 2 * np.log(np.log(n)) * k, decimal=14)
 
 
+@pytest.mark.parametrize("nobs, k", [(3, 2), (3, 5)])
+def test_aicc_no_effective_dof(nobs, k):
+    # the correction 2 k (k + 1) / (n - k - 1) has a zero or negative
+    # denominator, and the documented value is +inf
+    assert aicc(-1.5, nobs, k) == np.inf
+    assert aicc_sigma(0.7, nobs, k) == np.inf
+    # with one more observation, AIC plus the correction (Wikipedia)
+    assert_allclose(aicc(-1.5, k + 2, k), 3.0 + 2 * k + 2 * k * (k + 1), rtol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "llf",
+    [
+        pytest.param(-1.5, id="float"),
+        pytest.param(np.array([-1.5, 2.0, -7.0]), id="ndarray"),
+        pytest.param(pd.Series([-1.5, 2.0, -7.0], index=["a", "b", "c"]), id="series"),
+    ],
+)
+def test_aicc_no_effective_dof_shape(llf):
+    # +inf of the same type and shape as the finite value
+    res = aicc(llf, 3, 2)
+    finite = aicc(llf, 10, 2)
+    assert type(res) is type(finite)
+    assert np.shape(res) == np.shape(llf)
+    assert_equal(np.asarray(res), np.full(np.shape(llf), np.inf))
+    if isinstance(llf, pd.Series):
+        pd.testing.assert_index_equal(res.index, llf.index)
+
+
 def test_iqr_axis():
     rs = np.random.RandomState(32893190)
     x1 = rs.standard_normal((100, 100))
@@ -141,6 +186,63 @@ def test_iqr_axis():
 
 
 @pytest.mark.parametrize(
+    "shape1, shape2, axis",
+    [
+        pytest.param((1,), (21,), 0, id="x1-length-1"),
+        pytest.param((), (21,), 0, id="x1-scalar"),
+        pytest.param((21,), (), 0, id="x2-scalar"),
+        pytest.param((1, 3), (21, 3), 0, id="x1-row-axis0"),
+        pytest.param((21, 1), (21, 3), 0, id="x1-column-axis0"),
+        pytest.param((21, 3), (3,), 0, id="x2-1d-axis0"),
+        pytest.param((4, 1), (4, 21), 1, id="x1-column-axis1"),
+        pytest.param((4, 1), (1, 21), 1, id="both-broadcast-axis1"),
+        pytest.param((1, 3), (7, 3), None, id="x1-row-axis-none"),
+        pytest.param((7, 1), (7, 3), None, id="x1-column-axis-none"),
+    ],
+)
+def test_iqr_broadcast(shape1, shape2, axis):
+    # the quartiles are those of the broadcast difference, GH 10757
+    rs = np.random.RandomState(9876789)
+    x1 = rs.standard_normal(shape1)
+    x2 = rs.standard_normal(shape2)
+    b1, b2 = np.broadcast_arrays(x1, x2)
+    # same shape, so that this does not depend on broadcasting in iqr
+    expected = iqr(b1.copy(), b2.copy(), axis=axis)
+    res = iqr(x1, x2, axis=axis)
+    assert_equal(res, expected)
+    assert np.all(res > 0)
+
+    # independent check: the quartiles of n = 21 sorted errors are the 0-based
+    # order statistics round((n - 1) * 0.25) = 5 and round((n - 1) * 0.75) = 15
+    if axis is None:
+        err = np.sort((b1 - b2).ravel())
+        assert err.shape == (21,)
+        q1, q3 = err[5], err[15]
+    else:
+        err = np.sort(b1 - b2, axis=axis)
+        assert err.shape[axis] == 21
+        q1, q3 = np.take(err, 5, axis=axis), np.take(err, 15, axis=axis)
+    assert_equal(res, q3 - q1)
+
+
+@contextmanager
+def empty_input_warnings(measure):
+    # numpy warns for the mean or the variance of an empty array
+    if measure in (iqr, maxabs):
+        yield
+        return
+    first = "Degrees of freedom <= 0" if measure is vare else "Mean of empty slice"
+    with ExitStack() as stack:
+        stack.enter_context(pytest.warns(RuntimeWarning, match=first))
+        if measure is not rmspe:
+            # divide of the sum by the zero count, the message depends on the shape
+            stack.enter_context(
+                warns_or_none(RuntimeWarning, match="invalid value encountered")
+            )
+        yield
+
+
+@pytest.mark.parametrize(
     "measure",
     [bias, iqr, maxabs, meanabs, medianabs, medianbias, mse, rmse, rmspe, vare],
 )
@@ -150,7 +252,9 @@ def test_measures_empty_input(measure):
     # while every other measure here returned nan.
     empty = np.empty(0)
 
-    assert np.isnan(measure(empty, empty))
+    with empty_input_warnings(measure):
+        res = measure(empty, empty)
+    assert np.isnan(res)
 
 
 @pytest.mark.parametrize(
@@ -162,7 +266,9 @@ def test_measures_empty_input_keeps_axis_shape(measure):
     # (0, 3) input reduces to three nans rather than a scalar
     empty = np.empty((0, 3))
 
-    assert_equal(measure(empty, empty), np.full(3, np.nan))
+    with empty_input_warnings(measure):
+        res = measure(empty, empty)
+    assert_equal(res, np.full(3, np.nan))
 
 
 def test_stde():
@@ -192,3 +298,15 @@ def test_stde_axis():
     assert_almost_equal(stde(x1, x2, axis=1) ** 2, vare(x1, x2, axis=1), decimal=14)
     assert_equal(stde(x1, x2, axis=0).shape, (4,))
     assert_equal(stde(x1, x2, axis=1).shape, (6,))
+
+
+@pytest.mark.parametrize("axis, expected_shape", [(0, (1, 3)), (-1, (10, 1))])
+def test_iqr_keeps_singleton_dimensions(axis, expected_shape):
+    # The singleton dimension that is not reduced used to be squeezed away
+    rng = np.random.default_rng(35130)
+    x1 = rng.standard_normal((10, 1, 3))
+    x2 = rng.standard_normal((10, 1, 3))
+    res = iqr(x1, x2, axis=axis)
+    assert res.shape == expected_shape
+    expected = iqr(x1[:, 0], x2[:, 0], axis=0 if axis == 0 else -1)
+    assert_allclose(res, np.expand_dims(expected, 1 if axis == -1 else 0), rtol=1e-14)

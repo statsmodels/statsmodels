@@ -102,6 +102,10 @@ class IV2SLS(LikelihoodModel):
     def __init__(self, endog, exog, instrument=None):
         self.instrument, self.instrument_names = _ensure_2d(instrument, True)
         super().__init__(endog, exog)
+        # RegressionResults expects these on the model
+        self.weights = None
+        self.sigma = None
+        self.wexog_singular_values = None
         # where is this supposed to be handled
         # Note: Greene p.77/78 dof correction is not necessary (because only
         #       asy results), but most packages do it anyway
@@ -363,7 +367,6 @@ class IVRegressionResults(RegressionResults):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
         smry.add_table_params(self, yname=yname, xname=xname, alpha=alpha, use_t=True)
@@ -373,7 +376,6 @@ class IVRegressionResults(RegressionResults):
             gleft=diagn_left,
             gright=diagn_right,
             yname=yname,
-            xname=xname,
             title="",
         )
 
@@ -687,7 +689,7 @@ class GMM(Model):
         if "disp" not in optim_args:
             optim_args["disp"] = 1
 
-        if maxiter == 0 or maxiter == "cue":
+        if maxiter in {0, "cue"}:
             if inv_weights is not None:
                 weights = np.linalg.pinv(inv_weights)
             else:
@@ -1416,7 +1418,6 @@ class GMMResults(LikelihoodModelResults):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
         smry.add_table_params(

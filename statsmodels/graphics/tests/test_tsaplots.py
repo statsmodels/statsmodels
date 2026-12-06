@@ -2,6 +2,8 @@ from statsmodels.compat.pandas import MONTH_END
 from statsmodels.compat.python import PYTHON_IMPL_WASM, lmap
 
 import calendar
+from contextlib import ExitStack
+from datetime import date
 from io import BytesIO
 import locale
 
@@ -28,10 +30,11 @@ from statsmodels.tsa import arima_process as tsp
 from statsmodels.tsa.ar_model import AutoReg
 from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.seasonal import STL
-from statsmodels.tsa.stattools import pccf
+from statsmodels.tsa.stattools import ccf, pccf
 
 try:
     from matplotlib import pyplot as plt
+    from matplotlib.collections import LineCollection
 except ImportError:
     pass
 
@@ -232,6 +235,71 @@ def test_plot_ccf(close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("lags", [np.array([0, 2, 5]), np.arange(6), 6])
+@pytest.mark.parametrize("negative_lags", [False, True])
+@pytest.mark.parametrize("alpha", [None, 0.05])
+@pytest.mark.parametrize("use_vlines", [False, True])
+def test_plot_ccf_lag_artists(close_figures, lags, negative_lags, alpha, use_vlines):
+    rng = np.random.default_rng(123)
+    x = rng.standard_normal(50)
+    y = rng.standard_normal(50)
+    fig, ax = plt.subplots()
+
+    plot_ccf(
+        x,
+        y,
+        ax=ax,
+        lags=lags,
+        negative_lags=negative_lags,
+        alpha=alpha,
+        use_vlines=use_vlines,
+    )
+
+    expected_lags = np.arange(7) if np.isscalar(lags) else np.asarray(lags)
+    expected_ccf = ccf(x, y, adjusted=False, fft=False, nlags=7)[expected_lags]
+    plot_lags = -expected_lags if negative_lags else expected_lags
+
+    line = ax.lines[-1]
+    assert_equal(line.get_xdata(), plot_lags)
+    assert_allclose(line.get_ydata(), expected_ccf)
+
+    vlines = [coll for coll in ax.collections if isinstance(coll, LineCollection)]
+    assert len(vlines) == int(use_vlines)
+    if use_vlines:
+        segments = vlines[0].get_segments()
+        assert_equal(
+            np.asarray(segments)[:, :, 0], np.column_stack((plot_lags, plot_lags))
+        )
+        assert_allclose(
+            np.asarray(segments)[:, :, 1],
+            np.column_stack((np.zeros(len(plot_lags)), expected_ccf)),
+        )
+
+    fill_collections = [
+        coll for coll in ax.collections if not isinstance(coll, LineCollection)
+    ]
+    assert len(fill_collections) == int(alpha is not None)
+    if alpha is not None:
+        # The band runs from the lower to the upper bound, relative to the
+        # correlation, at the plotted lags; the outer lags are widened by 0.5.
+        confint = ccf(
+            x, y, adjusted=False, fft=False, nlags=7, alpha=alpha, result_object=True
+        ).confint[expected_lags]
+        band_lags = plot_lags.astype(float)
+        band_lags[np.argmin(band_lags)] -= 0.5
+        band_lags[np.argmax(band_lags)] += 0.5
+        expected_vertices = np.r_[
+            np.column_stack((band_lags, confint[:, 0] - expected_ccf)),
+            np.column_stack((band_lags, confint[:, 1] - expected_ccf)),
+        ]
+        vertices = fill_collections[0].get_paths()[0].vertices
+        assert_allclose(
+            np.unique(vertices, axis=0), np.unique(expected_vertices, axis=0)
+        )
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_plot_pccf(close_figures):
     # Just test that it runs.
     fig = plt.figure()
@@ -319,46 +387,65 @@ def test_plot_month(close_figures):
     )
 
     # test dates argument
-    fig = month_plot(dta.values, dates=dates, ylabel="el nino")
+    month_plot(dta.values, dates=dates, ylabel="el nino")
 
     # test with a TimeSeries DatetimeIndex with no freq
     dta.index = pd.DatetimeIndex(dates)
-    fig = month_plot(dta)
+    month_plot(dta)
 
     # w freq
     dta.index = pd.DatetimeIndex(dates, freq="MS")
-    fig = month_plot(dta)
+    month_plot(dta)
 
     # test with a TimeSeries PeriodIndex
     dta.index = pd.PeriodIndex(dates, freq="M")
-    fig = month_plot(dta)
+    month_plot(dta)
 
-    # test localized xlabels
-    try:
-        with calendar.different_locale("DE_de"):
-            fig = month_plot(dta)
-            labels = [_.get_text() for _ in fig.axes[0].get_xticklabels()]
-            expected = [
-                "Jan",
-                "Feb",
-                ("Mär", "Mrz"),
-                "Apr",
-                "Mai",
-                "Jun",
-                "Jul",
-                "Aug",
-                "Sep",
-                "Okt",
-                "Nov",
-                "Dez",
-            ]
-            for lbl, exp in zip(labels, expected, strict=True):
-                if isinstance(exp, tuple):
-                    assert lbl in exp
-                else:
-                    assert lbl == exp
-    except locale.Error:
-        pytest.xfail(reason="Failure due to unsupported locale")
+
+@pytest.mark.skipif(
+    PYTHON_IMPL_WASM, reason="Matplotlib uses different backend in WASM"
+)
+@pytest.mark.thread_unsafe(reason="Uses matplotlib and changes LC_TIME")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "locale_name, may_oct_dec",
+    [("C", ["May", "Oct", "Dec"]), ("de_DE.UTF-8", ["Mai", "Okt", "Dez"])],
+    ids=["C", "de_DE"],
+)
+def test_plot_month_locale(close_figures, locale_name, may_oct_dec):
+    index = pd.period_range("2000-01", periods=12, freq="M")
+    data = pd.Series(np.arange(12), index=index)
+
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(calendar.different_locale(locale_name))
+        except locale.Error:
+            pytest.xfail(reason=f"Unsupported locale: {locale_name}")
+
+        fig = month_plot(data)
+        labels = [label.get_text() for label in fig.axes[0].get_xticklabels()]
+        expected = [date(2000, month, 1).strftime("%b") for month in range(1, 13)]
+        assert_equal(labels, expected)
+        # month_plot and strftime get the names from the same place, so the
+        # comparison above does not show that the locale was applied. Three
+        # months have the same name in every variant of the locale (March is
+        # "Mär" or "Mrz"). Newer macOS releases end some abbreviations with a
+        # period ("Okt.").
+        names = [labels[i].rstrip(".") for i in (4, 9, 11)]
+        assert_equal(names, may_oct_dec)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_seasonal_plot_sorts_within_season(close_figures):
+    # each season must be plotted in index order, not in input order
+    index = pd.PeriodIndex(["2020Q1", "2022Q1", "2021Q1"], freq="Q")
+    series = pd.Series([1.0, 3.0, 2.0], index=index)
+
+    fig = seasonal_plot(series.groupby(lambda x: x.quarter), ["Q1"])
+
+    plotted = fig.axes[0].lines[0].get_ydata()
+    assert_equal(plotted, [1.0, 2.0, 3.0])
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
@@ -373,10 +460,8 @@ def test_plot_quarter(close_figures):
     quarter_plot(dta.unemp.values, dates)
 
     # test with a DatetimeIndex with no freq
-    from statsmodels.compat.pandas import PD_LT_2_2_0
-
-    FREQ = "Q-Oct" if PD_LT_2_2_0 else "Q-OCT"
-    dta = dta.set_index(pd.PeriodIndex(dates, freq=FREQ))
+    FREQ = "Q-OCT"
+    dta = dta.set_axis(pd.PeriodIndex(dates, freq=FREQ))
     quarter_plot(dta.unemp)
 
     # w freq
@@ -596,3 +681,47 @@ def test_sdp_invalid_subplots(close_figures):
     with pytest.raises(TypeError):
         sp = range(13)
         _ = seasonal_diagnostic_plot(res, period=12, subplots=sp)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "subplots, reference, periods",
+    [
+        (np.int64(4), 4, [0, 3, 6, 9]),
+        (4.0, 4, [0, 3, 6, 9]),
+        (np.array([0, 1, 2, 10]), [0, 1, 2, 10], [0, 1, 2, 10]),
+        ([np.int64(0), np.int32(1), 2, 10], [0, 1, 2, 10], [0, 1, 2, 10]),
+    ],
+    ids=["int64", "float", "ndarray", "numpy-scalars"],
+)
+def test_sdp_int_like_subplots(subplots, reference, periods, close_figures):
+    # A NumPy integer or an integral float is a number of subplots, and an
+    # ndarray or a list of NumPy integers selects periods, as Python ints do
+    res = get_elnino_stl()
+    fig = seasonal_diagnostic_plot(res, period=12, subplots=subplots)
+    expected = seasonal_diagnostic_plot(res, period=12, subplots=reference)
+    axes = fig.get_axes()
+    titles = [ax.get_title() for ax in axes]
+    assert titles == [f"Cycle-subseries {p + 1}" for p in periods]
+    for ax, ax_ref in zip(axes, expected.get_axes(), strict=True):
+        lines = ax.get_lines()
+        lines_ref = ax_ref.get_lines()
+        assert len(lines) == len(lines_ref) == 2
+        for line, line_ref in zip(lines, lines_ref, strict=True):
+            assert_allclose(line.get_ydata(), line_ref.get_ydata(), rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "subplots",
+    [True, np.True_, [True, False], np.array([True, False])],
+    ids=["True", "np.True_", "list", "ndarray"],
+)
+def test_sdp_bool_subplots(subplots, close_figures):
+    # Bools are not integers: True was one subplot and [True, False] selected
+    # periods 1 and 0
+    res = get_elnino_stl()
+    with pytest.raises(TypeError, match="subplots must be either"):
+        seasonal_diagnostic_plot(res, period=12, subplots=subplots)

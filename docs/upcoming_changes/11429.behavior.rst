@@ -1,0 +1,5 @@
+- ``savetxt``, ``save_pickle`` and ``get_file_obj`` write a file
+  whose name ends in ``.gz`` as a gzip file, and ``load_pickle`` and
+  ``get_file_obj`` read it as one, as documented. Such files were
+  written uncompressed, so ``numpy.loadtxt`` could not read what
+  ``savetxt`` wrote. :pr:`11429`

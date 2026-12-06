@@ -29,14 +29,15 @@ References
 """
 
 from statsmodels.compat.pandas import deprecate_kwarg
+from statsmodels.compat.scipy import _mquantiles
 
 # TODO: make default behavior efficient=True above a certain n_obs
 import copy
 import warnings
 
 import numpy as np
-from scipy import optimize
-from scipy.stats.mstats import mquantiles
+
+from statsmodels.tools.validation import array_like
 
 from ._kernel_base import (
     EstimatorSettings,
@@ -84,9 +85,23 @@ class KernelReg(GenericKDE):
     bw : str or array_like, optional
         Either a user-specified bandwidth or the method for bandwidth
         selection. If a string, valid values are 'cv_ls' (least-squares
-        cross-validation) and 'aic' (AIC Hurvich bandwidth estimation).
-        Default is 'cv_ls'. User specified bandwidth must have as many
-        entries as the number of variables.
+        cross-validation), 'aic' (AIC Hurvich bandwidth estimation) and
+        'normal_reference' (normal reference rule of thumb). Default is
+        'cv_ls'. User specified bandwidth must have as many entries as the
+        number of variables and must be non-negative, zero is allowed for
+        discrete variables.  The bandwidths that are selected by 'cv_ls' or
+        'aic' are kept in the range for which the kernels of the discrete
+        variables are defined.  With the default kernels, the bandwidth of an
+        unordered variable is at most ``(levels - 1) / levels``, where
+        ``levels`` is the number of distinct values of the variable, and the
+        bandwidth of an ordered variable is less than 1.
+
+        .. versionchanged:: 0.16.0
+
+            The bandwidths of discrete variables that are selected by
+            'cv_ls' or 'aic' are bounded.  They were not bounded before and
+            could be arbitrarily large.
+
     ckertype : str, optional
         The kernel used for the continuous variables.
     okertype : str, optional
@@ -107,7 +122,7 @@ class KernelReg(GenericKDE):
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after January 2028, whichever comes sooner,
+            In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
 
@@ -160,7 +175,7 @@ class KernelReg(GenericKDE):
         self.rng = rng
         self._generator = initialize_generator(rng)
         if not isinstance(bw, str):
-            bw = np.asarray(bw)
+            bw = array_like(bw, "bw", ndim=1)
             if len(bw) != self.k_vars:
                 raise ValueError(
                     "bw must have the same dimension as the number of variables."
@@ -173,23 +188,34 @@ class KernelReg(GenericKDE):
     def _compute_reg_bw(self, bw):
         if not isinstance(bw, str):
             self._bw_method = "user-specified"
-            return np.asarray(bw)
+            bw = array_like(bw, "bw", ndim=1)
+            if not np.all(bw >= 0):
+                raise ValueError("bw must be non-negative")
+            return bw
         else:
             # The user specified a bandwidth selection method e.g., 'cv_ls'
+            if bw not in ("cv_ls", "aic", "normal_reference"):
+                raise ValueError(
+                    f"bw must be one of 'cv_ls', 'aic' or 'normal_reference', "
+                    f"got {bw!r}"
+                )
             self._bw_method = bw
+            X = np.std(self.exog, axis=0)
+            h0 = 1.06 * X * self.nobs ** (-1.0 / (4 + self.k_vars))
+            if bw == "normal_reference":
+                # the rule of thumb is only defined for continuous variables,
+                # the bandwidths of the discrete ones are not used by the
+                # kernels and stay at the starting value
+                ix_cont, _, _ = _get_type_pos(self.var_type)
+                return h0[ix_cont]
             # Workaround to avoid instance methods in __dict__
             if bw == "cv_ls":
                 res = self.cv_loo
             else:  # bw == 'aic'
                 res = self.aic_hurvich
-            X = np.std(self.exog, axis=0)
-            h0 = 1.06 * X * self.nobs ** (-1.0 / (4 + np.size(self.exog, axis=1)))
-
             func = self.est[self.reg_type]
-            bw_estimated = optimize.fmin(
-                res, x0=h0, args=(func,), maxiter=1e3, maxfun=1e3, disp=0
-            )
-            return bw_estimated
+            return self._minimize_bw(res, h0, args=(func,))
+
 
     def _est_loc_linear(self, bw, endog, exog, data_predict):
         """
@@ -616,7 +642,7 @@ class KernelCensoredReg(KernelReg):
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after January 2028, whichever comes sooner,
+            In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
 
@@ -898,7 +924,7 @@ class TestRegCoefC:
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after January 2028, whichever comes sooner,
+            In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
 
@@ -1048,11 +1074,11 @@ class TestRegCoefC:
 
         self.t_dist = t_dist
         sig = "Not Significant"
-        if self.test_stat > mquantiles(t_dist, 0.9):
+        if self.test_stat > _mquantiles(t_dist, 0.9):
             sig = "*"
-        if self.test_stat > mquantiles(t_dist, 0.95):
+        if self.test_stat > _mquantiles(t_dist, 0.95):
             sig = "**"
-        if self.test_stat > mquantiles(t_dist, 0.99):
+        if self.test_stat > _mquantiles(t_dist, 0.99):
             sig = "***"
 
         return sig
@@ -1100,7 +1126,7 @@ class TestRegCoefD(TestRegCoefC):
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after January 2028, whichever comes sooner,
+            In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
 
@@ -1179,11 +1205,11 @@ class TestRegCoefD(TestRegCoefC):
             I_dist[j] = self._compute_test_stat(Y_boot, X)
 
         sig = "Not Significant"
-        if self.test_stat > mquantiles(I_dist, 0.9):
+        if self.test_stat > _mquantiles(I_dist, 0.9):
             sig = "*"
-        if self.test_stat > mquantiles(I_dist, 0.95):
+        if self.test_stat > _mquantiles(I_dist, 0.95):
             sig = "**"
-        if self.test_stat > mquantiles(I_dist, 0.99):
+        if self.test_stat > _mquantiles(I_dist, 0.99):
             sig = "***"
 
         return sig

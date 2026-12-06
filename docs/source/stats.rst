@@ -69,6 +69,8 @@ Forecast Evaluation
 
    diebold_mariano_test
    DieboldMarianoResult
+   clark_west_test
+   ClarkWestResult
 
 
 Heteroscedasticity
@@ -123,6 +125,21 @@ Outliers and Influence
    MLEInfluence
    variance_inflation_factor
 
+Multicollinearity
+~~~~~~~~~~~~~~~~~
+
+.. module:: statsmodels.stats.multicollinearity
+   :synopsis: Measures and diagnostics for multicollinearity
+
+.. currentmodule:: statsmodels.stats.multicollinearity
+
+.. autosummary::
+   :toctree: generated/
+
+   vif
+   vif_ridge
+   collinear_index
+
 Skewness
 ~~~~~~~~
 
@@ -157,7 +174,9 @@ Specification test
    compare_cox
    compare_encompassing
    compare_j
+   compare_vuong
    NonNestedTestResult
+   VuongTestResult
    spec_white
    linear_harvey_collier
    linear_lm
@@ -299,6 +318,9 @@ Interrater Reliability and Agreement
 The main function that statsmodels has currently available for interrater
 agreement measures and tests is Cohen's Kappa. Fleiss' Kappa is currently
 only implemented as a measures but without associated results statistics.
+Krippendorff's alpha measures agreement for nominal, ordinal, interval and
+ratio data with any number of raters and missing ratings, with a bootstrap
+confidence interval in :func:`krippendorff_alpha_bootstrap`.
 
 .. module:: statsmodels.stats.inter_rater
 .. currentmodule:: statsmodels.stats.inter_rater
@@ -308,6 +330,9 @@ only implemented as a measures but without associated results statistics.
 
    cohens_kappa
    fleiss_kappa
+   krippendorff_alpha
+   krippendorff_alpha_bootstrap
+   KrippendorffAlphaBootstrapResult
    to_table
    aggregate_raters
 
@@ -320,7 +345,9 @@ correction based on fdr in `fdrcorrection` and based on local fdr in
 `tukeyhsd` performs simultaneous testing for the comparison of (independent) means.
 These three functions are verified.
 GroupsStats and MultiComparison are convenience classes to multiple comparisons similar
-to one way ANOVA, but still in development
+to one way ANOVA, but still in development.
+`MultiComparison.dunnett_t3` performs Dunnett's T3 test for the pairwise comparison of
+means when the variances differ across groups.
 
 .. module:: statsmodels.sandbox.stats.multicomp
    :synopsis: Experimental methods for controlling size while performing multiple comparisons
@@ -554,6 +581,14 @@ Status: experimental, API might change, added in 0.12
    score_test_proportions_2indep
    ScoreTestProportionsResult
    _score_confint_inversion
+
+Statistics for two paired samples
+Status: experimental, API might change
+
+.. autosummary::
+   :toctree: generated
+
+   confint_proportions_paired
 
 
 Rates
@@ -857,6 +892,13 @@ This function attempts to port the functionality of the oaxaca command in STATA 
    :synopsis: Oaxaca-Blinder Decomposition
 
 .. currentmodule:: statsmodels.stats.oaxaca
+
+The decomposition results' :meth:`OaxacaResults.summary` method returns a
+formatted string, which can be assigned to a variable or written to a file.
+It no longer prints to standard output. Code that relied on this printing
+behavior should use ``print(result.summary())`` to display the summary.
+The returned text preserves the effect order and five-decimal formatting
+and has no trailing newline; explicit ``print`` adds the newline as before.
 
 .. autosummary::
    :toctree: generated/

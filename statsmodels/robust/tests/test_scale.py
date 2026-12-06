@@ -1,6 +1,7 @@
 """
 Test functions for models.robust.scale
 """
+import itertools
 from pathlib import Path
 
 import numpy as np
@@ -193,6 +194,120 @@ class TestIqrAxes:
         m = scale.iqr(self.X, axis=-1)
         assert_equal(m.shape, (40, 10))
 
+    @pytest.mark.parametrize(
+        "values, axis, expected",
+        [
+            # A singleton non-reduced dimension must be preserved.
+            # Columns [0, 2, 4] and [1, 3, 5] have Q1 [1, 2], Q3 [3, 4].
+            (np.arange(6.0).reshape(3, 1, 2), 0, [[2.0, 2.0]]),
+            (np.arange(6.0).reshape(3, 1, 2), -3, [[2.0, 2.0]]),
+            # Row [0, 2, 4] has Q1 [1, 2], Q3 [3, 4].
+            (np.arange(6.0).reshape(1, 3, 2), 1, [[2.0, 2.0]]),
+            (np.arange(6.0).reshape(1, 3, 2), -2, [[2.0, 2.0]]),
+            # Rows [0, 1, 2] and [4, 5, 6] have Q1 [0.5, 4.5],
+            # Q3 [1.5, 5.5].
+            (np.array([[[0, 1, 2]], [[4, 5, 6]]]), -1, [[1.0], [1.0]]),
+            (np.array([[[0, 1, 2]], [[4, 5, 6]]]), 2, [[1.0], [1.0]]),
+            # Only the reduced singleton dimension is removed.
+            # Each column of [0; 4; 8] has Q1 = Q3.
+            (np.arange(3.0).reshape(1, 3), 0, [0.0, 0.0, 0.0]),
+            (np.arange(3.0).reshape(1, 3), -2, [0.0, 0.0, 0.0]),
+            # Columns [0, 4, 8] and [2, 8, 32] have Q1 [2, 5],
+            # Q3 [6, 20].
+            ([[0, 2], [4, 8], [8, 32]], 0, [4.0, 15.0]),
+            ([[0, 2], [4, 8], [8, 32]], -2, [4.0, 15.0]),
+            # Rows [0, 2], [4, 8], [8, 32] have Q1 [0.5, 5, 14],
+            # Q3 [1.5, 7, 26].
+            ([[0, 2], [4, 8], [8, 32]], 1, [1.0, 2.0, 12.0]),
+            ([[0, 2], [4, 8], [8, 32]], -1, [1.0, 2.0, 12.0]),
+            # Along axis 0, paired values differ by 12: Q3 - Q1 = 6.
+            (np.arange(24.0).reshape(2, 3, 4), 0, np.full((3, 4), 6.0)),
+            (np.arange(24.0).reshape(2, 3, 4), -3, np.full((3, 4), 6.0)),
+            # Along axis 1, triplets differ by 4: Q3 - Q1 = 4.
+            (np.arange(24.0).reshape(2, 3, 4), 1, np.full((2, 4), 4.0)),
+            (np.arange(24.0).reshape(2, 3, 4), -2, np.full((2, 4), 4.0)),
+            # Along axis 2, quartets differ by 1: Q3 - Q1 = 1.5.
+            (np.arange(24.0).reshape(2, 3, 4), 2, np.full((2, 3), 1.5)),
+            (np.arange(24.0).reshape(2, 3, 4), -1, np.full((2, 3), 1.5)),
+            # All values 0 through 23: Q1 = 5.75 and Q3 = 17.25.
+            (np.arange(24.0).reshape(2, 3, 4), None, 11.5),
+        ],
+    )
+    def test_hand_calculated_axes(self, values, axis, expected):
+        result = scale.iqr(values, c=1, axis=axis)
+        assert_equal(result.shape, np.shape(expected))
+        assert_allclose(result, expected, rtol=1e-14)
+
+    @pytest.mark.parametrize(
+        "axis, expected",
+        [
+            # a is arange(24).reshape(2, 3, 4)
+            # (0, 1): the values j, j + 4, ..., j + 20 have Q1 = j + 5 and
+            # Q3 = j + 15
+            ((0, 1), np.full(4, 10.0)),
+            ((-3, -2), np.full(4, 10.0)),
+            ([0, 1], np.full(4, 10.0)),
+            (np.array([0, 1]), np.full(4, 10.0)),
+            # (1, 2): the values 12 i, ..., 12 i + 11 have Q1 = 12 i + 2.75
+            # and Q3 = 12 i + 8.25
+            ((1, 2), np.full(2, 5.5)),
+            ((-1, 1), np.full(2, 5.5)),
+            # (0, 2): the values 4 j + [0, 1, 2, 3, 12, 13, 14, 15] have
+            # Q1 = 4 j + 1.75 and Q3 = 4 j + 13.25
+            ((0, 2), np.full(3, 11.5)),
+            # a tuple with one element is the same as the integer
+            ((1,), np.full((2, 4), 4.0)),
+            # numpy integers and 0-d integer arrays are integers
+            (np.int64(1), np.full((2, 4), 4.0)),
+            (np.array(-2), np.full((2, 4), 4.0)),
+            # all axes
+            ((0, 1, 2), 11.5),
+            (None, 11.5),
+        ],
+    )
+    def test_tuple_and_integer_like_axes(self, axis, expected):
+        values = np.arange(24.0).reshape(2, 3, 4)
+        result = scale.iqr(values, c=1, axis=axis)
+        assert_equal(np.shape(result), np.shape(expected))
+        assert_allclose(result, expected, rtol=1e-14)
+
+    @pytest.mark.parametrize(
+        "axis",
+        [1.0, np.float64(2.0), "0", True, np.True_, (0, 1.0), (0, "a"), [[0, 1]]],
+    )
+    @pytest.mark.parametrize("values", [np.arange(24.0).reshape(2, 3, 4), np.empty(0)])
+    def test_invalid_axis_type(self, values, axis):
+        # also for an empty array, which returns before the axis is used
+        with pytest.raises(TypeError, match="axis must be integer_like"):
+            scale.iqr(values, axis=axis)
+
+    @pytest.mark.parametrize("axis", [3, -4, (0, 3), (0, 0)])
+    def test_invalid_axis_value(self, axis):
+        # out of range and repeated axes are still reported by NumPy
+        with pytest.raises(ValueError):
+            scale.iqr(np.arange(24.0).reshape(2, 3, 4), axis=axis)
+
+    @pytest.mark.parametrize("axis", [None, 0, -1])
+    def test_scalar_shape_contract(self, axis):
+        # [0, 1, 2, 3, 4, 5] has Q1 = 1.25 and Q3 = 3.75.
+        result = scale.iqr(np.arange(6.0), c=1, axis=axis)
+        assert_equal(result.shape, ())
+        assert_equal(np.ndim(result), 0)
+        assert_allclose(result, 2.5, rtol=1e-14)
+
+    @pytest.mark.parametrize("axis, shape", [(None, ()), (0, (3,)), (-1, (0,))])
+    def test_empty_returns_nan_of_reduced_shape(self, axis, shape):
+        # Empty input returns nan for each element of the reduced shape; it
+        # used to return a single nan whatever the axis.
+        result = scale.iqr(np.empty((0, 3)), axis=axis)
+        assert_equal(np.shape(result), shape)
+        assert np.isnan(result).all()
+
+    @pytest.mark.parametrize("c", [0, -1, np.nan])
+    def test_invalid_normalization(self, c):
+        with pytest.raises(ValueError, match="c must be positive"):
+            scale.iqr(np.arange(6.0), c=c)
+
 
 class TestQn:
     @classmethod
@@ -228,6 +343,21 @@ class TestQn:
         # sunspot.year from datasets in R only goes up to 289
         assert_almost_equal(scale.qn_scale(self.sunspot[0:289]), 33.50901, DECIMAL)
 
+    @pytest.mark.parametrize("n", [46341, 72000])
+    def test_qn_large_n(self, n):
+        # n * (n + 1) // 2 and n ** 2 pass 2 ** 31 - 1 at n = 46341, which
+        # used to break the counters in _qn. Qn of arange(n) is exact and
+        # cheap to state: the distance d occurs n - d times among the pairs,
+        # so the k-th order statistic of the distances is found by counting.
+        h = n // 2 + 1
+        k = h * (h - 1) // 2
+        counts = np.cumsum(n - np.arange(1, n, dtype=np.int64))
+        d = np.searchsorted(counts, k) + 1
+        assert_allclose(
+            scale.qn_scale(np.arange(n, dtype=float)),
+            scale.ONE_OVER_SQRT2_GAUSSIAN_5_8 * d,
+        )
+
     def test_qn_empty(self):
         empty = np.empty(0)
         assert np.isnan(scale.qn_scale(empty))
@@ -238,6 +368,65 @@ class TestQn:
         empty = np.empty(shape=())
         with pytest.raises(ValueError):
             scale.iqr(empty)
+
+    def test_qn_too_few_observations(self):
+        # Qn needs at least 2 observations, empty input is nan, see above
+        with pytest.raises(ValueError, match="at least 2 observations"):
+            scale.qn_scale(np.array([1.0]))
+        with pytest.raises(ValueError, match="at least 2 observations"):
+            scale.qn_scale(np.array([[1.0, 2.0, 3.0]]), axis=0)
+        with pytest.raises(ValueError, match="at least 2 observations"):
+            scale.qn_scale(np.array([[1.0], [2.0]]), axis=1)
+        # two observations are enough: c * |a[1] - a[0]|
+        assert_allclose(
+            scale.qn_scale(np.array([1.0, 3.0])),
+            2 * scale.ONE_OVER_SQRT2_GAUSSIAN_5_8,
+        )
+
+
+    def test_qn_ties_exhaustive(self):
+        # all multisets of small samples from a small alphabet, which covers
+        # every pattern of ties of the differences
+        for n_values, n_max in [(3, 9), (4, 8), (5, 7)]:
+            for n in range(2, n_max + 1):
+                for values in itertools.combinations_with_replacement(
+                    range(n_values), n
+                ):
+                    x = np.array(values, dtype=float)
+                    assert_allclose(
+                        scale.qn_scale(x), scale._qn_naive(x), rtol=1e-12
+                    )
+
+    @pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+    def test_qn_nonfinite(self, bad):
+        # The result for NaN was a finite value in most cases, and for
+        # infinite values it was a wrong value or the RuntimeError of the
+        # guard of the candidate set of _qn.
+        rng = np.random.default_rng(8446)
+        for n in range(2, 30):
+            for position in (0, n // 2, n - 1):
+                x = rng.standard_normal(n)
+                x[position] = bad
+                assert np.isnan(scale.qn_scale(x))
+        x = np.array([-0.883, 0.405, -2.219, -0.481, np.inf, -1.118])
+        assert np.isnan(scale.qn_scale(x))
+        x = np.array([0.3, 0.54, np.nan, 0.47])
+        assert np.isnan(scale.qn_scale(x))
+        # two infinite values of the same sign
+        assert np.isnan(scale.qn_scale(np.array([np.inf, np.inf, 1.0, 2.0, 3.0])))
+
+    def test_qn_nonfinite_axis(self):
+        # only the columns with a value that is not finite are nan
+        rng = np.random.default_rng(8446)
+        x = rng.standard_normal((20, 4))
+        x[3, 1] = np.nan
+        x[7, 3] = np.inf
+        res = scale.qn_scale(x)
+        assert_equal(np.isnan(res), [False, True, False, True])
+        for j in (0, 2):
+            assert_allclose(res[j], scale._qn_naive(x[:, j]), rtol=1e-12)
+        res = scale.qn_scale(x.T, axis=1)
+        assert_equal(np.isnan(res), [False, True, False, True])
 
 
 class TestQnAxes:
@@ -297,6 +486,43 @@ class TestHuberAxes:
     def test_axisneg1(self):
         m, s = self.h(self.X, axis=-1)
         assert_equal(m.shape, (40, 10))
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2, -1, -2, -3])
+def test_huber_norm_axis(axis):
+    # With a norm, an axis other than 0 used to raise a broadcast error
+    x = np.random.default_rng(9317).standard_normal((15, 4, 5)) + 3
+    h = scale.Huber(maxiter=500, tol=1e-12, norm=rnorms.HuberT())
+    mu, s = h(x, axis=axis)
+    xm = np.moveaxis(x, axis, -1)
+    slices = [h(v) for v in xm.reshape(-1, xm.shape[-1])]
+    assert_allclose(mu, np.reshape([m for m, _ in slices], xm.shape[:-1]), rtol=1e-8)
+    assert_allclose(s, np.reshape([v for _, v in slices], xm.shape[:-1]), rtol=1e-8)
+
+
+@pytest.mark.parametrize("func", [scale.mad, scale.iqr, scale.qn_scale])
+@pytest.mark.parametrize(
+    "shape, axis, expected",
+    [
+        ((0, 3), 0, (3,)),
+        ((0, 3), -2, (3,)),
+        ((0, 3), 1, (0,)),
+        ((2, 0, 3), 1, (2, 3)),
+        ((2, 0, 3), -2, (2, 3)),
+    ],
+)
+def test_empty_reduced_shape(func, shape, axis, expected):
+    # An empty array returns nan for each element of the reduced shape. mad
+    # used to return an uninitialized array, iqr and qn_scale a single nan.
+    res = func(np.empty(shape), axis=axis)
+    assert_equal(np.shape(res), expected)
+    assert np.isnan(res).all()
+
+
+@pytest.mark.parametrize("func", [scale.mad, scale.iqr, scale.qn_scale])
+def test_empty_axis_out_of_range(func):
+    with pytest.raises(np.exceptions.AxisError):
+        func(np.empty((0, 3)), axis=2)
 
 
 def test_mad_axis_none():
@@ -474,6 +700,29 @@ def test_scale_trimmed_approx():
 
     with pytest.raises(ValueError, match="center"):
         scale_trimmed(x, alpha, center="not-a-center")
+
+
+@pytest.mark.parametrize("center", ["median", "mean", "tmean"])
+@pytest.mark.parametrize("axis", [0, -1, None])
+def test_scale_trimmed_nothing_trimmed(center, axis):
+    # With nobs * alpha < 1 no observation is trimmed (27 * 0.03 < 1 also for
+    # axis=None). The trimmed sample used to be x[0:-0], which is empty, and
+    # the scale was 0.
+    alpha = 0.03
+    x = np.random.default_rng(58301).standard_normal((9, 3)) * [1.0, 2.0, 5.0]
+    if axis == -1:
+        x = x.T
+    res = scale.scale_trimmed(x, alpha, center=center, axis=axis)
+    assert res.trim_idx == 0
+    data = x.ravel()[:, None] if axis is None else (x if axis == 0 else x.T)
+    nobs = data.shape[0]
+    centers = np.median(data, 0) if center == "median" else data.mean(0)
+    # the second moment of the standard normal truncated to (-b, b)
+    b = Gaussian.ppf(1 - alpha)
+    c_inv = (2 * Gaussian.cdf(b) - 1) - 2 * b * Gaussian.pdf(b)
+    expected = np.sqrt(((data - centers) ** 2).sum(0) / nobs / c_inv)
+    assert_allclose(res.scale, expected.squeeze(), rtol=1e-8)
+    assert_allclose(res.scale_correction, 1 / c_inv, rtol=1e-8)
 
 
 def test_scale_trimmed_distarge():

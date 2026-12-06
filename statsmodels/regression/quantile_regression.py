@@ -29,7 +29,7 @@ from statsmodels.regression.linear_model import (
 )
 from statsmodels.tools._decorators import cache_readonly, cache_writable
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, IterationLimitWarning
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import float_like, string_like
 
 
 class QuantReg(RegressionModel):
@@ -51,9 +51,11 @@ class QuantReg(RegressionModel):
     The Least Absolute Deviation (LAD) estimator is a special case where
     quantile is set to 0.5 (q argument of the fit method).
 
-    The asymptotic covariance matrix is estimated following the procedure in
-    Greene (2008, p.407-408), using either the logistic or gaussian kernels
-    (kernel argument of the fit method).
+    The asymptotic covariance matrix is estimated with a kernel estimate of
+    the density of the errors (kernel and bandwidth arguments of the fit
+    method). The default ``vcov="robust"`` uses the sandwich of Powell (1991)
+    and Koenker (2005, Section 3.4), ``vcov="iid"`` assumes that the errors
+    are independent of exog, as in Greene (2008, p.407-408).
 
     References
     ----------
@@ -63,6 +65,10 @@ class QuantReg(RegressionModel):
     * Green, W. H. (2008). Econometric Analysis. Sixth Edition. International Student Edition.
     * Koenker, R. (2005). Quantile Regression. New York: Cambridge University Press.
     * LeSage, J. P. (1999). Applied Econometrics Using MATLAB,
+    * Powell, J. L. (1991). Estimation of monotonic regression models under
+      quantile restrictions. In Nonparametric and Semiparametric Methods in
+      Econometrics, ed. W. Barnett, J. Powell and G. Tauchen, 357-384.
+      Cambridge: Cambridge University Press.
 
     Kernels (used by the fit method):
 
@@ -84,7 +90,19 @@ class QuantReg(RegressionModel):
         super().__init__(endog, exog, **kwargs)
 
     def whiten(self, data):
-        """QuantReg model whitener does nothing: returns data"""
+        """
+        QuantReg model whitener does nothing: returns data
+
+        Parameters
+        ----------
+        data : array_like
+            Data to whiten.
+
+        Returns
+        -------
+        array_like
+            `data`, unchanged.
+        """
         return data
 
     def fit(
@@ -108,9 +126,17 @@ class QuantReg(RegressionModel):
             Method used to calculate the variance-covariance matrix
             of the parameters. Default is ``robust``:
 
-            - robust : heteroskedasticity robust standard errors (as suggested
-              in Greene 6th edition)
+            - robust : heteroskedasticity robust standard errors based on a
+              kernel estimate of the density of the errors at each
+              observation (Powell 1991). This is the ``se="ker"`` method of
+              R's quantreg.
             - iid : iid errors (as in Stata 12)
+
+            .. versionchanged:: 0.16.0
+
+               ``robust`` used a single density estimate for all
+               observations, which does not allow for heteroskedasticity and
+               is identical to ``iid`` at ``q=0.5``.
 
         kernel : {'biw', 'cos', 'epa', 'gau', 'par'}, optional
             Kernel to use in the kernel density estimation for the
@@ -144,8 +170,9 @@ class QuantReg(RegressionModel):
             additional ``q``, ``iterations``, ``sparsity``, ``bandwidth``,
             and ``history`` attributes.
         """
-        if q <= 0 or q >= 1:
-            raise ValueError("q must be strictly between 0 and 1")
+        q = float_like(q, "q")
+        if not 0 < q < 1:
+            raise ValueError(f"q must be strictly between 0 and 1, got {q}")
 
         kernel = string_like(
             kernel, "kernel", options=("biw", "cos", "epa", "gau", "par"),
@@ -239,10 +266,16 @@ class QuantReg(RegressionModel):
 
         vcov = string_like(vcov, "vcov", options=("robust", "iid"), lower=False)
         if vcov == "robust":
-            d = np.where(e > 0, (q / fhat0) ** 2, ((1 - q) / fhat0) ** 2)
-            xtxi = pinv(np.dot(exog.T, exog))
-            xtdx = np.dot(exog.T * d[np.newaxis, :], exog)
-            vcov = xtxi @ xtdx @ xtxi
+            # Powell kernel sandwich: the density of the errors is estimated
+            # at each observation, which allows it to depend on exog
+            fhat = kernel(e / h) / h
+            xfx = np.dot(exog.T * fhat[np.newaxis, :], exog)
+            if np.all(np.isfinite(xfx)):
+                xfxi = pinv(xfx)
+                vcov = q * (1 - q) * xfxi @ np.dot(exog.T, exog) @ xfxi
+            else:
+                # bandwidth is not defined, e.g. in very small samples
+                vcov = np.full(xfx.shape, np.nan)
         else:  # vcov == "iid"
             vcov = (1.0 / fhat0) ** 2 * q * (1 - q) * pinv(np.dot(exog.T, exog))
 
@@ -281,6 +314,44 @@ kernels["par"] = _parzen
 
 
 def hall_sheather(n, q, alpha=0.05):
+    r"""
+    Hall-Sheather bandwidth for the sparsity estimate
+
+    Parameters
+    ----------
+    n : int
+        The number of observations.
+    q : float or array_like
+        The quantile, strictly between 0 and 1.
+    alpha : float, optional
+        The significance level of the confidence intervals that the
+        bandwidth is chosen for.
+
+    Returns
+    -------
+    float or ndarray
+        The bandwidth, on the probability scale. An ndarray if `q` is
+        array_like.
+
+    Notes
+    -----
+    The bandwidth is
+
+    .. math::
+
+       h = n^{-1/3} z_{1 - \alpha / 2}^{2/3}
+           \left(\frac{1.5 \phi(z_q)^2}{2 z_q^2 + 1}\right)^{1/3}
+
+    where :math:`z_p` is the :math:`p` quantile and :math:`\phi` the density
+    of the standard normal distribution. It is the same as
+    ``bandwidth.rq(q, n, hs=TRUE, alpha=alpha)`` in the R package quantreg.
+
+    References
+    ----------
+    Hall, P., and S. Sheather. (1988). On the distribution of the
+    Studentized quantile. Journal of the Royal Statistical Society,
+    Series B 50: 381-391.
+    """
     z = norm.ppf(q)
     num = 1.5 * norm.pdf(z) ** 2.0
     den = 2.0 * z**2.0 + 1.0
@@ -300,6 +371,43 @@ def bofinger(n, q):
 
 
 def chamberlain(n, q, alpha=0.05):
+    r"""
+    Chamberlain bandwidth for the sparsity estimate
+
+    Parameters
+    ----------
+    n : int
+        The number of observations.
+    q : float or array_like
+        The quantile, strictly between 0 and 1.
+    alpha : float, optional
+        The significance level of the confidence intervals that the
+        bandwidth is chosen for.
+
+    Returns
+    -------
+    float or ndarray
+        The bandwidth, on the probability scale. An ndarray if `q` is
+        array_like.
+
+    Notes
+    -----
+    The bandwidth is
+
+    .. math::
+
+       h = z_{1 - \alpha / 2} \sqrt{q (1 - q) / n}
+
+    where :math:`z_p` is the :math:`p` quantile of the standard normal
+    distribution.
+
+    References
+    ----------
+    Chamberlain, G. (1994). Quantile regression, censoring, and the
+    structure of wages. In Advances in Econometrics, Vol. 1: Sixth World
+    Congress, ed. C. A. Sims, 171-209. Cambridge: Cambridge University
+    Press.
+    """
     return norm.ppf(1 - alpha / 2) * np.sqrt(q * (1 - q) / n)
 
 
@@ -392,7 +500,7 @@ class QuantRegResults(RegressionResults):
         ----------
         yname : str, optional
             Default is `y`.
-        xname : list[str], optional
+        xname : list of str, optional
             Names for the exogenous variables. Default is `var_##` where
             `##` is the 0-based index of the regressor. Must match the
             number of parameters in the model.
@@ -404,7 +512,7 @@ class QuantRegResults(RegressionResults):
 
         Returns
         -------
-        smry : Summary instance
+        Summary
             This holds the summary tables and text, which can be printed or
             converted to various output formats.
 
@@ -455,7 +563,6 @@ class QuantRegResults(RegressionResults):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
         smry.add_table_params(

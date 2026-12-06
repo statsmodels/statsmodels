@@ -1,0 +1,5 @@
+- Kendall's tau for negative Frank copula parameters is now calculated
+  correctly. At ``theta=-10``, ``FrankCopula.tau`` now returns about
+  ``-0.666`` instead of ``+10.45``. This also corrects negative-dependence
+  estimates from ``FrankCopula.theta_from_tau`` and
+  ``FrankCopula.fit_corr_param``. :pr:`11127`

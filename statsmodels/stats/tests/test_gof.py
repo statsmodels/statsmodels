@@ -4,9 +4,16 @@ Created on Thu Feb 28 13:24:59 2013
 
 Author: Josef Perktold
 """
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
+
+try:
+    from numpy.exceptions import AxisError
+except ImportError:
+    from numpy import AxisError
 from scipy import stats
 
 from statsmodels.stats.gof import (
@@ -41,6 +48,79 @@ def test_powerdiscrepancy_lambd_aliases():
         powerdiscrepancy(observed, expected, lambd="not-a-lambd")
 
 
+# Reference values for zero observed counts, G (log likelihood ratio) test
+# against equal cell probabilities, computed in R 4.6.1 with DescTools 0.99.60:
+#   DescTools::GTest(c(0, 15, 15), p = rep(1/3, 3))
+#   DescTools::GTest(c(0, 0, 30), p = rep(1/3, 3))
+# printed with options(digits = 17); (G statistic, p-value)
+ZERO_COUNTS_R = {
+    (0, 15, 15): (24.327906486489862, 5.2150950508465653e-06),
+    (0, 0, 30): (65.916737320086582, 4.8569357496188591e-15),
+}
+
+
+@pytest.mark.parametrize("lambd", [0, "loglikeratio"], ids=["0", "name"])
+def test_powerdiscrepancy_zero_counts(lambd):
+    # GH 10703: zero observed counts should not produce NaN or warnings
+    # for G-test / log-likelihood ratio (lambd=0)
+    observed = np.array([0, 15, 15])
+    expected = np.array([10, 10, 10])
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        stat, pval = powerdiscrepancy(observed, expected, lambd=lambd)
+    ref = stats.power_divergence(observed, expected, lambda_=0)
+
+    assert_allclose(stat, ref.statistic, rtol=1e-12)
+    assert_allclose(pval, ref.pvalue, rtol=1e-12)
+    r_stat, r_pval = ZERO_COUNTS_R[(0, 15, 15)]
+    assert_allclose(stat, r_stat, rtol=1e-12)
+    assert_allclose(pval, r_pval, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "observed", [(0, 15, 15), (0, 0, 30)], ids=["one_zero", "two_zeros"]
+)
+def test_powerdiscrepancy_zero_counts_reference(observed):
+    # expected given as probabilities, as in the R calls above
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        stat, pval = powerdiscrepancy(observed, np.ones(3) / 3, lambd=0)
+    ref = stats.power_divergence(observed, lambda_=0)
+
+    r_stat, r_pval = ZERO_COUNTS_R[observed]
+    assert_allclose(stat, r_stat, rtol=1e-12)
+    assert_allclose(pval, r_pval, rtol=1e-12)
+    assert_allclose(stat, ref.statistic, rtol=1e-12)
+    assert_allclose(pval, ref.pvalue, rtol=1e-12)
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_powerdiscrepancy_zero_counts_2d(axis):
+    # rows (or columns) with one zero, two zeros and no zero count
+    observed = np.array([[0, 15, 15], [0, 0, 30], [10, 10, 10]])
+    if axis == 0:
+        observed = observed.T
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        stat, pval = powerdiscrepancy(
+            observed, np.ones(3) / 3, lambd=0, axis=axis
+        )
+    ref = stats.power_divergence(observed, lambda_=0, axis=axis)
+
+    assert stat.shape == pval.shape == (1, 3)
+    assert_allclose(stat.ravel(), ref.statistic, rtol=1e-12)
+    assert_allclose(pval.ravel(), ref.pvalue, rtol=1e-12)
+    for i, key in enumerate([(0, 15, 15), (0, 0, 30)]):
+        r_stat, r_pval = ZERO_COUNTS_R[key]
+        assert_allclose(stat[0, i], r_stat, rtol=1e-12)
+        assert_allclose(pval[0, i], r_pval, rtol=1e-12)
+    # equal counts: no discrepancy
+    assert_equal(stat[0, 2], 0.0)
+    assert_equal(pval[0, 2], 1.0)
+
+
 def test_gof_binning_discrete_bernoulli():
     # With nsupp=20 and a 2-point support, each mass (0.7, 0.3) already
     # exceeds the minimum bin mass 1/20, so the algorithm's bins align
@@ -60,14 +140,13 @@ def test_gof_binning_discrete_bernoulli():
     assert_equal(freq, np.array([(rvs == 0).sum(), (rvs == 1).sum()]))
     assert_allclose(expfreq, n * np.array([1 - p, p]))
     assert freq.sum() == n
-    assert_allclose(histsupp, np.array([0.0, 1e-8, 1 + 1e-8]))
+    expected_supp = [0.0, np.nextafter(0.0, 1.0), np.nextafter(1.0, 2.0)]
+    assert_equal(histsupp, expected_supp)
 
 
 def test_gof_chisquare_discrete_bernoulli():
-    # gof_chisquare_discrete duplicates gof_binning_discrete's binning
-    # internally (see the module docstring/comments) and then calls
-    # scipy.stats.chisquare on the result; check its output against doing
-    # exactly that using the independently-verified binning above.
+    # Check the test against scipy.stats.chisquare with the
+    # independently verified Bernoulli binning above.
     rng = np.random.default_rng(12345)
     p = 0.3
     n = 500
@@ -89,6 +168,234 @@ def test_gof_chisquare_discrete_bernoulli():
     assert "bernoulli test" in outstr
     assert str(arg) in outstr
     assert str(pval) in outstr
+
+
+@pytest.mark.parametrize("loc", [-4000, 0, 4000])
+def test_gof_discrete_large_poisson(loc):
+    # The support must not be truncated at -1000 or 1000 (GH-4359).
+    rng = np.random.default_rng(24)
+    sample = stats.poisson.rvs(2000, size=2000, random_state=rng) + loc
+    arg = (2000, loc)
+    freq, expfreq, edges = gof_binning_discrete(sample, stats.poisson, arg)
+
+    assert len(freq) == 19
+    assert freq.sum() == len(sample)
+    assert_allclose(expfreq.sum(), len(sample))
+    # Independent probabilities from SciPy, including the unbounded upper tail.
+    expected = len(sample) * np.diff(stats.poisson.cdf(edges, *arg))
+    assert_allclose(expfreq, expected)
+    assert np.all(expfreq > 5)
+    reference = stats.chisquare(freq, expected)
+    chis, pval, passed, _ = gof_chisquare_discrete(
+        stats.poisson, arg, sample, 0.05, "large Poisson"
+    )
+    assert np.isfinite(pval)
+    assert_allclose([chis, pval], reference)
+    assert passed == (reference.pvalue > 0.05)
+
+    # The ppf based binning is checked against the cdf scan rule of the previous
+    # implementation (an internal equivalence check, not an external standard),
+    # reproduced in R 4.5.2 by scanning CDF values independently of the PPF search:
+    # np.savetxt("sample.csv", sample - loc, fmt="%d")
+    # x <- scan("sample.csv")
+    # last <- 0; cuts <- c()
+    # for (k in 0:5000) {
+    #     current <- ppois(k, 2000)
+    #     if (current - last >= 1/20 - 1e-14) {
+    #         cuts <- c(cuts, k); last <- current
+    #         if (current > 1 - 1/20) break
+    #     }
+    # }
+    # breaks <- c(0, cuts + 0.5, Inf)
+    # observed <- table(cut(x, breaks, right=FALSE, include.lowest=TRUE))
+    # chisq.test(observed, p=diff(ppois(breaks, 2000)))
+    assert_allclose([chis, pval], [20.3236798472953, 0.314894584643616], rtol=1e-11)
+    reference_cuts = [
+        1927, 1943, 1954, 1963, 1971, 1978, 1985, 1991, 1997,
+        2003, 2009, 2015, 2022, 2029, 2037, 2046, 2058, 2076,
+    ]
+    assert_equal(np.floor(edges[1:-1]) - loc, reference_cuts)
+
+
+@pytest.mark.parametrize("low", [-2020, 0, 2000])
+@pytest.mark.parametrize("nsupp", [1, 4, 20])
+def test_gof_binning_discrete_randint(low, nsupp):
+    # Each of the 20 integers has probability 1/20. These expected bins
+    # and counts follow directly, without using the binning implementation.
+    counts = 5 * np.arange(1, 21)
+    sample = np.repeat(np.arange(low, low + 20), counts)
+    freq, expfreq, edges = gof_binning_discrete(
+        sample, stats.randint, (low, low + 20), nsupp=nsupp
+    )
+    assert_equal(freq, counts.reshape(nsupp, 20 // nsupp).sum(axis=1))
+    assert_allclose(expfreq, np.full(nsupp, len(sample) / nsupp))
+    expected_edges = np.r_[low, low - 1 + np.arange(1, nsupp + 1) * (20 // nsupp)]
+    expected_edges = expected_edges.astype(float)
+    expected_edges[1:] = np.nextafter(expected_edges[1:], np.inf)
+    assert_equal(edges, expected_edges)
+
+
+@pytest.mark.parametrize("loc", [-2000, 0, 2000])
+def test_gof_binning_discrete_unbounded_support(loc):
+    sample = np.repeat([-10000, -2, -1, 0, 1, 2, 10000], [1, 10, 10, 10, 10, 10, 1])
+    sample = sample + loc
+    freq, expfreq, edges = gof_binning_discrete(sample, stats.dlaplace, (1, loc))
+    # For a=1, CDF(-3) < .05 < CDF(-2), and CDF(2) > .95.
+    # Interior atoms each exceed .05, so no other grouping is necessary.
+    assert_equal(freq, [11, 10, 10, 10, 10, 1])
+    expected_edges = np.r_[
+        -np.inf, np.nextafter(np.arange(-2, 3) + loc, np.inf), np.inf
+    ]
+    assert_equal(edges, expected_edges)
+    expected = len(sample) * np.diff(stats.dlaplace.cdf(expected_edges, 1, loc))
+    assert_allclose(expfreq, expected)
+    assert freq.sum() == len(sample)
+    assert_allclose(expfreq.sum(), len(sample))
+
+
+def _cdf_scan_cuts(distfn, arg, ks, nsupp=20):
+    # Brute force version of the binning rule by scanning the cdf in order.
+    cdf = distfn.cdf(ks, *arg)
+    wsupp = 1.0 / nsupp
+    last = 0.0
+    cuts = []
+    for k, current in zip(ks, cdf, strict=True):
+        if current - last >= wsupp - 1e-14:
+            cuts.append(k)
+            last = current
+            if last >= 1 - wsupp:
+                break
+    return np.array(cuts)
+
+
+class NoPpf:
+    """Wrap a distribution so that ``ppf`` fails like SciPy's generic ppf."""
+
+    def __init__(self, dist):
+        self.dist = dist
+
+    def support(self, *arg):
+        return self.dist.support(*arg)
+
+    def cdf(self, x, *arg):
+        return self.dist.cdf(x, *arg)
+
+    def ppf(self, q, *arg):
+        raise RuntimeError("updating stopped, endless loop")
+
+
+@pytest.mark.parametrize("mu", [1e9, 1e10])
+def test_gof_binning_discrete_large_mean_edges(mu):
+    # Adding a fixed epsilon to an edge is lost in floating point for values
+    # of this size, and an observation equal to an edge moved to the next bin.
+    sd = np.sqrt(mu)
+    ks = np.arange(np.floor(mu - 3 * sd), np.ceil(mu + 3 * sd))
+    scan = _cdf_scan_cuts(stats.poisson, (mu,), ks)
+    assert len(scan) > 10
+    _, _, edges0 = gof_binning_discrete(np.array([mu]), stats.poisson, (mu,))
+    cuts = np.floor(edges0[1:-1])
+    # The accuracy of the ppf of SciPy for the Poisson distribution at means
+    # this large depends on the SciPy version (it was off by up to 7 for a mean
+    # of 1e9), so the edges agree with the scan of the cdf up to this accuracy.
+    assert_allclose(cuts, scan, rtol=1e-7)
+    # exactly on the edges and next to them
+    sample = np.sort(np.r_[cuts, cuts + 1, cuts[:5] - 1, mu])
+
+    freq, expfreq, edges = gof_binning_discrete(sample, stats.poisson, (mu,))
+
+    assert_equal(np.floor(edges[1:-1]), cuts)
+    # bin i holds cuts[i - 1] < x <= cuts[i]
+    expected = np.bincount(np.searchsorted(cuts, sample), minlength=len(cuts) + 1)
+    assert_equal(freq, expected)
+    assert freq.sum() == len(sample)
+    assert_allclose(expfreq.sum(), len(sample))
+
+
+def test_gof_binning_discrete_outside_support():
+    # Observations outside the support are dropped, and the largest value in
+    # the support is counted.
+    sample = np.array([-3, 0, 1, 2, 3, 19, 20, 21, 25])
+    freq, expfreq, edges = gof_binning_discrete(sample, stats.randint, (0, 20))
+    assert freq.sum() == 5
+    assert freq[0] == 1
+    assert freq[-1] == 1
+    assert_allclose(expfreq.sum(), len(sample))
+
+
+@pytest.mark.parametrize("nsupp", [0, -1, -20])
+def test_gof_binning_discrete_nsupp_invalid(nsupp):
+    sample = np.arange(10)
+    with pytest.raises(ValueError, match="nsupp"):
+        gof_binning_discrete(sample, stats.randint, (0, 10), nsupp=nsupp)
+    with pytest.raises(TypeError, match="nsupp"):
+        gof_binning_discrete(sample, stats.randint, (0, 10), nsupp=nsupp + 0.5)
+
+
+@pytest.mark.parametrize(
+    "dist, arg",
+    [
+        (stats.poisson, (50.5, 3)),
+        (stats.poisson, (3, 0)),
+        (stats.nbinom, (5, 0.2)),
+        (stats.dlaplace, (0.3, -7)),
+        (stats.randint, (-5, 40)),
+        (stats.bernoulli, (0.3,)),
+        (stats.skellam, (30.5, 20.25)),
+    ],
+)
+def test_gof_binning_discrete_cdf_fallback(dist, arg):
+    # Without a working ppf the bins use the cdf and are identical.
+    rng = np.random.default_rng(7654321)
+    sample = dist.rvs(*arg, size=400, random_state=rng)
+    expected = gof_binning_discrete(sample, dist, arg)
+    result = gof_binning_discrete(sample, NoPpf(dist), arg)
+    for res, exp in zip(result, expected, strict=True):
+        assert_allclose(res, exp, rtol=1e-13)
+    assert_equal(result[0], expected[0])
+    assert_equal(result[2], expected[2])
+
+
+@pytest.mark.parametrize("nsupp", [4, 20])
+@pytest.mark.parametrize("loc", [-300, 0, 150])
+def test_gof_binning_discrete_cdf_fallback_cdf_scan(loc, nsupp):
+    # The fallback agrees with a brute force scan of the cdf.
+    mu = 80.5
+    ks = np.arange(0, 400) + loc
+    cuts = _cdf_scan_cuts(stats.poisson, (mu, loc), ks, nsupp=nsupp)
+    sample = np.arange(loc, loc + 150)
+    freq, expfreq, edges = gof_binning_discrete(
+        sample, NoPpf(stats.poisson), (mu, loc), nsupp=nsupp
+    )
+    assert_equal(np.floor(edges[1:-1]), cuts)
+    expected = np.bincount(np.searchsorted(cuts, sample), minlength=len(cuts) + 1)
+    assert_equal(freq, expected)
+
+
+@pytest.mark.parametrize(
+    "arg",
+    [(449.79, 396.15), (339.91, 435.17)],
+)
+def test_gof_binning_discrete_skellam_generic_ppf(arg):
+    # SciPy's generic ppf of skellam can raise RuntimeError for large
+    # parameters, which previously made the binning fail.
+    rng = np.random.default_rng(6)
+    sample = stats.skellam.rvs(*arg, size=500, random_state=rng)
+    freq, expfreq, edges = gof_binning_discrete(sample, stats.skellam, arg)
+
+    assert freq.sum() == len(sample)
+    assert_allclose(expfreq.sum(), len(sample))
+    cuts = np.floor(edges[1:-1])
+    cdf = stats.skellam.cdf(cuts, *arg)
+    previous = np.r_[0.0, cdf[:-1]]
+    # each bin holds at least 1/20 of the mass, and not any fewer integers
+    assert np.all(cdf - previous >= 0.05 - 1e-12)
+    assert np.all(stats.skellam.cdf(cuts - 1, *arg) - previous < 0.05)
+    expected = len(sample) * np.diff(stats.skellam.cdf(edges, *arg))
+    assert_allclose(expfreq, expected, rtol=1e-8, atol=1e-8)
+    chis, pval, _, _ = gof_chisquare_discrete(
+        stats.skellam, arg, sample, 0.05, "skellam"
+    )
+    assert_allclose([chis, pval], stats.chisquare(freq, expfreq))
 
 
 def test_chisquare_power():
@@ -178,3 +485,259 @@ def test_chisquare_effectsize():
     # compare
     # res_nc = chisquare_effectsize(pr1, pr3, cohen=False)
     # 0.0036681143072077533
+
+
+def test_chisquare_effectsize_negative_probs_raises():
+    # negative probability entries previously returned nan silently
+    with pytest.raises(ValueError, match="probs0 and probs1 must be non-negative"):
+        chisquare_effectsize(np.array([-0.1, 0.6]), np.array([0.5, 0.5]))
+    es = chisquare_effectsize(np.array([0.3, 0.7]), np.array([0.5, 0.5]))
+    assert np.isfinite(es)
+    assert es >= 0
+
+
+def test_chisquare_power_invalid_inputs_raises():
+    # impossible inputs previously returned nan power silently
+    with pytest.raises(ValueError, match="nobs must be positive"):
+        chisquare_power(0.3, -5, 5, alpha=0.1)
+    with pytest.raises(ValueError, match="n_bins must be at least 1"):
+        chisquare_power(0.3, 50, 0, alpha=0.1)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        chisquare_power(0.3, 50, 5, alpha=2)
+    # NaN is not in any of the valid ranges
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        chisquare_power(0.3, 50, 5, alpha=np.nan)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        chisquare_power(0.3, 50, 5, alpha=[0.05, np.nan])
+    with pytest.raises(ValueError, match="nobs must be positive"):
+        chisquare_power(0.3, np.nan, 5, alpha=0.1)
+    with pytest.raises(ValueError, match="n_bins must be at least 1"):
+        chisquare_power(0.3, 50, np.nan, alpha=0.1)
+    p = chisquare_power(0.3, 50, 5, alpha=0.1)
+    assert np.isfinite(p)
+    assert 0 < p < 1
+
+
+@pytest.mark.parametrize(
+    "observed, expected, axis",
+    [
+        (np.array([[2.0, 4.0], [5.0, 1.0]]),
+         np.array([[3.0, 3.0], [3.0, 3.0]]), -3),
+        (np.array([[2.0, 4.0], [5.0, 1.0]]),
+         np.array([[3.0, 3.0], [3.0, 3.0]]), -4),
+        (np.array([2.0, 4.0, 4.0]), np.array([0.2, 0.3, 0.5]), -2),
+        (np.array([[2.0, 4.0], [5.0, 1.0]]),
+         np.array([[3.0, 3.0], [3.0, 3.0]]), 3),
+        (np.array([2.0, 4.0, 4.0]), np.array([0.2, 0.3, 0.5]), 2),
+    ],
+)
+def test_powerdiscrepancy_invalid_axis_rejected(observed, expected, axis):
+    # Out-of-range axes must remain errors; only in-range negative axes
+    # are normalized to their positive equivalents.
+    with pytest.raises(AxisError):
+        powerdiscrepancy(observed, expected, axis=axis)
+
+
+def test_powerdiscrepancy_legal_negative_axis_1d():
+    observed = np.array([2.0, 4.0, 4.0])
+    expected = np.array([0.2, 0.3, 0.5])
+    d_pos, p_pos = powerdiscrepancy(observed, expected, axis=0)
+    d_neg, p_neg = powerdiscrepancy(observed, expected, axis=-1)
+    assert_allclose(d_pos, d_neg, rtol=1e-13, atol=1e-13)
+    assert_allclose(p_pos, p_neg, rtol=1e-13, atol=1e-13)
+
+
+@pytest.mark.parametrize("axis", [None, 1.0, -1.0, "a", "0", True, (0,), [0], 0.5])
+def test_powerdiscrepancy_axis_type_rejected(axis):
+    observed = np.array([[2.0, 4.0], [5.0, 1.0]])
+    expected = np.array([[3.0, 3.0], [3.0, 3.0]])
+    with pytest.raises(TypeError, match="axis must be integer_like"):
+        powerdiscrepancy(observed, expected, axis=axis)
+
+
+@pytest.mark.parametrize(
+    "axis, positive",
+    [(np.int64(-2), 0), (np.int32(-1), 1), (np.array(-2), 0), (np.array(-1), 1)],
+)
+def test_powerdiscrepancy_integer_like_axis(axis, positive):
+    # the counts of the two samples are in the columns for axis 0
+    observed = np.array([[2.0, 5.0], [4.0, 3.0], [4.0, 12.0]])
+    expected = np.array([0.2, 0.3, 0.5])
+    if positive == 1:
+        observed = observed.T
+    d_int, p_int = powerdiscrepancy(observed, expected, axis=positive)
+    d, p = powerdiscrepancy(observed, expected, axis=axis)
+    assert np.shape(d) == (1, 2)
+    assert_allclose(d, d_int, rtol=1e-13)
+    assert_allclose(p, p_int, rtol=1e-13)
+
+
+def test_powerdiscrepancy_axis_not_modified():
+    # a 0-d array axis used to be changed in place by ``axis += o.ndim``
+    observed = np.array([[2.0, 4.0], [5.0, 1.0]])
+    expected = np.array([[3.0, 3.0], [3.0, 3.0]])
+    axis = np.array(-1)
+    powerdiscrepancy(observed, expected, axis=axis)
+    assert axis == -1
+
+
+POWERDISCREPANCY_NEG_AXIS_CASES = [
+    pytest.param(
+        [[2, 4, 4], [5, 3, 12]], [0.2, 0.3, 0.5], 0.0, 1, -1, 0, 3,
+        [[0.5163081691005691, 2.4482697928373365]],
+        [[0.7724761962890626, 0.29401194111858137]],
+        id="non_square_2x3_gtest",
+    ),
+    pytest.param(
+        [[2, 4, 4], [5, 3, 12]], [0.2, 0.3, 0.5], "pearson", 1, -1, 0, 3,
+        [[0.5333333333333332, 2.1499999999999995]],
+        [[0.7659283383646487, 0.34129775530099377]],
+        id="non_square_2x3_pearson",
+    ),
+    pytest.param(
+        [[2, 4, 4], [5, 3, 12]], [0.2, 0.3, 0.5], "cressie_read", 1, -1, 0, 3,
+        [[0.5269507528860957, 2.2370155789411674]],
+        [[0.7683765423698412, 0.3267670362112144]],
+        id="non_square_2x3_cressie_read",
+    ),
+    pytest.param(
+        [[2, 4, 4], [5, 3, 12]], [0.2, 0.3, 0.5], -0.5, 1, -1, 0, 3,
+        [[0.5100994389013245, 2.6461776622224997]],
+        [[0.7748779704962834, 0.2663114391757649]],
+        id="non_square_2x3_freeman_tukey",
+    ),
+    pytest.param(
+        [[2, 4, 4], [5, 3, 12]], [0.2, 0.3, 0.5], -1, 1, -1, 0, 3,
+        [[0.5053430784314121, 2.8861866203265736]],
+        [[0.7767229629629628, 0.23619599999999996]],
+        id="non_square_2x3_modified_loglikeratio",
+    ),
+    pytest.param(
+        [[2, 4, 4]], [[2.0, 3.0, 5.0]], 2 / 3.0, 1, -1, 0, 3,
+        [0.5269507528860957], [0.7683765423698412],
+        id="single_row_1x3",
+    ),
+    pytest.param(
+        [[2], [5], [13]], [[4.0], [6.0], [10.0]], 2 / 3.0, 0, -2, 0, 3,
+        [2.1104363082768822], [0.34811647597205697],
+        id="single_column_3x1",
+    ),
+    pytest.param(
+        [[2, 5], [4, 3], [4, 12]], [0.2, 0.3, 0.5], "pearson", 0, -2, 0, 3,
+        [[0.5333333333333332, 2.1499999999999995]],
+        [[0.7659283383646487, 0.34129775530099377]],
+        id="shared_probability_vector_axis0",
+    ),
+    pytest.param(
+        [[3, 5, 7, 5], [4, 6, 6, 4], [5, 5, 5, 5]],
+        [0.25, 0.25, 0.25, 0.25], "pearson", 1, -1, 0, 4,
+        [[1.5999999999999992, 0.7999999999999998, 0.0]],
+        [[0.6593898197119852, 0.8494670333918256, 1.0]],
+        id="shared_probability_vector_axis1",
+    ),
+    pytest.param(
+        [[2, 4, 4], [5, 3, 12]],
+        [[2.0, 3.0, 5.0], [4.0, 6.0, 10.0]], 0.0, 1, -1, 0, 3,
+        [[0.5163081691005691, 2.4482697928373365]],
+        [[0.7724761962890626, 0.29401194111858137]],
+        id="per_sample_expected_counts",
+    ),
+    pytest.param(
+        [[2, 4, 4], [5, 3, 12]], [0.2, 0.3, 0.5], 2 / 3.0, 1, -1, 1, 3,
+        [[0.5269507528860957, 2.2370155789411674]],
+        [[0.4678916549398682, 0.13474081964075177]],
+        id="ddof_one",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "observed, expected, lambd, pos_axis, neg_axis, ddof, k, d_ref, p_ref",
+    POWERDISCREPANCY_NEG_AXIS_CASES,
+)
+def test_powerdiscrepancy_negative_axis(
+    observed, expected, lambd, pos_axis, neg_axis, ddof, k, d_ref, p_ref
+):
+    # The negative axis is an alias and must reproduce the positive-axis
+    # result exactly, including shape and degrees of freedom.
+    d_pos, p_pos = powerdiscrepancy(
+        observed, expected, lambd=lambd, axis=pos_axis, ddof=ddof
+    )
+    d_neg, p_neg = powerdiscrepancy(
+        observed, expected, lambd=lambd, axis=neg_axis, ddof=ddof
+    )
+
+    assert np.shape(d_neg) == np.shape(d_pos) == np.shape(d_ref)
+    assert np.shape(p_neg) == np.shape(p_pos) == np.shape(p_ref)
+    assert_allclose(d_pos, d_ref, rtol=1e-12, atol=1e-12)
+    assert_allclose(p_pos, p_ref, rtol=1e-12, atol=1e-12)
+    assert_allclose(d_neg, d_ref, rtol=1e-12, atol=1e-12)
+    assert_allclose(p_neg, p_ref, rtol=1e-12, atol=1e-12)
+    assert_allclose(d_neg, d_pos, rtol=1e-13, atol=1e-13)
+    assert_allclose(p_neg, p_pos, rtol=1e-13, atol=1e-13)
+    # ddof is reflected in the chi-square degrees of freedom k - 1 - ddof.
+    assert_allclose(p_neg, stats.chi2.sf(d_ref, k - 1 - ddof), rtol=1e-12, atol=1e-12)
+
+
+def _effectsize_1d(p0, p1, correction):
+    # The effect size of one pair of probability vectors, from its definition
+    p0 = p0 / p0.sum()
+    p1 = p1 / p1.sum()
+    d2 = ((p1 - p0) ** 2 / p0).sum()
+    if correction is not None:
+        nobs, df = correction
+        d2 = max((d2 * nobs - ((p1 - p0) / p0).sum() - df) / (nobs - 1.0), 0)
+    return d2
+
+
+@pytest.mark.parametrize("correction", [None, (1000, 3)])
+@pytest.mark.parametrize(
+    "shape, axis",
+    [
+        ((3, 4, 5), 0),
+        ((3, 4, 5), 1),
+        ((3, 4, 5), 2),
+        ((3, 4, 5), -1),
+        ((3, 4, 5), -2),
+        ((3, 4, 5), -3),
+        ((4, 4), 1),
+        ((4, 4), -1),
+    ],
+)
+def test_chisquare_effectsize_axis(shape, axis, correction):
+    # An axis other than 0 used to raise a broadcast error or, for square
+    # arrays, normalize along the wrong axis
+    rng = np.random.default_rng(6540)
+    p0 = rng.uniform(0.5, 2.0, size=shape)
+    p1 = rng.uniform(0.5, 2.0, size=shape)
+    res = chisquare_effectsize(p0, p1, correction=correction, cohen=False, axis=axis)
+    m0 = np.moveaxis(p0, axis, -1).reshape(-1, shape[axis])
+    m1 = np.moveaxis(p1, axis, -1).reshape(-1, shape[axis])
+    expected = [_effectsize_1d(a, b, correction) for a, b in zip(m0, m1, strict=True)]
+    expected = np.reshape(expected, np.delete(shape, axis))
+    assert np.all(expected > 0)  # the correction does not truncate
+    assert_allclose(res, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("axis", [1, -1])
+def test_chisquare_effectsize_axis_broadcast(axis):
+    # axis is an axis of the broadcast arrays: probs0 of shape (5,) is the
+    # same null for each of the 3 rows of probs1
+    probs0 = np.array([1020, 690, 510, 420, 360])
+    probs1 = np.array([[1050, 660, 510, 420, 360], [1000, 700, 520, 420, 360],
+                       [800, 800, 500, 500, 400]])
+    res = chisquare_effectsize(probs0, probs1, axis=axis)
+    expected = [np.sqrt(_effectsize_1d(probs0, p1, None)) for p1 in probs1]
+    assert_allclose(res, expected, rtol=1e-12)
+    # the first row is the pair with the reference value of
+    # test_chisquare_effectsize
+    assert_allclose(res[0], 0.02699815282115563, rtol=1e-12)
+
+
+def test_chisquare_effectsize_axis_none():
+    rng = np.random.default_rng(6541)
+    p0 = rng.uniform(0.5, 2.0, size=(3, 4))
+    p1 = rng.uniform(0.5, 2.0, size=(3, 4))
+    res = chisquare_effectsize(p0, p1, axis=None)
+    expected = np.sqrt(_effectsize_1d(p0.ravel(), p1.ravel(), None))
+    assert_allclose(res, expected, rtol=1e-12)

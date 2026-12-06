@@ -33,6 +33,7 @@ from statsmodels.stats.oneway import (
 )
 import statsmodels.stats.power as smpwr
 from statsmodels.stats.robust_compare import scale_transform
+from statsmodels.tools.testing import warns_or_none
 
 
 def test_oneway_effectsize():
@@ -843,3 +844,105 @@ def test_confint_noncentrality_alternative():
     # than a NotImplementedError
     with pytest.raises(ValueError, match="alternative must be one of"):
         confint_noncentrality(f_stat, df, alternative="larger")
+
+
+def test_confint_noncentrality_invalid_alpha_raises():
+    # alpha outside (0, 1) previously returned nan upper bounds silently
+    # (e.g. [1957.5, nan] for alpha=2)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        smo.confint_noncentrality(3.0, (3, 57), alpha=2)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        smo.confint_noncentrality(3.0, (3, 57), alpha=0)
+    # confint_effectsize_oneway delegates and is covered transitively
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        smo.confint_effectsize_oneway(2.0, (3, 57), alpha=2)
+
+
+def test_effectsize_oneway_invalid_inputs_raise():
+    means = np.array([1.0, 2.0, 3.0])
+    # negative group variances are invalid; previously they silently
+    # produced a meaningless negative effect size
+    with pytest.raises(ValueError, match="vars_ must be non-negative"):
+        effectsize_oneway(means, np.array([1.0, -2.0, 3.0]), np.array([10, 10, 10]))
+    with pytest.raises(ValueError, match="nobs must be positive"):
+        effectsize_oneway(means, np.array([1.0, 2.0, 3.0]), np.array([10, -1, 10]))
+
+
+@pytest.mark.parametrize("use_var", ["equal", "unequal", "bf"])
+def test_effectsize_oneway_list_inputs(use_var):
+    # vars_ and nobs are converted to arrays like means
+    means = [1.0, 2.0, 3.0]
+    vars_ = [1.0, 2.0, 3.0]
+    nobs = [10, 12, 14]
+    expected = effectsize_oneway(
+        np.array(means), np.array(vars_), np.array(nobs), use_var=use_var
+    )
+    assert_allclose(effectsize_oneway(means, vars_, nobs, use_var=use_var), expected)
+    # balanced groups
+    expected = effectsize_oneway(np.array(means), np.array(vars_), 10, use_var=use_var)
+    assert_allclose(effectsize_oneway(means, vars_, [10], use_var=use_var), expected)
+
+    with pytest.raises(ValueError, match="vars_ must be non-negative"):
+        effectsize_oneway(means, [1.0, -2.0, 3.0], nobs, use_var=use_var)
+    with pytest.raises(ValueError, match="nobs must be positive"):
+        effectsize_oneway(means, vars_, [10, -1, 10], use_var=use_var)
+
+
+def test_equivalence_oneway_nonpositive_margin_raises():
+    rs = np.random.RandomState(3654365799)
+    g = [rs.standard_normal(30), rs.standard_normal(30), rs.standard_normal(30)]
+
+    # a non-positive equivalence margin makes the null hypothesis
+    # degenerate (noncentrality clipped to 0) and previously returned a
+    # p-value identical to margin=0 without an error
+    with pytest.raises(ValueError, match="equiv_margin must be positive"):
+        equivalence_oneway(g, equiv_margin=-1.0)
+    with pytest.raises(ValueError, match="equiv_margin must be positive"):
+        equivalence_oneway(g, equiv_margin=0.0)
+
+    # valid margins keep working
+    res = equivalence_oneway(g, equiv_margin=0.5)
+    assert 0 <= res.pvalue <= 1
+
+
+def test_confint_effectsize_oneway_invalid_nobs_raises():
+    # a negative nobs previously produced a negative f2 bound silently
+    with pytest.raises(ValueError, match="nobs must be positive"):
+        smo.confint_effectsize_oneway(2.0, (3, 57), nobs=-5)
+    with pytest.raises(ValueError, match="nobs must be positive"):
+        smo.confint_effectsize_oneway(2.0, (3, 57), nobs=0)
+    # the lower confidence limit of f2 is zero, which divides by zero
+    with warns_or_none(RuntimeWarning, match="divide by zero encountered"):
+        res = smo.confint_effectsize_oneway(2.0, (3, 57))
+    assert np.isfinite(res.f2).all()
+
+
+@pytest.mark.parametrize("use_var", ["unequal", "equal", "bf"])
+@pytest.mark.parametrize("nobs", [np.array([10, 12, 14, 9]), 11])
+def test_effectsize_oneway_scalar_vars(use_var, nobs):
+    # A scalar vars_ is the variance of all samples and use_var is ignored.
+    # "bf" divided by zero for a scalar. With the same variance in all samples
+    # the three effect sizes are the weighted sum of squares of the means
+    # divided by var * nobs_total.
+    means = np.array([1.0, 2.0, 4.0, 3.0])
+    var = 2.5
+    n = np.ones(4) * nobs
+    mean_w = (n * means).sum() / n.sum()
+    expected = (n * (means - mean_w) ** 2).sum() / (var * n.sum())
+    es = effectsize_oneway(means, var, nobs, use_var=use_var)
+    assert_allclose(es, expected, rtol=1e-12)
+    es_vector = effectsize_oneway(means, np.full(4, var), nobs, use_var=use_var)
+    assert_allclose(es_vector, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("center", [1, np.int64(1), np.float32(1.0)])
+def test_scale_transform_numeric_center(center):
+    x = np.array([[0.5, 2.0], [1.5, -1.0], [4.0, 1.0]])
+    assert_allclose(scale_transform(x, center=center), np.abs(x - 1.0), rtol=1e-15)
+
+
+@pytest.mark.parametrize("center", [True, 1 + 0j], ids=["bool", "complex"])
+def test_scale_transform_center_not_a_number(center):
+    # a bool and a complex number were accepted as numbers (numbers.Number)
+    with pytest.raises(ValueError, match="center should be"):
+        scale_transform(np.array([0.5, 1.5, 4.0]), center=center)

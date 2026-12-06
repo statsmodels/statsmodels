@@ -3,9 +3,15 @@ from statsmodels.compat.pandas import (
     assert_series_equal,
     make_dataframe,
 )
+from statsmodels.compat.python import PYTHON_IMPL_WASM
+
+import json
+import pickle
+import subprocess
+import sys
 
 import numpy as np
-from numpy.testing import assert_equal
+from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
@@ -963,9 +969,220 @@ def test_raise_nonfinite_exog():
     # random numbers for y
     y = np.array([-0.6, -0.1, 0.0, -0.7, -0.5, 0.5, 0.1, -0.8, -2.0, 1.1])
 
-    x[1, 1] = np.inf
-    with pytest.raises(MissingDataError):
-        OLS(y, x)
-    x[1, 1] = np.nan
-    with pytest.raises(MissingDataError):
-        OLS(y, x)
+    # -inf is only found by the column minimum, and raised a LinAlgError in the
+    # rank computation of the implicit constant check
+    for bad_value in [np.inf, -np.inf, np.nan]:
+        x[1, 1] = bad_value
+        with pytest.raises(MissingDataError, match="exog contains inf or nans"):
+            OLS(y, x)
+
+
+def test_nan_rows_bool_first():
+    # a boolean array is data, not a mask of missing rows
+    nan_rows = sm_data._nan_rows(
+        np.array([True, False, True]), np.array([1.0, np.nan, 2.0])
+    )
+    assert_equal(nan_rows, [False, True, False])
+
+
+@pytest.mark.parametrize("pandas", [False, True])
+@pytest.mark.parametrize("missing_exog", [False, True])
+def test_missing_drop_bool_endog(pandas, missing_exog):
+    # GH 5445: a boolean endog failed with missing="drop"
+    rng = np.random.default_rng(5445)
+    x = np.linspace(0, 1, 50)
+    endog = (5 * x - 3 + rng.standard_normal(50)) > 0
+    exog = np.column_stack([np.ones(50), x])
+    if missing_exog:
+        exog[[3, 20], 1] = np.nan
+    keep = ~np.isnan(exog).any(axis=1)
+    endog_cc = endog[keep]
+    exog_cc = exog[keep]
+    if pandas:
+        endog = pd.Series(endog, name="y")
+        exog = pd.DataFrame(exog, columns=["const", "x"])
+
+    data = sm_data.handle_data(endog, exog, "drop")
+    assert_equal(np.asarray(data.endog), endog_cc)
+    assert_equal(np.asarray(data.exog), exog_cc)
+
+    res = Logit(endog, exog, missing="drop").fit(disp=0)
+    res_cc = Logit(endog_cc.astype(float), exog_cc).fit(disp=0)
+    assert_allclose(np.asarray(res.params), res_cc.params, rtol=1e-10)
+    assert_equal(res.nobs, keep.sum())
+
+
+@pytest.mark.parametrize("pandas", [False, True])
+def test_nan_rows_single_row(pandas):
+    # GH 4417: the mask for a single row was squeezed to a scalar
+    endog = np.array([1.0])
+    exog = np.array([[np.nan]])
+    if pandas:
+        index = pd.DatetimeIndex(["2017-01-01"])
+        endog = pd.Series(endog, index=index)
+        exog = pd.DataFrame(exog, index=index)
+    nan_rows = sm_data._nan_rows(endog, exog)
+    assert nan_rows.shape == (1,)
+    assert_equal(nan_rows, [True])
+
+
+@pytest.mark.parametrize("pandas", [False, True])
+@pytest.mark.parametrize("nobs", [1, 3])
+def test_missing_drop_all_rows(pandas, nobs):
+    # GH 4417: dropping every row gave a KeyError or a zero-size reduction
+    endog = np.full(nobs, np.nan)
+    exog = np.column_stack([np.ones(nobs), np.arange(nobs, dtype=float)])
+    if pandas:
+        index = pd.date_range("2017-01-01", periods=nobs, freq="YS")
+        endog = pd.Series(endog, index=index)
+        exog = pd.DataFrame(exog, index=index, columns=["const", "x"])
+    with pytest.raises(MissingDataError, match="All observations"):
+        OLS(endog, exog, missing="drop")
+
+
+# Load a pickle of formula results at the top level of a script, where the
+# call stack is shorter than the frame depths that the formula is evaluated in
+TOP_LEVEL_LOAD = """
+import json
+import pickle
+import sys
+
+res = pickle.loads(sys.stdin.buffer.read())
+print(json.dumps(res.predict(res.model.data.frame.iloc[:3]).tolist()))
+"""
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="no subprocesses in Pyodide")
+def test_formula_pickle_load_top_level():
+    rs = np.random.RandomState(0)
+    df = pd.DataFrame(rs.standard_normal((50, 2)), columns=["x1", "x2"])
+    df["y"] = df["x1"] + rs.standard_normal(50)
+    df["g"] = np.where(rs.random_sample(50) < 0.5, "a", "b")
+    res = OLS.from_formula("y ~ x1 + np.log(x2 ** 2) + C(g)", data=df).fit()
+    proc = subprocess.run(
+        [sys.executable, "-c", TOP_LEVEL_LOAD],
+        input=pickle.dumps(res),
+        capture_output=True,
+        timeout=300,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode()
+    predicted = json.loads(proc.stdout.decode().strip().splitlines()[-1])
+    assert_allclose(predicted, res.predict(df.iloc[:3]), rtol=1e-13)
+
+
+def formula_pickle(monkeypatch, change):
+    # Pickle formula results with the state changed by change(state)
+    rs = np.random.RandomState(0)
+    df = pd.DataFrame(rs.standard_normal((50, 2)), columns=["x1", "x2"])
+    df["y"] = df["x1"] + rs.standard_normal(50)
+    df["g"] = np.where(rs.random_sample(50) < 0.5, "a", "b")
+    res = OLS.from_formula("y ~ x1 + np.log(x2 ** 2) + C(g)", data=df).fit()
+    getstate = sm_data.ModelData.__getstate__
+
+    def getstate_changed(self):
+        state = getstate(self)
+        change(state)
+        return state
+
+    with monkeypatch.context() as m:
+        m.setattr(sm_data.ModelData, "__getstate__", getstate_changed)
+        return res, df, pickle.dumps(res)
+
+
+def test_formula_pickle_014(monkeypatch):
+    # Pickles written by statsmodels 0.14 mark the design to build again with
+    # restore_design_info
+    def as_014(state):
+        state["restore_design_info"] = state.pop("restore_model_spec")
+
+    res, df, pkl = formula_pickle(monkeypatch, as_014)
+    res2 = pickle.loads(pkl)
+    data = res2.model.data
+    assert data.model_spec is not None
+    assert "restore_design_info" not in data.__dict__
+    assert_allclose(res2.predict(df.iloc[:5]), res.predict(df.iloc[:5]), rtol=1e-13)
+
+
+def test_formula_pickle_other_columns(monkeypatch):
+    def rename(state):
+        state["orig_exog"] = state["orig_exog"].add_suffix(" old")
+
+    _, _, pkl = formula_pickle(monkeypatch, rename)
+    with pytest.raises(ValueError, match="model was estimated with"):
+        pickle.loads(pkl)
+
+
+@pytest.fixture(params=["patsy", "formulaic"])
+def formula_engine(request, monkeypatch):
+    import statsmodels.formula
+
+    pytest.importorskip(request.param)
+    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", request.param)
+    return request.param
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+def test_formula_pickle_drop_cols(formula_engine):
+    # PHReg.from_formula drops the intercept with drop_cols; the pickle loads
+    # and predicts with the same columns
+    from statsmodels.duration.hazard_regression import PHReg
+
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.standard_normal((50, 2)), columns=["x1", "x2"])
+    df["t"] = rng.exponential(size=50)
+    res = PHReg.from_formula("t ~ x1 + x2", data=df).fit()
+    res2 = pickle.loads(pickle.dumps(res))
+    assert res2.model.exog_names == ["x1", "x2"]
+    assert_allclose(res2.params, res.params, rtol=1e-13)
+    assert_allclose(
+        res2.predict(exog=df.iloc[:5]).predicted_values,
+        res.predict(exog=df.iloc[:5]).predicted_values,
+        rtol=1e-13,
+    )
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+def test_formula_pickle_drop_several_cols(formula_engine):
+    # Several dropped terms, one of them not leading, are all removed again
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.standard_normal((50, 3)), columns=["x1", "x2", "x3"])
+    df["y"] = df["x1"] + rng.standard_normal(50)
+    res = OLS.from_formula(
+        "y ~ x1 + x2 + x3", data=df, drop_cols=["Intercept", "x2"]
+    ).fit()
+    assert res.model.exog_names == ["x1", "x3"]
+    res2 = pickle.loads(pickle.dumps(res))
+    assert res2.model.exog_names == ["x1", "x3"]
+    assert_allclose(res2.params, res.params, rtol=1e-13)
+    assert_allclose(res2.predict(df.iloc[:5]), res.predict(df.iloc[:5]), rtol=1e-13)
+
+
+def test_formula_pickle_reordered_columns(monkeypatch):
+    # The rebuilt design holds every estimated column, but in another order
+    def reverse(state):
+        state["orig_exog"] = state["orig_exog"].iloc[:, ::-1]
+
+    _, _, pkl = formula_pickle(monkeypatch, reverse)
+    with pytest.raises(ValueError, match="model was estimated with"):
+        pickle.loads(pkl)
+
+
+def test_formula_pickle_extra_column(monkeypatch):
+    # The model was estimated with a column the rebuilt design does not have
+    def extra(state):
+        state["orig_exog"] = state["orig_exog"].assign(extra=1.0)
+
+    _, _, pkl = formula_pickle(monkeypatch, extra)
+    with pytest.raises(ValueError, match="model was estimated with"):
+        pickle.loads(pkl)
+
+
+def test_formula_pickle_dropped_and_reordered(monkeypatch):
+    # Columns left out and the rest reordered: not what drop_cols produces
+    def drop_and_reverse(state):
+        state["orig_exog"] = state["orig_exog"].iloc[:, 1:].iloc[:, ::-1]
+
+    _, _, pkl = formula_pickle(monkeypatch, drop_and_reverse)
+    with pytest.raises(ValueError, match="model was estimated with"):
+        pickle.loads(pkl)

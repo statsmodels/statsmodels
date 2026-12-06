@@ -639,6 +639,8 @@ class Factor(Model):
 
         cm = np.dot(load.T, load / uniq[:, None]) / nobs
         _, f = np.linalg.eig(cm)
+        # NumPy 2.5 and later return complex arrays even for real eigenvalues
+        f = np.real_if_close(f)
         load = np.dot(load, f)
         return load
 
@@ -837,7 +839,7 @@ class FactorResults:
 
         if method == "bartlett":
             s_mat = np.linalg.inv(L.T.dot(L / (uni[:, None]))).dot(L.T / uni).T
-        elif method == "regression" or method == "reg":
+        elif method in {"regression", "reg"}:
             corr = self.model.corr
             corr_f = self._corr_factors()
             # if orthogonal then corr_f is just eye
@@ -1060,11 +1062,7 @@ class FactorResults:
                     color = "white" if np.abs(val) < threshold else "black"
                     return f"color: {color}"
 
-                try:
-                    sty = loadings_df.style.map(color_white_small)
-                except AttributeError:
-                    # Deprecated in pandas 2.1
-                    sty = loadings_df.style.applymap(color_white_small)
+                sty = loadings_df.style.map(color_white_small)
 
             if highlight_max is True:
 

@@ -1,5 +1,6 @@
 import itertools
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_equal
@@ -9,9 +10,15 @@ import pytest
 from statsmodels.duration.hazard_regression import PHReg
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib.summary2 import Summary
+from statsmodels.tools.sm_exceptions import SpecificationWarning, ValueWarning
 
 # All the R results
-from .results import survival_enet_r_results, survival_r_results
+from .results import (
+    results_phreg_residuals as residual_results,
+    results_phreg_weights as weights_results,
+    survival_enet_r_results,
+    survival_r_results,
+)
 
 # TODO: Include some corner cases: data sets with empty strata, strata
 #      with no events, entry times after censoring times, etc.
@@ -212,7 +219,8 @@ class TestPHReg:
 
         # Works with "0 +" on RHS but issues warning
         fml = "time ~ 0 + exog1 + np.log(exog2) + exog1*exog2"
-        model1 = PHReg.from_formula(fml, df, status=status)
+        with pytest.warns(SpecificationWarning, match="PHReg formulas should not"):
+            model1 = PHReg.from_formula(fml, df, status=status)
         result1 = model1.fit()
 
         mgr = FormulaManager()
@@ -296,7 +304,9 @@ class TestPHReg:
         mod = PHReg(time, exog, status)
         rslt = mod.fit()
         mart_resid = rslt.martingale_residuals
-        assert_allclose(np.abs(mart_resid).sum(), 120.72475743348433)
+        # R: sum(abs(resid(coxph(Surv(time, status) ~ ., ties="breslow"), "martingale")))
+        assert_allclose(np.abs(mart_resid).sum(), 123.12721130671, rtol=1e-10)
+        assert_allclose(mart_resid.sum(), 0, atol=1e-10)
 
         w_avg = rslt.weighted_covariate_averages
         assert_allclose(
@@ -481,3 +491,518 @@ strata_f = (False, True)
 )
 def test_r(fname, ties, entry_f, strata_f):
     TestPHReg.do1(fname, ties, entry_f, strata_f)
+
+
+@pytest.mark.parametrize("stratified", [False, True])
+def test_schoenfeld_residuals_efron_ties(stratified):
+    # GH 10288.  Reference values from R 4.6.1, survival 3.8.6:
+    #
+    # d <- data.frame(
+    #   time = c(1, 1, 2, 2, 3, 4, 4, 5, 6, 7, 8, 9),
+    #   status = c(1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1),
+    #   x = c(0.5, -1.2, 0.3, 1.1, -0.7, 0.8, -0.2, 1.5, -1.0, 0.4, 0.9, -0.3),
+    #   z = c(1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0),
+    #   g = c(0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1),
+    #   entry = c(0, 0, 0, 1.5, 0, 2.5, 0, 3.5, 0, 0, 5.5, 0))
+    # f <- coxph(Surv(time, status) ~ x, data = d, ties = "efron")
+    # coef(f); resid(f, "schoenfeld")
+    # f <- coxph(Surv(entry, time, status) ~ x + z + strata(g), data = d,
+    #            ties = "efron")
+    # coef(f); resid(f, "schoenfeld")
+    #
+    # R returns one row per event, ordered by stratum and then time.  The
+    # rows below are in data order, with NaN for the censored subjects.
+    time = np.array([1, 1, 2, 2, 3, 4, 4, 5, 6, 7, 8, 9.0])
+    status = np.array([1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1])
+    x = np.array([0.5, -1.2, 0.3, 1.1, -0.7, 0.8, -0.2, 1.5, -1.0, 0.4, 0.9, -0.3])
+    z = np.array([1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0.0])
+    nan = np.nan
+    if stratified:
+        exog = np.column_stack([x, z])
+        strata = np.array([0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1])
+        entry = np.array([0, 0, 0, 1.5, 0, 2.5, 0, 3.5, 0, 0, 5.5, 0])
+        mod = PHReg(time, exog, status, entry=entry, strata=strata, ties="efron")
+        params = [-0.69172174953, -0.01604387583]
+        resid = [
+            [0.91413479736, 0.5998424419],
+            [-0.78586520264, -0.4001575581],
+            [0.08207985669, -0.6617698174],
+            [nan, nan],
+            [-0.12815290248, 0.5793829822],
+            [0.66277336193, -0.6627733619],
+            [-0.33722663807, 0.3372266381],
+            [nan, nan],
+            [-0.64624439218, -0.2830406625],
+            [0.23850111936, 0.4912893378],
+            [nan, nan],
+            [0.0, 0.0],
+        ]
+    else:
+        mod = PHReg(time, x, status, ties="efron")
+        params = [-0.6346743889]
+        resid = [
+            [0.71763481291],
+            [-0.98236518709],
+            [0.39462580605],
+            [nan],
+            [-0.49199674188],
+            [0.90917493627],
+            [-0.09082506373],
+            [nan],
+            [-0.67754711138],
+            [0.22129854829],
+            [nan],
+            [0.0],
+        ]
+    res = mod.fit(disp=0)
+    assert_allclose(res.params, params, rtol=1e-6)
+    assert_allclose(res.schoenfeld_residuals, resid, rtol=1e-6, atol=1e-8)
+
+
+@pytest.mark.parametrize("ties", ["efron", "breslow"])
+def test_schoenfeld_residuals_multiple_ties(ties):
+    # Tied failure times with 3 and 4 events, the ties in the test above have
+    # 2 events. Reference values from R 4.6.1, survival 3.8.6:
+    #
+    # d <- data.frame(
+    #   time = c(1, 2, 2, 2, 3, 4, 4, 4, 4, 5, 6, 7),
+    #   status = c(1, 1, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1),
+    #   x = c(0.5, -1.2, 0.3, 1.1, -0.7, 0.8, -0.2, 1.5, -1.0, 0.4, 0.9, -0.3),
+    #   z = c(1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0))
+    # f <- coxph(Surv(time, status) ~ x + z, data = d, ties = "efron")
+    # coef(f); resid(f, "schoenfeld")
+    #
+    # The rows of the residuals are in data order, with NaN for the censored
+    # subjects.
+    time = np.array([1, 2, 2, 2, 3, 4, 4, 4, 4, 5, 6, 7.0])
+    status = np.array([1, 1, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1])
+    x = np.array([0.5, -1.2, 0.3, 1.1, -0.7, 0.8, -0.2, 1.5, -1.0, 0.4, 0.9, -0.3])
+    z = np.array([1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0.0])
+    nan = np.nan
+    if ties == "efron":
+        params = [0.126134856833, -0.199405602022]
+        resid = [
+            [0.253142098917, 0.540858401508],
+            [-1.43787285568, -0.422328567227],
+            [0.0621271443206, -0.422328567227],
+            [0.862127144321, 0.577671432773],
+            [nan, nan],
+            [0.436516526926, -0.446470333377],
+            [-0.563483473074, 0.553529666623],
+            [1.13651652693, -0.446470333377],
+            [-1.36348347307, -0.446470333377],
+            [nan, nan],
+            [0.614410360416, 0.51200863368],
+            [0.0, 0.0],
+        ]
+    else:
+        params = [0.110602036159, -0.0669040880161]
+        resid = [
+            [0.255356192995, 0.508801050419],
+            [-1.42147107045, -0.445026923901],
+            [0.0785289295504, -0.445026923901],
+            [0.87852892955, 0.554973076099],
+            [nan, nan],
+            [0.432198849958, -0.414317906871],
+            [-0.567801150042, 0.585682093129],
+            [1.13219884996, -0.414317906871],
+            [-1.36780115004, -0.414317906871],
+            [nan, nan],
+            [0.580261618521, 0.483551348767],
+            [0.0, 0.0],
+        ]
+    res = PHReg(time, np.column_stack([x, z]), status, ties=ties).fit(disp=0)
+    assert_allclose(res.params, params, rtol=1e-6)
+    assert_allclose(res.schoenfeld_residuals, resid, rtol=1e-6, atol=1e-8)
+
+
+def _residual_model(case):
+    d = residual_results.data[case["data"]]
+    exog = np.column_stack([d[c] for c in case["exog"]])
+    kwds = {k: d[case[k]] for k in ("strata", "entry", "offset") if case[k]}
+    mod = PHReg(d["time"], exog, d["status"], ties=case["ties"], **kwds)
+    groups = d[case["groups"]] if case["groups"] else None
+    return mod, groups
+
+
+@pytest.mark.parametrize("name", list(residual_results.results))
+def test_residuals_r(name):
+    # GH 10288. Score and martingale residuals, and the naive and the robust
+    # covariance of the coefficients for the Breslow and Efron approximation
+    # of ties, with strata, delayed entry, an offset and clusters. The
+    # reference values are from R survival 3.8.6, see results_phreg_residuals.
+    # R has 0 for the residuals of observations that are not used, PHReg has NaN.
+    case = residual_results.results[name]
+    mod, groups = _residual_model(case)
+    res = mod.fit(groups=groups, disp=0)
+    assert_allclose(res.params, case["coef"], rtol=1e-6)
+
+    used = np.isfinite(res.score_residuals).all(1)
+    assert_equal(np.isfinite(res.martingale_residuals), used)
+    assert_allclose(res.score_residuals[used], case["score"][used], rtol=1e-6, atol=1e-8)
+    assert_allclose(
+        res.martingale_residuals[used], case["martingale"][used], rtol=1e-6, atol=1e-8
+    )
+    assert_allclose(res.cov_params(), case["var"], rtol=1e-6)
+    if "var_naive" in case:
+        assert_allclose(mod.fit(disp=0).cov_params(), case["var_naive"], rtol=1e-6)
+
+
+def test_residuals_not_used_observation():
+    # an observation that is censored before the first event is not used, the
+    # residuals are NaN and it does not contribute to the robust covariance
+    case = residual_results.results["d4_efron_cluster"]
+    mod, groups = _residual_model(case)
+    res = mod.fit(groups=groups, disp=0)
+    assert np.all(np.isnan(res.score_residuals[0]))
+    assert np.isnan(res.martingale_residuals[0])
+    assert np.all(np.isfinite(res.score_residuals[1:]))
+    assert np.all(np.isfinite(res.cov_params()))
+
+
+@pytest.mark.parametrize("name", list(residual_results.results))
+def test_residuals_sums(name):
+    # The score residuals add up to the score of the partial likelihood for
+    # all parameters, and the martingale residuals of a stratum add up to zero.
+    case = residual_results.results[name]
+    mod, groups = _residual_model(case)
+    res = mod.fit(groups=groups, disp=0)
+    for params in (res.params, case["coef"] * 0.5 + 0.2):
+        resid = mod.score_residuals(params)
+        assert_allclose(np.nansum(resid, 0), mod.score(params), atol=1e-12)
+    d = residual_results.data[case["data"]]
+    strata = d[case["strata"]] if case["strata"] else np.zeros(len(d["time"]))
+    for g in np.unique(strata):
+        assert_allclose(np.nansum(res.martingale_residuals[strata == g]), 0, atol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "kwds",
+    [{"freq_weights": "w"}, {"event": "status"}, {"tie": "efron"}, {"groups": "g"}],
+)
+def test_unknown_init_kwargs_warn(kwds):
+    # PHReg used to swallow unknown keywords silently, e.g. ``event`` (a typo
+    # for ``status``), and returned the uncensored fit without notice. Other
+    # models warn (GH 7741).
+    rng = np.random.default_rng(0)
+    n = 20
+    time = rng.exponential(size=n)
+    status = rng.integers(0, 2, n)
+    exog = rng.normal(size=(n, 1))
+    arrays = {"w": np.ones(n), "status": status, "g": np.arange(n)}
+    kw = {k: arrays.get(v, v) for k, v in kwds.items()}
+    with pytest.warns(ValueWarning, match="unknown kwargs"):
+        PHReg(time, exog, status=status, **kw)
+    df = pd.DataFrame({"time": time, "status": status, "x": exog[:, 0]})
+    with pytest.warns(ValueWarning, match="unknown kwargs"):
+        PHReg.from_formula("time ~ x", df, status="status", **kw)
+
+
+def test_known_init_kwargs_no_warning():
+    rng = np.random.default_rng(1)
+    n = 40
+    df = pd.DataFrame(
+        {
+            "time": rng.exponential(size=n),
+            "status": rng.integers(0, 2, n),
+            "x": rng.normal(size=n),
+            "z": rng.normal(size=n),
+            "s": rng.integers(0, 2, n),
+            "e": np.zeros(n),
+            "o": np.zeros(n),
+            "w": np.ones(n),
+        }
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        mod = PHReg(
+            df.time,
+            df[["x", "z"]],
+            status=df.status,
+            entry=df.e,
+            strata=df.s,
+            offset=df.o,
+            ties="efron",
+            missing="drop",
+            weights=df.w,
+        )
+        mod_f = PHReg.from_formula(
+            "time ~ x + z",
+            df,
+            status="status",
+            entry="e",
+            strata="s",
+            offset="o",
+            ties="efron",
+            weights="w",
+        )
+        # A keyword that leaks into the init keywords of a model that is
+        # re-created by statsmodels, e.g. from the formula interface or by
+        # fit_regularized with refit, would warn here.
+        for m in (mod, mod_f):
+            PHReg(m.endog, m.exog, **m._get_init_kwds())
+            m.fit_regularized(alpha=0.05, refit=True)
+
+
+def _weights_model(case, weights="w"):
+    d = weights_results.data
+    exog = np.column_stack([d["x"], d["z"]])
+    names = {"strata": "g", "offset": "off", "entry": "entry"}
+    kwds = {k: d[v] for k, v in names.items() if case[k]}
+    return PHReg(
+        d["time"], exog, d["status"], ties=case["ties"], weights=d[weights], **kwds
+    )
+
+
+@pytest.mark.parametrize("name", list(weights_results.results))
+def test_weights_r(name):
+    # GH 2717. Case weights with the Breslow and Efron approximation of ties,
+    # with strata, an offset and entry times. The reference values are from
+    # R survival 3.5.8 coxph(..., weights = w), see results_phreg_weights.
+    case = weights_results.results[name]
+    mod = _weights_model(case)
+    coef = case["coef"]
+
+    # The functions of the model at R's estimate, so that the comparison does
+    # not depend on how far each optimizer converged.
+    assert_allclose(mod.loglike(coef), case["loglik"][1], rtol=1e-10)
+    assert_allclose(mod.score(coef), np.zeros(2), atol=1e-9)
+    assert_allclose(np.linalg.inv(-mod.hessian(coef)), case["var"], rtol=1e-10)
+    assert_allclose(mod.loglike(np.zeros(2)), case["loglik"][0], rtol=1e-10)
+    score = mod.score(np.zeros(2))
+    score_test = score @ np.linalg.solve(-mod.hessian(np.zeros(2)), score)
+    assert_allclose(score_test, case["score_test"], rtol=1e-9)
+
+    # robust covariance with a group for each observation
+    nobs = len(mod.endog)
+    res = mod.fit(groups=np.arange(nobs), disp=0)
+    assert_allclose(mod.robust_covariance(coef), case["var_robust"], rtol=1e-10)
+    # the fit itself
+    assert_allclose(res.params, coef, rtol=1e-7)
+    assert_allclose(res.cov_params(), case["var_robust"], rtol=1e-6)
+
+    if "var_cluster" not in case:
+        return
+    res = mod.fit(groups=weights_results.data["cl"], disp=0)
+    assert_allclose(mod.robust_covariance(coef), case["var_cluster"], rtol=1e-10)
+    # The residuals use the weighted risk sets and are not multiplied by the
+    # case weights, as resid.coxph with weighted=FALSE. atol for the Schoenfeld
+    # residuals of an event that is alone in its risk set, which are 0.
+    assert_allclose(res.score_residuals, case["resid_score"], rtol=1e-7)
+    assert_allclose(res.martingale_residuals, case["resid_martingale"], rtol=1e-7)
+    assert_allclose(
+        res.schoenfeld_residuals, case["resid_schoenfeld"], rtol=1e-7, atol=1e-10
+    )
+
+
+@pytest.mark.parametrize("entry", [False, True])
+def test_weights_baseline_hazard_increments(entry):
+    # The increments of the Breslow baseline cumulative hazard are the
+    # weighted number of failures over the weighted risk set, as in R
+    # survfit.coxph. ``baseline_cumulative_hazard`` is at the failure times
+    # the sum of the increments up to the previous failure time, so only its
+    # differences are compared, see results_phreg_weights.
+    name = "breslow_entry" if entry else "breslow"
+    ref = weights_results.baseline_increments[name]
+    mod = _weights_model(weights_results.results[name])
+    time, cumhaz, _ = mod.fit(disp=0).baseline_cumulative_hazard[0]
+    assert_equal(time, ref["time"])
+    assert_allclose(np.diff(cumhaz), ref["increment"][:-1], rtol=1e-7)
+
+
+def test_weights_integer_replication():
+    # With the Breslow approximation of ties, integer weights give the same
+    # fit as replicating the observations. This does not hold for the Efron
+    # approximation, which uses the mean weight of the tied failures, as R.
+    case = weights_results.results["breslow_strata_offset_entry"]
+    d = weights_results.data
+    mod = _weights_model(case, weights="wi")
+    rep = np.repeat(np.arange(len(d["wi"])), d["wi"].astype(np.intp))
+    mod_rep = PHReg(
+        d["time"][rep],
+        np.column_stack([d["x"], d["z"]])[rep],
+        d["status"][rep],
+        strata=d["g"][rep],
+        offset=d["off"][rep],
+        entry=d["entry"][rep],
+    )
+    params = np.array([0.3, -0.2])
+    assert_allclose(mod.loglike(params), mod_rep.loglike(params), rtol=1e-12)
+    assert_allclose(mod.score(params), mod_rep.score(params), rtol=1e-12)
+    assert_allclose(mod.hessian(params), mod_rep.hessian(params), rtol=1e-12)
+
+    res = mod.fit(disp=0)
+    res_rep = mod_rep.fit(disp=0)
+    assert_allclose(res.params, res_rep.params, rtol=1e-10)
+    assert_allclose(res.bse, res_rep.bse, rtol=1e-10)
+    # atol for the Schoenfeld residuals of failures that are alone in their
+    # risk set, which are 0 up to rounding (about 1e-14)
+    for name in ["score_residuals", "martingale_residuals", "schoenfeld_residuals"]:
+        assert_allclose(
+            getattr(res, name)[rep], getattr(res_rep, name), rtol=1e-10, atol=1e-12
+        )
+    for bch, bch_rep in zip(
+        res.baseline_cumulative_hazard, res_rep.baseline_cumulative_hazard, strict=True
+    ):
+        assert_allclose(bch[1], bch_rep[1], rtol=1e-10)
+
+    # The penalty of fit_regularized is relative to the number of
+    # observations, so the replicated data need a smaller alpha.
+    res = mod.fit_regularized(alpha=0.05, L1_wt=0.5)
+    res_rep = mod_rep.fit_regularized(alpha=0.05 * len(d["wi"]) / len(rep), L1_wt=0.5)
+    assert_allclose(res.params, res_rep.params, rtol=1e-6)
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_weights_ones_and_zeros(ties):
+    d = weights_results.data
+    exog = np.column_stack([d["x"], d["z"]])
+    arrays = {"strata": d["g"], "offset": d["off"], "entry": d["entry"]}
+    groups = d["cl"]
+
+    # weights of one give the same results as no weights
+    mod = PHReg(d["time"], exog, d["status"], ties=ties, **arrays)
+    res = mod.fit(groups=groups, disp=0)
+    weights = np.ones(len(d["time"]))
+    mod1 = PHReg(d["time"], exog, d["status"], ties=ties, weights=weights, **arrays)
+    res1 = mod1.fit(groups=groups, disp=0)
+    assert_equal(res1.params, res.params)
+    assert_equal(res1.cov_params(), res.cov_params())
+    assert_equal(res1.martingale_residuals, res.martingale_residuals)
+
+    # observations with weight zero are not used
+    w = d["w"].copy()
+    w[::4] = 0
+    keep = w > 0
+    mod0 = PHReg(d["time"], exog, d["status"], ties=ties, weights=w, **arrays)
+    res0 = mod0.fit(groups=groups, disp=0)
+    mod = PHReg(
+        d["time"][keep],
+        exog[keep],
+        d["status"][keep],
+        ties=ties,
+        weights=w[keep],
+        **{k: v[keep] for k, v in arrays.items()},
+    )
+    res = mod.fit(groups=groups[keep], disp=0)
+    assert_allclose(res0.params, res.params, rtol=1e-12)
+    assert_allclose(res0.cov_params(), res.cov_params(), rtol=1e-12)
+    assert np.all(np.isnan(res0.score_residuals[~keep]))
+    assert np.all(np.isnan(res0.martingale_residuals[~keep]))
+    assert_allclose(res0.martingale_residuals[keep], res.martingale_residuals)
+
+
+def test_weights_formula():
+    d = weights_results.data
+    df = pd.DataFrame(d)
+    # a missing weight drops the observation
+    df.loc[3, "w"] = np.nan
+    mod = PHReg.from_formula(
+        "time ~ x + z", df, status="status", strata="g", weights="w", ties="efron"
+    )
+    assert_equal(mod.weights, df["w"].drop(3).to_numpy())
+    keep = df.index != 3
+    mod_arr = PHReg(
+        df["time"][keep],
+        df[["x", "z"]][keep],
+        df["status"][keep],
+        strata=df["g"][keep],
+        weights=df["w"][keep],
+        ties="efron",
+    )
+    res = mod.fit(disp=0)
+    assert_allclose(res.params, mod_arr.fit(disp=0).params, rtol=1e-12)
+    assert_allclose(res.llf, mod_arr.loglike(res.params), rtol=1e-12)
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_weights_formula_missing(ties):
+    # Rows with a missing covariate or time are dropped by the formula code
+    # before PHReg sees them; the weights of those rows must be dropped too.
+    df = pd.DataFrame(weights_results.data)
+    df.loc[3, "x"] = np.nan
+    df.loc[10, "time"] = np.nan
+    mod = PHReg.from_formula(
+        "time ~ x + z", df, status="status", strata="g", weights="w", ties=ties
+    )
+    keep = ~df.index.isin([3, 10])
+    assert_equal(mod.weights, df["w"][keep].to_numpy())
+    mod_arr = PHReg(
+        df["time"][keep],
+        df[["x", "z"]][keep],
+        df["status"][keep],
+        strata=df["g"][keep],
+        weights=df["w"][keep],
+        ties=ties,
+    )
+    res = mod.fit(disp=0)
+    res_arr = mod_arr.fit(disp=0)
+    assert_allclose(res.params, res_arr.params, rtol=1e-12)
+    assert_allclose(res.cov_params(), res_arr.cov_params(), rtol=1e-10)
+    assert_allclose(res.llf, res_arr.llf, rtol=1e-12)
+
+
+@pytest.mark.parametrize("bad", [-1.0, np.inf, np.nan])
+def test_weights_invalid(bad):
+    d = weights_results.data
+    w = d["w"].copy()
+    w[5] = bad
+    with pytest.raises(ValueError, match="weights must be finite and non-negative"):
+        PHReg(d["time"], d["x"], d["status"], weights=w, missing="none")
+    for missing in ("none", "drop"):
+        with pytest.raises(ValueError, match="weights and endog must have the same"):
+            PHReg(d["time"], d["x"], d["status"], weights=w[:5], missing=missing)
+    with pytest.raises(ValueError, match="weights is required to have ndim 1"):
+        PHReg(d["time"], d["x"], d["status"], weights=np.ones((40, 2)))
+
+    # a list and an (n, 1) array of weights are accepted
+    mod_arr = PHReg(d["time"], d["x"], d["status"], weights=d["w"])
+    for weights in (list(d["w"]), d["w"][:, None]):
+        mod = PHReg(d["time"], d["x"], d["status"], weights=weights)
+        assert_equal(mod.weights, mod_arr.weights)
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_weights_zero_for_events(ties):
+    d = weights_results.data
+    exog = np.column_stack([d["x"], d["z"]])
+    msg = "weights must be positive for at least one observation with an event"
+    with pytest.raises(ValueError, match=msg):
+        PHReg(d["time"], exog, d["status"], ties=ties, weights=np.zeros(40))
+    w = np.where(d["status"] == 1, 0.0, d["w"])
+    with pytest.raises(ValueError, match=msg):
+        PHReg(d["time"], exog, d["status"], ties=ties, weights=w, strata=d["g"])
+
+    def check_dropped(w):
+        # observations with weight zero give the same fit as dropping them
+        keep = w > 0
+        mod = PHReg(d["time"], exog, d["status"], ties=ties, weights=w, strata=d["g"])
+        mod_keep = PHReg(
+            d["time"][keep],
+            exog[keep],
+            d["status"][keep],
+            ties=ties,
+            weights=w[keep],
+            strata=d["g"][keep],
+        )
+        params = np.array([0.3, -0.2])
+        assert_allclose(mod.loglike(params), mod_keep.loglike(params), rtol=1e-12)
+        assert_allclose(mod.score(params), mod_keep.score(params), rtol=1e-12)
+        assert_allclose(mod.hessian(params), mod_keep.hessian(params), rtol=1e-12)
+        res = mod.fit(disp=0)
+        assert_allclose(res.params, mod_keep.fit(disp=0).params, rtol=1e-10)
+        return mod
+
+    # a failure with weight zero that is tied with a failure with a positive
+    # weight
+    fail1 = np.flatnonzero((d["time"] == 1) & (d["status"] == 1))
+    assert len(fail1) > 2
+    w = d["w"].copy()
+    w[fail1[0]] = 0
+    check_dropped(w)
+
+    # a stratum whose events all have weight zero is not used
+    g0 = d["g"] == d["g"][0]
+    w = np.where(g0 & (d["status"] == 1), 0.0, d["w"])
+    mod = check_dropped(w)
+    assert mod.surv.nstrat == mod.surv.nstrat_orig - 1

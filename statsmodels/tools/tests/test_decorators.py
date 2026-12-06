@@ -1,7 +1,29 @@
+import ast
+from pathlib import Path
+import re
+
 from numpy.testing import assert_equal
 import pytest
 
-from statsmodels.tools._decorators import cache_readonly, deprecated_alias
+from statsmodels.tools import _decorators
+from statsmodels.tools._decorators import (
+    ResettableCache,
+    cache_readonly,
+    cache_writable,
+    deprecated_alias,
+)
+from statsmodels.tools.sm_exceptions import CacheWriteWarning
+
+
+def test_resettable_cache():
+    # The items are also the attributes
+    cache = ResettableCache({"a": 1}, b=2)
+    assert cache.a == 1
+    assert cache.b == 2
+    cache.c = 3
+    cache["d"] = 4
+    assert cache.d == 4
+    assert cache == {"a": 1, "b": 2, "c": 3, "d": 4}
 
 
 def test_cache_readonly():
@@ -44,6 +66,135 @@ def test_cache_readonly():
     )
 
 
+def test_cache_readonly_class_access():
+    calls = []
+
+    class Example:
+        @cache_readonly
+        def b(self):
+            """The b value."""
+            calls.append(None)
+            return 1
+
+    # On the class, the descriptor is returned, with the docstring and name of
+    # the method, so that the documentation tools find them
+    assert Example.b is Example.__dict__["b"]
+    assert Example.b.__doc__ == "The b value."
+    assert Example.b.__name__ == "b"
+
+    # An instance without a cache gets one on the first access
+    ex = Example()
+    assert not hasattr(ex, "_cache")
+    assert ex.b == 1
+    assert ex.b == 1
+    assert ex._cache == {"b": 1}
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("cachename", [None, "_other_cache"])
+def test_cache_readonly_base_class(cachename):
+    # _cache_readonly()(func) returns a CachedAttribute. Its subclass
+    # cache_writable overrides __call__, so the base class is used directly
+    calls = []
+
+    class Example:
+        @_decorators._cache_readonly(cachename=cachename)
+        def c(self):
+            """The c value."""
+            calls.append(None)
+            return 2
+
+    store = "_cache" if cachename is None else cachename
+    descriptor = vars(Example)["c"]
+    assert type(descriptor) is _decorators.CachedAttribute
+    assert descriptor.cachename == store
+    # The value is computed once and cached under the cache name
+    ex = Example()
+    assert ex.c == 2
+    assert ex.c == 2
+    assert vars(ex) == {store: {"c": 2}}
+    assert len(calls) == 1
+    # On the class, the undecorated method is returned
+    assert Example.c.__doc__ == "The c value."
+
+
+@pytest.mark.parametrize("accessed", [True, False], ids=["cached", "not-cached"])
+def test_cached_attribute_set_warns(accessed):
+    # Assigning to a CachedAttribute warns and changes nothing. Its subclass
+    # CachedWritableAttribute overrides __set__, so the base class is used
+    # directly
+    class Example:
+        @_decorators.CachedAttribute
+        def c(self):
+            return 2
+
+    ex = Example()
+    if accessed:
+        assert ex.c == 2
+    before = vars(ex).copy()
+    match = r"^The attribute 'c' cannot be overwritten$"
+    with pytest.warns(CacheWriteWarning, match=match) as w:
+        ex.c = 5
+    assert len(w) == 1
+    # The warning points at the assignment
+    assert Path(w[0].filename).name == Path(__file__).name
+    # Neither the instance nor its cache holds the assigned value
+    assert vars(ex) == before
+    assert ex.c == 2
+    assert vars(ex) == {"_cache": {"c": 2}}
+
+
+@pytest.mark.parametrize("cachename", [None, "_other_cache"])
+def test_cache_writable(cachename):
+    calls = []
+
+    class Example:
+        @cache_writable(cachename=cachename)
+        def c(self):
+            """The c value."""
+            calls.append(None)
+            return 2
+
+    store = "_cache" if cachename is None else cachename
+    ex = Example()
+    assert not hasattr(ex, store)
+    # The cache is created on the first access and the value is computed once
+    assert ex.c == 2
+    assert ex.c == 2
+    assert getattr(ex, store) == {"c": 2}
+    assert len(calls) == 1
+    # Unlike cache_readonly, the cached value can be replaced
+    ex.c = 5
+    assert ex.c == 5
+    assert getattr(ex, store) == {"c": 5}
+    assert len(calls) == 1
+
+    # On the class, the undecorated method is returned
+    method = Example.c
+    assert method.__doc__ == "The c value."
+    assert method(ex) == 2
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("cachename", [None, "_other_cache"])
+@pytest.mark.parametrize("cache", ["missing", None], ids=["no-cache", "cache-none"])
+def test_cache_writable_set_before_get(cachename, cache):
+    # Setting the value before the first access creates the cache, as the
+    # first access does
+    class Example:
+        @cache_writable(cachename=cachename)
+        def c(self):
+            return 2
+
+    store = "_cache" if cachename is None else cachename
+    ex = Example()
+    if cache is None:
+        setattr(ex, store, None)
+    ex.c = 5
+    assert getattr(ex, store) == {"c": 5}
+    assert ex.c == 5
+
+
 def dummy_factory(msg, remove_version, warning):
     class Dummy:
         y = deprecated_alias(
@@ -60,24 +211,111 @@ def dummy_factory(msg, remove_version, warning):
 @pytest.mark.parametrize("remove_version", [None, "0.11"])
 @pytest.mark.parametrize("msg", ["test message", None])
 def test_deprecated_alias(msg, remove_version, warning):
+    if msg is not None:
+        expected = msg
+    elif remove_version is not None:
+        expected = "y is a deprecated alias for x, will be removed in version 0.11"
+    else:
+        expected = "y is a deprecated alias for x"
+    match = f"^{re.escape(expected)}$"
+
     dummy_set = dummy_factory(msg, remove_version, warning)
-    with pytest.warns(warning) as w:
+    with pytest.warns(warning, match=match) as w:
         dummy_set.y = 2
     assert dummy_set.x == 2
-
-    assert warning.__class__ is w[0].category.__class__
+    assert len(w) == 1
+    assert w[0].category is warning
+    # The warning points at the line that used the alias
+    assert Path(w[0].filename).name == Path(__file__).name
 
     dummy_get = dummy_factory(msg, remove_version, warning)
-    with pytest.warns(warning) as w:
+    with pytest.warns(warning, match=match) as w:
         x = dummy_get.y
     assert x == 1
+    assert len(w) == 1
+    assert w[0].category is warning
+    assert Path(w[0].filename).name == Path(__file__).name
 
-    assert warning.__class__ is w[0].category.__class__
-    message = str(w[0].message)
-    if not msg:
-        if remove_version:
-            assert "will be removed" in message
-        else:
-            assert "will be removed" not in message
-    else:
-        assert msg in message
+
+@pytest.mark.parametrize("value", [None, 0, "b"], ids=["none", "zero", "str"])
+def test_cache_readonly_computed_once(value):
+    # Every result, None and falsy ones included, is computed once and then
+    # read from the cache
+    calls = []
+
+    class Example:
+        @cache_readonly
+        def b(self):
+            calls.append(None)
+            return value
+
+    ex = Example()
+    assert ex.b is value
+    assert ex.b is value
+    assert ex._cache == {"b": value}
+    assert len(calls) == 1
+
+
+def test_cache_readonly_deleted_value_computed_again():
+    # remove_data deletes the cached values, so that they are computed again
+    # from what is left on the next access
+    calls = []
+
+    class Example:
+        def __init__(self):
+            self.x = None
+
+        @cache_readonly
+        def b(self):
+            calls.append(None)
+            return self.x
+
+    ex = Example()
+    assert ex.b is None
+    ex.x = 2
+    # The cached None is kept until it is deleted
+    assert ex.b is None
+    assert len(calls) == 1
+    del ex._cache["b"]
+    assert ex.b == 2
+    assert ex._cache == {"b": 2}
+    assert len(calls) == 2
+
+
+def test_stub_declares_public_names():
+    # The stub replaces the module for the type checkers, which report a name
+    # that it does not declare as missing from the module
+    stub = Path(_decorators.__file__).with_suffix(".pyi")
+    if not stub.exists():
+        pytest.skip("The stub is not installed")
+    declared = set()
+    for node in ast.parse(stub.read_text(encoding="utf-8")).body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef)):
+            declared.add(node.name)
+        elif isinstance(node, ast.Assign):
+            declared.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    assert set(_decorators.__all__) <= declared
+
+
+def test_cached_data():
+    # cached_data caches like cache_readonly. remove_data tells the two apart,
+    # so a cache_readonly attribute is not a cached_data one
+    calls = []
+
+    class Example:
+        @_decorators.cached_data
+        def a(self):
+            calls.append(None)
+            return [1, 2]
+
+        @cache_readonly
+        def b(self):
+            return 1
+
+    ex = Example()
+    assert ex.a is ex.a
+    assert ex._cache == {"a": [1, 2]}
+    assert len(calls) == 1
+    assert isinstance(vars(Example)["a"], cache_readonly)
+    assert not isinstance(vars(Example)["b"], _decorators.cached_data)
+    assert vars(Example)["a"].__name__ == "a"

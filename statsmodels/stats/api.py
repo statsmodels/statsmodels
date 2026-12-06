@@ -46,6 +46,7 @@ from .diagnostic import (
     compare_cox,
     compare_encompassing,
     compare_j,
+    compare_vuong,
     het_arch,
     het_breuschpagan,
     het_goldfeldquandt,
@@ -59,13 +60,19 @@ from .diagnostic import (
     spec_white,
 )
 from .gof import chisquare_effectsize, gof_chisquare_discrete, powerdiscrepancy
-from .inter_rater import cohens_kappa, fleiss_kappa
+from .inter_rater import (
+    cohens_kappa,
+    fleiss_kappa,
+    krippendorff_alpha,
+    krippendorff_alpha_bootstrap,
+)
 from .mediation import Mediation
 from .meta_analysis import (
     combine_effects,
     effectsize_2proportions,
     effectsize_smd,
 )
+from .multicollinearity import collinear_index, vif, vif_ridge
 from .multicomp import tukeyhsd
 from .multitest import (
     NullDistribution,
@@ -122,6 +129,7 @@ from .proportion import (  # 2 sample functions:
     binom_tost,
     binom_tost_reject_interval,
     confint_proportions_2indep,
+    confint_proportions_paired,
     multinomial_proportions_confint,
     power_binom_tost,
     power_proportions_2indep,
@@ -216,10 +224,12 @@ __all__ = [
     "chisquare_effectsize",
     "cochrans_q",
     "cohens_kappa",
+    "collinear_index",
     "combine_effects",
     "compare_cox",
     "compare_encompassing",
     "compare_j",
+    "compare_vuong",
     "confint_effectsize_oneway",
     "confint_mvmean",
     "confint_mvmean_fromstats",
@@ -227,6 +237,7 @@ __all__ = [
     "confint_poisson",
     "confint_poisson_2indep",
     "confint_proportions_2indep",
+    "confint_proportions_paired",
     "confint_quantile_poisson",
     "convert_effectsize_fsqu",
     "corr_clipped",
@@ -270,6 +281,8 @@ __all__ = [
     "het_white",
     "jarque_bera",
     "jonckheere_terpstra",
+    "krippendorff_alpha",
+    "krippendorff_alpha_bootstrap",
     "lilliefors",
     "linear_harvey_collier",
     "linear_lm",
@@ -334,6 +347,8 @@ __all__ = [
     "ttost_ind",
     "ttost_paired",
     "tukeyhsd",
+    "vif",
+    "vif_ridge",
     "weights_bartlett",
     "weights_uniform",
     "wellek_to_f2",

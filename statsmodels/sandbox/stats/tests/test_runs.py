@@ -1,10 +1,10 @@
 """
 Tests corresponding to sandbox.stats.runs
 """
-import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_array_equal
+import pandas as pd
 import pytest
 from scipy import stats
 
@@ -12,12 +12,9 @@ from statsmodels.sandbox.stats.runs import (
     Runs,
     RunsProb,
     TotalRunsProb,
-    cochrans_q,
-    mcnemar,
     median_test_ksample,
     runstest_1samp,
     runstest_2samp,
-    symmetry_bowker,
 )
 
 
@@ -102,6 +99,77 @@ def test_runstest_2samp_with_groups_argument():
     assert_allclose((z1, p1), (z2, p2))
 
 
+# Reference values below were derived independently by oracle/B_oracle.py,
+# which counts runs and computes the Wald-Wolfowitz mean/variance and p-value
+# without calling runstest_2samp or Runs.
+_EXPECTED_LABEL_CASE = (0.7637626158259734, 0.445008718746736)
+
+
+def test_runstest_2samp_non_binary_numeric_labels():
+    # Arbitrary (including negative) labels must decode to the same 0/1
+    # partition as the canonical labels.
+    x = np.arange(1, 9)
+    g01 = np.array([0, 1, 0, 0, 1, 1, 0, 1])
+    assert_allclose(
+        runstest_2samp(x, groups=g01, correction=False), _EXPECTED_LABEL_CASE
+    )
+    for labels in (np.where(g01 == 0, 10, 20), np.where(g01 == 0, -1, -5)):
+        assert_allclose(
+            runstest_2samp(x, groups=labels, correction=False), _EXPECTED_LABEL_CASE
+        )
+
+
+def test_runstest_2samp_swapped_labels_are_equivalent():
+    x = np.arange(1, 9)
+    g01 = np.array([0, 1, 0, 0, 1, 1, 0, 1])
+    g_hi = np.where(g01 == 0, 10, 20)
+    g_swap = np.where(g01 == 0, 20, 10)
+    res_hi = runstest_2samp(x, groups=g_hi, correction=False)
+    res_swap = runstest_2samp(x, groups=g_swap, correction=False)
+    assert_allclose(res_hi, _EXPECTED_LABEL_CASE)
+    assert_allclose(res_swap, _EXPECTED_LABEL_CASE)
+    assert_allclose(res_hi, res_swap)
+
+
+def test_runstest_2samp_string_labels():
+    x = np.arange(1, 9)
+    g01 = np.array([0, 1, 0, 0, 1, 1, 0, 1])
+    gstr = np.where(g01 == 0, "alpha", "beta")
+    assert_allclose(
+        runstest_2samp(x, groups=gstr, correction=False), _EXPECTED_LABEL_CASE
+    )
+
+
+def test_runstest_2samp_python_list_labels():
+    x = np.arange(1, 9)
+    for labels in ([0, 1, 0, 0, 1, 1, 0, 1], [10, 20, 10, 10, 20, 20, 10, 20]):
+        assert_allclose(
+            runstest_2samp(x, groups=labels, correction=False), _EXPECTED_LABEL_CASE
+        )
+
+
+def test_runstest_2samp_ndarray_labels_match_two_sample_form():
+    x = np.arange(1, 9)
+    g01 = np.array([0, 1, 0, 0, 1, 1, 0, 1])
+    expected = runstest_2samp(x[g01 == 0], x[g01 == 1], correction=False)
+    assert_allclose(runstest_2samp(x, groups=g01.copy(), correction=False), expected)
+    assert_allclose(
+        runstest_2samp(x, groups=np.where(g01 == 0, 10, 20), correction=False),
+        expected,
+    )
+
+
+def test_runstest_2samp_ties_non_binary_labels():
+    # Same root cause on the tie-breaking branch: labels must be normalized
+    # before Runs sees them.
+    x = np.array([1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 5.0])
+    g01 = np.array([0, 1, 0, 1, 0, 1, 0, 1])
+    for labels in (g01, np.where(g01 == 0, 10, 20), [0, 1, 0, 1, 0, 1, 0, 1]):
+        assert_allclose(
+            runstest_2samp(x, groups=labels, correction=False), _EXPECTED_LABEL_CASE
+        )
+
+
 def test_runstest_2samp_requires_y_or_groups():
     with pytest.raises(ValueError, match="either y or groups"):
         runstest_2samp(np.arange(10))
@@ -116,8 +184,7 @@ def test_runstest_2samp_wrong_number_of_groups_raises():
 
 def test_runstest_2samp_with_ties(capsys):
     # forces the tie-breaking branch (adds/subtracts a small eps and takes
-    # the max-p-value result of the two perturbations); needs float input,
-    # see test_runstest_2samp_with_ties_integer_input_raises below
+    # the max-p-value result of the two perturbations)
     x = np.array([1, 2, 2, 3, 3, 4], dtype=float)
     y = np.array([2, 3, 3, 4, 5, 5], dtype=float)
     z, p = runstest_2samp(x, y)
@@ -127,24 +194,110 @@ def test_runstest_2samp_with_ties(capsys):
     assert "ties detected" in captured.out
 
 
-@pytest.mark.xfail(
-    reason=(
-        "BUG: runstest_2samp's tie-breaking branch does "
-        "`xx = x.copy(); xx[groups == gruni[0]] += eps` where eps is a "
-        "float. If the input arrays are integer-dtyped (a reasonable "
-        "thing to pass for count/discrete data, which is exactly when "
-        "ties are most likely), `xx` is also integer-dtyped and the "
-        "in-place += with a float eps raises UFuncTypeError under numpy's "
-        "same_kind casting rule. The same call with float-dtyped input "
-        "(otherwise identical) works fine, see test_runstest_2samp_with_ties."
-    ),
-    raises=TypeError,
-    strict=True,
-)
-def test_runstest_2samp_with_ties_integer_input_raises():
+def test_runstest_2samp_with_ties_integer_input():
+    # integer data with ties, the case where the tie-breaking noise is added
+    # to a copy of x, must give the result of the same data as floats
     x = np.array([1, 2, 2, 3, 3, 4])
     y = np.array([2, 3, 3, 4, 5, 5])
-    runstest_2samp(x, y)
+    res = runstest_2samp(x, y)
+    res_float = runstest_2samp(x.astype(float), y.astype(float))
+    assert_allclose(res, res_float, rtol=1e-12)
+
+
+def _runs_2samp_args(**kwargs):
+    rng = np.random.default_rng(11301)
+    args = {"x": rng.standard_normal(20), "groups": np.repeat([0, 1], 10)}
+    args.update(kwargs)
+    return args
+
+
+@pytest.mark.parametrize(
+    "kwargs, exc, match",
+    [
+        ({"x": np.ones((10, 2))}, ValueError, "x is required to have ndim 1"),
+        (
+            {"y": np.ones((10, 2)), "groups": None},
+            ValueError,
+            "y is required to have ndim 1",
+        ),
+        (
+            {"groups": np.repeat([0, 1], 10).reshape(10, 2)},
+            ValueError,
+            "groups is required to have ndim 1",
+        ),
+        ({"groups": np.repeat([0, 1], 11)}, ValueError, "same length as x"),
+        ({"groups": np.repeat([0, 1], 7)}, ValueError, "same length as x"),
+        (
+            {"groups": np.r_[np.zeros(19), np.nan]},
+            ValueError,
+            "groups must not contain missing",
+        ),
+        (
+            {"groups": np.r_[np.zeros(9), np.ones(10), np.nan]},
+            ValueError,
+            "groups must not contain missing",
+        ),
+        (
+            {"groups": [0] * 9 + [1] * 10 + [None]},
+            ValueError,
+            "groups must not contain missing",
+        ),
+        ({"x": np.r_[np.arange(19.0), np.nan]}, ValueError, "x and y must not"),
+        (
+            {"y": np.r_[np.arange(9.0), np.nan], "x": np.arange(10.0), "groups": None},
+            ValueError,
+            "x and y must not",
+        ),
+        ({"x": np.arange(10.0), "y": [], "groups": None}, ValueError, "empty"),
+        ({"x": [], "y": np.arange(10.0), "groups": None}, ValueError, "empty"),
+        ({"x": ["a"] * 20}, ValueError, "could not convert"),
+        ({"correction": np.array([True, False])}, TypeError, "correction"),
+    ],
+)
+def test_runstest_2samp_invalid_arguments(kwargs, exc, match):
+    args = _runs_2samp_args(**kwargs)
+    with pytest.raises(exc, match=match):
+        runstest_2samp(**args)
+
+
+@pytest.mark.parametrize("correction", ["no", None, 2.0])
+def test_runstest_2samp_correction_not_bool_warns(correction):
+    expected = runstest_2samp(**_runs_2samp_args(correction=bool(correction)))
+    with pytest.warns(FutureWarning, match="correction"):
+        res = runstest_2samp(**_runs_2samp_args(correction=correction))
+    assert_allclose(res, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("correction", [True, False, 1, 0, np.True_, np.False_])
+def test_runstest_2samp_correction_values(correction):
+    # bools, NumPy bools and the integers 0 and 1 are accepted without warning
+    res = runstest_2samp(**_runs_2samp_args(correction=correction))
+    expected = runstest_2samp(**_runs_2samp_args(correction=bool(correction)))
+    assert_allclose(res, expected, rtol=1e-12)
+    # the correction (0.5 for fewer than 50 observations) matters here
+    res_other = runstest_2samp(**_runs_2samp_args(correction=not correction))
+    assert not np.allclose(res, res_other, rtol=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["list", "series", "frame_column"])
+def test_runstest_2samp_array_like_inputs(kind):
+    args = _runs_2samp_args()
+    expected = runstest_2samp(**args)
+
+    def conv(v):
+        return {
+            "list": list(v),
+            "series": pd.Series(v, index=np.arange(len(v))[::-1]),
+            "frame_column": pd.DataFrame({"a": v}),
+        }[kind]
+
+    res = runstest_2samp(x=conv(args["x"]), groups=conv(args["groups"]))
+    assert_allclose(res, expected, rtol=1e-12)
+    # the two-sample form
+    xs, ys = args["x"][:10], args["x"][10:]
+    assert_allclose(
+        runstest_2samp(conv(xs), conv(ys)), runstest_2samp(xs, ys), rtol=1e-12
+    )
 
 
 class TestTotalRunsProb:
@@ -225,50 +378,3 @@ class TestMedianTestKsample:
         expected_stat, expected_pval, _, _ = stats.median_test(*xli)
         assert_allclose(corrected.statistic, expected_stat)
         assert_allclose(corrected.pvalue, expected_pval)
-
-
-def test_cochrans_q_matches_current_implementation():
-    from statsmodels.stats.contingency_tables import cochrans_q as cochrans_q_new
-
-    rs = np.random.RandomState(0)
-    data = rs.randint(0, 2, (50, 4))
-    with pytest.warns(FutureWarning, match="Deprecated"):
-        stat, pval = cochrans_q(data)
-    expected = cochrans_q_new(data)
-    assert_allclose((stat, pval), (expected.statistic, expected.pvalue))
-
-
-def test_mcnemar_from_table_wrong_shape_raises():
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", FutureWarning)
-        with pytest.raises(ValueError, match="table needs to be 2 by 2"):
-            mcnemar(np.eye(3))
-
-
-def test_symmetry_bowker_symmetric_table_gives_zero_statistic():
-    table = np.array([[5, 3, 2], [3, 6, 1], [2, 1, 4]])
-    with pytest.warns(FutureWarning, match="Deprecated"):
-        stat, pval, df = symmetry_bowker(table)
-    assert_allclose(stat, 0.0, atol=1e-10)
-    assert_allclose(pval, 1.0)
-    assert df == 3
-
-
-def test_symmetry_bowker_asymmetric_table_matches_manual_formula():
-    table = np.array([[5, 8, 2], [1, 6, 1], [2, 9, 4]])
-    with pytest.warns(FutureWarning, match="Deprecated"):
-        stat, pval, df = symmetry_bowker(table)
-
-    upp_idx = np.triu_indices(3, 1)
-    tril = table.T[upp_idx]
-    triu = table[upp_idx]
-    expected_stat = ((tril - triu) ** 2 / (tril + triu)).sum()
-    assert_allclose(stat, expected_stat)
-    assert df == 3
-    assert_allclose(pval, stats.chi2.sf(expected_stat, df))
-
-
-def test_symmetry_bowker_requires_square_table():
-    with pytest.warns(FutureWarning, match="Deprecated"):
-        with pytest.raises(ValueError, match="table needs to be square"):
-            symmetry_bowker(np.ones((2, 3)))

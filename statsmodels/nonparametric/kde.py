@@ -14,11 +14,13 @@ Silverman, B.W.  Density Estimation for Statistics and Data Analysis.
 
 from __future__ import annotations
 
+from statsmodels.compat.scipy import _mquantiles
+
 from typing import NamedTuple
 import warnings
 
 import numpy as np
-from scipy import integrate, stats
+from scipy import integrate
 
 from statsmodels.sandbox.nonparametric import kernels
 from statsmodels.tools._decorators import cache_readonly
@@ -169,6 +171,8 @@ class KDEUnivariate:
             self.bw_method = "user-given"
             if not callable(bw):
                 bw = float_like(bw, "bw")
+                if not bw > 0:
+                    raise ValueError(f"bw must be positive, got {bw}")
 
         endog = self.endog
 
@@ -225,9 +229,11 @@ class KDEUnivariate:
         _checkisfit(self)
         kern = self.kernel
         if kern.domain is None:  # TODO: test for grid point at domain bound
-            a, b = -np.inf, np.inf
+            a = -np.inf
         else:
-            a, b = kern.domain
+            # lowest point with a positive density, in the units of the data
+            a = self.endog.min() + kern.domain[0] * kern.h
+            a = min(a, self.support[0])
 
         def func(x, s):
             return np.squeeze(kern.density(s, x))
@@ -278,11 +284,14 @@ class KDEUnivariate:
 
         kern = self.kernel
 
+        endog = self.endog
         if kern.domain is not None:
-            a, b = kern.domain
+            # the density is positive only within the kernel domain around
+            # the observations, in the units of the data
+            a = endog.min() + kern.domain[0] * kern.h
+            b = endog.max() + kern.domain[1] * kern.h
         else:
             a, b = -np.inf, np.inf
-        endog = self.endog
         # TODO: below could run into integr problems, cf. stats.dist._entropy
         return -integrate.quad(entr, a, b, args=(endog,))[0]
 
@@ -291,12 +300,14 @@ class KDEUnivariate:
         """
         Inverse Cumulative Distribution (Quantile) Function
 
-        Note: Will not work if fit has not been called. Uses
-        `scipy.stats.mstats.mquantiles`.
+        Note: Will not work if fit has not been called. Uses the same
+        plotting positions as `scipy.stats.mstats.mquantiles`
+        (alphap=0.4, betap=0.4).
         """
         _checkisfit(self)
         gridsize = len(self.density)
-        return stats.mstats.mquantiles(self.endog, np.linspace(0, 1, gridsize))
+
+        return _mquantiles(self.endog, np.linspace(0, 1, gridsize))
 
     def evaluate(self, point):
         """
@@ -410,12 +421,12 @@ def kdensity(
 
         .. deprecated:: 0.15.0
 
-            When ``retgrid=False``, in release 0.16.0 or after July 2027,
+            When ``retgrid=False``, in release 0.17.0 or after July 2027,
             whichever is later, the default will change to return a
             ``KDEResult`` rather than a ``(density, bw)`` tuple. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
-            current return type. ``KDEResult`` will be mandatory in 0.17
+            current return type. ``KDEResult`` will be mandatory in 0.18
             or after July 2028, whichever is later.
 
     Returns
@@ -510,7 +521,7 @@ def kdensity(
     if result_object is None and not retgrid:
         warnings.warn(
             "kdensity currently returns a plain (density, bw) tuple when "
-            "retgrid=False. In release 0.16 or after July 2027, whichever "
+            "retgrid=False. In release 0.17 or after July 2027, whichever "
             "is later, the default behavior will switch to always "
             "returning a KDEResult NamedTuple, which also carries the "
             "grid. Set result_object=True to switch now, or "
@@ -602,12 +613,12 @@ def kdensityfft(
 
         .. deprecated:: 0.15.0
 
-            When ``retgrid=False``, in release 0.16.0 or after July 2027,
+            When ``retgrid=False``, in release 0.17.0 or after July 2027,
             whichever is later, the default will change to return a
             ``KDEResult`` rather than a ``(density, bw)`` tuple. Set
             ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
-            current return type. ``KDEResult`` will be mandatory in 0.17
+            current return type. ``KDEResult`` will be mandatory in 0.18
             or after July 2028, whichever is later.
 
     Returns
@@ -650,7 +661,8 @@ def kdensityfft(
         Series C. 31.2, 93-9.
     """
     result_object = bool_like(result_object, "result_object", optional=True)
-    x = np.asarray(x)
+    # fast_linbin needs float64 in native byte order
+    x = np.asarray(x, dtype=np.float64)
     # will not work for two columns.
     x = x[np.logical_and(x > clip[0], x < clip[1])]
 
@@ -719,7 +731,7 @@ def kdensityfft(
     if result_object is None and not retgrid:
         warnings.warn(
             "kdensityfft currently returns a plain (density, bw) tuple "
-            "when retgrid=False. In release 0.16 or after July 2027, "
+            "when retgrid=False. In release 0.17 or after July 2027, "
             "whichever is later, the default behavior will switch to "
             "always returning a KDEResult NamedTuple, which also carries "
             "the grid. Set result_object=True to switch now, or "

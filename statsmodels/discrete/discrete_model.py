@@ -31,7 +31,7 @@ __all__ = [
 import warnings
 
 import numpy as np
-from pandas import MultiIndex, get_dummies
+from pandas import Categorical, DataFrame, Index, MultiIndex, Series, get_dummies
 from scipy import special, stats
 from scipy.special import digamma, gammaln, loggamma, polygamma
 from scipy.stats import nbinom
@@ -45,6 +45,7 @@ import statsmodels.base.model as base
 from statsmodels.base.model import LikelihoodModel
 import statsmodels.base.wrapper as wrap
 from statsmodels.distributions import genpoisson_p
+from statsmodels.formula._manager import FormulaManager
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools import data as data_tools, tools
 from statsmodels.tools._decorators import cache_readonly
@@ -166,6 +167,46 @@ def _pandas_to_dummies(endog):
     return endog_dummies, ynames, yname
 
 
+def _formula_endog_to_categorical(endog):
+    """
+    Convert the multi-column endog of a formula to a categorical Series
+
+    A categorical response in a formula, e.g., a str, bool or ``C(y)``, is
+    expanded by the formula engine to one indicator column per category.
+
+    Parameters
+    ----------
+    endog : DataFrame
+        The endog with more than one column that is created from a formula.
+
+    Returns
+    -------
+    Series
+        The categorical response, which is named using the term in the
+        formula and has the categories of the response as categories.
+
+    Raises
+    ------
+    ValueError
+        If the response is not a single categorical variable.
+    """
+    mgr = FormulaManager()
+    spec = mgr.get_model_spec(endog, optional=True)
+    factors = [] if spec is None else mgr.get_factors(spec)
+    if len(factors) != 1 or not mgr.is_categorical(spec):
+        raise ValueError(
+            "endog has evaluated to an array with multiple columns that has "
+            f"shape {endog.shape}. A formula for MNLogit can have multiple "
+            "columns in the response only if it is a single categorical "
+            "variable (e.g., bool or str)."
+        )
+    factor = factors[0]
+    categories = list(mgr.get_factor_categories(factor, spec))
+    codes = np.asarray(endog).argmax(axis=1)
+    values = Categorical.from_codes(codes, categories=categories)
+    return Series(values, index=endog.index, name=mgr.get_term_name(factor))
+
+
 def _validate_l1_method(method):
     """
     As of 0.10.0, the supported values for `method` in `fit_regularized`
@@ -256,6 +297,10 @@ class DiscreteModel(base.LikelihoodModel):
     ):
         """
         Fit the model using maximum likelihood.
+
+        ``cov_type`` "HC1", "HC2" and "HC3" are not implemented for discrete
+        models. They fall back to "HC0" with a ``SpecificationWarning``, see
+        ``get_robustcov_results``.
 
         The rest of the docstring is from
         statsmodels.base.model.LikelihoodModel.fit
@@ -545,6 +590,13 @@ class BinaryModel(DiscreteModel):
             if not np.all((self.endog >= 0) & (self.endog <= 1)):
                 raise ValueError("endog must be in the unit interval.")
 
+        if offset is not None:
+            # Compare the offset stored by the model, not the argument: the
+            # missing value handling has dropped the same rows from endog,
+            # exog and offset. A scalar offset broadcasts and is valid.
+            offset_ = np.asarray(self.offset)
+            if offset_.ndim > 0 and offset_.shape[0] != self.endog.shape[0]:
+                raise ValueError("offset is not the same length as endog")
         if offset is None:
             del self.offset
 
@@ -757,6 +809,12 @@ class MultinomialModel(BinaryModel):
             endog_dummies, ynames = _numpy_to_dummies(endog)
             yname = "y"
         elif data_tools._is_using_pandas(endog, None):
+            if (
+                kwargs.get("formula") is not None
+                and endog.ndim == 2
+                and endog.shape[1] > 1
+            ):
+                endog = _formula_endog_to_categorical(endog)
             endog_dummies, ynames, yname = _pandas_to_dummies(endog)
         else:
             endog = np.asarray(endog)
@@ -930,7 +988,7 @@ class MultinomialModel(BinaryModel):
         sum_eXB = (1 + eXB.sum(1))[:, None]
         J = int(self.J)
         K = int(self.K)
-        repeat_eXB = np.repeat(eXB, J, axis=1)
+        repeat_eXB = np.repeat(eXB, K, axis=1)
         X = np.tile(exog, J - 1)
         # this is the derivative wrt the base level
         F0 = -repeat_eXB * X / sum_eXB**2
@@ -995,7 +1053,7 @@ class MultinomialModel(BinaryModel):
         margeff = np.transpose(margeff, (1, 2, 0))
 
         if "ex" in transform:
-            margeff *= exog
+            margeff *= exog[:, :, None]
         if "ey" in transform:
             margeff /= self.predict(params, exog)[:, None, :]
 
@@ -1902,7 +1960,7 @@ class Poisson(CountModel):
 
 
 class GeneralizedPoisson(CountModel):
-    __doc__ = """
+    __doc__ = r"""
     Generalized Poisson Model
 
     {params}
@@ -1914,6 +1972,38 @@ class GeneralizedPoisson(CountModel):
         A reference to the endogenous response variable
     exog : ndarray
         A reference to the exogenous design.
+
+    Notes
+    -----
+    The final element of the parameter vector is the dispersion parameter
+    :math:`\alpha`. For conditional mean :math:`\mu`, the conditional variance
+    is :math:`\mu (1 + \alpha \mu^{{p-1}})^2`. Thus GP-1 (``p=1``) has variance
+    :math:`\mu (1 + \alpha)^2`, while GP-2 (``p=2``) has variance
+    :math:`\mu (1 + \alpha \mu)^2`.
+
+    For GP-1, :math:`\alpha` is not the :math:`\lambda` used in the alternative
+    variance expression :math:`\mu / (1 - \lambda)^2`. For nonnegative
+    dispersion, the conversion is :math:`\lambda = \alpha / (1 + \alpha)`.
+    For example, :math:`\alpha = 0.5` corresponds to :math:`\lambda = 1/3`;
+    both give a variance-to-mean ratio of 2.25. In VGAM's ``dgenpois1``, this
+    ratio is the ``dispind`` parameter, not :math:`\alpha` itself [1]_.
+
+    The generalized Poisson distribution was introduced by Consul and Jain
+    [2]_. Regression models based on it are discussed in [3]_ and [4]_.
+
+    References
+    ----------
+    .. [1] VGAM, "Generalized Poisson Distribution (GP-1 and GP-2
+       Parameterizations of the Mean)".
+       https://search.r-project.org/CRAN/refmans/VGAM/html/genpois1UC.html
+    .. [2] Consul, P. C., and G. C. Jain. 1973. "A Generalization of the
+       Poisson Distribution." Technometrics 15 (4): 791-799.
+    .. [3] Famoye, F. 1993. "Restricted Generalized Poisson Regression
+       Model." Communications in Statistics - Theory and Methods 22 (5):
+       1335-1354.
+    .. [4] Zamani, H., and N. Ismail. 2012. "Functional Form for the
+       Generalized Poisson Regression Model." Communications in Statistics -
+       Theory and Methods 41 (20): 3666-3675.
     """.format(
         params=base._model_params_doc,
         extra_params="""
@@ -2476,8 +2566,8 @@ class GeneralizedPoisson(CountModel):
 
         if exposure is None:
             exposure = getattr(self, "exposure", 0)
-        elif exposure != 0:
-            exposure = np.log(exposure)
+        else:
+            exposure = np.log(np.asarray(exposure))
 
         if offset is None:
             offset = getattr(self, "offset", 0)
@@ -2498,9 +2588,7 @@ class GeneralizedPoisson(CountModel):
         elif which == "prob":
             if y_values is None:
                 y_values = np.atleast_2d(np.arange(0, np.max(self.endog) + 1))
-            mu = self.predict(params, exog=exog, exposure=exposure, offset=offset)[
-                :, None
-            ]
+            mu = np.exp(linpred)[:, None]
             return genpoisson_p.pmf(y_values, mu, params[-1], self.parameterization + 1)
         else:
             raise ValueError("keyword 'which' not recognized")
@@ -3276,9 +3364,13 @@ class MNLogit(MultinomialModel):
     K : float
         The actual number of parameters for the exogenous design.  Includes
         the constant if the design has one.
-    names : dict
-        A dictionary mapping the column number in `wendog` to the variables
-        in `endog`.
+    names : dict of int to str
+        A dictionary mapping the column number in `wendog` to the string
+        label of the corresponding category in `endog`. The first entry
+        (column 0) is the reference (base) category. The labels are always
+        strings, even when `endog` is numeric.
+
+        .. versionadded:: 0.16.0
     wendog : ndarray
         An n x j array where j is the number of unique categories in `endog`.
         Each column of j is a dummy variable indicating the category of
@@ -3288,17 +3380,43 @@ class MNLogit(MultinomialModel):
     Notes
     -----
     See developer notes for further information on `MNLogit` internals.
+
+    If the model is created using ``from_formula``, the response can be a
+    single categorical variable, for example, a str, bool or ``C(y)``. It is
+    treated like the corresponding `endog`, so that the categories label the
+    equations. A response with more than one variable raises a ``ValueError``.
     """
+
+    # The formula engine dummy-codes a categorical response into one column
+    # per category. This is converted back to the labels in
+    # MultinomialModel._handle_data, which also rejects other multi-column
+    # responses, so the generic check of Model.from_formula is skipped.
+    _formula_max_endog = None
 
     def __init__(self, endog, exog, check_rank=True, **kwargs):
         super().__init__(endog, exog, check_rank=check_rank, **kwargs)
 
         # Override cov_names since multivariate model
         yname = self.endog_names
+        # the endog categories in the column order of wendog, kept before
+        # they are converted to strings below
+        categories = Index([self._ynames_map[key] for key in range(int(self.J))])
+        if (
+            categories.dtype.kind == "f"
+            and np.all(categories % 1 == 0)
+            and np.all(np.abs(categories) < 2**53)
+        ):
+            # integer valued, e.g., from a formula. Larger values cannot be
+            # represented exactly as int64 and stay floats.
+            categories = categories.astype(int)
+        self._endog_categories = categories
         ynames = self._ynames_map
         ynames = MultinomialResults._maybe_convert_ynames_int(ynames)
         # use range below to ensure sortedness
         ynames = [ynames[key] for key in range(int(self.J))]
+        # Documented ``names`` attribute: maps the column number in ``wendog``
+        # to the corresponding endogenous variable name (see GH#8995).
+        self.names = dict(enumerate(ynames))
         idx = MultiIndex.from_product(
             (ynames[1:], self.data.xnames), names=(yname, None)
         )
@@ -3695,6 +3813,13 @@ class NegativeBinomial(CountModel):
         check_rank=True,
         **kwargs,
     ):
+        if "alpha" in kwargs:
+            raise TypeError(
+                "NegativeBinomial does not accept an alpha keyword: the "
+                "dispersion parameter is estimated jointly with the "
+                "regression coefficients. Passing alpha was previously "
+                "silently ignored."
+            )
         super().__init__(
             endog,
             exog,
@@ -3705,6 +3830,9 @@ class NegativeBinomial(CountModel):
             **kwargs,
         )
         self.loglike_method = loglike_method
+        # params hold alpha, not log(alpha); fit switches this on while it
+        # optimizes over log(alpha) and off again before it returns
+        self._transparams = False
         self._initialize()
         if loglike_method in ["nb2", "nb1"]:
             self.exog_names.append("alpha")
@@ -3720,12 +3848,10 @@ class NegativeBinomial(CountModel):
             self.hessian = self._hessian_nb2
             self.score = self._score_nbin
             self.loglikeobs = self._ll_nb2
-            self._transparams = True  # transform lnalpha -> alpha in fit
         elif self.loglike_method == "nb1":
             self.hessian = self._hessian_nb1
             self.score = self._score_nb1
             self.loglikeobs = self._ll_nb1
-            self._transparams = True  # transform lnalpha -> alpha in fit
         elif self.loglike_method == "geometric":
             self.hessian = self._hessian_geom
             self.score = self._score_geom
@@ -3808,6 +3934,12 @@ class NegativeBinomial(CountModel):
 
         where :math`Q=0` for NB2 and geometric and :math:`Q=1` for NB1.
         For the geometric, :math:`\alpha=0` as well.
+
+        .. versionchanged:: 0.16.0
+
+           Outside of `fit`, the last element of `params` is :math:`\alpha` for
+           ``loglike_method`` nb1 and nb2. It was read as :math:`\ln\alpha` in
+           a new model instance and in the model of unpickled results.
         """
         llf = np.sum(self.loglikeobs(params))
         return llf
@@ -4100,11 +4232,12 @@ class NegativeBinomial(CountModel):
 
         # Note: do not let super handle robust covariance because it has
         # transformed params
+        # newton and ncg step in alpha space, the other methods in log(alpha)
+        use_lnalpha = self.loglike_method.startswith("nb") and method not in [
+            "newton",
+            "ncg",
+        ]
         self._transparams = False  # always define attribute
-        if self.loglike_method.startswith("nb") and method not in ["newton", "ncg"]:
-            self._transparams = True  # in case same Model instance is refit
-        elif self.loglike_method.startswith("nb"):  # method is newton/ncg
-            self._transparams = False  # because we need to step in alpha space
 
         if start_params is None:
             # Use poisson fit as first guess.
@@ -4129,7 +4262,7 @@ class NegativeBinomial(CountModel):
                     res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
                 )
                 start_params = np.append(start_params, max(0.05, a))
-        elif self._transparams is True:
+        elif use_lnalpha:
             # transform user provided start_params dispersion, see #3918
             start_params = np.array(start_params, copy=True)
             start_params[-1] = np.log(start_params[-1])
@@ -4139,21 +4272,25 @@ class NegativeBinomial(CountModel):
             def callback(*x):
                 return x
 
-        mlefit = super().fit(
-            start_params=start_params,
-            maxiter=maxiter,
-            method=method,
-            disp=disp,
-            full_output=full_output,
-            callback=callback,
-            **kwargs,
-        )
+        try:
+            self._transparams = use_lnalpha
+            mlefit = super().fit(
+                start_params=start_params,
+                maxiter=maxiter,
+                method=method,
+                disp=disp,
+                full_output=full_output,
+                callback=callback,
+                **kwargs,
+            )
+        finally:
+            # params hold alpha outside of the optimization, also if it raised
+            self._transparams = False
         if optim_kwds_prelim is not None:
             mlefit.mle_settings["optim_kwds_prelim"] = optim_kwds_prelim
         # TODO: Fix NBin _check_perfect_pred
         if self.loglike_method.startswith("nb"):
             # mlefit is a wrapped counts results
-            self._transparams = False  # do not need to transform anymore now
             # change from lnalpha to alpha
             if method not in ["newton", "ncg"]:
                 mlefit._results.params[-1] = np.exp(mlefit._results.params[-1])
@@ -4279,7 +4416,7 @@ _nbo_fit_params = _lm_fit_docstring.extract_parameters(
 
 
 class NegativeBinomialP(CountModel):
-    __doc__ = """
+    __doc__ = r"""
     Generalized Negative Binomial (NB-P) Model
 
     {params}
@@ -4291,11 +4428,20 @@ class NegativeBinomialP(CountModel):
         A reference to the endogenous response variable
     exog : ndarray
         A reference to the exogenous design.
+
+    Notes
+    -----
+    The final element of the parameter vector is the dispersion parameter
+    :math:`\alpha`. For conditional mean :math:`\mu`, the conditional variance
+    is :math:`\mu + \alpha \mu^p`. Thus NB-1 (``p=1``) has variance
+    :math:`\mu (1 + \alpha)` and NB-2 (``p=2``) has variance
+    :math:`\mu + \alpha \mu^2`. Values of ``p`` other than 1 and 2 are
+    allowed, the model does not restrict ``p`` to a range.
     """.format(
         params=base._model_params_doc,
-        extra_params="""p : int, optional
+        extra_params="""p : float, optional
         P denotes parameterizations for NB regression. p=1 for NB-1 and
-        p=2 for NB-2. Default is p=2.
+        p=2 for NB-2. Other values of p are allowed. Default is p=2.
     offset : array_like, optional
         Offset is added to the linear prediction with coefficient equal to 1.
     exposure : array_like, optional
@@ -4515,6 +4661,15 @@ class NegativeBinomialP(CountModel):
         -------
         hessian : ndarray, 2-D
             The hessian matrix of the model.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The cross derivatives of the regression parameters and ``alpha``
+           were incorrect if ``p`` is not 1 or 2, so that the Hessian, and
+           the results that are based on it, changed for these values of
+           ``p``.
         """
         if self._transparams:
             alpha = np.exp(params[-1])
@@ -4566,7 +4721,7 @@ class NegativeBinomialP(CountModel):
             * (
                 (1 + a4) * (1 - a3 / a2) / a2
                 - p * (lprob + dgpart + 2) / mu
-                + p / mu * (a3 + p * a1) / a2
+                + (p * a3 / mu + a4) / a2
                 - a4 * pgpart
             )
             / alpha
@@ -4595,7 +4750,7 @@ class NegativeBinomialP(CountModel):
 
     def hessian_factor(self, params):
         """
-        Generalized Negative Binomial (NB-P) model Hessian matrix of the log-likelihood.
+        Generalized Negative Binomial (NB-P) model Hessian factors of the log-likelihood.
 
         Parameters
         ----------
@@ -4604,8 +4759,25 @@ class NegativeBinomialP(CountModel):
 
         Returns
         -------
-        hessian : ndarray, 2-D
-            The hessian matrix of the model.
+        hfbb : ndarray, 1-D
+            The factor for the block of the regression parameters, one value
+            for each observation. The block of the Hessian is
+            ``(exog.T * hfbb) @ exog``.
+        hfba : ndarray, 1-D
+            The factor for the cross derivatives of the regression parameters
+            and ``alpha``, one value for each observation. The cross block of
+            the Hessian is ``hfba @ exog``.
+        hfaa : ndarray, 1-D
+            The second derivative with respect to ``alpha`` of the
+            log-likelihood of each observation. The corresponding element of
+            the Hessian is ``hfaa.sum()``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The factor ``hfba`` was incorrect if ``p`` is not 1 or 2, so that
+           the cross block of the Hessian changed for these values of ``p``.
         """
         params = np.asarray(params)
         if self._transparams:
@@ -4653,7 +4825,7 @@ class NegativeBinomialP(CountModel):
             * (
                 (1 + a4) * (1 - a3 / a2) / a2
                 - p * (np.log(a1 / a2) + dgpart + 2) / mu
-                + p * (a3 / mu + a4) / a2
+                + (p * a3 / mu + a4) / a2
                 + a4 * (polygamma(1, a1) - polygamma(1, a3))
             )
             / alpha
@@ -4725,6 +4897,8 @@ class NegativeBinomialP(CountModel):
             The transformation is ignored if ``method`` is "newton" or "ncg".
         cov_type : str, optional
             Covariance estimator to use when computing parameter covariance.
+            "HC1", "HC2" and "HC3" are not implemented and fall back to "HC0"
+            with a ``SpecificationWarning``.
         cov_kwds : dict, optional
             Additional keywords for the selected covariance estimator.
         use_t : bool, optional
@@ -4877,8 +5051,8 @@ class NegativeBinomialP(CountModel):
 
         if exposure is None:
             exposure = getattr(self, "exposure", 0)
-        elif exposure != 0:
-            exposure = np.log(exposure)
+        else:
+            exposure = np.log(np.asarray(exposure))
 
         if offset is None:
             offset = getattr(self, "offset", 0)
@@ -4900,7 +5074,7 @@ class NegativeBinomialP(CountModel):
             if y_values is None:
                 y_values = np.atleast_2d(np.arange(0, np.max(self.endog) + 1))
 
-            mu = self.predict(params, exog, exposure, offset)
+            mu = np.exp(linpred)
             size, prob = self.convert_params(params, mu)
             return nbinom.pmf(y_values, size[:, None], prob[:, None])
         else:
@@ -5165,7 +5339,7 @@ class DiscreteResults(base.LikelihoodModelResults):
         Pearson residuals defined as response residuals divided by standard
         deviation implied by the model.
         """
-        var_ = self.predict(which="var")
+        var_ = np.asarray(self.predict(which="var"))
         return self.resid_response / np.sqrt(var_)
 
     @cache_readonly
@@ -5276,7 +5450,15 @@ class DiscreteResults(base.LikelihoodModelResults):
         Parameters
         ----------
         exog : array_like, optional
-            The values for which you want to predict.
+            The values for which you want to predict. If None, then the
+            model's exog together with the offset and exposure stored in
+            the model are used, as in ``predict``. If exog is given, then
+            the stored offset and exposure are not used unless they are
+            passed explicitly.
+
+            .. versionchanged:: 0.16.0
+
+               Without exog, the stored offset and exposure are now used.
         transform : bool, optional
             If the model was fit via a formula, do you want to pass
             exog through the formula. Default is True. E.g., if you fit
@@ -5326,6 +5508,18 @@ class DiscreteResults(base.LikelihoodModelResults):
         Notes
         -----
         Status: new in 0.14, experimental
+
+        The confidence intervals use the t distribution if ``use_t`` is True,
+        with ``df_resid_inference`` degrees of freedom if the results have it
+        (``n_groups - 1`` with ``cov_type="cluster"``, for example) and
+        ``df_resid`` otherwise. They use the normal distribution if ``use_t``
+        is False, if ``average`` is True and if ``which`` is not "mean" or
+        "linear".
+
+        .. versionchanged:: 0.16.0
+
+           The t distribution uses ``df_resid_inference`` instead of
+           ``df_resid`` if the results have it.
         """
         pred_kwds = kwargs
         # y_values is explicit so we can add it to the docstring
@@ -5525,7 +5719,6 @@ class DiscreteResults(base.LikelihoodModelResults):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
         smry.as_latex()
@@ -5845,6 +6038,10 @@ class BinaryResults(DiscreteResults):
         # Compute and store the separation diagnostic now, since fittedvalues
         # and model.endog are cleared by remove_data() and summary() must
         # still be able to run afterwards.
+        self._separation_etext = self._separation_text()
+
+    def _separation_text(self):
+        """Return the warnings about separation for the summary"""
         fittedvalues = self.model.cdf(self.fittedvalues)
         absprederror = np.abs(self.model.endog - fittedvalues)
         predclose_sum = (absprederror < 1e-4).sum()
@@ -5865,7 +6062,7 @@ class BinaryResults(DiscreteResults):
             wstr += "is complete\nquasi-separation. In this case some "
             wstr += "parameters will not be identified."
             etext.append(wstr)
-        self._separation_etext = etext
+        return etext
 
     def pred_table(self, threshold=0.5):
         """
@@ -5891,8 +6088,13 @@ class BinaryResults(DiscreteResults):
     @Appender(DiscreteResults.summary.__doc__)
     def summary(self, yname=None, xname=None, title=None, alpha=0.05, yname_list=None):
         smry = super().summary(yname, xname, title, alpha, yname_list)
-        if self._separation_etext:
-            smry.add_extra_txt(self._separation_etext)
+        etext = getattr(self, "_separation_etext", None)
+        if etext is None:
+            # Results pickled by statsmodels 0.14 do not store the diagnostic,
+            # which then needs the data, as it did in 0.14
+            etext = self._separation_text()
+        if etext:
+            smry.add_extra_txt(etext)
         return smry
 
     @cache_readonly
@@ -6046,6 +6248,15 @@ class L1BinaryResults(BinaryResults):
         self.df_resid = float(self.model.endog.shape[0] - self.nnz_params)
 
 
+_predict_params = Docstring(base.Results.predict.__doc__).extract_parameters(
+    ["exog", "transform", "*args", "**kwargs"], indent=8
+)
+# The Notes of the base class are not part of the docstring of predict below
+if _predict_params is not None:
+    # None if the docstrings are stripped, python -OO
+    _predict_params = _predict_params.replace(" see Notes below.", "")
+
+
 class MultinomialResults(DiscreteResults):
     __doc__ = _discrete_results_docs % {
         "one_line_description": "A results class for multinomial data",
@@ -6112,7 +6323,8 @@ class MultinomialResults(DiscreteResults):
         # these are the actual, predicted indices
         # idx = lzip(self.model.endog, self.predict().argmax(1))
         bins = np.concatenate(([0], np.linspace(0.5, ju - 0.5, ju), [ju]))
-        return np.histogram2d(self.model.endog, self.predict().argmax(1), bins=bins)[0]
+        pred = np.asarray(self.predict()).argmax(1)
+        return np.histogram2d(self.model.endog, pred, bins=bins)[0]
 
     @cache_readonly
     def bse(self):
@@ -6130,6 +6342,64 @@ class MultinomialResults(DiscreteResults):
     def conf_int(self, alpha=0.05):
         confint = super(DiscreteResults, self).conf_int(alpha=alpha)
         return confint.transpose(2, 0, 1)
+
+    @Substitution(predict_params=_predict_params)
+    def predict(self, exog=None, transform=True, *args, **kwargs):
+        """
+        Predict the outcome probabilities, or other quantities, for exog
+
+        Calls ``self.model.predict`` with ``self.params`` as the first argument.
+
+        Parameters
+        ----------
+%(predict_params)s
+
+        Returns
+        -------
+        ndarray or DataFrame
+            An ndarray of shape (nobs, J) is returned for explicitly supplied
+            ``exog`` that is not a pandas object. If ``exog`` is a DataFrame, or
+            if the model was fit using a formula and ``exog`` is a DataFrame
+            or a dict, a DataFrame with the row index of ``exog`` is
+            returned. If ``exog`` is omitted and the model was fit with pandas
+            data (``endog`` or ``exog``) or with a formula, a DataFrame with
+            the training row index is returned (0, 1, ..., nobs - 1 if the
+            formula was used with a dict or a recarray). If ``exog`` is
+            omitted and the model was fit with NumPy data and no formula, an
+            ndarray is returned.
+            The columns of the DataFrame are the categories of the
+            endogenous variable in the order of the columns of ``wendog`` and
+            of ``names``, so that the first column is the reference category.
+
+        Notes
+        -----
+        The columns of the returned DataFrame are the categories as they are
+        in ``endog``, for example integers, floats, booleans or strings, and
+        not their string representation. This differs from ``names``, which
+        are always strings. Integer valued floats are converted to integers
+        if they can be represented exactly. The levels of a factor in R, and
+        so the labels of the columns of the predicted probabilities of
+        ``nnet::multinom``, are always strings.
+
+        .. versionchanged:: 0.16.0
+
+           The columns of the returned DataFrame are the categories of
+           ``endog``. In previous versions they were 0, 1, ..., J - 1.
+           In-sample predictions from models fit with pandas data or a
+           formula return a DataFrame instead of an ndarray.
+        """
+        pred = super().predict(exog, transform, *args, **kwargs)
+        if exog is None:
+            index = self.model.data.row_labels
+            if index is not None:
+                if len(index) != len(pred):
+                    index = index.delete(self.model.data.missing_row_idx)
+                pred = DataFrame(pred, index=index)
+        categories = getattr(self.model, "_endog_categories", None)
+        if isinstance(pred, DataFrame) and categories is not None:
+            # label the columns with the endog categories, see GH 4804
+            pred.columns = categories
+        return pred
 
     def get_prediction(self):
         """Not implemented for Multinomial"""
@@ -6154,7 +6424,7 @@ class MultinomialResults(DiscreteResults):
         # `endog` holds the 1-dim category codes for the multinomial models,
         # so the base class version does not conform with `predict`. `wendog`
         # is the indicator matrix of the observed categories, which does.
-        return self.model.wendog - self.predict()
+        return self.model.wendog - np.asarray(self.predict())
 
     @cache_readonly
     def resid_misclassified(self):
@@ -6173,7 +6443,8 @@ class MultinomialResults(DiscreteResults):
         and 1 otherwise.
         """
         # it's 0 or 1 - 0 for correct prediction and 1 for a missed one
-        return (self.model.wendog.argmax(1) != self.predict().argmax(1)).astype(float)
+        pred = np.asarray(self.predict()).argmax(1)
+        return (self.model.wendog.argmax(1) != pred).astype(float)
 
     def summary2(self, alpha=0.05, float_format="%.4f"):
         """

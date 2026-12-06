@@ -3,7 +3,8 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import numpy as np
 from numpy import arange
-from numpy.testing import assert_allclose, assert_equal
+from numpy.testing import assert_allclose, assert_array_equal, assert_equal
+import pandas as pd
 import pytest
 from scipy import stats
 
@@ -34,6 +35,15 @@ methods = [
     "midp-c",
     "sqrt",
 ]
+
+
+class _ArrayLike:
+    def __init__(self, values):
+        self.values = np.asarray(values)
+
+    def __array__(self, dtype=None, copy=None):
+        values = np.asarray(self.values, dtype=dtype)
+        return values.copy() if copy else values
 
 
 @pytest.mark.parametrize("method", methods)
@@ -111,6 +121,308 @@ def test_rate_poisson_r():
     ci2 = (0.0243357599260795, 0.0604627555786095)
     ci = confint_poisson(count, nobs, method="midp-c")
     assert_allclose(ci[1], ci2[1], rtol=1e-5)
+
+
+@pytest.mark.parametrize("nobs", [1, 2.5, 400])
+@pytest.mark.parametrize("alpha", [0.01, 0.05, 0.1])
+def test_confint_poisson_midp_zero_count(nobs, alpha):
+    # with count = 0 the two-sided mid-p p-value is exp(-nobs * rate), so the
+    # lower limit is 0 and the upper limit is -log(alpha) / nobs
+    ci = confint_poisson(0, nobs, alpha=alpha, method="midp-c")
+    assert_equal(ci[0], 0)
+    assert_allclose(ci[1], -np.log(alpha) / nobs, rtol=1e-6)
+
+
+@pytest.mark.parametrize("nobs", [1e3, 1e6, 1e9])
+def test_confint_poisson_midp_zero_count_closed_form(nobs):
+    # the upper limit is the closed form, not the result of a numerical search
+    # with an absolute tolerance
+    ci = confint_poisson(0, nobs, alpha=0.05, method="midp-c")
+    assert_equal(ci[0], 0)
+    assert_allclose(ci[1], -np.log(0.05) / nobs, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "nobs, alpha, upp",
+    [
+        (1, 0.05, 2.995731417),
+        (1, 0.1, 2.302585452),
+        (1, 0.01, 4.605171048),
+        (1, 1e-4, 9.210329656),
+        (10, 0.05, 0.2995731417),
+        (100, 0.05, 0.02995731417),
+    ],
+)
+def test_confint_poisson_midp_zero_count_r(nobs, alpha, upp):
+    # R package exactci 1.4.5 (R 4.6.1), mid-p, central
+    # > library(exactci)
+    # > poisson.exact(0, 1, r=1, tsmethod="central", conf.level=0.95,
+    #                 midp=TRUE)$conf.int
+    # 0.000000000 2.995731417
+    # The root finder of exactci is accurate to about 1e-6, the closed form
+    # -log(alpha) / nobs is 2.99573227355399.
+    ci = confint_poisson(0, nobs, alpha=alpha, method="midp-c")
+    assert_equal(ci[0], 0)
+    assert_allclose(ci[1], upp, rtol=1e-5)
+
+
+def test_confint_poisson_midp_r():
+    # R package exactci 1.4.5 (R 4.6.1), mid-p, central, count above zero
+    # > poisson.exact(1, 1, r=1, tsmethod="central", conf.level=0.95,
+    #                 midp=TRUE)$conf.int
+    # 0.05002545907 4.93186435767
+    # > poisson.exact(5, 1, r=1, tsmethod="central", conf.level=0.95,
+    #                 midp=TRUE)$conf.int
+    # 1.83199243707 11.08241578906
+    # The limits are found by fmin with xtol=1e-8, hence the low precision.
+    ci = confint_poisson(1, 1, method="midp-c")
+    assert_allclose(ci, (0.05002545907, 4.93186435767), rtol=1e-3)
+    ci = confint_poisson(5, 1, method="midp-c")
+    assert_allclose(ci, (1.83199243707, 11.08241578906), rtol=1e-3)
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_confint_poisson_midp_array_like(count):
+    # inputs with a single element are accepted, also if not scalars
+    ci = confint_poisson(count, 2.5, method="midp-c")
+    if count == 0:
+        assert_equal(ci[0], 0)
+    for count_, nobs_ in [
+        ([count], 2.5),
+        ((count,), (2.5,)),
+        (pd.Series([count]), 2.5),
+        (pd.Series([count]), pd.Series([2.5])),
+        (np.array([count]), np.array([2.5])),
+        (np.array(count), np.array(2.5)),
+        (np.array([[count]]), 2.5),
+    ]:
+        assert_allclose(
+            confint_poisson(count_, nobs_, method="midp-c"), ci, rtol=1e-12
+        )
+
+
+@pytest.mark.parametrize(
+    "count, nobs",
+    [
+        (np.array([0, 1]), 1.0),
+        (0, np.array([1.0, 2.0])),
+        (np.array([0, 1]), np.array([1.0, 2.0])),
+        (pd.Series([0, 1]), pd.Series([1.0, 2.0])),
+        ([0, 1], [1.0, 2.0]),
+        ((0, 1), (1.0, 2.0)),
+        ([0, 1], 1.0),
+        (0, [1.0, 2.0]),
+    ],
+)
+def test_confint_poisson_midp_not_vectorized(count, nobs):
+    with pytest.raises(ValueError, match="not vectorized"):
+        confint_poisson(count, nobs, method="midp-c")
+
+
+vectorized_methods = [
+    method for method in method_names_poisson_1samp["confint"] if method != "midp-c"
+]
+
+
+@pytest.mark.parametrize("method", vectorized_methods)
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize(
+    "count, exposure",
+    [
+        ([0, 2], [1.0, 2.0]),
+        ((0, 2), (1.0, 2.0)),
+        ([0, 2], 2.0),
+        (2, [1.0, 2.0]),
+        (np.array([0, 2]), np.array([1.0, 2.0])),
+        (
+            pd.Series([0, 2], index=pd.Index(["a", "b"], name="group")),
+            pd.Series([1.0, 2.0], index=pd.Index(["a", "b"], name="group")),
+        ),
+    ],
+    ids=["list-list", "tuple-tuple", "list-scalar", "scalar-list", "array", "series"],
+)
+def test_confint_poisson_sequence(method, alternative, count, exposure):
+    # Array-like inputs have the same elementwise results as arrays, including
+    # scalar broadcasting. Pandas inputs are converted to positional ndarrays.
+    count_arr, exposure_arr = np.broadcast_arrays(count, exposure)
+    expected = [
+        confint_poisson(c, e, method=method, alternative=alternative)
+        for c, e in zip(count_arr, exposure_arr, strict=True)
+    ]
+    ci = confint_poisson(count, exposure, method=method, alternative=alternative)
+    actual = np.column_stack(
+        [np.broadcast_to(bound, count_arr.shape) for bound in ci]
+    )
+    assert_allclose(actual, expected, rtol=1e-13)
+
+    if isinstance(count, pd.Series):
+        for bound in ci:
+            if alternative != "two-sided" and np.isscalar(bound):
+                continue
+            assert isinstance(bound, np.ndarray)
+
+
+@pytest.mark.parametrize("container", [range, pd.Index, _ArrayLike])
+def test_confint_poisson_array_like_containers(container):
+    count = range(0, 4, 2) if container is range else container([0, 2])
+    exposure = range(1, 3) if container is range else container([1, 2])
+    ci = confint_poisson(count, exposure, method="exact-c")
+    expected = np.column_stack(
+        [
+            confint_poisson(c, e, method="exact-c")
+            for c, e in zip([0, 2], [1, 2], strict=True)
+        ]
+    )
+    assert_allclose(ci, expected, rtol=1e-14, atol=0)
+
+
+def test_confint_poisson_pandas_positional():
+    count = pd.Series([0, 2], index=["a", "b"])
+    exposure = pd.Series([2, 1], index=["b", "a"])
+    ci = confint_poisson(count, exposure, method="exact-c")
+    expected = np.column_stack(
+        [
+            confint_poisson(c, e, method="exact-c")
+            for c, e in zip([0, 2], [2, 1], strict=True)
+        ]
+    )
+    assert_allclose(ci, expected, rtol=1e-14, atol=0)
+    assert all(isinstance(bound, np.ndarray) for bound in ci)
+
+
+@pytest.mark.parametrize("container", [pd.Index, _ArrayLike])
+def test_confint_poisson_array_like_alpha(container):
+    alpha = container([0.05, 0.1])
+    ci = confint_poisson([0, 2], [1, 2], method="exact-c", alpha=alpha)
+    expected = np.column_stack(
+        [
+            confint_poisson(0, 1, method="exact-c", alpha=0.05),
+            confint_poisson(2, 2, method="exact-c", alpha=0.1),
+        ]
+    )
+    assert_allclose(ci, expected, rtol=1e-14, atol=0)
+
+
+def test_confint_poisson_array_like_inputs_not_modified():
+    count = pd.Series([0, 2], index=["a", "b"])
+    exposure = pd.Index([1, 2])
+    alpha = _ArrayLike([0.05, 0.1])
+    count_before = count.copy(deep=True)
+    exposure_before = exposure.copy()
+    alpha_before = alpha.values.copy()
+    confint_poisson(count, exposure, method="exact-c", alpha=alpha)
+    pd.testing.assert_series_equal(count, count_before)
+    assert_array_equal(exposure, exposure_before)
+    assert_array_equal(alpha.values, alpha_before)
+
+
+@pytest.mark.parametrize("method", vectorized_methods)
+@pytest.mark.parametrize(
+    "count, exposure",
+    [(0, 1), (2, 2), (np.array(2), np.array(2.0)), (np.float64(2), np.float64(2))],
+)
+def test_confint_poisson_scalar_result(method, count, exposure):
+    ci = confint_poisson(count, exposure, method=method)
+    for bound in ci:
+        assert np.isscalar(bound)
+
+
+@pytest.mark.parametrize("method", vectorized_methods)
+def test_confint_poisson_broadcast(method):
+    count = np.array([[0], [2]])
+    exposure = [1.0, 2.0, 3.0]
+    expected = [
+        [confint_poisson(c, e, method=method) for e in exposure] for c in count[:, 0]
+    ]
+    ci = confint_poisson(count, exposure, method=method)
+    assert np.shape(ci) == (2, 2, 3)
+    assert_allclose(np.asarray(ci).transpose(1, 2, 0), expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("method", vectorized_methods)
+def test_confint_poisson_incompatible_shapes(method):
+    with pytest.raises(ValueError, match="broadcast"):
+        confint_poisson([0, 2], [1.0, 2.0, 3.0], method=method)
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+@pytest.mark.parametrize(
+    "count, exposure, expected",
+    [
+        # Garwood limits, independently evaluated with scipy.stats.gamma and
+        # the equivalent chi-square quantiles: chi2.ppf(q, 2*k) / (2*exposure),
+        # with q = 1 - alpha / 2 for two-sided intervals.
+        (0, 1, (0.0, 3.6888794541139363)),
+        (2, 2, (0.12110463927198245, 3.6123438338619804)),
+    ],
+)
+def test_confint_poisson_exact_c_oracle(container, count, exposure, expected):
+    ci = confint_poisson(
+        container([count]), container([exposure]), method="exact-c"
+    )
+    actual = np.column_stack([np.broadcast_to(bound, (1,)) for bound in ci])
+    assert_allclose(actual, np.asarray(expected)[None, :], rtol=1e-14, atol=0)
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+@pytest.mark.parametrize(
+    "alternative, expected",
+    [
+        ("two-sided", (0.0, 3.6888794541139363)),
+        ("larger", (0.0, 2.9957322735539913)),
+        ("smaller", (0.0, np.inf)),
+    ],
+)
+def test_confint_poisson_sequence_zero_count(container, alternative, expected):
+    ci = confint_poisson(
+        container([0]), container([1]), method="exact-c", alternative=alternative
+    )
+    actual = np.column_stack([np.broadcast_to(bound, (1,)) for bound in ci])
+    assert_allclose(actual, np.asarray(expected)[None, :], rtol=1e-14, atol=0)
+
+
+@pytest.mark.parametrize(
+    "count, exposure, message",
+    [
+        ([2, -1], [1, 2], "count must be non-negative"),
+        ((2, -1), (1, 2), "count must be non-negative"),
+        (np.array([2, -1]), np.array([1, 2]), "count must be non-negative"),
+        (pd.Series([2, -1]), pd.Series([1, 2]), "count must be non-negative"),
+        ([2, -1], 1, "count must be non-negative"),
+        ([2, 3], [1, 0], "exposure must be positive"),
+        ((2, 3), (1, -1), "exposure must be positive"),
+        (np.array([2, 3]), np.array([1, 0]), "exposure must be positive"),
+        (pd.Series([2, 3]), pd.Series([1, -1]), "exposure must be positive"),
+        (2, [1, 0], "exposure must be positive"),
+    ],
+)
+def test_confint_poisson_sequence_invalid(count, exposure, message):
+    with pytest.raises(ValueError, match=message):
+        confint_poisson(count, exposure, method="exact-c")
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+def test_confint_poisson_sequence_alpha(container, alternative):
+    count, exposure = [0, 2], [1.0, 2.0]
+    alpha = container([0.05, 0.1])
+    expected = [
+        confint_poisson(c, e, method="exact-c", alpha=a, alternative=alternative)
+        for c, e, a in zip(count, exposure, alpha, strict=True)
+    ]
+    ci = confint_poisson(
+        count, exposure, method="exact-c", alpha=alpha, alternative=alternative
+    )
+    actual = np.column_stack(
+        [np.broadcast_to(bound, (2,)) for bound in ci]
+    )
+    assert_allclose(actual, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("alpha", [[0.05, 1.5], (0.05, 0.0), [0.05, np.nan]])
+def test_confint_poisson_sequence_alpha_invalid(alpha):
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        confint_poisson([0, 2], [1.0, 2.0], method="exact-c", alpha=alpha)
 
 
 cases_tolint = [
@@ -1005,6 +1317,27 @@ def test_invalid_y_grid():
     assert "y_grid" in str(e.value)
 
 
+@pytest.mark.parametrize("convert", [list, np.asarray, pd.Series])
+@pytest.mark.parametrize("compare", ["ratio", "diff"])
+def test_y_grid_array_like(convert, compare):
+    # for small counts the default grid is 0, 1, ..., 100
+    expected = etest_poisson_2indep(10, 20, 15, 25, compare=compare)
+    res = etest_poisson_2indep(
+        10, 20, 15, 25, compare=compare, y_grid=convert(range(101))
+    )
+    assert_allclose(res, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "y_grid",
+    [arange(5)[:, None], arange(5)[None, :], np.array(3)],
+    ids=["column", "row", "0d"],
+)
+def test_y_grid_rejects_non_1d(y_grid):
+    with pytest.raises(ValueError, match="y_grid must have"):
+        etest_poisson_2indep(1, 1, 1, 1, y_grid=y_grid)
+
+
 def test_poisson_power_2ratio():
     # power compared to PASS documentation
 
@@ -1489,6 +1822,82 @@ def test_poisson_2indep_invalid_compare_raises():
         confint_poisson_2indep(5, 10, 8, 10, method="score", compare="not-a-compare")
 
 
+@pytest.mark.parametrize(
+    "count1, exposure1, count2, exposure2",
+    [
+        (-5, 100, 3, 100),
+        (5, 100, -3, 100),
+    ],
+)
+def test_poisson_2indep_negative_count_raises(count1, exposure1, count2, exposure2):
+    # negative event counts are impossible; previously they were silently
+    # accepted and produced nan test statistics
+    with pytest.raises(ValueError, match="count1 and count2 must be non-negative"):
+        smr.test_poisson_2indep(count1, exposure1, count2, exposure2)
+
+
+@pytest.mark.parametrize(
+    "count1, exposure1, count2, exposure2",
+    [
+        (5, -100, 3, 100),
+        (5, 100, 3, 0),
+    ],
+)
+def test_poisson_2indep_nonpositive_exposure_raises(count1, exposure1, count2, exposure2):
+    # exposures must be strictly positive; previously zero or negative
+    # exposures silently produced meaningless results
+    with pytest.raises(ValueError, match="exposure1 and exposure2 must be positive"):
+        smr.test_poisson_2indep(count1, exposure1, count2, exposure2)
+
+
+@pytest.mark.parametrize(
+    "func, kwds",
+    [
+        (smr.etest_poisson_2indep, {"method": "score", "compare": "ratio"}),
+        (smr.etest_poisson_2indep, {"method": "wald", "compare": "diff"}),
+        (smr.confint_poisson_2indep, {"method": "score", "compare": "ratio"}),
+        (smr.confint_poisson_2indep, {"method": "wald-log", "compare": "ratio"}),
+        (smr.confint_poisson_2indep, {"method": "waldcc", "compare": "diff"}),
+        (smr.confint_poisson_2indep, {"method": "mover", "compare": "diff"}),
+    ],
+)
+@pytest.mark.parametrize(
+    "count1, exposure1, count2, exposure2, message",
+    [
+        (-5, 100, 3, 100, "count1 and count2 must be non-negative"),
+        (5, 100, -3, 100, "count1 and count2 must be non-negative"),
+        (5, -100, 3, 100, "exposure1 and exposure2 must be positive"),
+        (5, 100, 3, 0, "exposure1 and exposure2 must be positive"),
+    ],
+)
+def test_poisson_2indep_other_functions_invalid_inputs_raise(
+    func, kwds, count1, exposure1, count2, exposure2, message
+):
+    # etest_poisson_2indep and confint_poisson_2indep accepted the inputs that
+    # test_poisson_2indep rejects and returned nan, inf or meaningless values
+    with pytest.raises(ValueError, match=message):
+        func(count1, exposure1, count2, exposure2, **kwds)
+    # arrays are checked elementwise
+    with pytest.raises(ValueError, match=message):
+        func(
+            np.array([count1, 4]),
+            np.array([exposure1, 90]),
+            np.array([count2, 6]),
+            np.array([exposure2, 100]),
+            **kwds,
+        )
+
+
+@pytest.mark.parametrize("compare", ["ratio", "diff"])
+def test_poisson_2indep_other_functions_zero_counts_valid(compare):
+    # zero counts are valid, only negative counts and non-positive exposures
+    # are rejected
+    _, pvalue = smr.etest_poisson_2indep(0, 100, 3, 100, compare=compare)
+    assert 0 < pvalue < 1
+    low, upp = smr.confint_poisson_2indep(0, 100, 3, 100, compare=compare)
+    assert low < upp
+
+
 def test_power_2indep_invalid_method_var_raises():
     with pytest.raises(ValueError, match="method_var"):
         power_poisson_ratio_2indep(
@@ -1525,3 +1934,666 @@ def test_etest_poisson_2indep_alternative_deprecated_alias(alias, canonical):
 
     with pytest.raises(ValueError, match="alternative must be one of"):
         etest_poisson_2indep(60, 51477.5, 30, 54308.7, alternative="bogus")
+
+
+@pytest.mark.parametrize("count", [-5, np.array([1, -2])])
+def test_test_poisson_negative_count(count):
+    # negative counts used to flow through the arithmetic silently, e.g.
+    # returning a nan statistic from the wald path
+    with pytest.raises(ValueError, match="count must be non-negative"):
+        smr.test_poisson(count, 10, 0.3, method="wald")
+
+
+@pytest.mark.parametrize("method", ["wald", "score", "exact-c"])
+def test_test_poisson_result_types(method):
+    # The arguments are validated as arrays but used as they are, so that the
+    # attributes of the result have the types of the arguments
+    res = smr.test_poisson(10, 2, 4.0, method=method)
+    assert res.nobs == 2
+    assert type(res.nobs) is int
+    assert type(res.rate) is float
+    assert_allclose(res.rate, 5.0, rtol=1e-14)
+
+    index = pd.Index(["a", "b", "c"], name="group")
+    count = pd.Series([10, 12, 9], index=index)
+    nobs = pd.Series([2.0, 3.0, 2.5], index=index)
+    res = smr.test_poisson(count, nobs, 4.0, method=method)
+    for attr in ["rate", "nobs"]:
+        assert isinstance(getattr(res, attr), pd.Series)
+        assert getattr(res, attr).index.equals(index)
+    assert_allclose(res.rate, [5.0, 4.0, 3.6], rtol=1e-14)
+    assert_allclose(res.nobs, [2.0, 3.0, 2.5], rtol=1e-14)
+
+    # the values do not depend on the container
+    res_arr = smr.test_poisson(
+        count.to_numpy(), nobs.to_numpy(), 4.0, method=method
+    )
+    assert_allclose(res.statistic, res_arr.statistic, rtol=1e-13)
+    assert_allclose(res.pvalue, res_arr.pvalue, rtol=1e-13)
+    res_list = smr.test_poisson([10, 12, 9], [2.0, 3.0, 2.5], 4.0, method=method)
+    assert_allclose(res_list.statistic, res_arr.statistic, rtol=1e-13)
+    assert_allclose(res_list.pvalue, res_arr.pvalue, rtol=1e-13)
+    assert_allclose(res_list.nobs, [2.0, 3.0, 2.5], rtol=1e-14)
+
+
+@pytest.mark.parametrize("nobs", [0, -10])
+def test_test_poisson_bad_exposure(nobs):
+    # a zero exposure used to leak a bare ZeroDivisionError and a negative
+    # exposure silently produced a nonsense statistic
+    with pytest.raises(ValueError, match="nobs must be positive"):
+        smr.test_poisson(5, nobs, 0.3, method="wald")
+
+
+def test_test_poisson_negative_value():
+    with pytest.raises(ValueError, match="value must be non-negative"):
+        smr.test_poisson(5, 10, -0.3, method="score")
+
+
+@pytest.mark.parametrize(
+    "fn, kwargs",
+    [
+        (smr.power_poisson_ratio_2indep, {}),
+        (smr.power_poisson_diff_2indep, {}),
+        (smr.power_negbin_ratio_2indep, {"dispersion": 0.5}),
+        (smr.power_equivalence_poisson_2indep, {"low": 0.5, "upp": 2}),
+        (smr.power_equivalence_neginb_2indep, {"low": 0.5, "upp": 2, "dispersion": 0.5}),
+    ],
+)
+def test_power_functions_invalid_inputs_raises(fn, kwargs):
+    # impossible nobs1 and alpha previously returned nan power silently
+    with pytest.raises(ValueError, match="nobs1 must be positive"):
+        fn(2, 1, -5, **kwargs)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        fn(2, 1, 20, alpha=2, **kwargs)
+
+
+@pytest.mark.parametrize("method", ["wald", "score", "exact-c", "sqrt"])
+def test_confint_poisson_invalid_inputs_raises(method):
+    # negative counts and exposures previously returned nan bounds, and
+    # out-of-range alpha silently produced lower > upper intervals
+    with pytest.raises(ValueError, match="count must be non-negative"):
+        smr.confint_poisson(-1, 10, method=method)
+    with pytest.raises(ValueError, match="exposure must be positive"):
+        smr.confint_poisson(5, 0, method=method)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        smr.confint_poisson(5, 10, method=method, alpha=1.5)
+
+
+def test_tolerance_int_poisson_invalid_inputs_raises():
+    with pytest.raises(ValueError, match="count must be non-negative"):
+        smr.tolerance_int_poisson(-1, 10, prob=0.9, method="wald")
+    with pytest.raises(ValueError, match="exposure must be positive"):
+        smr.tolerance_int_poisson(5, 0, prob=0.9, method="wald")
+    with pytest.raises(ValueError, match="prob must be in the range"):
+        smr.tolerance_int_poisson(5, 10, prob=1.5, method="wald")
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        smr.tolerance_int_poisson(5, 10, prob=0.9, method="wald", alpha=2)
+
+
+def test_confint_quantile_poisson_invalid_inputs_raises():
+    with pytest.raises(ValueError, match="count must be non-negative"):
+        smr.confint_quantile_poisson(-1, 10, prob=0.5, method="exact-c")
+    with pytest.raises(ValueError, match="exposure must be positive"):
+        smr.confint_quantile_poisson(5, 0, prob=0.5, method="exact-c")
+    with pytest.raises(ValueError, match="prob must be in the range"):
+        smr.confint_quantile_poisson(5, 10, prob=0, method="exact-c")
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        smr.confint_quantile_poisson(5, 10, prob=0.5, method="exact-c", alpha=1.5)
+
+
+def test_power_equivalence_neginb_negative_dispersion_raises():
+    # a negative dispersion coefficient silently produced a negative power
+    with pytest.raises(ValueError, match="dispersion must be non-negative"):
+        power_equivalence_neginb_2indep(
+            0.1, 0.15, 100, low=0.1, upp=0.3, dispersion=-0.01
+        )
+
+    # dispersion = 0 is the documented Poisson limiting case and stays valid
+    p = power_equivalence_neginb_2indep(
+        0.1, 0.15, 100, low=0.1, upp=0.3, dispersion=0.0, return_results=False
+    )
+    assert np.isfinite(p)
+
+
+def test_power_ratio_negative_dispersion_raises():
+    # negative dispersion made the standard errors NaN and power NaN
+    # without an error
+    with pytest.raises(ValueError, match="dispersion must be non-negative"):
+        power_poisson_ratio_2indep(0.1, 0.15, nobs1=100, dispersion=-1.0)
+    with pytest.raises(ValueError, match="dispersion must be non-negative"):
+        power_negbin_ratio_2indep(0.1, 0.15, nobs1=100, dispersion=-0.01)
+
+    # dispersion = 0 is the documented Poisson limiting case and stays valid
+    p = power_negbin_ratio_2indep(
+        0.1, 0.15, nobs1=100, value=1.0, dispersion=0.0, return_results=False
+    )
+    assert np.isfinite(p)
+
+    # default dispersion keeps working
+    p = power_poisson_ratio_2indep(
+        0.1, 0.15, nobs1=100, value=1.0, return_results=False
+    )
+    assert np.isfinite(p)
+
+
+def test_power_equivalence_poisson_invalid_interval_raises():
+    # an inverted equivalence interval previously returned a negative
+    # "power" without an error
+    args = (0.1, 0.15, 100)
+    kwds = dict(nobs_ratio=1, exposure=1, alpha=0.05)
+
+    with pytest.raises(ValueError, match="low <= upp"):
+        power_equivalence_poisson_2indep(*args, low=0.3, upp=0.1, **kwds)
+    with pytest.raises(ValueError, match="low <= upp"):
+        power_equivalence_neginb_2indep(
+            *args, low=0.3, upp=0.1, dispersion=0.01, **kwds
+        )
+
+    # low == upp remains a valid point null
+    p = power_equivalence_poisson_2indep(
+        *args, low=0.2, upp=0.2, return_results=False, **kwds
+    )
+    assert np.isfinite(p)
+
+
+def test_power_equivalence_dispersion_raises():
+    # power_equivalence_poisson_2indep had no check of dispersion, unlike the
+    # other three functions with this argument; a negative dispersion returned nan
+    args = (0.1, 0.1, 1000)
+    kwds = dict(low=0.8, upp=1.25, return_results=False)
+    for dispersion in [-1, -1e-9, np.nan, [1.0, -1.0]]:
+        with pytest.raises(ValueError, match="dispersion must be non-negative"):
+            power_equivalence_poisson_2indep(*args, dispersion=dispersion, **kwds)
+    p = power_equivalence_poisson_2indep(*args, dispersion=np.array([1.0, 1.5]), **kwds)
+    assert p.shape == (2,)
+    assert_allclose(
+        p[0], power_equivalence_poisson_2indep(*args, dispersion=1.0, **kwds), rtol=1e-12
+    )
+
+
+@pytest.mark.parametrize("nobs1", [10, 50, 1000])
+def test_power_equivalence_not_negative(nobs1):
+    # The two tail probabilities add up to more than one if the equivalence
+    # margins are too narrow for the sample size, which gave a negative power.
+    # The power is zero then.
+    args = (0.1, 0.1, nobs1)
+    for low, upp in [(0.8, 1.25), (0.9, 1.1), (0.99, 1.01)]:
+        p1 = power_equivalence_poisson_2indep(
+            *args, low=low, upp=upp, return_results=False
+        )
+        p2 = power_equivalence_neginb_2indep(
+            *args, low=low, upp=upp, dispersion=0.5, return_results=False
+        )
+        assert 0 <= p1 <= 1
+        assert 0 <= p2 <= 1
+    # wide margins and a large sample have a power that is not zero
+    p = power_equivalence_poisson_2indep(
+        0.1, 0.1, 10000, low=0.8, upp=1.25, return_results=False
+    )
+    assert 0.5 < p < 1
+
+
+def test_poisson_tost_nonequivalence_invalid_interval_raises():
+    # inverted equivalence intervals previously returned results silently
+    with pytest.raises(ValueError, match="equivalence interval must satisfy low <= upp"):
+        smr.tost_poisson_2indep(5, 100, 3, 100, low=2, upp=1)
+    with pytest.raises(ValueError, match="equivalence interval must satisfy low <= upp"):
+        smr.nonequivalence_poisson_2indep(5, 100, 3, 100, low=2, upp=1)
+    res = smr.tost_poisson_2indep(5, 100, 3, 100, low=0.5, upp=2)
+    assert np.isfinite(res.pvalue)
+
+
+@pytest.mark.parametrize(
+    "kwds, power_ref",
+    [
+        (dict(rate1=1.0, rate2=1.0, nobs1=100, low=0.8, upp=1.25,
+              nobs_ratio=2, method_var="alt"), 0.14057474528496827),
+        (dict(rate1=1.0, rate2=1.0, nobs1=100, low=0.8, upp=1.25,
+              nobs_ratio=2, method_var="score"), 0.1322713225152679),
+        (dict(rate1=1.2, rate2=1.0, nobs1=150, low=0.8, upp=1.25,
+              nobs_ratio=1.5, exposure=2.0, dispersion=1.2,
+              method_var="alt"), 0.13165128176061502),
+        (dict(rate1=1.2, rate2=1.0, nobs1=150, low=0.8, upp=1.25,
+              nobs_ratio=1.5, exposure=2.0, dispersion=1.2,
+              method_var="score"), 0.13232477481604865),
+        (dict(rate1=0.9, rate2=1.0, nobs1=200, low=0.7, upp=1.4,
+              nobs_ratio=0.5, method_var="alt"), 0.6154941088614008),
+        (dict(rate1=0.9, rate2=1.0, nobs1=200, low=0.7, upp=1.4,
+              nobs_ratio=0.5, method_var="score"), 0.6215982882422717),
+    ],
+)
+def test_power_equivalence_poisson_nobs_ratio(kwds, power_ref):
+    # GH regression test (gh-10519): the power was computed with nobs2 instead
+    # of nobs1, and the score variance used (1 + margin * nobs_ratio)^2
+    # instead of (margin + nobs_ratio)^2; both are invisible at
+    # nobs_ratio = 1.
+    # Reference values are from an independent closed-form implementation of
+    # the normal-approximation TOST power for the log rate ratio
+    # (Zhu 2017), scaled per nobs1, with the constrained-CMLE null variance
+    # of power_poisson_ratio_2indep for method_var="score":
+    #     v1 = dispersion / exposure * (1 / rate1 + 1 / (nobs_ratio * rate2))
+    #     v0 = dispersion / exposure * (margin + nobs_ratio)**2
+    #          / (margin * nobs_ratio * (rate1 + nobs_ratio * rate2))
+    #     p1 = norm.sf((sqrt(nobs1) * es_low - crit * sqrt(v0_low)) / sqrt(v1))
+    #     p2 = norm.cdf((sqrt(nobs1) * es_upp + crit * sqrt(v0_upp)) / sqrt(v1))
+    #     power = max(1 - p1 - p2, 0)
+    # The first case was cross-checked against a Monte Carlo simulation of
+    # Poisson counts (N=50000, seed 1234, power 0.142, MC se 0.002); the
+    # closed form is exact for the large-sample normal approximation.
+    pow_ = power_equivalence_poisson_2indep(**kwds)
+    assert_allclose(pow_, power_ref, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kwds, power_ref",
+    [
+        (dict(rate1=1.1, rate2=1.0, nobs1=100, low=0.8, upp=1.25,
+              nobs_ratio=2, dispersion=0.1, method_var="alt"),
+         0.08469265870933862),
+        (dict(rate1=1.15, rate2=1.0, nobs1=150, low=0.8, upp=1.25,
+              nobs_ratio=2, dispersion=0.05, method_var="alt"),
+         0.19322399350958452),
+        (dict(rate1=1.1, rate2=1.0, nobs1=200, low=0.8, upp=1.25,
+              nobs_ratio=1.5, dispersion=0.2, method_var="alt"),
+         0.315074494076511),
+    ],
+)
+def test_power_equivalence_negbin_nobs_ratio(kwds, power_ref):
+    # GH regression test (gh-10519): the alternative variance had rate1 and
+    # rate2 swapped relative to the per-nobs1 scaling used by
+    # power_negbin_ratio_2indep, invisible when rate1 == rate2 or
+    # nobs_ratio == 1.
+    # Reference values are from an independent closed-form implementation
+    # (Zhu and Lakkis 2014), alternative variance of the log rate ratio per
+    # nobs1 by the delta method:
+    #     v1 = (1 / rate1 + 1 / (nobs_ratio * rate2)) / exposure
+    #          + (1 + nobs_ratio) / nobs_ratio * dispersion
+    # The first case was cross-checked against a Monte Carlo simulation of
+    # negative binomial counts (variance mu * (1 + dispersion * mu) per
+    # observation, N=200000, seed 777, oracle standard error, power 0.082,
+    # MC se 0.001); at 4 times the sample size the MC matches the closed
+    # form to within 2 MC standard errors.
+    pow_ = power_equivalence_neginb_2indep(**kwds)
+    assert_allclose(pow_, power_ref, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "rate1, rate2, nobs1, nobs_ratio",
+    [(1.2, 1.0, 80, 2), (0.9, 1.1, 120, 0.5), (1.0, 1.0, 100, 3)],
+)
+@pytest.mark.parametrize(
+    "method_var, method_var_poisson",
+    [("alt", "alt"), ("score", "score"), ("ftotal", "score")],
+)
+def test_power_equivalence_negbin_poisson_limit(
+    rate1, rate2, nobs1, nobs_ratio, method_var, method_var_poisson
+):
+    # the negative binomial equivalence power with dispersion=0 must agree
+    # with the Poisson equivalence power with dispersion=1. The ftotal
+    # variance of the negative binomial is equal to the score variance of the
+    # Poisson in the limit, there is no ftotal option for the Poisson.
+    pow_p = power_equivalence_poisson_2indep(
+        rate1,
+        rate2,
+        nobs1,
+        0.8,
+        1.25,
+        nobs_ratio=nobs_ratio,
+        method_var=method_var_poisson,
+    )
+    pow_nb = power_equivalence_neginb_2indep(
+        rate1,
+        rate2,
+        nobs1,
+        0.8,
+        1.25,
+        nobs_ratio=nobs_ratio,
+        dispersion=0,
+        method_var=method_var,
+    )
+    assert_allclose(pow_nb, pow_p, rtol=1e-13)
+
+
+def _tost_power_exact(
+    rate1, rate2, nobs1, low, upp, nobs_ratio, method, alpha=0.05
+):
+    # Exact power of tost_poisson_2indep by enumeration of the joint
+    # distribution of the two Poisson counts, each tail truncated at 1e-12.
+    mean1 = nobs1 * rate1
+    mean2 = nobs1 * nobs_ratio * rate2
+    ranges = [
+        np.arange(
+            int(stats.poisson.ppf(1e-12, mean)),
+            int(stats.poisson.isf(1e-12, mean)) + 1,
+        )
+        for mean in (mean1, mean2)
+    ]
+    count1, count2 = np.meshgrid(*ranges, indexing="ij")
+    prob = stats.poisson.pmf(count1, mean1) * stats.poisson.pmf(count2, mean2)
+    res = smr.tost_poisson_2indep(
+        count1,
+        nobs1,
+        count2,
+        nobs1 * nobs_ratio,
+        low,
+        upp,
+        method=method,
+    )
+    return np.sum(prob[np.asarray(res.pvalue) < alpha])
+
+
+@pytest.mark.parametrize(
+    "rate1, rate2, nobs1, nobs_ratio, low, upp",
+    [
+        (1.1, 1.0, 100, 2, 0.7, 1 / 0.7),
+        (1.1, 1.0, 100, 4, 0.7, 1 / 0.7),
+        (1.0, 1.2, 100, 4, 0.7, 1 / 0.7),
+        (0.9, 1.0, 80, 0.5, 0.6, 1 / 0.6),
+        (2.0, 1.5, 60, 4, 0.6, 1 / 0.6),
+    ],
+)
+def test_power_equivalence_nobs_ratio_enumeration(
+    rate1, rate2, nobs1, nobs_ratio, low, upp
+):
+    # gh-10519: independent check of the normal approximation of the power
+    # against the exact rejection probability of the Poisson TOST for
+    # nobs_ratio != 1. The expected value is the sum of the probabilities of
+    # all pairs of counts for which tost_poisson_2indep rejects at the 5%
+    # level. The score variance corresponds to the "score-log" test, the
+    # alternative variance to the Wald test for the log ratio, "wald-log".
+    args = (rate1, rate2, nobs1, low, upp)
+    # the tolerances are for the error of the normal approximation
+    exact_score = _tost_power_exact(*args, nobs_ratio, "score-log")
+    exact_wald = _tost_power_exact(*args, nobs_ratio, "wald-log")
+    assert 0.3 < exact_score < 0.9
+
+    for func, kwds in [
+        (power_equivalence_poisson_2indep, {}),
+        (power_equivalence_neginb_2indep, {"dispersion": 0}),
+    ]:
+        power_alt = func(*args, nobs_ratio=nobs_ratio, method_var="alt", **kwds)
+        power_score = func(
+            *args, nobs_ratio=nobs_ratio, method_var="score", **kwds
+        )
+        assert_allclose(power_alt, exact_wald, atol=0.02)
+        assert_allclose(power_score, exact_score, atol=0.01)
+
+    # ftotal in the limit of dispersion zero is the score variance
+    power_ftotal = power_equivalence_neginb_2indep(
+        *args,
+        nobs_ratio=nobs_ratio,
+        dispersion=0,
+        method_var="ftotal",
+    )
+    assert_allclose(power_ftotal, exact_score, atol=0.01)
+
+
+def test_power_equivalence_ftotal_poisson_limit_nobs_ratio():
+    # gh-10519: the ftotal null variance used (1 + margin * nobs_ratio)^2
+    # instead of (margin + nobs_ratio)^2, so that it differed from the score
+    # variance at dispersion=0. The error is invisible if rate1 == rate2 or
+    # nobs_ratio == 1, because the errors at the lower and upper margin
+    # cancel or because the two expressions are equal.
+    kwds = dict(
+        rate1=1.1, rate2=1.0, nobs1=400, low=0.8, upp=1.25, nobs_ratio=4
+    )
+    power_score = power_equivalence_neginb_2indep(
+        **kwds, dispersion=0, method_var="score"
+    )
+    power_ftotal = power_equivalence_neginb_2indep(
+        **kwds, dispersion=0, method_var="ftotal"
+    )
+    # 0.78415 is the score variance power, the exact power of the TOST with
+    # the "score-log" test is 0.7874 and the ftotal power was 0.7121.
+    assert_allclose(power_score, 0.7841466147889693, rtol=1e-10)
+    assert_allclose(power_ftotal, power_score, rtol=1e-12)
+    # for small dispersion, ftotal and score are approximations to the same
+    # variance
+    for dispersion in [0.01, 0.05]:
+        p_score, p_ftotal = (
+            power_equivalence_neginb_2indep(
+                **kwds, dispersion=dispersion, method_var=method_var
+            )
+            for method_var in ["score", "ftotal"]
+        )
+        assert_allclose(p_ftotal, p_score, atol=0.005)
+
+    # one sided test of the ratio function, which has the same ftotal variance
+    ratio_kwds = dict(
+        rate1=1.1,
+        rate2=1.0,
+        nobs1=400,
+        nobs_ratio=4,
+        value=0.9,
+        dispersion=0,
+        alternative="larger",
+        return_results=True,
+    )
+    res_score = power_negbin_ratio_2indep(method_var="score", **ratio_kwds)
+    res_ftotal = power_negbin_ratio_2indep(method_var="ftotal", **ratio_kwds)
+    assert_allclose(res_ftotal.std_null, res_score.std_null, rtol=1e-12)
+    assert_allclose(res_ftotal.power, res_score.power, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "func, kwds",
+    [
+        (power_equivalence_poisson_2indep, {}),
+        (power_equivalence_neginb_2indep, {"dispersion": 0.5}),
+    ],
+)
+@pytest.mark.parametrize("nobs_ratio", [0, -1, np.inf, -np.inf, np.nan])
+def test_power_equivalence_nobs_ratio_invalid(func, kwds, nobs_ratio):
+    # gh-10519: nobs_ratio of 0 or -1 returned nan, 0 raised a
+    # ZeroDivisionError in the negative binomial function
+    with pytest.raises(ValueError, match="nobs_ratio must be positive and finite"):
+        func(1.1, 1.0, 100, 0.8, 1.25, nobs_ratio=nobs_ratio, **kwds)
+
+
+@pytest.mark.parametrize(
+    "func, kwds",
+    [
+        (power_equivalence_poisson_2indep, {}),
+        (power_equivalence_neginb_2indep, {"dispersion": 0.5}),
+    ],
+)
+@pytest.mark.parametrize("bad", [0, -1, np.inf, np.nan])
+def test_power_equivalence_nobs_ratio_invalid_array(func, kwds, bad):
+    # an invalid element in an array or list raises
+    for nobs_ratio in [[1.0, bad], np.array([bad, 2.0, 1.0])]:
+        with pytest.raises(
+            ValueError, match="nobs_ratio must be positive and finite"
+        ):
+            func(1.1, 1.0, 100, 0.8, 1.25, nobs_ratio=nobs_ratio, **kwds)
+
+
+@pytest.mark.parametrize(
+    "func, kwds",
+    [
+        (power_equivalence_poisson_2indep, {}),
+        (power_equivalence_neginb_2indep, {"dispersion": 0.5}),
+    ],
+)
+def test_power_equivalence_nobs_ratio_not_numeric(func, kwds):
+    with pytest.raises(ValueError, match="could not convert string to float"):
+        func(1.1, 1.0, 100, 0.8, 1.25, nobs_ratio="abc", **kwds)
+
+
+@pytest.mark.parametrize(
+    "func, kwds",
+    [
+        (power_equivalence_poisson_2indep, {}),
+        (power_equivalence_neginb_2indep, {"dispersion": 0.5}),
+    ],
+)
+@pytest.mark.parametrize("method_var", ["alt", "score"])
+def test_power_equivalence_nobs_ratio_array(func, kwds, method_var):
+    # array_like nobs_ratio broadcasts with nobs1 and the rates
+    kwds = dict(kwds, method_var=method_var)
+    nobs_ratio = [0.5, 2.0, 4.0]
+    nobs1 = np.array([60, 100, 150])
+    args = (1.1, 1.0, nobs1, 0.8, 1.25)
+    expected = [
+        func(1.1, 1.0, n1, 0.8, 1.25, nobs_ratio=nr, **kwds)
+        for n1, nr in zip(nobs1, nobs_ratio, strict=True)
+    ]
+    for ratio in [nobs_ratio, np.array(nobs_ratio)]:
+        pow_ = func(*args, nobs_ratio=ratio, **kwds)
+        assert_allclose(pow_, expected, rtol=1e-12)
+    # broadcasting nobs_ratio against the rates
+    rate1 = np.array([1.0, 1.1, 1.2])
+    expected = [
+        func(r1, 1.0, 100, 0.8, 1.25, nobs_ratio=nr, **kwds)
+        for r1, nr in zip(rate1, nobs_ratio, strict=True)
+    ]
+    pow_ = func(rate1, 1.0, 100, 0.8, 1.25, nobs_ratio=nobs_ratio, **kwds)
+    assert_allclose(pow_, expected, rtol=1e-12)
+    res = func(*args, nobs_ratio=nobs_ratio, return_results=True, **kwds)
+    assert_allclose(res.nobs_2, nobs1 * np.array(nobs_ratio))
+
+
+@pytest.mark.parametrize(
+    "func", [power_equivalence_poisson_2indep, power_equivalence_neginb_2indep]
+)
+def test_power_equivalence_nobs_ratio_types(func):
+    args = (1.1, 1.0, 100, 0.8, 1.25)
+    expected = func(*args, nobs_ratio=2.0)
+    for nobs_ratio in [2, np.int64(2), np.float64(2.0), np.array(2.0)]:
+        assert_allclose(func(*args, nobs_ratio=nobs_ratio), expected, rtol=1e-14)
+    res = func(*args, nobs_ratio=2, return_results=True)
+    assert res.nobs_ratio == 2
+    assert_allclose(res.nobs_2, 200)
+
+
+def test_power_poisson_ratio_2indep_default_value():
+    # the default null rate ratio is 1, a ratio of 0 made log(value) infinite
+    rate1, rate2, nobs1 = 1.0, 2.0, 10
+    res = power_poisson_ratio_2indep(rate1, rate2, nobs1)
+    # Wald test of log(rate1 / rate2) = 0 with the variance under the
+    # alternative, method_var="alt"
+    sd = np.sqrt((1 / rate1 + 1 / rate2) / nobs1)
+    expected = stats.norm.cdf((-np.log(rate1 / rate2) - stats.norm.ppf(0.95) * sd) / sd)
+    assert_allclose(res.power, expected, rtol=1e-12)
+
+
+# the old default of 0 raised a divide by zero warning in log(value)
+@pytest.mark.filterwarnings("error:divide by zero:RuntimeWarning")
+@pytest.mark.parametrize("alternative", ["smaller", "larger", "two-sided"])
+@pytest.mark.parametrize("method_var", ["alt", "score"])
+def test_power_poisson_ratio_2indep_default_value_alternatives(
+    alternative, method_var
+):
+    kwds = {"alternative": alternative, "method_var": method_var}
+    power = power_poisson_ratio_2indep(1.0, 2.0, 10, **kwds).power
+    assert 0 < power < 1
+    explicit = power_poisson_ratio_2indep(1.0, 2.0, 10, value=1, **kwds).power
+    assert_allclose(power, explicit, rtol=1e-12)
+    # without an effect, rate1 == rate2, the power is the size of the test
+    size = power_poisson_ratio_2indep(1.0, 1.0, 100, **kwds).power
+    assert_allclose(size, 0.05, rtol=1e-10)
+
+
+@pytest.mark.parametrize("value", [0, -1, np.inf, -np.inf, np.nan, [1.0, 0.0]])
+@pytest.mark.parametrize("method_var", ["alt", "score"])
+@pytest.mark.parametrize(
+    "func",
+    [power_poisson_ratio_2indep, power_negbin_ratio_2indep],
+)
+def test_power_ratio_2indep_value_invalid(func, method_var, value):
+    # the power is based on log(value), which must be positive and finite
+    with pytest.raises(ValueError, match="value must be positive and finite"):
+        func(1.0, 2.0, 10, value=value, method_var=method_var)
+
+
+@pytest.mark.parametrize("method_var", ["alt", "score"])
+@pytest.mark.parametrize(
+    "func",
+    [power_poisson_ratio_2indep, power_negbin_ratio_2indep],
+)
+def test_power_ratio_2indep_value_array_like(func, method_var):
+    values = [0.8, 1.0, 1.5]
+    kwds = {"method_var": method_var, "return_results": False}
+    expected = [func(1.0, 2.0, 10, value=v, **kwds) for v in values]
+    for value in [values, np.array(values), pd.Series(values)]:
+        power = func(1.0, 2.0, 10, value=value, **kwds)
+        assert_allclose(power, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "count1, exposure1, count2, exposure2, alpha, expected",
+    [
+        # Fieller interval for the square root of the counts plus 0.5
+        # (Price and Bonett 2000), computed with mpmath
+        (30, 40, 7, 30, 0.05, (1.47154318121965, 7.79924774711104)),
+        (41, 2969, 15, 1106, 0.05, (0.572597458480372, 1.88405289435914)),
+        (30, 100, 30, 100, 0.05, (0.601326646534805, 1.66298966753358)),
+        (30, 40, 7, 30, 0.1, (1.64315068905795, 6.53938273635582)),
+        (41, 2969, 15, 1106, 0.1, (0.624299391492279, 1.68582171890881)),
+        (30, 100, 30, 100, 0.01, (0.509107956357521, 1.96421994100157)),
+    ],
+)
+def test_confint_poisson_2indep_sqrtcc(
+    count1, exposure1, count2, exposure2, alpha, expected
+):
+    kwds = {"method": "sqrtcc", "compare": "ratio", "alpha": alpha}
+    ci = confint_poisson_2indep(count1, exposure1, count2, exposure2, **kwds)
+    assert_allclose(ci, expected, rtol=1e-12)
+
+    # the interval is for the ratio of rates, so it scales with the exposures
+    ci_scaled = confint_poisson_2indep(
+        count1, 10 * exposure1, count2, exposure2, **kwds
+    )
+    assert_allclose(ci_scaled, np.asarray(ci) / 10, rtol=1e-12)
+
+    # at the limits the square root statistic equals the critical value
+    crit = stats.norm.isf(alpha / 2)
+    for ratio in ci:
+        th = np.sqrt(ratio * exposure1 / exposure2)
+        stat = 2 * (np.sqrt(count1 + 0.5) - th * np.sqrt(count2 + 0.5))
+        assert_allclose(np.abs(stat) / np.sqrt(1 + th**2), crit, rtol=1e-12)
+
+
+# Fieller set of th = sqrt(mu1 / mu2) >= 0 for small counts, computed with
+# mpmath at 40 digits from the roots of the quadratic. The exposures are 10 and
+# 10, so the interval for the ratio of the rates is the one for th**2.
+sqrtcc_small_counts = [
+    # count2 + 0.5 <= crit**2 / 4: the set is unbounded above
+    (5, 0, 0.05, (1.38437226171637, np.inf)),
+    (5, 1, 0.01, (0.431336745037868, np.inf)),
+    (2, 1, 0.01, (0.0463611940547854, np.inf)),
+    # count1 + 0.5 <= crit**2 / 4: the lower root is negative
+    (0, 3, 0.05, (0.0, 1.42479513204755)),
+    (0, 3, 0.01, (0.0, 3.19955094443433)),
+    # both: the set contains every th >= 0, with and without real roots
+    (0, 0, 0.05, (0.0, np.inf)),
+    (0, 0, 0.01, (0.0, np.inf)),
+    (1, 1, 0.01, (0.0, np.inf)),
+]
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("count1, count2, alpha, expected", sqrtcc_small_counts)
+def test_confint_poisson_2indep_sqrtcc_small_counts(count1, count2, alpha, expected):
+    ci = confint_poisson_2indep(
+        count1, 10, count2, 10, method="sqrtcc", compare="ratio", alpha=alpha
+    )
+    assert_allclose(ci, expected, rtol=1e-12)
+
+
+@pytest.mark.filterwarnings("error")
+def test_confint_poisson_2indep_sqrtcc_array_like():
+    # lists and arrays give the same limits as one call for each element
+    count1, count2, alpha = [30, 5, 0, 0], [7, 0, 3, 0], 0.05
+    expected = np.array(
+        [
+            confint_poisson_2indep(
+                c1, 10, c2, 10, method="sqrtcc", compare="ratio", alpha=alpha
+            )
+            for c1, c2 in zip(count1, count2, strict=True)
+        ]
+    )
+    for counts in [(count1, count2), tuple(np.asarray(c) for c in (count1, count2))]:
+        ci = confint_poisson_2indep(
+            counts[0], 10, counts[1], 10, method="sqrtcc", compare="ratio", alpha=alpha
+        )
+        assert_allclose(np.column_stack(ci), expected, rtol=1e-12)

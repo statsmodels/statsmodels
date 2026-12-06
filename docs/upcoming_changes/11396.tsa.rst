@@ -1,0 +1,7 @@
+- :meth:`~statsmodels.tsa.forecasting.stl.STLForecastResults.get_prediction`
+  with dynamic prediction that begins in the first seasonal period built
+  a seasonal forecast that was too short: when dynamic prediction began
+  right after ``start``, the seasonal component at ``start`` was used in
+  every period; otherwise it raised a ``ValueError`` from broadcasting.
+  It raises a ``ValueError`` that says where dynamic prediction can
+  begin. :pr:`11396`

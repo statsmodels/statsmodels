@@ -1,4 +1,7 @@
+from statsmodels.compat.pandas import PD_LT_3_1_0
+
 import itertools
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -8,6 +11,7 @@ import pytest
 
 import statsmodels.api as sm
 from statsmodels.imputation import mice
+from statsmodels.tools.sm_exceptions import ValueWarning
 
 try:
     import matplotlib.pyplot as plt
@@ -127,8 +131,13 @@ class TestMICEData:
         assert_allclose(predict_obs_kwds["offset"], x5[ixo])
         assert_allclose(predict_miss_kwds["offset"], x5[ixm])
 
+    @pytest.mark.skipif(not PD_LT_3_1_0, reason="SettingWithCopyWarning removed in pandas 3.1.0")
     def test_settingwithcopywarning(self):
-        "Test that MICEData does not throw a SettingWithCopyWarning when imputing (https://github.com/statsmodels/statsmodels/issues/5430)"
+        """
+        Test that MICEData does not throw a
+        SettingWithCopyWarning when imputing
+        # gh5430
+        """
         rs = np.random.RandomState(8214223)
         df = gendat()
         # There need to be some ints in here for the error to be thrown
@@ -211,9 +220,11 @@ class TestMICEData:
             hist.append(imp.data.shape)
 
         for pm in "gaussian", "boot":
-            idata = mice.MICEData(
-                df, perturbation_method=pm, history_callback=cb, rng=gen
-            )
+            # row 40 is missing in all variables
+            with pytest.warns(ValueWarning, match="1 of the 300 rows"):
+                idata = mice.MICEData(
+                    df, perturbation_method=pm, history_callback=cb, rng=gen
+                )
             idata.set_imputer(
                 "time",
                 "0 + x1 + x2",
@@ -358,6 +369,109 @@ class TestMICE:
         # Smoke test for results
         result.summary()
 
+    def test_MICE_PHReg(self):
+        # MICE.combine must pool results from models that do not wrap their
+        # results, such as PHRegResults.
+        from statsmodels.duration.hazard_regression import PHReg
+
+        rng = np.random.default_rng(4431)
+        n = 80
+        x = rng.normal(size=n)
+        z = rng.normal(size=n)
+        t = rng.exponential(size=n) * np.exp(0.5 * x)
+        d = (rng.uniform(size=n) < 0.8).astype(float)
+        df = pd.DataFrame({"t": t, "d": d, "x": x, "z": z})
+        df.loc[rng.choice(n, 10, replace=False), "x"] = np.nan
+        df.loc[rng.choice(n, 10, replace=False), "z"] = np.nan
+
+        imp_data = mice.MICEData(df, rng=rng)
+        mi = mice.MICE(
+            "t ~ x + z",
+            PHReg,
+            imp_data,
+            n_skip=1,
+            init_kwds={"status": "d", "ties": "efron"},
+        )
+        m = 3
+        result = mi.fit(1, m)
+
+        assert issubclass(result.__class__, mice.MICEResults)
+        assert len(mi.results_list) == m
+        # PHReg results are not wrapped, so there is no _results attribute
+        assert not hasattr(mi.results_list[0], "_results")
+
+        # Compare with Rubin's rules computed directly from the results
+        params = np.array([r.params for r in mi.results_list])
+        within = np.mean([r.cov_params() for r in mi.results_list], axis=0)
+        between = np.cov(params.T)
+        total = within + (1 + 1 / m) * between
+        assert_allclose(result.params, params.mean(0))
+        assert_allclose(result.cov_params(), total)
+        assert_allclose(result.bse, np.sqrt(np.diag(total)))
+        fmi = (1 + 1 / m) * np.diag(between) / np.diag(total)
+        assert_allclose(result.frac_miss_info, fmi)
+
+        # Smoke test for results
+        result.summary()
+
+    def test_MICE_combine_unwrapped(self):
+        # combine only needs params, cov_params() and scale from each result
+
+        class FakeModel:
+            endog_names = "y"
+            exog_names = ["a", "b"]
+
+        class FakeResults:
+            model = FakeModel()
+
+            def __init__(self, params, cov, scale):
+                self.params = np.asarray(params)
+                self._cov = np.asarray(cov)
+                self.scale = scale
+
+            def cov_params(self):
+                return self._cov
+
+        res = [
+            FakeResults([1.0, 2.0], [[1.0, 0.2], [0.2, 2.0]], 1.0),
+            FakeResults([2.0, 1.0], [[2.0, 0.0], [0.0, 1.0]], 2.0),
+            FakeResults([3.0, 6.0], [[3.0, 0.1], [0.1, 3.0]], 3.0),
+        ]
+        mi = mice.MICE("y ~ a + b", sm.OLS, None)
+        mi.results_list = res
+        mi.endog_names = FakeModel.endog_names
+        mi.exog_names = FakeModel.exog_names
+        out = mi.combine()
+
+        params = np.array([[1.0, 2.0], [2.0, 1.0], [3.0, 6.0]])
+        within = np.mean([r.cov_params() for r in res], axis=0)
+        total = within + (4 / 3) * np.cov(params.T)
+        assert_allclose(out.params, [2.0, 3.0])
+        assert_allclose(out.scale, 2.0)
+        assert_allclose(out.cov_params(), total)
+
+    def test_MICE_fit_kwds(self):
+        # fit_kwds is not modified, its start_params is used for the first
+        # fit and the previous estimates are used for the following fits.
+        seen = []
+
+        class GLM(sm.GLM):
+            def fit(self, **kwargs):
+                seen.append(kwargs.get("start_params"))
+                return super().fit(**kwargs)
+
+        rs = np.random.RandomState(52983)
+        imp_data = mice.MICEData(gendat(), rng=rs)
+        start_params = np.array([0.1, 0.2, 0.3])
+        fit_kwds = {"start_params": start_params, "maxiter": 50}
+        mi = mice.MICE("y ~ x1 + x2", GLM, imp_data, fit_kwds=fit_kwds)
+        mi.fit(n_burnin=0, n_imputations=2)
+
+        assert list(fit_kwds) == ["start_params", "maxiter"]
+        assert fit_kwds["start_params"] is start_params
+        assert_equal(seen[0], start_params)
+        assert_allclose(seen[1], mi.results_list[0].params)
+
     def test_MICE1(self):
         rs = np.random.RandomState(821223)
         df = gendat()
@@ -467,3 +581,137 @@ def test_mice_data_iterable():
     datasets = list(itertools.islice(it, 3))
     assert len(datasets) == 3
     assert all(isinstance(d, pd.DataFrame) for d in datasets)
+
+
+def test_micedata_preserves_index():
+    # gh-6532: MICEData silently reset the user's index to 0..n-1, so
+    # imputed values could no longer be related back to the original
+    # data (all-missing rows are still dropped, but the surviving rows
+    # must keep their original labels).
+    gen = np.random.RandomState(45902)
+    df = pd.DataFrame(gen.normal(size=(25, 3)), index=range(100, 125))
+    df.columns = ["x1", "x2", "x3"]
+    df.iloc[[2, 7, 13], 1] = np.nan
+    df.iloc[5, 2] = np.nan
+    df_orig = df.copy()
+    observed = df.notna()
+
+    mid = mice.MICEData(df, rng=np.random.RandomState(0))
+    assert_equal(mid.data.index.values, np.arange(100, 125))
+
+    mid.update_all(2)
+    assert not mid.data.isna().any().any()
+    assert_equal(mid.data.index.values, np.arange(100, 125))
+    # observed values are untouched, and matched by label
+    assert list(mid.data.columns) == list(df.columns)
+    assert_allclose(mid.data.where(observed), df_orig)
+
+    # next_sample returns the data with the same index
+    sample = mid.next_sample()
+    assert_equal(sample.index.values, np.arange(100, 125))
+    assert_allclose(sample.where(observed), df_orig)
+
+    # an all-missing row is still dropped, but the other labels survive
+    df.iloc[9, :] = np.nan
+    df_orig = df.copy()
+    with pytest.warns(ValueWarning, match="1 of the 25 rows"):
+        mid2 = mice.MICEData(df, rng=np.random.RandomState(0))
+    assert mid2.data.shape[0] == 24
+    expected = np.array([x for x in range(100, 125) if x != 109])
+    assert_equal(mid2.data.index.values, expected)
+    mid2.update_all(1)
+    assert_equal(mid2.data.index.values, expected)
+    assert not mid2.data.isna().any().any()
+
+    # the user's frame is never modified in place
+    pd.testing.assert_frame_equal(df, df_orig)
+
+
+def test_micedata_all_missing_rows_warn():
+    # gh-6532: rows in which all variables are missing were dropped silently
+    gen = np.random.RandomState(4567)
+    df = pd.DataFrame(gen.normal(size=(20, 3)), columns=["a", "b", "c"])
+    df.iloc[[4, 11], :] = np.nan
+    df.iloc[7, 1] = np.nan
+    with pytest.warns(ValueWarning, match="2 of the 20 rows") as rec:
+        mid = mice.MICEData(df, rng=np.random.RandomState(0))
+    assert_equal(mid.data.index.values, np.delete(np.arange(20), [4, 11]))
+    # the warning points at the call of MICEData, not at statsmodels
+    value_warnings = [w for w in rec if w.category is ValueWarning]
+    assert len(value_warnings) == 1
+    assert Path(value_warnings[0].filename).samefile(__file__)
+
+    # no warning if no row is dropped
+    df = df.dropna(how="all")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        mid = mice.MICEData(df, rng=np.random.RandomState(0))
+    assert_equal(mid.data.shape[0], 18)
+
+
+@pytest.mark.parametrize(
+    "rows, message",
+    [
+        (
+            [4],
+            (
+                "1 of the 20 rows has missing values in all variables and is "
+                "dropped. It is not in MICEData.data."
+            ),
+        ),
+        (
+            [4, 11],
+            (
+                "2 of the 20 rows have missing values in all variables and are "
+                "dropped. They are not in MICEData.data."
+            ),
+        ),
+    ],
+    ids=["one_row", "two_rows"],
+)
+def test_micedata_all_missing_rows_warning_message(rows, message):
+    gen = np.random.RandomState(4567)
+    df = pd.DataFrame(gen.normal(size=(20, 3)), columns=["a", "b", "c"])
+    df.iloc[rows, :] = np.nan
+    with pytest.warns(ValueWarning) as rec:
+        mice.MICEData(df, rng=np.random.RandomState(0))
+    messages = [str(w.message) for w in rec if w.category is ValueWarning]
+    assert messages == [message]
+
+
+def test_micedata_duplicate_index():
+    # the initial imputation must not rely on unique index labels
+    # (gh-6532: the index is no longer reset, so duplicates survive)
+    gen = np.random.RandomState(777)
+    df = pd.DataFrame(gen.normal(size=(20, 3)))
+    df.columns = ["a", "b", "c"]
+    df.index = [i // 2 for i in range(20)]
+    df.iloc[3, 1] = np.nan
+    df.iloc[10, 2] = np.nan
+    df_orig = df.copy()
+    observed = df.notna()
+
+    mid = mice.MICEData(df, rng=np.random.RandomState(0))
+    mid.update_all(1)
+    assert_equal(len(mid.data), 20)
+    assert not mid.data.isna().any().any()
+    assert_equal(mid.data.index.values, df_orig.index.values)
+    assert_allclose(mid.data.where(observed), df_orig)
+    pd.testing.assert_frame_equal(df, df_orig)
+
+
+def test_mice_keeps_index():
+    # MICE fits the analysis model to MICEData.data, which keeps the index
+    gen = np.random.RandomState(1234)
+    df = pd.DataFrame(gen.normal(size=(60, 3)), columns=["y", "x1", "x2"])
+    df["y"] = df["y"] + df["x1"]
+    df.iloc[[3, 10, 20], 1] = np.nan
+    df.iloc[[5, 30], 2] = np.nan
+    df.index = [i // 2 + 10 for i in range(60)]
+
+    mid = mice.MICEData(df, rng=np.random.RandomState(0))
+    imp = mice.MICE("y ~ x1 + x2", sm.OLS, mid)
+    result = imp.fit(2, 2)
+    assert result.params.shape[0] == 3
+    assert_equal(mid.data.index.values, df.index.values)
+    assert mid.data.index.has_duplicates

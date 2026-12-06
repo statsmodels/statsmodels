@@ -67,9 +67,10 @@ class CombineResults:
         self.sd_eff_w_fe_hksj = np.sqrt(self.var_hksj_fe)
         self.sd_eff_w_re_hksj = np.sqrt(self.var_hksj_re)
 
-        # explained variance measures
-        self.h2 = self.q / (self.k - 1)
-        self.i2 = 1 - 1 / self.h2
+        # explained variance measures, h2 is at least 1 and i2 at least 0
+        # (GH#10520), in line with tau2 being truncated at zero
+        self.h2 = np.maximum(1, self.q / (self.k - 1))
+        self.i2 = np.maximum(0, 1 - 1 / self.h2)
 
         # memoize ci_samples
         self.cache_ci = {}
@@ -463,8 +464,11 @@ def effectsize_2proportions(
 
         * float : if zero_correction is a single float, then it will be added
           to all count (cells) if the sample has any zeros.
-        * "tac" : treatment arm continuity correction see Ruecker et al 2009,
-          section 3.2
+        * "tac" : treatment arm continuity correction, see Sweeting et al 2004
+          and Ruecker et al 2009, section 3.2. The constants that are added to
+          the cells of each sample are proportional to the sample size and add
+          up to one, so that a study without events in both samples has no
+          effect.
         * "clip" : clip proportions without adding a value to all cells
           The clip bounds can be set with zero_kwds["clip_bounds"]
 
@@ -497,9 +501,23 @@ def effectsize_2proportions(
     log-odds-ratio and log-risk-ratio can be transformed back to ``odds-ratio`` and
     ``risk-ratio`` using ``exp`` function.
 
+    Lists and tuples are converted to arrays, arrays and pandas objects are used
+    as they are and the results have the same type.
+
     See Also
     --------
     statsmodels.stats.contingency_tables
+
+    References
+    ----------
+    Sweeting, Michael J., Alexander J. Sutton, and Paul C. Lambert. 2004. What
+        to Add to Nothing? Use and Avoidance of Continuity Corrections in
+        Meta-Analysis of Sparse Data. Statistics in Medicine 23 (9): 1351-75.
+
+    Ruecker, Gerta, Guido Schwarzer, James Carpenter, and Ingram Olkin. 2009.
+        Why Add Anything to Nothing? The Arcsine Difference as a Measure of
+        Treatment Effect in Meta-Analysis with Zero Cells. Statistics in
+        Medicine 28 (5): 721-38.
     """
 
     statistic = string_like(
@@ -513,16 +531,31 @@ def effectsize_2proportions(
             "arcsine": "arcsin",
             "as": "arcsin",
         },
-        removed_after="0.16",
+        removed_after="0.17",
     )
+    # lists and tuples are converted so that the zero cell masks below work
+    # elementwise, arrays and pandas objects are used as they are
+    count1, nobs1, count2, nobs2 = (
+        np.asarray(v) if isinstance(v, (list, tuple)) else v
+        for v in (count1, nobs1, count2, nobs2)
+    )
+    if (np.any(np.asarray(count1) < 0)
+            or np.any(np.asarray(count1) > np.asarray(nobs1))
+            or np.any(np.asarray(count2) < 0)
+            or np.any(np.asarray(count2) > np.asarray(nobs2))):
+        raise ValueError(
+            "counts must be between 0 and the number of observations "
+            "(0 <= count <= nobs)"
+        )
     if zero_correction is None:
         cc1 = cc2 = 0
     elif zero_correction == "tac":
-        # treatment arm continuity correction Ruecker et al 2009, section 3.2
-
+        # treatment arm continuity correction, Sweeting et al 2004 and
+        # Ruecker et al 2009, section 3.2: the constants added to the cells of
+        # each arm are proportional to the size of that arm and add up to one
         nobs_t = nobs1 + nobs2
-        cc1 = nobs2 / nobs_t
-        cc2 = nobs1 / nobs_t
+        cc1 = nobs1 / nobs_t
+        cc2 = nobs2 / nobs_t
     elif zero_correction == "clip":
         zero_kwds = {} if zero_kwds is None else zero_kwds
         clip_bounds = zero_kwds.get("clip_bounds", (1e-6, 1 - 1e-6))
@@ -532,10 +565,14 @@ def effectsize_2proportions(
     zero_mask1 = (count1 == 0) | (count1 == nobs1)
     zero_mask2 = (count2 == 0) | (count2 == nobs2)
     zmask = np.logical_or(zero_mask1, zero_mask2)
-    n1 = nobs1 + (cc1 + cc2) * zmask
-    n2 = nobs2 + (cc1 + cc2) * zmask
-    p1 = (count1 + cc1) / (n1)
-    p2 = (count2 + cc2) / (n2)
+    n1 = nobs1 + 2 * cc1 * zmask
+    n2 = nobs2 + 2 * cc2 * zmask
+    # GH#10290: apply the continuity correction per study (only where a cell is
+    # zero), gating the numerator with zmask to match the denominator above and
+    # the documented behavior. Without this, studies with no zero cell are
+    # spuriously altered and depend on whether other studies have zero cells.
+    p1 = (count1 + cc1 * zmask) / (n1)
+    p2 = (count2 + cc2 * zmask) / (n2)
 
     if zero_correction == "clip":
         p1 = np.clip(p1, *clip_bounds)
@@ -579,8 +616,8 @@ def combine_effects(
     """
     Combining effect sizes for effect sizes using meta-analysis
 
-    This currently does not use np.asarray, all computations are possible in
-    pandas.
+    Lists and tuples are converted to arrays, arrays and pandas objects are
+    used as they are.
 
     Parameters
     ----------
@@ -638,6 +675,35 @@ def combine_effects(
     The results instance includes both, fixed scale and estimated scale
     versions of standard errors and confidence intervals.
 
+    The DerSimonian and Laird one-step estimate of the random effects variance
+    ``tau2`` ("chi2" or "dl") is truncated at zero, as is the Paule and Mandel
+    estimate ("iterated" or "pm"). If the estimate is truncated, then the
+    random effects results are equal to the fixed effects results.
+
+    .. versionchanged:: 0.16.0
+
+        The DerSimonian and Laird estimate of ``tau2`` is truncated at zero.
+        Previously a negative ``tau2`` was used, which could produce a random
+        effects mean outside the range of the effects.
+
+    The attributes ``h2`` and ``i2`` of the results are ``q / (k - 1)`` and
+    ``1 - 1 / h2``, where ``q`` is the test statistic of the homogeneity test
+    and ``k`` is the number of studies. They are floored at their lower bounds,
+    ``h2`` at 1 and ``i2`` at 0, which are the values when ``tau2`` is zero.
+    ``i2`` is a fraction and not a percent.
+
+    .. versionchanged:: 0.16.0
+
+        ``h2`` is at least 1 and ``i2`` is at least 0. Previously ``h2`` was
+        below 1 and ``i2`` was negative (or ``-inf`` if ``q`` is zero) if ``q``
+        is smaller than ``k - 1``.
+
+    .. versionchanged:: 0.16.0
+
+        Cochran's Q and the DerSimonian and Laird estimate of ``tau2`` are
+        computed more accurately when effect estimates share a large common
+        offset.
+
     References
     ----------
     Borenstein, Michael. 2009. Introduction to Meta-Analysis.
@@ -648,9 +714,21 @@ def combine_effects(
         Boca Raton: CRC Press/Taylor & Francis Group.
     """
 
+    # lists and tuples are converted so that the computations below work, arrays
+    # and pandas objects are used as they are
+    effect, variance = (
+        np.asarray(v) if isinstance(v, (list, tuple)) else v for v in (effect, variance)
+    )
     k = len(effect)
     if row_names is None:
         row_names = list(range(k))
+    alpha = float_like(alpha, "alpha")
+    if not 0 < alpha < 1:
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if np.any(np.asarray(variance) < 0):
+        raise ValueError(
+            "variance estimates must be non-negative, got negative values"
+        )
     crit = stats.norm.isf(alpha / 2)
 
     # alias for initial version
@@ -661,7 +739,7 @@ def combine_effects(
     # fixed effects computation
 
     weights_fe = 1 / var_eff  # no bias correction ?
-    w_total_fe = weights_fe.sum(0)
+    w_total_fe = weights_fe.sum(axis=0)
     weights_rel_fe = weights_fe / w_total_fe
 
     eff_w_fe = weights_rel_fe * eff
@@ -671,8 +749,11 @@ def combine_effects(
 
     # random effects computation
 
-    q = (weights_fe * eff**2).sum(0)
-    q -= (weights_fe * eff).sum() ** 2 / w_total_fe
+    # Recenter the residuals to correct rounding of the weighted mean at a
+    # large common offset without changing the reported mean.
+    residual = eff - mean_effect_fe
+    residual = residual - (weights_rel_fe * residual).sum()
+    q = (weights_fe * residual**2).sum(axis=0)
     df = k - 1
     method = string_like(
         method_re, "method_re", options=("iterated", "pm", "chi2", "dl"), lower=True
@@ -681,11 +762,12 @@ def combine_effects(
         tau2, _ = _fit_tau_iterative(eff, var_eff, **kwds)
     else:  # method in ["chi2", "dl"]
         c = w_total_fe - (weights_fe**2).sum() / w_total_fe
-        tau2 = (q - df) / c
+        # DerSimonian-Laird estimate is truncated at zero
+        tau2 = np.maximum(0, (q - df) / c)
 
     weights_re = 1 / (var_eff + tau2)  # no  bias_correction ?
-    w_total_re = weights_re.sum(0)
-    weights_rel_re = weights_re / weights_re.sum(0)
+    w_total_re = weights_re.sum(axis=0)
+    weights_rel_re = weights_re / weights_re.sum(axis=0)
 
     eff_w_re = weights_rel_re * eff
     mean_effect_re = eff_w_re.sum()
@@ -783,8 +865,8 @@ def _fit_tau_mm(eff, var_eff, weights):
     w_t = w.sum()
     expect = w.dot(var_eff) - (w**2).dot(var_eff) / w_t
     denom = w_t - (w**2).sum() / w_t
-    # moment estimate from estimating equation
-    tau2 = (q_w - expect) / denom
+    # moment estimate from estimating equation, truncated at zero
+    tau2 = np.maximum(0, (q_w - expect) / denom)
 
     return tau2
 

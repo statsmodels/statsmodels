@@ -20,6 +20,8 @@ from statsmodels.compat.platform import (
 from statsmodels.compat.pytest import pytest_warns
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
+import contextlib
+
 import numpy as np
 from numpy.testing import (
     assert_,
@@ -37,7 +39,9 @@ import statsmodels.tools._testing as smt
 from statsmodels.tools.sm_exceptions import (
     HessianInversionWarning,
     SingularMatrixWarning,
+    ValueWarning,
 )
+from statsmodels.tools.testing import warns_or_none
 
 
 class CheckGenericMixinBase:
@@ -148,11 +152,15 @@ class CheckGenericMixinBase:
         # TODO: Investigate how to resolve unseen warnings for Pyodide
         # Most likely coming from NumPy.linalg + lack of fp exceptions
         # support under WASM
+        warns = pytest_warns
         if isinstance(mod, sm.GLM) and not PYTHON_IMPL_WASM:
             warn_cls = HessianInversionWarning
-        elif self.__class__.__name__ == "TestGenericOLSOneExog" and PYTHON_IMPL_WASM:
-            # Workaround for likely bug in WASM
-            warn_cls = None
+            # The warning comes from the fit of the full model with collinear
+            # exog at the end of _fit_zeros, which is only used to create the
+            # results instance. It is raised if np.linalg.inv raises a
+            # LinAlgError for the singular Hessian. This depends on the
+            # LAPACK library, for example it is not raised on Windows ARM64.
+            warns = warns_or_none
         elif isinstance(mod, (sm.WLS, sm.GLS, sm.RLM)):
             warn_cls = SingularMatrixWarning
         else:
@@ -176,7 +184,7 @@ class CheckGenericMixinBase:
                     sp[self.transform_index] = np.exp(sp[self.transform_index])
 
                 start_params[keep_index_p] = sp
-                with pytest_warns(warn_cls):
+                with warns(warn_cls):
                     res1 = mod._fit_collinear(
                         cov_type=cov_type,
                         start_params=start_params,
@@ -185,7 +193,7 @@ class CheckGenericMixinBase:
                     )
                 if cov_type != "nonrobust":
                     # reestimate original model to get robust cov
-                    with pytest_warns(warn_cls):
+                    with warns(warn_cls):
                         res2 = self.results.model.fit(
                             cov_type=cov_type, start_params=sp, method=method, disp=0
                         )
@@ -193,7 +201,7 @@ class CheckGenericMixinBase:
                 # TODO: _fit_collinear is clearly broken with OLS/WLS/GLS/RLM
                 #  Should be fixed in one of these classes.
                 #  For now just skip the test for these classes
-                with pytest_warns(warn_cls):
+                with warns(warn_cls):
                     # more special casing RLM
                     if isinstance(self.results.model, (sm.RLM)):
                         res1 = mod._fit_collinear()
@@ -492,10 +500,7 @@ class TestGenericLogit(CheckGenericMixin):
         # # bug with default
         # use start_params to converge faster
         start_params = np.array([-0.73403806, -1.00901514, -0.97754543, -0.95648212])
-        with pytest.warns(FutureWarning, match="Keyword arguments have been passed"):
-            self.results = model.fit(
-                start_params=start_params, method="bfgs", disp=0, tol=1e-5
-            )
+        self.results = model.fit(start_params=start_params, method="bfgs", disp=0)
 
 
 class TestGenericRLM(CheckGenericMixin):
@@ -928,7 +933,9 @@ class TestWaldAnovaRankDeficient:
     def test_df_rank_adjusted(self):
         # The interaction term has 4 columns but only 1 is non-redundant
         res = self.res
-        wa = res.wald_test_terms(scalar=True)
+        # The rank deficient interaction term warns
+        with pytest.warns(ValueWarning, match="covariance of constraints"):
+            wa = res.wald_test_terms(scalar=True)
 
         # Check each term's df matches what wald_test returns
         mgr = FormulaManager()
@@ -938,7 +945,13 @@ class TestWaldAnovaRankDeficient:
         for i, term in enumerate(model_spec.terms):
             cols = mgr.get_slice(model_spec, term)
             constraint = identity[cols]
-            wt = res.wald_test(constraint, scalar=True)
+            # Only the last term, the rank deficient interaction, warns
+            if i == len(model_spec.terms) - 1:
+                ctx = pytest.warns(ValueWarning, match="covariance of constraints")
+            else:
+                ctx = contextlib.nullcontext()
+            with ctx:
+                wt = res.wald_test(constraint, scalar=True)
             expected_df = int(wt.df_num)
             reported_df = int(wa.table.iloc[i]["df_constraint"])
             assert_equal(
@@ -949,7 +962,123 @@ class TestWaldAnovaRankDeficient:
     def test_interaction_df_less_than_nominal(self):
         # The interaction has 4 constraint rows but rank < 4
         res = self.res
-        wa = res.wald_test_terms(scalar=True)
+        # The rank deficient interaction term warns
+        with pytest.warns(ValueWarning, match="covariance of constraints"):
+            wa = res.wald_test_terms(scalar=True)
         interaction_df = int(wa.table.iloc[-1]["df_constraint"])
         # With missing cells, the interaction rank is less than 4
         assert interaction_df < 4
+
+
+def test_conf_int_alpha_validation():
+    # alpha outside (0, 1) previously returned inf/-inf or reversed bounds
+    # silently from conf_int, t_test intervals, and prediction intervals
+    rng = np.random.RandomState(0)
+    x = rng.normal(size=60)
+    y = 0.5 * x + rng.normal(size=60)
+    X = sm.add_constant(x)
+    res = sm.OLS(y, X).fit()
+
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        res.conf_int(alpha=2)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        res.conf_int(alpha=-1)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        res.t_test([0, 1]).conf_int(alpha=2)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        res.get_prediction(X).conf_int(alpha=2)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        res.get_prediction(X).summary_frame(alpha=2)
+    assert np.isfinite(res.conf_int()).all()
+
+
+def test_invalid_missing_option_raises():
+    # an unknown missing option was previously silently treated as 'none'
+    rng = np.random.RandomState(0)
+    x = rng.normal(size=30)
+    y = 0.5 * x + rng.normal(size=30)
+    X = sm.add_constant(x)
+    with pytest.raises(ValueError, match="missing must be one of"):
+        sm.OLS(y, X, missing="bogus")
+    with pytest.raises(ValueError, match="missing must be one of"):
+        sm.GLM(y, X, missing="bogus")
+    res = sm.OLS(y, X, missing="none").fit()
+    assert np.isfinite(res.params).all()
+
+
+@pytest.mark.parametrize(
+    "trend, has_exog, params",
+    [
+        ("c", True, [0.2, 0.5, 0.3, 1.2]),
+        ("n", True, [0.5, 0.3, 1.2]),
+        ("c", False, [0.2, 0.3, 1.2]),
+    ],
+    ids=["exog-not-first", "exog-first", "no-exog"],
+)
+def test_wald_test_terms_model_param_names(trend, has_exog, params):
+    # Without a formula, the terms of a model with param_names are its
+    # parameters. Before, the exog names labelled the first parameters (with
+    # trend="c", the test of the intercept was labelled "x1"), and a model
+    # without exog raised TypeError.
+    rng = np.random.default_rng(37192)
+    nobs = 100
+    x = rng.standard_normal(nobs)
+    y = 0.5 * x + rng.standard_normal(nobs)
+    mod = sm.tsa.SARIMAX(
+        y, exog=x if has_exog else None, order=(1, 0, 0), trend=trend
+    )
+    # At fixed parameters, so that nothing depends on where an optimizer stops
+    res = mod.smooth(params)
+    wa = res.wald_test_terms(scalar=True)
+
+    assert list(wa.table.index) == mod.param_names
+    eye = np.eye(len(params))
+    for i in range(len(params)):
+        wt = res.wald_test(eye[i], scalar=True)
+        assert_allclose(wa.table["statistic"].iloc[i], wt.statistic, rtol=1e-12)
+    # A single restriction: the Wald statistic is the squared z statistic
+    assert_allclose(wa.table["statistic"], res.tvalues**2, rtol=1e-10)
+    assert_allclose(wa.table["pvalue"], res.pvalues, rtol=1e-8)
+    assert_equal(wa.table["df_constraint"].to_numpy(), np.ones(len(params)))
+
+
+def test_wald_test_terms_model_param_names_combined():
+    # The coefficient of exog is the last parameter of UnobservedComponents,
+    # and combine_terms matches the names of the parameters
+    rng = np.random.default_rng(83021)
+    nobs = 100
+    x = rng.standard_normal(nobs)
+    y = np.cumsum(0.3 * rng.standard_normal(nobs)) + 0.5 * x
+    y += rng.standard_normal(nobs)
+    mod = sm.tsa.UnobservedComponents(y, "llevel", exog=x)
+    res = mod.smooth([1.1, 0.2, 0.6])
+    wa = res.wald_test_terms(combine_terms=["sigma2"], scalar=True)
+
+    assert list(wa.table.index) == mod.param_names + ["sigma2"]
+    eye = np.eye(3)
+    constraints = [eye[0], eye[1], eye[2], eye[:2]]
+    for i, constraint in enumerate(constraints):
+        wt = res.wald_test(constraint, scalar=True)
+        assert_allclose(wa.table["statistic"].iloc[i], wt.statistic, rtol=1e-12)
+        assert_allclose(wa.table["pvalue"].iloc[i], wt.pvalue, rtol=1e-12)
+    assert_equal(wa.table["df_constraint"].to_numpy(), [1, 1, 1, 2])
+    assert_allclose(wa.table["statistic"].iloc[:3], res.tvalues**2, rtol=1e-10)
+
+
+def test_wald_test_terms_mixedlm_fixed_effects():
+    # MixedLM has no param_names: without a formula, the terms are still the
+    # fixed effects (the columns of exog), not the variance parameters
+    rng = np.random.default_rng(56103)
+    nobs = 120
+    exog = sm.add_constant(rng.standard_normal((nobs, 2)))
+    groups = np.repeat(np.arange(12), 10)
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(12)[groups]
+    endog += rng.standard_normal(nobs)
+    res = sm.MixedLM(endog, exog, groups).fit()
+    wa = res.wald_test_terms(scalar=True)
+
+    assert list(wa.table.index) == ["const", "x1", "x2"]
+    eye = np.eye(len(res.params))
+    for i in range(3):
+        wt = res.wald_test(eye[i], scalar=True)
+        assert_allclose(wa.table["statistic"].iloc[i], wt.statistic, rtol=1e-12)

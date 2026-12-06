@@ -17,6 +17,7 @@ from statsmodels.tools.validation import (
     array_like,
     bool_like,
     int_like,
+    is_int_like,
     string_like,
 )
 
@@ -70,6 +71,12 @@ def add_trend(x, trend="c", prepend=False, has_constant="skip"):
         'trend' and 'trend_squared'.  A Series is only returned when
         ``trend='n'`` and x is a Series, since no columns are added.
 
+        .. versionchanged:: 0.16.0
+
+           With ``trend='n'``, a list or a tuple is returned as an ndarray,
+           as with the other trends. A list was returned as a list, and a
+           tuple raised an ``AttributeError``.
+
     See Also
     --------
     statsmodels.tools.tools.add_constant
@@ -89,11 +96,14 @@ def add_trend(x, trend="c", prepend=False, has_constant="skip"):
     # TODO: could be generalized for trend of aribitrary order
     columns = ["const", "trend", "trend_squared"]
     if trend == "n":
-        return x.copy()
+        if _is_using_pandas(x, None):
+            return x.copy()
+        # array_like input is returned as an array, as for the other trends
+        return np.asanyarray(x).copy()
     elif trend == "c":  # handles structured arrays
         columns = columns[:1]
         trendorder = 0
-    elif trend == "ct" or trend == "t":
+    elif trend in {"ct", "t"}:
         columns = columns[:2]
         if trend == "t":
             columns = columns[1:2]
@@ -162,7 +172,8 @@ def add_trend(x, trend="c", prepend=False, has_constant="skip"):
     order = 1 if prepend else -1
     if is_pandas:
         trendarr = pd.DataFrame(trendarr, index=x.index, columns=columns)
-        x = [trendarr, x]
+        # Concatenating an empty frame is deprecated in pandas
+        x = [trendarr, x] if trendarr.shape[1] else [x]
         x = pd.concat(x[::order], axis=1)
     else:
         x = [trendarr, x]
@@ -179,10 +190,18 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
     ----------
     x : array_like
         An array or NumPy ndarray subclass. Can be either a 1d or 2d array with
-        observations in columns.
-    col : int, optional
-        `col` can be an int of the zero-based column index. If it's a
+        variables in columns.
+    col : int or label, optional
+        `col` can be an int of the zero-based column index, or the label of
+        a column (e.g., a string) when `x` is a pandas DataFrame. If it's a
         1d array `col` can be None.
+
+        .. versionchanged:: 0.16.0
+
+           A 0-d integer array is a column index, as an int is. It raised a
+           TypeError or was looked up as a label. A bool is a label, so it
+           raises a TypeError, or a KeyError for a DataFrame without such a
+           column. True raised a ValueError after adding an axis.
     lags : int, optional
         The number of lags desired.
     drop : bool, optional
@@ -199,7 +218,7 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
     Notes
     -----
     Trims the array both forward and backward, so that the length of the
-    returned array is len(`X`) - lags. The lags are returned in increasing
+    returned array is len(`x`) - lags. The lags are returned in increasing
     order, i.e., t-1,t-2,...,t-lags
 
     Examples
@@ -211,9 +230,23 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
     """
     lags = int_like(lags, "lags")
     drop = bool_like(drop, "drop")
+    if col is not None and not is_int_like(col, strict=True):
+        # Resolve a pandas column label to its position before the
+        # conversion below drops the labels; the docstring example passes a
+        # column name.
+        if not hasattr(x, "columns"):
+            raise TypeError(
+                "col can only be a label when x is a pandas DataFrame"
+            )
+        loc = x.columns.get_loc(col)
+        if not is_int_like(loc, strict=True):
+            raise ValueError(f"col={col!r} does not uniquely identify a column")
+        col = int(loc)
     x = array_like(x, "x", ndim=2)
     if col is None:
         col = 0
+    else:
+        col = int(col)
 
     # handle negative index
     if col < 0:
@@ -256,7 +289,7 @@ def detrend(x, order=1, axis=0):
 
     Parameters
     ----------
-    x : ndarray
+    x : ndarray, Series, or DataFrame
         Data, 1d or 2d. If 2d, then each row or column is independently
         detrended with the same trendorder, but independent trend estimates.
     order : int, optional
@@ -264,23 +297,47 @@ def detrend(x, order=1, axis=0):
         linear trend, two is quadratic trend.
     axis : int, optional
         Axis can be either 0, observations by rows, or 1, observations by
-        columns.
+        columns. A negative value counts from the last axis, so that -1 is
+        the last axis.
 
     Returns
     -------
-    ndarray
+    ndarray, Series, or DataFrame
         The detrended series is the residual of the linear regression of the
-        data on the trend of given order.
+        data on the trend of given order. It has the type, and for pandas
+        input the index and columns, of `x`.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       A negative `axis` counts from the last axis. ``axis=-1`` with 2d
+       data used to detrend along axis 0. An `axis` that is out of range
+       for `x` warns and is used as axis 0, as before. It will raise after
+       statsmodels 0.18 is released.
     """
     order = int_like(order, "order")
     axis = int_like(axis, "axis")
-
-    if x.ndim == 2 and int(axis) == 1:
-        x = x.T
-    elif x.ndim > 2:
+    if x.ndim > 2:
         raise NotImplementedError("x.ndim > 2 is not implemented until it is needed")
+    ndim = max(x.ndim, 1)
+    if -ndim <= axis < ndim:
+        axis %= ndim
+    else:
+        warnings.warn(
+            f"axis {axis} is out of bounds for data with {x.ndim} dimension(s) "
+            "and is used as axis 0. It will raise after statsmodels 0.18 is "
+            "released.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        axis = 0
+
+    if x.ndim == 2 and axis == 1:
+        x = x.T
 
     nobs = x.shape[0]
+    if order < 0:
+        raise ValueError(f"order must be non-negative, got {order}")
     if order == 0:
         # Special case demean
         resid = x - x.mean(axis=0)
@@ -289,7 +346,7 @@ def detrend(x, order=1, axis=0):
         beta = np.linalg.pinv(trends).dot(x)
         resid = x - np.dot(trends, beta)
 
-    if x.ndim == 2 and int(axis) == 1:
+    if x.ndim == 2 and axis == 1:
         resid = resid.T
 
     return resid
@@ -418,7 +475,7 @@ def lagmat(
     if np.isscalar(maxlag):
         maxlag = int_like(maxlag, "maxlag")
         if maxlag < 0:
-            raise ValueError(f"`maxlag` must be greater than 0. Got {maxlag}.")
+            raise ValueError(f"`maxlag` must be non-negative. Got {maxlag}.")
         # Convert to array to simplify and use only array path
         lag_indices = np.arange(1, maxlag + 1, dtype=int)
     else:
@@ -533,13 +590,13 @@ def lagmat2ds(x, maxlag0, maxlagex=None, dropex=0, trim="forward", use_pandas=Fa
     dropex : int, optional
         Exclude first dropex lags from other variables. For all variables,
         except the first, lags from dropex to maxlagex are included.
-    trim : {'forward', 'backward', 'both', 'none'}, optional
+    trim : {'forward', 'backward', 'both', 'none', None}, optional
         The trimming method to use.
 
         * 'forward' : trim invalid observations in front.
         * 'backward' : trim invalid initial observations.
         * 'both' : trim invalid observations on both sides.
-        * 'none' : no trimming of observations.
+        * 'none', None : no trimming of observations.
     use_pandas : bool, optional
         If true, returns a DataFrame when the input is a pandas
         Series or DataFrame.  If false, return numpy ndarrays.
@@ -630,7 +687,8 @@ def vech(mat):
     Parameters
     ----------
     mat : ndarray
-        A symmetric 2d array.
+        A square 2d array, usually symmetric. Only its lower triangle is
+        used.
 
     Returns
     -------
@@ -649,21 +707,11 @@ def vech(mat):
     return mat.T.take(_triu_indices(len(mat)))
 
 
-# tril/triu/diag, suitable for ndarray.take
-
-
-def _tril_indices(n):
-    rows, cols = np.tril_indices(n)
-    return rows * n + cols
+# triu, suitable for ndarray.take
 
 
 def _triu_indices(n):
     rows, cols = np.triu_indices(n)
-    return rows * n + cols
-
-
-def _diag_indices(n):
-    rows, cols = np.diag_indices(n)
     return rows * n + cols
 
 
@@ -698,7 +746,7 @@ def unvech(v):
 
     Parameters
     ----------
-    v : ndarray
+    v : array_like
         A 1d array containing the stacked lower-triangular elements of a
         symmetric matrix, as produced by :func:`vech`.
 
@@ -791,116 +839,13 @@ def commutation_matrix(p, q):
     return K.take(indices.ravel(), axis=0)
 
 
-def _ar_transparams(params):
-    """
-    Transforms params to induce stationarity/invertibility
-
-    Parameters
-    ----------
-    params : ndarray
-        The AR coefficients
-
-    Returns
-    -------
-    ndarray
-        The transformed AR coefficients.
-
-    References
-    ----------
-    Jones(1980)
-    """
-    newparams = np.tanh(params / 2)
-    tmp = np.tanh(params / 2)
-    for j in range(1, len(params)):
-        a = newparams[j]
-        for kiter in range(j):
-            tmp[kiter] -= a * newparams[j - kiter - 1]
-        newparams[:j] = tmp[:j]
-    return newparams
-
-
-def _ar_invtransparams(params):
-    """
-    Inverse of the Jones reparameterization
-
-    Parameters
-    ----------
-    params : ndarray
-        The transformed AR coefficients
-
-    Returns
-    -------
-    ndarray
-        The untransformed AR coefficients.
-    """
-    params = params.copy()
-    tmp = params.copy()
-    for j in range(len(params) - 1, 0, -1):
-        a = params[j]
-        for kiter in range(j):
-            tmp[kiter] = (params[kiter] + a * params[j - kiter - 1]) / (1 - a**2)
-        params[:j] = tmp[:j]
-    invarcoefs = 2 * np.arctanh(params)
-    return invarcoefs
-
-
-def _ma_transparams(params):
-    """
-    Transforms params to induce stationarity/invertibility
-
-    Parameters
-    ----------
-    params : ndarray
-        The ma coefficients of an (AR)MA model.
-
-    Returns
-    -------
-    ndarray
-        The transformed MA coefficients.
-
-    References
-    ----------
-    Jones(1980)
-    """
-    newparams = ((1 - np.exp(-params)) / (1 + np.exp(-params))).copy()
-    tmp = ((1 - np.exp(-params)) / (1 + np.exp(-params))).copy()
-
-    # levinson-durbin to get macf
-    for j in range(1, len(params)):
-        b = newparams[j]
-        for kiter in range(j):
-            tmp[kiter] += b * newparams[j - kiter - 1]
-        newparams[:j] = tmp[:j]
-    return newparams
-
-
-def _ma_invtransparams(macoefs):
-    """
-    Inverse of the Jones reparameterization
-
-    Parameters
-    ----------
-    macoefs : ndarray
-        The transformed MA coefficients
-
-    Returns
-    -------
-    ndarray
-        The untransformed MA coefficients.
-    """
-    tmp = macoefs.copy()
-    for j in range(len(macoefs) - 1, 0, -1):
-        b = macoefs[j]
-        for kiter in range(j):
-            tmp[kiter] = (macoefs[kiter] - b * macoefs[j - kiter - 1]) / (1 - b**2)
-        macoefs[:j] = tmp[:j]
-    invmacoefs = -np.log((1 - macoefs) / (1 + macoefs))
-    return invmacoefs
-
-
 def unintegrate_levels(x, d):
     """
     Returns the successive differences needed to unintegrate the series
+
+    .. deprecated:: 0.16.0
+        ``unintegrate_levels`` has no callers in statsmodels. It will be
+        removed after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -919,6 +864,15 @@ def unintegrate_levels(x, d):
     --------
     unintegrate
     """
+    warnings.warn(
+        "statsmodels.tsa.tsatools.unintegrate_levels is deprecated and is not "
+        "exported from any public statsmodels API; it has no callers in "
+        "statsmodels. It will be removed after statsmodels 0.18 is released. "
+        "If you rely on this function, please open an issue at "
+        "https://github.com/statsmodels/statsmodels/issues.",
+        FutureWarning,
+        stacklevel=2,
+    )
     d = int_like(d, "d")
     x = x[:d]
     return np.asarray([np.diff(x, d - i)[0] for i in range(d, 0, -1)])
@@ -928,13 +882,18 @@ def unintegrate(x, levels):
     """
     After taking n-differences of a series, return the original series
 
+    .. deprecated:: 0.16.0
+        ``unintegrate`` has no callers in statsmodels. It will be removed
+        after statsmodels 0.18 is released.
+
     Parameters
     ----------
     x : array_like
         The n-th differenced series
     levels : sequence of float
-        The first-value in each differenced series, for
-        [first-difference, second-difference, ..., n-th difference]
+        The first value of each differenced series ``np.diff(y, k)`` of the
+        original series ``y``, for k = 0, 1, ..., n - 1, as returned by
+        `unintegrate_levels`.
 
     Returns
     -------
@@ -950,10 +909,23 @@ def unintegrate(x, levels):
     >>> unintegrate(np.diff(x, 2), levels)
     array([  1.,   3.,   9.,  19.,   8.])
     """
+    warnings.warn(
+        "statsmodels.tsa.tsatools.unintegrate is deprecated and is not "
+        "exported from any public statsmodels API; it has no callers in "
+        "statsmodels. It will be removed after statsmodels 0.18 is released. "
+        "If you rely on this function, please open an issue at "
+        "https://github.com/statsmodels/statsmodels/issues.",
+        FutureWarning,
+        stacklevel=2,
+    )
+    return _unintegrate(x, levels)
+
+
+def _unintegrate(x, levels):
     levels = list(levels)[:]  # copy
     if len(levels) > 1:
         x0 = levels.pop(-1)
-        return unintegrate(np.cumsum(np.r_[x0, x]), levels)
+        return _unintegrate(np.cumsum(np.r_[x0, x]), levels)
     x0 = levels[0]
     return np.cumsum(np.r_[x0, x])
 
@@ -975,11 +947,24 @@ def freq_to_period(freq: str | offsets.DateOffset) -> int:
     Notes
     -----
     Annual maps to 1, quarterly maps to 4, monthly to 12, weekly to 52.
+    Sub-daily frequencies map to the number of observations per day scaled
+    by the multiplier, e.g. hourly to 24 and 5-minute to 288. The multiplier
+    is honored for sub-daily frequencies only; calendar frequencies keep
+    their standard period, e.g. "2W" still maps to 52. Business
+    month/quarter/year frequencies (e.g. "BME", "BQS", "BYE") map to the
+    same period as their calendar counterparts.
     """
     if not isinstance(freq, offsets.BaseOffset):
         freq = to_offset(freq)  # go ahead and standardize
     assert isinstance(freq, offsets.BaseOffset)
+    n = getattr(freq, "n", 1)
     freq = freq.rule_code.upper()
+    # Business month/quarter/year rules (BME, BQS, BYE, CBMS, ...) share
+    # the seasonal period of their calendar counterparts, so reduce them
+    # to the corresponding calendar rule (ME, QS, YE, MS) before mapping.
+    # pandas < 2.2 spells the business year rules BA and BAS.
+    if freq.startswith(("CBM", "BM", "BQ", "BY", "BA")):
+        freq = freq.lstrip("BC")
 
     yearly_freqs = ("A-", "AS-", "Y-", "YS-", "YE-")
     if freq in ("A", "Y") or freq.startswith(yearly_freqs):
@@ -994,10 +979,11 @@ def freq_to_period(freq: str | offsets.DateOffset) -> int:
         return 7
     elif freq == "B":
         return 5
-    elif freq == "H":
-        return 24
-    else:  # pragma : no cover
-        raise ValueError(
-            f"freq {freq} not understood. Please report if you "
-            "think this is in error."
-        )
+    elif freq in ("H", "T", "MIN", "S"):
+        base = {"H": 24, "T": 1440, "MIN": 1440, "S": 86400}[freq]
+        if n > 0 and base % n == 0:
+            return base // n
+    raise ValueError(
+        f"freq {freq} not understood. Please report if you "
+        "think this is in error."
+    )

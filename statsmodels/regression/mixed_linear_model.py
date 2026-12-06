@@ -89,8 +89,10 @@ Notation:
 * `cov_re` is the random effects covariance matrix (referred to above
   as Psi) and `scale` is the (scalar) error variance.  For a single
   group, the marginal covariance matrix of endog given exog is scale*I
-  + Z * cov_re * Z', where Z is the design matrix for the random
-  effects in one group.
+  + Z * cov_re * Z' + sum_j vcomp[j] * Q_j * Q_j', where Z is the
+  design matrix for the random effects and Q_j is the design matrix of
+  the j-th variance component in one group.  The last term is absent if
+  the model has no variance components.
 
 * `vcomp` is a vector of variance parameters.  The length of `vcomp`
   is determined by the number of keys in either the `exog_vc` argument
@@ -104,14 +106,16 @@ all three parameterizations, but the variance parameters differ.  The
 parameterizations are:
 
 * The "user parameterization" in which cov(endog) = scale*I + Z *
-  cov_re * Z', as described above.  This is the main parameterization
-  visible to the user.
+  cov_re * Z' + sum_j vcomp[j] * Q_j * Q_j', as described above.  This
+  is the main parameterization visible to the user.
 
 * The "profile parameterization" in which cov(endog) = I +
-  Z * cov_re1 * Z'.  This is the parameterization of the profile
-  likelihood that is maximized to produce parameter estimates.
-  (see Lindstrom and Bates for details).  The "user" cov_re is
-  equal to the "profile" cov_re1 times the scale.
+  Z * cov_re1 * Z' + sum_j vcomp1[j] * Q_j * Q_j'.  This is the
+  parameterization of the profile likelihood that is maximized to
+  produce parameter estimates (see Lindstrom and Bates for details).
+  The "user" cov_re and vcomp are equal to the "profile" cov_re1 and
+  vcomp1 times the scale.  The variance component terms are absent if
+  the model has no variance components.
 
 * The "square root parameterization" in which we work with the Cholesky
   factor of cov_re1 instead of cov_re directly.  This is hidden from the
@@ -143,7 +147,7 @@ the Newton-Raphson algorithm cannot be used for model fitting.
 
 """
 from statsmodels.compat.pandas import deprecate_kwarg
-from statsmodels.compat.scipy import SP_LT_2
+from statsmodels.compat.scipy import diags_array
 
 from io import StringIO
 import tokenize
@@ -157,7 +161,7 @@ from scipy.stats.distributions import norm
 from statsmodels.base._penalties import Penalty
 import statsmodels.base.model as base
 from statsmodels.formula._manager import FormulaManager
-from statsmodels.formula.formulatools import advance_eval_env
+from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
 from statsmodels.tools import data as data_tools
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.rng_qrng import check_random_state
@@ -166,7 +170,7 @@ from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
     ValueWarning,
 )
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 _warn_cov_sing = "The random effects covariance matrix is singular."
 
@@ -224,23 +228,23 @@ class VCSpec:
 
     Parameters
     ----------
-    names : list[str]
+    names : list of str
         names[k] is the name of variance component k.
-    colnames : list[list[list[str]]]
+    colnames : list of list of list of str
         colnames[k][i] is the list of column names for
         mats[k][i].
-    mats : list[list[array_like]]
+    mats : list of list of array_like
         mats[k][i] is the design matrix for group index
         i in variance component k.
 
     Attributes
     ----------
-    names : list[str]
+    names : list of str
         names[k] is the name of variance component k.
-    mats : list[list[array_like]]
+    mats : list of list of array_like
         mats[k][i] is the design matrix for group index
         i in variance component k.
-    colnames : list[list[list[str]]]
+    colnames : list of list of list of str
         colnames[k][i] is the list of column names for
         mats[k][i].
 
@@ -288,10 +292,22 @@ class MixedLMParams:
     k_vc : int
         The number of variance components parameters.
 
+    Attributes
+    ----------
+    fe_params : ndarray
+        The fixed effects parameters, of length `k_fe`.
+    cov_re : ndarray
+        The `k_re` x `k_re` random effects covariance matrix.
+    vcomp : ndarray
+        The variance components parameters, of length `k_vc`.
+
     Notes
     -----
     This object represents the parameter state for the model in which
     the scale parameter has been profiled out.
+
+    `fe_params`, `cov_re` and `vcomp` are not set by the constructor, they
+    are set by `from_packed` and `from_components` or by the caller.
 
     """
 
@@ -408,7 +424,7 @@ class MixedLMParams:
         pa.fe_params = fe_params
         if cov_re_sqrt is not None:
             pa.cov_re = np.dot(cov_re_sqrt, cov_re_sqrt.T)
-        elif cov_re is not None:
+        else:
             pa.cov_re = cov_re
 
         pa.vcomp = vcomp
@@ -514,10 +530,7 @@ def _smw_solver(s, A, AtA, Qi, di):
     qmat[0:m, 0:m] += Qi
 
     if sparse.issparse(A):
-        if SP_LT_2:
-            qmat[m:, m:] += sparse.diags(di)
-        else:
-            qmat[m:, m:] += sparse.diags_array(di)
+        qmat[m:, m:] += diags_array(di)
 
         def solver(rhs):
             ql = A.T.dot(rhs)
@@ -592,10 +605,7 @@ def _smw_logdet(s, A, AtA, Qi, di, B_logdet):
     qmat[0:m, 0:m] += Qi
 
     if sparse.issparse(qmat):
-        if SP_LT_2:
-            qmat[m:, m:] += sparse.diags(di)
-        else:
-            qmat[m:, m:] += sparse.diags_array(di)
+        qmat[m:, m:] += diags_array(di)
 
         # There are faster but much more difficult ways to do this
         # https://stackoverflow.com/questions/19107617
@@ -793,6 +803,22 @@ class MixedLM(base.LikelihoodModel):
         ):
             exog_re = exog_re[:, None]
 
+        nobs_orig = len(endog)
+        if missing == "drop":
+            # The upstream missing data handling drops rows and columns of 2d
+            # arrays, which is not correct for exog_re, so drop rows here
+            endog, exog, groups, exog_re = self._drop_missing_rows(
+                endog, exog, groups, exog_re
+            )
+            missing = "none"
+        if self.k_vc > 0 and len(endog) != nobs_orig:
+            # exog_vc is split by groups and cannot be aligned after dropping
+            raise ValueError(
+                "missing='drop' cannot be used with exog_vc when observations "
+                "are dropped. Drop the missing values before creating the "
+                "model or use from_formula."
+            )
+
         # Calling super creates self.endog, etc. as ndarrays and the
         # original exog, endog, etc. are self.data.endog, etc.
         super().__init__(
@@ -814,6 +840,7 @@ class MixedLM(base.LikelihoodModel):
             self.data.param_names = self.exog_names + names
             self.data.exog_re_names = names
             self.data.exog_re_names_full = names
+            self.data.variance_param_names = names
 
         elif exog_re is not None:
             # Process exog_re the same way that exog is handled
@@ -837,12 +864,16 @@ class MixedLM(base.LikelihoodModel):
         if not self.data._param_names:
             # HACK: could have been set in from_formula already
             # needs refactor
-            param_names, exog_re_names, exog_re_names_full = self._make_param_names(
-                exog_re
-            )
+            (
+                param_names,
+                exog_re_names,
+                exog_re_names_full,
+                variance_param_names,
+            ) = self._make_param_names(exog_re)
             self.data.param_names = param_names
             self.data.exog_re_names = exog_re_names
             self.data.exog_re_names_full = exog_re_names_full
+            self.data.variance_param_names = variance_param_names
 
         self.k_params = self.k_fe + self.k_re2
 
@@ -872,10 +903,6 @@ class MixedLM(base.LikelihoodModel):
         self.nobs = len(self.endog)
         self.n_totobs = self.nobs
 
-        # Set the fixed effects parameter names
-        if self.exog_names is None:
-            self.exog_names = [f"FE{k + 1:d}" for k in range(self.exog.shape[1])]
-
         # Precompute this
         self._aex_r = []
         self._aex_r2 = []
@@ -889,11 +916,35 @@ class MixedLM(base.LikelihoodModel):
         # Precompute this
         self._lin, self._quad = self._reparam()
 
+    @staticmethod
+    def _drop_missing_rows(*arrays):
+        """Drop the rows that have a missing value in any of the arrays"""
+        nobs = len(arrays[0])
+        missing = np.zeros(nobs, dtype=bool)
+        for arr in arrays:
+            if arr is not None:
+                missing |= pd.isna(np.asarray(arr)).reshape(nobs, -1).any(axis=1)
+        if not missing.any():
+            return arrays
+        keep = ~missing
+        out = []
+        for arr in arrays:
+            if arr is None:
+                out.append(None)
+            elif isinstance(arr, (pd.Series, pd.DataFrame)):
+                out.append(arr.iloc[keep])
+            else:
+                out.append(np.asarray(arr)[keep])
+        return out
+
     def _make_param_names(self, exog_re):
         """
-        Return the full parameter names list, just the exogenous random
-        effects variables, and the exogenous random effects variables with
-        the interaction terms
+        Return the parameter names of the model and their subsets
+
+        The names are the full list of parameter names, the names of the
+        random effects covariates, the names of the random effects
+        covariance parameters, and the names of the covariance parameters
+        followed by the variance components.
 
         Parameters
         ----------
@@ -903,33 +954,38 @@ class MixedLM(base.LikelihoodModel):
 
         Returns
         -------
-        param_names : list[str]
+        param_names : list of str
             The full list of parameter names (fixed effects, random
             effects covariance terms, and variance components).
-        exog_re_names : list[str]
+        exog_re_names : list of str
             The names of the random effects covariates.
-        param_names_re : list[str]
+        cov_re_names : list of str
             The names of the random effects covariance parameters
             (excluding fixed effects and variance components).
+        variance_param_names : list of str
+            `cov_re_names` followed by the variance component names.
         """
         exog_names = list(self.exog_names)
         exog_re_names = _get_exog_re_names(self, exog_re)
-        param_names = []
+        cov_re_names = []
 
-        jj = self.k_fe
         for i in range(len(exog_re_names)):
             for j in range(i + 1):
                 if i == j:
-                    param_names.append(exog_re_names[i] + " Var")
+                    cov_re_names.append(exog_re_names[i] + " Var")
                 else:
-                    param_names.append(
+                    cov_re_names.append(
                         exog_re_names[j] + " x " + exog_re_names[i] + " Cov"
                     )
-                jj += 1
 
-        vc_names = [x + " Var" for x in self.exog_vc.names]
+        variance_names = [x + " Var" for x in self.exog_vc.names]
 
-        return exog_names + param_names + vc_names, exog_re_names, param_names
+        return (
+            exog_names + cov_re_names + variance_names,
+            exog_re_names,
+            cov_re_names,
+            cov_re_names + variance_names,
+        )
 
     @classmethod
     def from_formula(
@@ -969,17 +1025,26 @@ class MixedLM(base.LikelihoodModel):
             model. Assumes df is a `pandas.DataFrame`
         use_sparse : bool, optional
             If True, use sparse matrices for variance component design matrices.
-        missing : {"none", "drop"}, optional
-            Either 'none' or 'drop'
+        missing : {"none", "drop", "raise"}, optional
+            If "drop", the rows with a missing value in `groups` or in a
+            variable of `formula`, `re_formula` or `vc_formula` are dropped.
+            "none" (the default) and "raise" raise an error for missing
+            values in the variables of `formula`.
         args : extra arguments
             These are passed to the model
         kwargs : extra keyword arguments
-            These are passed to the model with one exception. The
-            ``eval_env`` keyword is passed to patsy. It can be either a
-            :class:`patsy:patsy.EvalEnvironment` object or an integer
-            indicating the depth of the namespace to use. For example, the
-            default ``eval_env=0`` uses the calling namespace. If you wish
-            to use a "clean" environment set ``eval_env=-1``.
+            These are passed to the model with one exception: ``eval_env``,
+            the namespace in which variables of the formulas that are not in
+            ``data`` are looked up. None (the default) or 1 is the namespace
+            that calls ``from_formula``, and an integer k is the namespace k
+            stack frames above ``from_formula``. -1 is an empty namespace,
+            and a dict maps names to values.
+
+            .. versionchanged:: 0.16.0
+
+               An integer counts stack frames as in other models. Before, it
+               referred to one frame lower for ``formula`` (2 was the
+               calling namespace) than for ``re_formula`` and ``vc_formula``.
 
         Returns
         -------
@@ -1071,12 +1136,7 @@ class MixedLM(base.LikelihoodModel):
                 exog_re = np.ones((data.shape[0], 1))
                 exog_re_names = [group_name]
             else:
-                eval_env = kwargs.get("eval_env", None)
-                if eval_env is None:
-                    eval_env = 1
-                elif eval_env == -1:
-                    mgr = FormulaManager()
-                    eval_env = mgr.get_empty_eval_env()
+                eval_env = get_matrices_eval_env(kwargs.get("eval_env", None))
                 mgr = FormulaManager()
                 exog_re = mgr.get_matrices(re_formula, data, eval_env=eval_env)
                 exog_re_names = mgr.get_column_names(exog_re)
@@ -1084,8 +1144,6 @@ class MixedLM(base.LikelihoodModel):
                     x.replace("Intercept", group_name) for x in exog_re_names
                 ]
                 exog_re = np.asarray(exog_re)
-            if exog_re.ndim == 1:
-                exog_re = exog_re[:, None]
         else:
             exog_re = None
             if vc_formula is None:
@@ -1094,12 +1152,7 @@ class MixedLM(base.LikelihoodModel):
                 exog_re_names = []
 
         if vc_formula is not None:
-            eval_env = kwargs.get("eval_env", None)
-            if eval_env is None:
-                eval_env = 1
-            elif eval_env == -1:
-                mgr = FormulaManager()
-                eval_env = mgr.get_empty_eval_env()
+            eval_env = get_matrices_eval_env(kwargs.get("eval_env", None))
 
             vc_mats = []
             vc_colnames = []
@@ -1137,13 +1190,17 @@ class MixedLM(base.LikelihoodModel):
         mod = super().from_formula(formula, data, *args, **kwargs)
 
         # expand re names to account for pairs of RE
-        param_names, exog_re_names, exog_re_names_full = mod._make_param_names(
-            exog_re_names
-        )
+        (
+            param_names,
+            exog_re_names,
+            exog_re_names_full,
+            variance_param_names,
+        ) = mod._make_param_names(exog_re_names)
 
         mod.data.param_names = param_names
         mod.data.exog_re_names = exog_re_names
         mod.data.exog_re_names_full = exog_re_names_full
+        mod.data.variance_param_names = variance_param_names
 
         if vc_formula is not None:
             mod.data.vcomp_names = mod.exog_vc.names
@@ -1196,7 +1253,7 @@ class MixedLM(base.LikelihoodModel):
 
         Returns
         -------
-        list[ndarray] or None
+        list of ndarray or None
             The list of subarrays, one per group, or None if `array`
             is None.
         """
@@ -1288,7 +1345,9 @@ class MixedLM(base.LikelihoodModel):
             alpha = alpha * np.ones(self.k_fe, dtype=np.float64)
 
         # Fit the unpenalized model to get the dependence structure.
-        mdf = self.fit(**fit_kwargs)
+        # Use the unwrapped results so that the estimates are arrays and
+        # not pandas objects when the model has pandas data.
+        mdf = self.fit(**fit_kwargs)._results
         fe_params = mdf.fe_params
         cov_re = mdf.cov_re
         vcomp = mdf.vcomp
@@ -1348,7 +1407,7 @@ class MixedLM(base.LikelihoodModel):
 
         # Get the Hessian including only the nonzero fixed effects,
         # then blow back up to the full size after inverting.
-        hess, sing = self.hessian(params_prof)
+        hess, sing, scale_grad = self._hessian(params_prof)
         if sing:
             warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=2)
 
@@ -1362,6 +1421,9 @@ class MixedLM(base.LikelihoodModel):
         params_object = MixedLMParams.from_components(fe_params, cov_re=cov_re)
 
         results = MixedLMResults(self, params_prof, pcov / scale)
+        results._cov_vparams = self._cov_vparams(
+            pcov, params_prof[self.k_fe :], scale, scale_grad
+        )
         results.params_object = params_object
         results.fe_params = fe_params
         results.cov_re = cov_re
@@ -1399,28 +1461,26 @@ class MixedLM(base.LikelihoodModel):
         singular : bool
             True if the covariance is singular
 
+        Notes
+        -----
+        Directions of the random effects covariance matrix and variance
+        components with an eigenvalue or variance below `tol` are dropped from
+        the covariance of the observations. The estimates are then the limit of
+        the GLS estimates as these variances go to zero, for example the OLS
+        estimates if all variances are zero.
         """
         if self.k_fe == 0:
             return np.array([]), False
 
         sing = False
-
-        if self.k_re == 0:
-            cov_re_inv = np.empty((0, 0))
-        else:
-            w, v = np.linalg.eigh(cov_re)
-            if w.min() < tol:
-                # Singular, use pseudo-inverse
-                sing = True
-                ii = np.flatnonzero(w >= tol)
-                if len(ii) == 0:
-                    cov_re_inv = np.zeros_like(cov_re)
-                else:
-                    vi = v[:, ii]
-                    wi = w[ii]
-                    cov_re_inv = np.dot(vi / wi, vi.T)
-            else:
+        re_good = None
+        cov_re_inv = np.empty((0, 0))
+        if self.k_re > 0:
+            re_good = self._re_degenerate(cov_re, tol)
+            if re_good is None:
                 cov_re_inv = np.linalg.inv(cov_re)
+            else:
+                sing = True
 
         # Cache these quantities that do not change.
         if not hasattr(self, "_endex_li"):
@@ -1434,20 +1494,11 @@ class MixedLM(base.LikelihoodModel):
         xtxy = 0.0
         for group_ix, _group in enumerate(self.group_labels):
             vc_var = self._expand_vcomp(vcomp, group_ix)
-            if vc_var.size > 0:
-                if vc_var.min() < tol:
-                    # Pseudo-inverse
-                    sing = True
-                    ii = np.flatnonzero(vc_var >= tol)
-                    vc_vari = np.zeros_like(vc_var)
-                    vc_vari[ii] = 1 / vc_var[ii]
-                else:
-                    vc_vari = 1 / vc_var
-            else:
-                vc_vari = np.empty(0)
+            if vc_var.size > 0 and vc_var.min() < tol:
+                sing = True
             exog = self.exog_li[group_ix]
-            ex_r, ex2_r = self._aex_r[group_ix], self._aex_r2[group_ix]
-            solver = _smw_solver(1.0, ex_r, ex2_r, cov_re_inv, vc_vari)
+
+            solver, _ = self._group_solver(group_ix, cov_re_inv, re_good, vc_var, tol=tol)
             u = solver(self._endex_li[group_ix])
             xtxy += np.dot(exog.T, u)
 
@@ -1536,17 +1587,13 @@ class MixedLM(base.LikelihoodModel):
             parameter is copied as many times as there are independent
             realizations of the variance component in the given group.
         """
-        if len(vcomp) == 0:
+        if len(vcomp) == 0 or len(self.exog_vc.names) == 0:
             return np.empty(0)
         vc_var = []
         for j in range(len(self.exog_vc.names)):
             d = self.exog_vc.mats[j][group_ix].shape[1]
             vc_var.append(vcomp[j] * np.ones(d))
-        if len(vc_var) > 0:
-            return np.concatenate(vc_var)
-        else:
-            # Cannot reach here?
-            return np.empty(0)
+        return np.concatenate(vc_var)
 
     def _augment_exog(self, group_ix):
         """
@@ -1585,6 +1632,104 @@ class MixedLM(base.LikelihoodModel):
 
         return ex
 
+    def _re_degenerate(self, cov_re, tol=1e-10):
+        """
+        Eigendirections of the random effects covariance that are not degenerate
+
+        Parameters
+        ----------
+        cov_re : ndarray
+            The covariance matrix of the random effects.
+        tol : float, optional
+            Eigenvalues below `tol` are degenerate.
+
+        Returns
+        -------
+        tuple of ndarray or None
+            None if no eigenvalue of `cov_re` is below `tol`. Otherwise the
+            eigenvectors and the eigenvalues that are at least `tol`.
+        """
+        if self.k_re == 0:
+            return None
+        w, v = np.linalg.eigh(cov_re)
+        if w.min() >= tol:
+            return None
+        ii = np.flatnonzero(w >= tol)
+        return v[:, ii], w[ii]
+
+    def _group_solver(
+        self, group_ix, cov_re_inv, re_good, vc_var, logdet=None, tol=1e-10
+    ):
+        """
+        Solver for the covariance matrix of the observations of a group
+
+        The covariance matrix is ``V = I + Z B Z'``, where B is the block
+        diagonal covariance matrix of the random effects and the variance
+        components. Directions of the random effects covariance and variance
+        components with a variance below `tol` are dropped from B. This is the
+        limit of the solutions as these variances go to zero, and it is
+        defined if B is singular, where the inverse of B does not exist.
+
+        Parameters
+        ----------
+        group_ix : int
+            The index of the group.
+        cov_re_inv : ndarray
+            The inverse of the random effects covariance, it is only used if
+            `re_good` is None.
+        re_good : tuple of ndarray or None
+            The result of `_re_degenerate`.
+        vc_var : ndarray
+            The variance parameters of the variance components expanded for
+            the group.
+        logdet : float, optional
+            The log determinant of the random effects covariance without the
+            degenerate directions. If it is given, then the log determinant
+            of V is also returned.
+        tol : float, optional
+            The tolerance for degenerate variances.
+
+        Returns
+        -------
+        solver : callable
+            A function that given x returns ``V^{-1} x``.
+        logdet_v : float or None
+            The log determinant of V if `logdet` is given, else None.
+        """
+        ex_r, ex2_r = self._aex_r[group_ix], self._aex_r2[group_ix]
+        vc_good = vc_var >= tol
+        if re_good is None and vc_good.all():
+            qi = cov_re_inv
+            vc_vari = 1 / vc_var
+            ld_vc = np.sum(np.log(vc_var))
+        else:
+            k_re = self.k_re
+            if re_good is None:
+                re_cols = ex_r[:, :k_re]
+                qi = cov_re_inv
+            else:
+                re_cols = ex_r[:, :k_re] @ re_good[0]
+                qi = np.diag(1 / re_good[1])
+            ii = np.flatnonzero(vc_good)
+            vc_cols = ex_r[:, k_re:][:, ii]
+            if sparse.issparse(ex_r):
+                ex_r = sparse.hstack([sparse.csr_array(re_cols), vc_cols], format="csr")
+                ex2_r = ex_r.T @ ex_r
+            else:
+                ex_r = np.concatenate((re_cols, vc_cols), axis=1)
+                ex2_r = np.dot(ex_r.T, ex_r)
+            vc_vari = 1 / vc_var[ii]
+            ld_vc = np.sum(np.log(vc_var[ii]))
+
+        if ex_r.shape[1] == 0:
+            # No random effects left, so V is the identity.
+            return (lambda rhs: rhs), (None if logdet is None else 0.0)
+
+        solver = _smw_solver(1.0, ex_r, ex2_r, qi, vc_vari)
+        if logdet is None:
+            return solver, None
+        return solver, _smw_logdet(1.0, ex_r, ex2_r, qi, vc_vari, logdet + ld_vc)
+
     def loglike(self, params, profile_fe=True):
         """
         Evaluate the (profile) log-likelihood of the linear mixed
@@ -1611,6 +1756,12 @@ class MixedLM(base.LikelihoodModel):
         log-likelihood.  In addition, if `profile_fe` is true the
         fixed effects parameters are also profiled out.
 
+        A singular random effects covariance matrix, or a variance
+        component that is zero, is on the boundary of the parameter space.
+        The log-likelihood is continuous there. Directions with a variance
+        below 1e-10 are dropped from the covariance of the observations, which
+        is the limit as these variances go to zero.
+
         """
         if type(params) is not MixedLMParams:
             params = MixedLMParams.from_packed(
@@ -1628,6 +1779,7 @@ class MixedLM(base.LikelihoodModel):
         else:
             fe_params = params.fe_params
 
+        re_good = None
         if self.k_re > 0:
             try:
                 cov_re_inv = np.linalg.inv(cov_re)
@@ -1635,6 +1787,11 @@ class MixedLM(base.LikelihoodModel):
                 cov_re_inv = np.linalg.pinv(cov_re)
                 self._cov_sing += 1
             _, cov_re_logdet = np.linalg.slogdet(cov_re)
+            re_good = self._re_degenerate(cov_re)
+            if re_good is not None:
+                # The log determinant of the covariance without the degenerate
+                # directions, it is -inf if the covariance is singular.
+                cov_re_logdet = np.sum(np.log(re_good[1]))
         else:
             cov_re_inv = np.zeros((0, 0))
             cov_re_logdet = 0
@@ -1657,16 +1814,15 @@ class MixedLM(base.LikelihoodModel):
         for group_ix, group in enumerate(self.group_labels):
 
             vc_var = self._expand_vcomp(vcomp, group_ix)
-            cov_aug_logdet = cov_re_logdet + np.sum(np.log(vc_var))
 
             exog = self.exog_li[group_ix]
-            ex_r, ex2_r = self._aex_r[group_ix], self._aex_r2[group_ix]
-            solver = _smw_solver(1.0, ex_r, ex2_r, cov_re_inv, 1 / vc_var)
+            solver, ld = self._group_solver(
+                group_ix, cov_re_inv, re_good, vc_var, logdet=cov_re_logdet
+            )
 
             resid = resid_all[self.row_indices[group]]
 
             # Part 1 of the log likelihood (for both ML and REML)
-            ld = _smw_logdet(1.0, ex_r, ex2_r, cov_re_inv, 1 / vc_var, cov_aug_logdet)
             likeval -= ld / 2.0
 
             # Part 2 of the log likelihood (for both ML and REML)
@@ -1778,8 +1934,30 @@ class MixedLM(base.LikelihoodModel):
         the parameterization defined by this model instance's
         `use_sqrt` attribute.
 
+        If `use_sqrt` is True, the packed entries are the Cholesky factor
+        of the random effects covariance matrix and the square roots of
+        the variance components. Their signs matter: the score is the
+        derivative at exactly the vector that is passed in. If a
+        MixedLMParams is passed instead, the Cholesky factor with a
+        nonnegative diagonal is used. If `cov_re` is singular, for example
+        ``[[1, 1], [1, 1]]``, the packing falls back to the square roots of
+        its diagonal, so the packed vector does not reproduce `cov_re` and
+        the returned score is not the derivative at a Cholesky factor of
+        `cov_re`.
+
+        .. versionchanged:: 0.16.0
+
+           If `use_sqrt` is True, the score is the derivative at the packed
+           vector with the signs of its entries. The signs of the diagonal
+           of the Cholesky factor and of the square roots of the variance
+           components used to be dropped.
+
         """
+        signed_params = None
         if type(params) is not MixedLMParams:
+            if self.use_sqrt:
+                # from_packed squares the square roots, so keep their signs
+                signed_params = params
             params = MixedLMParams.from_packed(
                 params, self.k_fe, self.k_re, self.use_sqrt, has_fe=False
             )
@@ -1792,8 +1970,11 @@ class MixedLM(base.LikelihoodModel):
                 warnings.warn(msg, SingularMatrixWarning, stacklevel=2)
 
         if self.use_sqrt:
-            score_fe, score_re, score_vc = self.score_sqrt(
-                params, calc_fe=not profile_fe
+            if signed_params is None:
+                signed_params = params.get_packed(use_sqrt=True, has_fe=False)
+            score_fe, score_re, score_vc = self._score_sqrt(
+                np.concatenate((params.fe_params, signed_params)),
+                calc_fe=not profile_fe,
             )
         else:
             score_fe, score_re, score_vc = self.score_full(
@@ -1821,10 +2002,8 @@ class MixedLM(base.LikelihoodModel):
 
         Parameters
         ----------
-        params : MixedLMParams or array_like
+        params : MixedLMParams
             The parameter at which the score function is evaluated.
-            If array-like, must contain the packed random effects
-            parameters (cov_re and vcomp) without fe_params.
         calc_fe : bool
             If True, calculate the score vector for the fixed effects
             parameters.  If False, this vector is not calculated, and
@@ -1858,6 +2037,7 @@ class MixedLM(base.LikelihoodModel):
         except np.linalg.LinAlgError:
             cov_re_inv = np.linalg.pinv(cov_re)
             self._cov_sing += 1
+        re_good = self._re_degenerate(cov_re)
 
         score_fe = np.zeros(self.k_fe)
         score_re = np.zeros(self.k_re2)
@@ -1899,8 +2079,8 @@ class MixedLM(base.LikelihoodModel):
             vc_var = self._expand_vcomp(vcomp, group_ix)
 
             exog = self.exog_li[group_ix]
-            ex_r, ex2_r = self._aex_r[group_ix], self._aex_r2[group_ix]
-            solver = _smw_solver(1.0, ex_r, ex2_r, cov_re_inv, 1 / vc_var)
+            ex_r = self._aex_r[group_ix]
+            solver, _ = self._group_solver(group_ix, cov_re_inv, re_good, vc_var)
 
             # The residuals
             resid = self.endog_li[group_ix]
@@ -1969,7 +2149,7 @@ class MixedLM(base.LikelihoodModel):
 
         return score_fe, score_re, score_vc
 
-    def score_sqrt(self, params, calc_fe=True):
+    def _score_sqrt(self, signed_params, calc_fe=True):
         """
         Return the score with respect to transformed parameters
 
@@ -1979,9 +2159,11 @@ class MixedLM(base.LikelihoodModel):
 
         Parameters
         ----------
-        params : MixedLMParams or array_like
-            The model parameters.  If array-like must contain packed
-            parameters that are compatible with this model instance.
+        signed_params : ndarray
+            The packed parameters, including `fe_params`, with the Cholesky
+            factor of `cov_re` and the square roots of `vcomp`.  The score
+            depends on their signs, which repacking from `cov_re` and `vcomp`
+            does not preserve.
         calc_fe : bool, optional
             If True, calculate the score vector for the fixed effects
             parameters.  If False, this vector is not calculated, and
@@ -2000,13 +2182,15 @@ class MixedLM(base.LikelihoodModel):
             parameters.
 
         """
-        score_fe, score_re, score_vc = self.score_full(params, calc_fe=calc_fe)
-        params_vec = params.get_packed(use_sqrt=True, has_fe=True)
+        params_obj = MixedLMParams.from_packed(
+            signed_params, self.k_fe, self.k_re, use_sqrt=True, has_fe=True
+        )
+        score_fe, score_re, score_vc = self.score_full(params_obj, calc_fe=calc_fe)
 
         score_full = np.concatenate((score_fe, score_re, score_vc))
         scr = 0.0
-        for i in range(len(params_vec)):
-            v = self._lin[i] + 2 * np.dot(self._quad[i], params_vec)
+        for i in range(len(signed_params)):
+            v = self._lin[i] + 2 * np.dot(self._quad[i], signed_params)
             scr += score_full[i] * v
         score_fe = scr[0 : self.k_fe]
         score_re = scr[self.k_fe : self.k_fe + self.k_re2]
@@ -2027,17 +2211,33 @@ class MixedLM(base.LikelihoodModel):
         ----------
         params : MixedLMParams or array_like
             The model parameters at which the Hessian is calculated.
-            If array-like, must contain the packed parameters in a
-            form that is compatible with this model instance.
+            If array-like, must contain the packed parameters including the
+            fixed effects parameters, with the random effects covariance
+            and the variance components packed as in the optimization (as
+            the Cholesky factor and square roots if the model's `use_sqrt`
+            is True).
 
         Returns
         -------
         hess : 2d ndarray
             The Hessian matrix, evaluated at `params`.
         sing : bool
-            If True, the covariance matrix is singular and a
-            pseudo-inverse is returned.
+            If True, the random effects covariance matrix is singular or a
+            variance component is zero. The Hessian is the limit as these
+            variances go to zero, directions with a variance below 1e-10 are
+            dropped from the covariance of the observations.
 
+        """
+        hess, sing, _ = self._hessian(params)
+        return hess, sing
+
+    def _hessian(self, params):
+        """
+        Return the Hessian, see `hessian`, and the gradient of the scale
+
+        The gradient of the scale is the derivative of the profiled error
+        variance with respect to the variance parameters. It is the total
+        derivative if the fixed effects in `params` are their GLS estimates.
         """
         if type(params) is not MixedLMParams:
             params = MixedLMParams.from_packed(
@@ -2049,12 +2249,14 @@ class MixedLM(base.LikelihoodModel):
         cov_re = params.cov_re
         sing = False
 
+        re_good = None
         if self.k_re > 0:
             try:
                 cov_re_inv = np.linalg.inv(cov_re)
             except np.linalg.LinAlgError:
                 cov_re_inv = np.linalg.pinv(cov_re)
                 sing = True
+            re_good = self._re_degenerate(cov_re)
         else:
             cov_re_inv = np.empty((0, 0))
 
@@ -2079,16 +2281,12 @@ class MixedLM(base.LikelihoodModel):
         for group_ix, _group in enumerate(self.group_labels):
 
             vc_var = self._expand_vcomp(vcomp, group_ix)
-            vc_vari = np.zeros_like(vc_var)
-            ii = np.flatnonzero(vc_var >= 1e-10)
-            if len(ii) > 0:
-                vc_vari[ii] = 1 / vc_var[ii]
-            if len(ii) < len(vc_var):
+            if len(vc_var) > 0 and vc_var.min() < 1e-10:
                 sing = True
 
             exog = self.exog_li[group_ix]
-            ex_r, ex2_r = self._aex_r[group_ix], self._aex_r2[group_ix]
-            solver = _smw_solver(1.0, ex_r, ex2_r, cov_re_inv, vc_vari)
+            ex_r = self._aex_r[group_ix]
+            solver, _ = self._group_solver(group_ix, cov_re_inv, re_good, vc_var)
 
             # The residuals
             resid = self.endog_li[group_ix]
@@ -2192,7 +2390,34 @@ class MixedLM(base.LikelihoodModel):
         hess[self.k_fe :, 0 : self.k_fe] = hess_fere
         hess[self.k_fe :, self.k_fe :] = hess_re
 
-        return hess, sing
+        # The profiled scale is rvir / fac and B is minus the derivative of
+        # rvir with respect to the variance parameters
+        scale_grad = -B / fac
+
+        return hess, sing, scale_grad
+
+    def _cov_vparams(self, pcov, vparams, scale, scale_grad):
+        """
+        Return the covariance of the variance parameters in their own units
+
+        `pcov` is the inverse of the negative profile Hessian, in which the
+        variance parameters `vparams` are divided by `scale`. The returned
+        covariance is that of `scale * vparams`, the lower triangle of
+        `cov_re` followed by `vcomp`, by the delta method. It includes the
+        uncertainty of `scale`, which needs only the second derivative of the
+        log-likelihood in `scale` and `scale_grad`.
+        """
+        fac = self.n_totobs
+        if self.reml:
+            fac -= self.k_fe
+        cov_vv = pcov[self.k_fe :, self.k_fe :]
+        # Given the variance parameters, the inverse information of scale is
+        # 2 * scale**2 / fac; the profiled scale depends on them through
+        # scale_grad.
+        cov_vs = cov_vv @ scale_grad
+        var_s = 2 * scale**2 / fac + scale_grad @ cov_vs
+        cross = scale * np.outer(cov_vs, vparams)
+        return scale**2 * cov_vv + cross + cross.T + var_s * np.outer(vparams, vparams)
 
     def get_scale(self, fe_params, cov_re, vcomp):
         """
@@ -2213,12 +2438,20 @@ class MixedLM(base.LikelihoodModel):
         scale : float
             The estimated error variance.
 
+        Notes
+        -----
+        If the random effects covariance matrix is singular or a variance
+        component is zero, then directions with a variance below 1e-10 are
+        dropped from the covariance of the observations, which is the limit as
+        these variances go to zero.
+
         """
         try:
             cov_re_inv = np.linalg.inv(cov_re)
         except np.linalg.LinAlgError:
             cov_re_inv = np.linalg.pinv(cov_re)
             warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=2)
+        re_good = self._re_degenerate(cov_re)
 
         qf = 0.0
         for group_ix, _group in enumerate(self.group_labels):
@@ -2226,9 +2459,8 @@ class MixedLM(base.LikelihoodModel):
             vc_var = self._expand_vcomp(vcomp, group_ix)
 
             exog = self.exog_li[group_ix]
-            ex_r, ex2_r = self._aex_r[group_ix], self._aex_r2[group_ix]
 
-            solver = _smw_solver(1.0, ex_r, ex2_r, cov_re_inv, 1 / vc_var)
+            solver, _ = self._group_solver(group_ix, cov_re_inv, re_good, vc_var)
 
             # The residuals
             resid = self.endog_li[group_ix]
@@ -2268,18 +2500,23 @@ class MixedLM(base.LikelihoodModel):
             Starting values for the profile log-likelihood.  If not a
             `MixedLMParams` instance, this should be an array
             containing the packed parameters for the profile
-            log-likelihood, including the fixed effects
-            parameters.
+            log-likelihood, with or without the fixed effects
+            parameters in front, and with the random effects covariance
+            and the variance components packed as determined by
+            `use_sqrt` of the model.  The fixed effects parameters are
+            not used, they are profiled out.
         reml : bool, optional
             If true, fit according to the REML likelihood, else
             fit the standard likelihood using ML.
         niter_sa : int, optional
             Currently this argument is ignored and has no effect
-            on the results.
+            on the results.  A value greater than 0 gives a
+            ValueWarning.
         do_cg : bool, optional
             If False, the optimization is skipped and a results
             object at the given (or default) starting values is
-            returned.
+            returned. The attribute ``converged`` of the results is
+            False in this case.
         fe_pen : Penalty object, optional
             A penalty on the fixed effects
         cov_pen : CovariancePenalty object, optional
@@ -2294,12 +2531,21 @@ class MixedLM(base.LikelihoodModel):
             methods do not respect this constraint (bfgs and lbfgs both
             work).
         full_output : bool, optional
-            If true, attach iteration history to results
-        method : str or list[str], optional
+            If true, the attribute `hist` of the results is a list that
+            holds the return values of the last optimization
+            (`mle_retvals`), with the iteration history (``"allvecs"``)
+            for the optimizers that provide it.  Otherwise `hist` is
+            None.
+        method : str or list of str, optional
             Optimization method.  Can be a scipy.optimize method name,
-            or a list of such names to be tried in sequence.
+            or a list of such names to be tried in sequence.  The
+            default is ``["bfgs", "lbfgs", "cg"]``.  "newton" and "ncg"
+            are not available.
         **fit_kwargs
-            Additional keyword arguments passed to fit.
+            Additional keyword arguments passed to the optimizer:
+            "gtol", "maxiter", "eps", "maxcor", "ftol", "tol", "disp" and
+            "maxls".  Other keyword arguments are ignored with a
+            FutureWarning.
 
         Returns
         -------
@@ -2409,12 +2655,16 @@ class MixedLM(base.LikelihoodModel):
             if hist is not None:
                 hist.append(rslt.mle_retvals)
 
-        converged = rslt.mle_retvals["converged"]
-        if not converged:
-            gn = self.score(rslt.params)
-            gn = np.sqrt(np.sum(gn**2))
-            msg = f"Gradient optimization failed, |grad| = {gn:f}"
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+            converged = rslt.mle_retvals["converged"]
+            if not converged:
+                gn = self.score(rslt.params)
+                gn = np.sqrt(np.sum(gn**2))
+                msg = f"Gradient optimization failed, |grad| = {gn:f}"
+                warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+        else:
+            # No optimization, use the starting values as the estimates
+            params = params.get_packed(use_sqrt=self.use_sqrt, has_fe=False)
+            converged = False
 
         # Convert to the final parameterization (i.e., undo the square
         # root transform of the covariance matrix, and the profiling
@@ -2440,7 +2690,7 @@ class MixedLM(base.LikelihoodModel):
         # Hessian with respect to the random effects covariance matrix
         # (not its square root).  It is used for obtaining standard
         # errors, not for optimization.
-        hess, sing = self.hessian(params)
+        hess, sing, scale_grad = self._hessian(params)
         if sing:
             warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=2)
 
@@ -2465,6 +2715,9 @@ class MixedLM(base.LikelihoodModel):
         # Prepare a results class instance
         params_packed = params.get_packed(use_sqrt=False, has_fe=True)
         results = MixedLMResults(self, params_packed, pcov / scale)
+        results._cov_vparams = self._cov_vparams(
+            pcov, params_packed[self.k_fe :], scale, scale_grad
+        )
         results.params_object = params
         results.fe_params = fe_params
         results.cov_re = cov_re
@@ -2492,8 +2745,11 @@ class MixedLM(base.LikelihoodModel):
         Parameters
         ----------
         params : array_like
-            A parameter vector defining a mixed linear model.  See
-            `_mixedlm_distribution` for more information.
+            A parameter vector defining a mixed linear model, as `params`
+            of the results: the fixed effects parameters, the lower
+            triangle of the random effects covariance matrix and the
+            variance components, in that order.  The random effects and
+            variance components parameters are divided by `scale`.
         scale : scalar
             The unexplained variance
         exog : None or array_like
@@ -2617,7 +2873,14 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
     Parameters
     ----------
-    See statsmodels.LikelihoodModelResults
+    model : MixedLM
+        The fitted model.
+    params : ndarray
+        The packed parameter vector of the profile parameterization, see
+        `params` below.
+    cov_params : ndarray
+        The covariance matrix of `params` divided by `scale`, which is
+        stored as `normalized_cov_params`.
 
     Attributes
     ----------
@@ -2643,7 +2906,9 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         matrix and variance components.  The first `k_re * (k_re + 1) / 2`
         parameters are the standard errors for the lower triangle of
         `cov_re`, the remaining elements are the standard errors for
-        the variance components.
+        the variance components.  They are in the units of `cov_re` and
+        `vcomp`, not of the variance parameters in `params`, and include
+        the uncertainty of `scale`.
 
     See Also
     --------
@@ -2705,15 +2970,41 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         The first `k_re x (k_re + 1) / 2` elements of the returned array
         are the standard errors of the lower triangle of `cov_re`.
         The remaining elements are the standard errors of the variance
-        components.
+        components. They are in the units of `cov_re` and `vcomp`, unlike
+        the variance parameters in `params`, and include the uncertainty
+        of `scale`.
 
         Note that the sampling distribution of variance parameters is
         strongly skewed unless the sample size is large, so these
         standard errors may not give meaningful confidence intervals
         or p-values if used in the usual way.
+
+        .. versionchanged:: 0.16.0
+
+           The standard errors were off by about a factor of the square
+           root of `scale` and did not include the uncertainty of `scale`.
         """
-        p = self.model.exog.shape[1]
-        return np.sqrt(self.scale * np.diag(self.cov_params())[p:])
+        cov_vparams = getattr(self, "_cov_vparams", None)
+        if cov_vparams is None:
+            cov_vparams = self._cov_vparams = self._cov_vparams_from_model()
+        return np.sqrt(np.diag(cov_vparams))
+
+    def _cov_vparams_from_model(self):
+        """
+        Return the covariance of the variance parameters for old results
+
+        Results pickled by statsmodels 0.15.0 or earlier do not have it. It is
+        computed as in fit, from the Hessian at the estimates, which needs the
+        model's exog. After remove_data it is not available and is NaN.
+        """
+        model = self.model
+        k_fe = model.k_fe
+        k_vparams = len(self.params) - k_fe
+        if model.exog is None:
+            return np.full((k_vparams, k_vparams), np.nan)
+        _, _, scale_grad = model._hessian(self.params_object)
+        pcov = self.normalized_cov_params * self.scale
+        return model._cov_vparams(pcov, self.params[k_fe:], self.scale, scale_grad)
 
     def _expand_re_names(self, group_ix):
         names = list(self.model.data.exog_re_names)
@@ -2732,7 +3023,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
         Returns
         -------
-        random_effects : dict
+        random_effects : dict of Series
             A dictionary mapping the distinct `group` values to the
             conditional means of the random effects for the group
             given the data.
@@ -2782,7 +3073,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
         Returns
         -------
-        random_effects_cov : dict
+        random_effects_cov : dict of DataFrame
             A dictionary mapping the distinct values of the `group`
             variable to the conditional covariance matrix of the
             random effects given the data.
@@ -2827,14 +3118,18 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
     # parameters.
     def t_test(self, r_matrix, use_t=None):
         """
-        Compute a t-test for a each linear hypothesis of the form Rb = q
+        Compute a t-test for each linear hypothesis of the form Rb = q
 
         Parameters
         ----------
-        r_matrix : ndarray
-            If an array is given, a p x k 2d array or length k 1d
-            array specifying the linear restrictions. It is assumed
-            that the linear combination is equal to zero.
+        r_matrix : array_like, str or list of str
+            A restriction matrix with one column per fixed effect, tested
+            against zero, or linear restrictions on named fixed effects given
+            as a comma-separated string or a list of strings. A
+            one-dimensional array is a single restriction.
+
+            .. versionchanged:: 0.16.0
+               Accept string expressions for fixed-effect restrictions.
         use_t : bool, optional
             If use_t is None, then the default of the model is used.
             If use_t is True, then the p-values are based on the t
@@ -2849,15 +3144,46 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             The available results have the same elements as the parameter table
             in `summary()`.
 
+        Raises
+        ------
+        TypeError
+            If an element of a list or tuple of restrictions that contains a
+            string is not a string.
+        ValueError
+            If `r_matrix` is empty, has more than two dimensions, or does not
+            have one column per fixed effect.
+
         """
+        q_matrix = None
+        if isinstance(r_matrix, str):
+            r_matrix = [r_matrix]
+        if isinstance(r_matrix, (list, tuple)) and any(
+            isinstance(r, str) for r in r_matrix
+        ):
+            restrictions = [
+                string_like(r, f"r_matrix[{i}]", lower=False)
+                for i, r in enumerate(r_matrix)
+            ]
+            if not all(r.strip() for r in restrictions):
+                raise ValueError("r_matrix must not contain an empty restriction")
+            constraints = FormulaManager().get_linear_constraints(
+                ", ".join(restrictions), self.model.exog_names
+            )
+            r_matrix = constraints.constraint_matrix
+            q_matrix = constraints.constraint_values
+        else:
+            r_matrix = np.atleast_2d(array_like(r_matrix, "r_matrix", maxdim=2))
+            if r_matrix.size == 0:
+                raise ValueError("r_matrix must not be empty")
+
         if r_matrix.shape[1] != self.k_fe:
             raise ValueError(f"r_matrix for t-test should have {self.k_fe:d} columns")
 
         d = self.k_re2 + self.k_vc
         z0 = np.zeros((r_matrix.shape[0], d))
         r_matrix = np.concatenate((r_matrix, z0), axis=1)
-        tst_rslt = super().t_test(r_matrix, use_t=use_t)
-        return tst_rslt
+        constraints = r_matrix if q_matrix is None else (r_matrix, q_matrix)
+        return super().t_test(constraints, use_t=use_t)
 
     def summary(self, yname=None, xname_fe=None, xname_re=None, title=None, alpha=0.05):
         """
@@ -2866,11 +3192,13 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         Parameters
         ----------
         yname : str, optional
-            Default is `y`
-        xname_fe : list[str], optional
+            The name of the dependent variable. Default is the name of
+            `endog` of the model.
+        xname_fe : list of str, optional
             Fixed effects covariate names
-        xname_re : list[str], optional
-            Random effects covariate names
+        xname_re : list of str, optional
+            The names of the variance parameters, the random effects
+            covariance parameters followed by the variance components.
         title : str, optional
             Title for the top table. If not None, then this replaces
             the default title
@@ -2962,14 +3290,14 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         for i in range(self.k_re):
             for j in range(i + 1):
                 sdf[jj, 0] = self.cov_re[i, j]
-                sdf[jj, 1] = np.sqrt(self.scale) * self.bse[jj]
                 jj += 1
 
         # Variance components
         for i in range(self.k_vc):
             sdf[jj, 0] = self.vcomp[i]
-            sdf[jj, 1] = np.sqrt(self.scale) * self.bse[jj]
             jj += 1
+
+        sdf[self.k_fe :, 1] = self.bse_re
 
         sdf = pd.DataFrame(index=param_names, data=sdf)
         sdf.columns = [
@@ -2989,6 +3317,11 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
     @cache_readonly
     def llf(self):
+        """
+        Log-likelihood at the estimates
+
+        The restricted log-likelihood if the model was fit by REML.
+        """
         return self.model.loglike(self.params_object, profile_fe=False)
 
     @cache_readonly
@@ -3033,8 +3366,8 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             parameter for which to construct a profile likelihood.  If
             `vtype` is 'vc' then `re_ix` is the name of the variance
             parameter to be profiled.
-        vtype : {'re', 'vc'}
-            Either 're' or 'vc', depending on whether the profile
+        vtype : {"re", "vc"}
+            Either "re" or "vc", depending on whether the profile
             analysis is for a random effect or a variance component.
         num_low : int, optional
             The number of points at which to calculate the likelihood
@@ -3055,8 +3388,11 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         -------
         ndarray
             An array with two columns.  The first column contains the
-            values to which the parameter of interest is constrained.  The
-            second column contains the corresponding likelihood values.
+            values to which the parameter of interest is constrained, in
+            the units of `cov_re` and `vcomp`.  The parameter is
+            constrained relative to the scale, so these are the grid
+            values times the scale of each constrained fit.  The second
+            column contains the corresponding likelihood values.
 
         Notes
         -----
@@ -3166,7 +3502,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
 class MixedLMResultsWrapper(base.LikelihoodResultsWrapper):
     _attrs = {
-        "bse_re": ("generic_columns", "exog_re_names_full"),
+        "bse_re": ("generic_columns", "variance_param_names"),
         "fe_params": ("generic_columns", "xnames"),
         "bse_fe": ("generic_columns", "xnames"),
         "cov_re": ("generic_columns_2d", "exog_re_names"),
@@ -3190,8 +3526,6 @@ def _handle_missing(data, groups, formula, re_formula, vc_formula):
     if vc_formula is not None:
         forms.extend(vc_formula.values())
 
-    skiptoks = {"(", ")", "*", ":", "+", "-", "**", "/"}
-
     for fml in forms:
         # Unicode conversion is for Py2 compatability
         def _line_reader(_fml):
@@ -3204,14 +3538,13 @@ def _handle_missing(data, groups, formula, re_formula, vc_formula):
 
         lr = _line_reader(fml)
         g = tokenize.generate_tokens(lr)
+        # The tokens that are not variables are removed below
         for tok in g:
-            if tok not in skiptoks:
-                tokens.add(tok.string)
+            tokens.add(tok.string)
     tokens = sorted(tokens & set(data.columns))
 
     data = data[tokens]
-    ii = pd.notna(data).all(axis=1)
-    if type(groups) is not str:
-        ii &= pd.notna(groups)
+    # groups is an array
+    ii = pd.notna(data).all(axis=1) & pd.notna(groups)
 
     return data.loc[ii, :], groups[np.asarray(ii)]

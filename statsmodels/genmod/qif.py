@@ -244,11 +244,7 @@ class QIF(base.Model):
         cmat = np.zeros((d, d))
 
         fastvar = self.family.variance is varfuncs.constant
-        fastlink = isinstance(
-            self.family.link,
-            # TODO: Remove links.identity after deprecation final
-            (links.Identity, links.identity)
-        )
+        fastlink = isinstance(self.family.link, links.Identity)
 
         for ix in self.groups_ix:
             sd = np.sqrt(va[ix])
@@ -555,8 +551,7 @@ class QIFResults(base.LikelihoodModelResults):
         from statsmodels.iolib.summary import Summary
         smry = Summary()
         smry.add_table_2cols(self, gleft=top_left, gright=top_right,
-                             yname=yname, xname=xname,
-                             title=title)
+                             yname=yname, title=title)
         smry.add_table_params(self, yname=yname, xname=xname,
                               alpha=alpha, use_t=False)
 

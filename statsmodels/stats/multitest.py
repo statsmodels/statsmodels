@@ -6,7 +6,6 @@ Author: Josef Perktold
 License: BSD-3
 
 """
-from statsmodels.compat.scipy import SP_LT_112
 
 from typing import NamedTuple
 
@@ -29,6 +28,7 @@ from statsmodels.tools.validation import (
     array_like,
     bool_like,
     float_like,
+    int_like,
     string_like,
 )
 
@@ -83,12 +83,6 @@ _alias_list = [
 ]
 
 
-if SP_LT_112:
-    # lfdr does not work with scipy < 1.12 because it uses isotonic_regression
-    del multitest_methods_names["lfdr"]
-    _alias_list.remove(["lfdr", "lfdr_sl"])
-
-
 multitest_alias = {}
 for _alias_sub_list in _alias_list:
     _formal_name = _alias_sub_list[0]
@@ -107,7 +101,8 @@ def multipletests(
     pvals : array_like, 1-d
         uncorrected p-values.   Must be 1-dimensional.
     alpha : float, optional
-        FWER, family-wise error rate, e.g., 0.1
+        FWER, family-wise error rate, e.g., 0.1. Must be in the range (0, 1),
+        in contrast to ``fdrcorrection`` which also accepts 1.
     method : str, optional
         Method used for testing and adjustment of pvalues. Can be either the
         full name or initial letters. Available methods are:
@@ -150,9 +145,28 @@ def multipletests(
     alphacBonf : float
         corrected alpha for Bonferroni method
 
+    Raises
+    ------
+    ValueError
+        If ``alpha`` is not in the range (0, 1), if any of the p-values is
+        not in the range [0, 1], if ``pvals`` is not 1-dimensional, or if
+        ``method`` is not one of the methods or aliases listed above.
+    TypeError
+        If ``method`` is not a string, ``alpha`` is not a float, or
+        ``is_sorted`` or ``returnsorted`` is not a bool.
+
     Notes
     -----
     There may be API changes for this function in the future.
+
+    NaN p-values are not rejected as input, but their treatment is not
+    defined. A NaN p-value is counted as a test and sorted last, its corrected
+    p-value is NaN and it is not rejected. For the methods ``bonferroni``,
+    ``sidak``, ``holm``, ``holm-sidak`` and ``lfdr``, the other p-values are
+    corrected as if the NaN was a p-value of 1. For all other methods the
+    corrected p-values of all p-values are NaN and ``reject`` is not
+    meaningful. Remove NaN p-values before the call to correct for the number
+    of valid tests only.
 
     Except for 'fdr_twostage', the p-value correction is independent of the
     alpha specified as argument. In these cases the corrected p-values
@@ -180,10 +194,31 @@ def multipletests(
 
     Method='hommel' is very slow for large arrays, since it requires the
     evaluation of n partitions, where n is the number of p-values.
+
+    .. versionchanged:: 0.16.0
+
+       The arguments are validated. ``pvals`` must be 1-dimensional (a 2-d
+       array gave wrong results or an unrelated error), an unknown ``method``
+       raises a ``ValueError`` that lists the options, and a ``method`` that is
+       not a string raises a ``TypeError``. ``is_sorted`` and ``returnsorted``
+       that are not bool, for example a string, warn with a ``FutureWarning``.
     """
     import gc
 
-    pvals = np.asarray(pvals)
+    pvals = array_like(pvals, "pvals", dtype=np.double, ndim=1)
+    method = string_like(method, "method", options=tuple(multitest_alias))
+    is_sorted = bool_like(is_sorted, "is_sorted")
+    returnsorted = bool_like(returnsorted, "returnsorted")
+    if pvals.size and (pvals.min() < 0 or pvals.max() > 1):
+        # out-of-range p-values silently produced out-of-range adjusted
+        # p-values (e.g. a negative one from the Bonferroni product)
+        raise ValueError(
+            "p-values must be in the range [0, 1]; got "
+            f"[{pvals.min()}, {pvals.max()}]"
+        )
+    alpha = float_like(alpha, "alpha")
+    if not 0 < alpha < 1:
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     alphaf = alpha  # Notation ?
 
     if not is_sorted:
@@ -192,7 +227,7 @@ def multipletests(
 
     ntests = len(pvals)
     if ntests > 0:
-        alphacSidak = 1 - np.power((1.0 - alphaf), 1.0 / ntests)
+        alphacSidak = -np.expm1(np.log1p(-alphaf) / ntests)
         alphacBonf = alphaf / float(ntests)
     else:
         # Nothing to correct. Skip the division by zero above and let the
@@ -209,7 +244,7 @@ def multipletests(
         pvals_corrected = -np.expm1(ntests * np.log1p(-pvals))
 
     elif method.lower() in ["hs", "holm-sidak"]:
-        alphacSidak_all = 1 - np.power((1.0 - alphaf), 1.0 / np.arange(ntests, 0, -1))
+        alphacSidak_all = -np.expm1(np.log1p(-alphaf) / np.arange(ntests, 0, -1))
         notreject = pvals > alphacSidak_all
         del alphacSidak_all
 
@@ -295,7 +330,12 @@ def multipletests(
         #        reject = ~notreject
 
         ii = np.arange(1, ntests + 1)
-        q = (ntests + 1.0 - ii) / ii * pvals / (1.0 - pvals)
+        # A valid p-value of 1 gives a ratio of +inf, which is the correct
+        # limit of the GBS formula and is clipped to 1 below. Suppress only
+        # that expected divide-by-zero, leaving other floating point errors
+        # visible to callers.
+        with np.errstate(divide="ignore"):
+            q = (ntests + 1.0 - ii) / ii * pvals / (1.0 - pvals)
         pvals_corrected_raw = np.maximum.accumulate(q)  # up requirementd
 
         pvals_corrected = np.minimum.accumulate(pvals_corrected_raw[::-1])[::-1]
@@ -334,7 +374,10 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
     pvals : array_like, 1d
         Set of p-values of the individual tests.
     alpha : float, optional
-        Family-wise error rate. Defaults to ``0.05``.
+        Family-wise error rate. Defaults to ``0.05``. Must be in the range
+        (0, 1]. The value 1, which rejects all hypotheses, is allowed because
+        ``fdrcorrection_twostage`` uses it for the later stages, in contrast to
+        ``multipletests`` which requires ``alpha < 1``.
     method : {'i', 'indep', 'p', 'poscorr', 'n', 'negcorr'}, optional
         Which method to use for FDR correction.
         ``{'i', 'indep', 'p', 'poscorr'}`` all refer to ``fdr_bh``
@@ -399,6 +442,11 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
     """
     pvals = np.asarray(pvals)
     assert pvals.ndim == 1, "pvals must be 1-dimensional, that is of shape (n,)"
+    # alpha == 1 is allowed here: fdrcorrection_twostage legitimately calls
+    # this with a capped stage-2 alpha of 1 (reject every p-value <= 1)
+    alpha = float_like(alpha, "alpha")
+    if not 0 < alpha <= 1:
+        raise ValueError(f"alpha must be in the range (0, 1], got {alpha}")
 
     if not is_sorted:
         pvals_sortind = np.argsort(pvals)
@@ -546,13 +594,7 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     >>> pvals = np.random.rand(30)
     >>> lfdr = local_fdr_correction(pvals).lfdr
     """
-    try:
-        from scipy.optimize import isotonic_regression
-    except ImportError as imp_err:
-        raise ImportError(
-            "SciPy 1.12 or greater is required to provide the function "
-            "isotonic_regression in order to use local FDR."
-        ) from imp_err
+    from scipy.optimize import isotonic_regression
 
     pvals = array_like(pvals, "pvals", maxdim=1, ndim=1, dtype=float)
     null_proportion = float_like(null_proportion, "null_proportion")
@@ -621,7 +663,7 @@ def fdrcorrection_twostage(
     pvals : array_like
         set of p-values of the individual tests.
     alpha : float, optional
-        error rate
+        error rate, must be in the range (0, 1)
     method : {'bky', 'bh'}, optional
         see Notes for details
 
@@ -657,7 +699,15 @@ def fdrcorrection_twostage(
     m0 : int
         ntest - rej, estimated number of true (not rejected) hypotheses
     alpha_stages : list of floats
-        A list of alphas that have been used at each stage
+        A list of alphas that have been used at each stage. The alphas of the
+        second and later stages are capped at 1, which rejects all hypotheses.
+
+    Raises
+    ------
+    ValueError
+        If ``alpha`` is not in the range (0, 1).
+    TypeError
+        If the removed keyword ``iter`` is not None.
 
     Notes
     -----
@@ -695,6 +745,9 @@ def fdrcorrection_twostage(
         pvals = np.take(pvals, pvals_sortind)
 
     method = string_like(method, "method", options=("bky", "bh"), lower=False)
+    alpha = float_like(alpha, "alpha")
+    if not 0 < alpha < 1:
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     ntests = len(pvals)
     if method == "bky":
         fact = 1.0 + alpha
@@ -719,7 +772,10 @@ def fdrcorrection_twostage(
         # while True:
         for it in range(maxiter):
             ntests0 = 1.0 * ntests - ri_old
-            alpha_star = alpha_prime * ntests / ntests0
+            # cap at 1 so the internal fdrcorrection call stays within its
+            # validated range; alpha_star >= 1 rejects every p-value <= 1,
+            # which is identical behavior
+            alpha_star = min(alpha_prime * ntests / ntests0, 1.0)
             alpha_stages.append(alpha_star)
             # print ntests0, alpha_star
             rej, pvalscorr = fdrcorrection(
@@ -801,6 +857,15 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
 
     from statsmodels.genmod.generalized_linear_model import GLM, families
     from statsmodels.regression.linear_model import OLS
+
+    deg = int_like(deg, "deg", optional=False)
+    if deg < 1:
+        # a non-positive degree used to build an empty Vandermonde matrix
+        # and leak a bare numpy error from the density fit
+        raise ValueError(f"deg must be a positive integer, got {deg}")
+    nbins = int_like(nbins, "nbins", optional=False)
+    if nbins < 2:
+        raise ValueError(f"nbins must be a positive integer >= 2, got {nbins}")
 
     # Bins for Poisson modeling of the marginal Z-score density
     minz = min(zscores)

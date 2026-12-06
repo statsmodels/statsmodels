@@ -129,6 +129,127 @@ def test_effectsize_2proportions_clip_default_zero_kwds():
     assert_allclose(var_eff, var_eff2, rtol=1e-13)
 
 
+@pytest.mark.parametrize("statistic", ["odds-ratio", "risk-ratio", "diff", "arcsin"])
+def test_effectsize_2proportions_zero_correction_per_study(statistic):
+    # GH#10290: the zero-cell continuity correction must be applied per study
+    # (gated by the per-study zero mask), so a study with no zero cell is
+    # unaffected by ``zero_correction`` and by whether *other* studies in the
+    # batch have a zero cell. On main the numerator correction was added to
+    # every study unconditionally, which changed the effect size/variance of
+    # non-zero-cell studies.
+    # study 0 has a zero cell (count2=0); study 1 has none.
+    count1, nobs1 = np.array([3.0, 9.0]), np.array([72.0, 45.0])
+    count2, nobs2 = np.array([0.0, 1.0]), np.array([68.0, 15.0])
+
+    eff_cc, var_cc = effectsize_2proportions(
+        count1, nobs1, count2, nobs2, statistic=statistic, zero_correction=0.5
+    )
+    # the non-zero-cell study must match its uncorrected single-study value
+    eff_ref, var_ref = effectsize_2proportions(
+        count1[1:], nobs1[1:], count2[1:], nobs2[1:], statistic=statistic
+    )
+    assert_allclose(eff_cc[1], eff_ref[0])
+    assert_allclose(var_cc[1], var_ref[0])
+
+
+@pytest.mark.parametrize("statistic", ["odds-ratio", "risk-ratio", "diff", "arcsin"])
+def test_effectsize_2proportions_zero_cell_study_value(statistic):
+    # study 0 has a zero cell: the correction 0.5 is added to all four cells of
+    # its table, i.e. to both counts and 1 to both sample sizes, study 1 has no
+    # zero cell
+    count1, nobs1 = np.array([3.0, 9.0]), np.array([72.0, 45.0])
+    count2, nobs2 = np.array([0.0, 1.0]), np.array([68.0, 15.0])
+    eff, var_eff = effectsize_2proportions(
+        count1, nobs1, count2, nobs2, statistic=statistic, zero_correction=0.5
+    )
+    eff_ref, var_ref = effectsize_2proportions(
+        count1[:1] + 0.5,
+        nobs1[:1] + 1,
+        count2[:1] + 0.5,
+        nobs2[:1] + 1,
+        statistic=statistic,
+    )
+    assert_allclose(eff[0], eff_ref[0])
+    assert_allclose(var_eff[0], var_ref[0])
+
+
+@pytest.mark.parametrize("statistic", ["odds-ratio", "risk-ratio", "diff", "arcsin"])
+@pytest.mark.parametrize("nobs1, nobs2", [(20, 60), (60, 20), (40, 40)])
+def test_effectsize_2proportions_tac_double_zero_study(statistic, nobs1, nobs2):
+    # treatment arm continuity correction, Sweeting et al 2004: the constants
+    # are proportional to the size of the sample and add up to one, so that a
+    # study without events in both samples has p1 == p2 and no effect, also for
+    # samples of different size
+    eff, _ = effectsize_2proportions(
+        np.array([0]),
+        np.array([nobs1]),
+        np.array([0]),
+        np.array([nobs2]),
+        statistic=statistic,
+        zero_correction="tac",
+    )
+    assert_allclose(eff, 0, atol=1e-12)
+
+
+def test_effectsize_2proportions_tac_closed_form():
+    # 0/20 vs 3/60: the constants 20 / 80 and 60 / 80 are added to both cells of
+    # the first and the second sample
+    p1 = 0.25 / 20.5
+    p2 = 3.75 / 61.5
+    eff, var_eff = effectsize_2proportions(
+        np.array([0]),
+        np.array([20]),
+        np.array([3]),
+        np.array([60]),
+        statistic="risk-ratio",
+        zero_correction="tac",
+    )
+    assert_allclose(eff, np.log(p1 / p2), rtol=1e-12)
+    assert_allclose(var_eff, (1 - p1) / p1 / 20.5 + (1 - p2) / p2 / 61.5, rtol=1e-12)
+
+
+@pytest.mark.parametrize("zero_correction", [0.5, "tac", "clip"])
+@pytest.mark.parametrize("convert", [list, tuple])
+def test_effectsize_2proportions_list_input(zero_correction, convert):
+    # lists and tuples give the same results as arrays, the zero cell mask was
+    # skipped for lists and zero_correction="tac" raised
+    args = ([0, 3, 5], [20, 40, 30], [1, 2, 0], [60, 40, 25])
+    res = effectsize_2proportions(
+        *(convert(a) for a in args),
+        statistic="risk-ratio",
+        zero_correction=zero_correction,
+    )
+    res_array = effectsize_2proportions(
+        *(np.array(a) for a in args),
+        statistic="risk-ratio",
+        zero_correction=zero_correction,
+    )
+    assert_allclose(res, res_array)
+    assert np.all(np.isfinite(res[0]))
+
+
+@pytest.mark.parametrize("zero_correction", [0.5, "tac", "clip"])
+def test_effectsize_2proportions_pandas_input(zero_correction):
+    # pandas input is not converted, the results are Series with the same index
+    index = ["a", "b", "c"]
+    args = ([0, 3, 5], [20, 40, 30], [1, 2, 0], [60, 40, 25])
+    eff, var_eff = effectsize_2proportions(
+        *(pd.Series(a, index=index) for a in args),
+        statistic="risk-ratio",
+        zero_correction=zero_correction,
+    )
+    eff_array, var_array = effectsize_2proportions(
+        *(np.array(a) for a in args),
+        statistic="risk-ratio",
+        zero_correction=zero_correction,
+    )
+    assert isinstance(eff, pd.Series)
+    assert isinstance(var_eff, pd.Series)
+    assert list(eff.index) == index
+    assert_allclose(eff.to_numpy(), eff_array)
+    assert_allclose(var_eff.to_numpy(), var_array)
+
+
 class TestEffSmdMeta:
 
     @classmethod
@@ -520,3 +641,252 @@ def test_conf_int_samples():
     ci_custom = res.conf_int_samples(alpha=0.2, ci_func=lambda alpha, **kw: sentinel)
     assert ci_custom is sentinel
     assert res.ci_sample_distr == "ci_func"
+
+
+def test_combine_effects_invalid_inputs_raises():
+    # negative variances previously produced negative inverse-variance
+    # weights and a "mean effect" far outside the range of the effects
+    eff = np.array([0.1, 0.2, -0.3])
+    with pytest.raises(ValueError, match="variance estimates must be non-negative"):
+        combine_effects(eff, np.array([0.02, -0.01, 0.03]))
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        combine_effects(eff, np.array([0.02, 0.01, 0.03]), alpha=1.5)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        combine_effects(eff, np.array([0.02, 0.01, 0.03]), alpha=-0.1)
+
+    # sanity check: valid inputs unchanged
+    res = combine_effects(eff, np.array([0.02, 0.01, 0.03]))
+    assert np.isfinite(res.mean_effect_fe)
+
+
+@pytest.mark.parametrize("method_re", ["dl", "chi2"])
+def test_combine_effects_dl_tau2_truncated(method_re):
+    # GH#10520 regression test: the DerSimonian-Laird one-step tau^2 estimate
+    # was not truncated at zero. With these (nearly homogeneous) studies the
+    # raw estimate is (q - df) / c = -0.0561, which gave
+    # mean_effect_re = 0.4000, outside the range of the effects
+    # [0.28, 0.32], and a negative var_eff_w_re / NaN sd for other inputs.
+    # The published DL estimator and R metafor truncate tau^2 at 0, as does
+    # the Paule-Mandel path in this module (_fit_tau_iter_mm).
+    eff = np.array([0.30, 0.32, 0.28, 0.31])
+    var = np.array([0.04, 0.09, 0.05, 0.06])
+
+    res = combine_effects(eff, var, method_re=method_re)
+    assert res.tau2 == 0
+    # with tau2 = 0 the random effects results coincide with fixed effects
+    assert_allclose(res.mean_effect_re, res.mean_effect_fe, rtol=1e-13)
+    assert_allclose(res.sd_eff_w_re, res.sd_eff_w_fe, rtol=1e-13)
+    assert_allclose(res.weights_rel_re, res.weights_rel_fe, rtol=1e-13)
+    # the combined estimate is a weighted mean of the study effects
+    assert eff.min() <= res.mean_effect_re <= eff.max()
+    assert np.isfinite(res.sd_eff_w_re)
+    assert np.isfinite(res.sd_eff_w_re_hksj)
+
+    # the one-step method-of-moment estimate truncates as well, also with
+    # uniform weights, for which the raw estimate was -0.0597
+    assert _fit_tau_mm(eff, var, 1 / var) == 0
+    assert _fit_tau_mm(eff, var, np.ones(len(eff)) / len(eff)) == 0
+    tau2_iter, converged = _fit_tau_iter_mm(eff, var)
+    assert tau2_iter == 0
+    assert converged
+
+
+@pytest.mark.parametrize("method_re", ["dl", "chi2"])
+@pytest.mark.parametrize("case", ["ex_trunc", "ex_het6"])
+def test_combine_effects_dl_metafor(method_re, case):
+    # R metafor 5.2.1, see results_meta for the R calls. ex_trunc is the data
+    # of GH#10520 with truncated tau2, I2 = 0 and H2 = 1 in metafor.
+    # ex_het6 has a positive tau2 as a check that those results do not change.
+    res_dl = getattr(results_meta, f"{case}_dl")
+    res_dls = getattr(results_meta, f"{case}_dl_hksj")
+    res_fe = getattr(results_meta, f"{case}_fe")
+    if case == "ex_trunc":
+        eff = np.array([0.30, 0.32, 0.28, 0.31])
+        var = np.array([0.04, 0.09, 0.05, 0.06])
+    else:
+        eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+        var = np.array([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+
+    res = combine_effects(eff, var, method_re=method_re)
+    assert_allclose(res.tau2, res_dl.tau2, rtol=1e-12, atol=1e-15)
+    assert_allclose(res.mean_effect_re, res_dl.b, rtol=1e-13)
+    assert_allclose(res.sd_eff_w_re, res_dl.se, rtol=1e-12)
+    ci = res.conf_int(use_t=False)  # fe, re, fe_wls, re_wls
+    assert_allclose(ci[1], [res_dl.ci_lb, res_dl.ci_ub], rtol=1e-12)
+    assert_allclose(res.mean_effect_fe, res_fe.b, rtol=1e-13)
+    assert_allclose(res.sd_eff_w_fe, res_fe.se, rtol=1e-12)
+    assert_allclose(ci[0], [res_fe.ci_lb, res_fe.ci_ub], rtol=1e-12)
+
+    # metafor uses the t distribution with the HKSJ adjustment
+    assert_allclose(np.sqrt(res.var_hksj_re), res_dls.se, rtol=1e-12)
+    ci = res.conf_int(use_t=True)
+    # the quantile of the t distribution of some SciPy versions differs from R
+    # by about 2e-9 (relative)
+    assert_allclose(ci[3], [res_dls.ci_lb, res_dls.ci_ub], rtol=1e-7)
+
+    assert_allclose(res.q, res_dl.QE, rtol=1e-12)
+    assert_allclose(res.test_homogeneity().pvalue, res_dl.QEp, rtol=1e-10)
+    # I2 is in percent in metafor
+    assert_allclose(res.i2, res_dl.I2 / 100, rtol=1e-12, atol=1e-15)
+    assert_allclose(res.h2, res_dl.H2, rtol=1e-12)
+
+
+@pytest.mark.parametrize("method_re", ["dl", "chi2", "pm", "iterated"])
+def test_combine_effects_h2_i2_floor(method_re):
+    # GH#10520: h2 = q / (k - 1) is below 1 and i2 = 1 - 1 / h2 is negative if
+    # q < k - 1. They are floored at 1 and 0, the values for tau2 = 0.
+    eff = np.array([0.30, 0.32, 0.28, 0.31])
+    var = np.array([0.04, 0.09, 0.05, 0.06])
+    res = combine_effects(eff, var, method_re=method_re)
+    assert res.q < len(eff) - 1
+    assert res.h2 == 1
+    assert res.i2 == 0
+    assert res.tau2 == 0
+
+    # q == 0, all effects identical: i2 was -inf with a divide by zero warning.
+    # q is exactly zero in floating point for these values.
+    eff0 = np.full(3, 0.5)
+    var0 = np.array([0.25, 0.5, 1.0])
+    res0 = combine_effects(eff0, var0, method_re=method_re)
+    assert res0.q == 0
+    assert res0.h2 == 1
+    assert res0.i2 == 0
+    assert res0.tau2 == 0
+    assert_allclose(res0.mean_effect_re, 0.5, rtol=1e-14)
+
+    # q > k - 1 is not changed
+    eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+    var = np.array([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+    res = combine_effects(eff, var, method_re=method_re)
+    assert res.q > len(eff) - 1
+    assert_allclose(res.h2, res.q / (len(eff) - 1), rtol=1e-14)
+    assert_allclose(res.i2, 1 - (len(eff) - 1) / res.q, rtol=1e-14)
+
+
+@pytest.mark.parametrize("dist", [0.9, 1.0, 1.1])
+def test_combine_effects_dl_q_df_boundary(dist):
+    # Two studies with effects 0 and dist and variance 0.5 each have
+    # q = dist**2 and df = 1. The DL weights are constant and c = 2, so that
+    # tau2 = (q - df) / c if q > df. tau2 and i2 are zero at the boundary
+    # q == df and below.
+    eff = np.array([0.0, dist])
+    var = np.array([0.5, 0.5])
+    q = dist**2
+    tau2 = max(0, (q - 1) / 2)
+    h2 = max(1, q)
+
+    for method_re in ["dl", "chi2"]:
+        res = combine_effects(eff, var, method_re=method_re)
+        assert_allclose(res.q, q, rtol=1e-14)
+        assert_allclose(res.tau2, tau2, rtol=1e-12, atol=0)
+        assert_allclose(res.h2, h2, rtol=1e-14)
+        assert_allclose(res.i2, 1 - 1 / h2, rtol=1e-12, atol=0)
+        # equal weights, the mean is the average of the effects
+        assert_allclose(res.mean_effect_re, dist / 2, rtol=1e-14)
+        assert_allclose(res.sd_eff_w_re, np.sqrt((0.5 + tau2) / 2), rtol=1e-12)
+        if dist <= 1:
+            assert res.tau2 == 0
+            assert res.i2 == 0
+
+    # uniform and inverse variance weights coincide here
+    for weights in [np.ones(2), 1 / var, np.ones(2) / 2]:
+        tau2_mm = _fit_tau_mm(eff, var, weights)
+        assert_allclose(tau2_mm, tau2, rtol=1e-12, atol=0)
+        if dist <= 1:
+            assert tau2_mm == 0
+
+
+@pytest.mark.parametrize("convert", [list, tuple])
+def test_combine_effects_list_input(convert):
+    # lists and tuples are array_like, they failed with a TypeError
+    eff = [0.30, 0.32, 0.28, 0.31]
+    var = [0.04, 0.09, 0.05, 0.06]
+    res_arr = combine_effects(np.array(eff), np.array(var), method_re="dl")
+    res = combine_effects(effect=convert(eff), variance=convert(var), method_re="dl")
+    assert_allclose(res.mean_effect_re, res_arr.mean_effect_re, rtol=1e-14)
+    assert_allclose(res.sd_eff_w_re, res_arr.sd_eff_w_re, rtol=1e-14)
+    assert_allclose(res.q, res_arr.q, rtol=1e-14)
+    assert_allclose(res.summary_array()[0], res_arr.summary_array()[0], rtol=1e-14)
+
+    with pytest.raises(ValueError, match="variance estimates must be non-negative"):
+        combine_effects(convert(eff), convert([0.04, -0.09, 0.05, 0.06]))
+
+
+def test_combine_effects_series_input():
+    # pandas input is used as it is
+    eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+    var = np.array([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+    names = list("abcdef")
+    res_arr = combine_effects(eff, var, method_re="dl")
+    res = combine_effects(
+        pd.Series(eff, index=names), pd.Series(var, index=names), method_re="dl"
+    )
+    assert isinstance(res.eff, pd.Series)
+    assert_allclose(res.tau2, res_arr.tau2, rtol=1e-14)
+    assert_allclose(res.mean_effect_re, res_arr.mean_effect_re, rtol=1e-14)
+    assert_allclose(res.sd_eff_w_re, res_arr.sd_eff_w_re, rtol=1e-14)
+
+
+def test_effectsize_2proportions_invalid_counts_raises():
+    # counts outside [0, nobs] previously produced proportions outside
+    # [0, 1] (e.g. a risk "difference" larger than 1) without an error
+    with pytest.raises(ValueError, match="counts must be between 0"):
+        effectsize_2proportions(25, 20, 5, 30)
+    with pytest.raises(ValueError, match="counts must be between 0"):
+        effectsize_2proportions(-5, 20, 5, 30)
+    with pytest.raises(ValueError, match="counts must be between 0"):
+        effectsize_2proportions(10, 20, 35, 30)
+    with pytest.raises(ValueError, match="counts must be between 0"):
+        effectsize_2proportions(10, 20, -1, 30)
+
+    # boundary values remain valid
+    eff, var_eff = effectsize_2proportions(0, 20, 20, 30)
+    assert np.isfinite(eff).all()
+    eff, var_eff = effectsize_2proportions(20, 20, 30, 30)
+    assert np.isfinite(eff).all()
+
+
+@pytest.mark.parametrize("offset", [0.0, 2.0**40])
+def test_combine_effects_cochran_q_with_large_common_offset(offset):
+    # With unit variances, eff = offset + (-2, 0, 2) gives Q = 8
+    # and DerSimonian-Laird tau^2 = (8 - 2) / (3 - 1) = 3.
+    eff = np.array([-2.0, 0.0, 2.0]) + offset
+    res = combine_effects(eff, np.ones(3), method_re="dl")
+    assert_allclose(res.q, 8.0, rtol=1e-12, atol=0)
+    assert_allclose(res.tau2, 3.0, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("offset", [0.0, 2.0**52, -(2.0**52)])
+@pytest.mark.parametrize(("variance", "expected_q"), [([1, 1], 0.5), ([1, 3], 0.25)])
+def test_combine_effects_cochran_q_resolves_sub_ulp_weighted_mean(
+    offset, variance, expected_q
+):
+    # With two effects, Q = (eff[1] - eff[0])**2 / (var[0] + var[1]).
+    # The mean at a large common offset may not itself be representable.
+    eff = np.array([offset, offset + 1])
+    res = combine_effects(eff, np.array(variance), method_re="dl")
+    assert_allclose(res.q, expected_q, rtol=1e-15, atol=0)
+    assert_equal(res.tau2, 0)
+
+
+def test_combine_effects_cochran_q_low_weight_outlier():
+    # The first effect is far from the others but has negligible weight.
+    # Q was rounded from the pairwise identity sum(w_i w_j (x_i-x_j)^2)
+    # over i < j, divided by sum(w), using the exact binary64 input values.
+    effect = np.array([1e4, 0.3, 1.1, 2.7, 1.9])
+    variance = np.array([1e12, 1, 2, 1, 3])
+    res = combine_effects(effect, variance, method_re="dl")
+    assert_allclose(res.q, 3.0118646763551213, rtol=1e-14, atol=0)
+
+
+def test_combine_effects_cochran_q_codata():
+    # CODATA 2022 (p. 54): three measurements of the inverse fine-structure
+    # constant, with the reported standard uncertainties squared.
+    # https://physics.nist.gov/cuu/pdf/JPCRD2022CODATA.pdf#page=54
+    # References are from exact rational arithmetic on the binary64 inputs,
+    # using Q = sum_{i < j} w_i w_j (eff_i - eff_j)^2 / sum_i w_i.
+    effect = np.array([137.035999046, 137.035999206, 137.035999166])
+    variance = np.array([729e-18, 121e-18, 225e-18])
+    res = combine_effects(effect, variance, method_re="dl")
+    assert_allclose(res.q, 31.0199400789365, rtol=1e-12, atol=0)
+    assert_allclose(res.tau2, 3.77203880675326e-15, rtol=1e-12, atol=0)

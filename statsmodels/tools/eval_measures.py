@@ -126,7 +126,8 @@ def rmspe(y, y_hat, axis=0, zeros=np.nan):
     error = y - y_hat
     loc = y != 0
     loc = loc.ravel()
-    percentage_error = np.full_like(error, zeros)
+    # an integer error would truncate the percentage errors and cannot hold nan
+    percentage_error = np.full_like(error, zeros, dtype=np.result_type(error, 1.0))
     percentage_error.flat[loc] = error.flat[loc] / y.flat[loc]
     mspe = np.nanmean(percentage_error ** 2, axis=axis) * 100
     return np.sqrt(mspe)
@@ -353,8 +354,10 @@ def iqr(x1, x2, axis=0):
        One of the inputs into the IQR calculation.
     x2 : array_like
        The other input into the IQR calculation.
-    axis : int, optional
-       axis along which the summary statistic is calculated
+    axis : int or None, optional
+       Axis along which the summary statistic is calculated. If None, the
+       differences are flattened and the interquartile range of all of them
+       is returned.
 
     Returns
     -------
@@ -364,16 +367,35 @@ def iqr(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they must broadcast.
+    The quartiles are those of the broadcast difference ``x1 - x2``.
+
+    The result is the difference between the order statistics at the 0-based
+    positions ``round((n - 1) * 0.75)`` and ``round((n - 1) * 0.25)`` of the
+    ``n`` sorted errors ``x1 - x2``, where the rounding of a tie is to the
+    even integer. There is no interpolation. This equals the difference
+    between the quartiles of R's ``IQR(type = 7)`` and of ``numpy.percentile``
+    with the default method if ``n = 1 (mod 4)``, where both positions are
+    integers. For other ``n``, for example 6 or 10, the results generally
+    differ.
+
+    .. versionchanged:: 0.16.0
+
+       Inputs that are broadcast, an ``x1`` of length 1 or a scalar ``x1``,
+       and ``axis=None`` with ``x1`` and ``x2`` of different shapes, now use
+       the broadcast difference. They used to return 0 (length 1), or raise
+       an error (scalar, and different shapes with ``axis=None``).
+       Singleton dimensions that are not reduced are preserved.
 
     """
     x1 = array_like(x1, "x1", dtype=None, mindim=None)
     x2 = array_like(x2, "x2", dtype=None, mindim=None)
+    xdiff = x1 - x2
     if axis is None:
-        x1 = x1.ravel()
-        x2 = x2.ravel()
+        xdiff = xdiff.ravel()
         axis = 0
-    xdiff = np.sort(x1 - x2, axis=axis)
-    nobs = x1.shape[axis]
+    xdiff = np.sort(xdiff, axis=axis)
+    # the number of errors, x1 alone can be smaller if the inputs broadcast
+    nobs = xdiff.shape[axis]
     if nobs == 0:
         # no observations to take quantiles of
         return _nan_reduction_result(xdiff, axis)
@@ -381,7 +403,7 @@ def iqr(x1, x2, axis=0):
     sl = [slice(None)] * xdiff.ndim
     sl[axis] = idx
     iqr = np.diff(xdiff[tuple(sl)], axis=axis)
-    iqr = np.squeeze(iqr)  # drop reduced dimension
+    iqr = np.squeeze(iqr, axis=axis)  # drop the reduced dimension only
     return iqr
 
 
@@ -395,7 +417,7 @@ def aic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or array_like of float
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -404,7 +426,7 @@ def aic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    aic : float
+    aic : float, ndarray or Series
         information criterion
 
     References
@@ -421,7 +443,7 @@ def aicc(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or array_like of float
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -430,13 +452,20 @@ def aicc(llf, nobs, df_modelwc):
 
     Returns
     -------
-    aicc : float
+    aicc : float, ndarray or Series
         information criterion
 
     Notes
     -----
     Returns +inf if the effective degrees of freedom, defined as
-    ``nobs - df_modelwc - 1.0``, is <= 0.
+    ``nobs - df_modelwc - 1.0``, is <= 0, with the type and shape of `llf`.
+
+    .. versionchanged:: 0.16.0
+
+       An ndarray or Series `llf` gives an ndarray or Series of +inf when
+       the effective degrees of freedom are <= 0. A float +inf was
+       returned. A nan `llf` gives nan, as when the degrees of freedom are
+       positive.
 
     References
     ----------
@@ -447,7 +476,8 @@ def aicc(llf, nobs, df_modelwc):
     if dof_eff > 0:
         return -2.0 * llf + 2.0 * df_modelwc * nobs / dof_eff
     else:
-        return np.inf
+        # the correction is +inf; adding it keeps the type and shape of llf
+        return -2.0 * llf + np.inf
 
 
 def bic(llf, nobs, df_modelwc):
@@ -456,7 +486,7 @@ def bic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or array_like of float
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -465,7 +495,7 @@ def bic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    bic : float
+    bic : float, ndarray or Series
         information criterion
 
     References
@@ -482,7 +512,7 @@ def hqic(llf, nobs, df_modelwc):
 
     Parameters
     ----------
-    llf : float or array_like of float
+    llf : float, ndarray or Series
         value of the loglikelihood
     nobs : int
         number of observations
@@ -491,7 +521,7 @@ def hqic(llf, nobs, df_modelwc):
 
     Returns
     -------
-    hqic : float
+    hqic : float, ndarray or Series
         information criterion
 
     References
@@ -511,7 +541,7 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -524,7 +554,7 @@ def aic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    aic : float
+    aic : float, ndarray or Series
         information criterion
 
     Notes
@@ -566,7 +596,7 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -579,7 +609,7 @@ def aicc_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    aicc : float
+    aicc : float, ndarray or Series
         information criterion
 
     Notes
@@ -604,7 +634,7 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -617,7 +647,7 @@ def bic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    bic : float
+    bic : float, ndarray or Series
         information criterion
 
     Notes
@@ -642,7 +672,7 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Parameters
     ----------
-    sigma2 : float
+    sigma2 : float, ndarray or Series
         estimate of the residual variance or determinant of Sigma_hat in the
         multivariate case. If islog is true, then it is assumed that sigma
         is already log-ed, for example logdetSigma.
@@ -655,7 +685,7 @@ def hqic_sigma(sigma2, nobs, df_modelwc, islog=False):
 
     Returns
     -------
-    hqic : float
+    hqic : float, ndarray or Series
         information criterion
 
     Notes

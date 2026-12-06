@@ -1,0 +1,7 @@
+- :func:`~statsmodels.stats.diagnostic.compare_cox` now computes the auxiliary
+  regressions using the ``wexog`` data rather than ``exog`` for WLS, GLS and
+  GLSAR results. This is because the test statistic itself uses the whitened
+  ``ssr``. In the case of WLS, GLS and GLSAR, the output values change, while
+  OLS results stay the same. Comparing two differently whitened models, e.g.,
+  OLS and WLS, WLS models with different weights, etc., now results in a
+  ``ValueError`` where a number would have been returned before. :pr:`11350`
