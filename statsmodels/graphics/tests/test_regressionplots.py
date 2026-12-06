@@ -149,6 +149,33 @@ class TestPlotFormula(TestPlotPandas):
 
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
+    def test_one_column_exog_partial_regression(self, close_figures):
+        # With a single regressor and no constant nothing is partialled out:
+        # the panel is the response against the regressor, with the least
+        # squares line through the origin
+        from statsmodels.formula.api import ols
+
+        res = ols("y~var1-1", data=self.data).fit()
+        x = self.data["var1"].to_numpy()
+        y = self.data["y"].to_numpy()
+        slope = (x @ y) / (x @ x)
+        fig = plot_regress_exog(res, "var1")
+        ax = fig.axes[2]
+        assert_allclose(ax.lines[0].get_xydata(), np.column_stack([x, y]))
+        line = ax.lines[1].get_xydata()
+        assert_allclose(line[:, 1], slope * line[:, 0], rtol=1e-8)
+
+        # the same through plot_partregress
+        result = plot_partregress(
+            y, x, np.empty((len(x), 0)), obs_labels=False, result_object=True
+        )
+        ax = result.fig.axes[0]
+        assert_allclose(ax.lines[0].get_xydata(), np.column_stack([x, y]))
+        line = ax.lines[1].get_xydata()
+        assert_allclose(line[:, 1], slope * line[:, 0], rtol=1e-8)
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
     def test_one_column_exog(self, close_figures):
         from statsmodels.formula.api import ols
 
