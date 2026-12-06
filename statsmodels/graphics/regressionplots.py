@@ -30,7 +30,7 @@ from statsmodels.regression.linear_model import GLS, OLS, WLS
 from statsmodels.sandbox.regression.predstd import wls_prediction_std
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import bool_like
+from statsmodels.tools.validation import array_like, bool_like
 
 from ._regressionplots_doc import (
     _plot_added_variable_doc,
@@ -974,6 +974,8 @@ def abline_plot(
 
     .. plot:: plots/graphics_regression_abline.py
     """
+    horiz = array_like(horiz, "horiz", ndim=1, optional=True)
+    vert = array_like(vert, "vert", ndim=1, optional=True)
     if ax is not None:  # get axis limits first thing, do not change these
         x = ax.get_xlim()
     else:
@@ -1030,10 +1032,12 @@ def abline_plot(
     line.id_xlim_callback = ax.callbacks.connect("xlim_changed", line.update_datalim)
     line.id_ylim_callback = ax.callbacks.connect("ylim_changed", line.update_datalim)
 
-    if horiz:
-        ax.hline(horiz)
-    if vert:
-        ax.vline(vert)
+    if horiz is not None:
+        for value in horiz:
+            ax.axhline(value)
+    if vert is not None:
+        for value in vert:
+            ax.axvline(value)
     return fig
 
 
