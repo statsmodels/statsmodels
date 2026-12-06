@@ -631,6 +631,21 @@ def test_fboxplot_rainbowplot_invalid_method_raises(close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("wfactor, expected", [(4.0, []), (3.6, [47, 48])])
+def test_fboxplot_outliers_index(close_figures, wfactor, expected):
+    # The indices of the outliers can select them, also when there are none:
+    # the El Nino curves have no outlier for a wfactor of 4
+    fig, ax = plt.subplots()
+    _, _, _, ix_outliers = fboxplot(data, wfactor=wfactor, ax=ax)
+    assert ix_outliers.dtype.kind == "i"
+    assert_equal(ix_outliers, expected)
+    assert data[ix_outliers].shape == (len(expected), data.shape[1])
+    # the median line, then one line for each outlier
+    assert len(ax.lines) == 1 + len(expected)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_fboxplot_rainbowplot(close_figures):
     # Test fboxplot and rainbowplot together, is much faster.
     def harmfunc(t, rs):

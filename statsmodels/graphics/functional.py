@@ -818,7 +818,8 @@ def fboxplot(
         else:
             ix_nonout.append(ii)
 
-    ix_outliers = np.asarray(ix_outliers)
+    # an integer array also when it is empty, so that it can index the data
+    ix_outliers = np.asarray(ix_outliers, dtype=np.intp)
 
     # Plot envelope of all non-outlying data
     lower_nonout = data[ix_nonout, :].min(axis=0)
