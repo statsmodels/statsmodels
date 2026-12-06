@@ -78,6 +78,120 @@ def test_durbin_watson():
     assert_almost_equal(durbin_watson(X.T, axis=0), np.array([st_R, st_R]), 14)
 
 
+def _durbin_watson_integer_oracle(resids, axis=0):
+    """Compute Durbin-Watson using Python arbitrary-precision integers."""
+    values = np.moveaxis(np.asarray(resids), axis, -1)
+    output_shape = values.shape[:-1]
+    rows = values.reshape((int(np.prod(output_shape)), values.shape[-1]))
+    result = np.empty(rows.shape[0], dtype=float)
+    for index, row in enumerate(rows):
+        row = [int(value) for value in row]
+        numerator = sum(
+            (row[position] - row[position - 1]) ** 2
+            for position in range(1, len(row))
+        )
+        denominator = sum(value**2 for value in row)
+        result[index] = numerator / denominator if denominator else np.nan
+    result = result.reshape(output_shape)
+    return result[()]
+
+
+@pytest.mark.parametrize(
+    "dtype, values",
+    [
+        (np.int8, [-128, 127, -128, 0, 127]),
+        (np.int16, [-32768, 32767, -32768, 0]),
+        (np.int32, [50000, -50000]),
+        (np.int64, [2**62, -(2**62), 1]),
+        (np.uint8, [0, 255, 0, 128]),
+        (np.uint16, [0, 256, 1]),
+        (np.uint32, [0, 70000, 1]),
+        (np.uint64, [0, 2**64 - 1, 0, 2**64 - 2]),
+    ],
+)
+def test_durbin_watson_integer_dtypes(dtype, values):
+    resids = np.array(values, dtype=dtype)
+    original = resids.copy()
+
+    actual = durbin_watson(resids)
+    expected = _durbin_watson_integer_oracle(resids)
+
+    assert_allclose(actual, expected, rtol=1e-15, atol=0)
+    assert_equal(resids, original)
+    assert actual.dtype == np.float64
+
+
+@pytest.mark.parametrize(
+    "shape, axis",
+    [
+        ((6,), 0),
+        ((6,), -1),
+        ((3, 6), 0),
+        ((3, 6), 1),
+        ((3, 6), -1),
+        ((2, 3, 6), 0),
+        ((2, 3, 6), 1),
+        ((2, 3, 6), -1),
+    ],
+)
+def test_durbin_watson_integer_axes(shape, axis):
+    # np.arange defaults to int32 on Pyodide, where assigning 2**62 would
+    # overflow.  Create the large-integer array as int64 from the start.
+    resids = (np.arange(int(np.prod(shape)), dtype=np.int64).reshape(shape) % 5) - 2
+    resids = resids * 50000
+    resids.flat[0] = 2**62
+    resids.flat[-1] = -(2**62)
+    original = resids.copy()
+
+    actual = durbin_watson(resids, axis=axis)
+    expected = _durbin_watson_integer_oracle(resids, axis=axis)
+
+    assert_allclose(actual, expected, rtol=1e-15, atol=0)
+    assert_equal(resids, original)
+    assert actual.dtype == np.float64
+
+
+@pytest.mark.parametrize(
+    "dtype", [np.float32, np.float64, np.complex64, np.complex128, np.longdouble]
+)
+@pytest.mark.parametrize("axis", [0, 1, -1])
+def test_durbin_watson_noninteger_control(dtype, axis):
+    resids = np.array(
+        [[50000, -50000, 2], [3, 70000, -70000], [-2, 4, 9]], dtype=dtype
+    )
+    if np.issubdtype(dtype, np.complexfloating):
+        resids += 1j * np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9]], dtype=dtype)
+    original = resids.copy()
+    expected = np.sum(np.diff(resids, 1, axis=axis) ** 2, axis=axis) / np.sum(
+        resids**2, axis=axis
+    )
+
+    actual = durbin_watson(resids, axis=axis)
+
+    assert_equal(actual, expected)
+    assert actual.dtype == expected.dtype
+    assert_equal(resids, original)
+
+
+@pytest.mark.parametrize(
+    "resids, axis, expected",
+    [
+        (np.array([], dtype=np.int64), 0, np.nan),
+        (np.array([0, 0, 0], dtype=np.int32), 0, np.nan),
+        (np.array([7], dtype=np.int8), 0, 0.0),
+        (np.array([7, 7, 7], dtype=np.int64), -1, 0.0),
+        (np.zeros((2, 3), dtype=np.uint64), 0, np.full(3, np.nan)),
+        (np.zeros((2, 3), dtype=np.uint64), -1, np.full(2, np.nan)),
+    ],
+)
+def test_durbin_watson_integer_degenerate(resids, axis, expected):
+    with np.errstate(invalid="ignore"):
+        actual = durbin_watson(resids, axis=axis)
+
+    assert_allclose(actual, expected, rtol=0, atol=0, equal_nan=True)
+    assert np.asarray(actual).dtype == np.float64
+
+
 def test_omni_normtest():
     # tests against R fBasics
     from scipy import stats
