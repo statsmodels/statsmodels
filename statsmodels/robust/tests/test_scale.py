@@ -9,7 +9,7 @@ from numpy.random import standard_normal
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
-from scipy import stats
+from scipy import optimize, stats
 from scipy.stats import norm as Gaussian
 
 import statsmodels.api as sm
@@ -462,6 +462,57 @@ class TestHuber:
         h = scale.Huber(maxiter=100)
         m, s = h(self.X)
         assert_equal(m.shape, (10,))
+
+
+def _huber_proposal2_root(x, c=1.5):
+    # solve the proposal 2 estimating equations directly
+    #   sum(psi((x - mu) / s)) = 0
+    #   sum(psi((x - mu) / s)**2) = (n - 1) * gamma
+    th = 2 * Gaussian.cdf(c) - 1
+    gamma = th + c**2 * (1 - th) - 2 * c * Gaussian.pdf(c)
+    nm1 = len(x) - 1
+
+    def equations(p):
+        z = np.clip((x - p[0]) / p[1], -c, c)
+        return [z.sum(), (z**2).sum() - nm1 * gamma]
+
+    return optimize.root(equations, [np.median(x), mad(x)], tol=1e-13).x
+
+
+class TestHuberConvergence:
+    # GH 550, these needed more than the old default maxiter=30
+
+    yy2 = np.array([150.4, 28.8, 46.6, 40.2, 46.5])
+
+    def test_issue_example(self):
+        mu, s = scale.Huber()(self.yy2)
+        # reference values from _huber_proposal2_root(yy2)
+        assert_allclose(mu, 50.428558776112176, rtol=1e-6)
+        assert_allclose(s, 26.40949006963247, rtol=1e-6)
+
+    def test_contaminated_sample(self):
+        rng = np.random.default_rng(1234)
+        x = rng.standard_normal(40)
+        x[:10] += 10
+        mu, s = scale.Huber()(x)
+        assert_allclose([mu, s], _huber_proposal2_root(x), rtol=1e-6)
+
+    def test_maxiter_still_raises(self):
+        with pytest.raises(ValueError, match="failed to converge in 30"):
+            scale.Huber(maxiter=30)(self.yy2)
+
+    def test_scalar_initscale(self):
+        h = scale.Huber()
+        res = h(self.yy2, initscale=44)
+        assert_allclose(res, h(self.yy2, initscale=np.array(44.0)))
+        assert_allclose(res, h(self.yy2), rtol=1e-6)
+
+    def test_scalar_mu(self):
+        h = scale.Huber()
+        mu, s = h(self.yy2, mu=45)
+        _, s_a = h(self.yy2, mu=np.array(45.0))
+        assert_equal(mu, 45)
+        assert_allclose(s, s_a)
 
 
 class TestHuberAxes:

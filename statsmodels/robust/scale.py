@@ -255,7 +255,9 @@ class Huber:
     tol : float, optional
         Tolerance for convergence.  Default value is 1e-08.
     maxiter : int, optional
-        Maximum number of iterations.  Default value is 30.
+        Maximum number of iterations.  Default value is 1000. The joint
+        iteration converges linearly and can need a few hundred iterations
+        when a large share of the observations is clipped.
     norm : statsmodels.robust.norms.RobustNorm, optional
         A robust norm used in M estimator of location. If None,
         the location estimator defaults to a one-step
@@ -277,7 +279,7 @@ class Huber:
     (array(3.2054980819923693), array(0.67365260010478967))
     """
 
-    def __init__(self, c=1.5, tol=1.0e-08, maxiter=30, norm=None):
+    def __init__(self, c=1.5, tol=1.0e-08, maxiter=1000, norm=None):
         self.c = c
         self.maxiter = maxiter
         self.tol = tol
@@ -329,12 +331,13 @@ class Huber:
             est_mu = True
         else:
             n = a.shape[axis]
+            mu = np.asarray(mu)
             est_mu = False
 
         if initscale is None:
             scale = mad(a, axis=axis)
         else:
-            scale = initscale
+            scale = np.asarray(initscale)
         scale = tools.unsqueeze(scale, axis, a.shape)
         mu = tools.unsqueeze(mu, axis, a.shape)
         return self._estimate_both(a, scale, mu, axis, est_mu, n)
