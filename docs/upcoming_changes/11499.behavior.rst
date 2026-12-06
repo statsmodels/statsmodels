@@ -1,0 +1,5 @@
+- ``proportion_confint`` with ``method="binom_test"`` no longer returns
+  endpoints outside the acceptance region of the two-sided binomial test.
+  For small counts the upper limit is slightly smaller than before, for
+  example ``proportion_confint(1, 1000)`` changes from 0.0058718 to
+  0.0057545. :issue:`11492`, :pr:`11499`
