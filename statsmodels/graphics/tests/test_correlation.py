@@ -57,3 +57,29 @@ def test_plot_corr_grid_names_left_column(close_figures, nplots, ncols):
         assert ylabels == (names[::-1] if col == 0 else [])
         xlabels = [t.get_text() for t in ax.get_xticklabels()]
         assert xlabels == (names if row == nrows - 1 else [])
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "nplots, ncols", [(5, None), (7, 3), (8, 3), (5, 4), (2, 3)]
+)
+def test_plot_corr_grid_names_bottom_panels(close_figures, nplots, ncols):
+    # The names of the variables are on the horizontal axis of every panel
+    # that has no panel below it, also if the last row is not full
+    names = ["a", "b", "c", "d"]
+    rng = np.random.default_rng(1)
+    corrs = [np.corrcoef(rng.standard_normal((50, 4)).T) for _ in range(nplots)]
+    fig = plot_corr_grid(corrs, ncols=ncols, xnames=names)
+
+    panels = fig.axes[:-1]
+    assert len(panels) == nplots
+    positions = [
+        (ax.get_subplotspec().rowspan.start, ax.get_subplotspec().colspan.start)
+        for ax in panels
+    ]
+    fig.canvas.draw()
+    for ax, (row, col) in zip(panels, positions, strict=True):
+        has_panel_below = (row + 1, col) in positions
+        xlabels = [t.get_text() for t in ax.get_xticklabels()]
+        assert xlabels == ([] if has_panel_below else names)
