@@ -136,6 +136,17 @@ class DescrStatsW:
             raise ValueError("at least one weight must be positive")
         self.ddof = ddof
 
+        # Remember pandas labels, if any, so methods returning pandas objects
+        # can use them instead of generic ones; see gh-771.
+        import pandas as pd
+
+        self._data_name = None
+        self._data_columns = None
+        if isinstance(data, pd.DataFrame):
+            self._data_columns = list(data.columns)
+        elif isinstance(data, pd.Series):
+            self._data_name = data.name
+
     @cache_readonly
     def sum_weights(self):
         """Sum of weights"""
@@ -284,6 +295,11 @@ class DescrStatsW:
             If `return_pandas` = False, returns an ndarray containing the
             same values as the Series/DataFrame.
 
+            If `data` was given as a pandas object, its labels are kept:
+            a named Series yields a Series with the same name, and a
+            DataFrame yields a DataFrame with the same column labels.
+            Otherwise generic labels are used.
+
         Notes
         -----
         To compute the quantiles, first, the weights are summed over
@@ -318,14 +334,17 @@ class DescrStatsW:
         if self.data.ndim == 1:
             rslt = self._quantile(self.data, probs)
             if return_pandas:
-                rslt = pd.Series(rslt, index=probs)
+                rslt = pd.Series(rslt, index=probs, name=self._data_name)
         else:
             rslt = []
             for vec in self.data.T:
                 rslt.append(self._quantile(vec, probs))
             rslt = np.column_stack(rslt)
             if return_pandas:
-                columns = [f"col{j + 1:d}" for j in range(rslt.shape[1])]
+                if self._data_columns is not None:
+                    columns = self._data_columns
+                else:
+                    columns = [f"col{j + 1:d}" for j in range(rslt.shape[1])]
                 rslt = pd.DataFrame(data=rslt, columns=columns, index=probs)
 
         if return_pandas:
