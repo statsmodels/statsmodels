@@ -725,7 +725,7 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
 
     Parameters
     ----------
-    data : dict, Series, ndarray, or DataFrame
+    data : dict, Series, DataFrame, or array_like
         The contingency table that contains the data.
         Each category should contain a non-negative number
         with a tuple as index.  It expects that all the combination
@@ -733,10 +733,12 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
         automatically consider the missing values as 0.  The order
         of the keys will be the same as the one of insertion.
         If a dict of a Series (or any other dict like object)
-        is used, it will take the keys as labels.  If a
-        ndarray is provided, it will generate a simple
-        numerical labels.
-    index : list, optional
+        is used, it will take the keys as labels.  If an
+        array_like (for example a list or an ndarray) is provided,
+        it will generate a simple numerical labels.  If a DataFrame is
+        provided, the rows are observations and the tiles count the
+        rows for each combination of the values of the columns in `index`.
+    index : list of int or list of str, optional
         Gives the preferred order for the category ordering. If not specified
         will default to the given order.  It does not support named indexes
         for hierarchical Series.  If a DataFrame is provided, it expects
@@ -747,21 +749,22 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
     horizontal : bool, optional
         The starting direction of the split (by default along
         the horizontal axis)
-    gap : float or sequence[float], optional
+    gap : float or sequence of float, optional
         The list of gaps to be applied on each subdivision.
         If the length of the given array is less of the number
         of subcategories (or if it's a single number) it will extend
         it with exponentially decreasing gaps
     properties : callable or dict, optional
         A function that for each tile in the mosaic takes the key
-        of the tile and returns the dictionary of properties
+        of the tile (a tuple of str) and returns the dictionary of properties
         of the generated Rectangle, like color, hatch or similar.
         A default properties set will be provided for the keys whose
         color has not been defined, and will use color variation to help
         visually separate the various categories. It should return None
         to indicate that it should use the default property for the tile.
-        A dictionary of the properties for each key can be passed instead,
-        and it will be internally converted to the correct function
+        A dictionary of the properties for each key (a tuple of str) can be
+        passed instead, and it will be internally converted to the correct
+        function
     labelizer : callable, optional
         A function that generates the text to display at the center of
         each tile based on the key of that tile
@@ -769,25 +772,29 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
         The title of the axis
     statistic : bool, optional
         If true will use a crude statistical model to give colors to the plot.
-        If the tile has a constraint that is more than 2 standard deviation
-        from the expected value under independence hypothesis, it will
-        go from green to red (for positive deviations, blue otherwise) and
-        will acquire an hatching when crosses the 3 sigma.
+        The deviation of the count of each tile from the count expected under
+        the hypothesis of independence of the categories is measured in
+        standard deviations of a binomial count. The color of the tile goes
+        from green (no deviation) to red (for positive deviations, blue
+        otherwise) as the size of the deviation grows, and the tile acquires
+        a hatching ("x" for positive and "o" for negative deviations) when
+        the deviation is more than 2 standard deviations.
     axes_label : bool, optional
         Show the name of each value of each category
         on the axis (default) or hide them.
-    label_rotation : float or list[float], optional
-        The rotation of the axis label (if present). If a list is given
-        each axis can have a different rotation
+    label_rotation : float or sequence of float, optional
+        The rotation of the axis label (if present). If a sequence is given
+        each axis can have a different rotation, and it must have at
+        least one value for each level of categories.
 
     Returns
     -------
     fig : Figure
         The figure containing the plot.
-    rects : dict
-        A dictionary that has the same keys of the original
-        dataset, that holds a reference to the coordinates of the
-        tile and the Rectangle that represent it.
+    rects : dict of tuple to tuple of float
+        A dictionary whose keys are the keys of the original dataset, as
+        tuples of str, and whose values are the coordinates
+        ``(x, y, width, height)`` of the tile that represents it.
 
     References
     ----------
