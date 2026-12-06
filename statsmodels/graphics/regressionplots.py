@@ -1008,9 +1008,9 @@ def abline_plot(
 
         def remove(self):
             ax = self.axes
-            if self.id_xlim_callback:
+            if self.id_xlim_callback is not None:
                 ax.callbacks.disconnect(self.id_xlim_callback)
-            if self.id_ylim_callback:
+            if self.id_ylim_callback is not None:
                 ax.callbacks.disconnect(self.id_ylim_callback)
             super().remove()
 

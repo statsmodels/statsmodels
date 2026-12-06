@@ -230,6 +230,26 @@ class TestABLinePandas(TestABLine):
         cls.mod = mod
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_abline_remove_first_line(close_figures):
+    # Matplotlib numbers the callbacks of an axes from 0, so the x limit
+    # callback of the first line has the id 0. It must be disconnected when
+    # the line is removed, or changing the limits fails to find the line.
+    fig, ax = plt.subplots()
+    abline_plot(intercept=1.0, slope=2.0, ax=ax)
+    (line,) = ax.lines
+    line.remove()
+    assert len(ax.lines) == 0
+    ax.set_xlim(-1, 4)
+    ax.set_ylim(-5, 5)
+
+    # a line added afterwards still follows the limits
+    abline_plot(intercept=0.0, slope=1.0, ax=ax)
+    ax.set_xlim(-2, 3)
+    assert_allclose(ax.lines[0].get_xydata(), [[-2.0, -2.0], [3.0, 3.0]])
+
+
 class TestAddedVariablePlot:
 
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
