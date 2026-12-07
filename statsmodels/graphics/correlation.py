@@ -113,11 +113,7 @@ def plot_corr(dcorr, xnames=None, ynames=None, title=None, normcolor=False,
 
     ax.tick_params(which="minor", length=0)
     ax.tick_params(direction="out", top=False, right=False)
-    try:
-        ax.grid(True, which="minor", linestyle="-", color="w", lw=1)
-    except AttributeError:
-        # Seems to fail for axes created with AxesGrid.  MPL bug?
-        pass
+    ax.grid(True, which="minor", linestyle="-", color="w", lw=1)
 
     return fig
 
