@@ -720,8 +720,6 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
     ncols = 1 if nrows == len(exog_idx) else 2
     if grid is not None:
         nrows, ncols = grid
-    if ncols > 1:
-        title_kwargs = {"fontdict": {"fontsize": "small"}}
 
     # for indexing purposes
     other_names = np.array(results.model.exog_names)
@@ -735,7 +733,6 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
             pd.Series(exog[:, idx], name=other_names[idx]),
             exog_others,
             ax=ax,
-            title_kwargs=title_kwargs,
             obs_labels=False,
             result_object=False,
         )
