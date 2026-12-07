@@ -27,7 +27,8 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
         of `intervals` are either scalars or sequences of length 2.  A
         scalar indicates the half width of a symmetric interval.  A
         sequence of length 2 contains the left and right half-widths
-        (respectively) of a nonsymmetric interval.  If None, no
+        (respectively) of a nonsymmetric interval.  The elements must
+        be all scalars or all sequences of length 2.  If None, no
         intervals are drawn.
     lines : array_like, optional
         A grouping variable indicating which points/intervals are
@@ -76,15 +77,15 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
         they are drawn vertically.
     show_names : {'both', 'left', 'right'}, optional
         Determines whether labels (names) are shown in the left and/or
-        right margins (top/bottom margins if `horizontal` is True).
-        If `both`, labels are drawn in both margins, if 'left', labels
-        are drawn in the left or top margin.  If `right`, labels are
-        drawn in the right or bottom margin.
+        right margins (bottom/top margins if `horizontal` is False).
+        If 'both', labels are drawn in both margins, if 'left', labels
+        are drawn in the left (bottom) margin.  If 'right', labels are
+        drawn in the right (top) margin.
     fmt_left_name : callable, optional
-        The left/top margin names are passed through this function
+        The left (bottom) margin names are passed through this function
         before drawing on the plot.
     fmt_right_name : callable, optional
-        The right/bottom margin names are passed through this function
+        The right (top) margin names are passed through this function
         before drawing on the plot.
     show_section_titles : bool or None, optional
         If None, section titles are drawn only if there is more than

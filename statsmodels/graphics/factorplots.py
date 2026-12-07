@@ -53,13 +53,15 @@ def interaction_plot(
         Label to use for `x`. Default is 'X'. If `x` is a `pandas.Series` it
         will use the series names.
     ylabel : str, optional
-        Label to use for `response`. Default is 'func of response'. If
-        `response` is a `pandas.Series` it will use the series names.
-    colors : list, optional
+        Name to use for `response` in the label of the y axis, which is
+        '<func> of <name>' with the name of the function `func`. Default
+        is the name of `response` if it is a named `pandas.Series` and
+        'response' otherwise.
+    colors : sequence of color, optional
         If given, must have length == number of levels in trace.
-    markers : list, optional
+    markers : sequence of str, optional
         If given, must have length == number of levels in trace
-    linestyles : list, optional
+    linestyles : sequence of str, optional
         If given, must have length == number of levels in trace.
     legendloc : str or int, optional
         Location passed to the legend command.
