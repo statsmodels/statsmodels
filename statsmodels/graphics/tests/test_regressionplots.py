@@ -504,6 +504,69 @@ def test_added_variable_resids_int_like_focus(focus_exog):
     )
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("kind", ["list", "series", "array"])
+def test_plot_fit_y_true_array_like(close_figures, kind):
+    # y_true is documented as array_like; a list used to fail on indexing
+    rs = np.random.RandomState(98474365)
+    x = rs.uniform(0, 10, size=20)
+    exog = sm.add_constant(x)
+    endog = 1.0 + 2.0 * x + rs.standard_normal(20)
+    true_vals = 1.0 + 2.0 * x
+    res = sm.OLS(endog, exog).fit()
+    if kind == "list":
+        y_true = true_vals.tolist()
+    elif kind == "series":
+        y_true = Series(true_vals, index=[f"obs{i}" for i in range(20)])
+    else:
+        y_true = true_vals
+
+    fig = plot_fit(res, 1, y_true=y_true)
+    ax = fig.axes[0]
+    true_line = [ln for ln in ax.lines if ln.get_label() == "True values"]
+    assert len(true_line) == 1
+    # The true values are drawn in the order of the sorted regressor
+    order = np.argsort(x)
+    assert_allclose(true_line[0].get_xdata(), x[order], rtol=1e-12)
+    assert_allclose(true_line[0].get_ydata(), true_vals[order], rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_fit_y_true_wrong_length(close_figures):
+    rs = np.random.RandomState(98474366)
+    x = rs.uniform(0, 10, size=20)
+    res = sm.OLS(1.0 + x + rs.standard_normal(20), sm.add_constant(x)).fit()
+    with pytest.raises(ValueError, match="y_true"):
+        plot_fit(res, 1, y_true=np.ones(19))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_partregress_exog_others_nested_list(close_figures):
+    # A list that is not a list of column names is array_like data
+    rs = np.random.RandomState(98474367)
+    nobs = 40
+    others = rs.standard_normal((nobs, 2))
+    x = others @ np.array([0.5, -0.25]) + rs.standard_normal(nobs)
+    y = 1.0 + x + others.sum(1) + rs.standard_normal(nobs)
+
+    with pytest.warns(FutureWarning, match="result_object"):
+        fig_arr = plot_partregress(y, x, others, obs_labels=False)
+    with pytest.warns(FutureWarning, match="result_object"):
+        fig_list = plot_partregress(y, x, others.tolist(), obs_labels=False)
+
+    # Frisch-Waugh-Lovell: residuals of y and x on the other regressors
+    proj = others @ np.linalg.lstsq(others, np.column_stack([y, x]), rcond=None)[0]
+    y_resid = y - proj[:, 0]
+    x_resid = x - proj[:, 1]
+    for fig in (fig_arr, fig_list):
+        xy = fig.axes[0].lines[0].get_xydata()
+        assert_allclose(xy[:, 0], x_resid, rtol=1e-8, atol=1e-10)
+        assert_allclose(xy[:, 1], y_resid, rtol=1e-8, atol=1e-10)
+
+
 @pytest.mark.parametrize("focus_exog", [True, np.True_], ids=["True", "np.True_"])
 def test_added_variable_resids_bool_focus(focus_exog):
     # A bool is not a column position: True selected column 1

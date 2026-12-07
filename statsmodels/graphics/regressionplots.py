@@ -30,7 +30,7 @@ from statsmodels.regression.linear_model import GLS, OLS, WLS
 from statsmodels.sandbox.regression.predstd import wls_prediction_std
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.tools import maybe_unwrap_results
-from statsmodels.tools.validation import bool_like
+from statsmodels.tools.validation import array_like, bool_like
 
 from ._regressionplots_doc import (
     _plot_added_variable_doc,
@@ -236,6 +236,7 @@ def plot_fit(results, exog_idx, y_true=None, ax=None, vlines=True, **kwargs):
 
     # maybe add option for wendog, wexog
     y = results.model.endog
+    y_true = array_like(y_true, "y_true", ndim=1, shape=(len(y),), optional=True)
     x1 = results.model.exog[:, exog_idx]
     x1_argsort = np.argsort(x1)
     y = y[x1_argsort]
@@ -535,7 +536,7 @@ def plot_partregress(
     mgr = FormulaManager()
     if isinstance(exog_others, str):
         RHS = mgr.get_matrices(exog_others, data, eval_env=eval_env, pandas=False)
-    elif isinstance(exog_others, list):
+    elif isinstance(exog_others, list) and all(isinstance(e, str) for e in exog_others):
         RHS = "+".join(exog_others)
         RHS = mgr.get_matrices(RHS, data, eval_env=eval_env, pandas=False)
     else:
