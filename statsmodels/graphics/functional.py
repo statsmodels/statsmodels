@@ -264,9 +264,10 @@ def hdrboxplot(
 
     Parameters
     ----------
-    data : sequence of ndarrays or 2-D ndarray
-        The vectors of functions to create a functional boxplot from.  If a
-        sequence of 1-D arrays, these should all be the same size.
+    data : array_like
+        The vectors of functions to create a functional boxplot from, a 2-D
+        array, a DataFrame, or a sequence of 1-D arrays, which should all be
+        the same size.
         The first axis is the function index, the second axis the one along
         which the function is defined.  So ``data[0, :]`` is the first
         functional curve.
@@ -291,19 +292,20 @@ def hdrboxplot(
             - cv_ls: cross validation least squares
 
     xdata : array_like, optional
-        The independent variable for the data. If not given, it is assumed to
-        be an array of integers 0..N-1 with N the length of the vectors in
-        `data`.
+        The independent variable for the data, a 1-D array with one value for
+        each point of the curves. If not given, it is assumed to be an array
+        of integers 0..N-1 with N the length of the vectors in `data`.
     labels : sequence of scalar or str, optional
         The labels or identifiers of the curves in `data`. If not given,
-        outliers are labeled in the plot with array indices.
+        outliers are labeled in the plot with the index of `data` if it is a
+        DataFrame, and with their positions otherwise.
     ax : AxesSubplot, optional
         If given, this subplot is used to plot in instead of a new figure being
         created.
     use_brute : bool, optional
         Use the brute force optimizer instead of the default differential
         evolution to find the curves. Default is False.
-    rng : int, numpy.random.Generator, or numpy.random.RandomState, optional
+    rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         Value to pass to scipy.optimize.differential_evolution as its `seed`
         argument. If `rng` is None, a new ``Generator`` is created using
         fresh entropy from the operating system. If `rng` is an int or
@@ -317,13 +319,14 @@ def hdrboxplot(
            rng for passing a random number generator or seed.
     kernel_rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         A random number generator or seed to use for the kernel density
-        estimate. If `rng` is None, the legacy global (singleton)
+        estimate. If `kernel_rng` is None, the legacy global (singleton)
         ``RandomState`` provided by ``numpy.random`` is used; this
         behavior is deprecated and will change to creating a new
         ``Generator`` using fresh entropy from the operating system in a
-        future release. If `rng` is an int or array of ints, a new
-        ``Generator`` is created, seeded with `rng`. If `rng` is already a
-        ``Generator`` or ``RandomState`` instance, that instance is used.
+        future release. If `kernel_rng` is an int or array of ints, a new
+        ``Generator`` is created, seeded with `kernel_rng`. If `kernel_rng`
+        is already a ``Generator`` or ``RandomState`` instance, that instance
+        is used.
 
         .. deprecated:: 0.15.0
 
@@ -672,24 +675,25 @@ def fboxplot(
 
     Parameters
     ----------
-    data : sequence of ndarrays or 2-D ndarray
-        The vectors of functions to create a functional boxplot from.  If a
-        sequence of 1-D arrays, these should all be the same size.
+    data : array_like
+        The vectors of functions to create a functional boxplot from, a 2-D
+        array, a DataFrame, or a sequence of 1-D arrays, which should all be
+        the same size.
         The first axis is the function index, the second axis the one along
         which the function is defined.  So ``data[0, :]`` is the first
         functional curve.
     xdata : array_like, optional
-        The independent variable for the data.  If not given, it is assumed to
-        be an array of integers 0..N-1 with N the length of the vectors in
-        `data`.
+        The independent variable for the data, a 1-D array with one value for
+        each point of the curves.  If not given, it is assumed to be an array
+        of integers 0..N-1 with N the length of the vectors in `data`.
     labels : sequence of scalar or str, optional
         The labels or identifiers of the curves in `data`.  If given, outliers
         are labeled in the plot.
     depth : ndarray, optional
         A 1-D array of band depths for `data`, or equivalent order statistic.
         If not given, it will be calculated through `banddepth`.
-    method : {'MBD', 'BD2'}, optional
-        The method to use to calculate the band depth.  Default is 'MBD'.
+    method : {"MBD", "BD2"}, optional
+        The method to use to calculate the band depth.  Default is "MBD".
     wfactor : float, optional
         Factor by which the central 50% region is multiplied to find the outer
         region (analog of "whiskers" of a classical boxplot).
@@ -700,7 +704,7 @@ def fboxplot(
         A dictionary with plotting options.  Any of the following can be
         provided, if not present in `plot_opts` the defaults will be used::
 
-          - 'cmap_outliers', a Matplotlib LinearSegmentedColormap instance.
+          - 'cmap_outliers', a Matplotlib Colormap instance.
           - 'c_inner', valid MPL color. Color of the central 50% region
           - 'c_outer', valid MPL color. Color of the non-outlying region
           - 'c_median', valid MPL color. Color of the median.
@@ -874,25 +878,26 @@ def rainbowplot(data, xdata=None, depth=None, method="MBD", ax=None, cmap=None):
 
     Parameters
     ----------
-    data : sequence of ndarrays or 2-D ndarray
-        The vectors of functions to create a functional boxplot from.  If a
-        sequence of 1-D arrays, these should all be the same size.
+    data : array_like
+        The vectors of functions to create a functional boxplot from, a 2-D
+        array, a DataFrame, or a sequence of 1-D arrays, which should all be
+        the same size.
         The first axis is the function index, the second axis the one along
         which the function is defined.  So ``data[0, :]`` is the first
         functional curve.
     xdata : array_like, optional
-        The independent variable for the data.  If not given, it is assumed to
-        be an array of integers 0..N-1 with N the length of the vectors in
-        `data`.
+        The independent variable for the data, a 1-D array with one value for
+        each point of the curves.  If not given, it is assumed to be an array
+        of integers 0..N-1 with N the length of the vectors in `data`.
     depth : ndarray, optional
         A 1-D array of band depths for `data`, or equivalent order statistic.
         If not given, it will be calculated through `banddepth`.
-    method : {'MBD', 'BD2'}, optional
-        The method to use to calculate the band depth.  Default is 'MBD'.
+    method : {"MBD", "BD2"}, optional
+        The method to use to calculate the band depth.  Default is "MBD".
     ax : AxesSubplot, optional
         If given, this subplot is used to plot in instead of a new figure being
         created.
-    cmap : Matplotlib LinearSegmentedColormap instance, optional
+    cmap : Matplotlib Colormap instance, optional
         The colormap used to color curves with.  Default is a rainbow colormap,
         with red used for the most central and purple for the least central
         curves.
@@ -984,13 +989,15 @@ def banddepth(data, method="MBD"):
     Parameters
     ----------
     data : array_like
-        The vectors of functions to create a functional boxplot from.
+        The vectors of functions to compute the band depth of, a 2-D array
+        (or a DataFrame).
         The first axis is the function index, the second axis the one along
         which the function is defined.  So ``data[0, :]`` is the first
         functional curve.
-    method : {'MBD', 'BD2'}, optional
-        Whether to use the original band depth (with J=2) of [1]_ or the
-        modified band depth.  See Notes for details.
+    method : {"MBD", "BD2"}, optional
+        Whether to use the modified band depth ("MBD", the default) or the
+        original band depth (with J=2) of [1]_ ("BD2").  See Notes for
+        details.
 
     Returns
     -------
