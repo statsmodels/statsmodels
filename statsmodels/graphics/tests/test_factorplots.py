@@ -57,6 +57,32 @@ class TestInteractionPlot:
 
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
+    @pytest.mark.parametrize(
+        "names, expected",
+        [
+            pytest.param(
+                ("Weight", "Duration", "Days"),
+                ("Weight", "mean of Days", "Duration"),
+                id="named",
+            ),
+            pytest.param(
+                (None, None, None), ("X", "mean of response", "Trace"), id="unnamed"
+            ),
+            pytest.param((0, 1, 2), ("0", "mean of 2", "1"), id="integer-names"),
+        ],
+    )
+    def test_series_names(self, names, expected, close_figures):
+        weight = Series(self.weight, name=names[0])
+        duration = Series(self.duration, name=names[1])
+        days = Series(self.days, name=names[2])
+        fig = interaction_plot(weight, duration, days)
+        ax = fig.axes[0]
+        assert_equal(ax.get_xlabel(), expected[0])
+        assert_equal(ax.get_ylabel(), expected[1])
+        assert_equal(ax.get_legend().get_title().get_text(), expected[2])
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
     def test_formatting(self, close_figures):
         fig = interaction_plot(
             self.weight,
