@@ -1,6 +1,6 @@
 import numpy as np
 
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 from . import utils
 
@@ -141,6 +141,18 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
     styles = asarray_or_none(styles)
 
     show_names = string_like(show_names, "show_names", options=("both", "left", "right"))
+
+    # The orders are searched with `in` and `list.index`, which a Series
+    # (membership in its index) and an ndarray (no index method) do not
+    # support. Plain lists of the elements do.
+    def list_or_none(x, name):
+        if x is None:
+            return None
+        return array_like(x, name, dtype=None, ndim=1).tolist()
+
+    section_order = list_or_none(section_order, "section_order")
+    line_order = list_or_none(line_order, "line_order")
+    styles_order = list_or_none(styles_order, "styles_order")
 
     # Total number of points
     npoint = len(points)

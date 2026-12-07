@@ -510,6 +510,83 @@ def test_all(close_figures):
     plt.close(fig)
 
 
+def _order(kind, values):
+    # The orders are documented as array_like
+    return {
+        "list": list(values),
+        "tuple": tuple(values),
+        "ndarray": np.array(values),
+        "series": pd.Series(values),
+        "index": pd.Index(values),
+    }[kind]
+
+
+ORDER_KINDS = ["list", "tuple", "ndarray", "series", "index"]
+
+
+def _marker_xy(ax):
+    return np.array([m.get_xydata()[0] for m in ax.lines if m.get_linestyle() == "None"])
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("kind", ORDER_KINDS)
+def test_section_order_array_like(kind, close_figures):
+    fig, ax = plt.subplots()
+    dot_plot(
+        np.array([1.0, 2.0, 3.0, 4.0]),
+        sections=["S1", "S1", "S2", "S2"],
+        section_order=_order(kind, ["S2", "S1"]),
+        ax=ax,
+    )
+    # The points of S2 are above those of S1 and all of them are drawn
+    xy = _marker_xy(ax)
+    assert_allclose(xy[:, 0], [3, 4, 1, 2])
+    assert np.all(np.diff(xy[:, 1]) < 0)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("kind", ORDER_KINDS)
+def test_line_order_array_like(kind, close_figures):
+    fig, ax = plt.subplots()
+    dot_plot(
+        np.array([1.0, 2.0, 3.0, 4.0]),
+        lines=["A", "B", "C", "D"],
+        line_order=_order(kind, ["C", "A"]),
+        ax=ax,
+    )
+    # C above A; B and D are not in the order and are not drawn
+    xy = _marker_xy(ax)
+    assert_allclose(xy[:, 0], [3, 1])
+    assert_allclose(xy[:, 1], [0.75, 0.25])
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("kind", ORDER_KINDS)
+@pytest.mark.parametrize("horizontal", [True, False])
+def test_styles_order_array_like(kind, horizontal, close_figures):
+    fig, ax = plt.subplots()
+    dot_plot(
+        np.array([1.0, 2.0, 3.0, 4.0]),
+        lines=[0, 0, 1, 1],
+        styles=["u", "v", "u", "v"],
+        stacked=True,
+        styles_order=_order(kind, ["v", "u"]),
+        horizontal=horizontal,
+        ax=ax,
+    )
+    # With the order v, u the v points are above (left of) the u points
+    xy = _marker_xy(ax)
+    assert_allclose(xy[:, 0] if horizontal else xy[:, 1], [1, 2, 3, 4])
+    along = xy[:, 1] if horizontal else xy[:, 0]
+    u, v = along[[0, 2]], along[[1, 3]]
+    assert np.all(v > u) if horizontal else np.all(v < u)
+    # The gap between the styles is a fifth of the spacing of the lines (0.5)
+    assert_allclose(np.abs(v - u), 0.5 / 2.5)
+
+
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
 @pytest.mark.parametrize("horizontal", [True, False])

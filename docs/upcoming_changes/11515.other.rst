@@ -1,0 +1,3 @@
+- ``dot_plot`` accepts any ``array_like`` for ``section_order``, ``line_order``
+  and ``styles_order``. A Series drew an empty plot, and an array, a Series or
+  an Index as ``styles_order`` raised an error for stacked plots. :pr:`11515`
