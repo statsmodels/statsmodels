@@ -884,7 +884,7 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
     """
     line = string_like(line, "line", options=("45", "r", "s", "q"), lower=False)
     lineoptions = lineoptions.copy()
-    for ls in ("-", "--", "-.", ":"):
+    for ls in ("--", "-.", "-", ":"):
         if ls in fmt:
             lineoptions.setdefault("linestyle", ls)
             fmt = fmt.replace(ls, "")

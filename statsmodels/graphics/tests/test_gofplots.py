@@ -951,6 +951,29 @@ class TestQQLine:
 
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
+    @pytest.mark.parametrize("line", ["45", "r"])
+    @pytest.mark.parametrize(
+        "fmt, color, linestyle, marker",
+        [
+            ("k-", "k", "-", "None"),
+            ("k--", "k", "--", "None"),
+            ("r-.", "r", "-.", "None"),
+            ("g:", "g", ":", "None"),
+            ("b--o", "b", "--", "o"),
+            ("m-.s", "m", "-.", "s"),
+        ],
+    )
+    def test_fmt_linestyle(self, close_figures, line, fmt, color, linestyle, marker):
+        from matplotlib.colors import to_rgba
+
+        qqline(self.ax, line, x=self.x, y=self.y, fmt=fmt)
+        drawn = self.ax.lines[1]
+        assert drawn.get_linestyle() == linestyle
+        assert drawn.get_marker() == marker
+        assert to_rgba(drawn.get_color()) == to_rgba(color)
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
     def test_r(self, close_figures):
         nchildren = len(self.ax.get_children())
         qqline(self.ax, "r", x=self.x, y=self.y)
