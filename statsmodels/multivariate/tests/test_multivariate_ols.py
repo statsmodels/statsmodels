@@ -7,8 +7,10 @@ from numpy.testing import (
 )
 import pandas as pd
 import pytest
+from scipy import stats
 
-from statsmodels.formula._manager import FormulaManager
+import statsmodels.formula
+from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY, FormulaManager
 from statsmodels.multivariate.multivariate_ols import (
     MultivariateLS,
     _MultivariateOLS,
@@ -51,6 +53,44 @@ for i in range(2, 6):
     data.iloc[:, i] = np.log(data.iloc[:, i])
 
 models = [_MultivariateOLS, MultivariateLS]
+
+ENGINES = (["patsy"] if HAVE_PATSY else []) + (["formulaic"] if HAVE_FORMULAIC else [])
+
+
+@pytest.fixture(params=ENGINES)
+def engine(request, monkeypatch):
+    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", request.param)
+    return request.param
+
+
+def hotelling_one_row(endog, exog, L, M=None, C=None):
+    """
+    Exact test of a one-row hypothesis L * B * M = C as Hotelling's T^2
+
+    With a single row in L, E^-1 H has one nonzero eigenvalue, T^2 / df_resid,
+    and all four statistics have the exact F distribution with
+    (p, df_resid - p + 1) degrees of freedom, p the number of columns of M.
+    Rows: Wilks, Pillai, Hotelling-Lawley, Roy; columns as in mv_test.
+    """
+    endog = np.asarray(endog, dtype=float)
+    exog = np.asarray(exog, dtype=float)
+    nobs, k_exog = exog.shape
+    params = np.linalg.lstsq(exog, endog, rcond=None)[0]
+    resid = endog - exog @ params
+    df_resid = nobs - k_exog
+    M = np.eye(endog.shape[1]) if M is None else M
+    C = np.zeros((1, M.shape[1])) if C is None else C
+    p = M.shape[1]
+    diff = L @ params @ M - C
+    var_l = (L @ np.linalg.inv(exog.T @ exog) @ L.T).item()
+    sigma = M.T @ resid.T @ resid @ M / df_resid
+    t2 = (diff @ np.linalg.solve(var_l * sigma, diff.T)).item()
+    eig = t2 / df_resid
+    df2 = df_resid - p + 1
+    f_value = df2 / p * eig
+    pvalue = stats.f.sf(f_value, p, df2)
+    values = [1 / (1 + eig), eig / (1 + eig), eig, eig]
+    return np.array([[val, p, df2, f_value, pvalue] for val in values])
 
 
 def compare_r_output_dogs_data(method, model):
@@ -102,10 +142,30 @@ def compare_r_output_dogs_data(method, model):
     assert_array_almost_equal(r["Drug:Depleted"]["stat"].values, a, decimal=6)
 
 
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
 @pytest.mark.parametrize("model", models)
-def test_glm_dogs_example(model):
+def test_glm_dogs_example(model, engine):
+    # Both engines name the intercept term "Intercept" in mv_test
     compare_r_output_dogs_data(method="svd", model=model)
     compare_r_output_dogs_data(method="pinv", model=model)
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("model", models)
+def test_skip_intercept_test(model, engine):
+    formula = "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug * Depleted"
+    res = model.from_formula(formula, data).fit()
+    full = res.mv_test()
+    skipped = res.mv_test(skip_intercept_test=True)
+    assert list(full.results) == ["Intercept", "Drug", "Depleted", "Drug:Depleted"]
+    assert list(skipped.results) == ["Drug", "Depleted", "Drug:Depleted"]
+    # Skipping the intercept test does not change the other tests
+    for key in skipped.results:
+        assert_allclose(
+            skipped[key]["stat"].to_numpy(float),
+            full[key]["stat"].to_numpy(float),
+            rtol=1e-12,
+        )
 
 
 @pytest.mark.parametrize("model", models)
@@ -140,20 +200,16 @@ def test_specify_L_M_by_string(model):
     assert_array_almost_equal(r1["a"]["transform_M"].T, a, decimal=10)
 
 
+@pytest.mark.parametrize("method", ["svd", "pinv"])
 @pytest.mark.parametrize("model", models)
-def test_independent_variable_singular(model):
+def test_independent_variable_singular(model, method):
     data1 = data.copy()
     data1["dup"] = data1["Drug"]
     mod = model.from_formula(
         "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug * dup", data1
     )
-    with pytest.raises(ValueError):
-        mod.fit()
-    mod = model.from_formula(
-        "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug * dup", data1
-    )
-    with pytest.raises(ValueError):
-        mod.fit()
+    with pytest.raises(ValueError, match="Covariance of x singular"):
+        mod.fit(method=method)
 
 
 @pytest.mark.parametrize("model", models)
@@ -201,6 +257,25 @@ def test_from_formula_vs_no_formula(model):
     )
 
 
+@pytest.mark.parametrize("pandas", [True, False])
+def test_default_hypotheses_no_formula(pandas):
+    # Without a formula, mv_test tests each exog column on its own, as x0, x1, ...
+    mgr = FormulaManager()
+    endog, exog = mgr.get_matrices(
+        "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug + Depleted", data
+    )
+    if not pandas:
+        endog, exog = endog.to_numpy(), exog.to_numpy()
+    res = _MultivariateOLS(endog, exog).fit().mv_test()
+    k_exog = exog.shape[1]
+    assert list(res.results) == [f"x{i}" for i in range(k_exog)]
+    for i in range(k_exog):
+        L = np.eye(k_exog)[[i]]
+        assert_allclose(res[f"x{i}"]["contrast_L"], L)
+        expected = hotelling_one_row(endog, exog, L)
+        assert_allclose(res[f"x{i}"]["stat"].to_numpy(float), expected, rtol=1e-8)
+
+
 @pytest.mark.parametrize("model", models)
 def test_L_M_matrices_1D_array(model):
     mod = model.from_formula(
@@ -237,6 +312,17 @@ def test_endog_1D_array():
         _MultivariateOLS.from_formula("Histamine0 ~ 0 + Depleted", data)
 
 
+def test_mvols_results_no_summary():
+    # _MultivariateOLSResults only provides mv_test; it has no summary
+    res = _MultivariateOLS.from_formula(
+        "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug", data
+    ).fit()
+    with pytest.raises(NotImplementedError):
+        res.summary()
+    with pytest.raises(NotImplementedError):
+        str(res)
+
+
 @pytest.mark.parametrize("model", models)
 def test_affine_hypothesis(model):
     # Testing affine hypothesis, compared with R car linearHypothesis
@@ -260,6 +346,103 @@ def test_affine_hypothesis(model):
     ]
     assert_array_almost_equal(r0["test1"]["stat"].values, a, decimal=4)
     r0.summary(show_contrast_L=True, show_transform_M=True, show_constant_C=True)
+
+
+@pytest.mark.parametrize("model", models)
+def test_one_row_hypothesis_transform_constant(model):
+    # L * B * M = C with one row in L has an exact Hotelling T^2 test
+    formula = "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug + Depleted"
+    mod = model.from_formula(formula, data)
+    res = mod.fit()
+    L = np.array([[0.0, 1.0, -1.0, 0.0]])
+    M = np.array([[1.0, 0, 0], [-1, 1, 0], [0, -1, 1], [0, 0, -1]])
+    C = np.array([[0.1, -0.2, 0.3]])
+    mvt = res.mv_test(hypotheses=[("h", L, M, C)])
+    expected = hotelling_one_row(mod.endog, mod.exog, L, M, C)
+    assert_allclose(mvt["h"]["stat"].to_numpy(float), expected, rtol=1e-8)
+    assert_allclose(mvt["h"]["constant_C"], C)
+    # A single string defines the same contrast and transform
+    mvt_str = res.mv_test(
+        hypotheses=[
+            ("h", "Drug[T.Trimethaphan] = Drug[T.placebo]", "Histamine1 - Histamine3")
+        ]
+    )
+    assert_allclose(mvt_str["h"]["contrast_L"], L)
+    assert_allclose(mvt_str["h"]["transform_M"], M[:, [1]])
+    expected = hotelling_one_row(mod.endog, mod.exog, L, M[:, [1]])
+    assert_allclose(mvt_str["h"]["stat"].to_numpy(float), expected, rtol=1e-8)
+
+
+@pytest.mark.parametrize("show_contrast_L", [True, False])
+@pytest.mark.parametrize("show_transform_M", [True, False])
+@pytest.mark.parametrize("show_constant_C", [True, False])
+def test_mv_test_summary_tables(show_contrast_L, show_transform_M, show_constant_C):
+    res = MultivariateLS.from_formula(
+        "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug", data
+    ).fit()
+    L = np.array([[0.0, 1.0, -1.0]])
+    M = np.array([[1.0, 0], [-1, 1], [0, -1], [0, 0]])
+    C = np.array([[0.1, -0.2]])
+    mvt = res.mv_test(hypotheses=[("h", L, M, C), ("Drug", np.eye(3)[1:])])
+    smry = mvt.summary(
+        show_contrast_L=show_contrast_L,
+        show_transform_M=show_transform_M,
+        show_constant_C=show_constant_C,
+    )
+    assert str(mvt) == str(mvt.summary())
+    # Per hypothesis: a spacer, the statistics, and a label and a table for
+    # each matrix shown
+    tables = smry.tables
+    n_extra = show_contrast_L + show_transform_M + show_constant_C
+    assert len(tables) == 2 * (2 + 2 * n_extra)
+    exog_names = res.model.exog_names
+    endog_names = res.model.endog_names
+    for start, key in [(0, "h"), (2 + 2 * n_extra, "Drug")]:
+        stat = tables[start + 1]
+        assert stat.columns[0] == key
+        assert_allclose(
+            stat.iloc[:, 1:].to_numpy(float), mvt[key]["stat"].to_numpy(float)
+        )
+        shown = []
+        if show_contrast_L:
+            shown.append(("contrast L=", mvt[key]["contrast_L"], exog_names, None))
+        if show_transform_M:
+            shown.append(("transform M=", mvt[key]["transform_M"], None, endog_names))
+        if show_constant_C:
+            shown.append(("constant C=", mvt[key]["constant_C"], None, None))
+        for j, (label, value, columns, index) in enumerate(shown):
+            label_row = tables[start + 2 + 2 * j].iloc[0, :2]
+            assert [str(val).strip() for val in label_row] == [key, label]
+            table = tables[start + 3 + 2 * j]
+            assert_allclose(table.to_numpy(float), value)
+            if columns is not None:
+                assert table.columns.tolist() == columns
+            if index is not None:
+                assert table.index.tolist() == index
+    expected = {"h": (L, M, C), "Drug": (np.eye(3)[1:], np.eye(4), np.zeros((2, 4)))}
+    for key, (L_, M_, C_) in expected.items():
+        assert_allclose(mvt[key]["contrast_L"], L_)
+        assert_allclose(mvt[key]["transform_M"], M_)
+        assert_allclose(mvt[key]["constant_C"], C_)
+
+
+@pytest.mark.parametrize(
+    "hypothesis, match",
+    [
+        (("h",), "tuple of length 2, 3 or 4"),
+        (("h", np.eye(3)[[1]], None, np.zeros((1, 4)), None), "tuple of length"),
+        (("h", np.eye(3)[[1]], None, [[0.0, 0.0, 0.0, 0.0]]), "must be a 2-d array"),
+        (("h", np.eye(3)[[1]], None, np.zeros((2, 4))), "contrast L and constant C"),
+        (("h", np.eye(3)[[1]], np.eye(4)[:, :2], np.zeros((1, 4))), "transform M and"),
+    ],
+)
+@pytest.mark.parametrize("model", models)
+def test_invalid_hypothesis_raises(model, hypothesis, match):
+    res = model.from_formula(
+        "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug", data
+    ).fit()
+    with pytest.raises(ValueError, match=match):
+        res.mv_test(hypotheses=[hypothesis])
 
 
 class CheckMVConsistent:
@@ -323,6 +506,18 @@ class CheckMVConsistent:
             assert_allclose(res1.resid[:, k], res_ols.resid, rtol=1e-10)
             assert_allclose(res1.fittedvalues[:, k], res_ols.fittedvalues, rtol=1e-10)
 
+    def test_predict(self):
+        # predictions for new data are those of OLS for each endog
+        res = self.res
+        exog_new = res.model.exog[:7] + np.linspace(-1, 1, res.model.exog.shape[1])
+        pred = res.model.predict(res.params.to_numpy(), exog=exog_new.tolist())
+        assert isinstance(pred, np.ndarray)
+        assert pred.shape == (7, res.model.endog.shape[1])
+        for k in range(res.model.endog.shape[1]):
+            res_ols = OLS(res.model.endog[:, k], res.model.exog).fit()
+            assert_allclose(pred[:, k], res_ols.predict(exog_new), rtol=1e-10)
+        assert_allclose(res.predict(), res.fittedvalues, rtol=1e-13)
+
 
 class TestMultivariateLS(CheckMVConsistent):
 
@@ -335,6 +530,23 @@ class TestMultivariateLS(CheckMVConsistent):
         mod = MultivariateLS.from_formula(formula2, data=data_mvreg)
         cls.res = mod.fit()
         # ttn = cls.res.mv_test()
+
+
+@pytest.mark.parametrize("use_t", [True, False])
+def test_use_t(use_t):
+    formula = "locus_of_control + self_concept + motivation ~ read + write + prog"
+    res = MultivariateLS.from_formula(formula, data=data_mvreg).fit(use_t=use_t)
+    assert res.use_t is use_t
+    tvalues = res.tvalues.to_numpy()
+    assert_allclose(tvalues, res.params.to_numpy() / res.bse.to_numpy(), rtol=1e-13)
+    dist = stats.t(res.df_resid) if use_t else stats.norm
+    assert_allclose(res.pvalues.to_numpy(), 2 * dist.sf(np.abs(tvalues)), rtol=1e-10)
+    q = dist.ppf(0.95)
+    ci = res.conf_int(alpha=0.1)
+    params = res.params.to_numpy().ravel(order="F")
+    bse = res.bse.to_numpy().ravel(order="F")
+    assert_allclose(ci["lower"], params - q * bse, rtol=1e-12)
+    assert_allclose(ci["upper"], params + q * bse, rtol=1e-12)
 
 
 def test_multivariate_ls_results_summary():
@@ -356,6 +568,24 @@ def test_multivariate_ls_results_summary():
 
     custom = res.summary(title="Custom Title")
     assert "Custom Title" in str(custom)
+
+    # Names for the top table, the exog rows and the endog tables
+    xname = tuple(f"b{i}" for i in range(res.params.shape[0]))
+    yname_list = ("h0", "h1", "h3", "h5")
+    named = res.summary(yname="log histamine", xname=xname, yname_list=yname_list)
+    top, params_table = named.tables
+    assert top.data[0][1].strip() == "log histamine"
+    text = params_table.as_text()
+    for name in xname + yname_list:
+        assert name in text
+    for name in res.model.exog_names + res.model.endog_names:
+        assert name not in text
+    # the table has a header row per endog and one row per exog
+    rows = [row for row in params_table.data if row[0].strip() in xname]
+    assert len(rows) == res.params.size
+    coefs = np.array([float(row[1]) for row in rows])
+    # atol: the table shows the coefficients rounded to 4 decimals
+    assert_allclose(coefs, res.params.to_numpy().ravel(order="F"), atol=5e-5)
 
 
 def test_resid_distance_and_hat_matrix_diag():
