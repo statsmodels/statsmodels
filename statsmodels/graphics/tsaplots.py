@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.graphics import utils
-from statsmodels.tools.validation import array_like, is_int_like
+from statsmodels.tools.validation import array_like, bool_like, is_int_like
 from statsmodels.tsa.stattools import acf, ccf, pacf, pccf
 
 if TYPE_CHECKING:
@@ -870,7 +870,13 @@ def seasonal_plot(grouped_x, xticklabels, ylabel=None, ax=None):
     ----------
     grouped_x : iterable of DataFrames
         Should be a GroupBy object (or similar pair of group_names and groups
-        as DataFrames) with a DatetimeIndex or PeriodIndex
+        as DataFrames) with a DatetimeIndex or PeriodIndex. A group without
+        observations is drawn as an empty slot as wide as the largest group.
+
+        .. versionchanged:: 0.16.0
+
+           Groups without observations are allowed. They raised an
+           IndexError.
     xticklabels : list of str
         List of season labels, one for each group.
     ylabel : str, optional
@@ -886,9 +892,15 @@ def seasonal_plot(grouped_x, xticklabels, ylabel=None, ax=None):
         `ax` is connected.
     """
     fig, ax = utils.create_mpl_ax(ax)
+    groups = [df for _, df in grouped_x]
+    width = max((len(df) for df in groups), default=0)
     start = 0
     ticks = []
-    for _, df in grouped_x:
+    for df in groups:
+        if len(df) == 0:
+            ticks.append(start + (width - 1) / 2)
+            start += width
+            continue
         df = df.copy()  # or sort balks for series. may be better way
         df = df.sort_index()
         nobs = len(df)
@@ -905,7 +917,7 @@ def seasonal_plot(grouped_x, xticklabels, ylabel=None, ax=None):
     return fig
 
 
-def month_plot(x, dates=None, ylabel=None, ax=None):
+def month_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
     """
     Seasonal plot of monthly data
 
@@ -921,6 +933,12 @@ def month_plot(x, dates=None, ylabel=None, ax=None):
         of the Series.
     ax : Axes, optional
         Existing axes instance.
+    all_seasons : bool, optional
+        If True, every month has a slot and a label, empty for a month
+        without observations. If False (default), only the months with
+        observations are plotted, next to each other.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -959,13 +977,16 @@ def month_plot(x, dates=None, ylabel=None, ax=None):
         x = pd.Series(x, index=pd.PeriodIndex(dates, freq="M"))
 
     # there's no zero month; only the months with observations are plotted
-    xticklabels = [calendar.month_abbr[m] for m in np.unique(x.index.month)]
-    return seasonal_plot(
-        x.groupby(lambda y: y.month), xticklabels, ylabel=ylabel, ax=ax
-    )
+    # unless all_seasons is True
+    all_seasons = bool_like(all_seasons, "all_seasons")
+    months = range(1, 13) if all_seasons else np.unique(x.index.month)
+    groups = dict(list(x.groupby(lambda y: y.month)))
+    grouped = [(m, groups.get(m, x.iloc[:0])) for m in months]
+    xticklabels = [calendar.month_abbr[m] for m in months]
+    return seasonal_plot(grouped, xticklabels, ylabel=ylabel, ax=ax)
 
 
-def quarter_plot(x, dates=None, ylabel=None, ax=None):
+def quarter_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
     """
     Seasonal plot of quarterly data
 
@@ -981,6 +1002,12 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None):
         of the Series.
     ax : Axes, optional
         Existing axes instance.
+    all_seasons : bool, optional
+        If True, every quarter has a slot and a label, empty for a quarter
+        without observations. If False (default), only the quarters with
+        observations are plotted, next to each other.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -1018,11 +1045,14 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None):
     else:
         x = pd.Series(x, index=pd.PeriodIndex(dates, freq="Q"))
 
-    # only the quarters with observations are plotted
-    xticklabels = [f"q{q}" for q in np.unique(x.index.quarter)]
-    return seasonal_plot(
-        x.groupby(lambda y: y.quarter), xticklabels, ylabel=ylabel, ax=ax
-    )
+    # only the quarters with observations are plotted unless all_seasons is
+    # True
+    all_seasons = bool_like(all_seasons, "all_seasons")
+    quarters = range(1, 5) if all_seasons else np.unique(x.index.quarter)
+    groups = dict(list(x.groupby(lambda y: y.quarter)))
+    grouped = [(q, groups.get(q, x.iloc[:0])) for q in quarters]
+    xticklabels = [f"q{q}" for q in quarters]
+    return seasonal_plot(grouped, xticklabels, ylabel=ylabel, ax=ax)
 
 
 def plot_predict(

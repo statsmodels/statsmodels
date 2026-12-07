@@ -542,6 +542,64 @@ def test_seasonal_plot_missing_seasons(
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "plot, dates, labels, ticks, xdata",
+    [
+        pytest.param(
+            month_plot,
+            ["2020-06", "2020-07", "2020-08", "2021-06", "2021-07", "2021-08"],
+            list(calendar.month_abbr)[1:],
+            # every season is two wide; Jun-Aug are the 6th to 8th slots
+            0.5 + 2 * np.arange(12),
+            [[10, 11], [12, 13], [14, 15]],
+            id="month-summer",
+            marks=WASM_SKIP,
+        ),
+        pytest.param(
+            quarter_plot,
+            ["2020Q2", "2020Q4", "2021Q2", "2021Q4"],
+            ["q1", "q2", "q3", "q4"],
+            [0.5, 2.5, 4.5, 6.5],
+            [[2, 3], [6, 7]],
+            id="quarter-even",
+        ),
+        pytest.param(
+            quarter_plot,
+            ["2020Q1", "2020Q2", "2020Q3", "2020Q4", "2021Q1"],
+            ["q1", "q2", "q3", "q4"],
+            [0.5, 2, 3, 4],
+            [[0, 1], [2], [3], [4]],
+            id="quarter-all-present",
+        ),
+    ],
+)
+def test_seasonal_plot_all_seasons(plot, dates, labels, ticks, xdata, close_figures):
+    # all_seasons=True keeps a slot for every season, as wide as the largest
+    # season, empty for the seasons without observations
+    values = np.arange(1.0, len(dates) + 1) ** 2
+    freq = "M" if plot is month_plot else "Q"
+    x = pd.Series(values, index=pd.PeriodIndex(dates, freq=freq))
+    fig = plot(x, all_seasons=True)
+
+    ax = fig.axes[0]
+    fig.canvas.draw()
+    assert [t.get_text() for t in ax.get_xticklabels()] == labels
+    assert_allclose(ax.get_xticks(), ticks)
+    assert len(ax.lines) == len(xdata)
+    for line, x in zip(ax.lines, xdata, strict=True):
+        assert_allclose(line.get_xdata(), x)
+
+
+@pytest.mark.parametrize("plot", [month_plot, quarter_plot])
+def test_seasonal_plot_all_seasons_bool(plot):
+    freq = "M" if plot is month_plot else "Q"
+    x = pd.Series([1.0, 2.0], index=pd.period_range("2020-01", periods=2, freq=freq))
+    with pytest.raises(TypeError, match="all_seasons"):
+        plot(x, all_seasons=np.array([True, False]))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_seasonal_plot(close_figures):
     rs = np.random.RandomState(1234)
     data = rs.randn(20, 12)
