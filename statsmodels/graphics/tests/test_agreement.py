@@ -181,6 +181,50 @@ def test_mean_diff_plot_styles(close_figures, measurements):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "to_input",
+    [
+        pytest.param(list, id="list"),
+        pytest.param(pd.Series, id="series"),
+        pytest.param(lambda x: x[:, None], id="column-array"),
+        pytest.param(pd.DataFrame, id="column-frame"),
+    ],
+)
+def test_mean_diff_plot_array_like(close_figures, to_input):
+    rs = np.random.RandomState(11111)
+    m1 = rs.random(20)
+    m2 = rs.random(20)
+    fig = mean_diff_plot(to_input(m1), to_input(m2))
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert_allclose(offsets[:, 0], (m1 + m2) / 2, rtol=1e-12)
+    assert_allclose(offsets[:, 1], m1 - m2, rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_mean_diff_plot_series_position(close_figures):
+    # The two measurements of an observation are matched by position, as
+    # for arrays, also if the indices of the Series are different
+    m1 = pd.Series([1.0, 2.0, 3.0, 4.0], index=list("abcd"))
+    m2 = pd.Series([2.0, 3.0, 5.0, 4.5], index=list("dcba"))
+    fig = mean_diff_plot(m1, m2)
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert_allclose(offsets[:, 0], [1.5, 2.5, 4.0, 4.25], rtol=1e-12)
+    assert_allclose(offsets[:, 1], [-1.0, -1.0, -2.0, -0.5], rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_mean_diff_plot_ndim(close_figures):
+    m = np.arange(12.0).reshape(6, 2)
+    with pytest.raises(ValueError, match="m1 is required to have ndim 1"):
+        mean_diff_plot(m, m)
+    with pytest.raises(ValueError, match="m2 is required to have ndim 1"):
+        mean_diff_plot(m[:, 0], m)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_mean_diff_plot_linestyles(close_figures):
     import matplotlib.pyplot as plt
 
