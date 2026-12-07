@@ -119,8 +119,8 @@ def add_ellipse(x, y, ax=None, alpha=0.95, **ellipse_kwargs):
     y : array_like, 1-dim
         Data for the y-axis.
     ax : AxesSubplot, optional
-        The ellipse patch will be added to this axis. If None, the current
-        matplotlib axis is used.
+        The ellipse patch will be added to this axis. If None, a new figure
+        with a single axis is created.
     alpha : float, optional
         Confidence level (e.g., 0.95 for 95%).
     ellipse_kwargs
@@ -378,10 +378,11 @@ class PartRegressPlotResult(NamedTuple):
     fig : Figure
         If ``ax`` is None, the created figure. Otherwise the figure to
         which ``ax`` is connected.
-    coords : tuple of ndarray or None
+    coords : tuple of Series or ndarray, or None
         The ``(x_coords, y_coords)`` of the plotted points, i.e., the
         residuals of ``exog_i`` and ``endog`` after partialling out
-        ``exog_others``. These are computed to draw the plot, so they are
+        ``exog_others``. They are Series if the inputs are pandas objects and
+        ndarrays otherwise. These are computed to draw the plot, so they are
         always reported. ``None`` only when there were no other regressors
         to partial out, in which case no residuals exist.
     """
@@ -473,11 +474,12 @@ def plot_partregress(
         fig : Figure
             If `ax` is None, the created figure.  Otherwise the figure to
             which `ax` is connected.
-        coords : tuple of ndarray or None
-            The ``(x_coords, y_coords)`` of the plotted points. Always
-            populated, including when ``ret_coords=False``, because the
-            residuals are computed to draw the plot; ``None`` only when
-            there were no other regressors to partial out.
+        coords : tuple of Series or ndarray, or None
+            The ``(x_coords, y_coords)`` of the plotted points; Series for
+            pandas inputs, ndarrays otherwise. Always populated, including
+            when ``ret_coords=False``, because the residuals are computed to
+            draw the plot; ``None`` only when there were no other
+            regressors to partial out.
 
         ``PartRegressPlotResult`` has the same length and contents as the
         plain ``(fig, coords)`` tuple it replaces, so it unpacks and
@@ -653,8 +655,8 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
         all.
     grid : tuple[int], optional
         If grid is given, then it is used for the arrangement of the subplots.
-        The format of grid is  (nrows, ncols). If grid is None, then ncol is
-        one, if there are only 2 subplots, and the number of columns is two
+        The format of grid is (nrows, ncols). If grid is None, then ncols is
+        one, if there is only 1 subplot, and the number of columns is two
         otherwise.
     fig : Figure, optional
         If given, this figure is simply returned.  Otherwise a new figure is
@@ -1322,10 +1324,10 @@ def ceres_resids(results, focus_exog, frac=0.66, cond_means=None):
         Lowess smoothing parameter for estimating the conditional
         means.  Not used if `cond_means` is provided.
     cond_means : array_like, optional
-        If provided, the columns of this array are the conditional
+        If provided, the columns of this (nobs, k) array are the conditional
         means E[exog | focus exog], where exog ranges over some
         or all of the columns of exog other than focus exog.  If
-        this is an empty nx0 array, the conditional means are
+        this is an empty (nobs, 0) array, the conditional means are
         treated as being zero.  If None, the conditional means are
         estimated.
 
