@@ -645,6 +645,35 @@ class TestABLine:
 
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
+    @pytest.mark.parametrize(
+        "horiz, vert",
+        [
+            (2.0, None),
+            (0.0, None),
+            ([1.0, 3.0], None),
+            (None, -0.5),
+            (None, [0.0, 0.25]),
+            (2.0, [1.0, 3.0]),
+        ],
+    )
+    def test_abline_horiz_vert(self, close_figures, horiz, vert):
+        fig = abline_plot(intercept=0.0, slope=1.0, horiz=horiz, vert=vert)
+        ax = fig.axes[0]
+        horiz = [] if horiz is None else np.atleast_1d(horiz)
+        vert = [] if vert is None else np.atleast_1d(vert)
+        # the line with the given intercept and slope comes first, then the
+        # horizontal lines and then the vertical lines
+        lines = ax.lines[1:]
+        assert len(lines) == len(horiz) + len(vert)
+        for line, value in zip(lines[: len(horiz)], horiz, strict=True):
+            assert_allclose(line.get_ydata(), [value, value])
+            assert_allclose(line.get_xdata(), [0, 1])
+        for line, value in zip(lines[len(horiz) :], vert, strict=True):
+            assert_allclose(line.get_xdata(), [value, value])
+            assert_allclose(line.get_ydata(), [0, 1])
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
     def test_abline_remove(self, close_figures):
         mod = self.mod
         intercept, slope = mod.params
