@@ -1119,6 +1119,41 @@ def test_plot_month_locale(close_figures, locale_name, may_oct_dec):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("plot", [month_plot, quarter_plot])
+def test_seasonal_plot_ylabel_name(plot, close_figures):
+    # The name of a Series becomes the default y label after the
+    # deprecation; until then there is no label and a FutureWarning
+    freq = "M" if plot is month_plot else "Q"
+    index = pd.period_range("2000-01", periods=12, freq=freq)
+    x = pd.Series(np.arange(12.0), index=index, name="sales")
+    with pytest.warns(FutureWarning, match=r"name of x \('sales'\)") as record:
+        fig = plot(x)
+    assert fig.axes[0].get_ylabel() == ""
+    future = [w for w in record if issubclass(w.category, FutureWarning)]
+    assert future[0].filename == __file__
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("plot", [month_plot, quarter_plot])
+@pytest.mark.parametrize(
+    "name, ylabel, expected",
+    [("sales", "", ""), ("sales", "units", "units"), (None, None, "")],
+    ids=["named-empty", "named-label", "unnamed"],
+)
+def test_seasonal_plot_ylabel_no_warning(
+    plot, name, ylabel, expected, recwarn, close_figures
+):
+    freq = "M" if plot is month_plot else "Q"
+    index = pd.period_range("2000-01", periods=12, freq=freq)
+    x = pd.Series(np.arange(12.0), index=index, name=name)
+    fig = plot(x, ylabel=ylabel)
+    assert fig.axes[0].get_ylabel() == expected
+    assert not [w for w in recwarn if issubclass(w.category, FutureWarning)]
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_seasonal_plot_sorts_within_season(close_figures):
     # each season must be plotted in index order, not in input order
     index = pd.PeriodIndex(["2020Q1", "2022Q1", "2021Q1"], freq="Q")
@@ -1144,16 +1179,16 @@ def test_plot_quarter(close_figures):
     # test with a DatetimeIndex with no freq
     FREQ = "Q-OCT"
     dta = dta.set_axis(pd.PeriodIndex(dates, freq=FREQ))
-    quarter_plot(dta.unemp)
+    quarter_plot(dta.unemp, ylabel="unemp")
 
     # w freq
     # see pandas #6631
     dta.index = pd.PeriodIndex(dates, freq=FREQ).to_timestamp(freq=FREQ)
-    quarter_plot(dta.unemp)
+    quarter_plot(dta.unemp, ylabel="unemp")
 
     # w PeriodIndex
     dta.index = pd.PeriodIndex(dates, freq="Q")
-    quarter_plot(dta.unemp)
+    quarter_plot(dta.unemp, ylabel="unemp")
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")

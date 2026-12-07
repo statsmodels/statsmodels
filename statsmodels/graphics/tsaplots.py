@@ -2,6 +2,7 @@
 
 import calendar
 from typing import TYPE_CHECKING
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -868,6 +869,19 @@ def plot_accf_grid(
     return fig
 
 
+def _warn_ylabel_name(func, x, ylabel):
+    # After the deprecation, the name of a Series x is the default ylabel
+    if ylabel is None and getattr(x, "name", None) is not None:
+        warnings.warn(
+            f"{func} will use the name of x ({x.name!r}) as the label of the "
+            "y-axis when ylabel is not given after statsmodels 0.18 is "
+            'released. Pass ylabel to choose the label (ylabel="" keeps the '
+            "y-axis unlabeled).",
+            FutureWarning,
+            stacklevel=3,
+        )
+
+
 def seasonal_plot(grouped_x, xticklabels, ylabel=None, ax=None):
     """
     Consider using one of month_plot or quarter_plot unless you need
@@ -924,8 +938,13 @@ def month_plot(x, dates=None, ylabel=None, ax=None):
     dates : array_like, optional
         If `x` is not a pandas object, then dates must be supplied.
     ylabel : str, optional
-        The label for the y-axis. Will attempt to use the `name` attribute
-        of the Series.
+        The label for the y-axis. No label is drawn if not given.
+
+        .. versionchanged:: 0.16.0
+
+           A FutureWarning is raised when `ylabel` is not given and `x` has
+           a name. After statsmodels 0.18 is released, the name of `x` will
+           be the label when `ylabel` is not given.
     ax : Axes, optional
         Existing axes instance.
 
@@ -951,6 +970,7 @@ def month_plot(x, dates=None, ylabel=None, ax=None):
     .. plot:: plots/graphics_tsa_month_plot.py
     """
 
+    _warn_ylabel_name("month_plot", x, ylabel)
     if dates is None:
         from statsmodels.tools.data import _check_period_index
 
@@ -977,8 +997,13 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None):
     dates : array_like, optional
         If `x` is not a pandas object, then dates must be supplied.
     ylabel : str, optional
-        The label for the y-axis. Will attempt to use the `name` attribute
-        of the Series.
+        The label for the y-axis. No label is drawn if not given.
+
+        .. versionchanged:: 0.16.0
+
+           A FutureWarning is raised when `ylabel` is not given and `x` has
+           a name. After statsmodels 0.18 is released, the name of `x` will
+           be the label when `ylabel` is not given.
     ax : Axes, optional
         Existing axes instance.
 
@@ -1004,6 +1029,7 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None):
     .. plot:: plots/graphics_tsa_quarter_plot.py
     """
 
+    _warn_ylabel_name("quarter_plot", x, ylabel)
     if dates is None:
         from statsmodels.tools.data import _check_period_index
 
