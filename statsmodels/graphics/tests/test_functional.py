@@ -22,6 +22,8 @@ from statsmodels.graphics.functional import (
 from statsmodels.tools.testing import warns_or_none
 
 try:
+    import matplotlib as mpl
+    from matplotlib.colors import to_rgba
     import matplotlib.pyplot as plt
 except ImportError:
     pass
@@ -617,6 +619,36 @@ def test_banddepth_invalid_method_raises():
     data = np.asarray([np.arange(10), np.arange(10) + 1.0])
     with pytest.raises(ValueError, match="method"):
         banddepth(data, method="not-a-method")
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "wfactor, expected",
+    [
+        # 1997 is the only curve outside the fences for this wfactor
+        (3.68, [47]),
+        (3.6, [47, 48]),
+        (2.58, [32, 33, 47, 48]),
+    ],
+)
+def test_fboxplot_outlier_colors(close_figures, wfactor, expected):
+    # The outliers are colored from the first to the last color of the
+    # colormap; a single outlier has the first color
+    fig, ax = plt.subplots()
+    _, _, _, ix_outliers = fboxplot(data, labels=labels, wfactor=wfactor, ax=ax)
+    assert_equal(ix_outliers, expected)
+
+    # the median, then the outliers
+    assert len(ax.lines) == 1 + len(expected)
+    cmap = mpl.colormaps["rainbow_r"]
+    for ii, (line, ix) in enumerate(zip(ax.lines[1:], expected, strict=True)):
+        assert_equal(line.get_xydata()[:, 1], data[ix])
+        assert_allclose(
+            to_rgba(line.get_color()), cmap(ii / max(len(expected) - 1, 1))
+        )
+    legend = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert legend == [str(labels[ix]) for ix in expected]
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")

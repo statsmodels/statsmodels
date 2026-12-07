@@ -845,12 +845,14 @@ def fboxplot(
 
     # Plot outliers
     cmap = plot_opts.get("cmap_outliers")
+    # A single outlier gets the first color of the colormap
+    n_color_steps = max(len(ix_outliers) - 1, 1)
     for ii, ix in enumerate(ix_outliers):
         label = str(labels[ix]) if labels is not None else None
         ax.plot(
             xdata,
             data[ix, :],
-            color=cmap(float(ii) / (len(ix_outliers) - 1)),
+            color=cmap(float(ii) / n_color_steps),
             label=label,
             lw=plot_opts.get("lw_outliers", 1),
         )
