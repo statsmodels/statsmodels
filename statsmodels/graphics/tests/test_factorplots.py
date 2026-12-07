@@ -83,6 +83,52 @@ class TestInteractionPlot:
 
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
+    @pytest.mark.parametrize(
+        "kind, levels",
+        [
+            ("offset-index", "str"),
+            ("offset-index", "int"),
+            ("list", "str"),
+            ("list", "int"),
+            ("categorical", "str"),
+            ("categorical-offset-index", "str"),
+        ],
+    )
+    def test_x_array_like(self, kind, levels, close_figures):
+        # x is documented as array_like: lists and Series with any index
+        # (for example the rows kept by a filter) are as good as arrays.
+        if levels == "str":
+            x = np.array(["lo", "mid", "hi"])[self.weight - 1]
+            codes = {"hi": 0, "lo": 1, "mid": 2}
+            coded = np.array([codes[v] for v in x])
+        else:
+            x = self.weight
+            coded = x
+        index = np.arange(10, 10 + x.shape[0]) if "offset" in kind else None
+        if kind == "list":
+            arg = list(x)
+        elif kind.startswith("categorical"):
+            arg = Series(x, index=index, dtype="category", name="Level")
+        else:
+            arg = Series(x, index=index, name="Level")
+        response = Series(self.days, index=index, name="Days")
+        trace = Series(self.duration, index=index, name="Duration")
+        fig = interaction_plot(arg, trace, response)
+        ax = fig.axes[0]
+
+        assert len(ax.lines) == 2
+        for line, level in zip(ax.lines, np.unique(self.duration), strict=True):
+            in_trace = self.duration == level
+            xs = np.unique(coded[in_trace])
+            means = [self.days[in_trace & (coded == v)].mean() for v in xs]
+            assert_allclose(line.get_xydata(), np.column_stack([xs, means]))
+        if levels == "str":
+            assert_allclose(ax.get_xticks(), [0, 1, 2])
+            fig.canvas.draw()
+            assert [t.get_text() for t in ax.get_xticklabels()] == ["hi", "lo", "mid"]
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
     def test_plottype(self, close_figures):
         fig = interaction_plot(self.weight, self.duration, self.days, plottype="line")
         assert_equal(isinstance(fig, plt.Figure), True)

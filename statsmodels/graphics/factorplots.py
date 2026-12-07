@@ -8,7 +8,7 @@ import numpy as np
 
 from statsmodels.graphics import utils
 from statsmodels.graphics.plottools import rainbow
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 def interaction_plot(
@@ -129,8 +129,9 @@ def interaction_plot(
     ax.set_xlabel(xlabel)
 
     x_values = x_levels = None
-    if isinstance(x[0], str):
-        x_levels = np.unique(x).tolist()
+    x_array = array_like(x, "x", dtype=None, ndim=1)
+    if isinstance(x_array[0], str):
+        x_levels = np.unique(x_array).tolist()
         x_values = lrange(len(x_levels))
         x = _recode(x, dict(zip(x_levels, x_values, strict=True)))
 
@@ -205,10 +206,9 @@ def _recode(x, levels):
 
     Parameters
     ----------
-    x : ndarray or Series
-        Categorically coded data.  If a `Series`, its values are extracted
-        before recoding; otherwise `x` must already be an `ndarray` (it is
-        accessed via ``x.dtype``).
+    x : array_like
+        Categorically coded data.  If a `Series`, its name and index are
+        kept in the result.
     levels : dict
         Mapping of labels to integer codings.
 
@@ -226,8 +226,8 @@ def _recode(x, levels):
     if isinstance(x, Series):
         name = x.name
         index = x.index
-        x = x.values
 
+    x = np.asarray(x)
     if x.dtype.type not in [np.str_, np.object_, str]:
         raise ValueError(
             "This is not a categorial factor. Array of str type required."
