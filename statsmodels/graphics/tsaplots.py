@@ -936,7 +936,15 @@ def month_plot(x, dates=None, ylabel=None, ax=None):
         Seasonal data to plot. If dates is None, x must be a pandas object
         with a PeriodIndex or DatetimeIndex with a monthly frequency.
     dates : array_like, optional
-        If `x` is not a pandas object, then dates must be supplied.
+        If `x` is not a pandas object, then dates must be supplied. If given,
+        the values of `x` are used with these dates, also when `x` is a pandas
+        object, whatever its index.
+
+        .. versionchanged:: 0.16.0
+
+           The index of a pandas object `x` is ignored. Its values were
+           aligned on the dates, and were missing unless its index was a
+           PeriodIndex of these dates.
     ylabel : str, optional
         The label for the y-axis. No label is drawn if not given.
 
@@ -976,7 +984,9 @@ def month_plot(x, dates=None, ylabel=None, ax=None):
 
         _check_period_index(x, freq="M")
     else:
-        x = pd.Series(x, index=pd.PeriodIndex(dates, freq="M"))
+        x = pd.Series(
+            array_like(x, "x", ndim=1), index=pd.PeriodIndex(dates, freq="M")
+        )
 
     # there's no zero month
     xticklabels = list(calendar.month_abbr)[1:]
@@ -995,7 +1005,15 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None):
         Seasonal data to plot. If dates is None, x must be a pandas object
         with a PeriodIndex or DatetimeIndex with a quarterly frequency.
     dates : array_like, optional
-        If `x` is not a pandas object, then dates must be supplied.
+        If `x` is not a pandas object, then dates must be supplied. If given,
+        the values of `x` are used with these dates, also when `x` is a pandas
+        object, whatever its index.
+
+        .. versionchanged:: 0.16.0
+
+           The index of a pandas object `x` is ignored. Its values were
+           aligned on the dates, and were missing unless its index was a
+           PeriodIndex of these dates.
     ylabel : str, optional
         The label for the y-axis. No label is drawn if not given.
 
@@ -1035,7 +1053,9 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None):
 
         _check_period_index(x, freq="Q")
     else:
-        x = pd.Series(x, index=pd.PeriodIndex(dates, freq="Q"))
+        x = pd.Series(
+            array_like(x, "x", ndim=1), index=pd.PeriodIndex(dates, freq="Q")
+        )
 
     xticklabels = ["q1", "q2", "q3", "q4"]
     return seasonal_plot(
