@@ -809,8 +809,8 @@ def plot_accf_grid(
     """
     from statsmodels.tools.data import _is_using_pandas
 
-    array_like(x, "x", ndim=2)
-    m = x.shape[1]
+    x_array = array_like(x, "x", ndim=2)
+    m = x_array.shape[1]
 
     fig = utils.create_mpl_fig(fig)
     gs = fig.add_gridspec(m, m)
@@ -824,7 +824,7 @@ def plot_accf_grid(
     else:
         varnames = varnames or [f"x[{i}]" for i in range(m)]
 
-        x = np.asarray(x)
+        x = x_array
 
         def get_var(i):
             return x[:, i]
