@@ -460,7 +460,6 @@ def _show_legend(ax):
     leg = ax.legend(loc=1, shadow=True, fancybox=True, labelspacing=0.2, borderpad=0.15)
     ltext = leg.get_texts()
     llines = leg.get_lines()
-    leg.get_frame()
 
     from matplotlib.artist import setp
 
