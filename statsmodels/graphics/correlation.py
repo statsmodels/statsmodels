@@ -207,7 +207,7 @@ def plot_corr_grid(dcorrs, titles=None, ncols=None, normcolor=False, xnames=None
         ax = fig.add_subplot(nrows, ncols, i+1)
         # Ensure to only plot labels on bottom row and left column
         _xnames = xnames if nrows * ncols - (i+1) < ncols else []
-        _ynames = ynames if (i+1) % ncols == 1 else []
+        _ynames = ynames if i % ncols == 0 else []
         plot_corr(c, xnames=_xnames, ynames=_ynames, title=titles[i],
                   normcolor=normcolor, ax=ax, cmap=cmap)
 
