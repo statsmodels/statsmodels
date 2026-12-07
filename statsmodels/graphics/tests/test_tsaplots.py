@@ -450,6 +450,32 @@ def test_seasonal_plot_sorts_within_season(close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("index", ["range", "datetime"])
+@pytest.mark.parametrize(
+    "plot, freq, nseasons",
+    [(month_plot, "MS", 12), (quarter_plot, "QS", 4)],
+    ids=["month", "quarter"],
+)
+def test_seasonal_plot_dates_with_series(plot, freq, nseasons, index, close_figures):
+    # The dates replace the index of a pandas object: the values were aligned
+    # on the dates and all of them were missing
+    rng = np.random.default_rng(20261207)
+    values = rng.standard_normal(4 * nseasons)
+    dates = pd.date_range("2000-01-01", periods=4 * nseasons, freq=freq)
+    series = pd.Series(values)
+    if index == "datetime":
+        series.index = dates
+
+    fig = plot(series, dates=dates)
+
+    lines = fig.axes[0].lines
+    assert len(lines) == nseasons
+    for season, line in enumerate(lines):
+        assert_allclose(line.get_ydata(), values[season::nseasons], rtol=1e-14)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_plot_quarter(close_figures):
     dta = macrodata.load_pandas().data
     dates = lmap(
