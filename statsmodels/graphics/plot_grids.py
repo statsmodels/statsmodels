@@ -65,11 +65,11 @@ def scatter_ellipse(data, level=0.9, varnames=None, ell_kwds=None,
     ----------
     data : array_like
         Input data.
-    level : float or list of float, optional
+    level : float or sequence of float, optional
         The confidence level(s) of the ellipses to draw.  Default is 0.9.
-    varnames : list[str], optional
-        Variable names.  Used for y-axis labels, and if `add_titles` is True
-        also for titles.  If not given, integers 1..data.shape[1] are used.
+    varnames : sequence of str, optional
+        Variable names.  Used for axis labels, and if `add_titles` is True
+        also for titles.  If not given, "var0", "var1", ... are used.
     ell_kwds : dict, optional
         Additional keyword arguments passed to the ellipse patches drawn on
         each subplot.
@@ -80,10 +80,11 @@ def scatter_ellipse(data, level=0.9, varnames=None, ell_kwds=None,
         Whether or not to add titles to each subplot.  Default is False.
         Titles are constructed from `varnames`.
     keep_ticks : bool, optional
-        If False (default), remove all axis ticks.
+        If False (default), the panels have axis ticks only on the x axis of
+        the bottom row and the y axis of the left column.
     fig : Figure, optional
-        If given, this figure is simply returned.  Otherwise a new figure is
-        created.
+        If given, the panels are added to this figure, which is also
+        returned.  Otherwise a new figure is created.
 
     Returns
     -------
