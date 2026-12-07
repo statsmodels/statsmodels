@@ -1166,6 +1166,14 @@ def seasonal_diagnostic_plot(x, period, subplots=None, labels=None, nrows=1, **k
         Returns a matplotlib object of type Figure with the
         Seasonal-Diagnostic Plot.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       The cycle-subseries include the observations of a last cycle that is
+       not complete. The last observations of the series were left out of the
+       subseries of the first positions of the cycle, unless the number of
+       observations was a multiple of `period`.
+
     Examples
     --------
     >>> from statsmodels.datasets import co2
@@ -1217,11 +1225,10 @@ def seasonal_diagnostic_plot(x, period, subplots=None, labels=None, nrows=1, **k
 
     def seasonplot(x, period, period_length, ax=None):
 
-        where = [
-            period_length * i + period for i in range(x.seasonal.size // period_length)
-        ]
-        seasonal_k = x.seasonal.iloc[where]
-        residual_k = x.resid.iloc[where]
+        # every period_length-th observation from the position period, also in
+        # a last cycle that is not complete
+        seasonal_k = x.seasonal.iloc[period::period_length]
+        residual_k = x.resid.iloc[period::period_length]
         mean = seasonal_k.mean()
 
         ax.plot(seasonal_k.index, seasonal_k + residual_k - mean, ".")
