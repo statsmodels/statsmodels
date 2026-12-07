@@ -622,10 +622,7 @@ def hdrboxplot(
 
     if len(outliers) != 0:
         for ii, outlier in enumerate(outliers):
-            if labels_outlier is None:
-                label = "Outliers"
-            else:
-                label = str(labels_outlier[ii])
+            label = str(labels_outlier[ii])
             ax.plot(xdata, outlier, ls="--", alpha=0.7, label=label)
 
     handles, labels = ax.get_legend_handles_labels()
