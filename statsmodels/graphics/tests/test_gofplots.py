@@ -2,7 +2,7 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import numpy as np
 import numpy.testing as nptest
-from numpy.testing import assert_equal
+from numpy.testing import assert_allclose, assert_equal
 import pytest
 from scipy import stats
 
@@ -694,6 +694,24 @@ def test_param_unpacking():
     assert_equal(pp.fit_params, expected)
     pp = ProbPlot(np.empty(100), stats.beta(a=2, b=3, loc=4, scale=5))
     assert_equal(pp.fit_params, expected)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("dist, distargs", [(stats.norm, ()), (stats.t, (4,))])
+@pytest.mark.parametrize("loc, scale", [(8, 3), (8, 1), (0, 3)])
+def test_ppplot_loc_scale(close_figures, dist, distargs, loc, scale):
+    # The sample percentiles are the cdf of the distribution with the given
+    # loc and scale at the data
+    rng = np.random.default_rng(8210)
+    data = rng.normal(loc=8.25, scale=3.25, size=60)
+    expected = dist.cdf((np.sort(data) - loc) / scale, *distargs)
+    pp = ProbPlot(data, dist=dist, distargs=distargs, loc=loc, scale=scale)
+    assert_allclose(pp.sample_percentiles, expected, rtol=1e-12)
+    fig = pp.ppplot()
+    x, y = fig.axes[0].lines[0].get_xydata().T
+    assert_allclose(x, np.arange(1, 61) / 61, rtol=1e-12)
+    assert_allclose(y, expected, rtol=1e-12)
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
