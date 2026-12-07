@@ -341,6 +341,31 @@ def test_plot_acf_irregular(close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("form", [list, tuple])
+@pytest.mark.parametrize("plot", [plot_acf, plot_pacf, plot_ccf, plot_pccf])
+def test_plot_corr_sequence_default_lags(plot, form, close_figures):
+    # The default lags depend on the number of observations, which was read
+    # from x.shape: a list or a tuple of values raised an AttributeError
+    rng = np.random.default_rng(20261207)
+    x = rng.standard_normal(80)
+    y = rng.standard_normal(80)
+    args = (x,) if plot in (plot_acf, plot_pacf) else (x, y)
+    fig, ax = plt.subplots()
+    plot(*args, ax=ax)
+    fig_seq, ax_seq = plt.subplots()
+
+    plot(*(form(a.tolist()) for a in args), ax=ax_seq)
+
+    # 80 observations: the lags 0, ..., ceil(10 * log10(80)) = 20, and from 1
+    # for the partial cross-correlations
+    first = 1 if plot is plot_pccf else 0
+    line = ax_seq.lines[-1]
+    assert_equal(line.get_xdata(), np.arange(first, 21))
+    assert_allclose(line.get_ydata(), ax.lines[-1].get_ydata(), rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_plot_pacf(close_figures):
     # Just test that it runs.
     fig = plt.figure()
