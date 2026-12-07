@@ -1501,6 +1501,12 @@ def added_variable_resids(
     regression.
 
     Currently only GLM, GEE, and OLS models are supported.
+
+    .. versionchanged:: 0.16.0
+
+       The weights of the observations of a GLM (`freq_weights`,
+       `var_weights` and the number of binomial trials) are included in
+       the weights used for the focus predictor. They were left out.
     """
 
     results = maybe_unwrap_results(results)
@@ -1551,9 +1557,9 @@ def added_variable_resids(
     import statsmodels.regression.linear_model as lm
 
     if isinstance(model, (GLM, GEE)) and use_glm_weights:
+        # GEE subclasses GLM, with iweights and n_trials equal to 1
         weights = model.family.weights(results.fittedvalues)
-        if hasattr(model, "data_weights"):
-            weights = weights * model.data_weights
+        weights = weights * model.iweights * model.n_trials
         lm_results = lm.WLS(focus_exog_vals, reduced_exog, weights).fit()
     else:
         lm_results = lm.OLS(focus_exog_vals, reduced_exog).fit()
