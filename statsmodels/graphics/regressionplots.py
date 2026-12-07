@@ -1443,6 +1443,7 @@ def partial_resids(results, focus_exog):
     # TODO: see Cook et al (1998) for a more general definition
 
     # The calculation follows equation (8) from Cook's paper.
+    results = maybe_unwrap_results(results)
     model = results.model
     resid = model.endog - results.predict()
 
@@ -1505,6 +1506,7 @@ def added_variable_resids(
     Currently only GLM, GEE, and OLS models are supported.
     """
 
+    results = maybe_unwrap_results(results)
     model = results.model
     if not isinstance(model, (GEE, GLM, OLS)):
         raise ValueError(
