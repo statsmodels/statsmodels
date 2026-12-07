@@ -45,7 +45,7 @@ class ProbPlot:
     a : float, optional
         Offset for the plotting position of an expected order statistic, for
         example. The plotting positions are given by
-        (i - a)/(nobs - 2*a + 1) for i in range(0,nobs+1).
+        (i - a)/(nobs - 2*a + 1) for i in range(1, nobs + 1).
     loc : float, optional
         Location parameter for dist. Cannot be used if dist is a SciPy frozen
         distribution.
@@ -66,8 +66,9 @@ class ProbPlot:
         The sorted `data`, standardized if `fit` is True.
     sample_percentiles : ndarray
         The percentiles corresponding to `sample_quantiles` given `dist`.
-    fit_params : ndarray
-        The shape, location, and scale parameters used for `dist`.
+    fit_params : ndarray or tuple
+        The shape, location, and scale parameters used for `dist`. This is the
+        tuple returned by `dist.fit` if `fit` is True and an ndarray otherwise.
 
     See Also
     --------
@@ -164,8 +165,9 @@ class ProbPlot:
 
     In ppplot, sample size of `other` and the first can be different. `other`
     will be used to estimate an empirical cumulative distribution function
-    (ECDF). ECDF(x) will be plotted against p(x)=0.5/n, 1.5/n, ..., (n-0.5)/n
-    where x are sorted samples from the first.
+    (ECDF). ECDF(x) will be plotted against the plotting positions
+    p(x)=1/(n+1), 2/(n+1), ..., n/(n+1) (for the default `a`) where x are
+    sorted samples from the first.
 
     >>> # example 7
     >>> x = np.random.normal(loc=8.25, scale=2.75, size=37)
@@ -341,10 +343,12 @@ class ProbPlot:
             If provided, ECDF(x) will be plotted against p(x) where x are
             sorted samples from `self`. ECDF is an empirical cumulative
             distribution function estimated from `other` and
-            p(x) = 0.5/n, 1.5/n, ..., (n-0.5)/n where n is the number of
-            samples in `self`. If an array-object is provided, it will be
-            turned into a `ProbPlot` instance using default parameters. If
-            not provided (default), `self.dist(x)` is plotted against p(x).
+            p(x) = (i - a)/(n - 2*a + 1) for i in range(1, n + 1), where n is
+            the number of samples in `self` and `a` is set when `self` is
+            created (p(x) = 1/(n+1), ..., n/(n+1) for the default a=0). If an
+            array-object is provided, it will be turned into a `ProbPlot`
+            instance using default parameters. If not provided (default),
+            `self.dist(x)` is plotted against p(x).
 
         ax : AxesSubplot, optional
             If given, this subplot is used to plot in instead of a new figure
@@ -620,7 +624,7 @@ def qqplot(
     a : float, optional
         Offset for the plotting position of an expected order statistic, for
         example. The plotting positions are given by (i - a)/(nobs - 2*a + 1)
-        for i in range(0,nobs+1).
+        for i in range(1, nobs + 1).
     loc : float, optional
         Location parameter for dist.
     scale : float, optional

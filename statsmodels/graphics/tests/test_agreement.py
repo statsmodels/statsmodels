@@ -1,4 +1,5 @@
 import numpy as np
+from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 
@@ -39,6 +40,143 @@ def test_mean_diff_plot(close_figures):
     mean_diff_plot(m1, m2, mean_line_kwds={"color": "green", "lw": 5})
 
     mean_diff_plot(m1, m2, limit_lines_kwds={"color": "green", "lw": 5, "ls": "dotted"})
+
+
+@pytest.fixture
+def measurements():
+    rng = np.random.default_rng(20261211)
+    m1 = rng.normal(10.0, 2.0, size=30)
+    m2 = m1 + rng.normal(0.5, 1.0, size=30)
+    return m1, m2
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("use_series", [False, True])
+@pytest.mark.parametrize("sd_limit", [1.96, 1, 2.5, 0])
+def test_mean_diff_plot_values(close_figures, measurements, sd_limit, use_series):
+    import matplotlib.pyplot as plt
+
+    m1, m2 = measurements
+    diffs = m1 - m2
+    mean_diff = diffs.mean()
+    std_diff = diffs.std()
+    if use_series:
+        fig = mean_diff_plot(pd.Series(m1), pd.Series(m2), sd_limit=sd_limit)
+    else:
+        fig = mean_diff_plot(m1, m2, sd_limit=sd_limit)
+    ax = fig.axes[0]
+    # Tukey mean-difference plot: the mean of the two measures against
+    # their difference
+    offsets = ax.collections[0].get_offsets()
+    assert_allclose(offsets[:, 0], (m1 + m2) / 2, rtol=1e-12)
+    assert_allclose(offsets[:, 1], diffs, rtol=1e-12)
+    # the first horizontal line is the mean difference
+    assert_allclose(ax.lines[0].get_ydata(), [mean_diff] * 2, rtol=1e-12)
+    texts = [t.get_text() for t in ax.texts]
+    assert texts[0] == f"mean diff:\n{mean_diff:0.3g}"
+    if sd_limit > 0:
+        lower = mean_diff - sd_limit * std_diff
+        upper = mean_diff + sd_limit * std_diff
+        assert len(ax.lines) == 3
+        assert_allclose(ax.lines[1].get_ydata(), [lower] * 2, rtol=1e-12)
+        assert_allclose(ax.lines[2].get_ydata(), [upper] * 2, rtol=1e-12)
+        assert texts[1:] == [
+            f"-{sd_limit} SD: {lower:0.2g}",
+            f"+{sd_limit} SD: {upper:0.2g}",
+        ]
+        half = 1.5 * sd_limit * std_diff
+    else:
+        # no limits of agreement, the y limits are 3 standard deviations
+        assert len(ax.lines) == 1
+        assert len(texts) == 1
+        half = 3 * std_diff
+    assert_allclose(ax.get_ylim(), [mean_diff - half, mean_diff + half], rtol=1e-12)
+    assert ax.get_xlabel() == "Means"
+    assert ax.get_ylabel() == "Difference"
+    assert fig is ax.figure
+    plt.close(fig)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_mean_diff_plot_ax(close_figures, measurements):
+    import matplotlib.pyplot as plt
+
+    m1, m2 = measurements
+    fig, axes = plt.subplots(2)
+    out = mean_diff_plot(m1, m2, ax=axes[1])
+    assert out is fig
+    assert len(axes[1].collections) == 1
+    assert len(axes[0].collections) == 0
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("shorter", ["m1", "m2"])
+def test_mean_diff_plot_length_mismatch(close_figures, measurements, shorter):
+    m1, m2 = measurements
+    if shorter == "m1":
+        m1 = m1[:-1]
+    else:
+        m2 = m2[:-1]
+    with pytest.raises(ValueError, match="m1 does not have the same length as m2"):
+        mean_diff_plot(m1, m2)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_mean_diff_plot_negative_sd_limit(close_figures, measurements):
+    m1, m2 = measurements
+    with pytest.raises(ValueError, match=r"sd_limit \(-1\.5\) is less than 0"):
+        mean_diff_plot(m1, m2, sd_limit=-1.5)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_mean_diff_plot_styles(close_figures, measurements):
+    from matplotlib.colors import to_rgba
+
+    m1, m2 = measurements
+    # defaults: gray lines of width 1 and scatter points of size 20
+    fig = mean_diff_plot(m1, m2)
+    ax = fig.axes[0]
+    for line in ax.lines:
+        assert to_rgba(line.get_color()) == to_rgba("gray")
+        assert line.get_linewidth() == 1
+    assert_allclose(ax.collections[0].get_sizes(), [20])
+
+    # each supplied keyword is used for its own lines, the others keep the
+    # defaults
+    fig = mean_diff_plot(
+        m1,
+        m2,
+        scatter_kwds={"s": 45},
+        mean_line_kwds={"linewidth": 4},
+        limit_lines_kwds={"color": "green"},
+    )
+    ax = fig.axes[0]
+    mean_line, lower, upper = ax.lines
+    assert to_rgba(mean_line.get_color()) == to_rgba("gray")
+    assert mean_line.get_linewidth() == 4
+    assert mean_line.get_linestyle() == "--"
+    for line in (lower, upper):
+        assert to_rgba(line.get_color()) == to_rgba("green")
+        assert line.get_linewidth() == 1
+        assert line.get_linestyle() == ":"
+    assert_allclose(ax.collections[0].get_sizes(), [45])
+
+    fig = mean_diff_plot(
+        m1,
+        m2,
+        mean_line_kwds={"color": "red"},
+        limit_lines_kwds={"linewidth": 2.5},
+    )
+    mean_line, lower, upper = fig.axes[0].lines
+    assert to_rgba(mean_line.get_color()) == to_rgba("red")
+    assert mean_line.get_linewidth() == 1
+    assert lower.get_linewidth() == upper.get_linewidth() == 2.5
+    assert to_rgba(lower.get_color()) == to_rgba("gray")
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")

@@ -38,8 +38,10 @@ def mean_diff_plot(
     sd_limit : float, optional
         The limits of agreement expressed in terms of the standard deviation of
         the differences. If `md` is the mean of the differences, and `sd` is
-        the standard deviation of those differences, then the limits of
-        agreement that will be plotted are md +/- sd_limit * sd.
+        the standard deviation of those differences (computed without a
+        degrees-of-freedom correction, that is, dividing by the number of
+        observations), then the limits of agreement that will be plotted are
+        md +/- sd_limit * sd.
         The default of 1.96 will produce approximate 95% limits of agreement
         when the differences are approximately normally distributed. If
         sd_limit = 0, no limits will be plotted, and the ylimit of the plot
