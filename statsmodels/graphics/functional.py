@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from scipy.optimize import brute, differential_evolution, fmin
 from scipy.special import comb
 from scipy.stats import rankdata
@@ -458,8 +459,9 @@ def hdrboxplot(
     rng = check_random_state(rng)
 
     if labels is None:
-        # For use with pandas, get the labels
-        if hasattr(data, "index"):
+        # For use with pandas, get the labels. A list has an ``index`` method,
+        # which is not the index of a DataFrame.
+        if isinstance(data, pd.DataFrame):
             labels = data.index
         else:
             labels = np.arange(len(data))
