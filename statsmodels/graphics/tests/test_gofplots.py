@@ -2,7 +2,7 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import numpy as np
 import numpy.testing as nptest
-from numpy.testing import assert_equal
+from numpy.testing import assert_allclose, assert_equal
 import pytest
 from scipy import stats
 
@@ -353,6 +353,63 @@ class TestTopLevel:
         for line in ["r", "q", "45", "s"]:
             # test with arrays
             qqplot_2samples(self.res, self.other_array, line=line)
+
+
+def as_data_input(x, kind):
+    import pandas as pd
+
+    if kind == "list":
+        return list(x)
+    elif kind == "series":
+        return pd.Series(x)
+    elif kind == "column-array":
+        return x[:, None]
+    return pd.DataFrame(x)
+
+
+DATA_KINDS = ["list", "series", "column-array", "column-frame"]
+
+
+@pytest.mark.parametrize("kind", DATA_KINDS)
+def test_data_array_like(kind):
+    # data is array_like with 1 dimension: a list, a Series, or a column
+    rng = np.random.default_rng(2105)
+    x = rng.normal(loc=5.0, scale=2.0, size=30)
+    pp = ProbPlot(as_data_input(x, kind))
+    assert pp.nobs == 30
+    assert_equal(pp.sorted_data, np.sort(x))
+    assert_equal(pp.sample_quantiles, np.sort(x))
+    nobs = x.shape[0]
+    assert_allclose(
+        pp.theoretical_quantiles,
+        stats.norm.ppf(np.arange(1, nobs + 1) / (nobs + 1)),
+        rtol=1e-12,
+    )
+    assert_allclose(pp.sample_percentiles, stats.norm.cdf(np.sort(x)), rtol=1e-12)
+    pp_fit = ProbPlot(as_data_input(x, kind), fit=True)
+    assert_allclose(pp_fit.loc, x.mean(), rtol=1e-12)
+    assert_allclose(pp_fit.scale, x.std(), rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("kind", ["list", "column-frame"])
+def test_qqplot_data_array_like(close_figures, kind):
+    rng = np.random.default_rng(2106)
+    x = rng.normal(size=25)
+    fig = qqplot(as_data_input(x, kind))
+    xd, yd = fig.axes[0].lines[0].get_xydata().T
+    assert_allclose(yd, np.sort(x), rtol=1e-12)
+    assert_allclose(xd, stats.norm.ppf(np.arange(1, 26) / 26), rtol=1e-12)
+    fig = qqplot_2samples(as_data_input(x, kind), as_data_input(x[::-1], kind))
+    xd, yd = fig.axes[0].lines[0].get_xydata().T
+    assert_allclose(xd, np.sort(x), rtol=1e-12)
+    assert_allclose(yd, np.sort(x), rtol=1e-12)
+
+
+def test_data_ndim():
+    with pytest.raises(ValueError, match="data is required to have ndim 1"):
+        ProbPlot(np.arange(10.0).reshape(5, 2))
 
 
 def test_invalid_dist_config(close_figures):

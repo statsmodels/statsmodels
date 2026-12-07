@@ -8,7 +8,7 @@ from statsmodels.distributions import ECDF
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 from . import utils
 
@@ -26,6 +26,10 @@ class ProbPlot:
     ----------
     data : array_like
         A 1d data array.
+
+        .. versionchanged:: 0.16.0
+           A list is accepted and a single column is treated as a 1d array.
+           Data with more than one column raise a ValueError.
     dist : callable, optional
         Compare x against dist. A scipy.stats or statsmodels distribution. The
         default is scipy.stats.distributions.norm (a standard normal). Can be
@@ -195,6 +199,7 @@ class ProbPlot:
         scale=1,
     ):
 
+        data = array_like(data, "data", ndim=1)
         self.data = data
         self.a = a
         self.nobs = data.shape[0]
@@ -611,6 +616,10 @@ def qqplot(
     ----------
     data : array_like
         A 1d data array.
+
+        .. versionchanged:: 0.16.0
+           A list is accepted and a single column is treated as a 1d array.
+           Data with more than one column raise a ValueError.
     dist : callable, optional
         Comparison distribution. The default is
         scipy.stats.distributions.norm (a standard normal).
