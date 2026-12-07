@@ -635,18 +635,16 @@ def _create_labels(rects, horizontal, ax, rotation):
         The rotation to apply to the labels of each of the (up to four)
         sides.
 
-    Returns
-    -------
-    dict
-        An (empty) labels dictionary; the tick positions and labels are
-        set directly on `ax` (and its twin axes) as a side effect.
+    Notes
+    -----
+    The tick positions and labels are set directly on `ax` (and its twin
+    axes).
     """
     categories = _categories_level(list(rects.keys()))
     if len(categories) > 4:
         msg = ("maximum of 4 level supported for axes labeling... and 4 "
                "is already a lot of levels, are you sure you need them all?")
         raise ValueError(msg)
-    labels = {}
     # keep it fixed as will be used a lot of times
     items = list(rects.items())
     vertical = not horizontal
@@ -710,7 +708,6 @@ def _create_labels(rects, horizontal, ax, rotation):
         ticks_pos[level_idx](list(level_ticks.values()))
         ticks_lab[level_idx](list(level_ticks.keys()),
                              rotation=rotation[level_idx])
-    return labels
 
 
 def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
