@@ -123,6 +123,22 @@ class TestPlot:
         fig = plot_leverage_resid2(self.res)
         assert_equal(isinstance(fig, plt.Figure), True)
 
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    def test_plot_influence_kwargs_deprecated(self, close_figures):
+        # The additional keyword arguments are ignored: the plot is the same
+        expected = influence_plot(self.res).axes[0].collections[0].get_offsets()
+        with pytest.warns(FutureWarning, match="after statsmodels 0.18") as record:
+            fig = influence_plot(self.res, color="r")
+        assert record[0].filename == __file__
+        offsets = fig.axes[0].collections[0].get_offsets()
+        assert_allclose(offsets, expected, rtol=1e-12)
+        with pytest.warns(FutureWarning, match="after statsmodels 0.18"):
+            self.res.get_influence().plot_influence(color="r")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            influence_plot(self.res, alpha=0.1)
+
 
 class TestPlotPandas(TestPlot):
     def setup_method(self):

@@ -1059,6 +1059,14 @@ def _influence_plot(
     **kwargs,
 ):
     # leverage and resid kwds are used only internally for MLEInfluence
+    if kwargs:
+        warnings.warn(
+            "Additional keyword arguments are ignored by influence plots. Passing "
+            "them is deprecated and will raise a TypeError after statsmodels 0.18 "
+            "is released.",
+            FutureWarning,
+            stacklevel=3,
+        )
     infl = influence
     fig, ax = utils.create_mpl_ax(ax)
 
