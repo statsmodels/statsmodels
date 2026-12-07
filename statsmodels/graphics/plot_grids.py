@@ -20,7 +20,7 @@ from . import utils
 __all__ = ["scatter_ellipse"]
 
 
-def _make_ellipse(mean, cov, ax, level=0.95, color=None):
+def _make_ellipse(mean, cov, ax, level=0.95, color=None, **kwargs):
     """
     Support function for scatter_ellipse
 
@@ -38,6 +38,10 @@ def _make_ellipse(mean, cov, ax, level=0.95, color=None):
     color : str, optional
         The color used for the edge of the ellipse.  If None, the default
         matplotlib color is used.
+    **kwargs
+        Additional keyword arguments passed to the ellipse patch.  They
+        override the defaults (no fill, line width 1.5, alpha 0.5) and the
+        edge color given by `color`.
     """
     from matplotlib.patches import Ellipse
 
@@ -46,12 +50,10 @@ def _make_ellipse(mean, cov, ax, level=0.95, color=None):
     angle = np.arctan(u[1]/u[0])
     angle = 180 * angle / np.pi  # convert to degrees
     v = 2 * np.sqrt(v * stats.chi2.ppf(level, 2))  # get size corresponding to level
-    ell = Ellipse(mean[:2], v[0], v[1], angle=180 + angle, facecolor="none",
-                  edgecolor=color,
-                  # ls='dashed',  # for debugging
-                  lw=1.5)
+    patch_kwds = dict(facecolor="none", edgecolor=color, linewidth=1.5, alpha=0.5)
+    patch_kwds.update(kwargs)
+    ell = Ellipse(mean[:2], v[0], v[1], angle=180 + angle, **patch_kwds)
     ell.set_clip_box(ax.bbox)
-    ell.set_alpha(0.5)
     ax.add_artist(ell)
 
 
@@ -72,7 +74,13 @@ def scatter_ellipse(data, level=0.9, varnames=None, ell_kwds=None,
         also for titles.  If not given, "var0", "var1", ... are used.
     ell_kwds : dict, optional
         Additional keyword arguments passed to the ellipse patches drawn on
-        each subplot.
+        each subplot.  The default is ``dict(color="k")``, which sets the
+        edge color.
+
+        .. versionchanged:: 0.16.0
+
+           Any property of a matplotlib ``Ellipse``, for example ``ls`` or
+           ``linewidth``, can be given. Only ``color`` was accepted.
     plot_kwds : dict, optional
         Additional keyword arguments passed to the scatter points plotted on
         each subplot.

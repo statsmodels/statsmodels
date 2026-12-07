@@ -354,3 +354,45 @@ def test_scatter_ellipse_multiple_variables_and_levels(close_figures):
         # two confidence levels were requested, so each pair gets 2 ellipses
         ellipses = ax.findobj(Ellipse)
         assert len(ellipses) == 2
+
+
+STYLE_NAMES = {"-": ("-", "solid"), "--": ("--", "dashed"), ":": (":", "dotted")}
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "ell_kwds, linewidth, linestyle, edge, face",
+    [
+        (dict(linewidth=3), 3.0, "-", ("k", 0.5), None),
+        (dict(lw=3, ls="--"), 3.0, "--", ("k", 0.5), None),
+        (dict(color="r", ls=":"), 1.5, ":", ("r", 0.5), None),
+        (dict(alpha=0.25), 1.5, "-", ("k", 0.25), None),
+        (dict(ec="r"), 1.5, "-", ("r", 0.5), None),
+        (dict(edgecolor="g", fc="b"), 1.5, "-", ("g", 0.5), ("b", 0.5)),
+    ],
+    ids=["linewidth", "lw_ls", "color_ls", "alpha", "ec_alias", "face"],
+)
+def test_scatter_ellipse_ell_kwds(
+    close_figures, ell_kwds, linewidth, linestyle, edge, face
+):
+    # Any property of the ellipse patch can be set with ell_kwds
+    import matplotlib.colors as mcolors
+    from matplotlib.patches import Ellipse
+
+    rng = np.random.default_rng(3)
+    data = rng.standard_normal((100, 3))
+    fig = scatter_ellipse(data, ell_kwds=ell_kwds)
+    for ax in fig.axes:
+        ellipses = ax.findobj(Ellipse)
+        assert len(ellipses) == 1
+        ell = ellipses[0]
+        assert_allclose(ell.get_linewidth(), linewidth)
+        # matplotlib stores a style under its short or its long name
+        assert ell.get_linestyle() in STYLE_NAMES[linestyle]
+        assert_allclose(ell.get_edgecolor(), mcolors.to_rgba(*edge))
+        if face is None:
+            # not filled
+            assert ell.get_facecolor()[3] == 0.0
+        else:
+            assert_allclose(ell.get_facecolor(), mcolors.to_rgba(*face))
