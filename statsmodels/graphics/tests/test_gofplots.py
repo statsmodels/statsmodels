@@ -1,5 +1,7 @@
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
+import warnings
+
 import numpy as np
 import numpy.testing as nptest
 from numpy.testing import assert_allclose, assert_equal
@@ -35,6 +37,11 @@ class BaseProbplotMixin:
             alpha=0.5,
         )
 
+    @property
+    def ppplot_line(self):
+        # the "s" and "q" lines are deprecated in ppplot, see TestPPPlotLines
+        return "r" if self.line in ("s", "q") else self.line
+
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
     def test_qqplot(self, close_figures):
@@ -43,7 +50,7 @@ class BaseProbplotMixin:
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
     def test_ppplot(self, close_figures):
-        self.prbplt.ppplot(ax=self.ax, line=self.line)
+        self.prbplt.ppplot(ax=self.ax, line=self.ppplot_line)
 
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
@@ -72,7 +79,7 @@ class BaseProbplotMixin:
     def test_ppplot_other_array(self, close_figures):
         self.prbplt.ppplot(
             ax=self.ax,
-            line=self.line,
+            line=self.ppplot_line,
             other=self.other_array,
             **self.plot_options,
         )
@@ -104,7 +111,7 @@ class BaseProbplotMixin:
     def test_ppplot_other_prbplt(self, close_figures):
         self.prbplt.ppplot(
             ax=self.ax,
-            line=self.line,
+            line=self.ppplot_line,
             other=self.other_prbplot,
             **self.plot_options,
         )
@@ -137,7 +144,7 @@ class BaseProbplotMixin:
     def test_ppplot_custom_labels(self, close_figures):
         self.prbplt.ppplot(
             ax=self.ax,
-            line=self.line,
+            line=self.ppplot_line,
             xlabel="Custom X-Label",
             ylabel="Custom Y-Label",
             **self.plot_options,
@@ -171,7 +178,7 @@ class BaseProbplotMixin:
     def test_ppplot_pltkwargs(self, close_figures):
         self.prbplt.ppplot(
             ax=self.ax,
-            line=self.line,
+            line=self.ppplot_line,
             marker="d",
             markerfacecolor="cornflowerblue",
             markeredgecolor="white",
@@ -287,6 +294,51 @@ class TestCompareSamplesDifferentSize:
     def test_ppplot(self, close_figures):
         self.data1.ppplot(other=self.data2)
         self.data2.ppplot(other=self.data1)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+class TestPPPlotLines:
+    @pytest.fixture
+    def pp(self):
+        rng = np.random.default_rng(6001)
+        return ProbPlot(rng.normal(loc=8.25, scale=3.25, size=60), fit=True)
+
+    @pytest.mark.parametrize("line", ["s", "q"])
+    def test_deprecated_lines(self, close_figures, pp, line):
+        # the lines are those of a Q-Q plot, not a line in probability space
+        msg = f'line="{line}" is not a reference line for a P-P plot'
+        with pytest.warns(FutureWarning, match=msg) as record:
+            fig = pp.ppplot(line=line)
+        assert "after statsmodels 0.18 is released" in str(record[0].message)
+        # the warning points at the caller of ppplot
+        assert record[0].filename == __file__
+        with pytest.warns(FutureWarning, match=msg):
+            pp.ppplot(line=line, other=pp.data[::-1])
+        x, y = fig.axes[0].lines[0].get_xydata().T
+        xl, yl = fig.axes[0].lines[1].get_xydata().T
+        assert_allclose(xl, x, rtol=1e-12)
+        if line == "s":
+            expected = np.mean(y) + np.std(y) * x
+        else:
+            q25, q75 = np.percentile(y, [25, 75])
+            t25, t75 = stats.norm.ppf([0.25, 0.75])
+            expected = q25 + (q75 - q25) * (x - t25) / (t75 - t25)
+        assert_allclose(yl, expected, rtol=1e-8)
+
+    @pytest.mark.parametrize("line", [None, "45", "r"])
+    def test_other_lines(self, close_figures, pp, line):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            pp.ppplot(line=line)
+
+    @pytest.mark.parametrize("line", ["s", "q", "45", "r"])
+    @pytest.mark.parametrize("method", ["qqplot", "probplot"])
+    def test_other_methods(self, close_figures, pp, method, line):
+        # qqplot and probplot use the lines as documented
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            getattr(pp, method)(line=line)
 
 
 class TestProbPlotRandomNormalLocScaleDist(BaseProbplotMixin):

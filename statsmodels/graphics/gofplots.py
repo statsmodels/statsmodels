@@ -1,6 +1,8 @@
 from statsmodels.compat.python import lzip
 from statsmodels.compat.scipy import _mquantiles
 
+import warnings
+
 import numpy as np
 from scipy import stats
 
@@ -339,6 +341,12 @@ class ProbPlot:
             - "q": A line is fit through the quartiles.
             - None: by default no reference line is added to the plot.
 
+            .. deprecated:: 0.16.0
+               The "s" and "q" lines are lines for the quantiles of a Q-Q
+               plot and are not reference lines for probabilities. Using
+               them in `ppplot` is deprecated and will raise a ValueError
+               after statsmodels 0.18 is released.
+
         other : ProbPlot, array_like, or None, optional
             If provided, ECDF(x) will be plotted against p(x) where x are
             sorted samples from `self`. ECDF is an empirical cumulative
@@ -362,6 +370,15 @@ class ProbPlot:
             If `ax` is None, the created figure.  Otherwise the figure to which
             `ax` is connected.
         """
+        if line in ("s", "q"):
+            warnings.warn(
+                f'line="{line}" is not a reference line for a P-P plot, it '
+                "is the line of a Q-Q plot drawn on probabilities. It is "
+                "deprecated and will raise a ValueError after statsmodels 0.18 "
+                'is released. Use line="45" or line="r".',
+                FutureWarning,
+                stacklevel=2,
+            )
         if other is not None:
             check_other = isinstance(other, ProbPlot)
             if not check_other:
