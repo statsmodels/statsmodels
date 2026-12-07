@@ -1,8 +1,11 @@
 from numbers import Integral
 import re
 
-from numpy.testing import assert_almost_equal
+import numpy as np
+from numpy.testing import assert_allclose, assert_almost_equal
 import pandas as pd
+import pytest
+from scipy.stats import f as f_dist
 
 from statsmodels.multivariate.cancorr import CanCorr
 
@@ -26,6 +29,174 @@ data_fit = pd.DataFrame([[191, 36, 50,  5, 162,  60],
                          [157, 32, 52, 11, 230,  80],
                          [156, 33, 54, 15, 225,  73],
                          [138, 33, 68,  2, 110,  43]])
+
+
+# Canonical correlations and coefficients for x = data_fit.iloc[:, :3] and
+# y = data_fit.iloc[:, 3:3 + k_y], from R 4.6.2: cancor(x, y). Coefficient
+# columns are unique only up to a sign shared by the x and y columns.
+CANCOR_REFERENCE = {
+    3: {
+        "cor": [0.79560815441999200, 0.20055604110712308, 0.07257028621036736],
+        "xcoef": [
+            [-0.0072047295113582838, -0.0175088955455911591, 0.0017745414119844053],
+            [0.1131574009771463690, 0.0845908552116433621, -0.0362554051300625485],
+            [-0.0018810519614150673, -0.0073532317639249762, -0.0334332692619467228],
+        ],
+        "ycoef": [
+            [-0.0151675887184586165, -0.01629797157942526262, 0.0562700237978269041],
+            [-0.0038647904065390029, 0.00045280824546278727, -0.0045350070119746875],
+            [0.0032052977280115137, 0.00475214189357879482, 0.0018737466791234052],
+        ],
+    },
+    2: {
+        "cor": [0.68139107352173145, 0.09940496976368382],
+        # first 2 of the 3 columns of xcoef
+        "xcoef": [
+            [-0.0045851476517602616, -0.014602907473629434],
+            [0.1001715112588607293, 0.096816656355339092],
+            [-0.0001311931905688459, 0.017253775202434762],
+        ],
+        "ycoef": [
+            [-0.0149442374795106126, -0.0585402517259075092],
+            [-0.0026743501908799198, 0.0043480976664316126],
+        ],
+    },
+}
+
+
+@pytest.mark.parametrize("input_type", ["frame", "ndarray", "list"])
+@pytest.mark.parametrize("k_y", [2, 3])
+def test_cancorr_against_cancor(k_y, input_type):
+    ref = CANCOR_REFERENCE[k_y]
+    x = data_fit.iloc[:, :3]
+    y = data_fit.iloc[:, 3 : 3 + k_y]
+    if input_type == "ndarray":
+        # integer data
+        x, y = x.to_numpy(), y.to_numpy()
+    elif input_type == "list":
+        x, y = x.to_numpy().tolist(), y.to_numpy().tolist()
+    mod = CanCorr(y, x)
+    assert isinstance(mod.cancorr, np.ndarray)
+    assert_allclose(mod.cancorr, ref["cor"], rtol=1e-10)
+    xcoef = np.array(ref["xcoef"])
+    ycoef = np.array(ref["ycoef"])
+    assert mod.x_cancoef.shape == xcoef.shape
+    assert mod.y_cancoef.shape == ycoef.shape
+    signs = np.sign(np.sum(mod.x_cancoef * xcoef, axis=0))
+    assert_allclose(mod.x_cancoef * signs, xcoef, rtol=1e-8)
+    assert_allclose(mod.y_cancoef * signs, ycoef, rtol=1e-8)
+
+
+def test_cancorr_single_exog():
+    # a single exog variable: the canonical correlation is the multiple
+    # correlation of exog on endog; R 4.6.2: cancor(x, y[, 1, drop = FALSE])
+    x = data_fit.iloc[:, :3]
+    y = data_fit.iloc[:, 3]
+    mod = CanCorr(x, y)
+    assert_allclose(mod.cancorr, [0.58272766479456806], rtol=1e-10)
+    assert mod.x_cancoef.shape == (1, 1)
+    assert mod.y_cancoef.shape == (3, 1)
+    yc = y.to_numpy() - y.mean()
+    assert_allclose(np.sum((yc[:, None] * mod.x_cancoef) ** 2), 1.0, rtol=1e-12)
+
+
+def _cancorr_data(k_y, k_x, nobs=60, seed=0):
+    rng = np.random.default_rng(seed)
+    common = rng.standard_normal((nobs, 2))
+    y = common @ rng.standard_normal((2, k_y)) + rng.standard_normal((nobs, k_y))
+    x = common @ rng.standard_normal((2, k_x)) + rng.standard_normal((nobs, k_x))
+    return y + 5.0, x - 2.0
+
+
+@pytest.mark.parametrize("k_y, k_x", [(2, 4), (4, 2), (3, 3)])
+def test_cancorr_identities(k_y, k_x):
+    y, x = _cancorr_data(k_y, k_x)
+    mod = CanCorr(y, x)
+    k = min(k_y, k_x)
+    yc = y - y.mean(0)
+    xc = x - x.mean(0)
+    u = xc @ mod.x_cancoef
+    v = yc @ mod.y_cancoef
+    # atol: the off-diagonal elements are 0
+    assert_allclose(u.T @ u, np.eye(k), rtol=1e-12, atol=1e-12)
+    assert_allclose(v.T @ v, np.eye(k), rtol=1e-12, atol=1e-12)
+    assert_allclose(u.T @ v, np.diag(mod.cancorr), rtol=1e-10, atol=1e-12)
+    # squared canonical correlations: the largest eigenvalues of
+    # Sxx^-1 Sxy Syy^-1 Syx
+    sxy = xc.T @ yc
+    m = np.linalg.solve(xc.T @ xc, sxy) @ np.linalg.solve(yc.T @ yc, sxy.T)
+    eigs = np.sort(np.linalg.eigvals(m).real)[::-1][:k]
+    assert_allclose(mod.cancorr, np.sqrt(eigs), rtol=1e-10)
+    assert np.all(np.diff(mod.cancorr) <= 0)
+
+
+@pytest.mark.parametrize("k_y, k_x", [(2, 4), (4, 2), (3, 3)])
+def test_corr_test_closed_form(k_y, k_x):
+    y, x = _cancorr_data(k_y, k_x, seed=1)
+    nobs = y.shape[0]
+    mod = CanCorr(y, x)
+    res = mod.corr_test()
+    rho2 = mod.cancorr**2
+    k = rho2.shape[0]
+
+    value = res.stats_mv["Value"].astype(float)
+    assert_allclose(value["Wilks' lambda"], np.prod(1 - rho2), rtol=1e-12)
+    assert_allclose(value["Pillai's trace"], np.sum(rho2), rtol=1e-12)
+    assert_allclose(
+        value["Hotelling-Lawley trace"], np.sum(rho2 / (1 - rho2)), rtol=1e-12
+    )
+    assert_allclose(value["Roy's greatest root"], rho2[0] / (1 - rho2[0]), rtol=1e-12)
+
+    stats = res.stats
+    assert list(stats.index) == list(range(k))
+    assert_allclose(stats["Canonical Correlation"].astype(float), mod.cancorr)
+    wilks = [np.prod(1 - rho2[i:]) for i in range(k)]
+    assert_allclose(stats["Wilks' lambda"].astype(float), wilks, rtol=1e-12)
+    num_df = [(k_y - i) * (k_x - i) for i in range(k)]
+    assert_allclose(stats["Num DF"].astype(float), num_df, rtol=1e-12)
+    if k_y == k_x:
+        # Rao's F approximation for the test that correlations i, i+1, ...
+        # are all 0
+        for i in range(k):
+            p, q = k_y - i, k_x - i
+            m = nobs - 1.5 - (k_y + k_x) / 2
+            if p**2 + q**2 > 5:
+                t = np.sqrt((p**2 * q**2 - 4) / (p**2 + q**2 - 5))
+            else:
+                t = 1
+            df2 = m * t - p * q / 2 + 1
+            lmd = wilks[i] ** (1 / t)
+            f = (1 - lmd) / lmd * df2 / (p * q)
+            row = stats.loc[i].astype(float)
+            assert_allclose(row["Den DF"], df2, rtol=1e-12)
+            assert_allclose(row["F Value"], f, rtol=1e-10)
+            assert_allclose(row["Pr > F"], f_dist.sf(f, p * q, df2), rtol=1e-10)
+
+
+@pytest.mark.parametrize("which", ["exog", "endog"])
+@pytest.mark.parametrize("kind", ["combination", "constant"])
+def test_cancorr_collinear(which, kind):
+    y, x = _cancorr_data(3, 3, seed=2)
+    bad = x if which == "exog" else y
+    if kind == "combination":
+        bad[:, 2] = bad[:, 0] - 2 * bad[:, 1]
+    else:
+        # a constant column is 0 once the means are removed
+        bad[:, 2] = 1.0
+    with pytest.raises(ValueError, match=f"{which} is collinear"):
+        CanCorr(y, x)
+
+
+def test_cancorr_missing_drop():
+    y, x = _cancorr_data(2, 3, seed=3)
+    y_nan = y.copy()
+    y_nan[4, 1] = np.nan
+    mod = CanCorr(y_nan, x, missing="drop")
+    keep = np.arange(y.shape[0]) != 4
+    expected = CanCorr(y[keep], x[keep])
+    assert mod.endog.shape == (y.shape[0] - 1, 2)
+    assert_allclose(mod.cancorr, expected.cancorr, rtol=1e-12)
+    assert_allclose(mod.x_cancoef, expected.x_cancoef, rtol=1e-12)
 
 
 def test_cancorr():
