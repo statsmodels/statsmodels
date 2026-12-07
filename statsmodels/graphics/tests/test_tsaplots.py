@@ -30,7 +30,7 @@ from statsmodels.graphics.tsaplots import (
 from statsmodels.tsa import arima_process as tsp, stattools
 from statsmodels.tsa.ar_model import AutoReg
 from statsmodels.tsa.arima.model import ARIMA
-from statsmodels.tsa.seasonal import STL
+from statsmodels.tsa.seasonal import STL, seasonal_decompose
 from statsmodels.tsa.stattools import ccf, pccf
 
 try:
@@ -1551,6 +1551,43 @@ def test_seasonal_diagnostic_plot_last_cycle(nobs, close_figures):
         resid = res.resid.to_numpy()[position == p]
         assert len(seasonal) == len(range(p, nobs, 12))
         assert_equal(points.get_xdata(), index[position == p].to_numpy())
+        assert_allclose(
+            points.get_ydata(), seasonal + resid - seasonal.mean(), rtol=1e-10
+        )
+        assert_allclose(smooth.get_ydata(), seasonal - seasonal.mean(), rtol=1e-10)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "decompose",
+    [
+        pytest.param(lambda y: STL(y, period=12).fit(), id="stl"),
+        pytest.param(lambda y: seasonal_decompose(y, period=12), id="decompose"),
+    ],
+)
+def test_seasonal_diagnostic_plot_array(decompose, close_figures):
+    # The components of the decomposition of an array are arrays, which have no
+    # iloc: this raised an AttributeError. The horizontal axes show the
+    # positions in the series.
+    nobs = 50
+    rng = np.random.default_rng(20261207)
+    y = np.sin(2 * np.pi * np.arange(nobs) / 12) + rng.standard_normal(nobs) / 5
+    res = decompose(y)
+    assert isinstance(res.seasonal, np.ndarray)
+
+    periods = [0, 1, 5]
+    fig = seasonal_diagnostic_plot(res, period=12, subplots=periods)
+
+    position = np.arange(nobs) % 12
+    assert len(fig.get_axes()) == 3
+    for p, ax in zip(periods, fig.get_axes(), strict=True):
+        points, smooth = ax.lines
+        seasonal = res.seasonal[position == p]
+        resid = res.resid[position == p]
+        assert ax.get_title() == f"Cycle-subseries {p + 1}"
+        assert_equal(points.get_xdata(), np.flatnonzero(position == p))
+        # the residuals of seasonal_decompose are NaN at the ends
         assert_allclose(
             points.get_ydata(), seasonal + resid - seasonal.mean(), rtol=1e-10
         )

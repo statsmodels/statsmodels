@@ -1174,6 +1174,11 @@ def seasonal_diagnostic_plot(x, period, subplots=None, labels=None, nrows=1, **k
        subseries of the first positions of the cycle, unless the number of
        observations was a multiple of `period`.
 
+    .. versionchanged:: 0.16.0
+       The result of the decomposition of an array, with arrays as components,
+       is accepted: the positions in the series are shown on the horizontal
+       axes. It raised an AttributeError.
+
     Examples
     --------
     >>> from statsmodels.datasets import co2
@@ -1227,8 +1232,10 @@ def seasonal_diagnostic_plot(x, period, subplots=None, labels=None, nrows=1, **k
 
         # every period_length-th observation from the position period, also in
         # a last cycle that is not complete
-        seasonal_k = x.seasonal.iloc[period::period_length]
-        residual_k = x.resid.iloc[period::period_length]
+        # the components are arrays when the series that was decomposed is an
+        # array: the positions in the series are the index
+        seasonal_k = pd.Series(x.seasonal).iloc[period::period_length]
+        residual_k = pd.Series(x.resid).iloc[period::period_length]
         mean = seasonal_k.mean()
 
         ax.plot(seasonal_k.index, seasonal_k + residual_k - mean, ".")
