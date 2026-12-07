@@ -226,23 +226,11 @@ def _recode(x, levels):
         index = x.index
 
     x = np.asarray(x)
-    if x.dtype.type not in [np.str_, np.object_, str]:
-        raise ValueError(
-            "This is not a categorial factor. Array of str type required."
-        )
+    out = np.empty(x.shape[0], dtype=int)
+    for level, coding in levels.items():
+        out[x == level] = coding
 
-    elif not isinstance(levels, dict):
-        raise ValueError("This is not a valid value for levels. Dict required.")
+    if name:
+        out = Series(out, name=name, index=index)
 
-    elif not (np.unique(x) == np.unique(list(levels.keys()))).all():
-        raise ValueError("The levels do not match the array values.")
-
-    else:
-        out = np.empty(x.shape[0], dtype=int)
-        for level, coding in levels.items():
-            out[x == level] = coding
-
-        if name:
-            out = Series(out, name=name, index=index)
-
-        return out
+    return out
