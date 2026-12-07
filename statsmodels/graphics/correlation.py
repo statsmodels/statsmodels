@@ -181,6 +181,7 @@ def plot_corr_grid(dcorrs, titles=None, ncols=None, normcolor=False, xnames=None
 
     .. plot:: plots/graphics_correlation_plot_corr_grid.py
     """
+    dcorrs = list(dcorrs)
     if ynames is None:
         ynames = xnames
 

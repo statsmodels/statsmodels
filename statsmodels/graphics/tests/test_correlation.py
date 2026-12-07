@@ -329,3 +329,29 @@ def test_plot_corr_grid_names_bottom_panels(close_figures, nplots, ncols):
         has_panel_below = (row + 1, col) in positions
         xlabels = [t.get_text() for t in ax.get_xticklabels()]
         assert xlabels == ([] if has_panel_below else names)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("kind", ["generator", "tuple", "dict_values", "array"])
+def test_plot_corr_grid_iterable(close_figures, kind):
+    # dcorrs is documented as a list or iterable of arrays
+    from numpy.testing import assert_allclose
+
+    rng = np.random.default_rng(2)
+    corrs = [np.corrcoef(rng.standard_normal((50, 3)).T) for _ in range(5)]
+    if kind == "generator":
+        arg = (c for c in corrs)
+    elif kind == "tuple":
+        arg = tuple(corrs)
+    elif kind == "dict_values":
+        arg = dict(enumerate(corrs)).values()
+    else:
+        arg = np.array(corrs)
+    fig = plot_corr_grid(arg, titles=list("ABCDE"))
+
+    panels = fig.axes[:-1]
+    assert len(panels) == 5
+    for ax, corr, title in zip(panels, corrs, "ABCDE", strict=True):
+        assert_allclose(np.asarray(ax.images[0].get_array()), corr)
+        assert ax.get_title() == title
