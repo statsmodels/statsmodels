@@ -4,7 +4,7 @@ from io import BytesIO
 from itertools import product
 
 import numpy as np
-from numpy.testing import assert_
+from numpy.testing import assert_, assert_allclose
 import pandas as pd
 import pytest
 
@@ -245,6 +245,218 @@ def test_axes_labeling(close_figures):
         label_rotation=[0, 45, 90, 0],
     )
     fig.suptitle("correct alignment of the axes labels")
+
+
+# counts of a 3 x 2 table (rows are the first level, columns the second level)
+TABLE_3X2 = np.array([[12.0, 4.0], [3.0, 9.0], [0.0, 10.0]])
+
+
+def _tiles_two_levels(table, gap0, gap1, horizontal, labels=None):
+    # Closed form of the documented tiling of a two level table: the first
+    # level splits the unit square into pieces whose sizes are proportional
+    # to the row totals, the second splits each piece in proportion to its
+    # cells.  Splitting n pieces with gap g leaves n - 1 gaps of g, so every
+    # piece shrinks by the factor 1 / (1 + g * (n - 1)).
+    n_rows, n_cols = table.shape
+    row_totals = table.sum(axis=1)
+    ext0 = 1 + gap0 * (n_rows - 1)
+    ext1 = 1 + gap1 * (n_cols - 1)
+    row_labels, col_labels = labels or (
+        [str(i) for i in range(n_rows)],
+        [str(j) for j in range(n_cols)],
+    )
+    tiles = {}
+    for i in range(n_rows):
+        start0 = (row_totals[:i].sum() / table.sum() + gap0 * i) / ext0
+        size0 = row_totals[i] / table.sum() / ext0
+        for j in range(n_cols):
+            start1 = (table[i, :j].sum() / row_totals[i] + gap1 * j) / ext1
+            size1 = table[i, j] / row_totals[i] / ext1
+            if horizontal:
+                tile = (start0, start1, size0, size1)
+            else:
+                tile = (start1, start0, size1, size0)
+            tiles[(row_labels[i], col_labels[j])] = tile
+    return tiles
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("horizontal", [True, False])
+@pytest.mark.parametrize(
+    "gap, gaps",
+    [
+        (0.0, (0.0, 0.0)),
+        (0.05, (0.05, 0.05 / 1.5)),
+        ([0.1, 0.02], (0.1, 0.02)),
+        ([0.1], (0.1, 0.1 / 1.5)),
+    ],
+)
+def test_mosaic_tile_geometry(close_figures, gap, gaps, horizontal):
+    fig, rects = mosaic(TABLE_3X2, gap=gap, horizontal=horizontal)
+    ax = fig.axes[0]
+    expected = _tiles_two_levels(TABLE_3X2, *gaps, horizontal)
+
+    assert list(rects) == list(expected)
+    for key, tile in expected.items():
+        assert_allclose(rects[key], tile, atol=1e-12)
+    # the tile area is proportional to the count, with the same factor for
+    # all the tiles (an empty cell has no area)
+    areas = np.array([w * h for _, _, w, h in rects.values()])
+    ext = (1 + gaps[0] * 2) * (1 + gaps[1])
+    assert_allclose(areas, TABLE_3X2.ravel() / TABLE_3X2.sum() / ext, atol=1e-15)
+
+    # the rectangles that are drawn are the rectangles that are returned,
+    # labelled with the key of the tile, and the label is at their center
+    assert len(ax.patches) == len(rects)
+    assert len(ax.texts) == len(rects)
+    for patch, text, (key, (x, y, w, h)) in zip(
+        ax.patches, ax.texts, rects.items(), strict=True
+    ):
+        assert patch.get_label() == "\n".join(key)
+        assert text.get_text() == "\n".join(key)
+        assert_allclose(
+            [patch.get_x(), patch.get_y(), patch.get_width(), patch.get_height()],
+            [x, y, w, h],
+            atol=1e-15,
+        )
+        assert_allclose(text.get_position(), (x + w / 2, y + h / 2), atol=1e-15)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "form",
+    ["array", "list", "dict", "series", "dataframe", "array_index"],
+)
+def test_mosaic_input_forms(close_figures, form):
+    # the same contingency table in all the forms that mosaic accepts gives
+    # the same tiles
+    rows = ["r0", "r1", "r2"]
+    cols = ["c0", "c1"]
+    gap = 0.01
+    labels = (rows, cols)
+    table = TABLE_3X2
+    if form == "array":
+        data, kwargs, labels = table, {}, None
+    elif form == "list":
+        data, kwargs, labels = table.tolist(), {}, None
+    elif form == "array_index":
+        # swapping the order of the categories transposes the table
+        data, kwargs, labels = table, {"index": [1, 0]}, None
+        table = table.T
+    else:
+        counts = {
+            (r, c): table[i, j]
+            for i, r in enumerate(rows)
+            for j, c in enumerate(cols)
+        }
+        if form == "dict":
+            data, kwargs = counts, {}
+        elif form == "series":
+            data, kwargs = pd.Series(counts), {}
+        else:
+            # one row per observation
+            obs = [k for k, n in counts.items() for _ in range(int(n))]
+            data = pd.DataFrame(obs, columns=["row", "col"])
+            kwargs = {"index": ["row", "col"]}
+            # every row label occurs, an empty cell is filled with zero
+            assert set(data["row"]) == set(rows)
+
+    _, rects = mosaic(data, gap=gap, **kwargs)
+    expected = _tiles_two_levels(table, gap, gap / 1.5, True, labels)
+    assert list(rects) == list(expected)
+    for key, tile in expected.items():
+        assert_allclose(rects[key], tile, atol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("horizontal", [True, False])
+def test_mosaic_axes_tick_positions(close_figures, horizontal):
+    # Four levels of categories, one per side of the plot. The tick of a
+    # value is at the center of the tile of that value, in the first (or
+    # last) tile of the preceding levels, as laid out by the closed form
+    # of the split of the unit square into pieces proportional to counts.
+    counts = (np.arange(24.0).reshape(3, 2, 2, 2) % 7) + 1.0
+    total = counts.sum()
+    fig, _ = mosaic(counts, gap=0.0, horizontal=horizontal)
+    fig.canvas.draw()
+    ax, ax_right, ax_top = fig.axes
+    assert ax_right.yaxis.get_ticks_position() == "right"
+    assert ax_top.xaxis.get_ticks_position() == "top"
+
+    def centers(n, start=0.0, size=1.0):
+        # centers of pieces with sizes n inside the interval [start, start +
+        # size]
+        edges = np.cumsum(np.r_[0.0, n]) / np.sum(n)
+        return start + size * (edges[:-1] + edges[1:]) / 2
+
+    n0 = counts.sum(axis=(1, 2, 3))
+    if horizontal:
+        # the first level splits along x, the second along y, ...
+        x_bottom = centers(n0)
+        y_left = centers(counts[0].sum(axis=(1, 2)))
+        # tile (0, last): the whole height of the column of 0
+        x_top = centers(counts[0, -1].sum(axis=-1), 0.0, n0[0] / total)
+        # tile (last, last, last): y extent of the tile (last, last)
+        row = counts[-1].sum(axis=(1, 2))
+        y_right = centers(
+            counts[-1, -1, -1], row[:-1].sum() / row.sum(), row[-1] / row.sum()
+        )
+        expected = {
+            "ax_x": (x_bottom, ["0", "1", "2"]),
+            "ax_y": (y_left, ["0", "1"]),
+            "top": (x_top, ["0", "1"]),
+            "right": (y_right, ["0", "1"]),
+        }
+    else:
+        # the first level splits along y, the second along x, ...
+        y_left = centers(n0)
+        x_top = centers(counts[-1].sum(axis=(1, 2)))
+        y_right = centers(
+            counts[-1, -1].sum(axis=-1), n0[:-1].sum() / total, n0[-1] / total
+        )
+        # tile (0, last, 0): x extent of the tile (0, last)
+        col = counts[0].sum(axis=(1, 2))
+        x_bottom = centers(
+            counts[0, -1, 0], col[:-1].sum() / col.sum(), col[-1] / col.sum()
+        )
+        expected = {
+            "ax_x": (x_bottom, ["0", "1"]),
+            "ax_y": (y_left, ["0", "1", "2"]),
+            "top": (x_top, ["0", "1"]),
+            "right": (y_right, ["0", "1"]),
+        }
+    ticks = {
+        "ax_x": ax.xaxis,
+        "ax_y": ax.yaxis,
+        "top": ax_top.xaxis,
+        "right": ax_right.yaxis,
+    }
+    for name, (positions, labels) in expected.items():
+        axis = ticks[name]
+        assert_allclose(axis.get_ticklocs(), positions)
+        assert [t.get_text() for t in axis.get_ticklabels()] == labels
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "label_rotation, rotations",
+    [(30, [30, 30, 30, 30]), ([10, 20, 30, 40], [10, 20, 30, 40])],
+)
+def test_mosaic_label_rotation(close_figures, label_rotation, rotations):
+    # the labels of the four sides are rotated, in the order bottom, left,
+    # top and right for a plot that starts with a horizontal split
+    counts = np.ones((2, 2, 2, 2))
+    fig, _ = mosaic(counts, label_rotation=label_rotation)
+    ax, ax_right, ax_top = fig.axes
+    sides = [ax.xaxis, ax.yaxis, ax_top.xaxis, ax_right.yaxis]
+    for axis, rotation in zip(sides, rotations, strict=True):
+        labels = axis.get_ticklabels()
+        assert len(labels) == 2
+        assert_allclose([t.get_rotation() for t in labels], rotation)
 
 
 @pytest.mark.smoke
@@ -547,6 +759,97 @@ def test_default_arg_index(close_figures):
     )
     with pytest.raises(ValueError):
         mosaic(data=df, title="foobar")
+
+
+def _independence_deviations(counts):
+    # Deviation of each count from the count expected under independence of
+    # the categories, in standard deviations of a binomial variable with the
+    # probability of the cell under independence.
+    total = counts.sum()
+    prob = np.ones(counts.shape)
+    for axis in range(counts.ndim):
+        other = tuple(a for a in range(counts.ndim) if a != axis)
+        shape = [1] * counts.ndim
+        shape[axis] = -1
+        prob = prob * (counts.sum(axis=other) / total).reshape(shape)
+    return (counts - total * prob) / np.sqrt(total * prob * (1 - prob))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "counts, hatches",
+    [
+        # deviations of 3.4, -2.6, -2.9 and 2.4: all beyond two standard
+        # deviations
+        (np.array([[20.0, 10.0], [5.0, 40.0]]), ["x", "o", "o", "x"]),
+        # deviations of +-1.5 (no hatch) and a cell at its expected count
+        (np.array([[14.0, 26.0, 20.0], [26.0, 14.0, 20.0]]), [""] * 6),
+        # independent categories
+        (np.array([[10.0, 20.0], [20.0, 40.0]]), [""] * 4),
+        # deviations of 5.3, -2.0, -2.3, -0.7, -2.5, -0.8, -0.2 and 3.3
+        (
+            np.array([[[30.0, 5.0], [7.0, 12.0]], [[4.0, 9.0], [15.0, 26.0]]]),
+            ["x", "o", "o", "", "o", "", "", "x"],
+        ),
+        # a single category always has its expected count
+        (np.array([10.0, 15.0, 16.0]), [""] * 3),
+    ],
+    ids=["strong", "mild", "independent", "three_levels", "one_level"],
+)
+def test_mosaic_statistic(close_figures, counts, hatches):
+    fig, rects = mosaic(counts, statistic=True)
+    ax = fig.axes[0]
+    dev = _independence_deviations(counts)
+    assert len(ax.patches) == counts.size
+    for patch, key, hatch in zip(ax.patches, rects, hatches, strict=True):
+        d = dev[tuple(int(i) for i in key)]
+        # the color goes from green (no deviation) to red (above the
+        # expectation) or to blue (below it)
+        red = d / (1 + d) if d > 0 else 0.0
+        blue = -d / (1 - d) if d < 0 else 0.0
+        green = (1 - red - blue) / 2
+        assert_allclose(patch.get_facecolor(), (red, green, blue, 1.0), atol=1e-12)
+        # green is half of what the red or the blue leave
+        assert_allclose(green, 0.5 / (1 + abs(d)))
+        # the hatch marks deviations beyond two standard deviations
+        assert (patch.get_hatch() or "") == hatch
+        assert hatch == ("x" if d > 2 else "o" if d < -2 else "")
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_mosaic_statistic_properties_override(close_figures):
+    # the properties of a tile override the statistical coloring of that
+    # tile only
+    counts = np.array([[20.0, 10.0], [5.0, 40.0]])
+    props = {("0", "1"): {"color": "k"}}
+    fig, rects = mosaic(counts, statistic=True, properties=props)
+    plain_fig, _ = mosaic(counts, statistic=True)
+    for patch, plain, key in zip(
+        fig.axes[0].patches, plain_fig.axes[0].patches, rects, strict=True
+    ):
+        if key == ("0", "1"):
+            assert_allclose(patch.get_facecolor(), (0.0, 0.0, 0.0, 1.0))
+            assert not patch.get_hatch()
+        else:
+            assert_allclose(patch.get_facecolor(), plain.get_facecolor())
+            assert patch.get_hatch() == plain.get_hatch()
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_mosaic_too_many_levels(close_figures):
+    # the labels of the axes support up to four levels of categories; the
+    # statistical coloring (or properties for every tile) is needed to get
+    # that far, since there are no default properties for a fifth level
+    data = np.arange(1.0, 33.0).reshape((2,) * 5)
+    with pytest.raises(ValueError, match="maximum of 4 level"):
+        mosaic(data, statistic=True)
+    # without labels there is no limit
+    fig, rects = mosaic(data, statistic=True, axes_label=False)
+    assert len(rects) == 32
+    assert len(fig.axes[0].patches) == 32
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
