@@ -556,7 +556,7 @@ def plot_partregress(
     if RHS_isemtpy:
         endog = np.asarray(endog)
         exog_i = np.asarray(exog_i)
-        ax.plot(endog, exog_i, "o", **kwargs)
+        ax.plot(exog_i, endog, "o", **kwargs)
         fitted_line = OLS(endog, exog_i).fit()
         x_axis_endog_name = "x" if isinstance(exog_i, np.ndarray) else exog_i.name
         y_axis_endog_name = (
