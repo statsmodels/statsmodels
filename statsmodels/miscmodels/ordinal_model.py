@@ -12,7 +12,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from pandas.api.types import CategoricalDtype
-from scipy import stats
+from scipy import optimize, stats
 
 from statsmodels.base.model import (
     GenericLikelihoodModel,
@@ -694,9 +694,28 @@ class OrderedResults(GenericLikelihoodModelResults):
     def llnull(self):
         """
         Value of the loglikelihood of model without explanatory variables
+
+        .. versionchanged:: 0.16.0
+
+           With an offset, the null model keeps the offset and its thresholds
+           are estimated. Before, the loglikelihood was evaluated at the
+           thresholds of the observed frequencies, which maximize it only
+           without an offset.
         """
         params_null = self.model.start_params
-        return self.model.loglike(params_null)
+        if self.model.offset is None:
+            return self.model.loglike(params_null)
+
+        # With an offset, the thresholds of the observed frequencies are only
+        # start values, the null model has to be estimated
+        k_vars = self.model.k_vars
+
+        def nloglike(threshold_params):
+            params = np.concatenate((np.zeros(k_vars), threshold_params))
+            return -self.model.loglike(params)
+
+        res = optimize.minimize(nloglike, params_null[k_vars:], method="BFGS")
+        return -res.fun
 
     # next 3 are copied from discrete
     @cache_readonly

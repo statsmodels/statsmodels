@@ -609,3 +609,36 @@ def test_predict_which():
 
     with pytest.raises(ValueError, match="which"):
         res.predict(which="not-a-real-option")
+
+
+@pytest.mark.parametrize(
+    ("distr", "llf_r", "llnull_r"),
+    [
+        ("logit", -239.908461556, -249.818740228),
+        ("probit", -248.416510522, -262.090710417),
+    ],
+)
+def test_llnull_offset(distr, llf_r, llnull_r):
+    # The null model keeps the offset. llnull was the loglikelihood at the
+    # thresholds of the observed frequencies, which is not the maximum with
+    # an offset. R 4.5.2, MASS 7.3, with the data written to a csv file with
+    # 17 digits:
+    #   f1 <- polr(y ~ x + offset(off), data = d, method = "logistic")
+    #   f0 <- polr(y ~ offset(off), data = d, method = "logistic")
+    #   logLik(f1); logLik(f0)  # and method = "probit"
+    rng = np.random.default_rng(20261207)
+    nobs = 200
+    x = rng.normal(size=nobs)
+    offset = rng.normal(size=nobs)
+    y = np.digitize(0.5 * x + offset + rng.logistic(size=nobs), [-1.5, 0, 1.5])
+
+    mod = OrderedModel(y, x[:, None], offset=offset, distr=distr)
+    res = mod.fit(method="bfgs", disp=False)
+    assert_allclose(res.llf, llf_r, rtol=1e-8)
+    assert_allclose(res.llnull, llnull_r, rtol=1e-8)
+    assert_allclose(res.llr, 2 * (llf_r - llnull_r), rtol=1e-6)
+    assert_allclose(res.prsquared, 1 - llf_r / llnull_r, rtol=1e-6)
+
+    mod_null = OrderedModel(y, None, offset=offset, distr=distr)
+    res_null = mod_null.fit(method="bfgs", disp=False)
+    assert_allclose(res.llnull, res_null.llf, rtol=1e-8)
