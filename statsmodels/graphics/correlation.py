@@ -21,17 +21,18 @@ def plot_corr(dcorr, xnames=None, ynames=None, title=None, normcolor=False,
     ----------
     dcorr : ndarray
         Correlation matrix, square 2-D array.
-    xnames : list[str], optional
+    xnames : sequence of str, optional
         Labels for the horizontal axis.  If not given (None), then the
         matplotlib defaults (integers) are used.  If it is an empty list, [],
         then no ticks and labels are added.
-    ynames : list[str], optional
+    ynames : sequence of str, optional
         Labels for the vertical axis.  Works the same way as `xnames`.
-        If not given, the same names as for `xnames` are re-used.
+        If not given, the same names as for `xnames` are re-used.  The
+        first name is at the top, as the first row of `dcorr`.
     title : str, optional
         The figure title. If None, the default ('Correlation Matrix') is used.
         If ``title=''``, then no title is added.
-    normcolor : bool or tuple of scalars, optional
+    normcolor : bool or tuple of float, optional
         If False (default), then the color coding range corresponds to the
         range of `dcorr`.  If True, then the color range is normalized to
         (-1, 1).  If this is a tuple of two numbers, then they define the range
@@ -130,26 +131,28 @@ def plot_corr_grid(dcorrs, titles=None, ncols=None, normcolor=False, xnames=None
     ----------
     dcorrs : list or iterable of ndarrays
         List of correlation matrices.
-    titles : list[str], optional
+    titles : sequence of str, optional
         List of titles for the subplots.  By default no title are shown.
     ncols : int, optional
         Number of columns in the subplot grid.  If not given, the number of
         columns is determined automatically.
-    normcolor : bool or tuple, optional
+    normcolor : bool or tuple of float, optional
         If False (default), then the color coding range corresponds to the
         range of `dcorr`.  If True, then the color range is normalized to
         (-1, 1).  If this is a tuple of two numbers, then they define the range
         for the color bar.
-    xnames : list[str], optional
+    xnames : sequence of str, optional
         Labels for the horizontal axis.  If not given (None), then the
         matplotlib defaults (integers) are used.  If it is an empty list, [],
-        then no ticks and labels are added.
-    ynames : list[str], optional
+        then no ticks and labels are added.  The labels are shown only under
+        the panels in the bottom row.
+    ynames : sequence of str, optional
         Labels for the vertical axis.  Works the same way as `xnames`.
-        If not given, the same names as for `xnames` are re-used.
+        If not given, the same names as for `xnames` are re-used.  The
+        labels are shown only for the panels in the left column.
     fig : Figure, optional
-        If given, this figure is simply returned.  Otherwise a new figure is
-        created.
+        If given, the panels and the colorbar are added to this figure, which
+        is also returned.  Otherwise a new figure is created.
     cmap : str or Matplotlib Colormap instance, optional
         The colormap for the plot.  Can be any valid Matplotlib Colormap
         instance or name.
