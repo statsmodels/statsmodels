@@ -2,6 +2,7 @@ from statsmodels.compat.python import lrange
 
 from io import BytesIO
 from itertools import product
+import warnings
 
 import numpy as np
 from numpy.testing import assert_, assert_allclose
@@ -877,3 +878,139 @@ def test_missing_category(close_figures):
     fig, _ = mosaic(testdata, ["animal", "size"])
     bio = BytesIO()
     fig.savefig(bio, format="png")
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("horizontal", [True, False])
+@pytest.mark.parametrize("statistic", [False, True])
+def test_mosaic_unused_first_category(close_figures, statistic, horizontal):
+    # A categorical column that keeps a category without observations, as
+    # left over by filtering, in the first column of the table: the tile of
+    # the category has no size and sits at the end of the plot.
+    animal = pd.Categorical(
+        ["dog", "dog", "dog", "dog", "cat", "cat"],
+        categories=["dog", "cat", "fish"],
+    )
+    size = ["large", "large", "large", "small", "large", "large"]
+    data = pd.DataFrame({"animal": animal, "size": size})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fig, rects = mosaic(
+            data,
+            ["animal", "size"],
+            gap=0.0,
+            statistic=statistic,
+            horizontal=horizontal,
+        )
+    ax = fig.axes[0]
+    fig.canvas.draw()
+
+    # dog: 4 of 6 observations, 3 of them large; cat: 2 of 6, all large
+    assert list(rects) == [
+        ("dog", "large"),
+        ("dog", "small"),
+        ("cat", "large"),
+        ("cat", "small"),
+        ("fish", "large"),
+        ("fish", "small"),
+    ]
+    # the first column is split along x, or along y if it starts vertically
+    def tile(x, y, w, h):
+        return (x, y, w, h) if horizontal else (y, x, h, w)
+
+    expected = {
+        ("dog", "large"): tile(0, 0, 4 / 6, 3 / 4),
+        ("dog", "small"): tile(0, 3 / 4, 4 / 6, 1 / 4),
+        ("cat", "large"): tile(4 / 6, 0, 2 / 6, 1),
+        ("cat", "small"): tile(4 / 6, 1, 2 / 6, 0),
+    }
+    for key, value in expected.items():
+        np.testing.assert_allclose(rects[key], value, atol=1e-15)
+    for size_label in ("large", "small"):
+        # no area, at the end of the first split
+        x, y, w, h = rects[("fish", size_label)]
+        extent = (x, w) if horizontal else (y, h)
+        np.testing.assert_allclose(extent, [1.0, 0.0])
+    # the tick of the empty category is at its tile, inside the plot
+    axis = ax.xaxis if horizontal else ax.yaxis
+    np.testing.assert_allclose(axis.get_ticklocs(), [2 / 6, 5 / 6, 1.0])
+    assert [t.get_text() for t in axis.get_ticklabels()] == ["dog", "cat", "fish"]
+    limits = ax.get_xlim() if horizontal else ax.get_ylim()
+    assert limits[1] < 1.1
+    if statistic:
+        # an empty category deviates by nothing from its expected count
+        fish = ax.patches[-1].get_facecolor()
+        np.testing.assert_allclose(fish, (0.0, 0.5, 0.0, 1.0))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("statistic", [False, True])
+def test_mosaic_empty_combination_of_categories(close_figures, statistic):
+    # In a table with three levels, a combination of the first two levels
+    # without observations (an empty cell of the two-way table) also has
+    # tiles without size.
+    counts = {
+        ("a", "x", "u"): 0,
+        ("a", "x", "v"): 0,
+        ("a", "y", "u"): 2,
+        ("a", "y", "v"): 1,
+        ("b", "x", "u"): 3,
+        ("b", "x", "v"): 1,
+        ("b", "y", "u"): 2,
+        ("b", "y", "v"): 2,
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fig, rects = mosaic(counts, gap=0.0, statistic=statistic)
+    ax = fig.axes[0]
+    fig.canvas.draw()
+    # 11 observations; a has 3, split into x (none) and y (all), then by
+    # the second split along x; b has 8 and is split by y into halves
+    expected = {
+        ("a", "y", "u"): (0, 0, 2 / 11, 1),
+        ("a", "y", "v"): (2 / 11, 0, 1 / 11, 1),
+        ("b", "x", "u"): (3 / 11, 0, 6 / 11, 1 / 2),
+        ("b", "x", "v"): (9 / 11, 0, 2 / 11, 1 / 2),
+        ("b", "y", "u"): (3 / 11, 1 / 2, 4 / 11, 1 / 2),
+        ("b", "y", "v"): (7 / 11, 1 / 2, 4 / 11, 1 / 2),
+    }
+    assert list(rects) == list(counts)
+    for key, value in expected.items():
+        np.testing.assert_allclose(rects[key], value, atol=1e-15)
+    for key in [("a", "x", "u"), ("a", "x", "v")]:
+        # no area, on the lower edge and inside the column of a
+        x, y, w, h = rects[key]
+        np.testing.assert_allclose([y, h], [0.0, 0.0], atol=1e-15)
+        assert 0 <= x <= 3 / 11 + 1e-15
+        assert w <= 3 / 11 + 1e-15
+    # the ticks of the empty combination are at its tiles, inside the plot
+    ax_top = fig.axes[2]
+    np.testing.assert_allclose(ax.get_xticks(), [3 / 22, 7 / 11])
+    np.testing.assert_allclose(ax.get_yticks(), [0.0, 1 / 2])
+    np.testing.assert_allclose(ax_top.get_xticks(), [1 / 11, 5 / 22])
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["x", "y"]
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_mosaic_statistic_empty_category_warning(close_figures):
+    # the category "x" of the second level has no observations: its
+    # expected count is zero, as is its deviation, and nothing is computed
+    # as 0 / 0
+    counts = {("a", "x"): 0, ("a", "y"): 4, ("b", "x"): 0, ("b", "y"): 7}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fig, rects = mosaic(counts, statistic=True)
+    patches = dict(zip(rects, fig.axes[0].patches, strict=True))
+    for key in [("a", "x"), ("b", "x")]:
+        np.testing.assert_allclose(
+            patches[key].get_facecolor(), (0.0, 0.5, 0.0, 1.0)
+        )
+        assert not patches[key].get_hatch()
+    # "y" holds all the observations of its row, as expected
+    for key in [("a", "y"), ("b", "y")]:
+        np.testing.assert_allclose(
+            patches[key].get_facecolor(), (0.0, 0.5, 0.0, 1.0)
+        )

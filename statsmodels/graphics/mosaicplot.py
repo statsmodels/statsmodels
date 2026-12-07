@@ -338,6 +338,10 @@ def _hierarchical_split(count_dict, horizontal=True, gap=0.05):
             part_count = [
                 _reduce_dict(count_ordered, key + (partial,)) for partial in cat_enum
             ]
+            if not any(part_count):
+                # a category without observations has a tile of zero size,
+                # and so have all its subcategories, whatever the proportions
+                part_count = [1] * len(part_count)
             # reduce the gap for subsequents levels
 
             new_gap = gap[cat_idx]
@@ -536,7 +540,8 @@ def _statistical_coloring(data):
     """
     Evaluate colors from the independence properties of the matrix
 
-    This will encounter problems if one category has all zeros.
+    A category without observations has an expected count of zero, and its
+    tiles are colored as if they had no deviation.
 
     Parameters
     ----------
@@ -579,7 +584,9 @@ def _statistical_coloring(data):
         expected[key] = base * total, np.sqrt(total * base * (1.0 - base))
     # now we have the standard deviation of distance from the
     # expected value for each tile. We create the colors from this
-    sigmas = {k: (data[k] - m) / s for k, (m, s) in expected.items()}
+    sigmas = {
+        k: (data[k] - m) / s if s > 0 else 0.0 for k, (m, s) in expected.items()
+    }
     props = {}
     for key, dev in sigmas.items():
         red = 0.0 if dev < 0 else (dev / (1 + dev))
@@ -608,11 +615,8 @@ def _get_position(x, w, h, W):
     Returns
     -------
     float
-        The weighted contribution of this tile to the label position,
-        or `x` unchanged if `W` is zero.
+        The weighted contribution of this tile to the label position.
     """
-    if W == 0:
-        return x
     return (x + w / 2.0) * w * h / W
 
 
@@ -696,8 +700,14 @@ def _create_labels(rects, horizontal, ax, rotation):
 
             vals = list(subset.values())
             W = sum(w * h for (x, y, w, h) in vals)
-            x_lab = sum(_get_position(x, w, h, W) for (x, y, w, h) in vals)
-            y_lab = sum(_get_position(y, h, w, W) for (x, y, w, h) in vals)
+            if W == 0:
+                # tiles without area (a category that has no observation):
+                # the mean position of the tiles
+                x_lab = sum(x for (x, y, w, h) in vals) / len(vals)
+                y_lab = sum(y for (x, y, w, h) in vals) / len(vals)
+            else:
+                x_lab = sum(_get_position(x, w, h, W) for (x, y, w, h) in vals)
+                y_lab = sum(_get_position(y, h, w, W) for (x, y, w, h) in vals)
             # now base on the ordering, select which position to keep
             # needs to be written in a more general form of 4 level are enough?
             # should give also the horizontal and vertical alignment
