@@ -176,9 +176,10 @@ def plot_acf(
         If given, this subplot is used to plot in instead of a new figure being
         created.
     lags : int or array_like, optional
-        An int or array of lag values, used on horizontal axis. Uses
-        np.arange(lags) when lags is an int.  If not provided,
-        ``lags=np.arange(len(corr))`` is used.
+        An int or array of lag values, used on horizontal axis. If an int,
+        the lags ``0, 1, ..., lags`` are used (``1, ..., lags`` if `zero` is
+        False). If not provided, the lags up to
+        ``min(ceil(10 * log10(nobs)), nobs // 2)`` are used.
     alpha : float or None, optional
         If a number is given, the confidence intervals for the given level are
         returned. For instance if alpha=.05, 95 % confidence intervals are
@@ -333,9 +334,10 @@ def plot_pacf(
         If given, this subplot is used to plot in instead of a new figure being
         created.
     lags : int or array_like, optional
-        An int or array of lag values, used on horizontal axis. Uses
-        np.arange(lags) when lags is an int.  If not provided,
-        ``lags=np.arange(len(corr))`` is used.
+        An int or array of lag values, used on horizontal axis. If an int,
+        the lags ``0, 1, ..., lags`` are used (``1, ..., lags`` if `zero` is
+        False). If not provided, the lags up to
+        ``min(ceil(10 * log10(nobs)), nobs // 2)`` are used.
     alpha : float or None, optional
         If a number is given, the confidence intervals for the given level are
         returned. For instance if alpha=.05, 95 % confidence intervals are
@@ -344,18 +346,19 @@ def plot_pacf(
     method : str, optional
         Specifies which method for the calculations to use:
 
-        - "ywm" or "ywmle" : Yule-Walker without adjustment. Default.
-        - "yw" or "ywadjusted" : Yule-Walker with sample-size adjustment in
-          denominator for acovf.
+        - "ywm", "ywmle" or "yw_mle" : Yule-Walker without adjustment.
+          Default.
+        - "yw", "ywa", "ywadjusted" or "yw_adjusted" : Yule-Walker with
+          sample-size adjustment in denominator for acovf.
         - "ols" : regression of time series on lags of it and on constant.
         - "ols-inefficient" : regression of time series on lags using a single
           common sample to estimate all pacf coefficients.
         - "ols-adjusted" : regression of time series on lags with a bias
           adjustment.
-        - "ld" or "ldadjusted" : Levinson-Durbin recursion with bias
-          correction.
-        - "ldb" or "ldbiased" : Levinson-Durbin recursion without bias
-          correction.
+        - "ld", "lda", "ldadjusted" or "ld_adjusted" : Levinson-Durbin
+          recursion with bias correction.
+        - "ldb", "ldbiased" or "ld_biased" : Levinson-Durbin recursion
+          without bias correction.
         - "burg" : Burg's partial autocorrelation estimator.
 
     use_vlines : bool, optional
@@ -365,7 +368,7 @@ def plot_pacf(
     title : str, optional
         Title to place on plot.  Default is 'Partial Autocorrelation'
     zero : bool, optional
-        Flag indicating whether to include the 0-lag autocorrelation.
+        Flag indicating whether to include the 0-lag partial autocorrelation.
         Default is True.
     vlines_kwargs : dict, optional
         Optional dictionary of keyword arguments that are passed to vlines.
@@ -472,9 +475,9 @@ def plot_ccf(
         If given, this subplot is used to plot in, otherwise a new figure with
         one subplot is created.
     lags : int or array_like, optional
-        An int or array of lag values, used on the horizontal axis. Uses
-        ``np.arange(lags)`` when lags is an int.  If not provided,
-        ``lags=np.arange(len(corr))`` is used.
+        An int or array of lag values, used on the horizontal axis. If an int,
+        the lags ``0, 1, ..., lags`` are used. If not provided, the lags up to
+        ``min(ceil(10 * log10(nobs)), nobs // 2)`` are used.
     negative_lags : bool, optional
         If True, negative lags are shown on the horizontal axis.
     alpha : float or None, optional
@@ -601,8 +604,10 @@ def plot_pccf(
         figure with one subplot is created.
     lags : int or array_like, optional
         An int or array of lag values, used on the horizontal axis.
-        Uses ``np.arange(lags)`` when lags is an int.  If not
-        provided, ``lags=np.arange(len(corr))`` is used.
+        If an int, the lags ``1, ..., lags`` are used. If not provided, the
+        lags up to ``min(ceil(10 * log10(nobs)), nobs // 2)`` are used.
+        Lag 0 is never plotted, and values of ``lags`` that are not
+        positive are dropped.
     method : str, optional
         Specifies which method for the calculations to use.
 
@@ -739,9 +744,9 @@ def plot_accf_grid(
         If given, this figure is used to plot in, otherwise a new figure
         is created.
     lags : int or array_like, optional
-        An int or array of lag values, used on horizontal axes. Uses
-        ``np.arange(lags)`` when lags is an int.  If not provided,
-        ``lags=np.arange(len(corr))`` is used.
+        An int or array of lag values, used on horizontal axes. If an int,
+        the lags ``0, 1, ..., lags`` are used. If not provided, the lags up to
+        ``min(ceil(10 * log10(nobs)), nobs // 2)`` are used.
     negative_lags : bool, optional
         If True, negative lags are shown on the horizontal axes of plots
         below the main diagonal.
@@ -762,7 +767,9 @@ def plot_accf_grid(
         NaNs are to be treated.
     zero : bool, optional
         Flag indicating whether to include the 0-lag autocorrelations
-        (which are always equal to 1). Default is True.
+        (which are always equal to 1) in the plots on the main diagonal.
+        The plots of the cross-correlations always include lag 0.
+        Default is True.
     auto_ylims : bool, optional
         If True, adjusts automatically the vertical axis limits
         to correlation values.
@@ -966,7 +973,7 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None):
     ----------
     x : array_like
         Seasonal data to plot. If dates is None, x must be a pandas object
-        with a PeriodIndex or DatetimeIndex with a monthly frequency.
+        with a PeriodIndex or DatetimeIndex with a quarterly frequency.
     dates : array_like, optional
         If `x` is not a pandas object, then dates must be supplied.
     ylabel : str, optional

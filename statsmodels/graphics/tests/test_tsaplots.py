@@ -11,7 +11,8 @@ import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_equal
 import pandas as pd
 import pytest
-from scipy import stats
+from scipy import signal, stats
+from scipy.linalg import toeplitz
 
 from statsmodels.datasets import elnino, macrodata
 from statsmodels.graphics.tsaplots import (
@@ -26,7 +27,7 @@ from statsmodels.graphics.tsaplots import (
     seasonal_diagnostic_plot,
     seasonal_plot,
 )
-from statsmodels.tsa import arima_process as tsp
+from statsmodels.tsa import arima_process as tsp, stattools
 from statsmodels.tsa.ar_model import AutoReg
 from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.seasonal import STL
@@ -35,8 +36,120 @@ from statsmodels.tsa.stattools import ccf, pccf
 try:
     from matplotlib import pyplot as plt
     from matplotlib.collections import LineCollection
+    from matplotlib.colors import to_rgba
 except ImportError:
     pass
+
+
+def _ar1_series(seed, nobs=80, phi=0.6):
+    rng = np.random.default_rng(seed)
+    return signal.lfilter([1.0], [1.0, -phi], rng.standard_normal(nobs))
+
+
+def _two_series(seed, nobs=80):
+    # y depends on the previous value of x, so the cross-correlations at the
+    # first lags are not zero
+    x = _ar1_series(seed, nobs, 0.5)
+    rng = np.random.default_rng(seed + 1)
+    y = 0.6 * np.r_[0.0, x[:-1]] + signal.lfilter(
+        [1.0], [1.0, -0.3], rng.standard_normal(nobs)
+    )
+    return x, y
+
+
+def _acf_direct(x, nlags, adjusted=False):
+    # autocorrelations from the definition, lags 0, ..., nlags
+    nobs = x.shape[0]
+    xc = x - x.mean()
+    acov = np.array([xc[k:] @ xc[: nobs - k] for k in range(nlags + 1)])
+    acov /= nobs - np.arange(nlags + 1) if adjusted else nobs
+    return acov / acov[0]
+
+
+def _bartlett_halfwidth(r, nobs, alpha):
+    # z * se(r_k) with se(r_k)**2 = (1 + 2 * sum_{i < k} r_i**2) / nobs, so
+    # that the standard error of r_1 is 1 / sqrt(nobs); r_0 = 1 has no error
+    var = np.zeros(r.shape[0])
+    for k in range(1, r.shape[0]):
+        var[k] = (1 + 2 * np.sum(r[1:k] ** 2)) / nobs
+    return stats.norm.ppf(1 - alpha / 2) * np.sqrt(var)
+
+
+def _pacf_yw_direct(x, nlags, adjusted):
+    # the last coefficient of the AR(k) fitted by the Yule-Walker equations
+    r = _acf_direct(x, nlags, adjusted)
+    out = [1.0]
+    for k in range(1, nlags + 1):
+        out.append(np.linalg.solve(toeplitz(r[:k]), r[1 : k + 1])[-1])
+    return np.array(out)
+
+
+def _pacf_ols_direct(x, nlags):
+    # the last coefficient of the regression of x_t on a constant and
+    # x_{t-1}, ..., x_{t-k}, over the t for which all of them exist
+    nobs = x.shape[0]
+    out = [1.0]
+    for k in range(1, nlags + 1):
+        lagged = [x[k - j : nobs - j] for j in range(1, k + 1)]
+        exog = np.column_stack([np.ones(nobs - k)] + lagged)
+        out.append(np.linalg.lstsq(exog, x[k:], rcond=None)[0][-1])
+    return np.array(out)
+
+
+def _ccf_direct(x, y, nlags, adjusted=False):
+    # element k is the correlation between x[t + k] and y[t]
+    nobs = x.shape[0]
+    xc = x - x.mean()
+    yc = y - y.mean()
+    ccov = np.array([xc[k:] @ yc[: nobs - k] for k in range(nlags + 1)])
+    ccov /= nobs - np.arange(nlags + 1) if adjusted else nobs
+    return ccov / (x.std() * y.std())
+
+
+def _pccf_ols_direct(x, y, nlags):
+    # the correlation between x_t and y_{t+h} after the regression of each on
+    # a constant and the intervening observations of both series
+    nobs = x.shape[0]
+    out = []
+    for h in range(1, nlags + 1):
+        t = np.arange(nobs - h)
+        controls = [x[t + j] for j in range(1, h)] + [y[t + j] for j in range(1, h)]
+        exog = np.column_stack([np.ones(t.shape[0])] + controls)
+        resid = []
+        for target in (x[t], y[t + h]):
+            coef = np.linalg.lstsq(exog, target, rcond=None)[0]
+            resid.append(target - exog @ coef)
+        out.append(np.corrcoef(resid[0], resid[1])[0, 1])
+    return np.array(out)
+
+
+def _assert_band(ax, band_lags, half):
+    # The confidence band is a fill_between polygon centred on 0 with
+    # half-width half at band_lags; the outer lags are widened by 0.5
+    bands = [coll for coll in ax.collections if not isinstance(coll, LineCollection)]
+    assert len(bands) == 1
+    xs = np.asarray(band_lags, dtype=float).copy()
+    xs[np.argmin(xs)] -= 0.5
+    xs[np.argmax(xs)] += 0.5
+    expected = np.r_[np.column_stack((xs, -half)), np.column_stack((xs, half))]
+    vertices = bands[0].get_paths()[0].vertices
+    assert_allclose(
+        np.unique(vertices, axis=0), np.unique(expected, axis=0), rtol=1e-10
+    )
+
+
+def _assert_stems(ax, plot_lags, values):
+    # the vertical lines run from 0 to the value at each lag
+    vlines = [coll for coll in ax.collections if isinstance(coll, LineCollection)]
+    assert len(vlines) == 1
+    segments = np.asarray(vlines[0].get_segments())
+    assert_equal(segments[:, :, 0], np.column_stack((plot_lags, plot_lags)))
+    assert_allclose(
+        segments[:, :, 1],
+        np.column_stack((np.zeros(len(plot_lags)), values)),
+        rtol=1e-8,
+        atol=1e-12,
+    )
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
@@ -54,6 +167,159 @@ def test_plot_acf(close_figures):
     plot_acf(acf, ax=ax, lags=10)
     plot_acf(acf, ax=ax)
     plot_acf(acf, ax=ax, alpha=None)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "kwargs, lags",
+    [
+        # 80 observations: the default is lags 0, ..., ceil(10 * log10(80))
+        pytest.param({}, np.arange(21), id="default"),
+        pytest.param({"lags": 8}, np.arange(9), id="int"),
+        pytest.param({"lags": 8, "zero": False}, np.arange(1, 9), id="int-no-zero"),
+        pytest.param({"lags": [0, 2, 5]}, np.array([0, 2, 5]), id="list-zero"),
+        pytest.param({"lags": [1, 3, 4]}, np.array([1, 3, 4]), id="list"),
+        pytest.param({"lags": 8, "adjusted": True}, np.arange(9), id="adjusted"),
+        pytest.param({"lags": 8, "fft": True}, np.arange(9), id="fft"),
+        pytest.param(
+            {"lags": 8, "bartlett_confint": False}, np.arange(9), id="no-bartlett"
+        ),
+        pytest.param({"lags": 8, "alpha": 0.2}, np.arange(9), id="alpha"),
+        pytest.param({"lags": 8, "alpha": None}, np.arange(9), id="no-alpha"),
+        pytest.param({"lags": 8, "use_vlines": False}, np.arange(9), id="no-vlines"),
+    ],
+)
+def test_plot_acf_values(kwargs, lags, close_figures):
+    x = _ar1_series(20261207)
+    fig, ax = plt.subplots()
+
+    assert plot_acf(x, ax=ax, **kwargs) is fig
+
+    r = _acf_direct(x, lags.max(), adjusted=kwargs.get("adjusted", False))
+    line = ax.lines[-1]
+    assert_equal(line.get_xdata(), lags)
+    # a different summation order than the code under test
+    assert_allclose(line.get_ydata(), r[lags], rtol=1e-8, atol=1e-12)
+    assert line.get_marker() == "o"
+    assert line.get_markersize() == 5
+    assert line.get_linestyle() == "None"
+    assert ax.get_title() == "Autocorrelation"
+    assert_allclose(ax.get_ylim(), (-1, 1))
+
+    if kwargs.get("use_vlines", True):
+        _assert_stems(ax, lags, r[lags])
+        # the line at 0
+        assert_equal(ax.lines[0].get_ydata(), [0, 0])
+    else:
+        assert len(ax.lines) == 1
+        assert not [c for c in ax.collections if isinstance(c, LineCollection)]
+
+    alpha = kwargs.get("alpha", 0.05)
+    if alpha is None:
+        assert not [c for c in ax.collections if not isinstance(c, LineCollection)]
+        return
+    nobs = x.shape[0]
+    if kwargs.get("bartlett_confint", True):
+        half = _bartlett_halfwidth(r, nobs, alpha)
+    else:
+        half = np.full(r.shape[0], stats.norm.ppf(1 - alpha / 2) / np.sqrt(nobs))
+    # no band at lag 0, where the correlation is exactly 1
+    plotted = lags[lags > 0]
+    _assert_band(ax, plotted, half[plotted])
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("zero", [True, False])
+@pytest.mark.parametrize("alpha", [0.05, None])
+def test_plot_acf_auto_ylims(zero, alpha, close_figures):
+    x = _ar1_series(20261207)
+    nobs = x.shape[0]
+    fig, ax = plt.subplots()
+
+    plot_acf(x, ax=ax, lags=8, zero=zero, alpha=alpha, auto_ylims=True)
+
+    r = _acf_direct(x, 8)
+    lags = np.arange(not zero, 9)
+    lower = min(0, r[lags].min())
+    upper = max(0, r[lags].max())
+    if alpha is not None:
+        half = _bartlett_halfwidth(r, nobs, alpha)[lags]
+        lower = min(lower, -half.max())
+        upper = max(upper, half.max())
+    assert_allclose(ax.get_ylim(), (1.25 * lower, 1.25 * upper), rtol=1e-8)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_acf_auto_ylims_positive(close_figures):
+    # Without the band and without lag 0 every value is positive, and the
+    # lower limit is still 0 rather than the smallest correlation
+    x = _ar1_series(20261207, phi=0.95)
+    fig, ax = plt.subplots()
+
+    plot_acf(x, ax=ax, lags=4, zero=False, alpha=None, auto_ylims=True)
+
+    r = _acf_direct(x, 4)
+    assert r[1:].min() > 0.1
+    assert_allclose(ax.get_ylim(), (0, 1.25 * r[1:].max()), atol=1e-12, rtol=1e-8)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_acf_style_kwargs(close_figures):
+    x = _ar1_series(20261207)
+    fig, ax = plt.subplots()
+
+    plot_acf(
+        x,
+        ax=ax,
+        lags=5,
+        color="red",
+        marker="s",
+        markersize=9,
+        title="My ACF",
+        vlines_kwargs={"colors": "green"},
+    )
+
+    axhline, line = ax.lines
+    # kwargs go to the line and to the line at 0, vlines_kwargs to the stems
+    assert to_rgba(line.get_color()) == to_rgba("red")
+    assert to_rgba(axhline.get_color()) == to_rgba("red")
+    assert line.get_marker() == "s"
+    assert line.get_markersize() == 9
+    assert ax.get_title() == "My ACF"
+    stems = [c for c in ax.collections if isinstance(c, LineCollection)]
+    assert_equal(stems[0].get_colors(), [to_rgba("green")])
+
+    # gh-2369: the markers are not joined, unless asked for
+    fig, ax = plt.subplots()
+    plot_acf(x, ax=ax, lags=5, ls="-")
+    assert ax.lines[-1].get_linestyle() == "-"
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("missing", ["drop", "conservative"])
+def test_plot_acf_missing_values(missing, close_figures):
+    x = _ar1_series(20261207)
+    x[::13] = np.nan
+    fig, ax = plt.subplots()
+
+    plot_acf(x, ax=ax, lags=10, missing=missing)
+
+    line = ax.lines[-1]
+    if missing == "drop":
+        # the autocorrelations of the observations that are not missing,
+        # taken as contiguous
+        expected = _acf_direct(x[~np.isnan(x)], 10)
+    else:
+        # the documented definition: nan-ops, with n the number of
+        # observations that are not missing
+        expected = stattools.acf(x, nlags=10, missing="conservative")
+    assert_equal(line.get_xdata(), np.arange(11))
+    assert_allclose(line.get_ydata(), expected, rtol=1e-8, atol=1e-12)
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
@@ -210,6 +476,60 @@ def test_plot_pacf_irregular(close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "kwargs, lags",
+    [
+        pytest.param({}, np.arange(21), id="default"),
+        pytest.param({"lags": 8}, np.arange(9), id="int"),
+        pytest.param({"lags": 8, "zero": False}, np.arange(1, 9), id="int-no-zero"),
+        pytest.param({"lags": [0, 2, 5]}, np.array([0, 2, 5]), id="list-zero"),
+        pytest.param({"lags": [1, 3, 4]}, np.array([1, 3, 4]), id="list"),
+        pytest.param({"lags": 8, "method": "yw"}, np.arange(9), id="yw"),
+        pytest.param({"lags": 8, "method": "ols"}, np.arange(9), id="ols"),
+        pytest.param({"lags": 8, "alpha": 0.2}, np.arange(9), id="alpha"),
+        pytest.param({"lags": 8, "alpha": None}, np.arange(9), id="no-alpha"),
+        pytest.param({"lags": 8, "use_vlines": False}, np.arange(9), id="no-vlines"),
+    ],
+)
+def test_plot_pacf_values(kwargs, lags, close_figures):
+    x = _ar1_series(20261207)
+    nobs = x.shape[0]
+    fig, ax = plt.subplots()
+
+    assert plot_pacf(x, ax=ax, **kwargs) is fig
+
+    method = kwargs.get("method", "ywm")
+    nlags = lags.max()
+    if method == "ols":
+        p = _pacf_ols_direct(x, nlags)
+    else:
+        p = _pacf_yw_direct(x, nlags, adjusted=method == "yw")
+    line = ax.lines[-1]
+    assert_equal(line.get_xdata(), lags)
+    assert_allclose(line.get_ydata(), p[lags], rtol=1e-8, atol=1e-12)
+    assert line.get_marker() == "o"
+    assert line.get_linestyle() == "None"
+    assert ax.get_title() == "Partial Autocorrelation"
+    assert_allclose(ax.get_ylim(), (-1, 1))
+
+    if kwargs.get("use_vlines", True):
+        _assert_stems(ax, lags, p[lags])
+    else:
+        assert len(ax.lines) == 1
+        assert not [c for c in ax.collections if isinstance(c, LineCollection)]
+
+    alpha = kwargs.get("alpha", 0.05)
+    if alpha is None:
+        assert not [c for c in ax.collections if not isinstance(c, LineCollection)]
+        return
+    # the standard error is 1 / sqrt(nobs) at every lag
+    half = stats.norm.ppf(1 - alpha / 2) / np.sqrt(nobs)
+    plotted = lags[lags > 0]
+    _assert_band(ax, plotted, np.full(plotted.shape[0], half))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_plot_ccf(close_figures):
     # Just test that it runs.
     fig = plt.figure()
@@ -300,6 +620,84 @@ def test_plot_ccf_lag_artists(close_figures, lags, negative_lags, alpha, use_vli
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "kwargs, lags",
+    [
+        pytest.param({}, np.arange(21), id="default"),
+        pytest.param({"lags": 8}, np.arange(9), id="int"),
+        pytest.param({"lags": [0, 2, 5]}, np.array([0, 2, 5]), id="list"),
+        pytest.param({"lags": 8, "adjusted": True}, np.arange(9), id="adjusted"),
+        pytest.param({"lags": 8, "fft": True}, np.arange(9), id="fft"),
+        pytest.param({"lags": 8, "negative_lags": True}, -np.arange(9), id="negative"),
+        pytest.param({"lags": 8, "alpha": 0.2}, np.arange(9), id="alpha"),
+        pytest.param({"lags": 8, "alpha": None}, np.arange(9), id="no-alpha"),
+        pytest.param({"lags": 8, "title": "x leads y"}, np.arange(9), id="title"),
+    ],
+)
+def test_plot_ccf_values(kwargs, lags, close_figures):
+    x, y = _two_series(20261207)
+    nobs = x.shape[0]
+    fig, ax = plt.subplots()
+
+    assert plot_ccf(x, y, ax=ax, **kwargs) is fig
+
+    # the correlations are those of the non-negative lags, drawn at the signed
+    # lags
+    index = np.abs(lags)
+    c = _ccf_direct(x, y, index.max(), adjusted=kwargs.get("adjusted", False))
+    line = ax.lines[-1]
+    assert_equal(line.get_xdata(), lags)
+    assert_allclose(line.get_ydata(), c[index], rtol=1e-8, atol=1e-12)
+    assert ax.get_title() == kwargs.get("title", "Cross-correlation")
+    assert_allclose(ax.get_ylim(), (-1, 1))
+    _assert_stems(ax, lags, c[index])
+
+    alpha = kwargs.get("alpha", 0.05)
+    if alpha is None:
+        assert not [k for k in ax.collections if not isinstance(k, LineCollection)]
+        return
+    # unlike the autocorrelations, lag 0 has a band
+    half = stats.norm.ppf(1 - alpha / 2) / np.sqrt(nobs)
+    _assert_band(ax, lags, np.full(lags.shape[0], half))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("alpha", [0.05, None])
+def test_plot_ccf_auto_ylims(alpha, close_figures):
+    x, y = _two_series(20261207)
+    fig, ax = plt.subplots()
+
+    plot_ccf(x, y, ax=ax, lags=8, alpha=alpha, auto_ylims=True)
+
+    c = _ccf_direct(x, y, 8)
+    lower = min(0, c.min())
+    upper = max(0, c.max())
+    if alpha is not None:
+        half = stats.norm.ppf(1 - alpha / 2) / np.sqrt(x.shape[0])
+        lower = min(lower, -half)
+        upper = max(upper, half)
+    assert_allclose(ax.get_ylim(), (1.25 * lower, 1.25 * upper), rtol=1e-8)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_ccf_orthogonal_auto_ylims(close_figures):
+    # The series are orthogonal, so that the correlation at lag 0 is exactly 0
+    # and there is no band: the limits are not collapsed to 0
+    x = np.tile([1.0, -1.0], 4)
+    y = np.tile([1.0, 1.0, -1.0, -1.0], 2)
+    assert x @ y == 0
+    fig, ax = plt.subplots()
+
+    plot_ccf(x, y, ax=ax, lags=[0], alpha=None, auto_ylims=True)
+
+    assert_equal(ax.lines[-1].get_ydata(), [0.0])
+    assert_allclose(ax.get_ylim(), (-1.25, 1.25))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_plot_pccf(close_figures):
     # Just test that it runs.
     fig = plt.figure()
@@ -344,6 +742,224 @@ def test_plot_pccf_irregular_lags(close_figures):
     expected_lags = lags[lags > 0]
     assert_equal(line.get_xdata(), expected_lags)
     assert_allclose(line.get_ydata(), pccf_xy[expected_lags - 1], atol=1e-14)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "kwargs, lags",
+    [
+        # lag 0 has no partial cross-correlation: the first lag is 1
+        pytest.param({}, np.arange(1, 21), id="default"),
+        pytest.param({"lags": 6}, np.arange(1, 7), id="int"),
+        pytest.param({"lags": [0, 1, 3, 5]}, np.array([1, 3, 5]), id="list-zero"),
+        pytest.param({"lags": [2, 4]}, np.array([2, 4]), id="list"),
+        pytest.param(
+            {"lags": [2, 4], "alpha": None}, np.array([2, 4]), id="list-no-alpha"
+        ),
+        pytest.param({"lags": 6, "method": "yw"}, np.arange(1, 7), id="yw"),
+        pytest.param({"lags": 6, "method": "ols"}, np.arange(1, 7), id="ols"),
+        pytest.param({"lags": 6, "alpha": 0.2}, np.arange(1, 7), id="alpha"),
+        pytest.param({"lags": 6, "alpha": None}, np.arange(1, 7), id="no-alpha"),
+        pytest.param({"lags": 6, "use_vlines": False}, np.arange(1, 7), id="no-vlines"),
+        pytest.param({"lags": 6, "title": "x to y"}, np.arange(1, 7), id="title"),
+    ],
+)
+def test_plot_pccf_values(kwargs, lags, close_figures):
+    x, y = _two_series(20261207)
+    nobs = x.shape[0]
+    fig, ax = plt.subplots()
+
+    assert plot_pccf(x, y, ax=ax, **kwargs) is fig
+
+    nlags = lags.max()
+    method = kwargs.get("method", "ywm")
+    if method == "ols":
+        p = _pccf_ols_direct(x, y, nlags)
+    else:
+        p = pccf(x, y, nlags=nlags, method=method)
+        if method == "ywm":
+            # at lag 1 nothing intervenes: the biased cross-covariance of x_t
+            # and y_{t+1} over the standard deviations
+            lag1 = (x - x.mean())[:-1] @ (y - y.mean())[1:] / nobs
+            assert_allclose(p[0], lag1 / (x.std() * y.std()), rtol=1e-10)
+    # the value for lag h is p[h - 1]
+    line = ax.lines[-1]
+    assert_equal(line.get_xdata(), lags)
+    assert_allclose(line.get_ydata(), p[lags - 1], rtol=1e-8, atol=1e-12)
+    assert line.get_marker() == "o"
+    assert line.get_linestyle() == "None"
+    assert ax.get_title() == kwargs.get("title", "Partial Cross-correlation")
+    assert_allclose(ax.get_ylim(), (-1, 1))
+
+    if kwargs.get("use_vlines", True):
+        _assert_stems(ax, lags, p[lags - 1])
+    else:
+        assert len(ax.lines) == 1
+        assert not [k for k in ax.collections if isinstance(k, LineCollection)]
+
+    alpha = kwargs.get("alpha", 0.05)
+    if alpha is None:
+        assert not [k for k in ax.collections if not isinstance(k, LineCollection)]
+        return
+    half = stats.norm.ppf(1 - alpha / 2) / np.sqrt(nobs)
+    _assert_band(ax, lags, np.full(lags.shape[0], half))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("alpha", [0.05, None])
+def test_plot_pccf_auto_ylims(alpha, close_figures):
+    x, y = _two_series(20261207)
+    fig, ax = plt.subplots()
+
+    plot_pccf(x, y, ax=ax, lags=6, alpha=alpha, auto_ylims=True)
+
+    p = pccf(x, y, nlags=6)
+    lower = min(0, p.min())
+    upper = max(0, p.max())
+    if alpha is not None:
+        half = stats.norm.ppf(1 - alpha / 2) / np.sqrt(x.shape[0])
+        lower = min(lower, -half)
+        upper = max(upper, half)
+    assert_allclose(ax.get_ylim(), (1.25 * lower, 1.25 * upper), rtol=1e-8)
+
+
+def _as_form(a, form):
+    if form == "list":
+        return a.tolist()
+    if form == "tuple":
+        return tuple(a.tolist())
+    if form == "series":
+        index = pd.date_range("2000-01-01", periods=a.shape[0], freq="D")
+        return pd.Series(a, index=index)
+    if form == "frame":
+        return pd.DataFrame({"v": a})
+    if form == "column":
+        return a[:, None]
+    return a
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("form", ["list", "tuple", "series", "frame", "column"])
+@pytest.mark.parametrize(
+    "plot, name",
+    [
+        (plot_acf, "acf"),
+        (plot_pacf, "pacf"),
+        (plot_ccf, "ccf"),
+        (plot_pccf, "pccf"),
+    ],
+)
+def test_plot_corr_array_like(plot, name, form, close_figures):
+    # x and y are array_like: the same drawing as for an ndarray, for a list, a
+    # tuple, a Series, a one-column DataFrame and an (nobs, 1) array
+    x, y = _two_series(20261207)
+    args = (x,) if name in ("acf", "pacf") else (x, y)
+    fig, ax = plt.subplots()
+    plot(*args, ax=ax, lags=6)
+    fig_form, ax_form = plt.subplots()
+    plot(*(_as_form(a, form) for a in args), ax=ax_form, lags=6)
+
+    line, line_form = ax.lines[-1], ax_form.lines[-1]
+    assert_equal(line_form.get_xdata(), line.get_xdata())
+    assert_allclose(line_form.get_ydata(), line.get_ydata(), rtol=1e-12)
+    assert len(ax_form.collections) == len(ax.collections)
+
+
+def _grid_data(nobs=80):
+    x0, x1 = _two_series(20261207, nobs)
+    rng = np.random.default_rng(20261209)
+    x2 = 0.4 * np.r_[0.0, x1[:-1]] + rng.standard_normal(nobs)
+    return np.column_stack([x0, x1, x2])
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("kind", ["ndarray", "frame", "frame-varnames"])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        pytest.param({}, id="default"),
+        pytest.param({"negative_lags": False}, id="positive-lags"),
+        pytest.param({"zero": False, "alpha": 0.2}, id="no-zero"),
+        pytest.param({"bartlett_confint": True}, id="bartlett"),
+        pytest.param({"alpha": None}, id="no-alpha"),
+        pytest.param({"adjusted": True, "fft": True}, id="adjusted-fft"),
+    ],
+)
+def test_plot_accf_grid_panels(kind, kwargs, close_figures):
+    data = _grid_data()
+    nobs, m = data.shape
+    nlags = 6
+    if kind == "ndarray":
+        x = data
+        names = ["x[0]", "x[1]", "x[2]"]
+        extra = {}
+    else:
+        x = pd.DataFrame(data, columns=["a", "b", "c"])
+        names = ["a", "b", "c"]
+        extra = {}
+        if kind == "frame-varnames":
+            # replaces the names of the columns
+            names = ["u", "v", "w"]
+            extra = {"varnames": names}
+    fig = plt.figure()
+
+    assert plot_accf_grid(x, fig=fig, lags=nlags, **kwargs, **extra) is fig
+
+    alpha = kwargs.get("alpha", 0.05)
+    adjusted = kwargs.get("adjusted", False)
+    negative_lags = kwargs.get("negative_lags", True)
+    assert len(fig.axes) == m * m
+    for i in range(m):
+        for j in range(m):
+            ax = fig.axes[m * i + j]
+            line = ax.lines[-1]
+            if i == j:
+                assert ax.get_title() == f"ACF({names[i]})"
+                lags = np.arange(not kwargs.get("zero", True), nlags + 1)
+                r = _acf_direct(data[:, i], nlags, adjusted)
+                assert_equal(line.get_xdata(), lags)
+                assert_allclose(line.get_ydata(), r[lags], rtol=1e-8, atol=1e-12)
+                if alpha is not None:
+                    if kwargs.get("bartlett_confint", False):
+                        half = _bartlett_halfwidth(r, nobs, alpha)
+                    else:
+                        half = np.full(nlags + 1, stats.norm.ppf(1 - alpha / 2))
+                        half /= np.sqrt(nobs)
+                    _assert_band(ax, lags[lags > 0], half[lags[lags > 0]])
+            else:
+                assert ax.get_title() == f"CCF({names[i]}, {names[j]})"
+                # below the diagonal the lags are shown as negative
+                lags = np.arange(nlags + 1)
+                shown = -lags if negative_lags and i > j else lags
+                c = _ccf_direct(data[:, i], data[:, j], nlags, adjusted)
+                assert_equal(line.get_xdata(), shown)
+                assert_allclose(line.get_ydata(), c, rtol=1e-8, atol=1e-12)
+                if alpha is not None:
+                    half = stats.norm.ppf(1 - alpha / 2) / np.sqrt(nobs)
+                    _assert_band(ax, shown, np.full(nlags + 1, half))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_accf_grid_new_figure(close_figures):
+    data = _grid_data()[:, :2]
+
+    fig = plot_accf_grid(data, lags=3)
+
+    assert isinstance(fig, plt.Figure)
+    assert [ax.get_title() for ax in fig.axes] == [
+        "ACF(x[0])",
+        "CCF(x[0], x[1])",
+        "CCF(x[1], x[0])",
+        "ACF(x[1])",
+    ]
+    # the single variable has no cross-correlations
+    fig = plot_accf_grid(data[:, :1], lags=3)
+    assert [ax.get_title() for ax in fig.axes] == ["ACF(x[0])"]
 
 
 @pytest.mark.matplotlib
@@ -400,6 +1016,72 @@ def test_plot_month(close_figures):
     # test with a TimeSeries PeriodIndex
     dta.index = pd.PeriodIndex(dates, freq="M")
     month_plot(dta)
+
+
+def _assert_season_lines(ax, values, means):
+    # one black line per season, in the order of its observations, next to
+    # each other on the horizontal axis, and a red line at the mean of the
+    # season as long as the season, with the tick in the middle
+    start = 0
+    ticks = []
+    assert len(ax.lines) == len(ax.collections) == len(values)
+    seasons = zip(ax.lines, ax.collections, values, means, strict=True)
+    for line, coll, vals, mean in seasons:
+        count = len(vals)
+        assert_equal(line.get_xdata(), np.arange(start, start + count))
+        assert_allclose(line.get_ydata(), vals, rtol=1e-12)
+        assert to_rgba(line.get_color()) == to_rgba("k")
+        ((x0, y0), (x1, y1)) = coll.get_segments()[0]
+        assert (x0, x1) == (start, start + count - 1)
+        assert_allclose([y0, y1], [mean, mean], rtol=1e-12)
+        assert_equal(coll.get_colors(), [to_rgba("r")])
+        assert coll.get_linewidth()[0] == 3
+        ticks.append(start + (count - 1) / 2)
+        start += count
+    assert_allclose(ax.get_xticks(), ticks)
+
+
+@pytest.mark.skipif(
+    PYTHON_IMPL_WASM, reason="Matplotlib uses different backend in WASM"
+)
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "form", ["period", "datetime", "array-dates", "list-str-dates"]
+)
+def test_month_plot_values(form, close_figures):
+    # 30 months: January to June have three observations, July to December two
+    rng = np.random.default_rng(20261207)
+    values = 10 + rng.standard_normal(30)
+    periods = pd.period_range("2020-01", periods=30, freq="M")
+    series = pd.Series(values, index=periods, name="level")
+    if form == "period":
+        fig = month_plot(series, ylabel="level")
+    elif form == "datetime":
+        fig = month_plot(
+            pd.Series(values, index=periods.to_timestamp(), name="level"),
+            ylabel="level",
+        )
+    elif form == "array-dates":
+        fig = month_plot(values, dates=periods.to_timestamp(), ylabel="level")
+    else:
+        fig = month_plot(
+            values.tolist(), dates=[str(p) for p in periods], ylabel="level"
+        )
+
+    ax = fig.axes[0]
+    month = np.asarray(periods.month)
+    by_month = [values[month == m] for m in range(1, 13)]
+    means = series.groupby(month).mean().to_numpy()
+    _assert_season_lines(ax, by_month, means)
+    fig.canvas.draw()
+    labels = [t.get_text() for t in ax.get_xticklabels()]
+    assert labels == [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]  # fmt: skip
+    assert ax.get_ylabel() == "level"
+    assert_allclose(ax.margins(), (0.1, 0.05))
 
 
 @pytest.mark.skipif(
@@ -476,6 +1158,36 @@ def test_plot_quarter(close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("form", ["period", "datetime", "dates"])
+def test_quarter_plot_values(form, close_figures):
+    dta = macrodata.load_pandas().data
+    unemp = dta.unemp.to_numpy()
+    quarter = dta.quarter.astype(int).to_numpy()
+    dates = [
+        f"{int(year)}Q{int(q)}" for year, q in zip(dta.year, dta.quarter, strict=True)
+    ]
+    periods = pd.PeriodIndex(dates, freq="Q")
+    if form == "period":
+        fig = quarter_plot(pd.Series(unemp, index=periods), ylabel="unemp")
+    elif form == "datetime":
+        series = pd.Series(unemp, index=periods.to_timestamp())
+        fig = quarter_plot(series, ylabel="unemp")
+    else:
+        fig = quarter_plot(unemp, dates, ylabel="unemp")
+
+    ax = fig.axes[0]
+    by_quarter = [unemp[quarter == q] for q in range(1, 5)]
+    means = dta.groupby("quarter")["unemp"].mean().to_numpy()
+    # 1959Q1 to 2009Q3: the last quarter has one observation less
+    assert [len(v) for v in by_quarter] == [51, 51, 51, 50]
+    _assert_season_lines(ax, by_quarter, means)
+    fig.canvas.draw()
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["q1", "q2", "q3", "q4"]
+    assert ax.get_ylabel() == "unemp"
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_seasonal_plot(close_figures):
     rs = np.random.RandomState(1234)
     data = rs.randn(20, 12)
@@ -507,6 +1219,31 @@ def test_seasonal_plot(close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("kind", ["series", "frame"])
+def test_seasonal_plot_values(kind, close_figures):
+    # three seasons with 4, 2 and 3 observations, as (name, group) pairs
+    sizes = [4, 2, 3]
+    names = ["spring", "summer", "autumn"]
+    rng = np.random.default_rng(20261207)
+    values = [rng.standard_normal(size) for size in sizes]
+    groups = []
+    for size, vals in zip(sizes, values, strict=True):
+        index = pd.period_range("2000-01", periods=size, freq="Y")
+        group = pd.Series(vals, index=index)
+        groups.append(group if kind == "series" else group.to_frame("v"))
+    fig, ax = plt.subplots()
+
+    assert seasonal_plot(zip(names, groups, strict=True), names, "units", ax) is fig
+
+    _assert_season_lines(ax, values, [vals.mean() for vals in values])
+    fig.canvas.draw()
+    assert [t.get_text() for t in ax.get_xticklabels()] == names
+    assert ax.get_ylabel() == "units"
+    assert_allclose(ax.margins(), (0.1, 0.05))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 @pytest.mark.parametrize(
     "model_and_args",
     [(AutoReg, dict(lags=2)), (ARIMA, dict(order=(2, 0, 0)))],
@@ -531,6 +1268,52 @@ def test_predict_plot(use_pandas, model_and_args, alpha, close_figures):
     res = model(y, **kwargs).fit()
     fig = plot_predict(res, start, end, alpha=alpha)
     assert isinstance(fig, plt.Figure)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("use_pandas", [True, False])
+@pytest.mark.parametrize("alpha", [0.1, None])
+@pytest.mark.parametrize("dynamic", [False, 10])
+def test_plot_predict_values(use_pandas, alpha, dynamic, close_figures):
+    y = _ar1_series(20261207, nobs=100, phi=0.7)
+    if use_pandas:
+        index = pd.date_range("1990-01-31", periods=y.shape[0] + 12, freq=MONTH_END)
+        y = pd.Series(y, index=index[:-12])
+        start, end = index[60], index[-1]
+    else:
+        start, end = 60, y.shape[0] + 11
+    res = ARIMA(y, order=(1, 0, 0)).fit()
+    fig, ax = plt.subplots()
+
+    assert plot_predict(res, start, end, dynamic, alpha, ax) is fig
+
+    pred = res.get_prediction(start=start, end=end, dynamic=dynamic)
+    mean = np.asarray(pred.predicted_mean)
+    assert mean.shape[0] == 52
+    line = ax.lines[0]
+    assert line.get_label() == "forecast"
+    assert_allclose(line.get_ydata(), mean, rtol=1e-12)
+    if not use_pandas:
+        assert_equal(line.get_xdata(), np.arange(52))
+
+    legend = [text.get_text() for text in ax.get_legend().get_texts()]
+    if alpha is None:
+        assert not ax.collections
+        assert legend == ["forecast"]
+        return
+    assert legend == ["forecast", "90% confidence interval"]
+    # a normal interval: the mean plus and minus z standard errors
+    half = stats.norm.ppf(1 - alpha / 2) * np.asarray(pred.se_mean)
+    vertices = ax.collections[0].get_paths()[0].vertices
+    if use_pandas:
+        xs = pd.PeriodIndex(pred.predicted_mean.index, freq="M").asi8
+    else:
+        xs = np.arange(52)
+    expected = np.r_[
+        np.column_stack((xs, mean - half)), np.column_stack((xs, mean + half))
+    ]
+    assert_allclose(np.unique(vertices, axis=0), np.unique(expected, axis=0), rtol=1e-8)
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
@@ -635,6 +1418,78 @@ def test_seasonal_diagnostic_plot(close_figures):
     )
 
     assert isinstance(fig, plt.Figure)
+
+
+def _assert_cycle_subseries(ax, res, period, p):
+    # the cycle-subseries of position p are the observations p, p + period, ...
+    seasonal = res.seasonal.iloc[p::period]
+    resid = res.resid.iloc[p::period]
+    mean = seasonal.mean()
+    points, smooth = ax.lines
+    assert points.get_marker() == "."
+    assert_equal(points.get_xdata(), seasonal.index.to_numpy())
+    assert_allclose(
+        points.get_ydata(), (seasonal + resid - mean).to_numpy(), rtol=1e-10
+    )
+    assert_equal(smooth.get_xdata(), seasonal.index.to_numpy())
+    assert_allclose(smooth.get_ydata(), (seasonal - mean).to_numpy(), rtol=1e-10)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "kwargs, periods, shape",
+    [
+        pytest.param(
+            {"subplots": [0, 1, 2, 10], "nrows": 2}, [0, 1, 2, 10], (2, 2), id="list"
+        ),
+        # evenly spaced: floor(arange(7) * 12 / 7)
+        pytest.param(
+            {"subplots": 7, "nrows": 2}, [0, 1, 3, 5, 6, 8, 10], (2, 4), id="int"
+        ),
+        pytest.param({}, list(range(12)), (1, 12), id="default"),
+        pytest.param(
+            {"subplots": 5, "nrows": 3}, [0, 2, 4, 7, 9], (3, 2), id="int-rows"
+        ),
+        pytest.param(
+            {"subplots": 5, "nrows": 2, "ncols": 4}, [0, 2, 4, 7, 9], (2, 4), id="ncols"
+        ),
+    ],
+)
+def test_seasonal_diagnostic_plot_values(kwargs, periods, shape, close_figures):
+    res = get_elnino_stl()
+    fig = seasonal_diagnostic_plot(res, period=12, **kwargs)
+
+    axes = fig.get_axes()
+    # the axes that are not needed are removed
+    assert len(axes) == len(periods)
+    assert axes[0].get_subplotspec().get_gridspec().get_geometry() == shape
+    for ax, p in zip(axes, periods, strict=True):
+        assert ax.get_title() == f"Cycle-subseries {p + 1}"
+        assert ax.get_xlabel() == ""
+        assert ax.get_ylabel() == ""
+        _assert_cycle_subseries(ax, res, 12, p)
+    # the plots share the axes
+    for ax in axes[1:]:
+        assert ax.get_shared_x_axes().joined(axes[0], ax)
+        assert ax.get_shared_y_axes().joined(axes[0], ax)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_seasonal_diagnostic_plot_labels_and_figure(close_figures):
+    res = get_elnino_stl()
+    labels = ["January", "February", "March", "November"]
+
+    fig = seasonal_diagnostic_plot(
+        res, period=12, subplots=[0, 1, 2, 10], labels=labels, nrows=2
+    )
+
+    assert [ax.get_title() for ax in fig.get_axes()] == labels
+    # the default size is 2 inches for each plot and 0.5 inch for the labels
+    assert_allclose(fig.get_size_inches(), (4, 4.5))
+    fig = seasonal_diagnostic_plot(res, period=12, subplots=4, figsize=(9, 3))
+    assert_allclose(fig.get_size_inches(), (9, 3))
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
