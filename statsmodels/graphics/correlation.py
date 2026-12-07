@@ -7,6 +7,8 @@ License: BSD-3
 example for usage with different options in
 statsmodels/sandbox/examples/thirdparty/ex_ratereturn.py
 """
+import warnings
+
 import numpy as np
 
 from . import utils
@@ -163,6 +165,19 @@ def plot_corr_grid(dcorrs, titles=None, ncols=None, normcolor=False, xnames=None
         If `fig` is None, the created figure.  Otherwise the figure that was
         passed in.
 
+    Notes
+    -----
+    With ``normcolor=False`` each panel is colored with the range of its own
+    matrix, but the colorbar shows the range of the first panel, which is
+    wrong for the other panels if the matrices have different ranges.
+
+    .. versionchanged:: 0.16.0
+
+       With ``normcolor=False`` and matrices with different ranges a
+       FutureWarning is raised. After statsmodels 0.18 is released, all
+       panels will use the range from the smallest to the largest value in
+       all matrices. To get this now, give the limits in `normcolor`.
+
     Examples
     --------
     >>> import numpy as np
@@ -182,6 +197,20 @@ def plot_corr_grid(dcorrs, titles=None, ncols=None, normcolor=False, xnames=None
     .. plot:: plots/graphics_correlation_plot_corr_grid.py
     """
     dcorrs = list(dcorrs)
+    if not normcolor and len(dcorrs) > 1:
+        ranges = {(float(np.min(c)), float(np.max(c))) for c in dcorrs}
+        if len(ranges) > 1:
+            vmin = min(r[0] for r in ranges)
+            vmax = max(r[1] for r in ranges)
+            warnings.warn(
+                "With normcolor=False each panel is colored with the range of "
+                "its own matrix, but the colorbar shows the range of the first "
+                "panel. After statsmodels 0.18 is released all panels will use "
+                "the range of all matrices, from the smallest to the largest "
+                f"value. To get this now, use normcolor=({vmin}, {vmax}).",
+                FutureWarning,
+                stacklevel=2,
+            )
     if ynames is None:
         ynames = xnames
 
