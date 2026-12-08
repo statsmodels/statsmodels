@@ -85,16 +85,9 @@ class CheckEVfit1:
 
         # TODO: patching for now
         mod.k_copparams = self.k_copparams
-        mod.df_resid = len(mod.endog) - mod.nparams
-        mod.df_model = mod.nparams - 0
         res = mod.fit(start_params=list(args) + [0.5, 1, -0.1, 1], method="bfgs")
-        # the first fit adds k_extra to the model, so the patched df are
-        # inconsistent with k_params in the refit
-        with (
-            pytest.warns(UserWarning, match=r"df_model \+ k_constant \+ k_extra"),
-            pytest.warns(UserWarning, match="df_resid differs from nobs"),
-        ):
-            res = mod.fit(method="newton", start_params=res.params)
+        # the refit counts the parameters without names once, as in the fit
+        res = mod.fit(method="newton", start_params=res.params)
 
         assert mod.nparams == self.k_copparams + k_marg
         assert res.nobs == len(mod.endog)
@@ -115,8 +108,6 @@ class CheckEVfit1:
 
         # TODO: patching for now
         mod.k_copparams = self.k_copparams
-        mod.df_resid = len(mod.endog) - mod.nparams
-        mod.df_model = mod.nparams - 0
         res = mod.fit(start_params=list(args) + [0.5, -0.1], method="bfgs")
         # the following fails in TestEVAsymLogistic with nan loglike
         # res = mod.fit(method="newton", start_params=res.params)
@@ -146,8 +137,6 @@ class CheckEVfit0:
 
         # TODO: patching for now
         mod.k_copparams = 0
-        mod.df_resid = len(mod.endog) - mod.nparams
-        mod.df_model = mod.nparams - 0
         res = mod.fit(start_params=[0.5, -0.1], method="bfgs")
         # the following fails in TestEVAsymLogistic with nan loglike
         # res = mod.fit(method="newton", start_params=res.params)
