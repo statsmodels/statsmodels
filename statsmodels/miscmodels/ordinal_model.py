@@ -119,6 +119,15 @@ class OrderedModel(GenericLikelihoodModel):
 
     The model will raise a ValueError if a remaining constant is detected.
 
+    ``bootstrap`` of the results raises a ValueError if a bootstrap sample does
+    not contain all levels of endog, because the thresholds of the levels that
+    are not in the sample are not identified.
+
+    .. versionchanged:: 0.16.0
+
+       ``bootstrap`` raises a ValueError for a bootstrap sample that does not
+       contain all levels of endog. Before, it raised an unrelated error or
+       returned estimates with fewer elements than ``params``.
     """
 
     _formula_max_endog = np.inf
@@ -175,6 +184,9 @@ class OrderedModel(GenericLikelihoodModel):
         self.results_class = OrderedResults
         # needed to recreate the model, for example in bootstrap
         self._init_keys.append("distr")
+        # bootstrap copies the labels to the models of the bootstrap samples,
+        # so that fit detects a sample that does not contain all levels
+        self.cloneattr = ["labels"]
 
     def _check_inputs(self, endog, exog):
         """
@@ -642,6 +654,14 @@ class OrderedModel(GenericLikelihoodModel):
         **kwargs,
     ):
 
+        if len(self.labels) != self.k_levels:
+            # only in the model of a bootstrap sample, which has the labels
+            # of the original model
+            raise ValueError(
+                f"A bootstrap sample has {self.k_levels} of the "
+                f"{len(self.labels)} levels of endog. The thresholds of the "
+                "levels that are not in the sample are not identified."
+            )
         fit_method = super().fit
         mlefit = fit_method(
             start_params=start_params,
