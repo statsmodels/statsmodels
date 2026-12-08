@@ -95,11 +95,8 @@ def _multivariate_ols_fit(endog, exog, method="svd", tolerance=1e-8):
     """
     y = endog
     x = exog
-    nobs, k_endog = y.shape
-    nobs1, k_exog = x.shape
-    if nobs != nobs1:
-        raise ValueError(f"x(n={nobs1:d}) and y(n={nobs:d}) should have the same number of "
-                         "rows!")
+    nobs = y.shape[0]
+    k_exog = x.shape[1]
 
     method = string_like(method, "method", options=("svd", "pinv"), lower=False)
 
@@ -359,7 +356,7 @@ def _multivariate_test(hypotheses, exog_names, endog_names, fn):
             M = np.eye(k_yvar)
         elif any(isinstance(j, str) for j in M):
             M = mgr.get_linear_constraints(M, variable_names=endog_names).constraint_matrix.T
-        elif M is not None:
+        else:
             if not isinstance(M, np.ndarray) or len(M.shape) != 2:
                 raise ValueError("Transform matrix M must be a 2-d array!")
             if M.shape[0] != k_yvar:
@@ -514,9 +511,6 @@ class _MultivariateOLSResults(LikelihoodModelResults):
         )
 
         return MultivariateTestResults(results, self.endog_names, self.exog_names)
-
-    def _summary(self):
-        raise NotImplementedError
 
 
 class MultivariateLS(_MultivariateOLS):
@@ -742,9 +736,6 @@ class MultivariateLSResults(LikelihoodModelResults):
             # ('LLR p-value:', ["%#6.4g" % self.llr_pvalue])
         ]
 
-        if hasattr(self, "cov_type"):
-            top_left.append(("Covariance Type:", [self.cov_type]))
-
         if title is None:
             title = self.model.__class__.__name__ + " " + "Regression Results"
 
@@ -767,11 +758,6 @@ class MultivariateLSResults(LikelihoodModelResults):
         smry.add_table_params(
             self, yname=yname_list, xname=xname, alpha=alpha, use_t=self.use_t
         )
-
-        if hasattr(self, "constraints"):
-            smry.add_extra_txt(
-                ["Model has been estimated subject to linear equality constraints."]
-            )
 
         return smry
 
