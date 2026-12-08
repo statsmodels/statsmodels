@@ -69,6 +69,23 @@ def test_auto_col_name():
     )
 
 
+def test_corr_dataframe_names():
+    # The column names of a DataFrame correlation matrix name the variables
+    endog = X.iloc[:, 1:-1]
+    names = ["Basal", "Occ", "Max", "id"]
+    mod = Factor(corr=endog.corr(), n_factor=2, smc=False)
+    assert_equal(list(mod.endog_names), names)
+    res = mod.fit()
+    assert_equal(list(res.get_loadings_frame(style="raw").index), names)
+    assert_equal(list(res.summary().tables[1].columns), names)
+    # Given names take precedence
+    mod = Factor(corr=endog.corr(), n_factor=2, endog_names=list("abcd"))
+    assert_equal(list(mod.endog_names), list("abcd"))
+    # A correlation matrix without names gets default names
+    mod = Factor(corr=endog.corr().to_numpy(), n_factor=2)
+    assert_equal(list(mod.endog_names), ["var0", "var1", "var2", "var3"])
+
+
 def test_direct_corr_matrix():
     # Test specifying the correlation matrix directly
     mod = Factor(None, 2, corr=np.corrcoef(X.iloc[:, 1:-1], rowvar=0), smc=False)
