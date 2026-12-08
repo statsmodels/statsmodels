@@ -905,6 +905,39 @@ class TestLM:
         LMstat_OLS = res_full.compare_lm_test(self.res1_restricted, demean=False)
         assert_almost_equal(LMstat, LMstat_OLS[0], DECIMAL_7)
 
+    @pytest.mark.parametrize("demean", [True, False])
+    @pytest.mark.parametrize("form", ["array", "list", "frame"])
+    def test_LM_cluster_two_way(self, demean, form):
+        # two-way clustering raised "object too deep for desired array".
+        # S = S_1 + S_2 - S_12 from the group sums of the scores (Cameron,
+        # Gelbach and Miller, 2011), written out
+        resid = self.res1_restricted.wresid
+        n = resid.shape[0]
+        # 10 groups of 10 crossed with 5 groups: the intersections are pairs
+        g1 = np.repeat(np.arange(10), 10)
+        g2 = np.tile(np.repeat(np.arange(5), 2), 10)
+        g12 = 5 * g1 + g2
+        scores = self.x * resid[:, None]
+        s = scores.mean(0)
+        sc = scores - s if demean else scores
+
+        def s_one_way(groups):
+            sums = np.array([sc[groups == g].sum(0) for g in np.unique(groups)])
+            return sums.T @ sums
+
+        S = s_one_way(g1) + s_one_way(g2) - s_one_way(g12)
+        LMstat = n * s @ np.linalg.solve(S / n, s)
+        groups = {
+            "array": np.column_stack([g1, g2]),
+            "list": [g1, g2],
+            "frame": pd.DataFrame({"g1": g1, "g2": g2}),
+        }[form]
+        res_full = self.res1_full.get_robustcov_results("cluster", groups=groups)
+        LMstat_OLS = res_full.compare_lm_test(self.res1_restricted, demean=demean)
+        assert_allclose(LMstat_OLS[0], LMstat, rtol=1e-10)
+        assert_allclose(LMstat_OLS[1], chi2.sf(LMstat, 2), rtol=1e-10)
+        assert LMstat_OLS[2] == 2
+
     @pytest.mark.parametrize("kernel", ["bartlett", "uniform"])
     def test_LM_hac_kernel(self, kernel):
         # the LM test used the Bartlett kernel whatever the kernel of the
