@@ -214,6 +214,11 @@ class PoissonZiGMLE(GenericLikelihoodModel):
     def __init__(self, endog, exog=None, offset=None, missing="none", **kwds):
         # let them be none in case user wants to use inheritance
         self.k_extra = 1
+        # TODO: it's not standard pattern to use default exog
+        if exog is None:
+            # constant only, created before the data handling so that names,
+            # degrees of freedom and missing value handling include it
+            exog = np.ones((len(endog), 1))
         super().__init__(
             endog, exog, missing=missing, extra_params_names=["zi"], **kwds
         )
@@ -225,9 +230,6 @@ class PoissonZiGMLE(GenericLikelihoodModel):
         else:
             self.offset = 0.
 
-        # TODO: it's not standard pattern to use default exog
-        if exog is None:
-            self.exog = np.ones((self.nobs, 1))
         self.nparams = self.exog.shape[1]
         # what's the shape in regression for exog if only constant
         self.start_params = np.hstack((np.ones(self.nparams), 0))
