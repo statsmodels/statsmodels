@@ -697,7 +697,14 @@ class MultivariateLSResults(LikelihoodModelResults):
         The covariance of the residuals, the residual sums of squares and
         cross-products divided by df_resid, with shape (k_endog, k_endog).
     df_model : int
-        The number of slope parameters, k_endog * (k_exog - 1).
+        The model degrees of freedom, k_endog * (k_exog - k_constant), the
+        number of parameters other than the constant in all equations.
+
+        .. versionchanged:: 0.16.0
+
+           A model without a constant counts all k_exog parameters of each
+           equation. Before, df_model was k_endog * (k_exog - 1) for every
+           model, which is too small by k_endog without a constant.
     df_resid : int
         The residual degrees of freedom of each equation, nobs - k_exog.
     method : str
@@ -720,7 +727,9 @@ class MultivariateLSResults(LikelihoodModelResults):
         # only when `summary` is called) since they depend only on the
         # model, not on any argument to `summary`.
         self.nobs = model.nobs
-        self.df_model = model.k_endog * (model.k_exog - 1)
+        # rank - k_constant parameters per equation, as in OLS; fit raises for
+        # an exog without full column rank, so that the rank is k_exog
+        self.df_model = model.k_endog * (model.k_exog - model.k_constant)
 
     @cache_readonly
     def bse(self):
