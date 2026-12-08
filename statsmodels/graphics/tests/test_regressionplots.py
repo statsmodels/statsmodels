@@ -177,6 +177,33 @@ class TestPlotFormula(TestPlotPandas):
 
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
+    def test_one_column_exog_partial_regression(self, close_figures):
+        # With a single regressor and no constant nothing is partialled out:
+        # the panel is the response against the regressor, with the least
+        # squares line through the origin
+        from statsmodels.formula.api import ols
+
+        res = ols("y~var1-1", data=self.data).fit()
+        x = self.data["var1"].to_numpy()
+        y = self.data["y"].to_numpy()
+        slope = (x @ y) / (x @ x)
+        fig = plot_regress_exog(res, "var1")
+        ax = fig.axes[2]
+        assert_allclose(ax.lines[0].get_xydata(), np.column_stack([x, y]))
+        line = ax.lines[1].get_xydata()
+        assert_allclose(line[:, 1], slope * line[:, 0], rtol=1e-8)
+
+        # the same through plot_partregress
+        result = plot_partregress(
+            y, x, np.empty((len(x), 0)), obs_labels=False, result_object=True
+        )
+        ax = result.fig.axes[0]
+        assert_allclose(ax.lines[0].get_xydata(), np.column_stack([x, y]))
+        line = ax.lines[1].get_xydata()
+        assert_allclose(line[:, 1], slope * line[:, 0], rtol=1e-8)
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
     def test_one_column_exog(self, close_figures):
         from statsmodels.formula.api import ols
 
@@ -787,6 +814,67 @@ def test_abline_remove_first_line(close_figures):
 
 class TestAddedVariablePlot:
 
+    @pytest.mark.parametrize("weights", ["freq_weights", "var_weights", "n_trials"])
+    def test_added_variable_resids_glm_weights(self, weights):
+        # The residuals of the focus variable are weighted least squares
+        # residuals with the weights of the last IRLS step, which include
+        # the weights of the observations
+        rs = np.random.RandomState(8120)
+        n = 120
+        exog = sm.add_constant(rs.normal(size=(n, 2)))
+        prior = rs.randint(1, 6, size=n).astype(float)
+        if weights == "n_trials":
+            mu = 1 / (1 + np.exp(-(0.3 + 0.5 * exog[:, 1] - 0.4 * exog[:, 2])))
+            successes = rs.binomial(prior.astype(int), mu)
+            endog = np.column_stack([successes, prior - successes])
+            family = sm.families.Binomial()
+            kwds = {}
+        else:
+            lin_pred = 0.5 + 0.4 * exog[:, 1] - 0.3 * exog[:, 2]
+            endog = rs.poisson(np.exp(lin_pred)).astype(float)
+            family = sm.families.Poisson()
+            kwds = {weights: prior}
+        results = sm.GLM(endog, exog, family=family, **kwds).fit()
+        _, focus_resid = added_variable_resids(results, 1)
+
+        # IRLS for the canonical link, with the prior weights of the observations
+        y = results.model.endog
+        beta = results.params.copy()
+        for _ in range(50):
+            eta = exog @ beta
+            if weights == "n_trials":
+                mu = 1 / (1 + np.exp(-eta))
+                var = mu * (1 - mu)
+            else:
+                mu = np.exp(eta)
+                var = mu
+            work = prior * var
+            z = eta + (y - mu) / var
+            xwx = exog.T @ (work[:, None] * exog)
+            beta = np.linalg.solve(xwx, exog.T @ (work * z))
+        others = exog[:, [0, 2]]
+        root = np.sqrt(work)
+        coef = np.linalg.lstsq(others * root[:, None], exog[:, 1] * root, rcond=None)[0]
+        assert_allclose(focus_resid, exog[:, 1] - others @ coef, rtol=1e-6, atol=1e-8)
+
+    def test_added_variable_resids_gee_weights(self):
+        # A GEE has no observation weights: the weights are those of the
+        # family at the fitted means, which are mu for Poisson with log link
+        rs = np.random.RandomState(8121)
+        n = 120
+        exog = sm.add_constant(rs.normal(size=(n, 2)))
+        groups = np.repeat(np.arange(30), 4)
+        endog = rs.poisson(np.exp(0.5 + 0.4 * exog[:, 1] - 0.3 * exog[:, 2]))
+        family = sm.families.Poisson()
+        results = sm.GEE(endog, exog, groups, family=family).fit()
+        _, focus_resid = added_variable_resids(results, 1)
+
+        mu = np.exp(exog @ results.params)
+        others = exog[:, [0, 2]]
+        root = np.sqrt(mu)
+        coef = np.linalg.lstsq(others * root[:, None], exog[:, 1] * root, rcond=None)[0]
+        assert_allclose(focus_resid, exog[:, 1] - others @ coef, rtol=1e-6, atol=1e-8)
+
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
     def test_added_variable_ols(self, close_figures):
@@ -1292,6 +1380,35 @@ def test_partregress_formula_env(close_figures):
     sm.graphics.plot_partregress(
         "a", "lg(b)", ["c"], obs_labels=False, data=df, result_object=False
     )
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "exog_idx, grid",
+    [([1], None), ([1, 2], (2, 1)), ([1, 2, 3], (3, 1))],
+    ids=["one-regressor", "grid-2x1", "grid-3x1"],
+)
+def test_plot_partregress_grid_one_column(close_figures, exog_idx, grid):
+    # A single column of panels: one regressor, or a grid of one column
+    rng = np.random.default_rng(31415)
+    exog = sm.add_constant(rng.standard_normal((30, 3)))
+    endog = exog @ [1.0, 0.5, -0.5, 0.25] + rng.standard_normal(30)
+    res = sm.OLS(endog, exog).fit()
+    fig = plot_partregress_grid(res, exog_idx=exog_idx, grid=grid)
+    assert len(fig.axes) == len(exog_idx)
+    for ax, col in zip(fig.axes, exog_idx, strict=True):
+        assert ax.get_subplotspec().get_gridspec().ncols == 1
+        others = np.delete(exog, col, axis=1)
+        beta_x = np.linalg.lstsq(others, exog[:, col], rcond=None)[0]
+        beta_y = np.linalg.lstsq(others, endog, rcond=None)[0]
+        # The residuals are O(1); atol only guards entries that are rounding noise
+        assert_allclose(
+            ax.lines[0].get_xydata(),
+            np.column_stack([exog[:, col] - others @ beta_x, endog - others @ beta_y]),
+            rtol=1e-7,
+            atol=1e-10,
+        )
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")

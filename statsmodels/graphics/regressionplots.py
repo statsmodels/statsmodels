@@ -556,7 +556,7 @@ def plot_partregress(
     if RHS_isemtpy:
         endog = np.asarray(endog)
         exog_i = np.asarray(exog_i)
-        ax.plot(endog, exog_i, "o", **kwargs)
+        ax.plot(exog_i, endog, "o", **kwargs)
         fitted_line = OLS(endog, exog_i).fit()
         x_axis_endog_name = "x" if isinstance(exog_i, np.ndarray) else exog_i.name
         y_axis_endog_name = (
@@ -720,8 +720,6 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
     ncols = 1 if nrows == len(exog_idx) else 2
     if grid is not None:
         nrows, ncols = grid
-    if ncols > 1:
-        title_kwargs = {"fontdict": {"fontsize": "small"}}
 
     # for indexing purposes
     other_names = np.array(results.model.exog_names)
@@ -735,7 +733,6 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
             pd.Series(exog[:, idx], name=other_names[idx]),
             exog_others,
             ax=ax,
-            title_kwargs=title_kwargs,
             obs_labels=False,
             result_object=False,
         )
@@ -1504,6 +1501,12 @@ def added_variable_resids(
     regression.
 
     Currently only GLM, GEE, and OLS models are supported.
+
+    .. versionchanged:: 0.16.0
+
+       The weights of the observations of a GLM (`freq_weights`,
+       `var_weights` and the number of binomial trials) are included in
+       the weights used for the focus predictor. They were left out.
     """
 
     results = maybe_unwrap_results(results)
@@ -1554,9 +1557,9 @@ def added_variable_resids(
     import statsmodels.regression.linear_model as lm
 
     if isinstance(model, (GLM, GEE)) and use_glm_weights:
+        # GEE subclasses GLM, with iweights and n_trials equal to 1
         weights = model.family.weights(results.fittedvalues)
-        if hasattr(model, "data_weights"):
-            weights = weights * model.data_weights
+        weights = weights * model.iweights * model.n_trials
         lm_results = lm.WLS(focus_exog_vals, reduced_exog, weights).fit()
     else:
         lm_results = lm.OLS(focus_exog_vals, reduced_exog).fit()
