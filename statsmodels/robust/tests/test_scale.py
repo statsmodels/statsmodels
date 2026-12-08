@@ -667,6 +667,31 @@ class TestMScale:
         assert_allclose(scale0, scale1, rtol=1e-6)
 
 
+def test_hubers_scale_deprecated():
+    match = "robust.scale.hubers_scale is not used by statsmodels"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        from statsmodels.robust.scale import hubers_scale
+    # the warning points at the caller
+    assert rec[0].filename == __file__
+    match = "robust.hubers_scale is not used by statsmodels"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        hubers_scale_robust = sm.robust.hubers_scale
+    assert rec[0].filename == __file__
+    assert hubers_scale_robust is hubers_scale
+    assert "hubers_scale" not in sm.robust.__all__
+    # a HuberScale with the default constants, which equals the M-scale of
+    # the TrimmedMean norm, as in TestMScale.test_huber_equivalence
+    assert isinstance(hubers_scale, scale.HuberScale)
+    x = 1.5 * np.random.default_rng(3469).standard_normal(50)
+    s_tm = scale.MScale(rnorms.TrimmedMean(c=2.5), 0.4887799917273257)(x)
+    assert_allclose(hubers_scale(50, 50, x), s_tm, rtol=1e-6)
+    # other names still raise
+    with pytest.raises(AttributeError, match="has no attribute 'not_a_name'"):
+        sm.robust.not_a_name  # noqa: B018
+    with pytest.raises(ImportError, match="cannot import name 'not_a_name'"):
+        from statsmodels.robust.scale import not_a_name  # noqa: F401
+
+
 def test_scale_trimmed_approx():
     scale_trimmed = scale.scale_trimmed  # shorthand
     nobs = 500
