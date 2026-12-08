@@ -113,6 +113,85 @@ class TestAnalyticRotation(unittest.TestCase):
         assert (np.allclose(T, T_analytic, atol=1e-05))
 
 
+def test_promax():
+    from statsmodels.multivariate.factor_rotation import promax
+
+    A = np.array(
+        [
+            [0.830, -0.396],
+            [0.818, -0.469],
+            [0.777, -0.470],
+            [0.798, -0.401],
+            [0.786, 0.500],
+            [0.672, 0.458],
+            [0.594, 0.444],
+            [0.647, 0.333],
+        ]
+    )
+    # R 4.6.2: the body of stats::promax(A, m = k) with
+    # varimax(x, normalize = FALSE, eps = 1e-14) in place of varimax(x).
+    # T = t(solve(rotmat)) is the rotation matrix in the convention
+    # L = A inv(T)' of rotate_factors, and pattern is the loadings matrix.
+    expected = {
+        4: (
+            [[0.8787873659, 0.8380690291], [-0.4772135429, 0.5455642056]],
+            [
+                [0.8923332707, 0.0546837957],
+                [0.9544596718, -0.0247797020],
+                [0.9299762412, -0.0480287064],
+                [0.8772455751, 0.0323215283],
+                [0.0111203699, 0.9262095752],
+                [-0.0195781229, 0.8223726007],
+                [-0.0546270133, 0.7660532806],
+                [0.0840406395, 0.6838889493],
+            ],
+        ),
+        3: (
+            [[0.8736146785, 0.8305512581], [-0.4866183243, 0.5569421941]],
+            [
+                [0.8882312613, 0.0650509306],
+                [0.9487971838, -0.0131035220],
+                [0.9240933279, -0.0364835947],
+                [0.8728847093, 0.0426645616],
+                [0.0252392204, 0.9198115578],
+                [-0.0068791099, 0.8163369626],
+                [-0.0425962553, 0.7599924841],
+                [0.0940458990, 0.6800785823],
+            ],
+        ),
+        2: (
+            [[0.8531948393, 0.8014276744], [-0.5215923372, 0.5980917009]],
+            [
+                [0.8766294122, 0.1023976488],
+                [0.9319205002, 0.0285618270],
+                [0.9063682586, 0.0046058795],
+                [0.8603289950, 0.0798222265],
+                [0.0747449047, 0.9011768074],
+                [0.0375562581, 0.7985214571],
+                [-0.0006112385, 0.7418280208],
+                [0.1293643997, 0.6695887588],
+            ],
+        ),
+    }
+    for k, (T_expected, pattern) in expected.items():
+        L, T = promax(A, k)
+        # promax starts from varimax at the default tol of 1e-5 of GPA
+        np.testing.assert_allclose(T, T_expected, atol=1e-5)
+        np.testing.assert_allclose(A @ np.linalg.inv(T).T, pattern, atol=1e-5)
+    # the default power is 4
+    L, T = promax(A)
+    np.testing.assert_allclose(T, expected[4][0], atol=1e-5)
+    # the columns of T have unit length: T'T is the factor correlation matrix
+    np.testing.assert_allclose(np.sum(T**2, axis=0), np.ones(2), rtol=1e-12)
+    # A is array_like
+    L_list, T_list = promax(A.tolist())
+    np.testing.assert_allclose(T_list, T, rtol=1e-12)
+    with np.testing.assert_raises_regex(ValueError, "k must be positive"):
+        promax(A, 0)
+    with np.testing.assert_raises_regex(TypeError, "k must be float_like"):
+        promax(A, True)
+
+
 class TestGPARotation(unittest.TestCase):
 
     @staticmethod
