@@ -12,6 +12,8 @@ Maximum-likelihood regression with beta-distributed dependent variables."
 Psychological methods 11.1 (2006): 54.
 """
 
+import warnings
+
 import numpy as np
 from scipy.special import gammaln as lgamma
 
@@ -226,19 +228,27 @@ class BetaModel(GenericLikelihoodModel):
             - "var" : returns the estimated variance of endog implied by the
               model.
 
-            "linpred" is accepted for "linear", and "linpred_precision" and
-            "linear_precision" for "linear-precision".
+            .. deprecated:: 0.16.0
+
+               The aliases "linpred" for "linear", and "linpred_precision"
+               and "linear_precision" for "linear-precision", are deprecated
+               and will be removed after statsmodels 0.18 is released.
 
         Returns
         -------
         ndarray
             The predicted values.
         """
-        # compatibility with old names and misspelling
-        if which == "linpred":
-            which = "linear"
-        if which in ["linpred_precision", "linear_precision"]:
-            which = "linear-precision"
+        # deprecated old names and misspelling
+        if which in ("linpred", "linpred_precision", "linear_precision"):
+            new_which = "linear" if which == "linpred" else "linear-precision"
+            warnings.warn(
+                f'which="{which}" is deprecated and will be removed after '
+                f'statsmodels 0.18 is released. Use which="{new_which}" instead.',
+                FutureWarning,
+                stacklevel=2,
+            )
+            which = new_which
 
         k_mean = self.exog.shape[1]
         if which in ["mean", "linear"]:
