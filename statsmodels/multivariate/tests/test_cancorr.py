@@ -188,6 +188,68 @@ def test_cancorr_collinear(which, kind):
         CanCorr(y, x)
 
 
+@pytest.mark.parametrize("scale", [1e-12, 1e-6, 1.0, 1e6, 1e12])
+def test_cancorr_collinear_scale_free(scale):
+    # The collinearity check did not depend on the scale of the data: with
+    # small values it rejected data that are not collinear, with large values
+    # it let exactly collinear data through, with wrong results.
+    y, x = _cancorr_data(2, 3, seed=4)
+    ref = CanCorr(y, x)
+    mod = CanCorr(y * scale, x * scale)
+    assert_allclose(mod.cancorr, ref.cancorr, rtol=1e-10)
+    # coefficient columns are unique up to a sign shared by x and y
+    signs = np.sign(np.sum(mod.x_cancoef * ref.x_cancoef, axis=0))
+    assert_allclose(mod.x_cancoef * scale * signs, ref.x_cancoef, rtol=1e-8)
+    assert_allclose(mod.y_cancoef * scale * signs, ref.y_cancoef, rtol=1e-8)
+    x_bad = x.copy()
+    x_bad[:, 2] = x_bad[:, 0] - 2 * x_bad[:, 1]
+    with pytest.raises(ValueError, match="exog is collinear"):
+        CanCorr(y * scale, x_bad * scale)
+    y_bad = y.copy()
+    y_bad[:, 1] = 3 * y_bad[:, 0]
+    with pytest.raises(ValueError, match="endog is collinear"):
+        CanCorr(y_bad * scale, x * scale)
+
+
+def test_cancorr_collinear_mixed_units():
+    # columns in very different units are standardized before the check
+    y, x = _cancorr_data(2, 3, seed=6)
+    ref = CanCorr(y, x)
+    units = np.array([1e6, 1e-6, 1.0])
+    mod = CanCorr(y, x * units)
+    assert_allclose(mod.cancorr, ref.cancorr, rtol=1e-10)
+    signs = np.sign(np.sum(mod.x_cancoef * ref.x_cancoef, axis=0))
+    assert_allclose(mod.x_cancoef * units[:, None] * signs, ref.x_cancoef, rtol=1e-8)
+    # a constant column is collinear also when its demeaned values are
+    # rounding errors rather than exact zeros
+    x_const = x.copy()
+    x_const[:, 2] = 0.1
+    assert np.any(x_const[:, 2] - x_const[:, 2].mean() != 0)
+    with pytest.raises(ValueError, match="exog is collinear"):
+        CanCorr(y, x_const)
+    # a small variation around a large level, like a time stamp in seconds,
+    # is not constant; the offset costs about 1.7e9 * eps in precision
+    offset = CanCorr(y, x + np.array([0.0, 0.0, 1.7e9]))
+    assert_allclose(offset.cancorr, ref.cancorr, rtol=1e-5)
+
+
+def test_cancorr_tolerance():
+    y, x = _cancorr_data(2, 3, seed=5)
+    noise = np.random.default_rng(5).standard_normal(x.shape[0])
+    x[:, 2] = x[:, 0] + x[:, 1] + 1e-5 * noise
+    # tolerance is relative to the largest singular value of the demeaned,
+    # standardized data
+    z = (x - x.mean(0)) / x.std(0)
+    s = np.linalg.svd(z, compute_uv=False)
+    ratio = s[-1] / s[0]
+    mod = CanCorr(y, x, tolerance=ratio / 10)
+    assert mod.cancorr.shape == (2,)
+    with pytest.raises(ValueError, match="exog is collinear"):
+        CanCorr(y, x, tolerance=ratio * 10)
+    with pytest.raises(ValueError, match="exog is collinear"):
+        CanCorr(y[:, ::-1], x, tolerance=ratio * 10)
+
+
 def test_cancorr_missing_drop():
     y, x = _cancorr_data(2, 3, seed=3)
     y_nan = y.copy()
