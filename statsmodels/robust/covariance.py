@@ -1697,8 +1697,6 @@ def _get_detcov_startidx(z, h, options_start=None, methods_cov="all"):
     # orthogonalization step
     idx_all = []
     for c in cov_all:
-        if not hasattr(c, "method"):
-            continue
         method = c.method
         mean, cov = _orthogonalize_det(z, c.cov, loc_func, scale_func)
         d = mahalanobis(z - mean, cov)
@@ -1855,7 +1853,7 @@ class CovM:
         )
         return res
 
-    def _fit_scale(self, maha, start_scale=None, maxiter=100, rtol=1e-5, atol=1e-5):
+    def _fit_scale(self, maha, start_scale, maxiter=100, rtol=1e-5, atol=1e-5):
         """
         Estimate iterated M-scale
 
@@ -1863,8 +1861,8 @@ class CovM:
         ----------
         maha : ndarray
             Mahalanobis distances used to estimate the scale.
-        start_scale : float, optional
-            Starting scale. If it is None, the mad of maha is used.
+        start_scale : float
+            Starting scale.
         maxiter : int, optional
             Maximum iterations to compute M-scale.
         rtol, atol : float, optional
@@ -1876,11 +1874,6 @@ class CovM:
         scale : float
             Scale estimate.
         """
-        if start_scale is None:
-            # TODO: this does not really make sense
-            # better scale to median of maha and chi or chi2
-            start_scale = mad(maha)
-
         scale = rscale._scale_iter(
             maha,
             scale0=start_scale,
