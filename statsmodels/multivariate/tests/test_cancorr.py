@@ -1,4 +1,3 @@
-from numbers import Integral
 import re
 
 from numpy.testing import assert_almost_equal
@@ -95,11 +94,22 @@ def test_cancorr():
     assert str(r) == text
     assert "Cancorr results" in text
     assert "Multivariate Statistics and F Approximations" in text
-    # every value from both underlying tables actually appears rendered
+    # Both tables have float columns. Each of their rows is shown with the
+    # degrees of freedom computed as integers as integers, as before the
+    # columns were float, and the other values with 4 decimals
+    integer_df = {(label, "Num DF") for label in r.stats.index} | {
+        ("Wilks' lambda", "Num DF"),
+        ("Hotelling-Lawley trace", "Num DF"),
+        ("Roy's greatest root", "Num DF"),
+        ("Roy's greatest root", "Den DF"),
+    }
     for df in (r.stats, r.stats_mv):
-        for col in df.columns:
-            for val in df[col]:
-                # integers are shown as integers, other values with 4 decimals;
-                # match whole numbers only, so that "9" does not match "9.0000"
-                shown = str(val) if isinstance(val, Integral) else f"{val:.4f}"
-                assert re.search(rf"(?<![\d.]){re.escape(shown)}(?![\d.])", text)
+        assert (df.dtypes == "float64").all()
+        for label, row in df.iterrows():
+            expected = [
+                str(int(val)) if (label, col) in integer_df else f"{val:.4f}"
+                for col, val in row.items()
+            ]
+            pattern = rf"^\s*{re.escape(str(label))} +(.+)$"
+            shown = re.findall(pattern, text, flags=re.MULTILINE)
+            assert [line.split() for line in shown] == [expected]
