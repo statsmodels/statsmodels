@@ -319,6 +319,40 @@ def test_L_M_matrices_1D_array(model):
         r.mv_test(hypotheses=[["Drug", L, M]])
 
 
+@pytest.mark.parametrize("pandas", [True, False])
+def test_mvls_mv_test_default_hypotheses_no_formula(pandas):
+    # Without a formula, mv_test tests each exog column on its own, as x0, x1, ...
+    mgr = FormulaManager()
+    endog, exog = mgr.get_matrices(
+        "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug + Depleted", data
+    )
+    if not pandas:
+        endog, exog = endog.to_numpy(), exog.to_numpy()
+    res = MultivariateLS(endog, exog).fit()
+    mvt = res.mv_test()
+    mvt_ols = _MultivariateOLS(endog, exog).fit().mv_test()
+    nobs, k_exog = exog.shape
+    k_endog = endog.shape[1]
+    df_resid = nobs - k_exog
+    assert list(mvt.results) == [f"x{i}" for i in range(k_exog)]
+    for i in range(k_exog):
+        stat = mvt[f"x{i}"]["stat"]
+        assert_allclose(mvt[f"x{i}"]["contrast_L"], np.eye(k_exog)[[i]])
+        assert_allclose(
+            stat.to_numpy(float), mvt_ols[f"x{i}"]["stat"].to_numpy(float), rtol=1e-12
+        )
+        # The Wald test that the coefficients of exog i are zero for all endog
+        # is T^2 / k_endog, and the Hotelling-Lawley trace is T^2 / df_resid
+        restrictions = np.eye(k_exog * k_endog)[i::k_exog]
+        wald = res.wald_test(restrictions, scalar=True)
+        t2 = k_endog * wald.statistic
+        assert_allclose(
+            stat.loc["Hotelling-Lawley trace", "Value"], t2 / df_resid, rtol=1e-8
+        )
+        f_value = (df_resid - k_endog + 1) / (k_endog * df_resid) * t2
+        assert_allclose(stat["F Value"].to_numpy(float), f_value, rtol=1e-8)
+
+
 @pytest.mark.parametrize("model", models)
 def test_exog_1D_array(model):
     mod = model.from_formula(
