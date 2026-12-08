@@ -49,7 +49,39 @@ def test_corr_test_single_exog():
     assert_allclose(row["Pr > F"], 0.077418143713180218, rtol=1e-8)
 
 
-data_fit = pd.DataFrame([[191, 36, 50,  5, 162,  60],
+@pytest.mark.parametrize("kind", ["series", "frame", "column", "1d"])
+def test_cancorr_single_endog(kind):
+    # A single endog variable used to raise. The canonical correlation is the
+    # multiple correlation and the test is the regression F test. R 4.6.2:
+    # cancor(x, y[, 1, drop = FALSE]) and summary(lm(y ~ x)) with
+    # x = data_fit[, 1:3], y = data_fit[, 4]
+    x = data_fit.iloc[:, :3]
+    y = {
+        "series": data_fit.iloc[:, 3],
+        "frame": data_fit.iloc[:, [3]],
+        "column": data_fit.iloc[:, [3]].to_numpy(),
+        "1d": data_fit.iloc[:, 3].to_numpy(),
+    }[kind]
+    mod = CanCorr(y, x)
+    assert_allclose(mod.cancorr, [0.58272766479456806], rtol=1e-10)
+    assert mod.endog.shape == (20, 1)
+    assert mod.y_cancoef.shape == (1, 1)
+    assert mod.x_cancoef.shape == (3, 1)
+    # unit-norm canonical variates whose inner product is the correlation
+    yc = data_fit.iloc[:, [3]].to_numpy() - data_fit.iloc[:, 3].mean()
+    xc = x.to_numpy() - x.to_numpy().mean(0)
+    u = xc @ mod.x_cancoef
+    v = yc @ mod.y_cancoef
+    assert_allclose(u.T @ u, [[1.0]], rtol=1e-12)
+    assert_allclose(v.T @ v, [[1.0]], rtol=1e-12)
+    assert_allclose(u.T @ v, [[0.58272766479456806]], rtol=1e-10)
+    row = mod.corr_test().stats.loc[0].astype(float)
+    assert_allclose(row["Wilks' lambda"], 1 - 0.33957153131693008, rtol=1e-10)
+    assert_allclose(row["Den DF"], 16, rtol=1e-12)
+    assert_allclose(row["F Value"], 2.7422321309603066, rtol=1e-10)
+
+
+data_fit =pd.DataFrame([[191, 36, 50,  5, 162,  60],
                          [189, 37, 52,  2, 110,  60],
                          [193, 38, 58, 12, 101, 101],
                          [162, 35, 62, 12, 105,  37],
