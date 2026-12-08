@@ -1,0 +1,5 @@
+- ``cov_tyler`` in ``statsmodels.robust.covariance`` with
+  ``normalize="normal"`` returned the unnormalized scatter matrix, whose
+  scale depends only on the starting matrix, instead of the matrix rescaled
+  to be consistent for the covariance of normally distributed data. It now
+  returns the rescaled matrix, so its results change. :pr:`11629`
