@@ -109,31 +109,39 @@ def test_mvn_loglike(endog, cov):
 def test_mvn_loglike_chol(endog, cov):
     llf = stats.multivariate_normal(cov=cov).logpdf(endog)
     logdet = np.linalg.slogdet(cov)[1]
-    res = mvn_loglike_chol(endog, cov)
+    with pytest.warns(FutureWarning, match="mvn_loglike_chol is deprecated"):
+        res = mvn_loglike_chol(endog, cov)
     assert_allclose(res, [llf, logdet, -logdet], rtol=1e-12)
 
 
 def test_mvn_nloglike_obs(endog, cov):
     llf = stats.multivariate_normal(cov=cov).logpdf(endog)
-    nllobs = mvn_nloglike_obs(endog, cov)
+    with pytest.warns(FutureWarning, match="mvn_nloglike_obs is deprecated"):
+        nllobs = mvn_nloglike_obs(endog, cov)
     assert nllobs.shape == endog.shape
     assert_allclose(nllobs.sum(), -llf, rtol=1e-12)
 
 
 def test_mvn_loglike_sum(endog, cov):
     # concentrated log-likelihood of OLS, and of GLS from whitened residuals
+    msg = "mvn_loglike_sum is deprecated"
     exog = np.ones((endog.shape[0], 1))
     res_ols = OLS(endog, exog).fit()
-    assert_allclose(mvn_loglike_sum(res_ols.resid, None), res_ols.llf, rtol=1e-12)
+    with pytest.warns(FutureWarning, match=msg):
+        llf_ols = mvn_loglike_sum(res_ols.resid, None)
+    assert_allclose(llf_ols, res_ols.llf, rtol=1e-12)
     mod_gls = GLS(endog, exog, sigma=cov)
     res_gls = mod_gls.fit()
     wresid = mod_gls.wendog - mod_gls.wexog @ res_gls.params
-    assert_allclose(mvn_loglike_sum(wresid, cov), res_gls.llf, rtol=1e-12)
+    with pytest.warns(FutureWarning, match=msg):
+        llf_gls = mvn_loglike_sum(wresid, cov)
+    assert_allclose(llf_gls, res_gls.llf, rtol=1e-12)
 
 
 def test_getpoly(endog):
     mod = make_mlegls(endog, 2, 1)
-    arpoly, mapoly = getpoly(mod, np.array([0.5, -0.2, 0.4]))
+    with pytest.warns(FutureWarning, match="getpoly is deprecated"):
+        arpoly, mapoly = getpoly(mod, np.array([0.5, -0.2, 0.4]))
     assert_allclose(arpoly.coef, [1.0, -0.5, 0.2], rtol=1e-15)
     assert_allclose(mapoly.coef, [1.0, 0.4], rtol=1e-15)
 
