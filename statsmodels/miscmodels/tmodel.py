@@ -85,7 +85,6 @@ class TLinearModel(GenericLikelihoodModel):
 
     def initialize(self):
         """Initialize the model, setting up parameter names and start values"""
-        print("running Tmodel initialize")
         # TODO: here or in __init__
         self.k_vars = self.exog.shape[1]
         if not hasattr(self, "fix_df"):
