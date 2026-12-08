@@ -1,0 +1,138 @@
+"""
+Tests for the deprecated NonlinearLS
+
+The reference is scipy.optimize.curve_fit, which minimizes the same sum of
+squares with scipy.optimize.leastsq and scales its covariance in the same
+way.
+"""
+
+import numpy as np
+from numpy.testing import assert_allclose
+import pytest
+from scipy import optimize
+
+from statsmodels.miscmodels.nonlinls import Myfunc, NonlinearLS
+
+DEPRECATION = "NonlinearLS is deprecated"
+
+
+def expfunc(x, a, b, c):
+    return a * np.exp(-b * x) + c
+
+
+def expfunc_jac(x, a, b, c):
+    return np.column_stack([np.exp(-b * x), -a * x * np.exp(-b * x), np.ones_like(x)])
+
+
+@pytest.fixture
+def data():
+    rng = np.random.default_rng(20261208)
+    x = np.linspace(0, 4, 50)
+    y = expfunc(x, 2.5, 1.3, 0.5) + 0.05 * rng.standard_normal(x.shape[0])
+    return y, x
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_fit_curve_fit(data, weighted):
+    y, x = data
+    sigma = 0.05 * (1 + x / 4) if weighted else None
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        mod = Myfunc(y, x, sigma=sigma)
+    res = mod.fit(nparams=3)
+    popt, pcov = optimize.curve_fit(expfunc, x, y, p0=[0.1] * 3, sigma=sigma)
+    # both optimize with leastsq from the same starting values
+    assert_allclose(res.params, popt, rtol=1e-6)
+    assert_allclose(res.fitres.pcov, pcov, rtol=1e-5)
+    assert res.df_resid == 47
+    assert mod.df_model == 3
+    if weighted:
+        assert_allclose(mod.weights, 1 / sigma, rtol=1e-15)
+    else:
+        assert mod.weights is None
+        # unscaled covariance of the linearized model, inv(J'J)
+        jac = expfunc_jac(x, *res.params)
+        assert_allclose(
+            res.normalized_cov_params, np.linalg.inv(jac.T @ jac), rtol=1e-8
+        )
+
+
+def test_errors(data):
+    y, x = data
+    params = np.array([2.4, 1.2, 0.6])
+    resid = y - expfunc(x, *params)
+    sigma = 0.05 * (1 + x / 4)
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        mod = Myfunc(y, x)
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        mod_w = Myfunc(y, x, sigma=sigma)
+
+    assert_allclose(mod.predict(None, params), expfunc(x, *params), rtol=1e-15)
+    assert_allclose(mod.geterrors(params), resid, rtol=1e-15)
+    assert_allclose(mod.geterrors(params, weights=2.0), 2 * resid, rtol=1e-15)
+    assert_allclose(mod_w.geterrors(params), resid / sigma, rtol=1e-14)
+    assert_allclose(mod.errorsumsquares(params), resid @ resid, rtol=1e-14)
+    wresid = resid / sigma
+    assert_allclose(mod_w.errorsumsquares(params), wresid @ wresid, rtol=1e-14)
+    # complex step derivative
+    assert_allclose(mod.jac_predict(params), expfunc_jac(x, *params), rtol=1e-13)
+
+
+class MyfuncStart(Myfunc):
+    def start_value(self):
+        return np.array([1.0, 1.0, 1.0])
+
+
+def test_start_values(data):
+    y, x = data
+    popt = optimize.curve_fit(expfunc, x, y, p0=[0.1] * 3)[0]
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        mod = Myfunc(y, x)
+    assert mod.start_value() is None
+    # converges to the same minimum from other starting values
+    res = mod.fit(start_value=[1.0, 1.0, 1.0])
+    assert_allclose(res.params, popt, rtol=1e-6)
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        mod_start = MyfuncStart(y, x)
+    res = mod_start.fit()
+    assert_allclose(res.params, popt, rtol=1e-6)
+    assert_allclose(res.fitres.rawres[0], popt, rtol=1e-6)
+
+    with pytest.raises(ValueError, match="need information about start values"):
+        mod.fit()
+
+
+def test_fit_minimal(data):
+    y, x = data
+    popt = optimize.curve_fit(expfunc, x, y, p0=[1.0] * 3)[0]
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        mod = Myfunc(y, x)
+    params, ier = mod.fit_minimal([1.0, 1.0, 1.0])
+    assert ier in (1, 2, 3, 4)
+    assert_allclose(params, popt, rtol=1e-6)
+
+
+def test_exact_fit():
+    # as many observations as parameters: no covariance estimate
+    x = np.array([0.0, 1.0, 2.0])
+    y = expfunc(x, 2.5, 1.3, 0.5)
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        mod = Myfunc(y, x)
+    res = mod.fit(start_value=[2.0, 1.0, 0.4])
+    assert_allclose(res.params, [2.5, 1.3, 0.5], rtol=1e-6)
+    assert res.fitres.pcov is None
+    assert res.df_resid == 0
+
+
+def test_fit_failure(data):
+    y, x = data
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        mod = Myfunc(y, x)
+    with pytest.raises(RuntimeError, match="Optimal parameters not found"):
+        mod.fit(start_value=[1.0, 1.0, 1.0], maxfev=2)
+
+
+def test_correlated_errors_raises(data):
+    y, x = data
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        with pytest.raises(ValueError, match="correlated errors"):
+            NonlinearLS(y, x, sigma=np.eye(y.shape[0]))
