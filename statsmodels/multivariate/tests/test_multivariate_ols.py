@@ -445,6 +445,34 @@ def test_invalid_hypothesis_raises(model, hypothesis, match):
         res.mv_test(hypotheses=[hypothesis])
 
 
+@pytest.mark.parametrize(
+    "rhs, k_exog, k_constant",
+    [
+        ("read + write + prog", 5, 1),
+        # no constant
+        ("read + write - 1", 2, 0),
+        # a full set of dummies is an implicit constant
+        ("prog + read - 1", 4, 1),
+    ],
+)
+@pytest.mark.parametrize("pandas", [True, False])
+def test_df_model(rhs, k_exog, k_constant, pandas):
+    formula = "locus_of_control + self_concept + motivation ~ " + rhs
+    mod = MultivariateLS.from_formula(formula, data_mvreg)
+    endog, exog = mod.data.orig_endog, mod.data.orig_exog
+    if not pandas:
+        endog, exog = mod.endog, mod.exog
+    res = MultivariateLS(endog, exog).fit()
+    assert res.model.k_constant == k_constant
+    # the sum of the df_model of the OLS regressions of the three equations
+    expected = sum(OLS(mod.endog[:, k], mod.exog).fit().df_model for k in range(3))
+    assert_allclose(expected, 3 * (k_exog - k_constant), rtol=1e-15)
+    assert_allclose(res.df_model, expected, rtol=1e-15)
+    top = res.summary().tables[0]
+    shown = {row[2].strip(): row[3].strip() for row in top.data}
+    assert shown["Df Model:"] == str(3 * (k_exog - k_constant))
+
+
 class CheckMVConsistent:
 
     def test_basic(self):
