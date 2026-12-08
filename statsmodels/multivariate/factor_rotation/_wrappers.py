@@ -101,7 +101,7 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
         * :math:`\gamma=0` corresponds to quartimax,
         * :math:`\gamma=\frac{1}{2}` corresponds to biquartimax,
         * :math:`\gamma=1` corresponds to varimax,
-        * :math:`\gamma=\frac{1}{p}` corresponds to equamax.
+        * :math:`\gamma=\frac{k}{2}` corresponds to equamax.
 
         For oblique rotations:
 
@@ -127,7 +127,9 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
         * :math:`\gamma=0` corresponds to quartimax,
         * :math:`\gamma=\frac{1}{2}` corresponds to biquartimax,
         * :math:`\gamma=1` corresponds to varimax,
-        * :math:`\gamma=\frac{1}{p}` corresponds to equamax.
+        * :math:`\gamma=\frac{k}{2}` corresponds to equamax, outside of the
+          range of :math:`\gamma` for :math:`k>2`; the equamax method uses the
+          equivalent Crawford-Ferguson criterion.
 
         method_args:
 
@@ -149,6 +151,7 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
 
         * :math:`\kappa=0` corresponds to quartimax,
         * :math:`\kappa=\frac{1}{p}` corresponds to varimax,
+        * :math:`\kappa=\frac{k}{2p}` corresponds to equamax,
         * :math:`\kappa=\frac{k-1}{p+k-2}` corresponds to parsimax,
         * :math:`\kappa=1` corresponds to factor parsimony.
 
@@ -169,7 +172,14 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
         minimizes the orthomax objective with :math:`\gamma=1`
 
     equamax : orthogonal rotation method
-        minimizes the orthomax objective with :math:`\gamma=\frac{1}{p}`
+        minimizes the Crawford-Ferguson family objective with
+        :math:`\kappa=\frac{k}{2p}`, which for orthogonal rotations is the
+        orthomax objective with :math:`\gamma=\frac{k}{2}`
+
+        .. versionchanged:: 0.16.0
+
+           equamax minimized the orthomax objective with
+           :math:`\gamma=\frac{1}{p}`, which is not equamax.
 
     parsimax : orthogonal rotation method
         minimizes the Crawford-Ferguson family objective with
@@ -358,7 +368,8 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
     elif method == "varimax":
         return rotate_factors(A, "orthomax", 1, **algorithm_kwargs)
     elif method == "equamax":
-        return rotate_factors(A, "orthomax", 1 / p, **algorithm_kwargs)
+        # orthomax with gamma = k / 2, which is CF with kappa = k / (2 p)
+        return rotate_factors(A, "CF", k / (2 * p), "orthogonal", **algorithm_kwargs)
     elif method == "parsimax":
         return rotate_factors(
             A, "CF", (k - 1) / (p + k - 2), "orthogonal", **algorithm_kwargs

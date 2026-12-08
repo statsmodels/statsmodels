@@ -564,6 +564,90 @@ class TestGPARotation(unittest.TestCase):
         assert (np.allclose(L_CF, L_CF_df, atol=1e-05))
 
 
+def test_rotate_factors_equamax():
+    # equamax is orthomax with gamma = k / 2 (Crawford-Ferguson with
+    # kappa = k / (2 p)); with k = 2 it is varimax
+    A = np.array(
+        [
+            [0.830, -0.396],
+            [0.818, -0.469],
+            [0.777, -0.470],
+            [0.798, -0.401],
+            [0.786, 0.500],
+            [0.672, 0.458],
+            [0.594, 0.444],
+            [0.647, 0.333],
+        ]
+    )
+    # R 4.6.2: stats::varimax(A, normalize = FALSE, eps = 1e-14)$loadings
+    varimax = np.array(
+        [
+            [0.8860607244, 0.2461958421],
+            [0.9249343029, 0.1832526543],
+            [0.8946638715, 0.1555813518],
+            [0.8652051817, 0.2214158837],
+            [0.2646361952, 0.8931761776],
+            [0.2062177053, 0.7866525650],
+            [0.1565722477, 0.7248842192],
+            [0.2694237972, 0.6759503070],
+        ]
+    )
+    L, T = rotate_factors(A, "equamax", tol=1e-7)
+    # GPA stops at a projected gradient norm of 1e-7, so the loadings are
+    # accurate to about 1e-7
+    np.testing.assert_allclose(L, varimax, atol=1e-6)
+    # k = 3: unrotated maximum likelihood loadings of 12 of the 24
+    # psychological tests of Harman (1976), R 4.6.2:
+    # factanal(covmat = Harman74.cor$cov[c(1:8, 10:13), c(1:8, 10:13)],
+    # factors = 3, rotation = "none", n.obs = 145), rounded to 6 decimals
+    A = np.array(
+        [
+            [0.533920, 0.021689, 0.515228],
+            [0.311498, -0.040654, 0.290004],
+            [0.371682, -0.170958, 0.477645],
+            [0.448598, -0.106962, 0.325092],
+            [0.735752, -0.180715, -0.146433],
+            [0.737169, -0.341571, -0.125117],
+            [0.780252, -0.333125, -0.205189],
+            [0.714238, -0.138575, 0.000351],
+            [0.502391, 0.605858, -0.307984],
+            [0.530734, 0.371486, 0.002790],
+            [0.471127, 0.592617, 0.082140],
+            [0.632183, 0.327187, 0.285625],
+        ]
+    )
+    # orthomax with gamma = 3 / 2 by Kaiser's pairwise planar rotations in R,
+    # an algorithm other than GPA: for columns x, y with u = x^2 - y^2,
+    # v = 2xy, A = sum(u), B = sum(v), C = sum(u^2 - v^2), D = 2 sum(uv),
+    # rotate by phi = atan2(D - 2 gamma A B / p, C - gamma (A^2 - B^2) / p) / 4
+    # (Harman 1976, ch. 14), sweeping until every |phi| < 1e-15
+    equamax = np.array(
+        [
+            [0.2232028921, 0.1736719062, 0.6863085378],
+            [0.1615830149, 0.0578222615, 0.3915783282],
+            [0.2098886969, -0.0615406419, 0.5896425843],
+            [0.2904130625, 0.0600448720, 0.4800215724],
+            [0.7185648503, 0.2273815673, 0.1655104799],
+            [0.7955329408, 0.0863406233, 0.1881908157],
+            [0.8529441638, 0.1299608063, 0.1321530062],
+            [0.6282288359, 0.2242700842, 0.2904660626],
+            [0.1859641648, 0.8196285460, -0.0891131489],
+            [0.2200061246, 0.5718284199, 0.2104703647],
+            [0.0309777528, 0.7167135065, 0.2554695029],
+            [0.2223374672, 0.5271208223, 0.5108796418],
+        ]
+    )
+    L, T = rotate_factors(A, "equamax", tol=1e-7)
+    np.testing.assert_allclose(L, equamax, atol=1e-6)
+    np.testing.assert_allclose(L, A @ T, rtol=1e-12)
+    # stationarity: with the gradient G = -L o (L^2 - gamma / p colsum(L^2))
+    # of the orthomax criterion at gamma = k / 2, T' A' G is symmetric
+    p, k = A.shape
+    grad = -L * (L**2 - k / 2 / p * np.sum(L**2, axis=0))
+    M = T.T @ A.T @ grad
+    np.testing.assert_allclose(M, M.T, atol=1e-6)
+
+
 class TestWrappers(unittest.TestCase):
     @staticmethod
     def str2matrix(A):
