@@ -109,10 +109,10 @@ class BetaModel(GenericLikelihoodModel):
     .. versionchanged:: 0.16.0
 
        Rows with missing values are dropped with ``missing="drop"``, the
-       default of ``from_formula``, if ``exog_precision`` is None or has a
-       single column. Before, the default ``exog_precision`` did not
-       match the remaining rows, and a missing value in ``endog`` failed
-       the check of its range. A value of ``endog`` outside the open
+       default of ``from_formula``. Before, the default ``exog_precision``
+       did not match the remaining rows, an ``exog_precision`` with two or
+       more columns raised an exception, and a missing value in ``endog``
+       failed the check of its range. A value of ``endog`` outside the open
        interval (0, 1) raises a ValueError with a message instead of a bare
        AssertionError.
 
