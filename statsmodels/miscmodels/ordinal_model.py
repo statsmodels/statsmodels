@@ -28,7 +28,7 @@ import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import SpecificationWarning
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 class OrderedModel(GenericLikelihoodModel):
@@ -134,6 +134,10 @@ class OrderedModel(GenericLikelihoodModel):
 
         if offset is not None:
             offset = np.asarray(offset)
+            if offset.ndim > 0:
+                # an offset with a single column, for example a DataFrame,
+                # is converted to 1-dim
+                offset = array_like(offset, "offset", ndim=1)
 
         endog, labels, is_pandas = self._check_inputs(endog, exog)
 
@@ -488,7 +492,8 @@ class OrderedModel(GenericLikelihoodModel):
             offset = 0
 
         if offset is not None:
-            offset = np.asarray(offset)
+            # an offset with a single column is converted to 1-dim
+            offset = array_like(offset, "offset", ndim=1)
 
         if exog is not None:
             _exog = np.asarray(exog)

@@ -430,6 +430,74 @@ class TestProbitModel(CheckOrdinalModelMixin):
             res = mod.fit(method="bfgs", disp=False)
             assert_allclose(res.params, res_cc.params, rtol=1e-6)
 
+    @pytest.mark.parametrize("how", ["ndarray", "DataFrame", "formula"])
+    def test_offset_column(self, how):
+        # an offset with a single column is converted to 1-dim
+        data = ds.df
+        exog_names = ["pared", "public", "gpa"]
+        rng = np.random.default_rng(2731)
+        offset = rng.normal(size=len(data))
+        params = np.array([0.5, 0.1, 0.6, 2.0, 0.7])
+        mod_1d = OrderedModel(
+            data["apply"], data[exog_names], offset=offset, distr="probit"
+        )
+        if how == "ndarray":
+            offset_col = offset[:, None]
+        else:
+            offset_col = pd.DataFrame({"offset": offset}, index=data.index)
+        if how == "formula":
+            formula = "apply ~ pared + public + gpa - 1"
+            mod = OrderedModel.from_formula(
+                formula, data, offset=offset_col, distr="probit"
+            )
+            exog_new = data.iloc[:4]
+        else:
+            mod = OrderedModel(
+                data["apply"], data[exog_names], offset=offset_col, distr="probit"
+            )
+            exog_new = data[exog_names].iloc[:4]
+        assert mod.offset.shape == (len(data),)
+        assert_allclose(mod.offset, offset, rtol=1e-15)
+        assert_allclose(mod.loglike(params), mod_1d.loglike(params), rtol=1e-13)
+
+        exog_4 = data[exog_names].iloc[:4]
+        pred = mod_1d.predict(params, exog=exog_4, offset=offset[:4])
+        pred_col = mod.predict(params, exog=exog_4, offset=offset_col[:4])
+        assert_allclose(pred_col, pred, rtol=1e-13)
+        res = mod.fit(method="bfgs", disp=False)
+        pred = mod_1d.predict(res.params, exog=exog_4, offset=offset[:4])
+        assert_allclose(res.predict(exog_new, offset=offset_col[:4]), pred, rtol=1e-13)
+
+    def test_offset_scalar(self):
+        # a scalar offset stays a scalar and is not treated as an array of
+        # observations by the missing value handling
+        data = ds.df.copy()
+        data.loc[data.index[[3, 10]], "gpa"] = np.nan
+        keep = data["gpa"].notna().to_numpy()
+        exog_names = ["pared", "public", "gpa"]
+        params = np.array([0.5, 0.1, 0.6, 2.0, 0.7])
+        mod = OrderedModel(
+            data["apply"],
+            data[exog_names],
+            offset=0.5,
+            distr="probit",
+            missing="drop",
+        )
+        mod_cc = OrderedModel(
+            data["apply"][keep],
+            data.loc[keep, exog_names],
+            offset=np.full(keep.sum(), 0.5),
+            distr="probit",
+        )
+        assert mod.nobs == keep.sum()
+        assert_allclose(mod.loglike(params), mod_cc.loglike(params), rtol=1e-13)
+
+        offset = np.ones((len(data), 2))
+        with pytest.raises(ValueError, match="offset is required to have ndim 1"):
+            OrderedModel(ds.df["apply"], ds.df[exog_names], offset=offset)
+        with pytest.raises(ValueError, match="offset is required to have ndim 1"):
+            mod.predict(params, exog=data[exog_names].iloc[:4], offset=offset[:4])
+
 
 class TestLogitModelFormula:
 
