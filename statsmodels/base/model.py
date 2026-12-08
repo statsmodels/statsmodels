@@ -2848,6 +2848,14 @@ class ResultMixin:
         results : ndarray
             Parameter estimates for each bootstrap replication.
 
+        Raises
+        ------
+        NotImplementedError
+            If the loglike function was given to the model, as in
+            ``GenericLikelihoodModel(endog, exog, loglike=loglike)``. It
+            depends only on the parameters and cannot be evaluated on the
+            resampled data.
+
         Notes
         -----
         This was mainly written to compare estimators of the standard errors of
@@ -2878,6 +2886,16 @@ class ResultMixin:
             fitmod = self.model.__class__(
                 self.endog[rvsind], exog=exog_resamp, **init_kwds
             )
+            if "loglike" in vars(self.model) and "loglike" not in vars(fitmod):
+                # A loglike function given to GenericLikelihoodModel depends
+                # only on params, so that it would give the estimate of the
+                # original data in every replication.
+                raise NotImplementedError(
+                    "bootstrap is not available if the loglike function is "
+                    "given to the model, because it cannot be evaluated on "
+                    "the resampled data. Subclass GenericLikelihoodModel and "
+                    "compute the loglikelihood from endog and exog instead."
+                )
             if hascloneattr:
                 for attr in self.model.cloneattr:
                     setattr(fitmod, attr, getattr(self.model, attr))
