@@ -253,6 +253,24 @@ id            0.2060        -0.5556
     assert_equal(actual, desired)
 
 
+@pytest.mark.parametrize("first", [None, "varimax"])
+def test_rotate_unknown_method_keeps_state(first):
+    # A failed rotation leaves the rotation method, the loadings and the
+    # summary as they were, so the summary does not label the loadings as
+    # rotated by the unknown method
+    res = Factor(X.iloc[:, 1:-1], 2).fit()
+    if first is not None:
+        res.rotate(first)
+    loadings = res.loadings.copy()
+    text = res.summary().as_text()
+    with pytest.raises(ValueError, match="Unknown rotation method"):
+        res.rotate("foo")
+    assert res.rotation_method == first
+    assert_equal(res.loadings, loadings)
+    assert res.summary().as_text() == text
+    assert "foo" not in text
+
+
 @pytest.mark.skipif(missing_matplotlib, reason="matplotlib not available")
 def test_plots(close_figures):
     mod = Factor(X.iloc[:, 1:], 3)
