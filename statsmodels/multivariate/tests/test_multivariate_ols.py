@@ -118,6 +118,34 @@ def test_invalid_fit_method_raises(model):
 
 
 @pytest.mark.parametrize("model", models)
+def test_pinv_exog_large_values(model):
+    # read:write has values in the thousands, the design has full rank
+    endog_names = ["locus_of_control", "self_concept", "motivation"]
+    formula = " + ".join(endog_names) + " ~ read * write + science + prog"
+    mod = model.from_formula(formula, data=data_mvreg)
+    mvt_pinv = mod.fit(method="pinv").mv_test()
+    mvt_svd = mod.fit(method="svd").mv_test()
+    for key in ["Intercept", "read", "write", "read:write", "science", "prog"]:
+        assert_allclose(
+            mvt_pinv[key]["stat"].to_numpy(float),
+            mvt_svd[key]["stat"].to_numpy(float),
+            rtol=1e-8,
+        )
+    if model is MultivariateLS:
+        params = mod.fit(method="pinv").params
+        for k in range(len(endog_names)):
+            res_ols = OLS(mod.endog[:, k], mod.exog).fit(method="qr")
+            assert_allclose(params.iloc[:, k], res_ols.params, rtol=1e-8)
+
+    # A design without full rank is still detected
+    data1 = data_mvreg.assign(read10=10 * data_mvreg["read"])
+    formula = " + ".join(endog_names) + " ~ read + read10 + science"
+    mod = model.from_formula(formula, data=data1)
+    with pytest.raises(ValueError, match="Covariance of x singular"):
+        mod.fit(method="pinv")
+
+
+@pytest.mark.parametrize("model", models)
 def test_specify_L_M_by_string(model):
     mod = model.from_formula(
         "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug * Depleted", data
