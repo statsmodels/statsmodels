@@ -5,28 +5,6 @@ from statsmodels.tools.validation import array_like, float_like, int_like
 from . import _tables
 
 
-def _cabs(x):
-    """
-    Absolute value function that changes complex sign based on real sign
-
-    This could be useful for complex step derivatives of functions that
-    need abs. Not yet used.
-
-    Parameters
-    ----------
-    x : ndarray
-        Input array, real or complex.
-
-    Returns
-    -------
-    ndarray
-        The absolute value of `x`, with the sign of the real part of `x`
-        applied for complex input.
-    """
-    sign = (x.real >= 0) * 2 - 1
-    return sign * x
-
-
 def _check_positive(value, name, scalar=False):
     """
     Check that a tuning constant is a positive real number
@@ -1514,7 +1492,7 @@ class TukeyBiweight(RobustNorm):
 
         if bp is not None:
             return _tables.tukeybiweight_bp[bp]
-        elif eff is not None:
+        else:
             return _tables.tukeybiweight_eff[eff]
 
     def _set_tuning_param(self, c, inplace=False):
