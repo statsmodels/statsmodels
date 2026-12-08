@@ -135,11 +135,11 @@ class OrderedModel(GenericLikelihoodModel):
         if offset is not None:
             offset = np.asarray(offset)
 
-        self.offset = offset
-
         endog, labels, is_pandas = self._check_inputs(endog, exog)
 
-        super().__init__(endog, exog, **kwds)
+        # offset is passed to the data handling so that rows with missing
+        # values are also dropped from it
+        super().__init__(endog, exog, offset=offset, **kwds)
         k_levels = None  # initialize
         if not is_pandas:
             if self.endog.ndim == 1:
