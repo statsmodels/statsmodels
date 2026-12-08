@@ -127,7 +127,13 @@ class Factor(Model):
         Whether or not to apply squared multiple correlations (method='pa')
     endog_names : array_like of str, optional
         Names of endogenous variables.  If specified, it will be used
-        instead of the column names in endog
+        instead of the column names in endog.  If None, the column names
+        of endog are used, or, if endog is None, the column names of corr
+        if it is a DataFrame.
+
+        .. versionchanged:: 0.16.0
+
+           The column names of a DataFrame corr are used.
     nobs : int, optional
         The number of observations, not used if endog is present. Needs to
         be provided for inference if endog is None.
@@ -179,6 +185,9 @@ class Factor(Model):
             nobs = endog.shape[0]
             corr = self.corr = np.corrcoef(endog, rowvar=0)
         elif corr is not None:
+            if endog_names is None:
+                # The column names of a DataFrame correlation matrix
+                endog_names = getattr(corr, "columns", None)
             corr = self.corr = np.asarray(corr)
             k_endog = self.corr.shape[0]
             self.endog = None
@@ -206,11 +215,6 @@ class Factor(Model):
         self.uniqueness = None
         self.mle_retvals = None
 
-        if endog_names is None:
-            if hasattr(corr, "index"):
-                endog_names = corr.index
-            if hasattr(corr, "columns"):
-                endog_names = corr.columns
         self.endog_names = endog_names
 
     @property
