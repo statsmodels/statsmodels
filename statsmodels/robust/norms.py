@@ -1928,6 +1928,19 @@ class StudentT(RobustNorm):
     The constants are validated when the norm is created and in
     ``_set_tuning_param``. Plain attribute assignment after construction,
     for example ``norm.c = value``, is not validated.
+
+    The rho, psi and weights functions depend on `c` and `df` only through
+    ``c**2 * df``. The defaults, ``c=2.3849`` and ``df=4``, give an
+    M-estimator of location or regression with an asymptotic relative
+    efficiency of 99.3% at the normal distribution. 2.3849 is the
+    constant for 95% efficiency with ``df=1`` (the Cauchy norm); with
+    ``df=4``, 95% efficiency needs ``c=1.1925``.
+
+    The tuning constant for another efficiency, given `df`, is returned by
+    ``statsmodels.robust.tools.tuning_m_cov_eff`` with ``k_vars=1``. For
+    example, ``tuning_m_cov_eff(StudentT(df=4), 1, efficiency=0.95)``
+    returns 1.1925, and ``StudentT(c=1.1925, df=4)`` is the norm with 95%
+    efficiency.
     """
 
     continuous = 2
