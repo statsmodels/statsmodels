@@ -806,7 +806,8 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
           ``k_vars / (x_i' shape^{-1} x_i)``. See Ollila et al 2023.
 
     maxiter : int, optional
-        Maximum number of iterations to find the solution.
+        Maximum number of iterations to find the solution. If it is 0, then
+        the normalized starting matrix is returned.
     eps : float, optional
         Convergence criterion. The maximum absolute distance needs to be
         smaller than eps for convergence.
@@ -816,6 +817,13 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
     CovTylerResult
         Named tuple with `cov`, `n_iter`, and `method`. See
         :class:`CovTylerResult` for details.
+
+    Raises
+    ------
+    ValueError
+        If a row of `data` is zero. Tyler's weights
+        ``k_vars / (x_i' shape^{-1} x_i)`` are not defined for an
+        observation at the origin, the assumed center of the data.
 
     Notes
     -----
@@ -831,6 +839,15 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
        multiplied by the extra factor ``trace(c) / k_vars`` of the
        unnormalized scatter matrix ``c``, which depends on the scale of the
        data and on the starting matrix.
+
+    .. versionchanged:: 0.16.0
+
+       A row of zeros in `data` raises a ``ValueError``. Before, the
+       estimate was nan or the iterations raised an error from the
+       Cholesky decomposition. ``maxiter=0`` with ``normalize="weights"``
+       returns the starting matrix normalized with its own weights; before,
+       it raised ``UnboundLocalError``. With ``maxiter=0``, `start_cov` is
+       no longer modified in place.
 
     References
     ----------
@@ -859,9 +876,17 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
         )
     maxiter = int_like(maxiter, "maxiter")
     eps = float_like(eps, "eps")
+    zero_rows = np.flatnonzero(~np.any(x, axis=1))
+    if zero_rows.size > 0:
+        raise ValueError(
+            f"data has {zero_rows.size} row(s) of zeros, the first at index "
+            f"{zero_rows[0]}. Tyler's weights are not defined for an "
+            "observation at the origin, the assumed center of the data."
+        )
     # kn = k_vars * 1. / nobs
     if start_cov is not None:
-        c = start_cov
+        # a copy, the normalizations below work in place
+        c = start_cov.copy()
     else:
         c = np.diag(mad(x, center=0) ** 2)
 
@@ -900,6 +925,9 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
         # (2023), is 1 / mean(w_i) for the weights w_i = k / (x_i' V^-1 x_i)
         # of the shape matrix V = c k / trace(c). The weights of c are
         # trace(c) / k times those of V, so V / mean(w_i) = c / mean(weights).
+        if n_iter == 0:
+            # no iteration, the weights of the starting matrix
+            weights = k_vars / mahalanobis(x, cov=c)[:, None]
         c /= weights.mean()
 
     return CovTylerResult(cov=c, n_iter=n_iter, method="tyler")

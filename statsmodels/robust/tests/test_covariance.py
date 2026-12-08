@@ -169,6 +169,47 @@ def test_cov_tyler_normalize_weights():
     assert_allclose(res_start.cov, res.cov, rtol=1e-10)
 
 
+@pytest.mark.parametrize("normalize", [False, "trace", "det", "normal", "weights"])
+def test_cov_tyler_maxiter_zero(normalize):
+    # maxiter=0 returns the normalized starting matrix. With "weights" it
+    # raised UnboundLocalError, and "trace" and "det" divided start_cov in
+    # place.
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    start = np.array([[2.0, 0.5, 0.0], [0.5, 1.0, 0.0], [0.0, 0.0, 3.0]])
+    start_copy = start.copy()
+    res = robcov.cov_tyler(x, start_cov=start, normalize=normalize, maxiter=0)
+    assert res.n_iter == 0
+    assert_allclose(start, start_copy, rtol=1e-15)
+    d2 = np.einsum("ij,jk,ik->i", x, np.linalg.inv(start), x)
+    expected = {
+        False: start,
+        "trace": start * 3 / np.trace(start),
+        "det": start / np.linalg.det(start) ** (1 / 3),
+        "normal": start * np.median(d2) / stats.chi2.ppf(0.5, 3),
+        # the weights 3 / d2 of the starting matrix
+        "weights": start / np.mean(3 / d2),
+    }[normalize]
+    assert_allclose(res.cov, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("rows", [[7], [5, 9]])
+@pytest.mark.parametrize("maxiter", [1, 100])
+@pytest.mark.parametrize("normalize", [False, "weights"])
+def test_cov_tyler_zero_row_raises(normalize, maxiter, rows):
+    # The weight k / (x_i' V^-1 x_i) of a row of zeros is infinite. The
+    # estimate was nan after one iteration, and later iterations raised in
+    # the Cholesky decomposition.
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy().copy()
+    x[rows] = 0
+    match = rf"data has {len(rows)} row\(s\) of zeros, the first at index {rows[0]}"
+    with pytest.raises(ValueError, match=match):
+        robcov.cov_tyler(x, normalize=normalize, maxiter=maxiter)
+    # rows with some zeros are fine
+    x[rows] = [0.0, 0.0, 1.0]
+    res = robcov.cov_tyler(x, normalize="trace", maxiter=maxiter)
+    assert_allclose(np.trace(res.cov), 3, rtol=1e-12)
+
+
 def test_cov_tyler_array_like():
     x = dta_hbk.to_numpy()
     res = robcov.cov_tyler(x, normalize="det")
