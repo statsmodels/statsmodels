@@ -41,10 +41,37 @@ from .scale import mad
 
 
 def mad0(x):
+    """
+    Median absolute deviation around zero
+
+    Parameters
+    ----------
+    x : array_like
+        Data with observations in rows.
+
+    Returns
+    -------
+    float or ndarray
+        Normalized MAD of each column around zero, see
+        :func:`statsmodels.robust.scale.mad` with ``center=0``.
+    """
     return mad(x, center=0)
 
 
 def median(x):
+    """
+    Median of each column
+
+    Parameters
+    ----------
+    x : array_like
+        Data with observations in rows.
+
+    Returns
+    -------
+    float or ndarray
+        Median over axis 0.
+    """
     return np.median(x, axis=0)
 
 
@@ -443,7 +470,7 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
     data : array_like
         Multivariate data with observation in rows. Data is assumed to be
         already centered.
-    cov : ndarray, optional
+    cov : array_like, optional
         Covariance matrix used in computing distance.
         This is only used if cov_inv is None.
     cov_inv : ndarray, optional
@@ -505,8 +532,9 @@ def cov_gk1(x, y, scale_func=mad):
 
     Returns
     -------
-    ndarray
-        GK covariance between x and y.
+    float or ndarray
+        GK covariance between x and y. If x and y are 2-D, then the array
+        of the covariances between their columns.
     """
     s1 = scale_func(x + y)
     s2 = scale_func(x - y)
@@ -572,8 +600,10 @@ class CovOGKResult(NamedTuple):
         Rescaling factor applied to the reweighted covariance. Equal to 1.0
         if `reweight` was None or `rescale` was False.
     scale_factor_raw : float
-        Rescaling factor applied to the raw covariance. Equal to 1.0 if
-        neither `reweight` nor `rescale_raw` was used.
+        Rescaling factor of the raw covariance, applied to `cov_raw` only if
+        `rescale_raw` was True. It also scales the trimming cutoff of the
+        reweighting step. Equal to 1.0 if neither `reweight` nor
+        `rescale_raw` was used.
     n_trunc : int
         Number of observations trimmed in the reweighting step. Zero if
         `reweight` was None.
@@ -626,9 +656,9 @@ def cov_ogk(
         Bivariate covariance function. Default is GK.
     loc_func : callable, optional
         Function to compute mean or center over axis=0.
-    reweight : float in (0, 1) or None, optional
+    reweight : float in (0, 1), None or False, optional
         API for this will change.
-        If reweight is None, then the reweighting step is skipped.
+        If reweight is None or False, then the reweighting step is skipped.
         Otherwise, reweight is the chisquare probability beta for the
         trimming based on estimated robust distances.
         Hard-rejection is currently the only weight function.
@@ -646,9 +676,9 @@ def cov_ogk(
     Returns
     -------
     CovOGKResult
-        Named tuple with `cov`, `loc` (and alias `mean`), `cov_raw`,
-        `loc_raw`, and extra attributes from intermediate results. See
-        :class:`CovOGKResult` for details.
+        Named tuple with `cov`, `mean`, `cov_raw`, `loc_raw`, and extra
+        attributes from intermediate results. See :class:`CovOGKResult` for
+        details.
 
     Notes
     -----
@@ -907,7 +937,7 @@ def cov_tyler_regularized(
     ----------
     data : array_like
         Data array with observations in rows and variables in columns.
-    start_cov : ndarray, optional
+    start_cov : array_like, optional
         Starting covariance for iterative solution.
     normalize : bool, optional
         If True, then the scatter matrix is normalized to have trace equal
@@ -1157,8 +1187,10 @@ def cov_weighted(
         If None, then the weighted mean is subtracted from the data.
         If center is provided, then it is used instead of the
         weighted mean.
-    weights_cov : None, ndarray or "det", optional
-        If None, then the same weights as for the mean are used.
+    weights_cov : ndarray, optional
+        Weights for the covariance, 1-D with length equal to the number of
+        observations. If None, then the same weights as for the mean are
+        used.
     weights_cov_denom : float or "det", optional
         Specifies the denominator for the weighted covariance.
         If None, then the sum of weights - ddof are used and the covariance is
@@ -1252,7 +1284,7 @@ def weights_mvt(distance, df, k_vars):
     Parameters
     ----------
     distance : ndarray
-        Mahalanobis distance.
+        Squared Mahalanobis distance.
     df : int or float
         Degrees of freedom of the t distribution.
     k_vars : int
@@ -1843,7 +1875,9 @@ class CovM:
     scale_bias : float, optional
         Must currently be provided if norm_mean is not None.
     method : str, optional
-        Currently only S-estimator has automatic selection of scale function.
+        Only "S", the S-estimator, is implemented (case-insensitive). Other
+        values raise a ValueError. Currently only the S-estimator has
+        automatic selection of the scale function.
     """
 
     def __init__(
@@ -2287,22 +2321,26 @@ class CovDetMCD:
 
         Parameters
         ----------
-        h : int
+        h : int or None
             Number of observations in evaluation set for minimizing
-            determinant.
+            determinant. If None, then ``(nobs + k_vars + 1) // 2`` is used.
         h_start : int, optional
             Number of observations used in starting mean and covariance.
-        mean_func, scale_func : callable or None, optional
-            Mean and scale function for initial standardization.
-            Current defaults, if they are None, are median and mad, but
-            default scale_func will likely change.
+            Default is ``max(nobs // 2 + 1, k_vars + 1)``.
+        mean_func, scale_func : callable, optional
+            Mean and scale function over axis 0 for the initial
+            standardization. Current defaults, if they are None, are median
+            and mad, but default scale_func will likely change.
         maxiter : int, optional
             Maximum number of iterations for the c-step of the best
-            candidate solution.
+            candidate solution. The best candidate is iterated further only
+            if `maxiter_step` is smaller than `maxiter`.
         options_start : dict, optional
-            Options for the starting estimators.
-            Currently not used.
-            TODO: which options? e.g., for OGK
+            Options for the starting sets, computed from the standardized
+            data. The keys "loc_func" and "scale_func" set the location and
+            scale functions over axis 0 that standardize the data again and
+            that are used in the orthogonalization of the starting
+            estimators. Defaults are median and mad.
         reweight : bool, optional
             If reweight is true, then a reweighted estimator is returned. The
             reweighting is based on a chisquare trimming of Mahalanobis
@@ -2557,7 +2595,7 @@ class CovDetS:
             The shape matrix of the subsample which is the covariance
             normalized so that determinant of shape is one.
         scale : float
-            Scale of subsample, computed so that cov = shape * scale.
+            Scale of subsample, computed so that cov = shape * scale**2.
         """
         x_sel = self.data[idx]
 
@@ -2624,16 +2662,21 @@ class CovDetS:
         ----------
         h_start : int, optional
             Number of observations used in starting mean and covariance.
-        mean_func, scale_func : callable or None, optional
-            Mean and scale function for initial standardization.
-            Current defaults, if they are None, are median and mad, but
-            default scale_func will likely change.
+            Default is ``max(nobs // 2 + 1, k_vars + 1)``.
+        mean_func, scale_func : callable, optional
+            Mean and scale function over axis 0 for the initial
+            standardization. Current defaults, if they are None, are median
+            and mad, but default scale_func will likely change.
         maxiter : int, optional
-            Maximum number of iterations for the c-step of the best
-            candidate solution.
+            Maximum number of iterations for the best candidate solution. The
+            best candidate is iterated further only if `maxiter_step` is
+            smaller than `maxiter`.
         options_start : dict, optional
-            Options for the starting estimators.
-            TODO: which options? e.g., for OGK
+            Options for the starting sets, computed from the standardized
+            data. The keys "loc_func" and "scale_func" set the location and
+            scale functions over axis 0 that standardize the data again and
+            that are used in the orthogonalization of the starting
+            estimators. Defaults are median and mad.
         maxiter_step : int, optional
             Number of iterations used for each starting candidate before
             selecting the best one for further iteration.
