@@ -42,19 +42,18 @@ _init_example = """
     We can also specify a formula and a specific structure and use the
     identity-link for precision.
 
-    >>> from sm.families.links import identity
-    >>> Z = patsy.dmatrix('~ temp', dat, return_type='dataframe')
+    >>> from statsmodels.genmod.families.links import Identity
     >>> mod = BetaModel.from_formula('iyield ~ C(batch, Treatment(10)) + temp',
-    ...                              dat, exog_precision=Z,
-    ...                              link_precision=identity())
+    ...                              dat, exog_precision_formula='~ temp',
+    ...                              link_precision=Identity())
 
     In the case of proportion-data, we may think that the precision depends on
     the number of measurements. E.g for sequence data, on the number of
     sequence reads covering a site:
 
-    >>> Z = patsy.dmatrix('~ coverage', df)
     >>> formula = 'methylation ~ disease + age + gender + coverage'
-    >>> mod = BetaModel.from_formula(formula, df, exog_precision=Z)
+    >>> mod = BetaModel.from_formula(formula, df,
+    ...                              exog_precision_formula='~ coverage')
     >>> rslt = mod.fit()
 
 """
@@ -217,7 +216,7 @@ class BetaModel(GenericLikelihoodModel):
             Array of predictor variables for mean.
         exog_precision : array_like, optional
             Array of predictor variables for precision parameter.
-        which : str, optional
+        which : {"mean", "precision", "linear", "linear-precision", "var"}, optional
             Statistic to predict. Default is "mean".
 
             - "mean" : mean, conditional expectation E(endog | exog)
@@ -226,6 +225,9 @@ class BetaModel(GenericLikelihoodModel):
             - "linear-precision" : linear predictor for the precision parameter
             - "var" : returns the estimated variance of endog implied by the
               model.
+
+            "linpred" is accepted for "linear", and "linpred_precision" and
+            "linear_precision" for "linear-precision".
 
         Returns
         -------
@@ -327,7 +329,7 @@ class BetaModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             The parameters of the model, coefficients for linear predictors
             of the mean and of the precision function.
 
@@ -392,7 +394,7 @@ class BetaModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which score is evaluated.
 
         Returns
@@ -434,7 +436,7 @@ class BetaModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which score is evaluated.
         endog : ndarray, optional
             Values to use instead of the model's endog. If None, then the
@@ -496,7 +498,7 @@ class BetaModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which score is evaluated.
         return_hessian : bool, optional
             If False, then only score_factors are returned
@@ -513,8 +515,11 @@ class BetaModel(GenericLikelihoodModel):
         (sf1, sf2), (-jbb, -jbg, -jgg) : tuple of tuples
             The score factors and a tuple with 3 hessian factors,
             corresponding to the upper triangle of the Hessian matrix.
-            Only returned if `return_hessian` is True.
-            TODO: check why there are minus
+            Only returned if `return_hessian` is True. The hessian factors
+            are the second derivatives of the loglikelihood of each
+            observation with respect to the linear predictors of the mean
+            and of the precision, that is the negative of the information
+            factors ``jbb``, ``jbg`` and ``jgg``.
         """
         from scipy import special
 
@@ -584,7 +589,7 @@ class BetaModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which score is evaluated.
 
         Returns
@@ -606,7 +611,7 @@ class BetaModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which Hessian is evaluated.
         observed : bool, optional
             If True, then the observed Hessian is returned.
@@ -640,7 +645,7 @@ class BetaModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which Hessian is evaluated.
         observed : bool, optional
             If True, then the observed Hessian is returned (default).
@@ -739,8 +744,12 @@ class BetaModel(GenericLikelihoodModel):
             Show convergence stats.
         method : str, optional
             The optimization method to use.
-        kwds :
-            Keyword arguments for the optimizer.
+        **kwds
+            Keyword arguments for the optimizer and for
+            :meth:`statsmodels.base.model.GenericLikelihoodModel.fit`, for
+            example ``cov_type``. ``cov_type="eim"`` computes the covariance
+            of the parameters from the expected instead of the observed
+            information matrix.
 
         Returns
         -------
@@ -863,8 +872,8 @@ class BetaModel(GenericLikelihoodModel):
 
         Returns
         -------
-        Instance of a scipy frozen distribution based on estimated
-        parameters.
+        scipy.stats.distributions.rv_frozen
+            Frozen beta distribution based on the estimated parameters.
 
         See Also
         --------
@@ -971,8 +980,8 @@ class BetaResults(GenericLikelihoodModelResults, _LLRMixin):
 
         Returns
         -------
-        Instance of a scipy frozen distribution based on estimated
-        parameters.
+        scipy.stats.distributions.rv_frozen
+            Frozen beta distribution based on the estimated parameters.
 
         See Also
         --------
@@ -1017,9 +1026,9 @@ class BetaResults(GenericLikelihoodModelResults, _LLRMixin):
         Support for multi-link and multi-exog models is still experimental
         in MLEInfluence. Interface and some definitions might still change.
 
-        Difference to R betareg: Betareg has the same general leverage
-        as this model. However, they use a linear approximation hat matrix
-        to scale and studentize influence and residual statistics.
+        Other implementations of beta regression use the same generalized
+        leverage, but scale and studentize influence and residual
+        statistics with a linear approximation of the hat matrix.
         MLEInfluence uses the generalized leverage as hat_matrix_diag.
         Additionally, MLEInfluence uses pearson residuals for residual
         analysis.
@@ -1029,6 +1038,21 @@ class BetaResults(GenericLikelihoodModelResults, _LLRMixin):
         return MLEInfluence(self)
 
     def bootstrap(self, *args, **kwargs):
+        """
+        Bootstrap is not available for Beta regression
+
+        Parameters
+        ----------
+        *args
+            Not used.
+        **kwargs
+            Not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         raise NotImplementedError
 
 
