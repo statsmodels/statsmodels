@@ -285,6 +285,14 @@ class RLM(base.LikelihoodModel):
         results : statsmodels.robust.robust_linear_model.RLMResults
             Results instance
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           A function given as `scale_est` is stored by its name in the
+           ``fit_options`` of the results, which the summaries show, instead
+           of the function itself.
+
         Examples
         --------
         >>> import statsmodels.api as sm
@@ -405,7 +413,8 @@ class RLM(base.LikelihoodModel):
         results.fit_history = history
         results.fit_options = dict(
             cov=cov,
-            scale_est=scale_est,
+            # a function is stored by its name, which the summaries show
+            scale_est=getattr(scale_est, "__name__", scale_est),
             norm=self.M.__class__.__name__,
             conv=conv,
         )

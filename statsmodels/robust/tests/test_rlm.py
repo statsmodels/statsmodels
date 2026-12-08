@@ -518,6 +518,42 @@ def test_summary_huber_scale_name(d):
     assert repr(HuberScale(d=d)) == f"HuberScale(d={d})"
 
 
+def _scale_aad(resid):
+    return np.sqrt(np.pi / 2) * np.mean(np.abs(resid - np.median(resid)))
+
+
+def _scale_aad_model(model, resid):
+    return _scale_aad(resid)
+
+
+@pytest.mark.parametrize("two_args", [False, True])
+def test_summary_scale_est_function_name(two_args):
+    # The summaries showed the repr of a function given as scale_est,
+    # "<function _scale_aad at 0x...>", which also widened the
+    # summary table.
+    data = load_stackloss()
+    data.exog = sm.add_constant(data.exog, prepend=False)
+    func = _scale_aad_model if two_args else _scale_aad
+    res = RLM(data.endog, data.exog, M=norms.HuberT()).fit(scale_est=func)
+    assert res.fit_options["scale_est"] == func.__name__
+    text = str(res.summary())
+    rows = [row for row in text.splitlines() if row.startswith("Scale Est.:")]
+    assert rows[0].split() == ["Scale", "Est.:", func.__name__]
+    assert "<function" not in text
+    rule_widths = [len(row) for row in text.splitlines() if set(row) == {"="}]
+    assert max(rule_widths) <= 80
+    text2 = str(res.summary2())
+    rows2 = [row for row in text2.splitlines() if "Scale Est.:" in row]
+    assert rows2[0].split()[-3:] == ["Scale", "Est.:", func.__name__]
+    assert "<function" not in text2
+    # the function estimated the scale from the final residuals; a function
+    # of the residuals alone is corrected by sqrt(nobs / df_resid)
+    expected = _scale_aad(res.resid)
+    if not two_args:
+        expected *= np.sqrt(res.nobs / res.df_resid)
+    assert_allclose(res.scale, expected, rtol=1e-12)
+
+
 def test_fit_invalid_options_raise():
     data = load_stackloss()
     data.exog = sm.add_constant(data.exog, prepend=False)
