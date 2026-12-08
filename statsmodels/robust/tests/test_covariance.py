@@ -5,7 +5,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
-from scipy import linalg
+from scipy import linalg, stats
 
 from statsmodels import robust
 import statsmodels.robust.covariance as robcov
@@ -36,6 +36,11 @@ def test_mahalanobis():
     assert_allclose(d3, 0.5 * d1, rtol=1e-10)
     d4 = robcov.mahalanobis(x, cov_inv=2 * np.eye(3))
     assert_allclose(d4, 2 * d1, rtol=1e-10)
+
+
+def test_mahalanobis_requires_cov():
+    with pytest.raises(ValueError, match="either cov or cov_inv needs to be given"):
+        robcov.mahalanobis(np.ones((5, 2)))
 
 
 def test_outliers_gy():
@@ -199,6 +204,38 @@ def test_tyler():
     assert res1.n_iter == 56
 
 
+def _tyler_data(seed, nobs=80):
+    # centered multivariate t data, the mean of Tyler's estimator is zero
+    rng = np.random.default_rng(seed)
+    loadings = np.array([[2.0, 0, 0], [-1.0, 1.0, 0], [0.5, 0.3, 0.5]])
+    return rng.standard_t(3, size=(nobs, 3)) @ loadings.T
+
+
+def test_cov_tyler_start_cov_and_maxiter():
+    x = _tyler_data(1618)
+    nobs, k_vars = x.shape
+    s0 = np.diag(robscale.mad(x, center=0) ** 2)
+
+    # The Tyler step is homogeneous of degree one in the scatter matrix, so a
+    # rescaled starting matrix rescales the solution.
+    res = robcov.cov_tyler(x)
+    res2 = robcov.cov_tyler(x, start_cov=2 * s0)
+    assert res.n_iter < 100
+    assert res2.n_iter < 100
+    assert_allclose(res2.cov, 2 * res.cov, rtol=1e-10)
+
+    # one step from the default start, (k / n) sum x_i x_i' / (x_i' S0^-1 x_i)
+    res1 = robcov.cov_tyler(x, maxiter=1)
+    d = np.einsum("ij,jk,ik->i", x, np.linalg.inv(s0), x)
+    assert res1.n_iter == 1
+    assert_allclose(res1.cov, k_vars / nobs * (x.T / d) @ x, rtol=1e-12)
+
+
+def test_cov_tyler_invalid_normalize_raises():
+    with pytest.raises(ValueError, match="normalize"):
+        robcov.cov_tyler(_tyler_data(1619), normalize="frobenius")
+
+
 def test_cov_ms():
     # use CovM as local CovS
 
@@ -240,6 +277,61 @@ def test_cov_ms():
     assert_allclose(res.shape, shape_r, rtol=1e-5)
     assert_allclose(res.cov, cov_r, rtol=1e-5)
     assert_allclose(res.scale, scale_r, rtol=1e-5)
+
+
+def test_covm_method_not_implemented_raises():
+    with pytest.raises(ValueError, match="method MM option not recognize"):
+        robcov.CovM(dta_hbk, method="MM")
+
+
+# rrcov CovSest(x) of the columns X1, X2, X3 of hbk, as in test_cov_ms
+covsest_hbk_mean_r = np.array([1.53420879676, 1.82865741024, 1.65565146981])
+covsest_hbk_cov_r = np.array(
+    [
+        [1.8090846049573, 0.0479283121828, 0.2446369025717],
+        [0.0479283121828, 1.8189886310494, 0.2513025527579],
+        [0.2446369025717, 0.2513025527579, 1.7287983150484],
+    ]
+)
+
+
+@pytest.mark.parametrize(
+    "fit_kwds",
+    [
+        # every start iterated to convergence, the best start is not refit
+        {"maxiter_step": 100, "maxiter": 100},
+        # the defaults given explicitly, h_start = 75 // 2 + 1
+        {
+            "h_start": 38,
+            "mean_func": robcov.median,
+            "scale_func": robscale.mad,
+            "options_start": {},
+        },
+        {"mean_func": lambda x: np.mean(x, axis=0)},
+        {"scale_func": robscale.qn_scale},
+        {"options_start": {"scale_func": robscale.qn_scale}},
+    ],
+    ids=["no-refit", "explicit-defaults", "mean_func", "scale_func", "options_start"],
+)
+def test_covdets_fit_options(fit_kwds):
+    # The options change the standardization and the starting sets, but the
+    # estimate of the hbk data is the same S-estimate.
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    res = robcov.CovDetS(x).fit(**fit_kwds)
+    assert res.converged
+    assert_allclose(res.mean, covsest_hbk_mean_r, rtol=1e-5)
+    assert_allclose(res.cov, covsest_hbk_cov_r, rtol=1e-5)
+    # the standardization uses mean_func and scale_func
+    mean_func = fit_kwds.get("mean_func", robcov.median)
+    scale_func = fit_kwds.get("scale_func", robscale.mad)
+    assert_allclose(res.tmean, mean_func(x), rtol=1e-13)
+    assert_allclose(res.tscale, scale_func(x), rtol=1e-13)
+    if fit_kwds.get("options_start"):
+        # the standardization of the starting sets changes the scales of the
+        # estimates after one iteration
+        res1 = robcov.CovDetS(x).fit(maxiter_step=1, **fit_kwds)
+        res0 = robcov.CovDetS(x).fit(maxiter_step=1)
+        assert not np.allclose(res1.scale_all, res0.scale_all, rtol=1e-3)
 
 
 def test_covdetmcd():
@@ -290,6 +382,96 @@ def test_covdetmcd():
     shape = res.cov / np.trace(res.cov)
     shape_r = cov_dmcdw_r / np.trace(cov_dmcdw_r)
     assert_allclose(shape, shape_r, rtol=1e-5)
+
+
+# rrcov CovMcd(x = hbk, raw.only = TRUE, nsamp = "deterministic",
+#              use.correction=FALSE), as in test_covdetmcd
+covmcd_hbk_mean_r = np.array([1.7725, 2.2050, 1.5375, -0.0575])
+covmcd_hbk_cov_r = np.array(
+    [
+        [2.2059619213639, 0.0223939863695, 0.7898958050933, 0.4060613360808],
+        [0.0223939863695, 1.1384166802155, 0.4315534571891, -0.2344041030201],
+        [0.7898958050933, 0.4315534571891, 1.8930117467493, -0.3292893001459],
+        [0.4060613360808, -0.2344041030201, -0.3292893001459, 0.6179686100845],
+    ]
+)
+
+
+@pytest.mark.parametrize(
+    "h, fit_kwds",
+    [
+        # the default h is (nobs + k_vars + 1) // 2 = 40
+        (None, {}),
+        # the defaults given explicitly, h_start = 75 // 2 + 1
+        (
+            40,
+            {
+                "h_start": 38,
+                "mean_func": robcov.median,
+                "scale_func": robscale.mad,
+                "options_start": {},
+            },
+        ),
+        (40, {"mean_func": lambda x: np.mean(x, axis=0)}),
+        (40, {"scale_func": robscale.qn_scale}),
+        (40, {"options_start": {"scale_func": robscale.qn_scale}}),
+    ],
+    ids=["h-none", "explicit-defaults", "mean_func", "scale_func", "options_start"],
+)
+def test_covdetmcd_fit_options(h, fit_kwds):
+    # The options change the standardization and the starting sets, but the
+    # raw estimate of the hbk data is the same MCD estimate.
+    x = dta_hbk.to_numpy()
+    res = robcov.CovDetMCD(x).fit(h, reweight=False, **fit_kwds)
+    assert_allclose(res.mean, covmcd_hbk_mean_r, rtol=1e-5)
+    assert_allclose(res.cov, covmcd_hbk_cov_r, rtol=1e-5)
+    # the standardization uses mean_func and scale_func
+    mean_func = fit_kwds.get("mean_func", robcov.median)
+    scale_func = fit_kwds.get("scale_func", robscale.mad)
+    assert_allclose(res.tmean, mean_func(x), rtol=1e-13)
+    assert_allclose(res.tscale, scale_func(x), rtol=1e-13)
+    if fit_kwds.get("options_start"):
+        # the standardization of the starting sets changes their determinants
+        res0 = robcov.CovDetMCD(x).fit(h, reweight=False)
+        assert not np.allclose(res.det_all, res0.det_all, rtol=1e-3)
+
+
+def test_covdetmcd_cstep_iterations():
+    x = dta_hbk.to_numpy()
+    nobs, k_vars = x.shape
+    h = 40
+    mod = robcov.CovDetMCD(x)
+
+    # A C-step does not increase the determinant of the covariance of the
+    # h-subset (Rousseeuw and Van Driessen 1999), so the determinants of all
+    # starting sets decrease with the number of C-steps.
+    det = [
+        mod.fit(h, maxiter_step=m, maxiter=m, reweight=False).det_all
+        for m in (1, 2, 100)
+    ]
+    assert np.all(det[1] <= det[0] * (1 + 1e-12))
+    assert np.all(det[2] <= det[1] * (1 + 1e-12))
+    assert np.any(det[1] < det[0] * (1 - 1e-2))
+
+    # without the refit, the best start has the smallest determinant
+    res1 = mod.fit(h, maxiter_step=1, maxiter=1, reweight=False)
+    assert res1.converged is None
+    assert res1.idx_best == np.argmin(res1.det_all)
+    assert_allclose(res1.det_subset, res1.det_all.min(), rtol=1e-13)
+
+    # With fewer C-steps for the starts than for the best start, the best
+    # start is iterated to a fixed point: the estimate is the mean and the
+    # rescaled covariance of the h observations with the smallest distances.
+    res = mod.fit(h, maxiter_step=1, reweight=False)
+    assert res.converged
+    d = robcov.mahalanobis(x - res.mean, res.cov)
+    idx = np.argsort(d)[:h]
+    frac = h / nobs
+    fac = frac / stats.chi2.cdf(stats.chi2.ppf(frac, k_vars), k_vars + 2)
+    cov_h = np.cov(x[idx].T)
+    assert_allclose(res.mean, x[idx].mean(0), rtol=1e-12)
+    assert_allclose(res.cov, fac * cov_h, rtol=1e-12)
+    assert_allclose(res.det_subset, np.linalg.det(cov_h), rtol=1e-12)
 
 
 def test_naive_ledoit_wolf_shrinkage():
@@ -525,6 +707,36 @@ def test_cov_weighted_det_non_finite_determinant():
     assert_allclose(cov, np.diag([4 / 6, 9 / 6]), rtol=1e-15)
 
 
+@pytest.mark.parametrize("weights_cov_denom", [None, 1, 7.5])
+@pytest.mark.parametrize("given_center", [False, True])
+def test_cov_weighted_weights_cov(weights_cov_denom, given_center):
+    # wmean = sum(w_i x_i) / sum(w_i) unless center is given, and
+    # wcov = sum(v_i (x_i - m) (x_i - m)') / denom with the weights v_i of the
+    # covariance, denom = sum(v_i) - ddof by default, 1 for the cross product
+    # and weights_cov_denom - ddof otherwise
+    rng = np.random.default_rng(14142)
+    x = rng.standard_normal((12, 3))
+    w = rng.uniform(0.5, 2, size=12)
+    v = rng.uniform(0.1, 1, size=12)
+    ddof = 2
+    center = np.array([0.1, -0.2, 0.3]) if given_center else None
+    cov, mean = robcov.cov_weighted(
+        x,
+        w,
+        center=center,
+        weights_cov=v,
+        weights_cov_denom=weights_cov_denom,
+        ddof=ddof,
+    )
+
+    m = center if given_center else (w[:, None] * x).sum(0) / w.sum()
+    xdm = x - m
+    cross = np.einsum("i,ij,ik->jk", v, xdm, xdm)
+    denom = {None: v.sum() - ddof, 1: 1.0, 7.5: 7.5 - ddof}[weights_cov_denom]
+    assert_allclose(mean, m, rtol=1e-13)
+    assert_allclose(cov, cross / denom, rtol=1e-13)
+
+
 def test_covdetmcd_rank_by_logdet():
     # GH-10295: det(cov) overflows to inf for every starting set, so
     # np.argmin(det_all) silently picked the first start and the selected
@@ -646,6 +858,66 @@ def test_cov_ogk_one_column():
     res0 = robcov.cov_ogk(x, reweight=None)
     assert res0.cov.shape == (1, 1)
     assert_allclose(res0.cov, res.cov_raw)
+
+
+@pytest.mark.parametrize(
+    "reweight, rescale_raw",
+    [
+        (None, True),
+        (None, False),
+        (False, True),
+        (False, False),
+        (0.9, True),
+        (0.9, False),
+    ],
+)
+def test_cov_ogk_closed_form_without_orthogonalization(reweight, rescale_raw):
+    # With maxiter=0 there is no orthogonalization step. The raw estimate is
+    # the coordinatewise median and the diagonal matrix of the squared MAD,
+    # and the distances, the rescaling and the reweighting follow from it in
+    # closed form. reweight=False is the same as reweight=None.
+    rng = np.random.default_rng(16180)
+    loadings = np.array([[1.0, 0, 0], [0.5, 1.0, 0], [0.2, 0.3, 2.0]])
+    x = rng.standard_normal((60, 3)) @ loadings.T
+    x[:4] += 6
+    nobs, k_vars = x.shape
+    res = robcov.cov_ogk(x, maxiter=0, reweight=reweight, rescale_raw=rescale_raw)
+
+    med = np.median(x, axis=0)
+    scale = robscale.mad(x)
+    d = (((x - med) / scale) ** 2).sum(1)
+    fac_raw = np.median(d) / stats.chi2.ppf(0.5, k_vars)
+    cov_raw = np.diag(scale**2) * (fac_raw if rescale_raw else 1)
+    assert_allclose(res.transf0, np.eye(k_vars), rtol=1e-15)
+    assert_allclose(res.loc_raw, med, rtol=1e-13)
+    assert_allclose(res.cov_raw, cov_raw, rtol=1e-13)
+    assert res.method == "ogk"
+
+    if reweight:
+        # hard rejection at the chi2 quantile of the rescaled distances, and
+        # the consistency factor of a truncated normal sample
+        mask = d <= fac_raw * stats.chi2.ppf(reweight, k_vars)
+        assert 0 < (~mask).sum() < nobs
+        fac = reweight / stats.chi2.cdf(stats.chi2.ppf(reweight, k_vars), k_vars + 2)
+        assert_equal(res.mask, mask)
+        assert res.n_trunc == (~mask).sum()
+        assert_allclose(res.mahalanobis_raw, d, rtol=1e-13)
+        assert_allclose(res.scale_factor_raw, fac_raw, rtol=1e-13)
+        assert_allclose(res.scale_factor, fac, rtol=1e-13)
+        assert_allclose(res.mean, x[mask].mean(0), rtol=1e-13)
+        assert_allclose(res.cov, fac * np.cov(x[mask].T), rtol=1e-13)
+    else:
+        assert res.mask is None
+        assert res.n_trunc == 0
+        assert res.scale_factor == 1
+        assert_allclose(res.mean, med, rtol=1e-13)
+        assert_allclose(res.cov, cov_raw, rtol=1e-13)
+        if rescale_raw:
+            assert_allclose(res.mahalanobis_raw, d, rtol=1e-13)
+            assert_allclose(res.scale_factor_raw, fac_raw, rtol=1e-13)
+        else:
+            assert res.mahalanobis_raw is None
+            assert res.scale_factor_raw == 1
 
 
 def test_cov_tyler_regularized_one_column():
@@ -890,6 +1162,54 @@ def test_cov_tyler_regularized_corr_uses_scale():
     res = robcov.cov_tyler_regularized(x, shrinkage_factor=None)
     ratio = res.corr[0, 0] / res.corr[1, 1]
     assert ratio > 100
+
+
+def test_cov_tyler_regularized_start_cov():
+    # The regularized estimate is the unique fixed point of the shrinkage
+    # iteration (Chen, Wiesel and Hero 2011), so it does not depend on the
+    # starting matrix.
+    x = _tyler_data(2718, nobs=40)
+    nobs, k_vars = x.shape
+    sf = 0.2
+    res = robcov.cov_tyler_regularized(x, shrinkage_factor=sf)
+    res_eye = robcov.cov_tyler_regularized(
+        x, start_cov=np.eye(k_vars), shrinkage_factor=sf
+    )
+    assert res.n_iter < 100
+    assert res_eye.n_iter < 100
+    assert res_eye.corr is None
+    assert res_eye.shrinkage_factor == sf
+    assert_allclose(res_eye.cov, res.cov, rtol=1e-10)
+
+    # fixed point: c = (1 - sf) c0 + sf I, rescaled to trace k, with
+    # c0 = (k / n) sum x_i x_i' / (x_i' c^-1 x_i)
+    d = np.einsum("ij,jk,ik->i", x, np.linalg.inv(res.cov), x)
+    c = (1 - sf) * k_vars / nobs * (x.T / d) @ x + sf * np.eye(k_vars)
+    assert_allclose(res.cov, c * k_vars / np.trace(c), rtol=1e-10)
+
+
+@pytest.mark.parametrize("shrinkage_factor", [0.0, 0.2])
+def test_cov_tyler_pairs_regularized_identical_pairs(shrinkage_factor):
+    # With the pairs (x_i, x_i), every step of the pairwise iteration is the
+    # step of cov_tyler_regularized.
+    x = _tyler_data(2719, nobs=40)
+    nobs, k_vars = x.shape
+    kwds = {
+        "start_cov": np.diag(robscale.mad(x, center=0) ** 2),
+        "shrinkage_factor": shrinkage_factor,
+        "maxiter": 3,
+        "eps": 0,
+    }
+    res = robcov.cov_tyler_regularized(x, **kwds)
+    pairs = [(xi, xi) for xi in x]
+    res_p = robcov.cov_tyler_pairs_regularized(
+        pairs, nobs=nobs, k_vars=k_vars, **kwds
+    )
+    assert res.n_iter == 3
+    assert res_p.n_iter == 3
+    assert res_p.corr is None
+    assert res_p.shrinkage_factor == shrinkage_factor
+    assert_allclose(res_p.cov, res.cov, rtol=1e-12)
 
 
 def test_robcov_SMOKE():
