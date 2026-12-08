@@ -156,20 +156,51 @@ class QuantReg(RegressionModel):
             - hsheather: Hall-Sheather (1988)
             - bofinger: Bofinger (1975)
             - chamberlain: Chamberlain (1994)
+
+            The bandwidth h, on the probability scale, is halved until
+            ``q - h`` and ``q + h`` are strictly between 0 and 1.
+
+            .. versionchanged:: 0.16.0
+
+               h is halved when ``q - h`` or ``q + h`` is outside of (0, 1),
+               which happens in small samples or for quantiles close to 0
+               or 1. The standard errors were nan.
         max_iter : int, optional
             Maximum number of iterations.
         p_tol : float, optional
             Convergence tolerance for the iterative parameter estimates.
         **kwargs
-            Additional keyword arguments, accepted for API compatibility.
+            Not used. Passing any keyword argument, such as ``use_t`` or
+            ``cov_type``, which are ignored, warns.
+
+            .. deprecated:: 0.16.0
+
+               Keyword arguments other than the parameters above are
+               deprecated and will raise a TypeError in statsmodels 0.17.0.
+               They were silently ignored.
 
         Returns
         -------
         RegressionResultsWrapper
             Results instance for the fitted quantile regression, with
             additional ``q``, ``iterations``, ``sparsity``, ``bandwidth``,
-            and ``history`` attributes.
+            and ``history`` attributes. Its ``cov_type`` is the value of
+            `vcov`.
+
+            .. versionchanged:: 0.16.0
+
+               ``cov_type`` is "robust" or "iid". It was "nonrobust" for
+               both.
         """
+        if kwargs:
+            names = ", ".join(sorted(kwargs))
+            warnings.warn(
+                f"QuantReg.fit does not use the keyword arguments {names}, "
+                "which are ignored. Unknown keyword arguments are deprecated "
+                "and will raise a TypeError in statsmodels 0.17.0.",
+                FutureWarning,
+                stacklevel=2,
+            )
         q = float_like(q, "q")
         if not 0 < q < 1:
             raise ValueError(f"q must be strictly between 0 and 1, got {q}")
@@ -260,11 +291,15 @@ class QuantReg(RegressionModel):
         # Instead, we calculate bandwidth as in Stata 12
         iqre = stats.scoreatpercentile(e, 75) - stats.scoreatpercentile(e, 25)
         h = bandwidth(nobs, q)
+        # The sparsity is estimated from the quantiles q - h and q + h
+        while q - h <= 0 or q + h >= 1:
+            h /= 2
         h = min(np.std(endog), iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
 
         fhat0 = 1.0 / (nobs * h) * np.sum(kernel(e / h))
 
         vcov = string_like(vcov, "vcov", options=("robust", "iid"), lower=False)
+        cov_type = vcov
         if vcov == "robust":
             # Powell kernel sandwich: the density of the errors is estimated
             # at each observation, which allows it to depend on exog
@@ -280,6 +315,10 @@ class QuantReg(RegressionModel):
             vcov = (1.0 / fhat0) ** 2 * q * (1 - q) * pinv(np.dot(exog.T, exog))
 
         lfit = QuantRegResults(self, beta, normalized_cov_params=vcov)
+        # The covariance is that of the quantile regression estimator, not
+        # the nonrobust OLS one
+        lfit.cov_type = cov_type
+        lfit.cov_kwds = {"description": _VCOV_DESCRIPTIONS[cov_type]}
 
         lfit.q = q
         lfit.iterations = n_iter
@@ -288,6 +327,18 @@ class QuantReg(RegressionModel):
         lfit.history = history
 
         return RegressionResultsWrapper(lfit)
+
+
+_VCOV_DESCRIPTIONS = {
+    "robust": (
+        "Standard errors are based on a kernel estimate of the density of the "
+        "errors at each observation, which allows for heteroskedasticity."
+    ),
+    "iid": (
+        "Standard errors assume that the errors are independent and "
+        "identically distributed."
+    ),
+}
 
 
 def _parzen(u):
@@ -511,6 +562,13 @@ class QuantRegResults(RegressionResults):
         return np.nan
 
     @cache_readonly
+    def fvalue(self):
+        # The F statistic of OLS does not apply to a pinball-loss fit, as
+        # the overrides above. Without this, a cov_type other than
+        # "nonrobust" would select the Wald form of RegressionResults.
+        return np.nan
+
+    @cache_readonly
     def HC0_se(self):
         raise NotImplementedError
 
@@ -559,6 +617,13 @@ class QuantRegResults(RegressionResults):
         See Also
         --------
         statsmodels.iolib.summary.Summary : class to hold summary results
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The method is "IRLS", iterated reweighted least squares. It was
+           "Least Squares".
         """
         # Cache the data-dependent scalars computed below as a plain dict
         # (not cache_readonly) so that summary() keeps working after
@@ -577,7 +642,7 @@ class QuantRegResults(RegressionResults):
         top_left = [
             ("Dep. Variable:", None),
             ("Model:", None),
-            ("Method:", ["Least Squares"]),
+            ("Method:", ["IRLS"]),
             ("Date:", None),
             ("Time:", None),
         ]

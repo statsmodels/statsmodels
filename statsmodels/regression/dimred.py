@@ -7,7 +7,7 @@ import pandas as pd
 
 from statsmodels.base import model
 import statsmodels.base.wrapper as wrap
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, MissingDataError
 from statsmodels.tools.validation import array_like, bool_like
 
 
@@ -16,6 +16,15 @@ class _DimReductionRegression(model.Model):
 
     def __init__(self, endog, exog, **kwargs):
         super().__init__(endog, exog, **kwargs)
+        # With missing="none" (the default) endog is not checked, and the
+        # estimates would be silently nan or wrong (the base model already
+        # raises for nan in exog). pd.isna also takes the group labels of
+        # CORE, which can be strings
+        if pd.isna(self.endog).any():
+            raise MissingDataError(
+                "endog contains missing values (nan). Remove them, or use "
+                'missing="drop" to drop the rows that contain them.'
+            )
 
     def _prep(self, n_slice):
 
@@ -45,6 +54,16 @@ class SlicedInverseReg(_DimReductionRegression):
         The dependent variable
     exog : array_like, 2d
         The covariates
+    **kwargs
+        Keyword arguments of the base model, such as `missing`. With the
+        default ``missing="none"``, missing values in endog raise a
+        MissingDataError, as those in exog do.
+
+        .. versionchanged:: 0.16.0
+
+           Missing values in endog raise a MissingDataError with
+           ``missing="none"``. They were used in the estimation, which gave
+           nan or wrong results without an error.
 
     References
     ----------
@@ -298,6 +317,16 @@ class PrincipalHessianDirections(_DimReductionRegression):
         The dependent variable
     exog : array_like, 2d
         The covariates
+    **kwargs
+        Keyword arguments of the base model, such as `missing`. With the
+        default ``missing="none"``, missing values in endog raise a
+        MissingDataError, as those in exog do.
+
+        .. versionchanged:: 0.16.0
+
+           Missing values in endog raise a MissingDataError with
+           ``missing="none"``. They were used in the estimation, which gave
+           nan or wrong results without an error.
 
     Notes
     -----
@@ -380,7 +409,15 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
            ``np.True_`` and 1 also select the bias-corrected method (only
            ``True`` did, anything else was silently treated as False).
     **kwargs
-        Keyword arguments of the base model, such as `missing`.
+        Keyword arguments of the base model, such as `missing`. With the
+        default ``missing="none"``, missing values in endog raise a
+        MissingDataError, as those in exog do.
+
+        .. versionchanged:: 0.16.0
+
+           Missing values in endog raise a MissingDataError with
+           ``missing="none"``. They were used in the estimation, which gave
+           nan or wrong results without an error.
 
     References
     ----------
@@ -611,6 +648,14 @@ class CovarianceReduction(_DimReductionRegression):
 
     The model and methodology are as described in Cook and Forzani.
     The optimization method follows Edelman et al.
+
+    endog and exog must not contain missing values.
+
+    .. versionchanged:: 0.16.0
+
+       Missing values in endog raise a MissingDataError, as those in exog
+       do. They were used in the estimation, which gave nan or wrong
+       results without an error.
 
     References
     ----------

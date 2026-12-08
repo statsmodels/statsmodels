@@ -728,10 +728,18 @@ class ProcessMLE(base.LikelihoodModel):
         -------
         ndarray
             The Hessian matrix at the given parameter point, the numerical
-            (forward difference) derivative of `score`.
+            (central difference) derivative of `score`, symmetrized.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The derivative is a central difference, and the result is
+           symmetric. It was a forward difference, which is less accurate
+           and not symmetric.
         """
-        hess = approx_fprime(params, self.score)
-        return hess
+        hess = approx_fprime(params, self.score, centered=True)
+        return (hess + hess.T) / 2
 
     def fit(self, start_params=None, method=None, maxiter=None, **kwargs):
         """
@@ -752,13 +760,30 @@ class ProcessMLE(base.LikelihoodModel):
             The keywords ``verbose`` (bool, print the log-likelihood and the
             norm of the score at each evaluation) and ``minim_opts`` (dict,
             the `options` of :func:`scipy.optimize.minimize`) are used. Other
-            keyword arguments are ignored.
+            keyword arguments are ignored and warn.
+
+            .. deprecated:: 0.16.0
+
+               Keyword arguments other than ``verbose`` and ``minim_opts``
+               are deprecated and will raise a TypeError in statsmodels
+               0.17.0. They were silently ignored.
 
         Returns
         -------
         ProcessMLEResults
             The fitted results instance.
         """
+        unknown = sorted(set(kwargs) - {"verbose", "minim_opts"})
+        if unknown:
+            warnings.warn(
+                "ProcessMLE.fit does not use the keyword arguments "
+                f"{', '.join(unknown)}, which are ignored. Unknown keyword "
+                "arguments are deprecated and will raise a TypeError in "
+                "statsmodels 0.17.0.",
+                FutureWarning,
+                stacklevel=2,
+            )
+
         if "verbose" in kwargs:
             self.verbose = kwargs["verbose"]
 
@@ -1084,6 +1109,17 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
             A summary instance that holds the summary tables and
             text, which can be printed or converted to various output
             formats.
+
+        Notes
+        -----
+        The z statistics, p-values and confidence intervals use the normal
+        distribution.
+
+        .. versionchanged:: 0.16.0
+
+           The columns of the z statistics and p-values are labelled "z" and
+           "P>|z|". They were labelled "tvalues" and "P>|t|", although they
+           use the normal distribution.
         """
         df = pd.DataFrame()
 
@@ -1105,8 +1141,9 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
 
         from scipy.stats.distributions import norm
 
-        df["tvalues"] = df.coef / df["std err"]
-        df["P>|t|"] = 2 * norm.sf(np.abs(df.tvalues))
+        # The parameters are asymptotically normal
+        df["z"] = df.coef / df["std err"]
+        df["P>|z|"] = 2 * norm.sf(np.abs(df["z"]))
 
         f = norm.ppf(1 - alpha / 2)
         df[f"[{alpha / 2:.3f}"] = df.coef - f * df["std err"]

@@ -377,6 +377,67 @@ def test_bofinger_bandwidth_in_fit():
     assert_allclose(res_bof.bandwidth / res_hs.bandwidth, expected, rtol=1e-10)
 
 
+# n = 20, where q +- h is outside (0, 1) for q = 0.05 and 0.95
+SMALL_X = np.array(
+    [8.675, 0.785, 9.254, 5.949, 2.483, 3.838, 5.421, 6.106, 8.513, 6.91]
+    + [3.734, 5.867, 3.471, 1.706, 7.162, 5.683, 4.633, 8.186, 3.794, 8.823]
+)
+SMALL_Y = np.array(
+    [18.068, 2.341, 20.436, 13.495, 7.276, 8.014, 11.589, 13.646, 19.565]
+    + [15.388, 10.658, 13.76, 6.829, 6.399, 15.875, 13.457, 8.708, 16.972]
+    + [9.301, 19.409]
+)
+# R 4.6.2, quantreg 6.1, with d holding y = SMALL_Y and x = SMALL_X:
+# f <- rq(y ~ x, tau = q, data = d)
+# summary(f, se = "ker", hs = hs)$coefficients[, 2]
+# summary.rq halves the bandwidth until q +- h is inside (0, 1). The scale
+# of the bandwidth is iqr(resid) / 1.34 in both, since it is smaller than
+# std(endog) and std(resid).
+R_SMALL_KER_BSE = {
+    (0.05, "hsheather"): [1.4840684555e00, 1.9971221637e-01],
+    (0.05, "bofinger"): [1.6064859062e00, 2.1008991307e-01],
+    (0.95, "hsheather"): [7.1009643586e-01, 1.0180797653e-01],
+    (0.95, "bofinger"): [6.5357607057e-01, 9.0342707939e-02],
+}
+
+
+@pytest.mark.parametrize("q, bandwidth", list(R_SMALL_KER_BSE))
+def test_bandwidth_halved_matches_r(q, bandwidth):
+    # The standard errors were nan (GH 2483)
+    res = QuantReg(SMALL_Y, sm.add_constant(SMALL_X)).fit(
+        q, kernel="gau", bandwidth=bandwidth
+    )
+    # IRLS approximates the exact solution of the linear program
+    assert_allclose(res.bse, R_SMALL_KER_BSE[(q, bandwidth)], rtol=1e-5)
+
+
+@pytest.mark.parametrize("q", [0.05, 0.95])
+@pytest.mark.parametrize("bandwidth", ["hsheather", "bofinger", "chamberlain"])
+def test_bandwidth_halved(q, bandwidth):
+    # h on the probability scale is halved until q +- h is inside (0, 1):
+    # hsheather 0.0782, bofinger 0.0573 and chamberlain 0.0955 once, as in
+    # R's summary.rq for the first two
+    from statsmodels.regression import quantile_regression as qr
+
+    funcs = {
+        "hsheather": qr.hall_sheather,
+        "bofinger": qr.bofinger,
+        "chamberlain": qr.chamberlain,
+    }
+    n = SMALL_Y.shape[0]
+    h = funcs[bandwidth](n, q) / 2
+    assert min(q, 1 - q) / 2 < h < min(q, 1 - q)
+    res = QuantReg(SMALL_Y, sm.add_constant(SMALL_X)).fit(q, bandwidth=bandwidth)
+    resid = res.resid
+    iqr = np.subtract(*np.percentile(resid, [75, 25]))
+    scale = min(np.std(SMALL_Y), iqr / 1.34)
+    norm = scipy.stats.norm
+    expected = scale * (norm.ppf(q + h) - norm.ppf(q - h))
+    assert_allclose(res.bandwidth, expected, rtol=1e-12)
+    assert np.all(np.isfinite(res.bse))
+    assert np.isfinite(res.sparsity)
+
+
 def test_zero_resid():
     # smoke and regression tests
 
@@ -417,7 +478,9 @@ def test_use_t_summary():
     X = np.array([[1, 0], [0, 1], [0, 2.1], [0, 3.1]], dtype=np.float64)
     y = np.array([0, 1, 2, 3], dtype=np.float64)
 
-    res = QuantReg(y, X).fit(0.5, bandwidth="chamberlain", use_t=True)
+    # use_t is not a parameter of fit, the t distribution is the default
+    res = QuantReg(y, X).fit(0.5, bandwidth="chamberlain")
+    assert res.use_t
     summ = res.summary()
     assert "P>|t|" in str(summ)
     assert "P>|z|" not in str(summ)
@@ -427,7 +490,7 @@ def test_alpha_summary():
     X = np.array([[1, 0], [0, 1], [0, 2.1], [0, 3.1]], dtype=np.float64)
     y = np.array([0, 1, 2, 3], dtype=np.float64)
 
-    res = QuantReg(y, X).fit(0.5, bandwidth="chamberlain", use_t=True)
+    res = QuantReg(y, X).fit(0.5, bandwidth="chamberlain")
     summ_20 = res.summary(alpha=0.2)
     assert "[0.025      0.975]" not in str(summ_20)
     assert "[0.1        0.9]" in str(summ_20)
@@ -669,6 +732,66 @@ def test_fit_invalid_options_raise():
     # string_like(..., lower=False) preserves that
     with pytest.raises(ValueError, match="vcov"):
         mod.fit(0.5, vcov="ROBUST")
+
+
+@pytest.mark.parametrize(
+    "kwargs, names",
+    [
+        ({"use_t": False}, "use_t"),
+        ({"cov_type": "HC0"}, "cov_type"),
+        ({"start_params": [0.0, 1.0], "maxiter": 5}, "maxiter, start_params"),
+    ],
+)
+def test_fit_unknown_kwargs_warn(kwargs, names):
+    # Unknown keywords were silently ignored; they will raise in 0.17.0
+    rs = np.random.default_rng(30)
+    X = sm.add_constant(rs.standard_normal(50))
+    y = X @ np.array([1.0, 2.0]) + rs.standard_normal(50)
+    expected = QuantReg(y, X).fit(0.25)
+    with pytest.warns(FutureWarning, match=f"keyword arguments {names}, ") as rec:
+        res = QuantReg(y, X).fit(0.25, **kwargs)
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+    assert "TypeError in statsmodels 0.17.0" in str(rec[0].message)
+    # Still ignored
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+    assert res.use_t
+    assert res.cov_type == "robust"
+
+
+@pytest.mark.parametrize("vcov", ["robust", "iid"])
+def test_cov_type_is_vcov(vcov):
+    # cov_type was "nonrobust" for both. The covariance is the one of vcov:
+    # with iid errors the sandwich of the robust covariance reduces to
+    # sparsity**2 q (1 - q) (X'X)^-1
+    rs = np.random.default_rng(31)
+    X = sm.add_constant(rs.standard_normal(80))
+    y = X @ np.array([1.0, 2.0]) + rs.standard_normal(80)
+    q = 0.3
+    res = QuantReg(y, X).fit(q, vcov=vcov)
+    assert res.cov_type == vcov
+    words = {"robust": "heteroskedasticity", "iid": "identically distributed"}
+    assert words[vcov] in res.cov_kwds["description"]
+    if vcov == "iid":
+        expected = res.sparsity**2 * q * (1 - q) * np.linalg.inv(X.T @ X)
+        assert_allclose(res.cov_params(), expected, rtol=1e-10)
+    assert_allclose(res.bse, np.sqrt(np.diag(res.cov_params())), rtol=1e-12)
+    # The OLS F statistic does not apply, also not in its Wald form
+    assert np.isnan(res.fvalue)
+    assert np.isnan(res.f_pvalue)
+
+
+def test_summary_method_irls():
+    # The estimates are computed by iterated reweighted least squares; the
+    # summary said "Least Squares"
+    rs = np.random.default_rng(32)
+    X = sm.add_constant(rs.standard_normal(40))
+    y = X @ np.array([1.0, 2.0]) + rs.standard_normal(40)
+    table = QuantReg(y, X).fit(0.5).summary().tables[0]
+    method = [row for row in table.data if row[0].strip() == "Method:"]
+    assert len(method) == 1
+    assert method[0][1].strip() == "IRLS"
 
 
 @pytest.fixture(scope="module")

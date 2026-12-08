@@ -11,6 +11,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+import scipy.stats
 
 from statsmodels.iolib.summary2 import Summary
 from statsmodels.regression.process_regression import GaussianCovariance, ProcessMLE
@@ -296,6 +297,38 @@ def test_fit_gradient_free_methods(method, maxiter):
     start = mod._get_start()
     assert mod.loglike(res.params) > mod.loglike(start)
     assert_allclose(res.optim_retvals.fun, -mod.loglike(res.params), rtol=1e-12)
+
+
+@pytest.mark.parametrize("noise", [False, True])
+def test_hessian(noise):
+    # The Hessian is the symmetrized central difference of the score. It
+    # was a forward difference, which is not symmetric.
+    rng = np.random.default_rng(20261203)
+    y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(100, model1, noise, rng=rng)
+    mod = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups)
+    par = mod._get_start() + 0.1 * rng.standard_normal(mod._get_start().shape[0])
+    hess = mod.hessian(par)
+    assert_equal(hess, hess.T)
+
+    # The log-likelihood is quadratic in the mean parameters: their block is
+    # -sum_i X_i' C_i^-1 X_i
+    _, scpar, smpar, nopar = mod.unpack(par)
+    sc = np.exp(x_sc @ scpar)
+    sm = np.exp(x_sm @ smpar)
+    expected = np.zeros((x_mean.shape[1], x_mean.shape[1]))
+    for ix in mod._groups_ix.values():
+        cm = GaussianCovariance().get_cov(time[ix], sc[ix], sm[ix])
+        if noise:
+            cm += np.diag(np.exp(x_no[ix] @ nopar) ** 2)
+        expected -= x_mean[ix].T @ np.linalg.solve(cm, x_mean[ix])
+    k = x_mean.shape[1]
+    assert_allclose(hess[:k, :k], expected, rtol=1e-6)
+
+    # Second differences of the log-likelihood. Both are numerical, so the
+    # tolerance only catches a wrong element, sign or scale.
+    hess_nd = nd.approx_hess3(par, mod.loglike)
+    atol = 1e-4 * np.max(np.abs(hess))
+    assert_allclose(hess, hess_nd, rtol=1e-3, atol=atol)
 
 
 @pytest.mark.parametrize("noise", [False, True])
@@ -620,6 +653,30 @@ def test_fit_minim_opts():
     assert res.optim_retvals.nit == 2
 
 
+@pytest.mark.parametrize(
+    "kwargs, names",
+    [
+        ({"disp": True}, "disp"),
+        ({"maxfun": 5, "callback": None, "verbose": False}, "callback, maxfun"),
+    ],
+)
+def test_fit_unknown_kwargs_warn(kwargs, names):
+    # Unknown keywords were silently ignored; they will raise in 0.17.0.
+    # verbose and minim_opts are used and do not warn.
+    mod = ProcessMLE(*_fit_data())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        expected = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, verbose=False)
+    match = f"keyword arguments {names}, which"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        res = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, **kwargs)
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+    assert "TypeError in statsmodels 0.17.0" in str(rec[0].message)
+    # Still ignored: the same optimizer run
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
 @pytest.mark.skipif(
     PYTHON_IMPL_WASM,
     reason="np.linalg.inv does not raise for a singular matrix on WASM",
@@ -744,6 +801,29 @@ def test_summary_title():
     res = run_arrays(50, model1, False, rng=rng)
     assert res.summary().title == "Gaussian process regression results"
     assert res.summary(title="Process fit").title == "Process fit"
+
+
+def test_summary_normal_labels():
+    # The statistics use the normal distribution and are labelled z and
+    # P>|z|; they were labelled tvalues and P>|t|
+    rng = np.random.default_rng(20231)
+    res = run_arrays(50, model1, False, rng=rng)
+    table = res.summary(alpha=0.1).tables[0]
+    assert list(table.columns) == [
+        "Type",
+        "coef",
+        "std err",
+        "z",
+        "P>|z|",
+        "[0.050",
+        "0.950]",
+    ]
+    bse = np.sqrt(np.diag(res.cov_params()))
+    z = res.params / bse
+    assert_allclose(table["z"], z, rtol=1e-12)
+    assert_allclose(table["P>|z|"], 2 * scipy.stats.norm.sf(np.abs(z)), rtol=1e-10)
+    crit = scipy.stats.norm.ppf(0.95)
+    assert_allclose(table["0.950]"], res.params + crit * bse, rtol=1e-12)
 
 
 def test_from_formula_passes_model_keywords():
