@@ -1266,6 +1266,21 @@ def test_quantile_float_midpoint_control(dtype):
     assert_allclose(result, [1.5], rtol=1e-15)
 
 
+@pytest.mark.parametrize(
+    "data, weights, expected",
+    [
+        ([0.0, 1.0], [0.0, 1.0], [1.0, 1.0, 1.0, 1.0, 1.0]),
+        ([1.0, 2.0, 3.0], [1.0, 0.0, 1.0], [1.0, 1.0, 2.0, 3.0, 3.0]),
+        ([1.0, 2.0, 3.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.5, 2.0, 2.0]),
+    ],
+    ids=["leading", "interior", "trailing"],
+)
+def test_quantile_zero_weights(data, weights, expected):
+    probs = np.array([0.0, 0.25, 0.5, 0.75, 1.0])
+    result = DescrStatsW(data, weights).quantile(probs, return_pandas=False)
+    assert_allclose(result, expected, rtol=0, atol=0)
+
+
 def test_quantile_probs_out_of_range():
     # probs outside [0, 1] previously silently extrapolated quantiles
     # beyond the data range
