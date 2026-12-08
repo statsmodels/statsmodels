@@ -671,7 +671,15 @@ class MixedLM(base.LikelihoodModel):
         mean structure (the "fixed effects" covariates).
     groups : 1d array_like
         A vector of labels determining the groups -- data from
-        different groups are independent
+        different groups are independent.  A column vector or a
+        DataFrame with one column is raveled.
+
+        .. versionchanged:: 0.16.0
+
+           A column vector or a one-column DataFrame is raveled, as endog
+           is. A column vector raised a TypeError, and the groups of a
+           DataFrame were its column names. Other 2-d input raises a
+           ValueError.
     exog_re : 2d array_like, optional
         A matrix of covariates used to determine the variance and
         covariance structure (the "random effects" covariates).  If
@@ -680,7 +688,12 @@ class MixedLM(base.LikelihoodModel):
         A VCSPec instance defines the structure of the variance
         components in the model.  Alternatively, see notes below
         for a dictionary-based format.  The dictionary format is
-        deprecated and may be removed at some point in the future.
+        deprecated and will raise in statsmodels 0.17.0.
+
+        .. versionchanged:: 0.16.0
+
+           The FutureWarning for a dict names statsmodels 0.17.0 as the
+           release in which a dict will raise.
     use_sqrt : bool, optional
         If True, optimization is carried out using the lower
         triangle of the square root of the random effects
@@ -771,14 +784,15 @@ class MixedLM(base.LikelihoodModel):
         # Some defaults, fit sets them again
         self.reml = True
         self.fe_pen = None
-        self.re_pen = None
         self.cov_pen = None
         self._freepat = None
         self._cov_sing = 0
 
         if isinstance(exog_vc, dict):
             warnings.warn(
-                "Using deprecated variance components format",
+                "Using deprecated variance components format. A dict for "
+                "exog_vc will raise in statsmodels 0.17.0, use a VCSpec "
+                "instance or MixedLM.from_formula with vc_formula instead.",
                 FutureWarning,
                 stacklevel=2,
             )
@@ -817,6 +831,8 @@ class MixedLM(base.LikelihoodModel):
             and exog_re.ndim == 1
         ):
             exog_re = exog_re[:, None]
+
+        groups = self._groups_1d(groups)
 
         nobs_orig = len(endog)
         if missing == "drop":
@@ -938,6 +954,31 @@ class MixedLM(base.LikelihoodModel):
         if exog is not None and np.ndim(exog) == 2 and np.shape(exog)[1] == 0:
             hasconst = False
         return super()._handle_data(endog, exog, missing, hasconst, **kwargs)
+
+    @staticmethod
+    def _groups_1d(groups):
+        """
+        Return groups as a 1-d array or Series
+
+        A column vector or a DataFrame with one column is raveled, as endog
+        is. Other 2-d input raises.
+        """
+        if isinstance(groups, pd.DataFrame):
+            shape = groups.shape
+            values = groups
+        else:
+            values = np.asarray(groups)
+            shape = values.shape
+        if len(shape) < 2:
+            return groups
+        if len(shape) > 2 or shape[1] != 1:
+            raise ValueError(
+                "groups must be 1-dimensional or a single column, it has "
+                f"shape {shape}"
+            )
+        if isinstance(values, pd.DataFrame):
+            return values.iloc[:, 0]
+        return values[:, 0]
 
     @staticmethod
     def _drop_missing_rows(*arrays):
@@ -1079,6 +1120,16 @@ class MixedLM(base.LikelihoodModel):
         model : Model instance
             The model instance built from the formula and data.
 
+        Raises
+        ------
+        TypeError
+            If `groups` is not given.
+
+            .. versionchanged:: 0.16.0
+
+               A TypeError is raised, as for a missing argument. It was an
+               AttributeError.
+
         Notes
         -----
         `data` must define __getitem__ with the keys in the formula
@@ -1142,8 +1193,8 @@ class MixedLM(base.LikelihoodModel):
 
         """
         if "groups" not in kwargs.keys():
-            raise AttributeError(
-                "'groups' is a required keyword argument " + "in MixedLM.from_formula"
+            raise TypeError(
+                "'groups' is a required keyword argument in MixedLM.from_formula"
             )
         groups = kwargs["groups"]
         if not isinstance(data, pd.DataFrame):
@@ -2765,7 +2816,14 @@ class MixedLM(base.LikelihoodModel):
         Returns
         -------
         MixedLMResults
-            The model instance containing the fitted results.
+            The model instance containing the fitted results.  Its
+            attributes `mle_retvals` and `mle_settings` hold the return
+            values and the settings of the last optimization, or None if
+            `do_cg` is False.
+
+            .. versionchanged:: 0.16.0
+
+               `mle_retvals` and `mle_settings` were added to the results.
         """
         _allowed_kwargs = [
             "gtol",
@@ -2951,6 +3009,9 @@ class MixedLM(base.LikelihoodModel):
                 hist.append(rslt.mle_retvals)
 
             converged = rslt.mle_retvals["converged"]
+            # The return values and settings of the last optimization
+            mle_retvals = rslt.mle_retvals
+            mle_settings = rslt.mle_settings
             if not converged:
                 gn = self.score(rslt.params)
                 gn = np.sqrt(np.sum(gn**2))
@@ -2960,6 +3021,7 @@ class MixedLM(base.LikelihoodModel):
             # No optimization, use the starting values as the estimates
             params = params.get_packed(use_sqrt=self.use_sqrt, has_fe=False)
             converged = False
+            mle_retvals = mle_settings = None
 
         # Convert to the final parameterization (i.e., undo the square
         # root transform of the covariance matrix, and the profiling
@@ -3022,6 +3084,8 @@ class MixedLM(base.LikelihoodModel):
         results.method = "REML" if self.reml else "ML"
         results.converged = converged
         results.hist = hist
+        results.mle_retvals = mle_retvals
+        results.mle_settings = mle_settings
         results.reml = self.reml
         results.cov_pen = self.cov_pen
         results.k_fe = self.k_fe
@@ -3306,6 +3370,18 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         the variance components.  They are in the units of `cov_re` and
         `vcomp`, not of the variance parameters in `params`, and include
         the uncertainty of `scale`.
+    mle_retvals : dict or None
+        The return values of the last optimization of `MixedLM.fit`, for
+        example ``"converged"`` and ``"iterations"``, as for other
+        likelihood models.  None if no optimization was done.
+
+        .. versionadded:: 0.16.0
+    mle_settings : dict or None
+        The settings of the last optimization of `MixedLM.fit`, for
+        example ``"optimizer"`` and ``"maxiter"``.  None if no optimization
+        was done.
+
+        .. versionadded:: 0.16.0
 
     See Also
     --------

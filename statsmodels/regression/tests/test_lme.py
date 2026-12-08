@@ -138,7 +138,8 @@ class TestMixedLM:
             vc["a"][i] = exog_vc[ix, 0:2]
             vc["b"][i] = exog_vc[ix, 2:3]
 
-        with pytest.warns(FutureWarning, match="Using deprecated variance"):
+        msg = "Using deprecated variance.*will raise in statsmodels 0.17.0"
+        with pytest.warns(FutureWarning, match=msg):
             model = MixedLM(
                 endog, exog_fe, groups, exog_re, exog_vc=vc, use_sqrt=use_sqrt
             )
@@ -2008,7 +2009,7 @@ def test_init_from_formula_invalid_arguments():
     )
     with pytest.raises(ValueError, match="argument cov_type not permitted"):
         MixedLM(df["y"], df[["x"]], df["g"], cov_type="HC0")
-    with pytest.raises(AttributeError, match="'groups' is a required keyword"):
+    with pytest.raises(TypeError, match="'groups' is a required keyword"):
         MixedLM.from_formula("y ~ x", df)
 
 
@@ -2069,6 +2070,43 @@ def test_input_forms(form, names):
     assert_allclose(np.asarray(res.bse), ref.bse, rtol=1e-8)
     assert res.model.data.param_names == names
     assert isinstance(res.params, pd.Series) is (form == "pandas")
+
+
+@pytest.mark.parametrize("form", ["column", "frame", "frame_str", "series"])
+def test_groups_column(form):
+    # groups given as a column vector raised TypeError "unhashable", and the
+    # groups of a DataFrame were its column names (LinAlgError for one
+    # column). They are raveled as endog is.
+    y, x, z, groups = _input_forms_data()
+    exog = np.column_stack([np.ones_like(y), x])
+    ref = MixedLM(y, exog, groups, exog_re=z).fit()
+    if form == "column":
+        groups2 = groups[:, None]
+    elif form == "frame":
+        groups2 = pd.DataFrame({"g": groups})
+    elif form == "frame_str":
+        groups2 = pd.DataFrame({"g": [f"g{k:02d}" for k in groups]})
+    else:
+        groups2 = pd.Series(groups, name="g")
+    model = MixedLM(y, exog, groups2, exog_re=z)
+    assert model.n_groups == len(np.unique(groups))
+    res = model.fit()
+    assert_allclose(res.params, ref.params, rtol=1e-10)
+    assert_allclose(res.bse, ref.bse, rtol=1e-8)
+
+
+@pytest.mark.parametrize("form", ["array", "frame", "3d"])
+def test_groups_2d_raises(form):
+    y, x, z, groups = _input_forms_data()
+    exog = np.column_stack([np.ones_like(y), x])
+    if form == "array":
+        groups2 = np.column_stack([groups, groups])
+    elif form == "frame":
+        groups2 = pd.DataFrame({"g": groups, "h": groups})
+    else:
+        groups2 = groups[:, None, None]
+    with pytest.raises(ValueError, match="groups must be 1-dimensional or a single"):
+        MixedLM(y, exog, groups2)
 
 
 def test_missing_raise():
@@ -2819,6 +2857,25 @@ def test_fit_method_and_start_params_forms():
     allvecs = res.hist[0]["allvecs"]
     packed = res.params_object.get_packed(use_sqrt=True, has_fe=False)
     assert_allclose(np.abs(allvecs[-1]), np.abs(packed), rtol=1e-10)
+
+
+@pytest.mark.parametrize("method", ["bfgs", "lbfgs"])
+def test_fit_mle_retvals_settings(method):
+    # GH 4508: the results had no mle_retvals or mle_settings
+    model = _fit_options_model()
+    res = model.fit(method=method, maxiter=500, full_output=True)
+    assert res.mle_settings["optimizer"] == method
+    assert res.mle_settings["maxiter"] == 500
+    assert res.mle_retvals["converged"] is True
+    assert res.mle_retvals is res.hist[0]
+    # the optimizer minimizes the negative log-likelihood divided by nobs
+    assert_allclose(res.mle_retvals["fopt"], -res.llf / model.nobs, rtol=1e-10)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = model.fit(do_cg=False)
+    assert res.mle_retvals is None
+    assert res.mle_settings is None
 
 
 @pytest.mark.parametrize("use_sqrt", [True, False])
