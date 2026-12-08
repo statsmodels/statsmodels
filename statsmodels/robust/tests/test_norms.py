@@ -3,6 +3,7 @@ import re
 
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 from scipy import optimize
 
@@ -78,6 +79,23 @@ def test_norm(case, dtype):
     for meth in methods:
         resm = [getattr(norm, meth)(xi) for xi in x]
         assert_allclose(resm, getattr(res, meth))
+
+
+@pytest.mark.parametrize("method", ["rho", "psi", "weights", "psi_deriv"])
+@pytest.mark.parametrize("case", norms_other)
+def test_norm_array_like_input(case, method):
+    # Every method accepts array_like input and returns an ndarray. rho of
+    # TukeyBiweight and TukeyQuartic and psi_deriv of AndrewWave,
+    # TukeyBiweight and TukeyQuartic raised for a list, and these and
+    # psi_deriv of HuberT and RamsayE returned a Series for a Series.
+    ncls, args = case
+    norm = ncls(*args)
+    x = np.array([-9.0, -2.5, -0.5, 0.0, 0.5, 2.5, 9.0])
+    expected = getattr(norm, method)(x)
+    for z in [x.tolist(), tuple(x), pd.Series(x, index=list("abcdefg"))]:
+        actual = getattr(norm, method)(z)
+        assert type(actual) is np.ndarray
+        assert_allclose(actual, expected, rtol=1e-15)
 
 
 @pytest.mark.parametrize("case", norms_other)

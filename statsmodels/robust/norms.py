@@ -610,7 +610,13 @@ class HuberT(RobustNorm):
         Notes
         -----
         Used when computing the robust covariance matrix in robust linear models.
+
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return np.less_equal(np.abs(z), self.t).astype(float)
 
 
@@ -781,7 +787,13 @@ class RamsayE(RobustNorm):
         Notes
         -----
         Used to estimate the robust covariance matrix.
+
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         a = self.a
         x = np.exp(-a * np.abs(z))
         dx = -a * x * np.sign(z)
@@ -1001,8 +1013,13 @@ class AndrewWave(RobustNorm):
         Notes
         -----
         Used to estimate the robust covariance matrix.
-        """
 
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+        """
+        z = array_like(z, "z", dtype=None, mindim=0)
         test = self._subset(z)
         return test * np.cos(z / self.a)
 
@@ -1657,7 +1674,15 @@ class TukeyBiweight(RobustNorm):
                               \frac{c^2}{6}\left(1 - \left(1 - (\frac{z}{c})^2\right)^3\right) & \text{if } \lvert z \rvert \le c \\
                               \frac{c^2}{6} & \text{if } \lvert z \rvert > c
                           \end{cases}
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         subset = self._subset(z)
         factor = self.c**2 / 6.
         return -(1 - (z / self.c)**2)**3 * subset * factor + factor
@@ -1734,7 +1759,13 @@ class TukeyBiweight(RobustNorm):
         Notes
         -----
         Used to estimate the robust covariance matrix.
+
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         subset = self._subset(z)
         return subset * ((1 - (z/self.c)**2)**2
                          - (4*z**2/self.c**2) * (1-(z/self.c)**2))
@@ -1872,7 +1903,15 @@ class TukeyQuartic(RobustNorm):
                           \end{cases}
 
             where :math:`x = z / c`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         c = self.c
         k = self.k
         subset = self._subset(z)
@@ -1956,7 +1995,13 @@ class TukeyQuartic(RobustNorm):
         Notes
         -----
         Used to estimate the robust covariance matrix.
+
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         c = self.c
         k = self.k
         subset = self._subset(z)
