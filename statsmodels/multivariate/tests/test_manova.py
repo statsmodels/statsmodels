@@ -90,6 +90,53 @@ def test_manova_sas_example():
     )
 
 
+# Five measurements on ten subjects (simulated, rounded): few residual degrees
+# of freedom relative to the number of responses, df_resid <= k_endog + 1
+SMALL = pd.DataFrame(
+    [
+        ["A", "a", 55.0, 11.61, 13.29, 13.59, 13.70, 12.08],
+        ["A", "a", 41.9, 11.71, 11.16, 12.61, 12.19, 11.54],
+        ["A", "a", 34.1, 9.78, 10.94, 11.92, 10.47, 10.95],
+        ["A", "b", 30.7, 10.49, 10.86, 13.23, 11.90, 11.76],
+        ["B", "b", 38.5, 10.08, 11.61, 12.05, 13.02, 11.71],
+        ["B", "b", 35.7, 11.92, 11.69, 14.23, 12.99, 11.67],
+        ["B", "c", 36.8, 11.38, 12.83, 11.89, 12.40, 12.36],
+        ["C", "c", 40.4, 14.36, 14.01, 13.17, 12.95, 13.55],
+        ["C", "d", 57.3, 13.10, 13.85, 14.25, 15.84, 13.90],
+        ["C", "d", 25.7, 11.77, 13.85, 14.20, 15.45, 12.99],
+    ],
+    columns=["g3", "g4", "x", "y1", "y2", "y3", "y4", "y5"],
+)
+
+
+# Hotelling-Lawley row (value, num df, den df, F, p-value) from R 4.6.2, car:
+#   fit <- lm(cbind(y1, y2, y3, y4, y5) ~ <rhs>, data = SMALL)
+#   linearHypothesis(fit, L)  # L the treatment-coded contrast of the term
+# The test uses 2 (s n + 1) denominator degrees of freedom when n <= 0, with
+# s = min(p, q), n = (df_resid - p - 1) / 2, as do SAS and R's summary.manova.
+@pytest.mark.parametrize(
+    "rhs, term, expected",
+    [
+        ("g3 + x", "Intercept", [84.9425893476991, 5, 2, 33.9770357390796, 0.028835825169]),
+        ("g3 + x", "g3", [10.1836189048369, 10, 2, 1.01836189048369, 0.592029122560376]),
+        ("g3 + x", "x", [1.65025158748424, 5, 2, 0.660100634993695, 0.694044940297353]),
+        ("g4", "Intercept", [639.265222641795, 5, 2, 255.706089056718, 0.0039000592258]),
+        ("g4", "g4", [22.0781328200553, 15, 2, 0.981250347558013, 0.615405050912219]),
+        ("g4 + x", "x", [2.59538559709297, 5, 1, 0.519077119418595, 0.776188886983331]),
+        ("g4 + x", "Intercept", [120.230288339512, 5, 1, 24.0460576679025, 0.15355028030]),
+    ],
+)
+def test_manova_hotelling_lawley_small_sample(rhs, term, expected):
+    mod = MANOVA.from_formula(f"y1 + y2 + y3 + y4 + y5 ~ {rhs}", data=SMALL)
+    stat = mod.mv_test()[term]["stat"]
+    hotelling = stat.loc["Hotelling-Lawley trace"].to_numpy(float)
+    assert_allclose(hotelling, expected, rtol=1e-8)
+    if term in ("Intercept", "x"):
+        # One hypothesis row: all four statistics have the same exact F test
+        assert_allclose(stat["F Value"].to_numpy(float), expected[3], rtol=1e-8)
+        assert_allclose(stat["Pr > F"].to_numpy(float), expected[4], rtol=1e-8)
+
+
 def test_manova_no_formula():
     # Same as previous test only skipping formula interface
     exog = add_constant(pd.get_dummies(X[["Loc"]], drop_first=True, dtype=float))
