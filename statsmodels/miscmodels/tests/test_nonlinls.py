@@ -111,6 +111,61 @@ def test_fit_minimal(data):
     assert_allclose(params, popt, rtol=1e-6)
 
 
+def test_fit_random(data):
+    y, x = data
+    popt = optimize.curve_fit(expfunc, x, y, p0=[1.0] * 3)[0]
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        mod = Myfunc(y, x)
+    starts = np.array(
+        [[1.0, 1.0, 1.0], [2.0, 0.5, 0.0], [3.0, 2.0, 1.0], [1.5, 1.5, 0.5]]
+    )
+    sizes = []
+
+    def rvs_generator(size):
+        sizes.append(size)
+        return starts
+
+    res = mod.fit_random(ntries=4, rvs_generator=rvs_generator, nparams=3)
+    assert sizes == [(4, 3)]
+    # fitted parameters, the flag of leastsq and the starting values
+    assert res.shape == (4, 7)
+    for row, start in zip(res, starts, strict=True):
+        params, ier = mod.fit_minimal(start)
+        assert_allclose(row[:3], params, rtol=1e-12)
+        assert int(row[3]) == ier
+        assert ier in (1, 2, 3, 4)
+        assert_allclose(row[4:], start, rtol=1e-15)
+        # every start converges to the least squares estimate
+        assert_allclose(row[:3], popt, rtol=1e-6)
+
+
+class Linear(NonlinearLS):
+    nparams = 2
+
+    def _predict(self, params):
+        return params[0] + params[1] * self.exog
+
+
+def test_fit_random_default(data):
+    # default starting values: uniform on (-10, 10) from a new Generator,
+    # the global NumPy random state is not used
+    y, x = data
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        mod = Linear(y, x)
+    with pytest.raises(TypeError, match="ntries must be integer_like"):
+        mod.fit_random(ntries=2.5)
+    with pytest.raises(TypeError, match="nparams must be integer_like"):
+        mod.fit_random(nparams=1.5)
+    # a float with an integral value is accepted as a count
+    res = mod.fit_random(ntries=4.0)
+    assert res.shape == (4, 5)
+    starts = res[:, 3:]
+    assert np.all((starts > -10) & (starts < 10))
+    # the model is linear in the parameters, so every start gives OLS
+    params_ols = np.polyfit(x, y, 1)[::-1]
+    assert_allclose(res[:, :2], np.tile(params_ols, (4, 1)), rtol=1e-8)
+
+
 def test_exact_fit():
     # as many observations as parameters: no covariance estimate
     x = np.array([0.0, 1.0, 2.0])
