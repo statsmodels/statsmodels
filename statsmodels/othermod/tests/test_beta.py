@@ -143,6 +143,53 @@ class TestBetaModel:
                                    link_precision=links.Identity(),
                                    junk=False)
 
+    @pytest.mark.parametrize(
+        "precision_formula, nan_columns",
+        [
+            ("~ age", ["age"]),
+            ("~ age", ["age", "methylation"]),
+            ("~ age", ["age", "CpG"]),
+            ("~ age + batch", ["batch"]),
+        ],
+    )
+    def test_precision_formula_missing(self, precision_formula, nan_columns):
+        # Rows with missing values in the variables of the precision formula
+        # are dropped as those of the mean formula: the same results as for
+        # the complete rows. With missing="raise" they raise.
+        from statsmodels.tools.sm_exceptions import MissingDataError
+
+        data = methylation[["methylation", "gender", "CpG", "age"]].copy()
+        batch = np.where(np.arange(len(data)) % 3 == 0, "a", "b")
+        data["batch"] = pd.Series(batch, index=data.index, dtype=object)
+        data.loc[[3, 20], nan_columns[0]] = np.nan
+        if len(nan_columns) > 1:
+            data.loc[[11], nan_columns[1]] = np.nan
+        complete = data.dropna()
+        res = BetaModel.from_formula(
+            self.model, data, exog_precision_formula=precision_formula
+        ).fit()
+        res_complete = BetaModel.from_formula(
+            self.model, complete, exog_precision_formula=precision_formula
+        ).fit()
+        mod, mod_complete = res.model, res_complete.model
+        assert_equal(res.nobs, len(complete))
+        assert_equal(np.asarray(mod.data.row_labels), complete.index.to_numpy())
+        assert_allclose(mod.endog, mod_complete.endog, rtol=1e-15)
+        assert_allclose(mod.exog, mod_complete.exog, rtol=1e-15)
+        assert_allclose(mod.exog_precision, mod_complete.exog_precision, rtol=1e-15)
+        params = res_complete.params
+        assert_allclose(mod.loglike(params), mod_complete.loglike(params), rtol=1e-13)
+        assert_allclose(res.params, params, rtol=1e-8)
+        if len(nan_columns) == 1:
+            # missing values only in variables of the precision formula
+            with pytest.raises(MissingDataError, match="NaNs were encountered"):
+                BetaModel.from_formula(
+                    self.model,
+                    data,
+                    exog_precision_formula=precision_formula,
+                    missing="raise",
+                )
+
     def test_scores(self):
         model, Z = self.model, self.Z
         for link in (links.Identity(), links.Log()):

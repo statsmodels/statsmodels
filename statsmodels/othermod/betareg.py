@@ -174,6 +174,15 @@ class BetaModel(GenericLikelihoodModel):
                Variables that are not in ``data`` are looked up in the
                namespace that ``eval_env`` selects. Before, they were not
                found.
+
+            .. versionchanged:: 0.16.0
+
+               Rows with missing values in the variables of
+               ``exog_precision_formula`` are handled as those in
+               ``formula``: they are dropped with ``missing="drop"``, the
+               default, and raise with ``missing="raise"``. Before, an
+               exception was raised because the formulas had different
+               numbers of rows.
         *args
             Additional positional arguments passed to the model.
         **kwargs
@@ -197,7 +206,16 @@ class BetaModel(GenericLikelihoodModel):
                 precision_data,
                 eval_env=get_matrices_eval_env(kwargs.get("eval_env")),
                 pandas=False,
+                na_action=mgr.get_na_action(action="drop"),
             )
+            missing_mask = mgr.missing_mask
+            if np.any(missing_mask):
+                # The rows that the formula dropped are put back as missing
+                # values, so that the missing value handling of the model
+                # treats them as missing values in the mean formula
+                Z_full = np.full((len(missing_mask), Z.shape[1]), np.nan)
+                Z_full[~missing_mask] = Z
+                Z = Z_full
             kwargs["exog_precision"] = Z
         advance_eval_env(kwargs)
         return super().from_formula(formula, data, *args, **kwargs)
