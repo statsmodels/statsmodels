@@ -256,22 +256,27 @@ class Factor(Model):
         Parameters
         ----------
         maxiter : int, optional
-            Maximum number of iterations for iterative estimation algorithms
+            Maximum number of iterations of the principal axis method, only
+            used for method 'pa'.
         tol : float, optional
-            Stopping criteria (error tolerance) for iterative estimation
-            algorithms
-        start : tuple of (array_like, array_like), optional
-            Starting values for the loadings and uniquenesses, currently
-            only used for ML estimation. If None, starting values are
-            obtained using the EM algorithm.
+            Stopping criterion of the principal axis method, only used for
+            method 'pa'.  The iterations stop when the norm of the change
+            in the communalities is less than `tol`.  Must be in (0, 0.01].
+        start : tuple of (ndarray, ndarray), optional
+            Starting values for the loadings (k_endog x n_factor) and the
+            uniquenesses (k_endog), only used for ML estimation. If None,
+            starting values are obtained using the EM algorithm.
         opt_method : str, optional
-            Optimization method for ML estimation
+            Optimization method for ML estimation, passed to
+            ``scipy.optimize.minimize``.
         opt : dict, optional
-            Keyword arguments passed to optimizer, only used for ML estimation
+            Options of the optimizer (the `options` argument of
+            ``scipy.optimize.minimize``), only used for ML estimation.  The
+            default is ``{"gtol": 1e-7}``.
         em_iter : int, optional
             The number of EM iterations before starting gradient optimization,
             only used for ML estimation.
-        rng : int, array_like of int, numpy.random.Generator, numpy.random.RandomState, optional
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             If `rng` is None, a new ``Generator`` is created using fresh
             entropy from the operating system. If `rng` is an int or array
             of ints, a new ``Generator`` is created, seeded with `rng`. If
@@ -393,12 +398,22 @@ class Factor(Model):
             The model parameters, either a packed representation of
             the model parameters or a 2-tuple containing a `k_endog x
             n_factor` matrix of factor loadings and a `k_endog` vector
-            of uniquenesses.
+            of uniquenesses.  The packed representation holds the square
+            roots of the uniquenesses followed by the loadings, one factor
+            at a time.
 
         Returns
         -------
         float
             The value of the log-likelihood evaluated at par.
+
+        Notes
+        -----
+        The value is the normal log-likelihood of the correlation matrix
+        ``C`` without its constant term and divided by
+        ``nobs * k_endog``, ``-(log|S| + tr(S^{-1} C)) / (2 * k_endog)``,
+        where ``S = L L' + diag(U)`` with loadings ``L`` and uniquenesses
+        ``U``.
         """
 
         if type(par) is np.ndarray:
@@ -437,12 +452,16 @@ class Factor(Model):
             The model parameters, either a packed representation of
             the model parameters or a 2-tuple containing a `k_endog x
             n_factor` matrix of factor loadings and a `k_endog` vector
-            of uniquenesses.
+            of uniquenesses.  The packed representation holds the square
+            roots of the uniquenesses followed by the loadings, one factor
+            at a time.
 
         Returns
         -------
         ndarray
-            The score function evaluated at par.
+            The score function evaluated at par, with shape
+            ``(k_endog * (n_factor + 1),)``.  It is the derivative with
+            respect to the packed parameters, also when `par` is a tuple.
         """
 
         if type(par) is np.ndarray:
@@ -658,19 +677,33 @@ class FactorResults:
 
     Attributes
     ----------
+    model : Factor
+        The model that was fit.
+    endog_names : ndarray or list of str
+        The names of the variables.
     uniqueness : ndarray
         The uniqueness (variance of uncorrelated errors unique to
         each variable)
     communality : ndarray
         1 - uniqueness
     loadings : ndarray
-        Each column is the loading vector for one factor
+        Each column is the loading vector for one factor.  These are the
+        rotated loadings after `rotate` has been called.
     loadings_no_rot : ndarray
-        Unrotated loadings, not available under maximum likelihood
-        analysis.
+        Unrotated loadings.  Under maximum likelihood estimation these
+        are rotated to satisfy condition IC3 of Bai and Li (2012), see
+        Notes.
+    rotation_method : str or None
+        The rotation applied by `rotate`, None if no rotation was applied.
+    rotation_matrix : ndarray
+        The rotation matrix returned by the rotation method, the identity
+        matrix if no rotation was applied.
     eigenvals : ndarray
-        The eigenvalues for a factor analysis obtained using
-        principal components; not available under ML estimation.
+        The eigenvalues of the reduced correlation matrix at the final
+        iteration of the principal axis method; not available under ML
+        estimation.
+    mle_retvals : scipy.optimize.OptimizeResult
+        The result of the optimizer; only available under ML estimation.
     n_comp : int
         Number of components (factors)
     nobs : int or None
@@ -922,7 +955,16 @@ class FactorResults:
         return factors
 
     def summary(self):
-        """Summary"""
+        """
+        Summarize the factor analysis
+
+        Returns
+        -------
+        Summary
+            The eigenvalues (principal axis method only), the
+            communalities, the unrotated loadings and, if a rotation was
+            applied, the rotated loadings.
+        """
         summ = summary2.Summary()
         summ.add_title("Factor analysis results")
         loadings_no_rot = pd.DataFrame(
