@@ -351,6 +351,37 @@ def test_studentt_wrong_type_df_raises(df, exc, msg):
         norms.StudentT(df=df)
 
 
+def test_studentt_default_efficiency():
+    # The efficiency and tuning constants in the StudentT docstring
+    from statsmodels.robust.tools import eff_mvmean, tuning_m_cov_eff
+
+    # the norm depends on c and df only through c**2 * df
+    z = np.linspace(-20, 20, 81)
+    default = norms.StudentT()
+    cauchy = norms.StudentT(c=2 * 2.3849, df=1)
+    for meth in ["rho", "psi", "weights", "psi_deriv"]:
+        res = getattr(default, meth)(z)
+        assert_allclose(res, getattr(cauchy, meth)(z), rtol=1e-12)
+
+    # E[psi']**2 / E[psi**2] at the standard normal, by Gauss-Hermite
+    # quadrature of the closed forms psi(z) = z / (1 + u) and
+    # psi'(z) = (1 - u) / (1 + u)**2 with u = z**2 / (c**2 * df);
+    # scipy.integrate.quad gives 0.9928464764203625
+    x, w = np.polynomial.hermite_e.hermegauss(200)
+    w = w / w.sum()
+    u = x**2 / (2.3849**2 * 4)
+    eff = (w @ ((1 - u) / (1 + u) ** 2)) ** 2 / (w @ (x / (1 + u)) ** 2)
+    assert_allclose(eff, 0.9928464764203625, rtol=1e-10)
+    assert_allclose(eff_mvmean(default, 1)[0], eff, rtol=1e-7)
+
+    # 95% efficiency: 2.3849 with df=1 (Menenez et al.), half of it with df=4
+    c_df1 = tuning_m_cov_eff(norms.StudentT(df=1), 1, efficiency=0.95)
+    assert_allclose(c_df1, 2.3849, rtol=1e-4)
+    c_df4 = tuning_m_cov_eff(norms.StudentT(df=4), 1, efficiency=0.95)
+    assert_allclose(c_df4, c_df1 / 2, rtol=1e-7)
+    assert_allclose(c_df4, 1.1925, rtol=1e-4)
+
+
 @pytest.mark.parametrize("q", [1e-3, 0.25, 0.5, 0.999, np.float32(0.25)])
 def test_mquantile_valid_q(q):
     base = norms.HuberT()
