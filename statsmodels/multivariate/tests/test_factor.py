@@ -14,6 +14,7 @@ import pandas as pd
 import pytest
 
 from statsmodels.multivariate.factor import Factor
+from statsmodels.multivariate.factor_rotation import promax
 from statsmodels.tools.sm_exceptions import SpecificationWarning
 
 try:
@@ -212,6 +213,10 @@ def test_example_compare_to_R_output():
     results.rotate("equamax")  # Not the same as R fa
 
     results.rotate("promax")  # Not the same as R fa
+    # promax applied to the unrotated loadings
+    loadings, rotation = promax(results.loadings_no_rot)
+    assert_allclose(results.loadings, loadings, rtol=1e-13)
+    assert_allclose(results.rotation_matrix, rotation, rtol=1e-13)
 
     results.rotate("biquartimin")  # Not the same as R fa
 
