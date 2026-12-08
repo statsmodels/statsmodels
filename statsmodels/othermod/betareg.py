@@ -613,7 +613,7 @@ class BetaModel(GenericLikelihoodModel):
             If False, then the expected information matrix is returned.
             If None, the default, then the choice is made by the model's
             ``hess_type`` attribute, which is "oim", i.e. observed, unless
-            ``fit`` was called with ``cov_type="eim"``.
+            the last call of ``fit`` used ``cov_type="eim"``.
 
         Returns
         -------
@@ -746,6 +746,17 @@ class BetaModel(GenericLikelihoodModel):
         -------
         BetaResults
             Results instance with fitted parameters.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           A fit with ``cov_type="eim"`` no longer changes the covariance of
+           the parameters in later fits of the same model. They use the
+           observed information matrix unless they also use
+           ``cov_type="eim"``. Before, a later fit with an explicit
+           ``cov_type``, such as "nonrobust" or "HC0", used the expected
+           information matrix.
         """
 
         if start_params is None:
@@ -753,13 +764,14 @@ class BetaModel(GenericLikelihoodModel):
         #           # http://www.ime.usp.br/~sferrari/beta.pdf suggests starting phi
         #           # on page 8
 
+        # every fit sets hess_type, so that a fit with cov_type="eim" does not
+        # change the Hessian of later fits
+        self.hess_type = "oim"
         if "cov_type" in kwds:
             # this is a workaround because we cannot tell super to use eim
             if kwds["cov_type"].lower() == "eim":
                 self.hess_type = "eim"
                 del kwds["cov_type"]
-        else:
-            self.hess_type = "oim"
 
         res = super().fit(
             start_params=start_params, maxiter=maxiter, method=method, disp=disp, **kwds

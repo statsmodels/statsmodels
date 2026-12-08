@@ -441,6 +441,26 @@ def test_hessian_observed_argument():
     assert_allclose(mod.hessian(params, observed=True), hess_obs, rtol=1e-13)
 
 
+@pytest.mark.parametrize("cov_type", [None, "nonrobust", "HC0"])
+def test_fit_after_eim_fit(cov_type):
+    # A fit with cov_type="eim" must not change the covariance of later fits
+    # of the same model: they use the observed information like a new model
+    formula = "methylation ~ gender + CpG"
+    kwargs = {"exog_precision_formula": "~ age", "link_precision": links.Log()}
+    kwds = {} if cov_type is None else {"cov_type": cov_type}
+    res_new = BetaModel.from_formula(formula, methylation, **kwargs).fit(**kwds)
+
+    mod = BetaModel.from_formula(formula, methylation, **kwargs)
+    res_eim = mod.fit(cov_type="eim")
+    res = mod.fit(**kwds)
+    # the same computation as for the new model
+    assert_allclose(res.params, res_new.params, rtol=1e-12)
+    assert_allclose(res.bse, res_new.bse, rtol=1e-12)
+    assert mod.hess_type == "oim"
+    # the expected information gives other standard errors
+    assert not np.allclose(res.bse, res_eim.bse, rtol=1e-3, atol=0)
+
+
 def test_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
     model = "I(food/income) ~ income + persons"
