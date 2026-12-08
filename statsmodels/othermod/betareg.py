@@ -297,7 +297,7 @@ class BetaModel(GenericLikelihoodModel):
 
         return res
 
-    def _predict_precision(self, params, exog_precision=None):
+    def _predict_precision(self, params, exog_precision):
         """
         Predict values for precision function for given exog_precision
 
@@ -305,7 +305,7 @@ class BetaModel(GenericLikelihoodModel):
         ----------
         params : array_like
             The model parameters.
-        exog_precision : array_like, optional
+        exog_precision : array_like
             Array of predictor variables for precision.
 
         Returns
@@ -313,9 +313,6 @@ class BetaModel(GenericLikelihoodModel):
         ndarray
             Predicted precision.
         """
-        if exog_precision is None:
-            exog_precision = self.exog_precision
-
         k_mean = self.exog.shape[1]
         params_precision = params[k_mean:]
         linpred_prec = np.dot(exog_precision, params_precision)
