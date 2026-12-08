@@ -354,13 +354,21 @@ def _scree_data():
     return rng.standard_normal((300, 2)) @ load.T + 0.6 * rng.standard_normal((300, 5))
 
 
-@pytest.mark.parametrize("method", ["ml", "ML"])
-def test_plot_scree_ml_raises(method):
-    # ML estimation has no eigenvalues: a ValueError, not an AttributeError,
-    # and before matplotlib is needed
-    res = Factor(_scree_data(), 2, method=method).fit(rng=0)
-    with pytest.raises(ValueError, match="needs a principal axis fit"):
-        res.plot_scree()
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("method, ncomp, n", [("ml", None, 5), ("ML", 2, 2)])
+def test_plot_scree_ml(close_figures, method, ncomp, n):
+    # ML estimation has no eigenvalues: the plot shows those of the
+    # correlation matrix
+    data = _scree_data()
+    res = Factor(data, 2, method=method).fit(rng=0)
+    eigenvals = np.linalg.eigvalsh(np.corrcoef(data, rowvar=False))[::-1]
+    fig = res.plot_scree(ncomp=ncomp)
+    xy = fig.axes[0].lines[0].get_xydata()
+    assert_allclose(xy[:, 0], np.arange(n))
+    assert_allclose(xy[:, 1], eigenvals[:n], rtol=1e-12)
+    prop = eigenvals[:n] / 5
+    assert_allclose(fig.axes[1].lines[0].get_ydata(), prop, rtol=1e-12)
+    assert_allclose(fig.axes[1].lines[1].get_ydata(), np.cumsum(prop), rtol=1e-12)
 
 
 @pytest.mark.parametrize(
