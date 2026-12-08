@@ -451,6 +451,68 @@ def test_summary_after_remove_data():
     assert isinstance(res.summary(), Summary)
 
 
+@pytest.mark.parametrize("which", ["precision", "linear-precision", "var"])
+def test_predict_new_exog_constant_precision(which):
+    # The precision of the default model is a constant: predictions for new
+    # rows of exog do not need an exog_precision
+    res = BetaModel.from_formula("I(food/income) ~ income + persons", income).fit()
+    params = np.asarray(res.params)
+    new = pd.DataFrame({"income": [30.0, 50, 70, 90, 110], "persons": [1, 2, 3, 4, 6]})
+    exog_new = np.column_stack([np.ones(5), new["income"], new["persons"]])
+    mu = 1 / (1 + np.exp(-exog_new @ params[:3]))
+    phi = np.exp(params[3])
+    if which == "precision":
+        expected = np.full(5, phi)
+    elif which == "linear-precision":
+        expected = np.full(5, params[3])
+    else:
+        expected = mu * (1 - mu) / (1 + phi)
+
+    assert_allclose(res.predict(new, which=which), expected, rtol=1e-12)
+    assert_allclose(res.model.predict(params, exog_new, which=which), expected, rtol=1e-12)
+    # a single row as a 1-dim exog gives a scalar, as the mean does
+    pred0 = res.model.predict(params, exog_new[0], which=which)
+    assert np.ndim(pred0) == 0
+    assert_allclose(pred0, expected[0], rtol=1e-12)
+    pred = res.get_prediction(new, which=which)
+    assert_allclose(pred.predicted, expected, rtol=1e-12)
+    # without exog, one prediction for each row of the model
+    assert_equal(np.shape(res.model.predict(params, which=which)), (38,))
+
+    alpha, beta = res.get_distribution_params(exog=new)
+    assert_allclose(alpha, mu * phi, rtol=1e-12)
+    assert_allclose(beta, (1 - mu) * phi, rtol=1e-12)
+    mean, var = res.get_distribution(exog=new).stats()
+    assert_allclose(mean, mu, rtol=1e-12)
+    assert_allclose(var, mu * (1 - mu) / (1 + phi), rtol=1e-12)
+    mean, var = res.model.get_distribution(params, exog=exog_new).stats()
+    assert_allclose(mean, mu, rtol=1e-12)
+    assert_allclose(var, mu * (1 - mu) / (1 + phi), rtol=1e-12)
+
+
+@pytest.mark.parametrize("columns", [[2], [0, 2], "constant"])
+def test_predict_new_exog_precision_columns(columns):
+    # A constant column other than ones is used for the rows of exog. If the
+    # precision varies, the model's exog_precision is used without an
+    # exog_precision, as before
+    endog = (income["food"] / income["income"]).to_numpy()
+    exog = np.column_stack([np.ones(len(endog)), income["income"], income["persons"]])
+    if columns == "constant":
+        exog_prec = np.full((len(endog), 1), 2.0)
+    else:
+        exog_prec = exog[:, columns]
+    mod = BetaModel(endog, exog, exog_precision=exog_prec)
+    k_prec = exog_prec.shape[1]
+    params = np.array([-0.6, -0.01, 0.1, 0.5, 0.05])[: 3 + k_prec]
+    expected = np.exp(exog_prec @ params[3:])
+    assert_allclose(mod.predict(params, which="precision"), expected, rtol=1e-12)
+    pred = mod.predict(params, exog[:5], which="precision")
+    if columns == "constant":
+        assert_allclose(pred, expected[:5], rtol=1e-12)
+    else:
+        assert_allclose(pred, expected, rtol=1e-12)
+
+
 def test_hessian_factor_reassembles_hessian():
     # hessian() calls score_hessian_factor() directly rather than going
     # through hessian_factor(), so the latter is only exercised by
