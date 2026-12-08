@@ -28,6 +28,8 @@ Known issues:
 * check taking parts out of the loop, e.g., factorial(endog) could be
   precalculated
 """
+import warnings
+
 import numpy as np
 from scipy import stats
 from scipy.special import factorial
@@ -37,10 +39,58 @@ from statsmodels.tools.validation import array_like
 
 
 def maxabs(arr1, arr2):
+    """
+    Maximum absolute difference
+
+    .. deprecated:: 0.16.0
+
+       maxabs is deprecated and will be removed after statsmodels 0.18 is
+       released. Use :func:`statsmodels.tools.eval_measures.maxabs`.
+
+    Parameters
+    ----------
+    arr1, arr2 : ndarray
+        The arrays to compare.
+
+    Returns
+    -------
+    float
+        The maximum of ``abs(arr1 - arr2)``.
+    """
+    warnings.warn(
+        "maxabs is deprecated and will be removed after statsmodels 0.18 is "
+        "released. Use statsmodels.tools.eval_measures.maxabs instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
     return np.max(np.abs(arr1 - arr2))
 
 
 def maxabsrel(arr1, arr2):
+    """
+    Maximum absolute relative difference
+
+    .. deprecated:: 0.16.0
+
+       maxabsrel is deprecated and will be removed after statsmodels 0.18
+       is released. Use ``np.max(np.abs(arr2 / arr1 - 1))``.
+
+    Parameters
+    ----------
+    arr1, arr2 : ndarray
+        The arrays to compare, relative to `arr1`.
+
+    Returns
+    -------
+    float
+        The maximum of ``abs(arr2 / arr1 - 1)``.
+    """
+    warnings.warn(
+        "maxabsrel is deprecated and will be removed after statsmodels 0.18 "
+        "is released. Use np.max(np.abs(arr2 / arr1 - 1)) instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
     return np.max(np.abs(arr2 / arr1 - 1))
 
 

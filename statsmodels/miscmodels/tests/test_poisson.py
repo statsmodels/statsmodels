@@ -269,8 +269,10 @@ def test_maxabs_maxabsrel():
     arr1 = np.array([1.0, 2.0, 4.0])
     arr2 = np.array([1.5, 1.2, 5.0])
     # absolute differences 0.5, 0.8, 1.0; relative 0.5, 0.4, 0.25
-    assert_allclose(maxabs(arr1, arr2), 1.0, rtol=1e-15)
-    assert_allclose(maxabsrel(arr1, arr2), 0.5, rtol=1e-15)
+    with pytest.warns(FutureWarning, match="maxabs is deprecated"):
+        assert_allclose(maxabs(arr1, arr2), 1.0, rtol=1e-15)
+    with pytest.warns(FutureWarning, match="maxabsrel is deprecated"):
+        assert_allclose(maxabsrel(arr1, arr2), 0.5, rtol=1e-15)
 
 
 # DEC = DEC - 1
