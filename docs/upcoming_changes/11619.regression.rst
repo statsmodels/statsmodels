@@ -1,0 +1,4 @@
+- :class:`~statsmodels.regression.linear_model.GLS` created with
+  ``from_formula`` and a 2-d ``sigma`` drops the rows with missing values in
+  the formula variables, and the matching rows and columns of ``sigma``. It
+  raised a shape mismatch error. :pr:`11619`
