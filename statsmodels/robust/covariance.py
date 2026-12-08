@@ -1986,7 +1986,11 @@ class CovM:
             to det(scatter) = 1, 2-D with shape (k_vars, k_vars).
             If None, then scaled covariance matrix of data is used.
         start_scale : float, optional
-            Starting value of scale.
+            Starting value of scale. If None and `start_shape` is None, then
+            the scale of the sample covariance matrix, the square root of
+            the k-th root of its determinant, is used, so that the starting
+            covariance is the sample covariance matrix. If None and
+            `start_shape` is given, then 1 is used.
         maxiter : int, optional
             Maximum number of iterations.
         update_scale : bool, optional
@@ -2005,6 +2009,14 @@ class CovM:
         If start_scale is provided and update_scale is False, then this is
         an M-estimator with a predetermined scale as used in the second
         stage of an MM-estimator.
+
+        .. versionchanged:: 0.16.0
+
+           Without start values, the starting scale is the scale of the
+           sample covariance matrix. Before, it was 1, so that all starting
+           weights could be zero and the fit failed for data in large units,
+           and a `start_scale` given without `start_shape` was replaced by
+           the k-th root of the determinant of the sample covariance matrix.
         """
         k_vars = self.k_vars
         start_mean = array_like(
@@ -2038,8 +2050,9 @@ class CovM:
             shape_old = np.atleast_2d(np.cov(self.data.T))
             scale = _det_root(shape_old)
             shape_old /= scale
-            if start_scale is not None:
-                scale_old = scale
+            if start_scale is None:
+                # the sample covariance is shape_old * scale_old**2
+                scale_old = np.sqrt(scale)
 
         if update_scale is False:
             scale = start_scale
