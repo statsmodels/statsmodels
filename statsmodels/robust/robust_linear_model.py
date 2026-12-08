@@ -253,10 +253,11 @@ class RLM(base.LikelihoodModel):
         scale_est : {"mad"}, HuberScale or callable, optional
             Indicates the estimate to use for scaling the weights in the IRLS.
             The default is 'mad' (median absolute deviation).  Other options are
-            'HuberScale' for Huber's proposal 2. Huber's proposal 2 has
-            optional keyword arguments d, tol, and maxiter for specifying the
-            tuning constant, the convergence tolerance, and the maximum number
-            of iterations. Custom callables can accept either ``resid`` or
+            a statsmodels.robust.scale.HuberScale instance for Huber's
+            proposal 2. HuberScale has optional keyword arguments d, tol, and
+            maxiter for specifying the tuning constant, the convergence
+            tolerance, and the maximum number of iterations. Custom callables
+            can accept either ``resid`` or
             ``(model, resid)`` and must return the scale estimate. The ``model``
             object provides useful attributes like ``nobs`` and ``df_resid``
             that may be needed in scale estimation. Due to backward compatibility
@@ -456,9 +457,10 @@ class RLMResults(base.LikelihoodModelResults):
     df_resid : float
         See RLM.df_resid
     fit_history : dict
-        Contains information about the iterations. Its keys are `deviance`,
-        `params`, `iteration` and the convergence criteria specified in
-        `RLM.fit`, if different from `deviance` or `params`.
+        Contains information about the iterations. Its keys are `params`,
+        `scale`, `iteration` and, for the convergence criteria "dev",
+        "sresid" and "weights" of `RLM.fit`, `deviance`, `sresid` or
+        `weights`.
     fit_options : dict
         Contains the options given to fit.
     fittedvalues : ndarray
@@ -480,8 +482,9 @@ class RLMResults(base.LikelihoodModelResults):
         The type of scale is determined in the arguments to the fit method in
         RLM.  The reported scale is taken from the residuals of the weighted
         least squares in the last IRLS iteration if update_scale is True.  If
-        update_scale is False, then it is the scale given by the first OLS
-        fit before the IRLS iterations.
+        update_scale is False, then it is `start_scale` if given, and
+        otherwise the scale given by the first OLS fit before the IRLS
+        iterations.
     sresid : ndarray
         The scaled residuals.
     tvalues : ndarray
@@ -602,7 +605,7 @@ class RLMResults(base.LikelihoodModelResults):
         ----------
         yname : str, optional
             Name of the dependent variable (optional)
-        xname : list[str], optional
+        xname : list of str, optional
             Names for the exogenous variables. Default is `var_##` where
             `##` is the 0-based index of the regressor. Must match the
             number of parameters in the model
@@ -677,7 +680,7 @@ class RLMResults(base.LikelihoodModelResults):
 
         Parameters
         ----------
-        xname : list[str], optional
+        xname : list of str, optional
             Names for the exogenous variables. Default is `var_##` where
             `##` is the 0-based index of the regressor. Must match the
             number of parameters in the model
@@ -693,7 +696,7 @@ class RLMResults(base.LikelihoodModelResults):
 
         Returns
         -------
-        smry : Summary instance
+        statsmodels.iolib.summary2.Summary
             This holds the summary tables and text, which can be printed or
             converted to various output formats.
 

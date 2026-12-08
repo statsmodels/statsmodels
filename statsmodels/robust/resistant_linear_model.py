@@ -49,10 +49,13 @@ class RLMDetS(Model):
         Independent, exogenous regressor variables.
     norm : statsmodels.robust.norms.RobustNorm, optional
         Redescending robust norm used for S-estimation.
-        Default is TukeyBiweight.
-    breakdown_point : float in (0, 0.5), optional
-        Breakdown point of the S-estimator.
-    col_indices : array_like[int], optional
+        Default is TukeyBiweight. The norm is retuned to the breakdown
+        point with its ``get_tuning`` method, which currently only
+        TukeyBiweight has.
+    breakdown_point : float, optional
+        Breakdown point of the S-estimator, one of 0.05, 0.1, ..., 0.5.
+        Default is 0.5.
+    col_indices : sequence of int, optional
         Index of columns of exog to use in the mahalanobis distance
         computation for the starting sets of the S-estimator.
         If None (default), all exog columns except the first (constant)
@@ -158,7 +161,7 @@ class RLMDetS(Model):
             Maximum number of iterations used when fitting each starting
             value while searching for the best starting value. Default
             is 5.
-        start_params_extra : list[ndarray] or None, optional
+        start_params_extra : list of array_like, optional
             Additional starting parameter arrays to consider together
             with the starting sets generated internally. Default is
             None, which means no extra starting values are used.
@@ -206,12 +209,16 @@ class RLMDetSMM(RLMDetS):
         Independent, exogenous regressor variables.
     norm : statsmodels.robust.norms.RobustNorm, optional
         Redescending robust norm used for S- and MM-estimation.
-        Default is TukeyBiweight.
-    efficiency : float in (0, 1), optional
-        Asymptotic efficiency of the MM-estimator (used in second stage).
-    breakdown_point : float in (0, 0.5), optional
-        Breakdown point of the preliminary S-estimator.
-    col_indices : array_like[int], optional
+        Default is TukeyBiweight. The norm is retuned to the breakdown
+        point and to the efficiency with its ``get_tuning`` method, which
+        currently only TukeyBiweight has.
+    efficiency : float, optional
+        Asymptotic efficiency of the MM-estimator (used in second stage),
+        one of 0.65, 0.7, ..., 0.95, 0.97, 0.98 and 0.99. Default is 0.95.
+    breakdown_point : float, optional
+        Breakdown point of the preliminary S-estimator, one of 0.05,
+        0.1, ..., 0.5. Default is 0.5.
+    col_indices : sequence of int, optional
         Index of columns of exog to use in the mahalanobis distance computation
         for the starting sets of the S-estimator.
         If None (default), all exog columns except the first (constant)
@@ -247,7 +254,7 @@ class RLMDetSMM(RLMDetS):
 
         Parameters
         ----------
-        h : int or None, optional
+        h : int, optional
             The size of the initial sets for the S-estimator. If None
             (default), ``max(nobs // 2 + 1, k_params + 1)`` is used, the
             same rule as :meth:`CovDetS.fit`'s ``h_start`` default.
@@ -274,12 +281,12 @@ class RLMDetSMM(RLMDetS):
         -----
         maxiter and other optimization parameters are still missing (todo).
 
-        If scale_binding is false, then the estimator is a standard
+        If scale_binding is true, then the estimator is a standard
         MM-estimator with fixed scale in the second stage M-estimation.
-        If scale_binding is true, then the estimator will try to find an
+        If scale_binding is false, then the estimator will try to find an
         estimate with lower M-scale using the same scale-norm rho as in the
-        first stage S-estimator. If the estimated scale, is not smaller than
-        then the scale estimated in the first stage S-estimator, then the
+        first stage S-estimator. If the estimated scale is not smaller than
+        the scale estimated in the first stage S-estimator, then the
         fixed scale MM-estimator is returned.
         """
         norm_m = self.norm_mean

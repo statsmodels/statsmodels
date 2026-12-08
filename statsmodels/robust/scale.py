@@ -434,7 +434,7 @@ class HuberScale:
     d : float, optional
         d is the tuning constant for Huber's scale.  Default is 2.5
     tol : float, optional
-        The convergence tolerance
+        The convergence tolerance.  Default is 1e-08.
     maxiter : int, optional
         The maximum number of iterations.  The default is 30.
 
@@ -447,7 +447,7 @@ class HuberScale:
     -----
     Huber's scale is the iterative solution to
 
-    scale_(i+1)**2 = 1/(n*h)*sum(chi(r/sigma_i)*sigma_i**2
+    scale_(i+1)**2 = 1/(n*h)*sum(chi(r/scale_i))*scale_i**2
 
     where the Huber function is
 
@@ -455,7 +455,10 @@ class HuberScale:
     chi(x) = (d**2)/2       for \|x\| >= d
 
     and the Huber constant h = (n-p)/n*(d**2 + (1-d**2)*
-    scipy.stats.norm.cdf(d) - .5 - d*sqrt(2*pi)*exp(-0.5*d**2)
+    scipy.stats.norm.cdf(d) - .5 - d/sqrt(2*pi)*exp(-0.5*d**2))
+
+    The iteration starts at the normalized median absolute deviation of the
+    residuals, :func:`mad`.
     """
 
     def __init__(self, d=2.5, tol=1e-08, maxiter=30):
@@ -473,8 +476,8 @@ class HuberScale:
             The number of residual degrees of freedom in the model.
         nobs : float
             The number of observations.
-        resid : ndarray
-            The residuals from which the scale is estimated.
+        resid : array_like
+            The residuals from which the scale is estimated, 1-D.
 
         Returns
         -------
@@ -552,9 +555,10 @@ class MScale:
         ----------
         data : array_like
             Data, currently assumed to be 1-dimensional.
-        start_scale : str or float, optional
+        start_scale : {"mad"} or float, optional
             Starting value of scale or method to compute the starting value.
-            Default is using 'mad', no other string options are available.
+            Default is "mad", the median absolute deviation around zero; no
+            other string options are available.
         maxiter : int, optional
             Maximum number of iterations.
         rtol : float, optional
@@ -591,11 +595,12 @@ class ScaleTrimmedResult(NamedTuple):
 
     Parameters
     ----------
-    scale : ndarray
+    scale : float or ndarray
         Estimated scale based on the symmetrically trimmed sample.
-    center : ndarray
+    center : float or ndarray
         Center used to compute the scale, either estimated from the data
-        or the user-provided value.
+        or the user-provided value. An estimated center of data with more
+        than one dimension keeps `axis` as a dimension of length 1.
     center_type : str
         How `center` was obtained, one of ``"median"``, ``"mean"``,
         ``"tmean"`` or ``"user"``.
@@ -634,26 +639,27 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
     data : array_like
         dataset, by default (axis=0) observations are assumed to be in rows
         and variables in columns.
-    alpha : float in interval (0, 1)
-        Trimming fraction in each tail. The floor(nobs * alpha) smallest
-        observations are trimmed, and the same number of the largest
-        observations are trimmed. scale estimate is base on a fraction
-        (1 - 2 * alpha) of observations.
+    alpha : float
+        Trimming fraction in each tail, in the interval [0, 0.5). The
+        floor(nobs * alpha) smallest observations are trimmed, and the same
+        number of the largest observations are trimmed. The scale estimate is
+        based on a fraction (1 - 2 * alpha) of observations.
     center : {"median", "med", "mean", "tmean"} or array_like, optional
         `center` defines how the trimmed sample is centered. 'median' (or
         the alias 'med') and 'mean' are calculated on the full sample.
         `tmean` is the trimmed mean, calculated with the trimmed sample.
         If `center` is array_like then it needs to be scalar or correspond
         to the shape of the data reduced by axis. Default is 'median'.
-    axis : int, optional
-        Axis along which scale is estimated. The default is 0.
-    distr : None, "raw" or distribution instance, optional
-        Default if distr is None is the normal distribution `scipy.stats.norm`.
-        This is the reference distribution to normalize the scale.
+    axis : int or None, optional
+        Axis along which scale is estimated. The default is 0. If None,
+        the scale of the flattened data is estimated.
+    distr : {"raw"} or scipy.stats distribution, optional
+        The reference distribution to normalize the scale. The default is
+        the normal distribution `scipy.stats.norm`.
         Note: This cannot be a frozen instance, since it does not have an
         `expect` method.
         If distr is 'raw', then the scale is not normalized.
-    distargs : tuple or None, optional
+    distargs : tuple, optional
         Arguments for the distribution.
 
     Returns
@@ -811,9 +817,9 @@ def scale_tau(
 
     Parameters
     ----------
-    data : array_like, 1-D or 2-D
-        If data is 2d, then the location and scale estimates
-        are calculated for each column
+    data : array_like
+        1-D or 2-D data. If data is 2-D, then the location and scale
+        estimates are calculated for each column.
     cm : float, optional
         constant used in call to weight_mean
     cs : float, optional
