@@ -672,8 +672,9 @@ class MultivariateLS(_MultivariateOLS):
 
         res._fittedmod = _fittedmod
         res.cov_resid = sscpr / df_resid
-        res._use_endog_names = bool(use_endog_names)
-        if use_endog_names is None and list(self.endog_names) != list(
+        if use_endog_names:
+            res._use_endog_names = True
+        elif use_endog_names is None and list(self.endog_names) != list(
             range(self.k_endog)
         ):
             if isinstance(self.data, PandasData):
