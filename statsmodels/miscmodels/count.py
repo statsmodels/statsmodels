@@ -143,10 +143,12 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
         if offset is not None:
             if offset.ndim == 1:
                 offset = offset[:, None]  # need column
-            self.offset = offset.ravel()
-        else:
-            self.offset = 0.
+            # passed to the data handling so that rows with missing values
+            # are also dropped from the offset
+            kwds["offset"] = offset.ravel()
         super().__init__(endog, exog, missing=missing, **kwds)
+        if offset is None:
+            self.offset = 0.
 
 # this was added temporarily for bug-hunting, but should not be needed
 #    def loglike(self, params):
@@ -212,15 +214,17 @@ class PoissonZiGMLE(GenericLikelihoodModel):
     """
 
     def __init__(self, endog, exog=None, offset=None, missing="none", **kwds):
+        offset = array_like(offset, "offset", optional=True, ndim=1)
+        if offset is not None:
+            # passed to the data handling so that rows with missing values
+            # are also dropped from the offset
+            kwds["offset"] = offset
         # let them be none in case user wants to use inheritance
         self.k_extra = 1
         super().__init__(
             endog, exog, missing=missing, extra_params_names=["zi"], **kwds
         )
-        offset = array_like(offset, "offset", optional=True, ndim=1)
-        if offset is not None:
-            self.offset = offset
-        else:
+        if offset is None:
             self.offset = 0.
 
         # TODO: it's not standard pattern to use default exog
