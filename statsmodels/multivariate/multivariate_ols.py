@@ -4,18 +4,22 @@ author: Yichuan Liu
 """
 from statsmodels.compat.pandas import Substitution
 
+import warnings
+
 import numpy as np
 from numpy.linalg import eigvals, inv, matrix_rank, pinv, solve, svd
 import pandas as pd
 from scipy import stats
 
+from statsmodels.base.covtype import _stacklevel_outside_statsmodels
+from statsmodels.base.data import PandasData
 from statsmodels.base.model import LikelihoodModelResults, Model
 import statsmodels.base.wrapper as wrap
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib import summary2
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import bool_like, string_like
 
 __docformat__ = "restructuredtext en"
 
@@ -608,7 +612,7 @@ class MultivariateLS(_MultivariateOLS):
         # before `fit` has been called.
         self.df_resid = None
 
-    def fit(self, method="svd", use_t=True):
+    def fit(self, method="svd", use_t=True, use_endog_names=None):
         """
         Fit the model by least squares
 
@@ -623,12 +627,34 @@ class MultivariateLS(_MultivariateOLS):
             the tests of ``t_test`` and ``wald_test``) uses the t and F
             distributions with df_resid degrees of freedom. If False, it uses
             the normal and chi-square distributions.
+        use_endog_names : bool, optional
+            If True, the columns of ``params``, ``bse``, ``tvalues`` and
+            ``pvalues``, and of a DataFrame returned by ``predict``, are the
+            endog names, ``model.endog_names``. If False, they are 0, 1, ...,
+            k_endog - 1. If None, uses False and warns once that the default
+            will change to True after statsmodels 0.18 is released, unless
+            the endog names are 0, 1, ..., k_endog - 1. ``fit`` warns if the
+            data are pandas objects, and otherwise the first ``predict`` that
+            returns a DataFrame warns. With pandas data, ``resid``,
+            ``fittedvalues``, ``conf_int`` and ``cov_params`` use the endog
+            names in all cases.
+
+            .. versionadded:: 0.16.0
+
+            .. deprecated:: 0.16.0
+
+               The default, False, is deprecated and will change to True.
+               Pass True to use the future default now, or False to keep the
+               current columns and silence the warning.
 
         Returns
         -------
         MultivariateLSResults
             The results instance.
         """
+        use_endog_names = bool_like(
+            use_endog_names, "use_endog_names", optional=True, strict=True
+        )
         _fittedmod = _multivariate_ols_fit(
             self.endog, self.exog, method=method)
 
@@ -646,6 +672,16 @@ class MultivariateLS(_MultivariateOLS):
 
         res._fittedmod = _fittedmod
         res.cov_resid = sscpr / df_resid
+        res._use_endog_names = bool(use_endog_names)
+        if use_endog_names is None and list(self.endog_names) != list(
+            range(self.k_endog)
+        ):
+            if isinstance(self.data, PandasData):
+                # params, bse, tvalues and pvalues are DataFrames
+                _warn_endog_names_default()
+            else:
+                # only a DataFrame returned by predict has these columns
+                res._warn_endog_names_on_predict = True
         return MultivariateLSResultsWrapper(res)
 
     def predict(self, params, exog=None):
@@ -711,7 +747,25 @@ class MultivariateLSResults(LikelihoodModelResults):
         The estimation method, "Least Squares".
     nobs : int
         The number of observations.
+
+    Notes
+    -----
+    With pandas data, params, bse, tvalues and pvalues are DataFrames with
+    the exog names as index. Their columns, one for each endog, are the endog
+    names if the model was fit with ``use_endog_names=True``, and 0, 1, ...,
+    k_endog - 1 otherwise. A DataFrame returned by predict has the same
+    columns.
+
+    .. versionchanged:: 0.16.0
+
+       The columns can be the endog names, see ``use_endog_names`` of
+       ``MultivariateLS.fit``. Their default will change from 0, 1, ...,
+       k_endog - 1 to the endog names after statsmodels 0.18 is released.
     """
+
+    # Set by MultivariateLS.fit
+    _use_endog_names = False
+    _warn_endog_names_on_predict = False
 
     def __init__(self, model, params, normalized_cov_params=None, scale=1.,
                  **kwargs):
@@ -851,6 +905,51 @@ class MultivariateLSResults(LikelihoodModelResults):
         """
         confint = super().conf_int(alpha=alpha)
         return confint.transpose(2, 0, 1)
+
+    def predict(self, exog=None, transform=True, *args, **kwargs):
+        """
+        Predict the endog variables
+
+        Parameters
+        ----------
+        exog : array_like, optional
+            The exog for the predictions, with the k_exog columns of the
+            model, or the data that the formula is applied to if the model
+            was created with ``from_formula``. The default is the exog of the
+            model.
+        transform : bool, optional
+            If True (default) and the model was created with
+            ``from_formula``, the formula is applied to exog. If False, exog
+            is used as it is.
+        *args
+            Additional arguments passed to the predict method of the model.
+        **kwargs
+            Additional keyword arguments passed to the predict method of the
+            model.
+
+        Returns
+        -------
+        ndarray or DataFrame
+            The predictions, with shape (nobs, k_endog). A DataFrame if exog
+            is a pandas object or the formula is applied to it, with the row
+            labels of exog. Its columns are the endog names if the model was
+            fit with ``use_endog_names=True``, and 0, 1, ..., k_endog - 1
+            otherwise.
+
+            .. versionchanged:: 0.16.0
+
+               The columns can be the endog names, see ``use_endog_names``
+               of ``MultivariateLS.fit``.
+        """
+        pred = super().predict(exog, transform, *args, **kwargs)
+        if isinstance(pred, pd.DataFrame):
+            if self._use_endog_names:
+                pred.columns = self.model.endog_names
+            elif self._warn_endog_names_on_predict:
+                # warn once, at the first DataFrame prediction
+                self._warn_endog_names_on_predict = False
+                _warn_endog_names_default()
+        return pred
 
     # copied from discrete
     def _get_endog_name(self, yname, yname_list):
@@ -1064,6 +1163,24 @@ class MultivariateTestResults:
         return summ
 
 
+def _warn_endog_names_default():
+    warnings.warn(
+        "The default use_endog_names=False of MultivariateLS.fit will change "
+        "to True after statsmodels 0.18 is released: the columns of params, "
+        "bse, tvalues, pvalues and of DataFrames returned by predict will be "
+        "the endog names, model.endog_names, instead of 0, 1, ..., "
+        "k_endog - 1. Pass use_endog_names=True to use the future default "
+        "now, or use_endog_names=False to keep the current columns and "
+        "silence this warning.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+
+
+# Results with one column for each endog, labelled by use_endog_names
+_ENDOG_COLUMNS = ("params", "bse", "tvalues", "pvalues")
+
+
 class MultivariateLSResultsWrapper(RegressionResultsWrapper):
     # copied and adapted from Multinomial wrapper
     _attrs = {"resid": "rows"}
@@ -1072,6 +1189,14 @@ class MultivariateLSResultsWrapper(RegressionResultsWrapper):
     _methods = {"conf_int": "multivariate_confint"}
     _wrap_methods = wrap.union_dicts(RegressionResultsWrapper._wrap_methods,
                                      _methods)
+
+    def __getattribute__(self, attr):
+        value = super().__getattribute__(attr)
+        if attr in _ENDOG_COLUMNS and isinstance(value, pd.DataFrame):
+            results = object.__getattribute__(self, "_results")
+            if results._use_endog_names:
+                value = value.set_axis(results.model.endog_names, axis=1)
+        return value
 
 
 wrap.populate_wrapper(MultivariateLSResultsWrapper, MultivariateLSResults)

@@ -1,4 +1,5 @@
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import (
@@ -53,6 +54,12 @@ for i in range(2, 6):
     data.iloc[:, i] = np.log(data.iloc[:, i])
 
 models = [_MultivariateOLS, MultivariateLS]
+
+
+def fit_kwds(model):
+    # MultivariateLS warns about the default columns unless use_endog_names
+    # is given
+    return {"use_endog_names": True} if model is MultivariateLS else {}
 
 ENGINES = (["patsy"] if HAVE_PATSY else []) + (["formulaic"] if HAVE_FORMULAIC else [])
 
@@ -110,7 +117,7 @@ def compare_r_output_dogs_data(method, model):
     mod = model.from_formula(
         "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug * Depleted", data
     )
-    r = mod.fit(method=method)
+    r = mod.fit(method=method, **fit_kwds(model))
     r = r.mv_test()
     a = [
         [2.68607660e-02, 4, 6, 5.43435304e01, 7.59585610e-05],
@@ -154,7 +161,7 @@ def test_glm_dogs_example(model, engine):
 @pytest.mark.parametrize("model", models)
 def test_skip_intercept_test(model, engine):
     formula = "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug * Depleted"
-    res = model.from_formula(formula, data).fit()
+    res = model.from_formula(formula, data).fit(**fit_kwds(model))
     full = res.mv_test()
     skipped = res.mv_test(skip_intercept_test=True)
     assert list(full.results) == ["Intercept", "Drug", "Depleted", "Drug:Depleted"]
@@ -183,8 +190,8 @@ def test_pinv_exog_large_values(model):
     endog_names = ["locus_of_control", "self_concept", "motivation"]
     formula = " + ".join(endog_names) + " ~ read * write + science + prog"
     mod = model.from_formula(formula, data=data_mvreg)
-    mvt_pinv = mod.fit(method="pinv").mv_test()
-    mvt_svd = mod.fit(method="svd").mv_test()
+    mvt_pinv = mod.fit(method="pinv", **fit_kwds(model)).mv_test()
+    mvt_svd = mod.fit(method="svd", **fit_kwds(model)).mv_test()
     for key in ["Intercept", "read", "write", "read:write", "science", "prog"]:
         assert_allclose(
             mvt_pinv[key]["stat"].to_numpy(float),
@@ -192,7 +199,7 @@ def test_pinv_exog_large_values(model):
             rtol=1e-8,
         )
     if model is MultivariateLS:
-        params = mod.fit(method="pinv").params
+        params = mod.fit(method="pinv", use_endog_names=True).params
         for k in range(len(endog_names)):
             res_ols = OLS(mod.endog[:, k], mod.exog).fit(method="qr")
             assert_allclose(params.iloc[:, k], res_ols.params, rtol=1e-8)
@@ -210,7 +217,7 @@ def test_specify_L_M_by_string(model):
     mod = model.from_formula(
         "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug * Depleted", data
     )
-    r = mod.fit()
+    r = mod.fit(**fit_kwds(model))
     r1 = r.mv_test(hypotheses=[["Intercept", ["Intercept"], None]])
     a = [
         [2.68607660e-02, 4, 6, 5.43435304e01, 7.59585610e-05],
@@ -245,7 +252,7 @@ def test_from_formula_vs_no_formula(model):
     mod = model.from_formula(
         "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug * Depleted", data
     )
-    r = mod.fit(method="svd")
+    r = mod.fit(method="svd", **fit_kwds(model))
     r0 = r.mv_test()
     mgr = FormulaManager()
     endog, exog = mgr.get_matrices(
@@ -253,7 +260,7 @@ def test_from_formula_vs_no_formula(model):
     )
     L = np.array([[1, 0, 0, 0, 0, 0]])
     # DataFrame input
-    r = model(endog, exog).fit(method="svd")
+    r = model(endog, exog).fit(method="svd", **fit_kwds(model))
     r1 = r.mv_test(hypotheses=[["Intercept", L, None]])
     assert_array_almost_equal(
         r1["Intercept"]["stat"].values, r0["Intercept"]["stat"].values, decimal=6
@@ -272,7 +279,7 @@ def test_from_formula_vs_no_formula(model):
     )
     r1 = r.mv_test(hypotheses=[["Drug", L, None]])
     # DataFrame input
-    r = model(endog, exog).fit(method="svd")
+    r = model(endog, exog).fit(method="svd", **fit_kwds(model))
     r1 = r.mv_test(hypotheses=[["Drug", L, None]])
     assert_array_almost_equal(
         r1["Drug"]["stat"].values, r0["Drug"]["stat"].values, decimal=6
@@ -309,7 +316,7 @@ def test_L_M_matrices_1D_array(model):
     mod = model.from_formula(
         "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug * Depleted", data
     )
-    r = mod.fit(method="svd")
+    r = mod.fit(method="svd", **fit_kwds(model))
     L = np.array([1, 0, 0, 0, 0, 0])
     with pytest.raises(ValueError):
         r.mv_test(hypotheses=[["Drug", L, None]])
@@ -328,7 +335,7 @@ def test_mvls_mv_test_default_hypotheses_no_formula(pandas):
     )
     if not pandas:
         endog, exog = endog.to_numpy(), exog.to_numpy()
-    res = MultivariateLS(endog, exog).fit()
+    res = MultivariateLS(endog, exog).fit(use_endog_names=True)
     mvt = res.mv_test()
     mvt_ols = _MultivariateOLS(endog, exog).fit().mv_test()
     nobs, k_exog = exog.shape
@@ -358,7 +365,7 @@ def test_exog_1D_array(model):
     mod = model.from_formula(
         "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ 0 + Depleted", data
     )
-    r = mod.fit(method="svd")
+    r = mod.fit(method="svd", **fit_kwds(model))
     r0 = r.mv_test()
     a = [
         [0.0019, 8.0000, 20.0000, 55.0013, 0.0000],
@@ -395,7 +402,7 @@ def test_affine_hypothesis(model):
     mod = model.from_formula(
         "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug * Depleted", data
     )
-    r = mod.fit(method="svd")
+    r = mod.fit(method="svd", **fit_kwds(model))
     L = np.array([[0, 1.2, 1.1, 1.3, 1.5, 1.4], [0, 3.2, 2.1, 3.3, 5.5, 4.4]])
     M = None
     C = np.array([[1, 2, 3, 4], [5, 6, 7, 8]])
@@ -415,7 +422,7 @@ def test_one_row_hypothesis_transform_constant(model):
     # L * B * M = C with one row in L has an exact Hotelling T^2 test
     formula = "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug + Depleted"
     mod = model.from_formula(formula, data)
-    res = mod.fit()
+    res = mod.fit(**fit_kwds(model))
     L = np.array([[0.0, 1.0, -1.0, 0.0]])
     M = np.array([[1.0, 0, 0], [-1, 1, 0], [0, -1, 1], [0, 0, -1]])
     C = np.array([[0.1, -0.2, 0.3]])
@@ -441,7 +448,7 @@ def test_one_row_hypothesis_transform_constant(model):
 def test_mv_test_summary_tables(show_contrast_L, show_transform_M, show_constant_C):
     res = MultivariateLS.from_formula(
         "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug", data
-    ).fit()
+    ).fit(use_endog_names=True)
     L = np.array([[0.0, 1.0, -1.0]])
     M = np.array([[1.0, 0], [-1, 1], [0, -1], [0, 0]])
     C = np.array([[0.1, -0.2]])
@@ -502,7 +509,7 @@ def test_mv_test_summary_tables(show_contrast_L, show_transform_M, show_constant
 def test_invalid_hypothesis_raises(model, hypothesis, match):
     res = model.from_formula(
         "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug", data
-    ).fit()
+    ).fit(**fit_kwds(model))
     with pytest.raises(ValueError, match=match):
         res.mv_test(hypotheses=[hypothesis])
 
@@ -524,7 +531,7 @@ def test_df_model(rhs, k_exog, k_constant, pandas):
     endog, exog = mod.data.orig_endog, mod.data.orig_exog
     if not pandas:
         endog, exog = mod.endog, mod.exog
-    res = MultivariateLS(endog, exog).fit()
+    res = MultivariateLS(endog, exog).fit(use_endog_names=True)
     assert res.model.k_constant == k_constant
     # the sum of the df_model of the OLS regressions of the three equations
     expected = sum(OLS(mod.endog[:, k], mod.exog).fit().df_model for k in range(3))
@@ -618,14 +625,111 @@ class TestMultivariateLS(CheckMVConsistent):
             "read + write + science + prog"
         )
         mod = MultivariateLS.from_formula(formula2, data=data_mvreg)
-        cls.res = mod.fit()
+        cls.res = mod.fit(use_endog_names=True)
         # ttn = cls.res.mv_test()
+
+
+ENDOG_MVREG = ["locus_of_control", "self_concept", "motivation"]
+FORMULA_MVREG = " + ".join(ENDOG_MVREG) + " ~ read + write + prog"
+ENDOG_COLUMN_RESULTS = ("params", "bse", "tvalues", "pvalues")
+
+
+def test_use_endog_names_default_warns_once():
+    # With pandas data, fit warns once; the results do not warn when read
+    mod = MultivariateLS.from_formula(FORMULA_MVREG, data=data_mvreg)
+    with pytest.warns(FutureWarning, match="use_endog_names=False") as record:
+        res = mod.fit()
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        frames = [getattr(res, attr) for attr in ENDOG_COLUMN_RESULTS]
+        frames.append(res.predict(data_mvreg.iloc[3:8]))
+    for frame in frames:
+        assert list(frame.columns) == [0, 1, 2]
+
+
+@pytest.mark.parametrize("named", [True, False])
+@pytest.mark.parametrize("use_endog_names", [True, False])
+def test_use_endog_names(use_endog_names, named):
+    # A DataFrame endog has its own names, an ndarray endog next to a
+    # DataFrame exog has the names y1, y2, y3
+    mod = MultivariateLS.from_formula(FORMULA_MVREG, data=data_mvreg)
+    endog = mod.data.orig_endog if named else mod.endog
+    names = ENDOG_MVREG if named else ["y1", "y2", "y3"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = MultivariateLS(endog, mod.data.orig_exog).fit(
+            use_endog_names=use_endog_names
+        )
+        frames = {attr: getattr(res, attr) for attr in ENDOG_COLUMN_RESULTS}
+        pred = res.predict(mod.data.orig_exog.iloc[3:8])
+    columns = names if use_endog_names else [0, 1, 2]
+    for k in range(3):
+        res_ols = OLS(mod.endog[:, k], mod.exog).fit()
+        for attr, frame in frames.items():
+            assert list(frame.columns) == columns
+            assert list(frame.index) == mod.exog_names
+            assert_allclose(frame.iloc[:, k], getattr(res_ols, attr), rtol=1e-10)
+        assert_allclose(pred.iloc[:, k], res_ols.fittedvalues[3:8], rtol=1e-10)
+    assert list(pred.columns) == columns
+    assert list(pred.index) == list(data_mvreg.index[3:8])
+    # resid and fittedvalues use the endog names in all cases
+    assert list(res.resid.columns) == names
+    assert list(res.fittedvalues.columns) == names
+
+
+@pytest.mark.parametrize("use_endog_names", [None, True, False])
+def test_use_endog_names_ndarray(use_endog_names):
+    # With ndarray data, params are ndarrays: fit does not warn, and only a
+    # DataFrame returned by predict has the columns 0, 1, 2 or y1, y2, y3
+    mod = MultivariateLS.from_formula(FORMULA_MVREG, data=data_mvreg)
+    exog_new = pd.DataFrame(mod.exog[3:8], index=data_mvreg.index[3:8])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = MultivariateLS(mod.endog, mod.exog).fit(use_endog_names=use_endog_names)
+    assert isinstance(res.params, np.ndarray)
+    if use_endog_names is None:
+        # the first DataFrame prediction warns, once
+        with pytest.warns(FutureWarning, match="use_endog_names=False") as record:
+            res.predict(exog_new)
+        assert len(record) == 1
+        assert record[0].filename == __file__
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        pred = res.predict(exog_new)
+        assert isinstance(res.predict(mod.exog[3:8]), np.ndarray)
+    assert list(pred.columns) == (["y1", "y2", "y3"] if use_endog_names else [0, 1, 2])
+    assert_allclose(pred.to_numpy(), mod.exog[3:8] @ res.params, rtol=1e-13)
+
+
+def test_use_endog_names_integer_names():
+    # The endog names are 0, 1, 2: the columns do not change, nothing warns
+    mod = MultivariateLS.from_formula(FORMULA_MVREG, data=data_mvreg)
+    endog = pd.DataFrame(mod.endog, index=data_mvreg.index)
+    exog = mod.data.orig_exog
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = MultivariateLS(endog, exog).fit()
+        frames = [getattr(res, attr) for attr in ENDOG_COLUMN_RESULTS]
+        frames.append(res.predict(exog.iloc[3:8]))
+    for frame in frames:
+        assert list(frame.columns) == [0, 1, 2]
+
+
+@pytest.mark.parametrize("value", [1, "True"])
+def test_use_endog_names_invalid(value):
+    mod = MultivariateLS.from_formula(FORMULA_MVREG, data=data_mvreg)
+    with pytest.raises(TypeError, match="use_endog_names"):
+        mod.fit(use_endog_names=value)
 
 
 @pytest.mark.parametrize("use_t", [True, False])
 def test_use_t(use_t):
     formula = "locus_of_control + self_concept + motivation ~ read + write + prog"
-    res = MultivariateLS.from_formula(formula, data=data_mvreg).fit(use_t=use_t)
+    res = MultivariateLS.from_formula(formula, data=data_mvreg).fit(
+        use_t=use_t, use_endog_names=True
+    )
     assert res.use_t is use_t
     tvalues = res.tvalues.to_numpy()
     assert_allclose(tvalues, res.params.to_numpy() / res.bse.to_numpy(), rtol=1e-13)
@@ -647,7 +751,7 @@ def test_multivariate_ls_results_summary():
         "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug * Depleted",
         data,
     )
-    res = mod.fit(method="svd")
+    res = mod.fit(method="svd", use_endog_names=True)
     smry = res.summary()
     text = str(smry)
 
