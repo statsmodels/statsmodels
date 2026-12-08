@@ -330,6 +330,53 @@ class TestParzeneHsheather(CheckModelResultsMixin):
 #        cls.res1, cls.res2 = setup_fun('tri', 'hsheather')
 
 
+# R 4.6.2, quantreg 6.1:
+# for (q in c(0.1, 0.25, 0.5)) for (n in c(50, 235)) print(bandwidth.rq(q, n, hs=FALSE))
+R_BOFINGER = {
+    (0.1, 50): 0.0858018691231299,
+    (0.1, 235): 0.0629618060370381,
+    (0.25, 50): 0.190609359326955,
+    (0.25, 235): 0.13987002420152,
+    (0.5, 50): 0.296194203083378,
+    (0.5, 235): 0.217348667976785,
+}
+
+
+@pytest.mark.parametrize("q, n", list(R_BOFINGER))
+def test_bofinger_matches_r(q, n):
+    # The Stata results above are all at the median, where the density was
+    # evaluated at the right point by chance (2 * z_0.5 = z_0.5 = 0)
+    from statsmodels.regression.quantile_regression import bofinger
+
+    assert_allclose(bofinger(n, q), R_BOFINGER[(q, n)], rtol=1e-12)
+    # The bandwidth is symmetric in q around the median
+    assert_allclose(bofinger(n, 1 - q), R_BOFINGER[(q, n)], rtol=1e-12)
+    assert_allclose(
+        bofinger(n, np.array([q, 0.5])),
+        [R_BOFINGER[(q, n)], R_BOFINGER[(0.5, n)]],
+        rtol=1e-12,
+    )
+
+
+def test_bofinger_bandwidth_in_fit():
+    # Both fits share the parameters and the scale factor of the bandwidth,
+    # min(std(endog), iqr(resid) / 1.34), so the ratio of their bandwidths
+    # depends only on the bandwidths on the probability scale, taken from R
+    # (bandwidth.rq(0.25, 235, hs=FALSE) and hs=TRUE)
+    data = sm.datasets.engel.load_pandas().data
+    y, X = FormulaManager().get_matrices("foodexp ~ income", data)
+    q = 0.25
+    res_bof = QuantReg(y, X).fit(q, bandwidth="bofinger")
+    res_hs = QuantReg(y, X).fit(q, bandwidth="hsheather")
+    h_bof, h_hs = 0.13987002420152, 0.109040112954657
+    norm = scipy.stats.norm
+    expected = (norm.ppf(q + h_bof) - norm.ppf(q - h_bof)) / (
+        norm.ppf(q + h_hs) - norm.ppf(q - h_hs)
+    )
+    assert_allclose(res_bof.params, res_hs.params, rtol=1e-12)
+    assert_allclose(res_bof.bandwidth / res_hs.bandwidth, expected, rtol=1e-10)
+
+
 def test_zero_resid():
     # smoke and regression tests
 

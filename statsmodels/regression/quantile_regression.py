@@ -364,7 +364,47 @@ def hall_sheather(n, q, alpha=0.05):
 
 
 def bofinger(n, q):
-    num = 9.0 / 2 * norm.pdf(2 * norm.ppf(q)) ** 4
+    r"""
+    Bofinger bandwidth for the sparsity estimate
+
+    Parameters
+    ----------
+    n : int
+        The number of observations.
+    q : float or array_like
+        The quantile, strictly between 0 and 1.
+
+    Returns
+    -------
+    float or ndarray
+        The bandwidth, on the probability scale. An ndarray if `q` is
+        array_like.
+
+    Notes
+    -----
+    The bandwidth is
+
+    .. math::
+
+       h = n^{-1/5}
+           \left(\frac{4.5 \phi(z_q)^4}{(2 z_q^2 + 1)^2}\right)^{1/5}
+
+    where :math:`z_q` is the :math:`q` quantile and :math:`\phi` the density
+    of the standard normal distribution. It is the same as
+    ``bandwidth.rq(q, n, hs=FALSE)`` in the R package quantreg.
+
+    .. versionchanged:: 0.16.0
+
+       The density is evaluated at :math:`z_q`. It was evaluated at
+       :math:`2 z_q`, which gave a too small bandwidth for every `q` other
+       than 0.5.
+
+    References
+    ----------
+    Bofinger, E. (1975). Estimation of a density function using order
+    statistics. Australian Journal of Statistics 17: 1-17.
+    """
+    num = 9.0 / 2 * norm.pdf(norm.ppf(q)) ** 4
     den = (2 * norm.ppf(q) ** 2 + 1) ** 2
     h = n ** (-1.0 / 5) * (num / den) ** (1.0 / 5)
     return h
