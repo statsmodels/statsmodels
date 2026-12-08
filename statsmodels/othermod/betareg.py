@@ -113,6 +113,9 @@ class BetaModel(GenericLikelihoodModel):
         link_precision=LOG_LINK,
         **kwds,
     ):
+        # Only the default exog_precision, a column of ones, is known to be
+        # a constant precision for new rows of exog
+        self._default_exog_precision = exog_precision is None
 
         etmp = np.array(endog)
         assert np.all((0 < etmp) & (etmp < 1))
@@ -209,17 +212,18 @@ class BetaModel(GenericLikelihoodModel):
         """
         exog_precision for prediction
 
-        If exog is given without exog_precision and the precision of the
-        model is constant (a single constant column, such as the default),
-        then the constant is used for the rows of exog.
+        If exog is given without exog_precision and the model was created
+        without exog_precision, then the precision is a constant and a
+        column of ones is used for the rows of exog. An exog_precision given
+        when the model was created is not treated as constant, even if it
+        is a constant column.
         """
         if exog_precision is not None:
             return exog_precision
-        exog_prec = self.exog_precision
-        if exog is not None and exog_prec.shape[1] == 1 and np.ptp(exog_prec) == 0:
+        if exog is not None and self._default_exog_precision:
             # one row for each row of exog, none for a single 1-dim row
-            return np.full(np.shape(exog)[:-1] + (1,), exog_prec[0, 0])
-        return exog_prec
+            return np.ones(np.shape(exog)[:-1] + (1,))
+        return self.exog_precision
 
     def predict(self, params, exog=None, exog_precision=None, which="mean"):
         """
@@ -253,11 +257,12 @@ class BetaModel(GenericLikelihoodModel):
         .. versionchanged:: 0.16.0
 
            If `exog` is given and `exog_precision` is None, then a model
-           with a constant precision, such as the default without
-           `exog_precision`, uses that constant for the rows of `exog`.
-           Before, the precision of the rows of the model's
-           `exog_precision` was used, which raised unless `exog` had as
-           many rows.
+           created without `exog_precision`, whose precision is a
+           constant, uses that constant for the rows of `exog`. Before, the
+           rows of the model's default `exog_precision` were used, which
+           raised unless `exog` had as many rows. An `exog_precision` given
+           when the model was created is used as before, even if it is a
+           constant column.
         """
         # compatibility with old names and misspelling
         if which == "linpred":
