@@ -442,7 +442,8 @@ estimates are based on only {eff_series} (effective) series."""
             string += "GLS, "
         string += "normalization: " + str(self._normalize) + ", "
         string += "number of components: " + str(self._ncomp) + ", "
-        string += "method: " + "Eigenvalue" if self._method == "eig" else "SVD"
+        methods = {"eig": "Eigenvalue", "svd": "SVD", "nipals": "NIPALS"}
+        string += "method: " + methods[self._method]
         string += ")"
         return string
 
