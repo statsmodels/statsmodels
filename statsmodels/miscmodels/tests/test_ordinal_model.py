@@ -451,6 +451,31 @@ class TestLogitModelFormula:
         assert_allclose(resf2.predict(data[:5]), fittedvalues[:5], rtol=1e-4)
 
 
+@pytest.mark.parametrize("distr", ["logit", stats.gumbel_l])
+def test_bootstrap_distr(distr):
+    # the bootstrap refits use the distribution of the model
+    columns = ["pared", "public", "gpa"]
+    data = ds.df
+    mod = OrderedModel(data["apply"], data[columns], distr=distr)
+    res = mod.fit(method="bfgs", disp=False)
+    nrep = 3
+    seed = 9876
+    _, _, params_boot = res.bootstrap(
+        nrep=nrep, method="bfgs", rng=np.random.default_rng(seed)
+    )
+
+    # refit the same bootstrap samples
+    rng = np.random.default_rng(seed)
+    endog = np.asarray(mod.endog)
+    exog = np.asarray(data[columns], float)
+    nobs = len(endog)
+    for i in range(nrep):
+        idx = rng.integers(nobs, size=nobs)
+        mod_i = OrderedModel(endog[idx], exog[idx], distr=distr)
+        res_i = mod_i.fit(method="bfgs", disp=False)
+        assert_allclose(params_boot[i], res_i.params, rtol=1e-8)
+
+
 class TestCLogLogModel(CheckOrdinalModelMixin):
 
     @classmethod

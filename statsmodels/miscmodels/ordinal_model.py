@@ -173,6 +173,8 @@ class OrderedModel(GenericLikelihoodModel):
         self.df_resid = self.nobs - (self.k_vars + self.k_extra)
 
         self.results_class = OrderedResults
+        # needed to recreate the model, for example in bootstrap
+        self._init_keys.append("distr")
 
     def _check_inputs(self, endog, exog):
         """
