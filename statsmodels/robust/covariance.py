@@ -277,7 +277,7 @@ def _reweight(x, loc, cov, trim_frac=0.975, ddof=1):
     return cov, loc
 
 
-def _rescale(x, loc, cov, prob=0.5):
+def _rescale(x, loc, cov):
     """
     Rescale covariance to be consistent with normal distribution
 
@@ -292,10 +292,6 @@ def _rescale(x, loc, cov, prob=0.5):
         Mean or center of data.
     cov : ndarray
         Covariance estimate.
-    prob : float, optional
-        Probability used to match the median of the Mahalanobis distance
-        with the corresponding chi-square quantile. Currently only
-        prob=0.5 is supported.
 
     Returns
     -------
@@ -307,14 +303,11 @@ def _rescale(x, loc, cov, prob=0.5):
     This rescaling is used in several functions to compute rescaled
     Mahalanobis distances for trimming.
     """
-    if prob != 0.5:
-        raise ValueError("currently only median prob=0.5 supported")
-
     x = np.asarray(x)
     k_vars = x.shape[1]
     d = mahalanobis(x - loc, cov)
     dmed = np.median(d)
-    fac = dmed / stats.chi2.ppf(prob, k_vars)
+    fac = dmed / stats.chi2.ppf(0.5, k_vars)
     return cov * fac
 
 
@@ -885,7 +878,7 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
     elif normalize == "det":
         c /= _det_root(c)
     elif normalize == "normal":
-        c = _rescale(x, np.zeros(k_vars), c, prob=0.5)
+        c = _rescale(x, np.zeros(k_vars), c)
     elif normalize == "weights":
         c /= weights.mean() / (np.trace(c) / k_vars)
 
