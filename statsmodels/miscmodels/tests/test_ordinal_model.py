@@ -574,6 +574,21 @@ def test_nan_endog_exceptions():
             OrderedModel(df["endog"], df[["exog"]])
 
 
+def test_string_endog():
+    # string labels are sorted lexicographically by numpy.unique
+    data = ds.df
+    exog = data[["pared", "public", "gpa"]]
+    labels = np.array(["a_unlikely", "b_somewhat", "c_very"])
+    endog = labels[data["apply"].cat.codes.to_numpy()]
+    mod_cat = OrderedModel(data["apply"], exog, distr="logit")
+    params = np.asarray(mod_cat.fit(method="bfgs", disp=False).params)
+    for y in [endog, list(endog)]:
+        mod = OrderedModel(y, exog, distr="logit")
+        assert_equal(mod.labels, labels)
+        assert mod.exog_names[3:] == ["a_unlikely/b_somewhat", "b_somewhat/c_very"]
+        assert_allclose(mod.loglike(params), mod_cat.loglike(params), rtol=1e-12)
+
+
 def test_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
     data = ds.df

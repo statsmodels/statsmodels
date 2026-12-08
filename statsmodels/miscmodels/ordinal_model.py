@@ -146,7 +146,8 @@ class OrderedModel(GenericLikelihoodModel):
                 unique, index = np.unique(self.endog, return_inverse=True)
                 self.endog = index
                 labels = unique
-                if np.isnan(labels).any():
+                # isna also handles string labels
+                if pd.isna(labels).any():
                     msg = (
                         "NaN in dependent variable detected. "
                         "Missing values need to be removed."
