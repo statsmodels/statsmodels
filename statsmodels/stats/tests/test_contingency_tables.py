@@ -119,8 +119,10 @@ def test_shifting():
 
     t = np.asarray([[0, 1, 2], [3, 0, 4], [5, 6, 0]], dtype=np.float64)
     r = np.asarray([[0.5, 1, 2], [3, 0.5, 4], [5, 6, 0.5]], dtype=np.float64)
+    original = t.copy()
     assert_equal(ctab.Table(t).table, r)
     assert_equal(ctab.Table(t, shift_zeros=True).table, r)
+    assert_equal(t, original)
 
 
 def test_stratified_table_cube():
