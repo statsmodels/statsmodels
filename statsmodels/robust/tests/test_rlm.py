@@ -548,6 +548,26 @@ def test_summary_title():
     assert default_title not in str(smry)
 
 
+@pytest.mark.parametrize("d", [2.5, 1.345])
+def test_summary_huber_scale_name(d):
+    # The summaries showed the default object repr of HuberScale, with its
+    # memory address, which also widened the summary table.
+    data = load_stackloss()
+    data.exog = sm.add_constant(data.exog, prepend=False)
+    res = RLM(data.endog, data.exog, M=norms.HuberT()).fit(scale_est=HuberScale(d=d))
+    text = str(res.summary())
+    rows = [row for row in text.splitlines() if row.startswith("Scale Est.:")]
+    assert rows[0].split() == ["Scale", "Est.:", f"HuberScale(d={d})"]
+    assert "object at" not in text
+    # the object repr widened the top table to 126 characters
+    rule_widths = [len(row) for row in text.splitlines() if set(row) == {"="}]
+    assert max(rule_widths) <= 80
+    text2 = str(res.summary2())
+    assert f"HuberScale(d={d})" in text2
+    assert "object at" not in text2
+    assert repr(HuberScale(d=d)) == f"HuberScale(d={d})"
+
+
 def test_fit_invalid_options_raise():
     data = load_stackloss()
     data.exog = sm.add_constant(data.exog, prepend=False)

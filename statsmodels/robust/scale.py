@@ -466,6 +466,9 @@ class HuberScale:
         self.tol = tol
         self.maxiter = maxiter
 
+    def __repr__(self):
+        return f"{self.__class__.__name__}(d={self.d})"
+
     def __call__(self, df_resid, nobs, resid):
         """
         Compute Huber's scale for the given residuals
