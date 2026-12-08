@@ -219,9 +219,7 @@ class PoissonZiGMLE(GenericLikelihoodModel):
         )
         offset = array_like(offset, "offset", optional=True, ndim=1)
         if offset is not None:
-            if offset.ndim == 1:
-                offset = offset[:, None]  # need column
-            self.offset = offset.ravel()  # which way?
+            self.offset = offset
         else:
             self.offset = 0.
 
