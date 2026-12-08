@@ -839,6 +839,11 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
     maxiter : int, optional
         Maximum number of iterations to find the solution. If it is 0, then
         the normalized starting matrix is returned.
+
+        .. deprecated:: 0.16.0
+
+           A negative `maxiter` warns and is treated as 0. It will raise a
+           ``ValueError`` after statsmodels 0.18 is released.
     eps : float, optional
         Convergence criterion. The maximum absolute distance needs to be
         smaller than eps for convergence.
@@ -906,6 +911,14 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
             lower=False,
         )
     maxiter = int_like(maxiter, "maxiter")
+    if maxiter < 0:
+        warnings.warn(
+            f"maxiter must be non-negative, got {maxiter}. A negative maxiter "
+            "is treated as 0, no iteration, and will raise a ValueError after "
+            "statsmodels 0.18 is released. Use maxiter=0 instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
     eps = float_like(eps, "eps")
     zero_rows = np.flatnonzero(~np.any(x, axis=1))
     if zero_rows.size > 0:

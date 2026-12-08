@@ -197,6 +197,25 @@ def test_cov_tyler_maxiter_zero(normalize):
     assert_allclose(res.cov, expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize("maxiter", [-1, -10])
+@pytest.mark.parametrize("normalize", [False, "weights"])
+def test_cov_tyler_negative_maxiter_deprecated(normalize, maxiter):
+    # A negative maxiter means no iteration, as maxiter=0, and warns until
+    # it raises after statsmodels 0.18
+    import warnings
+
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        expected = robcov.cov_tyler(x, normalize=normalize, maxiter=0)
+    with pytest.warns(FutureWarning, match="maxiter must be non-negative") as rec:
+        res = robcov.cov_tyler(x, normalize=normalize, maxiter=maxiter)
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+    assert res.n_iter == 0
+    assert_allclose(res.cov, expected.cov, rtol=1e-13)
+
+
 @pytest.mark.parametrize("rows", [[7], [5, 9]])
 @pytest.mark.parametrize("maxiter", [1, 100])
 @pytest.mark.parametrize("normalize", [False, "weights"])
