@@ -7,6 +7,7 @@ import pytest
 from scipy import optimize
 
 from statsmodels.robust import norms
+from statsmodels.robust.resistant_linear_model import RLMDetSMM
 from statsmodels.tools.numdiff import (  # _approx_fprime_cs_scalar,  # not yet
     _approx_fprime_scalar,
 )
@@ -471,6 +472,24 @@ def test_tukeyquartic_k2_is_biweight():
     biweight = norms.TukeyBiweight(c=4.685)
     assert_allclose(quartic.psi(x), biweight.psi(x), rtol=1e-13)
     assert_allclose(quartic.rho(x), biweight.rho(x), rtol=1e-13)
+
+
+def test_biweight_get_tuning_eff_097():
+    # The table entry for an efficiency of 0.97 held the tuning constant and
+    # breakdown point for an efficiency of 0.975, (5.596823, 0.087088).
+    # Reference values from R 4.6.2, robustbase 0.99.7:
+    #   cc <- uniroot(function(c) robustbase:::lmrob.efficiency("bisquare", c,
+    #                 rel.tol=1e-13) - 0.97, c(0.5, 20), tol=1e-13)$root
+    #   robustbase:::lmrob.bp("bisquare", cc, rel.tol=1e-13)
+    expected = [5.3439241367, 0.0946594467]
+    # the table has six decimals
+    assert_allclose(norms.TukeyBiweight.get_tuning(eff=0.97), expected, atol=6e-7)
+    # the MM-step of RLMDetSMM uses the tuning constant for its efficiency
+    rng = np.random.default_rng(4414)
+    exog = np.column_stack([np.ones(30), rng.standard_normal(30)])
+    endog = exog @ [1.0, 2.0] + rng.standard_normal(30)
+    model = RLMDetSMM(endog, exog, efficiency=0.97)
+    assert_allclose(model.norm_mean.c, expected[0], rtol=2e-7)
 
 
 @pytest.mark.parametrize("k", [0, -2, 1, 3, 5, -4.0])
