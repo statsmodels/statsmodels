@@ -134,11 +134,21 @@ class PCA:
         (ncomp + 1) by 3 array containing the Bai and Ng (2002) Information
         criteria.  Each column is a different criteria, and the row in the
         ith position uses the first i factors.  When the residual sum of
-        squares is not positive for some number of factors, that row and all
-        later rows are omitted.  The criteria use the log of the residual sum
-        of squares in place of the log of its mean, which shifts every
+        squares for some number of factors is zero up to rounding, at most
+        1000 times the machine epsilon times the total sum of squares, that
+        row and all later rows are omitted.  This is always the case for the
+        row that uses all components when ncomp is the rank of the
+        transformed data.  The criteria use the log of the residual sum of
+        squares in place of the log of its mean, which shifts every
         criterion by log(nobs * nvar) and does not change the number of
         factors that minimizes it.
+
+        .. versionchanged:: 0.16.0
+           A residual sum of squares that is zero up to rounding omits its
+           row.  Before, only a residual sum of squares that was not
+           positive did, so the row that uses all components often held the
+           log of rounding noise, which made it the smallest value of every
+           criterion.
     eigenvals : ndarray or Series
         ncomp array of the largest eigenvalues of the cross-product matrix of
         transformed_data (its squared singular values), largest first.
@@ -696,7 +706,9 @@ estimates are based on only {eff_series} (effective) series."""
         self.rsquare = 1.0 - self._ess / self._tss
         # Information Criteria
         ess = self._ess
-        invalid = ess <= 0  # Prevent log issues of 0
+        # A residual sum of squares within rounding error of 0, as with all
+        # components, is 0: its log would be the log of rounding noise
+        invalid = ess <= 1000 * np.finfo(np.float64).eps * self._tss
         if invalid.any():
             last_obs = (np.where(invalid)[0]).min()
             ess = ess[:last_obs]
@@ -956,7 +968,9 @@ def pca(
     ic : ndarray or DataFrame
         Array (ncomp + 1, 3) containing the Bai and Ng (2002) Information
         criteria.  Each column is a different criteria, and each row
-        represents the number of included factors.
+        represents the number of included factors.  The first row whose
+        residual sum of squares is zero up to rounding and all later rows
+        are omitted, see PCA.
     eigenvals : ndarray or Series
         Array of eigenvalues (ncomp,).
     eigenvecs : ndarray or DataFrame

@@ -669,6 +669,52 @@ def test_pca_closed_form(standardize, demean, ncomp, method):
     assert_allclose(pc.ic, _bai_ng_ic(ssr, *x.shape), rtol=1e-10)
 
 
+@pytest.mark.parametrize(
+    "shape, method", [((40, 6), "svd"), ((40, 6), "eig"), ((10, 30), "svd")]
+)
+@pytest.mark.parametrize(
+    "standardize, demean", [(True, True), (False, True), (False, False)]
+)
+def test_pca_ic_full_rank(shape, method, standardize, demean):
+    # With as many components as the rank of the transformed data, the
+    # residual sum of squares is 0 up to rounding (for a demeaned wide array
+    # also with one component fewer, since its rank is nobs - 1). These rows
+    # are omitted instead of holding the log of rounding noise, which made
+    # them the minimum of every criterion.
+    rng = np.random.default_rng(20261210)
+    nobs, nvar = shape
+    x = rng.standard_normal(shape)
+    x += rng.standard_normal((nobs, 1)) * np.linspace(0.5, 2.0, nvar) + 3.0
+    z = _transform(x, standardize, demean)
+    s2 = np.linalg.svd(z, compute_uv=False) ** 2
+    rank = min(nobs - 1 if demean else nobs, nvar)
+    pc = PCA(x, standardize=standardize, demean=demean, method=method)
+    ssr = np.array([s2[k:].sum() for k in range(rank)])
+    assert pc.ic.shape == (rank, 3)
+    assert_allclose(pc.ic, _bai_ng_ic(ssr, nobs, nvar), rtol=1e-10)
+    # rsquare keeps every row and reaches 1
+    assert pc.rsquare.shape == (min(shape) + 1,)
+    assert_allclose(pc.rsquare[-1], 1.0, rtol=1e-12)
+
+
+def test_pca_ic_small_residual_kept():
+    # A residual sum of squares that is small (1e-10 of the total), but far
+    # above rounding error, keeps its row
+    rng = np.random.default_rng(20261211)
+    x = rng.standard_normal((40, 5))
+    last = x @ np.array([0.5, -1.0, 0.25, 2.0, 1.0]) + 1e-4 * rng.standard_normal(40)
+    x = np.column_stack([x, last])
+    z = x - x.mean(0)
+    s2 = np.linalg.svd(z, compute_uv=False) ** 2
+    assert 5e-11 < s2[-1] / s2.sum() < 5e-10
+    pc = PCA(x, standardize=False)
+    ssr = np.array([s2[k:].sum() for k in range(6)])
+    assert pc.ic.shape == (6, 3)
+    # the last residual sum of squares is a difference of sums of squares,
+    # accurate to a few eps times the total, about 1e-5 of itself
+    assert_allclose(pc.ic, _bai_ng_ic(ssr, 40, 6), rtol=1e-5)
+
+
 @pytest.mark.parametrize("ncomp", [1, 3])
 @pytest.mark.parametrize("standardize", [True, False])
 def test_project_weights(standardize, ncomp):
