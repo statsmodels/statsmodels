@@ -163,7 +163,13 @@ def test_eff_mvmean_one_dimension(norm, eff, rtol):
 @pytest.mark.parametrize("k_vars", [1, 2, 5])
 @pytest.mark.parametrize(
     "norm",
-    [TukeyBiweight(c=5.0), HuberT(t=1.5), AndrewWave(), StudentT(), TukeyQuartic()],
+    [
+        TukeyBiweight(c=5.0),
+        HuberT(t=1.5),
+        AndrewWave(),
+        StudentT(c=2.3849),
+        TukeyQuartic(),
+    ],
     ids=["TukeyBiweight", "HuberT", "AndrewWave", "StudentT", "TukeyQuartic"],
 )
 def test_eff_mvshape_is_mvmean_two_more_dimensions(norm, k_vars):
