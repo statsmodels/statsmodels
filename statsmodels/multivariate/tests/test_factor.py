@@ -334,6 +334,42 @@ def test_factor_missing():
     assert_equal(mod.endog.shape, (nobs - 1, k_endog))
 
 
+def _label_percent(label):
+    # The number in "factor 0 (12.3%)"
+    return float(label.split("(")[1].rstrip("%)"))
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("method", ["pa", "ml"])
+def test_plot_variance_explained(close_figures, method):
+    rng = np.random.default_rng(0)
+    load = np.array([[0.8, 0.1], [0.7, 0.3], [0.6, 0.0], [0.2, 0.7], [0.1, 0.8]])
+    y = rng.standard_normal((500, 2)) @ load.T + 0.6 * rng.standard_normal((500, 5))
+    k_endog = 5
+    res = Factor(y, 2, method=method).fit(rng=0)
+    res.rotate("varimax")
+    # Percent of the total variance of the standardized variables explained
+    # by each unrotated factor
+    pct = 100 * (res.loadings_no_rot**2).sum(0) / k_endog
+    # All factors together explain the mean communality (up to the
+    # optimizer's tolerance for ML)
+    assert_allclose(pct.sum(), 100 * res.communality.mean(), rtol=1e-5)
+    figs = res.plot_loadings()
+    assert_equal(len(figs), 1)
+    ax = figs[0].axes[0]
+    # The labels are rounded to one decimal
+    assert_allclose(_label_percent(ax.get_xlabel()), pct[0], atol=0.051)
+    assert_allclose(_label_percent(ax.get_ylabel()), pct[1], atol=0.051)
+
+    if method == "pa":
+        # The squared loadings add to the largest reduced eigenvalues
+        assert_allclose(pct, 100 * res.eigenvals[:2] / k_endog, rtol=1e-10)
+        ax = res.plot_scree().axes[1]
+        prop = res.eigenvals / k_endog
+        assert_allclose(ax.lines[0].get_ydata(), prop, rtol=1e-13)
+        assert_allclose(ax.lines[1].get_ydata(), np.cumsum(prop), rtol=1e-13)
+
+
 def _zscore(x):
     # helper function
     return (x - x.mean(0)) / x.std(0)
