@@ -95,21 +95,23 @@ def test_cancorr():
     assert "Cancorr results" in text
     assert "Multivariate Statistics and F Approximations" in text
     # Both tables have float columns. Each of their rows is shown with the
-    # degrees of freedom computed as integers as integers, as before the
-    # columns were float, and the other values with 4 decimals
-    integer_df = {(label, "Num DF") for label in r.stats.index} | {
-        ("Wilks' lambda", "Num DF"),
-        ("Hotelling-Lawley trace", "Num DF"),
-        ("Roy's greatest root", "Num DF"),
-        ("Roy's greatest root", "Den DF"),
+    # degrees of freedom that are integers without decimals and the other
+    # values with 4 decimals
+    shown_df = {
+        # (Num DF, Den DF) as shown, None if not an integer
+        0: ("9", None),
+        1: ("4", "30"),
+        2: ("1", "16"),
+        "Wilks' lambda": ("9", None),
+        "Pillai's trace": ("9", "48"),
+        "Hotelling-Lawley trace": ("9", None),
+        "Roy's greatest root": ("3", "16"),
     }
     for df in (r.stats, r.stats_mv):
         assert (df.dtypes == "float64").all()
         for label, row in df.iterrows():
-            expected = [
-                str(int(val)) if (label, col) in integer_df else f"{val:.4f}"
-                for col, val in row.items()
-            ]
+            dfs = dict(zip(["Num DF", "Den DF"], shown_df[label], strict=True))
+            expected = [dfs.get(col) or f"{val:.4f}" for col, val in row.items()]
             pattern = rf"^\s*{re.escape(str(label))} +(.+)$"
             shown = re.findall(pattern, text, flags=re.MULTILINE)
             assert [line.split() for line in shown] == [expected]

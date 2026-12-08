@@ -259,6 +259,40 @@ def multivariate_stats(eigenvals,
     return results
 
 
+def _summary_table(table):
+    """
+    Prepare a table of test statistics for a summary
+
+    Parameters
+    ----------
+    table : DataFrame
+        The test statistics, with the float columns "Num DF" and "Den DF".
+
+    Returns
+    -------
+    DataFrame
+        A copy in which the columns "Num DF" and "Den DF" have dtype object
+        and the degrees of freedom that are integers are int, so that the
+        summary shows them without decimals.
+    """
+    table = table.copy()
+    for col in ("Num DF", "Den DF"):
+        values = table[col].to_numpy()
+        rounded = np.round(values)
+        # Some degrees of freedom that are integers, such as the Den DF of the
+        # Hotelling-Lawley trace, are computed with a rounding error
+        integral = np.abs(values - rounded) <= 1e-10 * np.abs(values)
+        table[col] = pd.Series(
+            [
+                int(r) if i else v
+                for v, r, i in zip(values, rounded, integral, strict=True)
+            ],
+            index=table.index,
+            dtype=object,
+        )
+    return table
+
+
 def _multivariate_ols_test(hypotheses, fit_results, exog_names, endog_names):
     def fn(L, M, C):
         # .. [1] https://support.sas.com/documentation/cdl/en/statug/63033
@@ -826,12 +860,17 @@ class MultivariateTestResults:
 
     .. versionchanged:: 0.16.0
        The columns have dtype float64. They had dtype object before.
+
+    The summary shows the degrees of freedom that are integers without
+    decimals and the other values with 4 decimals.
+
+    .. versionchanged:: 0.16.0
+       All degrees of freedom that are integers, such as those of Pillai's
+       trace, are shown without decimals. Before, only those computed as
+       integers were.
     """
 
     def __init__(self, results, endog_names, exog_names):
-        # The summary shows the tables as given, so that degrees of freedom
-        # computed as integers are shown as integers
-        self._summary_stats = {key: value["stat"] for key, value in results.items()}
         self.results = {
             key: {**value, "stat": value["stat"].astype(float)}
             for key, value in results.items()
@@ -882,7 +921,7 @@ class MultivariateTestResults:
         summ.add_title("Multivariate linear model")
         for key in self.results:
             summ.add_dict({"": ""})
-            df = self._summary_stats[key].copy()
+            df = _summary_table(self.results[key]["stat"])
             df = df.reset_index()
             c = list(df.columns)
             c[0] = key
