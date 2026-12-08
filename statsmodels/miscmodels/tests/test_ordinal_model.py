@@ -13,10 +13,13 @@ from scipy import stats
 from statsmodels.discrete.discrete_model import Logit
 from statsmodels.iolib.summary import Summary
 from statsmodels.miscmodels.ordinal_model import OrderedModel
-from statsmodels.tools.sm_exceptions import HessianInversionWarning
+from statsmodels.tools.sm_exceptions import (
+    HessianInversionWarning,
+    SpecificationWarning,
+)
 from statsmodels.tools.tools import add_constant
 
-from .results.results_ordinal_model import data_store as ds
+from .results.results_ordinal_model import data_store as ds, res_ord_clm
 
 
 class CheckOrdinalModelMixin:
@@ -225,6 +228,19 @@ class TestLogitModel(CheckOrdinalModelMixin):
         assert_allclose(dt.statistic, chi2, rtol=5e-5)
         assert_allclose(dt.pvalue, p_value, rtol=1e-4)
         assert_equal(dt.df, df)
+
+    def test_unordered_categorical_warns(self):
+        # pandas Categorical endog with ordered=False, but with the
+        # categories in the correct order: same model as the ordered one
+        data = ds.df_unordered
+        with pytest.warns(SpecificationWarning, match="ordered == False"):
+            mod = OrderedModel(
+                data["apply"], data[["pared", "public", "gpa"]], distr="logit"
+            )
+        assert list(mod.labels) == ["unlikely", "somewhat likely", "very likely"]
+        res = mod.fit(method="bfgs", disp=False)
+        assert_allclose(res.params, self.resp.params, rtol=1e-10)
+        assert_allclose(res.bse, self.resp.bse, rtol=1e-10)
 
 
 class TestProbitModel(CheckOrdinalModelMixin):
@@ -527,6 +543,83 @@ class TestCLogLogModel(CheckOrdinalModelMixin):
         cls.resu = resu
 
 
+# gumbel_l has the cdf 1 - exp(-exp(x)) of the complementary log-log link
+@pytest.mark.parametrize(
+    "link, distr",
+    [("logit", "logit"), ("probit", "probit"), ("cloglog", stats.gumbel_l)],
+)
+def test_compare_clm(link, distr):
+    # reference values from cumulative link models, see the results module
+    res2 = res_ord_clm[link]
+    data = ds.df
+    mod = OrderedModel(data["apply"], data[["pared", "public", "gpa"]], distr=distr)
+
+    # log-likelihood and probabilities at the reference estimates
+    thresh = res2.thresholds
+    params2 = np.r_[res2.coefficients, thresh[0], np.log(thresh[1] - thresh[0])]
+    assert_allclose(mod.loglike(params2), res2.llf, rtol=1e-10)
+    assert_allclose(mod.predict(params2)[-3:], res2.prob_last3, rtol=1e-9)
+
+    # the default gtol of BFGS stops about 1e-3 (relative) from the optimum
+    res = mod.fit(method="bfgs", gtol=1e-8, disp=False)
+    params = np.asarray(res.params)
+    # agreement limited by the convergence tolerances of both optimizers
+    assert_allclose(params[:3], res2.coefficients, rtol=1e-5)
+    assert_allclose(mod.transform_threshold_params(params)[1:-1], thresh, rtol=1e-5)
+    assert_allclose(res.llf, res2.llf, rtol=1e-10)
+
+    # standard errors from a numerical Hessian; the first threshold is a
+    # parameter, the second is params[3] + exp(params[4]) (delta method)
+    bse = np.asarray(res.bse)
+    assert_allclose(bse[:3], res2.bse_coefficients, rtol=1e-4)
+    assert_allclose(bse[3], res2.bse_thresholds[0], rtol=1e-4)
+    grad = np.array([1.0, np.exp(params[4])])
+    cov_thresh = np.asarray(res.cov_params())[3:, 3:]
+    assert_allclose(np.sqrt(grad @ cov_thresh @ grad), res2.bse_thresholds[1], rtol=1e-4)
+
+    # the model without exog reproduces the observed frequencies
+    n_k = np.bincount(mod.endog)
+    llnull = (n_k * np.log(n_k / n_k.sum())).sum()
+    assert_allclose(res.llnull, llnull, rtol=1e-12)
+    assert_allclose(res.llnull, res2.llnull, rtol=1e-10)
+    llr = 2 * (res2.llf - res2.llnull)
+    assert_allclose(res.llr, llr, rtol=1e-7)
+    assert_allclose(res.llr_pvalue, stats.chi2.sf(llr, 3), rtol=1e-6)
+    assert_allclose(res.prsquared, 1 - res2.llf / res2.llnull, rtol=1e-9)
+
+    # observed in rows, predicted in columns, margins in the last row/column
+    table = res.pred_table()
+    assert_equal(table.values[:3, :3], res2.pred_table)
+    assert_equal(table.values[:3, 3], res2.pred_table.sum(1))
+    assert_equal(table.values[3], np.r_[res2.pred_table.sum(0), ds.nobs])
+
+
+class _LogisticNotScipy:
+    # has the methods that OrderedModel uses, but is not a scipy distribution
+    name = "logistic_not_scipy"
+
+    def cdf(self, x):
+        return stats.logistic.cdf(x)
+
+    def pdf(self, x):
+        return stats.logistic.pdf(x)
+
+    def ppf(self, q):
+        return stats.logistic.ppf(q)
+
+
+def test_distr_not_scipy():
+    data = ds.df
+    exog = data[["pared", "public", "gpa"]]
+    with pytest.warns(RuntimeWarning, match="logistic_not_scipy is not a scipy"):
+        mod = OrderedModel(data["apply"], exog, distr=_LogisticNotScipy())
+    res = mod.fit(method="bfgs", disp=False)
+    mod_logit = OrderedModel(data["apply"], exog, distr="logit")
+    res_logit = mod_logit.fit(method="bfgs", disp=False)
+    assert_allclose(res.params, res_logit.params, rtol=1e-10)
+    assert_allclose(res.bse, res_logit.bse, rtol=1e-8)
+
+
 class TestLogitBinary:
     # compare OrderedModel with discrete Logit for binary case
     def test_attributes(self):
@@ -569,6 +662,67 @@ class TestLogitBinary:
         res_logit = mod_logit.fit(method="bfgs", disp=False, cov_type="hc0")
         for attr in attributes:
             assert_allclose(getattr(resp, attr), getattr(res_logit, attr), rtol=1e-4)
+
+
+def test_transform_threshold_params():
+    data = ds.df
+    mod = OrderedModel(data["apply"], data[["pared", "public", "gpa"]], distr="logit")
+    # first threshold, then the log of the increment to the second one
+    params = [0.5, -0.2, 0.3, -1.0, np.log(1.5)]
+    thresh = mod.transform_threshold_params(params)
+    assert_allclose(thresh, [-np.inf, -1.0, 0.5, np.inf], rtol=1e-12)
+    # inverse transformation, the last (infinite) threshold is ignored
+    assert_allclose(
+        mod.transform_reverse_threshold_params(thresh[1:]), params[3:], rtol=1e-12
+    )
+
+
+def test_predict_offset_model_exog():
+    # offset given without exog: the model exog is used with the new offset
+    data = ds.df
+    endog = data["apply"].values.codes
+    exog = np.asarray(data[["pared", "public", "gpa"]], float)
+    params = np.array([1.0, -0.1, 0.6, 2.2, -0.3])
+    offset = np.linspace(0.5, 1.5, len(endog))
+
+    mod = OrderedModel(endog, exog, distr="logit")
+    linpred = mod.predict(params, offset=offset, which="linpred")
+    assert_allclose(linpred, exog @ params[:3] + offset, rtol=1e-12)
+    mod_offset = OrderedModel(endog, exog, offset=offset, distr="logit")
+    assert_allclose(
+        mod.predict(params, offset=offset), mod_offset.predict(params), rtol=1e-12
+    )
+    # an offset given to predict replaces the offset of the model
+    linpred = mod_offset.predict(params, offset=-offset, which="linpred")
+    assert_allclose(linpred, exog @ params[:3] - offset, rtol=1e-12)
+
+
+@pytest.mark.parametrize("kind", ["list", "tuple", "series", "column", "float"])
+def test_endog_array_like(kind):
+    data = ds.df
+    codes = np.asarray(data["apply"].values.codes, dtype=np.intp)
+    exog = np.asarray(data[["pared", "public", "gpa"]], float)
+    endog = {
+        "list": codes.tolist(),
+        "tuple": tuple(codes.tolist()),
+        "series": pd.Series(codes),
+        "column": codes[:, None],
+        "float": codes.astype(float),
+    }[kind]
+    mod = OrderedModel(endog, exog, distr="logit")
+    mod_codes = OrderedModel(codes, exog, distr="logit")
+    assert_equal(mod.endog, codes)
+    assert mod.k_levels == 3
+    params = np.array([1.0, -0.1, 0.6, 2.2, -0.3])
+    assert_allclose(mod.loglike(params), mod_codes.loglike(params), rtol=1e-13)
+
+
+def test_endog_2d_raises():
+    nobs = 15
+    endog = np.repeat(np.arange(3), nobs // 3)
+    exog = np.arange(nobs, dtype=float)[:, None]
+    with pytest.raises(ValueError, match="2-dim endog not supported"):
+        OrderedModel(np.column_stack((endog, endog)), exog)
 
 
 def test_nan_endog_exceptions():

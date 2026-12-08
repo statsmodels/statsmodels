@@ -55,12 +55,31 @@ class PoissonGMLE(GenericLikelihoodModel):
     methods and results are generic. Gradients and Hessian
     and all resulting statistics are based on numerical
     differentiation.
+
+    Parameters
+    ----------
+    endog : array_like
+        1-d endogenous response variable. The dependent variable.
+    exog : array_like, optional
+        A nobs x k array where `nobs` is the number of observations and
+        `k` is the number of regressors. An intercept is not included by
+        default.
+    loglike, score, hessian : callable, optional
+        Inherited from `GenericLikelihoodModel`, not needed for this model.
+    missing : str, optional
+        Available options are 'none', 'drop', and 'raise'. If 'none', no
+        nan checking is done. If 'drop', any observations with nans are
+        dropped. If 'raise', an error is raised. Default is 'none'.
+    extra_params_names : list of str, optional
+        Inherited from `GenericLikelihoodModel`, not needed for this model.
+    **kwds
+        Extra keyword arguments passed to `GenericLikelihoodModel`.
     """
 
     # copied from discretemod.Poisson
     def nloglikeobs(self, params):
         """
-        Loglikelihood of Poisson model
+        Negative loglikelihood of Poisson model for each observation
 
         Parameters
         ----------
@@ -127,8 +146,9 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
     exog : array_like, optional
         A nobs x k array where `nobs` is the number of observations and
         `k` is the number of regressors.
-    offset : ndarray, optional
-        Offset added to the linear predictor before computing the mean.
+    offset : array_like, optional
+        Offset added to the linear predictor before computing the mean,
+        1-d or a single column with one value for each observation.
     missing : str, optional
         Available options are 'none', 'drop', and 'raise'. If 'none', no
         nan checking is done. If 'drop', any observations with nans are
@@ -155,7 +175,7 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
     # original copied from discretemod.Poisson
     def nloglikeobs(self, params):
         """
-        Loglikelihood of Poisson model
+        Negative loglikelihood of Poisson model for each observation
 
         Parameters
         ----------
@@ -170,7 +190,9 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
 
         Notes
         -----
-        .. math:: \\ln L=\\sum_{i=1}^{n}\\left[-\\lambda_{i}+y_{i}x_{i}^{\\prime}\\beta-\\ln y_{i}!\\right]
+        .. math:: \\ln L=\\sum_{i=1}^{n}\\left[-\\lambda_{i}+y_{i}\\ln\\lambda_{i}-\\ln y_{i}!\\right]
+
+        where :math:`\\lambda_{i}=\\exp(offset_{i}+x_{i}^{\\prime}\\beta)`.
         """
 
         XB = self.offset + np.dot(self.exog, params)
@@ -209,6 +231,13 @@ class PoissonZiGMLE(GenericLikelihoodModel):
         dropped. If 'raise', an error is raised. Default is 'none'.
     **kwds
         Extra keyword arguments passed to the model.
+
+    Notes
+    -----
+    The parameters are the coefficients of `exog` followed by the
+    inflation parameter ``zi``. An observation is an excess zero with
+    probability :math:`1 / (1 + \\exp(zi))`, and otherwise Poisson
+    distributed with mean :math:`\\exp(offset + x^{\\prime}\\beta)`.
     """
 
     def __init__(self, endog, exog=None, offset=None, missing="none", **kwds):
@@ -241,12 +270,13 @@ class PoissonZiGMLE(GenericLikelihoodModel):
     # original copied from discretemod.Poisson
     def nloglikeobs(self, params):
         """
-        Loglikelihood of Poisson model
+        Negative loglikelihood of zero-inflated Poisson model
 
         Parameters
         ----------
         params : array_like
-            The parameters of the model.
+            The parameters of the model, the coefficients of `exog` followed
+            by the inflation parameter ``zi``.
 
         Returns
         -------
@@ -256,7 +286,14 @@ class PoissonZiGMLE(GenericLikelihoodModel):
 
         Notes
         -----
-        .. math:: \\ln L=\\sum_{i=1}^{n}\\left[-\\lambda_{i}+y_{i}x_{i}^{\\prime}\\beta-\\ln y_{i}!\\right]
+        .. math:: \\ln L_{i}=\\ln\\left[w+(1-w)\\exp(-\\lambda_{i})\\right]
+
+        if :math:`y_{i}=0`, and otherwise
+
+        .. math:: \\ln L_{i}=\\ln(1-w)-\\lambda_{i}+y_{i}\\ln\\lambda_{i}-\\ln y_{i}!
+
+        where :math:`w=1/(1+\\exp(zi))` and
+        :math:`\\lambda_{i}=\\exp(offset_{i}+x_{i}^{\\prime}\\beta)`.
         """
         beta = params[:-1]
         gamm = 1 / (1 + np.exp(params[-1]))  # check this

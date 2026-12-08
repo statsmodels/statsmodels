@@ -8,6 +8,7 @@ Author: Josef Perktold
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
+from scipy import optimize, stats
 
 from statsmodels.miscmodels.tmodel import TLinearModel
 from statsmodels.tools.testing import Holder
@@ -104,6 +105,17 @@ class CheckTLinearModelMixin:
         # assert_allclose(res1.resid, res2.loc_fit.residuals)
         # assert_allclose(res1.fittedvalues, res2.loc_fit.fitted_values)
 
+    def test_predict_exog(self):
+        res1 = self.res1
+        exog = add_constant(np.array([-0.05, 0.0, 0.1]))
+        k_vars = exog.shape[1]
+        assert_allclose(res1.predict(exog), exog @ res1.params[:k_vars], rtol=1e-12)
+        assert_allclose(
+            res1.model.predict(res1.params, exog=exog),
+            res1.params[0] + res1.params[1] * exog[:, 1],
+            rtol=1e-12,
+        )
+
     def test_formula(self):
         res1 = self.res1
         resf = self.resf
@@ -157,6 +169,18 @@ class TestTModel(CheckTLinearModelMixin):
         cls.resf = resf
         cls.k_extra = 2
 
+    def test_loglike(self):
+        # log-likelihood of the t distribution with location exog @ beta
+        mod = self.res1.model
+        params = np.array([-0.005, 1.2, 4.0, 0.05])
+        loc = params[0] + params[1] * mm.CRSP
+        llobs = stats.t.logpdf(mm.m_marietta, params[2], loc=loc, scale=params[3])
+        assert_allclose(mod.nloglikeobs(params), -llobs, rtol=1e-12)
+        assert_allclose(mod.loglike(params), llobs.sum(), rtol=1e-12)
+        # the sign of the scale is ignored
+        params[3] *= -1
+        assert_allclose(mod.loglike(params), llobs.sum(), rtol=1e-12)
+
 
 class TestTModelFixed:
 
@@ -177,6 +201,32 @@ class TestTModelFixed:
         cls.res1 = res  # take from module scope temporarily
         cls.resf = resf
         cls.k_extra = 1
+
+    def test_loglike(self):
+        # df is fixed at 3, the parameters are (const, slope, scale)
+        mod = self.res1.model
+        assert mod.exog_names == ["const", "x1", "scale"]
+        params = np.array([-0.005, 1.2, 0.05])
+        loc = params[0] + params[1] * mm.CRSP
+        llobs = stats.t.logpdf(mm.m_marietta, 3, loc=loc, scale=params[2])
+        assert_allclose(mod.loglike(params), llobs.sum(), rtol=1e-12)
+
+    def test_fit(self):
+        # direct maximization of the t log-likelihood with df = 3
+        def nloglike(params):
+            loc = params[0] + params[1] * mm.CRSP
+            return -stats.t.logpdf(mm.m_marietta, 3, loc=loc, scale=params[2]).sum()
+
+        res1 = self.res1
+        res_direct = optimize.minimize(
+            nloglike, [0.0, 1.0, 0.05], method="BFGS", options={"gtol": 1e-8}
+        )
+        # agreement limited by the convergence tolerance of both optimizers
+        assert_allclose(res1.params, res_direct.x, rtol=1e-4)
+        assert_allclose(res1.llf, -res_direct.fun, rtol=1e-9)
+        nobs = len(mm.m_marietta)
+        assert res1.df_resid == nobs - 3
+        assert_allclose(self.resf.params, res1.params, rtol=1e-4)
 
     @pytest.mark.smoke
     def test_smoke(self):  # TODO: break into well-scoped tests
