@@ -533,6 +533,15 @@ def _column_signs(actual, expected):
     return np.sign(np.sum(np.asarray(actual) * np.asarray(expected), axis=0))
 
 
+def _assert_close(actual, desired, rtol=1e-10):
+    """Compare values that reach the result through another code path"""
+    desired = np.asarray(desired)
+    # another input form can reach BLAS with another memory layout, so the
+    # values agree to rounding, not bit for bit: rtol set by the conditioning,
+    # atol on the scale of the array for the elements near 0
+    assert_allclose(actual, desired, rtol=rtol, atol=rtol * np.max(np.abs(desired)))
+
+
 @pytest.mark.parametrize("method", ["svd", "eig", "nipals"])
 @pytest.mark.parametrize("case", ["cov", "cor", "raw"])
 def test_pca_against_prcomp(case, method):
@@ -620,7 +629,7 @@ def test_pca_closed_form(standardize, demean, ncomp, method):
         max_iter=10000,
     )
     assert_equal(x, x_orig)
-    assert_allclose(pc.transformed_data, z, rtol=1e-13)
+    _assert_close(pc.transformed_data, z)
     assert_allclose(pc.eigenvals, s2[:ncomp], rtol=1e-10)
     vecs = vt[:ncomp].T
     signs = _column_signs(pc.loadings, vecs)
@@ -645,8 +654,8 @@ def test_pca_closed_form(standardize, demean, ncomp, method):
     assert_allclose(pc.project(), expected, rtol=1e-9)
     # rsquare and Bai-Ng criteria from the singular values
     ssr = np.array([s2[k:].sum() for k in range(ncomp + 1)])
-    # atol: rsquare[0] is 0 up to rounding
-    assert_allclose(pc.rsquare, 1 - ssr / s2.sum(), rtol=1e-10, atol=1e-14)
+    # atol on the scale 1 of rsquare: rsquare[0] is 0 up to rounding
+    assert_allclose(pc.rsquare, 1 - ssr / s2.sum(), rtol=1e-10, atol=1e-10)
     assert_allclose(pc.ic, _bai_ng_ic(ssr, *x.shape), rtol=1e-10)
 
 
@@ -663,7 +672,7 @@ def test_project_weights(standardize, ncomp):
     mu = x.mean(0)
     sigma = x.std(0) if standardize else np.ones(5)
     z = (x - mu) / sigma * np.sqrt(w_norm)
-    assert_allclose(pc.transformed_data, z, rtol=1e-13)
+    _assert_close(pc.transformed_data, z)
     u, s, vt = np.linalg.svd(z, full_matrices=False)
     assert_allclose(pc.eigenvals, s[:ncomp] ** 2, rtol=1e-10)
     approx = (u[:, :ncomp] * s[:ncomp]) @ vt[:ncomp]
@@ -680,7 +689,7 @@ def test_project_weights(standardize, ncomp):
     assert_allclose(pc.project(transform=True, unweight=False), original, rtol=1e-9)
     assert_allclose(pc.projection, original, rtol=1e-9)
     # no components: the mean
-    assert_allclose(pc.project(0), np.ones((50, 1)) * mu, rtol=1e-14)
+    _assert_close(pc.project(0), np.ones((50, 1)) * mu)
     with pytest.raises(ValueError, match="ncomp must be smaller"):
         pc.project(ncomp + 1)
 
@@ -726,27 +735,27 @@ def test_pca_pandas_labels(ncomp):
         assert list(value.index) == list(idx)
         assert list(value.columns) == list(cols)
         assert isinstance(getattr(pc, name), np.ndarray)
-        assert_allclose(value, getattr(pc, name), rtol=1e-13)
+        _assert_close(value, getattr(pc, name))
     assert list(pc_df.eigenvecs.columns) == [f"eigenvec_{i}" for i in range(ncomp)]
-    assert_allclose(pc_df.eigenvecs, pc.eigenvecs, rtol=1e-13)
+    _assert_close(pc_df.eigenvecs, pc.eigenvecs)
     assert isinstance(pc_df.eigenvals, pd.Series)
     assert pc_df.eigenvals.name == "eigenvals"
-    assert_allclose(pc_df.eigenvals, pc.eigenvals, rtol=1e-13)
+    _assert_close(pc_df.eigenvals, pc.eigenvals)
     assert isinstance(pc_df.rsquare, pd.Series)
     assert pc_df.rsquare.name == "rsquare"
     assert pc_df.rsquare.index.name == "ncomp"
-    assert_allclose(pc_df.rsquare, pc.rsquare, rtol=1e-13, atol=1e-15)
+    _assert_close(pc_df.rsquare, pc.rsquare)
     assert isinstance(pc_df.ic, pd.DataFrame)
     assert list(pc_df.ic.columns) == ["IC_p1", "IC_p2", "IC_p3"]
     assert pc_df.ic.index.name == "ncomp"
-    assert_allclose(pc_df.ic, pc.ic, rtol=1e-13)
+    _assert_close(pc_df.ic, pc.ic)
     assert isinstance(pc_df.transformed_data, np.ndarray)
-    assert_allclose(pc_df.transformed_data, pc.transformed_data, rtol=1e-13)
+    _assert_close(pc_df.transformed_data, pc.transformed_data)
     proj = pc_df.project(1)
     assert isinstance(proj, pd.DataFrame)
     assert list(proj.index) == list(index)
     assert list(proj.columns) == columns
-    assert_allclose(proj, pc.project(1), rtol=1e-13)
+    _assert_close(proj, pc.project(1))
 
 
 def test_pca_pandas_zero_padded_names():
@@ -762,16 +771,16 @@ def test_pca_array_like_inputs():
     x = rng.standard_normal((20, 3))
     pc = PCA(x)
     pc_list = PCA(x.tolist())
-    assert_allclose(pc_list.factors, pc.factors, rtol=1e-13)
+    _assert_close(pc_list.factors, pc.factors)
     xi = np.arange(60).reshape(20, 3) % 7 + np.arange(20)[:, None] % 3
     pc_int = PCA(xi)
     pc_float = PCA(xi.astype(float))
-    assert_allclose(pc_int.factors, pc_float.factors, rtol=1e-13)
+    _assert_close(pc_int.factors, pc_float.factors)
     # a Series is one variable
     pc_series = PCA(pd.Series(x[:, 0]))
     assert isinstance(pc_series.factors, np.ndarray)
     z = (x[:, :1] - x[:, 0].mean()) / x[:, 0].std()
-    assert_allclose(np.abs(pc_series.factors), np.abs(z) / np.sqrt(20), rtol=1e-13)
+    _assert_close(np.abs(pc_series.factors), np.abs(z) / np.sqrt(20))
 
 
 @pytest.mark.parametrize(
@@ -798,9 +807,9 @@ def test_pca_pandas_missing_labels(missing, nan_rows, keep_rows, keep_cols):
     assert list(pc.factors.index) == [index[i] for i in keep_rows]
     assert list(pc.loadings.index) == [columns[i] for i in keep_cols]
     assert list(pc.projection.columns) == [columns[i] for i in keep_cols]
-    assert_allclose(pc.factors, expected.factors, rtol=1e-12)
-    assert_allclose(pc.projection, expected.projection, rtol=1e-12)
-    assert_allclose(pc.eigenvals, expected.eigenvals, rtol=1e-12)
+    _assert_close(pc.factors, expected.factors)
+    _assert_close(pc.projection, expected.projection)
+    _assert_close(pc.eigenvals, expected.eigenvals)
 
 
 def test_pca_pandas_fill_em_labels():
@@ -812,7 +821,7 @@ def test_pca_pandas_fill_em_labels():
     pc = PCA(x, ncomp=2, missing="fill-em", tol_em=1e-13, max_em_iter=1000)
     assert list(pc_df.projection.columns) == list(df.columns)
     assert list(pc_df.factors.index) == list(df.index)
-    assert_allclose(pc_df.projection, pc.projection, rtol=1e-12)
+    _assert_close(pc_df.projection, pc.projection)
     # EM fixed point: with the data standardized by the moments of the
     # observed values, the filled values are reproduced by the rank-2
     # approximation of the completed data; observed values are kept

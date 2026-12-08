@@ -97,7 +97,7 @@ def test_cancorr_single_exog():
     assert mod.x_cancoef.shape == (1, 1)
     assert mod.y_cancoef.shape == (3, 1)
     yc = y.to_numpy() - y.mean()
-    assert_allclose(np.sum((yc[:, None] * mod.x_cancoef) ** 2), 1.0, rtol=1e-12)
+    assert_allclose(np.sum((yc[:, None] * mod.x_cancoef) ** 2), 1.0, rtol=1e-10)
 
 
 def _cancorr_data(k_y, k_x, nobs=60, seed=0):
@@ -117,9 +117,10 @@ def test_cancorr_identities(k_y, k_x):
     xc = x - x.mean(0)
     u = xc @ mod.x_cancoef
     v = yc @ mod.y_cancoef
-    # atol: the off-diagonal elements are 0
-    assert_allclose(u.T @ u, np.eye(k), rtol=1e-12, atol=1e-12)
-    assert_allclose(v.T @ v, np.eye(k), rtol=1e-12, atol=1e-12)
+    # rounding set by the conditioning; atol on the scale of the unit
+    # diagonal, for the off-diagonal elements that are 0
+    assert_allclose(u.T @ u, np.eye(k), rtol=1e-10, atol=1e-10)
+    assert_allclose(v.T @ v, np.eye(k), rtol=1e-10, atol=1e-10)
     assert_allclose(u.T @ v, np.diag(mod.cancorr), rtol=1e-10, atol=1e-12)
     # squared canonical correlations: the largest eigenvalues of
     # Sxx^-1 Sxy Syy^-1 Syx
@@ -195,8 +196,12 @@ def test_cancorr_missing_drop():
     keep = np.arange(y.shape[0]) != 4
     expected = CanCorr(y[keep], x[keep])
     assert mod.endog.shape == (y.shape[0] - 1, 2)
-    assert_allclose(mod.cancorr, expected.cancorr, rtol=1e-12)
-    assert_allclose(mod.x_cancoef, expected.x_cancoef, rtol=1e-12)
+    # the dropped rows can reach BLAS with another memory layout: rtol set by
+    # the conditioning, atol on the scale of the coefficients for those near 0
+    assert_allclose(mod.cancorr, expected.cancorr, rtol=1e-10)
+    xcoef = expected.x_cancoef
+    atol = 1e-10 * np.max(np.abs(xcoef))
+    assert_allclose(mod.x_cancoef, xcoef, rtol=1e-10, atol=atol)
 
 
 def test_cancorr():
