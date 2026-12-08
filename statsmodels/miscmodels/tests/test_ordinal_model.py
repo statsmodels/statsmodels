@@ -589,6 +589,38 @@ def test_string_endog():
         assert_allclose(mod.loglike(params), mod_cat.loglike(params), rtol=1e-12)
 
 
+@pytest.mark.parametrize("dtype", [object, "string"])
+@pytest.mark.parametrize("exog_type", ["DataFrame", "ndarray"])
+def test_string_series_endog(dtype, exog_type):
+    # a Series of string labels is sorted lexicographically by numpy.unique
+    # as an array of strings
+    data = ds.df
+    exog = data[["pared", "public", "gpa"]]
+    mod_cat = OrderedModel(data["apply"], exog, distr="logit")
+    params = np.asarray(mod_cat.fit(method="bfgs", disp=False).params)
+    labels = np.array(["a_unlikely", "b_somewhat", "c_very"])
+    codes = data["apply"].cat.codes.to_numpy()
+    # an index that is not the default one, which endog has to keep
+    index = pd.Index(np.arange(5, 5 + 2 * len(data), 2))
+    endog = pd.Series(labels[codes], index=index, name="apply", dtype=dtype)
+    exog_arg = exog.set_index(index) if exog_type == "DataFrame" else exog.to_numpy()
+
+    mod = OrderedModel(endog, exog_arg, distr="logit")
+    assert_equal(np.asarray(mod.labels, dtype=str), labels)
+    assert mod.endog_names == "apply"
+    assert_equal(mod.endog, codes)
+    assert mod.exog_names[-2:] == ["a_unlikely/b_somewhat", "b_somewhat/c_very"]
+    assert_allclose(mod.loglike(params), mod_cat.loglike(params), rtol=1e-12)
+    res = mod.fit(method="bfgs", disp=False)
+    # agreement limited by the convergence tolerance of the optimizer
+    assert_allclose(res.params, params, rtol=1e-6)
+
+    endog_nan = endog.copy()
+    endog_nan.iloc[3] = None
+    with pytest.raises(ValueError, match="NaN in dependent variable"):
+        OrderedModel(endog_nan, exog_arg, distr="logit")
+
+
 def test_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
     data = ds.df
