@@ -441,6 +441,34 @@ def test_hdr_threshold(close_figures):
         pytest.xfail("Multiprocess randomly crashes in Windows testing")
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "make_data, expected_labels",
+    [
+        (list, ["4", "33", "47", "48"]),
+        (lambda x: [list(row) for row in x], ["4", "33", "47", "48"]),
+        # a DataFrame labels the curves with its index
+        (lambda x: pd.DataFrame(x, index=labels), ["1954", "1983", "1997", "1998"]),
+    ],
+    ids=["list-of-arrays", "list-of-lists", "DataFrame"],
+)
+def test_hdr_data_sequence(close_figures, make_data, expected_labels):
+    # The documented data are a sequence of curves. A list has an ``index``
+    # method, which was taken for the labels of a DataFrame.
+    # One component and the brute force optimizer in this process: fast, and
+    # the outliers are the same four curves as for the array.
+    kwargs = {"ncomp": 1, "use_brute": True, "n_jobs": 1, "kernel_rng": 1234567}
+    fig, ax = plt.subplots()
+    _, hdr = hdrboxplot(make_data(data), ax=ax, **kwargs)
+    _, expected = hdrboxplot(data, **kwargs)
+    assert_equal(hdr.outliers_idx, [4, 33, 47, 48])
+    assert_equal(hdr.outliers, data[[4, 33, 47, 48]])
+    assert_allclose(hdr.median, expected.median, rtol=1e-12)
+    legend = [t.get_text() for t in ax.get_legend().get_texts()]
+    assert legend == expected_labels
+
+
 @pytest.mark.slow
 @pytest.mark.skipif(
     PYTHON_IMPL_WASM, reason="Multiprocessing is not supported in WASM/Pyodide"
@@ -817,6 +845,21 @@ def test_fboxplot_rainbowplot_invalid_method_raises(close_figures):
         fboxplot(data, method="not-a-method")
     with pytest.raises(ValueError, match="method"):
         rainbowplot(data, method="not-a-method")
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("wfactor, expected", [(4.0, []), (3.6, [47, 48])])
+def test_fboxplot_outliers_index(close_figures, wfactor, expected):
+    # The indices of the outliers can select them, also when there are none:
+    # the El Nino curves have no outlier for a wfactor of 4
+    fig, ax = plt.subplots()
+    _, _, _, ix_outliers = fboxplot(data, wfactor=wfactor, ax=ax)
+    assert ix_outliers.dtype.kind == "i"
+    assert_equal(ix_outliers, expected)
+    assert data[ix_outliers].shape == (len(expected), data.shape[1])
+    # the median line, then one line for each outlier
+    assert len(ax.lines) == 1 + len(expected)
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")

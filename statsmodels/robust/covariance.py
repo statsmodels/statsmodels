@@ -35,7 +35,13 @@ import statsmodels.robust.norms as rnorms
 import statsmodels.robust.scale as rscale
 import statsmodels.robust.tools as rtools
 from statsmodels.stats.covariance import corr_normal_scores, corr_rank
-from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    int_like,
+    string_like,
+)
 
 from .scale import mad
 
@@ -1821,7 +1827,14 @@ class CovMResult(NamedTuple):
     n_iter : int
         Number of iterations used.
     mahalanobis : ndarray
-        Mahalanobis distances at the final mean and shape/scale estimate.
+        Mahalanobis distances (not squared) of the observations at the final
+        mean and covariance, ``sqrt((x - mean)' cov^{-1} (x - mean))``.
+
+        .. versionchanged:: 0.16.0
+
+           The distances use the covariance ``shape * scale**2``. Before, they
+           were computed with ``shape / scale`` and were too large by the
+           factor ``scale**1.5``.
     method : str or None
         Label of the starting set that produced this fit. Only set by
         :meth:`CovDetS.fit`.
@@ -1999,12 +2012,12 @@ class CovM:
 
         Parameters
         ----------
-        start_mean : ndarray, optional
-            Starting value for mean, center.
+        start_mean : array_like, optional
+            Starting value for mean, center, 1-D with length k_vars.
             If None, then median is used.
-        start_shape : 2-dim ndarray, optional
+        start_shape : array_like, optional
             Starting value of shape matrix, i.e., scatter matrix normalized
-            to det(scatter) = 1.
+            to det(scatter) = 1, 2-D with shape (k_vars, k_vars).
             If None, then scaled covariance matrix of data is used.
         start_scale : float, optional
             Starting value of scale.
@@ -2027,6 +2040,20 @@ class CovM:
         an M-estimator with a predetermined scale as used in the second
         stage of an MM-estimator.
         """
+        k_vars = self.k_vars
+        start_mean = array_like(
+            start_mean, "start_mean", optional=True, ndim=1, shape=(k_vars,)
+        )
+        start_shape = array_like(
+            start_shape,
+            "start_shape",
+            optional=True,
+            ndim=2,
+            shape=(k_vars, k_vars),
+        )
+        start_scale = float_like(start_scale, "start_scale", optional=True)
+        maxiter = int_like(maxiter, "maxiter")
+        update_scale = bool_like(update_scale, "update_scale")
 
         converged = False
 
@@ -2070,7 +2097,8 @@ class CovM:
             mean_old = mean
             shape_old = shape
 
-        maha = mahalanobis(self.data - mean, shape / scale, sqrt=True)
+        # distance at cov = shape * scale**2
+        maha = mahalanobis(self.data - mean, shape, sqrt=True) / scale
 
         res = CovMResult(
             mean=mean,
