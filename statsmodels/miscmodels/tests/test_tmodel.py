@@ -138,6 +138,16 @@ class CheckTLinearModelMixin:
         resf.f_test(contr)
 
 
+@pytest.mark.parametrize("fix_df", [False, 3])
+def test_no_print(capsys, fix_df):
+    # creating and fitting the model does not write to stdout
+    exog = add_constant(mm.CRSP)
+    mod = TLinearModel(mm.m_marietta, exog, fix_df=fix_df)
+    mod.fit(method="bfgs", disp=False)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+
+
 class TestTModel(CheckTLinearModelMixin):
 
     @classmethod
