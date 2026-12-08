@@ -26,6 +26,7 @@ doi:10.1109/TSP.2011.2138698.
 """
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from scipy import linalg, stats
@@ -1249,6 +1250,12 @@ def weights_mvt(distance, df, k_vars):
     """
     Weight function based on multivariate t distribution
 
+    .. deprecated:: 0.16.0
+
+       weights_mvt is deprecated and will be removed after statsmodels 0.18
+       is released. Nothing in statsmodels uses it. The weights are
+       ``(df + k_vars) / (df + distance)``.
+
     Parameters
     ----------
     distance : ndarray
@@ -1273,11 +1280,17 @@ def weights_mvt(distance, df, k_vars):
        modeling of gene networks using classical and alternative
        t-distributions. The Annals of Applied Statistics 5 (2A): 1057-80.
     """
+    warnings.warn(
+        "weights_mvt is deprecated and will be removed after statsmodels 0.18 "
+        "is released.",
+        FutureWarning,
+        stacklevel=2,
+    )
     w = (df + k_vars) / (df + distance)
     return w
 
 
-def weights_quantile(distance, frac=0.5, rescale=True):
+def weights_quantile(distance, frac=0.5, rescale=None):
     """
     Weight function for cutoff weights
 
@@ -1286,18 +1299,32 @@ def weights_quantile(distance, frac=0.5, rescale=True):
 
     Parameters
     ----------
-    distance : ndarray
+    distance : array_like
         Mahalanobis distance or other measure of outlyingness.
     frac : float in (0, 1), optional
         Quantile of distance used as the cutoff for the indicator weights.
     rescale : bool, optional
-        This option is not supported.
+        Not used.
+
+        .. deprecated:: 0.16.0
+
+           rescale has no effect and will be removed after statsmodels 0.18
+           is released.
 
     Returns
     -------
     ndarray
         Indicator weights, 1 if distance is below the cutoff, 0 otherwise.
     """
+    if rescale is not None:
+        warnings.warn(
+            "rescale has no effect. It is deprecated and will be removed after "
+            "statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
+    distance = array_like(distance, "distance")
+    frac = float_like(frac, "frac")
     cutoff = np.percentile(distance, frac * 100)
     w = (distance < cutoff).astype(int)
     return w

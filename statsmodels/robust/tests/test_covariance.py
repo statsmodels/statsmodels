@@ -1,5 +1,6 @@
 
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -930,7 +931,8 @@ def test_robcov_SMOKE():
     # others, M-, ...
 
     # estimation for multivariate t
-    r = robcov._cov_iter(x, robcov.weights_mvt, weights_args=(3, k_vars))
+    with pytest.warns(FutureWarning, match="weights_mvt is deprecated"):
+        r = robcov._cov_iter(x, robcov.weights_mvt, weights_args=(3, k_vars))
     # rough comparison with DGP cov
     assert_allclose(r.cov, cov, rtol=0.5)
 
@@ -960,6 +962,49 @@ def test_robcov_SMOKE():
             assert_allclose(c1, cov, rtol=0.4)
             assert_allclose(c1, cov_clean, rtol=1e-8)  # oracle, w/o outliers
             assert_allclose(m1, mean, rtol=0.5, atol=0.2)
+
+
+def test_weights_mvt_deprecated():
+    distance = np.array([0.0, 0.5, 2.0, 10.0])
+    with pytest.warns(FutureWarning, match="weights_mvt is deprecated") as record:
+        w = robcov.weights_mvt(distance, 3, 2)
+    assert len(record) == 1
+    assert "after statsmodels 0.18 is released" in str(record[0].message)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    # weights of the multivariate t with 3 degrees of freedom in 2 variables
+    assert_allclose(w, [5 / 3, 5 / 3.5, 1, 5 / 13], rtol=1e-13)
+
+
+def test_weights_quantile():
+    distance = np.array([3.0, 0.5, 7.0, 1.0, 9.0, 2.0])
+    # the median of distance is 2.5
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        w = robcov.weights_quantile(distance)
+        w_list = robcov.weights_quantile(distance.tolist(), frac=0.5)
+        w_series = robcov.weights_quantile(pd.Series(distance), frac=0.5)
+    assert_equal(w, [0, 1, 0, 1, 0, 1])
+    assert_equal(w_list, w)
+    # the weights are an ndarray for any array_like distance
+    assert isinstance(w_series, np.ndarray)
+    assert_equal(w_series, w)
+    # the 0.8 quantile is 7.0, the indicator is strict
+    assert_equal(robcov.weights_quantile(distance, frac=0.8), [1, 1, 0, 1, 0, 1])
+    with pytest.raises(TypeError, match="frac"):
+        robcov.weights_quantile(distance, frac="0.5")
+
+
+@pytest.mark.parametrize("rescale", [True, False])
+def test_weights_quantile_rescale_deprecated(rescale):
+    distance = np.array([3.0, 0.5, 7.0, 1.0, 9.0, 2.0])
+    with pytest.warns(FutureWarning, match="rescale has no effect") as record:
+        w = robcov.weights_quantile(distance, 0.5, rescale=rescale)
+    assert len(record) == 1
+    assert "after statsmodels 0.18 is released" in str(record[0].message)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    assert_equal(w, robcov.weights_quantile(distance, 0.5))
 
 
 def test_cov_iter_invalid_rescale_raises():
