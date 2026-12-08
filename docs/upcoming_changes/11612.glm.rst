@@ -1,0 +1,7 @@
+- Predictions of a :class:`~statsmodels.othermod.betareg.BetaModel` created
+  without ``exog_precision`` use its constant precision for every row of a
+  new ``exog``. ``predict`` with ``which="precision"``,
+  ``"linear-precision"`` or ``"var"``, ``get_prediction`` of these
+  statistics, ``get_distribution_params`` and ``get_distribution`` raised a
+  ``ValueError`` for a new ``exog`` with another number of rows than the
+  data. :pr:`11612`
