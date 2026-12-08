@@ -362,6 +362,49 @@ def test_naive_ledoit_wolf_shrinkage_spherical(x):
     assert_allclose(res.cov, x.T.dot(x) / x.shape[0], rtol=1e-13)
 
 
+@pytest.mark.parametrize(
+    "name, fields",
+    [
+        (
+            "CovIterResult",
+            (
+                "cov",
+                "mean",
+                "weights",
+                "mahalanobis",
+                "scale_factor",
+                "n_iter",
+                "converged",
+                "method",
+                "weights_func",
+            ),
+        ),
+        ("CovStartingResult", ("cov", "mean", "method")),
+        ("NaiveLedoitWolfResult", ("cov", "method")),
+    ],
+)
+def test_private_result_names_deprecated(name, fields):
+    # Public names in 0.15.0 of named tuples that only private functions
+    # return
+    match = f"robust.covariance.{name} is deprecated"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        cls = getattr(robcov, name)
+    # the warning points at the caller
+    assert rec[0].filename == __file__
+    assert cls is getattr(robcov, f"_{name}")
+    assert cls._fields == fields
+
+
+def test_private_result_names_not_deprecated():
+    # the private functions return the private classes without a warning
+    x = np.sin(np.arange(1.0, 25.0)).reshape(8, 3)
+    res = robcov._naive_ledoit_wolf_shrinkage(x, 0)
+    assert type(res) is robcov._NaiveLedoitWolfResult
+    assert_allclose(res.cov.trace(), np.sum(x**2) / 8, rtol=1e-13)
+    with pytest.raises(AttributeError, match="has no attribute 'not_a_name'"):
+        robcov.not_a_name  # noqa: B018
+
+
 @pytest.mark.slow
 def test_cov_starting_small_nobs():
     # the first deterministic starting percentile is

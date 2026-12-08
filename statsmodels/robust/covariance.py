@@ -26,6 +26,7 @@ doi:10.1109/TSP.2011.2138698.
 """
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from scipy import linalg, stats
@@ -96,7 +97,7 @@ def _det_root(cov):
     return np.linalg.det(cov) ** (1 / k)
 
 
-class NaiveLedoitWolfResult(NamedTuple):
+class _NaiveLedoitWolfResult(NamedTuple):
     """
     Result of :func:`_naive_ledoit_wolf_shrinkage`.
 
@@ -128,7 +129,7 @@ def _naive_ledoit_wolf_shrinkage(x, center):
     if n_features == 1:
         # the shrinkage target is the empirical covariance, so that
         # shrinkage = 0 / 0 and the result does not depend on the shrinkage
-        return NaiveLedoitWolfResult(cov=emp_cov, method="naive ledoit wolf")
+        return _NaiveLedoitWolfResult(cov=emp_cov, method="naive ledoit wolf")
     mu = np.trace(emp_cov) / n_features
     delta_ = emp_cov.copy()
     delta_.flat[:: n_features + 1] -= mu
@@ -147,7 +148,7 @@ def _naive_ledoit_wolf_shrinkage(x, center):
     # shrink towards the scaled identity matrix, mu * I
     cov = (1.0 - shrinkage) * emp_cov
     cov.flat[:: n_features + 1] += shrinkage * mu
-    return NaiveLedoitWolfResult(cov=cov, method="naive ledoit wolf")
+    return _NaiveLedoitWolfResult(cov=cov, method="naive ledoit wolf")
 
 
 def coef_normalize_cov_truncated(frac, k_vars):
@@ -1303,7 +1304,7 @@ def weights_quantile(distance, frac=0.5, rescale=True):
     return w
 
 
-class CovIterResult(NamedTuple):
+class _CovIterResult(NamedTuple):
     """
     Result of :func:`_cov_iter`.
 
@@ -1389,10 +1390,10 @@ def _cov_iter(
 
     Returns
     -------
-    CovIterResult
+    _CovIterResult
         Named tuple with `cov`, `mean`, `weights`, `mahalanobis`,
         `scale_factor`, `n_iter`, `converged`, `method`, and
-        `weights_func`. See :class:`CovIterResult` for details.
+        `weights_func`. See :class:`_CovIterResult` for details.
 
     Notes
     -----
@@ -1436,7 +1437,7 @@ def _cov_iter(
         s = np.median(dist) / stats.chi2.ppf(0.5, k_vars)
         cov *= s
 
-    res = CovIterResult(
+    res = _CovIterResult(
         cov=cov,
         mean=mean,
         weights=w,
@@ -1450,7 +1451,7 @@ def _cov_iter(
     return res
 
 
-class CovStartingResult(NamedTuple):
+class _CovStartingResult(NamedTuple):
     """
     One robust starting covariance estimate from :func:`_cov_starting`.
 
@@ -1502,9 +1503,9 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
 
     Returns
     -------
-    list of CovStartingResult and CovIterResult and CovOGKResult
+    list of _CovStartingResult and _CovIterResult and CovOGKResult
         Each entry has at least `cov` and `method` attributes. See
-        :class:`CovStartingResult` for the common shape.
+        :class:`_CovStartingResult` for the common shape.
     """
     x = np.asarray(data)
     nobs, k_vars = x.shape
@@ -1535,7 +1536,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
         xsp = xs[d <= cutoff] if first_frac > 1 and p == 100 else xs[d < cutoff]
         c = np.atleast_2d(np.cov(xsp.T))
         corr_factor = coef_normalize_cov_truncated(p / 100, k_vars)
-        c0 = CovStartingResult(
+        c0 = _CovStartingResult(
             cov=c * corr_factor,
             mean=xsp.mean(0) * std + center,
             method="pearson truncated",
@@ -1549,7 +1550,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
             maxiter=100,
         )
 
-        c02 = CovStartingResult(
+        c02 = _CovStartingResult(
             cov=_naive_ledoit_wolf_shrinkage(xsp, 0).cov * corr_factor,
             mean=xsp.mean(0) * std + center,
             method="ledoit_wolf",
@@ -1574,7 +1575,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
     c2 = cov_ogk(xs)
     cov_all.append(c2)
 
-    c2raw = CovStartingResult(
+    c2raw = _CovStartingResult(
         cov=c2.cov_raw,
         mean=c2.loc_raw * std + center,
         method="ogk_raw",
@@ -1582,7 +1583,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
     cov_all.append(c2raw)
 
     z_tanh = np.tanh(xs)
-    c_th = CovStartingResult(
+    c_th = _CovStartingResult(
         cov=np.atleast_2d(np.corrcoef(z_tanh.T)),  # not consistently scaled
         mean=center,  # TODO: do we add inverted mean z_tanh ?
         method="tanh",
@@ -1593,14 +1594,14 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
     # median of a single variable if nobs is odd
     norm = np.sqrt(np.sum(xs**2, axis=1))
     x_spatial = xs / np.where(norm > 0, norm, 1)[:, None]
-    c_th = CovStartingResult(
+    c_th = _CovStartingResult(
         cov=np.atleast_2d(np.cov(x_spatial.T)),
         mean=center,
         method="spatial",
     )
     cov_all.append(c_th)
 
-    c_th = CovStartingResult(
+    c_th = _CovStartingResult(
         # not consistently scaled for cov
         # cov=stats.spearmanr(xs)[0], # not correct shape if k=1 or 2
         cov=corr_rank(xs),  # always returns matrix, np.corrcoef result
@@ -1609,7 +1610,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
     )
     cov_all.append(c_th)
 
-    c_ns = CovStartingResult(
+    c_ns = _CovStartingResult(
         cov=corr_normal_scores(xs),  # not consistently scaled for cov
         mean=center,  # TODO: do we add inverted mean z_tanh ?
         method="normal-scores",
@@ -2842,3 +2843,26 @@ class CovDetMM:
         )
 
         return res
+
+
+# The results of private functions. They are public names in statsmodels
+# 0.15, but nothing outside this module returns them. They are deprecated
+# and kept until statsmodels 0.18 is released.
+_DEPRECATED = {
+    "CovIterResult": _CovIterResult,
+    "CovStartingResult": _CovStartingResult,
+    "NaiveLedoitWolfResult": _NaiveLedoitWolfResult,
+}
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        warnings.warn(
+            f"statsmodels.robust.covariance.{name} is deprecated and will be "
+            "removed after statsmodels 0.18 is released. Only private "
+            "functions of statsmodels return it.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return _DEPRECATED[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
