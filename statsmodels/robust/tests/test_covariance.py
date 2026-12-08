@@ -149,6 +149,26 @@ def test_cov_tyler_normalize_normal():
     assert_allclose(res.cov, loadings @ loadings.T, rtol=0.05, atol=0.05)
 
 
+def test_cov_tyler_normalize_weights():
+    # Tyler's weights-based estimate of scale, Ollila, Palomar and Pascal
+    # (2023) eq. (6): eta = 1 / mean(w_i) with w_i = k / (x_i' V^-1 x_i) for
+    # Tyler's shape matrix V with trace k, and the result is eta * V. The
+    # result had the extra factor trace(c) / k of the unnormalized matrix c.
+    rng = np.random.default_rng(31417)
+    loadings = np.array([[2.0, 0, 0], [-1.0, 1.0, 0], [0.5, 0.3, 0.5]])
+    x = rng.standard_t(3, size=(200, 3)) @ loadings.T
+    k_vars = x.shape[1]
+    res = robcov.cov_tyler(x, normalize="weights")
+    shape = robcov.cov_tyler(x, normalize="trace").cov
+    w = k_vars / np.einsum("ij,jk,ik->i", x, np.linalg.inv(shape), x)
+    assert_allclose(res.cov, shape / w.mean(), rtol=1e-10)
+    # scale equivariant, and independent of the starting matrix
+    res10 = robcov.cov_tyler(10 * x, normalize="weights")
+    assert_allclose(res10.cov, 100 * res.cov, rtol=1e-10)
+    res_start = robcov.cov_tyler(x, start_cov=5 * np.eye(3), normalize="weights")
+    assert_allclose(res_start.cov, res.cov, rtol=1e-10)
+
+
 def test_cov_tyler_array_like():
     x = dta_hbk.to_numpy()
     res = robcov.cov_tyler(x, normalize="det")

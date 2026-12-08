@@ -800,8 +800,10 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
           distributed. Rescaling is based on median of the mahalanobis
           distances and assuming chisquare distribution of the distances.
         - "weights" :
-          The scatter matrix is rescaled by the sum of weights.
-          See Ollila et al 2023.
+          The scatter matrix is the shape matrix with trace equal to the
+          number of columns times Tyler's weights-based estimate of scale,
+          the inverse of the mean of the weights
+          ``k_vars / (x_i' shape^{-1} x_i)``. See Ollila et al 2023.
 
     maxiter : int, optional
         Maximum number of iterations to find the solution.
@@ -822,6 +824,13 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
        ``normalize="normal"`` returns the rescaled scatter matrix. Before,
        the rescaled matrix was computed and discarded, so that the
        unnormalized scatter matrix was returned.
+
+    .. versionchanged:: 0.16.0
+
+       ``normalize="weights"`` is scale equivariant. Before, the result was
+       multiplied by the extra factor ``trace(c) / k_vars`` of the
+       unnormalized scatter matrix ``c``, which depends on the scale of the
+       data and on the starting matrix.
 
     References
     ----------
@@ -887,7 +896,11 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
     elif normalize == "normal":
         c = _rescale(x, np.zeros(k_vars), c, prob=0.5)
     elif normalize == "weights":
-        c /= weights.mean() / (np.trace(c) / k_vars)
+        # Tyler's weights-based estimate of scale, eq. (6) in Ollila et al.
+        # (2023), is 1 / mean(w_i) for the weights w_i = k / (x_i' V^-1 x_i)
+        # of the shape matrix V = c k / trace(c). The weights of c are
+        # trace(c) / k times those of V, so V / mean(w_i) = c / mean(weights).
+        c /= weights.mean()
 
     return CovTylerResult(cov=c, n_iter=n_iter, method="tyler")
 
