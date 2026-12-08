@@ -1388,6 +1388,107 @@ def test_mixed_lm_wrapper():
     assert_(bse_re.index.tolist() == re_names_full)
 
 
+def _array_like_data():
+    rng = np.random.default_rng(825)
+    n_groups, m = 12, 6
+    groups = np.repeat(np.arange(n_groups), m)
+    x = rng.standard_normal(n_groups * m)
+    z = rng.standard_normal(n_groups * m)
+    h = np.tile([0, 0, 0, 1, 1, 1], n_groups)
+    y = x + rng.standard_normal(n_groups)[groups] * (1 + z)
+    y += rng.standard_normal((n_groups, 2))[groups, h] + rng.standard_normal(len(x))
+    return y, x, z, h, groups
+
+
+@pytest.mark.parametrize(
+    "form", ["list", "tuple", "1d_list", "series", "1d_series", "exog_re_list"]
+)
+def test_array_like_exog(form):
+    # exog as a list or tuple or as a 1-d Series, and exog_re as a list, are
+    # documented, but raised errors (a list exog_re was taken as names)
+    y, x, z, _, groups = _array_like_data()
+    exog = np.column_stack([np.ones_like(x), x])
+    exog_re = np.column_stack([np.ones_like(z), z])
+    one_column = form.startswith("1d")
+    if one_column:
+        exog, exog_re = x, z
+    ref = MixedLM(y, exog, groups, exog_re=exog_re).fit()
+    if form in ("list", "1d_list"):
+        args = (y.tolist(), exog.tolist(), groups.tolist())
+    elif form == "tuple":
+        args = (tuple(y), tuple(map(tuple, exog)), tuple(groups))
+    elif form in ("series", "1d_series"):
+        exog = pd.DataFrame(exog) if form == "series" else pd.Series(exog, name="x")
+        args = (pd.Series(y), exog, pd.Series(groups))
+    else:
+        args = (y, exog, groups)
+    res = MixedLM(*args, exog_re=exog_re.tolist()).fit()
+    assert_allclose(np.asarray(res.params), ref.params, rtol=1e-10)
+    assert_allclose(np.asarray(res.bse), ref.bse, rtol=1e-8)
+    assert res.model.k_fe == (1 if one_column else 2)
+    assert len(res.model.data.param_names) == len(ref.params)
+
+
+@pytest.mark.parametrize("form", ["list", "frame", "int", "dict_frame"])
+def test_array_like_exog_vc(form):
+    # The design matrices of the variance components are documented as
+    # array_like, lists and DataFrames raised errors
+    y, x, _, h, groups = _array_like_data()
+    exog = np.column_stack([np.ones_like(x), x])
+    mats = [np.column_stack([h[groups == g] == 0, h[groups == g] == 1]) for g in range(12)]
+    mats = [mat.astype(float) for mat in mats]
+    colnames = [["h0", "h1"]] * 12
+    ref = MixedLM(y, exog, groups, exog_vc=VCSpec(["h"], [colnames], [mats])).fit()
+    if form == "list":
+        mats = [mat.tolist() for mat in mats]
+    elif form == "frame":
+        mats = [pd.DataFrame(mat, columns=["h0", "h1"]) for mat in mats]
+    elif form == "int":
+        mats = [mat.astype(int) for mat in mats]
+    if form == "dict_frame":
+        exog_vc = {"h": {g: pd.DataFrame(mats[g], columns=["h0", "h1"]) for g in range(12)}}
+        with pytest.warns(FutureWarning, match="Using deprecated variance"):
+            model = MixedLM(y, exog, groups, exog_vc=exog_vc)
+    else:
+        model = MixedLM(y, exog, groups, exog_vc=VCSpec(["h"], [colnames], [mats]))
+    res = model.fit()
+    assert_allclose(res.params, ref.params, rtol=1e-10)
+    assert_allclose(res.bse, ref.bse, rtol=1e-8)
+    assert_allclose(res.fittedvalues, ref.fittedvalues, rtol=1e-10)
+    assert list(res.random_effects[0].index) == ["h[h0]", "h[h1]"]
+
+
+def test_array_like_group_list_from_packed_t_test():
+    y, x, _, _, groups = _array_like_data()
+    model = MixedLM(y, np.column_stack([np.ones_like(x), x]), groups)
+    expected = [y[groups == g] for g in range(12)]
+    # positions, not labels, of a Series with another index were used
+    index = np.arange(len(y))[::-1]
+    for array in (y.tolist(), pd.Series(y, index=index)):
+        out = model.group_list(array)
+        for a, b in zip(out, expected, strict=True):
+            assert_equal(a, b)
+    exog = pd.DataFrame(model.exog, index=index)
+    out = model.group_list(exog)
+    for g in range(12):
+        assert_equal(out[g], model.exog[groups == g])
+
+    # a list of packed parameters, with variance components
+    params = MixedLMParams.from_packed([1.0, 2.0, 0.5, 0.3], 1, 1, True, True)
+    assert_allclose(params.fe_params, [1.0])
+    assert_allclose(params.cov_re, [[4.0]])
+    assert_allclose(params.vcomp, [0.25, 0.09])
+
+    # a 1-d r_matrix and a list are a single restriction
+    res = model.fit()
+    expected = res.t_test(np.array([[0.0, 1.0]]))
+    for r_matrix in (np.array([0.0, 1.0]), [[0.0, 1.0]], [0, 1]):
+        tt = res.t_test(r_matrix)
+        assert_allclose(tt.effect, expected.effect, rtol=1e-12)
+        assert_allclose(tt.sd, expected.sd, rtol=1e-12)
+        assert_allclose(tt.effect, [res.fe_params[1]], rtol=1e-12)
+
+
 def _vc_noise_data():
     rng = np.random.default_rng(0)
     return pd.DataFrame(
@@ -1425,6 +1526,36 @@ def test_bse_re_names_direct():
         exog_vc=exog_vc,
     )
     assert model.fit().bse_re.index.tolist() == ["re Var", "h Var"]
+
+
+@pytest.mark.parametrize("kind", ["dict", "recarray"])
+@pytest.mark.parametrize("case", ["re_formula", "vc_formula", "drop"])
+def test_from_formula_data_not_frame(case, kind):
+    # A dict or a structured array is documented, but re_formula="1",
+    # vc_formula and missing="drop" used DataFrame methods
+    rng = np.random.default_rng(1104)
+    groups = np.repeat(np.arange(12), 6)
+    h = np.tile([0, 0, 0, 1, 1, 1], 12)
+    x = rng.standard_normal(72)
+    y = x + rng.standard_normal(12)[groups] + rng.standard_normal((12, 2))[groups, h]
+    y += rng.standard_normal(72)
+    df = pd.DataFrame({"y": y, "x": x, "g": groups, "h": h})
+    kwds = {"re_formula": "1"}
+    if case == "vc_formula":
+        kwds["vc_formula"] = {"h": "0 + C(h)"}
+    elif case == "drop":
+        df.loc[[3, 40], "x"] = np.nan
+        kwds["missing"] = "drop"
+    if kind == "dict":
+        data = {col: df[col].to_numpy() for col in df.columns}
+    else:
+        data = df.to_records(index=False)
+    model = MixedLM.from_formula("y ~ x", data, groups="g", **kwds)
+    ref = MixedLM.from_formula("y ~ x", df, groups="g", **kwds)
+    assert_equal(model.endog, ref.endog)
+    assert_equal(model.exog, ref.exog)
+    assert model.row_indices == ref.row_indices
+    assert_allclose(model.fit().params, ref.fit().params, rtol=1e-10)
 
 
 def _bse_re_labels_data():
@@ -1791,6 +1922,49 @@ def test_handle_missing():
                 assert_allclose(result1.params, result2.params)
                 assert_allclose(result1.bse, result2.bse)
                 assert_equal(len(result1.fittedvalues), result1.nobs)
+
+
+@pytest.mark.parametrize("groups_kind", ["name", "array"])
+@pytest.mark.parametrize("subset_kind", ["bool_series", "bool_array", "labels"])
+def test_from_formula_subset(subset_kind, groups_kind):
+    # subset was ignored, the model used all rows of data
+    rng = np.random.default_rng(1181)
+    n = 120
+    data = pd.DataFrame(
+        {
+            "y": rng.standard_normal(n),
+            "x": rng.standard_normal(n),
+            "z": rng.standard_normal(n),
+            "g": np.repeat(np.arange(12), 10),
+            "h": np.tile([0, 1], 60),
+        },
+        index=np.arange(n)[::-1] + 1000,
+    )
+    g, h = data["g"].to_numpy(), data["h"].to_numpy()
+    data["y"] += rng.standard_normal(12)[g] + rng.standard_normal((12, 2))[g, h]
+    data["y"] += 0.5 * data["x"]
+    data.loc[data.index[5], "x"] = np.nan
+    keep = (data["z"] > -0.5).to_numpy()
+    subset = {
+        "bool_series": pd.Series(keep, index=data.index),
+        "bool_array": keep,
+        "labels": data.index[keep].tolist(),
+    }[subset_kind]
+    groups = "g" if groups_kind == "name" else data["g"].to_numpy()
+    kwds = {"re_formula": "1", "vc_formula": {"h": "0 + C(h)"}, "missing": "drop"}
+    model = MixedLM.from_formula(
+        "y ~ x", data, groups=groups, subset=subset, **kwds
+    )
+    ref = MixedLM.from_formula("y ~ x", data.loc[keep], groups="g", **kwds)
+    assert model.nobs == ref.nobs
+    # the row with the missing x is dropped if it is in the subset
+    assert model.nobs == keep.sum() - int(keep[5])
+    assert_equal(model.endog, ref.endog)
+    assert_equal(model.exog, ref.exog)
+    assert model.group_labels == ref.group_labels
+    assert model.row_indices == ref.row_indices
+    res, res_ref = model.fit(), ref.fit()
+    assert_allclose(res.params, res_ref.params, rtol=1e-10)
 
 
 def test_from_formula_missing_kwarg_forwarded():
@@ -2510,6 +2684,53 @@ def test_get_distribution():
     assert_allclose(np.var(yr - ey), v, rtol=1e-2, atol=1e-4)
 
 
+@pytest.mark.parametrize("case", ["vc_only", "zero_intercept", "rank_one"])
+def test_get_distribution_degenerate_random_effects(case):
+    # rvs failed for a model with only variance components (exog_re is None)
+    # and for a singular cov_re, which has no Cholesky factor. With a tiny
+    # scale, the simulated values minus the fixed effects are in the column
+    # space of the random effects of each group that have a variance.
+    rng = np.random.default_rng(2833)
+    n_groups, m = 400, 6
+    groups = np.repeat(np.arange(n_groups), m)
+    x = rng.standard_normal(n_groups * m)
+    h = np.tile([0, 0, 0, 1, 1, 1], n_groups)
+    data = pd.DataFrame({"y": rng.standard_normal(n_groups * m), "x": x})
+    data["g"], data["h"] = groups, h
+    scale = 1e-12
+    if case == "vc_only":
+        model = MixedLM.from_formula(
+            "y ~ x", data, groups="g", vc_formula={"h": "0 + C(h)"}
+        )
+        params = np.r_[1.0, 2.0, 0.5 / scale]
+        basis = np.column_stack([h == 0, h == 1]).astype(float)
+        var = [0.5, 0.5]
+    else:
+        model = MixedLM.from_formula("y ~ x", data, groups="g", re_formula="1 + x")
+        if case == "zero_intercept":
+            # the random intercept has no variance
+            cov_re = np.diag([0.0, 2.0])
+            basis = x[:, None]
+            var = [2.0]
+        else:
+            # the random intercept and slope are the same
+            cov_re = 0.8 * np.ones((2, 2))
+            basis = 1 + x[:, None]
+            var = [0.8]
+        params = np.r_[1.0, 2.0, cov_re[np.tril_indices(2)] / scale]
+    y = model.get_distribution(params, scale, None).rvs(0, rng=rng)
+    resid = y - model.exog @ [1.0, 2.0]
+    coefs = []
+    for g in range(n_groups):
+        ix = groups == g
+        coef, ssr = np.linalg.lstsq(basis[ix], resid[ix], rcond=None)[:2]
+        # the residual standard deviation is 1e-6
+        assert_allclose(np.sqrt(ssr), 0, atol=1e-4)
+        coefs.append(coef)
+    # the variances of the random coefficients, from 400 draws
+    assert_allclose(np.var(coefs, axis=0), var, rtol=0.25)
+
+
 def test_fit_unsupported_kwargs_ignored():
     # GH#9677 - passing cov_type to MixedLM.fit should warn but not crash
     rs = np.random.RandomState(123)
@@ -3146,6 +3367,26 @@ def test_singular_variance_sparse(cov_re, vcomp, reml):
     ll, scale = _dense_profile(dense_model, None, cov_re, vcomp, reml)
     assert_allclose(out[0][0], ll, rtol=1e-10)
     assert_allclose(out[0][2], scale, rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_sqrt", [True, False])
+def test_loglike_score_before_fit(use_sqrt):
+    # loglike and score are defined before fit is called. They raised
+    # AttributeError, because only fit set the covariance penalty and the
+    # pattern of the free parameters.
+    vcomp = np.array([0.5, 1.5])
+    for cov_re in (np.diag([0.0, 2.0]), np.array([[1.2, 0.3], [0.3, 0.8]])):
+        model = _singular_model(True, use_sqrt=use_sqrt)
+        params = MixedLMParams.from_components(cov_re=cov_re, vcomp=vcomp)
+        ll, _ = _dense_profile(model, None, cov_re, vcomp, True)
+        with warnings.catch_warnings():
+            # the first covariance matrix is singular
+            warnings.simplefilter("ignore", SingularMatrixWarning)
+            assert_allclose(model.loglike(params), ll, rtol=1e-12)
+    packed = params.get_packed(use_sqrt=use_sqrt)
+    numeric_score = nd.approx_fprime(packed, model.loglike, centered=True)
+    model = _singular_model(True, use_sqrt=use_sqrt)
+    assert_allclose(model.score(packed), numeric_score, rtol=1e-6, atol=1e-6)
 
 
 @pytest.mark.parametrize("alpha", [0.0, 1.0, 40.0])
