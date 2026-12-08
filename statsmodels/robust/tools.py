@@ -174,10 +174,10 @@ class TuningSEstimatorMeanResult(NamedTuple):
     scale_bias : float or ndarray
         Correction term for Fisher consistency at the given breakdown
         point(s).
-    all : ndarray
-        Stacked array with rows `breakdown`, `eff`, `param` and
-        `scale_bias` for all requested breakdown points, regardless of
-        whether a scalar or iterable `breakdown` was given.
+    all : list or ndarray
+        The values `breakdown`, `eff`, `param` and `scale_bias`. A list of
+        the four values for a single breakdown point, otherwise an array
+        with these four rows and one column for each breakdown point.
     """
 
     breakdown: float | np.ndarray
@@ -196,10 +196,12 @@ def tuning_s_estimator_mean(norm, breakdown=None):
 
     Parameters
     ----------
-    norm : instance of RobustNorm subclass
-    breakdown : float or iterable of float in (0, 0.5], optional
+    norm : RobustNorm
+        Norm with a finite maximum of rho, for example TukeyBiweight.
+    breakdown : float or sequence of float, optional
         Desired breakdown point between 0 and 0.5.
-        Default if breakdown is None is a list of breakdown points.
+        Default if breakdown is None is the list of breakdown points
+        0.5, 0.45, ..., 0.05.
 
     Returns
     -------
@@ -300,7 +302,7 @@ def scale_bias_cov(norm, k_vars):
 
     Parameters
     ----------
-    norm : norm instance
+    norm : RobustNorm
         The rho function of the norm is used in the moment condition for
         estimating scale.
     k_vars : int
@@ -326,7 +328,7 @@ def tuning_s_cov(norm, k_vars, breakdown_point=0.5, limits=()):
 
     Parameters
     ----------
-    norm : norm instance
+    norm : RobustNorm
         The rho function of the norm is used in the moment condition for
         estimating scale. If `norm` is an instance of `TukeyBiweight`, a
         closed form solution is used, otherwise a copy of `norm` is used
@@ -373,7 +375,8 @@ def eff_mvmean(norm, k_vars):
 
     Parameters
     ----------
-    norm : instance of norm class
+    norm : RobustNorm
+        Norm of the M-estimator.
     k_vars : int
         Number of variables in multivariate random variable, i.e., dimension.
 
@@ -389,6 +392,9 @@ def eff_mvmean(norm, k_vars):
     Notes
     -----
     This implements equ. (5.3) p. 1671 in Lopuhaä 1989
+
+    The psi function of the norm has to be continuous. The result is not
+    valid for norms whose psi function has jumps, such as TrimmedMean.
 
     References
     ----------
@@ -420,23 +426,27 @@ def eff_mvshape(norm, k_vars):
 
     Parameters
     ----------
-    norm : instance of norm class
+    norm : RobustNorm
+        Norm of the M-estimator.
     k_vars : int
         Number of variables in multivariate random variable, i.e., dimension.
 
     Returns
     -------
     eff : float
-        Asymptotic relative efficiency of mean at normal distribution.
-    alpha : float
-        Numerical integral. Efficiency is beta**2 / alpha
-    beta : float
+        Asymptotic relative efficiency of shape at normal distribution.
+    a : float
+        Numerical integral. Efficiency is b**2 / a
+    b : float
         Numerical integral.
 
     Notes
     -----
     This implements sigma_1 in equ. (5.5) p. 1671 in Lopuhaä 1989.
     Efficiency of shape is approximately 1 / sigma1.
+
+    The psi function of the norm has to be continuous. The result is not
+    valid for norms whose psi function has jumps, such as TrimmedMean.
 
     References
     ----------
@@ -469,12 +479,14 @@ def tuning_m_cov_eff(norm, k_vars, efficiency=0.95, eff_mean=True, limits=()):
 
     Parameters
     ----------
-    norm : instance of norm class
+    norm : RobustNorm
+        Norm of the M-estimator. A copy of the norm is used for the root
+        finding.
     k_vars : int
         Number of variables in multivariate random variable, i.e., dimension.
-    efficiency : float < 1, optional
-        Desired asymptotic relative efficiency of mean estimator.
-        Default is 0.95.
+    efficiency : float, optional
+        Desired asymptotic relative efficiency of mean estimator, smaller
+        than one. Default is 0.95.
     eff_mean : bool, optional
         If eff_mean is true (default), then tuning parameter is to achieve
         efficiency of mean estimate.
@@ -488,8 +500,8 @@ def tuning_m_cov_eff(norm, k_vars, efficiency=0.95, eff_mean=True, limits=()):
     Returns
     -------
     float
-        Tuning parameter for the norm to achieve desired efficiency.
-        Asymptotic relative efficiency of mean at normal distribution.
+        Tuning parameter for the norm to achieve desired efficiency, of the
+        mean or of the shape, at the normal distribution.
 
     Notes
     -----
