@@ -85,7 +85,13 @@ class OrderedModel(GenericLikelihoodModel):
         and corresponds to an ordered Probit model. The distribution is
         assumed to have the main methods of scipy.stats distributions, mainly
         cdf, pdf and ppf. The inverse cdf, ppf, is only use to calculate
-        starting values.
+        starting values. A frozen scipy.stats distribution, for example
+        ``scipy.stats.t(4)``, can be used to fix shape parameters.
+
+        .. versionchanged:: 0.16.0
+
+           Frozen scipy.stats distributions and distributions without a
+           ``name`` attribute are accepted.
     **kwds
         Extra keyword arguments passed to the model, for example
         ``missing``.
@@ -203,8 +209,11 @@ class OrderedModel(GenericLikelihoodModel):
             Series and False otherwise.
         """
 
-        if not isinstance(self.distr, stats.rv_continuous):
-            msg = f"{self.distr.name} is not a scipy.stats distribution."
+        # frozen distributions keep the scipy.stats distribution in dist
+        distr = getattr(self.distr, "dist", self.distr)
+        if not isinstance(distr, stats.rv_continuous):
+            name = getattr(distr, "name", type(distr).__name__)
+            msg = f"{name} is not a scipy.stats distribution."
             warnings.warn(msg, RuntimeWarning, stacklevel=2)
 
         labels = None

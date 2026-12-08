@@ -308,6 +308,44 @@ class TestProbitModel(CheckOrdinalModelMixin):
         assert_allclose(res_null.params, null_params[mod.k_vars :], rtol=1e-8)
         assert_allclose(res1.llnull, res_null.llf, rtol=1e-8)
 
+    def test_frozen_distr(self):
+        # frozen scipy distributions are accepted without a warning
+        data = ds.df
+        endog = data["apply"]
+        exog = data[["pared", "public", "gpa"]]
+        params = np.asarray(self.resp.params)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            mod_norm = OrderedModel(endog, exog, distr=stats.norm())
+            mod_logistic = OrderedModel(endog, exog, distr=stats.logistic())
+            mod_t = OrderedModel(endog, exog, distr=stats.t(4))
+        assert_allclose(mod_norm.loglike(params), self.resp.llf, rtol=1e-12)
+        mod_logit = OrderedModel(endog, exog, distr="logit")
+        assert_allclose(
+            mod_logistic.loglike(params), mod_logit.loglike(params), rtol=1e-12
+        )
+
+        # latent errors with a t distribution
+        xb = np.asarray(exog, float) @ params[:3]
+        thresh = np.r_[-np.inf, params[3], params[3] + np.exp(params[4]), np.inf]
+        codes = np.asarray(endog.cat.codes)
+        prob = stats.t.cdf(thresh[codes + 1] - xb, 4) - stats.t.cdf(
+            thresh[codes] - xb, 4
+        )
+        assert_allclose(mod_t.loglike(params), np.log(prob).sum(), rtol=1e-12)
+
+        # distribution with cdf, pdf and ppf but without a name
+        class Logistic:
+            cdf = staticmethod(stats.logistic.cdf)
+            pdf = staticmethod(stats.logistic.pdf)
+            ppf = staticmethod(stats.logistic.ppf)
+
+        with pytest.warns(RuntimeWarning, match="Logistic is not a scipy"):
+            mod_custom = OrderedModel(endog, exog, distr=Logistic())
+        assert_allclose(
+            mod_custom.loglike(params), mod_logit.loglike(params), rtol=1e-12
+        )
+
     def test_formula_categorical(self):
 
         resp = self.resp
