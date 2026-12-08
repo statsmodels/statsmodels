@@ -2855,8 +2855,19 @@ class ResultMixin:
         original endog and exog, and therefore is only correct if observations
         are independently distributed.
 
+        Arrays in the keyword arguments of the model whose first dimension is
+        the number of observations, such as an offset, are resampled with the
+        same rows as endog and exog.
+
         This will be moved to apply only to models with independently
         distributed observations.
+
+        .. versionchanged:: 0.16.0
+
+           The arrays of the observations in the keyword arguments of the
+           model are resampled. Before, they were passed to the models of the
+           bootstrap replications unchanged, so that their rows did not match
+           those of the resampled endog and exog.
         """
         results = []
         hascloneattr = True if hasattr(self.model, "cloneattr") else False
@@ -2875,6 +2886,18 @@ class ResultMixin:
                 exog_resamp = None
             # build auxiliary model and fit
             init_kwds = self.model._get_init_kwds()
+            # resample the extra arrays of the observations, such as an offset,
+            # with the same rows as endog and exog
+            for key, value in init_kwds.items():
+                if (
+                    isinstance(value, (np.ndarray, pd.Series, pd.DataFrame))
+                    and value.ndim > 0
+                    and value.shape[0] == self.nobs
+                ):
+                    if isinstance(value, np.ndarray):
+                        init_kwds[key] = value[rvsind]
+                    else:
+                        init_kwds[key] = value.iloc[rvsind]
             fitmod = self.model.__class__(
                 self.endog[rvsind], exog=exog_resamp, **init_kwds
             )

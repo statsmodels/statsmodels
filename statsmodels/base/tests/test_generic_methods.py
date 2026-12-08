@@ -33,6 +33,7 @@ import pandas as pd
 import pytest
 
 import statsmodels.api as sm
+from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.formula.api import glm, ols
 import statsmodels.tools._testing as smt
@@ -384,6 +385,73 @@ def test_ttest_tvalues(fit_model):
         "Conf. Int. Upp.",
     ]
     assert_array_equal(summf.columns.values, cols)
+
+
+class _KnownScaleLeastSquares(GenericLikelihoodModel):
+    # The Gaussian loglikelihood of endog - offset with known standard
+    # deviation sigma, up to a constant, so that the maximizer is weighted
+    # least squares. offset and sigma are keyword arguments of the model, so
+    # they are among the keywords that recreate the model, as the offset of
+    # OrderedModel. sigma is a scalar or an array of the observations.
+    def __init__(self, endog, exog, offset=None, sigma=None, **kwds):
+        super().__init__(endog, exog, offset=offset, sigma=sigma, **kwds)
+
+    def _wresid(self, params):
+        resid = self.endog - np.asarray(self.offset) - self.exog @ params
+        return resid / np.asarray(self.sigma)
+
+    def loglike(self, params):
+        wresid = self._wresid(params)
+        return -0.5 * (wresid @ wresid)
+
+    def score(self, params):
+        wexog = self.exog / np.asarray(self.sigma)[..., None]
+        return wexog.T @ self._wresid(params)
+
+    def hessian(self, params):
+        wexog = self.exog / np.asarray(self.sigma)[..., None]
+        return -wexog.T @ wexog
+
+
+@pytest.mark.parametrize("pandas", [False, True])
+@pytest.mark.parametrize("sigma_shape", ["scalar", "single", "nobs"])
+def test_bootstrap_resamples_init_arrays(pandas, sigma_shape):
+    # bootstrap resampled endog and exog, but passed the offset and the other
+    # arrays of the observations in the model keywords unchanged
+    nobs = 40
+    rng = np.random.default_rng(20261208)
+    exog = np.column_stack((np.ones(nobs), rng.standard_normal(nobs)))
+    offset = rng.uniform(-3, 3, size=nobs)
+    sigma = {
+        "scalar": np.asarray(2.0),
+        "single": np.array([2.0]),
+        "nobs": rng.uniform(0.5, 2, size=nobs),
+    }[sigma_shape]
+    endog = offset + exog @ [1.0, 0.5] + sigma * rng.standard_normal(nobs)
+    if pandas:
+        index = pd.date_range("2000-01-01", periods=nobs, freq="D")
+        endog = pd.Series(endog, index=index, name="y")
+        exog = pd.DataFrame(exog, index=index, columns=["const", "x"])
+        offset = pd.Series(offset, index=index, name="offset")
+    res = _KnownScaleLeastSquares(endog, exog, offset=offset, sigma=sigma).fit(
+        method="newton", disp=0
+    )
+
+    nrep = 3
+    _, _, boot_params = res.bootstrap(nrep=nrep, method="newton", rng=123)
+
+    # weighted least squares on the rows that bootstrap draws
+    endog, exog, offset = map(np.asarray, (endog, exog, offset))
+    sigma = np.broadcast_to(sigma, (nobs,))
+    rng_boot = np.random.default_rng(123)
+    expected = []
+    for _ in range(nrep):
+        idx = rng_boot.integers(nobs, size=nobs)
+        wexog = exog[idx] / sigma[idx, None]
+        wendog = (endog[idx] - offset[idx]) / sigma[idx]
+        expected.append(np.linalg.lstsq(wexog, wendog, rcond=None)[0])
+    # Newton reaches the maximizer of the quadratic loglikelihood in one step
+    assert_allclose(boot_params, expected, rtol=1e-10)
 
 
 class TestGenericOLS(CheckGenericMixin):
