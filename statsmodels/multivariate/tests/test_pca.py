@@ -69,6 +69,16 @@ class TestPCA:
         # Check data for no changes
         assert_equal(self.x, pc.data)
 
+    @pytest.mark.parametrize(
+        "method, label", [("svd", "SVD"), ("eig", "Eigenvalue"), ("nipals", "NIPALS")]
+    )
+    def test_str_method(self, method, label):
+        # the "method: " label was dropped for "svd" and "nipals", and
+        # "nipals" was shown as SVD
+        pc = PCA(self.x, ncomp=2, method=method)
+        assert str(pc).endswith(f"number of components: 2, method: {label})")
+        assert repr(pc).endswith(f"method: {label}, id: {hex(id(pc))})")
+
     def test_eig_svd_equiv(self):
         # Test leading components since the tail end can differ
         pc_eig = PCA(self.x)
