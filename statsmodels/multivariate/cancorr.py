@@ -17,8 +17,8 @@ class CanCorr(Model):
     """
     Canonical correlation analysis using singular value decomposition
 
-    For matrices exog=x and endog=y, find projections x_cancoef and y_cancoef
-    such that:
+    For matrices exog=x and endog=y, with their column means removed, find
+    projections x_cancoef and y_cancoef such that:
 
         x1 = x * x_cancoef, x1' * x1 is identity matrix
         y1 = y * y_cancoef, y1' * y1 is identity matrix
@@ -33,12 +33,14 @@ class CanCorr(Model):
     exog : array_like
         The exogenous (right-hand-side) variables.
     tolerance : float, optional
-        Eigenvalue tolerance, values smaller than which are considered 0.
-    missing : str, optional
+        Singular values of the demeaned endog and exog that are not larger
+        than tolerance are treated as 0. A ValueError is raised if there are
+        any, since the variables are then collinear.
+    missing : {"none", "drop", "raise"}, optional
         Available options are 'none', 'drop', and 'raise'. If 'none', no nan
         checking is done. If 'drop', any observations with nans are dropped.
         If 'raise', an error is raised. Default is 'none'.
-    hasconst : None or bool
+    hasconst : None or bool, optional
         Indicates whether the RHS includes a user-supplied constant. If True,
         a constant is assumed. If False, no constant is checked for. If
         None, the code checks for a constant.
@@ -53,11 +55,12 @@ class CanCorr(Model):
     exog : ndarray
         See Parameters.
     cancorr : ndarray
-        The canonical correlation values
+        The k canonical correlations, largest first, where k is the smaller
+        of the numbers of endog and exog variables.
     y_cancoef : ndarray
-        The canonical coefficients for endog
+        The canonical coefficients for endog, k_endog by k.
     x_cancoef : ndarray
-        The canonical coefficients for exog
+        The canonical coefficients for exog, k_exog by k.
 
     References
     ----------
@@ -207,6 +210,15 @@ class CanCorrTestResults:
         return self.summary().__str__()
 
     def summary(self):
+        """
+        Summary of the canonical correlation tests
+
+        Returns
+        -------
+        Summary
+            Tables of the tests of each canonical correlation and of the
+            multivariate statistics.
+        """
         summ = summary2.Summary()
         summ.add_title("Cancorr results")
         summ.add_df(self.stats)

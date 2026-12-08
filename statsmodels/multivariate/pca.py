@@ -66,16 +66,18 @@ class PCA:
         ncomp to be strictly less than nvar, the number of variables (columns)
         in data.
     weights : array_like, optional
-        Series weights to use after transforming data according to standardize
-        or demean when computing the principal components.
+        1-d array of nvar weights, one for each variable (column) in data,
+        applied after transforming data according to standardize or demean
+        when computing the principal components.  The weights are rescaled to
+        have a root mean square of 1.
     method : {'svd', 'eig', 'nipals'}, optional
         Sets the linear algebra routine used to compute eigenvectors:
 
         * 'svd' uses a singular value decomposition (default).
         * 'eig' uses an eigenvalue decomposition of a quadratic form
         * 'nipals' uses the NIPALS algorithm and can be faster than SVD when
-          ncomp is small and nvars is large. See notes about additional changes
-          when using NIPALS.
+          ncomp is small and nvars is large. tol and max_iter control its
+          convergence.
     missing : {'drop-row', 'drop-col', 'drop-min', 'fill-em', None}, optional
         Method for missing data.  Choices are:
 
@@ -84,9 +86,10 @@ class PCA:
         * 'drop-min' - drop either rows or columns, choosing by data retention.
         * 'fill-em' - use EM algorithm to fill missing value.  ncomp should be
           set to the number of factors required.
-        * `None` raises if data contains NaN values.
+        * `None` raises if data contains non-finite values.
     tol : float, optional
         Tolerance to use when checking for convergence when using NIPALS.
+        Must be strictly between 0 and 1.
     max_iter : int, optional
         Maximum iterations when using NIPALS.
     tol_em : float, optional
@@ -101,40 +104,50 @@ class PCA:
     Attributes
     ----------
     factors : ndarray or DataFrame
-        nobs by ncomp array of principal components (scores)
+        nobs by ncomp array of principal components (scores).
     scores : ndarray or DataFrame
-        nobs by ncomp array of principal components - identical to factors
+        nobs by ncomp array of principal components - identical to factors.
     loadings : ndarray or DataFrame
-        ncomp by nvar array of principal component loadings for constructing
-        the factors
-    coeff : ndarray or DataFrame
         nvar by ncomp array of principal component loadings for constructing
-        the projections
+        the factors.
+    coeff : ndarray or DataFrame
+        ncomp by nvar array of principal component loadings for constructing
+        the projections.
     projection : ndarray or DataFrame
-        nobs by var array containing the projection of the data onto the ncomp
-        estimated factors
+        nobs by nvar array containing the projection of the data onto the
+        ncomp estimated factors.
     rsquare : ndarray or Series
-        ncomp array where the element in the ith position is the R-square
-        of including the first i principal components.  Note: values are
-        calculated on the transformed data, not the original data
+        (ncomp + 1) array where the element in the ith position is the
+        R-square of including the first i principal components, so that the
+        first element is 0.  Note: values are calculated on the transformed
+        data, not the original data.
     ic : ndarray or DataFrame
-        ncomp by 3 array containing the Bai and Ng (2002) Information
-        criteria.  Each column is a different criteria, and each row
-        represents the number of included factors.
+        (ncomp + 1) by 3 array containing the Bai and Ng (2002) Information
+        criteria.  Each column is a different criteria, and the row in the
+        ith position uses the first i factors.  When the residual sum of
+        squares is not positive for some number of factors, that row and all
+        later rows are omitted.  The criteria use the log of the residual sum
+        of squares in place of the log of its mean, which shifts every
+        criterion by log(nobs * nvar) and does not change the number of
+        factors that minimizes it.
     eigenvals : ndarray or Series
-        nvar array of eigenvalues
+        ncomp array of the largest eigenvalues of the cross-product matrix of
+        transformed_data (its squared singular values), largest first.
     eigenvecs : ndarray or DataFrame
-        nvar by nvar array of eigenvectors
+        nvar by ncomp array of the corresponding eigenvectors, identical to
+        loadings.
     weights : ndarray
         nvar array of weights used to compute the principal components,
-        normalized to unit length
+        normalized to have a root mean square of 1.
     transformed_data : ndarray
         Standardized, demeaned and weighted data used to compute
-        principal components and related quantities
+        principal components and related quantities.
+    data : ndarray
+        The data as a 2-d float array, before missing values are handled.
     cols : ndarray
-        Array of indices indicating columns used in the PCA
+        Array of indices indicating columns used in the PCA.
     rows : ndarray
-        Array of indices indicating rows used in the PCA
+        Array of indices indicating rows used in the PCA.
 
     Notes
     -----
@@ -143,9 +156,14 @@ class PCA:
     will instead only demean, and setting both standardized and
     demean to False will not alter the data.
 
+    When data is a DataFrame, factors, scores, loadings, coeff, projection,
+    eigenvecs and ic are DataFrames and eigenvals and rsquare are Series.
+    Rows and columns that correspond to observations and variables are
+    labeled with the index and columns of data.
+
     Once the data have been transformed, the following relationships hold when
     the number of components (ncomp) is the same as the minimum of the number
-    of observation or the number of variables.
+    of observation or the number of variables, and normalize is False.
 
     .. math::
 
@@ -161,7 +179,9 @@ class PCA:
 
     where X is the `data`, F is the array of principal components (`factors`
     or `scores`), and V is the array of eigenvectors (`loadings`) and V' is
-    the array of factor coefficients (`coeff`).
+    the array of factor coefficients (`coeff`).  When normalize is True, the
+    factors are rescaled to unit length, :math:`F = X V \\Lambda^{-1/2}`, and
+    the coefficients are :math:`\\Lambda^{1/2} V'`.
 
     When weights are provided, the principal components are computed from the
     modified data
@@ -682,7 +702,8 @@ estimates are based on only {eff_series} (effective) series."""
             standardized/demeaned data.
         unweight : bool, optional
             Flag indicating whether to undo the effects of the estimation
-            weights.
+            weights when transform is False.  The weights are always undone
+            when transform is True.
 
         Returns
         -------
@@ -818,7 +839,7 @@ estimates are based on only {eff_series} (effective) series."""
             Number of components to include in the plot.  If None, will
             plot the minimum of 10 or the number of computed components.
         ax : AxesSubplot, optional
-            An axes on which to draw the graph.  If omitted, new a figure
+            An axes on which to draw the graph.  If omitted, a new figure
             is created.
 
         Returns
@@ -879,8 +900,9 @@ def pca(
         and then the inverse residual variance is used as a set of weights to
         estimate the final principal components
     weights : array_like, optional
-        Series weights to use after transforming data according to standardize
-        or demean when computing the principal components.
+        1-d array of nvar weights, one for each variable (column) in data,
+        applied after transforming data according to standardize or demean
+        when computing the principal components.
     method : {'svd', 'eig', 'nipals'}, optional
         Determines the linear algebra routine used.  'svd', the default,
         uses a singular value decomposition. 'eig' uses an eigenvalue
@@ -888,26 +910,26 @@ def pca(
 
     Returns
     -------
-    factors : {ndarray, DataFrame}
+    factors : ndarray or DataFrame
         Array (nobs, ncomp) of principal components (also known as scores).
-    loadings : {ndarray, DataFrame}
-        Array (ncomp, nvar) of principal component loadings for constructing
+    loadings : ndarray or DataFrame
+        Array (nvar, ncomp) of principal component loadings for constructing
         the factors.
-    projection : {ndarray, DataFrame}
+    projection : ndarray or DataFrame
         Array (nobs, nvar) containing the projection of the data onto the ncomp
         estimated factors.
-    rsquare : {ndarray, Series}
-        Array (ncomp,) where the element in the ith position is the R-square
-        of including the first i principal components.  The values are
-        calculated on the transformed data, not the original data.
-    ic : {ndarray, DataFrame}
-        Array (ncomp, 3) containing the Bai and Ng (2002) Information
+    rsquare : ndarray or Series
+        Array (ncomp + 1,) where the element in the ith position is the
+        R-square of including the first i principal components.  The values
+        are calculated on the transformed data, not the original data.
+    ic : ndarray or DataFrame
+        Array (ncomp + 1, 3) containing the Bai and Ng (2002) Information
         criteria.  Each column is a different criteria, and each row
         represents the number of included factors.
-    eigenvals : {ndarray, Series}
-        Array of eigenvalues (nvar,).
-    eigenvecs : {ndarray, DataFrame}
-        Array of eigenvectors. (nvar, nvar).
+    eigenvals : ndarray or Series
+        Array of eigenvalues (ncomp,).
+    eigenvecs : ndarray or DataFrame
+        Array of eigenvectors (nvar, ncomp).
 
     Notes
     -----
