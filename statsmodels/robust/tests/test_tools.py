@@ -89,6 +89,30 @@ def test_hampel_eff():
     assert_allclose(res_eff, eff, atol=0.005)
 
 
+@pytest.mark.parametrize("breakdown", [0.5, [0.5, 0.25]])
+@pytest.mark.parametrize(
+    "norm_cls, names, defaults",
+    [
+        (TukeyBiweight, ["c"], [4.685]),
+        (TukeyQuartic, ["c", "k"], [3.61752, 4]),
+    ],
+)
+def test_tuning_s_estimator_mean_norm_unchanged(norm_cls, names, defaults, breakdown):
+    # The norm used to keep the tuning parameter of the last breakdown point,
+    # so a norm reused afterwards, for example in RLM, silently had another
+    # tuning parameter
+    norm = norm_cls()
+    res = tuning_s_estimator_mean(norm, breakdown=breakdown)
+    assert_allclose([getattr(norm, name) for name in names], defaults, rtol=0)
+    x = np.linspace(-10, 10, 41)
+    assert_allclose(norm.psi(x), norm_cls().psi(x), rtol=0)
+    if norm_cls is TukeyBiweight:
+        # biweight at breakdown point 0.5, robustbase 0.99.7, R 4.6.2:
+        #   uniroot(function(c) robustbase:::lmrob.bp("bisquare", c,
+        #           rel.tol=1e-13) - 0.5, c(0.5, 20), tol=1e-13)$root
+        assert_allclose(np.atleast_1d(res.param)[0], 1.5476449809, rtol=1e-7)
+
+
 def test_tuning_biweight():
     # regression numbers but verified at 5 decimals
     norm = TukeyBiweight()
