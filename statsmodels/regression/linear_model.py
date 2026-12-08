@@ -3367,11 +3367,13 @@ class RegressionResults(base.LikelihoodModelResults):
         restricted_exog = restricted.model.wexog
         full_wresid = self.wresid
 
-        scores = restricted_exog * full_wresid[:, None]
-        score_l2 = np.sqrt(np.mean(scores.mean(0) ** 2))
-        # TODO: Could be improved, and may fail depending on scale of
-        # regressors
-        return np.allclose(score_l2, 0)
+        # If the restricted regressors are spanned by the full ones, the full
+        # residuals are orthogonal to each of them. Compare each inner product
+        # with the norms so that the check does not depend on the scale of the
+        # data (GH-1787).
+        scores = np.abs(restricted_exog.T @ full_wresid)
+        bound = np.linalg.norm(restricted_exog, axis=0) * np.linalg.norm(full_wresid)
+        return bool(np.all(scores <= 1e-8 * bound))
 
     def compare_lm_test(self, restricted, demean=True, use_lr=False):
         """
@@ -3404,14 +3406,39 @@ class RegressionResults(base.LikelihoodModelResults):
             The degrees of freedom of the restriction, i.e., difference in df
             between models.
 
+        Raises
+        ------
+        ValueError
+            If the restricted model is not nested in the current model: the
+            number of observations differs, its rank is not smaller, or the
+            residuals of the current model are not orthogonal to its
+            regressors.
+
+            .. versionchanged:: 0.16.0
+
+               The orthogonality check is relative to the scale of the data.
+               Before, nested models with large values (Longley) raised and
+               non-nested models with small values passed.
+
         Notes
         -----
+        The covariance of the scores follows the ``cov_type`` of this
+        results instance; with "HAC" it uses the same ``maxlags`` and kernel.
+
+        .. versionchanged:: 0.16.0
+
+           With ``cov_type="HAC"`` the kernel of the results is used; before,
+           the Bartlett kernel was always used.
+
         The LM test examines whether the scores from the restricted model are
         0. If the null is true, and the restrictions are valid, then the
         parameters of the restricted model should be close to the minimum of
         the sum of squared errors, and so the scores should be close to zero,
         on average.
 
+        .. versionchanged:: 0.16.0
+
+           A restricted model fit with pandas data no longer raises.
         """
         from numpy.linalg import inv
 
@@ -3420,7 +3447,8 @@ class RegressionResults(base.LikelihoodModelResults):
         if not self._is_nested(restricted):
             raise ValueError("Restricted model is not nested by full model.")
 
-        wresid = restricted.wresid
+        # restricted may be a wrapped results instance with a Series wresid
+        wresid = np.asarray(restricted.wresid)
         wexog = self.model.wexog
         scores = wexog * wresid[:, None]
 
@@ -3450,7 +3478,9 @@ class RegressionResults(base.LikelihoodModelResults):
             s_inv = inv(np.dot(scores.T, scores) / n)
         elif cov_type == "HAC":
             maxlags = self.cov_kwds["maxlags"]
-            s_inv = inv(sw.S_hac_simple(scores, maxlags) / n)
+            weights_func = self.cov_kwds["weights_func"]
+            s_hac = sw.S_hac_simple(scores, maxlags, weights_func=weights_func)
+            s_inv = inv(s_hac / n)
         elif cov_type == "cluster":
             # cluster robust standard errors
             groups = self.cov_kwds["groups"]
@@ -3813,6 +3843,11 @@ class RegressionResults(base.LikelihoodModelResults):
         .. todo:: Currently there is no check for extra or misspelled keywords,
              except in the case of cov_type `HCx`
 
+        .. versionchanged:: 0.16.0
+
+           ``time`` of "hac-groupsum" accepts a list, a Series or another
+           array_like; before, only an ndarray worked.
+
         """
         from statsmodels.base.covtype import descriptions, normalize_cov_type
         import statsmodels.stats.sandwich_covariance as sw
@@ -3984,7 +4019,7 @@ class RegressionResults(base.LikelihoodModelResults):
         elif cov_type.lower() == "hac-groupsum":
             # Driscoll-Kraay standard errors
 
-            res.cov_kwds["time"] = time = kwargs["time"]
+            res.cov_kwds["time"] = time = np.asarray(kwargs["time"])
             # TODO: nlags is currently required
             # nlags = kwargs.get('nlags', True)
             # res.cov_kwds['nlags'] = nlags
