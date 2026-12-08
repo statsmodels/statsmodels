@@ -2,9 +2,12 @@ import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pytest
 from scipy.optimize import approx_fprime
 
 from statsmodels.multivariate.factor import Factor
+from statsmodels.tools.numdiff import approx_fprime as approx_fprime_num
+from statsmodels.tools.sm_exceptions import EstimationWarning
 
 
 # A small model for basic testing
@@ -42,6 +45,17 @@ def test_score():
         g1 = approx_fprime(pt, f, 1e-8)
         g2 = fa.score(pt)
         assert_allclose(g1, g2, atol=1e-3)
+
+
+def test_score_tuple_params():
+    # With the (loadings, uniquenesses) tuple, score is still the derivative
+    # with respect to the packed parameters (the square roots of the
+    # uniquenesses, then the loadings one factor at a time)
+    uniq, load, corr, par = _toy()
+    fa = Factor(n_factor=2, corr=corr)
+    score = fa.score((load, uniq))
+    assert_allclose(score, fa.score(par), rtol=1e-13)
+    assert_allclose(score, approx_fprime_num(par, fa.loglike, centered=True), rtol=1e-6)
 
 
 def test_exact():
@@ -124,6 +138,64 @@ def test_em():
     assert_allclose(cc, rslt.fitted_cov, rtol=1e-2, atol=1e-2)
 
 
+def _exact_two_factor():
+    # An exact two-factor structure (communalities 0.25 to 0.73)
+    load = np.array(
+        [[0.8, 0.3], [0.7, 0.4], [0.75, -0.2], [0.6, -0.4], [0.5, 0.5], [0.65, 0.0]]
+    )
+    uniq = 1 - (load**2).sum(1)
+    corr = load @ load.T + np.diag(uniq)
+    return load, uniq, corr
+
+
+def test_fit_start_values():
+    load, uniq, corr = _exact_two_factor()
+    res = Factor(corr=corr, n_factor=2, method="ml").fit(start=(load, uniq))
+    # The start is the maximum of the likelihood.  It is returned, rotated so
+    # that loadings.T @ diag(1 / uniq) @ loadings is diagonal (IC3 of Bai
+    # and Li).
+    assert_allclose(res.uniqueness, uniq, rtol=1e-10)
+    assert_allclose(res.loadings @ res.loadings.T, load @ load.T, rtol=1e-10)
+    assert_allclose(res.fitted_cov, corr, rtol=1e-10)
+    lul = res.loadings.T @ (res.loadings / uniq[:, None])
+    # The off-diagonal element is zero
+    assert_allclose(lul[0, 1], 0, atol=1e-12)
+    # and the diagonal holds the (rotation invariant) eigenvalues
+    eigenvals = np.linalg.eigvalsh(load.T @ (load / uniq[:, None]))
+    assert_allclose(np.sort(np.diag(lul)), eigenvals, rtol=1e-10)
+
+    # The default start reaches the same covariance up to the optimizer's
+    # tolerance
+    res = Factor(corr=corr, n_factor=2, method="ml").fit(rng=0)
+    assert_allclose(res.fitted_cov, corr, rtol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "case, match",
+    [("short", "incompatible dimensions"), ("three", "Invalid starting values")],
+)
+def test_fit_start_values_invalid(case, match):
+    load, uniq, corr = _exact_two_factor()
+    start = (load, uniq[:-1]) if case == "short" else (load, uniq, uniq)
+    mod = Factor(corr=corr, n_factor=2, method="ml")
+    with pytest.raises(ValueError, match=match):
+        mod.fit(start=start)
+
+
+def test_near_zero_uniqueness_warns():
+    # The factor explains the first variable almost perfectly: the maximum of
+    # the likelihood has a uniqueness of 1e-12 (a Heywood case)
+    load = np.array([np.sqrt(1 - 1e-12), 0.8, 0.7, 0.6, 0.5])
+    uniq = 1 - load**2
+    corr = np.outer(load, load)
+    np.fill_diagonal(corr, 1)
+    mod = Factor(corr=corr, n_factor=1, method="ml")
+    with pytest.warns(EstimationWarning, match="nearly zero"):
+        res = mod.fit(start=(load[:, None], uniq))
+    assert res.uniqueness[0] < 1e-10
+    assert_allclose(res.uniqueness[1:], uniq[1:], rtol=1e-6)
+
+
 def test_1factor():
     """
     # R code:
@@ -163,6 +235,23 @@ def test_1factor():
     assert_allclose(uniq, rslt.uniqueness, rtol=1e-3, atol=1e-3)
 
     assert_equal(rslt.df, 2)
+
+
+@pytest.mark.parametrize("stderr", ["uniq_stderr", "load_stderr"])
+def test_stderr_requires_ml_and_nobs(stderr):
+    def get_stderr(res):
+        if stderr == "uniq_stderr":
+            return res.uniq_stderr()
+        return res.load_stderr
+
+    ii = np.arange(4)
+    cm = 0.4 ** np.abs(np.subtract.outer(ii, ii))
+    res = Factor(corr=cm, n_factor=1, nobs=100).fit()
+    with pytest.raises(ValueError, match="only available under ML"):
+        get_stderr(res)
+    res = Factor(corr=cm, n_factor=1, method="ml").fit(rng=0)
+    with pytest.raises(ValueError, match="nobs is required"):
+        get_stderr(res)
 
 
 def test_2factor():
