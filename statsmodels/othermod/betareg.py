@@ -94,6 +94,15 @@ class BetaModel(GenericLikelihoodModel):
     Core results are verified, but api can change and some extra results
     specific to Beta regression are missing.
 
+    .. versionchanged:: 0.16.0
+
+       Rows with missing values are dropped with ``missing="drop"``, the
+       default of ``from_formula``, if ``exog_precision`` is None or has a
+       single column. Before, the default ``exog_precision`` did not
+       match the remaining rows, and a missing value in ``endog`` failed
+       the check of its range. A value of ``endog`` outside the open
+       interval (0, 1) raises a ValueError instead of an AssertionError.
+
     Examples
     --------
     {_init_example}
@@ -114,11 +123,8 @@ class BetaModel(GenericLikelihoodModel):
         **kwds,
     ):
 
-        etmp = np.array(endog)
-        assert np.all((0 < etmp) & (etmp < 1))
         if exog_precision is None:
             extra_names = ["precision"]
-            exog_precision = np.ones((len(endog), 1), dtype="f")
         else:
             extra_names = [
                 f"precision-{zc}"
@@ -132,6 +138,12 @@ class BetaModel(GenericLikelihoodModel):
         kwds["extra_params_names"] = extra_names
 
         super().__init__(endog, exog, exog_precision=exog_precision, **kwds)
+        # endog and the default exog_precision are checked and created after
+        # the rows with missing values have been dropped
+        if not np.all((0 < self.endog) & (self.endog < 1)):
+            raise ValueError("endog must be in the open interval (0, 1)")
+        if self.exog_precision is None:
+            self.exog_precision = np.ones((len(self.endog), 1), dtype="f")
         self.link = link
         self.link_precision = link_precision
         # not needed, handled by super:

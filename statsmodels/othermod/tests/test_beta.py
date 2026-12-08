@@ -498,6 +498,65 @@ def test_llrmixin_set_null_options():
     assert_allclose(res.pseudo_rsquared(), 1 - res.llf / res.llnull)
 
 
+def _data_missing(nan_column):
+    rng = np.random.default_rng(20261208)
+    nobs = 40
+    x = rng.standard_normal(nobs)
+    z = rng.uniform(1, 3, nobs)
+    mu = 1 / (1 + np.exp(-0.3 - 0.5 * x))
+    data = pd.DataFrame({"y": rng.beta(20 * mu, 20 * (1 - mu)), "x": x, "z": z})
+    data.loc[[3, 17], nan_column] = np.nan
+    return data
+
+
+def _assert_same_fit(res, res_complete):
+    assert_equal(res.nobs, res_complete.nobs)
+    assert_allclose(res.params, res_complete.params, rtol=1e-10)
+    assert_allclose(res.bse, res_complete.bse, rtol=1e-10)
+    assert_allclose(res.llf, res_complete.llf, rtol=1e-12)
+    assert_allclose(res.llnull, res_complete.llnull, rtol=1e-10)
+
+
+@pytest.mark.parametrize("nan_column", ["y", "x"])
+def test_from_formula_missing_values(nan_column):
+    # from_formula drops the rows with missing values (missing="drop"):
+    # the same results as for the complete rows
+    data = _data_missing(nan_column)
+    res = BetaModel.from_formula("y ~ x", data).fit()
+    res_complete = BetaModel.from_formula("y ~ x", data.dropna()).fit()
+    assert_equal(res.nobs, 38)
+    _assert_same_fit(res, res_complete)
+    assert_allclose(res.model.exog_precision, np.ones((38, 1)), rtol=1e-15)
+
+
+@pytest.mark.parametrize("exog_precision", [None, "z"])
+@pytest.mark.parametrize("nan_column", ["y", "x"])
+def test_missing_drop_arrays(nan_column, exog_precision):
+    # missing="drop" drops the rows with missing values in endog or exog,
+    # with the default exog_precision or a single column
+    data = _data_missing(nan_column)
+    complete = data.notna().all(axis=1).to_numpy()
+    endog = data["y"].to_numpy()
+    exog = np.column_stack([np.ones(len(endog)), data["x"]])
+    exog_prec = None if exog_precision is None else data[["z"]].to_numpy()
+    res = BetaModel(endog, exog, exog_precision=exog_prec, missing="drop").fit()
+    exog_prec_complete = None if exog_prec is None else exog_prec[complete]
+    res_complete = BetaModel(
+        endog[complete], exog[complete], exog_precision=exog_prec_complete
+    ).fit()
+    assert_equal(res.nobs, 38)
+    _assert_same_fit(res, res_complete)
+
+
+@pytest.mark.parametrize("value", [0.0, 1.0, -0.5, 1.5])
+def test_endog_outside_unit_interval(value):
+    endog = (income["food"] / income["income"]).to_numpy(copy=True)
+    endog[5] = value
+    exog = np.column_stack([np.ones(len(endog)), income["income"]])
+    with pytest.raises(ValueError, match="open interval"):
+        BetaModel(endog, exog)
+
+
 @pytest.mark.parametrize("use_subset", [True, False])
 def test_from_formula_subset_precision_formula(use_subset):
     # The precision formula is evaluated on the same rows as the formula
