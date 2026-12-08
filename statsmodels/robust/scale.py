@@ -877,7 +877,6 @@ def _scale_iter(
     atol=1e-8,
     meef_scale=None,
     scale_bias=None,
-    iter_method="rho",
     ddof=0,
 ):
     """
@@ -902,9 +901,6 @@ def _scale_iter(
     scale_bias : float, optional
         Factor in moment condition to obtain fisher consistency of the
         scale estimate at the normal distribution.
-    iter_method : {"rho", "weights"}, optional
-        Method used in the iteration. "rho" uses the rho function
-        directly, otherwise a weighted sum of squares is used.
     ddof : int, optional
         Degrees of freedom used in the denominator of the variance
         computation. Default is 0.
@@ -920,16 +916,9 @@ def _scale_iter(
         scale0 = mad(x, center=0)
 
     for _ in range(maxiter):
-        x_scaled = x / scale0
-        if iter_method == "rho":
-            scale = scale0 * np.sqrt(
-                np.sum(meef_scale(x / scale0)) / scale_bias / (nobs - ddof)
-            )
-        else:
-            weights_scale = meef_scale(x_scaled) / (1e-50 + x_scaled**2)
-            scale2 = (weights_scale * x**2).sum() / (nobs - ddof)
-            scale2 /= scale_bias
-            scale = np.sqrt(scale2)
+        scale = scale0 * np.sqrt(
+            np.sum(meef_scale(x / scale0)) / scale_bias / (nobs - ddof)
+        )
         if np.allclose(scale, scale0, atol=atol, rtol=rtol):
             break
         scale0 = scale

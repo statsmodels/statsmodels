@@ -468,6 +468,15 @@ def test_fit_history_scale():
     assert_allclose(hist_scale[-1], res.scale)
 
 
+def test_summary_fit_options_note():
+    # the text summary notes that the fit options are those of the last fit
+    data = load_stackloss()
+    data.exog = sm.add_constant(data.exog, prepend=False)
+    res = RLM(data.endog, data.exog, M=norms.HuberT()).fit()
+    text = str(res.summary())
+    assert text.count("If the model instance has been used for another fit") == 1
+
+
 def test_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
     data = load_stackloss()
