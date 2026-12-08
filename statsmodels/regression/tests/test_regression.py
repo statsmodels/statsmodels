@@ -651,12 +651,13 @@ def test_gls_sigma_missing_drop(sigma_kind):
     assert_allclose(res.llf, llf, rtol=1e-10)
 
 
-@pytest.mark.parametrize("sigma_kind", ["1d", "scalar"])
+@pytest.mark.parametrize("sigma_kind", ["ar1", "diag", "1d", "scalar"])
 def test_gls_formula_sigma_missing(sigma_kind):
     # The formula interface drops the rows with missing values before the
     # model is created, and sigma refers to all rows of the data. This
-    # raised a ValueError. (A 2-d sigma still fails in the missing value
-    # handling of statsmodels.base.data with the formula interface.)
+    # raised a ValueError. A 2-d sigma raised "Shape mismatch" in the
+    # missing value handling of statsmodels.base.data, which received sigma
+    # and its inverse Cholesky factor as one array.
     endog, exog, sigma, cov = _gls_missing_data(sigma_kind, 20261129)
     data = pd.DataFrame({"y": endog, "x": exog[:, 1]})
     res = GLS.from_formula("y ~ x", data, sigma=sigma).fit()
