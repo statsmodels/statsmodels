@@ -1108,13 +1108,20 @@ class FactorResults:
         Parameters
         ----------
         ncomp : int, optional
-            Number of loadings to include in the plot.  If None, will
-            include the same as the number of maximum possible loadings
+            Number of eigenvalues to include in the plot, between 1 and the
+            number of variables.  If None, all eigenvalues are included.
 
         Returns
         -------
         Figure
             Handle to the figure.
+
+        Raises
+        ------
+        ValueError
+            If the model was estimated by maximum likelihood, which does not
+            compute eigenvalues, or if ncomp is not between 1 and the number
+            of variables.
 
         Notes
         -----
@@ -1126,8 +1133,21 @@ class FactorResults:
         .. versionchanged:: 0.16.0
 
            The proportions were divided by the number of factors instead of
-           the number of variables.
+           the number of variables.  After maximum likelihood estimation a
+           ValueError is raised instead of an AttributeError, and ncomp is
+           checked.
         """
+        from statsmodels.tools.validation import int_like
+
+        if self.fa_method.lower() != "pa":
+            raise ValueError(
+                "plot_scree needs a principal axis fit (method='pa'); maximum "
+                "likelihood estimation does not compute eigenvalues."
+            )
+        ncomp = int_like(ncomp, "ncomp", optional=True)
+        n_eigenvals = len(self.eigenvals)
+        if ncomp is not None and not 1 <= ncomp <= n_eigenvals:
+            raise ValueError(f"ncomp must be between 1 and {n_eigenvals}, got {ncomp}")
         _import_mpl()
         from .plots import plot_scree
 

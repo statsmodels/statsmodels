@@ -348,6 +348,56 @@ def test_plot_variance_explained(close_figures, method):
         assert_allclose(ax.lines[1].get_ydata(), np.cumsum(prop), rtol=1e-13)
 
 
+def _scree_data():
+    rng = np.random.default_rng(1)
+    load = np.array([[0.8, 0.1], [0.7, 0.3], [0.6, 0.0], [0.2, 0.7], [0.1, 0.8]])
+    return rng.standard_normal((300, 2)) @ load.T + 0.6 * rng.standard_normal((300, 5))
+
+
+@pytest.mark.parametrize("method", ["ml", "ML"])
+def test_plot_scree_ml_raises(method):
+    # ML estimation has no eigenvalues: a ValueError, not an AttributeError,
+    # and before matplotlib is needed
+    res = Factor(_scree_data(), 2, method=method).fit(rng=0)
+    with pytest.raises(ValueError, match="needs a principal axis fit"):
+        res.plot_scree()
+
+
+@pytest.mark.parametrize(
+    "ncomp, error, match",
+    [
+        (0, ValueError, "ncomp must be between 1 and 5, got 0"),
+        (-1, ValueError, "ncomp must be between 1 and 5, got -1"),
+        (6, ValueError, "ncomp must be between 1 and 5, got 6"),
+        (2.5, TypeError, "ncomp"),
+    ],
+)
+def test_plot_scree_invalid_ncomp(ncomp, error, match):
+    res = Factor(_scree_data(), 2).fit()
+    with pytest.raises(error, match=match):
+        res.plot_scree(ncomp=ncomp)
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("ncomp, n", [(None, 5), (1, 1), (3.0, 3), (5, 5)])
+def test_plot_scree_ncomp(close_figures, ncomp, n):
+    # method is not case sensitive; an integral float ncomp is accepted
+    res = Factor(_scree_data(), 2, method="PA").fit(maxiter=500)
+    # eigenvalues of the correlation matrix with the communalities on the
+    # diagonal; atol from the stopping rule of the principal axis iterations
+    # (change in the communalities below 1e-8), for the eigenvalues near 0
+    reduced = res.model.corr.copy()
+    np.fill_diagonal(reduced, res.communality)
+    eigenvals = np.sort(np.linalg.eigvalsh(reduced))[::-1]
+    assert_allclose(res.eigenvals, eigenvals, rtol=1e-6, atol=1e-8)
+    fig = res.plot_scree(ncomp=ncomp)
+    xy = fig.axes[0].lines[0].get_xydata()
+    assert_allclose(xy[:, 0], np.arange(n))
+    assert_allclose(xy[:, 1], res.eigenvals[:n], rtol=1e-13)
+    prop = res.eigenvals[:n] / 5
+    assert_allclose(fig.axes[1].lines[0].get_ydata(), prop, rtol=1e-13)
+
+
 def _zscore(x):
     # helper function
     return (x - x.mean(0)) / x.std(0)
