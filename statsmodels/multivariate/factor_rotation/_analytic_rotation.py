@@ -142,9 +142,15 @@ def promax(A, k=4):
     Returns
     -------
     ndarray
-        The rotated factors.
+        The rotated factors (the pattern matrix) :math:`L = A(T^*)^{-1}`, as
+        for the oblique methods of `rotate_factors`.
+
+        .. versionchanged:: 0.16.0
+
+           The structure matrix :math:`AT = LT^*T` was returned before.
     ndarray
-        The rotation matrix :math:`T`.
+        The rotation matrix :math:`T`. Its columns have unit length, so that
+        :math:`T^*T` is the correlation matrix of the rotated factors.
 
     References
     ----------
@@ -171,4 +177,5 @@ def promax(A, k=4):
     d = np.sqrt(np.diag(np.linalg.inv(S.T.dot(S))))
     D = np.diag(d)
     T = np.linalg.inv(S.dot(D)).T
-    return A.dot(T), T
+    # the pattern matrix L = A inv(T)' = A S D
+    return A.dot(S.dot(D)), T
