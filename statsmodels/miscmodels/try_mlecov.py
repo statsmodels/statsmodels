@@ -251,6 +251,8 @@ class MLEGLS(GenericLikelihoodModel):
             stacklevel=2,
         )
         super().__init__(*args, **kwargs)
+        # number of observations, the size of the covariance matrix in loglike
+        self.nobs = self.endog.shape[0]
 
     def _params2cov(self, params, nobs):
         """

@@ -66,6 +66,20 @@ def test_mlegls_loglike(endog, ar, ma):
     assert_allclose(llf, llf_mvn, rtol=1e-12)
 
 
+def test_mlegls_without_nobs(endog):
+    # nobs is the length of endog and need not be given
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        mod = MLEGLS(endog, nar=1, nma=1)
+    assert mod.nobs == endog.shape[0]
+    params = np.array([0.5, 0.4, 0.7])
+    mod_arima = ARIMA(endog, order=(1, 0, 1), trend="n")
+    llf_arima = mod_arima.loglike(np.r_[params[:2], params[2] ** 2])
+    assert_allclose(mod.loglike(params), llf_arima, rtol=1e-9)
+    res = mod.fit(start_params=[0.4, 0.3, 0.6], disp=0)
+    res_nobs = make_mlegls(endog, 1, 1).fit(start_params=[0.4, 0.3, 0.6], disp=0)
+    assert_allclose(res.params, res_nobs.params, rtol=1e-12)
+
+
 def test_mlegls_fit(endog):
     mod = make_mlegls(endog, 1, 1)
     res = mod.fit(start_params=[0.4, 0.3, 0.6], disp=0)
