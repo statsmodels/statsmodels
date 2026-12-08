@@ -209,6 +209,11 @@ def tuning_s_estimator_mean(norm, breakdown=None):
 
     Notes
     -----
+    .. versionchanged:: 0.16.0
+
+       `norm` is not modified. It used to keep the tuning parameter of the
+       last breakdown point.
+
     Based on Rousseeuw and Leroy (1987). See table 19, p. 142 that can be
     replicated by this function for TukeyBiweight norm.
     Note, the results of this function are based computation without rounding
@@ -234,6 +239,9 @@ def tuning_s_estimator_mean(norm, breakdown=None):
             bps = breakdown
         except TypeError:
             bps = [breakdown]
+
+    # the root finding changes the tuning parameter, work on a copy
+    norm = norm._set_tuning_param(2.0, inplace=False)
 
     def func(c):
         norm_ = norm
