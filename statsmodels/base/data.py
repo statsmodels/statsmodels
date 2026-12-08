@@ -320,7 +320,7 @@ class ModelData:
                 updated_row_mask = combined_nans[~nan_mask]
                 nan_mask |= combined_nans  # for updating extra arrays only
             if combined_2d:
-                combined_2d_nans = _nan_rows(combined_2d)
+                combined_2d_nans = _nan_rows(*combined_2d)
                 if combined_2d_nans.shape[0] != nan_mask.shape[0]:
                     raise ValueError(
                         "Shape mismatch between endog/exog "

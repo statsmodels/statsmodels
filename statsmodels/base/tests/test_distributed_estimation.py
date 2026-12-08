@@ -176,7 +176,7 @@ def test_est_unregularized_naive():
     y = rs.randint(0, 2, size=50)
     beta = rs.normal(size=3)
     mod = OLS(y, X)
-    res = _est_unregularized_naive(mod, 0, 2, fit_kwds={"alpha": 0.5})
+    res = _est_unregularized_naive(mod, 0, 2, fit_kwds={})
 
     assert_equal(res.shape, beta.shape)
 
@@ -427,7 +427,7 @@ def test_single_partition():
     fitOLSnv = nv_mod.fit(_data_gen(y, X, m), fit_kwds={"alpha": 0})
 
     ols_mod = OLS(y, X)
-    fitOLS = ols_mod.fit(alpha=0)
+    fitOLS = ols_mod.fit()
 
     assert_allclose(fitOLSdb.params, fitOLS.params)
     assert_allclose(fitOLSnv.params, fitOLS.params)
