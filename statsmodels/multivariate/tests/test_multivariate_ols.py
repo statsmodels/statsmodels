@@ -335,6 +335,32 @@ def test_exog_1D_array(model):
     assert_array_almost_equal(r0["Depleted"]["stat"].values, a, decimal=4)
 
 
+@pytest.mark.parametrize("model", models)
+def test_list_endog_exog(model):
+    mgr = FormulaManager()
+    endog, exog = mgr.get_matrices(
+        "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug * Depleted", data
+    )
+    endog, exog = endog.to_numpy(), exog.to_numpy()
+    hypotheses = [("Drug", np.eye(6)[1:3]), ("Depleted", np.eye(6)[[3]])]
+    res = model(endog.tolist(), exog.tolist()).fit()
+    expected = model(endog, exog).fit().mv_test(hypotheses)
+    mvt = res.mv_test(hypotheses)
+    for key in ["Drug", "Depleted"]:
+        assert_allclose(
+            mvt[key]["stat"].to_numpy(float),
+            expected[key]["stat"].to_numpy(float),
+            rtol=1e-12,
+        )
+    if model is MultivariateLS:
+        for k in range(endog.shape[1]):
+            res_ols = OLS(endog[:, k], exog).fit()
+            assert_allclose(res.params[:, k], res_ols.params, rtol=1e-10)
+    for endog_1 in [endog[:, 0].tolist(), endog[:, :1].tolist()]:
+        with pytest.raises(ValueError, match="more than one dependent variable"):
+            model(endog_1, exog.tolist())
+
+
 def test_endog_1D_array():
     with pytest.raises(ValueError):
         _MultivariateOLS.from_formula("Histamine0 ~ 0 + Depleted", data)

@@ -434,12 +434,14 @@ class _MultivariateOLS(Model):
     _formula_max_endog = None
 
     def __init__(self, endog, exog, missing="none", hasconst=None, **kwargs):
-        if len(endog.shape) == 1 or endog.shape[1] == 1:
+        super().__init__(endog, exog, missing=missing, hasconst=hasconst, **kwargs)
+        # self.endog is the ndarray of any array_like endog, with an (n, 1)
+        # endog squeezed to 1-d
+        if self.endog.ndim == 1:
             raise ValueError(
                 "There must be more than one dependent variable"
                 " to fit multivariate OLS!"
             )
-        super().__init__(endog, exog, missing=missing, hasconst=hasconst, **kwargs)
 
         self.nobs, self.k_endog = self.endog.shape
         self.k_exog = self.exog.shape[1]
