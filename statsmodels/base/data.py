@@ -308,6 +308,8 @@ class ModelData:
 
         if missing_idx is not None:
             nan_mask = missing_idx
+            # the rows that the formula kept, which endog and exog have
+            formula_rows = ~missing_idx
             updated_row_mask = None
             if combined:  # there were extra arrays not handled by patsy
                 combined_nans = _nan_rows(*combined)
@@ -317,7 +319,7 @@ class ModelData:
                         "and extra arrays given to model."
                     )
                 # for going back and updated endog/exog
-                updated_row_mask = combined_nans[~nan_mask]
+                updated_row_mask = combined_nans[formula_rows]
                 nan_mask |= combined_nans  # for updating extra arrays only
             if combined_2d:
                 combined_2d_nans = _nan_rows(*combined_2d)
@@ -327,9 +329,9 @@ class ModelData:
                         "and extra 2d arrays given to model."
                     )
                 if updated_row_mask is not None:
-                    updated_row_mask |= combined_2d_nans[~nan_mask]
+                    updated_row_mask |= combined_2d_nans[formula_rows]
                 else:
-                    updated_row_mask = combined_2d_nans[~nan_mask]
+                    updated_row_mask = combined_2d_nans[formula_rows]
                 nan_mask |= combined_2d_nans
 
         else:

@@ -885,6 +885,40 @@ def test_dtype_actual_object():
         sm_data.handle_data(y, df)
 
 
+def test_formula_missing_extra_arrays_1d_and_2d():
+    # Missing values in a 1-d extra array changed the mask that selected the
+    # rows of endog and exog from the rows of the square 2-d arrays, which
+    # raised a broadcast error
+    rng = np.random.default_rng(20261208)
+    nobs = 10
+    data = pd.DataFrame(
+        {"y": rng.standard_normal(nobs), "x": rng.standard_normal(nobs)}
+    )
+    data.loc[2, "y"] = np.nan
+    weights = rng.uniform(size=nobs)
+    weights[6] = np.nan
+    sigma = np.eye(nobs) + 0.5
+    (endog, exog), missing_idx, _ = handle_formula_data(
+        data, None, "y ~ x", depth=2, missing="drop"
+    )
+
+    model_data = sm_data.handle_data(
+        endog,
+        exog,
+        missing="drop",
+        missing_idx=missing_idx,
+        weights=weights,
+        sigma=sigma,
+    )
+
+    keep = np.ones(nobs, dtype=bool)
+    keep[[2, 6]] = False
+    assert_equal(np.asarray(model_data.endog), data["y"].to_numpy()[keep])
+    assert_equal(np.asarray(model_data.exog)[:, 1], data["x"].to_numpy()[keep])
+    assert_equal(model_data.weights, weights[keep])
+    assert_equal(model_data.sigma, sigma[np.ix_(keep, keep)])
+
+
 def test_formula_missing_extra_arrays():
     rs = np.random.RandomState(1)
     # because patsy cannot turn off missing data-handling as of 0.3.0, we need
