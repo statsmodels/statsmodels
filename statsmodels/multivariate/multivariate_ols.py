@@ -797,9 +797,10 @@ class MultivariateLSResults(LikelihoodModelResults):
         """
         k_xvar = len(self.model.exog_names)
         if hypotheses is None:
-            if self.model.data.model_spec is not None:
+            model_spec = getattr(self.model.data, "model_spec", None)
+            if model_spec is not None:
                 mgr = FormulaManager()
-                terms = mgr.get_term_name_slices(self.model.data.model_spec)
+                terms = mgr.get_term_name_slices(model_spec)
                 hypotheses = []
                 for key in terms:
                     if skip_intercept_test and (
