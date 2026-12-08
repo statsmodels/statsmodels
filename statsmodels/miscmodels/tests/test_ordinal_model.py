@@ -356,6 +356,25 @@ class TestProbitModel(CheckOrdinalModelMixin):
         assert_allclose(resf2.params, trans_params, atol=1e-2)
         assert "times_two(pared)" in resf2.model.exog_names
 
+    def test_fit_retall(self):
+        # retall is passed to the solver, which then returns the solutions
+        # at each iteration
+        data = ds.df
+        mod = OrderedModel(
+            data["apply"], data[["pared", "public", "gpa"]], distr="probit"
+        )
+        res = mod.fit(method="bfgs", disp=False)
+        assert not res.mle_settings["retall"]
+        assert "allvecs" not in res.mle_retvals
+
+        res = mod.fit(method="bfgs", disp=False, retall=True)
+        assert res.mle_settings["retall"]
+        allvecs = res.mle_retvals["allvecs"]
+        # the iterations start at start_params and end at the estimate
+        assert len(allvecs) > 2
+        assert_allclose(allvecs[0], mod.start_params, rtol=1e-15)
+        assert_allclose(allvecs[-1], res.params, rtol=1e-15)
+
     def test_offset(self):
 
         resp = self.resp

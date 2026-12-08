@@ -648,6 +648,7 @@ class OrderedModel(GenericLikelihoodModel):
             full_output=full_output,
             disp=disp,
             callback=callback,
+            retall=retall,
             **kwargs,
         )
         # use the proper result class
