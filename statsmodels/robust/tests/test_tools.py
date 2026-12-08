@@ -43,6 +43,21 @@ results_menenez = [
 ]
 
 
+def test_tukeybiweight_mvmean_eff_km_deprecated():
+    match = "tools.tukeybiweight_mvmean_eff_km is not used by statsmodels"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        from statsmodels.robust.tools import tukeybiweight_mvmean_eff_km
+    # the warning points at the caller
+    assert rec[0].filename == __file__
+    # Table 2 of Kudraszow and Maronna (2011), with (4, 0.95) changed
+    assert len(tukeybiweight_mvmean_eff_km) == 18
+    assert_allclose(tukeybiweight_mvmean_eff_km[(4, 0.95)], 5.81, rtol=1e-15)
+    assert_allclose(tukeybiweight_mvmean_eff_km[(10, 0.8)], 5.39, rtol=1e-15)
+    # other names still raise
+    with pytest.raises(ImportError, match="cannot import name 'not_a_name'"):
+        from statsmodels.robust.tools import not_a_name  # noqa: F401
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("case", results_menenez)
 def test_eff(case):
