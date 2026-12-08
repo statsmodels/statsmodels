@@ -125,6 +125,29 @@ def test_shifting():
     assert_equal(t, original)
 
 
+@pytest.mark.parametrize("cls", [ctab.Table, ctab.SquareTable, ctab.Table2x2])
+@pytest.mark.parametrize("kind", ["ndarray", "readonly", "dataframe"])
+def test_shifting_does_not_change_input(cls, kind):
+    values = np.array([[0.0, 3.0], [5.0, 7.0]])
+    shifted = np.array([[0.5, 3.0], [5.0, 7.0]])
+    if kind == "dataframe":
+        # The same labels for the rows and columns, which SquareTable needs
+        table = pd.DataFrame(values.copy(), index=["a", "b"], columns=["a", "b"])
+        original = table.copy()
+    else:
+        table = values.copy()
+        # A read-only array must not be written to either
+        table.flags.writeable = kind != "readonly"
+        original = table.copy()
+    assert_equal(cls(table, shift_zeros=True).table, shifted)
+    if kind == "dataframe":
+        pd.testing.assert_frame_equal(table, original)
+    else:
+        assert_equal(table, original)
+    # A table without a zero cell is not changed
+    assert_equal(cls(shifted, shift_zeros=True).table, shifted)
+
+
 def test_stratified_table_cube():
     # Test that we can pass a rank 3 ndarray or a list of rank 2
     # ndarrays to StratifiedTable and get the same results.
