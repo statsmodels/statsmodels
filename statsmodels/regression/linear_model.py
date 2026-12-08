@@ -62,6 +62,7 @@ from statsmodels.tools.validation import (
     bool_like,
     float_like,
     int_like,
+    is_bool_like,
     is_int_like,
     string_like,
 )
@@ -2037,6 +2038,8 @@ class GLSAR(GLS):
            A 0-d integer array, such as ``np.array(2)``, is an order, as the
            integer it holds is. Before, it was a coefficient. A bool (or an
            array of bools) raises a ``TypeError``: ``True`` was an order of 1.
+           A negative order raises a ``ValueError``; before, NumPy's
+           "negative dimensions" error was raised.
     {base._missing_param_doc + base._extra_param_doc}
 
     Notes
@@ -2118,6 +2121,10 @@ class GLSAR(GLS):
         # strict: a float such as 1.0 is an AR coefficient, not an order
         if is_int_like(rho, strict=True):
             self.order = int(rho)
+            if self.order < 0:
+                raise ValueError(
+                    f"rho must be a non-negative AR order, got {self.order}"
+                )
             self.rho = np.zeros(self.order, np.float64)
         else:
             self.rho = np.squeeze(np.asarray(rho))
@@ -2326,6 +2333,11 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
        Specifies the degrees of freedom. If `df` is supplied, then it
        is assumed the X has `df` degrees of freedom rather than `n`.
        Default is None.
+
+       .. versionchanged:: 0.16.0
+
+          `df` must be positive; 0 or a negative value raises a
+          ``ValueError``. Before, ``df=0`` was treated as None.
     inv : bool, optional
         If inv is True the inverse of R is also returned.  Default is
         False.
@@ -2340,7 +2352,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
 
         .. deprecated:: 0.15.0
 
-            In release 0.17.0 or after July 2027, whichever is later, the
+            In release 0.17.0 or after July 2028, whichever is later, the
             default will change to returning a ``YuleWalkerResult``.
             Set ``result_object=True`` to opt in now, or
             ``result_object=False`` to silence the warning and keep the
@@ -2430,7 +2442,12 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
         if not x.flags.writeable:
             x = np.require(x, requirements="W")
         x -= x.mean()
-    n = df or x.shape[0]
+    if df is None:
+        n = x.shape[0]
+    elif df > 0:
+        n = df
+    else:
+        raise ValueError(f"df must be positive, got {df}")
 
     # this handles df_resid ie., n - p
     adj_needed = method == "adjusted"
@@ -2487,6 +2504,13 @@ def burg(endog, order=1, demean=True):
         The endogenous variable.
     order : int, optional
         Order of the AR.  Default is 1.
+
+        .. deprecated:: 0.16.0
+
+           A non-integral float (such as ``2.5``), a str (such as ``"2"``)
+           or a bool order emits a ``FutureWarning`` and is truncated by
+           ``int`` as before. It will raise a ``TypeError`` in statsmodels
+           0.17.0. An integral float such as ``2.0`` is still accepted.
     demean : bool, optional
         Flag indicating to subtract the mean from endog before estimation.
 
@@ -2530,7 +2554,28 @@ def burg(endog, order=1, demean=True):
     endog = np.squeeze(np.asarray(endog))
     if endog.ndim != 1:
         raise ValueError("endog must be 1-d or squeezable to 1-d.")
-    order = int(order)
+    if isinstance(order, str):
+        try:
+            int_order = int(order)
+        except ValueError:
+            raise ValueError(f"order must be an integer, got {order!r}") from None
+    elif isinstance(order, (bool, np.bool_)) or (
+        isinstance(order, (float, np.floating)) and not is_int_like(order)
+    ):
+        # int() raises for nan and inf, before any warning
+        int_order = int(order)
+    else:
+        int_order = None
+        order = int_like(order, "order")
+    if int_order is not None:
+        warnings.warn(
+            f"order must be an integer, got {order!r}, which is converted to "
+            f"{int_order} for now. A non-integral float, str or bool order "
+            "will raise a TypeError in statsmodels 0.17.0.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        order = int_order
     if order < 1:
         raise ValueError("order must be an integer larger than 1")
     if demean:
@@ -2605,6 +2650,19 @@ def _constant_endog(model):
     return bool(endog.size and np.max(endog) == np.min(endog))
 
 
+def _validate_use_t(use_t, stacklevel):
+    """None or a bool, with a FutureWarning for other values"""
+    if use_t is None or is_bool_like(use_t, strict=True):
+        return bool_like(use_t, "use_t", optional=True, strict=True)
+    warnings.warn(
+        f"use_t must be a bool or None, got {use_t!r}. It is converted with "
+        "bool() for now. A TypeError will be raised in statsmodels 0.17.0.",
+        FutureWarning,
+        stacklevel=stacklevel + 1,
+    )
+    return bool(use_t)
+
+
 class RegressionResults(base.LikelihoodModelResults):
     r"""
     This class summarizes the fit of a linear regression model.
@@ -2625,8 +2683,15 @@ class RegressionResults(base.LikelihoodModelResults):
         The covariance estimator used in the results.
     cov_kwds : dict
         Additional keywords used in the covariance specification.
-    use_t : bool
-        Flag indicating to use the Student's t in inference.
+    use_t : bool, optional
+        Flag indicating to use the Student's t in inference. If None, the
+        default, True for ``cov_type="nonrobust"`` and False otherwise.
+
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool or None, such as ``1`` or ``"yes"``,
+           emits a ``FutureWarning`` and is converted with ``bool``. It will
+           raise a ``TypeError`` in statsmodels 0.17.0.
     **kwargs
         Additional keyword arguments used to initialize the results.
 
@@ -2672,6 +2737,8 @@ class RegressionResults(base.LikelihoodModelResults):
     ):
         super().__init__(model, params, normalized_cov_params, scale)
 
+        # stacklevel 3: the caller of the model's fit
+        use_t = _validate_use_t(use_t, stacklevel=3)
         self._cache = {}
         # model need not be a RegressionModel: GLM._fit_irls and GLMGam._fit_pirls
         # wrap start_params in a RegressionResults when maxiter == 0, and
@@ -2697,7 +2764,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 # TODO: we want to get rid of 'use_t' in cov_kwds
                 use_t_2 = cov_kwds.pop("use_t")
                 if use_t is None:
-                    use_t = use_t_2
+                    use_t = _validate_use_t(use_t_2, stacklevel=3)
                 # TODO: warn or not?
             self.get_robustcov_results(
                 cov_type=cov_type, use_self=True, use_t=use_t, **cov_kwds
@@ -3042,9 +3109,24 @@ class RegressionResults(base.LikelihoodModelResults):
     def eigenvals(self):
         """
         Return eigenvalues sorted in decreasing order.
+
+        The eigenvalues of the inner product of the whitened exogenous
+        variables, ``wexog.T @ wexog``. There is one for each parameter.
+
+        .. versionchanged:: 0.16.0
+
+           With fewer observations than parameters, the zero eigenvalues are
+           included, so that ``condition_number`` is inf. Before, only one
+           eigenvalue for each observation was returned.
         """
         if self._wexog_singular_values is not None:
             eigvals = self._wexog_singular_values**2
+            # the thin SVD of an n x k wexog has min(n, k) singular values;
+            # X'X has k eigenvalues, k - n of them zero when n < k
+            k_params = self.params.shape[0]
+            if eigvals.shape[0] < k_params:
+                n_zero = k_params - eigvals.shape[0]
+                eigvals = np.concatenate([eigvals, np.zeros(n_zero)])
         else:
             wx = self.model.wexog
             eigvals = np.linalg.eigvalsh(wx.T @ wx)
@@ -3059,6 +3141,12 @@ class RegressionResults(base.LikelihoodModelResults):
         exogenous variables. This value is the same as the square root of
         the ratio of the largest to smallest eigenvalue of the inner-product
         of the exogenous variables.
+
+        .. versionchanged:: 0.16.0
+
+           inf when there are fewer observations than parameters, see
+           ``eigenvals``. Before, the zero eigenvalues were left out and a
+           finite value was returned.
         """
         eigvals = self.eigenvals
         if eigvals[-1] > 0:
@@ -3079,6 +3167,13 @@ class RegressionResults(base.LikelihoodModelResults):
     def cov_HC0(self):
         """
         Heteroscedasticity robust covariance matrix. See HC0_se.
+
+        A DataFrame indexed by the parameter names if the model was fit
+        with pandas data.
+
+        .. versionchanged:: 0.16.0
+
+           Wrapped for pandas data; before, an ndarray was returned.
         """
         self.het_scale = self.wresid**2
         cov_HC0 = self._HCCM(self.het_scale)
@@ -3088,6 +3183,13 @@ class RegressionResults(base.LikelihoodModelResults):
     def cov_HC1(self):
         """
         Heteroscedasticity robust covariance matrix. See HC1_se.
+
+        A DataFrame indexed by the parameter names if the model was fit
+        with pandas data.
+
+        .. versionchanged:: 0.16.0
+
+           Wrapped for pandas data; before, an ndarray was returned.
         """
         self.het_scale = self.nobs / (self.df_resid) * (self.wresid**2)
         cov_HC1 = self._HCCM(self.het_scale)
@@ -3097,6 +3199,13 @@ class RegressionResults(base.LikelihoodModelResults):
     def cov_HC2(self):
         """
         Heteroscedasticity robust covariance matrix. See HC2_se.
+
+        A DataFrame indexed by the parameter names if the model was fit
+        with pandas data.
+
+        .. versionchanged:: 0.16.0
+
+           Wrapped for pandas data; before, an ndarray was returned.
         """
         import statsmodels.stats.sandwich_covariance as sw
 
@@ -3109,6 +3218,13 @@ class RegressionResults(base.LikelihoodModelResults):
     def cov_HC3(self):
         """
         Heteroscedasticity robust covariance matrix. See HC3_se.
+
+        A DataFrame indexed by the parameter names if the model was fit
+        with pandas data.
+
+        .. versionchanged:: 0.16.0
+
+           Wrapped for pandas data; before, an ndarray was returned.
         """
         import statsmodels.stats.sandwich_covariance as sw
 
@@ -3195,9 +3311,14 @@ class RegressionResults(base.LikelihoodModelResults):
 
         Returns
         -------
-        ndarray
+        ndarray or Series
             The array `wresid` normalized by the sqrt of the scale to have
-            unit variance.
+            unit variance. A Series with the row labels of the data if the
+            model was fit with pandas data.
+
+            .. versionchanged:: 0.16.0
+
+               Wrapped for pandas data; before, an ndarray was returned.
         """
         eps = np.finfo(self.wresid.dtype).eps
         if np.sqrt(self.scale) < 10 * eps * self.model.endog.mean():
@@ -3515,6 +3636,12 @@ class RegressionResults(base.LikelihoodModelResults):
             kept. That is True for the default (nonrobust) fit and False
             for a fit with a robust ``cov_type``, unless ``use_t`` was
             passed to ``fit``.
+
+            .. deprecated:: 0.16.0
+
+               A value that is not a bool or None emits a ``FutureWarning``
+               and is converted with ``bool``. It will raise a
+               ``TypeError`` in statsmodels 0.17.0.
         **kwargs
             Required or optional arguments for robust covariance calculation.
             See Notes below.
@@ -3526,6 +3653,13 @@ class RegressionResults(base.LikelihoodModelResults):
             requested robust covariance as the default covariance of
             the parameters.  Inferential statistics like p-values and
             hypothesis tests will be based on this covariance matrix.
+
+            .. versionchanged:: 0.16.0
+
+               ``n_groups`` (the number of clusters, groups or time
+               periods, set when the degrees of freedom are adjusted) is
+               an attribute of the new results instance. Before, it was
+               set on the results instance this method was called on.
 
         Notes
         -----
@@ -3704,6 +3838,7 @@ class RegressionResults(base.LikelihoodModelResults):
         res.cov_type = cov_type
         # use_t might already be defined by the class, and already set
 
+        use_t = _validate_use_t(use_t, stacklevel=2)
         if use_t is None:
             use_t = self.use_t
         res.cov_kwds = {"use_t": use_t}  # store for information
@@ -3786,7 +3921,7 @@ class RegressionResults(base.LikelihoodModelResults):
                     # need to find number of groups
                     # duplicate work
 
-                    self.n_groups = n_groups = len(np.unique(groups))
+                    res.n_groups = n_groups = len(np.unique(groups))
                 res.cov_params_default = sw.cov_cluster(
                     self, groups, use_correction=use_correction, crv_type=crv_type
                 )
@@ -3799,7 +3934,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
                     n_groups0 = len(np.unique(groups[:, 0]))
                     n_groups1 = len(np.unique(groups[:, 1]))
-                    self.n_groups = (n_groups0, n_groups1)
+                    res.n_groups = (n_groups0, n_groups1)
                     n_groups = min(n_groups0, n_groups1)  # use for adjust_df
                 # Note: sw.cov_cluster_2groups has 3 returns
 
@@ -3837,7 +3972,7 @@ class RegressionResults(base.LikelihoodModelResults):
             else:
                 raise ValueError("either time or groups needs to be given")
             groupidx = lzip([0] + tt, tt + [nobs_])
-            self.n_groups = n_groups = len(groupidx)
+            res.n_groups = n_groups = len(groupidx)
             res.cov_params_default = sw.cov_nw_panel(
                 self,
                 maxlags,
@@ -3864,7 +3999,7 @@ class RegressionResults(base.LikelihoodModelResults):
                 # need to find number of groups
 
                 tt = np.nonzero(time[1:] < time[:-1])[0] + 1
-                self.n_groups = n_groups = len(tt) + 1
+                res.n_groups = n_groups = len(tt) + 1
             res.cov_params_default = sw.cov_nw_groupsum(
                 self,
                 maxlags,
@@ -3886,7 +4021,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
     @Appender(pred.get_prediction.__doc__)
     def get_prediction(
-        self, exog=None, transform=True, weights=None, row_labels=None, **kwargs
+        self, exog=None, transform=True, weights=None, row_labels=None, pred_kwds=None
     ):
 
         return pred.get_prediction(
@@ -3895,7 +4030,7 @@ class RegressionResults(base.LikelihoodModelResults):
             transform=transform,
             weights=weights,
             row_labels=row_labels,
-            **kwargs,
+            pred_kwds=pred_kwds,
         )
 
     def summary(
@@ -4193,8 +4328,8 @@ class RegressionResults(base.LikelihoodModelResults):
 
         if not self.k_constant:
             etext.append(
-                "R² is computed without centering (uncentered) since the \
-                model does not contain a constant."
+                "R² is computed without centering (uncentered) since the "
+                "model does not contain a constant."
             )
         etext.append(self.cov_kwds["description"])
         if self.model.exog.shape[0] < self.model.exog.shape[1]:
@@ -4204,16 +4339,16 @@ class RegressionResults(base.LikelihoodModelResults):
         # Warnings
         if eigvals[-1] < 1e-10:
             warn = (
-                f"The smallest eigenvalue is {eigvals[-1]:6.3g}. This might indicate that\
-                there are strong multicollinearity problems or that the design\
-                matrix is singular."
+                f"The smallest eigenvalue is {eigvals[-1]:6.3g}. This might "
+                "indicate that there are strong multicollinearity problems or "
+                "that the design matrix is singular."
             )
             etext.append(warn)
         elif condno > 1000:
             warn = (
-                f"The condition number is large, {condno:6.3g}. This might indicate\
-                that there are strong multicollinearity or other numerical\
-                problems."
+                f"The condition number is large, {condno:6.3g}. This might "
+                "indicate that there are strong multicollinearity or other "
+                "numerical problems."
             )
             etext.append(warn)
 
@@ -4245,8 +4380,15 @@ class OLSResults(RegressionResults):
         The covariance estimator used in the results.
     cov_kwds : dict
         Additional keywords used in the covariance specification.
-    use_t : bool
-        Flag indicating to use the Student's t in inference.
+    use_t : bool, optional
+        Flag indicating to use the Student's t in inference. If None, the
+        default, True for ``cov_type="nonrobust"`` and False otherwise.
+
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool or None, such as ``1`` or ``"yes"``,
+           emits a ``FutureWarning`` and is converted with ``bool``. It will
+           raise a ``TypeError`` in statsmodels 0.17.0.
     **kwargs
         Additional keyword arguments used to initialize the results.
 
@@ -4649,18 +4791,24 @@ class RegressionResultsWrapper(wrap.ResultsWrapper):
         The results instance to wrap.
     """
 
+    # chisq, sresid, weights, bcov_unscaled and bcov_scaled are attributes of
+    # RLMResults, whose wrapper inherits these
     _attrs = {
         "chisq": "columns",
         "sresid": "rows",
         "weights": "rows",
         "wresid": "rows",
+        "resid_pearson": "rows",
         "bcov_unscaled": "cov",
         "bcov_scaled": "cov",
+        "cov_HC0": "cov",
+        "cov_HC1": "cov",
+        "cov_HC2": "cov",
+        "cov_HC3": "cov",
         "HC0_se": "columns",
         "HC1_se": "columns",
         "HC2_se": "columns",
         "HC3_se": "columns",
-        "norm_resid": "rows",
     }
 
     _wrap_attrs = wrap.union_dicts(base.LikelihoodResultsWrapper._attrs, _attrs)
@@ -4670,6 +4818,23 @@ class RegressionResultsWrapper(wrap.ResultsWrapper):
     _wrap_methods = wrap.union_dicts(
         base.LikelihoodResultsWrapper._wrap_methods, _methods
     )
+
+    def __init_subclass__(cls, **kwargs):
+        # The wrappers of many other results classes (discrete, GLM, RLM, ...)
+        # derive from this one. Their resid_pearson has other shapes (2-d for
+        # MNLogit), so it is wrapped only where their own _attrs ask for it.
+        super().__init_subclass__(**kwargs)
+        declared = any(
+            "resid_pearson" in klass.__dict__.get("_attrs", {})
+            for klass in cls.__mro__
+            if klass is not RegressionResultsWrapper
+        )
+        if not declared:
+            cls._wrap_attrs = {
+                key: how
+                for key, how in cls._wrap_attrs.items()
+                if key != "resid_pearson"
+            }
 
 
 wrap.populate_wrapper(RegressionResultsWrapper, RegressionResults)

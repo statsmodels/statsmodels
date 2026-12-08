@@ -1859,6 +1859,51 @@ def test_use_t_in_cov_kwds(use_t):
     assert_allclose(res.pvalues, 2 * dist.sf(np.abs(tstat)), rtol=1e-10)
 
 
+@pytest.mark.parametrize(
+    "use_t, expected", [(1, True), (0, False), ("yes", True), ("", False), (1.0, True)]
+)
+@pytest.mark.parametrize("how", ["fit", "fit_cov", "cov_kwds", "robustcov"])
+def test_use_t_not_bool_warns(use_t, expected, how):
+    # non-bool use_t was converted with bool() silently; it warns now and
+    # raises in 0.17.0
+    from scipy.stats import norm
+
+    rng = np.random.default_rng(34)
+    x = add_constant(rng.standard_normal((40, 2)))
+    y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(40)
+    mod = OLS(y, x)
+    res_nonrobust = mod.fit()
+    make = {
+        "fit": lambda: mod.fit(use_t=use_t),
+        "fit_cov": lambda: mod.fit(cov_type="HC1", use_t=use_t),
+        "cov_kwds": lambda: mod.fit(cov_type="HC1", cov_kwds={"use_t": use_t}),
+        "robustcov": lambda: res_nonrobust.get_robustcov_results("HC1", use_t=use_t),
+    }[how]
+    with pytest.warns(FutureWarning, match="raised in statsmodels 0.17.0") as rec:
+        res = make()
+    # the warning points to the caller of fit or get_robustcov_results
+    assert [w.filename for w in rec] == [__file__]
+    assert res.use_t is expected
+    dist = student_t(res.df_resid) if expected else norm
+    tstat = res.params / res.bse
+    assert_allclose(res.pvalues, 2 * dist.sf(np.abs(tstat)), rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_t", [None, True, False, np.True_, np.array(False)])
+def test_use_t_bool_no_warning(use_t):
+    rng = np.random.default_rng(35)
+    x = add_constant(rng.standard_normal((40, 2)))
+    y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(40)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = OLS(y, x).fit(use_t=use_t)
+        res_hc = res.get_robustcov_results("HC1", use_t=use_t)
+    expected = True if use_t is None else bool(use_t)
+    assert res.use_t is expected
+    # None keeps the use_t of the results
+    assert res_hc.use_t is expected
+
+
 def test_fit_invalid_method_raises():
     rs = np.random.RandomState(89432)
     exog = add_constant(rs.normal(size=(50, 2)))
@@ -2065,6 +2110,86 @@ def test_ridge_pandas():
     pd.testing.assert_series_equal(result_ridge.params, result_enet.params)
 
 
+@pytest.mark.parametrize("model_name", ["OLS", "WLS", "GLSAR"])
+@pytest.mark.parametrize("use_pandas", [True, False])
+def test_resid_pearson_cov_hc_wrapped(model_name, use_pandas):
+    # resid_pearson and cov_HC0-cov_HC3 were ndarrays for pandas models
+    rng = np.random.default_rng(20261203)
+    n = 40
+    index = pd.date_range("2000-01-01", periods=n, freq="D")
+    x = pd.DataFrame(
+        {"const": 1.0, "a": rng.standard_normal(n), "b": rng.standard_normal(n)},
+        index=index,
+    )
+    y = pd.Series(x @ [1.0, 0.5, -0.2] + rng.standard_normal(n), index=index)
+    w = rng.uniform(0.5, 2.0, n)
+    data = (y, x) if use_pandas else (y.to_numpy(), x.to_numpy())
+    if model_name == "OLS":
+        res = OLS(*data).fit()
+    elif model_name == "WLS":
+        res = WLS(*data, weights=w).fit()
+    else:
+        res = GLSAR(*data, rho=[0.4]).fit()
+    # by hand from the whitened data
+    if model_name == "OLS":
+        wx, wy = x.to_numpy(), y.to_numpy()
+    elif model_name == "WLS":
+        wx = np.sqrt(w)[:, None] * x.to_numpy()
+        wy = np.sqrt(w) * y.to_numpy()
+    else:
+        wx = x.to_numpy()[1:] - 0.4 * x.to_numpy()[:-1]
+        wy = y.to_numpy()[1:] - 0.4 * y.to_numpy()[:-1]
+    nobs, k = wx.shape
+    beta = np.linalg.lstsq(wx, wy, rcond=None)[0]
+    e = wy - wx @ beta
+    xpxi = np.linalg.inv(wx.T @ wx)
+    h = np.einsum("ij,jk,ik->i", wx, xpxi, wx)
+    scales = {
+        "cov_HC0": e**2,
+        "cov_HC1": e**2 * nobs / (nobs - k),
+        "cov_HC2": e**2 / (1 - h),
+        "cov_HC3": e**2 / (1 - h) ** 2,
+    }
+    resid_pearson = e / np.sqrt(e @ e / (nobs - k))
+    assert_allclose(np.asarray(res.resid_pearson), resid_pearson, rtol=1e-10)
+    for name, scale in scales.items():
+        expected = xpxi @ (wx.T * scale) @ wx @ xpxi
+        assert_allclose(np.asarray(getattr(res, name)), expected, rtol=1e-10)
+    if use_pandas:
+        # GLSAR drops the first observation
+        pd.testing.assert_index_equal(res.resid_pearson.index, index[n - nobs :])
+        for name in scales:
+            cov = getattr(res, name)
+            assert isinstance(cov, pd.DataFrame)
+            pd.testing.assert_index_equal(cov.index, x.columns)
+            pd.testing.assert_index_equal(cov.columns, x.columns)
+    else:
+        assert isinstance(res.resid_pearson, np.ndarray)
+        assert all(isinstance(getattr(res, name), np.ndarray) for name in scales)
+
+
+def test_resid_pearson_wrapping_not_inherited():
+    # The wrappers of other results classes derive from
+    # RegressionResultsWrapper. Their resid_pearson is wrapped only where they
+    # ask for it (GLM and binary models), not for count or multinomial models.
+    from statsmodels.discrete.discrete_model import (
+        BinaryResultsWrapper,
+        MultinomialResultsWrapper,
+        PoissonResultsWrapper,
+    )
+    from statsmodels.gam.generalized_additive_model import GLMGamResultsWrapper
+    from statsmodels.genmod.generalized_linear_model import GLMResultsWrapper
+    from statsmodels.regression.linear_model import RegressionResultsWrapper
+
+    assert RegressionResultsWrapper._wrap_attrs["resid_pearson"] == "rows"
+    for wrapper in (BinaryResultsWrapper, GLMResultsWrapper, GLMGamResultsWrapper):
+        assert wrapper._wrap_attrs["resid_pearson"] == "rows"
+    for wrapper in (MultinomialResultsWrapper, PoissonResultsWrapper):
+        assert "resid_pearson" not in wrapper._wrap_attrs
+        # the other new names are inherited; these results do not have them
+        assert wrapper._wrap_attrs["cov_HC0"] == "cov"
+
+
 @pytest.mark.parametrize("model_name", ["wls", "gls_1d", "gls_2d"])
 def test_regularized_ridge_weighted_closed_form(model_name):
     # For WLS and GLS the elastic net minimizes
@@ -2191,6 +2316,45 @@ def test_burg_errors():
         burg(rs.randn(100), 0)
     with pytest.raises(ValueError):
         burg(rs.randn(100), "apple")
+
+
+@pytest.mark.parametrize(
+    "order, expected",
+    [(2.5, 2), (np.float64(3.7), 3), ("2", 2), (True, 1), (np.True_, 1)],
+)
+def test_burg_order_not_integer_warns(order, expected):
+    # int() truncated these silently; they warn now and raise in 0.17.0
+    y = np.random.default_rng(31415).standard_normal(200)
+    with pytest.warns(FutureWarning, match="TypeError in statsmodels 0.17.0"):
+        ar, sigma2 = burg(y, order)
+    assert len(ar) == expected
+    # the same estimates as the truncated integer order
+    ar_int, sigma2_int = burg(y, expected)
+    assert_allclose(ar, ar_int, rtol=1e-12)
+    assert_allclose(sigma2, sigma2_int, rtol=1e-12)
+
+
+@pytest.mark.parametrize("order", [2.0, np.int64(2), np.float32(2.0)])
+def test_burg_order_integer_like(order):
+    y = np.random.default_rng(27182).standard_normal(200)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ar, _ = burg(y, order)
+    assert_allclose(ar, burg(y, 2)[0], rtol=1e-12)
+
+
+@pytest.mark.parametrize("order", ["apple", "2.5"])
+def test_burg_order_bad_str(order):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="order must be an integer"):
+            burg(np.arange(10.0), order)
+
+
+@pytest.mark.parametrize("order", [[2], None])
+def test_burg_order_type_error(order):
+    with pytest.raises(TypeError, match="order"):
+        burg(np.arange(10.0), order)
 
 
 @pytest.mark.skipif(not has_cvxopt, reason="sqrt_lasso requires cvxopt")
@@ -2442,6 +2606,28 @@ def test_condition_number():
     assert_allclose(res.condition_number, np.linalg.cond(x))
 
 
+@pytest.mark.parametrize("method", ["pinv", "qr"])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_eigenvals_fewer_obs_than_params(method, weighted):
+    # X'X of an n x k design with n < k has k - n zero eigenvalues; the thin
+    # SVD only gave the n nonzero ones, so condition_number was finite
+    rng = np.random.default_rng(20261203)
+    nobs, k = 6, 9
+    x = rng.standard_normal((nobs, k))
+    y = rng.standard_normal(nobs)
+    w = rng.uniform(0.5, 2.0, nobs) if weighted else np.ones(nobs)
+    with pytest.warns(SingularMatrixWarning):
+        res = WLS(y, x, weights=w).fit(method=method)
+    wx = np.sqrt(w)[:, None] * x
+    expected = np.sort(np.linalg.eigvalsh(wx.T @ wx))[::-1]
+    assert res.eigenvals.shape == (k,)
+    assert_allclose(res.eigenvals[:nobs], expected[:nobs], rtol=1e-10)
+    # the remaining ones are exactly zero; eigvalsh gives rounding noise
+    assert_equal(res.eigenvals[nobs:], np.zeros(k - nobs))
+    assert_allclose(expected[nobs:], 0, atol=1e-12 * expected[0])
+    assert res.condition_number == np.inf
+
+
 def test_condition_number_nonpositive_eigval():
     # GH 9653
     rs = np.random.RandomState(323218)
@@ -2503,6 +2689,7 @@ _SUMMARY_NOTES = {
     "no_constant": ["R² is computed without centering"],
     "rank_deficient": [
         "The input rank is higher than the number of observations.",
+        "The smallest eigenvalue is",
     ],
     "collinear": ["The smallest eigenvalue is"],
     "ill_conditioned": ["The condition number is large"],
@@ -2547,6 +2734,20 @@ def test_summary_title():
     smry = res.summary(title="My Title")
     assert smry.tables[0].title == "My Title"
     assert res.summary().tables[0].title == "OLS Regression Results"
+
+
+@pytest.mark.parametrize("case", ["no_constant", "collinear", "ill_conditioned"])
+def test_summary2_notes_no_space_runs(case):
+    # backslash continuations left runs of 16 spaces inside the notes
+    res = _summary_notes_case(case)
+    notes = res.summary2().extra_txt
+    assert notes[0] == "Notes:"
+    assert len(notes) == 3
+    for line in notes:
+        assert "  " not in line
+    # the same notes as summary, which wraps them over two lines
+    text = " ".join(res.summary().extra_txt.split())
+    assert " ".join(notes) == text
 
 
 @pytest.mark.parametrize("use_const", [True, False])
@@ -3406,6 +3607,24 @@ def test_glsar_rho_2d_raises():
     with pytest.raises(ValueError, match="AR parameters must be a scalar or"):
         GLSAR(np.arange(10.0), exog, rho=np.full((2, 2), 0.1))
 
+
+@pytest.mark.parametrize("rho", [-1, np.int64(-3)])
+def test_glsar_negative_order_raises(rho):
+    # a negative order raised NumPy's "negative dimensions" error
+    exog = np.column_stack([np.ones(10), np.arange(10.0)])
+    with pytest.raises(ValueError, match="rho must be a non-negative AR order"):
+        GLSAR(np.arange(10.0), exog, rho=rho)
+
+
+def test_glsar_order_zero_is_gls():
+    # order 0 has no AR coefficients: nothing is whitened, as OLS
+    rng = np.random.default_rng(20261203)
+    exog = add_constant(rng.standard_normal(20))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(20)
+    res = GLSAR(endog, exog, rho=0).fit()
+    expected = np.linalg.lstsq(exog, endog, rcond=None)[0]
+    assert_allclose(res.params, expected, rtol=1e-12)
+
 def test_conf_int_el_matches_own_critical_value_and_shrinks():
     # OLSResults.conf_int_el had no test coverage in the standard (non-slow)
     # suite: the only existing calls, in emplike/tests/test_regression.py,
@@ -3490,6 +3709,29 @@ def test_yule_walker_equations(demean, method):
     assert_allclose(res_col.sigma, sigma, rtol=1e-10)
     with pytest.raises(ValueError, match="expecting a vector"):
         yule_walker(np.column_stack([x, x]), order=2, result_object=True)
+
+
+@pytest.mark.parametrize("method", ["adjusted", "mle"])
+def test_yule_walker_df(method):
+    # df replaces nobs in the divisors of the autocovariances
+    rng = np.random.default_rng(1730)
+    x = rng.standard_normal(60)
+    xc = x - x.mean()
+    df = 50
+    adj = 1 if method == "adjusted" else 0
+    r0 = xc @ xc / df
+    r1 = xc[:-1] @ xc[1:] / (df - adj)
+    res = yule_walker(x, order=1, method=method, df=df, result_object=True)
+    assert_allclose(res.rho, [r1 / r0], rtol=1e-10)
+    assert_allclose(res.sigma, np.sqrt(r0 - r1**2 / r0), rtol=1e-10)
+
+
+@pytest.mark.parametrize("df", [0, -5, np.nan])
+def test_yule_walker_df_not_positive_raises(df):
+    # df=0 was treated as None (nobs)
+    x = np.random.default_rng(1731).standard_normal(30)
+    with pytest.raises(ValueError, match="df must be positive"):
+        yule_walker(x, order=1, df=df, result_object=True)
 
 
 @pytest.mark.skipif(
