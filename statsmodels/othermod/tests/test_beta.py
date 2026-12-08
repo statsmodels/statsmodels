@@ -548,13 +548,17 @@ def test_missing_drop_arrays(nan_column, exog_precision):
     _assert_same_fit(res, res_complete)
 
 
+@pytest.mark.parametrize("exception", [ValueError, AssertionError])
 @pytest.mark.parametrize("value", [0.0, 1.0, -0.5, 1.5])
-def test_endog_outside_unit_interval(value):
+def test_endog_outside_unit_interval(value, exception):
+    # The ValueError is also the AssertionError raised before, with a
+    # FutureWarning, until statsmodels 0.18 is released
     endog = (income["food"] / income["income"]).to_numpy(copy=True)
     endog[5] = value
     exog = np.column_stack([np.ones(len(endog)), income["income"]])
-    with pytest.raises(ValueError, match="open interval"):
-        BetaModel(endog, exog)
+    with pytest.warns(FutureWarning, match="Catch ValueError instead"):
+        with pytest.raises(exception, match="open interval"):
+            BetaModel(endog, exog)
 
 
 @pytest.mark.parametrize("use_subset", [True, False])
