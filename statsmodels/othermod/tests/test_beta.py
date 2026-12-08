@@ -517,28 +517,46 @@ def _assert_same_fit(res, res_complete):
     assert_allclose(res.llnull, res_complete.llnull, rtol=1e-10)
 
 
+@pytest.mark.parametrize("precision_formula", [None, "~ z"])
 @pytest.mark.parametrize("nan_column", ["y", "x"])
-def test_from_formula_missing_values(nan_column):
+def test_from_formula_missing_values(nan_column, precision_formula):
     # from_formula drops the rows with missing values (missing="drop"):
-    # the same results as for the complete rows
+    # the same results as for the complete rows, also with a precision
+    # formula with two columns
     data = _data_missing(nan_column)
-    res = BetaModel.from_formula("y ~ x", data).fit()
-    res_complete = BetaModel.from_formula("y ~ x", data.dropna()).fit()
+    complete = data.dropna()
+    res = BetaModel.from_formula(
+        "y ~ x", data, exog_precision_formula=precision_formula
+    ).fit()
+    res_complete = BetaModel.from_formula(
+        "y ~ x", complete, exog_precision_formula=precision_formula
+    ).fit()
     assert_equal(res.nobs, 38)
     _assert_same_fit(res, res_complete)
-    assert_allclose(res.model.exog_precision, np.ones((38, 1)), rtol=1e-15)
+    if precision_formula is None:
+        exog_prec = np.ones((38, 1))
+    else:
+        exog_prec = np.column_stack([np.ones(38), complete["z"]])
+    assert_allclose(res.model.exog_precision, exog_prec, rtol=1e-15)
 
 
-@pytest.mark.parametrize("exog_precision", [None, "z"])
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize("exog_precision", [None, ["z"], ["const", "z"]])
 @pytest.mark.parametrize("nan_column", ["y", "x"])
-def test_missing_drop_arrays(nan_column, exog_precision):
+def test_missing_drop_arrays(nan_column, exog_precision, use_pandas):
     # missing="drop" drops the rows with missing values in endog or exog,
-    # with the default exog_precision or a single column
+    # with the default exog_precision, one column or two columns, for arrays
+    # and pandas
     data = _data_missing(nan_column)
+    data.insert(0, "const", 1.0)
     complete = data.notna().all(axis=1).to_numpy()
-    endog = data["y"].to_numpy()
-    exog = np.column_stack([np.ones(len(endog)), data["x"]])
-    exog_prec = None if exog_precision is None else data[["z"]].to_numpy()
+    endog = data["y"]
+    exog = data[["const", "x"]]
+    exog_prec = None if exog_precision is None else data[exog_precision]
+    if not use_pandas:
+        endog = endog.to_numpy()
+        exog = exog.to_numpy()
+        exog_prec = None if exog_prec is None else exog_prec.to_numpy()
     res = BetaModel(endog, exog, exog_precision=exog_prec, missing="drop").fit()
     exog_prec_complete = None if exog_prec is None else exog_prec[complete]
     res_complete = BetaModel(
@@ -546,6 +564,7 @@ def test_missing_drop_arrays(nan_column, exog_precision):
     ).fit()
     assert_equal(res.nobs, 38)
     _assert_same_fit(res, res_complete)
+    assert_equal(res.model.exog_names, res_complete.model.exog_names)
 
 
 @pytest.mark.parametrize("exception", [ValueError, AssertionError])
