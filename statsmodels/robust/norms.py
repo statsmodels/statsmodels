@@ -301,6 +301,14 @@ class LeastSquares(RobustNorm):
     redescending = "not"
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            ``np.inf``, the rho function is unbounded.
+        """
         return np.inf
 
     def rho(self, z):
@@ -468,6 +476,14 @@ class HuberT(RobustNorm):
             return self.__class__(t=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            ``np.inf``, the rho function is unbounded.
+        """
         return np.inf
 
     def _subset(self, z):
@@ -669,6 +685,14 @@ class RamsayE(RobustNorm):
             return self.__class__(a=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            ``np.inf``, the rho function is unbounded.
+        """
         return np.inf
 
     def rho(self, z):
@@ -837,6 +861,15 @@ class AndrewWave(RobustNorm):
             return self.__class__(a=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float or ndarray
+            ``2 * a**2``, the value of rho for ``|z| > a * pi``. An array if
+            the tuning constant `a` is an array.
+        """
         return 2 * self.a**2
 
     def _subset(self, z):
@@ -1044,6 +1077,15 @@ class TrimmedMean(RobustNorm):
             return self.__class__(c=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            The value of rho at the tuning constant `c`, which rho keeps for
+            ``|z| > c``.
+        """
         return self.rho(self.c)
 
     def _subset(self, z):
@@ -1132,7 +1174,7 @@ class TrimmedMean(RobustNorm):
         Returns
         -------
         weights : ndarray
-            The value of the weighting function.
+            The value of the weighting function, as a boolean array.
 
             .. math::
 
@@ -1157,7 +1199,8 @@ class TrimmedMean(RobustNorm):
         Returns
         -------
         ndarray
-            The value of the derivative of the psi function.
+            The value of the derivative of the psi function, as a boolean
+            array. The jumps of psi at -c and c are not included.
 
         Notes
         -----
@@ -1251,6 +1294,15 @@ class Hampel(RobustNorm):
             return self.__class__(a=a, b=b, c=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            The value of rho at the tuning constant `c`, which rho keeps for
+            ``|z| > c``.
+        """
         return self.rho(self.c)
 
     def _subset(self, z):
@@ -1494,11 +1546,12 @@ class TukeyBiweight(RobustNorm):
 
         Parameters
         ----------
-        bp : float in [0.05, 0.10, 0.15, ..., 0.5], optional
+        bp : {0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5}, optional
             Required breakdown point
             Either bp or eff has to be specified, but not both.
-        eff : float or None, optional
-            Required asymptotic efficiency.
+        eff : {0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 0.97, 0.98, 0.99}, optional
+            Required asymptotic relative efficiency at the normal
+            distribution.
             Either bp or eff has to be specified, but not both.
 
         Returns
@@ -1507,6 +1560,13 @@ class TukeyBiweight(RobustNorm):
             The output depends on whether using bp or eff. If using bp, returns
             (tuning parameter, efficiency, scale bias) where c is the tuning.
             If using eff, (tuning parameter, breakdown point).
+
+        Raises
+        ------
+        ValueError
+            If neither or both of `bp` and `eff` are given.
+        KeyError
+            If the value of `bp` or `eff` is not in the table.
         """
         if ((bp is None and eff is None) or
                 (bp is not None and eff is not None)):
@@ -1548,6 +1608,15 @@ class TukeyBiweight(RobustNorm):
             return self.__class__(c=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float or ndarray
+            The value of rho at the tuning constant `c`, which rho keeps for
+            ``|z| > c``. An array if the tuning constant `c` is an array.
+        """
         return self.rho(self.c)
 
     def _subset(self, z):
@@ -1752,6 +1821,15 @@ class TukeyQuartic(RobustNorm):
             return self.__class__(c=c, k=self.k)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            The value of rho at the tuning constant `c`, which rho keeps for
+            ``|z| > c``.
+        """
         return self.rho(self.c)
 
     def _subset(self, z):
@@ -1982,6 +2060,14 @@ class StudentT(RobustNorm):
             return self.__class__(c=c, df=self.df)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            ``np.inf``, the rho function is unbounded.
+        """
         return np.inf
 
     def rho(self, z):
@@ -2094,7 +2180,7 @@ class MQuantileNorm(RobustNorm):
     ----------
     q : float
         M-quantile, must be between 0 and 1, excluding the end points.
-    base_norm : RobustNorm instance
+    base_norm : RobustNorm
         Basic norm that is transformed into an asymmetric M-quantile norm
 
     Raises
@@ -2267,7 +2353,7 @@ def estimate_location(a, scale, norm=None, axis=0, initial=None,
     ----------
     a : array_like
         Array over which the location parameter is to be estimated
-    scale : ndarray
+    scale : float or array_like
         Scale parameter to be used in M-estimator. It is either a scalar, or
         has the shape of `a` reduced over `axis`, with or without that axis
         kept as a singleton dimension.
@@ -2276,7 +2362,7 @@ def estimate_location(a, scale, norm=None, axis=0, initial=None,
     axis : int or None, optional
         Axis along which to estimate the location parameter.  The default is 0.
         If None, the location of all elements of `a` is estimated.
-    initial : ndarray, optional
+    initial : float or array_like, optional
         Initial condition for the location parameter, in a shape that
         `scale` may have.  Default is None, which uses the median of a.
     maxiter : int, optional
@@ -2286,14 +2372,25 @@ def estimate_location(a, scale, norm=None, axis=0, initial=None,
 
     Returns
     -------
-    mu : ndarray
-        Estimate of location
+    mu : float or ndarray
+        Estimate of location. A scalar if `a` is 1-d or `axis` is None,
+        otherwise an array with the shape of `a` reduced over `axis`.
+
+    Raises
+    ------
+    ValueError
+        If the estimate has not converged after `maxiter` iterations.
 
     Notes
     -----
     .. versionchanged:: 0.16.0
        An `axis` other than the first works. It used to raise an error, or,
        if the shapes happened to broadcast, return a wrong estimate.
+
+    If the weights of all observations of a location are zero, which can
+    happen with a redescending norm when no observation is within the
+    rejection point of the current location, the iterations stop and the
+    current locations are returned.
     """
     a = np.asarray(a)
     if norm is None:

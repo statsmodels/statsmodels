@@ -19,13 +19,23 @@ from statsmodels.robust.norms import (
     TukeyBiweight,
     TukeyQuartic,
 )
+import statsmodels.robust.tools as rtools
 from statsmodels.robust.tools import (
     _get_tuning_param,
     _var_normal,
     _var_normal_jump,
+    eff_mvmean,
+    eff_mvshape,
+    scale_bias_cov,
+    scale_bias_cov_biw,
+    tukeybiweight_mvmean_eff,
+    tuning_m_cov_eff,
+    tuning_s_cov,
     tuning_s_estimator_mean,
 )
 from statsmodels.tools.testing import warns_or_none
+
+from .results import results_norms as res_r
 
 effs = [0.9, 0.95, 0.98, 0.99]
 
@@ -85,6 +95,125 @@ def test_tuning_biweight():
     res = tuning_s_estimator_mean(norm, breakdown=0.5)
     res1 = [0.28682611623149523, 1.5476449837305166, 0.1996004163055662]
     assert_allclose(res.all[1:], res1, rtol=1e-7)
+
+
+@pytest.mark.parametrize("breakdown", [None, [0.5, 0.25], 0.3])
+def test_tuning_s_estimator_mean_breakdown(breakdown):
+    # tuning constant, efficiency and scale bias of the biweight S-estimator
+    # of the mean, compared with values computed with robustbase
+    res = tuning_s_estimator_mean(TukeyBiweight(), breakdown=breakdown)
+    if breakdown is None:
+        bps = [0.5, 0.45, 0.40, 0.35, 0.30, 0.25, 0.20, 0.15, 0.1, 0.05]
+    else:
+        bps = np.atleast_1d(breakdown).tolist()
+    expected = np.array([res_r.biweight_bp[bp] for bp in bps])
+    if np.ndim(breakdown) == 0 and breakdown is not None:
+        # a scalar breakdown point gives scalars and a list of the four
+        expected = expected[0]
+        assert np.ndim(res.param) == 0
+        assert isinstance(res.all, list)
+    assert_allclose(res.breakdown, bps if breakdown is None else breakdown, rtol=0)
+    assert_allclose(res.param, expected.T[0], rtol=1e-7)
+    assert_allclose(res.eff, expected.T[1], rtol=1e-7)
+    assert_allclose(res.scale_bias, expected.T[2], rtol=1e-7)
+    stacked = [res.breakdown, res.eff, res.param, res.scale_bias]
+    assert_allclose(res.all, np.array(stacked), rtol=0)
+
+
+@pytest.mark.parametrize("bdp, k_vars", sorted(res_r.biweight_s_cov))
+def test_tuning_s_cov_biweight(bdp, k_vars):
+    # multivariate biweight S-estimator, compared with rrcov
+    c_ref, scale_bias_ref = res_r.biweight_s_cov[(bdp, k_vars)]
+    # closed form of the scale bias for the biweight
+    c = tuning_s_cov(TukeyBiweight(), k_vars, breakdown_point=bdp, limits=(1, 12))
+    assert_allclose(c, c_ref, rtol=1e-7)
+    scale_bias, bp = scale_bias_cov_biw(c_ref, k_vars)
+    assert_allclose([scale_bias, bp], [scale_bias_ref, bdp], rtol=1e-7)
+    # numerical integration for a norm that is not a TukeyBiweight instance,
+    # the quartic norm with power 2 is the biweight; it is not modified
+    quartic = TukeyQuartic(c=3.5, k=2)
+    c = tuning_s_cov(quartic, k_vars, breakdown_point=bdp)
+    assert_allclose(c, c_ref, rtol=1e-7)
+    assert_allclose(quartic.c, 3.5, rtol=0)
+    scale_bias, bp = scale_bias_cov(TukeyBiweight(c=c_ref), k_vars)
+    assert_allclose([scale_bias, bp], [scale_bias_ref, bdp], rtol=1e-7)
+
+
+@pytest.mark.parametrize(
+    "norm, eff, rtol",
+    [
+        (HuberT(), res_r.eff_huber_1345, 1e-7),
+        (TukeyBiweight(), res_r.eff_biweight_4685, 1e-7),
+        (Hampel(), res_r.eff_hampel_248, 1e-7),
+        # 95% constants of Menezes et al. (2021), rounded
+        (AndrewWave(), 0.95, 1e-4),
+        (TukeyQuartic(), 0.95, 1e-6),
+    ],
+    ids=["HuberT", "TukeyBiweight", "Hampel", "AndrewWave", "TukeyQuartic"],
+)
+def test_eff_mvmean_one_dimension(norm, eff, rtol):
+    # in one dimension the efficiency of the multivariate mean is the
+    # relative efficiency of the M-estimator of location at the default
+    # tuning constant of the norm
+    res = eff_mvmean(norm, 1)
+    assert_allclose(res[0], eff, rtol=rtol)
+    assert_allclose(res[0], res[2] ** 2 / res[1], rtol=1e-14)
+
+
+@pytest.mark.parametrize("k_vars", [1, 2, 5])
+@pytest.mark.parametrize(
+    "norm",
+    [TukeyBiweight(c=5.0), HuberT(t=1.5), AndrewWave(), StudentT(), TukeyQuartic()],
+    ids=["TukeyBiweight", "HuberT", "AndrewWave", "StudentT", "TukeyQuartic"],
+)
+def test_eff_mvshape_is_mvmean_two_more_dimensions(norm, k_vars):
+    # A chi(k) expectation of d**2 f(d) is k times the chi(k + 2) expectation
+    # of f(d). So, with alpha and beta of the mean in k + 2 dimensions,
+    # a = k**2 (k + 2)**2 alpha and b = k (k + 2) beta, and the efficiency of
+    # shape in k dimensions is the efficiency of the mean in k + 2 dimensions.
+    eff, a, b = eff_mvshape(norm, k_vars)
+    eff_mean, alpha, beta = eff_mvmean(norm, k_vars + 2)
+    k = k_vars
+    assert_allclose(a, k**2 * (k + 2) ** 2 * alpha, rtol=1e-7)
+    assert_allclose(b, k * (k + 2) * beta, rtol=1e-7)
+    assert_allclose(eff, eff_mean, rtol=1e-7)
+    assert_allclose(eff, b**2 / a, rtol=1e-14)
+
+
+@pytest.mark.parametrize("eff_mean", [True, False])
+@pytest.mark.parametrize(
+    "k_vars, efficiency, limits", [(1, 0.95, ()), (3, 0.8, (2.0, 12.0)), (10, 0.9, ())]
+)
+def test_tuning_m_cov_eff_biweight(k_vars, efficiency, limits, eff_mean):
+    # compared with rrcov, which stops a fixed point iteration at a change
+    # of 1e-8 in the tuning constant
+    refs = res_r.biweight_mm_mean if eff_mean else res_r.biweight_mm_shape
+    expected = refs[(k_vars, efficiency)]
+    norm = TukeyBiweight()
+    c = tuning_m_cov_eff(
+        norm, k_vars, efficiency=efficiency, eff_mean=eff_mean, limits=limits
+    )
+    assert_allclose(c, expected, rtol=2e-7)
+    # the norm is copied, not modified
+    assert_allclose(norm.c, 4.685, rtol=0)
+    # the tables have five decimals
+    table = tukeybiweight_mvmean_eff(k_vars, efficiency, eff_mean=eff_mean)
+    assert_allclose(table, expected, rtol=0, atol=6e-6)
+
+
+def test_tukeybiweight_mvmean_eff_not_tabulated(monkeypatch):
+    # an efficiency that is not tabulated is computed and cached; copies of
+    # the tables keep the module state unchanged
+    for name in ["tukeybiweight_mvmean_eff_d", "tukeybiweight_mvshape_eff_d"]:
+        monkeypatch.setattr(rtools, name, dict(getattr(rtools, name)))
+    c_shape = tukeybiweight_mvmean_eff(1, 0.92, eff_mean=False)
+    c_mean = tukeybiweight_mvmean_eff(3, 0.92)
+    assert rtools.tukeybiweight_mvshape_eff_d[(1, 0.92)] is c_shape
+    assert rtools.tukeybiweight_mvmean_eff_d[(3, 0.92)] is c_mean
+    assert_allclose(eff_mvshape(TukeyBiweight(c=c_shape), 1)[0], 0.92, rtol=1e-8)
+    assert_allclose(eff_mvmean(TukeyBiweight(c=c_mean), 3)[0], 0.92, rtol=1e-8)
+    # the shape efficiency in k dimensions is the mean efficiency in k + 2
+    assert_allclose(c_shape, c_mean, rtol=1e-7)
 
 
 @pytest.mark.parametrize("case", results_menenez)
