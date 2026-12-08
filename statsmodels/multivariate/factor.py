@@ -1115,11 +1115,23 @@ class FactorResults:
         -------
         Figure
             Handle to the figure.
+
+        Notes
+        -----
+        Only available for the principal axis method.  The eigenvalues are
+        those of the reduced correlation matrix.  The proportion of the
+        variance explained is the eigenvalue divided by the number of
+        variables, the total variance of the standardized variables.
+
+        .. versionchanged:: 0.16.0
+
+           The proportions were divided by the number of factors instead of
+           the number of variables.
         """
         _import_mpl()
         from .plots import plot_scree
 
-        return plot_scree(self.eigenvals, self.n_comp, ncomp)
+        return plot_scree(self.eigenvals, self.model.k_endog, ncomp)
 
     def plot_loadings(self, loading_pairs=None, plot_prerotated=False):
         """
@@ -1139,6 +1151,20 @@ class FactorResults:
         -------
         list of Figure
             Handles to the figures.
+
+        Notes
+        -----
+        The axis labels show the percent of the total variance of the
+        standardized variables that each unrotated factor explains, the sum
+        of its squared unrotated loadings divided by the number of
+        variables.  For the principal axis method these sums are the largest
+        eigenvalues of the reduced correlation matrix.
+
+        .. versionchanged:: 0.16.0
+
+           The percentages were divided by the number of factors instead of
+           the number of variables, and the method raised an
+           ``AttributeError`` for maximum likelihood estimates.
         """
         _import_mpl()
         from .plots import plot_loadings
@@ -1150,7 +1176,8 @@ class FactorResults:
             title = "Prerotated Factor Pattern"
         else:
             title = f"{self.rotation_method} Rotated Factor Pattern"
-        var_explained = self.eigenvals / self.n_comp * 100
+        k_endog = self.model.k_endog
+        var_explained = (self.loadings_no_rot**2).sum(0) / k_endog * 100
 
         return plot_loadings(
             loadings,
