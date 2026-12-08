@@ -135,6 +135,115 @@ class TestOGKTau(TestOGKMad):
         assert_allclose(res1.loc_raw, res2.center_raw, rtol=0.2, atol=0.1)
 
 
+def test_cov_tyler_normalize_normal():
+    # normalize="normal" rescales the scatter matrix so that the median of the
+    # squared Mahalanobis distances is the median of the chi2(k) distribution,
+    # which makes it consistent for the covariance of normal data. The
+    # rescaled matrix was computed and discarded.
+    rng = np.random.default_rng(31416)
+    loadings = np.array([[2.0, 0, 0], [-1.0, 1.0, 0], [0.5, 0.3, 0.5]])
+    x = rng.standard_normal((20000, 3)) @ loadings.T
+    res = robcov.cov_tyler(x, normalize="normal")
+    res_raw = robcov.cov_tyler(x)
+    d = robcov.mahalanobis(x, res.cov)
+    assert_allclose(np.median(d), stats.chi2.ppf(0.5, 3), rtol=1e-10)
+    # the same shape as the unnormalized scatter matrix
+    ratio = res.cov / res_raw.cov
+    assert_allclose(ratio, ratio[0, 0], rtol=1e-10)
+    # consistent at the normal distribution
+    assert_allclose(res.cov, loadings @ loadings.T, rtol=0.05, atol=0.05)
+
+
+def test_cov_tyler_normalize_weights():
+    # Tyler's weights-based estimate of scale, Ollila, Palomar and Pascal
+    # (2023) eq. (6): eta = 1 / mean(w_i) with w_i = k / (x_i' V^-1 x_i) for
+    # Tyler's shape matrix V with trace k, and the result is eta * V. The
+    # result had the extra factor trace(c) / k of the unnormalized matrix c.
+    rng = np.random.default_rng(31417)
+    loadings = np.array([[2.0, 0, 0], [-1.0, 1.0, 0], [0.5, 0.3, 0.5]])
+    x = rng.standard_t(3, size=(200, 3)) @ loadings.T
+    k_vars = x.shape[1]
+    res = robcov.cov_tyler(x, normalize="weights")
+    shape = robcov.cov_tyler(x, normalize="trace").cov
+    w = k_vars / np.einsum("ij,jk,ik->i", x, np.linalg.inv(shape), x)
+    assert_allclose(res.cov, shape / w.mean(), rtol=1e-10)
+    # scale equivariant, and independent of the starting matrix
+    res10 = robcov.cov_tyler(10 * x, normalize="weights")
+    assert_allclose(res10.cov, 100 * res.cov, rtol=1e-10)
+    res_start = robcov.cov_tyler(x, start_cov=5 * np.eye(3), normalize="weights")
+    assert_allclose(res_start.cov, res.cov, rtol=1e-10)
+
+
+@pytest.mark.parametrize("normalize", [False, "trace", "det", "normal", "weights"])
+def test_cov_tyler_maxiter_zero(normalize):
+    # maxiter=0 returns the normalized starting matrix. With "weights" it
+    # raised UnboundLocalError, and "trace" and "det" divided start_cov in
+    # place.
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    start = np.array([[2.0, 0.5, 0.0], [0.5, 1.0, 0.0], [0.0, 0.0, 3.0]])
+    start_copy = start.copy()
+    res = robcov.cov_tyler(x, start_cov=start, normalize=normalize, maxiter=0)
+    assert res.n_iter == 0
+    assert_allclose(start, start_copy, rtol=1e-15)
+    d2 = np.einsum("ij,jk,ik->i", x, np.linalg.inv(start), x)
+    expected = {
+        False: start,
+        "trace": start * 3 / np.trace(start),
+        "det": start / np.linalg.det(start) ** (1 / 3),
+        "normal": start * np.median(d2) / stats.chi2.ppf(0.5, 3),
+        # the weights 3 / d2 of the starting matrix
+        "weights": start / np.mean(3 / d2),
+    }[normalize]
+    assert_allclose(res.cov, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("rows", [[7], [5, 9]])
+@pytest.mark.parametrize("maxiter", [1, 100])
+@pytest.mark.parametrize("normalize", [False, "weights"])
+def test_cov_tyler_zero_row_raises(normalize, maxiter, rows):
+    # The weight k / (x_i' V^-1 x_i) of a row of zeros is infinite. The
+    # estimate was nan after one iteration, and later iterations raised in
+    # the Cholesky decomposition.
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy().copy()
+    x[rows] = 0
+    match = rf"data has {len(rows)} row\(s\) of zeros, the first at index {rows[0]}"
+    with pytest.raises(ValueError, match=match):
+        robcov.cov_tyler(x, normalize=normalize, maxiter=maxiter)
+    # rows with some zeros are fine
+    x[rows] = [0.0, 0.0, 1.0]
+    res = robcov.cov_tyler(x, normalize="trace", maxiter=maxiter)
+    assert_allclose(np.trace(res.cov), 3, rtol=1e-12)
+
+
+def test_cov_tyler_array_like():
+    x = dta_hbk.to_numpy()
+    res = robcov.cov_tyler(x, normalize="det")
+    s0 = np.diag(robscale.mad(x, center=0) ** 2)
+    res_conv = robcov.cov_tyler(
+        dta_hbk, start_cov=s0.tolist(), normalize="det", maxiter=100.0, eps=1e-13
+    )
+    assert res_conv.n_iter == res.n_iter
+    assert_allclose(res_conv.cov, res.cov, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "kwds, error, match",
+    [
+        ({"data": np.ones(10)}, ValueError, "data must have 2 dimensions"),
+        ({"start_cov": np.eye(3)}, ValueError, "start_cov"),
+        ({"normalize": True}, TypeError, "normalize"),
+        ({"normalize": "Trace"}, ValueError, "normalize must be one of"),
+        ({"maxiter": 2.5}, TypeError, "maxiter"),
+        ({"eps": "1e-10"}, TypeError, "eps"),
+    ],
+    ids=["1d-data", "start_cov", "normalize-bool", "normalize-case", "maxiter", "eps"],
+)
+def test_cov_tyler_invalid_arguments_raise(kwds, error, match):
+    kwds = {"data": dta_hbk.to_numpy(), **kwds}
+    with pytest.raises(error, match=match):
+        robcov.cov_tyler(**kwds)
+
+
 def test_tyler():
 
     # > library(ICSNP)
@@ -840,6 +949,66 @@ def test_covdetmm():
 
     assert_allclose(res.mean, mean_dmm_r, rtol=1e-3)
     assert_allclose(res.cov, cov_dmm_r, rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.parametrize("estimator", [robcov.CovM, robcov.CovDetS, robcov.CovDetMM])
+def test_covm_mahalanobis_at_cov(estimator):
+    # The distances in the results were computed with shape / scale instead
+    # of the covariance shape * scale**2, so that they were too large by the
+    # factor scale**1.5.
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    res = estimator(x).fit()
+    assert_allclose(res.cov, res.shape * res.scale**2, rtol=1e-13)
+    resid = x - res.mean
+    d2 = np.einsum("ij,ij->i", resid, np.linalg.solve(res.cov, resid.T).T)
+    assert_allclose(res.mahalanobis, np.sqrt(d2), rtol=1e-10)
+    # observations 1 to 14 of the hbk data are the outliers in the
+    # explanatory variables (Hawkins, Bradu and Kass 1984)
+    cutoff = np.sqrt(stats.chi2.ppf(0.975, 3))
+    assert_equal(np.flatnonzero(res.mahalanobis > cutoff), np.arange(14))
+
+
+def test_covm_fit_start_values_array_like():
+    # start values are converted, the second stage of an MM-estimator with
+    # the scale fixed at the start
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    res_s = robcov.CovDetS(x).fit()
+    mod = robcov.CovM(x)
+    res = mod.fit(
+        start_mean=res_s.mean,
+        start_shape=res_s.shape,
+        start_scale=res_s.scale,
+        maxiter=5,
+        update_scale=False,
+    )
+    res_list = mod.fit(
+        start_mean=res_s.mean.tolist(),
+        start_shape=res_s.shape.tolist(),
+        start_scale=np.float32(res_s.scale),
+        maxiter=5.0,
+        update_scale=np.False_,
+    )
+    assert res.converged
+    assert res_list.n_iter == res.n_iter
+    assert_allclose(res.scale, res_s.scale, rtol=1e-15)
+    assert_allclose(res_list.scale, res_s.scale, rtol=1e-6)
+    assert_allclose(res_list.cov, res.cov, rtol=1e-5)
+    assert_allclose(res_list.mean, res.mean, rtol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "kwds, error, match",
+    [
+        ({"start_mean": np.zeros(2)}, ValueError, "start_mean"),
+        ({"start_shape": np.eye(2)}, ValueError, "start_shape"),
+        ({"start_scale": "1"}, TypeError, "start_scale"),
+        ({"maxiter": 2.5}, TypeError, "maxiter"),
+    ],
+)
+def test_covm_fit_invalid_start_values_raise(kwds, error, match):
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    with pytest.raises(error, match=match):
+        robcov.CovM(x).fit(**kwds)
 
 
 def test_covdet_one_column():

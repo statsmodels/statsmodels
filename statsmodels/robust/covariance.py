@@ -36,7 +36,13 @@ import statsmodels.robust.norms as rnorms
 import statsmodels.robust.scale as rscale
 import statsmodels.robust.tools as rtools
 from statsmodels.stats.covariance import corr_normal_scores, corr_rank
-from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    int_like,
+    string_like,
+)
 
 from .scale import mad
 
@@ -806,7 +812,7 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
     ----------
     data : array_like
         Data array with observations in rows and variables in columns.
-    start_cov : ndarray, optional
+    start_cov : array_like, optional
         Starting covariance for iterative solution.
     normalize : {False, "trace", "det", "normal", "weights"}, optional
         If normalize is False (default), then the unscaled tyler scatter matrix
@@ -825,11 +831,14 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
           distributed. Rescaling is based on median of the mahalanobis
           distances and assuming chisquare distribution of the distances.
         - "weights" :
-          The scatter matrix is rescaled by the sum of weights.
-          See Ollila et al 2023.
+          The scatter matrix is the shape matrix with trace equal to the
+          number of columns times Tyler's weights-based estimate of scale,
+          the inverse of the mean of the weights
+          ``k_vars / (x_i' shape^{-1} x_i)``. See Ollila et al 2023.
 
     maxiter : int, optional
-        Maximum number of iterations to find the solution.
+        Maximum number of iterations to find the solution. If it is 0, then
+        the normalized starting matrix is returned.
     eps : float, optional
         Convergence criterion. The maximum absolute distance needs to be
         smaller than eps for convergence.
@@ -839,6 +848,37 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
     CovTylerResult
         Named tuple with `cov`, `n_iter`, and `method`. See
         :class:`CovTylerResult` for details.
+
+    Raises
+    ------
+    ValueError
+        If a row of `data` is zero. Tyler's weights
+        ``k_vars / (x_i' shape^{-1} x_i)`` are not defined for an
+        observation at the origin, the assumed center of the data.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       ``normalize="normal"`` returns the rescaled scatter matrix. Before,
+       the rescaled matrix was computed and discarded, so that the
+       unnormalized scatter matrix was returned.
+
+    .. versionchanged:: 0.16.0
+
+       ``normalize="weights"`` is scale equivariant. Before, the result was
+       multiplied by the extra factor ``trace(c) / k_vars`` of the
+       unnormalized scatter matrix ``c``, which depends on the scale of the
+       data and on the starting matrix.
+
+    .. versionchanged:: 0.16.0
+
+       A row of zeros in `data` raises a ``ValueError``. Before, the
+       estimate was nan or the iterations raised an error from the
+       Cholesky decomposition. ``maxiter=0`` with ``normalize="weights"``
+       returns the starting matrix normalized with its own weights; before,
+       it raised ``UnboundLocalError``. With ``maxiter=0``, `start_cov` is
+       no longer modified in place.
 
     References
     ----------
@@ -853,11 +893,31 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
        Learning of Elliptical Distributions.” arXiv, May 7, 2023.
        https://doi.org/10.48550/arXiv.2305.04330.
     """
-    x = np.asarray(data)
+    x = array_like(data, "data", shape=(None, None))
     nobs, k_vars = x.shape
+    start_cov = array_like(
+        start_cov, "start_cov", optional=True, shape=(k_vars, k_vars)
+    )
+    if normalize is not False and normalize is not None:
+        normalize = string_like(
+            normalize,
+            "normalize",
+            options=("trace", "det", "normal", "weights"),
+            lower=False,
+        )
+    maxiter = int_like(maxiter, "maxiter")
+    eps = float_like(eps, "eps")
+    zero_rows = np.flatnonzero(~np.any(x, axis=1))
+    if zero_rows.size > 0:
+        raise ValueError(
+            f"data has {zero_rows.size} row(s) of zeros, the first at index "
+            f"{zero_rows[0]}. Tyler's weights are not defined for an "
+            "observation at the origin, the assumed center of the data."
+        )
     # kn = k_vars * 1. / nobs
     if start_cov is not None:
-        c = start_cov
+        # a copy, the normalizations below work in place
+        c = start_cov.copy()
     else:
         c = np.diag(mad(x, center=0) ** 2)
 
@@ -890,12 +950,16 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
     elif normalize == "det":
         c /= _det_root(c)
     elif normalize == "normal":
-        _rescale(x, np.zeros(k_vars), c, prob=0.5)
+        c = _rescale(x, np.zeros(k_vars), c, prob=0.5)
     elif normalize == "weights":
-        c /= weights.mean() / (np.trace(c) / k_vars)
-    else:
-        msg = 'normalize needs to be False, "trace", "det" or "normal"'
-        raise ValueError(msg)
+        # Tyler's weights-based estimate of scale, eq. (6) in Ollila et al.
+        # (2023), is 1 / mean(w_i) for the weights w_i = k / (x_i' V^-1 x_i)
+        # of the shape matrix V = c k / trace(c). The weights of c are
+        # trace(c) / k times those of V, so V / mean(w_i) = c / mean(weights).
+        if n_iter == 0:
+            # no iteration, the weights of the starting matrix
+            weights = k_vars / mahalanobis(x, cov=c)[:, None]
+        c /= weights.mean()
 
     return CovTylerResult(cov=c, n_iter=n_iter, method="tyler")
 
@@ -1822,7 +1886,14 @@ class CovMResult(NamedTuple):
     n_iter : int
         Number of iterations used.
     mahalanobis : ndarray
-        Mahalanobis distances at the final mean and shape/scale estimate.
+        Mahalanobis distances (not squared) of the observations at the final
+        mean and covariance, ``sqrt((x - mean)' cov^{-1} (x - mean))``.
+
+        .. versionchanged:: 0.16.0
+
+           The distances use the covariance ``shape * scale**2``. Before, they
+           were computed with ``shape / scale`` and were too large by the
+           factor ``scale**1.5``.
     method : str or None
         Label of the starting set that produced this fit. Only set by
         :meth:`CovDetS.fit`.
@@ -2000,12 +2071,12 @@ class CovM:
 
         Parameters
         ----------
-        start_mean : ndarray, optional
-            Starting value for mean, center.
+        start_mean : array_like, optional
+            Starting value for mean, center, 1-D with length k_vars.
             If None, then median is used.
-        start_shape : 2-dim ndarray, optional
+        start_shape : array_like, optional
             Starting value of shape matrix, i.e., scatter matrix normalized
-            to det(scatter) = 1.
+            to det(scatter) = 1, 2-D with shape (k_vars, k_vars).
             If None, then scaled covariance matrix of data is used.
         start_scale : float, optional
             Starting value of scale.
@@ -2028,6 +2099,20 @@ class CovM:
         an M-estimator with a predetermined scale as used in the second
         stage of an MM-estimator.
         """
+        k_vars = self.k_vars
+        start_mean = array_like(
+            start_mean, "start_mean", optional=True, ndim=1, shape=(k_vars,)
+        )
+        start_shape = array_like(
+            start_shape,
+            "start_shape",
+            optional=True,
+            ndim=2,
+            shape=(k_vars, k_vars),
+        )
+        start_scale = float_like(start_scale, "start_scale", optional=True)
+        maxiter = int_like(maxiter, "maxiter")
+        update_scale = bool_like(update_scale, "update_scale")
 
         converged = False
 
@@ -2071,7 +2156,8 @@ class CovM:
             mean_old = mean
             shape_old = shape
 
-        maha = mahalanobis(self.data - mean, shape / scale, sqrt=True)
+        # distance at cov = shape * scale**2
+        maha = mahalanobis(self.data - mean, shape, sqrt=True) / scale
 
         res = CovMResult(
             mean=mean,
