@@ -6,6 +6,7 @@ License: BSD-3
 """
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from scipy import integrate, optimize, stats
@@ -540,7 +541,7 @@ def tuning_m_cov_eff(norm, k_vars, efficiency=0.95, eff_mean=True, limits=()):
 # k in [1, 2, 3, 4, 5, 10], eff in [0.8, 0.9, 0.95
 # TODO: need to replace with more larger table and more digits.
 # (4, 0.95): 5.76 -. 5.81 to better match R rrcov and numerical integration
-tukeybiweight_mvmean_eff_km = {
+_tukeybiweight_mvmean_eff_km = {
         (1, 0.8): 3.14, (2, 0.8): 3.51, (3, 0.8): 3.82, (4, 0.8): 4.1,
         (5, 0.8): 4.34, (10, 0.8): 5.39,
         (1, 0.9): 3.88, (2, 0.9): 4.28, (3, 0.9): 4.62, (4, 0.9): 4.91,
@@ -548,6 +549,27 @@ tukeybiweight_mvmean_eff_km = {
         (1, 0.95): 4.68, (2, 0.95): 5.12, (3, 0.95): 5.48, (4, 0.95): 5.81,
         (5, 0.95): 6.1, (10, 0.95): 7.67,
         }
+
+# Names that nothing in statsmodels uses. They are deprecated and kept
+# until statsmodels 0.18 is released.
+_DEPRECATED = {
+    "tukeybiweight_mvmean_eff_km": _tukeybiweight_mvmean_eff_km,
+}
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        warnings.warn(
+            f"statsmodels.robust.tools.{name} is not used by statsmodels and "
+            "is deprecated. It will be removed after statsmodels 0.18 is "
+            "released. Use tukeybiweight_mvmean_eff for the tuning constant "
+            "of the multivariate biweight M-estimator.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return _DEPRECATED[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 _table_biweight_mvmean_eff = np.array([
     [2.89717, 3.13691, 3.44369, 3.88266, 4.68506, 5.59682, 7.04139],
