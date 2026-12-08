@@ -184,16 +184,13 @@ class Factor(Model):
             k_endog = endog.shape[1]
             nobs = endog.shape[0]
             corr = self.corr = np.corrcoef(endog, rowvar=0)
-        elif corr is not None:
+        else:  # corr is not None, checked in _check_args_1
             if endog_names is None:
                 # The column names of a DataFrame correlation matrix
                 endog_names = getattr(corr, "columns", None)
             corr = self.corr = np.asarray(corr)
             k_endog = self.corr.shape[0]
             self.endog = None
-        else:
-            msg = "Either endog or corr must be provided."
-            raise ValueError(msg)
 
         _check_args_2(endog, n_factor, corr, nobs, k_endog)
 
@@ -777,10 +774,8 @@ class FactorResults:
             self.loadings, T = rotate_factors(self.loadings_no_rot, method)
         elif method == "oblimin":
             self.loadings, T = rotate_factors(self.loadings_no_rot, "quartimin")
-        elif method == "promax":
+        else:  # method == "promax"
             self.loadings, T = promax(self.loadings_no_rot)
-        else:
-            raise ValueError("rotation method not recognized")
 
         self.rotation_matrix = T
 
@@ -1096,14 +1091,14 @@ class FactorResults:
             else:
                 return sty
 
-        if style == "strings":
-            ld = loadings_df
-            if decimals is not None:
-                ld = ld.round(decimals)
-            ld = ld.astype(str)
-            if threshold > 0:
-                ld[loadings_df.abs() < threshold] = ""
-            return ld
+        # style == "strings"
+        ld = loadings_df
+        if decimals is not None:
+            ld = ld.round(decimals)
+        ld = ld.astype(str)
+        if threshold > 0:
+            ld[loadings_df.abs() < threshold] = ""
+        return ld
 
     def plot_scree(self, ncomp=None):
         """
