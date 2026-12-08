@@ -781,7 +781,7 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
     ----------
     data : array_like
         Data array with observations in rows and variables in columns.
-    start_cov : ndarray, optional
+    start_cov : array_like, optional
         Starting covariance for iterative solution.
     normalize : {False, "trace", "det", "normal", "weights"}, optional
         If normalize is False (default), then the unscaled tyler scatter matrix
@@ -815,6 +815,14 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
         Named tuple with `cov`, `n_iter`, and `method`. See
         :class:`CovTylerResult` for details.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       ``normalize="normal"`` returns the rescaled scatter matrix. Before,
+       the rescaled matrix was computed and discarded, so that the
+       unnormalized scatter matrix was returned.
+
     References
     ----------
     .. [1] Tyler, David E. “A Distribution-Free M-Estimator of Multivariate
@@ -828,8 +836,20 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
        Learning of Elliptical Distributions.” arXiv, May 7, 2023.
        https://doi.org/10.48550/arXiv.2305.04330.
     """
-    x = np.asarray(data)
+    x = array_like(data, "data", shape=(None, None))
     nobs, k_vars = x.shape
+    start_cov = array_like(
+        start_cov, "start_cov", optional=True, shape=(k_vars, k_vars)
+    )
+    if normalize is not False and normalize is not None:
+        normalize = string_like(
+            normalize,
+            "normalize",
+            options=("trace", "det", "normal", "weights"),
+            lower=False,
+        )
+    maxiter = int_like(maxiter, "maxiter")
+    eps = float_like(eps, "eps")
     # kn = k_vars * 1. / nobs
     if start_cov is not None:
         c = start_cov
@@ -865,12 +885,9 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
     elif normalize == "det":
         c /= _det_root(c)
     elif normalize == "normal":
-        _rescale(x, np.zeros(k_vars), c, prob=0.5)
+        c = _rescale(x, np.zeros(k_vars), c, prob=0.5)
     elif normalize == "weights":
         c /= weights.mean() / (np.trace(c) / k_vars)
-    else:
-        msg = 'normalize needs to be False, "trace", "det" or "normal"'
-        raise ValueError(msg)
 
     return CovTylerResult(cov=c, n_iter=n_iter, method="tyler")
 

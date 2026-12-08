@@ -130,6 +130,54 @@ class TestOGKTau(TestOGKMad):
         assert_allclose(res1.loc_raw, res2.center_raw, rtol=0.2, atol=0.1)
 
 
+def test_cov_tyler_normalize_normal():
+    # normalize="normal" rescales the scatter matrix so that the median of the
+    # squared Mahalanobis distances is the median of the chi2(k) distribution,
+    # which makes it consistent for the covariance of normal data. The
+    # rescaled matrix was computed and discarded.
+    rng = np.random.default_rng(31416)
+    loadings = np.array([[2.0, 0, 0], [-1.0, 1.0, 0], [0.5, 0.3, 0.5]])
+    x = rng.standard_normal((20000, 3)) @ loadings.T
+    res = robcov.cov_tyler(x, normalize="normal")
+    res_raw = robcov.cov_tyler(x)
+    d = robcov.mahalanobis(x, res.cov)
+    assert_allclose(np.median(d), stats.chi2.ppf(0.5, 3), rtol=1e-10)
+    # the same shape as the unnormalized scatter matrix
+    ratio = res.cov / res_raw.cov
+    assert_allclose(ratio, ratio[0, 0], rtol=1e-10)
+    # consistent at the normal distribution
+    assert_allclose(res.cov, loadings @ loadings.T, rtol=0.05, atol=0.05)
+
+
+def test_cov_tyler_array_like():
+    x = dta_hbk.to_numpy()
+    res = robcov.cov_tyler(x, normalize="det")
+    s0 = np.diag(robscale.mad(x, center=0) ** 2)
+    res_conv = robcov.cov_tyler(
+        dta_hbk, start_cov=s0.tolist(), normalize="det", maxiter=100.0, eps=1e-13
+    )
+    assert res_conv.n_iter == res.n_iter
+    assert_allclose(res_conv.cov, res.cov, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "kwds, error, match",
+    [
+        ({"data": np.ones(10)}, ValueError, "data must have 2 dimensions"),
+        ({"start_cov": np.eye(3)}, ValueError, "start_cov"),
+        ({"normalize": True}, TypeError, "normalize"),
+        ({"normalize": "Trace"}, ValueError, "normalize must be one of"),
+        ({"maxiter": 2.5}, TypeError, "maxiter"),
+        ({"eps": "1e-10"}, TypeError, "eps"),
+    ],
+    ids=["1d-data", "start_cov", "normalize-bool", "normalize-case", "maxiter", "eps"],
+)
+def test_cov_tyler_invalid_arguments_raise(kwds, error, match):
+    kwds = {"data": dta_hbk.to_numpy(), **kwds}
+    with pytest.raises(error, match=match):
+        robcov.cov_tyler(**kwds)
+
+
 def test_tyler():
 
     # > library(ICSNP)
