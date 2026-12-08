@@ -726,6 +726,7 @@ def test_pca_pandas_labels(ncomp):
         "factors": (index, comps),
         "scores": (index, comps),
         "loadings": (columns, comps),
+        "eigenvecs": (columns, comps),
         "coeff": (comps, columns),
         "projection": (index, columns),
     }
@@ -736,8 +737,7 @@ def test_pca_pandas_labels(ncomp):
         assert list(value.columns) == list(cols)
         assert isinstance(getattr(pc, name), np.ndarray)
         _assert_close(value, getattr(pc, name))
-    assert list(pc_df.eigenvecs.columns) == [f"eigenvec_{i}" for i in range(ncomp)]
-    _assert_close(pc_df.eigenvecs, pc.eigenvecs)
+    pd.testing.assert_frame_equal(pc_df.eigenvecs, pc_df.loadings)
     assert isinstance(pc_df.eigenvals, pd.Series)
     assert pc_df.eigenvals.name == "eigenvals"
     _assert_close(pc_df.eigenvals, pc.eigenvals)
@@ -763,7 +763,8 @@ def test_pca_pandas_zero_padded_names():
     df = pd.DataFrame(rng.standard_normal((30, 12)))
     pc = PCA(df, ncomp=11)
     assert list(pc.factors.columns) == [f"comp_{i:02d}" for i in range(11)]
-    assert list(pc.eigenvecs.columns) == [f"eigenvec_{i:02d}" for i in range(11)]
+    assert list(pc.eigenvecs.columns) == [f"comp_{i:02d}" for i in range(11)]
+    assert list(pc.eigenvecs.index) == list(df.columns)
 
 
 def test_pca_array_like_inputs():
@@ -806,6 +807,7 @@ def test_pca_pandas_missing_labels(missing, nan_rows, keep_rows, keep_cols):
     expected = PCA(df.iloc[keep_rows, keep_cols], ncomp=2)
     assert list(pc.factors.index) == [index[i] for i in keep_rows]
     assert list(pc.loadings.index) == [columns[i] for i in keep_cols]
+    assert list(pc.eigenvecs.index) == [columns[i] for i in keep_cols]
     assert list(pc.projection.columns) == [columns[i] for i in keep_cols]
     _assert_close(pc.factors, expected.factors)
     _assert_close(pc.projection, expected.projection)
@@ -885,6 +887,8 @@ def test_pca_function(kwargs):
         expected = getattr(pc, name)
         assert type(value) is type(expected)
         assert_allclose(value, expected, rtol=1e-12, atol=1e-14)
+    # eigenvecs is identical to loadings, labels included
+    pd.testing.assert_frame_equal(out[6], out[1])
 
 
 @pytest.mark.parametrize(
