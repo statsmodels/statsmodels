@@ -1990,12 +1990,17 @@ class CovM:
             the scale of the sample covariance matrix, the square root of
             the k-th root of its determinant, is used, so that the starting
             covariance is the sample covariance matrix. If None and
-            `start_shape` is given, then 1 is used.
+            `start_shape` is given, then the scale is chosen so that the
+            median of the squared Mahalanobis distances at the starting mean
+            and covariance, ``start_shape * scale**2``, is the median of the
+            chi-square distribution with k_vars degrees of freedom.
         maxiter : int, optional
-            Maximum number of iterations.
+            Maximum number of iterations. If it is 0, then the starting
+            values are returned.
         update_scale : bool, optional
-            If update_scale is False, then the scale is fixed at start_scale
-            and only mean and shape are updated in each iteration.
+            If update_scale is False, then the scale is fixed at start_scale,
+            which is then required, and only mean and shape are updated in
+            each iteration.
 
         Returns
         -------
@@ -2003,6 +2008,12 @@ class CovM:
             Named tuple with `mean`, `shape`, `scale`, `cov`, `converged`,
             `n_iter`, and `mahalanobis`. See :class:`CovMResult` for
             details.
+
+        Raises
+        ------
+        ValueError
+            If `maxiter` is negative, or if `update_scale` is False and
+            `start_scale` is None.
 
         Notes
         -----
@@ -2017,6 +2028,15 @@ class CovM:
            weights could be zero and the fit failed for data in large units,
            and a `start_scale` given without `start_shape` was replaced by
            the k-th root of the determinant of the sample covariance matrix.
+
+        .. versionchanged:: 0.16.0
+
+           With `start_shape` and without `start_scale`, the starting scale
+           is computed from the data. Before, it was 1, so that the fit
+           failed for data in large units. ``maxiter=0`` returns the starting
+           values. ``update_scale=False`` without `start_scale` and a
+           negative `maxiter` raise a ``ValueError``; before, they raised
+           other errors.
         """
         k_vars = self.k_vars
         start_mean = array_like(
@@ -2032,20 +2052,30 @@ class CovM:
         start_scale = float_like(start_scale, "start_scale", optional=True)
         maxiter = int_like(maxiter, "maxiter")
         update_scale = bool_like(update_scale, "update_scale")
+        if maxiter < 0:
+            raise ValueError(f"maxiter must be non-negative, got {maxiter}")
+        if not update_scale and start_scale is None:
+            raise ValueError(
+                "start_scale is required if update_scale is False, the scale "
+                "is fixed at start_scale"
+            )
 
         converged = False
 
         if start_scale is not None:
             scale_old = start_scale
-        else:
-            scale_old = 1
-            # will be reset if start_shape is also None.
         if start_mean is not None:
             mean_old = start_mean
         else:
             mean_old = np.median(self.data, axis=0)
         if start_shape is not None:
             shape_old = start_shape
+            if start_scale is None:
+                # the squared Mahalanobis distances at the starting
+                # cov = shape * scale**2 have the median of the chi-square
+                # distribution
+                d2 = mahalanobis(self.data - mean_old, shape_old)
+                scale_old = np.sqrt(np.median(d2) / stats.chi2.ppf(0.5, k_vars))
         else:
             shape_old = np.atleast_2d(np.cov(self.data.T))
             scale = _det_root(shape_old)
@@ -2054,9 +2084,9 @@ class CovM:
                 # the sample covariance is shape_old * scale_old**2
                 scale_old = np.sqrt(scale)
 
-        if update_scale is False:
-            scale = start_scale
-
+        # the starting values, returned if maxiter is 0; the scale stays
+        # fixed at start_scale if update_scale is False
+        mean, shape, scale = mean_old, shape_old, scale_old
         n_iter = 0
         for _ in range(maxiter):
             n_iter += 1
