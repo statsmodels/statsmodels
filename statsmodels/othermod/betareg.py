@@ -12,6 +12,8 @@ Maximum-likelihood regression with beta-distributed dependent variables."
 Psychological methods 11.1 (2006): 54.
 """
 
+import warnings
+
 import numpy as np
 from scipy.special import gammaln as lgamma
 
@@ -29,6 +31,16 @@ from statsmodels.tools._decorators import cache_readonly
 
 LOGIT_LINK = families.links.Logit()
 LOG_LINK = families.links.Log()
+
+
+class _EndogRangeError(ValueError, AssertionError):
+    """
+    Error for endog of BetaModel outside the open interval (0, 1)
+
+    It is also an AssertionError, which was raised before, until
+    statsmodels 0.18 is released.
+    """
+
 
 _init_example = """
 
@@ -94,6 +106,23 @@ class BetaModel(GenericLikelihoodModel):
     Core results are verified, but api can change and some extra results
     specific to Beta regression are missing.
 
+    .. versionchanged:: 0.16.0
+
+       Rows with missing values are dropped with ``missing="drop"``, the
+       default of ``from_formula``. Before, the default ``exog_precision``
+       did not match the remaining rows, an ``exog_precision`` with two or
+       more columns raised an exception, and a missing value in ``endog``
+       failed the check of its range. A value of ``endog`` outside the open
+       interval (0, 1) raises a ValueError with a message instead of a bare
+       AssertionError.
+
+    .. deprecated:: 0.16.0
+
+       Until statsmodels 0.18 is released, the ValueError for ``endog``
+       outside the open interval (0, 1) is also an AssertionError and is
+       preceded by a FutureWarning. After that, it will only be a
+       ValueError. Catch ValueError instead of AssertionError.
+
     Examples
     --------
     {_init_example}
@@ -114,11 +143,8 @@ class BetaModel(GenericLikelihoodModel):
         **kwds,
     ):
 
-        etmp = np.array(endog)
-        assert np.all((0 < etmp) & (etmp < 1))
         if exog_precision is None:
             extra_names = ["precision"]
-            exog_precision = np.ones((len(endog), 1), dtype="f")
         else:
             extra_names = [
                 f"precision-{zc}"
@@ -132,6 +158,21 @@ class BetaModel(GenericLikelihoodModel):
         kwds["extra_params_names"] = extra_names
 
         super().__init__(endog, exog, exog_precision=exog_precision, **kwds)
+        # endog and the default exog_precision are checked and created after
+        # the rows with missing values have been dropped
+        if not np.all((0 < self.endog) & (self.endog < 1)):
+            warnings.warn(
+                "BetaModel raises a ValueError for endog outside the open "
+                "interval (0, 1). Until statsmodels 0.18 is released, it is "
+                "also an AssertionError, as raised before. After that, it will "
+                "only be a ValueError. Catch ValueError instead of "
+                "AssertionError.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            raise _EndogRangeError("endog must be in the open interval (0, 1)")
+        if self.exog_precision is None:
+            self.exog_precision = np.ones((len(self.endog), 1), dtype="f")
         self.link = link
         self.link_precision = link_precision
         # not needed, handled by super:
