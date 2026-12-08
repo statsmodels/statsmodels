@@ -1415,10 +1415,11 @@ def _cov_iter(
         cov_init = np.atleast_2d(np.cov(data.T))
 
     converged = False
-    cov = cov_old = cov_init
+    cov = cov_init
     n_iter = 0
     for _ in range(maxiter):
         n_iter += 1
+        cov_old = cov
         dist = mahalanobis(data, cov=cov)
         w = weights_func(dist, *weights_args)
         cov, mean = cov_weighted(data, w)
