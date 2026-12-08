@@ -88,9 +88,13 @@ def test_mlegls_fit_invertible(endog, invertible_start):
 
     mod = make_mlegls(endog, 1, 1)
     with warnings.catch_warnings():
-        # fitting the model a second time warns about df_model and df_resid
-        warnings.filterwarnings("ignore", "df_.* differs from", UserWarning)
+        # fitting the model a second time does not warn about df_model and
+        # df_resid
+        warnings.simplefilter("error")
         res_inv = mod.fit_invertible(start_params=start, disp=0)
+    # no exog, the AR, MA and scale parameters are extra parameters
+    assert res_inv.df_model == 0
+    assert res_inv.df_resid == endog.shape[0] - 3
     assert abs(res_inv.params[1]) < 1
     assert_allclose(res_inv.llf, res.llf, rtol=1e-7)
     if invertible_start:
@@ -99,6 +103,46 @@ def test_mlegls_fit_invertible(endog, invertible_start):
         params_equiv = [res.params[0], 1 / res.params[1], res.params[2] * res.params[1]]
         # agreement limited by the convergence tolerance of Nelder-Mead
         assert_allclose(res_inv.params, params_equiv, rtol=1e-3)
+
+
+@pytest.mark.parametrize("nar, nma", [(1, 1), (2, 1), (0, 2), (1.0, 2.0)])
+def test_mlegls_param_names(endog, nar, nma):
+    mod = make_mlegls(endog, nar, nma)
+    # the orders are stored as int
+    assert type(mod.nar) is int
+    assert type(mod.nma) is int
+    assert (mod.nar, mod.nma) == (int(nar), int(nma))
+    names = [f"ar.L{i + 1}" for i in range(int(nar))]
+    names += [f"ma.L{i + 1}" for i in range(int(nma))] + ["sigma"]
+    assert mod.exog_names == names
+    k_params = len(names)
+    start = np.r_[np.zeros(k_params - 1), 0.7]
+    # a few iterations are enough to compare two fits
+    fit_kwds = {"maxiter": 50, "disp": 0, "warn_convergence": False}
+    fit_kwds["skip_hessian"] = True
+    with warnings.catch_warnings():
+        # refitting the model does not warn about df_model and df_resid
+        warnings.simplefilter("error")
+        res1 = mod.fit(start_params=start, **fit_kwds)
+        res2 = mod.fit(start_params=start, **fit_kwds)
+    for res in [res1, res2]:
+        assert res.df_model == 0
+        assert res.df_resid == endog.shape[0] - k_params
+        assert res.model.exog_names == names
+    assert_allclose(res2.params, res1.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize("key", ["nar", "nma"])
+def test_mlegls_orders(endog, key):
+    orders = {"nar": 1, "nma": 1}
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        with pytest.raises(TypeError, match=f"{key} must be integer_like"):
+            MLEGLS(endog, nobs=endog.shape[0], **{**orders, key: 1.5})
+    # without both orders the model is created without parameter names
+    del orders[key]
+    with pytest.warns(FutureWarning, match=DEPRECATION):
+        mod = MLEGLS(endog, nobs=endog.shape[0], **orders)
+    assert mod.exog_names is None
 
 
 def test_mvn_loglike(endog, cov):
