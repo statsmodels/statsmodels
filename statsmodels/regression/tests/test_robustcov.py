@@ -1124,9 +1124,7 @@ class TestOLSRobustClusterJK:
 
         # test hc3 vs crv3 inference
 
-        res_hc3 = OLS(self.dtapa_endog, self.exog).fit(
-            cov_type="HC3", use_correction=False
-        )
+        res_hc3 = OLS(self.dtapa_endog, self.exog).fit(cov_type="HC3")
 
         res_crv3 = OLS(self.dtapa_endog, self.exog).fit(
             cov_type="cluster-crv3",
@@ -1211,7 +1209,7 @@ class TestWLSRobustClusterJK:
         # test hc3 vs crv3 inference
 
         res_hc3 = WLS(self.dtapa_endog, self.exog, self.weights).fit(
-            cov_type="HC3", use_correction=False
+            cov_type="HC3"
         )
 
         res_crv3 = WLS(self.dtapa_endog, self.exog, self.weights).fit(

@@ -1107,18 +1107,50 @@ class FactorResults:
         Parameters
         ----------
         ncomp : int, optional
-            Number of loadings to include in the plot.  If None, will
-            include the same as the number of maximum possible loadings
+            Number of eigenvalues to include in the plot, between 1 and the
+            number of variables.  If None, all eigenvalues are included.
 
         Returns
         -------
         Figure
             Handle to the figure.
+
+        Raises
+        ------
+        ValueError
+            If the model was estimated by maximum likelihood, which does not
+            compute eigenvalues, or if ncomp is not between 1 and the number
+            of variables.
+
+        Notes
+        -----
+        Only available for the principal axis method.  The eigenvalues are
+        those of the reduced correlation matrix.  The proportion of the
+        variance explained is the eigenvalue divided by the number of
+        variables, the total variance of the standardized variables.
+
+        .. versionchanged:: 0.16.0
+
+           The proportions were divided by the number of factors instead of
+           the number of variables.  After maximum likelihood estimation a
+           ValueError is raised instead of an AttributeError, and ncomp is
+           checked.
         """
+        from statsmodels.tools.validation import int_like
+
+        if self.fa_method.lower() != "pa":
+            raise ValueError(
+                "plot_scree needs a principal axis fit (method='pa'); maximum "
+                "likelihood estimation does not compute eigenvalues."
+            )
+        ncomp = int_like(ncomp, "ncomp", optional=True)
+        n_eigenvals = len(self.eigenvals)
+        if ncomp is not None and not 1 <= ncomp <= n_eigenvals:
+            raise ValueError(f"ncomp must be between 1 and {n_eigenvals}, got {ncomp}")
         _import_mpl()
         from .plots import plot_scree
 
-        return plot_scree(self.eigenvals, self.n_comp, ncomp)
+        return plot_scree(self.eigenvals, self.model.k_endog, ncomp)
 
     def plot_loadings(self, loading_pairs=None, plot_prerotated=False):
         """
@@ -1138,6 +1170,20 @@ class FactorResults:
         -------
         list of Figure
             Handles to the figures.
+
+        Notes
+        -----
+        The axis labels show the percent of the total variance of the
+        standardized variables that each unrotated factor explains, the sum
+        of its squared unrotated loadings divided by the number of
+        variables.  For the principal axis method these sums are the largest
+        eigenvalues of the reduced correlation matrix.
+
+        .. versionchanged:: 0.16.0
+
+           The percentages were divided by the number of factors instead of
+           the number of variables, and the method raised an
+           ``AttributeError`` for maximum likelihood estimates.
         """
         _import_mpl()
         from .plots import plot_loadings
@@ -1149,7 +1195,8 @@ class FactorResults:
             title = "Prerotated Factor Pattern"
         else:
             title = f"{self.rotation_method} Rotated Factor Pattern"
-        var_explained = self.eigenvals / self.n_comp * 100
+        k_endog = self.model.k_endog
+        var_explained = (self.loadings_no_rot**2).sum(0) / k_endog * 100
 
         return plot_loadings(
             loadings,

@@ -350,7 +350,7 @@ class RLM(base.LikelihoodModel):
 
         if not start_scale:
             self.scale = self._estimate_scale(wls_results.resid, scale_est)
-        elif start_scale:
+        else:
             self.scale = start_scale
             if not update_scale:
                 scale_est = "fixed"
@@ -663,9 +663,7 @@ class RLMResults(base.LikelihoodModelResults):
             "the correct ones anymore ."
         )
         etext.append(wstr)
-
-        if etext:
-            smry.add_extra_txt(etext)
+        smry.add_extra_txt(etext)
 
         return smry
 

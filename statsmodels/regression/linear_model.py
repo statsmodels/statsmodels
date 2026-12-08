@@ -56,7 +56,6 @@ from statsmodels.tools.sm_exceptions import (
     InvalidTestWarning,
     MissingDataError,
     SingularMatrixWarning,
-    ValueWarning,
 )
 from statsmodels.tools.tools import pinv_extended
 from statsmodels.tools.validation import (
@@ -194,6 +193,27 @@ _fit_regularized_doc = r"""
 
         where n is the sample size and p is the number of predictors.
 
+        The function that the square root lasso minimizes is:
+
+        .. math::
+
+            \sqrt{RSS/n} + \sum_j alpha_j |params_j| / n
+
+        For WLS and GLS, the RSS is calculated using the whitened endog and
+        exog data and the n under the square root is replaced by the sum of
+        the weights (WLS) or of the inverse diagonal elements of ``sigma``
+        (GLS), as for the elastic net. Multiplying all weights by a constant
+        does not change the estimates, and WLS with unit weights is OLS.
+
+        .. versionchanged:: 0.16.0
+
+           For WLS and GLS, the square root lasso scales ``alpha`` by the
+           square root of the mean weight. Before, it used the scaling of
+           the elastic net, the mean weight itself, so the estimates changed
+           when all weights were multiplied by a constant. A vector ``alpha``
+           is the penalty weight of each coefficient. Before, it raised an
+           error.
+
         The square root lasso uses the following keyword arguments:
 
         zero_tol : float
@@ -276,6 +296,41 @@ def _get_sigma(sigma, nobs):
     return sigma, cholsigmainv
 
 
+def _sigma_2d_drop_nan(sigma):
+    """
+    Prepare a 2-d sigma with nan for ``missing="drop"``
+
+    Parameters
+    ----------
+    sigma : ndarray
+        The nobs x nobs sigma, with nan on the diagonal for the
+        observations that are missing.
+
+    Returns
+    -------
+    sigma : ndarray
+        `sigma` with nan in the whole row of each observation whose
+        diagonal element is nan and 0 in the rest of its column, so that the
+        data handling, which drops the rows of 2-d arrays that contain nan,
+        drops these observations and their rows and columns of `sigma`.
+    cholsigmainv : ndarray
+        A placeholder of zeros with the shape of `sigma`. GLS replaces it
+        with the inverse Cholesky factor of the block of `sigma` that
+        remains.
+    """
+    missing = np.isnan(np.diag(sigma))
+    keep = ~missing
+    if np.isnan(sigma[np.ix_(keep, keep)]).any():
+        raise MissingDataError(
+            "sigma contains nan in the rows or columns of observations whose "
+            "variance, the diagonal of sigma, is not nan"
+        )
+    sigma = sigma.copy()
+    sigma[:, missing] = 0.0
+    sigma[missing, :] = np.nan
+    return sigma, np.zeros_like(sigma)
+
+
 class RegressionModel(base.LikelihoodModel):
     """
     Base class for linear regression models. Should not be directly called.
@@ -308,6 +363,20 @@ class RegressionModel(base.LikelihoodModel):
         super().__init__(endog, exog, **kwargs)
         self._data_attr.extend(["_pinv_wexog", "wendog", "wexog", "weights"])
         self._check_finite()
+        if (
+            isinstance(self, (GLS, WLS))
+            and np.ndim(self.endog) == 2
+            and self.endog.shape[1] > 1
+        ):
+            # the user's call is OLS/GLSAR -> WLS/GLS -> RegressionModel
+            stacklevel = 4 if isinstance(self, (OLS, GLSAR)) else 3
+            warnings.warn(
+                "endog with more than one column is deprecated and will "
+                "raise a ValueError in statsmodels 0.17.0. Fit one model "
+                "for each column instead.",
+                FutureWarning,
+                stacklevel=stacklevel,
+            )
 
     def _check_finite(self):
         """
@@ -534,8 +603,17 @@ class RegressionModel(base.LikelihoodModel):
             `linear_model.RegressionResults.get_robustcov_results` for
             implementation details.
         **kwargs
-            Additional keyword arguments that contain information used when
-            constructing a model using the formula interface.
+            Not used by the estimation. OLS ignores them and WLS, GLS and
+            GLSAR store them as attributes of the results. The keywords of
+            ``LikelihoodModel.fit`` (``start_params``, ``maxiter``,
+            ``full_output``, ``disp``, ``fargs``, ``callback``, ``retall`` and
+            ``skip_hessian``), which generic code passes to the fit of any
+            model, are accepted and not used.
+
+            .. deprecated:: 0.16.0
+
+               Other keyword arguments raise a ``FutureWarning``. They will
+               raise a ``TypeError`` in statsmodels 0.17.0.
 
         Returns
         -------
@@ -650,6 +728,31 @@ class RegressionModel(base.LikelihoodModel):
         method = string_like(
             method, "method", options=("pinv", "qr", "chol"), lower=False
         )
+        # The keywords of LikelihoodModel.fit are passed to the fit of any
+        # model by generic code such as LikelihoodModel._fit_zeros, MICE and
+        # added_variable_resids. GLSAR.iterative_fit passes its history to
+        # the results.
+        known = {
+            "start_params",
+            "maxiter",
+            "full_output",
+            "disp",
+            "fargs",
+            "callback",
+            "retall",
+            "skip_hessian",
+        }
+        if isinstance(self, GLSAR):
+            known.add("history")
+        unknown = sorted(set(kwargs) - known)
+        if unknown:
+            names = ", ".join(repr(name) for name in unknown)
+            warnings.warn(
+                "Unknown keyword arguments passed to fit are deprecated and "
+                f"will raise a TypeError in statsmodels 0.17.0: {names}.",
+                FutureWarning,
+                stacklevel=2,
+            )
         # One rank rule for "pinv" and "qr": singular values at or below
         # rcond * max(singular values) are zero, see tools._lstsq
         rcond = default_rcond(*self.wexog.shape)
@@ -748,7 +851,28 @@ class RegressionModel(base.LikelihoodModel):
 
         return np.dot(exog, params)
 
-    def get_distribution(self, params, scale, exog=None, dist_class=None):
+    def _obs_var_weights(self):
+        """
+        Inverse relative variances of the observations used in the fit.
+
+        Returns
+        -------
+        ndarray or None
+            ``weights`` for WLS (ones for OLS), ``1 / sigma`` for a scalar or
+            1-d GLS `sigma` and ``1 / diag(sigma)`` for a 2-d `sigma`, so that
+            the variance of observation i is ``scale / w[i]``. None if the
+            model has neither weights nor sigma (for example GLSAR).
+        """
+        if self.weights is not None:
+            return self.weights
+        if self.sigma is not None:
+            sigma = self.sigma
+            return 1.0 / (np.diag(sigma) if sigma.ndim == 2 else sigma)
+        return None
+
+    def get_distribution(
+        self, params, scale, exog=None, dist_class=None, weights=None
+    ):
         """
         Construct a random number generator for the predictive distribution.
 
@@ -767,14 +891,23 @@ class RegressionModel(base.LikelihoodModel):
             ``scipy.stats.norm``. Any distribution of ``scipy.stats`` with
             only a location and a scale parameter, such as
             ``scipy.stats.laplace``, can be used.
+        weights : float or array_like, optional
+            Weights interpreted as in WLS: the variance of row i is
+            ``scale / weights[i]``. A scalar or one weight for each row of
+            `exog`. If None (default), the weights of the model are used if
+            `exog` is None (``weights`` for WLS, ``1 / sigma`` for GLS with a
+            scalar or 1-d `sigma` and ``1 / diag(sigma)`` for a 2-d `sigma`),
+            and 1 if `exog` is given.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
         scipy.stats distribution
             Frozen distribution with the predicted values ``exog @ params``
-            as location and the square root of ``scale`` as scale, with one
-            element for each row of ``exog``. Use the ``rvs`` method to
-            generate random values.
+            as location and the square root of ``scale / weights`` as scale,
+            with one element for each row of ``exog``. Use the ``rvs`` method
+            to generate random values.
 
         Notes
         -----
@@ -783,13 +916,37 @@ class RegressionModel(base.LikelihoodModel):
         ``gen.rvs(size=(m, nobs))`` draws ``m`` such samples. Any other
         ``size`` whose last dimension is not the number of rows of ``exog``
         raises a ``ValueError``.
+
+        For GLS with a 2-d `sigma` the distribution is the marginal
+        distribution of each observation; the correlation between the
+        observations is not represented.
+
+        .. versionchanged:: 0.16.0
+
+           For the data of the model (`exog` is None) the variance is
+           ``scale / weights`` for WLS and ``scale * sigma`` (the diagonal of
+           a 2-d `sigma`) for GLS. Before, it was ``scale`` for every
+           observation, ignoring the weights and `sigma`.
         """
         fit = self.predict(params, exog)
+        if weights is None and exog is None:
+            weights = self._obs_var_weights()
+        var = scale
+        if weights is not None:
+            weights = np.asarray(weights, dtype=float)
+            if weights.ndim > 1 or (
+                weights.ndim == 1 and weights.shape != np.shape(fit)
+            ):
+                raise ValueError(
+                    "weights must be a scalar or have one element for each "
+                    "row of exog"
+                )
+            var = scale / weights
         if dist_class is None:
             from scipy.stats.distributions import norm
 
             dist_class = norm
-        gen = dist_class(loc=fit, scale=np.sqrt(scale))
+        gen = dist_class(loc=fit, scale=np.sqrt(var))
         return gen
 
 
@@ -847,6 +1004,14 @@ class GLS(RegressionModel):
     If sigma is a function of the data making one of the regressors
     a constant, then the current postestimation statistics will not be correct.
 
+    .. deprecated:: 0.16.0
+
+       An `endog` with more than one column raises a ``FutureWarning``. It
+       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
+       parameters were computed for each column; most other results, such
+       as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
+       columns. Fit one model for each column instead.
+
     .. versionchanged:: 0.16.0
 
        A ``MissingDataError`` is raised if ``endog``, ``exog`` or ``sigma`` contain inf or nan after
@@ -862,6 +1027,16 @@ class GLS(RegressionModel):
        is diagonal. With the formula interface, a scalar or 1-d `sigma`
        refers to all rows of the data, including those with missing values;
        before, it raised a ``ValueError`` if a row was dropped.
+
+    .. versionchanged:: 0.16.0
+
+       With ``missing="drop"``, an observation whose variance, the diagonal
+       element of a 2-d `sigma`, is nan is dropped together with its row and
+       column of `sigma`, as an observation with nan in a 1-d `sigma` is.
+       Other nan in `sigma` raise a ``MissingDataError``. Before, any nan in
+       a 2-d `sigma` raised a ``MissingDataError``. With the formula
+       interface, a 2-d `sigma` refers to all rows of the data; before, it
+       raised a ``ValueError`` if a row was dropped.
 
     Examples
     --------
@@ -900,7 +1075,16 @@ class GLS(RegressionModel):
         # them in the data that sigma refers to
         missing_idx = kwargs.get("missing_idx")
         nobs = len(endog) if missing_idx is None else len(missing_idx)
-        sigma, cholsigmainv = _get_sigma(sigma, nobs)
+        sigma_2d_nan = False
+        if missing == "drop" and sigma is not None:
+            sigma_arr = np.asarray(sigma, dtype=float).squeeze()
+            sigma_2d_nan = (
+                sigma_arr.shape == (nobs, nobs) and np.isnan(sigma_arr).any()
+            )
+        if sigma_2d_nan:
+            sigma, cholsigmainv = _sigma_2d_drop_nan(sigma_arr)
+        else:
+            sigma, cholsigmainv = _get_sigma(sigma, nobs)
 
         super().__init__(
             endog,
@@ -1087,7 +1271,9 @@ class GLS(RegressionModel):
             else:
                 raise ValueError("sigma should be 1-dim or 2-dim")
 
-            alpha = alpha * np.sum(1 / var_obs) / len(self.endog)
+            scale = np.sum(1 / var_obs) / len(self.endog)
+            # the square root lasso objective scales with sqrt(RSS)
+            alpha = alpha * (np.sqrt(scale) if method == "sqrt_lasso" else scale)
 
         rslt = OLS(self.wendog, self.wexog).fit_regularized(
             method=method,
@@ -1139,6 +1325,14 @@ class WLS(RegressionModel):
     If the weights are a function of the data, then the post estimation
     statistics such as fvalue and mse_model might not be correct, as the
     package does not yet support no-constant regression.
+
+    .. deprecated:: 0.16.0
+
+       An `endog` with more than one column raises a ``FutureWarning``. It
+       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
+       parameters were computed for each column; most other results, such
+       as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
+       columns. Fit one model for each column instead.
 
     .. versionchanged:: 0.16.0
 
@@ -1302,7 +1496,9 @@ class WLS(RegressionModel):
             alpha = np.asarray(alpha)
         # Need to adjust since RSS/n in elastic net uses nominal n in
         # denominator
-        alpha = alpha * np.sum(self.weights) / len(self.weights)
+        scale = np.sum(self.weights) / len(self.weights)
+        # the square root lasso objective scales with sqrt(RSS)
+        alpha = alpha * (np.sqrt(scale) if method == "sqrt_lasso" else scale)
 
         rslt = OLS(self.wendog, self.wexog).fit_regularized(
             method=method,
@@ -1328,6 +1524,19 @@ class OLS(WLS):
     Ordinary Least Squares
 
     {base._model_params_doc}
+    offset : float or array_like, optional
+        A scalar or a 1-d array with one value for each observation that is
+        added to the linear prediction, as in GLM: the model is
+        ``endog = offset + exog @ params + error``. The parameters are
+        estimated by regressing ``endog - offset`` on `exog`, and the fitted
+        values and the predictions without `exog` include the offset.
+
+        .. versionchanged:: 0.16.0
+
+           The offset is used by ``fit``, ``predict``, the fitted values and
+           residuals, and the ridge (``L1_wt=0``) and square-root lasso fits
+           of ``fit_regularized``. Before, only ``loglike``, ``score``,
+           ``hessian`` and the elastic net used it.
     {base._missing_param_doc + base._extra_param_doc}
 
     Attributes
@@ -1344,6 +1553,14 @@ class OLS(WLS):
     -----
     No constant is added by the model unless you are using formulas.
 
+    .. deprecated:: 0.16.0
+
+       An `endog` with more than one column raises a ``FutureWarning``. It
+       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
+       parameters were computed for each column; most other results, such
+       as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
+       columns. Fit one model for each column instead.
+
     .. versionchanged:: 0.16.0
 
        A ``MissingDataError`` is raised if ``endog`` or ``exog`` contain inf or nan after
@@ -1352,11 +1569,12 @@ class OLS(WLS):
 
     .. versionchanged:: 0.16.0
 
-       ``weights`` passed as a keyword argument are ignored, as the warning
-       says. Before, they were stored as the ``weights`` of the model and
-       used by the results in ``centered_tss``, ``ess``, ``rsquared``,
-       ``rsquared_adj`` and the F statistic, and observations with a
-       missing weight were dropped with ``missing="drop"``.
+       ``weights`` passed as a keyword argument raise a ``ValueError``; use
+       ``WLS`` for weighted least squares. Before, they raised a
+       ``ValueWarning`` (since 0.13.0), were stored as the ``weights`` of the
+       model and used by the results in ``centered_tss``, ``ess``,
+       ``rsquared``, ``rsquared_adj`` and the F statistic, and observations
+       with a missing weight were dropped with ``missing="drop"``.
 
     Examples
     --------
@@ -1400,16 +1618,13 @@ class OLS(WLS):
 
     def __init__(self, endog, exog=None, missing="none", hasconst=None, **kwargs):
         if "weights" in kwargs:
-            msg = (
-                "Weights are not supported in OLS and will be ignored. "
-                "An exception will be raised in the next version."
+            raise ValueError(
+                "Weights are not supported in OLS. Use WLS for weighted least "
+                "squares."
             )
-            warnings.warn(msg, ValueWarning, stacklevel=2)
-            # Passed on to WLS, the weights would be stored in the model and
-            # used by the results, for example in centered_tss and rsquared
-            kwargs.pop("weights")
         self.offset: Float64Array | None = None  # set by _handle_data if passed
         super().__init__(endog, exog, missing=missing, hasconst=hasconst, **kwargs)
+        # OLS has no weights argument; WLS.__init__ adds unit weights
         if "weights" in self._init_keys:
             self._init_keys.remove("weights")
 
@@ -1425,6 +1640,18 @@ class OLS(WLS):
         ``hessian``.
         """
         super().initialize()
+        if self.offset is not None:
+            offset = np.asarray(self.offset, dtype=float)
+            if offset.ndim == 0:
+                offset = np.full(np.shape(self.endog), offset)
+            if offset.shape != np.shape(self.endog):
+                raise ValueError(
+                    "offset must be a scalar or 1-d with one value for each "
+                    "observation"
+                )
+            self.offset = offset
+            # the regression is estimated on endog - offset, as in GLM
+            self.wendog = self.endog - offset
         # cached by _setup_score_hess
         self._wendog_xprod: float | None = None
         self._wexog_xprod: Float64Array | None = None
@@ -1484,6 +1711,38 @@ class OLS(WLS):
         """
         return x
 
+    def predict(self, params, exog=None, offset=None):
+        """
+        Return linear predicted values from a design matrix.
+
+        Parameters
+        ----------
+        params : array_like
+            Parameters of a linear model.
+        exog : array_like, optional
+            Design / exogenous data. Model exog is used if None.
+        offset : array_like, optional
+            Offset added to the linear prediction, a scalar or one value for
+            each row of `exog`. If None, the offset of the model is used if
+            `exog` is None and no offset is used if `exog` is given, as in
+            GLM.
+
+            .. versionadded:: 0.16.0
+
+        Returns
+        -------
+        ndarray
+            An array of fitted values, ``exog @ params + offset``.
+        """
+        if exog is None:
+            exog = self.exog
+            if offset is None:
+                offset = self.offset
+        fitted = np.dot(exog, params)
+        if offset is not None:
+            fitted = fitted + np.asarray(offset, dtype=float)
+        return fitted
+
     def score(self, params, scale=None):
         """
         Evaluate the score function at a given point.
@@ -1522,9 +1781,8 @@ class OLS(WLS):
             return -sdr / scale
 
     def _setup_score_hess(self):
+        # wendog is endog - offset if the model has an offset
         y = self.wendog
-        if self.offset is not None:
-            y = y - self.offset
         self._wendog_xprod = np.sum(y * y)
         self._wexog_xprod = np.dot(self.wexog.T, self.wexog)
         self._wexog_x_wendog = np.dot(self.wexog.T, y)
@@ -1682,7 +1940,7 @@ class OLS(WLS):
 
         h0 = cvxopt.matrix(0.0, (2 * p + 1, 1))
         h1 = cvxopt.matrix(0.0, (n + 1, 1))
-        h1[1:, 0] = cvxopt.matrix(self.endog, (n, 1))
+        h1[1:, 0] = cvxopt.matrix(self.wendog, (n, 1))
 
         G0 = cvxopt.spmatrix([], [], [], (2 * p + 1, 2 * p + 1))
         for i in range(1, 2 * p + 1):
@@ -1692,8 +1950,9 @@ class OLS(WLS):
         G1[1:, 1 : p + 1] = self.exog
         G1[1:, p + 1 :] = -self.exog
 
-        c = cvxopt.matrix(alpha / n, (2 * p + 1, 1))
-        c[0] = 1 / np.sqrt(n)
+        # cost vector (t, b+, b-) of the objective t / sqrt(n) + alpha'|b| / n
+        alpha = np.broadcast_to(np.asarray(alpha, dtype=float), (p,))
+        c = cvxopt.matrix(np.r_[1 / np.sqrt(n), alpha / n, alpha / n])
 
         from cvxopt import solvers
 
@@ -1709,7 +1968,7 @@ class OLS(WLS):
             return params
 
         ii = np.flatnonzero(np.abs(params) > zero_tol)
-        rfr = OLS(self.endog, self.exog[:, ii]).fit()
+        rfr = OLS(self.wendog, self.exog[:, ii]).fit()
         params *= 0
         params[ii] = rfr.params
 
@@ -1735,7 +1994,8 @@ class OLS(WLS):
         """
         u, s, vt = np.linalg.svd(self.exog, 0)
         v = vt.T
-        q = np.dot(u.T, self.endog) * s
+        # wendog is endog - offset if the model has an offset
+        q = np.dot(u.T, self.wendog) * s
         s2 = s * s
         if np.isscalar(alpha):
             sd = s2 + alpha * self.nobs
@@ -1787,6 +2047,14 @@ class GLSAR(GLS):
     see ``whiten``. The first p observations are dropped by the whitening.
 
     If `exog` is None, the model is a regression on a constant.
+
+    .. deprecated:: 0.16.0
+
+       An `endog` with more than one column raises a ``FutureWarning``. It
+       will raise a ``ValueError`` in statsmodels 0.17.0. Only the
+       parameters were computed for each column; most other results, such
+       as ``bse``, ``rsquared`` and ``summary``, failed or pooled the
+       columns. Fit one model for each column instead.
 
     .. versionchanged:: 0.16.0
 
@@ -2478,7 +2746,11 @@ class RegressionResults(base.LikelihoodModelResults):
     @cache_readonly
     def fittedvalues(self):
         """The predicted values for the original (unwhitened) design"""
-        return self.model.predict(self.params, self.model.exog)
+        fittedvalues = self.model.predict(self.params, self.model.exog)
+        if isinstance(self.model, OLS) and self.model.offset is not None:
+            # the fitted values include the offset, as OLS.predict does
+            fittedvalues = fittedvalues + self.model.offset
+        return fittedvalues
 
     @cache_readonly
     def wresid(self):
@@ -2490,7 +2762,10 @@ class RegressionResults(base.LikelihoodModelResults):
     @cache_readonly
     def resid(self):
         """The residuals of the model"""
-        return self.model.endog - self.model.predict(self.params, self.model.exog)
+        resid = self.model.endog - self.model.predict(self.params, self.model.exog)
+        if isinstance(self.model, OLS) and self.model.offset is not None:
+            resid = resid - self.model.offset
+        return resid
 
     # TODO: fix writable example
     @cache_writable()
@@ -2517,8 +2792,12 @@ class RegressionResults(base.LikelihoodModelResults):
         weights = model.weights
         sigma = model.sigma
         if weights is not None:
-            mean = np.average(model.endog, weights=weights)
-            return np.sum(weights * (model.endog - mean) ** 2)
+            endog = model.endog
+            if isinstance(model, OLS) and model.offset is not None:
+                # the total sum of squares of endog - offset
+                endog = endog - model.offset
+            mean = np.average(endog, weights=weights)
+            return np.sum(weights * (endog - mean) ** 2)
         elif sigma is not None:
             # Exactly matches WLS when sigma is diagonal
             iota = np.ones_like(model.endog)

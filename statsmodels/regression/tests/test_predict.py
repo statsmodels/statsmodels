@@ -15,7 +15,7 @@ from statsmodels.discrete.discrete_model import Logit
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression._prediction import PredictionResults, get_prediction
-from statsmodels.regression.linear_model import OLS, WLS
+from statsmodels.regression.linear_model import GLS, OLS, WLS
 from statsmodels.sandbox.regression.predstd import wls_prediction_std
 
 
@@ -300,6 +300,46 @@ def test_predict_remove_data():
 
     series = model.get_prediction(pd.Series([1])).predicted_mean
     assert_allclose(scalar, series)
+
+
+@pytest.mark.parametrize("sigma_kind", ["scalar", "1d", "2d"])
+def test_gls_prediction_sigma(sigma_kind):
+    # in sample the variance of the predicted residual is scale * Sigma_ii,
+    # as for WLS with weights 1 / Sigma_ii
+    rng = np.random.default_rng(20261205)
+    nobs = 15
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(nobs)
+    var_rel = rng.uniform(0.5, 3.0, nobs)
+    if sigma_kind == "scalar":
+        var_rel = np.full(nobs, 2.5)
+        sigma = 2.5
+    elif sigma_kind == "1d":
+        sigma = var_rel
+    else:
+        lag = np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+        sd = np.sqrt(var_rel)
+        sigma = sd[:, None] * 0.4**lag * sd[None, :]
+    res = GLS(endog, exog, sigma=sigma).fit()
+    pred = res.get_prediction()
+    var_mean = np.einsum("ij,jk,ik->i", exog, res.cov_params(), exog)
+    assert_allclose(pred.var_pred_mean, var_mean, rtol=1e-12)
+    assert_allclose(pred.var_resid, res.scale * var_rel, rtol=1e-12)
+    assert_allclose(
+        pred.se_obs, np.sqrt(var_mean + res.scale * var_rel), rtol=1e-12
+    )
+    if sigma_kind != "2d":
+        # a diagonal sigma is WLS with weights 1 / sigma
+        res_wls = WLS(endog, exog, weights=1 / var_rel).fit()
+        assert_allclose(pred.se_obs, res_wls.get_prediction().se_obs, rtol=1e-10)
+
+    # new exog: weight 1 unless weights are given
+    pred_new = res.get_prediction(exog[:2])
+    assert_allclose(pred_new.var_resid, res.scale, rtol=1e-12)
+    pred_new = res.get_prediction(exog[:2], weights=[2.0, 4.0])
+    assert_allclose(
+        pred_new.var_resid, res.scale / np.array([2.0, 4.0]), rtol=1e-12
+    )
 
 
 def test_prediction_results_t_test():

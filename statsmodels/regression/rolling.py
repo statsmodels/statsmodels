@@ -14,6 +14,7 @@ from statsmodels.compat.pandas import (
 )
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
@@ -33,6 +34,7 @@ from statsmodels.tools.validation import (
     array_like,
     bool_like,
     int_like,
+    is_bool_like,
     is_int_like,
     string_like,
 )
@@ -40,6 +42,37 @@ from statsmodels.tools.validation import (
 # Target number of float64 values in each work array of the batched fit.
 # Windows are processed in groups so that memory use does not grow with nobs.
 _BATCH_SIZE = 2**18
+
+
+def _bool_like_deprecated(value, name, optional=False):
+    """
+    Convert a bool argument, warning for values that are not bools
+
+    True, False, NumPy bools and the integers 0 and 1 are bools, and None is
+    allowed if `optional`. Anything else that Python converts to a bool,
+    such as a string, warns and is converted as before; it will raise a
+    TypeError in statsmodels 0.17.0.
+    """
+    if optional and value is None:
+        return None
+    if is_bool_like(value):
+        return bool(value)
+    legacy = value
+    if callable(getattr(legacy, "squeeze", None)):
+        legacy = legacy.squeeze()
+    try:
+        legacy = bool(legacy)
+    except Exception as exc:
+        extra = " or None" if optional else ""
+        raise TypeError(f"{name} must be a bool{extra}") from exc
+    warnings.warn(
+        f"Passing {name} of type {type(value).__name__} is deprecated and "
+        f"will raise a TypeError in statsmodels 0.17.0. Pass {name}={legacy} "
+        "as a bool instead.",
+        FutureWarning,
+        stacklevel=3,
+    )
+    return legacy
 
 
 def _batched_inverse(a):
@@ -64,9 +97,21 @@ def _batched_inverse(a):
         return ainv, ok
 
 
+def _strip4(line):
+    # Remove the indentation of a line of a docstring parameter section
+    if line.startswith(" "):
+        return line[4:]
+    return line
+
+
 def strip4(line):
     """
     Remove the first four characters of an indented line
+
+    .. deprecated:: 0.16.0
+
+       strip4 is a helper used to build docstrings and will be removed in
+       statsmodels 0.17.0.
 
     Parameters
     ----------
@@ -79,9 +124,12 @@ def strip4(line):
         ``line`` without its first four characters if it starts with a
         space, otherwise ``line`` unchanged.
     """
-    if line.startswith(" "):
-        return line[4:]
-    return line
+    warnings.warn(
+        "strip4 is deprecated and will be removed in statsmodels 0.17.0.",
+        FutureWarning,
+        stacklevel=2,
+    )
+    return _strip4(line)
 
 
 class RollingStore(NamedTuple):
@@ -127,7 +175,7 @@ class RollingStore(NamedTuple):
     uncentered_tss: np.ndarray
 
 
-common_params = "\n".join(map(strip4, model._model_params_doc.split("\n")))
+common_params = "\n".join(map(_strip4, model._model_params_doc.split("\n")))
 window_parameters = """\
 window : int, optional
     Length of the rolling window. Must be at least the number of variables
@@ -158,6 +206,12 @@ expanding : bool, optional
     If True, then the initial observations after min_nobs are filled using
     an expanding scheme until ``window`` observations are available, after
     which rolling is used. Default is False.
+
+    .. deprecated:: 0.16.0
+
+       Values other than True, False, a NumPy bool, 0 and 1 are deprecated
+       and will raise a TypeError in statsmodels 0.17.0. They were
+       converted to a bool, so that the string "False" was True.
 """
 
 
@@ -257,6 +311,7 @@ class RollingWLS:
                 "regressors in the model and less than window"
             )
 
+        expanding = _bool_like_deprecated(expanding, "expanding")
         self._expanding = expanding
         if not expanding and self._window > nobs:
             raise ValueError(
@@ -647,9 +702,22 @@ class RollingWLS:
             p-values and confidence intervals. If None, the t distribution is
             used when cov_type is "nonrobust" and the normal otherwise.
             Default is False.
+
+            .. deprecated:: 0.16.0
+
+               Values other than True, False, None, a NumPy bool, 0 and 1
+               are deprecated and will raise a TypeError in statsmodels
+               0.17.0. They were used as given.
         params_only : bool, optional
             Flag indicating that only parameters should be computed. Avoids
             calculating all other statistics or performing inference.
+
+            .. deprecated:: 0.16.0
+
+               Values other than True, False, a NumPy bool, 0 and 1 are
+               deprecated and will raise a TypeError in statsmodels 0.17.0.
+               They were converted to a bool, so that the string "False"
+               was True.
 
         Returns
         -------
@@ -671,6 +739,8 @@ class RollingWLS:
         cov_type = string_like(
             cov_type, "cov_type", options=("nonrobust", "HCCM", "HC0"), lower=False
         )
+        use_t = _bool_like_deprecated(use_t, "use_t", optional=True)
+        params_only = _bool_like_deprecated(params_only, "params_only")
         reset = int_like(reset, "reset", optional=True)
         reset = self._y.shape[0] if reset is None else reset
         if reset < 1:
@@ -811,6 +881,7 @@ class RollingOLS(RollingWLS):
         missing="drop",
         expanding=False
     ):
+        expanding = _bool_like_deprecated(expanding, "expanding")
         super().__init__(
             endog,
             exog,
@@ -963,14 +1034,33 @@ class RollingRegressionResults:
         return self._k_constant
 
     @cache_readonly
-    @Appender(get_cached_doc(RegressionResults.centered_tss))
     def centered_tss(self):
-        return self._centered_tss
+        """
+        The total (weighted) sum of squares centered about the mean
+
+        An ndarray, or a Series if the model was created using pandas
+        inputs.
+
+        .. versionchanged:: 0.16.0
+
+           A Series for pandas inputs. It was an ndarray.
+        """
+        return self._wrap(self._centered_tss)
 
     @cache_readonly
-    @Appender(get_cached_doc(RegressionResults.uncentered_tss))
     def uncentered_tss(self):
-        return self._uncentered_tss
+        """
+        Uncentered sum of squares
+
+        The sum of the squared values of the (whitened) endogenous response
+        variable. An ndarray, or a Series if the model was created using
+        pandas inputs.
+
+        .. versionchanged:: 0.16.0
+
+           A Series for pandas inputs. It was an ndarray.
+        """
+        return self._wrap(self._uncentered_tss)
 
     @cache_readonly
     @Appender(get_cached_doc(RegressionResults.rsquared))
@@ -1095,10 +1185,25 @@ class RollingRegressionResults:
             )
 
     @cache_readonly
-    @Appender(get_cached_doc(RegressionResults.fvalue))
     def fvalue(self):
+        """
+        F-statistic of the fully specified model
+
+        Calculated as the mean squared error of the model divided by the mean
+        squared error of the residuals if the nonrobust covariance is used.
+        Otherwise computed using a Wald-like quadratic form that tests whether
+        all coefficients (excluding the constant) are zero. An ndarray, or a
+        Series if the model was created using pandas inputs.
+
+        .. versionchanged:: 0.16.0
+
+           A Series for pandas inputs with every ``cov_type``. It was an
+           ndarray for "HC0" and "HCCM".
+        """
         if self._cov_type == "nonrobust":
-            return self.mse_model / self.mse_resid
+            return self._wrap(
+                np.asarray(self.mse_model) / np.asarray(self.mse_resid)
+            )
         else:
             nobs = self._params.shape[0]
             stat = np.full(nobs, np.nan)
@@ -1108,7 +1213,7 @@ class RollingRegressionResults:
             if self.k_constant:
                 locs.pop(self.model.const_idx)
             if not locs:
-                return stat
+                return self._wrap(stat)
             r = r[locs]
             vcv = self._cov_params
             rvcvr = r @ vcv @ r.T
@@ -1118,7 +1223,7 @@ class RollingRegressionResults:
                 denom = rp.shape[1]
                 inv_cov = np.linalg.inv(rvcvr[i])
                 stat[i] = np.squeeze(rp @ inv_cov @ rp.T) / denom
-            return stat
+            return self._wrap(stat)
 
     @cache_readonly
     @Appender(get_cached_doc(RegressionResults.bse))
@@ -1135,15 +1240,25 @@ class RollingRegressionResults:
             )
 
     @cache_readonly
-    @Appender(get_cached_doc(LikelihoodModelResults.pvalues))
     def pvalues(self):
-        if self.use_t:
-            df_resid = np.asarray(self.df_resid)[:, None]
-            with np.errstate(invalid="ignore"):
-                return stats.t.sf(np.abs(self.tvalues), df_resid) * 2
-        else:
-            with np.errstate(invalid="ignore"):
-                return stats.norm.sf(np.abs(self.tvalues)) * 2
+        """
+        The two-tailed p values for the t-stats of the params
+
+        An ndarray, or a DataFrame if the model was created using pandas
+        inputs.
+
+        .. versionchanged:: 0.16.0
+
+           A DataFrame for pandas inputs. It was an ndarray.
+        """
+        tvalues = np.abs(np.asarray(self.tvalues))
+        with np.errstate(invalid="ignore"):
+            if self.use_t:
+                df_resid = np.asarray(self.df_resid)[:, None]
+                pvalues = stats.t.sf(tvalues, df_resid) * 2
+            else:
+                pvalues = stats.norm.sf(tvalues) * 2
+        return self._wrap(pvalues)
 
     def _conf_int(self, alpha):
         bse = np.asarray(self.bse)
