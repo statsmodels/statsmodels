@@ -711,6 +711,74 @@ def test_eig_nonpositive_eigenvalues_beyond_ncomp():
     assert pc.factors.shape == (5, 3)
 
 
+def _nipals_rank_data(case):
+    rng = np.random.default_rng(20261208)
+    if case == "wide":
+        # demeaned 30 x 60: rank 29
+        x = rng.standard_normal((30, 60)) + rng.standard_normal((30, 1))
+        return x, {}, 29
+    if case == "square":
+        # demeaned 40 x 40 in small units: rank 39
+        x = rng.standard_normal((40, 40)) + rng.standard_normal((40, 1))
+        return 1e-6 * x, {"standardize": False}, 39
+    x = rng.standard_normal((100, 6)) + rng.standard_normal((100, 1))
+    if case == "collinear":
+        # two columns are combinations of the others: rank 6
+        extra = np.column_stack([x[:, 0] + x[:, 1], x[:, 2] - 2 * x[:, 3]])
+        return np.column_stack([x, extra]), {}, 6
+    if case == "small":
+        # rank 7, with a smallest positive eigenvalue of about 3e-11 of the
+        # total, which is not rounding noise
+        small = x.sum(1) + 1e-4 * rng.standard_normal(100)
+        extra = np.column_stack([small, x[:, 0] - x[:, 1]])
+        return np.column_stack([x, extra]), {}, 7
+    return x, {}, 6  # full rank
+
+
+@pytest.mark.parametrize(
+    "case", ["wide", "square", "collinear", "small", "full-rank"]
+)
+def test_pca_nipals_beyond_rank(case):
+    # With ncomp = min(nobs, nvar) above the rank of the transformed data, the
+    # components beyond the rank have eigenvalues that are 0 up to rounding.
+    # Their eigenvectors are identified only as an orthonormal basis of part
+    # of the null space of the data, the others as with any PCA.
+    x, kwargs, rank = _nipals_rank_data(case)
+    pc = PCA(x, method="nipals", tol=1e-13, max_iter=10000, **kwargs)
+    z = pc.transformed_data
+    u, s, vt = np.linalg.svd(z, full_matrices=False)
+    s2 = s**2
+    ncomp = min(x.shape)
+    assert pc.factors.shape == (x.shape[0], ncomp)
+    # atol: the eigenvalues beyond the rank are 0 up to rounding of the total
+    assert_allclose(pc.eigenvals, s2, rtol=1e-9, atol=1e-12 * s2.sum())
+    vecs = np.asarray(pc.eigenvecs)
+    # NIPALS stops at a relative change of 1e-13 in the factors, which leaves
+    # errors up to about 1e-11 in the unit-norm columns and in their inner
+    # products (atol for the elements near 0)
+    assert_allclose(vecs.T @ vecs, np.eye(ncomp), rtol=0, atol=1e-10)
+    signs = _column_signs(vecs[:, :rank], vt[:rank].T)
+    assert_allclose(vecs[:, :rank] * signs, vt[:rank].T, rtol=1e-9, atol=1e-10)
+    # the factors before normalization, which a small eigenvalue does not
+    # amplify; atol relative to the largest singular value
+    factors = pc.factors[:, :rank] * np.sqrt(pc.eigenvals[:rank]) * signs
+    assert_allclose(factors, u[:, :rank] * s[:rank], rtol=1e-9, atol=1e-10 * s[0])
+    # the other eigenvectors are in the null space of the data, and all
+    # components reproduce the data; atol on the scale of the data
+    scale = np.abs(z).max()
+    assert_allclose(z @ vecs[:, rank:], 0, atol=1e-12 * scale)
+    assert_allclose(pc.project(transform=False), z, rtol=1e-9, atol=1e-11 * scale)
+    assert_allclose(pc.projection, x, rtol=1e-9)
+    ssr = np.array([s2[k:].sum() for k in range(ncomp + 1)])
+    # atol on the scale 1 of rsquare: rsquare[0] is 0 up to rounding
+    assert_allclose(pc.rsquare, 1 - ssr / s2.sum(), rtol=1e-10, atol=1e-10)
+    # the SSR is the total minus the explained sum of squares, with an error
+    # of a few eps times the total: atol for its log when the SSR is small
+    atol = 100 * np.finfo(float).eps * s2.sum() / ssr[rank - 1]
+    ic = _bai_ng_ic(ssr[:rank], *x.shape)
+    assert_allclose(pc.ic[:rank], ic, rtol=1e-9, atol=atol)
+
+
 @pytest.mark.parametrize("ncomp", [1, 2])
 def test_pca_pandas_labels(ncomp):
     rng = np.random.default_rng(3)

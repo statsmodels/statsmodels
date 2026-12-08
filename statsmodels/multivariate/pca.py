@@ -77,7 +77,16 @@ class PCA:
         * 'eig' uses an eigenvalue decomposition of a quadratic form
         * 'nipals' uses the NIPALS algorithm and can be faster than SVD when
           ncomp is small and nvars is large. tol and max_iter control its
-          convergence.
+          convergence.  When ncomp is larger than the rank of the
+          transformed data, the components beyond the rank have eigenvalues
+          that are zero up to rounding and eigenvectors orthogonal to those
+          of the other components, as with 'svd'.
+
+        .. versionchanged:: 0.16.0
+           With 'nipals', the components beyond the rank of the transformed
+           data were computed from rounding noise, so their eigenvectors
+           were not orthogonal to the others, and projection and rsquare
+           were wrong.
     missing : {'drop-row', 'drop-col', 'drop-min', 'fill-em', None}, optional
         Method for missing data.  Choices are:
 
@@ -525,7 +534,15 @@ estimates are based on only {eff_series} (effective) series."""
         tol, max_iter, ncomp = self._tol, self._max_iter, self._ncomp
         vals = np.zeros(self._ncomp)
         vecs = np.zeros((self._nvar, self._ncomp))
+        # Once the residual sum of squares is 0 up to rounding, the rank of
+        # the data is reached, and further components would be fitted to the
+        # rounding noise
+        ssr_zero = 1000 * np.finfo(np.float64).eps * (x**2).sum()
+        n_found = ncomp
         for i in range(ncomp):
+            if (x**2).sum() <= ssr_zero:
+                n_found = i
+                break
             max_var_ind = np.argmax(x.var(0))
             factor = x[:, [max_var_ind]]
             _iter = 0
@@ -541,6 +558,19 @@ estimates are based on only {eff_series} (effective) series."""
             vecs[:, [i]] = vec
             if ncomp > 1:
                 x -= factor.dot(vec.T)
+        if n_found < ncomp:
+            # Complete the eigenvectors to an orthonormal set with the left
+            # singular vectors of the first ncomp unit vectors projected on the
+            # complement of the eigenvectors found.  At least ncomp - n_found
+            # of the singular values are 1.
+            found = vecs[:, :n_found]
+            basis = np.eye(self._nvar, ncomp)
+            basis -= found @ (found.T @ basis)
+            u = np.linalg.svd(basis, full_matrices=False)[0]
+            vecs[:, n_found:] = u[:, : ncomp - n_found]
+            # Their eigenvalues are 0 up to rounding
+            null_factors = self.transformed_data @ vecs[:, n_found:]
+            vals[n_found:] = (null_factors**2).sum(0)
 
         self.eigenvals = vals
         self.eigenvecs = vecs
