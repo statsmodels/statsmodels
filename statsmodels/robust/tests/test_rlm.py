@@ -613,6 +613,29 @@ def test_rlm_results_direct_construction_validates_cov():
         RLMResults(mod, res.params, res.normalized_cov_params, res.scale, cov="H4")
 
 
+@pytest.mark.parametrize("return_fmt", ["text", "html"])
+def test_summary_return_fmt_deprecated(return_fmt):
+    # return_fmt has never changed the output; passing it warns
+    data = load_stackloss()
+    data.exog = sm.add_constant(data.exog, prepend=False)
+    res = RLM(data.endog, data.exog, M=norms.HuberT()).fit()
+
+    def without_clock(smry):
+        # the Date and Time rows change between two calls
+        lines = smry.as_text().splitlines()
+        return [line for line in lines if not line.startswith(("Date:", "Time:"))]
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        expected = without_clock(res.summary())
+
+    with pytest.warns(FutureWarning, match="return_fmt of RLMResults") as record:
+        smry = res.summary(return_fmt=return_fmt)
+    assert record[0].filename == __file__
+    assert isinstance(smry, Summary)
+    assert without_clock(smry) == expected
+
+
 def test_mad_iqr_nonpositive_c_raises():
     # c <= 0 previously returned a silently negative scale (mad) or
     # negative spread (iqr) instead of a normalized scale estimate

@@ -14,6 +14,8 @@ R Venables, B Ripley. 'Modern Applied Statistics in S'  Springer, New York,
     2002.
 """
 
+import warnings
+
 import numpy as np
 from scipy import stats
 
@@ -597,7 +599,7 @@ class RLMResults(base.LikelihoodModelResults):
     def chisq(self):
         return (self.params / self.bse) ** 2
 
-    def summary(self, yname=None, xname=None, title=None, alpha=0.05, return_fmt="text"):
+    def summary(self, yname=None, xname=None, title=None, alpha=0.05, return_fmt=None):
         """
         Summarize the fitted model
 
@@ -615,7 +617,12 @@ class RLMResults(base.LikelihoodModelResults):
         alpha : float, optional
             Significance level for the confidence intervals
         return_fmt : str, optional
-            Unused
+            Unused.
+
+            .. deprecated:: 0.16.0
+
+               return_fmt has no effect and will be removed after statsmodels
+               0.18 is released.
 
         Returns
         -------
@@ -623,6 +630,14 @@ class RLMResults(base.LikelihoodModelResults):
             Instance holding the summary tables and text, which can be
             printed or converted to various output formats.
         """
+        if return_fmt is not None:
+            warnings.warn(
+                "The argument return_fmt of RLMResults.summary has no effect. "
+                "It is deprecated and will be removed after statsmodels 0.18 "
+                "is released.",
+                FutureWarning,
+                stacklevel=2,
+            )
         top_left = [
             ("Dep. Variable:", None),
             ("Model:", None),
