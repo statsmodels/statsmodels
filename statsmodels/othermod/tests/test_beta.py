@@ -1,5 +1,6 @@
 import io
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -494,8 +495,8 @@ def test_predict_new_exog_constant_precision(which):
 def test_predict_new_exog_precision_columns(columns):
     # Only a model created without exog_precision has a constant precision
     # for new rows of exog. An exog_precision given when the model is
-    # created, even a constant column, is not treated as constant: without
-    # an exog_precision, the model's exog_precision is used, as before
+    # created, even a constant column, is not treated as constant: new rows
+    # of exog need an exog_precision
     endog = (income["food"] / income["income"]).to_numpy()
     exog = np.column_stack([np.ones(len(endog)), income["income"], income["persons"]])
     if columns == "ones":
@@ -509,7 +510,11 @@ def test_predict_new_exog_precision_columns(columns):
     params = np.array([-0.6, -0.01, 0.1, 0.5, 0.05])[: 3 + k_prec]
     expected = np.exp(exog_prec @ params[3:])
     assert_allclose(mod.predict(params, which="precision"), expected, rtol=1e-12)
-    pred = mod.predict(params, exog[:5], which="precision")
+    with pytest.raises(ValueError, match="exog_precision is required"):
+        mod.predict(params, exog[:5], which="precision")
+    # with as many rows, the model's exog_precision is used with a warning
+    with pytest.warns(FutureWarning, match="Pass exog_precision for new data"):
+        pred = mod.predict(params, exog, which="precision")
     assert_allclose(pred, expected, rtol=1e-12)
 
 
@@ -517,7 +522,8 @@ def test_predict_new_exog_precision_columns(columns):
 def test_predict_new_exog_default_precision(how):
     # Whether the model was created without exog_precision is stored with
     # the model, so a pickled model keeps it. A precision formula with only
-    # a constant gives an exog_precision, which is used as before
+    # a constant gives an exog_precision, so new rows of exog need an
+    # exog_precision
     endog = (income["food"] / income["income"]).to_numpy()
     exog = np.column_stack([np.ones(len(endog)), income["income"], income["persons"]])
     exog_new = np.column_stack([np.ones(5), [30.0, 50, 70, 90, 110], [1, 2, 3, 4, 6]])
@@ -533,15 +539,111 @@ def test_predict_new_exog_default_precision(how):
         res = type(res).load(fh)
     params = np.asarray(res.params)
     phi = np.exp(params[3])
-    pred = res.model.predict(params, exog_new, which="precision")
     if how == "precision-formula":
-        # one value for each row of the model, as before
-        assert_allclose(pred, np.full(len(endog), phi), rtol=1e-12)
+        with pytest.raises(ValueError, match="exog_precision is required"):
+            res.model.predict(params, exog_new, which="precision")
     else:
+        pred = res.model.predict(params, exog_new, which="precision")
         assert_allclose(pred, np.full(5, phi), rtol=1e-12)
         mu = 1 / (1 + np.exp(-exog_new @ params[:3]))
         pred = res.predict(exog_new, which="var")
         assert_allclose(pred, mu * (1 - mu) / (1 + phi), rtol=1e-12)
+
+
+def _varying_precision_new_exog():
+    # model with a varying precision, and new data with other values of
+    # income and persons, but as many rows as the model
+    endog = (income["food"] / income["income"]).to_numpy()
+    nobs = len(endog)
+    exog = np.column_stack([np.ones(nobs), income["income"], income["persons"]])
+    res = BetaModel(endog, exog, exog_precision=exog[:, [0, 2]]).fit(disp=0)
+    params = np.asarray(res.params)
+    exog_new = exog.copy()
+    exog_new[:, 1] *= 1.5
+    exog_new[:, 2] += 1
+    exog_prec_new = exog_new[:, [0, 2]]
+    mu_new = 1 / (1 + np.exp(-exog_new @ params[:3]))
+    # the precision of the model's rows, used without exog_precision
+    linpred_prec = exog[:, [0, 2]] @ params[3:]
+    linpred_prec_new = exog_prec_new @ params[3:]
+    return res, exog_new, exog_prec_new, mu_new, linpred_prec, linpred_prec_new
+
+
+@pytest.mark.parametrize("which", ["precision", "linear-precision", "var"])
+def test_predict_new_exog_varying_precision(which):
+    # If the precision varies, predictions that involve the precision for a
+    # new exog need exog_precision. Without it, an exog with as many rows as
+    # the model uses the model's exog_precision with a FutureWarning, as
+    # before; an exog with another number of rows raises.
+    res, exog_new, exog_prec_new, mu_new, lin_model, lin_new = (
+        _varying_precision_new_exog()
+    )
+    params = np.asarray(res.params)
+    expected = {}
+    for key, lin in [("model", lin_model), ("new", lin_new)]:
+        if which == "precision":
+            expected[key] = np.exp(lin)
+        elif which == "linear-precision":
+            expected[key] = lin
+        else:
+            expected[key] = mu_new * (1 - mu_new) / (1 + np.exp(lin))
+
+    with pytest.warns(FutureWarning, match="Pass exog_precision for new data"):
+        pred = res.predict(exog_new, which=which)
+    assert_allclose(pred, expected["model"], rtol=1e-12)
+    with pytest.warns(FutureWarning, match="Pass exog_precision for new data"):
+        pred = res.get_prediction(exog_new, which=which)
+    assert_allclose(pred.predicted, expected["model"], rtol=1e-12)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        pred = res.predict(exog_new, exog_precision=exog_prec_new, which=which)
+        pred_mean = res.predict(exog_new[:5])
+    assert_allclose(pred, expected["new"], rtol=1e-12)
+    assert_allclose(pred_mean, mu_new[:5], rtol=1e-12)
+
+    for exog_rows in (exog_new[:5], exog_new[:1]):
+        with pytest.raises(ValueError, match="exog_precision is required"):
+            res.predict(exog_rows, which=which)
+    with pytest.raises(ValueError, match="exog_precision is required"):
+        res.get_prediction(exog_new[:5], which=which)
+    # a single 1-dim row is one row
+    with pytest.raises(ValueError, match="exog_precision is required"):
+        res.model.predict(params, exog_new[0], which=which)
+
+
+@pytest.mark.parametrize(
+    "method", ["results-params", "model-params", "results-distr", "model-distr"]
+)
+def test_distribution_new_exog_varying_precision(method):
+    res, exog_new, exog_prec_new, mu_new, lin_model, lin_new = (
+        _varying_precision_new_exog()
+    )
+    params = np.asarray(res.params)
+
+    def distribution_params(exog, **kwds):
+        if method == "results-params":
+            return res.get_distribution_params(exog=exog, **kwds)
+        elif method == "model-params":
+            return res.model.get_distribution_params(params, exog=exog, **kwds)
+        elif method == "results-distr":
+            return res.get_distribution(exog=exog, **kwds).args
+        return res.model.get_distribution(params, exog=exog, **kwds).args
+
+    with pytest.warns(FutureWarning, match="Pass exog_precision for new data"):
+        alpha, beta = distribution_params(exog_new)
+    assert_allclose(alpha, mu_new * np.exp(lin_model), rtol=1e-12)
+    assert_allclose(beta, (1 - mu_new) * np.exp(lin_model), rtol=1e-12)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        alpha, beta = distribution_params(exog_new, exog_precision=exog_prec_new)
+    assert_allclose(alpha, mu_new * np.exp(lin_new), rtol=1e-12)
+    assert_allclose(beta, (1 - mu_new) * np.exp(lin_new), rtol=1e-12)
+
+    for exog_rows in (exog_new[:5], exog_new[:1]):
+        with pytest.raises(ValueError, match="exog_precision is required"):
+            distribution_params(exog_rows)
 
 
 def test_hessian_factor_reassembles_hessian():
