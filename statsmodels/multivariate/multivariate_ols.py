@@ -20,7 +20,7 @@ from statsmodels.tools.validation import string_like
 __docformat__ = "restructuredtext en"
 
 _hypotheses_doc = """\
-hypotheses : list[tuple]
+hypotheses : list of tuple, optional
     Hypothesis `L*B*M = C` to be tested where B is the parameters in
     regression Y = X*B. Each element is a tuple of length 2, 3, or 4:
 
@@ -32,22 +32,24 @@ hypotheses : list[tuple]
     matrix M (for transforming dependent variables), and right-hand side
     constant matrix constant_C, respectively.
 
-    contrast_L : ndarray or sequence of str
+    contrast_L : ndarray, str or sequence of str
         Left-hand side contrast matrix for hypotheses testing.
         If 2D array, each row is a hypothesis and each column is an
         independent variable. At least 1 row
         (1 by k_exog, the number of independent variables) is required.
-        If an array of strings, it will be passed to
-        patsy.DesignInfo().linear_constraint based on exog_names.
+        If a str or a sequence of str, the linear constraints written in
+        terms of exog_names, for example ``"x1 = x2"``, which the formula
+        engine converts to a contrast matrix.
 
-    transform_M : ndarray or sequence of str or None, optional
+    transform_M : ndarray, str or sequence of str, optional
         Left hand side transform matrix.
         If `None` or left out, it is set to a k_endog by k_endog
         identity matrix (i.e., do not transform y matrix).
-        If an array of strings, it will be passed to
-        patsy.DesignInfo().linear_constraint based on endog_names.
+        If a str or a sequence of str, the linear combinations written in
+        terms of endog_names, one column of M for each, for example
+        ``"y1 - y2"``.
 
-    constant_C : ndarray or None, optional
+    constant_C : ndarray, optional
         Right-hand side constant matrix.
         If `None` or left out it is set to a matrix of zeros.
         Must have the same number of rows as contrast_L and the same
@@ -407,6 +409,18 @@ class _MultivariateOLS(Model):
         variables. An intercept is not included by default and should be added
         by the user (models specified using a formula include an intercept by
         default)
+    missing : str, optional
+        Available options are 'none', 'drop', and 'raise'. If 'none', no nan
+        checking is done. If 'drop', any observations with nans are dropped.
+        If 'raise', an error is raised. Default is 'none'.
+    hasconst : None or bool, optional
+        Indicates whether the RHS includes a user-supplied constant. If None,
+        exog is checked for a constant. If True, a constant is not checked
+        for and k_constant is set to 1. If False, a constant is not checked
+        for and k_constant is set to 0.
+    **kwargs
+        Extra arguments that are used to set model properties when using the
+        formula interface.
 
     Attributes
     ----------
@@ -435,13 +449,51 @@ class _MultivariateOLS(Model):
         self._fittedmod = None
 
     def fit(self, method="svd"):
+        """
+        Fit the model by least squares
+
+        Parameters
+        ----------
+        method : {"svd", "pinv"}, optional
+            The method used to solve the least squares problem. "svd" uses
+            the singular value decomposition of exog and "pinv" its
+            Moore-Penrose pseudoinverse.
+
+        Returns
+        -------
+        _MultivariateOLSResults
+            The results instance, which provides the multivariate hypothesis
+            tests in ``mv_test``.
+        """
         self._fittedmod = _multivariate_ols_fit(
             self.endog, self.exog, method=method)
         return _MultivariateOLSResults(self)
 
 
 class _MultivariateOLSResults(LikelihoodModelResults):
-    """_MultivariateOLS results class"""
+    """
+    _MultivariateOLS results class
+
+    Parameters
+    ----------
+    fitted_mv_ols : _MultivariateOLS
+        The model instance after ``fit`` has been called.
+
+    Attributes
+    ----------
+    exog_names : list of str
+        The names of the independent variables.
+    endog_names : list of str
+        The names of the dependent variables.
+    model_spec : ModelSpec, DesignInfo or None
+        The formula engine's model specification if the model was created
+        with ``from_formula``, otherwise None.
+
+    Notes
+    -----
+    The results class only provides the multivariate hypothesis tests in
+    ``mv_test``; ``summary`` is not implemented.
+    """
     def __init__(self, fitted_mv_ols):
         if (hasattr(fitted_mv_ols, "data") and
                 hasattr(fitted_mv_ols.data, "model_spec")):
@@ -534,6 +586,18 @@ class MultivariateLS(_MultivariateOLS):
         variables. An intercept is not included by default and should be added
         by the user (models specified using a formula include an intercept by
         default)
+    missing : str, optional
+        Available options are 'none', 'drop', and 'raise'. If 'none', no nan
+        checking is done. If 'drop', any observations with nans are dropped.
+        If 'raise', an error is raised. Default is 'none'.
+    hasconst : None or bool, optional
+        Indicates whether the RHS includes a user-supplied constant. If None,
+        exog is checked for a constant. If True, a constant is not checked
+        for and k_constant is set to 1. If False, a constant is not checked
+        for and k_constant is set to 0.
+    **kwargs
+        Extra arguments that are used to set model properties when using the
+        formula interface.
     """
 
     def __init__(self, endog, exog, missing="none", hasconst=None, **kwargs):
@@ -543,6 +607,26 @@ class MultivariateLS(_MultivariateOLS):
         self.df_resid = None
 
     def fit(self, method="svd", use_t=True):
+        """
+        Fit the model by least squares
+
+        Parameters
+        ----------
+        method : {"svd", "pinv"}, optional
+            The method used to solve the least squares problem. "svd" uses
+            the singular value decomposition of exog and "pinv" its
+            Moore-Penrose pseudoinverse.
+        use_t : bool, optional
+            If True (default), inference (p-values, confidence intervals and
+            the tests of ``t_test`` and ``wald_test``) uses the t and F
+            distributions with df_resid degrees of freedom. If False, it uses
+            the normal and chi-square distributions.
+
+        Returns
+        -------
+        MultivariateLSResults
+            The results instance.
+        """
         _fittedmod = _multivariate_ols_fit(
             self.endog, self.exog, method=method)
 
@@ -563,6 +647,22 @@ class MultivariateLS(_MultivariateOLS):
         return MultivariateLSResultsWrapper(res)
 
     def predict(self, params, exog=None):
+        """
+        Return the linear predictions
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters, with shape (k_exog, k_endog).
+        exog : array_like, optional
+            The exog for the predictions, with k_exog columns. The default
+            is the exog of the model.
+
+        Returns
+        -------
+        ndarray
+            The predicted values, exog @ params, with shape (nobs, k_endog).
+        """
         if exog is None:
             exog = self.exog
         else:
@@ -571,7 +671,38 @@ class MultivariateLS(_MultivariateOLS):
 
 
 class MultivariateLSResults(LikelihoodModelResults):
-    """Results for multivariate linear regression"""
+    """
+    Results for multivariate linear regression
+
+    Parameters
+    ----------
+    model : MultivariateLS
+        The fitted model.
+    params : ndarray
+        The estimated parameters, with shape (k_exog, k_endog), one column
+        for each endog.
+    normalized_cov_params : ndarray, optional
+        The covariance of the parameters stacked column by column
+        (``params.ravel(order="F")``), divided by scale.
+    scale : float, optional
+        The scale of normalized_cov_params.
+    **kwargs
+        Passed to LikelihoodModelResults, for example use_t.
+
+    Attributes
+    ----------
+    cov_resid : ndarray
+        The covariance of the residuals, the residual sums of squares and
+        cross-products divided by df_resid, with shape (k_endog, k_endog).
+    df_model : int
+        The number of slope parameters, k_endog * (k_exog - 1).
+    df_resid : int
+        The residual degrees of freedom of each equation, nobs - k_exog.
+    method : str
+        The estimation method, "Least Squares".
+    nobs : int
+        The number of observations.
+    """
 
     def __init__(self, model, params, normalized_cov_params=None, scale=1.,
                  **kwargs):
@@ -591,19 +722,28 @@ class MultivariateLSResults(LikelihoodModelResults):
 
     @cache_readonly
     def bse(self):
+        """The standard errors of params, with shape (k_exog, k_endog)"""
         bse = np.sqrt(np.diag(self.cov_params()))
         return bse.reshape(self.params.shape, order="F")
 
     @cache_readonly
     def fittedvalues(self):
+        """The fitted values, with shape (nobs, k_endog)"""
         return self.predict()
 
     @cache_readonly
     def resid(self):
+        """The residuals, endog - fittedvalues, with shape (nobs, k_endog)"""
         return self.model.endog - self.fittedvalues
 
     @cache_readonly
     def resid_distance(self):
+        """
+        The squared Mahalanobis distance of the residuals
+
+        For each observation, resid_i' inv(cov_resid) resid_i, with shape
+        (nobs,).
+        """
         resid = self.resid
         cov = self.cov_resid
         dist = (resid * np.linalg.solve(cov, resid.T).T).sum(1)
@@ -681,6 +821,22 @@ class MultivariateLSResults(LikelihoodModelResults):
         )
 
     def conf_int(self, alpha=0.05):
+        """
+        Confidence intervals of the parameters
+
+        Parameters
+        ----------
+        alpha : float, optional
+            The significance level; the intervals have coverage 1 - alpha.
+
+        Returns
+        -------
+        ndarray or DataFrame
+            An array with shape (k_endog, k_exog, 2) holding the lower and
+            upper bound for each endog and exog. With pandas data, a
+            DataFrame with a row for each (endog, exog) pair and the columns
+            "lower" and "upper".
+        """
         confint = super().conf_int(alpha=alpha)
         return confint.transpose(2, 0, 1)
 
@@ -699,19 +855,22 @@ class MultivariateLSResults(LikelihoodModelResults):
         Parameters
         ----------
         yname : str, optional
-            The name of the endog variable in the tables. The default is `y`.
-        xname : list[str], optional
-            The names for the exogenous variables, default is "var_xx".
-            Must match the number of parameters in the model.
+            The name of the dependent variables shown in the top table. The
+            default is the list of the names of the endog variables.
+        xname : sequence of str, optional
+            The names of the exogenous variables, one for each row of params
+            (k_exog names). The default is the names of the exog variables of
+            the model.
         title : str, optional
             Title for the top table. If not None, then this replaces the
             default title.
         alpha : float, optional
             The significance level for the confidence intervals.
-        yname_list : list[str], optional
-            Restricted list of endogenous variable names to include when
-            constructing the table of parameter estimates. The default is
-            to include all endogenous variables.
+        yname_list : sequence of str, optional
+            The names of the endogenous variables that label the tables of
+            parameter estimates, one for each column of params (k_endog
+            names). The default is the names of the endog variables of the
+            model.
 
         Returns
         -------
@@ -780,16 +939,17 @@ class MultivariateTestResults:
     """
     Multivariate test results class
 
-    Returned by `mv_test` method of `_MultivariateOLSResults` class
+    Returned by the `mv_test` method of `MANOVA`, `MultivariateLSResults`
+    and `_MultivariateOLSResults`.
 
     Parameters
     ----------
-    results : dict[str, dict]
+    results : dict of str to dict
         Dictionary containing test results. See the description
         below for the expected format.
-    endog_names : sequence[str]
+    endog_names : sequence of str
         A list or other sequence of endogenous variables names
-    exog_names : sequence[str]
+    exog_names : sequence of str
         A list or other sequence of exogenous variables names
 
     Attributes
@@ -812,9 +972,9 @@ class MultivariateTestResults:
           the discriminant function (canonical correlates) from the
           eigenvectors of inv(E)H.
 
-    endog_names : list[str]
+    endog_names : list of str
         The endogenous names
-    exog_names : list[str]
+    exog_names : list of str
         The exogenous names
     summary_frame : DataFrame
         Returns results as a MultiIndex DataFrame
