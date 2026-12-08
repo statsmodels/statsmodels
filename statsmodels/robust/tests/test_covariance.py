@@ -1,5 +1,6 @@
 
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -1248,6 +1249,63 @@ def test_cov_tyler_regularized_start_cov():
     assert_allclose(res.cov, c * k_vars / np.trace(c), rtol=1e-10)
 
 
+@pytest.mark.parametrize("normalize", [True, False, "trace"])
+def test_cov_tyler_regularized_normalize_deprecated(normalize):
+    # normalize was never used, the estimate always has trace k_vars
+    x = _tyler_data(2720, nobs=40)
+    k_vars = x.shape[1]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = robcov.cov_tyler_regularized(x, shrinkage_factor=0.2)
+    msg = "normalize has no effect"
+    with pytest.warns(FutureWarning, match=msg) as record:
+        res_n = robcov.cov_tyler_regularized(
+            x, normalize=normalize, shrinkage_factor=0.2
+        )
+    assert len(record) == 1
+    assert "after statsmodels 0.18 is released" in str(record[0].message)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    assert res_n.n_iter == res.n_iter
+    assert_allclose(np.trace(res_n.cov), k_vars, rtol=1e-12)
+    assert_allclose(res_n.cov, res.cov, rtol=1e-12)
+
+
+def test_cov_tyler_regularized_array_like():
+    x = _tyler_data(2721, nobs=40)
+    k_vars = x.shape[1]
+    res = robcov.cov_tyler_regularized(
+        x, start_cov=np.eye(k_vars), shrinkage_factor=0.2, maxiter=3, eps=0
+    )
+    res_conv = robcov.cov_tyler_regularized(
+        pd.DataFrame(x),
+        start_cov=np.eye(k_vars).tolist(),
+        shrinkage_factor=0.2,
+        maxiter=3.0,
+        eps=0,
+    )
+    assert res_conv.n_iter == 3
+    assert res_conv.shrinkage_factor == 0.2
+    assert_allclose(res_conv.cov, res.cov, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "kwds, error, match",
+    [
+        ({"data": np.ones(10)}, ValueError, "data must have 2 dimensions"),
+        ({"start_cov": np.eye(2)}, ValueError, "start_cov"),
+        ({"shrinkage_factor": "0.1"}, TypeError, "shrinkage_factor"),
+        ({"maxiter": 2.5}, TypeError, "maxiter"),
+        ({"eps": "1e-10"}, TypeError, "eps"),
+    ],
+    ids=["1d-data", "start_cov", "shrinkage_factor", "maxiter", "eps"],
+)
+def test_cov_tyler_regularized_invalid_arguments_raise(kwds, error, match):
+    kwds = {"data": _tyler_data(2722, nobs=40), **kwds}
+    with pytest.raises(error, match=match):
+        robcov.cov_tyler_regularized(**kwds)
+
+
 @pytest.mark.parametrize("shrinkage_factor", [0.0, 0.2])
 def test_cov_tyler_pairs_regularized_identical_pairs(shrinkage_factor):
     # With the pairs (x_i, x_i), every step of the pairwise iteration is the
@@ -1262,9 +1320,15 @@ def test_cov_tyler_pairs_regularized_identical_pairs(shrinkage_factor):
     }
     res = robcov.cov_tyler_regularized(x, **kwds)
     pairs = [(xi, xi) for xi in x]
-    res_p = robcov.cov_tyler_pairs_regularized(
-        pairs, nobs=nobs, k_vars=k_vars, **kwds
-    )
+    msg = "cov_tyler_pairs_regularized is deprecated"
+    with pytest.warns(FutureWarning, match=msg) as record:
+        res_p = robcov.cov_tyler_pairs_regularized(
+            pairs, nobs=nobs, k_vars=k_vars, **kwds
+        )
+    assert len(record) == 1
+    assert "after statsmodels 0.18 is released" in str(record[0].message)
+    # the warning points at the caller
+    assert record[0].filename == __file__
     assert res.n_iter == 3
     assert res_p.n_iter == 3
     assert res_p.corr is None
@@ -1299,13 +1363,14 @@ def test_robcov_SMOKE():
 
     x2 = np.array([x, x])
     x2_ = np.rollaxis(x2, 1)
-    robcov.cov_tyler_pairs_regularized(
-        x2_,
-        start_cov=np.diag(robust.mad(x) ** 2),
-        shrinkage_factor=0.1,
-        nobs=x.shape[0],
-        k_vars=x.shape[1],
-    )
+    with pytest.warns(FutureWarning, match="cov_tyler_pairs_regularized"):
+        robcov.cov_tyler_pairs_regularized(
+            x2_,
+            start_cov=np.diag(robust.mad(x) ** 2),
+            shrinkage_factor=0.1,
+            nobs=x.shape[0],
+            k_vars=x.shape[1],
+        )
 
     # others, M-, ...
 

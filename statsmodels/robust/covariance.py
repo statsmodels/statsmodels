@@ -26,6 +26,7 @@ doi:10.1109/TSP.2011.2138698.
 """
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from scipy import linalg, stats
@@ -932,7 +933,7 @@ class CovTylerRegularizedResult(NamedTuple):
 
 
 def cov_tyler_regularized(
-    data, start_cov=None, normalize=False, shrinkage_factor=None, maxiter=100, eps=1e-13
+    data, start_cov=None, normalize=None, shrinkage_factor=None, maxiter=100, eps=1e-13
 ):
     """
     Regularized Tyler's M-estimator for normalized covariance (shape)
@@ -946,8 +947,13 @@ def cov_tyler_regularized(
     start_cov : array_like, optional
         Starting covariance for iterative solution.
     normalize : bool, optional
-        If True, then the scatter matrix is normalized to have trace equal
-        to the number of columns in the data.
+        Not used. The scatter matrix always has trace equal to the number of
+        columns in the data.
+
+        .. deprecated:: 0.16.0
+
+           normalize has no effect and will be removed after statsmodels
+           0.18 is released.
     shrinkage_factor : float in [0, 1], optional
         Shrinkage for the scatter estimate. If it is zero, then no shrinkage
         is performed. If it is None, then the shrinkage factor will be
@@ -980,8 +986,22 @@ def cov_tyler_regularized(
        on Signal Processing 59, no. 9 (September 2011): 4097-4107.
        https://doi.org/10.1109/TSP.2011.2138698.
     """
-    x = np.asarray(data)
+    if normalize is not None:
+        warnings.warn(
+            "normalize has no effect, the scatter matrix always has trace "
+            "equal to the number of columns. It is deprecated and will be "
+            "removed after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
+    x = array_like(data, "data", shape=(None, None))
     nobs, k_vars = x.shape
+    start_cov = array_like(
+        start_cov, "start_cov", optional=True, shape=(k_vars, k_vars)
+    )
+    shrinkage_factor = float_like(shrinkage_factor, "shrinkage_factor", optional=True)
+    maxiter = int_like(maxiter, "maxiter")
+    eps = float_like(eps, "eps")
     kn = k_vars * 1.0 / nobs
 
     # calculate MAD only once if needed
@@ -1054,6 +1074,14 @@ def cov_tyler_pairs_regularized(
     """
     Tyler's M-estimator for normalized covariance (scatter)
 
+    .. deprecated:: 0.16.0
+
+       cov_tyler_pairs_regularized is deprecated and will be removed after
+       statsmodels 0.18 is released. It is experimental, its default start
+       covariance and shrinkage factor do not work, and nothing in
+       statsmodels uses it. :func:`cov_tyler_regularized` is the regularized
+       Tyler estimator for a data array.
+
     The underlying (population) mean of the data is assumed to be zero.
 
     This is experimental, calculation of start_cov and shrinkage factor
@@ -1105,6 +1133,13 @@ def cov_tyler_pairs_regularized(
        Processing 59, no. 9 (September 2011): 4097-4107.
        https://doi.org/10.1109/TSP.2011.2138698.
     """
+    warnings.warn(
+        "cov_tyler_pairs_regularized is deprecated and will be removed after "
+        "statsmodels 0.18 is released. Use cov_tyler_regularized for a data "
+        "array.",
+        FutureWarning,
+        stacklevel=2,
+    )
     x = data_iterator
     # x = np.asarray(data)
     # nobs, k_vars = x.shape
