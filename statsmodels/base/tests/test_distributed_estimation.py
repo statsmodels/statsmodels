@@ -320,6 +320,7 @@ def test_fit_joblib_single_partition_matches_sequential():
     # tested) sequential path, since both partition schemes combine the
     # same per-partition estimates with the same join_method and so must
     # agree exactly for a single partition.
+    pytest.importorskip("joblib")
     rs = np.random.RandomState(435265)
     X = rs.normal(size=(50, 3))
     y = rs.randint(0, 2, size=50)
@@ -359,6 +360,7 @@ def test_distributed_results_predict():
 @pytest.mark.slow
 @pytest.mark.thread_unsafe(reason="Uses joblib")
 def test_fit_joblib():
+    pytest.importorskip("joblib")
 
     # tests that the results of all the intermediate steps
     # remains correct for joblib fit, does this for OLS and GLM
