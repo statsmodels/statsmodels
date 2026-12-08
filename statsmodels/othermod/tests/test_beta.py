@@ -561,6 +561,48 @@ def test_endog_outside_unit_interval(value, exception):
             BetaModel(endog, exog)
 
 
+@pytest.mark.parametrize(
+    "kind", ["list", "1d", "series", "list-of-rows", "int-column", "dataframe"]
+)
+def test_exog_precision_array_like(kind):
+    # exog_precision accepts any array_like, the same model as the 2-dim
+    # float array
+    endog = (income["food"] / income["income"]).to_numpy()
+    exog = np.column_stack([np.ones(len(endog)), income["income"]])
+    persons = income["persons"]
+    one_column = kind in ("list", "1d", "series", "int-column")
+    if one_column:
+        exog_prec2d = persons.to_numpy(dtype=float)[:, None]
+        params = np.array([-0.6, -0.01, 3.5])
+    else:
+        exog_prec2d = np.column_stack([np.ones(len(endog)), persons])
+        params = np.array([-0.6, -0.01, 3.5, 0.05])
+    if kind == "list":
+        exog_prec = persons.tolist()
+    elif kind == "1d":
+        exog_prec = persons.to_numpy()
+    elif kind == "series":
+        exog_prec = persons
+    elif kind == "int-column":
+        exog_prec = persons.to_numpy(dtype=int)[:, None]
+    elif kind == "list-of-rows":
+        exog_prec = exog_prec2d.tolist()
+    else:
+        exog_prec = pd.DataFrame(exog_prec2d, columns=["const", "persons"])
+    mod = BetaModel(endog, exog, exog_precision=exog_prec)
+    mod2d = BetaModel(endog, exog, exog_precision=exog_prec2d)
+    assert_allclose(mod.exog_precision, exog_prec2d, rtol=1e-15)
+    assert_allclose(mod.loglike(params), mod2d.loglike(params), rtol=1e-13)
+    assert_allclose(mod.score(params), mod2d.score(params), rtol=1e-13)
+    if kind == "dataframe":
+        names = ["precision-const", "precision-persons"]
+    elif one_column:
+        names = ["precision-1"]
+    else:
+        names = ["precision-1", "precision-2"]
+    assert_equal(mod.exog_names[2:], names)
+
+
 @pytest.mark.parametrize("use_subset", [True, False])
 def test_from_formula_subset_precision_formula(use_subset):
     # The precision formula is evaluated on the same rows as the formula
