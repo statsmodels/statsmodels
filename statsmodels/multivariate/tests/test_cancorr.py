@@ -98,6 +98,14 @@ def test_from_formula_deprecated():
     expected = CanCorr(data["y1"], data[["x1", "x2", "x3"]])
     assert_allclose(mod.x_cancoef, expected.x_cancoef, rtol=1e-10)
     assert_allclose(mod.y_cancoef, expected.y_cancoef, rtol=1e-10)
+    # subset and drop_cols
+    with pytest.warns(FutureWarning, match=match):
+        mod = CanCorr.from_formula(
+            "y1 ~ x1 + x2 + x3 - 1", data, subset=data.index[2:17], drop_cols=["x3"]
+        )
+    expected = CanCorr(data["y1"].iloc[2:17], data[["x1", "x2"]].iloc[2:17])
+    assert mod.exog_names == ["x1", "x2"]
+    assert_allclose(mod.cancorr, expected.cancorr, rtol=1e-10)
     # An intercept makes exog collinear, and more than one endog is refused
     with pytest.warns(FutureWarning, match=match):
         with pytest.raises(ValueError, match="exog is collinear"):
