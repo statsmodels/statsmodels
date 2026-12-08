@@ -776,14 +776,14 @@ class ETSModel(base.StateSpaceMLEModel):
         exog : None
             ETS models have no exogenous variables.
         """
-        endog = np.require(data.orig_endog, requirements="WC")
+        endog = np.require(data.orig_endog, requirements=["W", "C"])
         if endog.ndim == 2 and endog.shape[1] == 1:
             # a single column: an (nobs, 1) array or a one-column DataFrame
-            endog = np.require(endog[:, 0], requirements="WC")
+            endog = np.require(endog[:, 0], requirements=["W", "C"])
         if endog.ndim != 1:
             raise ValueError("endog must be 1-dimensional")
         if endog.dtype != np.double:
-            endog = np.require(endog, requirements="WC", dtype=float)
+            endog = np.require(endog, requirements=["W", "C"], dtype=float)
         return endog, None
 
     @property

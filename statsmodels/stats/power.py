@@ -1669,7 +1669,7 @@ class FTestPowerF2(Power):
 
     verify power at df2
 
-    >>> FTestPowerF2().power(effect_size=f, alpha=0.1, df_num=df1, df_denom=df2)
+    >>> FTestPowerF2().power(effect_size=f2, alpha=0.1, df_num=df1, df_denom=df2)
     0.8999999972109698
 
     """

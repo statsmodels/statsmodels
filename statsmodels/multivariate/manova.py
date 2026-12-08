@@ -39,6 +39,18 @@ class MANOVA(Model):
         variables. An intercept is not included by default and should be added
         by the user. Models specified using a formula include an intercept by
         default.
+    missing : str, optional
+        Available options are 'none', 'drop', and 'raise'. If 'none', no nan
+        checking is done. If 'drop', any observations with nans are dropped.
+        If 'raise', an error is raised. Default is 'none'.
+    hasconst : None or bool, optional
+        Indicates whether the RHS includes a user-supplied constant. If None,
+        exog is checked for a constant. If True, a constant is not checked
+        for and k_constant is set to 1. If False, a constant is not checked
+        for and k_constant is set to 0.
+    **kwargs
+        Extra arguments that are used to set model properties when using the
+        formula interface.
 
     Attributes
     ----------
@@ -71,6 +83,14 @@ class MANOVA(Model):
         self._fittedmod = _multivariate_ols_fit(self.endog, self.exog)
 
     def fit(self):
+        """
+        Not used, MANOVA has no fit step
+
+        Raises
+        ------
+        NotImplementedError
+            Always. Call ``mv_test`` directly on the MANOVA instance.
+        """
         raise NotImplementedError("fit is not needed to use MANOVA. Call "
                                   "mv_test directly on a MANOVA instance.")
 
@@ -98,10 +118,11 @@ class MANOVA(Model):
         -----
         Testing the linear hypotheses
 
-            L * params * M = 0
+            L * params * M = C
 
         where `params` is the regression coefficient matrix for the
-        linear model y = x * params
+        linear model y = x * params, `L` is the contrast matrix, `M` is the
+        dependent variable transform matrix and C is the constant matrix.
 
         If the model is not specified using the formula interface, then the
         hypotheses test each included exogenous variable, one at a time. In

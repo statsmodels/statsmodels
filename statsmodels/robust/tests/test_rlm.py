@@ -139,13 +139,29 @@ class TestRlm(CheckRlmResultsMixin):
     def test_summary2(self):
         self.res1.summary2()
 
-    @pytest.mark.smoke
     def test_chisq(self):
-        assert isinstance(self.res1.chisq, np.ndarray)
+        # chisq is the square of the z statistic, so its chi2(1) tail
+        # probability is the two-sided normal p-value
+        chisq = self.res1.chisq
+        assert isinstance(chisq, np.ndarray)
+        assert_allclose(chisq, self.res1.tvalues**2, rtol=1e-12)
+        assert_allclose(stats.chi2.sf(chisq, 1), self.res1.pvalues, rtol=1e-10)
 
-    @pytest.mark.smoke
     def test_predict(self):
-        assert isinstance(self.model.predict(self.res1.params), np.ndarray)
+        model = self.res1.model
+        params = self.res1.params
+        fitted = model.predict(params)
+        assert isinstance(fitted, np.ndarray)
+        # the reference fitted values are endog minus the reference residuals
+        assert_almost_equal(fitted, model.endog - self.res2.resid, DECIMAL_4)
+        # a new design: the rows of exog, as array, list and DataFrame
+        exog_new = model.exog[[2, 5, 11]]
+        expected = exog_new @ params
+        for exog in (exog_new, exog_new.tolist(), pd.DataFrame(exog_new)):
+            pred = model.predict(params, exog=exog)
+            assert isinstance(pred, np.ndarray)
+            assert_allclose(pred, expected, rtol=1e-13)
+            assert_allclose(pred, fitted[[2, 5, 11]], rtol=1e-13)
 
 
 class TestHampel(TestRlm):
@@ -339,6 +355,31 @@ def test_rlm_start_values_errors():
         model.fit(start_params=start_params)
 
 
+@pytest.mark.parametrize("update_scale", [True, False])
+def test_rlm_start_scale(update_scale):
+    data = load_stackloss()
+    exog = sm.add_constant(data.exog, prepend=False)
+    model = RLM(data.endog, exog, M=norms.HuberT())
+    start_scale = 3.5
+    res = model.fit(start_scale=start_scale, update_scale=update_scale, tol=1e-12)
+    resid = data.endog - exog @ res.params
+    if update_scale:
+        # the start scale only enters the first weights; the scale is then
+        # reestimated, and HuberT has a unique solution
+        res_default = model.fit(tol=1e-12)
+        assert_allclose(res.params, res_default.params, rtol=1e-7)
+        assert_allclose(res.scale, mad(resid, center=0), rtol=1e-12)
+        assert res.fit_options["scale_est"] == "mad"
+    else:
+        assert_allclose(res.scale, start_scale, rtol=1e-15)
+        assert res.fit_options["scale_est"] == "fixed"
+    # the weighted normal equations hold at the reported scale; the score is
+    # zero, so atol, after dividing by the size of the terms of each sum
+    weights = norms.HuberT().weights(resid / res.scale)
+    score = exog.T @ (weights * resid)
+    assert_allclose(score / (np.abs(exog.T) @ np.abs(resid)), 0, atol=1e-10)
+
+
 def test_rlm_scale_est_callback_receives_model():
     data = sm.datasets.stackloss.load_pandas()
     exog = sm.add_constant(data.exog, prepend=False)
@@ -466,6 +507,15 @@ def test_fit_history_scale():
     for recorded, params in zip(hist_scale, hist_params, strict=True):
         assert_allclose(recorded, mad(endog - exog @ params, center=0))
     assert_allclose(hist_scale[-1], res.scale)
+
+
+def test_summary_fit_options_note():
+    # the text summary notes that the fit options are those of the last fit
+    data = load_stackloss()
+    data.exog = sm.add_constant(data.exog, prepend=False)
+    res = RLM(data.endog, data.exog, M=norms.HuberT()).fit()
+    text = str(res.summary())
+    assert text.count("If the model instance has been used for another fit") == 1
 
 
 def test_summary_after_remove_data():

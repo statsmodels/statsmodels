@@ -127,6 +127,10 @@ class GaussianCovariance(ProcessCovariance):
     """
 
     def get_cov(self, time, sc, sm):
+        # ufunc.outer does not take pandas objects
+        time = np.asarray(time, dtype=float)
+        sc = np.asarray(sc, dtype=float)
+        sm = np.asarray(sm, dtype=float)
 
         da = np.subtract.outer(time, time)
         ds = np.add.outer(sm, sm) / 2
@@ -139,6 +143,9 @@ class GaussianCovariance(ProcessCovariance):
         return cm
 
     def jac(self, time, sc, sm):
+        # Positional indexing and powers below need arrays
+        time = np.asarray(time, dtype=float)
+        sm = np.asarray(sm, dtype=float)
 
         da = np.subtract.outer(time, time)
         ds = np.add.outer(sm, sm) / 2
@@ -339,6 +346,15 @@ class ProcessMLE(base.LikelihoodModel):
         if self._has_noise:
             self.k_noise = self.exog_noise.shape[1]
 
+        # All parameters are estimated: mean, scaling, smoothness and noise.
+        # Set here, since the results class would otherwise derive df_resid
+        # from df_model without subtracting the constant and warn
+        k_params = self.k_exog + self.k_scale + self.k_smooth
+        if self._has_noise:
+            k_params += self.k_noise
+        self.df_model = float(k_params - self.k_constant)
+        self.df_resid = float(self.endog.shape[0] - k_params)
+
     def _split_param_names(self):
         xnames = self.data.param_names
         q = 0
@@ -349,7 +365,7 @@ class ProcessMLE(base.LikelihoodModel):
         smooth_names = xnames[q : q + self.k_smooth]
 
         if self._has_noise:
-            q += self.k_noise
+            q += self.k_smooth
             noise_names = xnames[q : q + self.k_noise]
         else:
             noise_names = []
@@ -773,7 +789,8 @@ class ProcessMLE(base.LikelihoodModel):
 
         minim_opts = {}
         if "minim_opts" in kwargs:
-            minim_opts = kwargs["minim_opts"]
+            # A copy: maxiter is added below
+            minim_opts = dict(kwargs["minim_opts"])
 
         if start_params is None:
             start_params = self._get_start()
@@ -785,7 +802,7 @@ class ProcessMLE(base.LikelihoodModel):
 
         for j, meth in enumerate(method):
 
-            if meth != "powell":
+            if meth.lower() not in ("powell", "nelder-mead", "cobyla", "cobyqa"):
 
                 def jac(x):
                     return -self.score(x)
@@ -809,7 +826,7 @@ class ProcessMLE(base.LikelihoodModel):
 
             if not f.success:
                 msg = "Fitting did not converge"
-                if jac is not None:
+                if getattr(f, "jac", None) is not None:
                     msg += f", |gradient|={np.sqrt(np.sum(f.jac**2)):.6f}"
                 if j < len(method) - 1:
                     msg += f", trying {method[j + 1]} next..."

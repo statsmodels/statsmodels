@@ -1,8 +1,10 @@
+import itertools
 import re
 
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
+from scipy import optimize
 
 from statsmodels.robust import norms
 from statsmodels.tools.numdiff import (  # _approx_fprime_cs_scalar,  # not yet
@@ -115,6 +117,170 @@ def test_norms_consistent(case):
     if norm.redescending == "soft":
         # we don't have info where argmax psi is, use simple values for x
         assert norm.psi(100) < norm.psi(2)
+
+
+# Norms at default and other constants, including asymmetric M-quantile norms,
+# with the points where psi or psi_deriv have a kink or a jump
+norms_kinks = [
+    ("LeastSquares", norms.LeastSquares(), []),
+    ("HuberT", norms.HuberT(), [1.345]),
+    ("HuberT-2.5", norms.HuberT(t=2.5), [2.5]),
+    ("RamsayE", norms.RamsayE(), []),
+    ("RamsayE-0.8", norms.RamsayE(a=0.8), []),
+    ("AndrewWave", norms.AndrewWave(), [1.339 * np.pi]),
+    ("AndrewWave-0.8", norms.AndrewWave(a=0.8), [0.8 * np.pi]),
+    ("TrimmedMean", norms.TrimmedMean(), [2.0]),
+    ("Hampel", norms.Hampel(), [2.0, 4.0, 8.0]),
+    ("Hampel-1.5-3.5-6", norms.Hampel(1.5, 3.5, 6.0), [1.5, 3.5, 6.0]),
+    ("TukeyBiweight", norms.TukeyBiweight(), [4.685]),
+    ("TukeyBiweight-2.5", norms.TukeyBiweight(c=2.5), [2.5]),
+    ("TukeyQuartic", norms.TukeyQuartic(), [3.61752]),
+    ("TukeyQuartic-3-k6", norms.TukeyQuartic(c=3.0, k=6), [3.0]),
+    ("StudentT", norms.StudentT(), []),
+    ("StudentT-1.5-df1", norms.StudentT(c=1.5, df=1), []),
+    ("MQuantile-0.25-HuberT", norms.MQuantileNorm(0.25, norms.HuberT()), [1.345]),
+    ("MQuantile-0.8-LS", norms.MQuantileNorm(0.8, norms.LeastSquares()), []),
+    (
+        "MQuantile-0.3-Biweight",
+        norms.MQuantileNorm(0.3, norms.TukeyBiweight()),
+        [4.685],
+    ),
+]
+norms_kinks_symmetric = [case for case in norms_kinks if "MQuantile" not in case[0]]
+x_identity = np.array([-9.0, -4.2, -1.7, -0.3, 0.0, 0.6, 2.2, 3.9, 9.0])
+
+
+def _integral_from_zero(func, x, kinks):
+    """
+    Integrate func from 0 to each element of x
+
+    Gauss-Legendre quadrature on the pieces between the kinks at +-kinks. It is
+    exact for the norms that are piecewise polynomials.
+    """
+    nodes, wts = np.polynomial.legendre.leggauss(50)
+    out = []
+    for xi in x:
+        lo, hi = min(0.0, xi), max(0.0, xi)
+        inner = [k for kink in kinks for k in (-kink, kink) if lo < k < hi]
+        pts = np.array([lo] + sorted(inner) + [hi])
+        total = 0.0
+        for a, b in itertools.pairwise(pts):
+            t = (b - a) / 2 * nodes + (a + b) / 2
+            total += (b - a) / 2 * np.sum(wts * func(t))
+        out.append(total if xi >= 0 else -total)
+    return np.array(out)
+
+
+@pytest.mark.parametrize(
+    "norm, kinks",
+    [case[1:] for case in norms_kinks],
+    ids=[case[0] for case in norms_kinks],
+)
+def test_norm_integral_identities(norm, kinks):
+    # rho is the integral of psi from zero, rho(0) = 0, and for a continuous
+    # psi, psi is the integral of psi_deriv; the quadrature does not use the
+    # closed forms of rho and psi
+    x = x_identity
+    rho_int = _integral_from_zero(norm.psi, x, kinks)
+    assert_allclose(norm.rho(x), rho_int, rtol=1e-10)
+    if norm.continuous >= 1:
+        psi_int = _integral_from_zero(norm.psi_deriv, x, kinks)
+        # psi is zero beyond the rejection point of redescending norms, where
+        # the quadrature sums terms of order one to zero
+        assert_allclose(norm.psi(x), psi_int, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "norm, kinks",
+    [case[1:] for case in norms_kinks],
+    ids=[case[0] for case in norms_kinks],
+)
+def test_norm_weights_psi_ratio(norm, kinks):
+    # weights(z) = psi(z) / z, and at zero the weights are the limit psi'(0)
+    x = x_identity[x_identity != 0]
+    assert_allclose(norm.weights(x), norm.psi(x) / x, rtol=1e-13)
+    # both are within O(1e-8) of the limit, from the left and from the right
+    tiny = np.array([-1e-8, 1e-8])
+    assert_allclose(norm.weights(tiny), norm.psi_deriv(tiny), rtol=1e-7)
+    assert_allclose(norm.weights(np.zeros(1)), norm.psi_deriv(np.zeros(1)), rtol=0)
+    assert_allclose(norm.psi_deriv(np.zeros(1)), getattr(norm, "q", 1.0), rtol=0)
+
+
+@pytest.mark.parametrize(
+    "norm",
+    [case[1] for case in norms_kinks_symmetric],
+    ids=[case[0] for case in norms_kinks_symmetric],
+)
+def test_norm_symmetry(norm):
+    # rho, the weights and psi_deriv are even, psi is odd
+    x = np.abs(x_identity)
+    assert_allclose(norm.rho(-x), norm.rho(x), rtol=1e-14)
+    assert_allclose(norm.psi(-x), -norm.psi(x), rtol=1e-14)
+    assert_allclose(norm.weights(-x), norm.weights(x), rtol=1e-14)
+    assert_allclose(norm.psi_deriv(-x), norm.psi_deriv(x), rtol=1e-14)
+
+
+@pytest.mark.parametrize("q", [0.1, 0.5, 0.75])
+@pytest.mark.parametrize(
+    "base", [norms.LeastSquares(), norms.HuberT(), norms.TukeyBiweight()], ids=repr
+)
+def test_mquantile_scales_base_norm(base, q):
+    # rho_q(u) = q rho(u) for u >= 0 and (1 - q) rho(u) for u < 0, the same
+    # factor applies to psi, psi_deriv and the weights
+    norm = norms.MQuantileNorm(q, base)
+    x = x_identity
+    factor = np.where(x < 0, 1 - q, q)
+    for method in ["rho", "psi", "psi_deriv", "weights"]:
+        expected = factor * getattr(base, method)(x)
+        assert_allclose(getattr(norm, method)(x), expected, rtol=1e-15)
+    assert_allclose(norm(x), norm.rho(x), rtol=1e-15)
+
+
+@pytest.mark.parametrize("method", ["rho", "psi", "psi_deriv", "weights"])
+@pytest.mark.parametrize(
+    "norm, res",
+    [
+        (norms.HuberT(t=1.345), res_r.res_huber_robustbase),
+        (norms.TukeyBiweight(c=4.685061), res_r.res_bisquare_robustbase),
+        (
+            norms.Hampel(*(np.array([1.5, 3.5, 8.0]) * 0.9016085)),
+            res_r.res_hampel_robustbase,
+        ),
+    ],
+    ids=["huber", "bisquare", "hampel"],
+)
+def test_norm_robustbase(norm, res, method):
+    # the biweight rho near zero is a difference of nearly equal terms
+    actual = getattr(norm, method)(np.array(res_r.x_robustbase, dtype=float))
+    assert_allclose(actual, getattr(res, method), rtol=1e-11)
+
+
+@pytest.mark.parametrize("bp", sorted(res_r.biweight_bp))
+def test_biweight_get_tuning_bp(bp):
+    c, eff, scale_bias = norms.TukeyBiweight.get_tuning(bp=bp)
+    # the table has six decimals, the references are accurate to 1e-10
+    assert_allclose([c, eff, scale_bias], res_r.biweight_bp[bp], rtol=0, atol=6e-7)
+    # scale bias is the breakdown point times the maximum of rho, c**2 / 6
+    assert_allclose(scale_bias, bp * c**2 / 6, rtol=5e-6)
+
+
+@pytest.mark.parametrize("eff", sorted(res_r.biweight_eff))
+def test_biweight_get_tuning_eff(eff):
+    c, bp = norms.TukeyBiweight.get_tuning(eff=eff)
+    # the table has six decimals, the references are accurate to 1e-10
+    assert_allclose([c, bp], res_r.biweight_eff[eff], rtol=0, atol=6e-7)
+
+
+@pytest.mark.parametrize("kwds", [{}, {"bp": None, "eff": None}, {"bp": 0.5, "eff": 0.95}])
+def test_biweight_get_tuning_one_of_bp_eff(kwds):
+    with pytest.raises(ValueError, match="exactly one of bp and eff needs to be"):
+        norms.TukeyBiweight.get_tuning(**kwds)
+
+
+@pytest.mark.parametrize("kwds", [{"bp": 0.42}, {"eff": 0.96}])
+def test_biweight_get_tuning_not_tabulated(kwds):
+    with pytest.raises(KeyError):
+        norms.TukeyBiweight.get_tuning(**kwds)
 
 
 # Validation of the tuning constants
@@ -351,6 +517,37 @@ def test_studentt_wrong_type_df_raises(df, exc, msg):
         norms.StudentT(df=df)
 
 
+def test_studentt_default_efficiency():
+    # The efficiency and tuning constants in the StudentT docstring
+    from statsmodels.robust.tools import eff_mvmean, tuning_m_cov_eff
+
+    # the norm depends on c and df only through c**2 * df
+    z = np.linspace(-20, 20, 81)
+    default = norms.StudentT()
+    cauchy = norms.StudentT(c=2 * 2.3849, df=1)
+    for meth in ["rho", "psi", "weights", "psi_deriv"]:
+        res = getattr(default, meth)(z)
+        assert_allclose(res, getattr(cauchy, meth)(z), rtol=1e-12)
+
+    # E[psi']**2 / E[psi**2] at the standard normal, by Gauss-Hermite
+    # quadrature of the closed forms psi(z) = z / (1 + u) and
+    # psi'(z) = (1 - u) / (1 + u)**2 with u = z**2 / (c**2 * df);
+    # scipy.integrate.quad gives 0.9928464764203625
+    x, w = np.polynomial.hermite_e.hermegauss(200)
+    w = w / w.sum()
+    u = x**2 / (2.3849**2 * 4)
+    eff = (w @ ((1 - u) / (1 + u) ** 2)) ** 2 / (w @ (x / (1 + u)) ** 2)
+    assert_allclose(eff, 0.9928464764203625, rtol=1e-10)
+    assert_allclose(eff_mvmean(default, 1)[0], eff, rtol=1e-7)
+
+    # 95% efficiency: 2.3849 with df=1 (Menenez et al.), half of it with df=4
+    c_df1 = tuning_m_cov_eff(norms.StudentT(df=1), 1, efficiency=0.95)
+    assert_allclose(c_df1, 2.3849, rtol=1e-4)
+    c_df4 = tuning_m_cov_eff(norms.StudentT(df=4), 1, efficiency=0.95)
+    assert_allclose(c_df4, c_df1 / 2, rtol=1e-7)
+    assert_allclose(c_df4, 1.1925, rtol=1e-4)
+
+
 @pytest.mark.parametrize("q", [1e-3, 0.25, 0.5, 0.999, np.float32(0.25)])
 def test_mquantile_valid_q(q):
     base = norms.HuberT()
@@ -494,6 +691,31 @@ def test_hampel_set_tuning_param_wrong_type(c, inplace):
 def test_hampel_set_tuning_param_inf():
     norm = norms.Hampel()._set_tuning_param(np.inf, inplace=True)
     assert (norm.a, norm.b, norm.c) == (np.inf, np.inf, np.inf)
+
+
+@pytest.mark.parametrize("initial", [None, 0.5, [0.5]])
+def test_estimate_location_zero_weights(initial):
+    # Both observations are 5 scale units from the start, beyond the
+    # rejection point 4.685 of the biweight, so all weights are zero and the
+    # start, here the median, is returned without iterating
+    x = np.array([0.0, 1.0])
+    mu = norms.estimate_location(
+        x, 0.1, norm=norms.TukeyBiweight(), initial=initial
+    )
+    assert np.ndim(mu) == 0
+    assert_allclose(mu, np.median(x), rtol=1e-15)
+
+
+def test_estimate_location_no_convergence():
+    x = np.random.default_rng(4413).standard_t(3, size=50)
+    with pytest.raises(ValueError, match="failed to converge in 2 iterations"):
+        norms.estimate_location(x, 1.0, maxiter=2, tol=1e-14)
+    # with enough iterations the Huber estimate solves sum psi(x - mu) = 0,
+    # compare with a root of the estimating equation found by bisection
+    norm = norms.HuberT()
+    mu = norms.estimate_location(x, 1.0, norm=norm, maxiter=200, tol=1e-12)
+    root = optimize.brentq(lambda m: norm.psi(x - m).sum(), x.min(), x.max(), xtol=1e-14)
+    assert_allclose(mu, root, rtol=1e-10)
 
 
 @pytest.mark.parametrize("keepdims", [False, True])

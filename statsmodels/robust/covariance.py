@@ -26,6 +26,7 @@ doi:10.1109/TSP.2011.2138698.
 """
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from scipy import linalg, stats
@@ -41,10 +42,37 @@ from .scale import mad
 
 
 def mad0(x):
+    """
+    Median absolute deviation around zero
+
+    Parameters
+    ----------
+    x : array_like
+        Data with observations in rows.
+
+    Returns
+    -------
+    float or ndarray
+        Normalized MAD of each column around zero, see
+        :func:`statsmodels.robust.scale.mad` with ``center=0``.
+    """
     return mad(x, center=0)
 
 
 def median(x):
+    """
+    Median of each column
+
+    Parameters
+    ----------
+    x : array_like
+        Data with observations in rows.
+
+    Returns
+    -------
+    float or ndarray
+        Median over axis 0.
+    """
     return np.median(x, axis=0)
 
 
@@ -96,7 +124,7 @@ def _det_root(cov):
     return np.linalg.det(cov) ** (1 / k)
 
 
-class NaiveLedoitWolfResult(NamedTuple):
+class _NaiveLedoitWolfResult(NamedTuple):
     """
     Result of :func:`_naive_ledoit_wolf_shrinkage`.
 
@@ -128,7 +156,7 @@ def _naive_ledoit_wolf_shrinkage(x, center):
     if n_features == 1:
         # the shrinkage target is the empirical covariance, so that
         # shrinkage = 0 / 0 and the result does not depend on the shrinkage
-        return NaiveLedoitWolfResult(cov=emp_cov, method="naive ledoit wolf")
+        return _NaiveLedoitWolfResult(cov=emp_cov, method="naive ledoit wolf")
     mu = np.trace(emp_cov) / n_features
     delta_ = emp_cov.copy()
     delta_.flat[:: n_features + 1] -= mu
@@ -147,7 +175,7 @@ def _naive_ledoit_wolf_shrinkage(x, center):
     # shrink towards the scaled identity matrix, mu * I
     cov = (1.0 - shrinkage) * emp_cov
     cov.flat[:: n_features + 1] += shrinkage * mu
-    return NaiveLedoitWolfResult(cov=cov, method="naive ledoit wolf")
+    return _NaiveLedoitWolfResult(cov=cov, method="naive ledoit wolf")
 
 
 def coef_normalize_cov_truncated(frac, k_vars):
@@ -443,7 +471,7 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
     data : array_like
         Multivariate data with observation in rows. Data is assumed to be
         already centered.
-    cov : ndarray, optional
+    cov : array_like, optional
         Covariance matrix used in computing distance.
         This is only used if cov_inv is None.
     cov_inv : ndarray, optional
@@ -505,8 +533,9 @@ def cov_gk1(x, y, scale_func=mad):
 
     Returns
     -------
-    ndarray
-        GK covariance between x and y.
+    float or ndarray
+        GK covariance between x and y. If x and y are 2-D, then the array
+        of the covariances between their columns.
     """
     s1 = scale_func(x + y)
     s2 = scale_func(x - y)
@@ -572,8 +601,10 @@ class CovOGKResult(NamedTuple):
         Rescaling factor applied to the reweighted covariance. Equal to 1.0
         if `reweight` was None or `rescale` was False.
     scale_factor_raw : float
-        Rescaling factor applied to the raw covariance. Equal to 1.0 if
-        neither `reweight` nor `rescale_raw` was used.
+        Rescaling factor of the raw covariance, applied to `cov_raw` only if
+        `rescale_raw` was True. It also scales the trimming cutoff of the
+        reweighting step. Equal to 1.0 if neither `reweight` nor
+        `rescale_raw` was used.
     n_trunc : int
         Number of observations trimmed in the reweighting step. Zero if
         `reweight` was None.
@@ -626,9 +657,9 @@ def cov_ogk(
         Bivariate covariance function. Default is GK.
     loc_func : callable, optional
         Function to compute mean or center over axis=0.
-    reweight : float in (0, 1) or None, optional
+    reweight : float in (0, 1), None or False, optional
         API for this will change.
-        If reweight is None, then the reweighting step is skipped.
+        If reweight is None or False, then the reweighting step is skipped.
         Otherwise, reweight is the chisquare probability beta for the
         trimming based on estimated robust distances.
         Hard-rejection is currently the only weight function.
@@ -646,9 +677,9 @@ def cov_ogk(
     Returns
     -------
     CovOGKResult
-        Named tuple with `cov`, `loc` (and alias `mean`), `cov_raw`,
-        `loc_raw`, and extra attributes from intermediate results. See
-        :class:`CovOGKResult` for details.
+        Named tuple with `cov`, `mean`, `cov_raw`, `loc_raw`, and extra
+        attributes from intermediate results. See :class:`CovOGKResult` for
+        details.
 
     Notes
     -----
@@ -907,7 +938,7 @@ def cov_tyler_regularized(
     ----------
     data : array_like
         Data array with observations in rows and variables in columns.
-    start_cov : ndarray, optional
+    start_cov : array_like, optional
         Starting covariance for iterative solution.
     normalize : bool, optional
         If True, then the scatter matrix is normalized to have trace equal
@@ -1157,8 +1188,10 @@ def cov_weighted(
         If None, then the weighted mean is subtracted from the data.
         If center is provided, then it is used instead of the
         weighted mean.
-    weights_cov : None, ndarray or "det", optional
-        If None, then the same weights as for the mean are used.
+    weights_cov : ndarray, optional
+        Weights for the covariance, 1-D with length equal to the number of
+        observations. If None, then the same weights as for the mean are
+        used.
     weights_cov_denom : float or "det", optional
         Specifies the denominator for the weighted covariance.
         If None, then the sum of weights - ddof are used and the covariance is
@@ -1252,7 +1285,7 @@ def weights_mvt(distance, df, k_vars):
     Parameters
     ----------
     distance : ndarray
-        Mahalanobis distance.
+        Squared Mahalanobis distance.
     df : int or float
         Degrees of freedom of the t distribution.
     k_vars : int
@@ -1303,7 +1336,7 @@ def weights_quantile(distance, frac=0.5, rescale=True):
     return w
 
 
-class CovIterResult(NamedTuple):
+class _CovIterResult(NamedTuple):
     """
     Result of :func:`_cov_iter`.
 
@@ -1389,10 +1422,10 @@ def _cov_iter(
 
     Returns
     -------
-    CovIterResult
+    _CovIterResult
         Named tuple with `cov`, `mean`, `weights`, `mahalanobis`,
         `scale_factor`, `n_iter`, `converged`, `method`, and
-        `weights_func`. See :class:`CovIterResult` for details.
+        `weights_func`. See :class:`_CovIterResult` for details.
 
     Notes
     -----
@@ -1436,7 +1469,7 @@ def _cov_iter(
         s = np.median(dist) / stats.chi2.ppf(0.5, k_vars)
         cov *= s
 
-    res = CovIterResult(
+    res = _CovIterResult(
         cov=cov,
         mean=mean,
         weights=w,
@@ -1450,7 +1483,7 @@ def _cov_iter(
     return res
 
 
-class CovStartingResult(NamedTuple):
+class _CovStartingResult(NamedTuple):
     """
     One robust starting covariance estimate from :func:`_cov_starting`.
 
@@ -1502,9 +1535,9 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
 
     Returns
     -------
-    list of CovStartingResult and CovIterResult and CovOGKResult
+    list of _CovStartingResult and _CovIterResult and CovOGKResult
         Each entry has at least `cov` and `method` attributes. See
-        :class:`CovStartingResult` for the common shape.
+        :class:`_CovStartingResult` for the common shape.
     """
     x = np.asarray(data)
     nobs, k_vars = x.shape
@@ -1535,7 +1568,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
         xsp = xs[d <= cutoff] if first_frac > 1 and p == 100 else xs[d < cutoff]
         c = np.atleast_2d(np.cov(xsp.T))
         corr_factor = coef_normalize_cov_truncated(p / 100, k_vars)
-        c0 = CovStartingResult(
+        c0 = _CovStartingResult(
             cov=c * corr_factor,
             mean=xsp.mean(0) * std + center,
             method="pearson truncated",
@@ -1549,7 +1582,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
             maxiter=100,
         )
 
-        c02 = CovStartingResult(
+        c02 = _CovStartingResult(
             cov=_naive_ledoit_wolf_shrinkage(xsp, 0).cov * corr_factor,
             mean=xsp.mean(0) * std + center,
             method="ledoit_wolf",
@@ -1574,7 +1607,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
     c2 = cov_ogk(xs)
     cov_all.append(c2)
 
-    c2raw = CovStartingResult(
+    c2raw = _CovStartingResult(
         cov=c2.cov_raw,
         mean=c2.loc_raw * std + center,
         method="ogk_raw",
@@ -1582,7 +1615,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
     cov_all.append(c2raw)
 
     z_tanh = np.tanh(xs)
-    c_th = CovStartingResult(
+    c_th = _CovStartingResult(
         cov=np.atleast_2d(np.corrcoef(z_tanh.T)),  # not consistently scaled
         mean=center,  # TODO: do we add inverted mean z_tanh ?
         method="tanh",
@@ -1593,14 +1626,14 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
     # median of a single variable if nobs is odd
     norm = np.sqrt(np.sum(xs**2, axis=1))
     x_spatial = xs / np.where(norm > 0, norm, 1)[:, None]
-    c_th = CovStartingResult(
+    c_th = _CovStartingResult(
         cov=np.atleast_2d(np.cov(x_spatial.T)),
         mean=center,
         method="spatial",
     )
     cov_all.append(c_th)
 
-    c_th = CovStartingResult(
+    c_th = _CovStartingResult(
         # not consistently scaled for cov
         # cov=stats.spearmanr(xs)[0], # not correct shape if k=1 or 2
         cov=corr_rank(xs),  # always returns matrix, np.corrcoef result
@@ -1609,7 +1642,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
     )
     cov_all.append(c_th)
 
-    c_ns = CovStartingResult(
+    c_ns = _CovStartingResult(
         cov=corr_normal_scores(xs),  # not consistently scaled for cov
         mean=center,  # TODO: do we add inverted mean z_tanh ?
         method="normal-scores",
@@ -1843,7 +1876,9 @@ class CovM:
     scale_bias : float, optional
         Must currently be provided if norm_mean is not None.
     method : str, optional
-        Currently only S-estimator has automatic selection of scale function.
+        Only "S", the S-estimator, is implemented (case-insensitive). Other
+        values raise a ValueError. Currently only the S-estimator has
+        automatic selection of the scale function.
     """
 
     def __init__(
@@ -2287,22 +2322,26 @@ class CovDetMCD:
 
         Parameters
         ----------
-        h : int
+        h : int or None
             Number of observations in evaluation set for minimizing
-            determinant.
+            determinant. If None, then ``(nobs + k_vars + 1) // 2`` is used.
         h_start : int, optional
             Number of observations used in starting mean and covariance.
-        mean_func, scale_func : callable or None, optional
-            Mean and scale function for initial standardization.
-            Current defaults, if they are None, are median and mad, but
-            default scale_func will likely change.
+            Default is ``max(nobs // 2 + 1, k_vars + 1)``.
+        mean_func, scale_func : callable, optional
+            Mean and scale function over axis 0 for the initial
+            standardization. Current defaults, if they are None, are median
+            and mad, but default scale_func will likely change.
         maxiter : int, optional
             Maximum number of iterations for the c-step of the best
-            candidate solution.
+            candidate solution. The best candidate is iterated further only
+            if `maxiter_step` is smaller than `maxiter`.
         options_start : dict, optional
-            Options for the starting estimators.
-            Currently not used.
-            TODO: which options? e.g., for OGK
+            Options for the starting sets, computed from the standardized
+            data. The keys "loc_func" and "scale_func" set the location and
+            scale functions over axis 0 that standardize the data again and
+            that are used in the orthogonalization of the starting
+            estimators. Defaults are median and mad.
         reweight : bool, optional
             If reweight is true, then a reweighted estimator is returned. The
             reweighting is based on a chisquare trimming of Mahalanobis
@@ -2557,7 +2596,7 @@ class CovDetS:
             The shape matrix of the subsample which is the covariance
             normalized so that determinant of shape is one.
         scale : float
-            Scale of subsample, computed so that cov = shape * scale.
+            Scale of subsample, computed so that cov = shape * scale**2.
         """
         x_sel = self.data[idx]
 
@@ -2624,16 +2663,21 @@ class CovDetS:
         ----------
         h_start : int, optional
             Number of observations used in starting mean and covariance.
-        mean_func, scale_func : callable or None, optional
-            Mean and scale function for initial standardization.
-            Current defaults, if they are None, are median and mad, but
-            default scale_func will likely change.
+            Default is ``max(nobs // 2 + 1, k_vars + 1)``.
+        mean_func, scale_func : callable, optional
+            Mean and scale function over axis 0 for the initial
+            standardization. Current defaults, if they are None, are median
+            and mad, but default scale_func will likely change.
         maxiter : int, optional
-            Maximum number of iterations for the c-step of the best
-            candidate solution.
+            Maximum number of iterations for the best candidate solution. The
+            best candidate is iterated further only if `maxiter_step` is
+            smaller than `maxiter`.
         options_start : dict, optional
-            Options for the starting estimators.
-            TODO: which options? e.g., for OGK
+            Options for the starting sets, computed from the standardized
+            data. The keys "loc_func" and "scale_func" set the location and
+            scale functions over axis 0 that standardize the data again and
+            that are used in the orthogonalization of the starting
+            estimators. Defaults are median and mad.
         maxiter_step : int, optional
             Number of iterations used for each starting candidate before
             selecting the best one for further iteration.
@@ -2842,3 +2886,26 @@ class CovDetMM:
         )
 
         return res
+
+
+# The results of private functions. They are public names in statsmodels
+# 0.15, but nothing outside this module returns them. They are deprecated
+# and kept until statsmodels 0.18 is released.
+_DEPRECATED = {
+    "CovIterResult": _CovIterResult,
+    "CovStartingResult": _CovStartingResult,
+    "NaiveLedoitWolfResult": _NaiveLedoitWolfResult,
+}
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        warnings.warn(
+            f"statsmodels.robust.covariance.{name} is deprecated and will be "
+            "removed after statsmodels 0.18 is released. Only private "
+            "functions of statsmodels return it.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return _DEPRECATED[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
