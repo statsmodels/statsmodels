@@ -5,7 +5,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
-from scipy import linalg
+from scipy import linalg, stats
 
 from statsmodels import robust
 import statsmodels.robust.covariance as robcov
@@ -585,6 +585,66 @@ def test_covdetmm():
 
     assert_allclose(res.mean, mean_dmm_r, rtol=1e-3)
     assert_allclose(res.cov, cov_dmm_r, rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.parametrize("estimator", [robcov.CovM, robcov.CovDetS, robcov.CovDetMM])
+def test_covm_mahalanobis_at_cov(estimator):
+    # The distances in the results were computed with shape / scale instead
+    # of the covariance shape * scale**2, so that they were too large by the
+    # factor scale**1.5.
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    res = estimator(x).fit()
+    assert_allclose(res.cov, res.shape * res.scale**2, rtol=1e-13)
+    resid = x - res.mean
+    d2 = np.einsum("ij,ij->i", resid, np.linalg.solve(res.cov, resid.T).T)
+    assert_allclose(res.mahalanobis, np.sqrt(d2), rtol=1e-10)
+    # observations 1 to 14 of the hbk data are the outliers in the
+    # explanatory variables (Hawkins, Bradu and Kass 1984)
+    cutoff = np.sqrt(stats.chi2.ppf(0.975, 3))
+    assert_equal(np.flatnonzero(res.mahalanobis > cutoff), np.arange(14))
+
+
+def test_covm_fit_start_values_array_like():
+    # start values are converted, the second stage of an MM-estimator with
+    # the scale fixed at the start
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    res_s = robcov.CovDetS(x).fit()
+    mod = robcov.CovM(x)
+    res = mod.fit(
+        start_mean=res_s.mean,
+        start_shape=res_s.shape,
+        start_scale=res_s.scale,
+        maxiter=5,
+        update_scale=False,
+    )
+    res_list = mod.fit(
+        start_mean=res_s.mean.tolist(),
+        start_shape=res_s.shape.tolist(),
+        start_scale=np.float32(res_s.scale),
+        maxiter=5.0,
+        update_scale=np.False_,
+    )
+    assert res.converged
+    assert res_list.n_iter == res.n_iter
+    assert_allclose(res.scale, res_s.scale, rtol=1e-15)
+    assert_allclose(res_list.scale, res_s.scale, rtol=1e-6)
+    assert_allclose(res_list.cov, res.cov, rtol=1e-5)
+    assert_allclose(res_list.mean, res.mean, rtol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "kwds, error, match",
+    [
+        ({"start_mean": np.zeros(2)}, ValueError, "start_mean"),
+        ({"start_shape": np.eye(2)}, ValueError, "start_shape"),
+        ({"start_scale": "1"}, TypeError, "start_scale"),
+        ({"maxiter": 2.5}, TypeError, "maxiter"),
+    ],
+)
+def test_covm_fit_invalid_start_values_raise(kwds, error, match):
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    with pytest.raises(error, match=match):
+        robcov.CovM(x).fit(**kwds)
 
 
 def test_covdet_one_column():
