@@ -666,7 +666,8 @@ class OrderedModel(GenericLikelihoodModel):
             Called after each iteration as ``callback(xk)``, where ``xk`` is
             the current parameter vector.
         retall : bool, optional
-            Not used, the solutions at each iteration are not returned.
+            Set to True to return the solution at each iteration in
+            ``mle_retvals["allvecs"]`` of the results.
         **kwargs
             Additional keyword arguments passed to
             `GenericLikelihoodModel.fit`, for example ``cov_type``,
