@@ -24,7 +24,7 @@ To install and configure Git, and to setup SSH keys, see
 
 To learn more about Git, you may want to visit:
 
-+ `Git documentation (book and videos) <https://git-scm.com/documentation>`_
++ `Git documentation (book and videos) <https://git-scm.com/doc>`_
 + `Github help pages <https://help.github.com/>`_
 + `NumPy documentation <https://docs.scipy.org/doc/numpy/dev/index.html>`_
 + `Matthew Brett's Pydagogue <https://matthew-brett.github.io/pydagogue/>`_
