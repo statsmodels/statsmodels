@@ -1071,6 +1071,39 @@ def test_start_params_nans():
     assert_allclose(mod2.start_params, mod1.start_params)
 
 
+def test_start_params_loadings_exog_ols():
+    # The starting loadings are the OLS coefficients of each series on the
+    # principal components, and the starting exog coefficients those of the
+    # series less the principal component fit on exog, one OLS per series
+    from statsmodels.regression.linear_model import OLS
+
+    rng = np.random.default_rng(20261214)
+    nobs = 80
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    factor = np.cumsum(rng.standard_normal(nobs)) / 5
+    endog = (
+        np.outer(factor, [1.0, 0.5, -0.8])
+        + exog @ np.array([[0.2, -0.1, 0.3], [0.5, 0.0, -0.4]])
+        + rng.standard_normal((nobs, 3))
+    )
+    mod = dynamic_factor.DynamicFactor(endog, k_factors=2, factor_order=1, exog=exog)
+    start_params = mod.start_params
+
+    res_pca = PCA(endog, ncomp=2)
+    loadings = np.array(
+        [OLS(endog[:, j], res_pca.factors).fit().params for j in range(3)]
+    )
+    assert_allclose(start_params[mod._params_loadings], loadings.ravel(),
+                    rtol=1e-10)
+    resid = endog - res_pca.factors @ res_pca.loadings.T
+    beta = np.array([OLS(resid[:, j], exog).fit().params for j in range(3)])
+    assert_allclose(start_params[mod._params_exog], beta.ravel(), rtol=1e-10)
+    # the error variances are those of the residuals of the exog regressions
+    resid_exog = resid - exog @ beta.T
+    assert_allclose(start_params[mod._params_error_cov], resid_exog.var(axis=0),
+                    rtol=1e-10)
+
+
 def test_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
     dta = pd.DataFrame(

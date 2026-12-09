@@ -130,7 +130,7 @@ def _det_root(cov):
     return np.linalg.det(cov) ** (1 / k)
 
 
-class NaiveLedoitWolfResult(NamedTuple):
+class _NaiveLedoitWolfResult(NamedTuple):
     """
     Result of :func:`_naive_ledoit_wolf_shrinkage`.
 
@@ -162,7 +162,7 @@ def _naive_ledoit_wolf_shrinkage(x, center):
     if n_features == 1:
         # the shrinkage target is the empirical covariance, so that
         # shrinkage = 0 / 0 and the result does not depend on the shrinkage
-        return NaiveLedoitWolfResult(cov=emp_cov, method="naive ledoit wolf")
+        return _NaiveLedoitWolfResult(cov=emp_cov, method="naive ledoit wolf")
     mu = np.trace(emp_cov) / n_features
     delta_ = emp_cov.copy()
     delta_.flat[:: n_features + 1] -= mu
@@ -181,7 +181,7 @@ def _naive_ledoit_wolf_shrinkage(x, center):
     # shrink towards the scaled identity matrix, mu * I
     cov = (1.0 - shrinkage) * emp_cov
     cov.flat[:: n_features + 1] += shrinkage * mu
-    return NaiveLedoitWolfResult(cov=cov, method="naive ledoit wolf")
+    return _NaiveLedoitWolfResult(cov=cov, method="naive ledoit wolf")
 
 
 def coef_normalize_cov_truncated(frac, k_vars):
@@ -305,7 +305,7 @@ def _reweight(x, loc, cov, trim_frac=0.975, ddof=1):
     return cov, loc
 
 
-def _rescale(x, loc, cov, prob=0.5):
+def _rescale(x, loc, cov):
     """
     Rescale covariance to be consistent with normal distribution
 
@@ -320,10 +320,6 @@ def _rescale(x, loc, cov, prob=0.5):
         Mean or center of data.
     cov : ndarray
         Covariance estimate.
-    prob : float, optional
-        Probability used to match the median of the Mahalanobis distance
-        with the corresponding chi-square quantile. Currently only
-        prob=0.5 is supported.
 
     Returns
     -------
@@ -335,14 +331,11 @@ def _rescale(x, loc, cov, prob=0.5):
     This rescaling is used in several functions to compute rescaled
     Mahalanobis distances for trimming.
     """
-    if prob != 0.5:
-        raise ValueError("currently only median prob=0.5 supported")
-
     x = np.asarray(x)
     k_vars = x.shape[1]
     d = mahalanobis(x - loc, cov)
     dmed = np.median(d)
-    fac = dmed / stats.chi2.ppf(prob, k_vars)
+    fac = dmed / stats.chi2.ppf(0.5, k_vars)
     return cov * fac
 
 
@@ -812,7 +805,7 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
     ----------
     data : array_like
         Data array with observations in rows and variables in columns.
-    start_cov : ndarray, optional
+    start_cov : array_like, optional
         Starting covariance for iterative solution.
     normalize : {False, "trace", "det", "normal", "weights"}, optional
         If normalize is False (default), then the unscaled tyler scatter matrix
@@ -831,11 +824,19 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
           distributed. Rescaling is based on median of the mahalanobis
           distances and assuming chisquare distribution of the distances.
         - "weights" :
-          The scatter matrix is rescaled by the sum of weights.
-          See Ollila et al 2023.
+          The scatter matrix is the shape matrix with trace equal to the
+          number of columns times Tyler's weights-based estimate of scale,
+          the inverse of the mean of the weights
+          ``k_vars / (x_i' shape^{-1} x_i)``. See Ollila et al 2023.
 
     maxiter : int, optional
-        Maximum number of iterations to find the solution.
+        Maximum number of iterations to find the solution. If it is 0, then
+        the normalized starting matrix is returned.
+
+        .. deprecated:: 0.16.0
+
+           A negative `maxiter` warns and is treated as 0. It will raise a
+           ``ValueError`` after statsmodels 0.18 is released.
     eps : float, optional
         Convergence criterion. The maximum absolute distance needs to be
         smaller than eps for convergence.
@@ -845,6 +846,37 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
     CovTylerResult
         Named tuple with `cov`, `n_iter`, and `method`. See
         :class:`CovTylerResult` for details.
+
+    Raises
+    ------
+    ValueError
+        If a row of `data` is zero. Tyler's weights
+        ``k_vars / (x_i' shape^{-1} x_i)`` are not defined for an
+        observation at the origin, the assumed center of the data.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       ``normalize="normal"`` returns the rescaled scatter matrix. Before,
+       the rescaled matrix was computed and discarded, so that the
+       unnormalized scatter matrix was returned.
+
+    .. versionchanged:: 0.16.0
+
+       ``normalize="weights"`` is scale equivariant. Before, the result was
+       multiplied by the extra factor ``trace(c) / k_vars`` of the
+       unnormalized scatter matrix ``c``, which depends on the scale of the
+       data and on the starting matrix.
+
+    .. versionchanged:: 0.16.0
+
+       A row of zeros in `data` raises a ``ValueError``. Before, the
+       estimate was nan or the iterations raised an error from the
+       Cholesky decomposition. ``maxiter=0`` with ``normalize="weights"``
+       returns the starting matrix normalized with its own weights; before,
+       it raised ``UnboundLocalError``. With ``maxiter=0``, `start_cov` is
+       no longer modified in place.
 
     References
     ----------
@@ -859,11 +891,39 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
        Learning of Elliptical Distributions.” arXiv, May 7, 2023.
        https://doi.org/10.48550/arXiv.2305.04330.
     """
-    x = np.asarray(data)
+    x = array_like(data, "data", shape=(None, None))
     nobs, k_vars = x.shape
+    start_cov = array_like(
+        start_cov, "start_cov", optional=True, shape=(k_vars, k_vars)
+    )
+    if normalize is not False and normalize is not None:
+        normalize = string_like(
+            normalize,
+            "normalize",
+            options=("trace", "det", "normal", "weights"),
+            lower=False,
+        )
+    maxiter = int_like(maxiter, "maxiter")
+    if maxiter < 0:
+        warnings.warn(
+            f"maxiter must be non-negative, got {maxiter}. A negative maxiter "
+            "is treated as 0, no iteration, and will raise a ValueError after "
+            "statsmodels 0.18 is released. Use maxiter=0 instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
+    eps = float_like(eps, "eps")
+    zero_rows = np.flatnonzero(~np.any(x, axis=1))
+    if zero_rows.size > 0:
+        raise ValueError(
+            f"data has {zero_rows.size} row(s) of zeros, the first at index "
+            f"{zero_rows[0]}. Tyler's weights are not defined for an "
+            "observation at the origin, the assumed center of the data."
+        )
     # kn = k_vars * 1. / nobs
     if start_cov is not None:
-        c = start_cov
+        # a copy, the normalizations below work in place
+        c = start_cov.copy()
     else:
         c = np.diag(mad(x, center=0) ** 2)
 
@@ -896,12 +956,16 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
     elif normalize == "det":
         c /= _det_root(c)
     elif normalize == "normal":
-        _rescale(x, np.zeros(k_vars), c, prob=0.5)
+        c = _rescale(x, np.zeros(k_vars), c)
     elif normalize == "weights":
-        c /= weights.mean() / (np.trace(c) / k_vars)
-    else:
-        msg = 'normalize needs to be False, "trace", "det" or "normal"'
-        raise ValueError(msg)
+        # Tyler's weights-based estimate of scale, eq. (6) in Ollila et al.
+        # (2023), is 1 / mean(w_i) for the weights w_i = k / (x_i' V^-1 x_i)
+        # of the shape matrix V = c k / trace(c). The weights of c are
+        # trace(c) / k times those of V, so V / mean(w_i) = c / mean(weights).
+        if n_iter == 0:
+            # no iteration, the weights of the starting matrix
+            weights = k_vars / mahalanobis(x, cov=c)[:, None]
+        c /= weights.mean()
 
     return CovTylerResult(cov=c, n_iter=n_iter, method="tyler")
 
@@ -1322,6 +1386,12 @@ def weights_mvt(distance, df, k_vars):
     """
     Weight function based on multivariate t distribution
 
+    .. deprecated:: 0.16.0
+
+       weights_mvt is deprecated and will be removed after statsmodels 0.18
+       is released. Nothing in statsmodels uses it. The weights are
+       ``(df + k_vars) / (df + distance)``.
+
     Parameters
     ----------
     distance : ndarray
@@ -1346,11 +1416,17 @@ def weights_mvt(distance, df, k_vars):
        modeling of gene networks using classical and alternative
        t-distributions. The Annals of Applied Statistics 5 (2A): 1057-80.
     """
+    warnings.warn(
+        "weights_mvt is deprecated and will be removed after statsmodels 0.18 "
+        "is released.",
+        FutureWarning,
+        stacklevel=2,
+    )
     w = (df + k_vars) / (df + distance)
     return w
 
 
-def weights_quantile(distance, frac=0.5, rescale=True):
+def weights_quantile(distance, frac=0.5, rescale=None):
     """
     Weight function for cutoff weights
 
@@ -1359,24 +1435,38 @@ def weights_quantile(distance, frac=0.5, rescale=True):
 
     Parameters
     ----------
-    distance : ndarray
+    distance : array_like
         Mahalanobis distance or other measure of outlyingness.
     frac : float in (0, 1), optional
         Quantile of distance used as the cutoff for the indicator weights.
     rescale : bool, optional
-        This option is not supported.
+        Not used.
+
+        .. deprecated:: 0.16.0
+
+           rescale has no effect and will be removed after statsmodels 0.18
+           is released.
 
     Returns
     -------
     ndarray
         Indicator weights, 1 if distance is below the cutoff, 0 otherwise.
     """
+    if rescale is not None:
+        warnings.warn(
+            "rescale has no effect. It is deprecated and will be removed after "
+            "statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
+    distance = array_like(distance, "distance")
+    frac = float_like(frac, "frac")
     cutoff = np.percentile(distance, frac * 100)
     w = (distance < cutoff).astype(int)
     return w
 
 
-class CovIterResult(NamedTuple):
+class _CovIterResult(NamedTuple):
     """
     Result of :func:`_cov_iter`.
 
@@ -1462,10 +1552,10 @@ def _cov_iter(
 
     Returns
     -------
-    CovIterResult
+    _CovIterResult
         Named tuple with `cov`, `mean`, `weights`, `mahalanobis`,
         `scale_factor`, `n_iter`, `converged`, `method`, and
-        `weights_func`. See :class:`CovIterResult` for details.
+        `weights_func`. See :class:`_CovIterResult` for details.
 
     Notes
     -----
@@ -1509,7 +1599,7 @@ def _cov_iter(
         s = np.median(dist) / stats.chi2.ppf(0.5, k_vars)
         cov *= s
 
-    res = CovIterResult(
+    res = _CovIterResult(
         cov=cov,
         mean=mean,
         weights=w,
@@ -1523,7 +1613,7 @@ def _cov_iter(
     return res
 
 
-class CovStartingResult(NamedTuple):
+class _CovStartingResult(NamedTuple):
     """
     One robust starting covariance estimate from :func:`_cov_starting`.
 
@@ -1575,9 +1665,9 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
 
     Returns
     -------
-    list of CovStartingResult and CovIterResult and CovOGKResult
+    list of _CovStartingResult and _CovIterResult and CovOGKResult
         Each entry has at least `cov` and `method` attributes. See
-        :class:`CovStartingResult` for the common shape.
+        :class:`_CovStartingResult` for the common shape.
     """
     x = np.asarray(data)
     nobs, k_vars = x.shape
@@ -1608,7 +1698,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
         xsp = xs[d <= cutoff] if first_frac > 1 and p == 100 else xs[d < cutoff]
         c = np.atleast_2d(np.cov(xsp.T))
         corr_factor = coef_normalize_cov_truncated(p / 100, k_vars)
-        c0 = CovStartingResult(
+        c0 = _CovStartingResult(
             cov=c * corr_factor,
             mean=xsp.mean(0) * std + center,
             method="pearson truncated",
@@ -1622,7 +1712,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
             maxiter=100,
         )
 
-        c02 = CovStartingResult(
+        c02 = _CovStartingResult(
             cov=_naive_ledoit_wolf_shrinkage(xsp, 0).cov * corr_factor,
             mean=xsp.mean(0) * std + center,
             method="ledoit_wolf",
@@ -1647,7 +1737,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
     c2 = cov_ogk(xs)
     cov_all.append(c2)
 
-    c2raw = CovStartingResult(
+    c2raw = _CovStartingResult(
         cov=c2.cov_raw,
         mean=c2.loc_raw * std + center,
         method="ogk_raw",
@@ -1655,7 +1745,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
     cov_all.append(c2raw)
 
     z_tanh = np.tanh(xs)
-    c_th = CovStartingResult(
+    c_th = _CovStartingResult(
         cov=np.atleast_2d(np.corrcoef(z_tanh.T)),  # not consistently scaled
         mean=center,  # TODO: do we add inverted mean z_tanh ?
         method="tanh",
@@ -1666,14 +1756,14 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
     # median of a single variable if nobs is odd
     norm = np.sqrt(np.sum(xs**2, axis=1))
     x_spatial = xs / np.where(norm > 0, norm, 1)[:, None]
-    c_th = CovStartingResult(
+    c_th = _CovStartingResult(
         cov=np.atleast_2d(np.cov(x_spatial.T)),
         mean=center,
         method="spatial",
     )
     cov_all.append(c_th)
 
-    c_th = CovStartingResult(
+    c_th = _CovStartingResult(
         # not consistently scaled for cov
         # cov=stats.spearmanr(xs)[0], # not correct shape if k=1 or 2
         cov=corr_rank(xs),  # always returns matrix, np.corrcoef result
@@ -1682,7 +1772,7 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
     )
     cov_all.append(c_th)
 
-    c_ns = CovStartingResult(
+    c_ns = _CovStartingResult(
         cov=corr_normal_scores(xs),  # not consistently scaled for cov
         mean=center,  # TODO: do we add inverted mean z_tanh ?
         method="normal-scores",
@@ -2948,3 +3038,26 @@ class CovDetMM:
         )
 
         return res
+
+
+# The results of private functions. They are public names in statsmodels
+# 0.15, but nothing outside this module returns them. They are deprecated
+# and kept until statsmodels 0.18 is released.
+_DEPRECATED = {
+    "CovIterResult": _CovIterResult,
+    "CovStartingResult": _CovStartingResult,
+    "NaiveLedoitWolfResult": _NaiveLedoitWolfResult,
+}
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        warnings.warn(
+            f"statsmodels.robust.covariance.{name} is deprecated and will be "
+            "removed after statsmodels 0.18 is released. Only private "
+            "functions of statsmodels return it.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return _DEPRECATED[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

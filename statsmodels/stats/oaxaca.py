@@ -164,7 +164,6 @@ class OaxacaBlinder:
         endog_s = endog_s[:, 1]
         self.endog = endog[:, 1]
 
-        self.len_f, self.len_s = len(endog_f), len(endog_s)
         self.gap = endog_f.mean() - endog_s.mean()
 
         if swap and self.gap < 0:
@@ -174,6 +173,9 @@ class OaxacaBlinder:
             bi[0], bi[1] = bi[1], bi[0]
 
         self.bi = bi
+        # The group sizes after a swap, so that they match the groups of
+        # _f_model and _s_model
+        self.len_f, self.len_s = len(endog_f), len(endog_s)
 
         if hasconst is False:
             exog_f = add_constant(exog_f, prepend=False)
@@ -398,6 +400,15 @@ class OaxacaBlinder:
     ):
         """
         Calculates the two-fold or pooled Oaxaca Blinder Decompositions
+
+        .. versionchanged:: 0.16.0
+
+           The ``"cotton"`` weights use the sample size of the group whose
+           coefficients they multiply. When the groups were swapped, which
+           ``swap=True`` does if the first group has the lower mean, each
+           group's coefficients were weighted by the share of the other
+           group, so that the explained and unexplained effects were wrong
+           for groups of different sizes.
 
         Parameters
         ----------

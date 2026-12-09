@@ -879,3 +879,21 @@ def test_olsinfluence_wls_zero_weights():
         infl_pos.resid_studentized_internal * np.sqrt(factor),
         rtol=1e-10,
     )
+
+
+def test_hat_matrix_exog_diag_shared_column():
+    # The exog of a zero-inflated model with a constant in both parts has a
+    # repeated column. The leverage is that of the column space, which has
+    # rank 3; pinv's default cutoff kept the zero singular value at this nobs.
+    from statsmodels.discrete.count_model import ZeroInflatedPoisson
+
+    rng = np.random.default_rng(0)
+    nobs = 1000
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal((nobs, 2))])
+    mean = np.exp(0.3 + 0.4 * exog[:, 1] - 0.3 * exog[:, 2])
+    endog = rng.poisson(mean) * (rng.uniform(size=nobs) > 0.25)
+    res = ZeroInflatedPoisson(endog, exog).fit(method="bfgs", maxiter=500, disp=0)
+    hat = res.get_influence().hat_matrix_exog_diag
+    q = np.linalg.qr(exog)[0]
+    assert_allclose(hat, (q**2).sum(1), rtol=1e-10, atol=1e-14)
+    assert_allclose(hat.sum(), 3, rtol=1e-12)

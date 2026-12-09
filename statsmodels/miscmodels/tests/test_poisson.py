@@ -1,22 +1,40 @@
 """Testing GenericLikelihoodModel variations on Poisson"""
 
 import numpy as np
-from numpy.testing import assert_almost_equal
+from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
 from scipy import stats
 
 import statsmodels.api as sm
+from statsmodels.discrete.count_model import ZeroInflatedPoisson
 from statsmodels.discrete.discrete_model import Poisson
 from statsmodels.miscmodels.count import (
     PoissonGMLE,
     PoissonOffsetGMLE,
     PoissonZiGMLE,
+    maxabs,
+    maxabsrel,
 )
 from statsmodels.tools.sm_exceptions import ValueWarning
 
 DEC = 4
 DEC4 = 4
 DEC5 = 5
+
+
+def test_api():
+    from statsmodels.miscmodels import api
+    from statsmodels.miscmodels.tmodel import TLinearModel
+
+    expected = {
+        "PoissonGMLE": PoissonGMLE,
+        "PoissonOffsetGMLE": PoissonOffsetGMLE,
+        "PoissonZiGMLE": PoissonZiGMLE,
+        "TLinearModel": TLinearModel,
+    }
+    assert sorted(api.__all__) == sorted(expected)
+    for name, cls in expected.items():
+        assert getattr(api, name) is cls
 
 
 class CompareMixin:
@@ -163,6 +181,98 @@ class TestPoissonOffset(CompareMixin):
         # precision of next is very low ???
         # assert_almost_equal(self.res.tval, self.res_glm.t()[1:], DEC)
         # assert_almost_equal(self.res.params, self.res_discrete.params)
+
+
+@pytest.mark.parametrize("offset_kind", ["none", "1d", "column", "list"])
+def test_poisson_offset_gmle_loglike(offset_kind):
+    rng = np.random.default_rng(20261208)
+    nobs = 100
+    exog = sm.add_constant(rng.standard_normal((nobs, 2)), prepend=False)
+    offset = 0.2 * rng.standard_normal(nobs)
+    params = np.array([0.3, -0.2, 0.5])
+    endog = rng.poisson(np.exp(offset + exog @ params))
+    offset_arg = {
+        "none": None,
+        "1d": offset,
+        "column": offset[:, None],
+        "list": offset.tolist(),
+    }[offset_kind]
+    mod = PoissonOffsetGMLE(endog, exog, offset=offset_arg)
+
+    # Poisson log-likelihood with mean exp(offset + exog @ params)
+    lin = exog @ params if offset_arg is None else offset + exog @ params
+    llobs = stats.poisson.logpmf(endog, np.exp(lin))
+    assert_allclose(mod.nloglikeobs(params), -llobs, rtol=1e-12)
+    assert_allclose(mod.loglike(params), llobs.sum(), rtol=1e-12)
+    if offset_arg is None:
+        mod_gmle = PoissonGMLE(endog, exog)
+        assert_allclose(mod.loglike(params), mod_gmle.loglike(params), rtol=1e-13)
+
+
+def _zero_inflated_poisson_data(rng, nobs, beta, zi, offset=None):
+    exog = sm.add_constant(rng.standard_normal((nobs, len(beta) - 1)), prepend=False)
+    linpred = exog @ beta if offset is None else offset + exog @ beta
+    # PoissonZiGMLE: probability of an excess zero is 1 / (1 + exp(zi))
+    excess_zero = rng.random(nobs) < 1 / (1 + np.exp(zi))
+    endog = np.where(excess_zero, 0, rng.poisson(np.exp(linpred)))
+    return endog, exog
+
+
+@pytest.mark.parametrize("use_offset", [False, True])
+def test_poisson_zi_gmle_loglike(use_offset):
+    # compare with ZeroInflatedPoisson, which models the probability of an
+    # excess zero as 1 / (1 + exp(-gamma)), so gamma = -zi
+    rng = np.random.default_rng(1208)
+    nobs = 200
+    beta = np.array([0.4, -0.3, 0.6])
+    zi = 0.8
+    offset = 0.2 * rng.standard_normal(nobs) if use_offset else None
+    endog, exog = _zero_inflated_poisson_data(rng, nobs, beta, zi, offset=offset)
+
+    mod = PoissonZiGMLE(endog, exog, offset=offset)
+    mod_zip = ZeroInflatedPoisson(
+        endog, exog, exog_infl=np.ones((nobs, 1)), offset=offset
+    )
+    params = np.r_[beta, zi]
+    params_zip = np.r_[-zi, beta]
+    assert_allclose(
+        mod.nloglikeobs(params), -mod_zip.loglikeobs(params_zip), rtol=1e-12
+    )
+    assert_allclose(mod.loglike(params), mod_zip.loglike(params_zip), rtol=1e-12)
+
+
+def test_poisson_zi_gmle_fit():
+    rng = np.random.default_rng(81226)
+    nobs = 300
+    endog, exog = _zero_inflated_poisson_data(
+        rng, nobs, np.array([0.4, -0.3, 0.6]), zi=0.5
+    )
+    mod = PoissonZiGMLE(endog, exog)
+    assert mod.exog_names == ["x1", "x2", "const", "zi"]
+    # default start values, no start_params given to fit
+    assert_equal(mod.start_params, [1.0, 1.0, 1.0, 0.0])
+    res = mod.fit(method="bfgs", gtol=1e-8, maxiter=1000, disp=0)
+
+    mod_zip = ZeroInflatedPoisson(endog, exog, exog_infl=np.ones((nobs, 1)))
+    res_zip = mod_zip.fit(method="bfgs", gtol=1e-8, maxiter=1000, disp=0)
+    params_zip = np.asarray(res_zip.params)
+    # agreement limited by the convergence tolerance of both optimizers
+    assert_allclose(res.params, np.r_[params_zip[1:], -params_zip[0]], rtol=1e-5)
+    assert_allclose(res.llf, res_zip.llf, rtol=1e-10)
+    # numerical Hessian of PoissonZiGMLE, analytic in ZeroInflatedPoisson
+    bse_zip = np.asarray(res_zip.bse)
+    assert_allclose(res.bse, np.r_[bse_zip[1:], bse_zip[0]], rtol=1e-4)
+    assert res.df_resid == nobs - 4
+
+
+def test_maxabs_maxabsrel():
+    arr1 = np.array([1.0, 2.0, 4.0])
+    arr2 = np.array([1.5, 1.2, 5.0])
+    # absolute differences 0.5, 0.8, 1.0; relative 0.5, 0.4, 0.25
+    with pytest.warns(FutureWarning, match="maxabs is deprecated"):
+        assert_allclose(maxabs(arr1, arr2), 1.0, rtol=1e-15)
+    with pytest.warns(FutureWarning, match="maxabsrel is deprecated"):
+        assert_allclose(maxabsrel(arr1, arr2), 0.5, rtol=1e-15)
 
 
 # DEC = DEC - 1

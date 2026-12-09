@@ -136,6 +136,134 @@ class TestOGKTau(TestOGKMad):
         assert_allclose(res1.loc_raw, res2.center_raw, rtol=0.2, atol=0.1)
 
 
+def test_cov_tyler_normalize_normal():
+    # normalize="normal" rescales the scatter matrix so that the median of the
+    # squared Mahalanobis distances is the median of the chi2(k) distribution,
+    # which makes it consistent for the covariance of normal data. The
+    # rescaled matrix was computed and discarded.
+    rng = np.random.default_rng(31416)
+    loadings = np.array([[2.0, 0, 0], [-1.0, 1.0, 0], [0.5, 0.3, 0.5]])
+    x = rng.standard_normal((20000, 3)) @ loadings.T
+    res = robcov.cov_tyler(x, normalize="normal")
+    res_raw = robcov.cov_tyler(x)
+    d = robcov.mahalanobis(x, res.cov)
+    assert_allclose(np.median(d), stats.chi2.ppf(0.5, 3), rtol=1e-10)
+    # the same shape as the unnormalized scatter matrix
+    ratio = res.cov / res_raw.cov
+    assert_allclose(ratio, ratio[0, 0], rtol=1e-10)
+    # consistent at the normal distribution
+    assert_allclose(res.cov, loadings @ loadings.T, rtol=0.05, atol=0.05)
+
+
+def test_cov_tyler_normalize_weights():
+    # Tyler's weights-based estimate of scale, Ollila, Palomar and Pascal
+    # (2023) eq. (6): eta = 1 / mean(w_i) with w_i = k / (x_i' V^-1 x_i) for
+    # Tyler's shape matrix V with trace k, and the result is eta * V. The
+    # result had the extra factor trace(c) / k of the unnormalized matrix c.
+    rng = np.random.default_rng(31417)
+    loadings = np.array([[2.0, 0, 0], [-1.0, 1.0, 0], [0.5, 0.3, 0.5]])
+    x = rng.standard_t(3, size=(200, 3)) @ loadings.T
+    k_vars = x.shape[1]
+    res = robcov.cov_tyler(x, normalize="weights")
+    shape = robcov.cov_tyler(x, normalize="trace").cov
+    w = k_vars / np.einsum("ij,jk,ik->i", x, np.linalg.inv(shape), x)
+    assert_allclose(res.cov, shape / w.mean(), rtol=1e-10)
+    # scale equivariant, and independent of the starting matrix
+    res10 = robcov.cov_tyler(10 * x, normalize="weights")
+    assert_allclose(res10.cov, 100 * res.cov, rtol=1e-10)
+    res_start = robcov.cov_tyler(x, start_cov=5 * np.eye(3), normalize="weights")
+    assert_allclose(res_start.cov, res.cov, rtol=1e-10)
+
+
+@pytest.mark.parametrize("normalize", [False, "trace", "det", "normal", "weights"])
+def test_cov_tyler_maxiter_zero(normalize):
+    # maxiter=0 returns the normalized starting matrix. With "weights" it
+    # raised UnboundLocalError, and "trace" and "det" divided start_cov in
+    # place.
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    start = np.array([[2.0, 0.5, 0.0], [0.5, 1.0, 0.0], [0.0, 0.0, 3.0]])
+    start_copy = start.copy()
+    res = robcov.cov_tyler(x, start_cov=start, normalize=normalize, maxiter=0)
+    assert res.n_iter == 0
+    assert_allclose(start, start_copy, rtol=1e-15)
+    d2 = np.einsum("ij,jk,ik->i", x, np.linalg.inv(start), x)
+    expected = {
+        False: start,
+        "trace": start * 3 / np.trace(start),
+        "det": start / np.linalg.det(start) ** (1 / 3),
+        "normal": start * np.median(d2) / stats.chi2.ppf(0.5, 3),
+        # the weights 3 / d2 of the starting matrix
+        "weights": start / np.mean(3 / d2),
+    }[normalize]
+    assert_allclose(res.cov, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("maxiter", [-1, -10])
+@pytest.mark.parametrize("normalize", [False, "weights"])
+def test_cov_tyler_negative_maxiter_deprecated(normalize, maxiter):
+    # A negative maxiter means no iteration, as maxiter=0, and warns until
+    # it raises after statsmodels 0.18
+    import warnings
+
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        expected = robcov.cov_tyler(x, normalize=normalize, maxiter=0)
+    with pytest.warns(FutureWarning, match="maxiter must be non-negative") as rec:
+        res = robcov.cov_tyler(x, normalize=normalize, maxiter=maxiter)
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+    assert res.n_iter == 0
+    assert_allclose(res.cov, expected.cov, rtol=1e-13)
+
+
+@pytest.mark.parametrize("rows", [[7], [5, 9]])
+@pytest.mark.parametrize("maxiter", [1, 100])
+@pytest.mark.parametrize("normalize", [False, "weights"])
+def test_cov_tyler_zero_row_raises(normalize, maxiter, rows):
+    # The weight k / (x_i' V^-1 x_i) of a row of zeros is infinite. The
+    # estimate was nan after one iteration, and later iterations raised in
+    # the Cholesky decomposition.
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy().copy()
+    x[rows] = 0
+    match = rf"data has {len(rows)} row\(s\) of zeros, the first at index {rows[0]}"
+    with pytest.raises(ValueError, match=match):
+        robcov.cov_tyler(x, normalize=normalize, maxiter=maxiter)
+    # rows with some zeros are fine
+    x[rows] = [0.0, 0.0, 1.0]
+    res = robcov.cov_tyler(x, normalize="trace", maxiter=maxiter)
+    assert_allclose(np.trace(res.cov), 3, rtol=1e-12)
+
+
+def test_cov_tyler_array_like():
+    x = dta_hbk.to_numpy()
+    res = robcov.cov_tyler(x, normalize="det")
+    s0 = np.diag(robscale.mad(x, center=0) ** 2)
+    res_conv = robcov.cov_tyler(
+        dta_hbk, start_cov=s0.tolist(), normalize="det", maxiter=100.0, eps=1e-13
+    )
+    assert res_conv.n_iter == res.n_iter
+    assert_allclose(res_conv.cov, res.cov, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "kwds, error, match",
+    [
+        ({"data": np.ones(10)}, ValueError, "data must have 2 dimensions"),
+        ({"start_cov": np.eye(3)}, ValueError, "start_cov"),
+        ({"normalize": True}, TypeError, "normalize"),
+        ({"normalize": "Trace"}, ValueError, "normalize must be one of"),
+        ({"maxiter": 2.5}, TypeError, "maxiter"),
+        ({"eps": "1e-10"}, TypeError, "eps"),
+    ],
+    ids=["1d-data", "start_cov", "normalize-bool", "normalize-case", "maxiter", "eps"],
+)
+def test_cov_tyler_invalid_arguments_raise(kwds, error, match):
+    kwds = {"data": dta_hbk.to_numpy(), **kwds}
+    with pytest.raises(error, match=match):
+        robcov.cov_tyler(**kwds)
+
+
 def test_tyler():
 
     # > library(ICSNP)
@@ -543,6 +671,49 @@ def test_naive_ledoit_wolf_shrinkage_spherical(x):
     # shrinkage was 0 / 0 = nan. The estimate is the empirical covariance.
     res = robcov._naive_ledoit_wolf_shrinkage(x, 0)
     assert_allclose(res.cov, x.T.dot(x) / x.shape[0], rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "name, fields",
+    [
+        (
+            "CovIterResult",
+            (
+                "cov",
+                "mean",
+                "weights",
+                "mahalanobis",
+                "scale_factor",
+                "n_iter",
+                "converged",
+                "method",
+                "weights_func",
+            ),
+        ),
+        ("CovStartingResult", ("cov", "mean", "method")),
+        ("NaiveLedoitWolfResult", ("cov", "method")),
+    ],
+)
+def test_private_result_names_deprecated(name, fields):
+    # Public names in 0.15.0 of named tuples that only private functions
+    # return
+    match = f"robust.covariance.{name} is deprecated"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        cls = getattr(robcov, name)
+    # the warning points at the caller
+    assert rec[0].filename == __file__
+    assert cls is getattr(robcov, f"_{name}")
+    assert cls._fields == fields
+
+
+def test_private_result_names_not_deprecated():
+    # the private functions return the private classes without a warning
+    x = np.sin(np.arange(1.0, 25.0)).reshape(8, 3)
+    res = robcov._naive_ledoit_wolf_shrinkage(x, 0)
+    assert type(res) is robcov._NaiveLedoitWolfResult
+    assert_allclose(res.cov.trace(), np.sum(x**2) / 8, rtol=1e-13)
+    with pytest.raises(AttributeError, match="has no attribute 'not_a_name'"):
+        robcov.not_a_name  # noqa: B018
 
 
 @pytest.mark.slow
@@ -1375,7 +1546,8 @@ def test_robcov_SMOKE():
     # others, M-, ...
 
     # estimation for multivariate t
-    r = robcov._cov_iter(x, robcov.weights_mvt, weights_args=(3, k_vars))
+    with pytest.warns(FutureWarning, match="weights_mvt is deprecated"):
+        r = robcov._cov_iter(x, robcov.weights_mvt, weights_args=(3, k_vars))
     # rough comparison with DGP cov
     assert_allclose(r.cov, cov, rtol=0.5)
 
@@ -1405,6 +1577,49 @@ def test_robcov_SMOKE():
             assert_allclose(c1, cov, rtol=0.4)
             assert_allclose(c1, cov_clean, rtol=1e-8)  # oracle, w/o outliers
             assert_allclose(m1, mean, rtol=0.5, atol=0.2)
+
+
+def test_weights_mvt_deprecated():
+    distance = np.array([0.0, 0.5, 2.0, 10.0])
+    with pytest.warns(FutureWarning, match="weights_mvt is deprecated") as record:
+        w = robcov.weights_mvt(distance, 3, 2)
+    assert len(record) == 1
+    assert "after statsmodels 0.18 is released" in str(record[0].message)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    # weights of the multivariate t with 3 degrees of freedom in 2 variables
+    assert_allclose(w, [5 / 3, 5 / 3.5, 1, 5 / 13], rtol=1e-13)
+
+
+def test_weights_quantile():
+    distance = np.array([3.0, 0.5, 7.0, 1.0, 9.0, 2.0])
+    # the median of distance is 2.5
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        w = robcov.weights_quantile(distance)
+        w_list = robcov.weights_quantile(distance.tolist(), frac=0.5)
+        w_series = robcov.weights_quantile(pd.Series(distance), frac=0.5)
+    assert_equal(w, [0, 1, 0, 1, 0, 1])
+    assert_equal(w_list, w)
+    # the weights are an ndarray for any array_like distance
+    assert isinstance(w_series, np.ndarray)
+    assert_equal(w_series, w)
+    # the 0.8 quantile is 7.0, the indicator is strict
+    assert_equal(robcov.weights_quantile(distance, frac=0.8), [1, 1, 0, 1, 0, 1])
+    with pytest.raises(TypeError, match="frac"):
+        robcov.weights_quantile(distance, frac="0.5")
+
+
+@pytest.mark.parametrize("rescale", [True, False])
+def test_weights_quantile_rescale_deprecated(rescale):
+    distance = np.array([3.0, 0.5, 7.0, 1.0, 9.0, 2.0])
+    with pytest.warns(FutureWarning, match="rescale has no effect") as record:
+        w = robcov.weights_quantile(distance, 0.5, rescale=rescale)
+    assert len(record) == 1
+    assert "after statsmodels 0.18 is released" in str(record[0].message)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    assert_equal(w, robcov.weights_quantile(distance, 0.5))
 
 
 def test_cov_iter_invalid_rescale_raises():
