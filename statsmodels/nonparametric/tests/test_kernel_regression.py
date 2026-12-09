@@ -1024,3 +1024,88 @@ def test_kernelreg_bw_bounds_of_discrete_kernels(okertype, ukertype, upper):
     lower, bound = model._get_bw_bounds()
     npt.assert_allclose(lower, 1e-10)
     npt.assert_allclose(bound, upper)
+
+
+def _nadaraya_watson(endog, exog, var_type, bw, point, ckertype):
+    # local constant estimate with the Gaussian or tricube kernel for
+    # continuous variables and the default kernels of KernelReg, Wang-Ryzin
+    # for ordered and Aitchison-Aitken for unordered variables
+    weights = np.ones(exog.shape[0])
+    for j, vtype in enumerate(var_type):
+        diff = exog[:, j] - point[j]
+        if vtype == "c" and ckertype == "gaussian":
+            weights *= np.exp(-0.5 * (diff / bw[j]) ** 2)
+        elif vtype == "c":
+            weights *= np.clip(1 - np.abs(diff / bw[j]) ** 3, 0, None) ** 3
+        elif vtype == "o":
+            weights *= np.where(
+                diff == 0, 1 - bw[j], 0.5 * (1 - bw[j]) * bw[j] ** np.abs(diff)
+            )
+        else:
+            n_levels = len(np.unique(exog[:, j]))
+            weights *= np.where(diff == 0, 1 - bw[j], bw[j] / (n_levels - 1))
+    return weights @ endog / weights.sum()
+
+
+@pytest.mark.parametrize(
+    "var_type, ckertype, bw",
+    [
+        ("c", "gaussian", [0.4]),
+        ("cc", "gaussian", [0.4, 0.6]),
+        ("oc", "gaussian", [0.4, 0.6]),
+        ("cu", "gaussian", [0.4, 0.6]),
+        ("c", "tricube", [1.0]),
+        ("cc", "tricube", [1.0, 1.2]),
+        ("cu", "tricube", [1.0, 0.6]),
+    ],
+)
+def test_kernelreg_lc_mfx(var_type, ckertype, bw):
+    # The marginal effects of the local constant estimator are the partial
+    # derivatives of the mean with respect to the continuous variables and
+    # nan for the discrete variables. They were 2 / nobs times the
+    # derivative of the Gaussian kernel estimate with one continuous
+    # variable, and all columns had the same value with several variables.
+    rng = np.random.default_rng(20261209)
+    nobs = 50
+    exog = np.column_stack(
+        [
+            rng.standard_normal(nobs) if vtype == "c" else rng.integers(0, 3, nobs)
+            for vtype in var_type
+        ]
+    ).astype(float)
+    endog = np.sin(exog).sum(1) + 0.2 * rng.standard_normal(nobs)
+    bw = np.array(bw)
+    model = KernelReg(
+        endog, exog, var_type, reg_type="lc", bw=bw, ckertype=ckertype, rng=0
+    )
+    points = exog[:5]
+    mean, mfx = model.fit(points)
+    assert mfx.shape == points.shape
+
+    step = 1e-5
+    for i, point in enumerate(points):
+        expected = _nadaraya_watson(endog, exog, var_type, bw, point, ckertype)
+        npt.assert_allclose(mean[i], expected, rtol=1e-10)
+        for j, vtype in enumerate(var_type):
+            if vtype != "c":
+                assert np.isnan(mfx[i, j])
+                continue
+            shift = np.zeros(len(var_type))
+            shift[j] = step
+            upper = model.fit(np.atleast_2d(point + shift))[0][0]
+            lower = model.fit(np.atleast_2d(point - shift))[0][0]
+            npt.assert_allclose(mfx[i, j], (upper - lower) / (2 * step), rtol=1e-6)
+
+
+def test_kernelreg_lc_mfx_other_kernel():
+    # the derivatives of the continuous kernels are only available for the
+    # Gaussian and tricube kernels, the marginal effects are nan for others
+    rng = np.random.default_rng(20261209)
+    x = rng.standard_normal(30)
+    y = np.sin(x) + 0.2 * rng.standard_normal(30)
+    model = KernelReg(
+        y, x, "c", reg_type="lc", bw=[0.5], ckertype="gauss_convolution", rng=0
+    )
+    mean, mfx = model.fit()
+    assert np.isfinite(mean).all()
+    assert np.isnan(mfx).all()
