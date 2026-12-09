@@ -1,5 +1,6 @@
 import io
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -533,8 +534,50 @@ def test_predict_which(which, new_data):
         expected = lin_prec
     else:
         expected = stats.beta(mu * phi, (1 - mu) * phi).var()
-    pred = mod.predict(params, exog=exog_arg, exog_precision=exog_prec_arg, which=which)
+    if which in ("linpred", "linear_precision", "linpred_precision"):
+        with pytest.warns(FutureWarning, match=f'which="{which}" is deprecated'):
+            pred = mod.predict(
+                params, exog=exog_arg, exog_precision=exog_prec_arg, which=which
+            )
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            pred = mod.predict(
+                params, exog=exog_arg, exog_precision=exog_prec_arg, which=which
+            )
     assert_allclose(pred, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "alias, which",
+    [
+        ("linpred", "linear"),
+        ("linpred_precision", "linear-precision"),
+        ("linear_precision", "linear-precision"),
+    ],
+)
+def test_predict_which_aliases_results(alias, which):
+    # The deprecated aliases give the predictions of the names they stand
+    # for, with a FutureWarning, also in predict and get_prediction of the
+    # results
+    endog, exog, exog_prec = _income_arrays()
+    res = BetaModel(endog, exog, exog_precision=exog_prec).fit()
+    params = np.asarray(res.params)
+    if which == "linear":
+        expected = exog @ params[:3]
+    else:
+        expected = exog_prec @ params[3:]
+    match = f'Use which="{which}" instead'
+    with pytest.warns(FutureWarning, match=match):
+        pred = res.predict(which=alias)
+    assert_allclose(pred, expected, rtol=1e-12)
+    with pytest.warns(FutureWarning, match=match):
+        pred = res.get_prediction(which=alias)
+    assert_allclose(pred.predicted, expected, rtol=1e-12)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        pred = res.get_prediction(which=which)
+    assert_allclose(pred.predicted, expected, rtol=1e-12)
 
 
 def test_predict_which_invalid():
