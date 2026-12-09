@@ -155,6 +155,12 @@ class PCA:
     eigenvecs : ndarray or DataFrame
         nvar by ncomp array of the corresponding eigenvectors, identical to
         loadings.
+
+        .. versionchanged:: 0.16.0
+           When data is a DataFrame, eigenvecs is labeled like loadings, with
+           the columns of data as its index and the component names as its
+           columns.  Before, it had a RangeIndex and columns named
+           eigenvec_0, eigenvec_1, ...
     weights : ndarray
         nvar array of weights used to compute the principal components,
         normalized to have a root mean square of 1.
@@ -800,10 +806,8 @@ estimates are based on only {eff_series} (effective) series."""
         # eigenvals
         self.eigenvals = pd.Series(self.eigenvals)
         self.eigenvals.name = "eigenvals"
-        # eigenvecs
-        vec_str = comp_str.replace("comp", "eigenvec")
-        cols = [vec_str.format(i) for i in range(self.eigenvecs.shape[1])]
-        self.eigenvecs = pd.DataFrame(self.eigenvecs, columns=cols)
+        # eigenvecs, labeled like loadings
+        self.eigenvecs = pd.DataFrame(self.eigenvecs, index=self._columns, columns=cols)
         # R2
         self.rsquare = pd.Series(self.rsquare)
         self.rsquare.index.name = "ncomp"
@@ -974,7 +978,10 @@ def pca(
     eigenvals : ndarray or Series
         Array of eigenvalues (ncomp,).
     eigenvecs : ndarray or DataFrame
-        Array of eigenvectors (nvar, ncomp).
+        Array of eigenvectors (nvar, ncomp), identical to loadings.
+
+        .. versionchanged:: 0.16.0
+           When data is a DataFrame, eigenvecs is labeled like loadings.
 
     Notes
     -----
