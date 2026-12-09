@@ -1,4 +1,5 @@
-- :class:`~statsmodels.regression.linear_model.GLS` created with
-  ``from_formula`` and a 2-d ``sigma`` drops the rows with missing values in
-  the formula variables, and the matching rows and columns of ``sigma``. It
-  raised a shape mismatch error. :pr:`11619`
+- ``statsmodels.base.data.handle_data`` with ``missing="drop"`` and the rows
+  that a formula dropped (``missing_idx``) no longer raises a broadcast
+  error when a 1-d extra array, such as ``weights``, and a square 2-d extra
+  array, such as ``sigma``, are both given and the 1-d array has missing
+  values. :pr:`11619`
