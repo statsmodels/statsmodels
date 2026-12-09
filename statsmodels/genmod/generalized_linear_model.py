@@ -3055,6 +3055,12 @@ class GLMResults(base.LikelihoodModelResults):
         where ``n`` is the number of observations in the data set used
         to fit the model.  If any other value is used for ``n``, misleading
         results will be produced.
+
+        .. versionchanged:: 0.16.0
+
+           `exposure` and `offset` are used in the predicted mean. Before, an
+           `offset` was used as the exposure, an array `exposure` raised a
+           ValueError and a scalar `exposure` was ignored.
         """
         # Note this is mostly a copy of GLM.get_prediction
         # calling here results.predict avoids the exog check and trasnform
@@ -3071,7 +3077,7 @@ class GLMResults(base.LikelihoodModelResults):
         else:
             scale = self.scale
 
-        mu = self.predict(exog, exposure, offset, which="mean")
+        mu = self.predict(exog, exposure=exposure, offset=offset, which="mean")
 
         kwds = {}
         if np.any(n_trials != 1) and isinstance(self.model.family, families.Binomial):
