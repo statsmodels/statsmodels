@@ -141,6 +141,9 @@ class BetaModel(GenericLikelihoodModel):
         link_precision=LOG_LINK,
         **kwds,
     ):
+        # Only the default exog_precision, a column of ones, is known to be
+        # a constant precision for new rows of exog
+        self._default_exog_precision = exog_precision is None
 
         if exog_precision is None:
             extra_names = ["precision"]
@@ -245,6 +248,23 @@ class BetaModel(GenericLikelihoodModel):
     def _get_exogs(self):
         return (self.exog, self.exog_precision)
 
+    def _exog_precision_predict(self, exog, exog_precision):
+        """
+        exog_precision for prediction
+
+        If exog is given without exog_precision and the model was created
+        without exog_precision, then the precision is a constant and a
+        column of ones is used for the rows of exog. An exog_precision given
+        when the model was created is not treated as constant, even if it
+        is a constant column.
+        """
+        if exog_precision is not None:
+            return exog_precision
+        if exog is not None and self._default_exog_precision:
+            # one row for each row of exog, none for a single 1-dim row
+            return np.ones(np.shape(exog)[:-1] + (1,))
+        return self.exog_precision
+
     def predict(self, params, exog=None, exog_precision=None, which="mean"):
         """
         Predict values for mean or precision
@@ -277,6 +297,18 @@ class BetaModel(GenericLikelihoodModel):
         -------
         ndarray
             The predicted values.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           If `exog` is given and `exog_precision` is None, then a model
+           created without `exog_precision`, whose precision is a
+           constant, uses that constant for the rows of `exog`. Before, the
+           rows of the model's default `exog_precision` were used, which
+           raised unless `exog` had as many rows. An `exog_precision` given
+           when the model was created is used as before, even if it is a
+           constant column.
         """
         # deprecated old names and misspelling
         if which in ("linpred", "linpred_precision", "linear_precision"):
@@ -303,8 +335,7 @@ class BetaModel(GenericLikelihoodModel):
                 res = linpred
 
         elif which in ["precision", "linear-precision"]:
-            if exog_precision is None:
-                exog_precision = self.exog_precision
+            exog_precision = self._exog_precision_predict(exog, exog_precision)
             params_prec = params[k_mean:]
             linpred_prec = np.dot(exog_precision, params_prec)
 
@@ -322,7 +353,7 @@ class BetaModel(GenericLikelihoodModel):
 
         return res
 
-    def _predict_precision(self, params, exog_precision=None):
+    def _predict_precision(self, params, exog_precision):
         """
         Predict values for precision function for given exog_precision
 
@@ -330,7 +361,7 @@ class BetaModel(GenericLikelihoodModel):
         ----------
         params : array_like
             The model parameters.
-        exog_precision : array_like, optional
+        exog_precision : array_like
             Array of predictor variables for precision.
 
         Returns
@@ -338,9 +369,6 @@ class BetaModel(GenericLikelihoodModel):
         ndarray
             Predicted precision.
         """
-        if exog_precision is None:
-            exog_precision = self.exog_precision
-
         k_mean = self.exog.shape[1]
         params_precision = params[k_mean:]
         linpred_prec = np.dot(exog_precision, params_precision)
@@ -367,6 +395,7 @@ class BetaModel(GenericLikelihoodModel):
             Predicted conditional variance.
         """
         mean = self.predict(params, exog=exog)
+        exog_precision = self._exog_precision_predict(exog, exog_precision)
         precision = self._predict_precision(params, exog_precision=exog_precision)
 
         var_endog = mean * (1 - mean) / (1 + precision)
@@ -902,7 +931,7 @@ class BetaModel(GenericLikelihoodModel):
         """
         mean = self.predict(params, exog=exog)
         precision = self.predict(
-            params, exog_precision=exog_precision, which="precision"
+            params, exog=exog, exog_precision=exog_precision, which="precision"
         )
         return precision * mean, precision * (1 - mean)
 
@@ -1009,7 +1038,10 @@ class BetaResults(GenericLikelihoodModelResults, _LLRMixin):
         """
         mean = self.predict(exog=exog, transform=transform)
         precision = self.predict(
-            exog_precision=exog_precision, which="precision", transform=transform
+            exog=exog,
+            exog_precision=exog_precision,
+            which="precision",
+            transform=transform,
         )
         return precision * mean, precision * (1 - mean)
 
