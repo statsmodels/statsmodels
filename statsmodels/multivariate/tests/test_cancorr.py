@@ -81,6 +81,40 @@ def test_cancorr_single_endog(kind):
     assert_allclose(row["F Value"], 2.7422321309603066, rtol=1e-10)
 
 
+def test_from_formula_deprecated():
+    data = data_fit.set_axis(["x1", "x2", "x3", "y1", "y2", "y3"], axis=1)
+    # a variable of the calling namespace, found through eval_env
+    x3_local = data["x3"].to_numpy()  # noqa: F841
+    match = "CanCorr.from_formula is deprecated"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        mod = CanCorr.from_formula("y1 ~ x1 + x2 + x3_local - 1", data)
+    assert len(rec) == 1
+    # the warning points at the caller
+    assert rec[0].filename == __file__
+    assert mod.exog_names == ["x1", "x2", "x3_local"]
+    # the multiple correlation of y1 and x1, x2, x3, as in
+    # test_cancorr_single_endog
+    assert_allclose(mod.cancorr, [0.58272766479456806], rtol=1e-10)
+    expected = CanCorr(data["y1"], data[["x1", "x2", "x3"]])
+    assert_allclose(mod.x_cancoef, expected.x_cancoef, rtol=1e-10)
+    assert_allclose(mod.y_cancoef, expected.y_cancoef, rtol=1e-10)
+    # subset and drop_cols
+    with pytest.warns(FutureWarning, match=match):
+        mod = CanCorr.from_formula(
+            "y1 ~ x1 + x2 + x3 - 1", data, subset=data.index[2:17], drop_cols=["x3"]
+        )
+    expected = CanCorr(data["y1"].iloc[2:17], data[["x1", "x2"]].iloc[2:17])
+    assert mod.exog_names == ["x1", "x2"]
+    assert_allclose(mod.cancorr, expected.cancorr, rtol=1e-10)
+    # An intercept makes exog collinear, and more than one endog is refused
+    with pytest.warns(FutureWarning, match=match):
+        with pytest.raises(ValueError, match="exog is collinear"):
+            CanCorr.from_formula("y1 ~ x1 + x2 + x3", data)
+    with pytest.warns(FutureWarning, match=match):
+        with pytest.raises(ValueError, match="multiple columns"):
+            CanCorr.from_formula("y1 + y2 ~ x1 + x2 + x3 - 1", data)
+
+
 data_fit =pd.DataFrame([[191, 36, 50,  5, 162,  60],
                          [189, 37, 52,  2, 110,  60],
                          [193, 38, 58, 12, 101, 101],

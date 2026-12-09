@@ -2,12 +2,15 @@
 
 author: Yichuan Liu
 """
+import warnings
+
 import numpy as np
 from numpy.linalg import svd
 import pandas as pd
 import scipy
 
 from statsmodels.base.model import Model
+from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.iolib import summary2
 
 from .multivariate_ols import multivariate_stats
@@ -85,6 +88,59 @@ class CanCorr(Model):
         self.x_cancoef = None
         self.y_cancoef = None
         self._fit(tolerance)
+
+    @classmethod
+    def from_formula(cls, formula, data, subset=None, drop_cols=None, *args, **kwargs):
+        """
+        Create a CanCorr model from a formula and dataframe
+
+        .. deprecated:: 0.16.0
+
+           ``from_formula`` is deprecated and will be removed after
+           statsmodels 0.18 is released. It works only for a single endog
+           variable and a formula without an intercept, such as
+           ``"y ~ x1 + x2 - 1"``: an intercept is a constant column of exog,
+           which makes exog collinear, and a formula with more than one
+           endog variable is refused. Create the model from the variables
+           instead, for example ``CanCorr(data[["y1", "y2"]], data[["x1",
+           "x2"]])``.
+
+        Parameters
+        ----------
+        formula : str or generic Formula object
+            The formula specifying the model.
+        data : array_like
+            The data for the model, with the variables of the formula.
+        subset : array_like, optional
+            An array-like object of booleans, integers, or index values that
+            indicate the subset of data to use in the model. Assumes data is a
+            `pandas.DataFrame`.
+        drop_cols : array_like, optional
+            Columns to drop from the design matrix.
+        *args
+            Additional positional arguments that are passed to the model.
+        **kwargs
+            Additional keyword arguments that are passed to the model, and
+            ``eval_env``, as in ``statsmodels.base.model.Model.from_formula``.
+
+        Returns
+        -------
+        CanCorr
+            The model instance.
+        """
+        warnings.warn(
+            "CanCorr.from_formula is deprecated and will be removed after "
+            "statsmodels 0.18 is released. It works only for a single endog "
+            "variable and a formula without an intercept. Create the model "
+            "from the endog and exog variables instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        # the call of the parent's from_formula adds a stack frame
+        advance_eval_env(kwargs)
+        return super().from_formula(
+            formula, data, subset, drop_cols, *args, **kwargs
+        )
 
     def _fit(self, tolerance=1e-8):
         """
