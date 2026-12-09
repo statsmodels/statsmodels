@@ -2306,12 +2306,24 @@ def test_mixedlm_params_from_components_cov_re_sqrt():
     assert_allclose(params.get_packed(use_sqrt=False), [4.0, 2.0, 10.0], rtol=1e-15)
 
 
-@pytest.mark.skipif(
-    PYTHON_IMPL_WASM,
-    reason="np.linalg.cholesky does not raise for a matrix that is not positive "
-    "definite on WASM",
-)
-def test_mixedlm_params_get_packed_not_positive_definite():
+@pytest.fixture(params=["raises", "nan"])
+def cholesky_not_pd(request, monkeypatch):
+    # np.linalg.cholesky raises a LinAlgError for a matrix that is not positive
+    # definite. Pyodide has no floating point exception flags, so there it
+    # returns an array of NaN, which "nan" imitates.
+    if request.param == "nan":
+        cholesky = np.linalg.cholesky
+
+        def cholesky_nan(a):
+            try:
+                return cholesky(a)
+            except np.linalg.LinAlgError:
+                return np.full(np.shape(a), np.nan)
+
+        monkeypatch.setattr(np.linalg, "cholesky", cholesky_nan)
+
+
+def test_mixedlm_params_get_packed_not_positive_definite(cholesky_not_pd):
     # the Cholesky factor of [[1, 2], [2, 4.5]] is [[1, 0], [2, sqrt(0.5)]]
     params = MixedLMParams.from_components(cov_re=np.array([[1.0, 2.0], [2.0, 4.5]]))
     expected = [1.0, 2.0, np.sqrt(0.5)]
@@ -2727,7 +2739,7 @@ def test_get_distribution():
 
 
 @pytest.mark.parametrize("case", ["vc_only", "zero_intercept", "rank_one"])
-def test_get_distribution_degenerate_random_effects(case):
+def test_get_distribution_degenerate_random_effects(case, cholesky_not_pd):
     # rvs failed for a model with only variance components (exog_re is None)
     # and for a singular cov_re, which has no Cholesky factor. With a tiny
     # scale, the simulated values minus the fixed effects are in the column

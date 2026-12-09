@@ -187,6 +187,20 @@ def _dot(x, y):
         return y.T.dot(x.T).T
 
 
+def _cholesky(a):
+    """
+    Return the Cholesky factor of a, and raise a LinAlgError if a is not positive
+    definite.
+
+    Pyodide has no floating point exception flags, so there
+    ``np.linalg.cholesky`` returns an array of NaN instead of raising.
+    """
+    factor = np.linalg.cholesky(a)
+    if not np.isfinite(factor).all():
+        raise np.linalg.LinAlgError("Matrix is not positive definite")
+    return factor
+
+
 # From numpy, adapted to work with sparse and dense arrays.
 def _multi_dot_three(A, B, C):
     """
@@ -466,7 +480,7 @@ class MixedLMParams:
         if self.k_re > 0:
             if use_sqrt:
                 try:
-                    L = np.linalg.cholesky(self.cov_re)
+                    L = _cholesky(self.cov_re)
                 except np.linalg.LinAlgError:
                     L = np.diag(np.sqrt(np.diag(self.cov_re)))
                 cpa = L[self._ix]
@@ -3302,7 +3316,7 @@ class _mixedlm_distribution:
         u = rng.normal(size=(model.n_groups, model.k_re))
         if model.k_re > 0:
             try:
-                factor = np.linalg.cholesky(self.cov_re)
+                factor = _cholesky(self.cov_re)
             except np.linalg.LinAlgError:
                 # A singular covariance matrix has no Cholesky factor
                 w, v = np.linalg.eigh(self.cov_re)
