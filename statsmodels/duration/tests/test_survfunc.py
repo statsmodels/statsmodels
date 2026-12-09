@@ -674,6 +674,67 @@ def test_survfunc_entry_3():
     assert_allclose(sf.surv_prob_se, np.r_[0.13226, 0.170747], atol=1e-5)
 
 
+def test_freq_weights_entry_all_at_risk_fail():
+    # Everyone at risk fails at the last time. With fractional weights and
+    # entry times the size of the risk set is a difference of cumulative sums
+    # that is not exactly the number of deaths, which left a standard error of
+    # 0 there instead of NaN.
+    # R 4.6.2, survival 3.8-12:
+    # entry <- c(0, 0, 0.5, 1.0, 1.5, 0, 2.0, 2.5)
+    # time <- c(3, 4, 5, 6, 7, 8, 9, 10)
+    # w <- c(1.3, 0.7, 2.2, 1.1, 0.6, 1.9, 0.8, 1.4)
+    # f <- survfit(Surv(entry, time, rep(1, 8)) ~ 1, weights = w, robust = FALSE)
+    # s <- summary(f, censored = FALSE)
+    # sprintf("%.12f", s$surv); sprintf("%.12f", s$std.err)
+    entry = np.r_[0, 0, 0.5, 1.0, 1.5, 0, 2.0, 2.5]
+    time = np.r_[3, 4, 5, 6, 7, 8, 9, 10.0]
+    weights = np.r_[1.3, 0.7, 2.2, 1.1, 0.6, 1.9, 0.8, 1.4]
+    surv_prob = [0.87, 0.80, 0.58, 0.47, 0.41, 0.22, 0.14]
+    surv_prob_se = [
+        0.106348483769, 0.126491106407, 0.156076904121, 0.157829021412,
+        0.155531347323, 0.130996183151, 0.109726933795,
+    ]
+
+    sf = SurvfuncRight(time, np.ones(8), entry=entry, freq_weights=weights)
+    assert_allclose(sf.surv_times, time)
+    assert_allclose(sf.surv_prob[:-1], surv_prob, rtol=1e-12)
+    assert_allclose(sf.surv_prob_se[:-1], surv_prob_se, rtol=1e-9)
+    # The probability is set to 0, and the standard error to NaN as R does,
+    # whenever everyone at risk fails
+    assert sf.surv_prob[-1] == 0
+    assert np.isnan(sf.surv_prob_se[-1])
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1.0, 1e9])
+def test_freq_weights_entry_all_at_risk_fail_scale(scale):
+    # The rounding error of the risk set is relative to the size of the
+    # weights, so the same must hold for weights of any size. Every data
+    # set has events only and fractional weights.
+    for seed in range(20):
+        rng = np.random.default_rng(seed)
+        nobs = 12
+        entry = rng.uniform(0, 1, nobs)
+        time = entry + rng.uniform(0.1, 2, nobs)
+        weights = scale * rng.uniform(0.5, 3, nobs)
+        sf = SurvfuncRight(time, np.ones(nobs), entry=entry, freq_weights=weights)
+        assert sf.surv_prob[-1] == 0
+        assert np.isnan(sf.surv_prob_se[-1])
+        assert np.all(sf.surv_prob[:-1] > 0)
+        assert np.all(np.isfinite(sf.surv_prob_se[:-1]))
+
+
+def test_freq_weights_almost_all_at_risk_fail():
+    # One subject of weight 1 stays at risk after a group of weight 1e6 fails,
+    # so the survival probability is small but not zero and has a standard
+    # error. rtol: 1 - d / n loses about six digits of the probability.
+    sf = SurvfuncRight([1.0, 2.0], [1, 1], freq_weights=[1e6, 1])
+    surv = 1 / (1e6 + 1)
+    se = surv * np.sqrt(1e6 / ((1e6 + 1) * 1))
+    assert_allclose(sf.surv_prob, [surv, 0], rtol=1e-8)
+    assert_allclose(sf.surv_prob_se[0], se, rtol=1e-8)
+    assert np.isnan(sf.surv_prob_se[1])
+
+
 def test_survdiff_entry_1():
     # entry times = 0 is equivalent to no entry times
     ti = np.r_[1, 3, 4, 2, 5, 4, 6, 7, 5, 9]
