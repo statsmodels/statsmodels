@@ -13,12 +13,15 @@ import pandas as pd
 import pytest
 import scipy.stats
 
+import statsmodels.formula
+from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY
 from statsmodels.iolib.summary2 import Summary
 from statsmodels.regression.process_regression import GaussianCovariance, ProcessMLE
 from statsmodels.tools.docstring import Docstring
 import statsmodels.tools.numdiff as nd
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
+    MissingDataError,
     SingularMatrixWarning,
     ValueWarning,
 )
@@ -855,3 +858,195 @@ def test_from_formula_passes_model_keywords():
     assert_allclose(mod.loglike(params), expected, rtol=1e-12)
     # The covariance changes the log-likelihood
     assert abs(expected - default.loglike(params)) > 1.0
+
+
+def _missing_data():
+    data = _formula_data()
+    data["z"] = np.random.default_rng(11231).standard_normal(data.shape[0])
+    return data
+
+
+@pytest.fixture(
+    params=(["patsy"] if HAVE_PATSY else []) + (["formulaic"] if HAVE_FORMULAIC else [])
+)
+def engine(request, monkeypatch):
+    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", request.param)
+    return request.param
+
+
+@pytest.mark.parametrize(
+    "nan_cells, scale, smooth, noise",
+    [
+        # A missing value in the mean formula, with one- and two-column
+        # scale and smoothness formulas
+        ([(3, "y")], "0 + x", "0 + x", None),
+        ([(3, "y")], "x", "x", None),
+        # Missing values only in the scale, smoothness or noise formula
+        ([(7, "z")], "z", "x", None),
+        ([(7, "z")], "x", "z", None),
+        ([(7, "z")], "x", "x", "z"),
+        # Missing values in several formulas, in the same and other rows
+        ([(3, "y"), (7, "z"), (7, "x"), (12, "z")], "z", "x", "x"),
+    ],
+)
+def test_from_formula_drops_missing(nan_cells, scale, smooth, noise, engine):
+    # The rows with a missing value in any of the formulas are dropped from
+    # all of the arrays, as if they were dropped from the data
+    data = _missing_data()
+    for row, col in nan_cells:
+        data.loc[row, col] = np.nan
+    dropped = sorted({row for row, _ in nan_cells})
+    kwargs = dict(
+        scale_formula=scale,
+        smooth_formula=smooth,
+        noise_formula=noise,
+        time="time",
+        groups="g",
+    )
+    mod = ProcessMLE.from_formula("y ~ x", data, **kwargs)
+    expected = ProcessMLE.from_formula("y ~ x", data.drop(index=dropped), **kwargs)
+
+    nobs = data.shape[0] - len(dropped)
+    assert mod.endog.shape[0] == nobs
+    for name in ("exog", "exog_scale", "exog_smooth", "time", "groups"):
+        assert_allclose(getattr(mod, name), getattr(expected, name))
+    if noise is not None:
+        assert_allclose(mod.exog_noise, expected.exog_noise)
+    assert_equal(dict(mod._groups_ix), dict(expected._groups_ix))
+    params = np.linspace(-0.3, 0.3, len(mod.data.param_names))
+    assert_allclose(mod.loglike(params), expected.loglike(params), rtol=1e-12)
+
+
+def test_from_formula_missing_raise(engine):
+    data = _missing_data()
+    data.loc[7, "z"] = np.nan
+    with pytest.raises(MissingDataError):
+        ProcessMLE.from_formula(
+            "y ~ x",
+            data,
+            scale_formula="z",
+            smooth_formula="x",
+            time="time",
+            groups="g",
+            missing="raise",
+        )
+
+
+def _missing_arrays(k, noise):
+    data = _missing_data()
+    nobs = data.shape[0]
+    return {
+        "endog": data["y"].to_numpy(),
+        "exog": np.column_stack([np.ones(nobs), data["x"]]),
+        "exog_scale": np.column_stack([np.ones(nobs), data["z"]])[:, :k],
+        "exog_smooth": np.column_stack([np.ones(nobs), data["x"]])[:, :k],
+        "exog_noise": np.column_stack([np.ones(nobs), data["z"]])[:, :k]
+        if noise
+        else None,
+        "time": data["time"].to_numpy(),
+        "groups": data["g"].to_numpy(dtype=float),
+    }
+
+
+@pytest.mark.parametrize("pandas", [False, True])
+@pytest.mark.parametrize("k", [1, 2])
+@pytest.mark.parametrize(
+    "nan_in",
+    ["endog", "exog", "exog_scale", "exog_smooth", "exog_noise", "time", "groups"],
+)
+def test_arrays_drop_missing(k, nan_in, pandas):
+    noise = nan_in == "exog_noise"
+    arrays = _missing_arrays(k, noise)
+    nobs = arrays["endog"].shape[0]
+    keep = np.ones(nobs, dtype=bool)
+    keep[5] = False
+    expected = ProcessMLE(
+        **{key: None if v is None else v[keep] for key, v in arrays.items()}
+    )
+    arr = arrays[nan_in].copy()
+    if arr.ndim == 2:
+        arr[5, -1] = np.nan
+    else:
+        arr[5] = np.nan
+    arrays[nan_in] = arr
+    if pandas:
+        # An index that is not 0, 1, ..., as in test_pandas_inputs
+        index = np.arange(100, 100 + nobs)
+        arrays = {
+            key: None
+            if v is None
+            else pd.DataFrame(v, index=index)
+            if v.ndim == 2
+            else pd.Series(v, index=index)
+            for key, v in arrays.items()
+        }
+    mod = ProcessMLE(**arrays, missing="drop")
+
+    assert mod.endog.shape[0] == nobs - 1
+    if pandas:
+        expected_names = [0, 1] + list(range(k)) * (3 if noise else 2)
+        assert mod.data.param_names == expected_names
+        assert_equal(mod.data.row_labels, index[keep])
+    assert_equal(dict(mod._groups_ix), dict(expected._groups_ix))
+    params = np.linspace(-0.3, 0.3, 2 + (3 if noise else 2) * k)
+    assert_allclose(mod.loglike(params), expected.loglike(params), rtol=1e-12)
+    with pytest.raises(MissingDataError):
+        ProcessMLE(**arrays, missing="raise")
+
+
+def test_list_groups_str_and_time_drop_missing():
+    arrays = _missing_arrays(1, False)
+    nobs = arrays["endog"].shape[0]
+    keep = np.ones(nobs, dtype=bool)
+    keep[5] = False
+    str_groups = [f"g{int(g)}" for g in arrays["groups"]]
+    expected_arrays = {
+        key: None if v is None else v[keep] for key, v in arrays.items()
+    }
+    expected_arrays["groups"] = [g for g, flag in zip(str_groups, keep, strict=True) if flag]
+    expected = ProcessMLE(**expected_arrays)
+
+    str_groups[5] = np.nan
+    time_list = arrays["time"].tolist()
+    time_list[5] = np.nan
+    arrays["groups"] = str_groups
+    arrays["time"] = time_list
+    mod = ProcessMLE(**arrays, missing="drop")
+
+    assert mod.endog.shape[0] == nobs - 1
+    assert_equal(dict(mod._groups_ix), dict(expected._groups_ix))
+
+
+def test_all_rows_dropped_raises():
+    arrays = _missing_arrays(1, False)
+    arrays["endog"] = np.full_like(arrays["endog"], np.nan)
+    with pytest.raises(MissingDataError):
+        ProcessMLE(**arrays, missing="drop")
+
+
+def test_missing_none_keeps_rows():
+    arrays = _missing_arrays(1, False)
+    nobs = arrays["endog"].shape[0]
+    arrays["endog"] = arrays["endog"].copy()
+    arrays["endog"][5] = np.nan
+    mod = ProcessMLE(**arrays, missing="none")
+    assert mod.endog.shape[0] == nobs
+
+
+@pytest.mark.parametrize("nan", [False, True])
+def test_invalid_missing_raises(nan):
+    arrays = _missing_arrays(1, False)
+    if nan:
+        arrays["endog"] = arrays["endog"].copy()
+        arrays["endog"][5] = np.nan
+    with pytest.raises(ValueError, match="missing must be one of"):
+        ProcessMLE(**arrays, missing="Drop")
+
+
+@pytest.mark.parametrize("missing", ["none", "drop", "raise"])
+def test_exog_length_mismatch(missing):
+    # The base class reports endog and exog of different lengths
+    arrays = _missing_arrays(1, False)
+    arrays["exog"] = arrays["exog"][:-1]
+    with pytest.raises(ValueError, match="different sizes"):
+        ProcessMLE(**arrays, missing=missing)
