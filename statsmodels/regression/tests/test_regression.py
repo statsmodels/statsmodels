@@ -655,9 +655,8 @@ def test_gls_sigma_missing_drop(sigma_kind):
 def test_gls_formula_sigma_missing(sigma_kind):
     # The formula interface drops the rows with missing values before the
     # model is created, and sigma refers to all rows of the data. This
-    # raised a ValueError. A 2-d sigma raised "Shape mismatch" in the
-    # missing value handling of statsmodels.base.data, which received sigma
-    # and its inverse Cholesky factor as one array.
+    # raised a ValueError (for a 2-d sigma in the missing value handling of
+    # statsmodels.base.data).
     endog, exog, sigma, cov = _gls_missing_data(sigma_kind, 20261129)
     data = pd.DataFrame({"y": endog, "x": exog[:, 1]})
     res = GLS.from_formula("y ~ x", data, sigma=sigma).fit()
@@ -666,6 +665,58 @@ def test_gls_formula_sigma_missing(sigma_kind):
     assert_allclose(res.params, params, rtol=1e-10)
     assert_allclose(res.bse, bse, rtol=1e-10)
     assert_allclose(res.llf, llf, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "sigma_kind, nan_diag_only",
+    [("ar1", False), ("ar1", True), ("diag", False), ("1d", False)],
+)
+@pytest.mark.parametrize("formula", [False, True])
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_gls_sigma_nan_missing_drop(sigma_kind, nan_diag_only, formula, use_pandas):
+    # nan in sigma drops the observation with missing="drop": nan in a 1-d
+    # sigma, or the row and column of the observation in a 2-d sigma (a 2-d
+    # sigma with nan raised MissingDataError). Rows 4, 11 and 20 have nan in
+    # endog, rows 7 and 15 in sigma.
+    endog, exog, sigma, cov = _gls_missing_data(sigma_kind, 20261130)
+    sigma = np.array(sigma, dtype=float)
+    for i in (7, 15):
+        if nan_diag_only:
+            sigma[i, i] = np.nan
+        elif sigma.ndim == 2:
+            sigma[i, :] = sigma[:, i] = np.nan
+        else:
+            sigma[i] = np.nan
+    if use_pandas:
+        sigma = pd.DataFrame(sigma) if sigma.ndim == 2 else pd.Series(sigma)
+    if formula:
+        data = pd.DataFrame({"y": endog, "x": exog[:, 1]})
+        model = GLS.from_formula("y ~ x", data, sigma=sigma, missing="drop")
+    else:
+        model = GLS(endog, exog, sigma=sigma, missing="drop")
+    res = model.fit()
+    keep = np.ones(30, dtype=bool)
+    keep[[7, 15]] = False
+    params, bse, llf = _gls_closed_form(
+        endog[keep], exog[keep], cov[np.ix_(keep, keep)]
+    )
+    assert res.nobs == 25
+    assert_allclose(res.params, params, rtol=1e-10)
+    assert_allclose(res.bse, bse, rtol=1e-10)
+    assert_allclose(res.llf, llf, rtol=1e-10)
+    if sigma_kind != "1d":
+        assert model.sigma.shape == (25, 25)
+        assert np.isfinite(model.sigma).all()
+
+
+def test_gls_sigma_2d_offdiagonal_nan_raises():
+    # only an observation with a nan variance can be dropped
+    endog, exog, sigma, _ = _gls_missing_data("ar1", 20261131)
+    sigma[2, 5] = sigma[5, 2] = np.nan
+    with pytest.raises(MissingDataError, match="sigma contains nan in the rows"):
+        GLS(endog, exog, sigma=sigma, missing="drop")
+    with pytest.raises(MissingDataError, match="sigma contains inf or nans"):
+        GLS(endog, exog, sigma=sigma, missing="raise")
 
 
 class TestGLS_alt_sigma(CheckRegressionResults):
@@ -740,6 +791,37 @@ class TestLM:
         cls.x = x
         cls.Y = y
 
+    @pytest.mark.parametrize("scale", [1.0, 1e-3])
+    def test_LM_nested_check_scale_free_longley(self, scale):
+        # GH-1787: the nesting check had an absolute tolerance, so Longley
+        # (values up to 1e5) was reported as not nested
+        data = longley.load()
+        exog = add_constant(np.asarray(data.exog)) * scale
+        endog = np.asarray(data.endog) * scale
+        res_full = OLS(endog, exog).fit()
+        res_restr = OLS(endog, exog[:, :3]).fit()
+        lm, pval, df_diff = res_full.compare_lm_test(res_restr)
+        # nonrobust LM = n times the uncentered R2 of the restricted residuals
+        # regressed on the full regressors
+        e = res_restr.resid
+        fitted = exog @ np.linalg.lstsq(exog, e, rcond=None)[0]
+        expected = len(e) * (fitted @ fitted) / (e @ e)
+        assert_allclose(lm, expected, rtol=1e-6)
+        assert df_diff == 4
+        assert_allclose(pval, chi2.sf(lm, 4), rtol=1e-10)
+
+    @pytest.mark.parametrize("sign", [1.0, -1.0])
+    def test_LM_nonnested_small_scale(self, sign):
+        # non-nested models with small values passed the absolute check
+        rng = np.random.default_rng(4321)
+        # the sign changes the sign of the inner product with the residuals
+        z = sign * rng.standard_normal(100)
+        y = self.Y[:, 0] * 1e-6
+        res_full = OLS(y, self.x * 1e-6).fit()
+        res_other = OLS(y, np.column_stack([self.x[:, 0], z]) * 1e-6).fit()
+        with pytest.raises(ValueError, match="not nested"):
+            res_full.compare_lm_test(res_other)
+
     def test_LM_homoskedastic(self):
         resid = self.res1_restricted.wresid
         n = resid.shape[0]
@@ -794,6 +876,23 @@ class TestLM:
         LMstat2 = LMstat_OLS[0]
         assert_almost_equal(LMstat, LMstat2, DECIMAL_7)
 
+    @pytest.mark.parametrize("pandas_full", [True, False])
+    @pytest.mark.parametrize("use_lr", [False, True])
+    def test_LM_pandas(self, pandas_full, use_lr):
+        # a restricted model fit with pandas data used to raise because its
+        # wresid is a Series
+        y = pd.Series(self.Y[:, 0], name="y")
+        x = pd.DataFrame(self.x, columns=["a", "b", "c"])
+        res_restr = OLS(y, x[["a"]]).fit(cov_type="HC0")
+        res_full = OLS(y, x) if pandas_full else OLS(self.Y, self.x)
+        res_full = res_full.fit(cov_type="HC0")
+        lm = res_full.compare_lm_test(res_restr, use_lr=use_lr)
+        expected = self.res2_full.compare_lm_test(self.res2_restricted, use_lr=use_lr)
+        assert_allclose(lm, expected, rtol=1e-10)
+        if use_lr:
+            lr = res_full.compare_lr_test(res_restr, large_sample=True)
+            assert_allclose(lr, expected, rtol=1e-10)
+
     def test_LM_cluster_nodemean(self):
         # GH-10284, LM = (sum_i s_i)' (sum_g S_g S_g')^-1 (sum_i s_i)
         resid = self.res1_restricted.wresid
@@ -805,6 +904,65 @@ class TestLM:
         res_full = self.res1_full.get_robustcov_results("cluster", groups=groups)
         LMstat_OLS = res_full.compare_lm_test(self.res1_restricted, demean=False)
         assert_almost_equal(LMstat, LMstat_OLS[0], DECIMAL_7)
+
+    @pytest.mark.parametrize("demean", [True, False])
+    @pytest.mark.parametrize("form", ["array", "list", "frame"])
+    def test_LM_cluster_two_way(self, demean, form):
+        # two-way clustering raised "object too deep for desired array".
+        # S = S_1 + S_2 - S_12 from the group sums of the scores (Cameron,
+        # Gelbach and Miller, 2011), written out
+        resid = self.res1_restricted.wresid
+        n = resid.shape[0]
+        # 10 groups of 10 crossed with 5 groups: the intersections are pairs
+        g1 = np.repeat(np.arange(10), 10)
+        g2 = np.tile(np.repeat(np.arange(5), 2), 10)
+        g12 = 5 * g1 + g2
+        scores = self.x * resid[:, None]
+        s = scores.mean(0)
+        sc = scores - s if demean else scores
+
+        def s_one_way(groups):
+            sums = np.array([sc[groups == g].sum(0) for g in np.unique(groups)])
+            return sums.T @ sums
+
+        S = s_one_way(g1) + s_one_way(g2) - s_one_way(g12)
+        LMstat = n * s @ np.linalg.solve(S / n, s)
+        groups = {
+            "array": np.column_stack([g1, g2]),
+            "list": [g1, g2],
+            "frame": pd.DataFrame({"g1": g1, "g2": g2}),
+        }[form]
+        res_full = self.res1_full.get_robustcov_results("cluster", groups=groups)
+        LMstat_OLS = res_full.compare_lm_test(self.res1_restricted, demean=demean)
+        assert_allclose(LMstat_OLS[0], LMstat, rtol=1e-10)
+        assert_allclose(LMstat_OLS[1], chi2.sf(LMstat, 2), rtol=1e-10)
+        assert LMstat_OLS[2] == 2
+
+    @pytest.mark.parametrize("kernel", ["bartlett", "uniform"])
+    def test_LM_hac_kernel(self, kernel):
+        # the LM test used the Bartlett kernel whatever the kernel of the
+        # HAC results was
+        nlags = 3
+        resid = self.res1_restricted.wresid
+        scores = self.x * resid[:, None]
+        n = scores.shape[0]
+        s = scores.mean(0)
+        sc = scores - s
+        if kernel == "bartlett":
+            weights = 1 - np.arange(nlags + 1) / (nlags + 1)
+        else:
+            weights = np.ones(nlags + 1)
+        S = sc.T @ sc
+        for j in range(1, nlags + 1):
+            gamma = sc[j:].T @ sc[:-j]
+            S += weights[j] * (gamma + gamma.T)
+        LMstat = n * s @ np.linalg.solve(S / n, s)
+        res_full = self.res1_full.get_robustcov_results(
+            "HAC", maxlags=nlags, kernel=kernel
+        )
+        LMstat_OLS = res_full.compare_lm_test(self.res1_restricted)
+        assert_allclose(LMstat_OLS[0], LMstat, rtol=1e-10)
+        assert_allclose(LMstat_OLS[1], chi2.sf(LMstat, 2), rtol=1e-10)
 
     def test_LM_nonnested(self):
         with pytest.raises(ValueError):
@@ -1808,12 +1966,110 @@ def test_use_t_in_cov_kwds(use_t):
     assert_allclose(res.pvalues, 2 * dist.sf(np.abs(tstat)), rtol=1e-10)
 
 
+@pytest.mark.parametrize(
+    "use_t, expected", [(1, True), (0, False), ("yes", True), ("", False), (1.0, True)]
+)
+@pytest.mark.parametrize("how", ["fit", "fit_cov", "cov_kwds", "robustcov"])
+def test_use_t_not_bool_warns(use_t, expected, how):
+    # non-bool use_t was converted with bool() silently; it warns now and
+    # raises in 0.17.0
+    from scipy.stats import norm
+
+    rng = np.random.default_rng(34)
+    x = add_constant(rng.standard_normal((40, 2)))
+    y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(40)
+    mod = OLS(y, x)
+    res_nonrobust = mod.fit()
+    make = {
+        "fit": lambda: mod.fit(use_t=use_t),
+        "fit_cov": lambda: mod.fit(cov_type="HC1", use_t=use_t),
+        "cov_kwds": lambda: mod.fit(cov_type="HC1", cov_kwds={"use_t": use_t}),
+        "robustcov": lambda: res_nonrobust.get_robustcov_results("HC1", use_t=use_t),
+    }[how]
+    with pytest.warns(FutureWarning, match="raised in statsmodels 0.17.0") as rec:
+        res = make()
+    # the warning points to the caller of fit or get_robustcov_results
+    assert [w.filename for w in rec] == [__file__]
+    assert res.use_t is expected
+    dist = student_t(res.df_resid) if expected else norm
+    tstat = res.params / res.bse
+    assert_allclose(res.pvalues, 2 * dist.sf(np.abs(tstat)), rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_t", [None, True, False, np.True_, np.array(False)])
+def test_use_t_bool_no_warning(use_t):
+    rng = np.random.default_rng(35)
+    x = add_constant(rng.standard_normal((40, 2)))
+    y = x @ [1.0, 0.5, 0.2] + rng.standard_normal(40)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = OLS(y, x).fit(use_t=use_t)
+        res_hc = res.get_robustcov_results("HC1", use_t=use_t)
+    expected = True if use_t is None else bool(use_t)
+    assert res.use_t is expected
+    # None keeps the use_t of the results
+    assert res_hc.use_t is expected
+
+
 def test_fit_invalid_method_raises():
     rs = np.random.RandomState(89432)
     exog = add_constant(rs.normal(size=(50, 2)))
     endog = exog @ [1.0, 0.5, -0.5] + rs.normal(size=50)
     with pytest.raises(ValueError, match="method"):
         OLS(endog, exog).fit(method="not-a-method")
+
+
+@pytest.mark.parametrize("model_class", [OLS, WLS, GLS, GLSAR])
+def test_fit_unknown_kwargs_future_warning(model_class):
+    # GH#8758: unknown keywords were ignored (OLS) or stored as attributes
+    # of the results (WLS, GLS, GLSAR) without a warning
+    rng = np.random.default_rng(20261206)
+    exog = add_constant(rng.standard_normal((30, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(30)
+    model = model_class(endog, exog)
+    res_ref = model.fit(cov_type="HC1", use_t=False, method="qr", cov_kwds=None)
+    msg = "Unknown keyword arguments passed to fit are deprecated"
+    with pytest.warns(FutureWarning, match=msg) as record:
+        res = model.fit(cov_type="HC1", use_t=False, method="qr", extra=1, abc=2)
+    assert len(record) == 1
+    assert "0.17.0: 'abc', 'extra'." in str(record[0].message)
+    assert_allclose(res.params, res_ref.params, rtol=1e-12)
+    assert_allclose(res.bse, res_ref.bse, rtol=1e-12)
+
+    # the keywords of LikelihoodModel.fit are accepted without a warning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = model.fit(start_params=np.zeros(3), maxiter=0, disp=0,
+                        skip_hessian=True)
+    assert_allclose(res.params, model.fit().params, rtol=1e-12)
+
+
+def test_glsar_iterative_fit_history_no_warning():
+    # GLSAR.iterative_fit passes history to fit internally
+    rng = np.random.default_rng(20261207)
+    exog = add_constant(rng.standard_normal(40))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(40)
+    model = GLSAR(endog, exog, rho=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = model.iterative_fit(maxiter=4)
+    assert len(res.history["rho"]) == len(res.history["params"])
+    assert_allclose(res.history["params"][-1], res.params, rtol=1e-12)
+    # the unknown keywords of iterative_fit are those of fit
+    with pytest.warns(FutureWarning, match="0.17.0: 'extra'"):
+        GLSAR(endog, exog, rho=1).iterative_fit(maxiter=2, extra=1)
+
+
+def test_elastic_net_refit_none_selected_no_warning():
+    # the refit with no selected variable called OLS.fit(maxiter=0)
+    rng = np.random.default_rng(20261208)
+    exog = rng.standard_normal((40, 2))
+    endog = rng.standard_normal(40)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = OLS(endog, exog).fit_regularized(alpha=100.0, refit=True)
+    assert_equal(res.params, np.zeros(2))
+    assert_equal(res.bse, np.zeros(2))
 
 
 @pytest.mark.parametrize("model_class", [OLS, GLS])
@@ -1845,6 +2101,76 @@ def test_get_distribution_homoskedastic(model_class):
     dist_laplace = model.get_distribution(params, scale, dist_class=laplace)
     assert_allclose(dist_laplace.mean(), exog @ params, rtol=1e-12)
     assert_allclose(dist_laplace.var(), np.full(nobs, 2 * scale), rtol=1e-12)
+
+
+@pytest.mark.parametrize("case", ["wls", "gls_scalar", "gls_1d", "gls_2d"])
+def test_get_distribution_weights_sigma(case):
+    # GH#8781: in sample the variance of observation i is scale / w_i for WLS
+    # and scale * Sigma_ii for GLS
+    rng = np.random.default_rng(20261203)
+    nobs = 12
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(nobs)
+    var_rel = rng.uniform(0.5, 3.0, nobs)
+    if case == "wls":
+        model = WLS(endog, exog, weights=1 / var_rel)
+    elif case == "gls_scalar":
+        var_rel = np.full(nobs, 2.5)
+        model = GLS(endog, exog, sigma=2.5)
+    elif case == "gls_1d":
+        model = GLS(endog, exog, sigma=var_rel)
+    else:
+        # AR(1) correlation with heteroskedastic variances var_rel
+        corr = 0.4 ** np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+        sd = np.sqrt(var_rel)
+        model = GLS(endog, exog, sigma=sd[:, None] * corr * sd[None, :])
+    res = model.fit()
+    params, scale = np.asarray(res.params), res.scale
+
+    dist = model.get_distribution(params, scale)
+    assert_allclose(dist.mean(), exog @ params, rtol=1e-12)
+    assert_allclose(dist.var(), scale * var_rel, rtol=1e-12)
+
+    # the Laplace distribution with scale b has variance 2 * b**2
+    dist_laplace = model.get_distribution(params, scale, dist_class=laplace)
+    assert_allclose(dist_laplace.var(), 2 * scale * var_rel, rtol=1e-12)
+
+    # new exog: weight 1 unless weights are given
+    exog_new = exog[:3] + 1.0
+    dist_new = model.get_distribution(params, scale, exog=exog_new)
+    assert_allclose(dist_new.mean(), exog_new @ params, rtol=1e-12)
+    assert_allclose(dist_new.var(), np.full(3, scale), rtol=1e-12)
+    weights_new = np.array([0.5, 1.0, 4.0])
+    dist_new = model.get_distribution(
+        params, scale, exog=exog_new, weights=weights_new
+    )
+    assert_allclose(dist_new.var(), scale / weights_new, rtol=1e-12)
+    dist_new = model.get_distribution(params, scale, exog=exog_new, weights=2)
+    assert_allclose(dist_new.var(), np.full(3, scale / 2), rtol=1e-12)
+
+    # weights given in sample replace those of the model
+    dist_w = model.get_distribution(params, scale, weights=np.full(nobs, 4.0))
+    assert_allclose(dist_w.var(), np.full(nobs, scale / 4), rtol=1e-12)
+
+    with pytest.raises(ValueError, match="weights must be a scalar"):
+        model.get_distribution(params, scale, exog=exog_new, weights=[1, 2])
+    with pytest.raises(ValueError, match="weights must be a scalar"):
+        model.get_distribution(params, scale, weights=np.ones((nobs, 1)))
+
+
+def test_get_distribution_weights_missing_drop():
+    # the weights of the rows that remain after missing="drop" are used
+    rng = np.random.default_rng(20261204)
+    nobs = 10
+    exog = add_constant(rng.standard_normal(nobs))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(nobs)
+    endog[3] = np.nan
+    weights = rng.uniform(0.5, 3.0, nobs)
+    model = WLS(endog, exog, weights=weights, missing="drop")
+    keep = np.arange(nobs) != 3
+    dist = model.get_distribution(np.array([1.0, 0.5]), 2.0)
+    assert_allclose(dist.var(), 2.0 / weights[keep], rtol=1e-12)
+    assert_allclose(dist.mean(), exog[keep] @ [1.0, 0.5], rtol=1e-12)
 
 
 def test_ridge():
@@ -1889,6 +2215,86 @@ def test_ridge_pandas():
     pd.testing.assert_index_equal(result_ridge.params.index, xmat.columns)
     pd.testing.assert_index_equal(result_ridge.fittedvalues.index, xmat.index)
     pd.testing.assert_series_equal(result_ridge.params, result_enet.params)
+
+
+@pytest.mark.parametrize("model_name", ["OLS", "WLS", "GLSAR"])
+@pytest.mark.parametrize("use_pandas", [True, False])
+def test_resid_pearson_cov_hc_wrapped(model_name, use_pandas):
+    # resid_pearson and cov_HC0-cov_HC3 were ndarrays for pandas models
+    rng = np.random.default_rng(20261203)
+    n = 40
+    index = pd.date_range("2000-01-01", periods=n, freq="D")
+    x = pd.DataFrame(
+        {"const": 1.0, "a": rng.standard_normal(n), "b": rng.standard_normal(n)},
+        index=index,
+    )
+    y = pd.Series(x @ [1.0, 0.5, -0.2] + rng.standard_normal(n), index=index)
+    w = rng.uniform(0.5, 2.0, n)
+    data = (y, x) if use_pandas else (y.to_numpy(), x.to_numpy())
+    if model_name == "OLS":
+        res = OLS(*data).fit()
+    elif model_name == "WLS":
+        res = WLS(*data, weights=w).fit()
+    else:
+        res = GLSAR(*data, rho=[0.4]).fit()
+    # by hand from the whitened data
+    if model_name == "OLS":
+        wx, wy = x.to_numpy(), y.to_numpy()
+    elif model_name == "WLS":
+        wx = np.sqrt(w)[:, None] * x.to_numpy()
+        wy = np.sqrt(w) * y.to_numpy()
+    else:
+        wx = x.to_numpy()[1:] - 0.4 * x.to_numpy()[:-1]
+        wy = y.to_numpy()[1:] - 0.4 * y.to_numpy()[:-1]
+    nobs, k = wx.shape
+    beta = np.linalg.lstsq(wx, wy, rcond=None)[0]
+    e = wy - wx @ beta
+    xpxi = np.linalg.inv(wx.T @ wx)
+    h = np.einsum("ij,jk,ik->i", wx, xpxi, wx)
+    scales = {
+        "cov_HC0": e**2,
+        "cov_HC1": e**2 * nobs / (nobs - k),
+        "cov_HC2": e**2 / (1 - h),
+        "cov_HC3": e**2 / (1 - h) ** 2,
+    }
+    resid_pearson = e / np.sqrt(e @ e / (nobs - k))
+    assert_allclose(np.asarray(res.resid_pearson), resid_pearson, rtol=1e-10)
+    for name, scale in scales.items():
+        expected = xpxi @ (wx.T * scale) @ wx @ xpxi
+        assert_allclose(np.asarray(getattr(res, name)), expected, rtol=1e-10)
+    if use_pandas:
+        # GLSAR drops the first observation
+        pd.testing.assert_index_equal(res.resid_pearson.index, index[n - nobs :])
+        for name in scales:
+            cov = getattr(res, name)
+            assert isinstance(cov, pd.DataFrame)
+            pd.testing.assert_index_equal(cov.index, x.columns)
+            pd.testing.assert_index_equal(cov.columns, x.columns)
+    else:
+        assert isinstance(res.resid_pearson, np.ndarray)
+        assert all(isinstance(getattr(res, name), np.ndarray) for name in scales)
+
+
+def test_resid_pearson_wrapping_not_inherited():
+    # The wrappers of other results classes derive from
+    # RegressionResultsWrapper. Their resid_pearson is wrapped only where they
+    # ask for it (GLM and binary models), not for count or multinomial models.
+    from statsmodels.discrete.discrete_model import (
+        BinaryResultsWrapper,
+        MultinomialResultsWrapper,
+        PoissonResultsWrapper,
+    )
+    from statsmodels.gam.generalized_additive_model import GLMGamResultsWrapper
+    from statsmodels.genmod.generalized_linear_model import GLMResultsWrapper
+    from statsmodels.regression.linear_model import RegressionResultsWrapper
+
+    assert RegressionResultsWrapper._wrap_attrs["resid_pearson"] == "rows"
+    for wrapper in (BinaryResultsWrapper, GLMResultsWrapper, GLMGamResultsWrapper):
+        assert wrapper._wrap_attrs["resid_pearson"] == "rows"
+    for wrapper in (MultinomialResultsWrapper, PoissonResultsWrapper):
+        assert "resid_pearson" not in wrapper._wrap_attrs
+        # the other new names are inherited; these results do not have them
+        assert wrapper._wrap_attrs["cov_HC0"] == "cov"
 
 
 @pytest.mark.parametrize("model_name", ["wls", "gls_1d", "gls_2d"])
@@ -2019,6 +2425,45 @@ def test_burg_errors():
         burg(rs.randn(100), "apple")
 
 
+@pytest.mark.parametrize(
+    "order, expected",
+    [(2.5, 2), (np.float64(3.7), 3), ("2", 2), (True, 1), (np.True_, 1)],
+)
+def test_burg_order_not_integer_warns(order, expected):
+    # int() truncated these silently; they warn now and raise in 0.17.0
+    y = np.random.default_rng(31415).standard_normal(200)
+    with pytest.warns(FutureWarning, match="TypeError in statsmodels 0.17.0"):
+        ar, sigma2 = burg(y, order)
+    assert len(ar) == expected
+    # the same estimates as the truncated integer order
+    ar_int, sigma2_int = burg(y, expected)
+    assert_allclose(ar, ar_int, rtol=1e-12)
+    assert_allclose(sigma2, sigma2_int, rtol=1e-12)
+
+
+@pytest.mark.parametrize("order", [2.0, np.int64(2), np.float32(2.0)])
+def test_burg_order_integer_like(order):
+    y = np.random.default_rng(27182).standard_normal(200)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ar, _ = burg(y, order)
+    assert_allclose(ar, burg(y, 2)[0], rtol=1e-12)
+
+
+@pytest.mark.parametrize("order", ["apple", "2.5"])
+def test_burg_order_bad_str(order):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="order must be an integer"):
+            burg(np.arange(10.0), order)
+
+
+@pytest.mark.parametrize("order", [[2], None])
+def test_burg_order_type_error(order):
+    with pytest.raises(TypeError, match="order"):
+        burg(np.arange(10.0), order)
+
+
 @pytest.mark.skipif(not has_cvxopt, reason="sqrt_lasso requires cvxopt")
 def test_sqrt_lasso():
 
@@ -2111,6 +2556,91 @@ def test_sqrt_lasso_optimality(refit):
         assert np.all(np.abs(g[~active]) < 1)
 
 
+def _sqrt_lasso_data(seed):
+    rng = np.random.default_rng(seed)
+    nobs, k_vars = 100, 6
+    exog = rng.standard_normal((nobs, k_vars))
+    beta = np.array([2.0, -1.5, 1.0, 0.0, 0.0, 0.0])
+    endog = exog @ beta + 0.5 * rng.standard_normal(nobs)
+    return endog, exog, beta
+
+
+@pytest.mark.parametrize("model", ["wls", "gls_1d", "gls_2d"])
+def test_sqrt_lasso_weights_scale_invariant(model):
+    # The weighted square root lasso minimizes
+    # sqrt(sum(w r**2) / sum(w)) + alpha / n * |b|_1, so constant weights
+    # give the OLS fit whatever their value. alpha was scaled by mean(w), as
+    # for the elastic net, so a weight of 4 changed the fit.
+    pytest.importorskip("cvxopt")
+    endog, exog, _ = _sqrt_lasso_data(20261210)
+    nobs = endog.shape[0]
+    alpha = 20.0
+    res_ols = OLS(endog, exog).fit_regularized(method="sqrt_lasso", alpha=alpha)
+    if model == "wls":
+        mod = WLS(endog, exog, weights=4.0)
+    elif model == "gls_1d":
+        mod = GLS(endog, exog, sigma=np.full(nobs, 0.25))
+    else:
+        mod = GLS(endog, exog, sigma=0.25 * np.eye(nobs))
+    res = mod.fit_regularized(method="sqrt_lasso", alpha=alpha)
+    # The fits agree to the accuracy of the conic solver (about 2e-5 relative
+    # on Linux), the old scaling of alpha changed them by about 10%. atol for
+    # the coefficients that are zero up to the solver's tolerance
+    assert_allclose(res.params, res_ols.params, rtol=1e-3, atol=1e-5)
+
+
+def test_sqrt_lasso_wls_optimality():
+    # At the minimum of sqrt(sum(w r**2) / sum(w)) + alpha / n * |b|_1,
+    # g = n X'Wr / (alpha sqrt(sum(w)) ||W^(1/2) r||) is sign(b_j) for the
+    # nonzero coefficients and at most one in absolute value otherwise
+    pytest.importorskip("cvxopt")
+    endog, exog, beta = _sqrt_lasso_data(20261211)
+    nobs = endog.shape[0]
+    rng = np.random.default_rng(20261212)
+    weights = rng.uniform(0.5, 4.0, nobs)
+    alpha = 15.0
+    res = WLS(endog, exog, weights=weights).fit_regularized(
+        method="sqrt_lasso", alpha=alpha
+    )
+    params = np.asarray(res.params)
+    active = np.abs(params) > 1e-6
+    assert_equal(active, beta != 0)
+    resid = endog - exog @ params
+    g = nobs * exog.T @ (weights * resid)
+    g /= alpha * np.sqrt(weights.sum()) * np.sqrt(weights @ resid**2)
+    # atol: g is computed from parameters with the solver's tolerance (off by
+    # about 2e-4 on Linux); with the old scaling of alpha g was about 1.5
+    assert_allclose(g[active], np.sign(params[active]), atol=1e-3)
+    assert np.all(np.abs(g[~active]) < 1)
+
+
+def test_sqrt_lasso_vector_alpha():
+    # With a penalty weight alpha_j for each coefficient, the minimum of
+    # ||r|| / sqrt(n) + sum_j alpha_j |b_j| / n has
+    # h = sqrt(n) X'r / ||r|| equal to alpha_j sign(b_j) for the nonzero
+    # coefficients and at most alpha_j in absolute value for the others. A
+    # coefficient with alpha_j = 0 is not penalized. A vector alpha raised.
+    pytest.importorskip("cvxopt")
+    endog, exog, beta = _sqrt_lasso_data(20261213)
+    nobs = endog.shape[0]
+    alpha = np.array([0.0, 20.0, 20.0, 20.0, 20.0, 1000.0])
+    res = OLS(endog, exog).fit_regularized(method="sqrt_lasso", alpha=alpha)
+    params = np.asarray(res.params)
+    active = np.abs(params) > 1e-6
+    assert_equal(active, beta != 0)
+    resid = endog - exog @ params
+    h = np.sqrt(nobs) * exog.T @ resid / np.linalg.norm(resid)
+    # atol: h is computed from parameters with the solver's tolerance
+    assert_allclose(h[active], alpha[active] * np.sign(params[active]), atol=1e-3)
+    assert np.all(np.abs(h[~active]) < alpha[~active])
+    # a scalar alpha is the vector with equal elements
+    res_scalar = OLS(endog, exog).fit_regularized(method="sqrt_lasso", alpha=20.0)
+    res_vector = OLS(endog, exog).fit_regularized(
+        method="sqrt_lasso", alpha=np.full(6, 20.0)
+    )
+    assert_allclose(res_vector.params, res_scalar.params, rtol=1e-8, atol=1e-10)
+
+
 @pytest.mark.skipif(has_cvxopt, reason="checks the error raised without cvxopt")
 def test_sqrt_lasso_requires_cvxopt():
     rng = np.random.default_rng(20261129)
@@ -2141,12 +2671,9 @@ def test_ols_constant():
 
 
 @pytest.mark.parametrize("missing", ["none", "drop"])
-def test_ols_weights_ignored(missing):
-    # OLS warns that weights are ignored. They were stored in the model and
-    # used in centered_tss, so rsquared and the F statistic were those of a
-    # weighted total sum of squares, and a nan weight dropped its row.
-    from statsmodels.tools.sm_exceptions import ValueWarning
-
+def test_ols_weights_raises(missing):
+    # OLS warned since 0.13.0 that weights are ignored and that an exception
+    # would be raised; WLS is the model for weighted least squares
     rng = np.random.default_rng(20261128)
     nobs = 30
     exog = add_constant(rng.standard_normal((nobs, 2)))
@@ -2154,23 +2681,18 @@ def test_ols_weights_ignored(missing):
     weights = rng.uniform(0.2, 5.0, nobs)
     if missing == "drop":
         weights[3] = np.nan
-    with pytest.warns(ValueWarning, match="Weights are not supported in OLS"):
-        model = OLS(endog, exog, weights=weights, missing=missing)
-    res = model.fit()
-    assert_allclose(model.weights, np.ones(nobs))
-    assert res.nobs == nobs
+    with pytest.raises(ValueError, match="Weights are not supported in OLS"):
+        OLS(endog, exog, weights=weights, missing=missing)
+    data = pd.DataFrame({"y": endog, "x": exog[:, 1]})
+    with pytest.raises(ValueError, match="Weights are not supported in OLS"):
+        OLS.from_formula("y ~ x", data, weights=weights, missing=missing)
 
-    resid = endog - exog @ np.linalg.lstsq(exog, endog, rcond=None)[0]
-    ssr = resid @ resid
-    tss = np.sum((endog - endog.mean()) ** 2)
-    df_model, df_resid = 2, nobs - 3
-    assert_allclose(res.centered_tss, tss, rtol=1e-12)
-    assert_allclose(res.ess, tss - ssr, rtol=1e-10)
-    assert_allclose(res.rsquared, 1 - ssr / tss, rtol=1e-10)
-    assert_allclose(res.rsquared_adj, 1 - ssr / df_resid / (tss / (nobs - 1)),
-                    rtol=1e-10)
-    assert_allclose(res.fvalue, (tss - ssr) / df_model / (ssr / df_resid),
-                    rtol=1e-10)
+    # without weights, OLS has unit weights that are not an init keyword
+    model = OLS(endog, exog, missing=missing)
+    assert_allclose(model.weights, np.ones(nobs))
+    assert "weights" not in model._get_init_kwds()
+    res_wls = WLS(endog, exog, weights=np.ones(nobs)).fit()
+    assert_allclose(model.fit().params, res_wls.params, rtol=1e-12)
 
 
 def test_summary_no_constant():
@@ -2189,6 +2711,28 @@ def test_condition_number():
     res = OLS(y, x).fit()
     assert_allclose(res.condition_number, np.sqrt(np.linalg.cond(x.T @ x)))
     assert_allclose(res.condition_number, np.linalg.cond(x))
+
+
+@pytest.mark.parametrize("method", ["pinv", "qr"])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_eigenvals_fewer_obs_than_params(method, weighted):
+    # X'X of an n x k design with n < k has k - n zero eigenvalues; the thin
+    # SVD only gave the n nonzero ones, so condition_number was finite
+    rng = np.random.default_rng(20261203)
+    nobs, k = 6, 9
+    x = rng.standard_normal((nobs, k))
+    y = rng.standard_normal(nobs)
+    w = rng.uniform(0.5, 2.0, nobs) if weighted else np.ones(nobs)
+    with pytest.warns(SingularMatrixWarning):
+        res = WLS(y, x, weights=w).fit(method=method)
+    wx = np.sqrt(w)[:, None] * x
+    expected = np.sort(np.linalg.eigvalsh(wx.T @ wx))[::-1]
+    assert res.eigenvals.shape == (k,)
+    assert_allclose(res.eigenvals[:nobs], expected[:nobs], rtol=1e-10)
+    # the remaining ones are exactly zero; eigvalsh gives rounding noise
+    assert_equal(res.eigenvals[nobs:], np.zeros(k - nobs))
+    assert_allclose(expected[nobs:], 0, atol=1e-12 * expected[0])
+    assert res.condition_number == np.inf
 
 
 def test_condition_number_nonpositive_eigval():
@@ -2252,6 +2796,7 @@ _SUMMARY_NOTES = {
     "no_constant": ["R² is computed without centering"],
     "rank_deficient": [
         "The input rank is higher than the number of observations.",
+        "The smallest eigenvalue is",
     ],
     "collinear": ["The smallest eigenvalue is"],
     "ill_conditioned": ["The condition number is large"],
@@ -2296,6 +2841,20 @@ def test_summary_title():
     smry = res.summary(title="My Title")
     assert smry.tables[0].title == "My Title"
     assert res.summary().tables[0].title == "OLS Regression Results"
+
+
+@pytest.mark.parametrize("case", ["no_constant", "collinear", "ill_conditioned"])
+def test_summary2_notes_no_space_runs(case):
+    # backslash continuations left runs of 16 spaces inside the notes
+    res = _summary_notes_case(case)
+    notes = res.summary2().extra_txt
+    assert notes[0] == "Notes:"
+    assert len(notes) == 3
+    for line in notes:
+        assert "  " not in line
+    # the same notes as summary, which wraps them over two lines
+    text = " ".join(res.summary().extra_txt.split())
+    assert " ".join(notes) == text
 
 
 @pytest.mark.parametrize("use_const", [True, False])
@@ -2440,6 +2999,35 @@ def test_fit_attributes_reset_on_initialize(method):
     assert_allclose(res.bse, expected.bse)
 
 
+@pytest.mark.parametrize("model_class", [OLS, WLS, GLS, GLSAR])
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_multicolumn_endog_future_warning(model_class, use_pandas):
+    rng = np.random.default_rng(20261209)
+    exog = add_constant(rng.standard_normal(25))
+    endog = exog @ np.array([[1.0, -1.0], [0.5, 2.0]]) + rng.standard_normal(
+        (25, 2)
+    )
+    if use_pandas:
+        endog = pd.DataFrame(endog, columns=["y1", "y2"])
+    msg = "endog with more than one column is deprecated"
+    with pytest.warns(FutureWarning, match=msg) as record:
+        model = model_class(endog, exog)
+    # the warning points to the caller
+    assert record[0].filename == __file__
+    if model_class is not GLSAR:
+        # the parameters are those of one regression per column
+        params = np.asarray(model.fit().params)
+        for j in range(2):
+            expected = np.linalg.lstsq(exog, np.asarray(endog)[:, j], rcond=None)[0]
+            assert_allclose(params[:, j], expected, rtol=1e-10)
+
+    # a single column is a 1-d endog, without a warning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        model = model_class(np.asarray(endog)[:, :1], exog)
+    assert model.endog.shape == (25,)
+
+
 def test_ols_offset_and_score_cache():
     # GH#9880
     data = longley.load()
@@ -2456,6 +3044,100 @@ def test_ols_offset_and_score_cache():
     assert mod._wexog_xprod is not None
     mod.initialize()
     assert mod._wexog_xprod is None
+
+
+@pytest.mark.parametrize("scalar_offset", [False, True])
+def test_ols_offset_fit_predict(scalar_offset):
+    # The model with an offset is endog = offset + exog @ params + error, as
+    # in GLM: every result equals that of the regression of endog - offset,
+    # with the offset added to the fitted values and in-sample predictions
+    rng = np.random.default_rng(5)
+    nobs = 40
+    exog = add_constant(rng.standard_normal(nobs))
+    offset = 1.5 if scalar_offset else rng.standard_normal(nobs)
+    endog = exog @ [0.7, 0.3] + offset + rng.standard_normal(nobs)
+    model = OLS(endog, exog, offset=offset)
+    res = model.fit()
+    res_ref = OLS(endog - offset, exog).fit()
+    offset_vec = np.broadcast_to(offset, (nobs,))
+    glm_params = np.linalg.lstsq(exog, endog - offset_vec, rcond=None)[0]
+
+    assert_allclose(res.params, glm_params, rtol=1e-12)
+    assert_allclose(res.bse, res_ref.bse, rtol=1e-12)
+    assert_allclose(res.resid, endog - offset_vec - exog @ glm_params, rtol=1e-12)
+    assert_allclose(res.fittedvalues, exog @ glm_params + offset_vec, rtol=1e-12)
+    assert_allclose(res.resid + res.fittedvalues, endog, rtol=1e-12)
+    assert_allclose(res.ssr, res_ref.ssr, rtol=1e-12)
+    for name in ("centered_tss", "uncentered_tss", "ess", "rsquared", "fvalue"):
+        assert_allclose(getattr(res, name), getattr(res_ref, name), rtol=1e-12)
+    # llf from loglike, score and Hessian agree with the fit
+    assert_allclose(res.llf, res_ref.llf, rtol=1e-12)
+    assert_allclose(model.loglike(res.params), res.llf, rtol=1e-12)
+    assert_allclose(model.score(res.params), np.zeros(2), atol=1e-8)
+    assert_allclose(
+        model.hessian(res.params), res_ref.model.hessian(res.params), rtol=1e-12
+    )
+
+    # predict adds the offset of the model only without exog
+    assert_allclose(model.predict(res.params), res.fittedvalues, rtol=1e-12)
+    assert_allclose(res.predict(), res.fittedvalues, rtol=1e-12)
+    exog_new = exog[:3] + 1
+    assert_allclose(model.predict(res.params, exog_new), exog_new @ glm_params,
+                    rtol=1e-12)
+    offset_new = np.array([1.0, -1.0, 2.0])
+    assert_allclose(model.predict(res.params, exog_new, offset=offset_new),
+                    exog_new @ glm_params + offset_new, rtol=1e-12)
+    pred = res.get_prediction()
+    assert_allclose(pred.predicted_mean, res.fittedvalues, rtol=1e-12)
+    assert_allclose(pred.se_obs, res_ref.get_prediction().se_obs, rtol=1e-12)
+    pred = res.get_prediction(exog_new, pred_kwds={"offset": offset_new})
+    assert_allclose(pred.predicted_mean, exog_new @ glm_params + offset_new,
+                    rtol=1e-12)
+
+    # ridge, scalar and vector penalty, and the elastic net
+    for alpha in (0.1, np.array([0.0, 0.2])):
+        res_ridge = model.fit_regularized(alpha=alpha, L1_wt=0)
+        ref_ridge = OLS(endog - offset, exog).fit_regularized(alpha=alpha, L1_wt=0)
+        assert_allclose(res_ridge.params, ref_ridge.params, rtol=1e-12)
+    # with alpha = 0 the elastic net is the least squares fit
+    res_enet = model.fit_regularized(alpha=0.0, L1_wt=0.5)
+    assert_allclose(res_enet.params, glm_params, rtol=1e-6)
+
+
+def test_ols_offset_missing_and_shape():
+    rng = np.random.default_rng(6)
+    nobs = 20
+    exog = add_constant(rng.standard_normal(nobs))
+    offset = rng.standard_normal(nobs)
+    endog = exog @ [0.7, 0.3] + offset + rng.standard_normal(nobs)
+    endog[4] = np.nan
+    res = OLS(endog, exog, offset=offset, missing="drop").fit()
+    keep = ~np.isnan(endog)
+    res_ref = OLS(endog[keep] - offset[keep], exog[keep]).fit()
+    assert_allclose(res.params, res_ref.params, rtol=1e-12)
+    assert_allclose(res.fittedvalues, res_ref.fittedvalues + offset[keep],
+                    rtol=1e-12)
+    with pytest.raises(ValueError, match="offset must be a scalar or 1-d"):
+        OLS(endog[keep], exog[keep], offset=np.ones((keep.sum(), 2)))
+
+
+@pytest.mark.parametrize("refit", [False, True])
+def test_ols_offset_sqrt_lasso(refit):
+    # the square root lasso is fit on endog - offset
+    pytest.importorskip("cvxopt")
+    rng = np.random.default_rng(7)
+    nobs = 60
+    exog = rng.standard_normal((nobs, 4))
+    offset = 2.0 + rng.standard_normal(nobs)
+    endog = exog @ [1.0, -1.0, 0.0, 0.0] + offset + 0.3 * rng.standard_normal(nobs)
+    res = OLS(endog, exog, offset=offset).fit_regularized(
+        method="sqrt_lasso", alpha=10.0, refit=refit
+    )
+    res_ref = OLS(endog - offset, exog).fit_regularized(
+        method="sqrt_lasso", alpha=10.0, refit=refit
+    )
+    assert_allclose(res.params, res_ref.params, rtol=1e-8, atol=1e-10)
+    assert np.all(np.asarray(res.params)[:2] != 0)
 
 
 def test_ols_subclass_extra_kwargs():
@@ -3032,6 +3714,24 @@ def test_glsar_rho_2d_raises():
     with pytest.raises(ValueError, match="AR parameters must be a scalar or"):
         GLSAR(np.arange(10.0), exog, rho=np.full((2, 2), 0.1))
 
+
+@pytest.mark.parametrize("rho", [-1, np.int64(-3)])
+def test_glsar_negative_order_raises(rho):
+    # a negative order raised NumPy's "negative dimensions" error
+    exog = np.column_stack([np.ones(10), np.arange(10.0)])
+    with pytest.raises(ValueError, match="rho must be a non-negative AR order"):
+        GLSAR(np.arange(10.0), exog, rho=rho)
+
+
+def test_glsar_order_zero_is_gls():
+    # order 0 has no AR coefficients: nothing is whitened, as OLS
+    rng = np.random.default_rng(20261203)
+    exog = add_constant(rng.standard_normal(20))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(20)
+    res = GLSAR(endog, exog, rho=0).fit()
+    expected = np.linalg.lstsq(exog, endog, rcond=None)[0]
+    assert_allclose(res.params, expected, rtol=1e-12)
+
 def test_conf_int_el_matches_own_critical_value_and_shrinks():
     # OLSResults.conf_int_el had no test coverage in the standard (non-slow)
     # suite: the only existing calls, in emplike/tests/test_regression.py,
@@ -3116,6 +3816,29 @@ def test_yule_walker_equations(demean, method):
     assert_allclose(res_col.sigma, sigma, rtol=1e-10)
     with pytest.raises(ValueError, match="expecting a vector"):
         yule_walker(np.column_stack([x, x]), order=2, result_object=True)
+
+
+@pytest.mark.parametrize("method", ["adjusted", "mle"])
+def test_yule_walker_df(method):
+    # df replaces nobs in the divisors of the autocovariances
+    rng = np.random.default_rng(1730)
+    x = rng.standard_normal(60)
+    xc = x - x.mean()
+    df = 50
+    adj = 1 if method == "adjusted" else 0
+    r0 = xc @ xc / df
+    r1 = xc[:-1] @ xc[1:] / (df - adj)
+    res = yule_walker(x, order=1, method=method, df=df, result_object=True)
+    assert_allclose(res.rho, [r1 / r0], rtol=1e-10)
+    assert_allclose(res.sigma, np.sqrt(r0 - r1**2 / r0), rtol=1e-10)
+
+
+@pytest.mark.parametrize("df", [0, -5, np.nan])
+def test_yule_walker_df_not_positive_raises(df):
+    # df=0 was treated as None (nobs)
+    x = np.random.default_rng(1731).standard_normal(30)
+    with pytest.raises(ValueError, match="df must be positive"):
+        yule_walker(x, order=1, df=df, result_object=True)
 
 
 @pytest.mark.skipif(
@@ -3230,8 +3953,17 @@ def test_nonfinite_sigma_raises(bad_value, use_pandas):
         GLS(endog, exog, sigma=bad_value)
 
 
-@pytest.mark.parametrize("bad_value", [np.nan, np.inf, -np.inf])
-@pytest.mark.parametrize("missing", ["none", "drop"])
+@pytest.mark.parametrize(
+    "bad_value, missing",
+    [
+        (np.nan, "none"),
+        (np.inf, "none"),
+        (-np.inf, "none"),
+        # with missing="drop" a nan variance drops the observation
+        (np.inf, "drop"),
+        (-np.inf, "drop"),
+    ],
+)
 @pytest.mark.parametrize("use_pandas", [True, False])
 def test_nonfinite_sigma_2d_raises(bad_value, missing, use_pandas):
     # A 2-d sigma raised the ValueError of the Cholesky factorization

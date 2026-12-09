@@ -1,0 +1,5 @@
+- The named tuples ``CovIterResult``, ``CovStartingResult`` and
+  ``NaiveLedoitWolfResult`` in ``statsmodels.robust.covariance``, which no
+  public function returns, are deprecated as public names. Accessing them
+  gives a ``FutureWarning``, and they will be removed after statsmodels
+  0.18 is released. :pr:`11625`

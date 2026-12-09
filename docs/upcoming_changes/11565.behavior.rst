@@ -1,0 +1,5 @@
+- ``MixedLM.fit(fe_pen=...)`` and ``fit_regularized(method=<Penalty>)``
+  penalize the fixed effects with the variances held fixed; zeros in
+  ``free.fe_params`` hold those fixed effects at their starting values;
+  and ``loglike``, ``score`` and ``hessian`` no longer use the settings of
+  the last fit. The results of such fits change. :pr:`11565`

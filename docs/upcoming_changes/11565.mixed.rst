@@ -1,0 +1,3 @@
+- The results of ``MixedLM.fit_regularized`` support ``aic``, ``bic`` and
+  ``profile_re`` (aic and bic count the nonzero fixed effects), and MixedLM
+  without fixed effects works with older NumPy. :pr:`11565`

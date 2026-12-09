@@ -1,0 +1,6 @@
+- ``fit(method="pinv")`` of ``MultivariateLS`` and ``_MultivariateOLS``
+  raised ``Covariance of x singular!`` for designs of full rank with large
+  values in a column of ``exog``, for example an interaction of two test
+  scores. It now accepts the same designs as the default ``method="svd"``
+  and still rejects designs without full rank. Estimates do not change.
+  :pr:`11594`

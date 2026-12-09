@@ -76,7 +76,9 @@ class TestChem:
         assert_almost_equal(scale.iqr(self.chem), 0.68570, DECIMAL)
 
     def test_qn(self):
-        assert_almost_equal(scale.qn_scale(self.chem), 0.73231, DECIMAL)
+        # robustbase Qn(chem, constant = 1 / (sqrt(2) * qnorm(5/8)),
+        #               finite.corr = FALSE), R 4.6.2
+        assert_allclose(scale.qn_scale(self.chem), 0.73231767377507417, rtol=1e-13)
 
     def test_huber_scale(self):
         assert_almost_equal(scale.huber(self.chem)[0], 3.20549, DECIMAL)
@@ -366,8 +368,40 @@ class TestQn:
         empty = np.empty((100, 100, 0, 0))
         assert_equal(scale.qn_scale(empty, axis=-1), np.empty((100, 100, 0)))
         empty = np.empty(shape=())
-        with pytest.raises(ValueError):
-            scale.iqr(empty)
+        with pytest.raises(ValueError, match="at least one dimension"):
+            scale.qn_scale(empty)
+
+    @pytest.mark.parametrize(
+        "x, expected",
+        [
+            # robustbase 0.99-7, R 4.6.2:
+            # Qn(x, constant = 1 / (sqrt(2) * qnorm(5/8)), finite.corr = FALSE)
+            # For this sample robustbase returns c * float32(2.2), which differs
+            # by 2e-8 (relative) from c * 2.2, the exact k-th distance times c.
+            (
+                [3.1, -0.4, 2.2, 7.9, 0.0, 1.5, -2.3, 4.4, 4.4, 0.8, 12.0],
+                4.8821179309842213,
+            ),
+            ([3.1, -0.4, 2.2, 7.9, 0.0, 1.5, -2.3, 4.4, 4.4, 0.8], 4.8821178251671675),
+            ([5.0, 1.0, 2.5], 3.3287166989776136),
+            ([1, 1, 1, 2, 2, 5, 5, 5, 5, 9], 2.2191444659850759),
+        ],
+    )
+    def test_qn_direct_and_robustbase(self, x, expected):
+        x = np.asarray(x, dtype=float)
+        # the k-th order statistic of the n (n - 1) / 2 distances, with
+        # h = n // 2 + 1 and k = h (h - 1) / 2, computed from all pairs
+        n = x.shape[0]
+        dist = np.sort(np.abs(x[:, None] - x[None, :])[np.triu_indices(n, 1)])
+        h = n // 2 + 1
+        k = h * (h - 1) // 2
+        c = 1 / (np.sqrt(2) * stats.norm.ppf(5 / 8))
+        res = scale.qn_scale(x)
+        assert isinstance(res, float)
+        assert_allclose(res, c * dist[k - 1], rtol=1e-14)
+        assert_allclose(res, expected, rtol=1e-7)
+        # c is a multiplicative normalization constant
+        assert_allclose(scale.qn_scale(x, c=1.0), dist[k - 1], rtol=1e-14)
 
     def test_qn_too_few_observations(self):
         # Qn needs at least 2 observations, empty input is nan, see above
@@ -450,6 +484,20 @@ class TestQnAxes:
     def test_axisneg1(self):
         m = scale.qn_scale(self.X, axis=-1)
         assert_equal(m.shape, (40, 10))
+
+    @pytest.mark.parametrize("axis", [0, 1, 2, -1])
+    def test_axis_values(self, axis):
+        # each slice along axis against the order statistic of its distances
+        x = self.X[:12, :5, :7]
+        res = scale.qn_scale(x, axis=axis)
+        xm = np.moveaxis(x, axis, -1)
+        n = xm.shape[-1]
+        h = n // 2 + 1
+        k = h * (h - 1) // 2
+        iu = np.triu_indices(n, 1)
+        dist = np.abs(xm[..., :, None] - xm[..., None, :])[..., iu[0], iu[1]]
+        expected = np.sort(dist, axis=-1)[..., k - 1]
+        assert_allclose(res, scale.ONE_OVER_SQRT2_GAUSSIAN_5_8 * expected, rtol=1e-14)
 
 
 class TestHuber:
@@ -553,6 +601,20 @@ def test_tau_scale1():
     res2 = [4.09988889476747, 2.94291554004125]
     res1 = scale_tau(x, ddof=0)
     assert_allclose(res1, res2, rtol=1e-13)
+
+
+@pytest.mark.parametrize("data", ["list", "array", "series"])
+def test_tau_scale_ddof(data):
+    x = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 1000.0]
+    x = {"list": x, "array": np.array(x), "series": pd.Series(x)}[data]
+    # from R robustbase 0.99-7, R 4.6.2
+    # > scaleTau2(x, mu.too = TRUE, consistency = "finiteSample")
+    res2 = [4.0998888947674725, 3.3981861584902999]
+    res1 = scale_tau(x, ddof=2)
+    assert_allclose(res1, res2, rtol=1e-13)
+    # the variance is divided by nobs - ddof
+    res0 = scale_tau(x, ddof=0)
+    assert_allclose(res1[1], res0[1] * np.sqrt(8 / 6), rtol=1e-13)
 
 
 def test_tau_scale2():
@@ -667,6 +729,31 @@ class TestMScale:
         assert_allclose(scale0, scale1, rtol=1e-6)
 
 
+def test_hubers_scale_deprecated():
+    match = "robust.scale.hubers_scale is not used by statsmodels"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        from statsmodels.robust.scale import hubers_scale
+    # the warning points at the caller
+    assert rec[0].filename == __file__
+    match = "robust.hubers_scale is not used by statsmodels"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        hubers_scale_robust = sm.robust.hubers_scale
+    assert rec[0].filename == __file__
+    assert hubers_scale_robust is hubers_scale
+    assert "hubers_scale" not in sm.robust.__all__
+    # a HuberScale with the default constants, which equals the M-scale of
+    # the TrimmedMean norm, as in TestMScale.test_huber_equivalence
+    assert isinstance(hubers_scale, scale.HuberScale)
+    x = 1.5 * np.random.default_rng(3469).standard_normal(50)
+    s_tm = scale.MScale(rnorms.TrimmedMean(c=2.5), 0.4887799917273257)(x)
+    assert_allclose(hubers_scale(50, 50, x), s_tm, rtol=1e-6)
+    # other names still raise
+    with pytest.raises(AttributeError, match="has no attribute 'not_a_name'"):
+        sm.robust.not_a_name  # noqa: B018
+    with pytest.raises(ImportError, match="cannot import name 'not_a_name'"):
+        from statsmodels.robust.scale import not_a_name  # noqa: F401
+
+
 def test_scale_trimmed_approx():
     scale_trimmed = scale.scale_trimmed  # shorthand
     nobs = 500
@@ -723,6 +810,34 @@ def test_scale_trimmed_nothing_trimmed(center, axis):
     expected = np.sqrt(((data - centers) ** 2).sum(0) / nobs / c_inv)
     assert_allclose(res.scale, expected.squeeze(), rtol=1e-8)
     assert_allclose(res.scale_correction, 1 / c_inv, rtol=1e-8)
+
+
+@pytest.mark.parametrize("center", ["median", "mean", "tmean", 0.5])
+def test_scale_trimmed_raw(center):
+    # distr="raw" does not normalize: root of the sum of squared deviations
+    # of the 2 * 3 middle observations of each column of 10, divided by 10
+    x = np.random.default_rng(73102).standard_normal((10, 2)) * [1.0, 3.0]
+    x[0] = [25.0, -40.0]
+    res = scale.scale_trimmed(x, 0.2, center=center, distr="raw")
+    xs = np.sort(x, axis=0)
+    trimmed = xs[2:8]
+    centers = {
+        "median": np.median(x, 0),
+        "mean": x.mean(0),
+        "tmean": trimmed.mean(0),
+    }.get(center, center)
+    expected = np.sqrt(((trimmed - centers) ** 2).sum(0) / 10)
+    assert_allclose(res.scale, expected, rtol=1e-13)
+    # an estimated center keeps the reduced axis, a user center is returned
+    # as given
+    if isinstance(center, str):
+        assert_equal(res.center.shape, (1, 2))
+    assert_allclose(np.squeeze(res.center), centers, rtol=1e-13)
+    assert res.trim_idx == 2
+    assert res.nobs == 10
+    assert res.distr == "raw"
+    assert_allclose(res.scale_correction, 1.0, rtol=1e-15)
+    assert res.center_type == (center if isinstance(center, str) else "user")
 
 
 def test_scale_trimmed_distarge():

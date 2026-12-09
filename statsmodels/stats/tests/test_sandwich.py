@@ -163,6 +163,53 @@ def test_cov_hc2_hc3_wls_match_r(cov_func, se_r):
     assert_allclose(sw.se_cov(cov_func(res)), se_r, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    ("cov_func", "se_r"),
+    [
+        (
+            sw.cov_hc0,
+            [0.24887829530519212, 0.33594182725464955,
+             0.23007947782924912, 0.20965528747222939],
+        ),
+        (
+            sw.cov_hc1,
+            [0.25761351008692351, 0.34773282739645839,
+             0.23815488534215637, 0.21701383982790906],
+        ),
+    ],
+)
+def test_cov_hc0_hc1_wls_match_r(cov_func, se_r):
+    # R 4.5.2, with the data of _heteroscedastic_data written to a csv file
+    # with 17 digits, and the sandwich of sandwich::vcovHC written out:
+    #   m <- lm(y ~ x1 + x2 + x3, data = d, weights = w)
+    #   X <- model.matrix(m); n <- nrow(X); k <- ncol(X)
+    #   bread <- solve(crossprod(X, d$w * X))
+    #   V0 <- bread %*% crossprod(X * (d$w * resid(m))) %*% bread
+    #   sqrt(diag(V0)); sqrt(diag(V0 * n / (n - k)))
+    # cov_hc0 and cov_hc1 used the unweighted residuals for WLS results
+    endog, exog, weights = _heteroscedastic_data()
+    res = WLS(endog, exog, weights=weights).fit()
+    assert_allclose(sw.se_cov(cov_func(res)), se_r, rtol=1e-12)
+
+
+@pytest.mark.parametrize("cov_name", ["cov_hc0", "cov_hc1"])
+def test_cov_hc0_hc1_gls_glsar_match_results(cov_name):
+    endog, exog, _ = _heteroscedastic_data()
+    nobs = len(endog)
+    sigma = 0.5 ** np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+    res_name = cov_name.replace("cov_hc", "cov_HC")
+    res = GLS(endog, exog, sigma=sigma).fit()
+    assert_allclose(
+        getattr(sw, cov_name)(res), getattr(res, res_name), rtol=1e-12
+    )
+    # whitening drops the first observation, so the whitened design has one
+    # row fewer than the unweighted residuals, and the function raised
+    res = GLSAR(endog, exog, rho=1).iterative_fit(2)
+    assert_allclose(
+        getattr(sw, cov_name)(res), getattr(res, res_name), rtol=1e-12
+    )
+
+
 @pytest.mark.parametrize("cov_name", ["cov_hc2", "cov_hc3"])
 def test_cov_hc2_hc3_gls_match_whitened_ols(cov_name):
     # GLS with a full sigma is OLS on the whitened data, and the HC
