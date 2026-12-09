@@ -1,0 +1,7 @@
+- ``weights_mvt`` in ``statsmodels.robust.covariance``, which nothing in
+  statsmodels uses, is deprecated. Calling it gives a ``FutureWarning``,
+  and it will be removed after statsmodels 0.18 is released. :pr:`11582`
+- The ``rescale`` argument of ``weights_quantile`` in
+  ``statsmodels.robust.covariance``, which has never been supported, is
+  deprecated. Passing any value gives a ``FutureWarning``, and the argument
+  will be removed after statsmodels 0.18 is released. :pr:`11582`

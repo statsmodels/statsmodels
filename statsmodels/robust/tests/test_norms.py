@@ -3,10 +3,12 @@ import re
 
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 from scipy import optimize
 
 from statsmodels.robust import norms
+from statsmodels.robust.resistant_linear_model import RLMDetSMM
 from statsmodels.tools.numdiff import (  # _approx_fprime_cs_scalar,  # not yet
     _approx_fprime_scalar,
 )
@@ -79,6 +81,23 @@ def test_norm(case, dtype):
         assert_allclose(resm, getattr(res, meth))
 
 
+@pytest.mark.parametrize("method", ["rho", "psi", "weights", "psi_deriv"])
+@pytest.mark.parametrize("case", norms_other)
+def test_norm_array_like_input(case, method):
+    # Every method accepts array_like input and returns an ndarray. rho of
+    # TukeyBiweight and TukeyQuartic and psi_deriv of AndrewWave,
+    # TukeyBiweight and TukeyQuartic raised for a list, and these and
+    # psi_deriv of HuberT and RamsayE returned a Series for a Series.
+    ncls, args = case
+    norm = ncls(*args)
+    x = np.array([-9.0, -2.5, -0.5, 0.0, 0.5, 2.5, 9.0])
+    expected = getattr(norm, method)(x)
+    for z in [x.tolist(), tuple(x), pd.Series(x, index=list("abcdefg"))]:
+        actual = getattr(norm, method)(z)
+        assert type(actual) is np.ndarray
+        assert_allclose(actual, expected, rtol=1e-15)
+
+
 @pytest.mark.parametrize("case", norms_other)
 def test_norms_consistent(case):
     # test that norm methods are consistent with each other
@@ -137,6 +156,7 @@ norms_kinks = [
     ("TukeyQuartic", norms.TukeyQuartic(), [3.61752]),
     ("TukeyQuartic-3-k6", norms.TukeyQuartic(c=3.0, k=6), [3.0]),
     ("StudentT", norms.StudentT(c=2.3849), []),
+    ("StudentT", norms.StudentT(), []),
     ("StudentT-1.5-df1", norms.StudentT(c=1.5, df=1), []),
     ("MQuantile-0.25-HuberT", norms.MQuantileNorm(0.25, norms.HuberT()), [1.345]),
     ("MQuantile-0.8-LS", norms.MQuantileNorm(0.8, norms.LeastSquares()), []),
@@ -484,6 +504,24 @@ def test_tukeyquartic_k2_is_biweight():
     biweight = norms.TukeyBiweight(c=4.685)
     assert_allclose(quartic.psi(x), biweight.psi(x), rtol=1e-13)
     assert_allclose(quartic.rho(x), biweight.rho(x), rtol=1e-13)
+
+
+def test_biweight_get_tuning_eff_097():
+    # The table entry for an efficiency of 0.97 held the tuning constant and
+    # breakdown point for an efficiency of 0.975, (5.596823, 0.087088).
+    # Reference values from R 4.6.2, robustbase 0.99.7:
+    #   cc <- uniroot(function(c) robustbase:::lmrob.efficiency("bisquare", c,
+    #                 rel.tol=1e-13) - 0.97, c(0.5, 20), tol=1e-13)$root
+    #   robustbase:::lmrob.bp("bisquare", cc, rel.tol=1e-13)
+    expected = [5.3439241367, 0.0946594467]
+    # the table has six decimals
+    assert_allclose(norms.TukeyBiweight.get_tuning(eff=0.97), expected, atol=6e-7)
+    # the MM-step of RLMDetSMM uses the tuning constant for its efficiency
+    rng = np.random.default_rng(4414)
+    exog = np.column_stack([np.ones(30), rng.standard_normal(30)])
+    endog = exog @ [1.0, 2.0] + rng.standard_normal(30)
+    model = RLMDetSMM(endog, exog, efficiency=0.97)
+    assert_allclose(model.norm_mean.c, expected[0], rtol=2e-7)
 
 
 @pytest.mark.parametrize("k", [0, -2, 1, 3, 5, -4.0])

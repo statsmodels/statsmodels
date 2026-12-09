@@ -53,6 +53,21 @@ results_menenez = [
 ]
 
 
+def test_tukeybiweight_mvmean_eff_km_deprecated():
+    match = "tools.tukeybiweight_mvmean_eff_km is not used by statsmodels"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        from statsmodels.robust.tools import tukeybiweight_mvmean_eff_km
+    # the warning points at the caller
+    assert rec[0].filename == __file__
+    # Table 2 of Kudraszow and Maronna (2011), with (4, 0.95) changed
+    assert len(tukeybiweight_mvmean_eff_km) == 18
+    assert_allclose(tukeybiweight_mvmean_eff_km[(4, 0.95)], 5.81, rtol=1e-15)
+    assert_allclose(tukeybiweight_mvmean_eff_km[(10, 0.8)], 5.39, rtol=1e-15)
+    # other names still raise
+    with pytest.raises(ImportError, match="cannot import name 'not_a_name'"):
+        from statsmodels.robust.tools import not_a_name  # noqa: F401
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("case", results_menenez)
 def test_eff(case):
@@ -87,6 +102,30 @@ def test_hampel_eff():
     # tuning parameters from Menezes et al 2021
     res_eff = 1 / _var_normal_jump(Hampel(a=1.35, b=2.70, c=5.40))
     assert_allclose(res_eff, eff, atol=0.005)
+
+
+@pytest.mark.parametrize("breakdown", [0.5, [0.5, 0.25]])
+@pytest.mark.parametrize(
+    "norm_cls, names, defaults",
+    [
+        (TukeyBiweight, ["c"], [4.685]),
+        (TukeyQuartic, ["c", "k"], [3.61752, 4]),
+    ],
+)
+def test_tuning_s_estimator_mean_norm_unchanged(norm_cls, names, defaults, breakdown):
+    # The norm used to keep the tuning parameter of the last breakdown point,
+    # so a norm reused afterwards, for example in RLM, silently had another
+    # tuning parameter
+    norm = norm_cls()
+    res = tuning_s_estimator_mean(norm, breakdown=breakdown)
+    assert_allclose([getattr(norm, name) for name in names], defaults, rtol=0)
+    x = np.linspace(-10, 10, 41)
+    assert_allclose(norm.psi(x), norm_cls().psi(x), rtol=0)
+    if norm_cls is TukeyBiweight:
+        # biweight at breakdown point 0.5, robustbase 0.99.7, R 4.6.2:
+        #   uniroot(function(c) robustbase:::lmrob.bp("bisquare", c,
+        #           rel.tol=1e-13) - 0.5, c(0.5, 20), tol=1e-13)$root
+        assert_allclose(np.atleast_1d(res.param)[0], 1.5476449809, rtol=1e-7)
 
 
 def test_tuning_biweight():

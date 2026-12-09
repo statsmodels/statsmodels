@@ -186,7 +186,7 @@ class MLEModel(tsbase.TimeSeriesModel):
             The exogenous data, if any.
         """
         endog = np.require(
-            np.array(self.data.orig_endog, copy=True), requirements="CW"
+            np.array(self.data.orig_endog, copy=True), requirements=["W", "C"]
         ).copy()
         exog = self.data.orig_exog
         if exog is not None:

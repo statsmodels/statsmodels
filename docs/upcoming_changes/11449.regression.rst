@@ -1,0 +1,8 @@
+- ``bofinger`` evaluates the normal density at the quantile, matching R's
+  ``bandwidth.rq``; the bandwidth was too small away from the median, so
+  ``QuantReg.fit(bandwidth="bofinger")`` gave wrong standard errors there.
+  :pr:`11449`
+- The dimension reduction models accept an integer ``exog``, a list
+  ``pen_mat``, and ``start_params`` as documented in
+  ``SlicedInverseReg.fit_regularized`` and ``CovarianceReduction.fit``.
+  :pr:`11449`

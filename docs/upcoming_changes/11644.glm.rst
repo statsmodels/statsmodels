@@ -1,0 +1,4 @@
+- ``fit(retall=True)`` of
+  :class:`~statsmodels.miscmodels.ordinal_model.OrderedModel` returns the
+  solution of each iteration in ``mle_retvals["allvecs"]``. ``retall`` was
+  ignored. :pr:`11644`
