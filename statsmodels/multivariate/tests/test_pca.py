@@ -531,22 +531,32 @@ def test_weighted_pca_rsquare_and_ic(standardize, demean, method):
     )
 
     rtol = 1e-5 if method == "nipals" else 1e-12
-    assert_allclose(pc_w.rsquare, pc_manual.rsquare, rtol=rtol, atol=1e-12)
+    assert_allclose(pc_w.rsquare, pc_manual.rsquare, rtol=rtol)
     ic_rows = x.shape[1] if ncomp is None else ncomp + 1
+    assert_allclose(pc_w.ic[:ic_rows], pc_manual.ic[:ic_rows], rtol=rtol)
     assert_allclose(
-        pc_w.ic[:ic_rows], pc_manual.ic[:ic_rows], rtol=rtol, atol=1e-12
+        pc_w._ess,
+        pc_manual._ess,
+        rtol=rtol,
+        atol=1e-10,  # full-rank _ess[-1] rounding noise near 0 (<= 2.3e-13)
     )
-    assert_allclose(pc_w._ess, pc_manual._ess, rtol=rtol, atol=1e-10)
     assert_allclose(
-        pc_w._ess_indiv, pc_manual._ess_indiv, rtol=rtol, atol=1e-10
+        pc_w._ess_indiv,
+        pc_manual._ess_indiv,
+        rtol=rtol,
+        atol=1e-10,  # full-rank _ess_indiv[-1] rounding noise near 0 (<= 2.0e-13)
     )
     assert_allclose(pc_w._tss_indiv, pc_manual._tss_indiv, rtol=rtol)
 
     if ncomp is None:
         assert_allclose(pc_w.rsquare[-1], 1.0, rtol=1e-12)
-        assert_allclose(pc_w._ess[-1], 0.0, atol=1e-10)
-    assert np.all(pc_w.rsquare >= -1e-12)
-    assert np.all(pc_w.rsquare <= 1.0 + 1e-12)
+        assert_allclose(
+            pc_w._ess[-1],
+            0.0,
+            atol=1e-10,  # full-rank _ess[-1] rounding noise near 0 (<= 2.3e-13)
+        )
+    assert np.all(pc_w.rsquare >= -1e-12)  # allow rounding near rsquare[0] == 0.0
+    assert np.all(pc_w.rsquare <= 1.0 + 1e-12)  # rsquare[-1] reaches 1.0 + 1.6e-15
 
 
 def test_weighted_pca_rsquare_bounded_and_nonnegative_ess():
@@ -560,9 +570,13 @@ def test_weighted_pca_rsquare_bounded_and_nonnegative_ess():
         x * np.sqrt(pc.weights), standardize=False, demean=False
     )
 
-    assert_allclose(pc.rsquare, pc_manual.rsquare, rtol=1e-12, atol=1e-12)
+    assert_allclose(pc.rsquare, pc_manual.rsquare, rtol=1e-12)
     assert_allclose(pc.rsquare[-1], 1.0, rtol=1e-12)
-    assert_allclose(pc._ess[-1], 0.0, atol=1e-10)
+    assert_allclose(
+        pc._ess[-1],
+        0.0,
+        atol=1e-10,  # full-rank _ess[-1] rounding noise near 0 (~ -2.0e-13)
+    )
     assert_allclose(
         pc.ic[: x.shape[1]], pc_manual.ic[: x.shape[1]], rtol=1e-12
     )
@@ -570,7 +584,6 @@ def test_weighted_pca_rsquare_bounded_and_nonnegative_ess():
         1.0 - pc._ess_indiv / pc._tss_indiv,
         1.0 - pc_manual._ess_indiv / pc_manual._tss_indiv,
         rtol=1e-12,
-        atol=1e-12,
     )
 
 
@@ -595,14 +608,13 @@ def test_gls_pca_rsquare_and_ic(standardize, demean):
         demean=False,
     )
 
-    assert_allclose(pc_gls.rsquare, pc_manual.rsquare, rtol=1e-12, atol=1e-12)
+    assert_allclose(pc_gls.rsquare, pc_manual.rsquare, rtol=1e-12)
     assert_allclose(pc_gls.ic, pc_manual.ic, rtol=1e-12)
     assert_allclose(pc_gls._ess, pc_manual._ess, rtol=1e-12)
     assert_allclose(
         1.0 - pc_gls._ess_indiv / pc_gls._tss_indiv,
         1.0 - pc_manual._ess_indiv / pc_manual._tss_indiv,
         rtol=1e-12,
-        atol=1e-12,
     )
 
 
