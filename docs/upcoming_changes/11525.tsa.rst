@@ -1,0 +1,3 @@
+- ``plot_acf``, ``plot_pacf``, ``plot_ccf`` and ``plot_pccf`` accept a list or
+  a tuple as ``x`` (and ``y``) with the default ``lags``. They raised
+  ``AttributeError``. :pr:`11525`

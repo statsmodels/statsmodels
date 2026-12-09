@@ -10,7 +10,9 @@ import scipy.stats
 from statsmodels.iolib.summary import Summary
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
+from statsmodels.tools.tools import pinv_extended
 from statsmodels.tools.validation import int_like, is_int_like, string_like
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.coint_tables import c_sja, c_sjt
@@ -728,12 +730,14 @@ def coint_johansen(endog, det_order, k_ar_diff):
             stacklevel=2,
         )
 
-    from statsmodels.regression.linear_model import OLS
-
     def detrend(y, order):
         if order == -1:
             return y
-        return OLS(y, np.vander(np.linspace(-1, 1, len(y)), order + 1)).fit().resid
+        # the OLS residuals of each column, computed as OLS does, which
+        # deprecates endog with more than one column
+        x = np.vander(np.linspace(-1, 1, len(y)), order + 1)
+        pinv_x, _ = pinv_extended(x, rcond=default_rcond(*x.shape))
+        return y - np.dot(x, np.dot(pinv_x, y))
 
     nobs, neqs = endog.shape
 

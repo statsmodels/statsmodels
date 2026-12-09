@@ -251,7 +251,9 @@ class ModelData:
             How to handle missing data, either "raise" or "drop".
         **kwargs
             Extra arrays to be checked for missing data alongside endog
-            and exog.
+            and exog. A square 2-d array is an nobs x nobs matrix, such as
+            the `sigma` of GLS, whose rows and columns are dropped. The other
+            arrays have one row for each observation, whose rows are dropped.
 
         Returns
         -------
@@ -261,6 +263,15 @@ class ModelData:
         missing_idx : list of str
             The row indices that contained missing values and were
             dropped, or an empty list if there was no missing data.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Only the rows of a 2-d array that is not square are dropped. Before,
+           every 2-d array was treated as an nobs x nobs matrix, so that an
+           array with two or more columns, such as the `exog_precision` of
+           ``BetaModel``, raised an exception if there were missing values.
         """
         none_array_names = []
 
@@ -296,8 +307,16 @@ class ModelData:
                 elif value_array.squeeze().ndim == 1:
                     combined += (np.asarray(value_array),)
                     combined_names += [key]
+                # 2d arrays with one row for each observation, such as
+                # additional regressors, of which only rows are dropped
+                elif value_array.ndim == 2 and (
+                    value_array.shape[0] != value_array.shape[1]
+                ):
+                    combined += (np.asarray(value_array),)
+                    combined_names += [key]
 
-                # grab 2d arrays that are _assumed_ to be symmetric
+                # square 2d arrays are _assumed_ to be nobs x nobs matrices,
+                # such as sigma of GLS, of which rows and columns are dropped
                 elif value_array.ndim == 2:
                     combined_2d += (np.asarray(value_array),)
                     combined_2d_names += [key]
@@ -320,7 +339,7 @@ class ModelData:
                 updated_row_mask = combined_nans[~nan_mask]
                 nan_mask |= combined_nans  # for updating extra arrays only
             if combined_2d:
-                combined_2d_nans = _nan_rows(combined_2d)
+                combined_2d_nans = _nan_rows(*combined_2d)
                 if combined_2d_nans.shape[0] != nan_mask.shape[0]:
                     raise ValueError(
                         "Shape mismatch between endog/exog "

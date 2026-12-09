@@ -11,13 +11,12 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from pandas.api.types import CategoricalDtype
+from pandas.api.types import CategoricalDtype, is_numeric_dtype
 from scipy import optimize, stats
 
 from statsmodels.base.model import (
     GenericLikelihoodModel,
     GenericLikelihoodModelResults,
-    LikelihoodModel,
     Model,
 )
 import statsmodels.base.wrapper as wrap
@@ -74,12 +73,14 @@ class OrderedModel(GenericLikelihoodModel):
         gives the order relation between the levels.
         If endog is not a pandas Categorical, then categories are
         sorted in lexicographic order (by numpy.unique).
-    exog : array_like
+    exog : array_like or None
         Exogenous, explanatory variables. This should not include an intercept.
-        A DataFrame is also accepted.
+        A DataFrame is also accepted. If None, the model has no explanatory
+        variables and only the thresholds are estimated.
         See Notes about constant when using formulas.
     offset : array_like, optional
         Offset is added to the linear prediction with coefficient equal to 1.
+        1-d with one value for each observation.
     distr : {"probit", "logit"} or distribution instance, optional
         The default is currently 'probit' which uses the normal distribution
         and corresponds to an ordered Probit model. The distribution is
@@ -146,7 +147,8 @@ class OrderedModel(GenericLikelihoodModel):
                 unique, index = np.unique(self.endog, return_inverse=True)
                 self.endog = index
                 labels = unique
-                if np.isnan(labels).any():
+                # isna also handles string labels
+                if pd.isna(labels).any():
                     msg = (
                         "NaN in dependent variable detected. "
                         "Missing values need to be removed."
@@ -194,13 +196,16 @@ class OrderedModel(GenericLikelihoodModel):
         endog : array_like or pandas Series
             If the original endog is a pandas ordered Categorical Series,
             then the returned endog are the ``codes``, i.e., integer
-            representation of ordered categorical variable
+            representation of ordered categorical variable. If it is a
+            Series that is not numeric, for example of strings, then the
+            returned endog are the codes of its sorted unique values.
         labels : None or list
             If original endog is pandas ordered Categorical Series, then the
-            categories are returned. Otherwise ``labels`` is None.
+            categories are returned, and for a Series that is not numeric
+            its sorted unique values. Otherwise ``labels`` is None.
         is_pandas : bool
             This is True if original endog is a pandas ordered Categorical
-            Series and False otherwise.
+            Series or a Series that is not numeric and False otherwise.
         """
 
         if not isinstance(self.distr, stats.rv_continuous):
@@ -228,6 +233,17 @@ class OrderedModel(GenericLikelihoodModel):
                         "missing values in categorical endog are not supported"
                     )
                 endog.name = endog_name
+                is_pandas = True
+            elif not is_numeric_dtype(endog.dtype):
+                # labels that are not numbers, for example strings, are sorted
+                # by numpy.unique as for other endog; the index is kept
+                if endog.isna().any():
+                    raise ValueError(
+                        "NaN in dependent variable detected. "
+                        "Missing values need to be removed."
+                    )
+                labels, codes = np.unique(endog.to_numpy(), return_inverse=True)
+                endog = pd.Series(codes, index=endog.index, name=endog.name)
                 is_pandas = True
 
         return endog, labels, is_pandas
@@ -363,7 +379,7 @@ class OrderedModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Contains (exog_coef, transformed_thresholds) where exog_coef are
             the coefficient for the explanatory variables in the linear term,
             transformed threshold or cutoff points. The first, lowest threshold
@@ -373,7 +389,9 @@ class OrderedModel(GenericLikelihoodModel):
         Returns
         -------
         thresh : ndarray
-            Thresh are the thresholds or cutoff constants for the intervals.
+            Thresh are the thresholds or cutoff constants for the intervals,
+            with ``-inf`` and ``inf`` added as the first and last element,
+            k_levels + 1 values in total.
         """
         th_params = params[-(self.k_levels - 1) :]
         thresh = np.concatenate((th_params[:1], np.exp(th_params[1:]))).cumsum()
@@ -386,9 +404,11 @@ class OrderedModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Threshold values, cutoff constants for choice intervals, which
-            need to be monotonically increasing.
+            need to be monotonically increasing. The last element, the upper
+            bound ``inf`` of the last interval, is ignored, so that
+            ``transform_threshold_params(params)[1:]`` can be used.
 
         Returns
         -------
@@ -407,7 +427,7 @@ class OrderedModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameters for the Model, (exog_coef, transformed_thresholds).
         exog : array_like, optional
             Design / exogenous data. If exog is None, model exog is used.
@@ -555,7 +575,7 @@ class OrderedModel(GenericLikelihoodModel):
 
         Returns
         -------
-        loglike_obs : array_like
+        loglike_obs : ndarray
             The log likelihood for each observation of the model evaluated
             at ``params``.
         """
@@ -572,15 +592,14 @@ class OrderedModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameters for the model, (exog_coef, transformed_thresholds)
 
         Returns
         -------
         ndarray
             The score for each observation with respect to the exog
-            parameters and the transformed threshold parameters, 2-dim
-            with shape (nobs, k_vars + k_levels - 1).
+            parameters, 2-dim with shape (nobs, k_vars).
         """
         low, upp = self._bounds(params)
 
@@ -627,7 +646,6 @@ class OrderedModel(GenericLikelihoodModel):
         start_params = np.concatenate((np.zeros(self.k_vars), start_threshold))
         return start_params
 
-    @Appender(LikelihoodModel.fit.__doc__)
     def fit(
         self,
         start_params=None,
@@ -639,6 +657,42 @@ class OrderedModel(GenericLikelihoodModel):
         retall=0,
         **kwargs,
     ):
+        """
+        Fit the model by maximum likelihood
+
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Initial guess of the parameters, (exog_coef,
+            transformed_thresholds). The default is `start_params`, zero
+            coefficients and the thresholds of the model without explanatory
+            variables.
+        method : str, optional
+            The solver from `scipy.optimize`, see `LikelihoodModel.fit` for
+            the available methods. The default is "nm", Nelder-Mead.
+        maxiter : int, optional
+            The maximum number of iterations to perform.
+        full_output : bool, optional
+            Set to True to have all available output in the Results object's
+            mle_retvals attribute.
+        disp : bool, optional
+            Set to True to print convergence messages.
+        callback : callable, optional
+            Called after each iteration as ``callback(xk)``, where ``xk`` is
+            the current parameter vector.
+        retall : bool, optional
+            Set to True to return the solution at each iteration in
+            ``mle_retvals["allvecs"]`` of the results.
+        **kwargs
+            Additional keyword arguments passed to
+            `GenericLikelihoodModel.fit`, for example ``cov_type``,
+            ``cov_kwds`` and options of the solver.
+
+        Returns
+        -------
+        OrderedResults
+            The results instance.
+        """
 
         fit_method = super().fit
         mlefit = fit_method(
@@ -648,6 +702,7 @@ class OrderedModel(GenericLikelihoodModel):
             full_output=full_output,
             disp=disp,
             callback=callback,
+            retall=retall,
             **kwargs,
         )
         # use the proper result class
@@ -667,6 +722,13 @@ class OrderedResults(GenericLikelihoodModelResults):
 
     This class inherits from GenericLikelihoodModelResults and not all
     inherited methods might be appropriate in this case.
+
+    Parameters
+    ----------
+    model : OrderedModel
+        The estimated model.
+    mlefit : LikelihoodModelResults
+        The results of the maximum likelihood estimation.
     """
 
     def pred_table(self):
@@ -676,8 +738,11 @@ class OrderedResults(GenericLikelihoodModelResults):
         Returns
         -------
         DataFrame
-            Table with observed and predicted counts, cross-tabulated by
-            category, with margins.
+            Counts of the observations by observed category (rows) and
+            predicted category (columns), with the totals in the last row
+            and column ("All"). The predicted category is the one with the
+            largest predicted probability. The categories are labeled
+            0, 1, ..., k_levels - 1.
         """
         # todo: add category labels
         categories = np.arange(self.model.k_levels)
