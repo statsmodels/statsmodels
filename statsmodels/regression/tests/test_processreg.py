@@ -673,9 +673,11 @@ def test_fit_unknown_kwargs_warn(kwargs, names):
     match = f"keyword arguments {names}, which"
     with pytest.warns(FutureWarning, match=match) as rec:
         res = mod.fit(method="bfgs", minim_opts={"gtol": 1e-6}, **kwargs)
-    assert len(rec) == 1
-    assert rec[0].filename == __file__
-    assert "TypeError in statsmodels 0.17.0" in str(rec[0].message)
+    # The fit can also warn that it did not converge, as it does on Windows
+    future = [w for w in rec if issubclass(w.category, FutureWarning)]
+    assert len(future) == 1
+    assert future[0].filename == __file__
+    assert "TypeError in statsmodels 0.17.0" in str(future[0].message)
     # Still ignored: the same optimizer run
     assert_allclose(res.params, expected.params, rtol=1e-12)
 
