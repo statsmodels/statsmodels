@@ -30,6 +30,9 @@ class CanCorr(Model):
     ----------
     endog : array_like
         The endogenous (left-hand-side) variables.
+
+        .. versionchanged:: 0.16.0
+           A single endog variable, 1-d or as one column, is accepted.
     exog : array_like
         The exogenous (right-hand-side) variables.
     tolerance : float, optional
@@ -73,6 +76,9 @@ class CanCorr(Model):
         self, endog, exog, tolerance=1e-8, missing="none", hasconst=None, **kwargs
     ):
         super().__init__(endog, exog, missing=missing, hasconst=hasconst, **kwargs)
+        if self.endog.ndim == 1:
+            # a single endog variable is stored as a 1-d array
+            self.endog = self.endog[:, None]
         # Declared before `_fit` populates them, for a consistent attribute
         # set even if an exception occurs during fitting.
         self.cancorr = None
