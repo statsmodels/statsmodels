@@ -9,6 +9,46 @@ from scipy.stats import f as f_dist
 
 from statsmodels.multivariate.cancorr import CanCorr
 
+
+@pytest.mark.parametrize("swap", [False, True])
+def test_corr_test_unequal_dimensions(swap):
+    # With 2 variables in one set and 3 in the other, Rao's F approximation of
+    # the test that all canonical correlations are 0 is exact:
+    # F = (1 - sqrt(L)) / sqrt(L) * (n - q - 2) / q on 2q and 2(n - q - 2)
+    # degrees of freedom, with q = 3. The test is symmetric in the two sets.
+    y = data_fit.iloc[:, 3:5]
+    x = data_fit.iloc[:, :3]
+    nobs, q = x.shape
+    mod = CanCorr(x, y) if swap else CanCorr(y, x)
+    res = mod.corr_test()
+    lmd = np.prod(1 - mod.cancorr**2)
+    df1, df2 = 2 * q, 2 * (nobs - q - 2)
+    f_value = (1 - np.sqrt(lmd)) / np.sqrt(lmd) * df2 / df1
+    row = res.stats.loc[0].astype(float)
+    assert_allclose(row["Num DF"], df1, rtol=1e-12)
+    assert_allclose(row["Den DF"], df2, rtol=1e-12)
+    assert_allclose(row["F Value"], f_value, rtol=1e-10)
+    assert_allclose(row["Pr > F"], f_dist.sf(f_value, df1, df2), rtol=1e-10)
+    # the same test as the multivariate Wilks' lambda
+    wilks = res.stats_mv.loc["Wilks' lambda"].astype(float)
+    for col in ("Den DF", "F Value", "Pr > F"):
+        assert_allclose(row[col], wilks[col], rtol=1e-10)
+    # second correlation: 1 and 2 remaining variables, n - 3/2 - (2 + 3)/2
+    assert_allclose(float(res.stats.loc[1, "Den DF"]), nobs - 4, rtol=1e-12)
+
+
+def test_corr_test_single_exog():
+    # With one exog variable the test is the F test of the regression of exog
+    # on endog. R 4.6.2: summary(lm(y ~ x)), x = data_fit[, 1:3],
+    # y = data_fit[, 4]
+    mod = CanCorr(data_fit.iloc[:, :3], data_fit.iloc[:, 3])
+    row = mod.corr_test().stats.loc[0].astype(float)
+    assert_allclose(row["Num DF"], 3, rtol=1e-12)
+    assert_allclose(row["Den DF"], 16, rtol=1e-12)
+    assert_allclose(row["F Value"], 2.7422321309603066, rtol=1e-10)
+    assert_allclose(row["Pr > F"], 0.077418143713180218, rtol=1e-8)
+
+
 data_fit = pd.DataFrame([[191, 36, 50,  5, 162,  60],
                          [189, 37, 52,  2, 110,  60],
                          [193, 38, 58, 12, 101, 101],
