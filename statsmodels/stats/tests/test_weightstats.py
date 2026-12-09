@@ -1266,6 +1266,30 @@ def test_quantile_float_midpoint_control(dtype):
     assert_allclose(result, [1.5], rtol=1e-15)
 
 
+@pytest.mark.parametrize("scale", [1e-12, 1.0, 1e12])
+def test_quantile_weight_scale_invariant(scale):
+    data = np.array([0.0, 10.0, 20.0])
+    weights = np.array([1.0, 1.0, 1.0]) * scale
+    result = DescrStatsW(data, weights).quantile([0.5], return_pandas=False)
+    assert_allclose(result, [10.0], rtol=0, atol=0)
+
+
+def test_quantile_narrow_weight_gap_no_false_midpoint():
+    data = np.array([0.0, 10.0, 20.0])
+    weights = np.array([0.5, 1e-11, 0.5])
+    result = DescrStatsW(data, weights).quantile([0.5], return_pandas=False)
+    assert_allclose(result, [10.0], rtol=0, atol=0)
+
+
+def test_quantile_exact_hit_with_rounded_probability():
+    data = np.linspace(1, 25, 25)
+    weights = np.full(25, 10.0)
+    probs = np.linspace(0, 1, 6)
+    expected = np.array([1.0, 5.5, 10.5, 15.5, 20.5, 25.0])
+    result = DescrStatsW(data, weights).quantile(probs, return_pandas=False)
+    assert_allclose(result, expected, rtol=0, atol=0)
+
+
 def test_quantile_probs_out_of_range():
     # probs outside [0, 1] previously silently extrapolated quantiles
     # beyond the data range
