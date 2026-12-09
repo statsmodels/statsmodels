@@ -13,6 +13,7 @@ estimators of scale' Computational statistics. Physica, Heidelberg, 1992.
 """
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from scipy import stats
@@ -520,7 +521,27 @@ class HuberScale:
         return scalehist[-1]
 
 
-hubers_scale = HuberScale()
+# A HuberScale instance with the default constants. Nothing in statsmodels
+# has used it since 2013; it is deprecated and kept until statsmodels 0.18
+# is released.
+_hubers_scale = HuberScale()
+
+_DEPRECATED = {
+    "hubers_scale": _hubers_scale,
+}
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        warnings.warn(
+            f"statsmodels.robust.scale.{name} is not used by statsmodels and "
+            "is deprecated. It will be removed after statsmodels 0.18 is "
+            "released. Use HuberScale() instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return _DEPRECATED[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class MScale:
