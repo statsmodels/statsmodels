@@ -227,11 +227,9 @@ class PCA:
     where the number of factors is less than the rank of X
 
     .. versionchanged:: 0.16.0
-       ``rsquare``, ``ic``, and ``plot_rsquare`` now compute total sums of
-       squares directly from ``transformed_data`` without multiplying by
-       ``sqrt(weights)`` a second time, and ``gls=True`` with initial
-       ``weights`` computes first-step residual variances on the unweighted
-       transformed data.
+       With ``weights`` or ``gls=True``, ``rsquare``, ``ic`` and
+       ``plot_rsquare`` were wrong and are now correct. With ``gls=True`` and
+       initial ``weights``, the weights that ``gls`` estimates change as well.
 
     References
     ----------

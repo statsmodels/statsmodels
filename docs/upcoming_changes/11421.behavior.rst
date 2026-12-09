@@ -1,8 +1,7 @@
-- :class:`~statsmodels.multivariate.pca.PCA`: ``rsquare``, ``ic``, and
-  ``plot_rsquare`` now compute total sums of squares directly from
-  ``transformed_data`` instead of multiplying by ``sqrt(weights)`` a
-  second time, which changed results for weighted and ``gls=True`` fits
-  (including full-rank ``rsquare`` differing from 1 and negative
-  explained residual sums of squares). When both ``gls=True`` and
-  initial ``weights`` are passed, first-step GLS residuals are now
-  computed on unweighted transformed data. :issue:`11420`, :pr:`11421`
+- :class:`~statsmodels.multivariate.pca.PCA` with ``weights`` or ``gls=True``:
+  ``rsquare``, ``ic`` and ``plot_rsquare`` were wrong and are now correct.
+  Before, the full-rank ``rsquare`` differed from 1 and could be above 1, and
+  the explained sum of squares could be negative. With ``gls=True`` and
+  initial ``weights``, the weights that ``gls`` estimates change as well.
+  Results without weights and without ``gls=True`` do not change.
+  :issue:`11420`, :pr:`11421`
