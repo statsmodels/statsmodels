@@ -1,0 +1,5 @@
+- :func:`~statsmodels.stats.anova.anova_lm` with ``typ=1`` computes the
+  sequential sums of squares of WLS, GLS and GLSAR results from the whitened
+  data, like the residual sum of squares. They were computed from the
+  unweighted data, which gave wrong sums of squares, F statistics and
+  p-values. Types II and III and OLS results are unchanged. :pr:`11675`
