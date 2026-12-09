@@ -3704,7 +3704,7 @@ def test_missing_drop_complete_cases(kind, where):
 
 @pytest.mark.parametrize("where", [None, "y", "x", "g", "z"])
 @pytest.mark.parametrize("kind", ["numpy", "pandas", "nullable"])
-def test_missing_raise(kind, where):
+def test_missing_raise_every_input(kind, where):
     df = _grouped_data()
     if where is not None:
         df = _set_missing(df, where, [where])
