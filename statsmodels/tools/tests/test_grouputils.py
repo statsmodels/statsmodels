@@ -1,4 +1,5 @@
 from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
+from statsmodels.compat.scipy import csr_array
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -194,6 +195,26 @@ class TestMultiIndexGrouping(CheckGrouping):
         cls.data = multi_index_data
 
         cls.expected_counts = [20] * 11
+
+
+@pytest.mark.parametrize("ordered", [False, True])
+def test_grouping_categorical_index(ordered):
+    # A CategoricalIndex has codes too, which labels returned as a 1d array
+    # instead of one array per level, so that count_categories and
+    # dummy_sparse raised. The codes follow the order of the categories,
+    # which is not the sorted order here.
+    categories = ["c", "a", "b"]
+    index = pd.CategoricalIndex(
+        ["b", "a", "b", "c", "a", "b"], categories=categories, ordered=ordered
+    )
+    grouping = Grouping(index)
+    assert list(grouping.levels) == categories
+    assert_equal(grouping.labels, [[2, 1, 2, 0, 1, 2]])
+    series = pd.Series(index)
+    grouping.count_categories(level=0)
+    assert_equal(grouping.counts, series.value_counts(sort=False).to_numpy())
+    expected = pd.get_dummies(series).to_numpy(dtype=np.int8)
+    assert_equal(grouping.dummies_groups(level=0).toarray(), expected)
 
 
 class TestIndexGrouping(CheckGrouping):
@@ -1087,11 +1108,17 @@ def test_group_sums_values(shape, use_bincount):
     assert_allclose(result, expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "group",
+    [[100, 100, 300, 300, 300, 700], [700, 100, 300, 100, 300, 300]],
+    ids=["sorted", "unsorted"],
+)
 @pytest.mark.parametrize("use_bincount", [True, False])
-def test_group_sums_large_labels(use_bincount):
+def test_group_sums_large_labels(use_bincount, group):
     # max(group) > 2 * nobs, so the bincount path relabels the groups instead
-    # of returning 701 rows. The labels first appear in sorted order.
-    group = np.array([100, 100, 300, 300, 300, 700])
+    # of returning 701 rows. The rows follow the sorted labels; the bincount
+    # path put them in the order in which the labels first occur.
+    group = np.array(group)
     x = np.arange(1.0, 13.0).reshape(6, 2)
     result = group_sums(x, group, use_bincount=use_bincount)
     expected = pd.DataFrame(x).groupby(group).sum().to_numpy()
@@ -1110,8 +1137,8 @@ def test_group_sums_3d_bincount():
 )
 @pytest.mark.parametrize(
     "to_dummy",
-    [np.asarray, sparse.csr_matrix, sparse.csr_array, "dummy_sparse"],
-    ids=["ndarray", "csr_matrix", "csr_array", "dummy_sparse"],
+    [np.asarray, csr_array, sparse.csr_array, "dummy_sparse"],
+    ids=["ndarray", "compat_csr_array", "csr_array", "dummy_sparse"],
 )
 def test_group_sums_dummy(to_dummy, group, as_list):
     # A scipy sparse array raised a ValueError. With three observations, x
@@ -1210,22 +1237,73 @@ def test_group_2d_counts_and_demean(as_tuple):
     assert_equal(grp.dummy(sparse=True).toarray(), expected_dummy)
 
 
+@pytest.mark.parametrize("kind", ["1d", "2d", "tuple"])
 @pytest.mark.parametrize(
     "drop_idx, is_sparse, dtype",
     [(None, False, int), (None, False, float), (1, False, int), (None, True, np.int8)],
     ids=["dense", "dense-float", "drop", "sparse"],
 )
-def test_group_dummy(drop_idx, is_sparse, dtype):
-    group = np.array(["b", "a", "c", "a", "b", "b"])
-    expected = pd.get_dummies(pd.Series(group)).to_numpy(dtype=dtype)
+def test_group_dummy(drop_idx, is_sparse, dtype, kind):
+    # The dense dummy of a tuple of groups raised a ValueError, and that of a
+    # 2d array was a 3d array of element-wise comparisons
+    first = np.array(["b", "a", "c", "a", "b", "b"])
+    second = np.array([1, 0, 0, 0, 1, 0])
+    if kind == "1d":
+        group = first
+        labels = first
+    else:
+        group = (first, second) if kind == "tuple" else np.column_stack((first, second))
+        # The unique pairs sort as these strings: a.0, b.0, b.1, c.0
+        labels = [f"{a}.{b}" for a, b in zip(first, second, strict=True)]
+    expected = pd.get_dummies(pd.Series(labels)).to_numpy(dtype=dtype)
     if drop_idx is not None:
         expected = np.delete(expected, drop_idx, axis=1)
-    result = Group(group).dummy(drop_idx=drop_idx, sparse=is_sparse, dtype=dtype)
+    grp = Group(group)
+    if kind != "1d":
+        # One row per observation; a tuple was stored as (2, nobs)
+        assert grp.group.shape == (6, 2)
+        assert_equal(grp.group[:, 0], first)
+    result = grp.dummy(drop_idx=drop_idx, sparse=is_sparse, dtype=dtype)
     if is_sparse:
         assert sparse.issparse(result)
         result = result.toarray()
     assert result.dtype == np.dtype(dtype)
     assert_equal(result, expected)
+
+
+def test_group_dummy_nan():
+    # np.unique gives NaN one group. The dense dummy compared the values, and
+    # since NaN != NaN, the column of that group was all zeros.
+    grp = Group(np.array([1.0, np.nan, 2.0, np.nan]))
+    expected = np.array([[1, 0, 0], [0, 0, 1], [0, 1, 0], [0, 0, 1]])
+    assert_equal(grp.counts(), [1, 1, 2])
+    assert_equal(grp.dummy(), expected)
+    assert_equal(grp.dummy(sparse=True).toarray(), expected)
+
+
+@pytest.mark.parametrize("other_is_group", [False, True])
+def test_group_interaction(other_is_group):
+    # interaction passed the Group itself to combine_indices and raised a
+    # ValueError
+    first = np.array(["b", "a", "c", "a", "b", "b"])
+    second = np.array([1, 0, 0, 0, 1, 0])
+    third = np.array([0, 0, 0, 1, 1, 1])
+    zeros = pd.Series(np.zeros(6))
+    other = Group(second) if other_is_group else second
+    with pytest.warns(FutureWarning, match="interaction is deprecated") as record:
+        pair = Group(first).interaction(other)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    assert isinstance(pair, Group)
+    assert_equal(pair.group_int, zeros.groupby([first, second]).ngroup().to_numpy())
+    assert pair.labels() == ["a.0", "b.0", "b.1", "c.0"]
+    # The interaction with a third grouping adds a column
+    other = Group(third) if other_is_group else third
+    with pytest.warns(FutureWarning, match="interaction is deprecated"):
+        triple = pair.interaction(other)
+    expected = zeros.groupby([first, second, third]).ngroup().to_numpy()
+    assert triple.n_groups == 6
+    assert_equal(triple.group_int, expected)
 
 
 @pytest.mark.smoke

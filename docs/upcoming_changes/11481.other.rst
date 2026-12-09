@@ -1,0 +1,10 @@
+- ``summary_params_2d`` of ``statsmodels.iolib.summary`` counts
+  its default column names over the exogenous variables, not the
+  equations, so tables of params that are not square can be
+  printed, accepts arrays, ``Index`` and ``Series`` as names, and
+  treats a str ``extras`` as one attribute. ``summary_params_2dflat``
+  uses ``endog_names`` given as any sequence (a tuple or an array
+  was replaced by characters of the name of the dependent
+  variable), names the equations ``endog_1``, ``endog_2``, ... by
+  default instead of raising ``TypeError``, and raises
+  ``ValueError`` for params that are not 2-d. :pr:`11481`

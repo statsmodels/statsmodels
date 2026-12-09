@@ -284,6 +284,11 @@ def padone(x, front=0, back=0, axis=0, fillvalue=0):
     ndarray
         The padded array.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       Fixed a TypeError that was raised for every input.
+
     Examples
     --------
     >>> padone(np.ones((2,3)),1,3,axis=1)
@@ -302,7 +307,8 @@ def padone(x, front=0, back=0, axis=0, fillvalue=0):
     shapearr = np.array(x.shape)
     out = np.empty(shape)
     out.fill(fillvalue)
-    startind = np.zeros(x.ndim)
+    # slice bounds must be integers
+    startind = np.zeros(x.ndim, dtype=int)
     startind[axis] = front
     endind = startind + shapearr
     myslice = [slice(startind[k], endind[k]) for k in range(len(endind))]
@@ -333,6 +339,11 @@ def trimone(x, front=0, back=0, axis=0):
     ndarray
         The trimmed array.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       Fixed a TypeError that was raised for every input.
+
     Examples
     --------
     >>> xp = padone(np.ones((2,3)),1,3,axis=1)
@@ -346,7 +357,8 @@ def trimone(x, front=0, back=0, axis=0):
     shape = np.array(x.shape)
     shape[axis] -= front + back
     # print(shape, front, back
-    startind = np.zeros(x.ndim)
+    # slice bounds must be integers
+    startind = np.zeros(x.ndim, dtype=int)
     startind[axis] = front
     endind = startind + shape
     myslice = [slice(startind[k], endind[k]) for k in range(len(endind))]

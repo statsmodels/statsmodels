@@ -85,6 +85,9 @@ Model Class
    GLMGam
    LogitGam
 
+Constrained fitting with ``fit_constrained`` is unavailable for
+`GLMGam` and `LogitGam`, including when all smoothing weights are zero.
+
 Results Classes
 ^^^^^^^^^^^^^^^
 

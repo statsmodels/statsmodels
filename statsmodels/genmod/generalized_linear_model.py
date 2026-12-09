@@ -1481,6 +1481,15 @@ class GLM(base.LikelihoodModel):
             The type of parameter estimate covariance matrix to compute.
             "HC1", "HC2" and "HC3" are not implemented for GLM and fall back
             to "HC0" with a ``SpecificationWarning``.
+            The robust (sandwich) covariance types use the inverse of the
+            observed information as the bread. With ``optim_hessian="eim"``
+            and a method other than "IRLS", they use the inverse of the
+            expected information instead. The two agree for canonical links
+            and can differ for non-canonical links, such as the log link
+            with Gamma. For GLMs, ``vcovHC(type = "HC0")`` in the R package
+            sandwich uses the expected information. It corresponds to
+            ``cov_type="HC0"`` with ``optim_hessian="eim"`` and a method
+            other than "IRLS", for example ``method="newton"``.
         cov_kwds : dict-like, optional
             Extra arguments for calculating the covariance of the parameter
             estimates.
@@ -3293,7 +3302,6 @@ class GLMResults(base.LikelihoodModelResults):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
         smry.add_table_params(

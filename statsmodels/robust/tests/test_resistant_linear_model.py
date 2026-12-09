@@ -20,6 +20,7 @@ from numpy.testing import assert_allclose
 import pytest
 
 import statsmodels.api as sm
+from statsmodels.robust import norms
 from statsmodels.robust.resistant_linear_model import (
     DetSStartResult,
     RLMDetS,
@@ -71,6 +72,11 @@ def _stackloss():
     endog = np.asarray(data.endog)
     exog = sm.add_constant(np.asarray(data.exog))
     return endog, exog
+
+
+class _Biweight(norms.TukeyBiweight):
+    # a user norm class, to check that the user norm is used
+    pass
 
 
 def _contaminated(n=200, k=3, frac=0.2, seed=12345):
@@ -149,6 +155,28 @@ class TestRLMDetS:
         res2 = mod2.fit(h=14)
         _moment_condition(mod2, res2)
 
+    @pytest.mark.parametrize("breakdown_point", [0.25, 0.5])
+    def test_norm_is_retuned(self, breakdown_point):
+        # a user norm is retuned to the breakdown point, without changing the
+        # instance that was passed, so the result does not depend on its c
+        endog, exog = _stackloss()
+        norm = _Biweight(c=4.685)
+        mod = RLMDetS(endog, exog, norm=norm, breakdown_point=breakdown_point)
+        c, _, scale_bias = norms.TukeyBiweight.get_tuning(bp=breakdown_point)
+        assert_allclose(norm.c, 4.685, rtol=1e-15)
+        assert type(mod.norm) is _Biweight
+        assert_allclose(mod.norm.c, c, rtol=1e-15)
+        assert_allclose(mod.mscale.scale_bias, scale_bias, rtol=1e-15)
+        # the usual constants of the biweight S-estimator with 50% and 25%
+        # breakdown point, c = 1.548 and 2.937
+        assert_allclose(c, {0.25: 2.937, 0.5: 1.548}[breakdown_point], rtol=4e-4)
+        mod_default = RLMDetS(endog, exog, breakdown_point=breakdown_point)
+        res = mod.fit(h=14)
+        res_default = mod_default.fit(h=14)
+        assert_allclose(res.params, res_default.params, rtol=1e-12)
+        assert_allclose(res.scale, res_default.scale, rtol=1e-12)
+        _moment_condition(mod, res)
+
 
 class TestRLMDetSMM:
 
@@ -210,6 +238,49 @@ class TestRLMDetSMM:
         assert res._results.results_dets is None
         assert np.isfinite(res.scale)
         assert res.scale > 0
+        _normal_equations(mod, res, mod.norm_mean)
+
+    @pytest.mark.parametrize("scale_binding", [True, False])
+    def test_start_scale_too_large(self, scale_binding):
+        # With a start scale much larger than the M-scale of the residuals,
+        # scale_binding=False returns the fit with the reestimated M-scale,
+        # scale_binding=True the fit with the scale fixed at the start scale.
+        endog, exog = _stackloss()
+        start_params = sm.OLS(endog, exog).fit().params
+        start_scale = 30.0
+        mod = RLMDetSMM(endog, exog)
+        res = mod.fit(start=(start_params, start_scale), scale_binding=scale_binding)
+        assert res._results.results_dets is None
+        if scale_binding:
+            assert_allclose(res.scale, start_scale, rtol=1e-15)
+            assert res.fit_options["scale_est"] == "fixed"
+        else:
+            assert res.scale < start_scale / 5
+            assert res.fit_options["scale_est"] != "fixed"
+        _normal_equations(mod, res, mod.norm_mean)
+
+    def test_norm_is_retuned(self):
+        # a user norm is retuned to the efficiency in the second stage, and to
+        # the breakdown point in the first stage, so the result does not
+        # depend on its c
+        endog, exog = _stackloss()
+        norm = _Biweight(c=2.0)
+        mod = RLMDetSMM(endog, exog, norm=norm, efficiency=0.95)
+        assert_allclose(norm.c, 2.0, rtol=1e-15)
+        assert type(mod.norm) is _Biweight
+        assert type(mod.norm_mean) is _Biweight
+        # 4.685 is the usual constant for 95% efficiency at the normal
+        assert_allclose(mod.norm_mean.c, 4.685, rtol=1e-4)
+        assert_allclose(
+            mod.norm_mean.c, norms.TukeyBiweight.get_tuning(eff=0.95)[0], rtol=1e-15
+        )
+        assert_allclose(
+            mod.norm.c, norms.TukeyBiweight.get_tuning(bp=0.5)[0], rtol=1e-15
+        )
+        res = mod.fit(h=14)
+        res_default = RLMDetSMM(endog, exog, efficiency=0.95).fit(h=14)
+        assert_allclose(res.params, res_default.params, rtol=1e-12)
+        assert_allclose(res.scale, res_default.scale, rtol=1e-12)
         _normal_equations(mod, res, mod.norm_mean)
 
     @pytest.mark.parametrize("breakdown_point", [0.25, 0.5])

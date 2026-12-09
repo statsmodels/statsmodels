@@ -154,6 +154,30 @@ class NonNestedTestResult(NamedTuple):
     res_store: ResultsStore | None
 
 
+def _check_same_whitening(results_x, results_z):
+    # the Cox test combines the whitened data of the two models, which needs
+    # both models to whiten the data in the same way
+    model_x = results_x.model
+    model_z = results_z.model
+    data = np.column_stack((model_x.endog, model_x.exog, model_z.exog))
+    whitened_x = np.asarray(model_x.whiten(data))
+    whitened_z = np.asarray(model_z.whiten(data))
+    # the same weights, sigma or rho give the same whitened data up to
+    # rounding; atol relative to the largest value, so that elements close to
+    # zero do not fail the comparison because of rounding
+    if whitened_x.shape != whitened_z.shape or not np.allclose(
+        whitened_x, whitened_z, rtol=1e-10, atol=1e-10 * np.abs(whitened_z).max()
+    ):
+        raise ValueError(
+            "the two models must whiten the data in the same way, for "
+            "example WLS models with the same weights, GLS models with the "
+            "same sigma or GLSAR models with the same rho. GLSAR results of "
+            "iterative_fit estimate rho for each model; fit the second model "
+            "with the rho of the first, for example "
+            "GLSAR(y, exog_z, rho=res_x.model.rho).fit()"
+        )
+
+
 def compare_cox(
     results_x, results_z, store=False, *, result_object: bool | None = None
 ):
@@ -201,6 +225,14 @@ def compare_cox(
     res_store : ResultsStore, optional
         Intermediate results. Returned if store is True.
 
+    Raises
+    ------
+    TypeError
+        If a result does not come from a linear regression model.
+    ValueError
+        If the models are nested, have different ``endog`` or numbers of
+        observations, or whiten the data in different ways.
+
     Notes
     -----
     Tests of non-nested hypothesis might not provide unambiguous answers.
@@ -211,6 +243,24 @@ def compare_cox(
 
     Matches results for Example 8.3 in Greene
 
+    The test uses the whitened data of the models, ``wendog`` and ``wexog``.
+    For ``OLS`` results these are ``endog`` and ``exog``. For ``WLS``, ``GLS``
+    and ``GLSAR`` results it is the Cox test of the transformed models, whose
+    sums of squared residuals are the ``ssr`` of the results. Both models must
+    whiten the data in the same way, for example ``WLS`` models with the same
+    weights, ``GLS`` models with the same ``sigma`` or ``GLSAR`` models with
+    the same ``rho``. ``GLSAR`` results of ``iterative_fit`` estimate ``rho``
+    for each model, so fit the second model with the ``rho`` of the first, for
+    example ``GLSAR(y, exog_z, rho=res_x.model.rho).fit()``.
+
+    .. versionchanged:: 0.16.0
+
+        The auxiliary regressions used the data before whitening, although
+        the sums of squared residuals of ``WLS``, ``GLS`` and ``GLSAR``
+        results are those of the whitened data. The statistic and the p-value
+        change for these results, and models that whiten the data in
+        different ways raise a ``ValueError``. ``OLS`` results are unchanged.
+
     References
     ----------
     .. [1] Greene, W. H. Econometric Analysis. New Jersey. Prentice Hall;
@@ -219,12 +269,15 @@ def compare_cox(
     result_object = bool_like(result_object, "result_object", optional=True)
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="Cox comparison"))
-    x = results_x.model.exog
-    z = results_z.model.exog
-    nobs = results_x.model.endog.shape[0]
+    _check_same_whitening(results_x, results_z)
+    # the auxiliary regressions use the whitened data, as the sums of squared
+    # residuals of the results do; for OLS these are the data of the model
+    x = results_x.model.wexog
+    z = results_z.model.wexog
+    nobs = results_x.model.wendog.shape[0]
     sigma2_x = results_x.ssr / nobs
     sigma2_z = results_z.ssr / nobs
-    yhat_x = results_x.fittedvalues
+    yhat_x = results_x.model.whiten(results_x.fittedvalues)
     res_dx = OLS(yhat_x, z).fit()
     err_zx = res_dx.resid
     res_xzx = OLS(err_zx, x).fit()
@@ -314,6 +367,11 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
     -----
     From description in Greene, section 8.3.3. Matches results for Example
     8.3, Greene.
+
+    The auxiliary regression is an unweighted ``OLS`` regression of ``endog``
+    on the fitted values of ``results_x`` and the ``exog`` of ``results_z``.
+    The weights of ``WLS``, ``GLS`` and ``GLSAR`` results enter the test only
+    through the fitted values.
 
     Tests of non-nested hypothesis might not provide unambiguous answers.
     The test should be performed in both directions and it is possible
@@ -758,6 +816,10 @@ def compare_encompassing(results_x, results_z, cov_type="nonrobust", cov_kwds=No
     Performs two Wald tests where models x and z are compared to a model
     that nests the two. The Wald tests are performed by using an OLS
     regression.
+
+    The regressions use the ``endog`` and ``exog`` of the models without
+    weights, so the test ignores the weights of ``WLS``, ``GLS`` and
+    ``GLSAR`` results.
     """
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="Testing encompassing"))

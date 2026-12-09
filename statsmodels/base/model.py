@@ -1202,7 +1202,7 @@ class GenericLikelihoodModel(LikelihoodModel):
         full_output=1,
         disp=1,
         callback=None,
-        retall=0,
+        retall=False,
         **kwargs,
     ):
         """
@@ -1228,6 +1228,7 @@ class GenericLikelihoodModel(LikelihoodModel):
             current parameter vector.
         retall : bool, optional
             Set to True to return list of solutions at each iteration.
+            Available in Results object's mle_retvals attribute.
         **kwargs
             Additional keyword arguments passed to `LikelihoodModel.fit`.
 
@@ -1254,6 +1255,7 @@ class GenericLikelihoodModel(LikelihoodModel):
             full_output=full_output,
             disp=disp,
             callback=callback,
+            retall=retall,
             **kwargs,
         )
 
@@ -1807,6 +1809,18 @@ class LikelihoodModelResults(Results):
                 other = r_matrix
             else:
                 other = np.asarray(other)
+            if np.isnan(np.asarray(cov_p)).any():
+                # nan only propagates to restrictions that use the parameter.
+                # nan_dot requires 2-D arrays, reshape to the np.dot result.
+                tmp = nan_dot(
+                    np.atleast_2d(r_matrix),
+                    nan_dot(cov_p, np.atleast_2d(other).T),
+                )
+                if other.ndim == 1:
+                    tmp = tmp[:, 0]
+                if r_matrix.ndim == 1:
+                    tmp = tmp[0]
+                return tmp
             tmp = dot_fun(r_matrix, dot_fun(cov_p, np.transpose(other)))
             return tmp
         else:  # if r_matrix is None and column is None:
@@ -2168,7 +2182,7 @@ class LikelihoodModelResults(Results):
                 raise ValueError(
                     "r_matrix performs f_test for using "
                     "dimensions that are asymptotically "
-                    "non-normal"
+                    "non-normal or have nan covariance"
                 )
             invcov = np.linalg.pinv(cov_p)
             J_ = np.linalg.matrix_rank(cov_p)
@@ -3251,7 +3265,6 @@ class GenericLikelihoodModelResults(LikelihoodModelResults, ResultMixin):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
         smry.add_table_params(

@@ -2,12 +2,15 @@
 
 author: Yichuan Liu
 """
+import warnings
+
 import numpy as np
 from numpy.linalg import svd
 import pandas as pd
 import scipy
 
 from statsmodels.base.model import Model
+from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.iolib import summary2
 
 from .multivariate_ols import multivariate_stats
@@ -17,8 +20,8 @@ class CanCorr(Model):
     """
     Canonical correlation analysis using singular value decomposition
 
-    For matrices exog=x and endog=y, find projections x_cancoef and y_cancoef
-    such that:
+    For matrices exog=x and endog=y, with their column means removed, find
+    projections x_cancoef and y_cancoef such that:
 
         x1 = x * x_cancoef, x1' * x1 is identity matrix
         y1 = y * y_cancoef, y1' * y1 is identity matrix
@@ -30,15 +33,20 @@ class CanCorr(Model):
     ----------
     endog : array_like
         The endogenous (left-hand-side) variables.
+
+        .. versionchanged:: 0.16.0
+           A single endog variable, 1-d or as one column, is accepted.
     exog : array_like
         The exogenous (right-hand-side) variables.
     tolerance : float, optional
-        Eigenvalue tolerance, values smaller than which are considered 0.
-    missing : str, optional
+        Singular values of the demeaned endog and exog that are not larger
+        than tolerance are treated as 0. A ValueError is raised if there are
+        any, since the variables are then collinear.
+    missing : {"none", "drop", "raise"}, optional
         Available options are 'none', 'drop', and 'raise'. If 'none', no nan
         checking is done. If 'drop', any observations with nans are dropped.
         If 'raise', an error is raised. Default is 'none'.
-    hasconst : None or bool
+    hasconst : None or bool, optional
         Indicates whether the RHS includes a user-supplied constant. If True,
         a constant is assumed. If False, no constant is checked for. If
         None, the code checks for a constant.
@@ -53,11 +61,12 @@ class CanCorr(Model):
     exog : ndarray
         See Parameters.
     cancorr : ndarray
-        The canonical correlation values
+        The k canonical correlations, largest first, where k is the smaller
+        of the numbers of endog and exog variables.
     y_cancoef : ndarray
-        The canonical coefficients for endog
+        The canonical coefficients for endog, k_endog by k.
     x_cancoef : ndarray
-        The canonical coefficients for exog
+        The canonical coefficients for exog, k_exog by k.
 
     References
     ----------
@@ -70,12 +79,68 @@ class CanCorr(Model):
         self, endog, exog, tolerance=1e-8, missing="none", hasconst=None, **kwargs
     ):
         super().__init__(endog, exog, missing=missing, hasconst=hasconst, **kwargs)
+        if self.endog.ndim == 1:
+            # a single endog variable is stored as a 1-d array
+            self.endog = self.endog[:, None]
         # Declared before `_fit` populates them, for a consistent attribute
         # set even if an exception occurs during fitting.
         self.cancorr = None
         self.x_cancoef = None
         self.y_cancoef = None
         self._fit(tolerance)
+
+    @classmethod
+    def from_formula(cls, formula, data, subset=None, drop_cols=None, *args, **kwargs):
+        """
+        Create a CanCorr model from a formula and dataframe
+
+        .. deprecated:: 0.16.0
+
+           ``from_formula`` is deprecated and will be removed after
+           statsmodels 0.18 is released. It works only for a single endog
+           variable and a formula without an intercept, such as
+           ``"y ~ x1 + x2 - 1"``: an intercept is a constant column of exog,
+           which makes exog collinear, and a formula with more than one
+           endog variable is refused. Create the model from the variables
+           instead, for example ``CanCorr(data[["y1", "y2"]], data[["x1",
+           "x2"]])``.
+
+        Parameters
+        ----------
+        formula : str or generic Formula object
+            The formula specifying the model.
+        data : array_like
+            The data for the model, with the variables of the formula.
+        subset : array_like, optional
+            An array-like object of booleans, integers, or index values that
+            indicate the subset of data to use in the model. Assumes data is a
+            `pandas.DataFrame`.
+        drop_cols : array_like, optional
+            Columns to drop from the design matrix.
+        *args
+            Additional positional arguments that are passed to the model.
+        **kwargs
+            Additional keyword arguments that are passed to the model, and
+            ``eval_env``, as in ``statsmodels.base.model.Model.from_formula``.
+
+        Returns
+        -------
+        CanCorr
+            The model instance.
+        """
+        warnings.warn(
+            "CanCorr.from_formula is deprecated and will be removed after "
+            "statsmodels 0.18 is released. It works only for a single endog "
+            "variable and a formula without an intercept. Create the model "
+            "from the endog and exog variables instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        # the call of the parent's from_formula adds a stack frame
+        advance_eval_env(kwargs)
+        return super().from_formula(
+            formula, data, subset, drop_cols, *args, **kwargs
+        )
 
     def _fit(self, tolerance=1e-8):
         """
@@ -129,6 +194,13 @@ class CanCorr(Model):
         For each canonical correlation, testing its significance based on
         Wilks' lambda.
 
+        .. versionchanged:: 0.16.0
+           The F approximations of the tests of the individual canonical
+           correlations use the correct denominator degrees of freedom when
+           endog and exog have different numbers of variables. Before, their
+           denominator degrees of freedom, F values and p-values were wrong
+           in that case.
+
         Returns
         -------
         CanCorrTestResults
@@ -145,7 +217,10 @@ class CanCorr(Model):
             prod *= 1 - eigenvals[i]
             p = k_yvar - i
             q = k_xvar - i
-            r = (nobs - k_yvar - 1) - (p - q + 1) / 2
+            # Rao's F approximation: r uses the residual degrees of freedom of
+            # the regression of endog on exog, as multivariate_stats does,
+            # and is the same for every i
+            r = (nobs - k_xvar - 1) - (p - q + 1) / 2
             u = (p * q - 2) / 4
             df1 = p * q
             if p ** 2 + q ** 2 - 5 > 0:
@@ -207,6 +282,15 @@ class CanCorrTestResults:
         return self.summary().__str__()
 
     def summary(self):
+        """
+        Summary of the canonical correlation tests
+
+        Returns
+        -------
+        Summary
+            Tables of the tests of each canonical correlation and of the
+            multivariate statistics.
+        """
         summ = summary2.Summary()
         summ.add_title("Cancorr results")
         summ.add_df(self.stats)

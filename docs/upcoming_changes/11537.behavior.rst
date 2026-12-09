@@ -1,0 +1,3 @@
+- ``plot_corr_grid`` shows the variable names on the x axis of the lowest panel
+  of every column. If the last row of the grid is not full, one column had no
+  names. :pr:`11537`

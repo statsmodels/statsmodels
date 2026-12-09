@@ -13,13 +13,20 @@ estimators of scale' Computational statistics. Physica, Heidelberg, 1992.
 """
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from scipy import stats
 from scipy.stats import norm as Gaussian
 
 from statsmodels.tools import tools
-from statsmodels.tools.validation import array_like, float_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    float_like,
+    int_like,
+    is_int_like,
+    string_like,
+)
 
 from . import norms
 from ._qn import _qn
@@ -27,6 +34,13 @@ from ._qn import _qn
 GAUSSIAN_3_4 = Gaussian.ppf(3 / 4.0)
 GAUSSIAN_IQR = GAUSSIAN_3_4 - Gaussian.ppf(1 / 4)
 ONE_OVER_SQRT2_GAUSSIAN_5_8 = 1 / (np.sqrt(2) * Gaussian.ppf(5 / 8))
+
+
+def _nan_reduction(a, axis):
+    # The result for an empty array: nan with the shape that reducing ``a``
+    # over ``axis`` gives. ``np.sum`` finds the shape and checks ``axis``.
+    shape = np.sum(a, axis=axis).shape
+    return np.full(shape, np.nan) if shape else np.nan
 
 
 def mad(a, c=GAUSSIAN_3_4, axis=0, center=np.median):
@@ -52,6 +66,13 @@ def mad(a, c=GAUSSIAN_3_4, axis=0, center=np.median):
     -------
     float or ndarray
         `mad` = median(abs(`a` - center))/`c`
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       An empty `a` with more than one dimension returns nan for each
+       element of the reduced shape. It used to return an uninitialized
+       array, whose values were arbitrary.
     """
     a = array_like(a, "a", mindim=None)
     c = float_like(c, "c")
@@ -68,12 +89,7 @@ def mad(a, c=GAUSSIAN_3_4, axis=0, center=np.median):
         center_val = float_like(center, "center")
     err = (np.abs(a - center_val)) / c
     if not err.size:
-        if axis is None or err.ndim == 1:
-            return np.nan
-        else:
-            shape = list(err.shape)
-            shape.pop(axis)
-            return np.empty(shape)
+        return _nan_reduction(err, axis)
     return np.median(err, axis=axis)
 
 
@@ -90,26 +106,50 @@ def iqr(a, c=GAUSSIAN_IQR, axis=0):
         standard deviation at the normal distribution.  Defined as
         scipy.stats.norm.ppf(3/4.) - scipy.stats.norm.ppf(1/4.), which is
         approximately 1.349.
-    axis : int, optional
-        The default is 0. Can also be None.
+    axis : int, tuple of int or None, optional
+        The default is 0. Can also be None, which uses the flattened array, or
+        a tuple of ints, which uses all of these axes.
 
     Returns
     -------
     float or ndarray
         The normalized interquartile range.
+
+    Raises
+    ------
+    TypeError
+        If ``axis`` is not an int, a tuple of ints or None.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       Singleton dimensions that are not reduced are preserved. An empty
+       `a` with more than one dimension returns nan for each element of
+       the reduced shape, not a single nan.
+
+    .. versionchanged:: 0.16.0
+       An ``axis`` that is not an int, a sequence of ints or None raises a
+       ``TypeError`` that names ``axis``.
     """
     a = array_like(a, "a", mindim=None)
     c = float_like(c, "c")
+    if axis is not None:
+        if is_int_like(axis, strict=True):
+            axis = int_like(axis, "axis", strict=True)
+        else:
+            axis = tuple(
+                int_like(ax, "axis", strict=True) for ax in np.atleast_1d(axis)
+            )
 
     if a.ndim == 0:
         raise ValueError("a should have at least one dimension")
     elif a.size == 0:
-        return np.nan
+        return _nan_reduction(a, axis)
     else:
         if not c > 0:
             raise ValueError(f"c must be positive, got {c}")
         quantiles = np.quantile(a, [0.25, 0.75], axis=axis)
-        return np.squeeze(np.diff(quantiles, axis=0) / c)
+        return np.squeeze(np.diff(quantiles, axis=0) / c, axis=0)
 
 
 def _qn_finite(a, c):
@@ -154,13 +194,17 @@ def qn_scale(a, c=ONE_OVER_SQRT2_GAUSSIAN_5_8, axis=0):
     The estimator is not defined if the data contains a value that is not
     finite, and the result is NaN for the data along the axis with such a
     value.
+
+    .. versionchanged:: 0.16.0
+       An empty `a` with more than one dimension returns nan for each
+       element of the reduced shape, not a single nan.
     """
     a = array_like(a, "a", mindim=None, dtype=np.float64, contiguous=True, order="C")
     c = float_like(c, "c")
     if a.ndim == 0:
         raise ValueError("a should have at least one dimension")
     elif a.size == 0:
-        return np.nan
+        return _nan_reduction(a, axis)
     else:
         out = np.apply_along_axis(_qn_finite, axis=axis, arr=a, c=c)
         if out.ndim == 0:
@@ -391,7 +435,7 @@ class HuberScale:
     d : float, optional
         d is the tuning constant for Huber's scale.  Default is 2.5
     tol : float, optional
-        The convergence tolerance
+        The convergence tolerance.  Default is 1e-08.
     maxiter : int, optional
         The maximum number of iterations.  The default is 30.
 
@@ -404,7 +448,7 @@ class HuberScale:
     -----
     Huber's scale is the iterative solution to
 
-    scale_(i+1)**2 = 1/(n*h)*sum(chi(r/sigma_i)*sigma_i**2
+    scale_(i+1)**2 = 1/(n*h)*sum(chi(r/scale_i))*scale_i**2
 
     where the Huber function is
 
@@ -412,13 +456,19 @@ class HuberScale:
     chi(x) = (d**2)/2       for \|x\| >= d
 
     and the Huber constant h = (n-p)/n*(d**2 + (1-d**2)*
-    scipy.stats.norm.cdf(d) - .5 - d*sqrt(2*pi)*exp(-0.5*d**2)
+    scipy.stats.norm.cdf(d) - .5 - d/sqrt(2*pi)*exp(-0.5*d**2))
+
+    The iteration starts at the normalized median absolute deviation of the
+    residuals, :func:`mad`.
     """
 
     def __init__(self, d=2.5, tol=1e-08, maxiter=30):
         self.d = d
         self.tol = tol
         self.maxiter = maxiter
+
+    def __repr__(self):
+        return f"{self.__class__.__name__}(d={self.d})"
 
     def __call__(self, df_resid, nobs, resid):
         """
@@ -430,8 +480,8 @@ class HuberScale:
             The number of residual degrees of freedom in the model.
         nobs : float
             The number of observations.
-        resid : ndarray
-            The residuals from which the scale is estimated.
+        resid : array_like
+            The residuals from which the scale is estimated, 1-D.
 
         Returns
         -------
@@ -471,7 +521,27 @@ class HuberScale:
         return scalehist[-1]
 
 
-hubers_scale = HuberScale()
+# A HuberScale instance with the default constants. Nothing in statsmodels
+# has used it since 2013; it is deprecated and kept until statsmodels 0.18
+# is released.
+_hubers_scale = HuberScale()
+
+_DEPRECATED = {
+    "hubers_scale": _hubers_scale,
+}
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        warnings.warn(
+            f"statsmodels.robust.scale.{name} is not used by statsmodels and "
+            "is deprecated. It will be removed after statsmodels 0.18 is "
+            "released. Use HuberScale() instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return _DEPRECATED[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class MScale:
@@ -509,9 +579,10 @@ class MScale:
         ----------
         data : array_like
             Data, currently assumed to be 1-dimensional.
-        start_scale : str or float, optional
+        start_scale : {"mad"} or float, optional
             Starting value of scale or method to compute the starting value.
-            Default is using 'mad', no other string options are available.
+            Default is "mad", the median absolute deviation around zero; no
+            other string options are available.
         maxiter : int, optional
             Maximum number of iterations.
         rtol : float, optional
@@ -548,11 +619,12 @@ class ScaleTrimmedResult(NamedTuple):
 
     Parameters
     ----------
-    scale : ndarray
+    scale : float or ndarray
         Estimated scale based on the symmetrically trimmed sample.
-    center : ndarray
+    center : float or ndarray
         Center used to compute the scale, either estimated from the data
-        or the user-provided value.
+        or the user-provided value. An estimated center of data with more
+        than one dimension keeps `axis` as a dimension of length 1.
     center_type : str
         How `center` was obtained, one of ``"median"``, ``"mean"``,
         ``"tmean"`` or ``"user"``.
@@ -591,26 +663,27 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
     data : array_like
         dataset, by default (axis=0) observations are assumed to be in rows
         and variables in columns.
-    alpha : float in interval (0, 1)
-        Trimming fraction in each tail. The floor(nobs * alpha) smallest
-        observations are trimmed, and the same number of the largest
-        observations are trimmed. scale estimate is base on a fraction
-        (1 - 2 * alpha) of observations.
+    alpha : float
+        Trimming fraction in each tail, in the interval [0, 0.5). The
+        floor(nobs * alpha) smallest observations are trimmed, and the same
+        number of the largest observations are trimmed. The scale estimate is
+        based on a fraction (1 - 2 * alpha) of observations.
     center : {"median", "med", "mean", "tmean"} or array_like, optional
         `center` defines how the trimmed sample is centered. 'median' (or
         the alias 'med') and 'mean' are calculated on the full sample.
         `tmean` is the trimmed mean, calculated with the trimmed sample.
         If `center` is array_like then it needs to be scalar or correspond
         to the shape of the data reduced by axis. Default is 'median'.
-    axis : int, optional
-        Axis along which scale is estimated. The default is 0.
-    distr : None, "raw" or distribution instance, optional
-        Default if distr is None is the normal distribution `scipy.stats.norm`.
-        This is the reference distribution to normalize the scale.
+    axis : int or None, optional
+        Axis along which scale is estimated. The default is 0. If None,
+        the scale of the flattened data is estimated.
+    distr : {"raw"} or scipy.stats distribution, optional
+        The reference distribution to normalize the scale. The default is
+        the normal distribution `scipy.stats.norm`.
         Note: This cannot be a frozen instance, since it does not have an
         `expect` method.
         If distr is 'raw', then the scale is not normalized.
-    distargs : tuple or None, optional
+    distargs : tuple, optional
         Arguments for the distribution.
 
     Returns
@@ -618,6 +691,13 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
     ScaleTrimmedResult
         See :class:`ScaleTrimmedResult` for a description of the
         attributes.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       If ``nobs * alpha < 1``, no observation is trimmed and the scale is
+       that of the full sample. The trimmed sample used to be empty and the
+       scale 0.
 
     Examples
     --------
@@ -662,8 +742,9 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
 
     cut_idx = np.floor(nobs * alpha).astype(int)
     sl = [slice(None, None, None)] * x.ndim
-    sl[axis] = slice(cut_idx, -cut_idx)
-    # x_trimmed = x[cut_idx:-cut_idx]
+    # the stop is nobs - cut_idx, not -cut_idx, which is 0 if nothing is cut
+    sl[axis] = slice(cut_idx, nobs - cut_idx)
+    # x_trimmed = x[cut_idx:nobs - cut_idx]
     # cut in axis
     x_trimmed = x[tuple(sl)]
 
@@ -760,9 +841,9 @@ def scale_tau(
 
     Parameters
     ----------
-    data : array_like, 1-D or 2-D
-        If data is 2d, then the location and scale estimates
-        are calculated for each column
+    data : array_like
+        1-D or 2-D data. If data is 2-D, then the location and scale
+        estimates are calculated for each column.
     cm : float, optional
         constant used in call to weight_mean
     cs : float, optional
@@ -826,7 +907,6 @@ def _scale_iter(
     atol=1e-8,
     meef_scale=None,
     scale_bias=None,
-    iter_method="rho",
     ddof=0,
 ):
     """
@@ -851,9 +931,6 @@ def _scale_iter(
     scale_bias : float, optional
         Factor in moment condition to obtain fisher consistency of the
         scale estimate at the normal distribution.
-    iter_method : {"rho", "weights"}, optional
-        Method used in the iteration. "rho" uses the rho function
-        directly, otherwise a weighted sum of squares is used.
     ddof : int, optional
         Degrees of freedom used in the denominator of the variance
         computation. Default is 0.
@@ -869,16 +946,9 @@ def _scale_iter(
         scale0 = mad(x, center=0)
 
     for _ in range(maxiter):
-        x_scaled = x / scale0
-        if iter_method == "rho":
-            scale = scale0 * np.sqrt(
-                np.sum(meef_scale(x / scale0)) / scale_bias / (nobs - ddof)
-            )
-        else:
-            weights_scale = meef_scale(x_scaled) / (1e-50 + x_scaled**2)
-            scale2 = (weights_scale * x**2).sum() / (nobs - ddof)
-            scale2 /= scale_bias
-            scale = np.sqrt(scale2)
+        scale = scale0 * np.sqrt(
+            np.sum(meef_scale(x / scale0)) / scale_bias / (nobs - ddof)
+        )
         if np.allclose(scale, scale0, atol=atol, rtol=rtol):
             break
         scale0 = scale

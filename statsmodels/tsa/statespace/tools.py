@@ -360,7 +360,9 @@ def concat(series, axis=0, allow_mix=False):
     series : sequence of array_like
         A sequence of series to be concatenated
     axis : int, optional
-        The axis along which to concatenate. Default is 0 (rows).
+        The axis along which to concatenate. Default is 0 (rows). A negative
+        value counts from the last axis of the series with the most
+        dimensions.
     allow_mix : bool, optional
         Whether or not to allow a mix of pandas and non-pandas objects. Default
         is False. If true, the returned object is an ndarray, and additional
@@ -371,6 +373,12 @@ def concat(series, axis=0, allow_mix=False):
     concatenated : ndarray, Series, or DataFrame
         The concatenated array. Will be a Series or DataFrame if the series are
         pandas objects.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       A negative `axis` works with pandas objects. It used to raise an
+       error.
     """
     is_pandas = np.r_[[_is_using_pandas(s, None) for s in series]]
     ndim = np.r_[[np.ndim(s) for s in series]]
@@ -379,6 +387,11 @@ def concat(series, axis=0, allow_mix=False):
     if max_ndim > 2:
         raise ValueError("`tools.concat` does not support arrays with 3 or"
                          " more dimensions.")
+
+    # pandas does not accept a negative axis, and the checks of the columns
+    # and the index below compare axis with 0 and 1
+    if is_int_like(axis, strict=True) and -max(max_ndim, 1) <= axis < 0:
+        axis += max(max_ndim, 1)
 
     # Make sure the iterable is mutable
     if isinstance(series, tuple):

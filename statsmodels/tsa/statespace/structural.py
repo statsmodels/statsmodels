@@ -85,6 +85,11 @@ class UnobservedComponents(MLEModel):
         Whether or not any level component is stochastic. Default is False.
     stochastic_trend : bool, optional
         Whether or not any trend component is stochastic. Default is False.
+
+        .. versionchanged:: 0.16.0
+           This option is ignored when ``trend=False``, so that the estimates
+           of a model with ``trend=False``, ``stochastic_level=True`` and
+           ``stochastic_trend=True`` can change.
     stochastic_seasonal : bool, optional
         Whether or not any seasonal component is stochastic. Default is True.
     stochastic_freq_seasonal : list of bool, optional
@@ -944,7 +949,7 @@ class UnobservedComponents(MLEModel):
             _hp_result = hpfilter(endog)
             resid, trend1 = _hp_result.cycle, _hp_result.trend
 
-            if self.stochastic_trend:
+            if self.trend and self.stochastic_trend:
                 _hp_result2 = hpfilter(trend1)
                 cycle2, trend2 = _hp_result2.cycle, _hp_result2.trend
                 _start_params["trend_var"] = np.std(trend2) ** 2

@@ -1394,12 +1394,43 @@ def test_concat_series():
             1,
             "Index must match",
         ),
+        (
+            [pd.DataFrame({"a": [1.0]}), pd.DataFrame({"b": [2.0]})],
+            -2,
+            "Columns must match",
+        ),
+        (
+            [pd.DataFrame({"a": [1.0]}), pd.DataFrame({"b": [2.0]}, index=[5])],
+            -1,
+            "Index must match",
+        ),
     ],
-    ids=["3d", "columns", "index"],
+    ids=["3d", "columns", "index", "columns-negative-axis", "index-negative-axis"],
 )
 def test_concat_invalid(series, axis, match):
     with pytest.raises(ValueError, match=match):
         tools.concat(series, axis=axis)
+
+
+@pytest.mark.parametrize("pandas", [True, False])
+@pytest.mark.parametrize("axis", [0, 1, -1, -2])
+def test_concat_axis(axis, pandas):
+    # A negative axis used to raise an error for pandas objects
+    a = pd.DataFrame([[1.0, 2.0], [3.0, 4.0]], columns=["x", "y"])
+    b = pd.DataFrame([[5.0, 6.0], [7.0, 8.0]], columns=["x", "y"])
+    expected = pd.concat([a, b], axis=axis % 2)
+    actual = tools.concat([a, b] if pandas else [a.values, b.values], axis=axis)
+    if pandas:
+        pd.testing.assert_frame_equal(actual, expected)
+    else:
+        assert_equal(actual, expected.values)
+
+
+def test_concat_series_negative_axis():
+    a = pd.Series([1.0, 2.0], name="a")
+    b = pd.Series([3.0], name="a", index=[2])
+    actual = tools.concat([a, b], axis=-1)
+    pd.testing.assert_series_equal(actual, pd.Series([1.0, 2.0, 3.0], name="a"))
 
 
 @pytest.mark.parametrize("transform_variance", [True, False])

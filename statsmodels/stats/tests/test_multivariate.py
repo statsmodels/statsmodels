@@ -5,7 +5,9 @@ Author: Josef Perktold
 """
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 import pytest
+from scipy import stats
 
 from statsmodels.stats import weightstats
 import statsmodels.stats.multivariate as smmv  # pytest cannot import test_xxx
@@ -100,6 +102,248 @@ def test_mv_mean():
     # test from data
     res = smmv.confint_mvmean(x, lin_transf=np.eye(4), alpha=0.05)
     assert_allclose(res, ci2, rtol=1e-13)
+
+
+def test_mvmean_single_variable():
+    # With one variable Hotelling's T^2 reduces to the square of the
+    # Student t statistic.  np.cov returns a 0-d array in this case, which
+    # used to make np.linalg.solve raise a LinAlgError.
+
+    rng = np.random.RandomState(20261127)
+    x = rng.normal(size=(20, 1))
+    mu0 = 0.3
+    res = smmv.test_mvmean(x, [mu0])
+
+    n = x.shape[0]
+    s2 = x[:, 0].var(ddof=1)
+    t2 = n * (x[:, 0].mean() - mu0) ** 2 / s2
+    assert_allclose(res.t2, t2, rtol=1e-12)
+    assert_allclose(res.statistic, t2, rtol=1e-12)
+    assert_equal(res.df, (1, n - 1))
+    assert_allclose(res.pvalue, stats.f.sf(t2, 1, n - 1), rtol=1e-12)
+def _confint_mvmean_oracle(mean, cov, nobs, lin_transf, alpha):
+    # Independent pointwise reference.  Population covariance, matching
+    # np.cov(..., ddof=0) in the data wrapper; the variance of the mean is
+    # cov / (nobs - 1).  No simultaneous oracle is kept: that would repeat
+    # the implementation formula and assumes a different cov convention
+    # than R (see the covariance-convention followup note).
+    c = np.atleast_2d(lin_transf)
+    values = c @ np.asarray(mean)
+    cov_transformed = c @ np.asarray(cov) @ c.T
+    variances = np.diag(cov_transformed)
+    critical = stats.t.isf(alpha / 2, nobs - 1)
+    half_width = np.sqrt(variances / (nobs - 1)) * critical
+    return values - half_width, values + half_width, values
+
+
+@pytest.mark.parametrize("k_vars", [1, 3])
+@pytest.mark.parametrize("simult", [False, True])
+@pytest.mark.parametrize("alpha", [0.05, 0.1])
+def test_confint_mvmean_fromstats_default_identity(k_vars, simult, alpha):
+    mean = np.array([1.5, -2.0, 0.75])[:k_vars]
+    cov = np.array(
+        [[4.0, 1.5, -0.5], [1.5, 9.0, 2.25], [-0.5, 2.25, 2.25]]
+    )[:k_vars, :k_vars]
+    nobs = 12
+    omitted = confint_mvmean_fromstats(
+        mean, cov, nobs, alpha=alpha, simult=simult
+    )
+    explicit_none = confint_mvmean_fromstats(
+        mean, cov, nobs, lin_transf=None, alpha=alpha, simult=simult
+    )
+    explicit_eye = confint_mvmean_fromstats(
+        mean, cov, nobs, lin_transf=np.eye(k_vars), alpha=alpha, simult=simult
+    )
+    if not simult:
+        expected = _confint_mvmean_oracle(mean, cov, nobs, np.eye(k_vars), alpha)
+        for actual in (omitted, explicit_none, explicit_eye):
+            assert_allclose(actual, expected, rtol=1e-12)
+    # No simultaneous reference value is asserted; see the followup note on
+    # the covariance convention.  Both paths still cover the identity default.
+    for actual in (omitted, explicit_none):
+        for actual_part, eye_part in zip(actual, explicit_eye, strict=True):
+            assert_equal(actual_part, eye_part)
+
+
+@pytest.mark.parametrize("simult", [False, True])
+@pytest.mark.parametrize("alpha", [0.05, 0.1])
+def test_confint_mvmean_fromstats_nonunit_contrast(simult, alpha):
+    mean = np.array([1.5, -2.0, 0.75])
+    cov = np.array(
+        [[4.0, 1.5, -0.5], [1.5, 9.0, 2.25], [-0.5, 2.25, 2.25]]
+    )
+    contrast = np.array([[1.0, 2.0, -1.0], [-0.5, 0.0, 1.5]])
+    nobs = 12
+    actual = confint_mvmean_fromstats(
+        mean, cov, nobs, lin_transf=contrast, alpha=alpha, simult=simult
+    )
+    if not simult:
+        expected = _confint_mvmean_oracle(mean, cov, nobs, contrast, alpha)
+        assert_allclose(actual, expected, rtol=1e-12)
+    else:
+        # Simultaneous path existence only; no independent reference value.
+        assert actual[0].shape == (2,)
+        assert np.all(np.isfinite(actual[0]))
+        assert np.all(np.isfinite(actual[1]))
+
+
+def test_confint_mvmean_fromstats_explicit_identity_unchanged():
+    # Independently validated pointwise reference (R 4.6.2 agrees to 1e-15).
+    # The simultaneous reference is intentionally not asserted here.
+    expected = (
+        [0.17275600997013107, -3.9908659850448034, -0.24543299252240169],
+        [2.8272439900298689, -0.0091340149551966121, 1.7454329925224017],
+        [1.5, -2.0, 0.75],
+    )
+    actual = confint_mvmean_fromstats(
+        [1.5, -2.0, 0.75],
+        [[4.0, 1.5, -0.5], [1.5, 9.0, 2.25], [-0.5, 2.25, 2.25]],
+        12,
+        lin_transf=np.eye(3),
+    )
+    # SciPy inverse-CDF rounding varies by about 1e-11 across supported versions.
+    assert_allclose(actual, expected, rtol=1e-12, atol=1e-10)
+
+
+@pytest.mark.parametrize("simult", [False, True])
+def test_confint_mvmean_default_matches_fromstats(simult):
+    rng = np.random.default_rng(20261130)
+    data = rng.normal(size=(20, 3)) @ np.array(
+        [[2.0, 0.0, 0.0], [0.75, 1.5, 0.0], [-0.25, 0.5, 0.8]]
+    ) + np.array([1.5, -2.0, 0.75])
+    nobs = len(data)
+    actual = smmv.confint_mvmean(data, simult=simult)
+    expected = confint_mvmean_fromstats(
+        data.mean(0), np.cov(data, rowvar=False, ddof=0), nobs,
+        lin_transf=np.eye(3), simult=simult,
+    )
+    assert_allclose(actual, expected, rtol=1e-13)
+
+
+def _mvmean_data(nobs=20, k_vars=3, seed=11303):
+    return np.random.default_rng(seed).standard_normal((nobs, k_vars))
+
+
+@pytest.mark.parametrize("kind", ["array_1d", "list_1d", "series", "column"])
+def test_mvmean_one_dim_data(kind):
+    # A 1-dimensional data is a single variable, Hotelling's T^2 is then
+    # the square of the t statistic of scipy.stats.ttest_1samp
+    x = _mvmean_data(20, 1)[:, 0]
+    mu0 = 0.3
+    data = {
+        "array_1d": x,
+        "list_1d": list(x),
+        "series": pd.Series(x),
+        "column": x[:, None],
+    }[kind]
+    res = smmv.test_mvmean(data, mu0)
+    t_res = stats.ttest_1samp(x, mu0)
+    assert_allclose(res.statistic, t_res.statistic**2, rtol=1e-12)
+    assert_allclose(res.t2, t_res.statistic**2, rtol=1e-12)
+    assert_allclose(res.pvalue, t_res.pvalue, rtol=1e-10)
+    assert_equal(res.df, (1, 19))
+
+
+@pytest.mark.parametrize(
+    "mean_null",
+    [
+        0.5,
+        [0.5],
+        np.array([0.5]),
+        [0.5, 0.5, 0.5],
+        np.full(3, 0.5),
+        np.full((3, 1), 0.5),
+    ],
+)
+def test_mvmean_mean_null(mean_null):
+    x = _mvmean_data()
+    expected = smmv.test_mvmean(x, np.full(3, 0.5))
+    res = smmv.test_mvmean(x, mean_null)
+    assert_allclose(res.statistic, expected.statistic, rtol=1e-12)
+    assert_allclose(res.pvalue, expected.pvalue, rtol=1e-12)
+    assert_allclose(res.t2, expected.t2, rtol=1e-12)
+    # default is zero
+    assert_allclose(
+        smmv.test_mvmean(x).statistic, smmv.test_mvmean(x, np.zeros(3)).statistic
+    )
+
+
+@pytest.mark.parametrize(
+    "kwargs, exc, match",
+    [
+        ({"data": np.ones((4, 2, 3))}, ValueError, "data is required to have ndim 2"),
+        ({"mean_null": [0.5, 0, 0, 1]}, ValueError, "mean_null must be"),
+        ({"mean_null": [0.5, 0]}, ValueError, "mean_null must be"),
+        ({"mean_null": np.zeros((1, 3))}, ValueError, "mean_null is required"),
+        ({"mean_null": "a"}, ValueError, "could not convert"),
+        ({"mean_null": None}, TypeError, "mean_null must be array_like"),
+        ({"data": np.ones((3, 3))}, ValueError, "number of observations"),
+        ({"data": np.ones((2, 3))}, ValueError, "number of observations"),
+        ({"data": np.ones((1, 3))}, ValueError, "number of observations"),
+        ({"data": np.ones((1, 1))}, ValueError, "number of observations"),
+        ({"data": np.empty((0, 3))}, ValueError, "number of observations"),
+        ({"return_results": np.array([True, False])}, TypeError, "return_results"),
+    ],
+)
+def test_mvmean_invalid_arguments(kwargs, exc, match):
+    args = {"data": _mvmean_data(), "mean_null": 0, "return_results": True}
+    args.update(kwargs)
+    with pytest.raises(exc, match=match):
+        smmv.test_mvmean(**args)
+
+
+@pytest.mark.parametrize("return_results", [True, False, 1, 0, np.True_, np.False_])
+def test_mvmean_return_results(return_results):
+    x = _mvmean_data()
+    res = smmv.test_mvmean(x, return_results=return_results)
+    full = smmv.test_mvmean(x)
+    if return_results:
+        assert isinstance(res, smmv.HotellingResult)
+        assert_allclose(res.t2, full.t2, rtol=1e-12)
+    else:
+        assert isinstance(res, tuple)
+        assert_allclose(res, (full.statistic, full.pvalue), rtol=1e-12)
+
+
+@pytest.mark.parametrize("return_results", ["no", None, 2.0])
+def test_mvmean_return_results_not_bool_warns(return_results):
+    x = _mvmean_data()
+    expected = smmv.test_mvmean(x, return_results=bool(return_results))
+    with pytest.warns(FutureWarning, match="return_results"):
+        res = smmv.test_mvmean(x, return_results=return_results)
+    assert type(res) is type(expected)
+
+
+@pytest.mark.parametrize("kind", ["array_1d", "list_1d", "column"])
+def test_mvmean_2indep_one_variable(kind):
+    # one variable: Hotelling's T^2 is the square of the pooled-variance t
+    # statistic of scipy.stats.ttest_ind
+    x = _mvmean_data(25, 1, seed=3)[:, 0]
+    x1, x2 = x[:10], x[10:] + 0.2
+    conv = {"array_1d": np.asarray, "list_1d": list, "column": lambda v: v[:, None]}
+    res = smmv.test_mvmean_2indep(conv[kind](x1), conv[kind](x2))
+    t_res = stats.ttest_ind(x1, x2)
+    assert_allclose(res.statistic, t_res.statistic**2, rtol=1e-12)
+    assert_allclose(res.pvalue, t_res.pvalue, rtol=1e-10)
+    assert_equal(res.df, (1, 23))
+
+
+@pytest.mark.parametrize(
+    "nobs1, nobs2, k_vars",
+    [(1, 10, 1), (10, 1, 1), (1, 10, 3), (2, 1, 1), (2, 2, 3), (2, 1, 2), (1, 1, 1)],
+)
+def test_mvmean_2indep_too_few_observations(nobs1, nobs2, k_vars):
+    x = _mvmean_data(nobs1 + nobs2, k_vars)
+    with pytest.raises(ValueError, match="at least 2 observations"):
+        smmv.test_mvmean_2indep(x[:nobs1], x[nobs1:])
+
+
+def test_mvmean_2indep_just_enough_observations():
+    # nobs_t = k_vars + 2, one degree of freedom for the denominator
+    x = _mvmean_data(5, 3, seed=5)
+    res = smmv.test_mvmean_2indep(x[:2], x[2:])
+    assert_equal(res.df, (3, 1))
+    assert np.isfinite(res.statistic)
 
 
 def test_mvmean_2indep():

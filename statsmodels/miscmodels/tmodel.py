@@ -53,11 +53,38 @@ class TLinearModel(GenericLikelihoodModel):
     methods and results are generic. Gradients and Hessian
     and all resulting statistics are based on numerical
     differentiation.
+
+    Parameters
+    ----------
+    endog : array_like
+        1-d endogenous response variable. The dependent variable.
+    exog : array_like
+        A nobs x k array where `nobs` is the number of observations and
+        `k` is the number of regressors. An intercept is not included by
+        default.
+    loglike, score, hessian : callable, optional
+        Inherited from `GenericLikelihoodModel`, not needed for this model.
+    missing : str, optional
+        Available options are 'none', 'drop', and 'raise'. If 'none', no
+        nan checking is done. If 'drop', any observations with nans are
+        dropped. If 'raise', an error is raised. Default is 'none'.
+    extra_params_names : list of str, optional
+        Inherited from `GenericLikelihoodModel`, not needed for this model.
+    fix_df : float, optional
+        Keyword only. If given, the degrees of freedom of the t distribution
+        are fixed at this value. By default, they are estimated.
+    **kwds
+        Extra keyword arguments passed to `GenericLikelihoodModel`.
+
+    Notes
+    -----
+    The parameters are the regression coefficients, followed by the degrees
+    of freedom (unless `fix_df` is given) and the scale of the t
+    distribution. The scale is not the standard deviation of the errors.
     """
 
     def initialize(self):
         """Initialize the model, setting up parameter names and start values"""
-        print("running Tmodel initialize")
         # TODO: here or in __init__
         self.k_vars = self.exog.shape[1]
         if not hasattr(self, "fix_df"):
@@ -129,9 +156,10 @@ class TLinearModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             The parameters of the model. The last 2 parameters are degrees
-            of freedom and scale.
+            of freedom and scale. If the degrees of freedom are fixed, the
+            last parameter is the scale.
 
         Returns
         -------
@@ -147,9 +175,10 @@ class TLinearModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             The parameters of the model. The last 2 parameters are degrees of
-            freedom and scale.
+            freedom and scale. If the degrees of freedom are fixed, the last
+            parameter is the scale.
 
         Returns
         -------
@@ -194,7 +223,7 @@ class TLinearModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             The parameters of the model. Only the first `exog.shape[1]`
             elements (the regression coefficients) are used.
         exog : array_like, optional
