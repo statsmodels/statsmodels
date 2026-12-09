@@ -225,34 +225,6 @@ def coef_normalize_cov_truncated(frac, k_vars):
     return fac
 
 
-def _coef_normalize_cov_truncated_(frac, k_vars):
-    # normalize cov_truncated (example ogk)
-    # currently not used except for verification
-    # I think it generalized to other weight/transform function than trimming
-    ct = k_vars / stats.chi2.expect(
-        lambda x: x, lb=0, ub=stats.chi2.ppf(frac, k_vars), args=(k_vars,)
-    )
-    # correction for using cov of truncated sample which uses nobs of subsample
-    # not full nobs
-    ct *= frac
-    return ct
-
-
-class _NormalizeTruncCov:
-    """Normalization factor for truncation with caching"""
-
-    _cache = {}
-
-    def __call__(self, frac, k_vars):
-
-        return self._cache.setdefault(
-            (frac, k_vars), _coef_normalize_cov_truncated(frac, k_vars)
-        )
-
-
-_coef_normalize_cov_truncated = _NormalizeTruncCov()
-
-
 # reweight adapted from OGK reweight step
 def _reweight(x, loc, cov, trim_frac=0.975, ddof=1):
     """
@@ -1786,38 +1758,6 @@ def _cov_starting(data, standardize=False, quantile=0.5, retransform=False):
 # ####### Det, CovDet and helper functions, might be moved to separate module
 
 
-class _Standardize:
-    """Robust standardization of random variable"""
-
-    def __init__(self, x, func_center=None, func_scale=None):
-        # naming mean or center
-        # maybe also allow str func_scale for robust.scale, e.g., for not
-        #    vectorized Qn
-        if func_center is None:
-            center = np.median(x, axis=0)
-        else:
-            center = func_center(x)
-        xdm = x - center
-        if func_scale is None:
-            scale = mad(xdm, center=0)
-        else:
-            # assumes vectorized
-            scale = func_scale(x)
-
-        self.x_stand = xdm / scale
-
-        self.center = center
-        self.scale = scale
-
-    def transform(self, x):
-        return (x - self.center) / self.scale
-
-    def untransform_mom(self, m, c):
-        mean = self.center + m
-        cov = c * np.outer(self.scale, self.scale)
-        return mean, cov
-
-
 def _orthogonalize_det(x, corr, loc_func, scale_func):
     """
     Orthogonalize
@@ -1920,8 +1860,6 @@ def _get_detcov_startidx(z, h, options_start=None, methods_cov="all"):
     # orthogonalization step
     idx_all = []
     for c in cov_all:
-        if not hasattr(c, "method"):
-            continue
         method = c.method
         mean, cov = _orthogonalize_det(z, c.cov, loc_func, scale_func)
         d = mahalanobis(z - mean, cov)
@@ -2087,7 +2025,7 @@ class CovM:
         )
         return res
 
-    def _fit_scale(self, maha, start_scale=None, maxiter=100, rtol=1e-5, atol=1e-5):
+    def _fit_scale(self, maha, start_scale, maxiter=100, rtol=1e-5, atol=1e-5):
         """
         Estimate iterated M-scale
 
@@ -2095,8 +2033,8 @@ class CovM:
         ----------
         maha : ndarray
             Mahalanobis distances used to estimate the scale.
-        start_scale : float, optional
-            Starting scale. If it is None, the mad of maha is used.
+        start_scale : float
+            Starting scale.
         maxiter : int, optional
             Maximum iterations to compute M-scale.
         rtol, atol : float, optional
@@ -2108,11 +2046,6 @@ class CovM:
         scale : float
             Scale estimate.
         """
-        if start_scale is None:
-            # TODO: this does not really make sense
-            # better scale to median of maha and chi or chi2
-            start_scale = mad(maha)
-
         scale = rscale._scale_iter(
             maha,
             scale0=start_scale,
