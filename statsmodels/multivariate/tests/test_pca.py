@@ -1250,6 +1250,9 @@ def test_weighted_pca_rsquare_bounded_and_nonnegative_ess():
         0.0,
         atol=1e-10,  # full-rank _ess[-1] rounding noise near 0 (~ -2.0e-13)
     )
+    # rsquare of 1.1 and an ESS of -23 here before the fix
+    assert np.all(pc.rsquare <= 1.0 + 1e-12)  # rsquare[-1] reaches 1.0 + 1.6e-15
+    assert np.all(pc._ess >= -1e-10)  # the same rounding noise
     assert_allclose(
         pc.ic[: x.shape[1]], pc_manual.ic[: x.shape[1]], rtol=1e-12
     )
@@ -1258,6 +1261,33 @@ def test_weighted_pca_rsquare_bounded_and_nonnegative_ess():
         1.0 - pc_manual._ess_indiv / pc_manual._tss_indiv,
         rtol=1e-12,
     )
+
+
+@pytest.mark.parametrize("gls", [False, True])
+@pytest.mark.parametrize(
+    "standardize,demean", [(True, True), (False, True), (False, False)]
+)
+def test_weighted_pca_rsquare_and_ic_singular_values(standardize, demean, gls):
+    # rsquare and ic from the singular values of the weighted data, as the
+    # unweighted fits do in test_pca_ic_full_rank, and not from a PCA fit
+    rng = np.random.default_rng(20261209)
+    x = rng.standard_normal((50, 5))
+    ncomp = 3
+    weights = None if gls else np.array([10.0, 1.0, 2.5, 0.5, 1.0])
+    pc = PCA(
+        x, ncomp=ncomp, standardize=standardize, demean=demean, weights=weights,
+        gls=gls,
+    )
+    if not gls:
+        # normalized to a root mean square of 1
+        assert_allclose(pc.weights, weights / np.sqrt(np.mean(weights**2)))
+
+    z = _transform(x, standardize, demean) * np.sqrt(pc.weights)
+    s2 = np.linalg.svd(z, compute_uv=False) ** 2
+    ssr = np.array([s2[k:].sum() for k in range(ncomp + 1)])
+    # atol on the scale 1 of rsquare: rsquare[0] is 0 up to rounding
+    assert_allclose(pc.rsquare, 1 - ssr / s2.sum(), rtol=1e-10, atol=1e-10)
+    assert_allclose(pc.ic, _bai_ng_ic(ssr, *x.shape), rtol=1e-10)
 
 
 @pytest.mark.parametrize(
