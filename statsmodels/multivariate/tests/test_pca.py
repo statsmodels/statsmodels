@@ -555,7 +555,7 @@ def test_weighted_pca_rsquare_and_ic(standardize, demean, method):
             0.0,
             atol=1e-10,  # full-rank _ess[-1] rounding noise near 0 (<= 2.3e-13)
         )
-    assert np.all(pc_w.rsquare >= -1e-12)  # allow rounding near rsquare[0] == 0.0
+    assert np.all(pc_w.rsquare >= 0.0)
     assert np.all(pc_w.rsquare <= 1.0 + 1e-12)  # rsquare[-1] reaches 1.0 + 1.6e-15
 
 
