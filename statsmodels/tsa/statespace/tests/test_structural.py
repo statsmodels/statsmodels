@@ -376,16 +376,37 @@ def test_start_params():
     assert_allclose(mod.start_params, [1.0, 0.5, 0.1, 10, -2], atol=1e-1)
 
 
-def test_start_params_ignore_stochastic_trend_without_trend():
-    # The HP filter leaves a linear series unchanged. For a model with only
-    # a stochastic level, the starting variance is the variance of that series.
+@pytest.mark.parametrize(
+    "spec, stochastic_trend",
+    [
+        # No trend: stochastic_trend must not change the start values
+        (dict(level=True, trend=False, stochastic_level=True), False),
+        (dict(level=True, trend=False, stochastic_level=True), True),
+        (dict(level=True, stochastic_level=True, irregular=True), False),
+        (dict(level=True, stochastic_level=True, irregular=True), True),
+        (dict(level="llevel"), False),
+        (dict(level="rwalk"), False),
+        # A deterministic trend is not a stochastic trend: the second HP pass
+        # must not run, so the level starts from the variance of the HP trend
+        (dict(level=True, trend=True, stochastic_level=True), False),
+        (dict(level=True, trend=True, stochastic_level=True, irregular=True), False),
+        (dict(level="lldtrend"), False),
+        (dict(level="rwdrift"), False),
+    ],
+)
+def test_start_params_ignore_stochastic_trend_without_trend(spec, stochastic_trend):
+    # The HP filter leaves a linear series unchanged. For a model whose level is
+    # the only stochastic trend component, the starting variance is the variance
+    # of that series, var(0, ..., 15) = (16**2 - 1) / 12 = 21.25. The second
+    # pass of the HP filter, which splits the level and the slope variances of
+    # a model with a stochastic trend, would start the level at about 1e-25.
     endog = np.arange(16, dtype=float)
-    kwargs = dict(level=True, trend=False, stochastic_level=True)
-    default = UnobservedComponents(endog, **kwargs)
-    model = UnobservedComponents(endog, stochastic_trend=True, **kwargs)
+    default = UnobservedComponents(endog, **spec)
+    model = UnobservedComponents(endog, stochastic_trend=stochastic_trend, **spec)
 
-    assert_equal(model.param_names, ["sigma2.level"])
-    assert_allclose(default.start_params, [21.25], rtol=1e-10)
+    assert "sigma2.trend" not in model.param_names
+    ix = model.param_names.index("sigma2.level")
+    assert_allclose(model.start_params[ix], 21.25, rtol=1e-10)
     assert_allclose(model.start_params, default.start_params, rtol=1e-12)
 
 

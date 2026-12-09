@@ -147,8 +147,9 @@ the Newton-Raphson algorithm cannot be used for model fitting.
 
 """
 from statsmodels.compat.pandas import deprecate_kwarg
-from statsmodels.compat.scipy import SP_LT_2
+from statsmodels.compat.scipy import diags_array
 
+import contextlib
 from io import StringIO
 import tokenize
 import warnings
@@ -156,6 +157,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import sparse
+from scipy.optimize import minimize
 from scipy.stats.distributions import norm
 
 from statsmodels.base._penalties import Penalty
@@ -170,7 +172,7 @@ from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
     ValueWarning,
 )
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 _warn_cov_sing = "The random effects covariance matrix is singular."
 
@@ -228,23 +230,23 @@ class VCSpec:
 
     Parameters
     ----------
-    names : list[str]
+    names : list of str
         names[k] is the name of variance component k.
-    colnames : list[list[list[str]]]
+    colnames : list of list of list of str
         colnames[k][i] is the list of column names for
         mats[k][i].
-    mats : list[list[array_like]]
+    mats : list of list of array_like
         mats[k][i] is the design matrix for group index
         i in variance component k.
 
     Attributes
     ----------
-    names : list[str]
+    names : list of str
         names[k] is the name of variance component k.
-    mats : list[list[array_like]]
+    mats : list of list of array_like
         mats[k][i] is the design matrix for group index
         i in variance component k.
-    colnames : list[list[list[str]]]
+    colnames : list of list of list of str
         colnames[k][i] is the list of column names for
         mats[k][i].
 
@@ -292,10 +294,22 @@ class MixedLMParams:
     k_vc : int
         The number of variance components parameters.
 
+    Attributes
+    ----------
+    fe_params : ndarray
+        The fixed effects parameters, of length `k_fe`.
+    cov_re : ndarray
+        The `k_re` x `k_re` random effects covariance matrix.
+    vcomp : ndarray
+        The variance components parameters, of length `k_vc`.
+
     Notes
     -----
     This object represents the parameter state for the model in which
     the scale parameter has been profiled out.
+
+    `fe_params`, `cov_re` and `vcomp` are not set by the constructor, they
+    are set by `from_packed` and `from_components` or by the caller.
 
     """
 
@@ -335,6 +349,7 @@ class MixedLMParams:
             The MixedLMParams object built from the packed parameters.
 
         """
+        params = np.asarray(params)
         k_re2 = int(k_re * (k_re + 1) / 2)
 
         # The number of covariance parameters.
@@ -412,7 +427,7 @@ class MixedLMParams:
         pa.fe_params = fe_params
         if cov_re_sqrt is not None:
             pa.cov_re = np.dot(cov_re_sqrt, cov_re_sqrt.T)
-        elif cov_re is not None:
+        else:
             pa.cov_re = cov_re
 
         pa.vcomp = vcomp
@@ -518,10 +533,7 @@ def _smw_solver(s, A, AtA, Qi, di):
     qmat[0:m, 0:m] += Qi
 
     if sparse.issparse(A):
-        if SP_LT_2:
-            qmat[m:, m:] += sparse.diags(di)
-        else:
-            qmat[m:, m:] += sparse.diags_array(di)
+        qmat[m:, m:] += diags_array(di)
 
         def solver(rhs):
             ql = A.T.dot(rhs)
@@ -596,10 +608,7 @@ def _smw_logdet(s, A, AtA, Qi, di, B_logdet):
     qmat[0:m, 0:m] += Qi
 
     if sparse.issparse(qmat):
-        if SP_LT_2:
-            qmat[m:, m:] += sparse.diags(di)
-        else:
-            qmat[m:, m:] += sparse.diags_array(di)
+        qmat[m:, m:] += diags_array(di)
 
         # There are faster but much more difficult ways to do this
         # https://stackoverflow.com/questions/19107617
@@ -662,7 +671,15 @@ class MixedLM(base.LikelihoodModel):
         mean structure (the "fixed effects" covariates).
     groups : 1d array_like
         A vector of labels determining the groups -- data from
-        different groups are independent
+        different groups are independent.  A column vector or a
+        DataFrame with one column is raveled.
+
+        .. versionchanged:: 0.16.0
+
+           A column vector or a one-column DataFrame is raveled, as endog
+           is. A column vector raised a TypeError, and the groups of a
+           DataFrame were its column names. Other 2-d input raises a
+           ValueError.
     exog_re : 2d array_like, optional
         A matrix of covariates used to determine the variance and
         covariance structure (the "random effects" covariates).  If
@@ -671,7 +688,12 @@ class MixedLM(base.LikelihoodModel):
         A VCSPec instance defines the structure of the variance
         components in the model.  Alternatively, see notes below
         for a dictionary-based format.  The dictionary format is
-        deprecated and may be removed at some point in the future.
+        deprecated and will raise in statsmodels 0.17.0.
+
+        .. versionchanged:: 0.16.0
+
+           The FutureWarning for a dict names statsmodels 0.17.0 as the
+           release in which a dict will raise.
     use_sqrt : bool, optional
         If True, optimization is carried out using the lower
         triangle of the square root of the random effects
@@ -759,14 +781,18 @@ class MixedLM(base.LikelihoodModel):
 
         self.use_sqrt = use_sqrt
 
-        # Some defaults
+        # Some defaults, fit sets them again
         self.reml = True
         self.fe_pen = None
-        self.re_pen = None
+        self.cov_pen = None
+        self._freepat = None
+        self._cov_sing = 0
 
         if isinstance(exog_vc, dict):
             warnings.warn(
-                "Using deprecated variance components format",
+                "Using deprecated variance components format. A dict for "
+                "exog_vc will raise in statsmodels 0.17.0, use a VCSpec "
+                "instance or MixedLM.from_formula with vc_formula instead.",
                 FutureWarning,
                 stacklevel=2,
             )
@@ -774,6 +800,12 @@ class MixedLM(base.LikelihoodModel):
             exog_vc = _convert_vc(exog_vc)
 
         if exog_vc is not None:
+            # The design matrices are used as arrays, sparse arrays are kept
+            mats = [
+                [x if sparse.issparse(x) else np.asarray(x, dtype=float) for x in mk]
+                for mk in exog_vc.mats
+            ]
+            exog_vc = VCSpec(exog_vc.names, exog_vc.colnames, mats)
             self.k_vc = len(exog_vc.names)
             self.exog_vc = exog_vc
         else:
@@ -790,12 +822,17 @@ class MixedLM(base.LikelihoodModel):
             and exog.ndim == 1
         ):
             exog = exog[:, None]
+        if exog_re is not None and not isinstance(exog_re, (pd.Series, pd.DataFrame)):
+            # A list would be taken as the names of the random effects
+            exog_re = np.asarray(exog_re)
         if (
             exog_re is not None
             and data_tools._is_using_ndarray_type(exog_re, None)
             and exog_re.ndim == 1
         ):
             exog_re = exog_re[:, None]
+
+        groups = self._groups_1d(groups)
 
         nobs_orig = len(endog)
         if missing == "drop":
@@ -821,8 +858,8 @@ class MixedLM(base.LikelihoodModel):
 
         self._init_keys.extend(["use_sqrt", "exog_vc"])
 
-        # Number of fixed effects parameters
-        self.k_fe = exog.shape[1]
+        # Number of fixed effects parameters, exog can be a list or 1-d
+        self.k_fe = self.exog.shape[1]
 
         if exog_re is None and len(self.exog_vc.names) == 0:
             # Default random effects structure (random intercepts).
@@ -897,10 +934,6 @@ class MixedLM(base.LikelihoodModel):
         self.nobs = len(self.endog)
         self.n_totobs = self.nobs
 
-        # Set the fixed effects parameter names
-        if self.exog_names is None:
-            self.exog_names = [f"FE{k + 1:d}" for k in range(self.exog.shape[1])]
-
         # Precompute this
         self._aex_r = []
         self._aex_r2 = []
@@ -913,6 +946,39 @@ class MixedLM(base.LikelihoodModel):
 
         # Precompute this
         self._lin, self._quad = self._reparam()
+
+    def _handle_data(self, endog, exog, missing, hasconst, **kwargs):
+        # exog without columns has no constant. Checking for one computes
+        # the rank of exog, which older NumPy (2.0 and 2.2) cannot do for a
+        # matrix without columns.
+        if exog is not None and np.ndim(exog) == 2 and np.shape(exog)[1] == 0:
+            hasconst = False
+        return super()._handle_data(endog, exog, missing, hasconst, **kwargs)
+
+    @staticmethod
+    def _groups_1d(groups):
+        """
+        Return groups as a 1-d array or Series
+
+        A column vector or a DataFrame with one column is raveled, as endog
+        is. Other 2-d input raises.
+        """
+        if isinstance(groups, pd.DataFrame):
+            shape = groups.shape
+            values = groups
+        else:
+            values = np.asarray(groups)
+            shape = values.shape
+        if len(shape) < 2:
+            return groups
+        if len(shape) > 2 or shape[1] != 1:
+            raise ValueError(
+                "groups must be 1-dimensional or a single column, it has "
+                f"shape {shape}"
+            )
+        if isinstance(values, pd.DataFrame):
+            return values.iloc[:, 0]
+        return values[:, 0]
 
     @staticmethod
     def _drop_missing_rows(*arrays):
@@ -1021,10 +1087,18 @@ class MixedLM(base.LikelihoodModel):
             An array-like object of booleans, integers, or index
             values that indicate the subset of df to use in the
             model. Assumes df is a `pandas.DataFrame`
+
+            .. versionchanged:: 0.16.0
+
+               `subset` selects the rows of `data` and of `groups`. It
+               was ignored and all rows were used.
         use_sparse : bool, optional
             If True, use sparse matrices for variance component design matrices.
-        missing : {"none", "drop"}, optional
-            Either 'none' or 'drop'
+        missing : {"none", "drop", "raise"}, optional
+            If "drop", the rows with a missing value in `groups` or in a
+            variable of `formula`, `re_formula` or `vc_formula` are dropped.
+            "none" (the default) and "raise" raise an error for missing
+            values in the variables of `formula`.
         args : extra arguments
             These are passed to the model
         kwargs : extra keyword arguments
@@ -1046,12 +1120,29 @@ class MixedLM(base.LikelihoodModel):
         model : Model instance
             The model instance built from the formula and data.
 
+        Raises
+        ------
+        TypeError
+            If `groups` is not given.
+
+            .. versionchanged:: 0.16.0
+
+               A TypeError is raised, as for a missing argument. It was an
+               AttributeError.
+
         Notes
         -----
         `data` must define __getitem__ with the keys in the formula
         terms args and kwargs are passed on to the model
         instantiation. E.g., a numpy structured or rec array, a
-        dictionary, or a pandas DataFrame.
+        dictionary, or a pandas DataFrame. Other data than a DataFrame is
+        converted to a DataFrame.
+
+        .. versionchanged:: 0.16.0
+
+           Data that is not a DataFrame is converted. A dictionary or a
+           structured array raised an AttributeError with
+           ``re_formula="1"``, `vc_formula` or ``missing="drop"``.
 
         If the variance component is intended to produce random
         intercepts for disjoint subsets of a group, specified by
@@ -1102,10 +1193,13 @@ class MixedLM(base.LikelihoodModel):
 
         """
         if "groups" not in kwargs.keys():
-            raise AttributeError(
-                "'groups' is a required keyword argument " + "in MixedLM.from_formula"
+            raise TypeError(
+                "'groups' is a required keyword argument in MixedLM.from_formula"
             )
         groups = kwargs["groups"]
+        if not isinstance(data, pd.DataFrame):
+            # re_formula="1", vc_formula and missing="drop" use DataFrame methods
+            data = pd.DataFrame(data)
 
         # If `groups` is a variable name, retrieve the data for the
         # groups variable.
@@ -1116,6 +1210,12 @@ class MixedLM(base.LikelihoodModel):
         else:
             groups = np.asarray(groups)
         del kwargs["groups"]
+
+        if subset is not None:
+            # select the same rows of groups as of data
+            rows = pd.Series(np.arange(data.shape[0]), index=data.index).loc[subset]
+            data = data.loc[subset]
+            groups = groups[np.asarray(rows)]
 
         # Bypass all upstream missing data handling to properly handle
         # variance components
@@ -1139,8 +1239,6 @@ class MixedLM(base.LikelihoodModel):
                     x.replace("Intercept", group_name) for x in exog_re_names
                 ]
                 exog_re = np.asarray(exog_re)
-            if exog_re.ndim == 1:
-                exog_re = exog_re[:, None]
         else:
             exog_re = None
             if vc_formula is None:
@@ -1250,13 +1348,22 @@ class MixedLM(base.LikelihoodModel):
 
         Returns
         -------
-        list[ndarray] or None
+        list of ndarray or None
             The list of subarrays, one per group, or None if `array`
             is None.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The rows are selected by position. A Series or DataFrame was
+           indexed by label (a Series with an index other than 0, ..., n - 1
+           gave wrong rows), and a list raised an AttributeError.
         """
         if array is None:
             return None
 
+        array = np.asarray(array)
         if array.ndim == 1:
             return [np.array(array[self.row_indices[k]]) for k in self.group_labels]
         else:
@@ -1279,10 +1386,23 @@ class MixedLM(base.LikelihoodModel):
 
         Parameters
         ----------
-        start_params : array_like, optional
-            Starting values for the optimization.
+        start_params : array_like or MixedLMParams, optional
+            Starting values for the optimization, passed to `fit`.
+
+            .. versionchanged:: 0.16.0
+
+               `start_params` is passed to `fit`, it was ignored.
         method : str or Penalty object, optional
-            Method for regularization.  If a string, must be 'l1'.
+            Method for regularization.  If a string, must be 'l1'.  A
+            Penalty object is passed to `fit` as `fe_pen`.
+
+            .. versionchanged:: 0.16.0
+
+               A Penalty object shrinks the fixed effects, with the
+               variances held fixed at their unpenalized estimates.
+               The penalty only entered the profile likelihood, in which
+               the fixed effects are the unpenalized GLS estimates, so
+               the fixed effects were hardly changed.
         alpha : scalar or array_like, optional
             Scalar or vector of penalty weights.  If a scalar, the
             same weight is applied to all coefficients; if a vector,
@@ -1312,7 +1432,15 @@ class MixedLM(base.LikelihoodModel):
         parameters are varied.
 
         The algorithm used here for L1 regularization is a "shooting"
-        or cyclic coordinate descent algorithm.
+        or cyclic coordinate descent algorithm.  It minimizes
+        ``(y - X b)' V^{-1} (y - X b) + sum_j alpha_j |b_j|``, where `V` is
+        the covariance of the observations of the unpenalized fit.  If
+        method is a Penalty object, see `fit` for the criterion.
+
+        For both, `llf` of the results is the log-likelihood without the
+        penalty at the penalized fixed effects and the variances of the
+        unpenalized fit, and the standard errors are those of the
+        unpenalized log-likelihood at these parameters.
 
         If method is 'l1', then `fe_pen` and `cov_pen` are used to
         obtain the covariance structure, but are ignored during the
@@ -1336,7 +1464,7 @@ class MixedLM(base.LikelihoodModel):
             # Scale the penalty weights by alpha
             method.alpha = alpha
             fit_kwargs.update({"fe_pen": method})
-            return self.fit(**fit_kwargs)
+            return self.fit(start_params=start_params, **fit_kwargs)
 
         if np.isscalar(alpha):
             alpha = alpha * np.ones(self.k_fe, dtype=np.float64)
@@ -1344,22 +1472,30 @@ class MixedLM(base.LikelihoodModel):
         # Fit the unpenalized model to get the dependence structure.
         # Use the unwrapped results so that the estimates are arrays and
         # not pandas objects when the model has pandas data.
-        mdf = self.fit(**fit_kwargs)._results
-        fe_params = mdf.fe_params
+        mdf = self.fit(start_params=start_params, **fit_kwargs)._results
+        fe_params = mdf.fe_params.copy()
         cov_re = mdf.cov_re
         vcomp = mdf.vcomp
         scale = mdf.scale
-        try:
-            cov_re_inv = np.linalg.inv(cov_re)
-        except np.linalg.LinAlgError:
-            cov_re_inv = None
+        # The covariance of the observations is scale times the one of the
+        # solver for the variances divided by scale, which drops the
+        # directions with a variance below 1e-10 relative to scale
+        cov_re_unscaled = cov_re / scale
+        vcomp_unscaled = vcomp / scale
+        re_good = self._re_degenerate(cov_re_unscaled)
+        cov_re_inv = np.empty((0, 0))
+        if self.k_re > 0 and re_good is None:
+            cov_re_inv = np.linalg.inv(cov_re_unscaled)
+
+        # The fixed effects held fixed by free are not changed
+        fe_free = self._fe_free(mdf.freepat)
 
         for _itr in range(maxit):
 
             fe_params_s = fe_params.copy()
             for j in range(self.k_fe):
 
-                if abs(fe_params[j]) < ceps:
+                if abs(fe_params[j]) < ceps or not fe_free[j]:
                     continue
 
                 # The residuals
@@ -1372,16 +1508,15 @@ class MixedLM(base.LikelihoodModel):
                 a, b = 0.0, 0.0
                 for group_ix, group in enumerate(self.group_labels):
 
-                    vc_var = self._expand_vcomp(vcomp, group_ix)
+                    vc_var = self._expand_vcomp(vcomp_unscaled, group_ix)
 
                     exog = self.exog_li[group_ix]
-                    ex_r, ex2_r = self._aex_r[group_ix], self._aex_r2[group_ix]
 
                     resid = resid_all[self.row_indices[group]]
-                    solver = _smw_solver(scale, ex_r, ex2_r, cov_re_inv, 1 / vc_var)
+                    solver, _ = self._group_solver(group_ix, cov_re_inv, re_good, vc_var)
 
                     x = exog[:, j]
-                    u = solver(x)
+                    u = solver(x) / scale
                     a += np.dot(u, x)
                     b -= 2 * np.dot(u, resid)
 
@@ -1394,28 +1529,102 @@ class MixedLM(base.LikelihoodModel):
             if np.abs(fe_params_s - fe_params).max() < ptol:
                 break
 
+        with self._fit_state(mdf.reml, mdf.cov_pen, mdf.freepat):
+            return self._penalized_results(mdf, fe_params, True, ceps)
+
+    def _penalized_fe_params(self, fe_pen, mdf):
+        """
+        The fixed effects that maximize the GLS criterion minus a penalty
+
+        The covariance of the observations is held fixed at the one of the
+        unpenalized fit `mdf`, and the criterion is the part of the
+        log-likelihood that depends on the fixed effects,
+        ``-(y - X b)' V^{-1} (y - X b) / 2``, minus ``fe_pen.func(b)``.
+
+        Returns the fixed effects and whether the optimizer converged.
+        """
+        if self.k_fe == 0:
+            return np.empty(0), True
+        xtxy, _ = self._gls_moments(mdf.cov_re_unscaled, mdf.params_object.vcomp)
+        # X' V^{-1} X and X' V^{-1} y, V is scale times the covariance of
+        # the solver
+        xvx = xtxy[:, :-1] / mdf.scale
+        xvy = xtxy[:, -1] / mdf.scale
+
+        def fun(b):
+            return np.dot(b, np.dot(xvx, b)) / 2 - np.dot(b, xvy) + fe_pen.func(b)
+
+        def grad(b):
+            return np.dot(xvx, b) - xvy + fe_pen.deriv(b)
+
+        def hess(b):
+            d2 = np.asarray(fe_pen.deriv2(b))
+            if d2.ndim < 2:
+                # the diagonal of the Hessian of the penalty
+                d2 = np.diag(d2 * np.ones(len(b)))
+            return xvx + d2
+
+        # The fixed effects held fixed by free stay at their values
+        fe_free = self._fe_free(mdf.freepat)
+        fe_params = mdf.fe_params.copy()
+
+        def expand(b_free):
+            b = fe_params.copy()
+            b[fe_free] = b_free
+            return b
+
+        # The tolerance of the gradient is relative to the size of X' V^{-1} y
+        gtol = 1e-10 * max(1.0, np.max(np.abs(xvy), initial=0.0))
+        opt = minimize(
+            lambda b: fun(expand(b)),
+            fe_params[fe_free],
+            jac=lambda b: grad(expand(b))[fe_free],
+            hess=lambda b: hess(expand(b))[np.ix_(fe_free, fe_free)],
+            method="trust-exact",
+            options={"gtol": gtol},
+        )
+        return expand(opt.x), bool(opt.success)
+
+    def _penalized_results(self, mdf, fe_params, converged, ceps=None):
+        """
+        The results at penalized fixed effects
+
+        The variances are the ones of the unpenalized fit `mdf`. If `ceps` is
+        not None, the fixed effects smaller than `ceps` in magnitude are set
+        to zero by the L1 penalty: they get no standard errors and are not
+        counted in aic and bic.
+        """
         # Replace the fixed effects estimates with their penalized
         # values, leave the dependence parameters in their unpenalized
         # state.
         params_prof = mdf.params.copy()
         params_prof[0 : self.k_fe] = fe_params
+        # The variance parameters of the profile parameterization, divided by
+        # the scale of the unpenalized fit
+        params_object = MixedLMParams.from_components(
+            fe_params, cov_re=mdf.cov_re_unscaled, vcomp=mdf.params_object.vcomp
+        )
 
-        scale = self.get_scale(fe_params, mdf.cov_re_unscaled, mdf.vcomp)
+        scale = self.get_scale(fe_params, params_object.cov_re, params_object.vcomp)
 
         # Get the Hessian including only the nonzero fixed effects,
         # then blow back up to the full size after inverting.
-        hess, sing, scale_grad = self._hessian(params_prof)
+        hess, sing, scale_grad = self._hessian(params_object)
         if sing:
-            warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=2)
+            warnings.warn(_warn_cov_sing, SingularMatrixWarning, stacklevel=3)
 
         pcov = np.nan * np.ones_like(hess)
-        ii = np.abs(params_prof) > ceps
-        ii[self.k_fe :] = True
+        # The parameters held fixed by free have no variance, as in fit
+        ii = np.ones(len(params_prof), dtype=bool)
+        if mdf.freepat is not None:
+            ii = mdf.freepat.get_packed(use_sqrt=False, has_fe=True) != 0
+            pcov[~ii, :] = 0
+            pcov[:, ~ii] = 0
+        if ceps is not None:
+            ii[: self.k_fe] &= np.abs(fe_params) > ceps
         ii = np.flatnonzero(ii)
         hess1 = hess[ii, :][:, ii]
         pcov[np.ix_(ii, ii)] = np.linalg.inv(-hess1)
-
-        params_object = MixedLMParams.from_components(fe_params, cov_re=cov_re)
 
         results = MixedLMResults(self, params_prof, pcov / scale)
         results._cov_vparams = self._cov_vparams(
@@ -1423,17 +1632,25 @@ class MixedLM(base.LikelihoodModel):
         )
         results.params_object = params_object
         results.fe_params = fe_params
-        results.cov_re = cov_re
-        results.vcomp = vcomp
+        results.cov_re = mdf.cov_re
+        results.vcomp = mdf.vcomp
         results.scale = scale
         results.cov_re_unscaled = mdf.cov_re_unscaled
         results.method = mdf.method
-        results.converged = True
-        results.cov_pen = self.cov_pen
+        results.converged = converged
+        results.cov_pen = mdf.cov_pen
         results.k_fe = self.k_fe
         results.k_re = self.k_re
         results.k_re2 = self.k_re2
         results.k_vc = self.k_vc
+        # The attributes of the unpenalized fit that gave the variances
+        results.hist = mdf.hist
+        results.reml = mdf.reml
+        results.use_sqrt = mdf.use_sqrt
+        results.freepat = mdf.freepat
+        if ceps is not None:
+            # The fixed effects set to zero are not counted in aic and bic
+            results._fe_nonzero = np.abs(fe_params) > ceps
 
         return MixedLMResultsWrapper(results)
 
@@ -1469,6 +1686,22 @@ class MixedLM(base.LikelihoodModel):
         if self.k_fe == 0:
             return np.array([]), False
 
+        xtxy, sing = self._gls_moments(cov_re, vcomp, tol)
+
+        if sing:
+            fe_params = np.dot(np.linalg.pinv(xtxy[:, 0:-1]), xtxy[:, -1])
+        else:
+            fe_params = np.linalg.solve(xtxy[:, 0:-1], xtxy[:, -1])
+
+        return fe_params, sing
+
+    def _gls_moments(self, cov_re, vcomp, tol=1e-10):
+        """
+        Return X' V^{-1} [X, y] and whether the covariance is singular
+
+        V is the covariance of the observations for `cov_re` and `vcomp`,
+        see `get_fe_params`.
+        """
         sing = False
         re_good = None
         cov_re_inv = np.empty((0, 0))
@@ -1499,12 +1732,7 @@ class MixedLM(base.LikelihoodModel):
             u = solver(self._endex_li[group_ix])
             xtxy += np.dot(exog.T, u)
 
-        if sing:
-            fe_params = np.dot(np.linalg.pinv(xtxy[:, 0:-1]), xtxy[:, -1])
-        else:
-            fe_params = np.linalg.solve(xtxy[:, 0:-1], xtxy[:, -1])
-
-        return fe_params, sing
+        return xtxy, sing
 
     def _reparam(self):
         """
@@ -1584,17 +1812,13 @@ class MixedLM(base.LikelihoodModel):
             parameter is copied as many times as there are independent
             realizations of the variance component in the given group.
         """
-        if len(vcomp) == 0:
+        if len(vcomp) == 0 or len(self.exog_vc.names) == 0:
             return np.empty(0)
         vc_var = []
         for j in range(len(self.exog_vc.names)):
             d = self.exog_vc.mats[j][group_ix].shape[1]
             vc_var.append(vcomp[j] * np.ones(d))
-        if len(vc_var) > 0:
-            return np.concatenate(vc_var)
-        else:
-            # Cannot reach here?
-            return np.empty(0)
+        return np.concatenate(vc_var)
 
     def _augment_exog(self, group_ix):
         """
@@ -1962,6 +2186,9 @@ class MixedLM(base.LikelihoodModel):
             params = MixedLMParams.from_packed(
                 params, self.k_fe, self.k_re, self.use_sqrt, has_fe=False
             )
+        elif profile_fe:
+            # Do not change the fixed effects of the caller's parameters
+            params = params.copy()
 
         if profile_fe:
             params.fe_params, sing = self.get_fe_params(params.cov_re, params.vcomp)
@@ -2003,10 +2230,8 @@ class MixedLM(base.LikelihoodModel):
 
         Parameters
         ----------
-        params : MixedLMParams or array_like
+        params : MixedLMParams
             The parameter at which the score function is evaluated.
-            If array-like, must contain the packed random effects
-            parameters (cov_re and vcomp) without fe_params.
         calc_fe : bool
             If True, calculate the score vector for the fixed effects
             parameters.  If False, this vector is not calculated, and
@@ -2214,8 +2439,11 @@ class MixedLM(base.LikelihoodModel):
         ----------
         params : MixedLMParams or array_like
             The model parameters at which the Hessian is calculated.
-            If array-like, must contain the packed parameters in a
-            form that is compatible with this model instance.
+            If array-like, must contain the packed parameters including the
+            fixed effects parameters, with the random effects covariance
+            and the variance components packed as in the optimization (as
+            the Cholesky factor and square roots if the model's `use_sqrt`
+            is True).
 
         Returns
         -------
@@ -2500,21 +2728,47 @@ class MixedLM(base.LikelihoodModel):
             Starting values for the profile log-likelihood.  If not a
             `MixedLMParams` instance, this should be an array
             containing the packed parameters for the profile
-            log-likelihood, including the fixed effects
-            parameters.
+            log-likelihood, with or without the fixed effects
+            parameters in front, and with the random effects covariance
+            and the variance components packed as determined by
+            `use_sqrt` of the model.  The fixed effects parameters are
+            not used, they are profiled out, except for those held fixed
+            by `free`.
         reml : bool, optional
             If true, fit according to the REML likelihood, else
             fit the standard likelihood using ML.
+
+            .. versionchanged:: 0.16.0
+
+               `reml`, `cov_pen` and `free` are used by `loglike`, `score`
+               and `hessian` of the model only during the fit, and `llf`
+               of the results uses the ones of its fit.  They were kept on
+               the model, so that later calls of these methods, and `llf`
+               of the results of an earlier fit, used the ones of the last
+               fit.  Use `llf` of the results for the log-likelihood of a
+               fit.
         niter_sa : int, optional
             Currently this argument is ignored and has no effect
-            on the results.
+            on the results.  A value greater than 0 gives a
+            ValueWarning.
         do_cg : bool, optional
             If False, the optimization is skipped and a results
             object at the given (or default) starting values is
             returned. The attribute ``converged`` of the results is
             False in this case.
         fe_pen : Penalty object, optional
-            A penalty on the fixed effects
+            A penalty on the fixed effects.  The model is first fit without
+            it.  Then, with the covariance `V` of the observations of that
+            fit held fixed, the fixed effects `b` maximize
+            ``-(y - X b)' V^{-1} (y - X b) / 2 - fe_pen.func(b)``.  The
+            other results are those of `MixedLM.fit_regularized`.
+
+            .. versionchanged:: 0.16.0
+
+               The fixed effects are penalized with the variances held
+               fixed.  The penalty only entered the profile likelihood,
+               in which the fixed effects are the unpenalized GLS
+               estimates, so the fixed effects were hardly changed.
         cov_pen : CovariancePenalty object, optional
             A penalty for the random effects covariance matrix
         free : MixedLMParams object, optional
@@ -2526,18 +2780,50 @@ class MixedLM(base.LikelihoodModel):
             independent random effects.  Note that some optimization
             methods do not respect this constraint (bfgs and lbfgs both
             work).
+
+            Fixed effects with a 0 are held at their values in
+            `start_params`, 0 if it has no fixed effects.  The model is
+            then fit to `endog` minus their contribution, with the other
+            columns of `exog`, as with an offset; with `reml` the
+            restricted likelihood only accounts for the estimated fixed
+            effects.  Parameters that are held fixed have a standard
+            error of 0 (their rows and columns of `cov_params` are 0),
+            and they are not counted in `aic` and `bic`.
+
+            .. versionchanged:: 0.16.0
+
+               Fixed effects with a 0 in `free` are held at their
+               starting values.  They were estimated by GLS like the
+               others, but got a standard error of 0 and were not counted
+               in `aic` and `bic`.
         full_output : bool, optional
-            If true, attach iteration history to results
-        method : str or list[str], optional
+            If true, the attribute `hist` of the results is a list that
+            holds the return values of the last optimization
+            (`mle_retvals`), with the iteration history (``"allvecs"``)
+            for the optimizers that provide it.  Otherwise `hist` is
+            None.
+        method : str or list of str, optional
             Optimization method.  Can be a scipy.optimize method name,
-            or a list of such names to be tried in sequence.
+            or a list of such names to be tried in sequence.  The
+            default is ``["bfgs", "lbfgs", "cg"]``.  "newton" and "ncg"
+            are not available.
         **fit_kwargs
-            Additional keyword arguments passed to fit.
+            Additional keyword arguments passed to the optimizer:
+            "gtol", "maxiter", "eps", "maxcor", "ftol", "tol", "disp" and
+            "maxls".  Other keyword arguments are ignored with a
+            FutureWarning.
 
         Returns
         -------
         MixedLMResults
-            The model instance containing the fitted results.
+            The model instance containing the fitted results.  Its
+            attributes `mle_retvals` and `mle_settings` hold the return
+            values and the settings of the last optimization, or None if
+            `do_cg` is False.
+
+            .. versionchanged:: 0.16.0
+
+               `mle_retvals` and `mle_settings` were added to the results.
         """
         _allowed_kwargs = [
             "gtol",
@@ -2571,11 +2857,76 @@ class MixedLM(base.LikelihoodModel):
             if meth.lower() in ["newton", "ncg"]:
                 raise ValueError(f"method {meth} not available for MixedLM")
 
+        if fe_pen is not None:
+            # The variances of the unpenalized fit, as for the L1 penalty
+            # in fit_regularized
+            mdf = self.fit(
+                start_params=start_params,
+                reml=reml,
+                niter_sa=niter_sa,
+                do_cg=do_cg,
+                cov_pen=cov_pen,
+                free=free,
+                full_output=full_output,
+                method=method,
+                **fit_kwargs,
+            )._results
+            fe_params, converged = self._penalized_fe_params(fe_pen, mdf)
+            with self._fit_state(mdf.reml, mdf.cov_pen, mdf.freepat):
+                return self._penalized_results(
+                    mdf, fe_params, mdf.converged and converged
+                )
+
+        # loglike, score and hessian use the settings of the fit only during
+        # the fit
+        with self._fit_state(reml, cov_pen, free):
+            return self._fit(
+                start_params,
+                reml,
+                niter_sa,
+                do_cg,
+                cov_pen,
+                free,
+                full_output,
+                method,
+                **fit_kwargs,
+            )
+
+    @contextlib.contextmanager
+    def _fit_state(self, reml, cov_pen, free):
+        """
+        Set the settings of a fit that loglike, score and hessian use
+
+        The settings before are restored afterwards, so that the settings of
+        a fit are not used by later calls.
+        """
+        names = ("reml", "cov_pen", "fe_pen", "_freepat")
+        before = [getattr(self, name, None) for name in names]
         self.reml = reml
         self.cov_pen = cov_pen
-        self.fe_pen = fe_pen
-        self._cov_sing = 0
+        # fit penalizes the fixed effects after the fit of the variances
+        self.fe_pen = None
         self._freepat = free
+        try:
+            yield
+        finally:
+            for name, value in zip(names, before, strict=True):
+                setattr(self, name, value)
+
+    def _fit(
+        self,
+        start_params,
+        reml,
+        niter_sa,
+        do_cg,
+        cov_pen,
+        free,
+        full_output,
+        method,
+        **fit_kwargs,
+    ):
+        """The fit without a penalty on the fixed effects, see `fit`"""
+        self._cov_sing = 0
 
         if full_output:
             hist = []
@@ -2600,6 +2951,21 @@ class MixedLM(base.LikelihoodModel):
             )
         else:
             raise ValueError("invalid start_params")
+
+        fe_free = self._fe_free(free)
+        if not fe_free.all():
+            return self._fit_fe_fixed(
+                params,
+                fe_free,
+                free,
+                reml=reml,
+                niter_sa=niter_sa,
+                do_cg=do_cg,
+                cov_pen=cov_pen,
+                full_output=full_output,
+                method=method,
+                **fit_kwargs,
+            )
 
         if do_cg:
             fit_kwargs["retall"] = hist is not None
@@ -2643,6 +3009,9 @@ class MixedLM(base.LikelihoodModel):
                 hist.append(rslt.mle_retvals)
 
             converged = rslt.mle_retvals["converged"]
+            # The return values and settings of the last optimization
+            mle_retvals = rslt.mle_retvals
+            mle_settings = rslt.mle_settings
             if not converged:
                 gn = self.score(rslt.params)
                 gn = np.sqrt(np.sum(gn**2))
@@ -2652,6 +3021,7 @@ class MixedLM(base.LikelihoodModel):
             # No optimization, use the starting values as the estimates
             params = params.get_packed(use_sqrt=self.use_sqrt, has_fe=False)
             converged = False
+            mle_retvals = mle_settings = None
 
         # Convert to the final parameterization (i.e., undo the square
         # root transform of the covariance matrix, and the profiling
@@ -2714,6 +3084,8 @@ class MixedLM(base.LikelihoodModel):
         results.method = "REML" if self.reml else "ML"
         results.converged = converged
         results.hist = hist
+        results.mle_retvals = mle_retvals
+        results.mle_settings = mle_settings
         results.reml = self.reml
         results.cov_pen = self.cov_pen
         results.k_fe = self.k_fe
@@ -2725,6 +3097,101 @@ class MixedLM(base.LikelihoodModel):
 
         return MixedLMResultsWrapper(results)
 
+    def _fe_free(self, free):
+        """
+        Return a boolean array that is True for the estimated fixed effects
+
+        A fixed effect with a 0 in `free.fe_params` is held fixed.
+        """
+        fe_free = np.ones(self.k_fe, dtype=bool)
+        if free is not None and free.fe_params is not None:
+            fe_free = np.asarray(free.fe_params).reshape(-1) != 0
+        return fe_free
+
+    def _fit_fe_fixed(self, params, fe_free, free, **kwargs):
+        """
+        Fit with the fixed effects where `fe_free` is False held fixed
+
+        The fixed effects are held at their values in `params`, the starting
+        values.  The model is fit to endog minus the contribution of these
+        fixed effects, with the columns of exog of the other fixed effects,
+        and the results are mapped back to this model.
+        """
+        fe_start = np.zeros(self.k_fe)
+        if params.fe_params is not None:
+            fe_start = np.asarray(params.fe_params, dtype=float).reshape(-1)
+        fe_held = ~fe_free
+        endog = self.endog - np.dot(self.exog[:, fe_held], fe_start[fe_held])
+
+        # The group labels in the order of self.group_labels, so that the
+        # variance component matrices, which are in that order, still match
+        groups = np.empty(self.nobs, dtype=np.int64)
+        for group_ix, group in enumerate(self.group_labels):
+            groups[self.row_indices[group]] = group_ix
+        model = MixedLM(
+            endog,
+            self.exog[:, fe_free],
+            groups,
+            exog_re=self.exog_re if self.k_re > 0 else None,
+            exog_vc=self.exog_vc if self.k_vc > 0 else None,
+            use_sqrt=self.use_sqrt,
+        )
+        start = MixedLMParams.from_components(
+            fe_start[fe_free], cov_re=params.cov_re, vcomp=params.vcomp
+        )
+        free_sub = MixedLMParams.from_components(
+            np.ones(int(fe_free.sum())), cov_re=free.cov_re, vcomp=free.vcomp
+        )
+        res_sub = model.fit(start_params=start, free=free_sub, **kwargs)._results
+
+        fe_params = fe_start.copy()
+        fe_params[fe_free] = res_sub.fe_params
+        params_object = MixedLMParams.from_components(
+            fe_params,
+            cov_re=res_sub.params_object.cov_re,
+            vcomp=res_sub.params_object.vcomp,
+        )
+        params_packed = params_object.get_packed(use_sqrt=False, has_fe=True)
+        # The fixed effects held fixed have no variance
+        ix = np.concatenate(
+            (np.flatnonzero(fe_free), np.arange(self.k_fe, len(params_packed)))
+        )
+        cov_params = np.zeros((len(params_packed), len(params_packed)))
+        cov_params[np.ix_(ix, ix)] = res_sub.normalized_cov_params
+
+        results = MixedLMResults(self, params_packed, cov_params)
+        # The other attributes of fit are the same as for the reduced model
+        attrs = [
+            "_cov_vparams",
+            "cov_re",
+            "vcomp",
+            "scale",
+            "cov_re_unscaled",
+            "method",
+            "converged",
+            "hist",
+            "reml",
+            "cov_pen",
+            "k_re",
+            "k_re2",
+            "k_vc",
+            "use_sqrt",
+            "mle_retvals",
+            "mle_settings",
+        ]
+        for attr in attrs:
+            if hasattr(res_sub, attr):
+                setattr(results, attr, getattr(res_sub, attr))
+        results.params_object = params_object
+        results.fe_params = fe_params
+        results.k_fe = self.k_fe
+        results.freepat = free
+        # The log-likelihood of the reduced model, the restricted one if
+        # reml, which only accounts for the estimated fixed effects
+        results._llf_fe_fixed = res_sub.llf
+
+        return MixedLMResultsWrapper(results)
+
     def get_distribution(self, params, scale, exog):
         """
         Return a random number generator for the model's distribution
@@ -2732,8 +3199,11 @@ class MixedLM(base.LikelihoodModel):
         Parameters
         ----------
         params : array_like
-            A parameter vector defining a mixed linear model.  See
-            `_mixedlm_distribution` for more information.
+            A parameter vector defining a mixed linear model, as `params`
+            of the results: the fixed effects parameters, the lower
+            triangle of the random effects covariance matrix and the
+            variance components, in that order.  The random effects and
+            variance components parameters are divided by `scale`.
         scale : scalar
             The unexplained variance
         exog : None or array_like
@@ -2827,11 +3297,18 @@ class _mixedlm_distribution:
         # Fixed effects
         y = np.dot(self.exog, self.fe_params)
 
-        # Random effects
+        # Random effects, a model with only variance components has none
         rng = check_random_state(rng)
         u = rng.normal(size=(model.n_groups, model.k_re))
-        u = np.dot(u, np.linalg.cholesky(self.cov_re).T)
-        y += (u[self.group_idx, :] * model.exog_re).sum(1)
+        if model.k_re > 0:
+            try:
+                factor = np.linalg.cholesky(self.cov_re)
+            except np.linalg.LinAlgError:
+                # A singular covariance matrix has no Cholesky factor
+                w, v = np.linalg.eigh(self.cov_re)
+                factor = v * np.sqrt(np.clip(w, 0, None))
+            u = np.dot(u, factor.T)
+            y += (u[self.group_idx, :] * model.exog_re).sum(1)
 
         # Variance components
         for j, _ in enumerate(model.exog_vc.names):
@@ -2841,7 +3318,7 @@ class _mixedlm_distribution:
                 exg = ex[i]
                 ii = model.row_indices[g]
                 u = rng.normal(size=exg.shape[1])
-                y[ii] += np.sqrt(v) * np.dot(exg, u)
+                y[ii] += np.sqrt(v) * _dot(exg, u)
 
         # Residual variance
         y += np.sqrt(self.scale) * rng.normal(size=len(y))
@@ -2857,7 +3334,14 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
     Parameters
     ----------
-    See statsmodels.LikelihoodModelResults
+    model : MixedLM
+        The fitted model.
+    params : ndarray
+        The packed parameter vector of the profile parameterization, see
+        `params` below.
+    cov_params : ndarray
+        The covariance matrix of `params` divided by `scale`, which is
+        stored as `normalized_cov_params`.
 
     Attributes
     ----------
@@ -2886,6 +3370,18 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         the variance components.  They are in the units of `cov_re` and
         `vcomp`, not of the variance parameters in `params`, and include
         the uncertainty of `scale`.
+    mle_retvals : dict or None
+        The return values of the last optimization of `MixedLM.fit`, for
+        example ``"converged"`` and ``"iterations"``, as for other
+        likelihood models.  None if no optimization was done.
+
+        .. versionadded:: 0.16.0
+    mle_settings : dict or None
+        The settings of the last optimization of `MixedLM.fit`, for
+        example ``"optimizer"`` and ``"maxiter"``.  None if no optimization
+        was done.
+
+        .. versionadded:: 0.16.0
 
     See Also
     --------
@@ -2897,7 +3393,14 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
         super().__init__(model, params, normalized_cov_params=cov_params)
         self.nobs = self.model.nobs
-        self.df_resid = self.nobs - np.linalg.matrix_rank(self.model.exog)
+        exog = self.model.exog
+        # older NumPy cannot compute the rank of a matrix without columns
+        rank = np.linalg.matrix_rank(exog) if exog.shape[1] > 0 else 0
+        self.df_resid = self.nobs - rank
+        # The fixed effects that are counted in aic and bic, all if None
+        self._fe_nonzero = None
+        # The log-likelihood if fixed effects are held fixed by free
+        self._llf_fe_fixed = None
 
     @cache_readonly
     def fittedvalues(self):
@@ -2912,14 +3415,11 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         for group_ix, group in enumerate(self.model.group_labels):
             ix = self.model.row_indices[group]
 
-            mat = []
-            if self.model.exog_re_li is not None:
-                mat.append(self.model.exog_re_li[group_ix])
-            for j in range(self.k_vc):
-                mat.append(self.model.exog_vc.mats[j][group_ix])
-            mat = np.concatenate(mat, axis=1)
+            # The columns of exog_re and of the variance components, a sparse
+            # array if the variance components are sparse
+            mat = self.model._aex_r[group_ix]
 
-            fit[ix] += np.dot(mat, re[group])
+            fit[ix] += _dot(mat, re[group].to_numpy())
 
         return fit
 
@@ -2979,9 +3479,12 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         k_vparams = len(self.params) - k_fe
         if model.exog is None:
             return np.full((k_vparams, k_vparams), np.nan)
-        _, _, scale_grad = model._hessian(self.params_object)
         pcov = self.normalized_cov_params * self.scale
-        return model._cov_vparams(pcov, self.params[k_fe:], self.scale, scale_grad)
+        with model._fit_state(self.reml, self.cov_pen, self.freepat):
+            _, _, scale_grad = model._hessian(self.params_object)
+            return model._cov_vparams(
+                pcov, self.params[k_fe:], self.scale, scale_grad
+            )
 
     def _expand_re_names(self, group_ix):
         names = list(self.model.data.exog_re_names)
@@ -3000,29 +3503,31 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
         Returns
         -------
-        random_effects : dict
+        random_effects : dict of Series
             A dictionary mapping the distinct `group` values to the
             conditional means of the random effects for the group
             given the data.
 
+        Notes
+        -----
+        If the random effects covariance matrix is singular or a variance
+        component is zero, then directions with a variance below 1e-10
+        relative to `scale` are dropped, as in the log-likelihood. Their
+        conditional means are zero.
+
+        .. versionchanged:: 0.16.0
+
+           A singular random effects covariance matrix raised a ValueError,
+           and a variance component of zero gave a RuntimeWarning.
         """
-        try:
-            cov_re_inv = np.linalg.inv(self.cov_re)
-        except np.linalg.LinAlgError as exc:
-            raise ValueError(
-                "Cannot predict random effects from singular covariance structure."
-            ) from exc
-
-        vcomp = self.vcomp
         k_re = self.k_re
-
+        cov_re, vcomp, group_solver = self._unscaled_solver()
         ranef_dict = {}
         for group_ix, group in enumerate(self.model.group_labels):
 
             endog = self.model.endog_li[group_ix]
             exog = self.model.exog_li[group_ix]
             ex_r = self.model._aex_r[group_ix]
-            ex2_r = self.model._aex_r2[group_ix]
             vc_var = self.model._expand_vcomp(vcomp, group_ix)
 
             # Get the residuals relative to fixed effects
@@ -3031,16 +3536,40 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
                 expval = np.dot(exog, self.fe_params)
                 resid = resid - expval
 
-            solver = _smw_solver(self.scale, ex_r, ex2_r, cov_re_inv, 1 / vc_var)
-            vir = solver(resid)
+            # The covariance of the observations is scale times the one of
+            # the solver, and the variances are scale times cov_re and vcomp
+            vir = group_solver(group_ix, vc_var)(resid)
 
             xtvir = _dot(ex_r.T, vir)
 
-            xtvir[0:k_re] = np.dot(self.cov_re, xtvir[0:k_re])
+            xtvir[0:k_re] = np.dot(cov_re, xtvir[0:k_re])
             xtvir[k_re:] *= vc_var
             ranef_dict[group] = pd.Series(xtvir, index=self._expand_re_names(group_ix))
 
         return ranef_dict
+
+    def _unscaled_solver(self):
+        """
+        Return cov_re and vcomp divided by scale, and the solvers of the groups
+
+        The third return value is a function that, given the index of a group
+        and the expanded variance components divided by scale, returns a
+        solver for the covariance of the observations of the group divided by
+        scale, see `MixedLM._group_solver`. Directions of cov_re with an
+        eigenvalue below 1e-10 and variance components below 1e-10 are
+        dropped.
+        """
+        model = self.model
+        cov_re = self.cov_re / self.scale
+        re_good = model._re_degenerate(cov_re)
+        cov_re_inv = np.empty((0, 0))
+        if self.k_re > 0 and re_good is None:
+            cov_re_inv = np.linalg.inv(cov_re)
+
+        def group_solver(group_ix, vc_var):
+            return model._group_solver(group_ix, cov_re_inv, re_good, vc_var)[0]
+
+        return cov_re, self.vcomp / self.scale, group_solver
 
     @cache_readonly
     def random_effects_cov(self):
@@ -3050,41 +3579,51 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
         Returns
         -------
-        random_effects_cov : dict
+        random_effects_cov : dict of DataFrame
             A dictionary mapping the distinct values of the `group`
             variable to the conditional covariance matrix of the
             random effects given the data.
 
-        """
-        try:
-            cov_re_inv = np.linalg.inv(self.cov_re)
-        except np.linalg.LinAlgError:
-            cov_re_inv = None
+        Notes
+        -----
+        If the random effects covariance matrix is singular or a variance
+        component is zero, then directions with a variance below 1e-10
+        relative to `scale` are dropped, as in the log-likelihood. Their
+        conditional variances are zero.
 
-        vcomp = self.vcomp
+        .. versionchanged:: 0.16.0
+
+           A singular random effects covariance matrix raised an
+           AttributeError, and a variance component of zero gave a
+           RuntimeWarning.
+        """
+        cov_re, vcomp, group_solver = self._unscaled_solver()
 
         ranef_dict = {}
         for group_ix in range(self.model.n_groups):
 
             ex_r = self.model._aex_r[group_ix]
-            ex2_r = self.model._aex_r2[group_ix]
             label = self.model.group_labels[group_ix]
             vc_var = self.model._expand_vcomp(vcomp, group_ix)
 
-            solver = _smw_solver(self.scale, ex_r, ex2_r, cov_re_inv, 1 / vc_var)
+            solver = group_solver(group_ix, vc_var)
 
             n = ex_r.shape[0]
-            m = self.cov_re.shape[0]
+            m = cov_re.shape[0]
             mat1 = np.empty((n, m + len(vc_var)))
-            mat1[:, 0:m] = np.dot(ex_r[:, 0:m], self.cov_re)
-            mat1[:, m:] = np.dot(ex_r[:, m:], np.diag(vc_var))
+            # ex_r is sparse if the variance components are
+            mat1[:, 0:m] = _dot(ex_r[:, 0:m], cov_re)
+            mat1[:, m:] = _dot(ex_r[:, m:], np.diag(vc_var))
             mat2 = solver(mat1)
             mat2 = np.dot(mat1.T, mat2)
 
             v = -mat2
-            v[0:m, 0:m] += self.cov_re
+            v[0:m, 0:m] += cov_re
             ix = np.arange(m, v.shape[0])
             v[ix, ix] += vc_var
+            # The covariance of the solver and the variances are divided by
+            # scale
+            v *= self.scale
             na = self._expand_re_names(group_ix)
             v = pd.DataFrame(v, index=na, columns=na)
             ranef_dict[label] = v
@@ -3099,11 +3638,11 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
         Parameters
         ----------
-        r_matrix : ndarray, str or list of str
-            A two-dimensional restriction matrix with one column per fixed
-            effect, tested against zero, or linear restrictions on named
-            fixed effects given as a comma-separated string or a list of
-            strings.
+        r_matrix : array_like, str or list of str
+            A restriction matrix with one column per fixed effect, tested
+            against zero, or linear restrictions on named fixed effects given
+            as a comma-separated string or a list of strings. A
+            one-dimensional array is a single restriction.
 
             .. versionchanged:: 0.16.0
                Accept string expressions for fixed-effect restrictions.
@@ -3121,14 +3660,37 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             The available results have the same elements as the parameter table
             in `summary()`.
 
+        Raises
+        ------
+        TypeError
+            If an element of a list or tuple of restrictions that contains a
+            string is not a string.
+        ValueError
+            If `r_matrix` is empty, has more than two dimensions, or does not
+            have one column per fixed effect.
+
         """
         q_matrix = None
-        if isinstance(r_matrix, (str, list)):
+        if isinstance(r_matrix, str):
+            r_matrix = [r_matrix]
+        if isinstance(r_matrix, (list, tuple)) and any(
+            isinstance(r, str) for r in r_matrix
+        ):
+            restrictions = [
+                string_like(r, f"r_matrix[{i}]", lower=False)
+                for i, r in enumerate(r_matrix)
+            ]
+            if not all(r.strip() for r in restrictions):
+                raise ValueError("r_matrix must not contain an empty restriction")
             constraints = FormulaManager().get_linear_constraints(
-                r_matrix, self.model.exog_names
+                ", ".join(restrictions), self.model.exog_names
             )
             r_matrix = constraints.constraint_matrix
             q_matrix = constraints.constraint_values
+        else:
+            r_matrix = np.atleast_2d(array_like(r_matrix, "r_matrix", maxdim=2))
+            if r_matrix.size == 0:
+                raise ValueError("r_matrix must not be empty")
 
         if r_matrix.shape[1] != self.k_fe:
             raise ValueError(f"r_matrix for t-test should have {self.k_fe:d} columns")
@@ -3146,11 +3708,13 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         Parameters
         ----------
         yname : str, optional
-            Default is `y`
-        xname_fe : list[str], optional
+            The name of the dependent variable. Default is the name of
+            `endog` of the model.
+        xname_fe : list of str, optional
             Fixed effects covariate names
-        xname_re : list[str], optional
-            Random effects covariate names
+        xname_re : list of str, optional
+            The names of the variance parameters, the random effects
+            covariance parameters followed by the variance components.
         title : str, optional
             Title for the top table. If not None, then this replaces
             the default title
@@ -3226,8 +3790,11 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         # Standard errors
         sdf[0 : self.k_fe, 1] = np.sqrt(np.diag(self.cov_params()[0 : self.k_fe]))
 
-        # Z-scores
-        sdf[0 : self.k_fe, 2] = sdf[0 : self.k_fe, 0] / sdf[0 : self.k_fe, 1]
+        # Z-scores, the fixed effects held fixed by free have a standard
+        # error of 0 and get none
+        held = sdf[0 : self.k_fe, 1] == 0
+        with np.errstate(divide="ignore", invalid="ignore"):
+            sdf[0 : self.k_fe, 2] = sdf[0 : self.k_fe, 0] / sdf[0 : self.k_fe, 1]
 
         # p-values
         sdf[0 : self.k_fe, 3] = 2 * norm.cdf(-np.abs(sdf[0 : self.k_fe, 2]))
@@ -3236,6 +3803,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         qm = -norm.ppf(alpha / 2)
         sdf[0 : self.k_fe, 4] = sdf[0 : self.k_fe, 0] - qm * sdf[0 : self.k_fe, 1]
         sdf[0 : self.k_fe, 5] = sdf[0 : self.k_fe, 0] + qm * sdf[0 : self.k_fe, 1]
+        sdf[np.flatnonzero(held), 2:] = np.nan
 
         # All random effects variances and covariances
         jj = self.k_fe
@@ -3269,29 +3837,77 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
     @cache_readonly
     def llf(self):
-        return self.model.loglike(self.params_object, profile_fe=False)
+        """
+        Log-likelihood at the estimates
+
+        The restricted log-likelihood if the model was fit by REML.  If
+        fixed effects are held fixed by `free`, it is the one of the model
+        for `endog` minus their contribution, with the other fixed effects.
+        """
+        if self._llf_fe_fixed is not None:
+            return self._llf_fe_fixed
+        # The settings of the fit, which are not kept on the model
+        with self.model._fit_state(self.reml, self.cov_pen, self.freepat):
+            return self.model.loglike(self.params_object, profile_fe=False)
+
+    def _df_llf(self):
+        """
+        The number of estimated parameters, including the scale
+
+        Parameters held fixed by `freepat` are not counted, and neither are
+        the fixed effects that `fit_regularized` with the L1 penalty set to
+        zero.
+        """
+        if self.freepat is not None:
+            pat = self.freepat.get_packed(use_sqrt=False, has_fe=True)
+        else:
+            pat = np.ones(self.params.size)
+        if self._fe_nonzero is not None:
+            pat = pat.copy()
+            pat[: self.k_fe] *= self._fe_nonzero
+        return pat.sum() + 1
 
     @cache_readonly
     def aic(self):
-        """Akaike information criterion"""
+        """
+        Akaike information criterion
+
+        NaN if the model was fit by REML.
+
+        Notes
+        -----
+        The number of parameters counts the scale and the parameters that
+        were estimated. Parameters held fixed by `free` are not counted.
+        For the results of `MixedLM.fit_regularized` with the L1 penalty,
+        only the nonzero fixed effects are counted.
+
+        .. versionchanged:: 0.16.0
+
+           Available for the results of `MixedLM.fit_regularized`, where it
+           raised an AttributeError.
+        """
         if self.reml:
             return np.nan
-        if self.freepat is not None:
-            df = self.freepat.get_packed(use_sqrt=False, has_fe=True).sum() + 1
-        else:
-            df = self.params.size + 1
-        return -2 * (self.llf - df)
+        return -2 * (self.llf - self._df_llf())
 
     @cache_readonly
     def bic(self):
-        """Bayesian information criterion"""
+        """
+        Bayesian information criterion
+
+        NaN if the model was fit by REML. The parameters are counted as in
+        `aic`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Available for the results of `MixedLM.fit_regularized`, where it
+           raised an AttributeError.
+        """
         if self.reml:
             return np.nan
-        if self.freepat is not None:
-            df = self.freepat.get_packed(use_sqrt=False, has_fe=True).sum() + 1
-        else:
-            df = self.params.size + 1
-        return -2 * self.llf + np.log(self.nobs) * df
+        return -2 * self.llf + np.log(self.nobs) * self._df_llf()
 
     def profile_re(
         self,
@@ -3313,8 +3929,8 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             parameter for which to construct a profile likelihood.  If
             `vtype` is 'vc' then `re_ix` is the name of the variance
             parameter to be profiled.
-        vtype : {'re', 'vc'}
-            Either 're' or 'vc', depending on whether the profile
+        vtype : {"re", "vc"}
+            Either "re" or "vc", depending on whether the profile
             analysis is for a random effect or a variance component.
         num_low : int, optional
             The number of points at which to calculate the likelihood
@@ -3335,13 +3951,26 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         -------
         ndarray
             An array with two columns.  The first column contains the
-            values to which the parameter of interest is constrained.  The
-            second column contains the corresponding likelihood values.
+            values to which the parameter of interest is constrained, in
+            the units of `cov_re` and `vcomp`.  The parameter is
+            constrained relative to the scale, so these are the grid
+            values times the scale of each constrained fit.  The second
+            column contains the corresponding likelihood values.
 
         Notes
         -----
         Only variance parameters can be profiled.
 
+        The fixed effects are not penalized in the profile likelihood. For
+        the results of `MixedLM.fit_regularized`, this is the profile of the
+        unpenalized likelihood: at each value of the parameter of interest,
+        the model is refit by `MixedLM.fit` without a penalty on the fixed
+        effects, starting from the variances of the unpenalized fit.
+
+        .. versionchanged:: 0.16.0
+
+           Available for the results of `MixedLM.fit_regularized`, where it
+           raised an AttributeError.
         """
         vtype = string_like(vtype, "vtype", options=("re", "vc"), lower=False)
         pmodel = self.model
@@ -3399,9 +4028,10 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             mat = np.ones((k_re, k_re))
         else:
             # If a freepat already has been specified, we add the
-            # constraint to it.
+            # constraint to a copy of it (mat is changed only for "re",
+            # after the indexing below copies it).
             free.fe_params = self.freepat.fe_params
-            vcomp = self.freepat.vcomp
+            vcomp = np.array(self.freepat.vcomp, dtype=float)
             mat = self.freepat.cov_re
             if vtype == "re":
                 mat = mat[np.ix_(ix, ix)]
@@ -3470,8 +4100,6 @@ def _handle_missing(data, groups, formula, re_formula, vc_formula):
     if vc_formula is not None:
         forms.extend(vc_formula.values())
 
-    skiptoks = {"(", ")", "*", ":", "+", "-", "**", "/"}
-
     for fml in forms:
         # Unicode conversion is for Py2 compatability
         def _line_reader(_fml):
@@ -3484,14 +4112,13 @@ def _handle_missing(data, groups, formula, re_formula, vc_formula):
 
         lr = _line_reader(fml)
         g = tokenize.generate_tokens(lr)
+        # The tokens that are not variables are removed below
         for tok in g:
-            if tok not in skiptoks:
-                tokens.add(tok.string)
+            tokens.add(tok.string)
     tokens = sorted(tokens & set(data.columns))
 
     data = data[tokens]
-    ii = pd.notna(data).all(axis=1)
-    if type(groups) is not str:
-        ii &= pd.notna(groups)
+    # groups is an array
+    ii = pd.notna(data).all(axis=1) & pd.notna(groups)
 
     return data.loc[ii, :], groups[np.asarray(ii)]

@@ -338,6 +338,10 @@ def _hierarchical_split(count_dict, horizontal=True, gap=0.05):
             part_count = [
                 _reduce_dict(count_ordered, key + (partial,)) for partial in cat_enum
             ]
+            if not any(part_count):
+                # a category without observations has a tile of zero size,
+                # and so have all its subcategories, whatever the proportions
+                part_count = [1] * len(part_count)
             # reduce the gap for subsequents levels
 
             new_gap = gap[cat_idx]
@@ -536,7 +540,8 @@ def _statistical_coloring(data):
     """
     Evaluate colors from the independence properties of the matrix
 
-    This will encounter problems if one category has all zeros.
+    A category without observations has an expected count of zero, and its
+    tiles are colored as if they had no deviation.
 
     Parameters
     ----------
@@ -579,7 +584,9 @@ def _statistical_coloring(data):
         expected[key] = base * total, np.sqrt(total * base * (1.0 - base))
     # now we have the standard deviation of distance from the
     # expected value for each tile. We create the colors from this
-    sigmas = {k: (data[k] - m) / s for k, (m, s) in expected.items()}
+    sigmas = {
+        k: (data[k] - m) / s if s > 0 else 0.0 for k, (m, s) in expected.items()
+    }
     props = {}
     for key, dev in sigmas.items():
         red = 0.0 if dev < 0 else (dev / (1 + dev))
@@ -608,11 +615,8 @@ def _get_position(x, w, h, W):
     Returns
     -------
     float
-        The weighted contribution of this tile to the label position,
-        or `x` unchanged if `W` is zero.
+        The weighted contribution of this tile to the label position.
     """
-    if W == 0:
-        return x
     return (x + w / 2.0) * w * h / W
 
 
@@ -635,18 +639,16 @@ def _create_labels(rects, horizontal, ax, rotation):
         The rotation to apply to the labels of each of the (up to four)
         sides.
 
-    Returns
-    -------
-    dict
-        An (empty) labels dictionary; the tick positions and labels are
-        set directly on `ax` (and its twin axes) as a side effect.
+    Notes
+    -----
+    The tick positions and labels are set directly on `ax` (and its twin
+    axes).
     """
     categories = _categories_level(list(rects.keys()))
     if len(categories) > 4:
         msg = ("maximum of 4 level supported for axes labeling... and 4 "
                "is already a lot of levels, are you sure you need them all?")
         raise ValueError(msg)
-    labels = {}
     # keep it fixed as will be used a lot of times
     items = list(rects.items())
     vertical = not horizontal
@@ -698,8 +700,14 @@ def _create_labels(rects, horizontal, ax, rotation):
 
             vals = list(subset.values())
             W = sum(w * h for (x, y, w, h) in vals)
-            x_lab = sum(_get_position(x, w, h, W) for (x, y, w, h) in vals)
-            y_lab = sum(_get_position(y, h, w, W) for (x, y, w, h) in vals)
+            if W == 0:
+                # tiles without area (a category that has no observation):
+                # the mean position of the tiles
+                x_lab = sum(x for (x, y, w, h) in vals) / len(vals)
+                y_lab = sum(y for (x, y, w, h) in vals) / len(vals)
+            else:
+                x_lab = sum(_get_position(x, w, h, W) for (x, y, w, h) in vals)
+                y_lab = sum(_get_position(y, h, w, W) for (x, y, w, h) in vals)
             # now base on the ordering, select which position to keep
             # needs to be written in a more general form of 4 level are enough?
             # should give also the horizontal and vertical alignment
@@ -710,7 +718,6 @@ def _create_labels(rects, horizontal, ax, rotation):
         ticks_pos[level_idx](list(level_ticks.values()))
         ticks_lab[level_idx](list(level_ticks.keys()),
                              rotation=rotation[level_idx])
-    return labels
 
 
 def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
@@ -725,7 +732,7 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
 
     Parameters
     ----------
-    data : dict, Series, ndarray, or DataFrame
+    data : dict, Series, DataFrame, or array_like
         The contingency table that contains the data.
         Each category should contain a non-negative number
         with a tuple as index.  It expects that all the combination
@@ -733,10 +740,12 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
         automatically consider the missing values as 0.  The order
         of the keys will be the same as the one of insertion.
         If a dict of a Series (or any other dict like object)
-        is used, it will take the keys as labels.  If a
-        ndarray is provided, it will generate a simple
-        numerical labels.
-    index : list, optional
+        is used, it will take the keys as labels.  If an
+        array_like (for example a list or an ndarray) is provided,
+        it will generate a simple numerical labels.  If a DataFrame is
+        provided, the rows are observations and the tiles count the
+        rows for each combination of the values of the columns in `index`.
+    index : list of int or list of str, optional
         Gives the preferred order for the category ordering. If not specified
         will default to the given order.  It does not support named indexes
         for hierarchical Series.  If a DataFrame is provided, it expects
@@ -747,21 +756,22 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
     horizontal : bool, optional
         The starting direction of the split (by default along
         the horizontal axis)
-    gap : float or sequence[float], optional
+    gap : float or sequence of float, optional
         The list of gaps to be applied on each subdivision.
         If the length of the given array is less of the number
         of subcategories (or if it's a single number) it will extend
         it with exponentially decreasing gaps
     properties : callable or dict, optional
         A function that for each tile in the mosaic takes the key
-        of the tile and returns the dictionary of properties
+        of the tile (a tuple of str) and returns the dictionary of properties
         of the generated Rectangle, like color, hatch or similar.
         A default properties set will be provided for the keys whose
         color has not been defined, and will use color variation to help
         visually separate the various categories. It should return None
         to indicate that it should use the default property for the tile.
-        A dictionary of the properties for each key can be passed instead,
-        and it will be internally converted to the correct function
+        A dictionary of the properties for each key (a tuple of str) can be
+        passed instead, and it will be internally converted to the correct
+        function
     labelizer : callable, optional
         A function that generates the text to display at the center of
         each tile based on the key of that tile
@@ -769,25 +779,29 @@ def mosaic(data, index=None, ax=None, horizontal=True, gap=0.005,
         The title of the axis
     statistic : bool, optional
         If true will use a crude statistical model to give colors to the plot.
-        If the tile has a constraint that is more than 2 standard deviation
-        from the expected value under independence hypothesis, it will
-        go from green to red (for positive deviations, blue otherwise) and
-        will acquire an hatching when crosses the 3 sigma.
+        The deviation of the count of each tile from the count expected under
+        the hypothesis of independence of the categories is measured in
+        standard deviations of a binomial count. The color of the tile goes
+        from green (no deviation) to red (for positive deviations, blue
+        otherwise) as the size of the deviation grows, and the tile acquires
+        a hatching ("x" for positive and "o" for negative deviations) when
+        the deviation is more than 2 standard deviations.
     axes_label : bool, optional
         Show the name of each value of each category
         on the axis (default) or hide them.
-    label_rotation : float or list[float], optional
-        The rotation of the axis label (if present). If a list is given
-        each axis can have a different rotation
+    label_rotation : float or sequence of float, optional
+        The rotation of the axis label (if present). If a sequence is given
+        each axis can have a different rotation, and it must have at
+        least one value for each level of categories.
 
     Returns
     -------
     fig : Figure
         The figure containing the plot.
-    rects : dict
-        A dictionary that has the same keys of the original
-        dataset, that holds a reference to the coordinates of the
-        tile and the Rectangle that represent it.
+    rects : dict of tuple to tuple of float
+        A dictionary whose keys are the keys of the original dataset, as
+        tuples of str, and whose values are the coordinates
+        ``(x, y, width, height)`` of the tile that represents it.
 
     References
     ----------

@@ -1612,6 +1612,58 @@ def test_estimated_initial_seasonal_cov(
     assert np.all(bse > 0)
 
 
+@pytest.mark.parametrize(
+    "seasonal, fixed", [("add", False), (None, False), (None, True)]
+)
+def test_cov_params_large_units(
+    austourists,
+    oildata,
+    ets_austourists_fit_results_R,
+    ets_oildata_fit_results_R,
+    seasonal,
+    fixed,
+):
+    # Rescaling the data by c rescales the initial states by c and the
+    # covariance matrix accordingly. For data in large units there is far
+    # less information about the initial states than about the smoothing
+    # parameters, and cutting off small singular values relative to the
+    # largest dropped their directions, so that the covariance matrix was
+    # wrong and singular.
+    if seasonal:
+        data, results_R, seasonal_periods = (
+            austourists,
+            ets_austourists_fit_results_R,
+            4,
+        )
+    else:
+        data, results_R, seasonal_periods = oildata, ets_oildata_fit_results_R, None
+    results_R = results_R[True][short_model_name("add", "add", seasonal)]
+    params = np.array(get_params_from_R(results_R))
+    covs = []
+    for scale in [1, 1e6]:
+        model = ETSModel(
+            scale * data,
+            error="add",
+            trend="add",
+            damped_trend=True,
+            seasonal=seasonal,
+            seasonal_periods=seasonal_periods,
+        )
+        d = np.array(
+            [scale if p.startswith("initial") else 1 for p in model.param_names]
+        )
+        if fixed:
+            with model.fix_params({"smoothing_level": params[0]}):
+                res = model.smooth(params * d, param_index="integer")
+        else:
+            res = model.smooth(params * d, param_index="integer")
+        covs.append(np.asarray(res.cov_params()) / np.outer(d, d))
+    # The numerical errors scale with the largest element
+    atol = 1e-8 * np.nanmax(np.abs(covs[0]))
+    assert_allclose(covs[1], covs[0], rtol=1e-6, atol=atol)
+    assert "singular" not in str(res.summary())
+
+
 @pytest.mark.parametrize("dtype", [np.float32, ">f8", "<f8"])
 def test_params_dtype(austourists_model, dtype):
     # GH 10770: params that are not native float64 failed in the smoother
@@ -2157,6 +2209,38 @@ def test_get_prediction_exact(austourists, name):
     half_width = q * np.sqrt(pred.var_pred_mean)
     assert_allclose(frame["pi_upper"] - frame["mean"], half_width, rtol=1e-10)
     assert_allclose(frame["mean"] - frame["pi_lower"], half_width, rtol=1e-10)
+
+
+@pytest.mark.parametrize("phi", [0.9, 0.999999, 1.0])
+@pytest.mark.parametrize("seasonal", [None, "add"])
+def test_damped_forecast_variance(austourists, seasonal, phi):
+    model = ETSModel(
+        austourists,
+        trend="add",
+        damped_trend=True,
+        seasonal=seasonal,
+        seasonal_periods=4 if seasonal else None,
+    )
+    params = fixed_params(model)
+    params[model.param_names.index("damping_trend")] = phi
+    res = model.smooth(params, param_index="integer")
+
+    # Each column adds a unit innovation at a different forecast period.
+    # Subtract the last (unperturbed) path to get the innovation weights.
+    steps = 10
+    errors = np.eye(steps, steps + 1)
+    paths = res.simulate(
+        steps, anchor="end", repetitions=steps + 1, random_errors=errors
+    )
+    paths = np.asarray(paths)
+    weights = paths[:, :-1] - paths[:, -1:]
+    expected = (weights**2).sum(axis=1)
+    pred = res.get_prediction(start=res.nobs, end=res.nobs + steps - 1)
+    relative = pred.var_pred_mean / res.mse
+    assert_allclose(relative, expected, rtol=1e-12)
+    if phi == 1.0:
+        name = "AAA" if seasonal else "AAN"
+        assert_allclose(relative, R_RELATIVE_FORECAST_VARIANCE[name], rtol=1e-12)
 
 
 def test_forecast_closed_form(setup_model):
@@ -3066,6 +3150,45 @@ def test_t_test_wald_test_constraints(use_pandas):
     if use_pandas:
         pd.testing.assert_frame_equal(cov_after, cov_before)
     assert res.model.data.cov_names is None
+
+
+@pytest.mark.parametrize("use_pandas", [True, False], ids=["pandas", "ndarray"])
+def test_wald_test_terms(use_pandas):
+    # Without a formula, every parameter is a term, named by param_names.
+    # ETS models have no exog, and wald_test_terms raised "'NoneType' object
+    # is not iterable" when it took the terms from the exog names.
+    rng = np.random.default_rng(20261123)
+    trend = 0.5 + np.cumsum(0.1 * rng.standard_normal(80))
+    level = 100 + np.cumsum(trend + rng.standard_normal(80))
+    index = pd.date_range("2000-01-01", periods=80, freq="MS")
+    data = pd.Series(level + 2 * rng.standard_normal(80), index=index)
+    if not use_pandas:
+        data = data.to_numpy()
+    model = ETSModel(data, error="add", trend="add", damped_trend=True)
+    # Close to the MLE, so that the covariance is positive definite
+    res = model.smooth([0.23, 0.09, 0.98, 99.29, 0.92], param_index="integer")
+    params = np.asarray(res.params)
+    cov = np.asarray(res.cov_params())
+
+    # One term per parameter: the Wald statistic is the squared z statistic
+    table = res.wald_test_terms().table
+    assert list(table.index) == model.param_names
+    wald = params**2 / np.diag(cov)
+    assert_allclose(table["statistic"], wald, rtol=1e-10)
+    assert_allclose(table["pvalue"], scipy.stats.chi2.sf(wald, 1), rtol=1e-10)
+    assert_array_equal(table["df_constraint"].to_numpy(), np.ones(5, dtype=int))
+
+    # The joint test of the terms whose names contain "trend": the smoothing,
+    # damping and initial trend parameters
+    table = res.wald_test_terms(combine_terms=["trend"], skip_single=True).table
+    assert list(table.index) == ["trend"]
+    idx = [1, 2, 4]
+    joint = params[idx] @ np.linalg.solve(cov[np.ix_(idx, idx)], params[idx])
+    assert_allclose(table.loc["trend", "statistic"], joint, rtol=1e-10)
+    assert_allclose(
+        table.loc["trend", "pvalue"], scipy.stats.chi2.sf(joint, 3), rtol=1e-10
+    )
+    assert table.loc["trend", "df_constraint"] == 3
 
 
 @pytest.mark.parametrize("method", ["exact", "simulated"])

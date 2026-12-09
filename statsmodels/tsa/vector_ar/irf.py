@@ -665,7 +665,21 @@ class IRAnalysis(BaseIRAnalysis):
         svar : bool, optional
             Use structural IRFs. The default is False.
         repl : int, optional
-            Number of MC replications. The default is 1000.
+            Number of MC replications. The default is 1000. With fewer than
+            `periods` replications, the covariance matrix of the simulated
+            responses after the impact period (see Notes) has rank
+            ``repl - 1`` at most, so its ``periods - repl + 1`` smallest
+            eigenvalues are zero, and their eigenvectors are not determined.
+            The band of the largest eigenvalue is still determined; a
+            `component` that selects one of the zero eigenvalues raises a
+            ``ValueError``.
+
+            .. versionchanged:: 0.16.0
+
+               With fewer than `periods` replications, the eigenvectors of
+               the zero eigenvalues, which the band does not use, are no
+               longer cast to real numbers, which could issue a
+               ``ComplexWarning``.
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
@@ -699,6 +713,11 @@ class IRAnalysis(BaseIRAnalysis):
                component could be rejected and a value of periods or more
                could pass the check. Negative values select eigenvalues
                from the end; they are deprecated and issue a FutureWarning.
+
+               With fewer than `periods` replications, a value that selects
+               one of the zero eigenvalues (see `repl`) raises a
+               ``ValueError``. The band used one of their eigenvectors,
+               which are not determined.
 
         Returns
         -------
@@ -742,18 +761,35 @@ class IRAnalysis(BaseIRAnalysis):
                     "Component array must be " + str(neqs) + " x " + str(neqs)
                 )
             k = _check_component(component, periods)
+            if repl < periods:
+                # The covariance of repl simulated responses is positive
+                # semidefinite with rank repl - 1 at most: its periods - repl + 1
+                # smallest eigenvalues are zero and their eigenvectors are not
+                # determined
+                n_zero = periods - repl + 1
+                zero = np.argsort(eigva[..., 0], axis=-1)[..., :n_zero]
+                selects_zero = np.any(zero == np.mod(k, periods)[..., None], axis=-1)
+                if np.any(selects_zero):
+                    i, j = np.argwhere(selects_zero)[0]
+                    raise ValueError(
+                        f"component[{i}, {j}] = {k[i, j]} selects one of the "
+                        f"{n_zero} zero eigenvalues of the covariance matrix of the "
+                        "simulated responses, whose eigenvectors are not "
+                        f"determined for repl < periods = {periods}. Select one "
+                        f"of the other {repl - 1} eigenvalues or increase repl."
+                    )
 
-        # here take the kth column of W, which we determine by finding the largest eigenvalue of the covaraince matrix
+        # The band uses the k-th column of W, the eigenvector of the k-th
+        # eigenvalue. W is complex only if the covariance matrix has a repeated
+        # zero eigenvalue (repl < periods), whose eigenvectors can be complex;
+        # the eigenvector of a simple eigenvalue, such as the largest, is real
         lower = np.copy(irfs)
         upper = np.copy(irfs)
         for i in range(neqs):
             for j in range(neqs):
-                lower[1:, i, j] = irfs[1:, i, j] + W[i, j, :, k[i, j]] * q * np.sqrt(
-                    eigva[i, j, k[i, j]]
-                )
-                upper[1:, i, j] = irfs[1:, i, j] - W[i, j, :, k[i, j]] * q * np.sqrt(
-                    eigva[i, j, k[i, j]]
-                )
+                w = np.real(W[i, j, :, k[i, j]]) * q * np.sqrt(eigva[i, j, k[i, j]])
+                lower[1:, i, j] = irfs[1:, i, j] + w
+                upper[1:, i, j] = irfs[1:, i, j] - w
 
         return ErrorBand(lower, upper)
 
@@ -1095,9 +1131,10 @@ class IRAnalysis(BaseIRAnalysis):
         Returns
         -------
         W : ndarray
-            Array of eigenvectors.
+            Array of eigenvectors. It is complex if an eigenvector is: the
+            eigenvectors of a repeated eigenvalue can be.
         eigva : ndarray
-            Array of eigenvalues.
+            Array of eigenvalues, real.
         k : ndarray
             Matrix indicating the column number of the largest eigenvalue
             for each c_i,j.
@@ -1110,15 +1147,19 @@ class IRAnalysis(BaseIRAnalysis):
             for j in range(neqs):
                 cov_hold[i, j, :, :] = np.cov(irf_resim[:, 1:, i, j], rowvar=0)
 
-        W = np.zeros((neqs, neqs, periods, periods))
+        W = np.zeros((neqs, neqs, periods, periods), dtype=complex)
         eigva = np.zeros((neqs, neqs, periods, 1))
         k = np.zeros((neqs, neqs), dtype=int)
 
         for i in range(neqs):
             for j in range(neqs):
-                W[i, j, :, :], eigva[i, j, :, 0], k[i, j] = util.eigval_decomp(
+                W[i, j, :, :], eigva_ij, k[i, j] = util.eigval_decomp(
                     cov_hold[i, j, :, :]
                 )
+                # the eigenvalues of a symmetric matrix are real
+                eigva[i, j, :, 0] = np.real(eigva_ij)
+        if not np.any(W.imag):
+            W = W.real
         return W, eigva, k
 
     @cache_readonly

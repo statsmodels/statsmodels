@@ -547,6 +547,40 @@ def test_powerdiscrepancy_legal_negative_axis_1d():
     assert_allclose(p_pos, p_neg, rtol=1e-13, atol=1e-13)
 
 
+@pytest.mark.parametrize("axis", [None, 1.0, -1.0, "a", "0", True, (0,), [0], 0.5])
+def test_powerdiscrepancy_axis_type_rejected(axis):
+    observed = np.array([[2.0, 4.0], [5.0, 1.0]])
+    expected = np.array([[3.0, 3.0], [3.0, 3.0]])
+    with pytest.raises(TypeError, match="axis must be integer_like"):
+        powerdiscrepancy(observed, expected, axis=axis)
+
+
+@pytest.mark.parametrize(
+    "axis, positive",
+    [(np.int64(-2), 0), (np.int32(-1), 1), (np.array(-2), 0), (np.array(-1), 1)],
+)
+def test_powerdiscrepancy_integer_like_axis(axis, positive):
+    # the counts of the two samples are in the columns for axis 0
+    observed = np.array([[2.0, 5.0], [4.0, 3.0], [4.0, 12.0]])
+    expected = np.array([0.2, 0.3, 0.5])
+    if positive == 1:
+        observed = observed.T
+    d_int, p_int = powerdiscrepancy(observed, expected, axis=positive)
+    d, p = powerdiscrepancy(observed, expected, axis=axis)
+    assert np.shape(d) == (1, 2)
+    assert_allclose(d, d_int, rtol=1e-13)
+    assert_allclose(p, p_int, rtol=1e-13)
+
+
+def test_powerdiscrepancy_axis_not_modified():
+    # a 0-d array axis used to be changed in place by ``axis += o.ndim``
+    observed = np.array([[2.0, 4.0], [5.0, 1.0]])
+    expected = np.array([[3.0, 3.0], [3.0, 3.0]])
+    axis = np.array(-1)
+    powerdiscrepancy(observed, expected, axis=axis)
+    assert axis == -1
+
+
 POWERDISCREPANCY_NEG_AXIS_CASES = [
     pytest.param(
         [[2, 4, 4], [5, 3, 12]], [0.2, 0.3, 0.5], 0.0, 1, -1, 0, 3,
@@ -643,3 +677,67 @@ def test_powerdiscrepancy_negative_axis(
     assert_allclose(p_neg, p_pos, rtol=1e-13, atol=1e-13)
     # ddof is reflected in the chi-square degrees of freedom k - 1 - ddof.
     assert_allclose(p_neg, stats.chi2.sf(d_ref, k - 1 - ddof), rtol=1e-12, atol=1e-12)
+
+
+def _effectsize_1d(p0, p1, correction):
+    # The effect size of one pair of probability vectors, from its definition
+    p0 = p0 / p0.sum()
+    p1 = p1 / p1.sum()
+    d2 = ((p1 - p0) ** 2 / p0).sum()
+    if correction is not None:
+        nobs, df = correction
+        d2 = max((d2 * nobs - ((p1 - p0) / p0).sum() - df) / (nobs - 1.0), 0)
+    return d2
+
+
+@pytest.mark.parametrize("correction", [None, (1000, 3)])
+@pytest.mark.parametrize(
+    "shape, axis",
+    [
+        ((3, 4, 5), 0),
+        ((3, 4, 5), 1),
+        ((3, 4, 5), 2),
+        ((3, 4, 5), -1),
+        ((3, 4, 5), -2),
+        ((3, 4, 5), -3),
+        ((4, 4), 1),
+        ((4, 4), -1),
+    ],
+)
+def test_chisquare_effectsize_axis(shape, axis, correction):
+    # An axis other than 0 used to raise a broadcast error or, for square
+    # arrays, normalize along the wrong axis
+    rng = np.random.default_rng(6540)
+    p0 = rng.uniform(0.5, 2.0, size=shape)
+    p1 = rng.uniform(0.5, 2.0, size=shape)
+    res = chisquare_effectsize(p0, p1, correction=correction, cohen=False, axis=axis)
+    m0 = np.moveaxis(p0, axis, -1).reshape(-1, shape[axis])
+    m1 = np.moveaxis(p1, axis, -1).reshape(-1, shape[axis])
+    expected = [_effectsize_1d(a, b, correction) for a, b in zip(m0, m1, strict=True)]
+    expected = np.reshape(expected, np.delete(shape, axis))
+    assert np.all(expected > 0)  # the correction does not truncate
+    assert_allclose(res, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("axis", [1, -1])
+def test_chisquare_effectsize_axis_broadcast(axis):
+    # axis is an axis of the broadcast arrays: probs0 of shape (5,) is the
+    # same null for each of the 3 rows of probs1
+    probs0 = np.array([1020, 690, 510, 420, 360])
+    probs1 = np.array([[1050, 660, 510, 420, 360], [1000, 700, 520, 420, 360],
+                       [800, 800, 500, 500, 400]])
+    res = chisquare_effectsize(probs0, probs1, axis=axis)
+    expected = [np.sqrt(_effectsize_1d(probs0, p1, None)) for p1 in probs1]
+    assert_allclose(res, expected, rtol=1e-12)
+    # the first row is the pair with the reference value of
+    # test_chisquare_effectsize
+    assert_allclose(res[0], 0.02699815282115563, rtol=1e-12)
+
+
+def test_chisquare_effectsize_axis_none():
+    rng = np.random.default_rng(6541)
+    p0 = rng.uniform(0.5, 2.0, size=(3, 4))
+    p1 = rng.uniform(0.5, 2.0, size=(3, 4))
+    res = chisquare_effectsize(p0, p1, axis=None)
+    expected = np.sqrt(_effectsize_1d(p0.ravel(), p1.ravel(), None))
+    assert_allclose(res, expected, rtol=1e-12)

@@ -1,0 +1,4 @@
+- ``concat`` in ``statsmodels.tsa.statespace.tools`` accepts a negative
+  ``axis`` for pandas objects. It raised a ``ValueError``. :pr:`11408`
+- ``padone`` and ``trimone`` in ``statsmodels.tsa.varma_process`` raised a
+  ``TypeError`` for every input. :pr:`11408`

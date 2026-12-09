@@ -31,36 +31,42 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
 
         L =  A(T^*)^{-1},
 
-    where :math:`T` is a normal matrix.
+    where the columns of :math:`T` have unit length, so that :math:`T^*T` is
+    the correlation matrix of the rotated factors.
 
     Parameters
     ----------
     A : ndarray
-        non rotated factors
+        The non-rotated factors (loadings), a :math:`p\times k` array.
     method : str
-        should be one of the methods listed below
-    method_args : tuple
-        additional arguments that should be provided with each method
-    algorithm_kwargs : dict
-        algorithm : {'gpa', 'gpa_der_free', 'analytic'}, optional
-            should be one of:
+        The rotation method, one of the methods listed in the Notes.
+    *method_args
+        The additional arguments of the method, see the Notes.
+    **algorithm_kwargs
+        Keyword arguments of the algorithm:
 
-            * 'gpa': a numerical method
-            * 'gpa_der_free': a derivative free numerical method
-            * 'analytic' : an analytic method
+        algorithm : {"gpa", "gpa_der_free", "analytic"}, optional
+            The algorithm, one of:
 
-        Depending on the algorithm, there are algorithm specific keyword
-        arguments. For the gpa and gpa_der_free, the following
-        keyword arguments are available:
+            * "gpa": the gradient projection algorithm (the default)
+            * "gpa_der_free": the derivative free gradient projection
+              algorithm
+            * "analytic": an analytic solution, only for orthogonal target
+              rotation
+
+        The gpa and gpa_der_free algorithms accept the keyword arguments:
 
         max_tries : int, optional
-            maximum number of iterations. The default is 501.
+            The maximum number of iterations. The default is 501.
 
         tol : float, optional
-            stop criterion, algorithm stops if Frobenius norm of gradient is
-            smaller then tol
+            Stop criterion, the algorithm stops when the Frobenius norm of
+            the projected gradient is smaller than tol. The default is 1e-5.
 
-        For analytic, the supported arguments depend on the method, see above.
+        T : ndarray, optional
+            The initial rotation matrix. The default is the identity matrix.
+
+        For the analytic algorithm, see the target method in the Notes.
 
         See the lower level functions for more details.
 
@@ -89,7 +95,7 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
           elsewhere;
         * :math:`C` is a :math:`p\times p` matrix with elements equal to
           :math:`1/p`;
-        * :math:`(X,Y)=\operatorname{Tr}(X^*Y)` is the Frobenius norm;
+        * :math:`(X,Y)=\operatorname{Tr}(X^*Y)` is the Frobenius inner product;
         * :math:`\circ` is the element-wise product or Hadamard product.
 
     oblimin : orthogonal or oblique rotation that minimizes
@@ -112,8 +118,8 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
 
         gamma : float
             oblimin family parameter
-        rotation_method : {'orthogonal', 'oblique'}
-            should be one of {orthogonal, oblique}
+        rotation_method : {"orthogonal", "oblique"}
+            Orthogonal or oblique rotation.
 
     orthomax : orthogonal rotation that minimizes
 
@@ -140,7 +146,7 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
         .. math::
 
             \phi(L) =\frac{1-\kappa}{4} (L\circ L,(L\circ L)N)
-                     -\frac{1}{4}(L\circ L,M(L\circ L)),
+                     +\frac{\kappa}{4}(L\circ L,M(L\circ L)),
 
         where :math:`0\leq\kappa\leq1`. For orthogonal rotations the oblimin
         (and orthomax) family of rotations is equivalent to the
@@ -156,8 +162,8 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
 
         kappa : float
             Crawford-Ferguson family parameter, between 0 and 1
-        rotation_method : {'orthogonal', 'oblique'}
-            should be one of {orthogonal, oblique}
+        rotation_method : {"orthogonal", "oblique"}
+            Orthogonal or oblique rotation.
 
     quartimax : orthogonal rotation method
         minimizes the orthomax objective with :math:`\gamma=0`
@@ -193,10 +199,10 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
 
         method_args:
 
-        H : ndarray
+        H : array_like
             target matrix
-        rotation_method : {'orthogonal', 'oblique'}
-            should be one of {orthogonal, oblique}
+        rotation_method : {"orthogonal", "oblique"}
+            Orthogonal or oblique rotation.
 
         For orthogonal rotations the algorithm can be set to analytic in which
         case the following keyword arguments are available:
@@ -204,8 +210,8 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
         full_rank : bool, optional
             if set to true full rank is assumed
 
-    partial_target : orthogonal (default) or oblique rotation that partially
-    rotates towards a target matrix :math:`H` by minimizing the objective:
+    partial_target : orthogonal rotation that partially rotates towards a
+    target matrix :math:`H` by minimizing the objective:
 
         .. math::
 
@@ -213,25 +219,26 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
 
         method_args:
 
-        H : ndarray
+        H : array_like
             target matrix
-        W : ndarray, optional
-            matrix with weights, entries can either be one or zero. The
-            default is a matrix of ones, i.e., equal weight for all
-            entries.
+        W : ndarray or None
+            matrix with weights, entries can either be one or zero. None
+            gives all entries weight one, the target rotation towards
+            :math:`H`.
 
     Examples
     --------
     >>> import numpy as np
-    >>> A = np.random.randn(8,2)
-    >>> L, T = rotate_factors(A,'varimax')
-    >>> np.allclose(L,A.dot(T))
+    >>> rng = np.random.default_rng(0)
+    >>> A = rng.standard_normal((8, 2))
+    >>> L, T = rotate_factors(A, "varimax")
+    >>> np.allclose(L, A.dot(T))
     True
-    >>> L, T = rotate_factors(A,'orthomax',0.5)
-    >>> np.allclose(L,A.dot(T))
+    >>> L, T = rotate_factors(A, "orthomax", 0.5)
+    >>> np.allclose(L, A.dot(T))
     True
-    >>> L, T = rotate_factors(A,'quartimin',0.5)
-    >>> np.allclose(L,A.dot(np.linalg.inv(T.T)))
+    >>> L, T = rotate_factors(A, "quartimin")
+    >>> np.allclose(L, A.dot(np.linalg.inv(T.T)))
     True
     """
     if "algorithm" in algorithm_kwargs:
