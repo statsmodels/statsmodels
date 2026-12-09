@@ -22,6 +22,11 @@ from numpy.linalg import pinv
 from scipy import stats
 from scipy.stats import norm
 
+from statsmodels.base.model import (
+    GenericLikelihoodModel,
+    GenericLikelihoodModelResults,
+    LikelihoodModelResults,
+)
 from statsmodels.regression.linear_model import (
     RegressionModel,
     RegressionResults,
@@ -301,7 +306,7 @@ _VCOV_DESCRIPTIONS = {
 
 def _check_kernel_cov_options(vcov, kernel, bandwidth):
     """
-    Validate the covariance options of QuantReg.fit
+    Validate the covariance options of QuantReg.fit and QuantRegSmoothed.fit
 
     Returns `vcov` as a string and `kernel` and `bandwidth` as functions.
     """
@@ -739,3 +744,248 @@ class QuantRegResults(RegressionResults):
 
         return smry
 
+
+def _smoothed_check(u, q, gamma):
+    """Huber-type smoothing of the check function, Chen (2007), eq. (2.3)"""
+    return np.where(
+        u > q * gamma,
+        q * u - q**2 * gamma / 2,
+        np.where(
+            u < (q - 1) * gamma,
+            (q - 1) * u - (q - 1) ** 2 * gamma / 2,
+            u**2 / (2 * gamma),
+        ),
+    )
+
+
+def _smoothed_check_deriv(u, q, gamma):
+    return np.clip(u / gamma, q - 1, q)
+
+
+def _smoothed_check_deriv2(u, q, gamma):
+    return ((u >= (q - 1) * gamma) & (u <= q * gamma)) / gamma
+
+
+class QuantRegSmoothed(GenericLikelihoodModel):
+    """
+    Quantile regression with a smoothed check function
+
+    The check function is replaced by the Huber-type function of Chen (2007),
+    which is quadratic on ``[(q - 1) * gamma, q * gamma]`` and linear outside,
+    and the smoothed objective is minimized with a generic optimizer. ``fit``
+    shrinks ``gamma`` toward zero in stages, starting each stage from the
+    previous estimate, so that the estimate approaches the quantile
+    regression estimate.
+
+    Parameters
+    ----------
+    endog : array_like
+        Endogenous/response variable.
+    exog : array_like
+        Exogenous/explanatory variable(s).
+    q : float, optional
+        Quantile, strictly between 0 and 1.
+    **kwargs
+        Additional keyword arguments passed to ``GenericLikelihoodModel``.
+
+    Notes
+    -----
+    The smoothed objective is not a likelihood, and its Hessian is singular
+    once few residuals are inside the quadratic band. The covariance of the
+    parameters is therefore the kernel estimate of ``QuantReg``, evaluated at
+    the final estimate, and not the inverse Hessian.
+
+    ``gamma_start`` and ``gamma_end`` of ``fit`` are relative to a robust
+    scale of the starting residuals, the interquartile range divided by 1.349,
+    so that their defaults do not depend on the units of endog.
+
+    References
+    ----------
+    * Chen, C. (2007). A finite smoothing algorithm for quantile regression.
+      Journal of Computational and Graphical Statistics 16(1): 136-164.
+    * Powell, J. L. (1991). Estimation of monotonic regression models under
+      quantile restrictions. In Nonparametric and Semiparametric Methods in
+      Econometrics, ed. W. Barnett, J. Powell and G. Tauchen, 357-384.
+      Cambridge: Cambridge University Press.
+    """
+
+    def __init__(self, endog, exog, q=0.5, **kwargs):
+        q = float_like(q, "q")
+        if not 0 < q < 1:
+            raise ValueError(f"q must be strictly between 0 and 1, got {q}")
+        super().__init__(endog, exog, **kwargs)
+        self.q = q
+        self.gamma = 1.0
+
+    def _resid(self, params):
+        return self.endog - self.exog @ params
+
+    def loglikeobs(self, params):
+        """
+        Negative smoothed check function of each observation
+
+        Parameters
+        ----------
+        params : ndarray
+            Parameter vector.
+
+        Returns
+        -------
+        ndarray
+            Contribution of each observation to the objective, (nobs,).
+        """
+        return -_smoothed_check(self._resid(params), self.q, self.gamma)
+
+    def score_obs(self, params):
+        """
+        Derivative of ``loglikeobs`` with respect to the parameters
+
+        Parameters
+        ----------
+        params : ndarray
+            Parameter vector.
+
+        Returns
+        -------
+        ndarray
+            Score of each observation, (nobs, k_params).
+        """
+        psi = _smoothed_check_deriv(self._resid(params), self.q, self.gamma)
+        return psi[:, None] * self.exog
+
+    def score(self, params):
+        """
+        Derivative of ``loglike`` with respect to the parameters
+
+        Parameters
+        ----------
+        params : ndarray
+            Parameter vector.
+
+        Returns
+        -------
+        ndarray
+            Score, (k_params,).
+        """
+        return self.score_obs(params).sum(0)
+
+    def hessian(self, params):
+        """
+        Second derivative of ``loglike`` with respect to the parameters
+
+        Parameters
+        ----------
+        params : ndarray
+            Parameter vector.
+
+        Returns
+        -------
+        ndarray
+            Hessian, (k_params, k_params).
+        """
+        w = _smoothed_check_deriv2(self._resid(params), self.q, self.gamma)
+        return -(self.exog.T * w) @ self.exog
+
+    def fit(
+        self,
+        start_params=None,
+        gamma_start=1.0,
+        gamma_end=1e-6,
+        shrink=4.0,
+        vcov="robust",
+        kernel="epa",
+        bandwidth="hsheather",
+        method="bfgs",
+        maxiter=500,
+        **kwargs,
+    ):
+        """
+        Fit the model, shrinking the smoothing parameter in stages
+
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Starting values of the first stage. The default is the OLS
+            estimate.
+        gamma_start : float, optional
+            Smoothing parameter of the first stage, relative to the scale of
+            the starting residuals.
+        gamma_end : float, optional
+            Smoothing parameter of the last stage, relative to the scale of
+            the starting residuals. Must not be larger than `gamma_start`.
+        shrink : float, optional
+            ``gamma`` is divided by `shrink` after each stage. Must be larger
+            than 1.
+        vcov : {"robust", "iid"}, optional
+            Covariance of the parameters, as in ``QuantReg.fit``.
+        kernel : {"biw", "cos", "epa", "gau", "par"}, optional
+            Kernel of the density estimate, as in ``QuantReg.fit``.
+        bandwidth : {"hsheather", "bofinger", "chamberlain"}, optional
+            Bandwidth of the density estimate, as in ``QuantReg.fit``.
+        method : str, optional
+            Optimizer of each stage, see ``LikelihoodModel.fit``.
+        maxiter : int, optional
+            Maximum number of iterations of each stage.
+        **kwargs
+            Additional keyword arguments passed to
+            ``GenericLikelihoodModel.fit`` in each stage.
+
+        Returns
+        -------
+        GenericLikelihoodModelResults
+            Results of the last stage with the kernel covariance, and
+            additional ``q``, ``gamma`` (on the scale of endog), ``n_stages``,
+            ``sparsity`` and ``bandwidth`` attributes.
+        """
+        vcov, kern, bw = _check_kernel_cov_options(vcov, kernel, bandwidth)
+        gamma_start = float_like(gamma_start, "gamma_start")
+        gamma_end = float_like(gamma_end, "gamma_end")
+        shrink = float_like(shrink, "shrink")
+        if not 0 < gamma_end <= gamma_start:
+            raise ValueError("gamma_end must be positive and at most gamma_start")
+        if shrink <= 1:
+            raise ValueError(f"shrink must be larger than 1, got {shrink}")
+
+        if start_params is None:
+            start_params = np.linalg.lstsq(self.exog, self.endog, rcond=None)[0]
+        params = np.asarray(start_params, dtype=float)
+
+        # gamma is relative to a robust scale of the starting residuals, so
+        # that the defaults do not depend on the units of endog
+        scale = stats.iqr(self._resid(params)) / 1.349
+        if not scale > 0:
+            scale = 1.0
+        gamma_end = gamma_end * scale
+        gamma = gamma_start * scale
+        n_stages = 0
+        while True:
+            self.gamma = gamma
+            res = super().fit(
+                start_params=params,
+                method=method,
+                maxiter=maxiter,
+                disp=False,
+                skip_hessian=True,
+                **kwargs,
+            )
+            params = res.params
+            n_stages += 1
+            if gamma <= gamma_end:
+                break
+            gamma = max(gamma / shrink, gamma_end)
+
+        cov, sparsity, h = _kernel_cov(
+            self.exog, self.endog, self._resid(params), self.q, vcov, kern, bw
+        )
+        mlefit = LikelihoodModelResults(self, params, normalized_cov_params=cov)
+        mlefit.mle_retvals = res.mle_retvals
+        mlefit.mle_settings = res.mle_settings
+        mlefit.cov_type = vcov
+        mlefit.cov_kwds = {"description": _VCOV_DESCRIPTIONS[vcov]}
+        results = GenericLikelihoodModelResults(self, mlefit)
+        results.q = self.q
+        results.gamma = gamma
+        results.n_stages = n_stages
+        results.sparsity = sparsity
+        results.bandwidth = h
+        return results
