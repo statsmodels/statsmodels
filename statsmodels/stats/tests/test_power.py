@@ -1699,3 +1699,41 @@ def test_solve_power_ratio_no_solution(power_class, solution):
     res = pw.solve_power(0.5, 40, 0.05, 0.6, ratio=None)
     assert_allclose(res, solution, rtol=1e-6)
     assert_allclose(pw.power(0.5, 40, 0.05, ratio=res), 0.6, rtol=1e-6)
+
+
+def test_ncf_sf_ppf_upper_tail():
+    # GH-11491: 1 - ncfdtr cancels in the upper tail and ncfdtri cannot
+    # resolve quantiles above about 1 - 1e-16
+    from scipy import special, stats
+
+    # tail values must keep relative accuracy instead of collapsing
+    # to zero or a few wrong digits
+    for x in [40, 100]:
+        assert_allclose(
+            smp.ncf_sf(x, 5, 30, 2), stats.ncf.sf(x, 5, 30, 2), rtol=1e-12
+        )
+    # deep tail used to return exactly 0.0
+    assert_allclose(smp.ncf_sf(453.51790614753963, 5, 30, 2), 1e-25, rtol=1e-8)
+    # nc == 0 must not regress while scipy gh-26188 is unfixed
+    assert_allclose(smp.ncf_sf(2.0, 5, 30, 0), stats.f.sf(2.0, 5, 30), rtol=1e-12)
+
+    # ppf through ncfdtri loses the upper tail: at q = 1 - 1e-16 it
+    # returned 102.09 where the true quantile is 107.95
+    for q in [1 - 1e-14, 1 - 1e-16, np.nextafter(1.0, 0.0)]:
+        assert_allclose(
+            smp.ncf_ppf(q, 5, 30, 2),
+            stats.ncf.isf(1 - q, 5, 30, 2),
+            rtol=1e-10,
+        )
+    # the lower tail still goes through ncfdtri
+    assert_allclose(
+        smp.ncf_ppf(0.05, 5, 30, 2),
+        special.ncfdtri(5, 30, 2, 0.05),
+        rtol=1e-12,
+    )
+    # sf/ppf roundtrip in the upper tail
+    assert_allclose(
+        smp.ncf_sf(smp.ncf_ppf(1 - 1e-10, 5, 30, 2), 5, 30, 2),
+        1e-10,
+        rtol=1e-6,
+    )
