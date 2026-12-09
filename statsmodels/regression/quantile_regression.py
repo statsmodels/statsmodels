@@ -205,26 +205,10 @@ class QuantReg(RegressionModel):
         if not 0 < q < 1:
             raise ValueError(f"q must be strictly between 0 and 1, got {q}")
 
-        kernel = string_like(
-            kernel, "kernel", options=("biw", "cos", "epa", "gau", "par"),
-            lower=False,
-        )
-        kernel = kernels[kernel]
-
-        bandwidth = string_like(
-            bandwidth, "bandwidth",
-            options=("hsheather", "bofinger", "chamberlain"), lower=False,
-        )
-        if bandwidth == "hsheather":
-            bandwidth = hall_sheather
-        elif bandwidth == "bofinger":
-            bandwidth = bofinger
-        else:  # bandwidth == "chamberlain"
-            bandwidth = chamberlain
+        vcov, kernel, bandwidth = _check_kernel_cov_options(vcov, kernel, bandwidth)
 
         endog = self.endog
         exog = self.exog
-        nobs = self.nobs
         exog_rank = np.linalg.matrix_rank(self.exog)
         self.rank = exog_rank
         self.df_model = float(self.rank - self.k_constant)
@@ -286,43 +270,17 @@ class QuantReg(RegressionModel):
             )
 
         e = endog - np.dot(exog, beta)
-        # Greene (2008, p.407) writes that Stata 6 uses this bandwidth:
-        # h = 0.9 * np.std(e) / (nobs**0.2)
-        # Instead, we calculate bandwidth as in Stata 12
-        iqre = stats.scoreatpercentile(e, 75) - stats.scoreatpercentile(e, 25)
-        h = bandwidth(nobs, q)
-        # The sparsity is estimated from the quantiles q - h and q + h
-        while q - h <= 0 or q + h >= 1:
-            h /= 2
-        h = min(np.std(endog), iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
+        cov, sparsity, h = _kernel_cov(exog, endog, e, q, vcov, kernel, bandwidth)
 
-        fhat0 = 1.0 / (nobs * h) * np.sum(kernel(e / h))
-
-        vcov = string_like(vcov, "vcov", options=("robust", "iid"), lower=False)
-        cov_type = vcov
-        if vcov == "robust":
-            # Powell kernel sandwich: the density of the errors is estimated
-            # at each observation, which allows it to depend on exog
-            fhat = kernel(e / h) / h
-            xfx = np.dot(exog.T * fhat[np.newaxis, :], exog)
-            if np.all(np.isfinite(xfx)):
-                xfxi = pinv(xfx)
-                vcov = q * (1 - q) * xfxi @ np.dot(exog.T, exog) @ xfxi
-            else:
-                # bandwidth is not defined, e.g. in very small samples
-                vcov = np.full(xfx.shape, np.nan)
-        else:  # vcov == "iid"
-            vcov = (1.0 / fhat0) ** 2 * q * (1 - q) * pinv(np.dot(exog.T, exog))
-
-        lfit = QuantRegResults(self, beta, normalized_cov_params=vcov)
+        lfit = QuantRegResults(self, beta, normalized_cov_params=cov)
         # The covariance is that of the quantile regression estimator, not
         # the nonrobust OLS one
-        lfit.cov_type = cov_type
-        lfit.cov_kwds = {"description": _VCOV_DESCRIPTIONS[cov_type]}
+        lfit.cov_type = vcov
+        lfit.cov_kwds = {"description": _VCOV_DESCRIPTIONS[vcov]}
 
         lfit.q = q
         lfit.iterations = n_iter
-        lfit.sparsity = 1.0 / fhat0
+        lfit.sparsity = sparsity
         lfit.bandwidth = h
         lfit.history = history
 
@@ -339,6 +297,91 @@ _VCOV_DESCRIPTIONS = {
         "identically distributed."
     ),
 }
+
+
+def _check_kernel_cov_options(vcov, kernel, bandwidth):
+    """
+    Validate the covariance options of QuantReg.fit
+
+    Returns `vcov` as a string and `kernel` and `bandwidth` as functions.
+    """
+    vcov = string_like(vcov, "vcov", options=("robust", "iid"), lower=False)
+    kernel = string_like(
+        kernel, "kernel", options=("biw", "cos", "epa", "gau", "par"), lower=False
+    )
+    bandwidth = string_like(
+        bandwidth,
+        "bandwidth",
+        options=("hsheather", "bofinger", "chamberlain"),
+        lower=False,
+    )
+    bandwidths = {
+        "hsheather": hall_sheather,
+        "bofinger": bofinger,
+        "chamberlain": chamberlain,
+    }
+    return vcov, kernels[kernel], bandwidths[bandwidth]
+
+
+def _kernel_cov(exog, endog, resid, q, vcov, kernel, bandwidth):
+    """
+    Kernel estimate of the covariance of quantile regression parameters
+
+    Parameters
+    ----------
+    exog : ndarray
+        Explanatory variables, (nobs, k_params).
+    endog : ndarray
+        Response variable, (nobs,).
+    resid : ndarray
+        Residuals at the parameter estimate, (nobs,).
+    q : float
+        Quantile, strictly between 0 and 1.
+    vcov : {"robust", "iid"}
+        "robust" is the Powell (1991) sandwich, "iid" assumes iid errors.
+    kernel : callable
+        Kernel function, one of the values of ``kernels``.
+    bandwidth : callable
+        Bandwidth function, one of ``hall_sheather``, ``bofinger`` or
+        ``chamberlain``.
+
+    Returns
+    -------
+    cov : ndarray
+        Covariance of the parameters, (k_params, k_params).
+    sparsity : float
+        Inverse of the kernel density estimate of the errors at zero.
+    h : float
+        Bandwidth on the scale of the residuals.
+    """
+    nobs = exog.shape[0]
+    # Greene (2008, p.407) writes that Stata 6 uses this bandwidth:
+    # h = 0.9 * np.std(e) / (nobs**0.2)
+    # Instead, we calculate bandwidth as in Stata 12
+    iqre = stats.scoreatpercentile(resid, 75) - stats.scoreatpercentile(resid, 25)
+    h = bandwidth(nobs, q)
+    # The sparsity is estimated from the quantiles q - h and q + h
+    while q - h <= 0 or q + h >= 1:
+        h /= 2
+    h = min(np.std(endog), iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
+
+    fhat0 = 1.0 / (nobs * h) * np.sum(kernel(resid / h))
+
+    if vcov == "robust":
+        # Powell kernel sandwich: the density of the errors is estimated
+        # at each observation, which allows it to depend on exog
+        fhat = kernel(resid / h) / h
+        xfx = np.dot(exog.T * fhat[np.newaxis, :], exog)
+        if np.all(np.isfinite(xfx)):
+            xfxi = pinv(xfx)
+            cov = q * (1 - q) * xfxi @ np.dot(exog.T, exog) @ xfxi
+        else:
+            # bandwidth is not defined, e.g. in very small samples
+            cov = np.full(xfx.shape, np.nan)
+    else:  # vcov == "iid"
+        cov = (1.0 / fhat0) ** 2 * q * (1 - q) * pinv(np.dot(exog.T, exog))
+
+    return cov, 1.0 / fhat0, h
 
 
 def _parzen(u):
@@ -695,3 +738,4 @@ class QuantRegResults(RegressionResults):
             smry.add_extra_txt(etext)
 
         return smry
+
