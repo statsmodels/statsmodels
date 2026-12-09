@@ -934,6 +934,7 @@ def test_smoothed_score_hessian(q):
     )
 
 
+@pytest.mark.filterwarnings("ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning")
 def test_smoothed_stages():
     endog, exog = _engel()
     res = QuantRegSmoothed(endog, exog).fit(gamma_start=10, gamma_end=0.1, shrink=10)
@@ -941,6 +942,22 @@ def test_smoothed_stages():
     ols_resid = endog - exog @ np.linalg.lstsq(exog, endog, rcond=None)[0]
     assert_allclose(res.gamma, 0.1 * scipy.stats.iqr(ols_resid) / 1.349)
     assert res.q == 0.5
+
+
+def test_smoothed_converged():
+    endog, exog = _engel()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = QuantRegSmoothed(endog, exog, q=0.75).fit()
+    assert res.mle_retvals["converged"]
+
+
+def test_smoothed_not_converged():
+    endog, exog = _engel()
+    # a single stage with large gamma moves far from the OLS start
+    with pytest.warns(ConvergenceWarning, match="mean check loss changed"):
+        res = QuantRegSmoothed(endog, exog).fit(gamma_start=10, gamma_end=10)
+    assert not res.mle_retvals["converged"]
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")

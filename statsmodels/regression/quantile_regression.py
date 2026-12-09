@@ -795,6 +795,11 @@ class QuantRegSmoothed(GenericLikelihoodModel):
     parameters is therefore the kernel estimate of ``QuantReg``, evaluated at
     the final estimate, and not the inverse Hessian.
 
+    ``fit`` is converged if the mean check loss changed by at most 1e-6,
+    relative, in the last stage. The convergence flags of the optimizer in
+    each stage are not used, because they compare the score with an absolute
+    tolerance, and the objective is very curved for small ``gamma``.
+
     ``gamma_start`` and ``gamma_end`` of ``fit`` are relative to a robust
     scale of the starting residuals, the interquartile range divided by 1.349,
     so that their defaults do not depend on the units of endog.
@@ -819,6 +824,10 @@ class QuantRegSmoothed(GenericLikelihoodModel):
 
     def _resid(self, params):
         return self.endog - self.exog @ params
+
+    def _check_loss(self, params):
+        u = self._resid(params)
+        return np.mean(np.where(u >= 0, self.q * u, (self.q - 1) * u))
 
     def loglikeobs(self, params):
         """
@@ -958,27 +967,44 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         gamma_end = gamma_end * scale
         gamma = gamma_start * scale
         n_stages = 0
+        check_loss = self._check_loss(params)
         while True:
             self.gamma = gamma
-            res = super().fit(
-                start_params=params,
-                method=method,
-                maxiter=maxiter,
-                disp=False,
-                skip_hessian=True,
-                **kwargs,
-            )
+            with warnings.catch_warnings():
+                # convergence is checked after the last stage, see below
+                warnings.simplefilter("ignore", ConvergenceWarning)
+                res = super().fit(
+                    start_params=params,
+                    method=method,
+                    maxiter=maxiter,
+                    disp=False,
+                    skip_hessian=True,
+                    **kwargs,
+                )
             params = res.params
             n_stages += 1
+            check_loss_prev, check_loss = check_loss, self._check_loss(params)
             if gamma <= gamma_end:
                 break
             gamma = max(gamma / shrink, gamma_end)
+
+        # The optimizer's own checks compare the score with an absolute
+        # tolerance, which does not suit the small gamma of the last stages.
+        # Check instead that the unsmoothed objective has stopped changing.
+        converged = bool(abs(check_loss - check_loss_prev) <= 1e-6 * check_loss)
+        if not converged:
+            warnings.warn(
+                "The mean check loss changed by more than 1e-6 (relative) in "
+                "the last stage. Check mle_retvals.",
+                ConvergenceWarning,
+                stacklevel=2,
+            )
 
         cov, sparsity, h = _kernel_cov(
             self.exog, self.endog, self._resid(params), self.q, vcov, kern, bw
         )
         mlefit = LikelihoodModelResults(self, params, normalized_cov_params=cov)
-        mlefit.mle_retvals = res.mle_retvals
+        mlefit.mle_retvals = dict(res.mle_retvals, converged=converged)
         mlefit.mle_settings = res.mle_settings
         mlefit.cov_type = vcov
         mlefit.cov_kwds = {"description": _VCOV_DESCRIPTIONS[vcov]}
