@@ -156,7 +156,6 @@ norms_kinks = [
     ("TukeyQuartic", norms.TukeyQuartic(), [3.61752]),
     ("TukeyQuartic-3-k6", norms.TukeyQuartic(c=3.0, k=6), [3.0]),
     ("StudentT", norms.StudentT(c=2.3849), []),
-    ("StudentT", norms.StudentT(), []),
     ("StudentT-1.5-df1", norms.StudentT(c=1.5, df=1), []),
     ("MQuantile-0.25-HuberT", norms.MQuantileNorm(0.25, norms.HuberT()), [1.345]),
     ("MQuantile-0.8-LS", norms.MQuantileNorm(0.8, norms.LeastSquares()), []),
