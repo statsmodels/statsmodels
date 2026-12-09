@@ -30,7 +30,7 @@ norms_other = [
     (norms.Hampel, ()),
     (norms.TukeyBiweight, ()),
     (norms.TukeyQuartic, ()),
-    (norms.StudentT, ()),
+    (norms.StudentT, (2.3849,)),  # c is given, its default warns
     # norms.MQuantileNorm,  # requires keywords in init
     ]
 
@@ -155,6 +155,7 @@ norms_kinks = [
     ("TukeyBiweight-2.5", norms.TukeyBiweight(c=2.5), [2.5]),
     ("TukeyQuartic", norms.TukeyQuartic(), [3.61752]),
     ("TukeyQuartic-3-k6", norms.TukeyQuartic(c=3.0, k=6), [3.0]),
+    ("StudentT", norms.StudentT(c=2.3849), []),
     ("StudentT", norms.StudentT(), []),
     ("StudentT-1.5-df1", norms.StudentT(c=1.5, df=1), []),
     ("MQuantile-0.25-HuberT", norms.MQuantileNorm(0.25, norms.HuberT()), [1.345]),
@@ -328,11 +329,19 @@ norms_array_constant = [
 set_ways = ["init", "copy", "inplace"]
 
 
+def default_norm(cls):
+    """Create a norm with the default constants"""
+    if cls is norms.StudentT:
+        # the default of c warns, it changes after statsmodels 0.18
+        return cls(c=2.3849)
+    return cls()
+
+
 def set_constant(cls, name, value, way):
     """Create a norm with the constant `value` in one of the ways"""
     if way == "init":
         return cls(**{name: value})
-    norm = cls()
+    norm = default_norm(cls)
     return norm._set_tuning_param(value, inplace=(way == "inplace"))
 
 
@@ -348,7 +357,7 @@ def test_invalid_constant_raises(cls, name, value, way):
 
 @pytest.mark.parametrize("cls, name", norms_one_constant)
 def test_invalid_constant_inplace_keeps_state(cls, name):
-    norm = cls()
+    norm = default_norm(cls)
     old = getattr(norm, name)
     with pytest.raises(ValueError, match=f"{name} must be positive"):
         norm._set_tuning_param(-1.0, inplace=True)
@@ -375,6 +384,11 @@ def test_invalid_constant_inplace_keeps_state(cls, name):
 )
 @pytest.mark.parametrize("cls, name", norms_one_constant)
 def test_wrong_type_constant_raises(cls, name, value, exc, msg, way):
+    if cls is norms.StudentT and value is None and way == "init":
+        # None is the default of c, see test_studentt_default_c_deprecated
+        with pytest.warns(FutureWarning, match="without c uses c=2.3849"):
+            set_constant(cls, name, value, way)
+        return
     with pytest.raises(exc, match=f"{name} {msg}"):
         set_constant(cls, name, value, way)
 
@@ -450,7 +464,7 @@ def test_array_constant_matches_elementwise(cls, name):
 def test_valid_constants_defaults(cls, name):
     # defaults and custom values remain constructible and finite
     x = np.array([-2.0, -0.5, 0.5, 2.0])
-    for norm in [cls(), cls(**{name: 1.5}), cls(**{name: 5.0})]:
+    for norm in [default_norm(cls), cls(**{name: 1.5}), cls(**{name: 5.0})]:
         assert np.isfinite(norm.psi(x)).all()
         assert np.isfinite(norm.weights(x)).all()
 
@@ -524,7 +538,7 @@ def test_tukeyquartic_wrong_type_k_raises(k):
 
 @pytest.mark.parametrize("df", [0.5, 1, 4, 30.0, np.int64(3), np.float32(2), np.inf])
 def test_studentt_valid_df(df):
-    norm = norms.StudentT(df=df)
+    norm = norms.StudentT(c=2.3849, df=df)
     assert norm.df is df
     # df is kept by _set_tuning_param
     assert norm._set_tuning_param(3.0).df is df
@@ -560,7 +574,8 @@ def test_studentt_default_efficiency():
 
     # the norm depends on c and df only through c**2 * df
     z = np.linspace(-20, 20, 81)
-    default = norms.StudentT()
+    # the current default
+    default = norms.StudentT(c=2.3849, df=4)
     cauchy = norms.StudentT(c=2 * 2.3849, df=1)
     for meth in ["rho", "psi", "weights", "psi_deriv"]:
         res = getattr(default, meth)(z)
@@ -580,9 +595,50 @@ def test_studentt_default_efficiency():
     # 95% efficiency: 2.3849 with df=1 (Menenez et al.), half of it with df=4
     c_df1 = tuning_m_cov_eff(norms.StudentT(df=1), 1, efficiency=0.95)
     assert_allclose(c_df1, 2.3849, rtol=1e-4)
-    c_df4 = tuning_m_cov_eff(norms.StudentT(df=4), 1, efficiency=0.95)
+    # the c of the norm is not used
+    c_df4 = tuning_m_cov_eff(norms.StudentT(c=1.0, df=4), 1, efficiency=0.95)
     assert_allclose(c_df4, c_df1 / 2, rtol=1e-7)
     assert_allclose(c_df4, 1.1925, rtol=1e-4)
+
+
+@pytest.mark.parametrize("df", [None, 0.5, 30.0, np.int64(3)])
+def test_studentt_default_c_deprecated(df):
+    # Without c, c=2.3849 is used for every df, and a FutureWarning says that
+    # the default changes to 2.3849 / sqrt(df), the constant for 95%
+    # efficiency for every df
+    from statsmodels.robust.tools import eff_mvmean
+
+    kwds = {} if df is None else {"df": df}
+    df = 4 if df is None else df
+    match = re.escape(f"StudentT(df={df}) without c uses c=2.3849")
+    for c_kwds in [{}, {"c": None}]:
+        with pytest.warns(FutureWarning, match=match) as rec:
+            norm = norms.StudentT(**c_kwds, **kwds)
+        assert len(rec) == 1
+        assert rec[0].filename == __file__
+    c_future = 2.3849 / np.sqrt(df)
+    assert f"{c_future:.6g} for df={df}" in str(rec[0].message)
+    z = np.linspace(-20, 20, 81)
+    current = norms.StudentT(c=2.3849, df=df)
+    for meth in ["rho", "psi", "weights", "psi_deriv"]:
+        res = getattr(norm, meth)(z)
+        assert_allclose(res, getattr(current, meth)(z), rtol=1e-15)
+    # the future default has 95% efficiency, 2.3849 is rounded
+    eff = eff_mvmean(norms.StudentT(c=c_future, df=df), 1)[0]
+    assert_allclose(eff, 0.95, rtol=1e-5)
+
+
+def test_studentt_default_c_df1_unchanged():
+    # with df=1 the future default 2.3849 / sqrt(df) is the current one, so
+    # there is no warning
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        norm = norms.StudentT(df=1)
+    z = np.linspace(-20, 20, 81)
+    current = norms.StudentT(c=2.3849, df=1)
+    assert_allclose(norm.psi(z), current.psi(z), rtol=1e-15)
 
 
 @pytest.mark.parametrize("q", [1e-3, 0.25, 0.5, 0.999, np.float32(0.25)])

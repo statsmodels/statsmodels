@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 
 from statsmodels.tools.validation import array_like, float_like, int_like
@@ -2006,8 +2008,18 @@ class StudentT(RobustNorm):
     Parameters
     ----------
     c : float, optional
-        The tuning constant for the StudentT norm. It has to be positive. The
-        default value is 2.3849.
+        The tuning constant for the StudentT norm. It has to be positive. If
+        it is not given, then 2.3849 is used.
+
+        .. deprecated:: 0.16.0
+
+           The default of `c` changes after statsmodels 0.18 is released,
+           from 2.3849 for every `df` to ``2.3849 / sqrt(df)``, the constant
+           for 95% efficiency, which is 1.19245 for the default ``df=4``. For
+           ``df=1`` the default stays 2.3849. Until then a ``FutureWarning``
+           is raised if `c` is not given and `df` is not 1. Pass
+           ``c=2.3849`` to keep the current norm, or
+           ``c=2.3849 / np.sqrt(df)`` to use the future default now.
     df : float, optional
         The degrees of freedom of the t distribution used to derive the
         norm. It has to be positive. The default value is 4.
@@ -2031,25 +2043,43 @@ class StudentT(RobustNorm):
     for example ``norm.c = value``, is not validated.
 
     The rho, psi and weights functions depend on `c` and `df` only through
-    ``c**2 * df``. The defaults, ``c=2.3849`` and ``df=4``, give an
-    M-estimator of location or regression with an asymptotic relative
-    efficiency of 99.3% at the normal distribution. 2.3849 is the
-    constant for 95% efficiency with ``df=1`` (the Cauchy norm); with
-    ``df=4``, 95% efficiency needs ``c=1.1925``.
+    ``c**2 * df``. 2.3849 is the constant for which an M-estimator of
+    location or regression has an asymptotic relative efficiency of 95% at
+    the normal distribution with ``df=1`` (the Cauchy norm). Hence
+    ``c=2.3849 / sqrt(df)`` gives 95% efficiency for every `df`, for
+    example ``c=1.19245`` for ``df=4``, and all these norms are the same.
+    The current default, ``c=2.3849`` with ``df=4``, gives an efficiency
+    of 99.3%.
 
     The tuning constant for another efficiency, given `df`, is returned by
-    ``statsmodels.robust.tools.tuning_m_cov_eff`` with ``k_vars=1``. For
-    example, ``tuning_m_cov_eff(StudentT(df=4), 1, efficiency=0.95)``
-    returns 1.1925, and ``StudentT(c=1.1925, df=4)`` is the norm with 95%
-    efficiency.
+    ``statsmodels.robust.tools.tuning_m_cov_eff`` with ``k_vars=1``, which
+    does not use the `c` of the norm passed to it. For example,
+    ``tuning_m_cov_eff(StudentT(c=1.0, df=4), 1, efficiency=0.95)``
+    returns 1.1925.
     """
 
     continuous = 2
     redescending = "soft"
 
-    def __init__(self, c=2.3849, df=4):
-        _check_positive(c, "c")
+    def __init__(self, c=None, df=4):
+        if c is not None:
+            _check_positive(c, "c")
         _check_positive(df, "df", scalar=True)
+        if c is None:
+            c = 2.3849
+            # the default changes to 2.3849 / sqrt(df), the same for df=1
+            if df != 1:
+                warnings.warn(
+                    f"StudentT(df={df}) without c uses c=2.3849. After "
+                    "statsmodels 0.18 is released, the default is "
+                    "c = 2.3849 / sqrt(df), the constant for 95% efficiency at "
+                    f"the normal distribution, {2.3849 / np.sqrt(df):.6g} for "
+                    f"df={df}. Pass c=2.3849 to keep the current norm, or "
+                    "c=2.3849 / np.sqrt(df) for the future default, to silence "
+                    "this warning.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
         self.c = c
         self.df = df
 
@@ -2075,8 +2105,9 @@ class StudentT(RobustNorm):
         --------
         This needs to wipe cached attributes that depend on the parameter.
         """
+        # checked here, None would give the default of the constructor
+        _check_positive(c, "c")
         if inplace:
-            _check_positive(c, "c")
             self.c = c
             return self
         else:
