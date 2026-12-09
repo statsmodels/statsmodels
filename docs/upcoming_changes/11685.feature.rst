@@ -1,0 +1,5 @@
+- :class:`~statsmodels.regression.quantile_regression.QuantRegSmoothed`
+  estimates quantile regression by minimizing the smoothed check function of
+  Chen (2007) with BFGS, shrinking the smoothing parameter in stages. Its
+  standard errors are the kernel estimates of ``QuantReg``.
+  :issue:`9182`, :pr:`11685`
