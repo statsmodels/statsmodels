@@ -55,49 +55,12 @@ for i in range(2, 6):
 
 models = [_MultivariateOLS, MultivariateLS]
 
-ENGINES = (["patsy"] if HAVE_PATSY else []) + (["formulaic"] if HAVE_FORMULAIC else [])
-
-
-@pytest.fixture(params=ENGINES)
-def engine(request, monkeypatch):
-    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", request.param)
-    return request.param
-
-
-def hotelling_one_row(endog, exog, L, M=None, C=None):
-    """
-    Exact test of a one-row hypothesis L * B * M = C as Hotelling's T^2
-
-    With a single row in L, E^-1 H has one nonzero eigenvalue, T^2 / df_resid,
-    and all four statistics have the exact F distribution with
-    (p, df_resid - p + 1) degrees of freedom, p the number of columns of M.
-    Rows: Wilks, Pillai, Hotelling-Lawley, Roy; columns as in mv_test.
-    """
-    endog = np.asarray(endog, dtype=float)
-    exog = np.asarray(exog, dtype=float)
-    nobs, k_exog = exog.shape
-    params = np.linalg.lstsq(exog, endog, rcond=None)[0]
-    resid = endog - exog @ params
-    df_resid = nobs - k_exog
-    M = np.eye(endog.shape[1]) if M is None else M
-    C = np.zeros((1, M.shape[1])) if C is None else C
-    p = M.shape[1]
-    diff = L @ params @ M - C
-    var_l = (L @ np.linalg.inv(exog.T @ exog) @ L.T).item()
-    sigma = M.T @ resid.T @ resid @ M / df_resid
-    t2 = (diff @ np.linalg.solve(var_l * sigma, diff.T)).item()
-    eig = t2 / df_resid
-    df2 = df_resid - p + 1
-    f_value = df2 / p * eig
-    pvalue = stats.f.sf(f_value, p, df2)
-    values = [1 / (1 + eig), eig / (1 + eig), eig, eig]
-    return np.array([[val, p, df2, f_value, pvalue] for val in values])
-
 
 def fit_kwds(model):
     # MultivariateLS warns about the default columns unless use_endog_names
     # is given
     return {"use_endog_names": True} if model is MultivariateLS else {}
+
 
 ENGINES = (["patsy"] if HAVE_PATSY else []) + (["formulaic"] if HAVE_FORMULAIC else [])
 
@@ -794,12 +757,6 @@ def test_use_t(use_t):
     res = MultivariateLS.from_formula(formula, data=data_mvreg).fit(
         use_t=use_t, use_endog_names=True
     )
-
-
-@pytest.mark.parametrize("use_t", [True, False])
-def test_use_t(use_t):
-    formula = "locus_of_control + self_concept + motivation ~ read + write + prog"
-    res = MultivariateLS.from_formula(formula, data=data_mvreg).fit(use_t=use_t)
     assert res.use_t is use_t
     tvalues = res.tvalues.to_numpy()
     assert_allclose(tvalues, res.params.to_numpy() / res.bse.to_numpy(), rtol=1e-13)
