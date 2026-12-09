@@ -182,6 +182,8 @@ class BetaModel(GenericLikelihoodModel):
         # inherited df do not account for precision params
         self.nobs = self.endog.shape[0]
         self.k_extra = 1
+        # number of mean parameters, kept for prediction after remove_data
+        self._k_mean = self.exog.shape[1]
         self.df_model = self.nparams - 2
         self.df_resid = self.nobs - self.nparams
         assert len(self.exog_precision) == len(self.endog)
@@ -321,7 +323,7 @@ class BetaModel(GenericLikelihoodModel):
             )
             which = new_which
 
-        k_mean = self.exog.shape[1]
+        k_mean = self._k_mean
         if which in ["mean", "linear"]:
             if exog is None:
                 exog = self.exog
@@ -369,7 +371,7 @@ class BetaModel(GenericLikelihoodModel):
         ndarray
             Predicted precision.
         """
-        k_mean = self.exog.shape[1]
+        k_mean = self._k_mean
         params_precision = params[k_mean:]
         linpred_prec = np.dot(exog_precision, params_precision)
         phi = self.link_precision.inverse(linpred_prec)

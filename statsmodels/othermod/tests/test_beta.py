@@ -664,6 +664,55 @@ class TestBetaIncome:
                             cov_type="HC0")
         assert_allclose(sc2_hc[:2], sc1_hc[:2])
 
+    @pytest.mark.parametrize(
+        "which", ["mean", "linear", "precision", "linear-precision", "var"]
+    )
+    def test_predict_after_remove_data(self, which):
+        # Predictions for new data with exog_precision do not need the data
+        # of the model, so they are the same after remove_data. A new model
+        # is needed because remove_data changes the model.
+        formula = "I(food/income) ~ income + persons"
+        exog_prec = FormulaManager().get_matrices("~ persons", income)
+        res = BetaModel.from_formula(formula, income, exog_precision=exog_prec).fit()
+        params = np.asarray(res.params)
+        new = pd.DataFrame({"income": [30.0, 50, 70, 90], "persons": [1, 2, 4, 6]})
+        exog_new = np.column_stack([np.ones(4), new["income"], new["persons"]])
+        prec_new = exog_new[:, [0, 2]]
+        lin = exog_new @ params[:3]
+        lin_prec = prec_new @ params[3:]
+        mu = 1 / (1 + np.exp(-lin))
+        phi = np.exp(lin_prec)
+        expected = {
+            "mean": mu,
+            "linear": lin,
+            "precision": phi,
+            "linear-precision": lin_prec,
+            "var": mu * (1 - mu) / (1 + phi),
+        }[which]
+
+        def predictions():
+            out = [res.predict(new, exog_precision=prec_new, which=which)]
+            out.extend(res.get_distribution_params(new, exog_precision=prec_new))
+            out.extend(res.get_distribution(new, exog_precision=prec_new).stats())
+            distr = res.model.get_distribution(params, exog_new, exog_precision=prec_new)
+            out.extend(distr.stats())
+            if which != "mean":
+                # get_prediction of the mean reads model.exog in the base class
+                pred = res.get_prediction(new, exog_precision=prec_new, which=which)
+                out.extend([pred.predicted, pred.se])
+            return [np.asarray(val) for val in out]
+
+        before = predictions()
+        assert_allclose(before[0], expected, rtol=1e-12)
+        assert_allclose(before[5], mu, rtol=1e-12)
+        assert_allclose(before[6], mu * (1 - mu) / (1 + phi), rtol=1e-12)
+        res.remove_data()
+        assert res.model.exog is None
+        after = predictions()
+        assert len(after) == len(before)
+        for val, val0 in zip(after, before, strict=True):
+            assert_allclose(val, val0, rtol=1e-13)
+
     def test_influence(self):
         # currently only smoke test
         res1 = self.res1
