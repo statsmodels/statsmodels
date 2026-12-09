@@ -279,10 +279,17 @@ def cov_hc0(results):
     Defined as sqrt(diag(X.T X)^(-1)X.T diag(e_i^(2)) X(X.T X)^(-1)) where
     e_i = resid[i]. See statsmodels.RegressionResults.
 
+    .. versionchanged:: 0.16.0
+
+       For WLS and GLS results the weighted residuals ``results.wresid`` are
+       used, so that the covariance agrees with
+       ``RegressionResults.cov_HC0``. Before, the unweighted residuals were
+       used.
+
     Parameters
     ----------
     results : result instance
-        Results instance from an OLS regression.
+        Results instance from an OLS, WLS or GLS regression.
 
     Returns
     -------
@@ -291,7 +298,7 @@ def cov_hc0(results):
         parameter estimates.
     """
 
-    het_scale = results.resid**2  # or whitened residuals? only OLS?
+    het_scale = results.wresid**2
     cov_hc0 = _HCCM(results, het_scale)
 
     return cov_hc0
@@ -303,10 +310,17 @@ def cov_hc1(results):
 
     Defined as sqrt(diag(n/(n-p)*HC_0)). See statsmodels.RegressionResults.
 
+    .. versionchanged:: 0.16.0
+
+       For WLS and GLS results the weighted residuals ``results.wresid`` are
+       used, so that the covariance agrees with
+       ``RegressionResults.cov_HC1``. Before, the unweighted residuals were
+       used.
+
     Parameters
     ----------
     results : result instance
-        Results instance from an OLS regression.
+        Results instance from an OLS, WLS or GLS regression.
 
     Returns
     -------
@@ -315,7 +329,7 @@ def cov_hc1(results):
         parameter estimates.
     """
 
-    het_scale = results.nobs/(results.df_resid)*(results.resid**2)
+    het_scale = results.nobs / results.df_resid * results.wresid**2
     cov_hc1 = _HCCM(results, het_scale)
     return cov_hc1
 

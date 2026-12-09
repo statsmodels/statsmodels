@@ -158,6 +158,12 @@ def robust_skewness(y, axis=0):
         Axis along which the skewness measures are computed.  If `None`, the
         entire array is used.
 
+        .. versionchanged:: 0.16.0
+
+           A negative axis gives the same result as the equivalent
+           non-negative axis. Before, ``sk3`` and ``sk4`` were wrong for
+           square input and other shapes raised a ``ValueError``.
+
     Returns
     -------
     sk1 : ndarray
@@ -205,14 +211,8 @@ def robust_skewness(y, axis=0):
     q1, q2, q3 = np.percentile(y, [25.0, 50.0, 75.0], axis=axis)
 
     mu = y.mean(axis)
-    shape = (y.size,)
-    if axis is not None:
-        shape = list(mu.shape)
-        shape.insert(axis, 1)
-        shape = tuple(shape)
-
-    mu_b = np.reshape(mu, shape)
-    q2_b = np.reshape(q2, shape)
+    mu_b = np.expand_dims(mu, axis)
+    q2_b = np.expand_dims(q2, axis)
 
     sigma = np.sqrt(np.mean(((y - mu_b)**2), axis))
 

@@ -36,7 +36,7 @@ def target_rotation(A, H, full_rank=False):
     ----------
     A : ndarray
         Non-rotated factors.
-    H : ndarray
+    H : array_like
         Target matrix.
     full_rank : bool, optional
         If set to True full rank is assumed. Default is False.
@@ -72,13 +72,13 @@ def procrustes(A, H):
     .. math::
         \phi(L) =\frac{1}{2}\|AT-H\|^2.
 
-    (With no further conditions on :math:`H`)
+    (With no further conditions on :math:`T`)
 
-    Under the assumption that :math:`A^*H` has full rank, the analytical
-    solution :math:`T` is given by:
+    Under the assumption that :math:`A` has full column rank, the
+    analytical solution :math:`T` is the least squares solution
 
     .. math::
-        T = (A^*HH^*A)^{-\frac{1}{2}}A^*H,
+        T = (A^*A)^{-1}A^*H,
 
     see Navarra, Simoncini (2010).
 
@@ -86,7 +86,7 @@ def procrustes(A, H):
     ----------
     A : ndarray
         Non-rotated factors.
-    H : ndarray
+    H : array_like
         Target matrix.
 
     Returns

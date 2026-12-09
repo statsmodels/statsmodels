@@ -75,11 +75,13 @@ class MANOVA(Model):
     _formula_max_endog = None
 
     def __init__(self, endog, exog, missing="none", hasconst=None, **kwargs):
-        if len(endog.shape) == 1 or endog.shape[1] == 1:
+        super().__init__(endog, exog, missing=missing, hasconst=hasconst, **kwargs)
+        # self.endog is the ndarray of any array_like endog, with an (n, 1)
+        # endog squeezed to 1-d
+        if self.endog.ndim == 1:
             raise ValueError(
                 "There must be more than one dependent variable to fit MANOVA!"
             )
-        super().__init__(endog, exog, missing=missing, hasconst=hasconst, **kwargs)
         self._fittedmod = _multivariate_ols_fit(self.endog, self.exog)
 
     def fit(self):

@@ -267,6 +267,22 @@ def test_endog_1D_array():
         MANOVA.from_formula("Basal ~ Loc", X)
 
 
+def test_manova_list_endog_exog():
+    # Lists give the results of the SAS example (Figure 4.5)
+    exog = add_constant(pd.get_dummies(X[["Loc"]], drop_first=True, dtype=float))
+    endog = X[["Basal", "Occ", "Max"]]
+    mod = MANOVA(endog.to_numpy().tolist(), exog.to_numpy().tolist())
+    r = mod.mv_test([("Loc", np.eye(3)[1:])])
+    assert_allclose(
+        r["Loc"]["stat"]["Value"].to_numpy(float),
+        [0.60143661, 0.44702843, 0.58210348, 0.35530890],
+        rtol=1e-7,
+    )
+    for endog_1 in [X["Basal"].tolist(), X[["Basal"]].to_numpy().tolist()]:
+        with pytest.raises(ValueError, match="more than one dependent variable"):
+            MANOVA(endog_1, exog.to_numpy().tolist())
+
+
 def test_manova_demeaned():
     # see last example in #8713
     # If a term has no effect, all eigenvalues below threshold, then computaion

@@ -1,0 +1,7 @@
+- ``tuning_s_estimator_mean`` in ``statsmodels.robust.tools`` changed the
+  tuning parameter of the norm passed to it to that of the last breakdown
+  point, for example ``c=1.548`` for ``TukeyBiweight()`` and
+  ``breakdown=0.5``, so that the norm, if used afterwards, for example in
+  ``RLM``, silently estimated with that tuning parameter. The norm is no
+  longer changed. The values that the function returns do not change.
+  :pr:`11564`
