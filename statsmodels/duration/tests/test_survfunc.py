@@ -491,21 +491,24 @@ weighted_r = {
 }
 
 
+METHODS = ("cloglog", "linear", "log", "logit", "asinsqrt")
+
+
 @pytest.mark.parametrize("use_entry", [False, True])
-def test_freq_weights_r(use_entry):
+@pytest.mark.parametrize("method", METHODS)
+def test_freq_weights_r(use_entry, method):
     entry = wentry if use_entry else None
     sf = SurvfuncRight(wtime, wstatus, entry=entry, freq_weights=wweights)
     expected = weighted_r[use_entry]
     assert_allclose(sf.surv_times, [2, 3, 5, 6, 8, 9, 11, 12, 15, 17, 20])
-    assert_allclose(sf.surv_prob, expected["surv_prob"], rtol=1e-9, atol=1e-12)
+    # R prints 10 digits and the smallest probability is 0.14
+    assert_allclose(sf.surv_prob, expected["surv_prob"], rtol=1e-9)
     assert_allclose(sf.surv_prob_se, expected["surv_prob_se"], rtol=1e-8)
-    for method in "cloglog", "linear", "log", "logit", "asinsqrt":
-        for p, ci in zip((0.25, 0.5, 0.75), expected[method], strict=True):
-            assert_allclose(sf.quantile_ci(p, method=method), ci)
+    for p, ci in zip((0.25, 0.5, 0.75), expected[method], strict=True):
+        assert_allclose(sf.quantile_ci(p, method=method), ci)
 
 
-@pytest.mark.parametrize("use_entry", [False, True])
-def test_freq_weights_equal_repeated_rows(use_entry):
+def _weighted_data(use_entry):
     rng = np.random.default_rng(3271)
     nobs = 50
     time = rng.integers(1, 30, size=nobs).astype(np.float64)
@@ -515,33 +518,59 @@ def test_freq_weights_equal_repeated_rows(use_entry):
     entry = None
     if use_entry:
         entry = np.where(rng.uniform(size=nobs) < 0.5, 0, rng.uniform(0, time))
+    return time, status, weights, entry
+
+
+def _repeated_rows(time, status, weights, entry):
     # np.repeat needs counts that cast safely to intp (int32 on Pyodide)
     counts = weights.astype(np.intp)
+    entry = None if entry is None else np.repeat(entry, counts)
+    return np.repeat(time, counts), np.repeat(status, counts), entry
 
+
+@pytest.mark.parametrize("use_entry", [False, True])
+def test_freq_weights_equal_repeated_rows(use_entry):
+    time, status, weights, entry = _weighted_data(use_entry)
     sf_w = SurvfuncRight(time, status, entry=entry, freq_weights=weights)
-    entry_x = None if entry is None else np.repeat(entry, counts)
-    sf_x = SurvfuncRight(
-        np.repeat(time, counts), np.repeat(status, counts), entry=entry_x
-    )
+    time_x, status_x, entry_x = _repeated_rows(time, status, weights, entry)
+    sf_x = SurvfuncRight(time_x, status_x, entry=entry_x)
     assert_allclose(sf_w.surv_times, sf_x.surv_times)
-    assert_allclose(sf_w.surv_prob, sf_x.surv_prob, rtol=1e-12, atol=1e-14)
+    assert_allclose(sf_w.surv_prob, sf_x.surv_prob, rtol=1e-12)
     assert_allclose(sf_w.surv_prob_se, sf_x.surv_prob_se, rtol=1e-12)
     assert_allclose(sf_w.summary().values, sf_x.summary().values, rtol=1e-12)
-    for method in "cloglog", "linear", "log", "logit", "asinsqrt":
-        for p in 0.25, 0.5, 0.75:
-            assert_allclose(
-                sf_w.quantile_ci(p, method=method), sf_x.quantile_ci(p, method=method)
-            )
 
-    # Weights of one give the unweighted fit
-    sf_1 = SurvfuncRight(time, status, entry=entry, freq_weights=np.ones(nobs))
+
+@pytest.mark.parametrize("use_entry", [False, True])
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("p", [0.25, 0.5, 0.75])
+def test_freq_weights_quantile_ci_equal_repeated_rows(use_entry, method, p):
+    time, status, weights, entry = _weighted_data(use_entry)
+    sf_w = SurvfuncRight(time, status, entry=entry, freq_weights=weights)
+    time_x, status_x, entry_x = _repeated_rows(time, status, weights, entry)
+    sf_x = SurvfuncRight(time_x, status_x, entry=entry_x)
+    assert_allclose(
+        sf_w.quantile_ci(p, method=method), sf_x.quantile_ci(p, method=method)
+    )
+
+
+@pytest.mark.parametrize("use_entry", [False, True])
+def test_freq_weights_of_one_surv_prob_se(use_entry):
+    time, status, _, entry = _weighted_data(use_entry)
+    sf_1 = SurvfuncRight(time, status, entry=entry, freq_weights=np.ones(len(time)))
     sf_0 = SurvfuncRight(time, status, entry=entry)
     assert_allclose(sf_1.surv_prob_se, sf_0.surv_prob_se, rtol=1e-12)
-    for method in "cloglog", "linear", "log", "logit", "asinsqrt":
-        for p in 0.25, 0.5, 0.75:
-            assert_allclose(
-                sf_1.quantile_ci(p, method=method), sf_0.quantile_ci(p, method=method)
-            )
+
+
+@pytest.mark.parametrize("use_entry", [False, True])
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("p", [0.25, 0.5, 0.75])
+def test_freq_weights_of_one_quantile_ci(use_entry, method, p):
+    time, status, _, entry = _weighted_data(use_entry)
+    sf_1 = SurvfuncRight(time, status, entry=entry, freq_weights=np.ones(len(time)))
+    sf_0 = SurvfuncRight(time, status, entry=entry)
+    assert_allclose(
+        sf_1.quantile_ci(p, method=method), sf_0.quantile_ci(p, method=method)
+    )
 
 
 def test_incidence():
