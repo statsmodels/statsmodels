@@ -11,7 +11,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from pandas.api.types import CategoricalDtype
+from pandas.api.types import CategoricalDtype, is_numeric_dtype
 from scipy import stats
 
 from statsmodels.base.model import (
@@ -196,13 +196,16 @@ class OrderedModel(GenericLikelihoodModel):
         endog : array_like or pandas Series
             If the original endog is a pandas ordered Categorical Series,
             then the returned endog are the ``codes``, i.e., integer
-            representation of ordered categorical variable
+            representation of ordered categorical variable. If it is a
+            Series that is not numeric, for example of strings, then the
+            returned endog are the codes of its sorted unique values.
         labels : None or list
             If original endog is pandas ordered Categorical Series, then the
-            categories are returned. Otherwise ``labels`` is None.
+            categories are returned, and for a Series that is not numeric
+            its sorted unique values. Otherwise ``labels`` is None.
         is_pandas : bool
             This is True if original endog is a pandas ordered Categorical
-            Series and False otherwise.
+            Series or a Series that is not numeric and False otherwise.
         """
 
         if not isinstance(self.distr, stats.rv_continuous):
@@ -230,6 +233,17 @@ class OrderedModel(GenericLikelihoodModel):
                         "missing values in categorical endog are not supported"
                     )
                 endog.name = endog_name
+                is_pandas = True
+            elif not is_numeric_dtype(endog.dtype):
+                # labels that are not numbers, for example strings, are sorted
+                # by numpy.unique as for other endog; the index is kept
+                if endog.isna().any():
+                    raise ValueError(
+                        "NaN in dependent variable detected. "
+                        "Missing values need to be removed."
+                    )
+                labels, codes = np.unique(endog.to_numpy(), return_inverse=True)
+                endog = pd.Series(codes, index=endog.index, name=endog.name)
                 is_pandas = True
 
         return endog, labels, is_pandas
