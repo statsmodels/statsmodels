@@ -280,19 +280,12 @@ class _BayesMixedGLM(base.Model):
         fe_p = float(fe_p)
 
         # Number of fixed effects parameters
-        if exog is None:
-            k_fep = 0
-        else:
-            k_fep = exog.shape[1]
+        k_fep = exog.shape[1]
 
         # Number of variance component structure parameters and
         # variance component realizations.
-        if exog_vc is None:
-            k_vc = 0
-            k_vcp = 0
-        else:
-            k_vc = exog_vc.shape[1]
-            k_vcp = max(ident) + 1
+        k_vc = exog_vc.shape[1]
+        k_vcp = max(ident) + 1
 
         # power might be better but not available in older scipy
         exog_vc2 = exog_vc.multiply(exog_vc)
@@ -348,21 +341,18 @@ class _BayesMixedGLM(base.Model):
         lp = 0
         if self.k_fep > 0:
             lp += np.dot(self.exog, fep)
-        if self.k_vc > 0:
-            lp += self.exog_vc.dot(vc)
+        lp += self.exog_vc.dot(vc)
 
         mu = self.family.link.inverse(lp)
         ll = self.family.loglike(self.endog, mu)
 
-        if self.k_vc > 0:
+        # Contributions from p(vc | vcp)
+        vcp0 = vcp[self.ident]
+        s = np.exp(vcp0)
+        ll -= 0.5 * np.sum(vc**2 / s**2) + np.sum(vcp0)
 
-            # Contributions from p(vc | vcp)
-            vcp0 = vcp[self.ident]
-            s = np.exp(vcp0)
-            ll -= 0.5 * np.sum(vc**2 / s**2) + np.sum(vcp0)
-
-            # Contributions from p(vc)
-            ll -= 0.5 * np.sum(vcp**2 / self.vcp_p**2)
+        # Contributions from p(vc)
+        ll -= 0.5 * np.sum(vcp**2 / self.vcp_p**2)
 
         # Contributions from p(fep)
         if self.k_fep > 0:
@@ -380,8 +370,7 @@ class _BayesMixedGLM(base.Model):
         lp = 0
         if self.k_fep > 0:
             lp += np.dot(self.exog, fep)
-        if self.k_vc > 0:
-            lp += self.exog_vc.dot(vc)
+        lp += self.exog_vc.dot(vc)
 
         mu = self.family.link.inverse(lp)
 
@@ -393,23 +382,21 @@ class _BayesMixedGLM(base.Model):
         # Contributions from p(y | x, z, vc)
         if self.k_fep > 0:
             te[0] = np.dot(score_factor, self.exog)
-        if self.k_vc > 0:
-            te[2] = self.exog_vc.transpose().dot(score_factor)
+        te[2] = self.exog_vc.transpose().dot(score_factor)
 
-        if self.k_vc > 0:
-            # Contributions from p(vc | vcp)
-            # vcp0 = vcp[self.ident]
-            # s = np.exp(vcp0)
-            # ll -= 0.5 * np.sum(vc**2 / s**2) + np.sum(vcp0)
-            vcp0 = vcp[self.ident]
-            s = np.exp(vcp0)
-            u = vc**2 / s**2 - 1
-            te[1] = np.bincount(self.ident, weights=u)
-            te[2] -= vc / s**2
+        # Contributions from p(vc | vcp)
+        # vcp0 = vcp[self.ident]
+        # s = np.exp(vcp0)
+        # ll -= 0.5 * np.sum(vc**2 / s**2) + np.sum(vcp0)
+        vcp0 = vcp[self.ident]
+        s = np.exp(vcp0)
+        u = vc**2 / s**2 - 1
+        te[1] = np.bincount(self.ident, weights=u)
+        te[2] -= vc / s**2
 
-            # Contributions from p(vcp)
-            # ll -= 0.5 * np.sum(vcp**2 / self.vcp_p**2)
-            te[1] -= vcp / self.vcp_p**2
+        # Contributions from p(vcp)
+        # ll -= 0.5 * np.sum(vcp**2 / self.vcp_p**2)
+        te[1] -= vcp / self.vcp_p**2
 
         # Contributions from p(fep)
         if self.k_fep > 0:
