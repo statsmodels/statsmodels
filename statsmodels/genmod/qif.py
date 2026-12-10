@@ -60,6 +60,25 @@ class QIFIndependence(QIFCovariance):
         self.num_terms = 1
 
     def mat(self, dim, term):
+        """
+        Returns the term'th basis matrix, which is a dim x dim
+        matrix.
+
+        The only basis matrix (term 0) is the identity matrix.
+
+        Parameters
+        ----------
+        dim : int
+            The dimension of the basis matrix.
+        term : int
+            The index of the basis matrix to return.
+
+        Returns
+        -------
+        ndarray or None
+            The dim x dim basis matrix for `term`, or None if `term`
+            is not 0.
+        """
         if term == 0:
             return np.eye(dim)
         else:
@@ -75,6 +94,26 @@ class QIFExchangeable(QIFCovariance):
         self.num_terms = 2
 
     def mat(self, dim, term):
+        """
+        Returns the term'th basis matrix, which is a dim x dim
+        matrix.
+
+        The basis matrices are the identity matrix (term 0) and the
+        matrix of ones (term 1).
+
+        Parameters
+        ----------
+        dim : int
+            The dimension of the basis matrix.
+        term : int
+            The index of the basis matrix to return, 0 or 1.
+
+        Returns
+        -------
+        ndarray or None
+            The dim x dim basis matrix for `term`, or None if `term`
+            is greater than 1.
+        """
         if term == 0:
             return np.eye(dim)
         elif term == 1:
@@ -92,6 +131,33 @@ class QIFAutoregressive(QIFCovariance):
         self.num_terms = 3
 
     def mat(self, dim, term):
+        """
+        Returns the term'th basis matrix, which is a dim x dim
+        matrix.
+
+        The basis matrices are the identity matrix (term 0), the matrix
+        with ones on the first sub- and superdiagonal (term 1), and the
+        matrix with ones in the first and last positions of the
+        diagonal (term 2).
+
+        Parameters
+        ----------
+        dim : int
+            The dimension of the basis matrix, at least 3.
+        term : int
+            The index of the basis matrix to return, 0, 1 or 2.
+
+        Returns
+        -------
+        ndarray or None
+            The dim x dim basis matrix for `term`, or None if `term`
+            is greater than 2.
+
+        Raises
+        ------
+        ValueError
+            If `dim` is less than 3.
+        """
 
         if dim < 3:
             msg = ("Groups must have size at least 3 for "
@@ -130,15 +196,16 @@ class QIF(base.Model):
     groups : array_like
         Labels indicating which group each observation belongs to.
         Observations in different groups should be independent.
-    family : genmod family, optional
+    family : Family, optional
         An instance of a GLM family. The default is Gaussian.
-    cov_struct : QIFCovariance instance, optional
+    cov_struct : QIFCovariance, optional
         An instance of a QIFCovariance. The default is
         QIFIndependence.
-    missing : str, optional
-        Available options are 'none', 'drop', and 'raise'. If 'none', no nan
-        checking is done. If 'drop', any observations with nans are dropped.
-        If 'raise', an error is raised.
+    missing : {"none", "drop", "raise"}, optional
+        If 'none', no nan checking is done. If 'drop', any observations
+        with nans are dropped. If 'raise', an error is raised.
+    **kwargs
+        Extra arguments that are passed to the base model.
 
     References
     ----------
@@ -356,10 +423,15 @@ class QIF(base.Model):
             An array_like object of booleans, integers, or index
             values that indicate the subset of the data to use when
             fitting the model.
+        *args
+            Additional positional arguments that are passed to the model.
+        **kwargs
+            Additional keyword arguments that are passed to the model.
 
         Returns
         -------
-        model : QIF model instance
+        QIF
+            The model instance.
         """
 
         if isinstance(groups, str):
@@ -388,11 +460,16 @@ class QIF(base.Model):
         gtol : float, optional
             Convergence threshold for gradient.
         ddof_scale : int, optional
-            Degrees of freedom for the scale parameter
+            Degrees of freedom for the scale parameter. Except for the
+            binomial and Poisson families, for which the scale is 1, the
+            scale is the sum of squared residuals divided by
+            `nobs - ddof_scale`. The default is the number of columns of
+            exog.
 
         Returns
         -------
-        QIFResults object
+        QIFResults
+            The results instance.
         """
 
         if ddof_scale is None:
@@ -461,6 +538,10 @@ class QIFResults(base.LikelihoodModelResults):
     def aic(self):
         """
         An AIC-like statistic for models fit using QIF.
+
+        The QIF statistic plus twice the number of parameters.  Not
+        available with the QIFIndependence covariance, for which the QIF
+        statistic is zero.
         """
         if isinstance(self.model.cov_struct, QIFIndependence):
             msg = "AIC not available with QIFIndependence covariance"
@@ -472,6 +553,10 @@ class QIFResults(base.LikelihoodModelResults):
     def bic(self):
         """
         A BIC-like statistic for models fit using QIF.
+
+        The QIF statistic plus the log of the number of observations
+        times the number of parameters.  Not available with the
+        QIFIndependence covariance, for which the QIF statistic is zero.
         """
         if isinstance(self.model.cov_struct, QIFIndependence):
             msg = "BIC not available with QIFIndependence covariance"
@@ -494,11 +579,12 @@ class QIFResults(base.LikelihoodModelResults):
         Parameters
         ----------
         yname : str, optional
-            Default is `y`
+            Name of the endogenous variable. The default is the name of
+            the model's endog.
         xname : list of str, optional
-            Names for the exogenous variables, default is `var_#` where `#`
-            is the 0-based index of the regressor. Must match the number of
-            parameters in the model
+            Names for the exogenous variables. The default is the names
+            of the model's exog. Must match the number of parameters in
+            the model.
         title : str, optional
             Title for the top table. If not None, then this replaces
             the default title
