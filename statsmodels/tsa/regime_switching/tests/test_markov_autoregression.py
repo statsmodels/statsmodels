@@ -1815,3 +1815,4 @@ def test_ar2_with_zero_second_lag_equals_ar1(trend, switching_variance):
         res2.smoothed_marginal_probabilities,
         res1.smoothed_marginal_probabilities,
         rtol=1e-8,
+    )
