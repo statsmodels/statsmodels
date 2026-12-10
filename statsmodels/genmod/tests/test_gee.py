@@ -1115,6 +1115,40 @@ class TestGEE:
         fig = rslt.plot_distribution()
         assert_equal(isinstance(fig, plt.Figure), True)
 
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    def test_ordinal_plot_formula_transform(self, close_figures):
+        # The covariate I(x ** 2) is not an intercept of a threshold. The
+        # drawn probabilities are differences of the cumulative logit
+        # probabilities, with the covariates not given at their means.
+        import matplotlib.pyplot as plt
+        from scipy.special import expit
+
+        rng = np.random.default_rng(8274)
+        n = 300
+        x = rng.standard_normal(n) + 1.0
+        latent = 0.8 * x - 0.3 * x**2 + rng.logistic(size=n)
+        df = pd.DataFrame(
+            {
+                "y": np.digitize(latent, [-1.0, 0.0]),
+                "x": x,
+                "groups": np.repeat(np.arange(n // 3), 3),
+            }
+        )
+        model = gee.OrdinalGEE.from_formula("y ~ 0 + x + I(x ** 2)", "groups", data=df)
+        rslt = model.fit()
+
+        fig, ax = plt.subplots()
+        rslt.plot_distribution(ax=ax, exog_values=[{}, {"x": 0.5}])
+        params = np.asarray(rslt.params)
+        for line, x_value in zip(ax.lines, [x.mean(), 0.5], strict=True):
+            cumprob = expit(
+                params[:2] + params[2] * x_value + params[3] * (x**2).mean()
+            )
+            expected = -np.diff(np.r_[1, cumprob, 0])
+            assert_allclose(line.get_xydata()[:, 0], [0, 1, 2])
+            assert_allclose(line.get_xydata()[:, 1], expected, rtol=1e-10)
+
     def test_nominal(self):
 
         endog, exog, groups = load_data("gee_nominal_1.csv", icept=False)
