@@ -469,7 +469,17 @@ class _BayesMixedGLM(base.Model):
             produce variance components, note that generally `0 + ...`
             should be used so that an intercept is not included.
         data : DataFrame
-            The data to which the formulas are applied.
+            The data to which the formulas are applied.  Rows with a
+            missing value in a variable of `formula` or of a formula in
+            `vc_formulas` are dropped.
+
+            .. versionchanged:: 0.16.0
+
+               The rows are dropped from all formulas.  Before, each
+               formula dropped its own rows, so the rows of the random
+               effects design matrix did not match those of `endog` and
+               `exog`: fitting raised an error, or the random effects
+               were assigned to the wrong observations.
         family : statsmodels.genmod.families instance, optional
             A GLM family.
         vcp_p : float, optional
@@ -492,6 +502,19 @@ class _BayesMixedGLM(base.Model):
         vcp_names = []
         j = 0
         vc_eval_env = get_matrices_eval_env(eval_env)
+        vc_formulas = dict_like(vc_formulas, "vc_formulas", strict=False)
+        if isinstance(data, pd.DataFrame):
+            # Drop the rows with a missing value in any formula from all of
+            # them, so that the rows of exog_vc match those of endog and exog
+            mgr = FormulaManager()
+            pos = data.set_axis(pd.RangeIndex(data.shape[0]), axis=0)
+            mats = mgr.get_matrices(formula, pos, eval_env=vc_eval_env, pandas=True)
+            keep = mats[0].index
+            for fml in vc_formulas.values():
+                mat = mgr.get_matrices(fml, pos, eval_env=vc_eval_env, pandas=True)
+                keep = keep.intersection(mat.index)
+            if len(keep) < data.shape[0]:
+                data = data.iloc[keep]
         for na, fml in vc_formulas.items():
             mgr = FormulaManager()
             mat = mgr.get_matrices(fml, data, eval_env=vc_eval_env, pandas=True)
@@ -1268,7 +1291,17 @@ class BinomialBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             produce variance components, note that generally `0 + ...`
             should be used so that an intercept is not included.
         data : DataFrame
-            The data to which the formulas are applied.
+            The data to which the formulas are applied.  Rows with a
+            missing value in a variable of `formula` or of a formula in
+            `vc_formulas` are dropped.
+
+            .. versionchanged:: 0.16.0
+
+               The rows are dropped from all formulas.  Before, each
+               formula dropped its own rows, so the rows of the random
+               effects design matrix did not match those of `endog` and
+               `exog`: fitting raised an error, or the random effects
+               were assigned to the wrong observations.
         vcp_p : float, optional
             The prior standard deviation for the logarithms of the standard
             deviations of the random effects.
@@ -1441,7 +1474,17 @@ class PoissonBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             produce variance components, note that generally `0 + ...`
             should be used so that an intercept is not included.
         data : DataFrame
-            The data to which the formulas are applied.
+            The data to which the formulas are applied.  Rows with a
+            missing value in a variable of `formula` or of a formula in
+            `vc_formulas` are dropped.
+
+            .. versionchanged:: 0.16.0
+
+               The rows are dropped from all formulas.  Before, each
+               formula dropped its own rows, so the rows of the random
+               effects design matrix did not match those of `endog` and
+               `exog`: fitting raised an error, or the random effects
+               were assigned to the wrong observations.
         vcp_p : float, optional
             The prior standard deviation for the logarithms of the standard
             deviations of the random effects.

@@ -642,6 +642,82 @@ def test_poisson_formula():
                 np.linalg.cholesky(cp)
 
 
+def _formula_missing_data(cls):
+    rng = np.random.default_rng(3019)
+    n = 60
+    y = rng.poisson(2, n).astype(float)
+    data = pd.DataFrame(
+        {
+            "y": y % 2 if cls is BinomialBayesMixedGLM else y,
+            "x": rng.standard_normal(n),
+            "a": np.repeat(list("pqrstu"), 10).astype(object),
+            "b": np.tile(list("uvw"), 20).astype(object),
+        },
+        # duplicated labels, so that rows can only be matched by position
+        index=np.repeat(np.arange(n // 2), 2),
+    )
+    return data
+
+
+@pytest.mark.parametrize("cls", [BinomialBayesMixedGLM, PoissonBayesMixedGLM])
+@pytest.mark.parametrize(
+    "missing, vc_vars",
+    [
+        ({"y": [3]}, "ab"),
+        ({"x": [10, 41]}, "ab"),
+        ({"a": [20]}, "ab"),
+        ({"y": [3], "x": [10], "a": [20], "b": [33]}, "ab"),
+        # the same number of rows dropped from the formula of endog and exog
+        # and from that of the random effects, but different rows
+        ({"y": [3], "a": [20]}, "a"),
+    ],
+    ids=["endog", "exog", "vc", "all", "endog-and-vc"],
+)
+def test_from_formula_missing(cls, missing, vc_vars):
+    data = _formula_missing_data(cls)
+    for col, rows in missing.items():
+        data.iloc[rows, data.columns.get_loc(col)] = np.nan
+    vc_fml = {v: f"0 + C({v})" for v in vc_vars}
+    model = cls.from_formula("y ~ x", vc_fml, data, vcp_p=0.5)
+    # the same model created from the rows without missing values
+    keep = data[["y", "x", *vc_vars]].notna().all(axis=1).to_numpy()
+    ref = cls.from_formula("y ~ x", vc_fml, data.iloc[keep], vcp_p=0.5)
+
+    assert_equal(model.endog.shape[0], keep.sum())
+    assert_allclose(model.endog, ref.endog)
+    assert_allclose(model.exog, ref.exog)
+    assert_allclose(model.exog_vc.toarray(), ref.exog_vc.toarray())
+    assert model.vc_names == ref.vc_names
+    assert_equal(model.data.frame.index.to_numpy(), np.flatnonzero(keep) // 2)
+    params = np.linspace(-0.5, 0.5, len(model.names))
+    assert_allclose(model.logposterior(params), ref.logposterior(params), rtol=1e-13)
+
+
+def test_from_formula_data_dict():
+    # data that is not a DataFrame is deprecated, but still works
+    data = _formula_missing_data(PoissonBayesMixedGLM)
+    vc_fml = {"a": "0 + C(a)", "b": "0 + C(b)"}
+    ref = PoissonBayesMixedGLM.from_formula("y ~ x", vc_fml, data)
+    data_dict = {col: data[col].to_numpy() for col in data}
+    with pytest.warns(DeprecationWarning, match="DataFrames are the only"):
+        model = PoissonBayesMixedGLM.from_formula("y ~ x", vc_fml, data_dict)
+    assert_allclose(model.exog, ref.exog)
+    assert_allclose(model.exog_vc.toarray(), ref.exog_vc.toarray())
+
+
+def test_from_formula_vc_formulas_mapping():
+    from types import MappingProxyType
+
+    data = _formula_missing_data(PoissonBayesMixedGLM)
+    vc_fml = {"a": "0 + C(a)", "b": "0 + C(b)"}
+    ref = PoissonBayesMixedGLM.from_formula("y ~ x", vc_fml, data)
+    model = PoissonBayesMixedGLM.from_formula("y ~ x", MappingProxyType(vc_fml), data)
+    assert_allclose(model.exog_vc.toarray(), ref.exog_vc.toarray())
+    assert model.vcp_names == ["a", "b"]
+    with pytest.raises(TypeError, match="vc_formulas must be a dict"):
+        PoissonBayesMixedGLM.from_formula("y ~ x", [("a", "0 + C(a)")], data)
+
+
 def test_poisson_formula_vcp_vc_names():
     # GH: PoissonBayesMixedGLM.from_formula accepted vcp_names/vc_names but
     # then built `mod` from `x.vcp_names`/`x.vc_names` (the names
