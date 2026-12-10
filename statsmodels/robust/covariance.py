@@ -311,89 +311,6 @@ def _rescale(x, loc, cov):
     return cov * fac
 
 
-def _outlier_gy(d, distr=None, k_endog=1, trim_prob=0.975):
-    """
-    Determine outlier fraction given reference distribution
-
-    This implements the outlier cutoff of Gervini and Yohai 2002
-    for use in efficient reweighting.
-
-    Parameters
-    ----------
-    d : array_like, 1-D
-        Array of squared standardized residuals or Mahalanobis distance.
-    distr : distribution instance, optional
-        Reference distribution of d, needs cdf and ppf methods.
-        If None, then chisquare with k_endog degrees of freedom is
-        used. Otherwise, it should be a callable that provides the
-        cdf function.
-    k_endog : int or float, optional
-        Used only if distr is None. In that case, it provides the degrees
-        of freedom for the chisquare distribution.
-    trim_prob : float in (0.5, 1), optional
-        Threshold for the tail probability at which the search for
-        trimming or outlier fraction starts.
-
-    Returns
-    -------
-    frac : float
-        Fraction of outliers.
-    cutoff : float
-        Cutoff value, values with `d > cutoff` are considered outliers.
-    ntail : int
-        Number of outliers.
-    ntail0 : int
-        Initial number of outliers based on trim tail probability.
-    cutoff0 : float
-        Initial cutoff value based on trim tail probability.
-
-    Notes
-    -----
-    This does not fully correct for multiple testing and does not
-    maintain a familywise error rate or false discovery rate.
-    The error rate goes to zero asymptotically under the null model,
-    i.e., if there are no outliers.
-
-    This might not handle threshold points correctly with discrete
-    distribution.
-    TODO: check weak versus strict inequalities (e.g., in isf)
-
-    This only checks the upper tail of the distribution and of `d`.
-    """
-    d = np.asarray(d)
-    nobs = d.shape[0]
-    if distr is None:
-        distr = stats.chi2(k_endog)
-
-    threshold = distr.isf(1 - trim_prob)
-
-    # get sorted array, we only need upper tail
-    dtail = np.sort(d[d >= threshold])
-    ntail0 = len(dtail)
-    if ntail0 == 0:
-        # no values above threshold
-        return 0, threshold, 0, 0, threshold
-
-    # using (n-1) / n as in GY2002
-    ranks = np.arange(nobs - ntail0, nobs) / nobs
-
-    frac = np.maximum(0, distr.cdf(dtail) - ranks).max()
-    ntail = int(nobs * frac)  # rounding down
-    if ntail > 0:
-        cutoff = dtail[-ntail - 1]
-    else:
-        cutoff = dtail[-1] + 1e-15  # not sure, check inequality
-    if (dtail > cutoff).sum() < ntail:
-        import warnings
-
-        warnings.warn(
-            "ties at cutoff, cutoff rule produces feweroutliers than `ntail`",
-            RuntimeWarning,
-            stacklevel=2,
-        )
-    return frac, cutoff, ntail, ntail0, threshold
-
-
 # # GK and OGK ###
 
 
@@ -1445,7 +1362,8 @@ class _CovIterResult(NamedTuple):
     Parameters
     ----------
     cov : ndarray
-        Estimated covariance, rescaled if `rescale` was not "none".
+        Estimated covariance, rescaled to be approximately consistent at
+        the normal distribution.
     mean : ndarray
         Weighted mean from the final iteration.
     weights : ndarray
@@ -1453,8 +1371,7 @@ class _CovIterResult(NamedTuple):
     mahalanobis : ndarray
         Mahalanobis distances computed at the final covariance estimate.
     scale_factor : float
-        Rescaling factor applied to `cov`. Equal to 1 if `rescale` is
-        "none".
+        Rescaling factor applied to `cov`.
     n_iter : int
         Number of iterations used in finding a solution.
     converged : bool
@@ -1507,12 +1424,11 @@ def _cov_iter(
     cov_init : ndarray, square 2-D, optional
         Initial covariance matrix. If None, then the sample covariance of
         `data` is used.
-    rescale : {"med", "none"}, optional
+    rescale : {"med"}, optional
         If "med" then the resulting covariance matrix is normalized so it is
         approximately consistent with the normal distribution. Rescaling is
         based on the median of the distances and of the chisquare distribution.
         Other options are not yet available.
-        If rescale is the string "none", then no rescaling is performed.
     maxiter : int, optional
         Maximum number of iterations.
     atol : float, optional
@@ -1565,12 +1481,9 @@ def _cov_iter(
     # recompute maha distance at final estimate
     dist = mahalanobis(data, cov=cov)
 
-    rescale = string_like(rescale, "rescale", options=("med", "none"), lower=False)
-    if rescale == "none":
-        s = 1
-    else:  # rescale == "med"
-        s = np.median(dist) / stats.chi2.ppf(0.5, k_vars)
-        cov *= s
+    string_like(rescale, "rescale", options=("med",), lower=False)
+    s = np.median(dist) / stats.chi2.ppf(0.5, k_vars)
+    cov *= s
 
     res = _CovIterResult(
         cov=cov,
