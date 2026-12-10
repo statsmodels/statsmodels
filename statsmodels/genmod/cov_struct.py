@@ -1225,6 +1225,17 @@ class GlobalOddsRatio(CategoricalCovStruct):
     pairs (c,c') to the indices of all between-subject pairs derived
     from the given cut points.
 
+    A pair of cut points whose observed 2x2 table has a zero cell has no
+    finite odds ratio.  Its inverse variance weight goes to zero with the
+    cell count, and it is left out of both the crude and the fitted pooled
+    odds ratios.  If all tables have a zero cell, the crude odds ratio is
+    1.
+
+    .. versionchanged:: 0.16.0
+
+       A zero cell in an observed table made the crude odds ratio NaN,
+       and the fit raised ValueError.
+
     References
     ----------
     PJ Heagerty and S Zeger. "Marginal Regression Models for Clustered
@@ -1369,7 +1380,11 @@ class GlobalOddsRatio(CategoricalCovStruct):
                 tables[ky][0, 1] += endog_01[ix[:, 0], ix[:, 1]].sum()
                 tables[ky][0, 0] += endog_00[ix[:, 0], ix[:, 1]].sum()
 
-        return self.pooled_odds_ratio(list(tables.values()))
+        # A table with a zero cell has no finite odds ratio.  Its weight goes
+        # to zero with the cell count, and its weighted log odds ratio too,
+        # so it is left out here and in update.
+        self._or_keys = [ky for ky, tab in tables.items() if np.all(tab > 0)]
+        return self.pooled_odds_ratio([tables[ky] for ky in self._or_keys])
 
     def get_eyy(self, endog_expval, index):
         """
@@ -1434,7 +1449,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
             return
 
         tables = {}
-        for ii in cpp[0]:
+        for ii in self._or_keys:
             tables[ii] = np.zeros((2, 2), dtype=np.float64)
 
         for i in range(self.model.num_group):
@@ -1447,7 +1462,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
             emat_00 = 1.0 - (emat_11 + emat_10 + emat_01)
 
             cpp1 = cpp[i]
-            for ky in cpp1.keys():
+            for ky in self._or_keys:
                 ix = cpp1[ky]
                 tables[ky][1, 1] += emat_11[ix[:, 0], ix[:, 1]].sum()
                 tables[ky][1, 0] += emat_10[ix[:, 0], ix[:, 1]].sum()

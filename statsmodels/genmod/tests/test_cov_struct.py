@@ -414,7 +414,9 @@ def _crude_or_reference(endog, groups, endog_type):
                     for k2 in range(k1 + 1):
                         tab = tables.setdefault((k2, k1), np.zeros((2, 2)))
                         tab[ind[s, k1], ind[t, k2]] += 1
-    return _woolf_pooled_or(list(tables.values()))
+    # Tables with a zero cell have no finite odds ratio
+    keys = [ky for ky, tab in tables.items() if np.all(tab > 0)]
+    return _woolf_pooled_or([tables[ky] for ky in keys]), keys
 
 
 @pytest.mark.parametrize(
@@ -431,7 +433,8 @@ def test_global_odds_ratio(endog_type, klass, klass_ind):
     model = klass(endog, exog, groups, cov_struct=gor)
     result = model.fit(ctol=CTOL, start_params=result0.params)
 
-    crude = _crude_or_reference(endog, groups, endog_type)
+    crude, keys = _crude_or_reference(endog, groups, endog_type)
+    assert len(keys) == len(gor.cpp[0])
     assert_allclose(gor.crude_or, crude, rtol=1e-12)
 
     # With the odds ratio held at 1, the observations of different subjects
@@ -440,6 +443,54 @@ def test_global_odds_ratio(endog_type, klass, klass_ind):
     assert_allclose(result1.cov_struct.dep_params, 1.0, rtol=1e-15)
     assert_allclose(result1.params, result0.params, rtol=1e-8)
     assert_allclose(result1.bse, result0.bse, rtol=1e-8)
+
+
+def _plackett_p11(a, b, psi):
+    # The probability that two binary indicators with means a and b are both
+    # 1 when their odds ratio is psi
+    s = 1 + (a + b) * (psi - 1)
+    return (s - np.sqrt(s**2 - 4 * psi * (psi - 1) * a * b)) / (2 * (psi - 1))
+
+
+def test_global_odds_ratio_zero_cell():
+    # The highest of four levels occurs at most once in each cluster, so no
+    # pair of subjects has both indicators of the highest cut point equal to
+    # 1.  The table of that pair of cut points has no finite odds ratio and
+    # is left out of the crude and the fitted pooled odds ratios.
+    rng = np.random.default_rng(6060)
+    ngrp, m = 60, 3
+    groups = np.repeat(np.arange(ngrp), m)
+    exog = rng.standard_normal((ngrp * m, 1))
+    latent = exog[:, 0] + np.repeat(rng.standard_normal(ngrp), m)
+    latent += rng.logistic(size=ngrp * m)
+    endog = np.digitize(latent, [-1.5, 0.0]).astype(np.float64)
+    # The highest level in a random position of every third cluster
+    endog[3 * m * np.arange(ngrp // 3) + rng.integers(0, m, ngrp // 3)] = 3
+
+    gor = cov_struct.GlobalOddsRatio("ordinal")
+    model = gee.OrdinalGEE(endog, exog, groups, cov_struct=gor)
+    result = model.fit(ctol=CTOL)
+
+    crude, keys = _crude_or_reference(endog, groups, "ordinal")
+    assert sorted(keys) == sorted(set(gor.cpp[0]) - {(2, 2)})
+    assert_allclose(gor.crude_or, crude, rtol=1e-12)
+
+    # At the estimate, the pooled odds ratio of the tables of the fitted
+    # joint probabilities of the same pairs of cut points equals the crude
+    # odds ratio.
+    ncut = 3
+    mean = model.family.link.inverse(model.exog @ np.asarray(result.params))
+    tables = {ky: np.zeros((2, 2)) for ky in keys}
+    for lb in model.group_labels:
+        mu = mean[model.group_indices[lb]].reshape(-1, ncut)
+        for s in range(len(mu)):
+            for t in range(s):
+                for k2, k1 in keys:
+                    a, b = mu[s, k1], mu[t, k2]
+                    p11 = _plackett_p11(a, b, gor.dep_params)
+                    tables[(k2, k1)] += [[1 - a - b + p11, b - p11], [a - p11, p11]]
+    fitted = _woolf_pooled_or(list(tables.values()))
+    assert_allclose(fitted, gor.crude_or, rtol=1e-6)
 
 
 def test_equivalence_requires_one_of_pairs_labels():
