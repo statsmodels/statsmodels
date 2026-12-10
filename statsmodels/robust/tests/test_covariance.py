@@ -1031,6 +1031,45 @@ def test_covm_fit_invalid_start_values_raise(kwds, error, match):
         robcov.CovM(x).fit(**kwds)
 
 
+@pytest.mark.parametrize("factor", [0.01, 10.0, 1000.0])
+def test_covm_default_start_scale_equivariant(factor):
+    # The default start used the scale 1 with the shape of the sample
+    # covariance, so all biweight weights were zero for data in large units
+    # (here hbk times 10 and 1000) and the fit raised LinAlgError.
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    res = robcov.CovM(x).fit()
+    res_f = robcov.CovM(factor * x).fit()
+    assert res.converged
+    assert res_f.converged
+    assert_allclose(res_f.mean, factor * res.mean, rtol=1e-5)
+    assert_allclose(res_f.cov, factor**2 * res.cov, rtol=1e-5)
+    assert_allclose(res_f.scale, factor * res.scale, rtol=1e-5)
+    assert_allclose(res_f.mahalanobis, res.mahalanobis, rtol=1e-5)
+    # rrcov CovSest(x), as in test_cov_ms
+    assert_allclose(
+        res.mean, [1.53420879676, 1.82865741024, 1.65565146981], rtol=1e-5
+    )
+
+
+def test_covm_start_scale_without_start_shape():
+    # A start_scale given without start_shape was replaced by the k-th root
+    # of the determinant of the sample covariance. One step from the start:
+    # the weighted mean with the biweight weights of the distances at the
+    # sample covariance shape and the given scale.
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    mod = robcov.CovM(x)
+    start_scale = 1.5
+    res = mod.fit(start_scale=start_scale, maxiter=1, update_scale=False)
+
+    cov = np.cov(x.T)
+    shape = cov / np.linalg.det(cov) ** (1 / 3)
+    med = np.median(x, axis=0)
+    d = robcov.mahalanobis(x - med, shape, sqrt=True) / start_scale
+    w = mod.norm_mean.weights(d)
+    assert_allclose(res.mean, w @ x / w.sum(), rtol=1e-12)
+    assert_allclose(res.scale, start_scale, rtol=1e-15)
+
+
 def test_covdet_one_column():
     # GH-10300: np.cov returns a 0-d array for data with a single column,
     # so the covariance shape was wrong in CovDetMCD, CovDetS, CovDetMM
