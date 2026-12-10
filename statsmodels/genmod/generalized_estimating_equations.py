@@ -699,11 +699,8 @@ class GEE(GLM):
 
         self._init_keys.extend(["update_dep", "constraint", "family", "cov_struct"])
         # remove keys added by super that are not supported
-        try:
-            self._init_keys.remove("freq_weights")
-            self._init_keys.remove("var_weights")
-        except ValueError:
-            pass
+        self._init_keys.remove("freq_weights")
+        self._init_keys.remove("var_weights")
 
         # Handle the family argument
         if family is None:
@@ -1128,9 +1125,6 @@ class GEE(GLM):
         fsum = 0.0
         for i in range(self.num_group):
 
-            if len(endog[i]) == 0:
-                continue
-
             expval, _ = cached_means[i]
             sdev = np.sqrt(varfunc(expval))
             resid = (endog[i] - expval) / sdev
@@ -1265,7 +1259,6 @@ class GEE(GLM):
         keep the cached means up to date.
         """
 
-        endog = self.endog_li
         exog = self.exog_li
         offset = self.offset_li
 
@@ -1274,9 +1267,6 @@ class GEE(GLM):
         self.cached_means = []
 
         for i in range(self.num_group):
-
-            if len(endog[i]) == 0:
-                continue
 
             lpr = np.dot(exog[i], mean_params)
             if offset is not None:
@@ -1600,12 +1590,6 @@ class GEE(GLM):
                 IterationLimitWarning,
                 stacklevel=2,
             )
-
-        if mean_params is None:
-            warnings.warn(
-                "Unable to estimate GEE parameters.", ConvergenceWarning, stacklevel=2
-            )
-            return None
 
         bcov, ncov, _ = self._covmat()
         if bcov is None:
@@ -2005,7 +1989,7 @@ class GEE(GLM):
         self.cov_struct.update(params)
 
     def _derivative_exog(
-        self, params, exog=None, transform="dydx", dummy_idx=None, count_idx=None
+        self, params, exog, transform="dydx", dummy_idx=None, count_idx=None
     ):
         """
         For computing marginal effects, returns dF(XB) / dX where F(.)
@@ -2018,12 +2002,7 @@ class GEE(GLM):
         """
         # This form should be appropriate for group 1 probit, logit,
         # logistic, cloglog, heckprob, xtprobit.
-        offset_exposure = None
-        if exog is None:
-            exog = self.exog
-            offset_exposure = self._offset_exposure
-
-        margeff = self.mean_deriv_exog(exog, params, offset_exposure)
+        margeff = self.mean_deriv_exog(exog, params)
 
         if "ex" in transform:
             margeff *= exog
