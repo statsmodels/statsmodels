@@ -94,6 +94,34 @@ def test_family_link(family, links):
             assert family(link())
 
 
+def test_tweedie_var_power_1_zero_endog_no_warning():
+    # The deviance of Tweedie with var_power=1, the default, took log(0) at
+    # zero endog and leaked RuntimeWarnings from GLM.fit. The values were
+    # correct: the unit deviance is 2 * mu at zero, as for Poisson.
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    endog = np.array([0.0, 2.0, 0.0, 1.0, 5.0])
+    mu = np.array([0.4, 1.7, 2.5, 1.2, 3.2])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        resid_dev = Tweedie(var_power=1).resid_dev(endog, mu)
+    assert_allclose(resid_dev[[0, 2]] ** 2, 2 * mu[[0, 2]], rtol=1e-12)
+    assert_allclose(resid_dev, F.Poisson().resid_dev(endog, mu), rtol=1e-12)
+
+    rng = np.random.default_rng(0)
+    x = rng.standard_normal(100)
+    exog = np.column_stack([np.ones(100), x])
+    endog = rng.poisson(np.exp(0.2 + 0.5 * x)).astype(float)
+    assert np.any(endog == 0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = GLM(endog, exog, family=Tweedie()).fit()
+        deviance = res.deviance
+    res_poisson = GLM(endog, exog, family=F.Poisson()).fit()
+    assert_allclose(deviance, res_poisson.deviance, rtol=1e-10)
+    assert_allclose(res.params, res_poisson.params, rtol=1e-8)
+
+
 @pytest.mark.parametrize("family, links", link_cases)
 def test_family_link_check(family, links):
     """Check that we can turn off all link checks."""

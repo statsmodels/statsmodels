@@ -1690,7 +1690,8 @@ class Tweedie(Family):
         """
         p = self.var_power
         if p == 1:
-            dev = np.where(endog == 0, mu, endog * np.log(endog / mu) + (mu - endog))
+            # xlogy is 0 at endog = 0, so the unit deviance is mu there
+            dev = special.xlogy(endog, endog / mu) + (mu - endog)
         elif p == 2:
             endog1 = self._clean(endog)
             dev = ((endog - mu) / mu) - np.log(endog1 / mu)
