@@ -1248,6 +1248,34 @@ def test_em_update_switching_variance_with_trend(order):
     assert_allclose(actual_common[5:], actual[6:], rtol=1e-12)
 
 
+@pytest.mark.parametrize("trend", ["n", "c"])
+def test_em_zero_variance_raises(trend):
+    # As test_em_zero_variance_raises of MarkovRegression: regime 0 has mean
+    # zero, a zero AR coefficient and a tiny variance, and endog[4] is exactly
+    # zero, so the smoothed probabilities of regime 0 are concentrated on it
+    # and the M-step fits it exactly, with a variance of zero. With
+    # trend="c" the M-step of the means, AR coefficients and variances is
+    # joint, with trend="n" the variances are estimated after the AR
+    # coefficients.
+    endog, _ = two_regime_ar_data(nobs=12)
+    endog[4] = 0.0
+    mod = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=1, trend=trend, switching_variance=True
+    )
+    # p[0->0], p[1->0], (const[0], const[1]), sigma2[0], sigma2[1], ar.L1[0],
+    # ar.L1[1]
+    const = [0.0, 2.0] if trend == "c" else []
+    params = np.r_[0.5, 0.5, const, 1e-30, 1.0, 0.0, 0.4]
+    probs = mod.smooth(params).smoothed_marginal_probabilities[:, 0]
+    # The first observation is the initial lag, so endog[4] is the fourth
+    # period. atol: the probabilities of the other periods are exactly zero,
+    # and that of the fourth is one up to the density of regime 1 there
+    assert_allclose(probs, np.eye(11)[3], rtol=0, atol=1e-12)
+
+    with pytest.raises(ValueError, match=r"estimated sigma2\[0\] = 0\.0\. A"):
+        em_update(mod, params)
+
+
 @pytest.mark.parametrize("switching_ar", [True, False])
 @pytest.mark.parametrize("switching_variance", [False, True])
 def test_start_params_without_trend(switching_ar, switching_variance):
@@ -1476,3 +1504,233 @@ def test_em_transition_m_step():
     for i in range(2):
         idx = mod.param_names.index(f"p[{i}->0]")
         assert_allclose(params_em[idx], numerator[0, i] / denominator[i], rtol=1e-10)
+
+
+def conditional_means_by_hand(endog, params, order):
+    """
+    E[y_t | S_t, ..., S_{t-order}] for a two-regime model with a switching
+    constant and switching AR coefficients:
+    mu_{S_t} + sum_j phi_{j, S_t} (y_{t-j} - mu_{S_{t-j}}).
+    """
+    mu = params[2:4]
+    # phi[j - 1, i] is the coefficient of lag j in regime i
+    phi = params[5:].reshape(order, 2)
+    nobs = endog.shape[0] - order
+    means = np.empty((2,) * (order + 1) + (nobs,))
+    for regimes in itertools.product(range(2), repeat=order + 1):
+        current = regimes[0]
+        value = np.full(nobs, mu[current])
+        for j in range(1, order + 1):
+            lagged = endog[order - j : endog.shape[0] - j]
+            value = value + phi[j - 1, current] * (lagged - mu[regimes[j]])
+        means[regimes] = value
+    return means
+
+
+def conditional_average_by_hand(means, joint, k):
+    """
+    Average `means` over the regimes after the first `k` with their
+    probabilities conditional on the first `k` regimes:
+    E[y_t | A] = sum_B Pr[A, B] E[y_t | A, B] / Pr[A], NaN where Pr[A] = 0.
+    """
+    k_regimes = joint.shape[0]
+    nobs = joint.shape[-1]
+    out = np.full((k_regimes,) * k + (nobs,), np.nan)
+    for regimes in itertools.product(range(k_regimes), repeat=k):
+        for t in range(nobs):
+            prob = joint[regimes + (Ellipsis, t)]
+            if prob.sum() > 0:
+                value = (prob * means[regimes + (Ellipsis, t)]).sum()
+                out[regimes + (t,)] = value / prob.sum()
+    return out
+
+
+def conditional_predict_data(order):
+    endog = np.random.default_rng(20261122).standard_normal(40) + np.repeat(
+        [0, 3, 0, 3], 10
+    )
+    params = np.r_[0.9, 0.2, 0.2, 2.8, 1.0, 0.5, -0.2, 0.1, 0.3][: 5 + 2 * order]
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=order)
+    return endog, params, mod
+
+
+@pytest.mark.parametrize("probabilities", ["smoothed", "filtered", "predicted"])
+@pytest.mark.parametrize(
+    "order, conditional", [(1, 1), (1, True), (2, 1), (2, True), (2, 2)]
+)
+def test_predict_conditional_fewer_regimes(order, conditional, probabilities):
+    # A prediction conditional on the current regime and fewer than `order`
+    # past regimes is the expected value given those regimes, not the
+    # prediction weighted by their probability
+    endog, params, mod = conditional_predict_data(order)
+    res = mod.smooth(params)
+    joint = getattr(res, f"{probabilities}_joint_probabilities")
+    means = conditional_means_by_hand(endog, params, order)
+    k = int(conditional)
+    expected = conditional_average_by_hand(means, joint, k)
+    assert np.isfinite(expected).all()
+
+    actual = mod.predict(params, probabilities=probabilities, conditional=conditional)
+    assert actual.shape == (2,) * k + (mod.nobs,)
+    assert_allclose(actual, expected, rtol=1e-10)
+    actual = res.predict(probabilities=probabilities, conditional=conditional)
+    assert_allclose(actual, expected, rtol=1e-10)
+
+    # Law of total expectation: averaging over the conditioning regimes with
+    # their probabilities gives the unconditional prediction
+    marginal = joint.sum(axis=tuple(range(k, order + 1)))
+    unconditional = mod.predict(params, probabilities=probabilities)
+    assert_allclose(
+        (marginal * actual).sum(axis=tuple(range(k))), unconditional, rtol=1e-10
+    )
+
+
+@pytest.mark.parametrize("probabilities", ["smoothed", "filtered", "predicted"])
+@pytest.mark.parametrize("order", [1, 2])
+def test_predict_conditional_all_regimes_and_unconditional(order, probabilities):
+    # Controls: conditional on every regime the model distinguishes, the
+    # predictions are the conditional means; unconditional predictions
+    # average them with the joint probabilities
+    endog, params, mod = conditional_predict_data(order)
+    res = mod.smooth(params)
+    joint = getattr(res, f"{probabilities}_joint_probabilities")
+    means = conditional_means_by_hand(endog, params, order)
+
+    actual = mod.predict(params, probabilities=probabilities, conditional=order + 1)
+    assert_allclose(actual, means, rtol=1e-12)
+    actual = mod.predict(params, probabilities=probabilities)
+    expected = (joint * means).sum(axis=tuple(range(order + 1)))
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+def test_predict_conditional_zero_probability():
+    # Regimes so far apart that the probability of the other regime
+    # underflows to zero: the expected value given a regime with probability
+    # zero is undefined (NaN), without a warning
+    endog = np.random.default_rng(20261122).standard_normal(40) + np.repeat(
+        [0, 40, 0, 40], 10
+    )
+    params = np.r_[0.9, 0.2, 0.0, 40.0, 1.0, 0.5, -0.2]
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=1)
+    joint = mod.smooth(params).smoothed_joint_probabilities
+    marginal = joint.sum(axis=1)
+    assert (marginal == 0).any()
+    assert (marginal > 0).any()
+    means = conditional_means_by_hand(endog, params, 1)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        actual = mod.predict(params, conditional=1)
+        unconditional = mod.predict(params)
+    assert_equal(np.isnan(actual), marginal == 0)
+    assert_allclose(actual, conditional_average_by_hand(means, joint, 1), rtol=1e-10)
+    assert_allclose(unconditional, (joint * means).sum(axis=(0, 1)), rtol=1e-12)
+
+
+@pytest.mark.parametrize("order", [0, -1])
+@pytest.mark.parametrize("switching_ar", [True, False, []])
+def test_order_below_one(order, switching_ar):
+    # An autoregression needs at least one lag
+    endog, _ = two_regime_ar_data()
+    with pytest.raises(ValueError, match="order of the autoregression must be at"):
+        markov_autoregression.MarkovAutoregression(
+            endog, k_regimes=2, order=order, switching_ar=switching_ar
+        )
+
+
+def msar_reference_loglikeobs(endog, mu, phi, sigma2, transition, order):
+    """
+    Hamilton (1989) filter written out over the joint state
+    (S_t, ..., S_{t-order}) of the Markov switching AR model
+
+        y_t - mu[S_t] = sum_j phi[S_t, j - 1] (y_{t-j} - mu[S_{t-j}]) + e_t,
+        e_t ~ N(0, sigma2[S_t]),
+
+    with transition[i, j] = Pr[S_t = i | S_{t-1} = j]. The first `order`
+    observations are presample; the regimes before the first observation
+    have the stationary distribution.
+    """
+    k_regimes = transition.shape[0]
+    nobs = endog.shape[0]
+    states = list(itertools.product(range(k_regimes), repeat=order + 1))
+    # Stationary distribution: transition @ pi = pi with sum(pi) = 1
+    lhs = np.vstack([np.eye(k_regimes) - transition, np.ones((1, k_regimes))])
+    pi = np.linalg.lstsq(lhs, np.r_[np.zeros(k_regimes), 1.0], rcond=None)[0]
+    log_filtered = {
+        s: np.log(pi[s[-1]])
+        + sum(np.log(transition[s[j], s[j + 1]]) for j in range(order))
+        for s in states
+    }
+    llf_obs = np.empty(nobs - order)
+    for t in range(order, nobs):
+        log_joint = {}
+        for s in states:
+            # log Pr[S_t, ..., S_{t-order} | Y_{t-1}]
+            log_predicted = np.log(transition[s[0], s[1]]) + logsumexp(
+                [log_filtered[s[1:] + (r,)] for r in range(k_regimes)]
+            )
+            mean = mu[s[0]] + sum(
+                phi[s[0], j - 1] * (endog[t - j] - mu[s[j]])
+                for j in range(1, order + 1)
+            )
+            variance = sigma2[s[0]]
+            log_joint[s] = (
+                log_predicted
+                - 0.5 * (endog[t] - mean) ** 2 / variance
+                - 0.5 * np.log(2 * np.pi * variance)
+            )
+        llf_obs[t - order] = logsumexp(list(log_joint.values()))
+        log_filtered = {s: v - llf_obs[t - order] for s, v in log_joint.items()}
+    return llf_obs
+
+
+def heteroskedastic_ar_data():
+    # The second half of the sample has three times the standard deviation
+    rng = np.random.default_rng(0)
+    return rng.standard_normal(60) * np.repeat([1.0, 3.0], 30)
+
+
+@pytest.mark.parametrize("order", [1, 2, 3])
+def test_switching_variance_against_hamilton_filter(order):
+    # The error variance is that of the current regime S_t for every order
+    endog = heteroskedastic_ar_data()
+    transition = np.array([[0.9, 0.2], [0.1, 0.8]])
+    mu = np.array([0.3, -0.5])
+    sigma2 = np.array([1.0, 9.0])
+    phi = np.array([[0.5, 0.2, -0.1], [-0.3, 0.1, 0.05]])[:, :order]
+    mod = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=order, switching_variance=True
+    )
+    # p[0->0], p[1->0], const[0], const[1], sigma2[0], sigma2[1],
+    # ar.L1[0], ar.L1[1], ..., ar.Lp[0], ar.Lp[1]
+    params = np.r_[transition[0], mu, sigma2, phi.T.ravel()]
+    llf_obs = msar_reference_loglikeobs(endog, mu, phi, sigma2, transition, order)
+    assert_allclose(mod.loglikeobs(params), llf_obs, rtol=1e-10)
+    assert_allclose(mod.loglike(params), llf_obs.sum(), rtol=1e-10)
+
+
+@pytest.mark.parametrize("trend", ["n", "c"])
+@pytest.mark.parametrize("switching_variance", [False, True])
+def test_ar2_with_zero_second_lag_equals_ar1(trend, switching_variance):
+    # An AR(2) with phi_2 = 0 in both regimes is the AR(1) on endog[1:]: both
+    # explain endog[2:] by its first lag, and both start from the
+    # stationary distribution of the regimes
+    endog = heteroskedastic_ar_data()
+    var = [1.0, 9.0] if switching_variance else [1.0]
+    const = [0.3, -0.5] if trend == "c" else []
+    kwargs = {"trend": trend, "switching_variance": switching_variance}
+    ar1 = markov_autoregression.MarkovAutoregression(
+        endog[1:], k_regimes=2, order=1, **kwargs
+    )
+    ar2 = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=2, **kwargs
+    )
+    params1 = np.r_[0.9, 0.2, const, var, 0.5, -0.3]
+    params2 = np.r_[params1, 0.0, 0.0]
+    assert_allclose(ar2.loglikeobs(params2), ar1.loglikeobs(params1), rtol=1e-10)
+    res1 = ar1.smooth(params1, cov_type="none")
+    res2 = ar2.smooth(params2, cov_type="none")
+    assert_allclose(
+        res2.smoothed_marginal_probabilities,
+        res1.smoothed_marginal_probabilities,
+        rtol=1e-8,
