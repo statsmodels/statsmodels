@@ -863,7 +863,7 @@ class GLM(base.LikelihoodModel):
         dmat = self.exog * idl[:, None]
         return dmat
 
-    def _deriv_score_obs_dendog(self, params, scale=None):
+    def _deriv_score_obs_dendog(self, params):
         """
         Derivative of score_obs w.r.t. endog
 
@@ -871,22 +871,17 @@ class GLM(base.LikelihoodModel):
         ----------
         params : ndarray
             parameter at which score is evaluated
-        scale : float, optional
-            If scale is None, then the default scale will be calculated.
-            Default scale is defined by `self.scaletype` and set in fit.
-            If scale is not None, then it is used as a fixed scale.
 
         Returns
         -------
         derivative : ndarray, 2d
-            The derivative of the score_obs with respect to endog. This
-            can is given by `score_factor0[:, None] * exog` where
-            `score_factor0` is the score_factor without the residual.
+            The derivative of the score_obs with respect to endog at the
+            scale defined by `self.scaletype`. This is given by
+            `score_factor0[:, None] * exog` where `score_factor0` is the
+            score_factor without the residual.
         """
-        scale = float_like(scale, "scale", optional=True)
         mu = self.predict(params)
-        if scale is None:
-            scale = self.estimate_scale(mu)
+        scale = self.estimate_scale(mu)
 
         score_factor = 1 / self.family.link.deriv(mu)
         score_factor /= self.family.variance(mu)
