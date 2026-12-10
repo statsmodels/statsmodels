@@ -278,7 +278,8 @@ def oblimin_objective(L=None, A=None, T=None, gamma=0,
     * :math:`\gamma=0` corresponds to quartimax,
     * :math:`\gamma=\frac{1}{2}` corresponds to biquartimax,
     * :math:`\gamma=1` corresponds to varimax,
-    * :math:`\gamma=\frac{1}{p}` corresponds to equamax.
+    * :math:`\gamma=\frac{k}{2}` corresponds to equamax.
+
     For oblique rotations:
 
     * :math:`\gamma=0` corresponds to quartimin,
@@ -356,7 +357,8 @@ def orthomax_objective(L=None, A=None, T=None, gamma=0, return_gradient=True):
     * :math:`\gamma=0` corresponds to quartimax,
     * :math:`\gamma=\frac{1}{2}` corresponds to biquartimax,
     * :math:`\gamma=1` corresponds to varimax,
-    * :math:`\gamma=\frac{1}{p}` corresponds to equamax.
+    * :math:`\gamma=\frac{k}{2}` corresponds to equamax, outside of the range
+      of :math:`\gamma` for :math:`k>2` (see CF_objective).
 
     Parameters
     ----------
@@ -444,7 +446,8 @@ def CF_objective(L=None, A=None, T=None, kappa=0,
     equivalent to the Crawford-Ferguson family. To be more precise:
 
     * :math:`\kappa=0` corresponds to quartimax,
-    * :math:`\kappa=\frac{1}{p}` corresponds to variamx,
+    * :math:`\kappa=\frac{1}{p}` corresponds to varimax,
+    * :math:`\kappa=\frac{k}{2p}` corresponds to equamax,
     * :math:`\kappa=\frac{k-1}{p+k-2}` corresponds to parsimax,
     * :math:`\kappa=1` corresponds to factor parsimony.
 
