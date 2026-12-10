@@ -2944,6 +2944,25 @@ def test_cov_type_case_insensitive(model_class, cov_type):
     assert_allclose(res.bse, res_lower.bse, rtol=1e-12)
 
 
+def test_gee_results_regularized_deprecated():
+    # regularized is not used, the results are the same without it
+    endog, exog, groups = _small_cluster_data()
+    mod = gee.GEE(endog, exog, groups)
+    res = mod.fit()
+    args = (mod, res.params, res.normalized_cov_params, res.scale)
+    kwargs = {"attr_kwds": {"cov_robust": res.cov_robust}}
+    with pytest.warns(FutureWarning, match="regularized is not used"):
+        res_reg = gee.GEEResults(*args, regularized=True, **kwargs)
+    res_new = gee.GEEResults(*args, **kwargs)
+    assert_allclose(res_reg.bse, res.bse, rtol=1e-12)
+    assert_allclose(res_new.bse, res.bse, rtol=1e-12)
+
+    # fit_regularized does not pass it
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        mod.fit_regularized(0.01)
+
+
 def test_cov_type_case_weights_naive():
     endog, exog, groups = _small_cluster_data()
     mod = gee.GEE(endog, exog, groups, weights=np.ones(len(endog)))

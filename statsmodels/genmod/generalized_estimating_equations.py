@@ -1904,9 +1904,7 @@ class GEE(GLM):
         res_kwds = dict(cov_type="robust", cov_robust=cov)
 
         scale = self.estimate_scale()
-        rslt = GEEResults(
-            self, mean_params, cov, scale, regularized=True, attr_kwds=res_kwds
-        )
+        rslt = GEEResults(self, mean_params, cov, scale, attr_kwds=res_kwds)
         rslt.fit_history = fit_history
 
         return GEEResultsWrapper(rslt)
@@ -2146,7 +2144,13 @@ class GEEResults(GLMResults):
 
     __doc__ = (
         "This class summarizes the fit of a marginal regression model "
-        "using GEE.\n" + _gee_results_doc
+        "using GEE.\n"
+        """
+    .. deprecated:: 0.16.0
+
+       The argument ``regularized`` is not used. It will be removed after
+       statsmodels 0.18 is released.
+""" + _gee_results_doc
     )
 
     def __init__(
@@ -2157,10 +2161,17 @@ class GEEResults(GLMResults):
         scale,
         cov_type="robust",
         use_t=False,
-        regularized=False,
+        regularized=None,
         **kwds,
     ):
 
+        if regularized is not None:
+            warnings.warn(
+                "regularized is not used and is deprecated. It will be removed "
+                "after statsmodels 0.18 is released.",
+                FutureWarning,
+                stacklevel=2,
+            )
         cov_type = cov_type.lower()
         super().__init__(
             model, params, normalized_cov_params=cov_params, scale=scale, use_t=use_t
