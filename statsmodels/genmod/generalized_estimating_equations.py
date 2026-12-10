@@ -2797,7 +2797,14 @@ class OrdinalGEE(GEE):
             "extra_params": base._missing_param_doc,
             "family_doc": _gee_ordinal_family_doc,
             "example": _gee_ordinal_example,
-            "notes": _gee_nointercept,
+            "notes": _gee_nointercept
+            + """
+    .. versionchanged:: 0.16.0
+
+       ``constraint``, ``dep_data``, ``update_dep`` and ``weights`` are
+       used. ``constraint`` and ``dep_data`` were passed on as other
+       arguments of GEE, and ``update_dep`` and ``weights`` were ignored.
+""",
         }
     )
 
@@ -2813,8 +2820,15 @@ class OrdinalGEE(GEE):
         offset=None,
         dep_data=None,
         constraint=None,
+        update_dep=True,
+        weights=None,
         **kwargs,
     ):
+        from statsmodels.tools.validation import array_like, bool_like
+
+        update_dep = bool_like(update_dep, "update_dep")
+        weights = array_like(weights, "weights", ndim=1, optional=True)
+        dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
 
         if family is None:
             family = families.Binomial()
@@ -2828,17 +2842,26 @@ class OrdinalGEE(GEE):
             endog, exog, groups, time, offset
         )
 
+        # One row per observation and threshold, as in setup_ordinal
+        ncut = len(self.endog_values) - 1
+        if weights is not None:
+            weights = np.repeat(weights, ncut)
+        if dep_data is not None:
+            dep_data = np.repeat(dep_data, ncut, axis=0)
+
         super().__init__(
             endog,
             exog,
             groups,
-            time,
-            family,
-            cov_struct,
-            missing,
-            offset,
-            dep_data,
-            constraint,
+            time=time,
+            family=family,
+            cov_struct=cov_struct,
+            missing=missing,
+            offset=offset,
+            dep_data=dep_data,
+            constraint=constraint,
+            update_dep=update_dep,
+            weights=weights,
         )
 
     def setup_ordinal(self, endog, exog, groups, time, offset):
@@ -3130,6 +3153,12 @@ _gee_nominal_notes = (
        categories changed, because the derivative of the mean left out
        terms. With NominalIndependence, the default, the estimates are the
        maximum likelihood estimates of the multinomial logit model.
+
+    .. versionchanged:: 0.16.0
+
+       ``constraint``, ``dep_data``, ``update_dep`` and ``weights`` are
+       used. ``constraint`` and ``dep_data`` were passed on as other
+       arguments of GEE, and ``update_dep`` and ``weights`` were ignored.
 """
 )
 
@@ -3159,12 +3188,25 @@ class NominalGEE(GEE):
         offset=None,
         dep_data=None,
         constraint=None,
+        update_dep=True,
+        weights=None,
         **kwargs,
     ):
+        from statsmodels.tools.validation import array_like, bool_like
+
+        update_dep = bool_like(update_dep, "update_dep")
+        weights = array_like(weights, "weights", ndim=1, optional=True)
+        dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
 
         endog, exog, groups, time, offset = self.setup_nominal(
             endog, exog, groups, time, offset
         )
+
+        # One row per observation and category, as in setup_nominal
+        if weights is not None:
+            weights = np.repeat(weights, self.ncut)
+        if dep_data is not None:
+            dep_data = np.repeat(dep_data, self.ncut, axis=0)
 
         if family is None:
             family = _Multinomial(self.ncut + 1)
@@ -3176,13 +3218,15 @@ class NominalGEE(GEE):
             endog,
             exog,
             groups,
-            time,
-            family,
-            cov_struct,
-            missing,
-            offset,
-            dep_data,
-            constraint,
+            time=time,
+            family=family,
+            cov_struct=cov_struct,
+            missing=missing,
+            offset=offset,
+            dep_data=dep_data,
+            constraint=constraint,
+            update_dep=update_dep,
+            weights=weights,
         )
 
     def _starting_params(self):
