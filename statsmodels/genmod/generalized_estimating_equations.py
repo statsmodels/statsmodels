@@ -3420,6 +3420,13 @@ class NominalGEEResults(GEEResults):
         Plot the fitted probabilities of endog in an nominal model,
         for specified values of the predictors.
 
+        .. versionchanged:: 0.16.0
+
+           Variables not included in a dictionary are held fixed at their
+           mean. For a response with more than two categories, they were
+           held fixed at their mean divided by the number of categories
+           minus one.
+
         Parameters
         ----------
         ax : AxesSubplot, optional
@@ -3463,7 +3470,9 @@ class NominalGEEResults(GEEResults):
         ncut = self.model.family.ncut
 
         k = int(self.model.exog.shape[1] / ncut)
-        exog_means = self.model.exog.mean(0)[0:k]
+        # The first of the ncut rows of an observation holds its covariates
+        # in the first k columns
+        exog_means = self.model.exog[::ncut, 0:k].mean(0)
         exog_names = self.model.exog_names[0:k]
         exog_names = [x.split("[")[0] for x in exog_names]
 
