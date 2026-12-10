@@ -1180,6 +1180,33 @@ def test_cov_iter_one_column():
     assert_allclose(res.mean, res2.mean, rtol=1e-12)
 
 
+def test_covdetmcd_starting_iterations_converge(monkeypatch):
+    # The iterations for the starting sets of CovDetMCD, CovDetS and CovDetMM
+    # compared the covariance with the starting covariance instead of the
+    # previous iterate, so that they never stopped before maxiter=100.
+    calls = []
+    cov_iter = robcov._cov_iter
+
+    def recording_cov_iter(data, weights_func, **kwds):
+        res = cov_iter(data, weights_func, **kwds)
+        calls.append((data, weights_func, kwds["weights_args"], res))
+        return res
+
+    monkeypatch.setattr(robcov, "_cov_iter", recording_cov_iter)
+    res = robcov.CovDetMCD(dta_hbk).fit(40, reweight=False)
+    # the estimate does not change, rrcov CovMcd as in test_covdetmcd
+    assert_allclose(res.mean, [1.7725, 2.2050, 1.5375, -0.0575], rtol=1e-5)
+
+    assert len(calls) == 8
+    for data, weights_func, weights_args, res_i in calls:
+        assert res_i.converged
+        assert res_i.n_iter < 100
+        # the converged covariance (before rescaling) is a fixed point
+        cov = res_i.cov / res_i.scale_factor
+        w = weights_func(robcov.mahalanobis(data, cov=cov), *weights_args)
+        assert_allclose(robcov.cov_weighted(data, w)[0], cov, rtol=1e-6)
+
+
 def test_naive_ledoit_wolf_one_column():
     # the shrinkage target is the empirical covariance for a single variable,
     # the shrinkage intensity was 0 / 0
