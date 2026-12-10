@@ -3484,7 +3484,7 @@ def test_simulate_negative_anchor_is_from_the_end(func, use_dates):
         ("approx", 2, None),
         ("robust", 2, 2),
         ("robust_oim", 2, 2),
-        ("robust_approx", 2, 1),
+        ("robust_approx", 2, None),
     ],
 )
 @pytest.mark.parametrize("at_mle", [True, False])
@@ -3506,11 +3506,12 @@ def test_summary_singular_warning_follows_robust_cov_type(
     # The zero entry of the numerical Hessian is the difference of two
     # complex-step evaluations that agree to within about one ulp, so it is 0
     # or a multiple of about 3e-11 (1e-12 relative to the other entry),
-    # depending on the platform's rounding. The numerical rank of the "approx"
-    # matrix is then 1 or 2 (None below). The robust matrix squares that
-    # relative size (1e-24; it stays below the rank tolerance of 2 * eps
-    # unless the entry is off by about 3000 ulps), so the rank of
-    # "robust_approx" is 1.
+    # depending on the platform's rounding (the BLAS kernel, for one). The
+    # summary takes the rank of a matrix scaled to a unit diagonal, where an
+    # entry that is not exactly zero counts however small it is, so the rank
+    # of both the "approx" and the "robust_approx" matrix is 1 or 2 (None
+    # below). The robust matrix squares the relative size of the entry (to
+    # about 1e-24), but scaling to a unit diagonal undoes that.
     rng = np.random.default_rng(1234)
     nobs = 50
     x = rng.standard_normal(nobs)
@@ -3520,17 +3521,22 @@ def test_summary_singular_warning_follows_robust_cov_type(
     sigma2 = (1 if at_mle else 2) * (resid @ resid) / nobs
     mod = sarimax.SARIMAX(y, exog=x, order=(0, 0, 0))
     res = mod.smooth([beta, sigma2], cov_type=cov_type)
-    # The other robust matrices (rank 2 and 1 here) do not change the rank of
-    # the results' own matrix
+    # The other robust matrices (rank 2, and 1 or 2, here) do not change the
+    # rank of the results' own matrix
     for name in ["cov_params_robust_oim", "cov_params_robust_approx"]:
         getattr(res, name)
 
     cov_params = res.cov_params()
-    rank = int(np.linalg.matrix_rank(cov_params))
+    # The rank of the matrix scaled to a unit diagonal, as in the summary; a
+    # parameter without information (a zero on the diagonal) is not scaled
+    scale = np.sqrt(np.abs(np.diag(cov_params)))
+    scale = np.where(scale > 0, scale, 1.0)
+    rank = int(np.linalg.matrix_rank(cov_params / np.outer(scale, scale)))
     expected_rank = rank_at_mle if at_mle else rank_singular
     if expected_rank is None:
         # Singular to the accuracy of the finite differences: the ratio of
-        # the singular values is 0 or about 1e-12, and 0.3 at the MLE
+        # the singular values is below 1e-25 if the entry is zero, and about
+        # 1e-12 ("approx") or 1e-24 ("robust_approx") if not; 0.3 at the MLE
         singular_values = np.linalg.svd(cov_params, compute_uv=False)
         assert singular_values.min() < 1e-8 * singular_values.max()
     else:
