@@ -10,6 +10,7 @@ from statsmodels.discrete.count_model import ZeroInflatedPoisson
 from statsmodels.discrete.discrete_model import Poisson
 from statsmodels.miscmodels.count import (
     PoissonGMLE,
+    PoissonGMLEResults,
     PoissonOffsetGMLE,
     PoissonZiGMLE,
     maxabs,
@@ -107,6 +108,8 @@ class TestPoissonMLE(CompareMixin):
 
 def test_predict_distribution_poisson_mle():
     # Moved out of class to avoid setting properties on objects for threaded testing
+    from numpy.testing import assert_allclose
+
     rs = np.random.RandomState(98765678)
     nobs = 200
     rvs = rs.randn(nobs, 6)
@@ -118,19 +121,68 @@ def test_predict_distribution_poisson_mle():
     model = PoissonGMLE(data_endog, data_exog)
     res_discrete = Poisson(data_endog, data_exog).fit(disp=0)
     res = model.fit(start_params=0.9 * res_discrete.params, method="bfgs", disp=0)
+    assert isinstance(res, PoissonGMLEResults)
 
-    with pytest.raises(ValueError):
+    # the predictive distribution is Poisson with mean exp(exog @ params)
+    exog_new = data_exog[:5] + 0.5
+    mu = np.exp(data_exog @ res.params)
+    mu_new = np.exp(exog_new @ res.params)
+    cases = [
+        (res.predict_distribution(), data_exog, mu),
+        (res.predict_distribution(exog_new), exog_new, mu_new),
+        (res.predict_distribution(exog_new[0]), exog_new[:1], mu_new[:1]),
+        (model.predict_distribution(params=res.params[:, None]), data_exog, mu),
+        (model.predict_distribution(exog_new.tolist(), res.params), exog_new, mu_new),
+    ]
+    for dist, exog, mu_expected in cases:
+        assert isinstance(dist, stats._distn_infrastructure.rv_frozen)
+        expected = stats.poisson(np.exp(exog @ res.params))
+        assert_allclose(dist.mean(), mu_expected, rtol=1e-13)
+        for k in [0, 1, 3]:
+            assert_allclose(dist.pmf(k), expected.pmf(k), rtol=1e-13)
+
+    with pytest.raises(ValueError, match="params is required"):
         # No "result" attribute
         model.predict_distribution(model.exog)
+    with pytest.raises(ValueError, match="params is required to have ndim 1"):
+        model.predict_distribution(params=np.column_stack([res.params] * 2))
+    with pytest.raises(ValueError, match="exog must have ndim <= 2"):
+        model.predict_distribution(exog_new[None], res.params)
+    with pytest.raises(TypeError, match="transform must be a bool"):
+        res.predict_distribution(transform=np.array([True, False]))
 
     try:
+        # deprecated: parameters of a results instance attached by hand
         model.result = res
-        dist = model.predict_distribution(model.exog)
+        msg = "attached to the model as result is deprecated"
+        with pytest.warns(FutureWarning, match=msg):
+            dist = model.predict_distribution(model.exog)
         assert isinstance(dist, stats._distn_infrastructure.rv_frozen)
-        assert_almost_equal(dist.mean(), np.exp(model.exog.dot(res.params)), 15)
+        assert_allclose(dist.mean(), mu, rtol=1e-13)
     finally:
         # leave the model object how we found it
         model.__delattr__("result")
+
+
+def test_predict_distribution_poisson_mle_formula():
+    from numpy.testing import assert_allclose
+    import pandas as pd
+
+    rng = np.random.default_rng(2612)
+    nobs = 100
+    data = pd.DataFrame(
+        {"x1": rng.standard_normal(nobs), "x2": rng.standard_normal(nobs)}
+    )
+    data["y"] = rng.poisson(np.exp(0.2 + 0.5 * data["x1"] - 0.3 * data["x2"]))
+    res = PoissonGMLE.from_formula("y ~ x1 + x2", data).fit(method="bfgs", disp=0)
+
+    # the variables of the formula are transformed to the design matrix
+    new = data.iloc[:4]
+    exog = np.column_stack([np.ones(4), new["x1"], new["x2"]])
+    mu = np.exp(exog @ res.params)
+    assert_allclose(res.predict_distribution(new).mean(), mu, rtol=1e-13)
+    dist = res.predict_distribution(exog, transform=False)
+    assert_allclose(dist.mean(), mu, rtol=1e-13)
 
 
 class TestPoissonOffset(CompareMixin):

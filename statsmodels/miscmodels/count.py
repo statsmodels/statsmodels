@@ -34,8 +34,11 @@ import numpy as np
 from scipy import stats
 from scipy.special import factorial
 
-from statsmodels.base.model import GenericLikelihoodModel
-from statsmodels.tools.validation import array_like
+from statsmodels.base.model import (
+    GenericLikelihoodModel,
+    GenericLikelihoodModelResults,
+)
+from statsmodels.tools.validation import array_like, bool_like
 
 
 def maxabs(arr1, arr2):
@@ -94,6 +97,47 @@ def maxabsrel(arr1, arr2):
     return np.max(np.abs(arr2 / arr1 - 1))
 
 
+class PoissonGMLEResults(GenericLikelihoodModelResults):
+    """
+    Results class for PoissonGMLE
+
+    Parameters
+    ----------
+    model : PoissonGMLE
+        The estimated model.
+    mlefit : LikelihoodModelResults
+        The results of the maximum likelihood estimation.
+    """
+
+    def predict_distribution(self, exog=None, transform=True):
+        """
+        Predictive distribution at the estimated parameters
+
+        Parameters
+        ----------
+        exog : array_like, optional
+            Explanatory variables used to construct the predicted mean. If
+            None, the exog of the model is used.
+        transform : bool, optional
+            If the model was created with a formula, pass `exog` through the
+            formula. Default is True. Then `exog` holds the variables of the
+            formula in their original form, for example in a DataFrame.
+
+        Returns
+        -------
+        rv_frozen
+            A frozen `scipy.stats.poisson` distribution with `mu` set to the
+            predicted mean ``exp(exog @ params)``.
+
+        Notes
+        -----
+        .. versionadded:: 0.16.0
+        """
+        transform = bool_like(transform, "transform")
+        exog, _ = self._transform_predict_exog(exog, transform=transform)
+        return self.model.predict_distribution(exog, params=self.params)
+
+
 class PoissonGMLE(GenericLikelihoodModel):
     """
     Maximum Likelihood Estimation of Poisson Model
@@ -126,6 +170,8 @@ class PoissonGMLE(GenericLikelihoodModel):
         Extra keyword arguments passed to `GenericLikelihoodModel`.
     """
 
+    results_class = PoissonGMLEResults
+
     # copied from discretemod.Poisson
     def nloglikeobs(self, params):
         """
@@ -150,31 +196,66 @@ class PoissonGMLE(GenericLikelihoodModel):
         endog = self.endog
         return np.exp(XB) - endog*XB + np.log(factorial(endog))
 
-    def predict_distribution(self, exog):
+    def predict_distribution(self, exog=None, params=None):
         """
-        Return frozen scipy.stats distribution with mu at estimated prediction
+        Return frozen scipy.stats distribution with mu at the prediction
 
         Parameters
         ----------
-        exog : array_like
-            Explanatory variables used to construct the predicted mean.
+        exog : array_like, optional
+            Explanatory variables used to construct the predicted mean. If
+            None, the exog of the model is used.
+        params : array_like, optional
+            The parameters of the model.
+
+            .. deprecated:: 0.16.0
+
+               Without `params`, the parameters of a results instance
+               attached to the model as ``result`` are used, which ``fit``
+               does not do. `params` will be required after statsmodels 0.18
+               is released.
 
         Returns
         -------
         rv_frozen
-            A frozen `scipy.stats.poisson` distribution with `mu` set to
-            the predicted mean at `exog`.
+            A frozen `scipy.stats.poisson` distribution with `mu` set to the
+            predicted mean ``exp(exog @ params)``.
+
+        See Also
+        --------
+        PoissonGMLEResults.predict_distribution
+            The predictive distribution at the estimated parameters.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           `params` was added and `exog` is optional.
         """
-        if not hasattr(self, "result"):
-            # TODO: why would this be ValueError instead of AttributeError?
-            # TODO: Why even make this a Model attribute in the first place?
-            #  It belongs on the Results class
-            raise ValueError
+        if params is None:
+            if not hasattr(self, "result"):
+                raise ValueError(
+                    "params is required. The predict_distribution method of "
+                    "the results instance returned by fit uses the estimated "
+                    "parameters."
+                )
+            warnings.warn(
+                "Using the parameters of the results instance attached to the "
+                "model as result is deprecated, and params will be required "
+                "after statsmodels 0.18 is released. Pass params, or use the "
+                "predict_distribution method of the results instance returned "
+                "by fit.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            params = self.result.params
+        params = array_like(params, "params", ndim=1)
+        if exog is None:
+            exog = self.exog
         else:
-            result = self.result
-            params = result.params
-            mu = np.exp(np.dot(exog, params))
-            return stats.poisson(mu, loc=0)
+            exog = array_like(exog, "exog", maxdim=2)
+        mu = np.exp(np.dot(exog, params))
+        return stats.poisson(mu, loc=0)
 
 
 class PoissonOffsetGMLE(GenericLikelihoodModel):
