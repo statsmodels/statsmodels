@@ -167,6 +167,34 @@ def test_manova_no_formula():
     )
 
 
+def test_mv_test_float_columns():
+    # The tables of mv_test have float columns. The summary shows the degrees
+    # of freedom computed as integers as integers, as before the columns were
+    # float, and the other values with 4 decimals
+    res = MANOVA.from_formula("Basal + Occ + Max ~ Loc", data=X).mv_test()
+    assert (res.summary_frame.dtypes == "float64").all()
+    integer_df = {
+        ("Wilks' lambda", "Num DF"),
+        ("Hotelling-Lawley trace", "Num DF"),
+        ("Roy's greatest root", "Num DF"),
+        ("Roy's greatest root", "Den DF"),
+    }
+    lines = [line.strip() for line in res.summary().as_text().splitlines()]
+    for label in res["Loc"]["stat"].index:
+        expected = []
+        for key in ["Intercept", "Loc"]:
+            stat = res[key]["stat"]
+            assert (stat.dtypes == "float64").all()
+            expected.append(
+                [
+                    str(int(val)) if (label, col) in integer_df else f"{val:.4f}"
+                    for col, val in stat.loc[label].items()
+                ]
+            )
+        shown = [line[len(label) :].split() for line in lines if line.startswith(label)]
+        assert shown == expected
+
+
 @pytest.mark.smoke
 def test_manova_no_formula_no_hypothesis():
     # Same as previous test only skipping formula interface

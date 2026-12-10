@@ -270,13 +270,25 @@ class CanCorrTestResults:
     Attributes
     ----------
     stats : DataFrame
-        Contains statistical test results for each canonical correlation.
+        Contains statistical test results for each canonical correlation,
+        with float columns.
+
+        .. versionchanged:: 0.16.0
+           The columns have dtype float64. They had dtype object before.
     stats_mv : DataFrame
-        Contains the multivariate statistical test results.
+        Contains the multivariate statistical test results, with float
+        columns.
+
+        .. versionchanged:: 0.16.0
+           The columns have dtype float64. They had dtype object before.
     """
     def __init__(self, stats, stats_mv):
-        self.stats = stats
-        self.stats_mv = stats_mv
+        # The summary shows the tables as given, so that degrees of freedom
+        # computed as integers are shown as integers
+        self._summary_stats = stats
+        self._summary_stats_mv = stats_mv
+        self.stats = stats.astype(float)
+        self.stats_mv = stats_mv.astype(float)
 
     def __str__(self):
         return self.summary().__str__()
@@ -293,8 +305,8 @@ class CanCorrTestResults:
         """
         summ = summary2.Summary()
         summ.add_title("Cancorr results")
-        summ.add_df(self.stats)
+        summ.add_df(self._summary_stats)
         summ.add_dict({"": ""})
         summ.add_dict({"Multivariate Statistics and F Approximations": ""})
-        summ.add_df(self.stats_mv)
+        summ.add_df(self._summary_stats_mv)
         return summ

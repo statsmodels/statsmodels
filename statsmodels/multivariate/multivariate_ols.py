@@ -1081,10 +1081,24 @@ class MultivariateTestResults:
         The exogenous names
     summary_frame : DataFrame
         Returns results as a MultiIndex DataFrame
+
+    Notes
+    -----
+    The tables of test statistics, ``results[key]["stat"]``, and
+    ``summary_frame`` have float columns.
+
+    .. versionchanged:: 0.16.0
+       The columns have dtype float64. They had dtype object before.
     """
 
     def __init__(self, results, endog_names, exog_names):
-        self.results = results
+        # The summary shows the tables as given, so that degrees of freedom
+        # computed as integers are shown as integers
+        self._summary_stats = {key: value["stat"] for key, value in results.items()}
+        self.results = {
+            key: {**value, "stat": value["stat"].astype(float)}
+            for key, value in results.items()
+        }
         self.endog_names = list(endog_names)
         self.exog_names = list(exog_names)
 
@@ -1131,7 +1145,7 @@ class MultivariateTestResults:
         summ.add_title("Multivariate linear model")
         for key in self.results:
             summ.add_dict({"": ""})
-            df = self.results[key]["stat"].copy()
+            df = self._summary_stats[key].copy()
             df = df.reset_index()
             c = list(df.columns)
             c[0] = key
