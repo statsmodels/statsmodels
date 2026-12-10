@@ -17,6 +17,7 @@ from scipy.special import logsumexp
 from statsmodels.tools import add_constant
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tsa.regime_switching import markov_autoregression
+from statsmodels.tsa.regime_switching.tests.test_markov_regression import mumpspc
 
 current_path = Path(__file__).resolve().parent
 
@@ -1345,6 +1346,86 @@ def test_transform_params_round_trip():
         assert np.all(np.abs(roots) > 1)
     desired = np.r_[unconstrained[:4], np.abs(unconstrained[4]), unconstrained[5:]]
     assert_allclose(mod.untransform_params(constrained), desired, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "order, regime, ar", [(1, 0, [1.5]), (1, 1, [-1.0]), (2, 1, [1.2, 0.0])]
+)
+def test_untransform_params_nonstationary_raises(order, regime, ar):
+    endog, _ = two_regime_ar_data()
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=order)
+    params = mod.start_params
+    params[mod.parameters[regime, "autoregressive"]] = ar
+    match = f"autoregressive coefficients of regime {regime} are not stationary"
+    with pytest.raises(ValueError, match=match):
+        mod.untransform_params(params)
+
+
+def test_untransform_params_stationary_ar2():
+    endog, _ = two_regime_ar_data()
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=2)
+    params = mod.start_params
+    # Stationary although the first coefficient is larger than one: the roots of
+    # 1 - 1.2 z + 0.5 z^2 have modulus sqrt(2)
+    params[mod.parameters[1, "autoregressive"]] = [1.2, -0.5]
+    unconstrained = mod.untransform_params(params)
+    assert_allclose(mod.transform_params(unconstrained), params, rtol=1e-10)
+
+
+def test_untransform_params_nan_ar():
+    endog, _ = two_regime_ar_data()
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=1)
+    params = mod.start_params
+    params[mod.parameters[1, "autoregressive"]] = np.nan
+    unconstrained = mod.untransform_params(params)
+    assert np.isnan(unconstrained[-1])
+    assert np.all(np.isfinite(unconstrained[:-1]))
+
+
+@pytest.mark.parametrize("transformed", [True, False])
+def test_fit_nonstationary_em_start(transformed):
+    from statsmodels.tools.sm_exceptions import EstimationWarning
+
+    # The EM iterations of fit estimate ar.L1[1] > 1 for these data, and
+    # before, fit started the optimizer from NaN and returned NaN parameters
+    mod = markov_autoregression.MarkovAutoregression(mumpspc, k_regimes=2, order=1)
+    kwargs = {}
+    if not transformed:
+        # The default start parameters, given unconstrained
+        unconstrained = mod.untransform_params(mod.start_params)
+        kwargs = {"start_params": unconstrained, "transformed": False}
+    with pytest.warns(EstimationWarning, match="Non-stationary starting") as record:
+        res = mod.fit(**kwargs)
+    # The warning points at the call of fit
+    filenames = [w.filename for w in record if w.category is EstimationWarning]
+    assert filenames == [__file__]
+    assert res.mle_retvals["converged"]
+    assert np.all(np.isfinite(res.params))
+    # The optimizer starts from the start parameters before the EM iterations
+    # (atol: the zero coefficients of regime 0 map back to zero up to rounding)
+    start = mod.transform_params(res.mle_settings["start_params"])
+    assert_allclose(start, mod.start_params, rtol=1e-12, atol=1e-15)
+    desired = mod.fit(em_iter=0)
+    assert_allclose(res.params, desired.params, rtol=1e-10)
+    # The maximum is at the stationarity bound of regime 1
+    assert 0.999 < res.params[6] < 1
+
+
+def test_fit_search_nonstationary_em_candidates():
+    # The EM iterations of some search candidates end with non-stationary AR
+    # coefficients, which are skipped. Before, such a candidate could be kept
+    # as NaN parameters, and the fit returned NaN or raised a LinAlgError
+    mod = markov_autoregression.MarkovAutoregression(mumpspc, k_regimes=2, order=1)
+    res = mod.fit(search_reps=20, rng=0, em_iter=0)
+    assert res.mle_retvals["converged"]
+    assert np.all(np.isfinite(res.params))
+    start = mod.transform_params(res.mle_settings["start_params"])
+    assert np.all(np.isfinite(start))
+    # The search keeps a candidate only if it improves the log-likelihood.
+    # Here none does, so that the start is that of the model up to rounding,
+    # and the log-likelihoods differ by rounding errors.
+    llf = mod.loglike(mod.start_params)
+    assert mod.loglike(start) >= llf - 1e-12 * abs(llf)
 
 
 ENDOG_FORMS = [
