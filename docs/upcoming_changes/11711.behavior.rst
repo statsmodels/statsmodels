@@ -1,0 +1,5 @@
+- ``get_margeff`` of ``NominalGEE`` results, and
+  ``NominalGEE.mean_deriv_exog``, raise ``NotImplementedError`` for a response
+  with more than two categories. Depending on the number of covariates, they
+  returned wrong marginal effects or raised a ``ValueError``. The marginal
+  effects of a binary response are unchanged. :pr:`11711`
