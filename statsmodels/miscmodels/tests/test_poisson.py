@@ -332,6 +332,41 @@ class TestPoissonZi(CompareMixin):
         )
         # assert_almost_equal(self.res.tval[:-1], self.res_glm.t()[1:], self.decimal)
 
+    def test_no_exog(self):
+        from numpy.testing import assert_allclose
+        from scipy import optimize
+
+        from statsmodels.discrete.count_model import ZeroInflatedPoisson
+
+        # without exog the model has a constant only
+        rng = np.random.default_rng(2024)
+        nobs = 400
+        endog = np.where(rng.random(nobs) < 0.3, 0, rng.poisson(2.0, nobs))
+        mod = PoissonZiGMLE(endog)
+        assert mod.exog_names == ["const", "zi"]
+        assert_allclose(mod.exog, np.ones((nobs, 1)), rtol=1e-15)
+        assert mod.df_model == 0
+        assert mod.df_resid == nobs - 2
+        res = mod.fit(method="bfgs", gtol=1e-8, disp=0)
+
+        # MLE of the zero-inflated Poisson without regressors: the mean and
+        # the share of zeros are matched, lam * (1 - p0) = ybar * (1 - exp(-lam))
+        ybar = endog.mean()
+        p0 = (endog == 0).mean()
+        lam = optimize.brentq(
+            lambda lam: lam * (1 - p0) - ybar * (1 - np.exp(-lam)), 0.1, 10
+        )
+        prob_zero = 1 - ybar / lam
+        params = [np.log(lam), np.log((1 - prob_zero) / prob_zero)]
+        # agreement limited by the convergence tolerance of the optimizer
+        assert_allclose(res.params, params, rtol=1e-6)
+
+        mod_zip = ZeroInflatedPoisson(endog, np.ones((nobs, 1)))
+        res_zip = mod_zip.fit(method="bfgs", gtol=1e-8, disp=0)
+        assert_allclose(res.llf, res_zip.llf, rtol=1e-10)
+        # numerical Hessian of PoissonZiGMLE, analytic in ZeroInflatedPoisson
+        assert_allclose(res.bse, np.asarray(res_zip.bse)[::-1], rtol=1e-4)
+
     def test_exog_names_warning(self):
         mod = self.res.model
         mod1 = PoissonOffsetGMLE(mod.endog, mod.exog, offset=mod.offset)
