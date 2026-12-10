@@ -33,7 +33,7 @@ TODO:
 # mostly copied from the examples directory written for trying out generic mle.
 
 import numpy as np
-from scipy import special, stats
+from scipy import special
 
 from statsmodels.base.model import GenericLikelihoodModel
 
@@ -113,42 +113,25 @@ class TLinearModel(GenericLikelihoodModel):
         self._set_extra_params_names(extra_params_names)
         self._set_start_params()
 
-    def _set_start_params(self, start_params=None, use_kurtosis=False):
+    def _set_start_params(self):
         """
         Set starting values for the parameters
 
-        Parameters
-        ----------
-        start_params : array_like, optional
-            Starting values to use directly. If None, starting values are
-            constructed from an OLS fit of `endog` on `exog`.
-        use_kurtosis : bool, optional
-            If True and `start_params` is None and `df` is not fixed, use
-            the kurtosis of the OLS residuals to construct a starting
-            value for the degrees of freedom parameter. Otherwise a
-            starting value of 5 is used.
+        The starting values are constructed from an OLS fit of `endog` on
+        `exog`. If `df` is not fixed, a starting value of 5 is used for the
+        degrees of freedom.
         """
-        if start_params is not None:
-            self.start_params = start_params
-        else:
-            from statsmodels.regression.linear_model import OLS
-            res_ols = OLS(self.endog, self.exog).fit()
-            start_params = 0.1*np.ones(self.k_params)
-            start_params[:self.k_vars] = res_ols.params
+        from statsmodels.regression.linear_model import OLS
+        res_ols = OLS(self.endog, self.exog).fit()
+        start_params = 0.1*np.ones(self.k_params)
+        start_params[:self.k_vars] = res_ols.params
 
-            if self.fix_df is False:
+        if self.fix_df is False:
+            start_params[-2] = 5
+            # TODO adjust scale for df
+            start_params[-1] = np.sqrt(res_ols.scale)
 
-                if use_kurtosis:
-                    kurt = stats.kurtosis(res_ols.resid)
-                    df = 6./kurt + 4
-                else:
-                    df = 5
-
-                start_params[-2] = df
-                # TODO adjust scale for df
-                start_params[-1] = np.sqrt(res_ols.scale)
-
-            self.start_params = start_params
+        self.start_params = start_params
 
     def loglike(self, params):
         """
