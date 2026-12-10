@@ -226,25 +226,13 @@ class _BayesMixedGLM(base.Model):
         **kwargs,
     ):
 
-        if exog.ndim == 1:
-            if isinstance(exog, np.ndarray):
-                exog = exog[:, None]
-            else:
-                exog = pd.DataFrame(exog)
+        if isinstance(exog, pd.Series):
+            exog = pd.DataFrame(exog)
+        elif not isinstance(exog, pd.DataFrame):
+            exog = array_like(exog, "exog", ndim=2)
 
-        if exog.ndim != 2:
-            msg = "'exog' must have one or two columns"
-            raise ValueError(msg)
-
-        if exog_vc.ndim == 1:
-            if isinstance(exog_vc, np.ndarray):
-                exog_vc = exog_vc[:, None]
-            else:
-                exog_vc = pd.DataFrame(exog_vc)
-
-        if exog_vc.ndim != 2:
-            msg = "'exog_vc' must have one or two columns"
-            raise ValueError(msg)
+        if not sparse.issparse(exog_vc):
+            exog_vc = sparse.csr_array(array_like(exog_vc, "exog_vc", ndim=2))
 
         if ident is None:
             raise ValueError("ident must be a one-dimensional array")
@@ -271,9 +259,6 @@ class _BayesMixedGLM(base.Model):
         elif len(vcp_names) != len(set(ident)):
             msg = "The lengths of vcp_names and ident should be the same"
             raise ValueError(msg)
-
-        if not sparse.issparse(exog_vc):
-            exog_vc = sparse.csr_array(exog_vc)
 
         ident = ident.astype(int)
         vcp_p = float(vcp_p)

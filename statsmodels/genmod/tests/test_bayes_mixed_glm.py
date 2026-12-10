@@ -761,6 +761,51 @@ def test_fit_is_fit_map():
     )
 
 
+@pytest.mark.parametrize("arg", ["exog", "exog_vc", "both"])
+@pytest.mark.parametrize("cls", [BinomialBayesMixedGLM, PoissonBayesMixedGLM])
+def test_init_exog_lists(cls, arg):
+    y, exog_fe, exog_vc, ident = gen_simple_logit(5, 10, 2)
+    ref = cls(y, exog_fe, exog_vc, ident)
+    exog_fe_list = exog_fe if arg == "exog_vc" else exog_fe.tolist()
+    exog_vc_list = exog_vc if arg == "exog" else exog_vc.tolist()
+    model = cls(y, exog_fe_list, exog_vc_list, ident)
+    assert_allclose(model.exog, exog_fe)
+    assert_allclose(model.exog_vc.toarray(), exog_vc)
+    assert model.fep_names == ["FE_1", "FE_2"]
+    # 2 fixed effects, 1 variance parameter and 5 random effects
+    params = np.linspace(-0.5, 0.5, 8)
+    assert_allclose(model.logposterior(params), ref.logposterior(params), rtol=1e-13)
+
+
+@pytest.mark.parametrize("cls", [BinomialBayesMixedGLM, PoissonBayesMixedGLM])
+def test_init_one_column_array_like(cls):
+    y, exog_fe, exog_vc, ident = gen_simple_logit(5, 10, 2)
+    # one fixed effect and one random effect
+    ref = cls(y, exog_fe[:, :1], exog_vc[:, :1], ident[:1])
+    params = np.array([0.3, -0.2, 0.4])
+    for exog, names in [
+        (exog_fe[:, 0].tolist(), ["FE_1"]),
+        (pd.Series(exog_fe[:, 0], name="x"), ["x"]),
+        (pd.DataFrame({"x": exog_fe[:, 0]}), ["x"]),
+    ]:
+        model = cls(y, exog, exog_vc[:, 0].tolist(), ident[:1])
+        assert_allclose(model.exog, exog_fe[:, :1])
+        assert_allclose(model.exog_vc.toarray(), exog_vc[:, :1])
+        assert model.fep_names == names
+        assert_allclose(
+            model.logposterior(params), ref.logposterior(params), rtol=1e-13
+        )
+
+
+@pytest.mark.parametrize("arg", ["exog", "exog_vc"])
+def test_init_exog_3d(arg):
+    y, exog_fe, exog_vc, ident = gen_simple_logit(5, 10, 2)
+    args = {"exog": exog_fe, "exog_vc": exog_vc}
+    args[arg] = np.stack([args[arg], args[arg]], axis=2)
+    with pytest.raises(ValueError, match=f"{arg} is required to have ndim 2"):
+        BinomialBayesMixedGLM(y, args["exog"], args["exog_vc"], ident)
+
+
 @pytest.mark.parametrize("convert", [list, pd.Series, np.asarray])
 def test_ident_array_like(convert):
     y, exog_fe, exog_vc, _ = gen_simple_logit(5, 10, 2)
