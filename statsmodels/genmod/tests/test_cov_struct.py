@@ -520,6 +520,23 @@ def test_equivalence_labels(return_cov):
         assert_allclose(value, expected, rtol=1e-6)
 
 
+def test_equivalence_initialize_rng_deprecated():
+    # rng is not used: the pairs are those of the initialization by GEE
+    endog, exog, groups = _cluster_data(99, [4, 3, 5] * 4)
+    labels = np.tile([0, 1, 1, 0], 12)[: len(endog)]
+    eq1 = cov_struct.Equivalence(labels=labels)
+    model = gee.GEE(endog, exog, groups, cov_struct=eq1)
+    eq2 = cov_struct.Equivalence(labels=labels)
+    with pytest.warns(FutureWarning, match="rng is not used"):
+        eq2.initialize(model, rng=0)
+    assert eq2.pairs.keys() == eq1.pairs.keys()
+    for g, pairs in eq1.pairs.items():
+        assert eq2.pairs[g].keys() == pairs.keys()
+        for key, (j1, j2) in pairs.items():
+            assert_allclose(eq2.pairs[g][key][0], j1, rtol=1e-15)
+            assert_allclose(eq2.pairs[g][key][1], j2, rtol=1e-15)
+
+
 def test_equivalence_single_label_is_exchangeable():
     # With a single label, the two classes are the variances and the
     # covariances of a cluster: the exchangeable structure up to the scale.
