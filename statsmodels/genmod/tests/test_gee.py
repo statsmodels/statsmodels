@@ -81,6 +81,25 @@ def check_wrapper(results):
     assert_(isinstance(results._results.centered_resid, np.ndarray))
 
 
+class _WideDesignSolverFails(cov_struct.Independence):
+    # A user-defined dependence structure whose solver fails for designs with
+    # more than two columns. CovStruct.covariance_matrix_solve returns None
+    # when its solver fails.
+    def covariance_matrix_solve(self, expval, index, stdev, rhs):
+        if rhs[0].ndim == 2 and rhs[0].shape[1] > 2:
+            return None
+        return super().covariance_matrix_solve(expval, index, stdev, rhs)
+
+
+def _solver_fails_data():
+    rng = np.random.default_rng(6432)
+    n = 200
+    exog = rng.normal(size=(n, 3))
+    group = np.repeat(np.arange(n // 4), 4)
+    endog = exog[:, 0] + rng.normal(size=n)
+    return endog, exog, group
+
+
 class TestGEE:
 
     def test_margins_gaussian(self):
@@ -249,6 +268,69 @@ class TestGEE:
 
         assert_allclose(marg.margeff, np.r_[11.0928], rtol=1e-6)
         assert_allclose(marg.margeff_se, np.r_[3.269015], rtol=1e-6)
+
+    @pytest.mark.parametrize(
+        "method, dummy, count",
+        [
+            ("dydx", False, False),
+            ("eyex", False, False),
+            ("dyex", False, False),
+            ("eydx", False, False),
+            ("dydx", True, False),
+            ("dydx", False, True),
+            ("eydx", True, True),
+        ],
+    )
+    def test_margins_poisson_closed_form(self, method, dummy, count):
+        # Average marginal effects of a Poisson GEE with log link, against
+        # their closed forms in the estimated parameters. Columns: constant,
+        # two continuous variables, a dummy and a count variable.
+        rng = np.random.default_rng(4158)
+        n = 200
+        exog = np.column_stack(
+            [
+                np.ones(n),
+                rng.uniform(0.5, 2, size=(n, 2)),
+                rng.integers(0, 2, size=n),
+                rng.integers(0, 5, size=n),
+            ]
+        )
+        endog = rng.poisson(np.exp(exog @ [-0.3, 0.4, -0.3, 0.5, 0.1]))
+        groups = np.repeat(np.arange(n // 4), 4)
+        model = gee.GEE(
+            endog,
+            exog,
+            groups,
+            family=families.Poisson(),
+            cov_struct=cov_struct.Exchangeable(),
+        )
+        result = model.fit()
+        b = result.params
+        mu = np.exp(exog @ b)
+
+        expected = {
+            "dydx": b * mu.mean(),
+            "eyex": b * exog.mean(0),
+            "dyex": b * (mu[:, None] * exog).mean(0),
+            "eydx": b.copy(),
+        }[method]
+        if dummy:
+            # difference of the means with the dummy at 1 and at 0, or of
+            # their logarithms
+            if method == "dydx":
+                mu0 = np.exp(exog @ b - b[3] * exog[:, 3])
+                expected[3] = (mu0 * (np.exp(b[3]) - 1)).mean()
+            else:
+                expected[3] = b[3]
+        if count:
+            # half the difference of the means at count + 1 and count - 1
+            if method == "dydx":
+                expected[4] = (mu * np.sinh(b[4])).mean()
+            else:
+                expected[4] = b[4]
+
+        marg = result.get_margeff(method=method, dummy=dummy, count=count)
+        assert_allclose(marg.margeff, expected[1:], rtol=1e-10)
 
     @pytest.mark.parametrize("dtype", [int, str])
     def test_multinomial_input_type(self, dtype):
@@ -437,6 +519,43 @@ class TestGEE:
             assert_almost_equal(rslt1.params.values, rslt2.params.values)
             assert_almost_equal(rslt1.bse.values, rslt2.bse.values)
 
+    def test_missing_formula_exposure(self):
+        # An exposure given as a column name loses the rows that from_formula
+        # drops for missing values, and is the logarithm of an offset.
+        rng = np.random.default_rng(5512)
+        n = 100
+        data = pd.DataFrame(
+            {
+                "x": rng.normal(size=n),
+                "g": np.repeat(np.arange(20), 5),
+                "expo": rng.uniform(1, 3, size=n),
+            }
+        )
+        data["y"] = rng.poisson(data["expo"] * np.exp(0.2 + 0.3 * data["x"]))
+        data["y"] = data["y"].astype(float)
+        data.loc[[3, 17, 50], "x"] = np.nan
+
+        fam = families.Poisson()
+        mod1 = gee.GEE.from_formula(
+            "y ~ x", "g", data, family=fam, exposure="expo", missing="drop"
+        )
+        rslt1 = mod1.fit()
+
+        data = data.dropna()
+        exog = np.column_stack((np.ones(len(data)), data["x"]))
+        mod2 = gee.GEE(
+            data["y"].to_numpy(),
+            exog,
+            data["g"].to_numpy(),
+            family=fam,
+            offset=np.log(data["expo"].to_numpy()),
+        )
+        rslt2 = mod2.fit()
+
+        assert_equal(mod1.nobs, 97)
+        assert_allclose(rslt1.params.to_numpy(), rslt2.params, rtol=1e-10)
+        assert_allclose(rslt1.bse.to_numpy(), rslt2.bse, rtol=1e-10)
+
     @pytest.mark.parametrize("k1", [False, True])
     @pytest.mark.parametrize("k2", [False, True])
     def test_invalid_args(self, k1, k2):
@@ -457,6 +576,75 @@ class TestGEE:
                 kwargs["time"] = np.zeros(18)
             with pytest.raises(ValueError):
                 gee.GEE(endog, exog, **kwargs)
+
+    @pytest.mark.parametrize("name", ["endog", "time", "offset", "exposure"])
+    def test_invalid_args_size(self, name):
+        # Each argument needs one value per observation. GLM already rejects
+        # a one-dimensional offset or exposure of the wrong length, GEE also
+        # rejects two columns of the right length.
+        n = 20
+        kwargs = {
+            "endog": np.ones(n),
+            "exog": np.ones((n, 1)),
+            "groups": np.repeat(np.arange(10), 2),
+        }
+        if name == "time":
+            kwargs["time"] = np.zeros(n - 2)
+        else:
+            kwargs[name] = np.ones((n, 2))
+        if name == "exposure":
+            kwargs["family"] = families.Poisson()
+        match = "Leading dimension of 'exog'" if name == "endog" else f"'{name}"
+        with pytest.raises(ValueError, match=match):
+            gee.GEE(**kwargs)
+
+    @pytest.mark.parametrize(
+        "kwargs, match",
+        [
+            ({"family": families.Poisson}, "`family` must be a genmod family"),
+            ({"cov_struct": cov_struct.Exchangeable}, "`cov_struct` must be a genmod"),
+            ({"constraint": (np.ones((1, 3)),)}, "`constraint` must be a 2-tuple"),
+            ({"constraint": (np.ones((1, 2)), np.zeros(1))}, "same number of columns"),
+            ({"constraint": (np.eye(3), np.zeros((3, 3)))}, "must be a vector"),
+            ({"constraint": (np.eye(3), np.zeros(2))}, "must equal the length"),
+        ],
+    )
+    def test_invalid_model_args(self, kwargs, match):
+        rng = np.random.default_rng(3291)
+        endog = rng.poisson(2, size=20).astype(float)
+        exog = np.column_stack((np.ones(20), rng.normal(size=(20, 2))))
+        groups = np.repeat(np.arange(5), 4)
+        with warnings.catch_warnings():
+            # a family class instead of an instance has a property as link,
+            # which the link check before the type check warns about
+            warnings.simplefilter("ignore", DomainWarning)
+            with pytest.raises(ValueError, match=match):
+                gee.GEE(endog, exog, groups, **kwargs)
+
+    def test_unsafe_link_warns(self):
+        # A link that does not respect the domain of the family warns. With
+        # independence working dependence, the estimates are those of GLM.
+        from statsmodels.genmod.generalized_linear_model import GLM
+
+        rng = np.random.default_rng(8721)
+        n = 100
+        exog = np.column_stack((np.ones(n), rng.uniform(1, 2, size=n)))
+        endog = rng.poisson(exog @ [2.0, 1.0]).astype(float)
+        groups = np.repeat(np.arange(25), 4)
+        family = families.Poisson(link=families.links.Identity())
+
+        msg = "The Identity link function does not respect the domain of the Poisson"
+        with pytest.warns(DomainWarning, match=msg) as record:
+            model = gee.GEE(endog, exog, groups, family=family)
+        # GEE warns at the line of the caller, GLM again inside GEE
+        assert any(Path(w.filename) == Path(__file__) for w in record)
+        # the GLM that gives the starting values warns again
+        with pytest.warns(DomainWarning, match=msg):
+            result = model.fit()
+        with pytest.warns(DomainWarning, match=msg):
+            result_glm = GLM(endog, exog, family=family).fit()
+        # GEE stops when the norm of the score is below ctol=1e-6
+        assert_allclose(result.params, result_glm.params, rtol=1e-5)
 
     def test_default_time(self):
         # Check that the time defaults work correctly.
@@ -790,6 +978,36 @@ class TestGEE:
         with pytest.warns(SpecificationWarning, match="Model and submodel have"):
             mod.compare_score_test(res_sub)  # smoketest
 
+    def test_compare_score_test_solver_fails(self):
+        # The submodel has two columns, so its fit succeeds; the score test
+        # solves for the three columns of the model, and that solver fails.
+        endog, exog, group = _solver_fails_data()
+        cs_sub = _WideDesignSolverFails()
+        res_sub = gee.GEE(endog, exog[:, :2], group, cov_struct=cs_sub).fit()
+        mod = gee.GEE(endog, exog, group, cov_struct=_WideDesignSolverFails())
+        msg = "Singular matrix encountered in GEE score test"
+        with pytest.warns(ConvergenceWarning, match=msg):
+            assert mod.compare_score_test(res_sub) is None
+
+    def test_constraint_solver_fails(self):
+        # The constrained model is fit with the two columns of the reduced
+        # design; expanding the estimates to the three columns of the full
+        # design solves again, and that solver fails.
+        endog, exog, group = _solver_fails_data()
+        constraint = (np.array([[0.0, 1.0, 1.0]]), np.zeros(1))
+        mod = gee.GEE(
+            endog,
+            exog,
+            group,
+            cov_struct=_WideDesignSolverFails(),
+            constraint=constraint,
+        )
+        with pytest.warns(ConvergenceWarning, match="Unable to estimate constrained"):
+            with pytest.warns(ConvergenceWarning, match="Singular matrix") as record:
+                assert mod.fit() is None
+        # fit stops at the first failure
+        assert sum("Singular matrix" in str(w.message) for w in record) == 1
+
     def test_constraint_covtype(self):
         # Test constraints with different cov types
         rs = np.random.RandomState(6432)
@@ -1007,6 +1225,40 @@ class TestGEE:
             atol=1e-5,
             rtol=1e-5,
         )
+
+    def test_nested_dep_data_names(self):
+        # dep_data given as a sequence of column names is the same as the
+        # formula that selects these columns
+        rng = np.random.default_rng(4234)
+        n = 1000
+        groups = np.repeat(np.arange(n // 100), 100)
+        groups1 = np.repeat(np.arange(n // 50), 50)
+        groups2 = np.repeat(np.arange(n // 10), 10)
+        y = rng.normal(size=n // 100)[groups] + 2 * rng.normal(size=n // 50)[groups1]
+        y += 3 * rng.normal(size=n // 10)[groups2] + 0.5 * rng.normal(size=n)
+        df = pd.DataFrame(
+            {"y": y, "TheGroups": groups, "groups1": groups1, "groups2": groups2}
+        )
+
+        smry = []
+        for dep_data in [
+            "0 + groups1 + groups2",
+            ["groups1", "groups2"],
+            np.array(["groups1", "groups2"]),
+        ]:
+            model = gee.GEE.from_formula(
+                "y ~ 1",
+                groups="TheGroups",
+                dep_data=dep_data,
+                cov_struct=cov_struct.Nested(),
+                data=df,
+            )
+            smry.append(model.fit().cov_struct.summary())
+
+        names = ["TheGroups", "groups1", "groups2", "Residual"]
+        for table in smry:
+            assert table.index.tolist() == names
+            assert_allclose(table.Variance, smry[0].Variance, rtol=1e-10)
 
     def test_ordinal(self):
 
@@ -1703,6 +1955,36 @@ class TestGEE:
         assert_allclose(result5.params, result6.params)
         assert_equal(result6.converged, True)
 
+    @pytest.mark.parametrize("use_offset", [False, True])
+    def test_mean_deriv_exog(self, use_offset):
+        # Element (i, j) is the derivative of the mean of observation i with
+        # respect to exog[i, j], compared with central differences of predict
+        rng = np.random.default_rng(1203)
+        n = 30
+        exog = np.column_stack((np.ones(n), rng.normal(size=(n, 2))))
+        offset = rng.uniform(-0.5, 0.5, size=n)
+        groups = np.repeat(np.arange(10), 3)
+        endog = rng.poisson(np.exp(exog @ [0.5, 0.3, -0.2] + offset))
+        model = gee.GEE(endog, exog, groups, family=families.Poisson())
+        params = np.array([0.4, 0.25, -0.3])
+        oe = offset if use_offset else None
+
+        deriv = model.mean_deriv_exog(exog, params, oe)
+
+        h = 1e-6
+        numderiv = np.empty((n, 3))
+        for j in range(3):
+            xp, xm = exog.copy(), exog.copy()
+            xp[:, j] += h
+            xm[:, j] -= h
+            off = offset if use_offset else 0.0
+            numderiv[:, j] = (
+                model.predict(params, xp, offset=off)
+                - model.predict(params, xm, offset=off)
+            ) / (2 * h)
+        # central differences of exp have a relative error of about 1e-10
+        assert_allclose(deriv, numderiv, rtol=1e-7)
+
     def test_sensitivity(self):
 
         va = cov_struct.Exchangeable()
@@ -2020,6 +2302,55 @@ class TestGEEMultinomialCovType(CheckConsistency):
         rslt2 = mod.fit()
 
         check_wrapper(rslt2)
+
+
+def _ddof_scale_data():
+    rng = np.random.default_rng(2290)
+    n = 120
+    exog = np.column_stack((np.ones(n), rng.normal(size=(n, 2))))
+    endog = exog @ [1.0, 0.5, 0.0] + rng.normal(size=n)
+    groups = np.repeat(np.arange(n // 4), 4)
+    return endog, exog, groups
+
+
+@pytest.mark.parametrize("method", ["fit", "fit_regularized"])
+@pytest.mark.parametrize("ddof_scale, ddof", [(None, 3), (0, 0), (2, 2)])
+def test_ddof_scale(method, ddof_scale, ddof):
+    # The scale is the sum of squared Pearson residuals divided by
+    # nobs - ddof_scale, where None is the rank of exog
+    endog, exog, groups = _ddof_scale_data()
+    model = gee.GEE(endog, exog, groups)
+    if method == "fit":
+        result = model.fit(ddof_scale=ddof_scale)
+    else:
+        result = model.fit_regularized(0.01, ddof_scale=ddof_scale)
+    resid = endog - exog @ result.params
+    assert_allclose(result.scale, resid @ resid / (len(endog) - ddof), rtol=1e-10)
+
+
+@pytest.mark.parametrize("method", ["fit", "fit_regularized"])
+def test_ddof_scale_negative(method):
+    endog, exog, groups = _ddof_scale_data()
+    model = gee.GEE(endog, exog, groups)
+    fit = getattr(model, method)
+    args = () if method == "fit" else (0.01,)
+    with pytest.raises(ValueError, match="ddof_scale must be a non-negative"):
+        fit(*args, ddof_scale=-1)
+
+
+def test_regularized_not_converged():
+    # Convergence is only checked after 20 iterations, so maxiter=5 stops
+    # early. The estimates are the last iterate with small values set to 0
+    # (ztol=0.1 sets the third coefficient, about 0.05, to 0).
+    endog, exog, groups = _ddof_scale_data()
+    model = gee.GEE(endog, exog, groups)
+    with pytest.warns(ConvergenceWarning, match="fit_regularized did not converge"):
+        result = model.fit_regularized(0.01, maxiter=5, ztol=0.1)
+    history = result.fit_history["params"]
+    assert_equal(len(history), 5)
+    last = history[-1].copy()
+    last[np.abs(last) < 0.1] = 0
+    assert_allclose(result.params, last, rtol=1e-10)
 
 
 def test_regularized_poisson():
