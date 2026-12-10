@@ -833,6 +833,14 @@ class GEE(GLM):
             An array-like object of booleans, integers, or index
             values that indicate the subset of the data to used when
             fitting the model.
+
+            .. versionchanged:: 0.16.0
+
+               The columns named by `groups`, `time`, `offset`,
+               `exposure` and `dep_data` are taken from the same rows.
+               Naming them raised an error when `subset` was given.
+               Arrays given for `groups`, `time`, `offset` or `exposure`
+               have one value per selected row, as before.
         time : array_like or str, optional
             The time values, used for dependence structures involving
             distances between observations.  If a string, this is the
@@ -885,6 +893,12 @@ class GEE(GLM):
         instantiation. E.g., a numpy structured or rec array, a
         dictionary, or a pandas DataFrame.
         """
+
+        if subset is not None:
+            # Take the columns named by groups, time, offset, exposure and
+            # dep_data from the same rows as the variables of the formula
+            data = data.loc[subset]
+            subset = None
 
         groups_name = "Groups"
         if isinstance(groups, str):
