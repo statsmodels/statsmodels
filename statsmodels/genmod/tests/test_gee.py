@@ -373,6 +373,65 @@ class TestGEE:
         assert_almost_equal(rslt1.params, rslt2.params)
         assert_almost_equal(rslt1.bse, rslt2.bse)
 
+    @pytest.mark.thread_unsafe(reason="changes the global formula engine")
+    @pytest.mark.parametrize("engine", ["patsy", "formulaic"])
+    @pytest.mark.parametrize(
+        "extra", ["weights", "weights_series", "dep_data_names", "dep_data_formula"]
+    )
+    def test_missing_formula_weights_dep_data(self, extra, engine, monkeypatch):
+        # from_formula drops the rows with a missing value in a variable of
+        # the formula; weights and dep_data lose the same rows
+        from statsmodels.formula import options as formula_options
+
+        pytest.importorskip(engine)
+        monkeypatch.setattr(formula_options, "formula_engine", engine)
+        rng = np.random.default_rng(5132)
+        n = 200
+        df = pd.DataFrame(
+            {
+                "y": rng.normal(size=n),
+                "x1": rng.normal(size=n),
+                "x2": rng.normal(size=n),
+                "g": np.repeat(np.arange(n // 4), 4),
+                "sub": np.repeat(np.arange(n // 2), 2),
+            }
+        )
+        df.loc[[3, 50], "x1"] = np.nan
+        df.loc[17, "y"] = np.nan
+        ix = df.dropna().index.to_numpy()
+        assert len(ix) == n - 3
+        weights = rng.uniform(0.5, 2, size=n)
+
+        # each model gets its own dependence structure
+        if extra.startswith("weights"):
+            kwargs = {"cov_struct": cov_struct.Exchangeable()}
+            kwargs_complete = {
+                "cov_struct": cov_struct.Exchangeable(),
+                "weights": weights[ix],
+            }
+            if extra == "weights":
+                kwargs["weights"] = weights
+            else:
+                kwargs["weights"] = pd.Series(weights, index=df.index)
+        else:
+            dep_data = ["sub"] if extra == "dep_data_names" else "0 + sub"
+            kwargs = {"cov_struct": cov_struct.Nested(), "dep_data": dep_data}
+            kwargs_complete = {"cov_struct": cov_struct.Nested(), "dep_data": dep_data}
+
+        formula = "y ~ x1 + x2"
+        result = gee.GEE.from_formula(formula, "g", df, **kwargs).fit()
+        df_complete = df.loc[ix]
+        model_complete = gee.GEE.from_formula(formula, "g", df_complete, **kwargs_complete)
+        result_complete = model_complete.fit()
+        assert_equal(result.model.nobs, n - 3)
+        assert_allclose(result.params, result_complete.params, rtol=1e-10)
+        assert_allclose(result.bse, result_complete.bse, rtol=1e-10)
+        assert_allclose(
+            result.model.cov_struct.dep_params,
+            result_complete.model.cov_struct.dep_params,
+            rtol=1e-10,
+        )
+
     def test_missing_formula(self):
         # Test missing data handling for formulas.
 
