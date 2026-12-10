@@ -37,6 +37,27 @@ class DetSStartResult(NamedTuple):
     method: int
 
 
+class _ResidMScale:
+    # The M-scale s of the residuals of a linear model with k parameters,
+    # sum(rho(resid / s)) / (nobs - k) = scale_bias. RLM uses a scale
+    # estimator that takes (model, resid) as it is, for the reported scale
+    # and in the weights, so that the IRLS solves the S-estimating equations.
+
+    def __init__(self, mscale):
+        self.mscale = mscale
+
+    def __repr__(self):
+        return repr(self.mscale)
+
+    def __call__(self, model, resid):
+        return rscale._scale_iter(
+            resid,
+            meef_scale=self.mscale.chi_func,
+            scale_bias=self.mscale.scale_bias,
+            ddof=model.exog.shape[1],
+        )
+
+
 class RLMDetS(Model):
     """
     S-estimator for linear model with deterministic starts.
@@ -72,6 +93,18 @@ class RLMDetS(Model):
     et al 2006) using starting sets similar to the deterministic estimation of
     multivariate location and scatter DetS and DetMM of Hubert et al (2012).
 
+    The S-estimate minimizes the M-scale of the residuals, the solution
+    ``s`` of ``sum(rho(resid / s)) / (nobs - k_params) = scale_bias``, where
+    ``rho`` is the norm tuned to the breakdown point. The weights of the
+    iterations use this scale, and the results report it as ``scale``.
+
+    .. versionchanged:: 0.16.0
+       The weights of the iterations use the M-scale. They used the M-scale
+       times ``sqrt(nobs / df_resid)``, so that the estimate did not
+       minimize the M-scale and was not an S-estimate. The M-scale divides
+       by ``nobs - k_params``, it divided by ``nobs``. The parameters and
+       the scale change.
+
     References
     ----------
     .. [1] Hubert, Mia, Peter J. Rousseeuw, and Tim Verdonck. 2012. “A
@@ -105,6 +138,7 @@ class RLMDetS(Model):
         scale_bias = tune[2]
         norm = norm._set_tuning_param(c, inplace=False)
         self.mscale = rscale.MScale(norm, scale_bias)
+        self._scale_est = _ResidMScale(self.mscale)
 
         self.norm = norm
         self.breakdown_point = breakdown_point
@@ -141,7 +175,7 @@ class RLMDetS(Model):
     def _fit_one(self, start_params, maxiter=100):
         mod = RLM(self.endog, self.exog, M=self.norm)
         res = mod.fit(start_params=start_params,
-                      scale_est=self.mscale,
+                      scale_est=self._scale_est,
                       maxiter=maxiter)
         return res
 
@@ -228,6 +262,13 @@ class RLMDetSMM(RLMDetS):
         If true, then the endog variable is combined with the exog variables
         to compute the mahalanobis distances for the starting sets of the
         S-estimator.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       The S-estimates of the first stage, and the M-scale of the second
+       stage if `scale_binding` is false, are those of :class:`RLMDetS`,
+       which changed. The parameters and the scale change.
     """
     def __init__(self, endog, exog, norm=None, efficiency=0.95,
                  breakdown_point=0.5, col_indices=None, include_endog=False):
@@ -313,7 +354,7 @@ class RLMDetSMM(RLMDetS):
             mod_sm = RLM(self.endog, self.exog, M=norm_m)
             res_sm = mod_sm.fit(
                 start_params=start_params,
-                scale_est=self.mscale
+                scale_est=self._scale_est
                 )
 
         if not scale_binding and res_sm.scale < res_mm.scale:

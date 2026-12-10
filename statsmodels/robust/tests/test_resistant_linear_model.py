@@ -1,14 +1,14 @@
 """
 Tests for RLMDetS and RLMDetSMM (statsmodels.robust.resistant_linear_model).
 
-Neither estimator has a closed-form solution or a reference implementation
-in another package, so correctness is checked two independent ways:
+Neither estimator has a closed-form solution, so correctness is checked
+three independent ways:
 
-* the M-scale defining equation ``mean(rho(resid / raw_scale)) ==
-  scale_bias`` must hold at the returned ``(params, scale)`` -- this is
-  the algebraic condition an S-estimator solution must satisfy by
-  definition, derived directly from ``RLMDetS.__init__`` and
-  ``RLM._estimate_scale``, independent of how ``fit`` gets there;
+* the M-scale defining equation ``sum(rho(resid / scale)) / (nobs -
+  k_params) == scale_bias`` must hold at the returned ``(params, scale)``,
+  and the S-estimating equations use the same scale;
+* on the stackloss data, both estimators match the S- and MM-estimates of
+  R robustbase ``lmrob``, which uses the same definition of the M-scale;
 * under gross contamination, both estimators must recover the true
   regression coefficients far better than OLS, which is the entire
   reason to use them.
@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
+from scipy import optimize
 
 import statsmodels.api as sm
 from statsmodels.robust import norms
@@ -33,21 +34,18 @@ cur_dir = Path(__file__).parent.resolve()
 def _moment_condition(mod, res, rtol=1e-4):
     """(params, scale) satisfy the S-estimator's M-scale equation.
 
-    Only valid where params and scale were determined jointly by a single
-    S-type fixed point using ``mod.norm``/``mod.mscale`` -- i.e. for
-    ``RLMDetS.fit``, not for ``RLMDetSMM.fit``'s second (M) stage, which
-    reweights with a different norm and, in the fixed-scale branch, does
-    not re-solve the scale equation at all.
+    Only valid where the scale was solved from the residuals with
+    ``mod.norm``/``mod.mscale`` -- i.e. for ``RLMDetS.fit`` and for the
+    M-scale fit of ``RLMDetSMM.fit``'s second (M) stage, not for its
+    fixed-scale fit, which does not re-solve the scale equation at all.
 
-    ``res.scale`` carries RLM's extra ``sqrt(nobs / df_resid)`` factor
-    (see ``RLM._estimate_scale``), so back it out before checking against
-    ``mscale.scale_bias``.
+    The M-scale divides the sum of rho by the residual degrees of freedom,
+    ``nobs - k_params``.
     """
     endog, exog = mod.endog, mod.exog
     resid = endog - exog @ res.params
     df_resid = exog.shape[0] - exog.shape[1]
-    raw_scale = res.scale * np.sqrt(df_resid / exog.shape[0])
-    lhs = np.mean(mod.norm.rho(resid / raw_scale))
+    lhs = np.sum(mod.norm.rho(resid / res.scale)) / df_resid
     assert_allclose(lhs, mod.mscale.scale_bias, rtol=rtol)
 
 
@@ -90,6 +88,25 @@ def _contaminated(n=200, k=3, frac=0.2, seed=12345):
     return endog, exog, beta
 
 
+# R 4.6.2, robustbase 0.99-7, with the biweight constants of statsmodels:
+#   c_s <- 1.547645; bb <- 0.1996 / (c_s^2 / 6)
+#   ctrl <- lmrob.control(nResample = 5000, tuning.chi = c_s, bb = bb,
+#       tuning.psi = 4.685065, k.max = 1000, refine.tol = 1e-13,
+#       rel.tol = 1e-13, maxit.scale = 1000, scale.tol = 1e-15,
+#       solve.tol = 1e-14, max.it = 1000)
+#   fit <- lmrob(stack.loss ~ ., data = stackloss, control = ctrl)
+#   fit$init.S$coefficients; fit$init.S$scale; coef(fit)
+LMROB_STACKLOSS_S_PARAMS = np.array(
+    [-36.925410644785735, 0.84957479086115173, 0.43047405615658324,
+     -0.073539017624212596]
+)
+LMROB_STACKLOSS_S_SCALE = 1.9123520385302704
+LMROB_STACKLOSS_MM_PARAMS = np.array(
+    [-41.524616505894166, 0.93884544462028019, 0.57955310927939163,
+     -0.11292186459247516]
+)
+
+
 class TestRLMDetS:
 
     def test_fit_moment_condition_and_start_results(self):
@@ -118,6 +135,42 @@ class TestRLMDetS:
         assert err_dets < 0.3 * err_ols
         _moment_condition(mod, res)
         _normal_equations(mod, res, mod.norm)
+
+    def test_s_estimating_equations(self):
+        # The S-estimate minimizes the M-scale s(params). At the minimum, the
+        # first order conditions sum(psi(resid / s) * x) = 0 hold with the
+        # same s. The biweight rho and psi are written out, and the scale is
+        # found by root finding.
+        endog, exog = _stackloss()
+        res = RLMDetS(endog, exog).fit(h=14)
+        c, scale_bias = 1.547645, 0.1996
+        nobs, k_params = exog.shape
+        resid = endog - exog @ res.params
+
+        def rho(u):
+            return c**2 / 6 * (1 - np.clip(1 - (u / c) ** 2, 0, None) ** 3)
+
+        def scale_equation(s):
+            return rho(resid / s).sum() / (nobs - k_params) - scale_bias
+
+        s = optimize.brentq(scale_equation, 0.1, 100, xtol=1e-14, rtol=1e-14)
+        # the M-scale iteration stops at a relative change of 1e-6
+        assert_allclose(res.scale, s, rtol=1e-5)
+        u = resid / s
+        psi = u * np.clip(1 - (u / c) ** 2, 0, None) ** 2
+        # zero, so atol, after dividing by the size of the terms of each sum
+        score = exog.T @ psi / (np.abs(exog.T) @ np.abs(psi))
+        assert_allclose(score, 0, atol=1e-5)
+
+    def test_stackloss_lmrob(self):
+        endog, exog = _stackloss()
+        mod = RLMDetS(endog, exog)
+        res = mod.fit(h=14)
+        assert_allclose(res.params, LMROB_STACKLOSS_S_PARAMS, rtol=1e-5)
+        assert_allclose(res.scale, LMROB_STACKLOSS_S_SCALE, rtol=1e-5)
+        _moment_condition(mod, res)
+        # the summary names the norm of the M-scale
+        assert "Scale Est.:        TukeyBiweight(c=1.547645)" in str(res.summary())
 
     def test_start_params_extra(self):
         endog, exog = _stackloss()
@@ -205,6 +258,33 @@ class TestRLMDetSMM:
         err_ols = np.linalg.norm(ols.params - beta)
         assert err_detsmm < 0.3
         assert err_detsmm < 0.3 * err_ols
+        _normal_equations(mod, res, mod.norm_mean)
+
+    @pytest.mark.parametrize("scale_binding", [True, False])
+    def test_stackloss_lmrob(self, scale_binding):
+        endog, exog = _stackloss()
+        mod = RLMDetSMM(endog, exog)
+        res = mod.fit(h=14, scale_binding=scale_binding)
+        # The M-scale of the second stage is not smaller than the S-scale, so
+        # both return the MM-estimate with the scale of the S-estimate.
+        assert_allclose(res.params, LMROB_STACKLOSS_MM_PARAMS, rtol=1e-5)
+        assert_allclose(res.scale, LMROB_STACKLOSS_S_SCALE, rtol=1e-5)
+        _normal_equations(mod, res, mod.norm_mean)
+        # the second stage alone, from the S-estimate of lmrob
+        start = (LMROB_STACKLOSS_S_PARAMS, LMROB_STACKLOSS_S_SCALE)
+        res_mm = mod.fit(start=start, scale_binding=True)
+        assert_allclose(res_mm.params, LMROB_STACKLOSS_MM_PARAMS, rtol=1e-6)
+
+    def test_ols_start_mscale_second_stage(self):
+        # From an OLS start on contaminated data, the M-scale of the second
+        # stage is far below the OLS scale, so that fit is returned. Its scale
+        # is the M-scale of its residuals.
+        endog, exog, _ = _contaminated()
+        ols = sm.OLS(endog, exog).fit()
+        mod = RLMDetSMM(endog, exog)
+        res = mod.fit(start=(ols.params, np.sqrt(ols.scale)))
+        assert res.scale < np.sqrt(ols.scale) / 5
+        _moment_condition(mod, res)
         _normal_equations(mod, res, mod.norm_mean)
 
     def test_efficiency_close_to_ols_on_clean_data(self):
