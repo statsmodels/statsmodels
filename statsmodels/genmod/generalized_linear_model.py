@@ -635,25 +635,26 @@ class GLM(base.LikelihoodModel):
 
     def hessian_factor(self, params, scale=None, observed=True):
         """
-        Weights for calculating Hessian
+        Weights of the negative Hessian of the log-likelihood
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             parameter at which Hessian is evaluated
         scale : float, optional
             If scale is None, then the default scale will be calculated.
             Default scale is defined by `self.scaletype` and set in fit.
             If scale is not None, then it is used as a fixed scale.
         observed : bool, optional
-            If True, then the observed Hessian is returned. If false then the
-            expected information matrix is returned.
+            If True, then the weights of the observed information matrix, the
+            negative Hessian, are returned. If false then the weights of the
+            expected information matrix are returned.
 
         Returns
         -------
         hessian_factor : ndarray, 1d
             A 1d weight vector used in the calculation of the Hessian.
-            The hessian is obtained by `(exog.T * hessian_factor).dot(exog)`
+            The hessian is obtained by `-(exog.T * hessian_factor).dot(exog)`
         """
 
         # calculating eim_factor
