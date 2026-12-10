@@ -61,7 +61,7 @@ from statsmodels.genmod import families
 from statsmodels.iolib import summary2
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, dict_like, string_like
 
 # Gauss-Legendre weights
 glw = [
@@ -210,6 +210,30 @@ def _check_which(which, linear):
             raise ValueError("linear and which cannot both be set")
         which = "linear" if linear else "mean"
     return which
+
+
+def _scale_exog(exog):
+    """
+    Scale the fixed effects design matrix for ``scale_fe=True``.
+
+    The non-constant columns are scaled to unit variance.  They are also
+    centered if `exog` has a nonzero constant column, which absorbs the
+    shift.  Returns the scaled design matrix and the matrix ``tmat`` that
+    maps its coefficients to those of `exog`, so that
+    ``exog @ (tmat @ b) == exog_scaled @ b``.
+    """
+    mn = exog.mean(0)
+    sc = exog.std(0)
+    ixs = np.flatnonzero(sc > 1e-8)
+    icon = np.flatnonzero((sc <= 1e-8) & (mn != 0))
+    shift = np.zeros(exog.shape[1])
+    scale = np.ones(exog.shape[1])
+    scale[ixs] = sc[ixs]
+    tmat = np.diag(1 / scale)
+    if len(icon) > 0:
+        shift[ixs] = mn[ixs]
+        tmat[icon[0]] -= shift / scale / mn[icon[0]]
+    return (exog - shift) / scale, tmat
 
 
 class _BayesMixedGLM(base.Model):
@@ -568,10 +592,23 @@ class _BayesMixedGLM(base.Model):
         minim_opts : dict, optional
             Options passed to scipy.minimize.
         scale_fe : bool, optional
-            If True, the columns of the fixed effects design matrix
-            are centered and scaled to unit variance before fitting
-            the model.  The results are back-transformed so that the
-            results are presented on the original scale.
+            If True, the non-constant columns of the fixed effects design
+            matrix are scaled to unit variance, and centered if the design
+            matrix has a constant column, before fitting the model.  The
+            prior of the fixed effects parameters applies to the
+            coefficients of the scaled columns.  The posterior mode and
+            covariance are transformed back to the coefficients of the
+            original design matrix.
+
+            .. versionchanged:: 0.16.0
+
+               The intercept and the covariance of the fixed effects
+               parameters are transformed back to the original design
+               matrix, and the columns are centered only if there is a
+               constant column.  Before, the intercept was that of the
+               centered covariates, the covariance was that of the scaled
+               coefficients, and centering without a constant column
+               changed the model.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             If `rng` is None, a new ``Generator`` is created using fresh
             entropy from the operating system. If `rng` is an int or array
@@ -587,14 +624,11 @@ class _BayesMixedGLM(base.Model):
             negative log posterior at the mode).
         """
 
+        minim_opts = dict_like(minim_opts, "minim_opts", optional=True, strict=False)
+        scale_fe = bool_like(scale_fe, "scale_fe")
         if scale_fe:
-            mn = self.exog.mean(0)
-            sc = self.exog.std(0)
             exog_save = self.exog
-            self.exog = self.exog.copy()
-            ixs = np.flatnonzero(sc > 1e-8)
-            self.exog[:, ixs] -= mn[ixs]
-            self.exog[:, ixs] /= sc[ixs]
+            self.exog, tmat = _scale_exog(exog_save)
 
         def fun(params):
             return -self.logposterior(params)
@@ -621,8 +655,10 @@ class _BayesMixedGLM(base.Model):
 
         if scale_fe:
             self.exog = exog_save
-            params[ixs] /= sc[ixs]
-            cov[ixs, :][:, ixs] /= np.outer(sc[ixs], sc[ixs])
+            k = self.k_fep
+            params[:k] = tmat @ params[:k]
+            cov[:k] = tmat @ cov[:k]
+            cov[:, :k] = cov[:, :k] @ tmat.T
 
         return BayesMixedGLMResults(self, params, cov, optim_retvals=r)
 
@@ -883,10 +919,21 @@ class _VariationalBayesMixedGLM:
         minim_opts : dict, optional
             Options passed to scipy.minimize
         scale_fe : bool, optional
-            If true, the columns of the fixed effects design matrix
-            are centered and scaled to unit variance before fitting
-            the model.  The results are back-transformed so that the
-            results are presented on the original scale.
+            If True, the non-constant columns of the fixed effects design
+            matrix are scaled to unit variance, and centered if the design
+            matrix has a constant column, before fitting the model.  The
+            prior of the fixed effects parameters applies to the
+            coefficients of the scaled columns.  The posterior means and
+            variances are transformed back to the coefficients of the
+            original design matrix.
+
+            .. versionchanged:: 0.16.0
+
+               The mean and the variance of the intercept are transformed
+               back to the original design matrix, and the columns are
+               centered only if there is a constant column.  Before, the
+               intercept was that of the centered covariates, and
+               centering without a constant column changed the model.
         verbose : bool, optional
             If True, print the gradient norm to the screen each time
             it is calculated.
@@ -922,16 +969,15 @@ class _VariationalBayesMixedGLM:
         https://arxiv.org/pdf/1601.00670.pdf
         """
 
-        self.verbose = verbose
+        mean = array_like(mean, "mean", ndim=1, optional=True)
+        sd = array_like(sd, "sd", ndim=1, optional=True)
+        minim_opts = dict_like(minim_opts, "minim_opts", optional=True, strict=False)
+        scale_fe = bool_like(scale_fe, "scale_fe")
+        self.verbose = bool_like(verbose, "verbose")
 
         if scale_fe:
-            mn = self.exog.mean(0)
-            sc = self.exog.std(0)
             exog_save = self.exog
-            self.exog = self.exog.copy()
-            ixs = np.flatnonzero(sc > 1e-8)
-            self.exog[:, ixs] -= mn[ixs]
-            self.exog[:, ixs] /= sc[ixs]
+            self.exog, tmat = _scale_exog(exog_save)
 
         n = self.k_fep + self.k_vcp + self.k_vc
         ml = self.k_fep + self.k_vcp + self.k_vc
@@ -987,8 +1033,9 @@ class _VariationalBayesMixedGLM:
 
         if scale_fe:
             self.exog = exog_save
-            params[ixs] /= sc[ixs]
-            va[ixs] /= sc[ixs] ** 2
+            k = self.k_fep
+            params[:k] = tmat @ params[:k]
+            va[:k] = tmat**2 @ va[:k]
 
         return BayesMixedGLMResults(self, params, va, mm)
 

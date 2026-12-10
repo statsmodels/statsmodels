@@ -1085,6 +1085,116 @@ def test_scale_map():
     assert_allclose(rslts[0].params, rslts[1].params, rtol=1e-4)
 
 
+def _unscaled_poisson(constant):
+    # Poisson data with two covariates whose means and standard deviations
+    # are far from 0 and 1, with or without a constant column
+    rng = np.random.default_rng(2611)
+    exog_vc = np.kron(np.eye(10), np.ones((10, 1)))
+    x = rng.normal([5.0, -3.0], [3.0, 2.0], size=(100, 2))
+    lp = 0.1 * x[:, 0] - 0.05 * x[:, 1] + exog_vc @ (0.5 * rng.normal(size=10))
+    exog = x
+    if constant:
+        exog = np.column_stack([np.ones(100), x])
+        lp -= 1
+    y = rng.poisson(np.exp(lp))
+    ident = np.zeros(10, dtype=int)
+
+    # The design matrix that scale_fe fits, and the matrix that maps its
+    # coefficients to those of exog: x @ b = xs @ bs with b = tmat @ bs
+    mn = x.mean(0)
+    sc = x.std(0)
+    if constant:
+        # the intercept absorbs the centering
+        xs = np.column_stack([np.ones(100), (x - mn) / sc])
+        tmat = np.eye(3)
+        tmat[0, 1:] = -mn / sc
+        tmat[1:, 1:] = np.diag(1 / sc)
+    else:
+        xs = x / sc
+        tmat = np.diag(1 / sc)
+    return y, exog, exog_vc, ident, xs, tmat
+
+
+@pytest.mark.parametrize("constant", [True, False], ids=["constant", "no-constant"])
+@pytest.mark.parametrize("method", ["fit_map", "fit_vb"])
+def test_scale_fe_back_transform(method, constant):
+    y, exog, exog_vc, ident, xs, tmat = _unscaled_poisson(constant)
+    k = exog.shape[1]
+    model = PoissonBayesMixedGLM(y, exog, exog_vc, ident, vcp_p=0.5)
+    rslt = getattr(model, method)(scale_fe=True, rng=np.random.default_rng(10))
+    # model.exog is restored
+    assert_equal(model.exog, exog)
+
+    # The same fit with the scaled design matrix, transformed by hand
+    ref_model = PoissonBayesMixedGLM(y, xs, exog_vc, ident, vcp_p=0.5)
+    ref = getattr(ref_model, method)(rng=np.random.default_rng(10))
+    # Both fits find the same interior optimum
+    assert_allclose(rslt.params[:k], tmat @ ref.params[:k], rtol=1e-6, atol=1e-8)
+    assert_allclose(rslt.params[k:], ref.params[k:], rtol=1e-6, atol=1e-8)
+    # The same linear predictor
+    assert_allclose(
+        rslt.predict(which="linear"), ref.predict(which="linear"), rtol=1e-6
+    )
+
+    if method == "fit_map":
+        # cov of (tmat @ b_fe, b_other)
+        trans = np.eye(len(rslt.params))
+        trans[:k, :k] = tmat
+        expected = trans @ ref.cov_params() @ trans.T
+        atol = 1e-8 * np.abs(expected).max()
+        assert_allclose(rslt.cov_params(), expected, rtol=1e-5, atol=atol)
+    else:
+        # independent normal parameters under the variational approximation
+        va = ref.cov_params()
+        assert_allclose(rslt.cov_params()[:k], tmat**2 @ va[:k], rtol=1e-5)
+        assert_allclose(rslt.cov_params()[k:], va[k:], rtol=1e-5)
+
+
+@pytest.mark.parametrize("method", ["fit_map", "fit_vb"])
+def test_scale_fe_integer_exog(method):
+    # Integer covariates, e.g. counts or ages in years
+    y, exog, exog_vc, ident, _, _ = _unscaled_poisson(True)
+    exog_int = np.round(exog).astype(np.int64)
+    model_int = PoissonBayesMixedGLM(y, exog_int, exog_vc, ident, vcp_p=0.5)
+    rslt_int = getattr(model_int, method)(scale_fe=True, rng=np.random.default_rng(3))
+    exog_float = exog_int.astype(float)
+    model = PoissonBayesMixedGLM(y, exog_float, exog_vc, ident, vcp_p=0.5)
+    rslt = getattr(model, method)(scale_fe=True, rng=np.random.default_rng(3))
+    assert_allclose(rslt_int.params, rslt.params, rtol=1e-8)
+    assert_allclose(rslt_int.cov_params(), rslt.cov_params(), rtol=1e-8)
+
+
+@pytest.mark.parametrize("convert", [list, pd.Series, lambda x: x[:, None]])
+def test_fit_vb_start_array_like(convert):
+    y, exog_fe, exog_vc, ident = gen_simple_poisson(10, 10, 1)
+    model = PoissonBayesMixedGLM(y, exog_fe, exog_vc, ident, vcp_p=0.5)
+    mean = np.linspace(-0.2, 0.2, 13)
+    sd = np.linspace(0.5, 0.9, 13)
+    ref = model.fit_vb(mean=mean, sd=sd)
+    rslt = model.fit_vb(mean=convert(mean), sd=convert(sd))
+    assert_allclose(rslt.params, ref.params, rtol=1e-12)
+    assert_allclose(rslt.cov_params(), ref.cov_params(), rtol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["fit_map", "fit_vb"])
+def test_fit_minim_opts(method):
+    y, exog_fe, exog_vc, ident = gen_simple_poisson(10, 10, 1)
+    model = PoissonBayesMixedGLM(y, exog_fe, exog_vc, ident, vcp_p=0.5)
+    with pytest.raises(TypeError, match="minim_opts must be a dict"):
+        getattr(model, method)(minim_opts=[("maxiter", 2)])
+
+
+@pytest.mark.parametrize(
+    "method, arg",
+    [("fit_map", "scale_fe"), ("fit_vb", "scale_fe"), ("fit_vb", "verbose")],
+)
+def test_fit_bool_args(method, arg):
+    y, exog_fe, exog_vc, ident = gen_simple_poisson(10, 10, 1)
+    model = PoissonBayesMixedGLM(y, exog_fe, exog_vc, ident, vcp_p=0.5)
+    with pytest.raises(TypeError, match=f"{arg} must be a bool"):
+        getattr(model, method)(**{arg: np.array([True, False])})
+
+
 def test_doc_examples():
 
     rs = np.random.RandomState(8767)
