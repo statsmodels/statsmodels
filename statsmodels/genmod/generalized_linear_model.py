@@ -505,9 +505,6 @@ class GLM(base.LikelihoodModel):
             self.freq_weights = np.ones(endog.shape[0])
             # TODO: check do we want to keep None as sentinel for freq_weights
 
-        if np.shape(self.freq_weights) == () and self.freq_weights > 1:
-            self.freq_weights = self.freq_weights * np.ones(endog.shape[0])
-
         if var_weights is not None:
             if var_weights.shape[0] != endog.shape[0]:
                 raise ValueError("var weights not the same length as endog")
@@ -672,8 +669,6 @@ class GLM(base.LikelihoodModel):
         # calculating oim_factor, eim_factor is with scale=1
 
         score_factor = self.score_factor(params, scale=1.0)
-        if eim_factor.ndim > 1 or score_factor.ndim > 1:
-            raise RuntimeError("something wrong")
 
         tmp = self.family.variance(mu) * self.family.link.deriv2(mu)
         tmp += self.family.variance.deriv(mu) * self.family.link.deriv(mu)
@@ -682,9 +677,6 @@ class GLM(base.LikelihoodModel):
         # correct for duplicatee iweights in oim_factor and score_factor
         tmp /= self.iweights * self.n_trials
         oim_factor = eim_factor * (1 + tmp)
-
-        if tmp.ndim > 1:
-            raise RuntimeError("something wrong")
 
         if not scale == 1:
             oim_factor /= scale
@@ -3262,6 +3254,7 @@ class GLMResults(base.LikelihoodModelResults):
             ("Date:", None),
             ("Time:", None),
             ("No. Iterations:", ["{:d}".format(self.fit_history["iteration"])]),
+            ("Covariance Type:", [self.cov_type]),
         ]
 
         def _prsquared():
@@ -3286,9 +3279,6 @@ class GLMResults(base.LikelihoodModelResults):
             ("Pearson chi2:", [f"{pearson_chi2:#6.3g}"]),
             ("Pseudo R-squ. (CS):", [f"{prsquared:#6.4g}"]),
         ]
-
-        if hasattr(self, "cov_type"):
-            top_left.append(("Covariance Type:", [self.cov_type]))
 
         if title is None:
             title = "Generalized Linear Model Regression Results"
