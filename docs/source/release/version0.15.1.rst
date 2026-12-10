@@ -586,7 +586,7 @@ Statistics and tests
   ``scipy.stats.studentized_range``, so probabilities and quantiles are
   available over their full range. The ``ValueError`` for degrees of
   freedom ``1 <= v < 2`` combined with a probability above 0.1 is
-  unchanged. :issue:`8185`
+  unchanged. :issue:`8185`, :pr:`10668`
 - ``statsmodels.stats.power`` validates that a root returned by a solver
   attains the requested power. Failed solutions now return ``NaN`` with a
   ``ConvergenceWarning`` instead of returning a misleading finite result or
