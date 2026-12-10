@@ -1574,6 +1574,11 @@ class PHReg(model.LikelihoodModel):
         failures over the weighted sum of the hazard multipliers of the
         risk set. This is the estimator of ``survfit.coxph`` in R's
         survival package.
+
+        .. versionchanged:: 0.16.0
+
+           The cumulative hazard includes the jump at each failure time and
+           uses the Efron increments for ``ties="efron"``.
         """
 
         efron = self.ties == "efron"
@@ -1642,6 +1647,13 @@ class PHReg(model.LikelihoodModel):
         dict
             A dict mapping stratum names to the estimated baseline
             cumulative hazard function.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The cumulative hazard includes the jump at each failure time and
+           uses the Efron increments for ``ties="efron"``.
         """
 
         from scipy.interpolate import interp1d
