@@ -16,6 +16,25 @@ from statsmodels.iolib import summary2
 from .multivariate_ols import _summary_table, multivariate_stats
 
 
+def _check_collinear(data, tolerance, name):
+    """
+    Raise if the demeaned columns of data are collinear
+
+    The columns are standardized first, so that the check does not depend on
+    the units of the variables.
+    """
+    demeaned = data - data.mean(0)
+    scale = np.sqrt(np.mean(demeaned**2, axis=0))
+    # a column is constant when its variation is at the level of the rounding
+    # errors of demeaning it
+    eps = np.finfo(np.float64).eps
+    if np.any(scale <= data.shape[0] * eps * np.max(np.abs(data), axis=0)):
+        raise ValueError(f"{name} is collinear.")
+    s = svd(demeaned / scale, compute_uv=False)
+    if s[-1] <= tolerance * s[0]:
+        raise ValueError(f"{name} is collinear.")
+
+
 class CanCorr(Model):
     """
     Canonical correlation analysis using singular value decomposition
@@ -39,9 +58,17 @@ class CanCorr(Model):
     exog : array_like
         The exogenous (right-hand-side) variables.
     tolerance : float, optional
-        Singular values of the demeaned endog and exog that are not larger
-        than tolerance are treated as 0. A ValueError is raised if there are
-        any, since the variables are then collinear.
+        Relative tolerance of the collinearity check. A ValueError is raised
+        if, after the columns of endog or of exog are demeaned and
+        standardized, the smallest singular value is not larger than
+        tolerance times the largest, or if a column is constant up to
+        rounding errors.
+
+        .. versionchanged:: 0.16.0
+           The check is relative and does not depend on the scale of the
+           data. Before, singular values of the demeaned data were compared
+           with tolerance, so that collinear data with large values could
+           pass, with wrong results, and data with small values could fail.
     missing : {"none", "drop", "raise"}, optional
         Available options are 'none', 'drop', and 'raise'. If 'none', no nan
         checking is done. If 'drop', any observations with nans are dropped.
@@ -146,18 +173,20 @@ class CanCorr(Model):
         """
         Fit the model
 
-        A ValueError is raised if there are singular values smaller than the
-        tolerance. The treatment of singular arrays might change in future.
+        A ValueError is raised if endog or exog is collinear. The treatment
+        of singular arrays might change in future.
 
         Parameters
         ----------
         tolerance : float, optional
-            Eigenvalue tolerance, values smaller than which are considered 0.
+            Relative tolerance of the collinearity check.
         """
         nobs, k_yvar = self.endog.shape
         nobs, k_xvar = self.exog.shape
         k = np.min([k_yvar, k_xvar])
 
+        _check_collinear(np.asarray(self.exog), tolerance, "exog")
+        _check_collinear(np.asarray(self.endog), tolerance, "endog")
         x = np.array(self.exog)
         x = x - x.mean(0)
         y = np.array(self.endog)
@@ -165,18 +194,10 @@ class CanCorr(Model):
 
         ux, sx, vx = svd(x, 0)
         # vx_ds = vx.T divided by sx
-        vx_ds = vx.T
-        mask = sx > tolerance
-        if mask.sum() < len(mask):
-            raise ValueError("exog is collinear.")
-        vx_ds[:, mask] /= sx[mask]
+        vx_ds = vx.T / sx
         uy, sy, vy = svd(y, 0)
         # vy_ds = vy.T divided by sy
-        vy_ds = vy.T
-        mask = sy > tolerance
-        if mask.sum() < len(mask):
-            raise ValueError("endog is collinear.")
-        vy_ds[:, mask] /= sy[mask]
+        vy_ds = vy.T / sy
         u, s, v = svd(ux.T.dot(uy), 0)
 
         # Correct any roundoff
