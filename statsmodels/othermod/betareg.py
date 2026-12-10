@@ -277,16 +277,36 @@ class BetaModel(GenericLikelihoodModel):
 
         If exog is given without exog_precision and the model was created
         without exog_precision, then the precision is a constant and a
-        column of ones is used for the rows of exog. An exog_precision given
-        when the model was created is not treated as constant, even if it
-        is a constant column.
+        column of ones is used for the rows of exog. If the model was
+        created with exog_precision, even a constant column, then it is used
+        with a FutureWarning if it has as many rows as exog, otherwise a
+        ValueError is raised.
         """
         if exog_precision is not None:
             return exog_precision
-        if exog is not None and self._default_exog_precision:
+        exog_prec = self.exog_precision
+        if exog is None:
+            return exog_prec
+        if self._default_exog_precision:
             # one row for each row of exog, none for a single 1-dim row
             return np.ones(np.shape(exog)[:-1] + (1,))
-        return self.exog_precision
+        # a single 1-dim row of exog is one row
+        nrows = np.atleast_2d(exog).shape[0]
+        if nrows != exog_prec.shape[0]:
+            raise ValueError(
+                "exog_precision is required if exog is given and the model was "
+                "created with exog_precision. The model's exog_precision has "
+                f"{exog_prec.shape[0]} rows and exog has {nrows}."
+            )
+        warnings.warn(
+            "exog is given without exog_precision, so the rows of the model's "
+            "exog_precision are used for the rows of exog. Pass exog_precision "
+            "for new data. After statsmodels 0.18 is released, this will raise "
+            "a ValueError.",
+            FutureWarning,
+            stacklevel=3,
+        )
+        return exog_prec
 
     def predict(self, params, exog=None, exog_precision=None, which="mean"):
         """
@@ -330,8 +350,21 @@ class BetaModel(GenericLikelihoodModel):
            constant, uses that constant for the rows of `exog`. Before, the
            rows of the model's default `exog_precision` were used, which
            raised unless `exog` had as many rows. An `exog_precision` given
-           when the model was created is used as before, even if it is a
-           constant column.
+           when the model was created is not treated as a constant, even if
+           it is a constant column.
+
+        .. versionchanged:: 0.16.0
+
+           If `exog` is given without `exog_precision` and the model was
+           created with `exog_precision`, then the precision, the variance
+           and the distribution need `exog_precision`. If `exog` has as
+           many rows as the model's `exog_precision`, then the model's
+           `exog_precision` is used, as before, with a FutureWarning. After
+           statsmodels 0.18 is released, this will raise a ValueError. If
+           the number of rows differs, then a ValueError is raised. Before,
+           the precision had the rows of the model's `exog_precision`, not
+           those of `exog`, and for a single row of `exog` the variance and
+           the distribution parameters were repeated for those rows.
         """
         # deprecated old names and misspelling
         if which in ("linpred", "linpred_precision", "linear_precision"):
@@ -938,7 +971,15 @@ class BetaModel(GenericLikelihoodModel):
         exog : array_like, optional
             Array of predictor variables for mean.
         exog_precision : array_like, optional
-            Array of predictor variables for precision.
+            Array of predictor variables for precision. Required if `exog`
+            is given and the model was created with `exog_precision`.
+
+            .. versionchanged:: 0.16.0
+
+               Without `exog_precision`, a new `exog` with as many rows as
+               the model's `exog_precision` uses it with a FutureWarning,
+               and an `exog` with another number of rows raises a
+               ValueError. See ``predict``.
 
         Returns
         -------
@@ -963,7 +1004,15 @@ class BetaModel(GenericLikelihoodModel):
         exog : array_like, optional
             Array of predictor variables for mean.
         exog_precision : array_like, optional
-            Array of predictor variables for precision.
+            Array of predictor variables for precision. Required if `exog`
+            is given and the model was created with `exog_precision`.
+
+            .. versionchanged:: 0.16.0
+
+               Without `exog_precision`, a new `exog` with as many rows as
+               the model's `exog_precision` uses it with a FutureWarning,
+               and an `exog` with another number of rows raises a
+               ValueError. See ``predict``.
 
         Returns
         -------
@@ -1042,7 +1091,15 @@ class BetaResults(GenericLikelihoodModelResults, _LLRMixin):
         exog : array_like, optional
             Array of predictor variables for mean.
         exog_precision : array_like, optional
-            Array of predictor variables for precision.
+            Array of predictor variables for precision. Required if `exog`
+            is given and the model was created with `exog_precision`.
+
+            .. versionchanged:: 0.16.0
+
+               Without `exog_precision`, a new `exog` with as many rows as
+               the model's `exog_precision` uses it with a FutureWarning,
+               and an `exog` with another number of rows raises a
+               ValueError. See ``predict``.
         transform : bool, optional
             If transform is True and formulas have been used, then predictor
             ``exog`` is passed through the formula processing. Default is True.
@@ -1071,7 +1128,15 @@ class BetaResults(GenericLikelihoodModelResults, _LLRMixin):
         exog : array_like, optional
             Array of predictor variables for mean.
         exog_precision : array_like, optional
-            Array of predictor variables for precision.
+            Array of predictor variables for precision. Required if `exog`
+            is given and the model was created with `exog_precision`.
+
+            .. versionchanged:: 0.16.0
+
+               Without `exog_precision`, a new `exog` with as many rows as
+               the model's `exog_precision` uses it with a FutureWarning,
+               and an `exog` with another number of rows raises a
+               ValueError. See ``predict``.
         transform : bool, optional
             If transform is True and formulas have been used, then predictor
             ``exog`` is passed through the formula processing. Default is True.
