@@ -838,3 +838,65 @@ def test_resid_distance_and_hat_matrix_diag():
                     atol=1e-8)
     assert np.all(res._hat_matrix_diag > -1e-10)
     assert np.all(res._hat_matrix_diag < 1 + 1e-10)
+
+
+MV_TEST_STATS = [
+    "Wilks' lambda",
+    "Pillai's trace",
+    "Hotelling-Lawley trace",
+    "Roy's greatest root",
+]
+
+
+def check_mv_test_summary(res, shown_df):
+    # Compare the rows of the summary of mv_test with the tables of the tests.
+    # shown_df gives (Num DF, Den DF) as shown, by hypothesis and statistic,
+    # None if not an integer. The other values are shown with 4 decimals
+    shown = {}
+    key = None
+    for line in res.summary().as_text().splitlines():
+        line = line.strip()
+        if line.split(" ")[0] in res.results:
+            key = line.split(" ")[0]
+        for label in MV_TEST_STATS:
+            if line.startswith(label):
+                shown[key, label] = line[len(label) :].split()
+    for key, key_df in shown_df.items():
+        for label, row in res[key]["stat"].iterrows():
+            dfs = dict(zip(["Num DF", "Den DF"], key_df[label], strict=True))
+            expected = [dfs.get(col) or f"{val:.4f}" for col, val in row.items()]
+            assert shown[key, label] == expected
+
+
+def test_mv_test_summary_integer_df():
+    formula = "Histamine0 + Histamine1 + Histamine3 + Histamine5 ~ Drug * Depleted"
+    res = _MultivariateOLS.from_formula(formula, data).fit().mv_test()
+    shown_df = dict.fromkeys(MV_TEST_STATS, ("4", "6"))
+    shown_df_drug = {
+        "Wilks' lambda": ("8", "12"),
+        "Pillai's trace": ("8", "14"),
+        "Hotelling-Lawley trace": ("8", None),
+        "Roy's greatest root": ("4", "7"),
+    }
+    check_mv_test_summary(
+        res,
+        {
+            "Intercept": shown_df,
+            "Drug": shown_df_drug,
+            "Depleted": shown_df,
+            "Drug:Depleted": shown_df_drug,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "exog, den_df",
+    # The Den DF of the Hotelling-Lawley trace of the intercept is an integer
+    # that is computed as 591.99999999999... and 594.00000000000...
+    [("read + write + science + prog", "592"), ("read + prog", "594")],
+)
+def test_mv_test_summary_integer_df_rounding(exog, den_df):
+    formula = "locus_of_control + self_concept + motivation ~ " + exog
+    res = _MultivariateOLS.from_formula(formula, data_mvreg).fit().mv_test()
+    shown_df = dict.fromkeys(MV_TEST_STATS, ("3", den_df))
+    check_mv_test_summary(res, {"Intercept": shown_df})

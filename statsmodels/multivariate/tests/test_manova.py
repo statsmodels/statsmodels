@@ -216,15 +216,19 @@ def test_manova_no_formula():
 
 def test_mv_test_float_columns():
     # The tables of mv_test have float columns. The summary shows the degrees
-    # of freedom computed as integers as integers, as before the columns were
-    # float, and the other values with 4 decimals
+    # of freedom that are integers without decimals and the other values with
+    # 4 decimals
     res = MANOVA.from_formula("Basal + Occ + Max ~ Loc", data=X).mv_test()
     assert (res.summary_frame.dtypes == "float64").all()
-    integer_df = {
-        ("Wilks' lambda", "Num DF"),
-        ("Hotelling-Lawley trace", "Num DF"),
-        ("Roy's greatest root", "Num DF"),
-        ("Roy's greatest root", "Den DF"),
+    # (Num DF, Den DF) as shown, None if not an integer
+    shown_df = {
+        "Intercept": dict.fromkeys(res["Intercept"]["stat"].index, ("3", "8")),
+        "Loc": {
+            "Wilks' lambda": ("6", "16"),
+            "Pillai's trace": ("6", "18"),
+            "Hotelling-Lawley trace": ("6", None),
+            "Roy's greatest root": ("3", "9"),
+        },
     }
     lines = [line.strip() for line in res.summary().as_text().splitlines()]
     for label in res["Loc"]["stat"].index:
@@ -232,11 +236,9 @@ def test_mv_test_float_columns():
         for key in ["Intercept", "Loc"]:
             stat = res[key]["stat"]
             assert (stat.dtypes == "float64").all()
+            dfs = dict(zip(["Num DF", "Den DF"], shown_df[key][label], strict=True))
             expected.append(
-                [
-                    str(int(val)) if (label, col) in integer_df else f"{val:.4f}"
-                    for col, val in stat.loc[label].items()
-                ]
+                [dfs.get(col) or f"{val:.4f}" for col, val in stat.loc[label].items()]
             )
         shown = [line[len(label) :].split() for line in lines if line.startswith(label)]
         assert shown == expected

@@ -13,7 +13,7 @@ from statsmodels.base.model import Model
 from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.iolib import summary2
 
-from .multivariate_ols import multivariate_stats
+from .multivariate_ols import _summary_table, multivariate_stats
 
 
 class CanCorr(Model):
@@ -281,12 +281,18 @@ class CanCorrTestResults:
 
         .. versionchanged:: 0.16.0
            The columns have dtype float64. They had dtype object before.
+
+    Notes
+    -----
+    The summary shows the degrees of freedom that are integers without
+    decimals and the other values with 4 decimals.
+
+    .. versionchanged:: 0.16.0
+       All degrees of freedom that are integers, such as those of Pillai's
+       trace, are shown without decimals. Before, only those computed as
+       integers were.
     """
     def __init__(self, stats, stats_mv):
-        # The summary shows the tables as given, so that degrees of freedom
-        # computed as integers are shown as integers
-        self._summary_stats = stats
-        self._summary_stats_mv = stats_mv
         self.stats = stats.astype(float)
         self.stats_mv = stats_mv.astype(float)
 
@@ -305,8 +311,8 @@ class CanCorrTestResults:
         """
         summ = summary2.Summary()
         summ.add_title("Cancorr results")
-        summ.add_df(self._summary_stats)
+        summ.add_df(_summary_table(self.stats))
         summ.add_dict({"": ""})
         summ.add_dict({"Multivariate Statistics and F Approximations": ""})
-        summ.add_df(self._summary_stats_mv)
+        summ.add_df(_summary_table(self.stats_mv))
         return summ
