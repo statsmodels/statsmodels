@@ -141,6 +141,48 @@ def _planar_rotation(angle, k=2, i=0, j=1):
     return T
 
 
+def test_rotate_factors_named_method_algorithm():
+    import pytest
+
+    A = np.array(
+        [
+            [0.830, -0.396],
+            [0.818, -0.469],
+            [0.777, -0.470],
+            [0.798, -0.401],
+            [0.786, 0.500],
+            [0.672, 0.458],
+            [0.594, 0.444],
+            [0.647, 0.333],
+        ]
+    )
+    p, k = A.shape
+    families = {
+        "quartimax": ("orthomax", 0),
+        "biquartimax": ("orthomax", 0.5),
+        "varimax": ("orthomax", 1),
+        "parsimax": ("CF", (k - 1) / (p + k - 2), "orthogonal"),
+        "parsimony": ("CF", 1, "orthogonal"),
+        "quartimin": ("oblimin", 0, "oblique"),
+        "biquartimin": ("oblimin", 0.5, "oblique"),
+    }
+    for method, family in families.items():
+        # a named method is its family with the same algorithm; the
+        # derivative free and the gradient algorithm stop at different
+        # iterates, so only the same algorithm gives the same rotation
+        L, T = rotate_factors(A, method, algorithm="gpa_der_free")
+        L_family, T_family = rotate_factors(A, *family, algorithm="gpa_der_free")
+        np.testing.assert_allclose(T, T_family, rtol=1e-12)
+        np.testing.assert_allclose(L, L_family, rtol=1e-12)
+    for method in [*families, "equamax"]:
+        # an algorithm the method does not have is ignored with a warning
+        with pytest.warns(FutureWarning, match="Algorithm analytic is not"):
+            L, T = rotate_factors(A, method, algorithm="analytic")
+        L_gpa, T_gpa = rotate_factors(A, method, algorithm="gpa")
+        np.testing.assert_allclose(T, T_gpa, rtol=1e-12)
+        np.testing.assert_allclose(L, L_gpa, rtol=1e-12)
+
+
 def test_rotateA_invalid_rotation_method_raises():
     import pytest
 

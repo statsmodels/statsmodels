@@ -1,3 +1,5 @@
+import warnings
+
 from ._analytic_rotation import target_rotation
 from ._gpa_rotation import (
     GPA,
@@ -85,6 +87,12 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
     passed to the selected algorithm (see the parameters section).
     Unless stated otherwise, only the gpa and
     gpa_der_free algorithm are available.
+
+    .. versionchanged:: 0.16.0
+
+       The methods quartimax, biquartimax, varimax, equamax, parsimax,
+       parsimony, quartimin and biquartimin use the algorithm given. Before,
+       they ignored it and always used the gpa algorithm.
 
     Below,
 
@@ -253,6 +261,27 @@ def rotate_factors(A, method, *method_args, **algorithm_kwargs):
     p, k = A.shape
     # set ff or vgQ to appropriate objective function, compute solution using
     # recursion or analytically compute solution
+    if method in (
+        "quartimax",
+        "biquartimax",
+        "varimax",
+        "equamax",
+        "parsimax",
+        "parsimony",
+        "quartimin",
+        "biquartimin",
+    ):
+        # the named methods use their family with the same algorithm
+        if algorithm not in ("gpa", "gpa_der_free"):
+            warnings.warn(
+                f"Algorithm {algorithm} is not possible for {method} rotation "
+                "and is ignored, the gpa algorithm is used. After statsmodels "
+                "0.18 is released, this will raise a ValueError.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            algorithm = "gpa"
+        algorithm_kwargs["algorithm"] = algorithm
 
     if method == "orthomax":
         assert len(method_args) == 1, (
