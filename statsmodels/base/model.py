@@ -1236,6 +1236,20 @@ class GenericLikelihoodModel(LikelihoodModel):
         -------
         GenericLikelihoodModelResults
             The fitted model results.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The parameters without names in ``exog_names`` are named before
+           the results are created, so that every fit counts them once, as
+           extra parameters, in ``df_model``, ``df_resid``, ``aic`` and
+           ``bic``. Before, without exog the first fit counted them in
+           ``df_model`` too, which doubled their number in ``aic`` and
+           ``bic``, and later fits subtracted them twice from ``df_resid``.
+           With exog the first fit did not subtract them from ``df_resid``.
+           If the model counted them in ``k_extra`` and ``df_resid``, later
+           fits subtracted them twice from ``df_resid``.
         """
         if start_params is None:
             if hasattr(self, "start_params"):
@@ -1259,20 +1273,26 @@ class GenericLikelihoodModel(LikelihoodModel):
             **kwargs,
         )
 
-        results_class = getattr(self, "results_class", GenericLikelihoodModelResults)
-        genericmlefit = results_class(self, mlefit)
-
-        # amend param names
+        # amend param names before the results are created, so that the
+        # parameters without names are counted once, as extra parameters, in
+        # df_model and df_resid of this and later fits
         exog_names = [] if (self.exog_names is None) else self.exog_names
         k_miss = len(exog_names) - len(mlefit.params)
         if not k_miss == 0:
             if k_miss < 0:
+                # a model that counts the parameters without names in k_extra,
+                # as DiscretizedModel, has subtracted them from df_resid
+                k_counted = getattr(self, "k_extra", 0)
                 self._set_extra_params_names([f"par{i:d}" for i in range(-k_miss)])
+                self.df_resid += k_counted
             else:
                 # I do not want to raise after we have already fit()
                 warnings.warn(
                     "more exog_names than parameters", ValueWarning, stacklevel=2
                 )
+
+        results_class = getattr(self, "results_class", GenericLikelihoodModelResults)
+        genericmlefit = results_class(self, mlefit)
 
         return genericmlefit
 

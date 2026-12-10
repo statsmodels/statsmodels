@@ -1038,6 +1038,63 @@ class TestWaldAnovaRankDeficient:
         assert interaction_df < 4
 
 
+class _NormalUnnamedParams(GenericLikelihoodModel):
+    # Gaussian loglikelihood with the mean exog @ params[:-1], or params[0]
+    # without exog, and the log of the standard deviation params[-1]. Without
+    # exog no parameter has a name, with exog the last one has none.
+    def loglikeobs(self, params):
+        mean = params[0] if self.exog is None else self.exog @ params[:-1]
+        resid = (self.endog - mean) / np.exp(params[-1])
+        return -0.5 * (np.log(2 * np.pi) + resid**2) - params[-1]
+
+
+class _NormalDeclaredExtraParams(_NormalUnnamedParams):
+    # declares the parameters without names as extra parameters, with their
+    # degrees of freedom, as DiscretizedModel does
+    def __init__(self, endog):
+        super().__init__(endog)
+        self.k_extra = 2
+        self.df_model = 0
+        self.df_resid = len(endog) - 2
+
+
+@pytest.mark.parametrize("case", ["no-exog", "exog", "declared-extra"])
+def test_generic_refit_unnamed_params(case):
+    # The first fit named the parameters without names after the results were
+    # created, which made them extra parameters and subtracted them from
+    # df_resid again. Without exog, the first fit counted them in df_model,
+    # too, which doubled their number in aic and bic, and the next fit warned
+    # that df_model and df_resid differ. With exog, the first fit warned and
+    # did not subtract them from df_resid. If the model declared them in
+    # k_extra and df_resid, the next fit warned.
+    rng = np.random.default_rng(20261208)
+    nobs = 50
+    x = rng.standard_normal(nobs)
+    endog = 1.0 + 0.5 * x + rng.standard_normal(nobs)
+    if case == "exog":
+        model = _NormalUnnamedParams(endog, np.column_stack([np.ones(nobs), x]))
+        names, df_model = ["const", "x1", "par0"], 1
+    elif case == "no-exog":
+        model = _NormalUnnamedParams(endog)
+        names, df_model = ["par0", "par1"], 0
+    else:
+        model = _NormalDeclaredExtraParams(endog)
+        names, df_model = ["par0", "par1"], 0
+    k_params = len(names)
+    start_params = np.zeros(k_params)
+    with pytest_warns(None):
+        res1 = model.fit(start_params=start_params, method="bfgs", disp=0)
+        res2 = model.fit(start_params=start_params, method="bfgs", disp=0)
+    assert model.exog_names == names
+    assert_allclose(res2.params, res1.params, rtol=1e-12)
+    for res in [res1, res2]:
+        assert_allclose(res.df_model, df_model, rtol=1e-12)
+        assert_allclose(res.df_resid, nobs - k_params, rtol=1e-12)
+        assert_allclose(res.aic, -2 * res.llf + 2 * k_params, rtol=1e-12)
+        bic = -2 * res.llf + np.log(nobs) * k_params
+        assert_allclose(res.bic, bic, rtol=1e-12)
+
+
 def test_conf_int_alpha_validation():
     # alpha outside (0, 1) previously returned inf/-inf or reversed bounds
     # silently from conf_int, t_test intervals, and prediction intervals
