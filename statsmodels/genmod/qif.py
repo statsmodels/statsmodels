@@ -10,6 +10,7 @@ from statsmodels.genmod.families import links, varfuncs
 from statsmodels.genmod.generalized_linear_model import GLM
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools.validation import array_like, float_like, int_like
 
 
 class QIFCovariance:
@@ -382,6 +383,11 @@ class QIF(base.Model):
             Maximum number of iterations.
         start_params : array_like, optional
             Starting values
+
+            .. versionchanged:: 0.16.0
+
+               `start_params` is copied and no longer updated in place to
+               the estimate, and integer starting values are accepted.
         tol : float, optional
             Convergence threshold for difference of successive
             estimates.
@@ -395,6 +401,13 @@ class QIF(base.Model):
         QIFResults object
         """
 
+        maxiter = int_like(maxiter, "maxiter")
+        if maxiter < 1:
+            raise ValueError("maxiter must be at least 1")
+        tol = float_like(tol, "tol")
+        gtol = float_like(gtol, "gtol")
+        ddof_scale = float_like(ddof_scale, "ddof_scale", optional=True)
+
         if ddof_scale is None:
             self.ddof_scale = self.exog.shape[1]
         else:
@@ -405,7 +418,10 @@ class QIF(base.Model):
             result = model.fit()
             params = result.params
         else:
-            params = start_params
+            # A copy, since the iterations update params in place
+            params = array_like(
+                start_params, "start_params", shape=(self.exog.shape[1],)
+            ).copy()
 
         for _ in range(maxiter):
 
