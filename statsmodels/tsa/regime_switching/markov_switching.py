@@ -784,6 +784,14 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             Zero-indexed observation number at which to start forecasting,
             i.e., the first forecast is start. Can also be a date string to
             parse or a datetime type. Default is the zeroth observation.
+
+            .. versionchanged:: 0.16.0
+
+               The default is the zeroth observation also for data with a
+               ``RangeIndex`` that does not start at zero, such as a
+               ``MarkovAutoregression`` of a Series with the default index.
+               Before, the first label of the index was used as a location,
+               so the first predictions were missing and ``resid`` raised.
         end : int, str, or datetime, optional
             Zero-indexed observation number at which to end forecasting, i.e.,
             the last forecast is end. Can also be a date string to
@@ -831,7 +839,8 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             forecasting is not implemented.
         """
         if start is None:
-            start = self._index[0]
+            # An integer is a location, also for a RangeIndex
+            start = 0
 
         # Handle start, end
         start, end, out_of_sample, prediction_index = self._get_prediction_index(
@@ -1373,6 +1382,19 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         MarkovSwitchingResults or ndarray
             The results object, or the array of maximizing (constrained)
             parameters if `return_params` is True.
+
+        Raises
+        ------
+        ValueError
+            If an iteration of the EM algorithm (see `em_iter`) of a
+            MarkovRegression or MarkovAutoregression model estimates a
+            variance that is zero, on the boundary of the parameter space
+            where the likelihood is unbounded, or NaN.
+
+            .. versionchanged:: 0.16.0
+
+               Before, a later step raised another error, such as a
+               ``LinAlgError`` from the next EM iteration.
         """
 
         if start_params is None:
@@ -2346,6 +2368,14 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
             Zero-indexed observation number at which to start forecasting,
             i.e., the first forecast is start. Can also be a date string to
             parse or a datetime type. Default is the zeroth observation.
+
+            .. versionchanged:: 0.16.0
+
+               The default is the zeroth observation also for data with a
+               ``RangeIndex`` that does not start at zero, such as a
+               ``MarkovAutoregression`` of a Series with the default index.
+               Before, the first label of the index was used as a location,
+               so the first predictions were missing and ``resid`` raised.
         end : int, str, or datetime, optional
             Zero-indexed observation number at which to end forecasting, i.e.,
             the last forecast is end. Can also be a date string to
