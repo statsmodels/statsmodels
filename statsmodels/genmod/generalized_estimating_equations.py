@@ -191,6 +191,11 @@ _gee_init_doc = """
     endog : array_like
         1d array of endogenous values (i.e., responses, outcomes,
         dependent variables, or 'Y' values).
+
+        .. versionchanged:: 0.16.0
+           A binomial endog with two columns (successes, failures) raises
+           a ``ValueError``. Before, the proportions of successes were fit
+           and the numbers of trials ignored.
     exog : array_like
         2d array of exogenous values (i.e., covariates, predictors,
         independent variables, regressors, or 'X' values). A `nobs x
@@ -687,6 +692,16 @@ class GEE(GLM):
             family=family,
             **kwargs,
         )
+
+        # GLM turns a binomial endog with two columns into proportions and
+        # keeps the numbers of trials, which the estimating equations of GEE
+        # do not use
+        if np.any(self.n_trials != 1):
+            raise ValueError(
+                "GEE does not use the numbers of trials of a binomial endog "
+                "with two columns (successes, failures). Use the proportions "
+                "of successes as endog and the numbers of trials as weights."
+            )
 
         _check_args(
             self.endog,

@@ -318,6 +318,39 @@ class TestGEE:
         )
         model.fit(ddof_scale=0)
 
+    def test_binomial_trials(self):
+        # GEE does not use the numbers of trials of a binomial endog with two
+        # columns, which fit the proportions as if each had one trial.
+        # The proportions with the numbers of trials as weights give the
+        # binomial GLM.
+        from statsmodels.genmod.generalized_linear_model import GLM
+
+        rng = np.random.default_rng(1520)
+        n = 120
+        exog = np.column_stack((np.ones(n), rng.normal(size=n)))
+        groups = np.repeat(np.arange(30), 4)
+        trials = rng.integers(1, 10, size=n)
+        success = rng.binomial(trials, 1 / (1 + np.exp(-exog @ [0.2, 0.5])))
+        endog = np.column_stack((success, trials - success)).astype(float)
+        fam = families.Binomial()
+
+        with pytest.raises(ValueError, match="numbers of trials"):
+            gee.GEE(endog, exog, groups, family=fam)
+
+        result = gee.GEE(
+            success / trials, exog, groups, family=fam, weights=trials
+        ).fit()
+        result_glm = GLM(endog, exog, family=fam).fit()
+        # GEE stops when the norm of the score is below ctol=1e-6
+        assert_allclose(result.params, result_glm.params, rtol=1e-6)
+
+        # with one trial per row, the two columns are the binary endog
+        endog1 = np.column_stack((success > 0, success == 0)).astype(float)
+        result1 = gee.GEE(endog1, exog, groups, family=fam).fit()
+        result2 = gee.GEE(endog1[:, 0], exog, groups, family=fam).fit()
+        assert_allclose(result1.params, result2.params, rtol=1e-12)
+        assert_allclose(result1.bse, result2.bse, rtol=1e-12)
+
     # This is in the release announcement for version 0.6.
     def test_poisson_epil(self):
 
