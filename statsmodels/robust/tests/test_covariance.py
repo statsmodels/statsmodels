@@ -1023,6 +1023,9 @@ def test_covm_fit_start_values_array_like():
         ({"start_shape": np.eye(2)}, ValueError, "start_shape"),
         ({"start_scale": "1"}, TypeError, "start_scale"),
         ({"maxiter": 2.5}, TypeError, "maxiter"),
+        # UnboundLocalError and TypeError before
+        ({"maxiter": -1}, ValueError, "maxiter must be non-negative"),
+        ({"update_scale": False}, ValueError, "start_scale is required"),
     ],
 )
 def test_covm_fit_invalid_start_values_raise(kwds, error, match):
@@ -1068,6 +1071,64 @@ def test_covm_start_scale_without_start_shape():
     w = mod.norm_mean.weights(d)
     assert_allclose(res.mean, w @ x / w.sum(), rtol=1e-12)
     assert_allclose(res.scale, start_scale, rtol=1e-15)
+
+
+def test_covm_maxiter_zero_returns_start():
+    # maxiter=0 raised UnboundLocalError. It returns the starting values:
+    # by default the median and the sample covariance.
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    res = robcov.CovM(x).fit(maxiter=0)
+    med = np.median(x, axis=0)
+    cov = np.cov(x.T)
+    assert res.n_iter == 0
+    assert not res.converged
+    assert_allclose(res.mean, med, rtol=1e-15)
+    assert_allclose(res.cov, cov, rtol=1e-12)
+    assert_allclose(np.linalg.det(res.shape), 1, rtol=1e-12)
+    d2 = np.sum((x - med) @ np.linalg.inv(cov) * (x - med), axis=1)
+    assert_allclose(res.mahalanobis, np.sqrt(d2), rtol=1e-10)
+    # given starting values, with the scale fixed
+    shape = np.array([[2.0, 0.5, 0.0], [0.5, 1.0, 0.0], [0.0, 0.0, 4 / 7]])
+    res = robcov.CovM(x).fit(
+        start_mean=[1.0, 2.0, 3.0],
+        start_shape=shape,
+        start_scale=1.5,
+        maxiter=0,
+        update_scale=False,
+    )
+    assert_allclose(res.mean, [1.0, 2.0, 3.0], rtol=1e-15)
+    assert_allclose(res.cov, 2.25 * shape, rtol=1e-15)
+    assert_allclose(res.scale, 1.5, rtol=1e-15)
+
+
+@pytest.mark.parametrize("factor", [1.0, 1000.0])
+def test_covm_start_shape_without_start_scale(factor):
+    # With start_shape and without start_scale, the start used the scale 1,
+    # so that all biweight weights were zero for hbk times 1000 and the fit
+    # raised LinAlgError.
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    cov = np.cov(x.T)
+    shape = cov / np.linalg.det(cov) ** (1 / 3)
+    res = robcov.CovM(x).fit(start_shape=shape)
+    res_f = robcov.CovM(factor * x).fit(start_shape=shape)
+    assert res_f.converged
+    # equivariant up to the convergence tolerance of the iterations
+    assert_allclose(res_f.mean, factor * res.mean, rtol=1e-5)
+    assert_allclose(res_f.scale, factor * res.scale, rtol=1e-5)
+    assert_allclose(res_f.cov, factor**2 * res.cov, rtol=1e-5)
+    # rrcov CovSest(x), as in test_cov_ms; the start only changes the
+    # point where the iterations stop
+    assert_allclose(
+        res.mean, [1.53420879676, 1.82865741024, 1.65565146981], rtol=1e-5
+    )
+    # the starting scale makes the median of the squared Mahalanobis
+    # distances at the median the median of the chi-square distribution
+    res0 = robcov.CovM(factor * x).fit(start_shape=shape, maxiter=0)
+    xc = factor * (x - np.median(x, axis=0))
+    d2 = np.sum(xc @ np.linalg.inv(shape) * xc, axis=1)
+    scale0 = np.sqrt(np.median(d2) / stats.chi2.ppf(0.5, 3))
+    assert_allclose(res0.scale, scale0, rtol=1e-12)
+    assert_allclose(np.median(res0.mahalanobis**2), stats.chi2.ppf(0.5, 3), rtol=1e-12)
 
 
 def test_covdet_one_column():
