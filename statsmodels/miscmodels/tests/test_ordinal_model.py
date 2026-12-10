@@ -653,6 +653,32 @@ def test_bootstrap_distr(distr):
         assert_allclose(params_boot[i], res_i.params, rtol=1e-8)
 
 
+@pytest.mark.parametrize("nrep", [1, 5])
+def test_bootstrap_missing_level(nrep):
+    # a bootstrap sample without the observations of a rare level raises
+    columns = ["pared", "public", "gpa"]
+    data = ds.df
+    codes = data["apply"].cat.codes.to_numpy().copy()
+    # keep two observations in the highest level
+    codes[np.flatnonzero(codes == 2)[2:]] = 1
+    categories = data["apply"].cat.categories
+    endog = pd.Series(
+        pd.Categorical.from_codes(codes, categories, ordered=True), index=data.index
+    )
+    mod = OrderedModel(endog, data[columns], distr="logit")
+    res = mod.fit(method="bfgs", disp=False)
+    # the first bootstrap sample of this seed has no observation in the
+    # highest level
+    seed = 0
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(len(codes), size=len(codes))
+    assert_equal(np.unique(codes[idx]), [0, 1])
+
+    msg = "A bootstrap sample has 2 of the 3 levels of endog"
+    with pytest.raises(ValueError, match=msg):
+        res.bootstrap(nrep=nrep, method="bfgs", rng=np.random.default_rng(seed))
+
+
 class TestCLogLogModel(CheckOrdinalModelMixin):
 
     @classmethod
