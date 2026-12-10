@@ -65,6 +65,8 @@ jobs:
         python_314_pre:
           python.version: '3.14'
           python.architecture: 'x64'
+          USE_CVXOPT: true
+          coverage: true
           pip.pre: true
         python_315_no_formulaic:
           # Newest Python, runs the full test suite. Coverage is measured on
@@ -73,7 +75,6 @@ jobs:
           python.version: '3.15'
           python.architecture: 'x64'
           PIP_UNINSTALL: "formulaic"
-          USE_CVXOPT: true
           coverage: true
           test.x13: true
         python_314t_latest:
