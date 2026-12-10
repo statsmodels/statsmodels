@@ -188,8 +188,6 @@ class BetaModel(GenericLikelihoodModel):
         self.df_resid = self.nobs - self.nparams
         assert len(self.exog_precision) == len(self.endog)
         self.hess_type = "oim"
-        if "exog_precision" not in self._init_keys:
-            self._init_keys.extend(["exog_precision"])
         self._init_keys.extend(["link", "link_precision"])
         self._null_drop_keys = ["exog_precision"]
         del kwds["extra_params_names"]
@@ -760,7 +758,7 @@ class BetaModel(GenericLikelihoodModel):
         )
         return hf
 
-    def _start_params(self, niter=2, return_intermediate=False):
+    def _start_params(self, niter=2):
         """
         Find starting values
 
@@ -768,23 +766,11 @@ class BetaModel(GenericLikelihoodModel):
         ----------
         niter : int, optional
             Number of iterations of WLS approximation
-        return_intermediate : bool, optional
-            If False (default), then only the preliminary parameter estimate
-            will be returned.
-            If True, then also the two results instances of the WLS estimate
-            for mean parameters and for the precision parameters will be
-            returned.
 
         Returns
         -------
         sp : ndarray
             start parameters for the optimization
-        res_m2 : results instance, optional
-            Results instance for the WLS regression of the mean function.
-            Only returned if `return_intermediate` is True.
-        res_p2 : results instance, optional
-            Results instance for the WLS regression of the precision
-            function. Only returned if `return_intermediate` is True.
 
         Notes
         -----
@@ -821,9 +807,6 @@ class BetaModel(GenericLikelihoodModel):
             ).fit()
             prec_fitted = self.link_precision.inverse(res_p2.fittedvalues)
             sp2 = np.concatenate((res_m2.params, res_p2.params))
-
-        if return_intermediate:
-            return sp2, res_m2, res_p2
 
         return sp2
 
@@ -883,10 +866,8 @@ class BetaModel(GenericLikelihoodModel):
         res = super().fit(
             start_params=start_params, maxiter=maxiter, method=method, disp=disp, **kwds
         )
-        if not isinstance(res, BetaResultsWrapper):
-            # currently GenericLikelihoodModel doe not add wrapper
-            res = BetaResultsWrapper(res)
-        return res
+        # GenericLikelihoodModel does not add the wrapper
+        return BetaResultsWrapper(res)
 
     def _deriv_mean_dparams(self, params):
         """
@@ -930,9 +911,8 @@ class BetaModel(GenericLikelihoodModel):
         from statsmodels.tools.numdiff import _approx_fprime_cs_scalar
 
         def f(y):
-            if y.ndim == 2 and y.shape[1] == 1:
-                y = y[:, 0]
-            sf = self.score_factor(params, endog=y)
+            # y is a column, as the endog passed below
+            sf = self.score_factor(params, endog=y[:, 0])
             return np.column_stack(sf)
 
         dsf = _approx_fprime_cs_scalar(self.endog[:, None], f)
