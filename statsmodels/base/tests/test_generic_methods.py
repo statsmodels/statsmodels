@@ -1074,6 +1074,55 @@ def test_invalid_missing_option_raises():
     assert np.isfinite(res.params).all()
 
 
+class _LeastSquaresOwnLoglike(GenericLikelihoodModel):
+    # Least squares with its own methods given to GenericLikelihoodModel as
+    # the loglike, score and hessian functions, so that a model recreated from
+    # endog, exog and the init keywords has them, too
+    def __init__(self, endog, exog, **kwds):
+        super().__init__(
+            endog,
+            exog,
+            loglike=self._loglike,
+            score=self._score,
+            hessian=self._hessian,
+            **kwds,
+        )
+
+    def _loglike(self, params):
+        resid = self.endog - self.exog @ params
+        return -0.5 * resid @ resid
+
+    def _score(self, params):
+        return self.exog.T @ (self.endog - self.exog @ params)
+
+    def _hessian(self, params):
+        return -self.exog.T @ self.exog
+
+
+def test_bootstrap_loglike_given_to_model():
+    rng = np.random.default_rng(20261208)
+    nobs = 30
+    exog = sm.add_constant(rng.standard_normal(nobs))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(nobs)
+
+    # The loglike of another model depends only on params, so that every
+    # replication would give the estimate of the original data. The model
+    # recreated without it raised an AttributeError.
+    mod = GenericLikelihoodModel(endog, exog, loglike=sm.OLS(endog, exog).loglike)
+    res = mod.fit(method="bfgs", disp=0)
+    with pytest.raises(NotImplementedError, match="loglike function is given"):
+        res.bootstrap(nrep=2, rng=0)
+
+    # a model that gives its own methods is recreated with them
+    res = _LeastSquaresOwnLoglike(endog, exog).fit(method="newton", disp=0)
+    _, _, params = res.bootstrap(nrep=3, method="newton", rng=123)
+    draws = np.random.default_rng(123)
+    for value in params:
+        idx = draws.integers(nobs, size=nobs)
+        desired = np.linalg.lstsq(exog[idx], endog[idx], rcond=None)[0]
+        assert_allclose(value, desired, rtol=1e-10)
+
+
 @pytest.mark.parametrize(
     "trend, has_exog, params",
     [
