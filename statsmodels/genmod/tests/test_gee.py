@@ -1201,6 +1201,59 @@ class TestGEE:
         assert_equal(np.squeeze(model.dep_data), np.repeat(subgroups, 2))
         model.fit()
 
+    @pytest.mark.parametrize("extra_args", ["none", "time_weights", "dep_data"])
+    @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+    def test_multicategory_formula_missing(self, model_class, extra_args):
+        # from_formula drops the rows with a missing value in a variable of
+        # the model, including the groups and the offset, as GEE does. Arrays
+        # given for time and weights, and the dep_data columns, lose the same
+        # rows.
+        y, x, groups, rng = self._three_category_data()
+        df = pd.DataFrame(
+            {
+                "y": y,
+                "x1": x[:, 0],
+                "x2": x[:, 1],
+                "g": groups.astype(np.float64),
+                "off": rng.uniform(-0.3, 0.3, size=len(y)),
+                "sub": np.repeat(np.arange(len(y) // 2), 2),
+                "other": rng.standard_normal(len(y)),
+            }
+        )
+        df.loc[[3, 50], "x1"] = np.nan
+        df.loc[17, "x2"] = np.nan
+        df.loc[90, "g"] = np.nan
+        df.loc[120, "off"] = np.nan
+        # Not a variable of the model, so the row is kept
+        df.loc[7, "other"] = np.nan
+        df_complete = df[["y", "x1", "x2", "g", "off", "sub"]].dropna()
+        assert len(df_complete) == len(df) - 5
+        ix = df_complete.index.to_numpy()
+
+        kwargs = {}
+        kwargs_complete = {}
+        if extra_args == "time_weights":
+            time = np.tile(np.arange(4.0), len(y) // 4)[:, None]
+            weights = rng.uniform(0.5, 2, size=len(y))
+            kwargs = {"time": time, "weights": weights}
+            kwargs_complete = {"time": time[ix], "weights": weights[ix]}
+        elif extra_args == "dep_data":
+            kwargs = {"cov_struct": cov_struct.Nested(), "dep_data": ["sub"]}
+            kwargs_complete = {"cov_struct": cov_struct.Nested(), "dep_data": ["sub"]}
+
+        if model_class is gee.OrdinalGEE:
+            formula = "y ~ 0 + x1 + x2"
+        else:
+            formula = "y ~ x1 + x2"
+        model = model_class.from_formula(formula, "g", data=df, offset="off", **kwargs)
+        rslt = model.fit()
+        model_complete = model_class.from_formula(
+            formula, "g", data=df_complete, offset="off", **kwargs_complete
+        )
+        rslt_complete = model_complete.fit()
+        assert_allclose(rslt.params, rslt_complete.params, rtol=1e-10)
+        assert_allclose(rslt.bse, rslt_complete.bse, rtol=1e-10)
+
     @pytest.mark.smoke
     def test_nominal_independence(self):
 

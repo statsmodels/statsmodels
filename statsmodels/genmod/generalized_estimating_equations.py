@@ -2804,6 +2804,13 @@ class OrdinalGEE(GEE):
        ``constraint``, ``dep_data``, ``update_dep`` and ``weights`` are
        used. ``constraint`` and ``dep_data`` were passed on as other
        arguments of GEE, and ``update_dep`` and ``weights`` were ignored.
+
+    .. versionchanged:: 0.16.0
+
+       ``from_formula`` drops the rows with missing values from the
+       groups, time, offset, weights and dependence data, as from the
+       response and the covariates. Data with missing values raised a
+       ``ValueError``.
 """,
         }
     )
@@ -2829,6 +2836,9 @@ class OrdinalGEE(GEE):
         update_dep = bool_like(update_dep, "update_dep")
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
+        groups, time, offset, dep_data, weights = _drop_formula_missing(
+            kwargs.pop("missing_idx", None), groups, time, offset, dep_data, weights
+        )
 
         if family is None:
             family = families.Binomial()
@@ -3137,6 +3147,17 @@ def _score_test_submodel(par, sub):
     return qm, qc
 
 
+def _drop_formula_missing(missing_idx, *arrays):
+    # from_formula drops the rows with missing values in the variables of the
+    # formula from endog and exog and passes their positions as missing_idx.
+    # Drop the same rows from the other variables, which have one row per
+    # observation.
+    if missing_idx is None:
+        return arrays
+    keep = ~np.asarray(missing_idx)
+    return tuple(None if x is None else np.asarray(x)[keep] for x in arrays)
+
+
 class OrdinalGEEResultsWrapper(GEEResultsWrapper):
     pass
 
@@ -3159,6 +3180,13 @@ _gee_nominal_notes = (
        ``constraint``, ``dep_data``, ``update_dep`` and ``weights`` are
        used. ``constraint`` and ``dep_data`` were passed on as other
        arguments of GEE, and ``update_dep`` and ``weights`` were ignored.
+
+    .. versionchanged:: 0.16.0
+
+       ``from_formula`` drops the rows with missing values from the
+       groups, time, offset, weights and dependence data, as from the
+       response and the covariates. Data with missing values raised a
+       ``ValueError``.
 """
 )
 
@@ -3197,6 +3225,9 @@ class NominalGEE(GEE):
         update_dep = bool_like(update_dep, "update_dep")
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
+        groups, time, offset, dep_data, weights = _drop_formula_missing(
+            kwargs.pop("missing_idx", None), groups, time, offset, dep_data, weights
+        )
 
         endog, exog, groups, time, offset = self.setup_nominal(
             endog, exog, groups, time, offset
