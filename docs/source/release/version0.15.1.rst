@@ -458,7 +458,7 @@ Generalized linear models and discrete models
   full model. This changes ``llnull`` and the pseudo R-squared for
   families with an estimated scale, for example Gaussian and Gamma.
   Families with a fixed scale of 1, for example Poisson and Binomial,
-  are not affected. :issue:`9025`
+  are not affected. :issue:`9025`, :pr:`10669`
 - The Cox-Snell ``GLMResults.pseudo_rsquared``, which is also shown in
   ``summary``, used the number of rows instead of the sum of the
   ``freq_weights``. With frequency weights the value differed from the value
