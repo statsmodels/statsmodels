@@ -68,7 +68,7 @@ from statsmodels.graphics._regressionplots_doc import (
 # used for wrapper:
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.docstring_helpers import Appender, Substitution
+from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     DomainWarning,
@@ -99,7 +99,7 @@ class ParameterConstraint:
           A 1-dimensional vector of length q which is the right hand
           side of the constraint equation.
         exog : ndarray
-          The n x p exognenous data for the full model.
+          The n x p exogenous data for the full model.
         """
 
         # In case a row or column vector is passed (patsy linear
@@ -201,9 +201,9 @@ _gee_init_doc = """
     groups : array_like
         A 1d array of length `nobs` containing the group labels.
     time : array_like, optional
-        A 2d array of time (or other index) values, used by some
-        dependence structures to define similarity relationships among
-        observations within a cluster.
+        A 1d or 2d array of time (or other index) values, with one row
+        per observation, used by some dependence structures to define
+        similarity relationships among observations within a cluster.
     family : family class instance, optional
 %(family_doc)s
     cov_struct : CovStruct class instance, optional
@@ -283,6 +283,12 @@ _gee_family_doc = """\
         distribution use `family=sm.families.Binomial()`. Each family
         can take a link instance as an argument.  See
         statsmodels.genmod.families.family for more information."""
+
+_gee_exposure_doc = """\
+exposure : array_like, optional
+        Exposure values, only used with the log link. The logarithm of
+        `exposure` is added to the offset.
+    """
 
 _gee_ordinal_family_doc = """\
         The only family supported is `Binomial`.  The default `Logit`
@@ -603,7 +609,7 @@ class GEE(GLM):
         "Equations.\n"
         + _gee_init_doc
         % {
-            "extra_params": base._missing_param_doc,
+            "extra_params": _gee_exposure_doc + base._missing_param_doc,
             "family_doc": _gee_family_doc,
             "example": _gee_example,
             "notes": "",
@@ -804,7 +810,6 @@ class GEE(GLM):
     # Override to allow groups and time to be passed as variable
     # names.
     @classmethod
-    @Substitution(missing_param_doc=base._missing_param_doc)
     def from_formula(
         cls,
         formula,
@@ -846,12 +851,15 @@ class GEE(GLM):
             The exposure values, only used if the link function is the
             logarithm function, in which case the log of `exposure`
             is added to the offset (if any).  If a string, this is the
-            name of a variable in `data` that contains the offset
+            name of a variable in `data` that contains the exposure
             values.
-        {missing_param_doc}
-        args : extra arguments
+        missing : str, optional
+            Available options are 'none', 'drop', and 'raise'. If 'none',
+            no nan checking is done. If 'drop', any observations with nans
+            are dropped. If 'raise', an error is raised. Default is 'none'.
+        *args
             These are passed to the model
-        kwargs : extra keyword arguments
+        **kwargs
             These are passed to the model with two exceptions. `dep_data`
             is processed as described below. ``eval_env`` is the namespace
             in which variables of the formula that are not in ``data`` are
@@ -864,15 +872,13 @@ class GEE(GLM):
 
                An integer counts stack frames as in other models. Before, it
                referred to one frame lower: 2 was the calling namespace.
-        dep_data : str or array_like, optional
+        dep_data : str or sequence of str, optional
             Data used for estimating the dependence structure.  See
             specific dependence structure classes (e.g., Nested) for
             details.  If `dep_data` is a string, it is interpreted as
             a formula that is applied to `data`, with the same
-            ``eval_env`` as the formula. If it is an array, it
-            must be an array of strings corresponding to column names in
-            `data`.  Otherwise it must be an array-like with the same
-            number of rows as data.
+            ``eval_env`` as the formula. Otherwise it is a sequence
+            of names of columns in `data`.
 
         Returns
         -------
@@ -943,6 +949,17 @@ class GEE(GLM):
         """
         Returns `array` split into subarrays corresponding to the
         cluster structure.
+
+        Parameters
+        ----------
+        array : ndarray
+            A 1d or 2d array with one row per observation.
+
+        Returns
+        -------
+        list of ndarray
+            The rows of `array` for each group, in the order of
+            `group_labels`.
         """
 
         if array.ndim == 1:
@@ -963,9 +980,10 @@ class GEE(GLM):
 
         Returns
         -------
-        A dictionary with keys "statistic", "p-value", and "df",
-        containing the score test statistic, its chi^2 p-value,
-        and the degrees of freedom used to compute the p-value.
+        dict
+            A dictionary with keys "statistic", "p-value", and "df",
+            containing the score test statistic, its chi^2 p-value,
+            and the degrees of freedom used to compute the p-value.
 
         Notes
         -----
@@ -1160,8 +1178,9 @@ class GEE(GLM):
 
         Returns
         -------
-        The value of the derivative of the expected endog with respect
-        to the parameter vector.
+        ndarray
+            The value of the derivative of the expected endog with respect
+            to the parameter vector.
 
         Notes
         -----
@@ -1189,7 +1208,8 @@ class GEE(GLM):
 
         Returns
         -------
-        The derivative of the expected endog with respect to exog.
+        ndarray
+            The derivative of the expected endog with respect to exog.
         """
 
         lin_pred = np.dot(exog, params)
@@ -1263,6 +1283,11 @@ class GEE(GLM):
         of the group-wise mean vectors.  This function should be
         called every time the regression parameters are changed, to
         keep the cached means up to date.
+
+        Parameters
+        ----------
+        mean_params : array_like
+            The regression parameters at which the means are computed.
         """
 
         endog = self.endog_li
