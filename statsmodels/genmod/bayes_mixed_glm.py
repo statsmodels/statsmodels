@@ -61,7 +61,13 @@ from statsmodels.genmod import families
 from statsmodels.iolib import summary2
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.validation import array_like, bool_like, dict_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    dict_like,
+    int_like,
+    string_like,
+)
 
 # Gauss-Legendre weights
 glw = [
@@ -1139,17 +1145,28 @@ class BayesMixedGLMResults:
 
         Parameters
         ----------
-        term : int or None, optional
-            If None, results for all random effects are returned.  If
-            an integer, returns results for a given set of random
-            effects.  The value of `term` refers to an element of the
-            `ident` vector, or to a position in the `vc_formulas`
-            list.
+        term : int or str, optional
+            If None, results for all random effects are returned.
+            Otherwise, results for the random effects of one variance
+            component are returned.  An int refers to an element of the
+            `ident` vector, or to a position in the `vc_formulas` dict.
+            A str is the name of the variance component, an element of
+            `vcp_names` (a key of `vc_formulas`).
+
+            .. versionchanged:: 0.16.0
+
+               An int selects the variance component as documented, and a
+               term can be selected for a model without `vc_names`.
+               Before, an int raised ValueError, and a model without
+               `vc_names` raised TypeError.
 
         Returns
         -------
-        Data frame of posterior means and posterior standard
-        deviations of random effects.
+        DataFrame
+            The posterior means ("Mean") and posterior standard
+            deviations ("SD") of the random effects, indexed by
+            `vc_names`, or by the positions of the random effects
+            (columns of `exog_vc`) for a model without `vc_names`.
         """
 
         z = self.vc_mean
@@ -1157,11 +1174,20 @@ class BayesMixedGLMResults:
         na = self.model.vc_names
 
         if term is not None:
-            termix = self.model.vcp_names.index(term)
+            if isinstance(term, str):
+                options = tuple(self.model.vcp_names)
+                term = string_like(term, "term", options=options, lower=False)
+                termix = self.model.vcp_names.index(term)
+            else:
+                termix = int_like(term, "term", strict=True)
+                if not 0 <= termix < self.model.k_vcp:
+                    raise ValueError(
+                        f"term must be between 0 and {self.model.k_vcp - 1}"
+                    )
             ii = np.flatnonzero(self.model.ident == termix)
             z = z[ii]
             s = s[ii]
-            na = [na[i] for i in ii]
+            na = ii if na is None else [na[i] for i in ii]
 
         x = pd.DataFrame({"Mean": z, "SD": s})
 
