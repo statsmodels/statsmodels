@@ -114,6 +114,24 @@ class QIFAutoregressive(QIFCovariance):
             return None
 
 
+def _ginv(cmat):
+    """
+    Generalized inverse of the covariance of the estimating equations.
+
+    The estimating equations of the basis matrices can be linearly
+    dependent, and then `cmat` is singular.  The QIF statistic and its
+    derivatives do not depend on the choice of the generalized inverse,
+    since the mean of the estimating equations is in the column space of
+    `cmat`.  The rank is decided on the correlation matrix, so that it
+    does not depend on the scale of the estimating equations.
+    """
+    sd = np.sqrt(np.diag(cmat))
+    evals, evecs = np.linalg.eigh(cmat / np.outer(sd, sd))
+    keep = evals > 1e-10 * evals[-1]
+    evecs = evecs[:, keep] / sd[:, None]
+    return np.dot(evecs / evals[keep], evecs.T)
+
+
 class QIF(base.Model):
     """
     Fit a regression model using quadratic inference functions (QIF).
@@ -219,6 +237,26 @@ class QIF(base.Model):
         gn_deriv : ndarray
             The gradients of each estimating equation with
             respect to the parameter.
+
+        Raises
+        ------
+        ValueError
+            If there are not more groups than estimating equations.
+
+        Notes
+        -----
+        When the estimating equations are linearly dependent, `cmat` is
+        singular and a generalized inverse of `cmat` is used.  This
+        happens for example in a linear model with an intercept and the
+        QIFAutoregressive covariance, or the QIFExchangeable covariance
+        with equal group sizes.
+
+        .. versionchanged:: 0.16.0
+
+           A singular `cmat` raised LinAlgError or gave meaningless
+           values; a generalized inverse is now used.  With no more
+           groups than estimating equations the QIF statistic is
+           constant, which now raises ValueError.
         """
 
         endog = self.endog
@@ -236,6 +274,11 @@ class QIF(base.Model):
         p = exog.shape[1]
 
         d = p * m
+        if len(self.groups_ix) <= d:
+            raise ValueError(
+                "QIF needs more groups than estimating equations, there are "
+                f"{len(self.groups_ix)} groups and {d} estimating equations"
+            )
         gn = np.zeros(d)
         gi = np.zeros(d)
         gi_deriv = np.zeros((d, p))
@@ -290,16 +333,16 @@ class QIF(base.Model):
         gn_deriv /= ngrp
         cmat /= ngrp**2
 
-        qif = np.dot(gn, np.linalg.solve(cmat, gn))
+        cinv = _ginv(cmat)
+        qif = np.dot(gn, np.dot(cinv, gn))
 
         gcg = np.zeros(p)
         for j in range(p):
             cn_deriv[j] /= len(self.groups_ix)**2
-            u = np.linalg.solve(cmat, cn_deriv[j]).T
-            u = np.linalg.solve(cmat, u)
+            u = np.dot(cinv, np.dot(cn_deriv[j], cinv))
             gcg[j] = np.dot(gn, np.dot(u, gn))
 
-        grad = 2 * np.dot(gn_deriv.T, np.linalg.solve(cmat, gn)) - gcg
+        grad = 2 * np.dot(gn_deriv.T, np.dot(cinv, gn)) - gcg
 
         return qif, grad, cmat, gn, gn_deriv
 
@@ -418,7 +461,7 @@ class QIF(base.Model):
             if gnorm < gtol:
                 break
 
-            cjac = 2 * np.dot(gn_deriv.T, np.linalg.solve(cmat, gn_deriv))
+            cjac = 2 * np.dot(gn_deriv.T, np.dot(_ginv(cmat), gn_deriv))
             step = np.linalg.solve(cjac, grad)
 
             snorm = np.sqrt(np.sum(step * step))
@@ -427,7 +470,7 @@ class QIF(base.Model):
                 break
             params -= step
 
-        vcov = np.dot(gn_deriv.T, np.linalg.solve(cmat, gn_deriv))
+        vcov = np.dot(gn_deriv.T, np.dot(_ginv(cmat), gn_deriv))
         vcov = np.linalg.inv(vcov)
         scale = self.estimate_scale(params)
 
