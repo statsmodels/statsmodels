@@ -175,6 +175,18 @@ def multivariate_stats(eigenvals,
         H = M'B'L'*inv(T)*LBM
         E = M'(Y'Y - B'X'XB)M
 
+    With p = r_err_sscp, q = r_contrast, s = min(p, q),
+    m = (abs(p - q) - 1) / 2 and n = (df_resid - p - 1) / 2, the F value of
+    the Hotelling-Lawley trace U is McKeon's approximation if n > 0, and
+    otherwise 2 (s n + 1) U / (s**2 (2 m + s + 1)) with s (2 m + s + 1) and
+    2 (s n + 1) degrees of freedom.
+
+    .. versionchanged:: 0.16.0
+
+       When n <= 0, the Hotelling-Lawley trace has 2 (s n + 1) denominator
+       degrees of freedom. They were s (s n + 1), so that its F value and
+       p-value were wrong unless s = 2.
+
     References
     ----------
     .. [*] https://support.sas.com/documentation/cdl/en/statug/63033/HTML/default/viewer.htm#statug_introreg_sect012.htm
@@ -243,7 +255,7 @@ def multivariate_stats(eigenvals,
         F = df2 / df1 * U / c
     else:
         df1 = s * (2*m + s + 1)
-        df2 = s * (s*n + 1)
+        df2 = 2 * (s*n + 1)
         F = df2 / df1 / s * U
     results.loc["Hotelling-Lawley trace", "Num DF"] = df1
     results.loc["Hotelling-Lawley trace", "Den DF"] = df2
