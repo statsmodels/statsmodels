@@ -73,10 +73,9 @@ class Family:
         if self._check_link:
             if not isinstance(link, L.Link):
                 raise TypeError("The input should be a valid Link object.")
-            if hasattr(self, "links"):
-                if not any(isinstance(link, _) for _ in self.links):
-                    msg = "Invalid link for family, should be in %s. (got %s)"
-                    raise ValueError(msg % (repr(self.links), link))
+            if not any(isinstance(link, _) for _ in self.links):
+                msg = "Invalid link for family, should be in %s. (got %s)"
+                raise ValueError(msg % (repr(self.links), link))
 
     def _getlink(self):
         """
@@ -1842,8 +1841,7 @@ class Tweedie(Family):
             ll_obs = (endog * theta - kappa) / scale
             idx = endog > 0
             if np.any(idx):
-                if not np.isscalar(endog):
-                    endog = endog[idx]
+                endog = endog[idx]
                 if not np.isscalar(scale):
                     scale = scale[idx]
                 x = ((p - 1) * scale / endog) ** alpha
