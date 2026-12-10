@@ -901,6 +901,55 @@ def test_crossed_logit_vb_formula():
             assert_equal(cp > 0, True * np.ones(p))
 
 
+@pytest.mark.parametrize("formula", [True, False], ids=["formula", "arrays"])
+def test_random_effects_term(formula):
+    data = gen_crossed_logit_pandas(5, 8, 1, 0.5)
+    data["a"] = data["a"].astype(int)
+    data["b"] = data["b"].astype(int)
+    vc_fml = {"a": "0 + C(a)", "b": "0 + C(b)"}
+    model = BinomialBayesMixedGLM.from_formula("y ~ 1", vc_fml, data, vcp_p=0.5)
+    if not formula:
+        # the same model without names
+        model = BinomialBayesMixedGLM(
+            model.endog, model.exog, model.exog_vc, model.ident, vcp_p=0.5
+        )
+    rslt = model.fit_vb(rng=np.random.default_rng(482))
+    names = ["a", "b"] if formula else ["VC_1", "VC_2"]
+
+    for label, name in enumerate(names):
+        # the random effects of variance component `label`: columns
+        # 5 * label, ..., 5 * label + 4 of exog_vc
+        cols = np.arange(5 * label, 5 * label + 5)
+        expected = pd.DataFrame(
+            {"Mean": rslt.vc_mean[cols], "SD": rslt.vc_sd[cols]},
+            index=[model.vc_names[i] for i in cols] if formula else cols,
+        )
+        for term in [name, label, np.int64(label)]:
+            re = rslt.random_effects(term)
+            assert_allclose(re["Mean"], expected["Mean"])
+            assert_allclose(re["SD"], expected["SD"])
+            assert_equal(re.index.to_numpy(), expected.index.to_numpy())
+
+
+@pytest.mark.parametrize(
+    "term, exc, match",
+    [
+        ("c", ValueError, "term must be one of"),
+        ("A", ValueError, "term must be one of"),
+        (2, ValueError, "term must be between 0 and 1"),
+        (-1, ValueError, "term must be between 0 and 1"),
+        (1.0, TypeError, "term must be"),
+    ],
+)
+def test_random_effects_term_invalid(term, exc, match):
+    data = gen_crossed_logit_pandas(5, 8, 1, 0.5)
+    vc_fml = {"a": "0 + C(a)", "b": "0 + C(b)"}
+    model = BinomialBayesMixedGLM.from_formula("y ~ 1", vc_fml, data, vcp_p=0.5)
+    rslt = model.fit_vb(rng=np.random.default_rng(482))
+    with pytest.raises(exc, match=match):
+        rslt.random_effects(term)
+
+
 def test_crossed_poisson_vb():
     rs = np.random.RandomState(32383291)
     y, exog_fe, exog_vc, ident = gen_crossed_poisson(10, 10, 1, 0.5)
