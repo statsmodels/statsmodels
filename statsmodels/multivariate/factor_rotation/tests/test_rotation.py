@@ -663,7 +663,10 @@ def test_promax():
         L, T = promax(A, k)
         # promax starts from varimax at the default tol of 1e-5 of GPA
         np.testing.assert_allclose(T, T_expected, atol=1e-5)
-        np.testing.assert_allclose(A @ np.linalg.inv(T).T, pattern, atol=1e-5)
+        np.testing.assert_allclose(L, pattern, atol=1e-5)
+        # L = A inv(T)', and L T'T = A T is the structure matrix
+        np.testing.assert_allclose(L, A @ np.linalg.inv(T).T, rtol=1e-10)
+        np.testing.assert_allclose(L @ T.T @ T, A @ T, rtol=1e-10)
     # the default power is 4
     L, T = promax(A)
     np.testing.assert_allclose(T, expected[4][0], atol=1e-5)
