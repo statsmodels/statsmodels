@@ -330,6 +330,7 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
         if not self.switching_variance:
             variance = variance.sum() / self.nobs
 
+        self._check_em_variance(variance)
         return coeffs, variance
 
     @property

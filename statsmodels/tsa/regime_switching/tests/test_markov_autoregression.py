@@ -1248,6 +1248,34 @@ def test_em_update_switching_variance_with_trend(order):
     assert_allclose(actual_common[5:], actual[6:], rtol=1e-12)
 
 
+@pytest.mark.parametrize("trend", ["n", "c"])
+def test_em_zero_variance_raises(trend):
+    # As test_em_zero_variance_raises of MarkovRegression: regime 0 has mean
+    # zero, a zero AR coefficient and a tiny variance, and endog[4] is exactly
+    # zero, so the smoothed probabilities of regime 0 are concentrated on it
+    # and the M-step fits it exactly, with a variance of zero. With
+    # trend="c" the M-step of the means, AR coefficients and variances is
+    # joint, with trend="n" the variances are estimated after the AR
+    # coefficients.
+    endog, _ = two_regime_ar_data(nobs=12)
+    endog[4] = 0.0
+    mod = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=1, trend=trend, switching_variance=True
+    )
+    # p[0->0], p[1->0], (const[0], const[1]), sigma2[0], sigma2[1], ar.L1[0],
+    # ar.L1[1]
+    const = [0.0, 2.0] if trend == "c" else []
+    params = np.r_[0.5, 0.5, const, 1e-30, 1.0, 0.0, 0.4]
+    probs = mod.smooth(params).smoothed_marginal_probabilities[:, 0]
+    # The first observation is the initial lag, so endog[4] is the fourth
+    # period. atol: the probabilities of the other periods are exactly zero,
+    # and that of the fourth is one up to the density of regime 1 there
+    assert_allclose(probs, np.eye(11)[3], rtol=0, atol=1e-12)
+
+    with pytest.raises(ValueError, match=r"estimated sigma2\[0\] = 0\.0\. A"):
+        em_update(mod, params)
+
+
 @pytest.mark.parametrize("switching_ar", [True, False])
 @pytest.mark.parametrize("switching_variance", [False, True])
 def test_start_params_without_trend(switching_ar, switching_variance):
