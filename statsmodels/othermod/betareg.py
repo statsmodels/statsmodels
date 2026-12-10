@@ -28,6 +28,7 @@ from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval
 from statsmodels.genmod import families
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools.validation import array_like
 
 LOGIT_LINK = families.links.Logit()
 LOG_LINK = families.links.Log()
@@ -88,7 +89,13 @@ class BetaModel(GenericLikelihoodModel):
         and should be added by the user (models specified using a formula
         include an intercept by default). See `statsmodels.tools.add_constant`.
     exog_precision : array_like, optional
-        2d array of variables for the precision.
+        2d array of variables for the precision. A 1d array is a single
+        variable.
+
+        .. versionchanged:: 0.16.0
+
+           Lists and 1d arrays are accepted. Before, they raised an
+           exception.
     link : a link instance, optional
         Any link in sm.families.links for mean, should have range in
         interval [0, 1]. Default is logit-link.
@@ -147,14 +154,12 @@ class BetaModel(GenericLikelihoodModel):
 
         if exog_precision is None:
             extra_names = ["precision"]
+        elif hasattr(exog_precision, "columns"):
+            extra_names = [f"precision-{zc}" for zc in exog_precision.columns]
         else:
+            exog_precision = array_like(exog_precision, "exog_precision", ndim=2)
             extra_names = [
-                f"precision-{zc}"
-                for zc in (
-                    exog_precision.columns
-                    if hasattr(exog_precision, "columns")
-                    else range(1, exog_precision.shape[1] + 1)
-                )
+                f"precision-{zc}" for zc in range(1, exog_precision.shape[1] + 1)
             ]
 
         kwds["extra_params_names"] = extra_names
