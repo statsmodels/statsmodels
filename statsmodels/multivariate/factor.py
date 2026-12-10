@@ -15,7 +15,7 @@ from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
     SpecificationWarning,
 )
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 from .factor_rotation import promax, rotate_factors
 
@@ -1258,34 +1258,22 @@ class FactorResults:
         c.flat[:: c.shape[0] + 1] += self.uniqueness
         return c
 
-    def uniq_stderr(self, kurt=0):
+    def _ml_stderr(self, kurt):
         """
-        The standard errors of the uniquenesses
+        Asymptotic standard errors of the unrotated ML estimates
 
         Parameters
         ----------
-        kurt : float, optional
-            Excess kurtosis
+        kurt : ndarray
+            The excess kurtosis of the unique errors, one value per variable.
 
         Returns
         -------
-        ndarray
-            The standard errors of the uniquenesses
-
-        Notes
-        -----
-        If excess kurtosis is known, provide as `kurt`.  Standard
-        errors are only available if the model was fit using maximum
-        likelihood.  If `endog` is not provided, `nobs` must be
-        provided to obtain standard errors.
-
-        These are asymptotic standard errors.  See Bai and Li (2012)
-        for conditions under which the standard errors are valid.
-
-        The standard errors are only applicable to the original,
-        unrotated maximum likelihood solution.
+        load_se : ndarray
+            The standard errors of the loadings, k_endog x n_factor.
+        uniq_se : ndarray
+            The standard errors of the uniquenesses.
         """
-
         if self.fa_method.lower() != "ml":
             msg = "Standard errors only available under ML estimation"
             raise ValueError(msg)
@@ -1294,8 +1282,126 @@ class FactorResults:
             msg = "nobs is required to obtain standard errors."
             raise ValueError(msg)
 
-        v = self.uniqueness**2 * (2 + kurt)
-        return np.sqrt(v / self.nobs)
+        load = self.loadings_no_rot
+        uniq = self.uniqueness
+        p, k = load.shape
+        nl = p * k
+        npar = nl + p
+
+        # Information matrix of one observation of the covariance structure
+        # S = L L' + diag(U), I_ab = tr(S^-1 dS/da S^-1 dS/db) / 2, with the
+        # parameters ordered as the loadings one factor at a time, then the
+        # uniquenesses
+        sigma = load @ load.T
+        sigma.flat[:: p + 1] += uniq
+        w = np.linalg.inv(sigma)
+        g = w @ load
+        m = load.T @ g
+        info = np.empty((npar, npar))
+        info_ll = np.einsum("il,mj->jilm", g, g) + np.einsum("im,jl->jilm", w, m)
+        info[:nl, :nl] = info_ll.reshape(nl, nl)
+        info[:nl, nl:] = (w[None, :, :] * g.T[:, None, :]).reshape(nl, p)
+        info[nl:, :nl] = info[:nl, nl:].T
+        info[nl:, nl:] = w**2 / 2
+
+        # The loadings are identified by the condition that L' diag(U)^-1 L is
+        # diagonal (IC3 of Bai and Li), imposed with the bordered information
+        # matrix
+        rows, cols = np.triu_indices(k, 1)
+        ncon = rows.shape[0]
+        bordered = np.zeros((npar + ncon, npar + ncon))
+        bordered[:npar, :npar] = info
+        for c, (f1, f2) in enumerate(zip(rows, cols, strict=True)):
+            con = np.zeros(npar)
+            con[f1 * p : (f1 + 1) * p] = load[:, f2] / uniq
+            con[f2 * p : (f2 + 1) * p] = load[:, f1] / uniq
+            con[nl:] = -load[:, f1] * load[:, f2] / uniq**2
+            bordered[npar + c, :npar] = con
+            bordered[:npar, npar + c] = con
+        cov = np.linalg.inv(bordered)[:npar, :npar]
+
+        # The fourth cumulants of the unique errors add kurt * U**2 to the
+        # variances of the diagonal of the sample covariance matrix.  The
+        # derivatives of the score with respect to these elements are the
+        # columns of the information matrix of the uniquenesses.
+        score_u = cov @ info[:, nl:]
+        cov = cov + (score_u * (kurt * uniq**2)) @ score_u.T
+
+        # The model is fit to the correlation matrix, so the estimates are
+        # those of the covariance structure divided by the standard
+        # deviations s, L / s and U / s**2, with s = 1 at the estimates
+        jac = np.zeros((npar, npar))
+        for i in range(p):
+            idx = np.arange(i, nl, p)
+            jac[np.ix_(idx, idx)] = np.eye(k) - np.outer(load[i], load[i])
+            jac[idx, nl + i] = -load[i] / 2
+            jac[nl + i, idx] = -2 * uniq[i] * load[i]
+            jac[nl + i, nl + i] = 1 - uniq[i]
+        cov = jac @ cov @ jac.T / self.nobs
+
+        se = np.sqrt(np.diag(cov))
+        return se[:nl].reshape(k, p).T, se[nl:]
+
+    def uniq_stderr(self, kurt=0):
+        """
+        The standard errors of the uniquenesses
+
+        Parameters
+        ----------
+        kurt : float or array_like, optional
+            The excess kurtosis of the unique errors, either one value for
+            all variables or one value per variable.  The default, 0, is the
+            excess kurtosis of the normal distribution.
+
+        Returns
+        -------
+        ndarray
+            The standard errors of the uniquenesses
+
+        Notes
+        -----
+        Standard errors are only available if the model was fit using
+        maximum likelihood.  If `endog` is not provided, `nobs` must be
+        provided to obtain standard errors.
+
+        These are asymptotic standard errors of the maximum likelihood
+        estimates, which are estimated from the correlation matrix.  They
+        are computed from the information matrix of the factor model of the
+        covariance matrix, with the loadings identified by the condition
+        that ``L' diag(U)^{-1} L`` is diagonal, and transformed to the
+        scale of the correlation matrix with the delta method.  The factors
+        are assumed to be normal, and the unique errors to be independent
+        with excess kurtosis `kurt`.
+
+        The standard errors are only applicable to the original,
+        unrotated maximum likelihood solution.
+
+        .. versionchanged:: 0.16.0
+
+           The standard errors account for the estimation from the
+           correlation matrix and for the sampling variation of the
+           factors.  Before, they were ``U * sqrt((2 + kurt) / nobs)``,
+           the standard errors of the uniquenesses of a covariance matrix
+           with fixed factors and many variables, which differ from the
+           standard errors of the estimates by a factor of up to 2 or more.
+
+        References
+        ----------
+        .. [*] Lawley, D. N. and Maxwell, A. E. (1971). Factor Analysis as a
+           Statistical Method, 2nd ed. London: Butterworths.
+        .. [*] Jennrich, R. I. (1974). Simplified formulae for standard errors
+           in maximum-likelihood factor analysis. British Journal of
+           Mathematical and Statistical Psychology, 27, 122-131.
+        .. [*] Silvey, S. D. (1959). The Lagrangian multiplier test. Annals of
+           Mathematical Statistics, 30, 389-407.
+        """
+        kurt = array_like(kurt, "kurt", maxdim=1)
+        k_endog = self.uniqueness.shape[0]
+        if kurt.shape[0] not in (1, k_endog):
+            raise ValueError(
+                f"kurt must be a scalar or have one value per variable ({k_endog})"
+            )
+        return self._ml_stderr(np.broadcast_to(kurt, (k_endog,)))[1]
 
     @cache_readonly
     def load_stderr(self):
@@ -1306,20 +1412,30 @@ class FactorResults:
         maximum likelihood.  If `endog` is not provided, `nobs` must be
         provided to obtain standard errors.
 
-        These are asymptotic standard errors.  See Bai and Li (2012)
-        for conditions under which the standard errors are valid.
+        These are asymptotic standard errors of the maximum likelihood
+        estimates, which are estimated from the correlation matrix.  They
+        are computed from the information matrix of the factor model of the
+        covariance matrix, with the loadings identified by the condition
+        that ``L' diag(U)^{-1} L`` is diagonal, and transformed to the
+        scale of the correlation matrix with the delta method.  The factors
+        and the unique errors are assumed to be normal.
 
         The standard errors are only applicable to the original,
         unrotated maximum likelihood solution.
+
+        .. versionchanged:: 0.16.0
+
+           The standard errors account for the estimation from the
+           correlation matrix, for the sampling variation of the factors
+           and for the identification of the loadings.  Before, they were
+           ``sqrt(U / nobs)`` for every factor, the standard errors of the
+           loadings of a covariance matrix with fixed factors and many
+           variables, which differ from the standard errors of the
+           estimates by a factor of up to 2 or more.
+
+        See Also
+        --------
+        FactorResults.uniq_stderr
+            The standard errors of the uniquenesses, with references.
         """
-
-        if self.fa_method.lower() != "ml":
-            msg = "Standard errors only available under ML estimation"
-            raise ValueError(msg)
-
-        if self.nobs is None:
-            msg = "nobs is required to obtain standard errors."
-            raise ValueError(msg)
-
-        v = np.outer(self.uniqueness, np.ones(self.loadings.shape[1]))
-        return np.sqrt(v / self.nobs)
+        return self._ml_stderr(np.zeros(self.uniqueness.shape[0]))[0]
