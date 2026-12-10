@@ -415,8 +415,13 @@ def test_mvols_results_no_summary():
     ).fit()
     with pytest.raises(NotImplementedError):
         res.summary()
-    with pytest.raises(NotImplementedError):
-        str(res)
+    # str and repr are the default representation of the object
+    expected = object.__repr__(res)
+    assert expected.startswith(
+        "<statsmodels.multivariate.multivariate_ols._MultivariateOLSResults object"
+    )
+    assert str(res) == expected
+    assert repr(res) == expected
 
 
 @pytest.mark.parametrize("model", models)

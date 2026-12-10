@@ -497,7 +497,13 @@ class _MultivariateOLSResults(LikelihoodModelResults):
     Notes
     -----
     The results class only provides the multivariate hypothesis tests in
-    ``mv_test``; ``summary`` is not implemented.
+    ``mv_test``; ``summary`` is not implemented, and ``str`` gives the
+    default representation of the object.
+
+    .. versionchanged:: 0.16.0
+
+       ``str`` returns the default representation of the object. It raised
+       NotImplementedError before.
     """
     def __init__(self, fitted_mv_ols):
         if (hasattr(fitted_mv_ols, "data") and
@@ -508,9 +514,6 @@ class _MultivariateOLSResults(LikelihoodModelResults):
         self.exog_names = fitted_mv_ols.exog_names
         self.endog_names = fitted_mv_ols.endog_names
         self._fittedmod = fitted_mv_ols._fittedmod
-
-    def __str__(self):
-        return self.summary().__str__()
 
     @Substitution(hypotheses_doc=_hypotheses_doc)
     def mv_test(self, hypotheses=None, skip_intercept_test=False):
