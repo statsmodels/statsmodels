@@ -216,6 +216,13 @@ def _exact_terms(linpred, exog, ndeath, order):
     Biometrika 68(3), 703-707.
     """
     n, p = exog.shape
+    # Each level is scaled by its largest term, and terms that underflow are
+    # lost. In the order of decreasing linear predictor, the first term of
+    # level k is the subset of the k largest linear predictors, so leading
+    # terms can underflow only through the number of subsets, as with many
+    # ties. In the order of the data, a term that underflowed can be multiplied
+    # by a much larger exp(linpred_m) at the next level, and the most likely
+    # subsets are lost.
     ii = np.argsort(-linpred, kind="stable")
     linpred = linpred[ii]
     # Centering the covariates reduces the rounding error of the covariance.
@@ -237,7 +244,8 @@ def _exact_terms(linpred, exog, ndeath, order):
         t = np.exp(logt - c)
 
         # Leading terms can underflow to 0 in very large risk sets. All
-        # cumulative sums are then 0 there.
+        # cumulative sums are then 0 there, and the moments are not divided
+        # by them.
         cs = np.cumsum(t)
         ok = cs > 0
         with np.errstate(divide="ignore"):

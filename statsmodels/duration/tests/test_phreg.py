@@ -1,4 +1,5 @@
 import itertools
+import math
 from pathlib import Path
 import warnings
 
@@ -1098,6 +1099,41 @@ def test_exact_enumeration_large_linpred():
     assert_allclose(mod_off.loglike(params), mod.loglike(params), rtol=1e-12)
     assert_allclose(mod_off.score(params), mod.score(params), rtol=1e-12)
     assert_allclose(mod_off.hessian(params), mod.hessian(params), rtol=1e-12)
+
+
+def test_exact_underflow():
+    # At params = 0 every subset of the risk set has the same probability.
+    # With 750 failures among 1500 subjects there are about 1e450 subsets,
+    # and the leading sums of the recursion underflow.
+    n, d = 1500, 750
+    rng = np.random.default_rng(0)
+    exog = rng.normal(size=(n, 3))
+    status = np.zeros(n)
+    status[:d] = 1
+    mod = PHReg(np.ones(n), exog, status, ties="exact")
+    params = np.zeros(3)
+    loglike = -math.log(math.comb(n, d))
+    score = exog[:d].sum(0) - d * exog.mean(0)
+    hess = -d * (n - d) / (n - 1) * np.cov(exog.T, ddof=0)
+    assert_allclose(mod.loglike(params), loglike, rtol=1e-13)
+    assert_allclose(mod.score(params), score, rtol=1e-12)
+    assert_allclose(mod.hessian(params), hess, rtol=1e-12)
+
+    # The linear predictors are 0, 800 and -800, in this order, and the
+    # first two subjects fail. The term of the first subject underflows
+    # relative to that of the second, but the subset of the two is the most
+    # likely one.
+    exog = np.array([[0.0], [1.0], [-1.0]])
+    mod = PHReg(np.ones(3), exog, np.array([1, 1, 0]), ties="exact")
+    params = np.array([800.0])
+    # the subsets {0, 1}, {0, 2} and {1, 2}
+    lps = np.array([800.0, -800.0, 0.0])
+    xs = np.array([1.0, -1.0, 0.0])
+    prob = np.exp(lps - logsumexp(lps))
+    mean = prob @ xs
+    assert_allclose(mod.loglike(params), 800 - logsumexp(lps), atol=1e-12)
+    assert_allclose(mod.score(params), [1 - mean], atol=1e-12)
+    assert_allclose(mod.hessian(params), [[mean**2 - prob @ xs**2]], atol=1e-12)
 
 
 def test_exact_conditional_logit():
