@@ -2229,11 +2229,23 @@ class GEEResults(GLMResults):
 
         Parameters
         ----------
-        cov_type : str, optional
-            One of "robust", "naive", "bias_reduced", "kauermann_carroll",
-            "fay_graubard" or "morel_bokossa_neerchal".  Determines the
-            covariance used to compute standard errors.  Defaults to
-            "robust".
+        cov_type : {"robust", "naive", "bias_reduced", "kauermann_carroll", \
+"fay_graubard", "morel_bokossa_neerchal"}, optional
+            Determines the covariance used to compute standard errors.
+            Defaults to "robust". The case is ignored.
+
+        Returns
+        -------
+        ndarray
+            The standard errors of the parameter estimates.
+
+        Raises
+        ------
+        ValueError
+            If `cov_type` is not one of the values above, or if the
+            covariance is not available. "bias_reduced", "kauermann_carroll",
+            "fay_graubard" and "morel_bokossa_neerchal" are only computed by
+            a fit with that `cov_type`.
         """
 
         # Check covariance_type
@@ -2286,8 +2298,15 @@ class GEEResults(GLMResults):
 
         Returns
         -------
-        A dictionary containing the p-value, the test statistic,
-        and the degrees of freedom for the score test.
+        dict
+            A dictionary containing the p-value ("p-value"), the test
+            statistic ("statistic") and the degrees of freedom ("df") of the
+            score test.
+
+        Raises
+        ------
+        ValueError
+            If the model was not fit with a constraint.
 
         Notes
         -----
@@ -2352,7 +2371,26 @@ class GEEResults(GLMResults):
         """
         Returns the QIC and QICu information criteria.
 
-        See GEE.qic for documentation.
+        Parameters
+        ----------
+        scale : float, optional
+            The scale parameter. If None, the scale estimate of the fit is
+            used and a ``ModelWarning`` is issued, since QIC values obtained
+            with different scale estimates cannot be compared.
+        n_step : int, optional
+            The number of points in the trapezoidal approximation to the
+            quasi-likelihood function.
+
+        Returns
+        -------
+        qic : float
+            The QIC, which compares the mean and the covariance structures.
+        qicu : float
+            The QICu, which only compares the mean structures.
+
+        See Also
+        --------
+        GEE.qic : The quasi-likelihood and the two criteria.
         """
 
         # It is easy to forget to set the scale parameter.  Sometimes
@@ -2427,12 +2465,18 @@ class GEEResults(GLMResults):
         alpha : float, optional
              The `alpha` level for the confidence interval.  i.e., The
              default `alpha` = .05 returns a 95% confidence interval.
-        cov_type : str, optional
-             The covariance type used for computing standard errors;
-             must be one of 'robust', 'naive', 'bias_reduced',
-             'kauermann_carroll', 'fay_graubard' and
-             'morel_bokossa_neerchal'.
-             See `GEE` for details.
+        cov_type : {"robust", "naive", "bias_reduced", "kauermann_carroll", \
+"fay_graubard", "morel_bokossa_neerchal"}, optional
+             The covariance type used for computing standard errors. If
+             None, the `cov_type` of the fit is used. See `GEE` and
+             `standard_errors` for details.
+
+        Returns
+        -------
+        ndarray or DataFrame
+            The lower and upper limits in the two columns, one row per
+            parameter. A DataFrame if the data of the model are pandas
+            objects.
 
         Notes
         -----
@@ -2464,19 +2508,20 @@ class GEEResults(GLMResults):
         Parameters
         ----------
         yname : str, optional
-            Default is `y`
+            The name of the endogenous variable. Default is the name in the
+            model.
         xname : list of str, optional
-            Names for the exogenous variables, default is `var_#` for ## in
-            the number of regressors. Must match the number of parameters in
-            the model
+            Names for the exogenous variables. Default is the names in the
+            model. Must match the number of parameters in the model
         title : str, optional
             Title for the top table. If not None, then this replaces
             the default title
         alpha : float, optional
             significance level for the confidence intervals
+
         Returns
         -------
-        smry : Summary instance
+        Summary
             this holds the summary tables and text, which can be
             printed or converted to various output formats.
 
@@ -2587,7 +2632,7 @@ class GEEResults(GLMResults):
 
         Parameters
         ----------
-        at : str, optional
+        at : {"overall", "mean", "median", "zero", "all"}, optional
             Options are:
 
             - 'overall', The average of the marginal effects at each
@@ -2598,10 +2643,10 @@ class GEEResults(GLMResults):
             - 'all', The marginal effects at each observation. If `at` is 'all'
               only margeff will be available.
 
-            Note that if `exog` is specified, then marginal effects for all
-            variables not specified by `exog` are calculated using the `at`
+            Note that if `atexog` is specified, then marginal effects for all
+            variables not specified by `atexog` are calculated using the `at`
             option.
-        method : str, optional
+        method : {"dydx", "eyex", "dyex", "eydx"}, optional
             Options are:
 
             - 'dydx' - dy/dx - No transformation is made and marginal effects
@@ -2615,10 +2660,11 @@ class GEEResults(GLMResults):
             calculated.  Semi-elasticities for binary variables are computed
             using the midpoint method. 'dyex' and 'eyex' do not make sense
             for discrete variables.
-        atexog : array_like, optional
+        atexog : dict or ndarray, optional
             Optionally, you can provide the exogenous variables over which to
-            get the marginal effects.  This should be a dictionary with the key
-            as the zero-indexed column number and the value of the dictionary.
+            get the marginal effects.  A dictionary maps the zero-indexed
+            column number to the value, or the values, of that column. An
+            ndarray with the same number of columns as exog replaces exog.
             Default is None for all independent variables less the constant.
         dummy : bool, optional
             If False, treats binary variables (if present) as continuous.  This
@@ -2628,8 +2674,9 @@ class GEEResults(GLMResults):
             for now.
         count : bool, optional
             If False, treats count variables (if present) as continuous.  This
-            is the default.  Else if True, the marginal effect is the
-            change in probabilities when each observation is increased by one.
+            is the default.  Else if True, the marginal effect is half the
+            change in the prediction when the variable changes from its value
+            minus one to its value plus one.
 
         Returns
         -------
@@ -2662,7 +2709,7 @@ class GEEResults(GLMResults):
 
         Parameters
         ----------
-        ax : AxesSubplot, optional
+        ax : matplotlib.axes.Axes, optional
             An axes on which to draw the graph.  If None, new
             figure and axes objects are created
         xpoints : int or array_like, optional
@@ -2673,6 +2720,11 @@ class GEEResults(GLMResults):
         min_n : int, optional
             The minimum sample size in a bin for the mean residual
             product to be included on the plot.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            The figure that contains `ax`, or a new figure if `ax` is None.
         """
 
         from statsmodels.graphics import utils as gutils
@@ -2729,9 +2781,9 @@ class GEEResults(GLMResults):
 
         Parameters
         ----------
-        dep_params_first : array_like
+        dep_params_first : float or ndarray
             The first dep_params in the sequence
-        dep_params_last : array_like
+        dep_params_last : float or ndarray
             The last dep_params in the sequence
         num_steps : int
             The number of dep_params in the sequence
@@ -2786,6 +2838,17 @@ class GEEResultsWrapper(lm.RegressionResultsWrapper):
 
 
 wrap.populate_wrapper(GEEResultsWrapper, GEEResults)
+
+
+def _drop_scale_params_doc(doc):
+    # OrdinalGEE.fit and NominalGEE.fit have no ddof_scale, scaling_factor
+    # and scale, which are documented in this order before use_t
+    start = doc.index("    ddof_scale :")
+    end = doc.index("    use_t :")
+    return doc[:start] + doc[end:]
+
+
+_gee_multicategory_fit_doc = _drop_scale_params_doc(_gee_fit_doc)
 
 
 class OrdinalGEE(GEE):
@@ -2845,6 +2908,35 @@ class OrdinalGEE(GEE):
         """
         Restructure ordinal data as binary indicators so that they can
         be analyzed using Generalized Estimating Equations.
+
+        Parameters
+        ----------
+        endog : array_like
+            The ordinal response.
+        exog : array_like
+            The covariates, without an intercept.
+        groups : array_like
+            The group labels.
+        time : None or array_like
+            The 2d array of time values. If None, the time is zero.
+        offset : None or array_like
+            The offset. If None, the offset is zero.
+
+        Returns
+        -------
+        endog : ndarray or Series
+            The indicators ``I(endog > c)`` for each value ``c`` of endog
+            except the largest, with one row per observation and value. A
+            Series if `endog` is a Series.
+        exog : DataFrame
+            An intercept column for each value ``c``, followed by the rows
+            of `exog`, each repeated once per value.
+        groups : ndarray
+            The group labels, repeated in the same way.
+        time : ndarray
+            The time values, repeated in the same way.
+        offset : ndarray
+            The offset, repeated in the same way.
         """
 
         self.endog_orig = endog.copy()
@@ -2925,7 +3017,7 @@ class OrdinalGEE(GEE):
         result = model.fit()
         return result.params
 
-    @Appender(_gee_fit_doc)
+    @Appender(_gee_multicategory_fit_doc)
     def fit(
         self,
         maxiter=60,
@@ -2980,7 +3072,7 @@ class OrdinalGEEResults(GEEResults):
 
         Parameters
         ----------
-        ax : AxesSubplot, optional
+        ax : matplotlib.axes.Axes, optional
             An axes on which to draw the graph.  If None, new
             figure and axes objects are created
         exog_values : list of dict, optional
@@ -2991,6 +3083,11 @@ class OrdinalGEEResults(GEEResults):
             not included in a dictionary are held fixed at the mean
             value.
 
+        Returns
+        -------
+        matplotlib.figure.Figure
+            The figure that contains `ax`, or a new figure if `ax` is None.
+
         Examples
         --------
         We have a model with covariates 'age' and 'sex', and wish to
@@ -3000,7 +3097,7 @@ class OrdinalGEEResults(GEEResults):
         its mean value.
 
         >>> ev = [{"sex": 1}, {"sex": 0}]
-        >>> rslt.distribution_plot(exog_values=ev)
+        >>> rslt.plot_distribution(exog_values=ev)
         """
 
         from statsmodels.graphics import utils as gutils
@@ -3190,6 +3287,36 @@ class NominalGEE(GEE):
         """
         Restructure nominal data as binary indicators so that they can
         be analyzed using Generalized Estimating Equations.
+
+        Parameters
+        ----------
+        endog : array_like
+            The nominal response.
+        exog : array_like
+            The covariates.
+        groups : array_like
+            The group labels.
+        time : None or array_like
+            The 2d array of time values. If None, the time is zero.
+        offset : None or array_like
+            The offset. If None, the offset is zero.
+
+        Returns
+        -------
+        endog : ndarray or Series
+            The indicators ``I(endog == c)`` for each value ``c`` of endog
+            except the largest, with one row per observation and value. A
+            Series if `endog` is a Series.
+        exog : DataFrame
+            One block of columns per value ``c``. The row of an observation
+            and a value holds the covariates in the block of that value and
+            zeros elsewhere.
+        groups : ndarray
+            The group labels, repeated once per value.
+        time : ndarray
+            The time values, repeated once per value.
+        offset : ndarray
+            The offset, repeated once per value.
         """
 
         self.endog_orig = endog.copy()
@@ -3274,8 +3401,9 @@ class NominalGEE(GEE):
 
         Returns
         -------
-        The derivative of the expected endog with respect to the
-        parameters.
+        ndarray
+            The derivative of the expected endog with respect to the
+            parameters, one row per row of `exog`.
         """
 
         expval = np.exp(lin_pred)
@@ -3313,17 +3441,19 @@ class NominalGEE(GEE):
            number of rows must be a multiple of `ncut`.
         params : array_like
            Parameter values at which the derivative is computed.
-        offset_exposure : None
-           Offset and exposure are ignored for the multinomial family.
+        offset_exposure : array_like, optional
+           Offset and exposure are ignored for the multinomial family,
+           with a warning if they are given.
 
         Returns
         -------
-        The value of the derivative of the expected endog with respect
-        to exog.
+        ndarray
+            The value of the derivative of the expected endog with respect
+            to exog.
 
         Notes
         -----
-        offset_exposure must be set at None for the multinomial family.
+        offset_exposure should be None for the multinomial family.
         """
 
         if offset_exposure is not None:
@@ -3362,7 +3492,7 @@ class NominalGEE(GEE):
 
         return dmat
 
-    @Appender(_gee_fit_doc)
+    @Appender(_gee_multicategory_fit_doc)
     def fit(
         self,
         maxiter=60,
@@ -3422,7 +3552,7 @@ class NominalGEEResults(GEEResults):
 
         Parameters
         ----------
-        ax : AxesSubplot, optional
+        ax : matplotlib.axes.Axes, optional
             An axes on which to draw the graph.  If None, new
             figure and axes objects are created
         exog_values : list of dict, optional
@@ -3433,6 +3563,11 @@ class NominalGEEResults(GEEResults):
             not included in a dictionary are held fixed at the mean
             value.
 
+        Returns
+        -------
+        matplotlib.figure.Figure
+            The figure that contains `ax`, or a new figure if `ax` is None.
+
         Examples
         --------
         We have a model with covariates 'age' and 'sex', and wish to
@@ -3442,7 +3577,7 @@ class NominalGEEResults(GEEResults):
         its mean value.
 
         >>> ex = [{"sex": 1}, {"sex": 0}]
-        >>> rslt.distribution_plot(exog_values=ex)
+        >>> rslt.plot_distribution(exog_values=ex)
         """
 
         from statsmodels.graphics import utils as gutils
@@ -3511,13 +3646,12 @@ class _MultinomialLogit(Link):
     The data are assumed coded as binary indicators, where each
     observed multinomial value y is coded as I(y == S[0]), ..., I(y ==
     S[-1]), where S is the set of possible response labels, excluding
-    the largest one.  Thererefore functions in this class should only
+    the largest one.  Therefore functions in this class should only
     be called using vector argument whose length is a multiple of |S|
     = ncut, which is an argument to be provided when initializing the
     class.
 
-    call and derivative use a private method _clean to trim p by 1e-10
-    so that p is in (0, 1)
+    Only the inverse transform is implemented.
     """
 
     def __init__(self, ncut):
@@ -3590,14 +3724,28 @@ class GEEMargins:
 
     Parameters
     ----------
-    results : GEEResults instance
-        The results instance of a fitted discrete choice model
+    results : GEEResults
+        The results instance of a fitted GEE model.
     args : tuple
         Args are passed to `get_margeff`. This is the same as
         results.get_margeff. See there for more information.
     kwargs : dict, optional
         Keyword args are passed to `get_margeff`. This is the same as
         results.get_margeff. See there for more information.
+
+    Attributes
+    ----------
+    margeff : ndarray
+        The marginal effects of the regressors that are not constant. If
+        `at` is "all", one row per observation.
+    margeff_se : ndarray
+        The standard errors of the marginal effects, by the delta method.
+        Not available if `at` is "all".
+    margeff_cov : ndarray
+        The covariance of the marginal effects, by the delta method. Not
+        available if `at` is "all".
+    margeff_options : dict
+        The values of `method` and `at`.
     """
 
     def __init__(self, results, args, kwargs=None):
@@ -3621,6 +3769,9 @@ class GEEMargins:
 
     @cache_readonly
     def tvalues(self):
+        """
+        The marginal effects divided by their standard errors.
+        """
         _check_at_is_all(self.margeff_options)
         return self.margeff / self.margeff_se
 
@@ -3666,6 +3817,9 @@ class GEEMargins:
 
     @cache_readonly
     def pvalues(self):
+        """
+        The two-sided p-values of the marginal effects.
+        """
         _check_at_is_all(self.margeff_options)
         return self._dist().sf(np.abs(self.tvalues)) * 2
 
@@ -3811,6 +3965,11 @@ class GEEMargins:
     def get_margeff(
         self, at="overall", method="dydx", atexog=None, dummy=False, count=False
     ):
+        """
+        Compute the marginal effects and store them in this instance.
+
+        The parameters are those of `GEEResults.get_margeff`.
+        """
 
         self._reset()  # always reset the cache when this is called
         # TODO: if at is not all or overall, we can also put atexog values
