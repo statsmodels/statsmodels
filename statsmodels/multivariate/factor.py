@@ -777,11 +777,16 @@ class FactorResults:
         Stata. Some rotation methods such as promax do not produce the same
         results as the R or Stata default functions.
 
+        .. versionchanged:: 0.16.0
+
+           A call that raises, for example for an unknown method, leaves
+           rotation_method unchanged.  Before, it was set to the requested
+           method, so that summary labeled the loadings as rotated by it.
+
         See Also
         --------
         factor_rotation : subpackage that implements rotation methods
         """
-        self.rotation_method = method
         if method not in [
             "varimax",
             "quartimax",
@@ -811,6 +816,9 @@ class FactorResults:
             self.loadings, T = promax(self.loadings_no_rot)
 
         self.rotation_matrix = T
+        # set only after a successful rotation, so that a failed call leaves
+        # the labels of the results as they were
+        self.rotation_method = method
 
     def _corr_factors(self):
         """
