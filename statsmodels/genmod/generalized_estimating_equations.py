@@ -78,7 +78,7 @@ from statsmodels.tools.sm_exceptions import (
     SpecificationWarning,
     ValueWarning,
 )
-from statsmodels.tools.validation import is_float_like
+from statsmodels.tools.validation import array_like, is_float_like
 
 
 class ParameterConstraint:
@@ -647,6 +647,9 @@ class GEE(GLM):
                 )
 
         groups = np.asarray(groups)  # in case groups is pandas
+        # keep the dtype of time, Unstructured needs integer times
+        time = array_like(time, "time", dtype=None, maxdim=2, optional=True)
+        weights = array_like(weights, "weights", ndim=1, optional=True)
 
         if "missing_idx" in kwargs and kwargs["missing_idx"] is not None:
             # If here, we are entering from super.from_formula; missing
