@@ -682,6 +682,18 @@ class Stationary(CovStruct):
         distances. If None (the default), behaves as False and a
         ``FutureWarning`` is issued because the default will change to
         True in a future version.
+
+    Notes
+    -----
+    With ``grid=True``, the autocorrelation at each lag is estimated from
+    the groups that have a pair of observations at that lag, and it is 0
+    at a lag that no group has.
+
+    .. versionchanged:: 0.16.0
+
+       With ``grid=True``, a group with `max_lag` observations made the
+       dependence parameters and the estimates NaN, and a group with fewer
+       observations raised ValueError.
     """
 
     def __init__(self, max_lag=1, grid=None):
@@ -722,8 +734,9 @@ class Stationary(CovStruct):
         Update the dependence parameters for equally spaced data.
 
         The autocovariance at each lag is the mean of the products of the
-        Pearson residuals at that lag within each cluster, summed over the
-        clusters and divided by the value at lag 0.
+        Pearson residuals at that lag within each cluster, averaged over
+        the clusters that have a pair at that lag, and divided by the
+        value at lag 0.
 
         Parameters
         ----------
@@ -736,6 +749,7 @@ class Stationary(CovStruct):
         varfunc = self.model.family.variance
 
         dep_params = np.zeros(self.max_lag + 1)
+        ngrp = np.zeros(self.max_lag + 1)
         for i in range(self.model.num_group):
 
             expval, _ = cached_means[i]
@@ -743,10 +757,14 @@ class Stationary(CovStruct):
             resid = (endog[i] - expval) / stdev
 
             dep_params[0] += np.sum(resid * resid) / len(resid)
-            for j in range(1, self.max_lag + 1):
+            ngrp[0] += 1
+            for j in range(1, min(self.max_lag + 1, len(resid))):
                 v = resid[j:]
                 dep_params[j] += np.sum(resid[0:-j] * v) / len(v)
+                ngrp[j] += 1
 
+        # A lag without pairs has no information; it is not used by any group.
+        dep_params /= np.maximum(ngrp, 1)
         dep_params /= dep_params[0]
         self.dep_params = dep_params
 
@@ -847,7 +865,8 @@ class Stationary(CovStruct):
 
         r = np.zeros(len(endog_expval))
         r[0] = 1
-        r[1 : self.max_lag + 1] = self.dep_params[1:]
+        k = min(self.max_lag + 1, len(r))
+        r[1:k] = self.dep_params[1:k]
         return toeplitz(r), True
 
     @Appender(CovStruct.covariance_matrix_solve.__doc__)
@@ -859,7 +878,8 @@ class Stationary(CovStruct):
         from statsmodels.tools.linalg import stationary_solve
 
         r = np.zeros(len(expval))
-        r[0 : self.max_lag] = self.dep_params[1:]
+        k = min(self.max_lag, len(r))
+        r[0:k] = self.dep_params[1 : k + 1]
 
         rslt = []
         for x in rhs:
