@@ -173,6 +173,8 @@ class QIF(base.Model):
         super().__init__(endog, exog, groups=groups,
                          missing=missing, **kwargs)
 
+        # The base model drops the rows with missing values from groups
+        groups = np.asarray(self.groups)
         self.group_names = list(set(groups))
         self.nobs = len(self.endog)
 

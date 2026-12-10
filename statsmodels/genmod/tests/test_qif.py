@@ -118,6 +118,34 @@ def test_summary_after_remove_data():
     assert isinstance(res.summary(), Summary)
 
 
+@pytest.mark.parametrize("formula", [False, True])
+def test_missing_drop(formula):
+    # The rows with a missing value are dropped, also from groups, and the
+    # fit equals the fit of the complete rows.
+    rng = np.random.default_rng(3131)
+    sizes = np.tile([3, 4, 5], 15)
+    groups = np.repeat(np.arange(len(sizes)), sizes)
+    n = len(groups)
+    x = rng.standard_normal((n, 2))
+    u = np.repeat(rng.standard_normal(len(sizes)), sizes)
+    y = x @ [0.5, -0.3] + u + rng.standard_normal(n)
+    y[[2, 10, 30]] = np.nan
+    x[17, 1] = np.nan
+    complete = np.isfinite(y) & np.isfinite(x).all(1)
+    cs = QIFExchangeable()
+    expected = QIF(y[complete], x[complete], groups[complete], cov_struct=cs).fit()
+    if formula:
+        df = pd.DataFrame({"y": y, "x1": x[:, 0], "x2": x[:, 1], "g": groups})
+        model = QIF.from_formula("y ~ 0 + x1 + x2", groups="g", data=df, cov_struct=cs)
+    else:
+        model = QIF(y, x, groups, cov_struct=cs, missing="drop")
+    result = model.fit()
+    assert model.nobs == complete.sum()
+    assert_allclose(result.params, expected.params, rtol=1e-10)
+    assert_allclose(result.bse, expected.bse, rtol=1e-10)
+    assert_allclose(result.qif, expected.qif, rtol=1e-10)
+
+
 @pytest.mark.parametrize(
     "cov_struct", [QIFIndependence(), QIFExchangeable(), QIFAutoregressive()]
 )
