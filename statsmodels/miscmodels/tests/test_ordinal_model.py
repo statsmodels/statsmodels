@@ -467,6 +467,42 @@ class TestProbitModel(CheckOrdinalModelMixin):
         fitted_zero = resp.model.predict(params_adj)
         assert_allclose(pred_zero1, fitted_zero[:6], atol=2e-4)
 
+    def test_offset_missing(self):
+        # rows with missing values are also dropped from the offset
+        data = ds.df.copy()
+        rng = np.random.default_rng(3125)
+        offset = rng.normal(size=len(data))
+        data.loc[data.index[[3, 10, 50]], "gpa"] = np.nan
+        keep = data["gpa"].notna().to_numpy()
+        exog_names = ["pared", "public", "gpa"]
+
+        # complete case model
+        mod_cc = OrderedModel(
+            data["apply"][keep],
+            data.loc[keep, exog_names],
+            offset=offset[keep],
+            distr="probit",
+        )
+        res_cc = mod_cc.fit(method="bfgs", disp=False)
+
+        formula = "apply ~ pared + public + gpa - 1"
+        mod_formula = OrderedModel.from_formula(
+            formula, data, offset=offset, distr="probit"
+        )
+        mod_drop = OrderedModel(
+            data["apply"],
+            data[exog_names],
+            offset=offset,
+            distr="probit",
+            missing="drop",
+        )
+        for mod in [mod_formula, mod_drop]:
+            assert mod.nobs == keep.sum()
+            assert_allclose(mod.offset, offset[keep], rtol=1e-15)
+            assert_allclose(mod.loglike(res_cc.params), res_cc.llf, rtol=1e-12)
+            res = mod.fit(method="bfgs", disp=False)
+            assert_allclose(res.params, res_cc.params, rtol=1e-6)
+
 
 class TestLogitModelFormula:
 
