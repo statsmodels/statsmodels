@@ -161,9 +161,11 @@ def test_fit_random_default(data):
     assert res.shape == (4, 5)
     starts = res[:, 3:]
     assert np.all((starts > -10) & (starts < 10))
-    # the model is linear in the parameters, so every start gives OLS
+    # the model is linear in the parameters, so every start gives OLS; leastsq
+    # stops at its default xtol of 1.5e-8, so fits from random starts agree
+    # with OLS only to about that, which rtol=1e-8 does not allow
     params_ols = np.polyfit(x, y, 1)[::-1]
-    assert_allclose(res[:, :2], np.tile(params_ols, (4, 1)), rtol=1e-8)
+    assert_allclose(res[:, :2], np.tile(params_ols, (4, 1)), rtol=1e-6)
 
 
 def test_exact_fit():
