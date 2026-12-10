@@ -1160,39 +1160,39 @@ class FactorResults:
         Raises
         ------
         ValueError
-            If the model was estimated by maximum likelihood, which does not
-            compute eigenvalues, or if ncomp is not between 1 and the number
-            of variables.
+            If ncomp is not between 1 and the number of variables.
 
         Notes
         -----
-        Only available for the principal axis method.  The eigenvalues are
-        those of the reduced correlation matrix.  The proportion of the
-        variance explained is the eigenvalue divided by the number of
-        variables, the total variance of the standardized variables.
+        After a principal axis fit (method='pa'), the eigenvalues are those of
+        the reduced correlation matrix, which has the communalities on its
+        diagonal.  Maximum likelihood estimation (method='ml') does not
+        compute eigenvalues, and the plot shows the eigenvalues of the
+        correlation matrix.  The proportion of the variance explained is the
+        eigenvalue divided by the number of variables, the total variance of
+        the standardized variables.
 
         .. versionchanged:: 0.16.0
 
            The proportions were divided by the number of factors instead of
-           the number of variables.  After maximum likelihood estimation a
-           ValueError is raised instead of an AttributeError, and ncomp is
-           checked.
+           the number of variables.  After maximum likelihood estimation the
+           eigenvalues of the correlation matrix are plotted instead of
+           raising an AttributeError, and ncomp is checked.
         """
         from statsmodels.tools.validation import int_like
 
-        if self.fa_method.lower() != "pa":
-            raise ValueError(
-                "plot_scree needs a principal axis fit (method='pa'); maximum "
-                "likelihood estimation does not compute eigenvalues."
-            )
+        if self.fa_method.lower() == "pa":
+            eigenvals = self.eigenvals
+        else:  # ML, which has no eigenvalues: those of the correlation matrix
+            eigenvals = np.linalg.eigvalsh(self.model.corr)[::-1]
         ncomp = int_like(ncomp, "ncomp", optional=True)
-        n_eigenvals = len(self.eigenvals)
+        n_eigenvals = len(eigenvals)
         if ncomp is not None and not 1 <= ncomp <= n_eigenvals:
             raise ValueError(f"ncomp must be between 1 and {n_eigenvals}, got {ncomp}")
         _import_mpl()
         from .plots import plot_scree
 
-        return plot_scree(self.eigenvals, self.model.k_endog, ncomp)
+        return plot_scree(eigenvals, self.model.k_endog, ncomp)
 
     def plot_loadings(self, loading_pairs=None, plot_prerotated=False):
         """
