@@ -4,6 +4,8 @@ statsmodels.genmod.families.family
 """
 import numpy as np
 
+from statsmodels.tools.validation import array_like
+
 FLOAT_EPS = np.finfo(float).eps
 
 
@@ -122,6 +124,11 @@ class Power:
 
         May be undefined at zero.
 
+        .. versionchanged:: 0.16.0
+
+           `mu` is converted to an array, a list and a scalar work and a
+           Series gives an ndarray.
+
         Parameters
         ----------
         mu : array_like
@@ -133,10 +140,9 @@ class Power:
             The value of the derivative of the power variance function
         """
 
+        mu = array_like(mu, "mu", dtype=None, mindim=0)
         der = self.power * np.fabs(mu) ** (self.power - 1)
-        ii = np.flatnonzero(mu < 0)
-        der[ii] *= -1
-        return der
+        return np.where(mu < 0, -der, der)
 
 
 mu = Power()
@@ -205,6 +211,11 @@ class Binomial:
         """
         Binomial variance function
 
+        .. versionchanged:: 0.16.0
+
+           `mu` is converted to an array, a list works and a Series gives an
+           ndarray.
+
         Parameters
         ----------
         mu : array_like
@@ -215,6 +226,7 @@ class Binomial:
         variance : ndarray
             variance = mu/n * (1 - mu/n) * self.n
         """
+        mu = array_like(mu, "mu", dtype=None, mindim=0)
         p = self._clean(mu / self.n)
         return p * (1 - p) * self.n
 
@@ -226,6 +238,11 @@ class Binomial:
         For the Binomial variance V(mu) = p*(1 - p)*n where p = mu/n, the
         derivative with respect to mu is dV/dmu = 1 - 2*p.
 
+        .. versionchanged:: 0.16.0
+
+           `mu` is converted to an array, a list works and a Series gives an
+           ndarray.
+
         Parameters
         ----------
         mu : array_like
@@ -236,6 +253,7 @@ class Binomial:
         V' : ndarray
             The value of the derivative of the binomial variance function
         """
+        mu = array_like(mu, "mu", dtype=None, mindim=0)
         p = self._clean(mu / self.n)
         return 1 - 2 * p
 
