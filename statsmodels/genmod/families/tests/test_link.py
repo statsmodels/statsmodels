@@ -147,6 +147,255 @@ def test_inverse_deriv2():
             assert_allclose(d2, d2a, rtol=5e-6, atol=1e-6, err_msg=str(link))
 
 
+def _power_closed_form(a):
+    # g(p) = p**a and its inverse z**(1/a), with the derivatives written out
+    b = 1.0 / a
+    return {
+        "__call__": lambda p: p**a,
+        "deriv": lambda p: a * p ** (a - 1),
+        "deriv2": lambda p: a * (a - 1) * p ** (a - 2),
+        "inverse": lambda z: z**b,
+        "inverse_deriv": lambda z: b * z ** (b - 1),
+        "inverse_deriv2": lambda z: b * (b - 1) * z ** (b - 2),
+    }
+
+
+def _cauchy_g(p):
+    return np.tan(np.pi * (p - 0.5))
+
+
+def _loglog_inverse_deriv(z):
+    return np.exp(-np.exp(-z) - z)
+
+
+def _nbinom_inverse(z, alpha):
+    return np.exp(z) / (alpha * (1 - np.exp(z)))
+
+
+_NB_ALPHA = 0.7
+
+# Closed forms of the link g, its first two derivatives, the inverse link and
+# its first two derivatives, written independently of the implementations.
+# Probabilities in (0, 1) for the binary links, positive means for the others.
+_CLOSED_FORM_LINKS = [
+    (
+        links.Logit(),
+        "prob",
+        {
+            "__call__": lambda p: np.log(p / (1 - p)),
+            "deriv": lambda p: 1 / (p * (1 - p)),
+            "deriv2": lambda p: (2 * p - 1) / (p * (1 - p)) ** 2,
+            "inverse": lambda z: 1 / (1 + np.exp(-z)),
+            "inverse_deriv": lambda z: np.exp(z) / (1 + np.exp(z)) ** 2,
+            "inverse_deriv2": lambda z: (
+                np.exp(z) * (1 - np.exp(z)) / (1 + np.exp(z)) ** 3
+            ),
+        },
+    ),
+    (links.Power(power=2.0), "pos", _power_closed_form(2.0)),
+    (links.Power(power=1.0 / 3), "pos", _power_closed_form(1.0 / 3)),
+    (links.Power(power=-0.5), "pos", _power_closed_form(-0.5)),
+    (links.Power(power=1.5), "pos", _power_closed_form(1.5)),
+    (links.InversePower(), "pos", _power_closed_form(-1.0)),
+    (links.Sqrt(), "pos", _power_closed_form(0.5)),
+    (links.InverseSquared(), "pos", _power_closed_form(-2.0)),
+    (
+        links.Identity(),
+        "pos",
+        {
+            "__call__": lambda p: p,
+            "deriv": np.ones_like,
+            "deriv2": np.zeros_like,
+            "inverse": lambda z: z,
+            "inverse_deriv": np.ones_like,
+            "inverse_deriv2": np.zeros_like,
+        },
+    ),
+    (
+        links.Log(),
+        "pos",
+        {
+            "__call__": np.log,
+            "deriv": lambda p: 1 / p,
+            "deriv2": lambda p: -1 / p**2,
+            "inverse": np.exp,
+            "inverse_deriv": np.exp,
+            "inverse_deriv2": np.exp,
+        },
+    ),
+    (
+        links.LogC(),
+        "prob",
+        {
+            "__call__": lambda p: np.log(1 - p),
+            "deriv": lambda p: -1 / (1 - p),
+            "deriv2": lambda p: -1 / (1 - p) ** 2,
+            "inverse": lambda z: 1 - np.exp(z),
+            "inverse_deriv": lambda z: -np.exp(z),
+            "inverse_deriv2": lambda z: -np.exp(z),
+        },
+    ),
+    (
+        links.Probit(),
+        "prob",
+        {
+            "__call__": stats.norm.ppf,
+            "deriv": lambda p: 1 / stats.norm.pdf(stats.norm.ppf(p)),
+            "deriv2": lambda p: (
+                stats.norm.ppf(p) / stats.norm.pdf(stats.norm.ppf(p)) ** 2
+            ),
+            "inverse": stats.norm.cdf,
+            "inverse_deriv": stats.norm.pdf,
+            "inverse_deriv2": lambda z: -z * stats.norm.pdf(z),
+        },
+    ),
+    (
+        links.Cauchy(),
+        "prob",
+        {
+            "__call__": _cauchy_g,
+            "deriv": lambda p: np.pi * (1 + _cauchy_g(p) ** 2),
+            "deriv2": lambda p: (
+                2 * np.pi**2 * _cauchy_g(p) * (1 + _cauchy_g(p) ** 2)
+            ),
+            "inverse": lambda z: 0.5 + np.arctan(z) / np.pi,
+            "inverse_deriv": lambda z: 1 / (np.pi * (1 + z**2)),
+            "inverse_deriv2": lambda z: -2 * z / (np.pi * (1 + z**2) ** 2),
+        },
+    ),
+    (
+        links.CLogLog(),
+        "prob",
+        {
+            "__call__": lambda p: np.log(-np.log(1 - p)),
+            "deriv": lambda p: -1 / ((1 - p) * np.log(1 - p)),
+            "deriv2": lambda p: (
+                -(1 + np.log(1 - p)) / ((1 - p) ** 2 * np.log(1 - p) ** 2)
+            ),
+            "inverse": lambda z: 1 - np.exp(-np.exp(z)),
+            "inverse_deriv": lambda z: np.exp(z - np.exp(z)),
+            "inverse_deriv2": lambda z: np.exp(z - np.exp(z)) * (1 - np.exp(z)),
+        },
+    ),
+    (
+        links.LogLog(),
+        "prob",
+        {
+            "__call__": lambda p: -np.log(-np.log(p)),
+            "deriv": lambda p: -1 / (p * np.log(p)),
+            "deriv2": lambda p: (1 + np.log(p)) / (p * np.log(p)) ** 2,
+            "inverse": lambda z: np.exp(-np.exp(-z)),
+            "inverse_deriv": _loglog_inverse_deriv,
+            "inverse_deriv2": lambda z: _loglog_inverse_deriv(z) * (np.exp(-z) - 1),
+        },
+    ),
+    (
+        links.NegativeBinomial(alpha=_NB_ALPHA),
+        "pos",
+        {
+            "__call__": lambda p: np.log(_NB_ALPHA * p / (1 + _NB_ALPHA * p)),
+            "deriv": lambda p: 1 / (p + _NB_ALPHA * p**2),
+            "deriv2": lambda p: (
+                -(1 + 2 * _NB_ALPHA * p) / (p + _NB_ALPHA * p**2) ** 2
+            ),
+            "inverse": lambda z: _nbinom_inverse(z, _NB_ALPHA),
+            "inverse_deriv": lambda z: (
+                np.exp(z) / (_NB_ALPHA * (1 - np.exp(z)) ** 2)
+            ),
+            "inverse_deriv2": lambda z: (
+                np.exp(z) * (1 + np.exp(z)) / (_NB_ALPHA * (1 - np.exp(z)) ** 3)
+            ),
+        },
+    ),
+]
+
+_LINK_METHODS = [
+    "__call__",
+    "deriv",
+    "deriv2",
+    "inverse",
+    "inverse_deriv",
+    "inverse_deriv2",
+]
+
+
+@pytest.mark.parametrize("method", _LINK_METHODS)
+@pytest.mark.parametrize(
+    "link, domain, closed_form",
+    _CLOSED_FORM_LINKS,
+    ids=[
+        type(case[0]).__name__ + (
+            f"({case[0].power:g})" if type(case[0]) is links.Power else ""
+        )
+        for case in _CLOSED_FORM_LINKS
+    ],
+)
+def test_link_closed_form(link, domain, closed_form, method):
+    # Every method of every link against its closed form, including the
+    # links that use the generic Link.inverse_deriv2 (Logit, Log, CLogLog,
+    # NegativeBinomial) and Power links that are not one of the aliases.
+    if domain == "prob":
+        p = np.array([0.03, 0.15, 0.3, 0.45, 0.62, 0.8, 0.95])
+    else:
+        p = np.array([0.2, 0.5, 1.0, 2.5, 7.0])
+    # the inverse methods are evaluated at the linear predictors of p
+    z = closed_form["__call__"](p)
+    x = z if method.startswith("inverse") else p
+    actual = getattr(link, method)(x)
+    expected = closed_form[method](x)
+    assert_allclose(actual, expected, rtol=1e-10)
+    if method == "inverse":
+        assert_allclose(actual, p, rtol=1e-10)
+
+
+_EPS = np.finfo(float).eps
+_CLOSED_FORMS = {type(case[0]): case[2] for case in _CLOSED_FORM_LINKS}
+_CLOSED_FORMS[links.CDFLink] = _CLOSED_FORMS[links.Probit]
+
+# Links and methods that clip their argument to [eps, 1 - eps] ("prob") or to
+# [eps, inf) ("pos") (CLogLog is checked in test_cloglog_clipping_boundaries)
+_CLIPPED_METHODS = [
+    (links.Logit(), "__call__", "prob"),
+    (links.Logit(), "deriv", "prob"),
+    (links.Log(), "__call__", "pos"),
+    (links.Log(), "deriv", "pos"),
+    (links.Log(), "deriv2", "pos"),
+    (links.LogC(), "__call__", "prob"),
+    (links.LogC(), "deriv", "prob"),
+    (links.LogC(), "deriv2", "prob"),
+    (links.CDFLink(), "__call__", "prob"),
+    (links.CDFLink(), "deriv", "prob"),
+    (links.CDFLink(), "deriv2", "prob"),
+    (links.Probit(), "deriv2", "prob"),
+    (links.Cauchy(), "deriv2", "prob"),
+    (links.LogLog(), "__call__", "prob"),
+    (links.LogLog(), "deriv", "prob"),
+    (links.LogLog(), "deriv2", "prob"),
+    (links.NegativeBinomial(alpha=_NB_ALPHA), "__call__", "pos"),
+]
+
+
+@pytest.mark.parametrize(
+    "link, method, domain",
+    _CLIPPED_METHODS,
+    ids=[f"{type(c[0]).__name__}-{c[1]}" for c in _CLIPPED_METHODS],
+)
+def test_link_clips_domain_edges(link, method, domain):
+    # Values on or outside the edge of the domain are moved to the nearest
+    # value inside it, eps or 1 - eps, so the result is the finite value of
+    # the closed form there.
+    func = getattr(link, method)
+    closed_form = _CLOSED_FORMS[type(link)][method]
+    # rtol=1e-6: CDFLink.deriv2 differentiates the pdf numerically
+    edges = [(np.array([-1.0, 0.0, _EPS]), _EPS)]
+    if domain == "prob":
+        edges.append((np.array([1 - _EPS, 1.0, 2.0]), 1 - _EPS))
+    for values, bound in edges:
+        actual = func(values)
+        assert np.all(np.isfinite(actual))
+        assert_allclose(actual, closed_form(np.full(3, bound)), rtol=1e-6)
+
+
 def test_invlogit_stability():
     z = [
         1123.4910007309222,

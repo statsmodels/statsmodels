@@ -1,5 +1,6 @@
 """
-Variance functions for use with the link functions in statsmodels.family.links
+Variance functions for use with the families in
+statsmodels.genmod.families.family
 """
 import numpy as np
 
@@ -15,16 +16,17 @@ class VarianceFunction:
     call
         Returns an array of ones that is the same shape as `mu`
 
+    See Also
+    --------
+    statsmodels.genmod.families.family : The families that use the variance
+        functions.
+
     Notes
     -----
     After a variance function is initialized, its call method can be used.
 
     Alias for VarianceFunction:
     constant = VarianceFunction()
-
-    See Also
-    --------
-    statsmodels.genmod.families.family
     """
 
     def __call__(self, mu):
@@ -77,7 +79,7 @@ class Power:
     Parameters
     ----------
     power : float, optional
-        exponent used in power variance function
+        exponent used in power variance function. The default is 1.
 
     Methods
     -------
@@ -151,7 +153,7 @@ Returns np.fabs(mu)**2
 
 Notes
 -----
-This is an alias of statsmodels.family.links.Power(power=2)
+This is an alias of statsmodels.genmod.families.varfuncs.Power(power=2)
 """
 mu_cubed = Power(power=3)
 mu_cubed.__doc__ = """
@@ -159,7 +161,7 @@ Returns np.fabs(mu)**3
 
 Notes
 -----
-This is an alias of statsmodels.family.links.Power(power=3)
+This is an alias of statsmodels.genmod.families.varfuncs.Power(power=3)
 """
 
 
@@ -211,7 +213,7 @@ class Binomial:
         Returns
         -------
         variance : ndarray
-           variance = mu/n * (1 - mu/n) * self.n
+            variance = mu/n * (1 - mu/n) * self.n
         """
         p = self._clean(mu / self.n)
         return p * (1 - p) * self.n
