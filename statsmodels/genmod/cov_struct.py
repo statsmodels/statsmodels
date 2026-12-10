@@ -271,6 +271,17 @@ class Unstructured(CovStruct):
         Method for projecting a covariance matrix that is not positive
         semidefinite to the nearest such matrix. See `cov_nearest` in
         statsmodels.stats.correlation_tools for more information.
+
+    Notes
+    -----
+    With GEE weights, the product of the Pearson residuals of two
+    observations with weights w_j and w_k has the weight
+    sqrt(w_j * w_k) in the estimate of the correlation.
+
+    .. versionchanged:: 0.16.0
+
+       The correlation used the weights of the wrong observations: the
+       weight of the i'th observation of the data for the i'th group.
     """
 
     def __init__(self, cov_nearest_method="clipped"):
@@ -306,19 +317,15 @@ class Unstructured(CovStruct):
     def update(self, params):
 
         endog = self.model.endog_li
-        nobs = self.model.nobs
         varfunc = self.model.family.variance
         cached_means = self.model.cached_means
         has_weights = self.model.weights is not None
-        weights_li = self.model.weights
 
         time_li = self.model.time_li
         q = self.model.time.max() + 1
         csum = np.zeros((q, q))
-        wsum = 0.0
         cov = np.zeros((q, q))
 
-        scale = 0.0
         for i in range(self.model.num_group):
 
             # Get the Pearson residuals
@@ -327,16 +334,15 @@ class Unstructured(CovStruct):
             resid = (endog[i] - expval) / stdev
 
             ix = time_li[i][:, 0]
-            m = np.outer(resid, resid)
-            ssr = np.sum(np.diag(m))
 
-            w = weights_li[i] if has_weights else 1.0
-            csum[np.ix_(ix, ix)] += w
-            wsum += w * len(ix)
-            cov[np.ix_(ix, ix)] += w * m
-            scale += w * ssr
+            # A pair of observations has the weight sqrt(w_j * w_k)
+            if has_weights:
+                sw = np.sqrt(self.model.weights_li[i])
+            else:
+                sw = np.ones(len(resid))
+            csum[np.ix_(ix, ix)] += np.outer(sw, sw)
+            cov[np.ix_(ix, ix)] += np.outer(sw * resid, sw * resid)
         ddof = self.model.ddof_scale
-        scale /= wsum * (nobs - ddof) / float(nobs)
         cov /= csum - ddof
 
         sd = np.sqrt(np.diag(cov))
@@ -360,6 +366,18 @@ class Unstructured(CovStruct):
 class Exchangeable(CovStruct):
     """
     An exchangeable working dependence structure.
+
+    Notes
+    -----
+    With GEE weights, the squared Pearson residual of an observation with
+    weight w_j has the weight w_j, and the product of the Pearson residuals
+    of two observations with weights w_j and w_k has the weight
+    sqrt(w_j * w_k) in the estimate of the correlation.
+
+    .. versionchanged:: 0.16.0
+
+       The correlation used the weights of the wrong observations: the
+       weight of the i'th observation of the data for the i'th group.
     """
 
     def __init__(self):
@@ -381,7 +399,6 @@ class Exchangeable(CovStruct):
         cached_means = self.model.cached_means
 
         has_weights = self.model.weights is not None
-        weights_li = self.model.weights
 
         residsq_sum, scale = 0, 0
         fsum1, fsum2, n_pairs = 0.0, 0.0, 0.0
@@ -389,17 +406,22 @@ class Exchangeable(CovStruct):
             expval, _ = cached_means[i]
             stdev = np.sqrt(varfunc(expval))
             resid = (endog[i] - expval) / stdev
-            f = weights_li[i] if has_weights else 1.0
 
-            ssr = np.sum(resid * resid)
-            scale += f * ssr
-            fsum1 += f * len(endog[i])
+            # An observation has the weight w_j, and a pair of observations
+            # the weight sqrt(w_j * w_k)
+            if has_weights:
+                sw = np.sqrt(self.model.weights_li[i])
+            else:
+                sw = np.ones(len(resid))
+            wresid = sw * resid
+            ssr = np.sum(wresid * wresid)
+            scale += ssr
+            fsum1 += np.sum(sw * sw)
 
-            residsq_sum += f * (resid.sum() ** 2 - ssr) / 2
+            residsq_sum += (wresid.sum() ** 2 - ssr) / 2
+            fsum2 += (sw.sum() ** 2 - np.sum(sw * sw)) / 2
             ngrp = len(resid)
-            npr = 0.5 * ngrp * (ngrp - 1)
-            fsum2 += f * npr
-            n_pairs += npr
+            n_pairs += 0.5 * ngrp * (ngrp - 1)
 
         ddof = self.model.ddof_scale
         scale /= fsum1 * (nobs - ddof) / float(nobs)
