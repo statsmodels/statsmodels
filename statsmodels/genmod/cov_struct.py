@@ -274,12 +274,8 @@ class Unstructured(CovStruct):
     @Appender(CovStruct.covariance_matrix.__doc__)
     def covariance_matrix(self, endog_expval, index):
 
-        if hasattr(self.model, "time"):
-            time_li = self.model.time_li
-            ix = time_li[index][:, 0]
-            return self.dep_params[np.ix_(ix, ix)], True
-
-        return self.dep_params, True
+        ix = self.model.time_li[index][:, 0]
+        return self.dep_params[np.ix_(ix, ix)], True
 
     @Appender(CovStruct.update.__doc__)
     def update(self, params):
@@ -534,9 +530,6 @@ class Nested(CovStruct):
 
         nobs = self.model.nobs
         dim = len(params)
-
-        if self.designx is None:
-            self._compute_design(self.model)
 
         cached_means = self.model.cached_means
 
@@ -910,8 +903,6 @@ class Autoregressive(CovStruct):
             for i in range(self.model.num_group):
 
                 ngrp = len(endog[i])
-                if ngrp == 0:
-                    continue
 
                 # Loop over pairs of observations within a cluster
                 for j1 in range(ngrp):
