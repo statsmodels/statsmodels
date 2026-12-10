@@ -4064,37 +4064,32 @@ def test_em_nan_variance_raises():
     # atol: exactly zero, since the density of regime 1 underflows
     assert_allclose(probs, np.zeros(12), rtol=0, atol=1e-300)
 
-    with pytest.warns(RuntimeWarning, match="invalid value encountered"):
+    # The divisions of zero by zero do not warn on every platform (not on
+    # Pyodide)
+    with np.errstate(invalid="ignore"):
         with pytest.raises(ValueError, match=r"estimated sigma2\[1\] = nan\. A"):
             em_update(mod, params)
 
 
-@pytest.mark.parametrize(
-    "endog",
-    [
-        # The EM iteration after the variance of regime 0 became zero raised
-        # LinAlgError("SVD did not converge")
-        [0.4522, 0.9084, 1.1283, 1.8664, 1.0751],
-        # The last EM iteration gives a variance of zero, so the fit returned
-        # NaN for the log-likelihood (with the EM steps before #11066 an
-        # earlier EM iteration raised LinAlgError, as for the first case)
-        [
-            -4.902361486979078,
-            -3.9713169719899586,
-            -2.9560041328580198,
-            1.3644360971163567,
-            -3.657782712278048,
-            -6.208283587598249,
-            -4.3575525559514166,
-            -1.775886687465325,
-        ],
-    ],
-    ids=["linalgerror", "nan-llf"],
-)
-def test_fit_em_zero_variance(endog):
+def test_fit_em_zero_variance():
     # With few observations, the EM iterations of fit concentrate the
     # smoothed probabilities of regime 0 on one observation, so that its
-    # variance goes to zero
+    # variance goes to zero. The last EM iteration gives a variance of zero,
+    # so the fit returned NaN for the log-likelihood (with the EM steps
+    # before #11066 an earlier EM iteration raised LinAlgError("SVD did not
+    # converge")). For other data, whether the EM iterations reach a variance
+    # of exactly zero depends on the platform's rounding;
+    # test_em_zero_variance_raises checks the EM step at fixed parameters.
+    endog = [
+        -4.902361486979078,
+        -3.9713169719899586,
+        -2.9560041328580198,
+        1.3644360971163567,
+        -3.657782712278048,
+        -6.208283587598249,
+        -4.3575525559514166,
+        -1.775886687465325,
+    ]
     mod = markov_regression.MarkovRegression(
         endog, k_regimes=2, switching_variance=True
     )
