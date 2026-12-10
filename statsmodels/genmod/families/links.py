@@ -5,6 +5,8 @@ Defines the link functions to be used with GLM and GEE families.
 import numpy as np
 import scipy.stats
 
+from statsmodels.tools.validation import array_like
+
 FLOAT_EPS = np.finfo(float).eps
 
 
@@ -880,6 +882,11 @@ class Probit(CDFLink):
         """
         Second derivative of the inverse link function
 
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+
         Parameters
         ----------
         z : array_like
@@ -895,6 +902,7 @@ class Probit(CDFLink):
         -----
         This is the derivative of the pdf in a CDFLink
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return -z * self.dbn.pdf(z)
 
     def deriv2(self, p):
@@ -954,6 +962,11 @@ class Cauchy(CDFLink):
         """
         Second derivative of the inverse of the Cauchy transform
 
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+
         Parameters
         ----------
         z : array_like
@@ -965,6 +978,7 @@ class Cauchy(CDFLink):
             The value of the second derivative of the inverse of the
             Cauchy link function
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return -2 * z / (np.pi * (z**2 + 1) ** 2)
 
 
@@ -1115,6 +1129,11 @@ class LogLog(Logit):
         """
         Inverse of Log-Log transform link function
 
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+
 
         Parameters
         ----------
@@ -1130,6 +1149,7 @@ class LogLog(Logit):
         -----
         g^(-1)(`z`) = exp(-exp(-`z`))
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return np.exp(-np.exp(-z))
 
     def deriv(self, p):
@@ -1175,6 +1195,11 @@ class LogLog(Logit):
         """
         Derivative of the inverse of the Log-Log transform link function
 
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+
         Parameters
         ----------
         z : array_like
@@ -1185,11 +1210,17 @@ class LogLog(Logit):
         g^(-1)'(z) : ndarray
             The derivative of the inverse of the LogLog link function
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return np.exp(-np.exp(-z) - z)
 
     def inverse_deriv2(self, z):
         """
         Second derivative of the inverse of the Log-Log transform link function
+
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
 
         Parameters
         ----------
@@ -1201,6 +1232,7 @@ class LogLog(Logit):
         g^(-1)''(z) : ndarray
             The second derivative of the inverse of the LogLog link function
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return self.inverse_deriv(z) * (np.exp(-z) - 1)
 
 
@@ -1249,6 +1281,11 @@ class NegativeBinomial(Link):
         """
         Inverse of the negative binomial transform
 
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+
         Parameters
         ----------
         z : array_like
@@ -1263,11 +1300,17 @@ class NegativeBinomial(Link):
         -----
         g^(-1)(z) = exp(z)/(alpha*(1-exp(z)))
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return -1 / (self.alpha * (1 - np.exp(-z)))
 
     def deriv(self, p):
         """
         Derivative of the negative binomial transform
+
+        .. versionchanged:: 0.16.0
+
+           `p` is converted to an array, a list works and a Series gives an
+           ndarray.
 
         Parameters
         ----------
@@ -1283,11 +1326,17 @@ class NegativeBinomial(Link):
         -----
         g'(x) = 1/(x+alpha*x^2)
         """
+        p = array_like(p, "p", dtype=None, mindim=0)
         return 1 / (p + self.alpha * p**2)
 
     def deriv2(self, p):
         """
         Second derivative of the negative binomial link function.
+
+        .. versionchanged:: 0.16.0
+
+           `p` is converted to an array, a list works and a Series gives an
+           ndarray.
 
         Parameters
         ----------
@@ -1304,6 +1353,7 @@ class NegativeBinomial(Link):
         -----
         g''(x) = -(1+2*alpha*x)/(x+alpha*x^2)^2
         """
+        p = array_like(p, "p", dtype=None, mindim=0)
         numer = -(1 + 2 * self.alpha * p)
         denom = (p + self.alpha * p**2) ** 2
         return numer / denom

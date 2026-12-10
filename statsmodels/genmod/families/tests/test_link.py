@@ -6,10 +6,12 @@ from decimal import Decimal, localcontext
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_less, assert_equal
+import pandas as pd
 import pytest
 from scipy import stats
 
 from statsmodels.genmod import families
+from statsmodels.genmod.families import varfuncs
 from statsmodels.tools import numdiff as nd
 
 # Family instances
@@ -291,6 +293,94 @@ def test_negative_binomial_link_array_alpha():
     assert_allclose(link(mu), np.log(mu / (mu + 1 / alpha)))
     with pytest.raises(ValueError, match="alpha must be positive"):
         links.NegativeBinomial(alpha=np.array([0.5, -1.0, 2.0]))
+
+
+_ALL_LINKS = [
+    links.Logit(),
+    links.Power(2.0),
+    links.Identity(),
+    links.InversePower(),
+    links.Sqrt(),
+    links.Log(),
+    links.LogC(),
+    links.CDFLink(),
+    links.Probit(),
+    links.Cauchy(),
+    links.CLogLog(),
+    links.LogLog(),
+    links.NegativeBinomial(alpha=0.7),
+]
+_ALL_LINK_METHODS = [
+    "__call__", "deriv", "deriv2", "inverse", "inverse_deriv", "inverse_deriv2"
+]
+# Logit.deriv2 still raises for a list, it is not changed here
+_LINK_ARRAY_LIKE_CASES = [
+    (link, method)
+    for link in _ALL_LINKS
+    for method in _ALL_LINK_METHODS
+    if not (type(link) is links.Logit and method == "deriv2")
+]
+
+
+@pytest.mark.parametrize("container", [list, tuple, pd.Series])
+@pytest.mark.parametrize(
+    "link, method",
+    _LINK_ARRAY_LIKE_CASES,
+    ids=[f"{type(link).__name__}.{m}" for link, m in _LINK_ARRAY_LIKE_CASES],
+)
+def test_link_array_like_input(link, method, container):
+    # the methods are documented as array_like; nine raised a TypeError for
+    # a list or a tuple
+    p = np.array([0.2, 0.5, 0.9])
+    x = link(p) if method.startswith("inverse") else p
+    expected = getattr(link, method)(x)
+    result = getattr(link, method)(container(x.tolist()))
+    assert_allclose(np.asarray(result), expected, rtol=1e-12)
+
+
+_ALL_VARFUNCS = [
+    varfuncs.VarianceFunction(),
+    varfuncs.Power(),
+    varfuncs.Power(power=1.5),
+    varfuncs.Power(power=2),
+    varfuncs.Binomial(),
+    varfuncs.Binomial(n=3),
+    varfuncs.NegativeBinomial(alpha=0.5),
+]
+
+
+@pytest.mark.parametrize("container", [list, tuple, pd.Series])
+@pytest.mark.parametrize("method", ["__call__", "deriv"])
+@pytest.mark.parametrize(
+    "varfunc",
+    _ALL_VARFUNCS,
+    ids=[
+        f"{type(vf).__name__}({getattr(vf, 'power', getattr(vf, 'n', ''))})"
+        for vf in _ALL_VARFUNCS
+    ],
+)
+def test_varfunc_array_like_input(varfunc, method, container):
+    # Power.deriv and both methods of Binomial raised a TypeError for a list
+    # or a tuple
+    mu = np.array([0.2, 0.5, 0.9])
+    expected = getattr(varfunc, method)(mu)
+    result = getattr(varfunc, method)(container(mu.tolist()))
+    assert_allclose(np.asarray(result), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("power", [0.5, 1.0, 1.5, 2.0, 3.0])
+def test_power_varfunc_deriv(power):
+    # v(mu) = |mu|**power, so v'(mu) = power * sign(mu) * |mu|**(power - 1);
+    # a scalar raised an IndexError
+    mu = np.array([-2.0, -0.5, 0.5, 3.0])
+    expected = power * np.sign(mu) * np.abs(mu) ** (power - 1)
+    varfunc = varfuncs.Power(power=power)
+    assert_allclose(varfunc.deriv(mu), expected, rtol=1e-12)
+    for value, exp in zip(mu, expected, strict=True):
+        assert_allclose(varfunc.deriv(value), exp, rtol=1e-12)
+    if power >= 1:
+        # the right derivative at zero: 1 for power 1 and 0 above
+        assert_allclose(varfunc.deriv(0.0), power * 0.0 ** (power - 1), rtol=1e-12)
 
 
 def _cloglog_reference(p, method):
