@@ -245,6 +245,16 @@ def _qn_naive(a, c=ONE_OVER_SQRT2_GAUSSIAN_5_8):
         return output
 
 
+def _unsqueeze_or_broadcast(data, axis, shape):
+    # tools.unsqueeze, but a single value is used for every slice along axis
+    data = np.asarray(data)
+    if data.size == 1:
+        newshape = list(shape)
+        newshape[axis] = 1
+        return np.broadcast_to(data.reshape(()), newshape)
+    return tools.unsqueeze(data, axis, shape)
+
+
 class Huber:
     """
     Huber's proposal 2 for estimating location and scale jointly
@@ -259,6 +269,10 @@ class Huber:
         Maximum number of iterations.  Default value is 1000. The joint
         iteration converges linearly and can need a few hundred iterations
         when a large share of the observations is clipped.
+
+        .. versionchanged:: 0.16.0
+
+           The default was 30.
     norm : statsmodels.robust.norms.RobustNorm, optional
         A robust norm used in M estimator of location. If None,
         the location estimator defaults to a one-step
@@ -299,12 +313,24 @@ class Huber:
         ----------
         a : array_like
             1d array
-        mu : float or None, optional
+        mu : float, array_like or None, optional
             If the location mu is supplied then it is not reestimated.
-            Default is None, which means that it is estimated.
-        initscale : float or None, optional
+            Default is None, which means that it is estimated. A scalar is
+            used for every slice along `axis`.
+
+            .. versionchanged:: 0.16.0
+
+               A scalar is accepted for data of any dimension. It raised a
+               ValueError before.
+        initscale : float, array_like or None, optional
             A first guess on scale.  If initscale is None then the standardized
-            median absolute deviation of a is used.
+            median absolute deviation of a is used. A scalar is used for every
+            slice along `axis`.
+
+            .. versionchanged:: 0.16.0
+
+               A scalar is accepted for data of any dimension. It raised a
+               ValueError before.
         axis : int, optional
             Axis along which to estimate location and scale. Default is 0.
 
@@ -332,15 +358,15 @@ class Huber:
             est_mu = True
         else:
             n = a.shape[axis]
-            mu = np.asarray(mu)
+            mu = array_like(mu, "mu", mindim=None)
             est_mu = False
 
         if initscale is None:
             scale = mad(a, axis=axis)
         else:
-            scale = np.asarray(initscale)
-        scale = tools.unsqueeze(scale, axis, a.shape)
-        mu = tools.unsqueeze(mu, axis, a.shape)
+            scale = array_like(initscale, "initscale", mindim=None)
+        scale = _unsqueeze_or_broadcast(scale, axis, a.shape)
+        mu = _unsqueeze_or_broadcast(mu, axis, a.shape)
         return self._estimate_both(a, scale, mu, axis, est_mu, n)
 
     def _estimate_both(self, a, scale, mu, axis, est_mu, n):
