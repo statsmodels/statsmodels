@@ -1,9 +1,11 @@
+import re
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
+from pandas.testing import assert_frame_equal
 import pytest
-from scipy import sparse
+from scipy import integrate, sparse, stats
 from scipy.optimize import approx_fprime
 from scipy.special import expit
 
@@ -12,6 +14,8 @@ from statsmodels.genmod.bayes_mixed_glm import (
     BinomialBayesMixedGLM,
     PoissonBayesMixedGLM,
 )
+from statsmodels.tools import numdiff
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 
 def gen_simple_logit(nc, cs, s):
@@ -294,6 +298,156 @@ def test_crossed_poisson_map():
     np.linalg.cholesky(cp)
 
 
+def _crossed_model(family, k_fe=1, vcp_p=0.7, fe_p=1.5):
+    # A model with two crossed variance components (5 and 5 random effects,
+    # labels 0 and 1 in ident) and k_fe fixed effects
+    if family == "binomial":
+        cls = BinomialBayesMixedGLM
+        y, exog_fe, exog_vc, ident = gen_crossed_logit(5, 6, 1, 2)
+    else:
+        cls = PoissonBayesMixedGLM
+        y, exog_fe, exog_vc, ident = gen_crossed_poisson(5, 6, 1, 0.5)
+    exog_fe = exog_fe[:, :k_fe]
+    model = cls(y, exog_fe, exog_vc, ident, vcp_p=vcp_p, fe_p=fe_p)
+    return model, y, exog_fe, exog_vc, ident
+
+
+def _scipy_logposterior(family, y, exog_fe, exog_vc, ident, params, vcp_p, fe_p):
+    # log p(y | fe, vc) + log p(vc | vcp) + log p(vcp) + log p(fe), from the
+    # densities in scipy.stats
+    k_fe = exog_fe.shape[1]
+    k_vcp = ident.max() + 1
+    fe = params[:k_fe]
+    vcp = params[k_fe : k_fe + k_vcp]
+    vc = params[k_fe + k_vcp :]
+    lp = exog_fe @ fe + exog_vc @ vc
+    if family == "binomial":
+        ll = stats.bernoulli.logpmf(y, expit(lp)).sum()
+    else:
+        ll = stats.poisson.logpmf(y, np.exp(lp)).sum()
+    ll += stats.norm.logpdf(vc, scale=np.exp(vcp[ident])).sum()
+    ll += stats.norm.logpdf(vcp, scale=vcp_p).sum()
+    ll += stats.norm.logpdf(fe, scale=fe_p).sum()
+    return ll
+
+
+# A model without fixed effects has an exog without columns, whose rank
+# base.data checks with matrix_rank, which raises for an array without
+# columns before numpy 2.3
+try:
+    np.linalg.matrix_rank(np.empty((3, 0)))
+    _ZERO_COLUMN_EXOG = True
+except ValueError:
+    _ZERO_COLUMN_EXOG = False
+
+
+@pytest.mark.parametrize(
+    "k_fe",
+    [
+        pytest.param(1, id="fixed-effects"),
+        pytest.param(
+            0,
+            id="no-fixed-effects",
+            marks=pytest.mark.skipif(
+                not _ZERO_COLUMN_EXOG,
+                reason="a zero-column exog needs numpy >= 2.3 "
+                "(matrix_rank in base.data)",
+            ),
+        ),
+    ],
+)
+@pytest.mark.parametrize("family", ["binomial", "poisson"])
+def test_logposterior_and_grad(family, k_fe):
+    vcp_p, fe_p = 0.7, 1.5
+    model, y, exog_fe, exog_vc, ident = _crossed_model(family, k_fe, vcp_p, fe_p)
+    rng = np.random.default_rng(9137)
+    params = rng.normal(scale=0.5, size=k_fe + 2 + 10)
+
+    # logposterior drops the constants of the normal densities of the
+    # parameters, 0.5 * log(2 * pi) for each parameter and the log of the
+    # prior standard deviations
+    const = (
+        0.5 * np.log(2 * np.pi) * len(params) + 2 * np.log(vcp_p) + k_fe * np.log(fe_p)
+    )
+    expected = _scipy_logposterior(
+        family, y, exog_fe, exog_vc, ident, params, vcp_p, fe_p
+    )
+    assert_allclose(model.logposterior(params), expected + const, rtol=1e-10)
+
+    # The gradient against central differences, whose error here is far
+    # below the tolerance
+    grad = numdiff.approx_fprime(params, model.logposterior, centered=True)
+    assert_allclose(model.logposterior_grad(params), grad, rtol=1e-6, atol=1e-7)
+
+
+def _neg_logposterior_hessian(model, params, family):
+    # The Hessian of -logposterior in closed form.  With a canonical link,
+    # the second derivative of the log-likelihood with respect to the linear
+    # predictor is minus the variance function.
+    k_fe, k_vcp = model.k_fep, model.k_vcp
+    fe = params[:k_fe]
+    vcp = params[k_fe : k_fe + k_vcp]
+    vc = params[k_fe + k_vcp :]
+    exog_vc = model.exog_vc.toarray()
+    lp = model.exog @ fe + exog_vc @ vc
+    mu = expit(lp) if family == "binomial" else np.exp(lp)
+    w = mu * (1 - mu) if family == "binomial" else mu
+    design = np.column_stack([model.exog, np.zeros((len(lp), k_vcp)), exog_vc])
+    hess = design.T @ (w[:, None] * design)
+    ife = np.arange(k_fe)
+    ivc = k_fe + k_vcp + np.arange(len(vc))
+    hess[ife, ife] += 1 / model.fe_p**2
+    # 0.5 * vc**2 * exp(-2 * vcp) + vcp for each random effect
+    e2 = np.exp(-2 * vcp[model.ident])
+    hess[ivc, ivc] += e2
+    for k in range(k_vcp):
+        jj = np.flatnonzero(model.ident == k)
+        hess[k_fe + k, k_fe + k] += 2 * np.sum(vc[jj] ** 2 * e2[jj])
+        hess[k_fe + k, k_fe + k] += 1 / model.vcp_p**2
+        hess[k_fe + k, ivc[jj]] = -2 * vc[jj] * e2[jj]
+        hess[ivc[jj], k_fe + k] = -2 * vc[jj] * e2[jj]
+    return hess
+
+
+@pytest.mark.parametrize("family", ["binomial", "poisson"])
+def test_fit_map_laplace(family):
+    model = _crossed_model(family, vcp_p=0.8, fe_p=1.5)[0]
+    rslt = model.fit_map(rng=np.random.default_rng(3108))
+
+    # The posterior mode
+    assert_allclose(model.logposterior_grad(rslt.params), 0, atol=1e-4)
+    assert_allclose(
+        np.concatenate([rslt.fe_mean, rslt.vcp_mean, rslt.vc_mean]), rslt.params
+    )
+
+    # The Laplace approximation: the posterior covariance is the inverse of
+    # the Hessian of -logposterior at the mode.  fit_map differentiates the
+    # gradient numerically, which is accurate to about 1e-7 here; atol for
+    # the small off-diagonal elements.
+    cov = np.linalg.inv(_neg_logposterior_hessian(model, rslt.params, family))
+    cp = rslt.cov_params()
+    assert isinstance(cp, np.ndarray)
+    assert_allclose(cp, cov, rtol=1e-5, atol=1e-6 * np.abs(cov).max())
+    sd = np.sqrt(np.diag(cov))
+    assert_allclose(
+        np.concatenate([rslt.fe_sd, rslt.vcp_sd, rslt.vc_sd]), sd, rtol=1e-5
+    )
+
+
+@pytest.mark.parametrize("family", ["binomial", "poisson"])
+def test_fit_map_not_converged(family):
+    model = _crossed_model(family)[0]
+    match = r"Laplace fitting did not converge, \|gradient\|=([0-9.]+)"
+    with pytest.warns(ConvergenceWarning, match=match) as record:
+        rslt = model.fit_map(minim_opts={"maxiter": 2}, rng=np.random.default_rng(5))
+    msg = [str(w.message) for w in record if w.category is ConvergenceWarning]
+    gnorm = float(re.search(match, msg[0]).group(1))
+    # The norm of the gradient at the returned parameters, with 6 decimals
+    expected = np.linalg.norm(model.logposterior_grad(rslt.params))
+    assert expected > 1e-3
+    assert_allclose(gnorm, expected, rtol=1e-6, atol=5e-7)
+
+
 def test_logit_map_crossed_formula():
     rs = np.random.RandomState(327349)
     data = gen_crossed_logit_pandas(10, 10, 1, 0.5)
@@ -316,6 +470,89 @@ def test_logit_map_crossed_formula():
     p = rslt.params.shape[0]
     assert_equal(list(cm.shape), [p, p])
     np.linalg.cholesky(cm)
+
+
+@pytest.fixture(scope="module", params=["fit_map", "fit_vb"])
+def crossed_formula_fit(request):
+    data = gen_crossed_logit_pandas(5, 8, 1, 0.5)
+    data["x"] = np.random.default_rng(1932).normal(size=data.shape[0])
+    data["a"] = data["a"].astype(int)
+    data["b"] = data["b"].astype(int)
+    vc_fml = {"a": "0 + C(a)", "b": "0 + C(b)"}
+    model = BinomialBayesMixedGLM.from_formula("y ~ x", vc_fml, data, vcp_p=0.5)
+    rslt = getattr(model, request.param)(rng=np.random.default_rng(1932))
+    return model, rslt
+
+
+def test_summary_table(crossed_formula_fit):
+    model, rslt = crossed_formula_fit
+    summ = rslt.summary()
+    assert summ.title == "Binomial Mixed GLM Results"
+    tab = summ.tables[0]
+    assert list(tab.index) == ["Intercept", "x", "a", "b"]
+    assert list(tab["Type"]) == ["M", "M", "V", "V"]
+    mean = np.concatenate([rslt.fe_mean, rslt.vcp_mean])
+    sd = np.concatenate([rslt.fe_sd, rslt.vcp_sd])
+    assert_allclose(tab["Post. Mean"], mean)
+    assert_allclose(tab["Post. SD"], sd)
+    # The variance parameters are log standard deviations: the standard
+    # deviation and mean -/+ 2 posterior sd on the natural scale
+    vcp_mean, vcp_sd = rslt.vcp_mean, rslt.vcp_sd
+    for col, val in [
+        ("SD", np.exp(vcp_mean)),
+        ("SD (LB)", np.exp(vcp_mean - 2 * vcp_sd)),
+        ("SD (UB)", np.exp(vcp_mean + 2 * vcp_sd)),
+    ]:
+        assert list(tab[col].iloc[:2]) == ["", ""]
+        # printed with 3 decimals
+        assert_allclose(tab[col].iloc[2:].astype(float), val, rtol=0, atol=5e-4)
+    assert "Variance parameters are modeled as log standard" in str(summ)
+
+
+def test_random_effects_formula(crossed_formula_fit):
+    model, rslt = crossed_formula_fit
+    names = [f"C(a)[{k}]" for k in range(5)] + [f"C(b)[{k}]" for k in range(5)]
+    assert model.vc_names == names
+    re_all = rslt.random_effects()
+    assert list(re_all.index) == names
+    assert_allclose(re_all["Mean"], rslt.vc_mean)
+    assert_allclose(re_all["SD"], rslt.vc_sd)
+    # the random effects of one variance component, by name
+    assert_frame_equal(rslt.random_effects("a"), re_all.iloc[:5])
+    assert_frame_equal(rslt.random_effects("b"), re_all.iloc[5:])
+
+
+def test_random_effects_arrays():
+    y, exog_fe, exog_vc, ident = gen_crossed_logit(5, 6, 1, 2)
+    model = BinomialBayesMixedGLM(y, exog_fe, exog_vc, ident)
+    rslt = model.fit_vb(rng=np.random.default_rng(1932))
+    # no names
+    re_all = rslt.random_effects()
+    assert_equal(re_all.index.to_numpy(), np.arange(10))
+    assert_allclose(re_all["Mean"], rslt.vc_mean)
+    assert_allclose(re_all["SD"], rslt.vc_sd)
+
+    names = [f"r{k}" for k in range(10)]
+    model = BinomialBayesMixedGLM(y, exog_fe, exog_vc, ident, vc_names=names)
+    rslt = model.fit_vb(rng=np.random.default_rng(1932))
+    assert list(rslt.random_effects().index) == names
+
+
+def test_cov_params_formula(crossed_formula_fit):
+    model, rslt = crossed_formula_fit
+    names = ["Intercept", "x", "a", "b"] + model.vc_names
+    cp = rslt.cov_params()
+    sd = np.concatenate([rslt.fe_sd, rslt.vcp_sd, rslt.vc_sd])
+    if cp.ndim == 2:
+        # Laplace approximation: the covariance matrix
+        assert isinstance(cp, pd.DataFrame)
+        assert list(cp.columns) == names
+        assert_allclose(np.diag(cp), sd**2)
+    else:
+        # variational Bayes: the variances
+        assert isinstance(cp, pd.Series)
+        assert_allclose(cp, sd**2)
+    assert list(cp.index) == names
 
 
 def test_elbo_grad():
@@ -370,6 +607,112 @@ def test_elbo_grad():
 
                 assert_allclose(mean_grad, mean_grad_n, atol=1e-2, rtol=1e-2)
                 assert_allclose(sd_grad, sd_grad_n, atol=1e-2, rtol=1e-2)
+
+
+def _elbo_prior_entropy(model, vb_mean, vb_sd):
+    # The expectations of log p(vc | vcp) + log p(vcp) + log p(fe) under the
+    # factored normal distribution, plus its entropy, without the constants.
+    # With vcp ~ N(m, s**2), E exp(-2 * vcp) = exp(2 * s**2 - 2 * m).
+    k_fe, k_vcp = model.k_fep, model.k_vcp
+    fe_m, vcp_m, vc_m = np.split(vb_mean, [k_fe, k_fe + k_vcp])
+    fe_s, vcp_s, vc_s = np.split(vb_sd, [k_fe, k_fe + k_vcp])
+    m = vcp_m[model.ident]
+    s = vcp_s[model.ident]
+    val = -0.5 * np.sum((vc_m**2 + vc_s**2) * np.exp(2 * s**2 - 2 * m)) - m.sum()
+    val -= 0.5 * np.sum(vcp_m**2 + vcp_s**2) / model.vcp_p**2
+    val -= 0.5 * np.sum(fe_m**2 + fe_s**2) / model.fe_p**2
+    return val + np.log(vb_sd).sum()
+
+
+@pytest.mark.parametrize("family", ["binomial", "poisson"])
+def test_vb_elbo(family):
+    model, y, exog_fe, exog_vc, ident = _crossed_model(family, vcp_p=0.8, fe_p=1.5)
+    rng = np.random.default_rng(8211)
+    vb_mean = rng.normal(scale=0.5, size=13)
+    vb_sd = rng.uniform(0.2, 0.6, size=13)
+    elbo = model.vb_elbo(vb_mean, vb_sd)
+
+    # E log p(y | lp), up to a constant, where lp ~ N(tm, tv) is the linear
+    # predictor
+    fe_m, _, vc_m = np.split(vb_mean, [1, 3])
+    fe_s, _, vc_s = np.split(vb_sd, [1, 3])
+    tm = exog_fe @ fe_m + exog_vc @ vc_m
+    tv = exog_fe**2 @ fe_s**2 + exog_vc**2 @ vc_s**2
+    if family == "poisson":
+        # y * lp - exp(lp), E exp(lp) = exp(tm + tv / 2)
+        expected = np.sum(y * tm - np.exp(tm + tv / 2))
+    else:
+        # y * lp - log(1 + exp(lp))
+        def f(z, m, v):
+            return np.logaddexp(0, m + np.sqrt(v) * z) * stats.norm.pdf(z)
+
+        e_log1p = [
+            integrate.quad(f, -10, 10, args=(m, v))[0]
+            for m, v in zip(tm, tv, strict=True)
+        ]
+        expected = np.sum(y * tm) - np.sum(e_log1p)
+    # vb_elbo computes the expectation with a 10 point Gauss-Legendre rule on
+    # [-5, 5], whose error is about 1e-3 relative
+    data_part = elbo - _elbo_prior_entropy(model, vb_mean, vb_sd)
+    assert_allclose(data_part, expected, rtol=2e-3)
+
+    # The other terms in closed form, without quadrature: change only the
+    # distribution of the variance parameters, which leaves tm and tv as
+    # they are
+    vb_mean2 = vb_mean.copy()
+    vb_mean2[1:3] += [0.3, -0.2]
+    vb_sd2 = vb_sd.copy()
+    vb_sd2[1:3] *= [1.5, 0.7]
+    diff = _elbo_prior_entropy(model, vb_mean2, vb_sd2) - _elbo_prior_entropy(
+        model, vb_mean, vb_sd
+    )
+    assert_allclose(model.vb_elbo(vb_mean2, vb_sd2) - elbo, diff, rtol=1e-10)
+
+
+@pytest.mark.parametrize("family", ["binomial", "poisson"])
+def test_fit_vb_optimum(family):
+    model = _crossed_model(family, vcp_p=0.8, fe_p=1.5)[0]
+    rslt = model.fit_vb(rng=np.random.default_rng(3108))
+
+    # fit_vb returns the means and the variances
+    va = rslt.cov_params()
+    assert va.shape == rslt.params.shape
+    sd = np.sqrt(va)
+    assert_allclose(
+        np.concatenate([rslt.fe_mean, rslt.vcp_mean, rslt.vc_mean]), rslt.params
+    )
+    assert_allclose(np.concatenate([rslt.fe_sd, rslt.vcp_sd, rslt.vc_sd]), sd)
+
+    # The ELBO is maximized over the means and the log standard deviations.
+    # BFGS stops when the largest gradient element is below 1e-5.
+    mean_grad, sd_grad = model.vb_elbo_grad(rslt.params, sd)
+    assert_allclose(mean_grad, 0, atol=1e-4)
+    assert_allclose(sd_grad * sd, 0, atol=1e-4)
+
+
+def test_fit_vb_verbose_not_converged(capsys):
+    y, exog_fe, exog_vc, ident = gen_simple_poisson(10, 10, 1)
+    model = PoissonBayesMixedGLM(y, exog_fe, exog_vc, ident, vcp_p=0.5)
+    mean = np.full(13, 0.1)
+    sd = np.full(13, 0.8)
+    with pytest.warns(ConvergenceWarning, match="VB fitting did not converge"):
+        model.fit_vb(mean=mean, sd=sd, verbose=True, minim_opts={"maxiter": 0})
+    out = capsys.readouterr().out.splitlines()
+    assert_equal(mean, np.full(13, 0.1))
+
+    # The norm of the ELBO gradient at the starting values, with 6 decimals
+    mean_grad, sd_grad = model.vb_elbo_grad(mean, sd)
+    expected = np.sqrt(np.sum(mean_grad**2) + np.sum(sd_grad**2))
+    assert out[0].startswith("|G|=")
+    assert_allclose(float(out[0][4:]), expected, rtol=1e-6, atol=5e-7)
+
+
+@pytest.mark.parametrize("arg", ["mean", "sd"])
+def test_fit_vb_start_length(arg):
+    y, exog_fe, exog_vc, ident = gen_simple_poisson(10, 10, 1)
+    model = PoissonBayesMixedGLM(y, exog_fe, exog_vc, ident)
+    with pytest.raises(ValueError, match=f"{arg} has incorrect length, 12 != 13"):
+        model.fit_vb(**{arg: np.ones(12)})
 
 
 def test_simple_logit_vb():
@@ -673,6 +1016,42 @@ def test_poisson_formula_vcp_vc_names():
     assert mod_default.vcp_names == ["z1", "z2"]
 
 
+@pytest.mark.parametrize("family", ["binomial", "poisson"])
+def test_from_formula_matches_arrays(family):
+    vcp_p, fe_p = 0.7, 1.5
+    model, y, exog_fe, exog_vc, ident = _crossed_model(family, 1, vcp_p, fe_p)
+    data = pd.DataFrame(
+        {
+            "y": y,
+            "x": exog_fe[:, 0],
+            "a": exog_vc[:, :5] @ np.arange(5),
+            "b": exog_vc[:, 5:] @ np.arange(5),
+        }
+    )
+    data["a"] = data["a"].astype(int)
+    data["b"] = data["b"].astype(int)
+    vc_fml = {"a": "0 + C(a)", "b": "0 + C(b)"}
+    cls = type(model)
+    model_f = cls.from_formula("y ~ 0 + x", vc_fml, data, vcp_p=vcp_p, fe_p=fe_p)
+
+    assert type(model_f) is cls
+    assert_allclose(model_f.endog, y)
+    assert_allclose(model_f.exog, exog_fe)
+    assert sparse.issparse(model_f.exog_vc)
+    assert_allclose(model_f.exog_vc.toarray(), exog_vc)
+    assert_equal(model_f.ident, ident)
+    assert model_f.fep_names == ["x"]
+    assert model_f.vcp_names == ["a", "b"]
+    vc_names = [f"C(a)[{k}]" for k in range(5)] + [f"C(b)[{k}]" for k in range(5)]
+    assert model_f.vc_names == vc_names
+    assert model_f.names == ["x", "a", "b"] + vc_names
+    # same priors
+    params = np.random.default_rng(2290).normal(scale=0.5, size=13)
+    assert_allclose(
+        model_f.logposterior(params), model.logposterior(params), rtol=1e-13
+    )
+
+
 def test_scale_vb():
     rs = np.random.RandomState(3228171)
     y, exog_fe, exog_vc, ident = gen_simple_logit(10, 10, 0)
@@ -774,6 +1153,91 @@ def test_ident_array_like(convert):
     # 2 fixed effects, 2 variance parameters and 5 random effects
     params = np.linspace(-0.5, 0.5, 9)
     assert_allclose(model.logposterior(params), ref.logposterior(params), rtol=1e-13)
+
+
+@pytest.mark.parametrize("cls", [BinomialBayesMixedGLM, PoissonBayesMixedGLM])
+@pytest.mark.parametrize(
+    "form, names",
+    [
+        (lambda x: x[:, 0], ["FE_1"]),
+        (lambda x: pd.Series(x[:, 0], name="x1"), ["x1"]),
+        (lambda x: pd.DataFrame({"x1": x[:, 0]}), ["x1"]),
+    ],
+    ids=["ndarray-1d", "series", "dataframe"],
+)
+def test_init_one_fixed_effect(cls, form, names):
+    y, exog_fe, exog_vc, ident = gen_simple_logit(5, 10, 2)
+    ref = cls(y, exog_fe[:, :1], exog_vc, ident)
+    model = cls(y, form(exog_fe), exog_vc, ident)
+    assert model.exog.shape == (50, 1)
+    assert model.fep_names == names
+    assert model.k_fep == 1
+    params = np.linspace(-0.5, 0.5, 7)
+    assert_allclose(model.logposterior(params), ref.logposterior(params), rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "form",
+    [lambda z: z[:, 0], lambda z: pd.Series(z[:, 0], name="g")],
+    ids=["ndarray-1d", "series"],
+)
+def test_init_one_random_effect(form):
+    y, exog_fe, exog_vc, _ = gen_simple_logit(5, 10, 2)
+    ident = np.zeros(1, dtype=int)
+    ref = BinomialBayesMixedGLM(y, exog_fe, exog_vc[:, :1], ident)
+    model = BinomialBayesMixedGLM(y, exog_fe, form(exog_vc), ident)
+    assert model.exog_vc.shape == (50, 1)
+    assert model.k_vc == 1
+    params = np.linspace(-0.5, 0.5, 4)
+    assert_allclose(model.logposterior(params), ref.logposterior(params), rtol=1e-13)
+
+
+def test_init_names():
+    y, exog_fe, exog_vc, _ = gen_simple_logit(5, 10, 2)
+    ident = np.array([0, 0, 1, 1, 1])
+    model = BinomialBayesMixedGLM(
+        y,
+        exog_fe,
+        exog_vc,
+        ident,
+        fep_names=["f1", "f2"],
+        vcp_names=["v1", "v2"],
+        vc_names=["a", "b", "c", "d", "e"],
+    )
+    assert model.names == ["f1", "f2", "v1", "v2", "a", "b", "c", "d", "e"]
+    # default names
+    model = BinomialBayesMixedGLM(y, exog_fe, exog_vc, ident)
+    assert model.names == ["FE_1", "FE_2", "VC_1", "VC_2"]
+    assert model.vc_names is None
+
+
+@pytest.mark.parametrize(
+    "arg, value, match",
+    [
+        ("exog", np.ones((50, 2, 2)), "exog"),
+        ("exog_vc", np.ones((50, 5, 2)), "exog_vc"),
+        ("ident", np.zeros(4, dtype=int), "len.ident. should match"),
+        ("ident", np.zeros(5), "ident must have an integer dtype"),
+        ("vcp_names", ["v1", "v2"], "lengths of vcp_names and ident"),
+    ],
+    ids=["exog-3d", "exog_vc-3d", "ident-length", "ident-float", "vcp_names"],
+)
+def test_init_raises(arg, value, match):
+    y, exog_fe, exog_vc, ident = gen_simple_logit(5, 10, 2)
+    kwargs = {"exog": exog_fe, "exog_vc": exog_vc, "ident": ident, arg: value}
+    with pytest.raises(ValueError, match=match):
+        PoissonBayesMixedGLM(y, **kwargs)
+
+
+@pytest.mark.parametrize(
+    "endog",
+    [np.zeros(50), 1.0 + (np.arange(50) % 2)],
+    ids=["all-zero", "one-two"],
+)
+def test_binomial_endog_values(endog):
+    y, exog_fe, exog_vc, ident = gen_simple_logit(5, 10, 2)
+    with pytest.raises(ValueError, match="endog values must be 0 and 1"):
+        BinomialBayesMixedGLM(endog, exog_fe, exog_vc, ident)
 
 
 @pytest.mark.parametrize(
