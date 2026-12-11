@@ -209,6 +209,16 @@ _gee_init_doc = """
         A 1d or 2d array of time (or other index) values, with one row
         per observation, used by some dependence structures to define
         similarity relationships among observations within a cluster.
+        If not given, ``GEE`` uses the position of each observation among
+        the rows of its group (0, 1, 2, ...), and ``OrdinalGEE`` and
+        ``NominalGEE`` use zeros.
+
+        .. versionchanged:: 0.16.0
+           The default time of ``GEE`` is the position within the group
+           also when the rows are not sorted by group. Before, it was not
+           in the order of the rows then, so ``Stationary`` with
+           ``grid=False`` and ``GEEResults.plot_isotropic_dependence``
+           used wrong times.
     family : family class instance, optional
 %(family_doc)s
     cov_struct : CovStruct class instance, optional
@@ -797,16 +807,16 @@ class GEE(GLM):
 
         self.num_group = len(self.endog_li)
 
-        # Time defaults to a 1d grid with equal spacing
+        # Time defaults to a 1d grid with equal spacing within each group,
+        # in the order of the rows like the time that is given
         if self.time is not None:
             if self.time.ndim == 1:
                 self.time = self.time[:, None]
-            self.time_li = self.cluster_list(self.time)
         else:
-            self.time_li = [
-                np.arange(len(y), dtype=np.float64)[:, None] for y in self.endog_li
-            ]
-            self.time = np.concatenate(self.time_li)
+            self.time = np.empty((len(self.endog), 1))
+            for ix in self.group_indices.values():
+                self.time[ix, 0] = np.arange(len(ix))
+        self.time_li = self.cluster_list(self.time)
 
         if self._offset_exposure is None or (
             np.isscalar(self._offset_exposure) and self._offset_exposure == 0.0
