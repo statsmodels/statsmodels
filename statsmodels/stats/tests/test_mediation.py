@@ -185,9 +185,16 @@ def test_mediation_fit_method_abbreviation(method, full):
     med_obj = _make_mediation_example(np.random.RandomState(7120))
     res = med_obj.fit(method=method, n_rep=10, rng=11)
     res_full = med_obj.fit(method=full, n_rep=10, rng=11)
+    # The same computation twice; the parametric and bootstrap methods differ
+    # at O(1). Two runs can differ in the last bits (the BLAS of macOS), an
+    # absolute error of the order of eps times the size of the effects, so
+    # atol is scaled by that size.
     for t in 0, 1:
-        assert_allclose(res.indirect_effects[t], res_full.indirect_effects[t], rtol=1e-13)
-        assert_allclose(res.direct_effects[t], res_full.direct_effects[t], rtol=1e-13)
+        for name in "indirect_effects", "direct_effects":
+            actual = getattr(res, name)[t]
+            desired = getattr(res_full, name)[t]
+            atol = 1e-12 * np.abs(desired).max()
+            assert_allclose(actual, desired, rtol=1e-10, atol=atol)
 
 
 def test_mediation_boot_rng_reproducible_and_varies():

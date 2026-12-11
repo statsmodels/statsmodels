@@ -1262,11 +1262,24 @@ def test_scale_fe_back_transform(method, constant):
     )
 
     if method == "fit_map":
-        # cov of (tmat @ b_fe, b_other)
+        # cov of (tmat @ b_fe, b_other). The two fits stop at slightly
+        # different points (the optimizer path depends on the last bits of
+        # the scaled design matrix), and the inverse Hessian amplifies that,
+        # so compare at fixed params: the covariance of the reference model
+        # at the params of rslt mapped back to the scaled design.
+        params_scaled = np.array(rslt.params, dtype=float)
+        params_scaled[:k] = np.linalg.solve(tmat, params_scaled[:k])
+        hess = numdiff.approx_fprime(
+            params_scaled, lambda p: -ref_model.logposterior_grad(p)
+        )
         trans = np.eye(len(rslt.params))
         trans[:k, :k] = tmat
-        expected = trans @ ref.cov_params() @ trans.T
-        atol = 1e-8 * np.abs(expected).max()
+        expected = trans @ np.linalg.inv(hess) @ trans.T
+        # Both Hessians are forward differences of the gradient, with errors
+        # of order sqrt(eps) relative to their largest entries, amplified by
+        # the condition number in the inverse; a wrong back-transform gives
+        # errors of order 1.
+        atol = 1e-6 * np.abs(expected).max()
         assert_allclose(rslt.cov_params(), expected, rtol=1e-5, atol=atol)
     else:
         # independent normal parameters under the variational approximation
