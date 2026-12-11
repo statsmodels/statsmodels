@@ -473,6 +473,13 @@ def test_oaxaca_results_summary(capsys):
     assert f"Explained Standard Error: {exp_std:.5f}" in out_two_std
 
 
+@pytest.mark.parametrize("model_type", [1, 4, "2"])
+def test_oaxaca_results_unknown_model_type_raises(model_type):
+    # summary() of a result with another model_type returned None
+    with pytest.raises(ValueError, match="model_type must be 2 or 3"):
+        OaxacaResults((1.0, 2.0, 3.0), model_type)
+
+
 @pytest.mark.parametrize(
     "model_type, params, std, expected",
     [

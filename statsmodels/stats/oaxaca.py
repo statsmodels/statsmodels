@@ -543,10 +543,15 @@ class OaxacaResults:
         (unexplained, explained, gap); for a three-fold decomposition
         this is (endowment effect, coefficient effect, interaction
         effect, gap).
-    model_type : int
+    model_type : {2, 3}
         The type of decomposition that produced ``results``. 2 indicates
         a two-fold decomposition and 3 indicates a three-fold
         decomposition.
+
+        .. versionchanged:: 0.16.0
+
+            Other values raise ValueError. Previously the instance was
+            created and its ``summary`` returned None.
     std_val : tuple of float or None, optional
         The bootstrapped standard errors corresponding to each value in
         ``results``, in the same order. None if standard errors were not
@@ -602,6 +607,8 @@ class OaxacaResults:
     """
 
     def __init__(self, results, model_type, std_val=None):
+        if model_type not in (2, 3):
+            raise ValueError(f"model_type must be 2 or 3, got {model_type!r}")
         self.params = results
         self.std = std_val
         self.model_type = model_type
