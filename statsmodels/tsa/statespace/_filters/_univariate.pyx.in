@@ -457,10 +457,13 @@ cdef void {{prefix}}loglikelihood({{prefix}}KalmanFilter kfilter, {{prefix}}Stat
             {{combined_prefix}}log(2 * M_PI * forecast_error_cov)
         )
     )
+    # Square by multiplication: with C99 complex numbers, Cython computes
+    # z**2 with cpow, whose rounding error in the imaginary part does not
+    # shrink with a complex step, so complex-step derivatives were wrong
     if kfilter.filter_method & FILTER_CONCENTRATED:
-        kfilter._scale[0] = kfilter._scale[0] + kfilter._forecast_error[i]**2 * forecast_error_cov_inv
+        kfilter._scale[0] = kfilter._scale[0] + kfilter._forecast_error[i] * kfilter._forecast_error[i] * forecast_error_cov_inv
     else:
-        kfilter._loglikelihood[0] = kfilter._loglikelihood[0] - 0.5 * (kfilter._forecast_error[i]**2 * forecast_error_cov_inv)
+        kfilter._loglikelihood[0] = kfilter._loglikelihood[0] - 0.5 * (kfilter._forecast_error[i] * kfilter._forecast_error[i] * forecast_error_cov_inv)
 
 cdef int {{prefix}}updating_univariate({{prefix}}KalmanFilter kfilter, {{prefix}}Statespace model):
     # the updating step was performed in the forecast_univariate step
