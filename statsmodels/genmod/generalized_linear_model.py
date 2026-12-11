@@ -2290,9 +2290,6 @@ class GLM(base.LikelihoodModel):
         return self._var_weights_name
 
 
-get_prediction_doc = Docstring(pred.get_prediction_glm.__doc__)
-get_prediction_doc.remove_parameters("pred_kwds")
-
 # GLMResults.score_test has no r_matrix and scale arguments. The docstring
 # starts on the line of the quotes, so it must be dedented before parsing
 # (it is None under python -OO).
@@ -2793,7 +2790,6 @@ class GLMResults(base.LikelihoodModelResults):
             return -2 * llf / scale + 2 * k_params
 
     # now explicit docs, old and new behavior, copied from generic classes
-    # @Appender(str(get_prediction_doc))
     def get_prediction(
         self,
         exog=None,
