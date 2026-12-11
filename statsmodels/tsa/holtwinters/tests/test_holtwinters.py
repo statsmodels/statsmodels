@@ -1745,30 +1745,31 @@ def test_simulate_expected_r(
     assert_almost_equal(expected, sim.values, 5)
 
 
-@pytest.mark.parametrize("trend", ["add", "mul"])
-@pytest.mark.parametrize("error", ["add", "mul"])
-def test_simulate_fitted_innovations(austourists, trend, error):
+def _check_simulate_fitted_innovations(endog, trend, error, damped_trend, seasonal):
+    kwargs = {}
+    if damped_trend:
+        kwargs["damping_trend"] = 0.9
     res = ExponentialSmoothing(
-        austourists,
+        endog,
         trend=trend,
-        seasonal="add",
+        seasonal=seasonal,
         seasonal_periods=4,
-        damped_trend=True,
+        damped_trend=damped_trend,
         initialization_method="known",
         initial_level=40,
         initial_trend=0.5 if trend == "add" else 1.01,
-        initial_seasonal=[2, -3, 0, 1],
+        initial_seasonal=[2, -3, 0, 1] if seasonal == "add" else [1.1, 0.9, 1, 1],
     ).fit(
         smoothing_level=0.4,
         smoothing_trend=0.25,
         smoothing_seasonal=0.2,
-        damping_trend=0.9,
         optimized=False,
+        **kwargs,
     )
     # Starting at the fitted state and replaying the observed innovations
     # must reproduce the observations at every subsequent step.
     start = 12
-    observed = np.asarray(austourists)[start:]
+    observed = np.asarray(endog)[start:]
     fitted = np.asarray(res.fittedvalues)[start:]
     innovations = observed - fitted
     if error == "mul":
@@ -1777,6 +1778,27 @@ def test_simulate_fitted_innovations(austourists, trend, error):
         len(observed), anchor=start, error=error, random_errors=innovations[:, None]
     )
     assert_allclose(simulated, observed)
+
+
+@pytest.mark.parametrize("trend", ["add", "mul"])
+@pytest.mark.parametrize("error", ["add", "mul"])
+def test_simulate_fitted_innovations(austourists, trend, error):
+    _check_simulate_fitted_innovations(austourists, trend, error, True, "add")
+
+
+@pytest.mark.parametrize("trend", ["add", "mul"])
+@pytest.mark.parametrize("error", ["add", "mul"])
+@pytest.mark.parametrize(
+    "damped_trend, seasonal",
+    [(False, "add"), (False, "mul"), (True, "mul")],
+    ids=["undamped-add", "undamped-mul", "damped-mul"],
+)
+def test_simulate_fitted_innovations_options(
+    austourists, trend, error, damped_trend, seasonal
+):
+    _check_simulate_fitted_innovations(
+        austourists, trend, error, damped_trend, seasonal
+    )
 
 
 def test_simulate_keywords(austourists):

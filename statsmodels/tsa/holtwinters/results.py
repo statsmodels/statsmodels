@@ -481,6 +481,15 @@ class HoltWintersResults(Results):
         is multiplicative), and :math:`\circ_s` is the operation linking
         seasonality to the rest.
 
+        In the equations below, :math:`\alpha`, :math:`\gamma` and
+        :math:`\phi` are the fitted ``smoothing_level``,
+        ``smoothing_seasonal`` and ``damping_trend``, and :math:`\beta` is the
+        coefficient of the innovation in the trend equation,
+        ``smoothing_level * smoothing_trend``. This :math:`\beta` is not the
+        ``smoothing_trend`` parameter, which is also called beta in the
+        Holt-Winters recursion. :math:`\beta` is zero if the model has no
+        trend, and :math:`\gamma` is zero if it has no seasonal component.
+
         The state space equations can then be formulated as
 
         .. math::
@@ -544,9 +553,8 @@ class HoltWintersResults(Results):
 
         .. versionchanged:: 0.16.0
 
-           The trend coefficient :math:`\beta` in the simulation equations is
-           ``smoothing_level * smoothing_trend``, as implied by the fitted
-           Holt-Winters recursion. Previously it was ``smoothing_trend``.
+           :math:`\beta` in the equations above was ``smoothing_trend``, so
+           simulated paths of models with a trend were too wide.
 
         References
         ----------

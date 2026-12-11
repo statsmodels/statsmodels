@@ -1111,6 +1111,70 @@ def test_append_after_extend_trend_offset():
     assert_allclose(restarted.forecast(2), [[7, 14], [8, 16]], rtol=1e-12)
 
 
+@pytest.mark.filterwarnings(
+    "ignore:Estimation of VARMA:statsmodels.tools.sm_exceptions.EstimationWarning"
+)
+@pytest.mark.parametrize("trend", ["t", "ct"])
+def test_clone_trend_offset_exog_ma(trend):
+    # The trend offset must survive append and apply when the model also has
+    # an exog regressor and a moving average term. The expected values come
+    # from models that are built with the offset directly or that filter the
+    # whole sample, all at the same parameters, so clone is not used for them.
+    rng = np.random.default_rng(20261128)
+    endog = rng.standard_normal((12, 2))
+    exog = rng.standard_normal((14, 1))
+    values = {
+        "intercept.y1": 0.5,
+        "drift.y1": 0.4,
+        "intercept.y2": -0.3,
+        "drift.y2": -0.2,
+        "L1.y1.y1": 0.4,
+        "L1.y2.y1": 0.1,
+        "L1.y1.y2": 0.0,
+        "L1.y2.y2": 0.3,
+        "L1.e(y1).y1": 0.2,
+        "L1.e(y2).y1": 0.0,
+        "L1.e(y1).y2": 0.1,
+        "L1.e(y2).y2": 0.3,
+        "beta.x1.y1": 0.7,
+        "beta.x1.y2": -0.4,
+        "sigma2.y1": 1.0,
+        "sigma2.y2": 0.5,
+    }
+    kwargs = {"order": (1, 1), "trend": trend, "error_cov_type": "diagonal"}
+
+    def make(stop, start=0, **extra):
+        return varmax.VARMAX(
+            endog[start:stop], exog=exog[start:stop], **kwargs, **extra
+        )
+
+    mod = make(6)
+    params = [values[name] for name in mod.param_names]
+    future = exog[12:]
+
+    # Filtering the first twelve periods in one go is the benchmark for
+    # extend followed by append, which continue from the filtered state.
+    expected = make(12).filter(params).forecast(2, exog=future)
+    extended = mod.filter(params).extend(endog[6:9], exog=exog[6:9])
+    appended = extended.append(endog[9:12], exog=exog[9:12])
+    assert appended.model.trend_offset == 7
+    assert_allclose(appended.forecast(2, exog=future), expected, rtol=1e-10)
+
+    # apply restarts the filter with the stationary initial state (a clone of
+    # extended would otherwise keep its known state), so the benchmark is a
+    # model of the last six periods whose trend starts at t=7.
+    applied = extended.apply(
+        endog[6:12], exog=exog[6:12], initialization="stationary"
+    )
+    expected = make(12, start=6, trend_offset=7).filter(params)
+    assert applied.model.trend_offset == 7
+    assert_allclose(
+        applied.forecast(2, exog=future),
+        expected.forecast(2, exog=future),
+        rtol=1e-10,
+    )
+
+
 def test_append_results():
     endog = np.arange(200).reshape(100, 2)
     exog = np.ones(100)
