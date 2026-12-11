@@ -113,6 +113,7 @@ class QuantReg(RegressionModel):
         bandwidth="hsheather",
         max_iter=1000,
         p_tol=1e-6,
+        bandwidth_scale=None,
         **kwargs,
     ):
         """
@@ -169,6 +170,29 @@ class QuantReg(RegressionModel):
             Maximum number of iterations.
         p_tol : float, optional
             Convergence tolerance for the iterative parameter estimates.
+        bandwidth_scale : {None, 'resid', 'endog'}, optional
+            Scale that converts the bandwidth from the probability scale to
+            the scale of the residuals:
+
+            - resid : ``min(std(resid), iqr(resid) / 1.34)``, as in R's
+              quantreg and Koenker (2005).
+            - endog : ``min(std(endog), iqr(resid) / 1.34)``, the bandwidth
+              used before statsmodels 0.16.0.
+            - None : ``resid``, with a FutureWarning that the bandwidth
+              changed. Pass ``resid`` to silence the warning.
+
+            .. versionadded:: 0.16.0
+
+            .. versionchanged:: 0.16.0
+
+               The bandwidth used the standard deviation of `endog` instead
+               of the standard deviation of the residuals. This affects the
+               standard errors, ``bandwidth`` and ``sparsity``.
+
+            .. deprecated:: 0.16.0
+
+               ``endog`` is deprecated and will be removed in statsmodels
+               0.17.0.
         **kwargs
             Not used. Passing any keyword argument, such as ``use_t`` or
             ``cov_type``, which are ignored, warns.
@@ -204,6 +228,33 @@ class QuantReg(RegressionModel):
         q = float_like(q, "q")
         if not 0 < q < 1:
             raise ValueError(f"q must be strictly between 0 and 1, got {q}")
+        bandwidth_scale = string_like(
+            bandwidth_scale, "bandwidth_scale", optional=True,
+            options=("resid", "endog"), lower=False,
+        )
+        # TODO(0.17.0): remove "endog" and this warning; default to "resid"
+        if bandwidth_scale is None:
+            warnings.warn(
+                "The kernel bandwidth of QuantReg is scaled by the standard "
+                "deviation of the residuals since statsmodels 0.16.0, as in "
+                "R's quantreg. It used the standard deviation of endog, so "
+                "the standard errors, bandwidth and sparsity can differ from "
+                "earlier versions. Pass bandwidth_scale=\"resid\" to silence "
+                "this warning, or bandwidth_scale=\"endog\" for the earlier "
+                "bandwidth, which is deprecated and will be removed in "
+                "statsmodels 0.17.0.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            bandwidth_scale = "resid"
+        elif bandwidth_scale == "endog":
+            warnings.warn(
+                "bandwidth_scale=\"endog\" is deprecated and will be removed "
+                "in statsmodels 0.17.0. The residuals give the scale used by "
+                "R's quantreg and Koenker (2005).",
+                FutureWarning,
+                stacklevel=2,
+            )
 
         kernel = string_like(
             kernel, "kernel", options=("biw", "cos", "epa", "gau", "par"),
@@ -294,7 +345,9 @@ class QuantReg(RegressionModel):
         # The sparsity is estimated from the quantiles q - h and q + h
         while q - h <= 0 or q + h >= 1:
             h /= 2
-        h = min(np.std(endog), iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
+        # R uses sqrt(var(uhat)), with the n - 1 divisor
+        sd = np.std(e, ddof=1) if bandwidth_scale == "resid" else np.std(endog)
+        h = min(sd, iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
 
         fhat0 = 1.0 / (nobs * h) * np.sum(kernel(e / h))
 

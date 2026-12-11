@@ -38,6 +38,12 @@ from .results.results_quantile_regression import (
     parzen_hsheather,
 )
 
+# Fits with the default bandwidth_scale warn that the bandwidth changed in
+# 0.16.0; test_bandwidth_scale_default_warns checks the warning
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:The kernel bandwidth of QuantReg:FutureWarning"
+)
+
 idx = ["income", "Intercept"]
 
 
@@ -360,7 +366,7 @@ def test_bofinger_matches_r(q, n):
 
 def test_bofinger_bandwidth_in_fit():
     # Both fits share the parameters and the scale factor of the bandwidth,
-    # min(std(endog), iqr(resid) / 1.34), so the ratio of their bandwidths
+    # min(std(resid), iqr(resid) / 1.34), so the ratio of their bandwidths
     # depends only on the bandwidths on the probability scale, taken from R
     # (bandwidth.rq(0.25, 235, hs=FALSE) and hs=TRUE)
     data = sm.datasets.engel.load_pandas().data
@@ -862,3 +868,67 @@ def test_fit_q_single_value_container_warns(q_data, q):
 def test_fit_invalid_q(q_data, q, error, message):
     with pytest.raises(error, match=message):
         QuantReg(*q_data).fit(q=q)
+
+
+# Errors close to uniform, so std(resid) < iqr(resid) / 1.34 < std(endog) and
+# the scale of the bandwidth depends on bandwidth_scale. R 4.6.2, quantreg 6.1:
+# i <- 0:39; x <- i / 4; u <- ((7 * i) %% 40) / 19.5 - 1; y <- 1 + 10 * x + u
+# f <- rq(y ~ x, tau = q); coef(f); summary(f, se = "ker", hs = TRUE)
+R_UNIFORM_KER = {
+    0.25: (
+        [0.351648351648, 10.0293040293],
+        [0.390657321952, 0.0688905734727],
+    ),
+    0.5: (
+        [0.683760683761, 10.0683760684],
+        [0.421681651095, 0.0738012449489],
+    ),
+}
+
+
+def _uniform_data():
+    i = np.arange(40)
+    x = i / 4
+    u = ((7 * i) % 40) / 19.5 - 1
+    return 1 + 10 * x + u, sm.add_constant(x)
+
+
+@pytest.mark.parametrize("q", list(R_UNIFORM_KER))
+def test_bandwidth_scale_resid_matches_r(q):
+    y, X = _uniform_data()
+    res = QuantReg(y, X).fit(q, kernel="gau", bandwidth_scale="resid")
+    params, bse = R_UNIFORM_KER[q]
+    assert_allclose(res.params, params, rtol=1e-6)
+    assert_allclose(res.bse, bse, rtol=1e-5)
+
+
+def test_bandwidth_scale_default_warns():
+    y, X = _uniform_data()
+    expected = QuantReg(y, X).fit(0.25, bandwidth_scale="resid")
+    with pytest.warns(FutureWarning, match="The kernel bandwidth of QuantReg"):
+        res = QuantReg(y, X).fit(0.25)
+    assert_allclose(res.bandwidth, expected.bandwidth, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+
+
+def test_bandwidth_scale_endog_deprecated():
+    y, X = _uniform_data()
+    q = 0.25
+    res_resid = QuantReg(y, X).fit(q, bandwidth_scale="resid")
+    with pytest.warns(FutureWarning, match='bandwidth_scale="endog" is deprecated'):
+        res = QuantReg(y, X).fit(q, bandwidth_scale="endog")
+    assert_allclose(res.params, res_resid.params, rtol=1e-12)
+    # The bandwidth before 0.16.0
+    e = y - X @ res.params
+    iqr = np.subtract(*np.percentile(e, [75, 25]))
+    h = hall_sheather(len(y), q)
+    norm = scipy.stats.norm
+    expected = min(np.std(y), iqr / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
+    assert_allclose(res.bandwidth, expected, rtol=1e-12)
+    assert res.bandwidth > res_resid.bandwidth
+
+
+def test_bandwidth_scale_invalid():
+    y, X = _uniform_data()
+    with pytest.raises(ValueError, match="bandwidth_scale"):
+        QuantReg(y, X).fit(0.5, bandwidth_scale="exog")
