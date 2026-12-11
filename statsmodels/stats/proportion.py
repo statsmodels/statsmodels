@@ -1777,6 +1777,14 @@ def confint_proportions_2indep(
     Status: experimental, API and defaults might still change.
         more ``methods`` will be added.
 
+    .. versionchanged:: 0.16.0
+
+       ``method="score"`` with ``compare="odds-ratio"`` returns the interval
+       when a count is 0 or equal to ``nobs`` instead of raising
+       ``ZeroDivisionError``. The lower limit is 0 if ``count1`` is 0 or
+       ``count2`` is ``nobs2``, and the upper limit is ``inf`` if ``count1`` is
+       ``nobs1`` or ``count2`` is 0.
+
     References
     ----------
     .. [1] Fagerland, Morten W., Stian Lydersen, and Petter Laake. 2015.
