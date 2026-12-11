@@ -116,6 +116,11 @@ class CombineResults:
         CombineResults currently only has information from the combine_effects
         function, which does not provide details about individual samples.
 
+        The intervals are cached for each ``alpha`` and ``use_t``. A call that
+        supplies ``nobs`` or ``ci_func`` replaces the cached intervals, so that
+        later calls without them, and ``summary_array``, ``summary_frame`` and
+        ``plot_forest``, return the intervals of the most recent call.
+
         .. versionchanged:: 0.16.0
 
            Calls that supply ``nobs`` or ``ci_func`` recompute the intervals
