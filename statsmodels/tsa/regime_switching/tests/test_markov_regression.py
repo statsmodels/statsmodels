@@ -4508,29 +4508,34 @@ def test_fit_zero_transition_start_params(excess):
     assert_allclose(res, params, rtol=1e-11)
 
 
+def _correlation_rank(cov):
+    # The rank of the correlation matrix does not depend on the units of the
+    # parameters, unlike that of the covariance matrix
+    sd = np.sqrt(np.diag(cov))
+    return np.linalg.matrix_rank(cov / np.outer(sd, sd))
+
+
 @pytest.mark.parametrize(
     "nobs, cov_type, expected_rank",
-    [(10, "robust", 3), (10, "opg", 5), (10, "approx", 5), (None, "robust", 5)],
+    [(4, "robust", 4), (4, "opg", 4), (4, "approx", 5), (None, "robust", 5)],
 )
 def test_summary_singular_warning_follows_cov_type(nobs, cov_type, expected_rank):
-    # At the parameters of TestFedFundsConstShort, the smoothed probability of
-    # regime 1 in the last 10 observations is below 4e-5 in every period, so
-    # its constant is hardly identified. The OPG and Hessian matrices still
-    # have full rank, but the robust matrix, inv(H inv(OPG) H), squares their
-    # conditioning and has rank 3 of 5. With all observations, it has full
-    # rank.
-    endog = fedfunds if nobs is None else fedfunds[-nobs:]
+    # With 4 observations and 5 parameters, the OPG matrix is a sum of 4
+    # outer products and has rank 4, and so has the robust matrix,
+    # inv(H inv(OPG) H). The Hessian has full rank. With all observations,
+    # every matrix has full rank.
+    endog = fedfunds[:nobs]
     mod = markov_regression.MarkovRegression(endog, k_regimes=2)
     params = np.r_[0.9820939, 0.0503587, 3.70877, 9.556793, 2.107562**2]
     res = mod.smooth(params, cov_type=cov_type)
-    rank = np.linalg.matrix_rank(res.cov_params())
+    rank = _correlation_rank(res.cov_params())
     # Also computed for the OPG and approx results, which keep the rank of
     # their own matrix
-    rank_robust = np.linalg.matrix_rank(res.cov_params_robust)
+    rank_robust = _correlation_rank(res.cov_params_robust)
 
     summary = res.summary().as_text()
 
     assert rank == expected_rank
-    assert rank_robust == (3 if nobs == 10 else 5)
+    assert rank_robust == (4 if nobs == 4 else 5)
     singular = "Covariance matrix is singular or near-singular" in summary
     assert singular is bool(rank < len(params))
