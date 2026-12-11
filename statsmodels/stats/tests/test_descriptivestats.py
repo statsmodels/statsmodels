@@ -123,6 +123,17 @@ def test_description_exceptions():
         Description(df, numeric=False, categorical=False)
 
 
+def test_description_error_messages():
+    # "numericand categorical" and "top must be a non-negative integer" for
+    # ntop = 0
+    match = "Selecting numeric and categorical results in an empty DataFrame"
+    with pytest.raises(ValueError, match=match):
+        Description(pd.Series(list("abcab")))
+    cat = pd.Series(list("abcab"), dtype="category")
+    with pytest.raises(ValueError, match="ntop must be a positive integer"):
+        Description(cat, ntop=0)
+
+
 def test_description_basic(df):
     res = Description(df)
     assert isinstance(res.frame, pd.DataFrame)
@@ -362,6 +373,25 @@ def test_large_ntop(df):
     assert "top_15" in res.frame.index
 
 
+@pytest.mark.parametrize("kind", ["timestamp", "interval", "tuple"])
+def test_summary_categories_not_numbers(kind):
+    # summary formatted every value that is not a str as a number, so that
+    # categories such as Timestamps, Intervals (pd.cut) or tuples raised
+    if kind == "timestamp":
+        dates = ["2000-01-02", "2000-01-01", "2000-01-02"]
+        data = pd.Series(pd.to_datetime(dates)).astype("category")
+    elif kind == "interval":
+        data = pd.cut(pd.Series([1.0, 5.0, 2.0]), [0, 3, 6])
+    else:
+        data = pd.Series([("a", 1), ("b", 2), ("a", 1)]).astype("category")
+    res = Description(data)
+    lines = str(res).splitlines()
+    top_1 = next(line for line in lines if line.startswith("top_1"))
+    assert top_1.split(None, 1)[1].strip() == str(res.frame.loc["top_1", 0])
+    freq_1 = next(line for line in lines if line.startswith("freq_1"))
+    assert freq_1.split()[1] == "0.6667"
+
+
 def test_categorical_ntop_freq_length():
     # The categorical `freq` rows used a hardcoded 5 instead of `ntop`, so a
     # categorical column with at least `ntop` distinct values raised a
@@ -420,6 +450,22 @@ def test_description_without_percentiles():
     assert_allclose(res[0], [0.0, 3.0, np.sqrt(22 / 4)], rtol=1e-14)
 
 
+def test_description_stats_str():
+    # A str is a single statistic. "mean" was iterated by character and
+    # raised "m, e, a, n are not known statistics".
+    x = pd.Series([1.0, 2.0, 2.0, 3.0, 7.0])
+    res = Description(x, stats="mean").frame
+    assert list(res.index) == ["mean"]
+    assert_allclose(res[0], [3.0], rtol=1e-14)
+    pd.testing.assert_frame_equal(describe(x, "ci"), describe(x, ["ci"]))
+    assert list(describe(x, "ci").index) == ["upper_ci", "lower_ci"]
+    cat = pd.Series(list("abcab"), dtype="category")
+    pd.testing.assert_frame_equal(describe(cat, "top", ntop=2),
+                                  describe(cat, ["top"], ntop=2))
+    with pytest.raises(ValueError, match=r"^means are not known statistics"):
+        Description(x, stats="means")
+
+
 def test_empty_columns(df):
     # Do not modify original df
     df_orig = df.copy()
@@ -468,6 +514,19 @@ def test_empty_rows(data):
         assert np.isnan(res.loc["std", "a"])
     # Description.frame agrees with the describe convenience wrapper
     pd.testing.assert_frame_equal(res, Description(data).frame)
+
+
+def test_description_categorical_array_like():
+    # array_like data was converted to float to check its dimension, so a
+    # pandas Categorical raised "could not convert string to float"
+    cat = pd.Categorical(list("bcabab"))
+    res = describe(cat)
+    pd.testing.assert_frame_equal(res, describe(pd.Series(cat)))
+    assert res.loc["distinct", 0] == 3
+    assert list(res.loc[["top_1", "top_2", "top_3"], 0]) == ["b", "a", "c"]
+    # strings are neither numeric nor categorical
+    with pytest.raises(ValueError, match="results in an empty DataFrame"):
+        describe(["a", "b", "a"])
 
 
 @pytest.mark.skipif(not hasattr(pd, "NA"), reason="Must support NA")

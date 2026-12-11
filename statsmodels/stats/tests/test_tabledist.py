@@ -176,6 +176,23 @@ def test_tabledist_asymptotic_raises():
         TableDist(DW_ALPHA, DW_SIZE, DW_CRIT, asymptotic=asymptotic)
 
 
+def test_tabledist_error_messages():
+    # an exception without arguments raised IndexError (exc.args[0]) while
+    # the message was built
+    def asymptotic(n):
+        raise RuntimeError
+
+    match = r"Calling asymptotic\(max\(size\) \+ 1\) failed"
+    with pytest.raises(RuntimeError, match=match):
+        TableDist(DW_ALPHA, DW_SIZE, DW_CRIT, asymptotic=asymptotic)
+    # missing space and misspelling
+    match = r"crit_table must have shape \(len\(size\), len\(alpha\)\)"
+    with pytest.raises(ValueError, match=match):
+        TableDist(DW_ALPHA, DW_SIZE, DW_CRIT[:, 1:])
+    with pytest.raises(ValueError, match="no asymptotic distribution is"):
+        TableDist(DW_ALPHA, DW_SIZE, DW_CRIT).crit(0.05, 11)
+
+
 @pytest.mark.parametrize("tail", ["sf", "cdf"])
 def test_tabledist_table_points(tail):
     lf = _dw_table(tail)
@@ -201,6 +218,16 @@ def test_tabledist_prob_array(tail):
     assert_allclose(res, expected, rtol=1e-12)
     # the scalar path agrees element by element
     assert_allclose(res, [[lf.prob(v, 5) for v in row] for row in x], rtol=1e-14)
+
+
+@pytest.mark.parametrize("form", [list, tuple])
+def test_tabledist_prob_sequence(form):
+    # x is array_like, but lists and tuples raised AttributeError (no shape)
+    lf = _dw_table()
+    x = form([0.1, 0.289, 0.331, 0.37, 0.439, 0.5])
+    res = lf.prob(x, 5)
+    assert isinstance(res, np.ndarray)
+    assert_allclose(res, [0.2, 0.2, 0.075, 0.03, 0.001, 0.001], rtol=1e-12)
 
 
 def test_tabledist_cdf_equals_one_minus_sf():
@@ -236,6 +263,38 @@ def test_tabledist_asymptotic():
         assert_allclose([lf.prob(c, n) for c in cv], DW_ALPHA, rtol=1e-13)
     # sizes within the table do not use the asymptotic critical values
     assert_allclose(lf.crit(DW_ALPHA, 7), DW_CRIT[3], rtol=1e-13)
+
+
+def test_tabledist_blend_asymptotic():
+    # From min_nobs to max_nobs the critical values are a linear blend of
+    # those in the table and the asymptotic ones. The blend multiplied a list
+    # by a float and raised TypeError.
+    lf = _dw_table(asymptotic=_asymptotic, min_nobs=6, max_nobs=9)
+    rows = {
+        6.5: (DW_CRIT[2] + DW_CRIT[3]) / 2,
+        7: DW_CRIT[3],
+        8.25: 0.75 * DW_CRIT[4] + 0.25 * DW_CRIT[5],
+    }
+    for n, row in rows.items():
+        w = (n - 6) / (9 - 6)
+        expected = w * _asymptotic(n) + (1 - w) * row
+        assert_allclose(lf.crit(DW_ALPHA, n), expected, rtol=1e-12)
+        assert_allclose([lf.prob(c, n) for c in expected], DW_ALPHA,
+                        rtol=1e-12)
+        assert_allclose(lf.prob(expected, n), DW_ALPHA, rtol=1e-12)
+    # only the table up to min_nobs, only the asymptotic values from max_nobs
+    assert_allclose(lf.crit(DW_ALPHA, 6), DW_CRIT[2], rtol=1e-13)
+    for n in [9, 9.5, 10]:
+        assert_allclose(lf.crit(DW_ALPHA, n), _asymptotic(n), rtol=1e-13)
+    # with min_nobs == max_nobs the weight was 0 / 0 (ZeroDivisionError)
+    lf = _dw_table(asymptotic=_asymptotic, min_nobs=7, max_nobs=7)
+    assert_allclose(lf.crit(DW_ALPHA, 7), DW_CRIT[3], rtol=1e-13)
+    assert_allclose(lf.crit(DW_ALPHA, 7.5), _asymptotic(7.5), rtol=1e-13)
+    # min_nobs without an asymptotic distribution (TypeError: None called)
+    lf = _dw_table(min_nobs=7)
+    assert_allclose(lf.crit(DW_ALPHA, 7), DW_CRIT[3], rtol=1e-13)
+    with pytest.raises(ValueError, match="n is above min_nobs"):
+        lf.crit(0.05, 8)
 
 
 def test_tabledist_above_table_without_asymptotic():

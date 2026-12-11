@@ -193,7 +193,7 @@ class Description:
     data : array_like
         Data to describe, with at most 2 dimensions. Must be convertible to a
         pandas DataFrame. 1-d input is described as a single column.
-    stats : sequence of str, optional
+    stats : str or sequence of str, optional
         Statistics to include. If not provided the full set of statistics is
         computed. This list may evolve across versions to reflect best
         practices. Supported options are:
@@ -201,7 +201,7 @@ class Description:
         "iqr_normal", "mad", "mad_normal", "coef_var", "range", "max",
         "min", "skew", "kurtosis", "jarque_bera", "mode",
         "median", "percentiles", "distinct", "top", and "freq". See Notes for
-        details.
+        details. A str selects a single statistic.
     numeric : bool, optional
         Whether to include numeric columns in the descriptive statistics.
         Default is True.
@@ -304,7 +304,8 @@ class Description:
     ):
         data_arr = data
         if not isinstance(data, (pd.Series, pd.DataFrame)):
-            data_arr = array_like(data, "data", maxdim=2)
+            # only the dimension is used, so keep the dtype (categories)
+            data_arr = array_like(data, "data", maxdim=2, dtype=None)
         if data_arr.ndim == 1:
             data = pd.Series(data)
         numeric = bool_like(numeric, "numeric")
@@ -316,7 +317,7 @@ class Description:
             col_types = "numeric"
         if categorical:
             include.append("category")
-            col_types += "and " if col_types != "" else ""
+            col_types += " and " if col_types != "" else ""
             col_types += "categorical"
         if not numeric and not categorical:
             raise ValueError("At least one of numeric and categorical must be True")
@@ -327,6 +328,8 @@ class Description:
         self._is_numeric = [is_numeric_dtype(dt) for dt in self._data.dtypes]
         self._is_cat_like = [is_categorical_dtype(dt) for dt in self._data.dtypes]
 
+        if isinstance(stats, str):
+            stats = [stats]
         if stats is not None:
             undef = [stat for stat in stats if stat not in DEFAULT_STATISTICS]
             if undef:
@@ -336,7 +339,7 @@ class Description:
         self._compute_top = "top" in self._stats
         self._compute_freq = "freq" in self._stats
         if self._compute_top and self._ntop <= 0 < sum(self._is_cat_like):
-            raise ValueError("top must be a non-negative integer")
+            raise ValueError("ntop must be a positive integer")
 
         # Expand special stats
         replacements = {
@@ -586,9 +589,14 @@ class Description:
         def _formatter(v):
             if isinstance(v, str):
                 return v
-            elif v // 1 == v:
-                return str(int(v))
-            return f"{v:0.4g}"
+            try:
+                if v // 1 == v:
+                    return str(int(v))
+                return f"{v:0.4g}"
+            except TypeError:
+                # categories that are not numbers, e.g., Timestamps or
+                # Intervals
+                return str(v)
 
         return SimpleTable(
             data,

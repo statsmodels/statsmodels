@@ -392,8 +392,14 @@ def distance_statistics(x, y, x_dist=None, y_dist=None):
 
     n = x.shape[0]
 
-    a = x_dist if x_dist is not None else squareform(pdist(x, "euclidean"))
-    b = y_dist if y_dist is not None else squareform(pdist(y, "euclidean"))
+    if x_dist is not None:
+        a = np.asarray(x_dist)
+    else:
+        a = squareform(pdist(x, "euclidean"))
+    if y_dist is not None:
+        b = np.asarray(y_dist)
+    else:
+        b = squareform(pdist(y, "euclidean"))
 
     a_row_means = a.mean(axis=0, keepdims=True)
     b_row_means = b.mean(axis=0, keepdims=True)
