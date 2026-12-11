@@ -216,6 +216,7 @@ def prob_larger_ordinal_choice(prob):
     prob : array_like
         Expected probabilities for ordinal choices, e.g., from prediction of
         an ordinal model with observations in rows and choices in columns.
+        The choices are along the last axis.
 
     Returns
     -------
@@ -240,10 +241,8 @@ def prob_larger_ordinal_choice(prob):
 
     prob = np.asarray(prob)
     cdf = prob.cumsum(-1)
-    if cdf.ndim == 1:
-        cdf_ = np.concatenate(([0], cdf))
-    elif cdf.ndim == 2:
-        cdf_ = np.concatenate((np.zeros((len(cdf), 1)), cdf), axis=1)
+    # cdf of zero before the first choice
+    cdf_ = np.concatenate((np.zeros((*cdf.shape[:-1], 1)), cdf), axis=-1)
     # r_1 = cdf_[..., 1:] + cdf_[..., :-1] - 1
     cdf_mid = (cdf_[..., 1:] + cdf_[..., :-1]) / 2
     r = cdf_mid * 2 - 1

@@ -206,6 +206,20 @@ def test_prob_larger_ordinal_choice(as_list):
     assert_allclose(cdf_mid, prob1, rtol=1e-13)
 
 
+def test_prob_larger_ordinal_choice_ndim():
+    # prob with more than two dimensions raised UnboundLocalError, the
+    # choices are along the last axis
+    prob = np.array([[0.2, 0.4, 0.1, 0.3], [0.6, 0.1, 0.1, 0.2], [0.0, 0.25, 0.5, 0.25]])
+    prob3 = np.stack((prob, prob[:, ::-1]))
+    cdf_mid, r = dia.prob_larger_ordinal_choice(prob3)
+    assert cdf_mid.shape == r.shape == (2, 3, 4)
+    for i in range(2):
+        for j in range(3):
+            cdf_ref, r_ref = mid_cdf_reference(prob3[i, j])
+            assert_allclose(cdf_mid[i, j], cdf_ref, rtol=1e-13)
+            assert_allclose(r[i, j], r_ref, rtol=1e-13)
+
+
 def test_prob_larger_2ordinal():
     probs1 = np.array([0.1, 0.2, 0.3, 0.4])
     probs2 = np.array([0.4, 0.3, 0.2, 0.1])
