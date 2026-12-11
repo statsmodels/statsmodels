@@ -352,23 +352,67 @@ def test_loglike_obs_scipy(case):
 
 
 @pytest.mark.parametrize(
-    "family, endog, mu, uses_scale",
+    "family, endog, mu",
     [
-        (F.Poisson, _Y_COUNT - 1, _MU_COUNT, True),
+        (F.Poisson, _Y_COUNT - 1, _MU_COUNT),
         (functools.partial(F.NegativeBinomial, alpha=_NB_ALPHA),
-         _Y_COUNT - 1, _MU_COUNT, True),
-        (F.Binomial, _Y_BIN, _MU_BIN, False),
+         _Y_COUNT - 1, _MU_COUNT),
+        (F.Binomial, _Y_BIN, _MU_BIN),
     ],
     ids=["Poisson", "NegativeBinomial", "Binomial"],
 )
-def test_loglike_obs_weights_scale_discrete(family, endog, mu, uses_scale):
-    # var_weights / scale multiply the log-likelihood of the count families;
-    # Binomial is multiplied by var_weights and ignores scale
+def test_loglike_obs_weights_scale_discrete(family, endog, mu):
+    # var_weights / scale multiply the log-likelihood of the discrete
+    # families. Binomial ignored scale before 0.16.
     fam = family()
     ll1 = fam.loglike_obs(endog, mu)
     ll = fam.loglike_obs(endog, mu, var_weights=_VAR_WEIGHTS, scale=_SCALE)
-    factor = _VAR_WEIGHTS / _SCALE if uses_scale else _VAR_WEIGHTS
-    assert_allclose(ll, factor * ll1, rtol=1e-12)
+    assert_allclose(ll, _VAR_WEIGHTS / _SCALE * ll1, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "counts, scale",
+    [(False, 2.5), (True, 2.5), (True, "X2"), (True, "dev")],
+    ids=["binary-fixed", "counts-fixed", "counts-X2", "counts-dev"],
+)
+def test_binomial_glm_llf_scale(counts, scale):
+    # The log-likelihood of a Binomial GLM with a scale other than 1 is the
+    # binomial log-likelihood divided by the scale, as for Poisson, so that
+    # the score is its gradient.
+    from statsmodels.genmod.generalized_linear_model import GLM
+    from statsmodels.tools.numdiff import approx_fprime
+
+    rng = np.random.default_rng(20261211)
+    nobs = 60
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    prob = 1 / (1 + np.exp(-(0.3 + 0.8 * exog[:, 1])))
+    if counts:
+        # overdispersed (beta-binomial) counts, so the estimated scale is
+        # clearly different from 1
+        trials = rng.integers(4, 12, size=nobs)
+        prob = rng.beta(2 * prob, 2 * (1 - prob))
+        successes = rng.binomial(trials, prob).astype(float)
+        trials = trials.astype(float)
+        endog = np.column_stack([successes, trials - successes])
+    else:
+        trials = 1.0
+        successes = rng.binomial(1, prob).astype(float)
+        endog = successes
+    model = GLM(endog, exog, family=F.Binomial())
+    res = model.fit(scale=scale)
+    loglike = stats.binom.logpmf(successes, trials, res.fittedvalues).sum()
+    assert abs(res.scale - 1) > 0.05
+    assert_allclose(res.llf, loglike / res.scale, rtol=1e-10)
+    assert_allclose(res.aic, -2 * loglike / res.scale + 2 * 2, rtol=1e-10)
+    assert_allclose(
+        model.loglike(res.params, scale=res.scale), loglike / res.scale, rtol=1e-10
+    )
+    # the score is the gradient of the log-likelihood at a fixed scale
+    params = res.params + np.array([0.2, -0.1])
+    numeric = approx_fprime(
+        params, lambda p: model.loglike(p, scale=res.scale), centered=True
+    )
+    assert_allclose(model.score(params, scale=res.scale), numeric, rtol=1e-6)
 
 
 def test_binomial_counts_initialize_loglike():
