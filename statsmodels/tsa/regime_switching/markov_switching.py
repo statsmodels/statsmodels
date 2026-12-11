@@ -1281,10 +1281,35 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             The matrix of second derivatives of the loglikelihood with
             respect to `params`, computed by complex-step differentiation.
             Shaped (k_params, k_params).
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The step of a parameter below 0.1 in absolute value is that of the
+           larger of the parameter and its scale in one observation (the
+           inverse of the root mean square of its scores), if that scale is
+           below 0.1. Before, it was always that of a parameter of 0.1, which
+           is far too large for parameters such as the variances of data in
+           small units, and gave a wrong Hessian.
         """
         params = np.array(params, ndmin=1)
+        # The second derivatives difference complex-step first derivatives
+        # over real steps, which must be small relative to the scale on which
+        # the loglikelihood changes with a parameter. That scale depends on the
+        # units of the data (the variance of data in small units can be far
+        # below 0.1, the usual floor of the steps), so the floor is lowered to
+        # the scale of each parameter in one observation, the inverse of the
+        # root mean square of its scores. 1 / max(rms, 10) is the smaller of
+        # 0.1 and that scale, and 0.1 if the scores are zero.
+        score_obs = self.score_obs(params, transformed=transformed)
+        rms = np.sqrt(np.mean(score_obs**2, axis=0))
+        floor = 1 / np.fmax(rms, 10)
+        epsilon = np.finfo(float).eps ** (1 / 3) * np.maximum(np.abs(params), floor)
 
-        return approx_hess_cs(params, self.loglike, args=(transformed,))
+        return approx_hess_cs(
+            params, self.loglike, epsilon=epsilon, args=(transformed,)
+        )
 
     def fit(
         self,
