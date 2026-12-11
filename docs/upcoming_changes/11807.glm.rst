@@ -1,0 +1,8 @@
+- ``GLMResults.get_hat_matrix_diag`` and ``get_influence``, and the hat
+  matrix, ``edf``, ``df_model`` and ``scale`` of ``GLMGam`` results, work for
+  links whose observed information has zero or negative weights. Zero weights,
+  for example of a Binomial model with log link, are used as zero, and if some
+  weights are negative, the expected information is used with a
+  ``SpecificationWarning``, which ``GLMGam.fit`` issues once. Before, the hat
+  matrix of such GLM results could not be computed, and the GLMGam results
+  were NaN. :issue:`8787`, :pr:`11807`
