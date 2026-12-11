@@ -111,6 +111,42 @@ def _bisection_search_conservative(
     return best_pt, best
 
 
+def _bisection_search_accepted(
+    func: Callable[[float], float], rejected: float, accepted: float, steps: int = 27
+) -> float:
+    """
+    Private function used as a fallback by proportion_confint
+
+    Used when brentq stops at a jump in the p-value, so that the endpoint is
+    the accepted point closest to the rejection boundary rather than one on
+    the rejected side of the jump
+
+    Parameters
+    ----------
+    func : callable
+        Callable function to use as the objective of the search
+    rejected : float
+        Point at which func is negative
+    accepted : float
+        Point at which func is non-negative
+    steps : int, optional
+        Number of steps to use in the bisection
+
+    Returns
+    -------
+    float
+        The accepted point closest to the boundary.  Always produces a
+        non-negative value of func
+    """
+    for _ in range(steps):
+        mp = (rejected + accepted) / 2
+        if func(mp) >= 0:
+            accepted = mp
+        else:
+            rejected = mp
+    return accepted
+
+
 def proportion_confint(
     count, nobs, alpha: float = 0.05, method="normal", alternative: str = "two-sided"
 ):
@@ -269,12 +305,9 @@ def proportion_confint(
                 upper_bnd = _bound_proportion_confint(func, _q, lower=False)
                 val, _z = optimize.brentq(func, _q, upper_bnd, full_output=True)
                 if func(val) > 0:
-                    power = 10
-                    new_ub = val + (upper_bnd - val) / 2**power
-                    while func(new_ub) > 0 and power >= 0:
-                        power -= 1
-                        new_ub = val - (upper_bnd - val) / 2**power
-                    val, _ = _bisection_search_conservative(func, _q, new_ub)
+                    val = _bisection_search_accepted(func, upper_bnd, val)
+                elif func(val) < 0:
+                    val = _bisection_search_accepted(func, val, _q)
                 ci_upp.flat[index] = val
             if reverse:
                 temp = ci_upp.flat[index]

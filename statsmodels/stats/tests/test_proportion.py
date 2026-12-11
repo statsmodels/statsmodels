@@ -1648,6 +1648,24 @@ def test_ci_symmetry_binom_test(nobs, count, array_like):
     assert_allclose(np.array(a), 1.0 - np.array(b[::-1]))
 
 
+def test_ci_binom_test_conservative_bounds():
+    # GH 11492: brentq can stop on the rejected side of a jump in the minlike
+    # p-value, which makes the endpoint anti-conservative.  Both endpoints must
+    # sit inside the acceptance region, and just outside them it must be left.
+    alpha = 0.05
+    for count, nobs in [(1, 1000), (2, 1000), (1, 500), (3, 500), (1, 2000)]:
+        ci_low, ci_upp = proportion_confint(
+            count, nobs, alpha=alpha, method="binom_test"
+        )
+        pval = stats.binomtest(count, nobs, p=ci_upp).pvalue
+        assert pval >= alpha
+        pval = stats.binomtest(count, nobs, p=ci_upp * (1 + 1e-6)).pvalue
+        assert pval < alpha
+        pval = stats.binomtest(count, nobs, p=ci_low).pvalue
+        assert pval >= alpha - 1e-9
+        pval = stats.binomtest(count, nobs, p=ci_low * (1 - 1e-6)).pvalue
+        assert pval < alpha
+
 def test_int_check():
     # integer values are required only if method="binom_test"
     with pytest.raises(ValueError):
