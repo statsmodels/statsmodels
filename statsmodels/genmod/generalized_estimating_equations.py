@@ -295,9 +295,20 @@ _gee_init_doc = """
 """
 
 _gee_nointercept = """
-    The nominal and ordinal GEE models should not have an intercept
-    (either implicit or explicit).  Use "0 + " in a formula to
-    suppress the intercept.
+    The ordinal GEE model should not have an intercept (either implicit
+    or explicit), since it has an intercept for each threshold.  Use
+    "0 + " in a formula to suppress the intercept.
+"""
+
+_gee_nominal_intercept = """
+    The covariates of the nominal GEE model should include a constant.
+    Each value of the response except the largest has its own coefficient
+    for every covariate, so the constant gives each value its own
+    intercept, the log-odds of the value against the largest value when
+    the other covariates are zero.  Without a constant, these log-odds
+    are fixed at zero, so that all values of the response are equally
+    likely when the covariates are zero.  A formula includes the
+    constant unless it is removed with "0 + ".
 """
 
 _gee_family_doc = """\
@@ -577,19 +588,21 @@ _gee_ordinal_example = """
 """
 
 _gee_nominal_example = """
-    Fit a nominal regression model using GEE:
+    Fit a nominal regression model using GEE, with a constant added to
+    the covariates:
 
     >>> import statsmodels.api as sm
     >>> import statsmodels.formula.api as smf
     >>> gor = sm.cov_struct.GlobalOddsRatio("nominal")
+    >>> exog = sm.add_constant(exog)
     >>> model = sm.NominalGEE(endog, exog, groups, cov_struct=gor)
     >>> result = model.fit()
     >>> print(result.summary())
 
-    Using formulas:
+    Using formulas, which include the constant:
 
     >>> import statsmodels.api as sm
-    >>> model = sm.NominalGEE.from_formula("y ~ 0 + x1 + x2", groups,
+    >>> model = sm.NominalGEE.from_formula("y ~ x1 + x2", groups,
                      data, cov_struct=gor)
     >>> result = model.fit()
     >>> print(result.summary())
@@ -597,7 +610,7 @@ _gee_nominal_example = """
     Using the formula API:
 
     >>> import statsmodels.formula.api as smf
-    >>> model = smf.nominal_gee("y ~ 0 + x1 + x2", groups, data,
+    >>> model = smf.nominal_gee("y ~ x1 + x2", groups, data,
                                 cov_struct=gor)
     >>> result = model.fit()
     >>> print(result.summary())
@@ -3379,7 +3392,7 @@ wrap.populate_wrapper(OrdinalGEEResultsWrapper, OrdinalGEEResults)
 
 
 _gee_nominal_notes = (
-    _gee_nointercept
+    _gee_nominal_intercept
     + """
     .. versionchanged:: 0.16.0
 
