@@ -371,6 +371,11 @@ def test_empty_raises():
         DistributedGEE([]).fit()
 
 
+# Whether the GEE fit of a partition with a singular information matrix
+# reaches its iteration limit depends on the rounding in the linear solves
+@pytest.mark.filterwarnings(
+    "ignore:Iteration limit:statsmodels.tools.sm_exceptions.IterationLimitWarning"
+)
 def test_collinear_raises():
     endog, exog, groups = make_data("gaussian")
     exog = np.column_stack([exog, exog[:, 1]])
