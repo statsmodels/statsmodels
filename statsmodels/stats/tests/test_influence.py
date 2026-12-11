@@ -20,6 +20,7 @@ from statsmodels.stats.outliers_influence import (
     GLMInfluence,
     MLEInfluence,
     OLSInfluence,
+    summary_table,
     variance_inflation_factor,
 )
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning
@@ -63,6 +64,52 @@ def test_influence_glm_bernoulli():
 
     c_bar = infl.cooks_distance[0] * 3 * (1 - infl.hat_matrix_diag)
     assert_allclose(c_bar, results_sas[:, 9], atol=6e-5)
+
+
+@pytest.mark.parametrize(
+    "container",
+    [list, tuple, pd.Series, np.asarray, lambda x: np.asarray(x)[:, None]],
+    ids=["list", "tuple", "Series", "ndarray", "column"],
+)
+@pytest.mark.parametrize("influence_class", [MLEInfluence, GLMInfluence])
+def test_mle_influence_hat_matrix_diag_array_like(container, influence_class):
+    # A leverage given as a list raised TypeError in 1 - hat_matrix_diag, a
+    # Series or a column failed in d_params
+    df = data_bin
+    res = GLM(
+        df["constrict"],
+        df[["const", "log_rate", "log_volumne"]],
+        family=families.Binomial(),
+    ).fit(tol=1e-12)
+    infl = influence_class(res)
+    hat = infl.hat_matrix_diag
+    infl_hat = influence_class(res, hat_matrix_diag=container(hat.tolist()))
+    assert isinstance(infl_hat.hat_matrix_diag, np.ndarray)
+    assert_allclose(infl_hat.hat_matrix_diag, hat, rtol=1e-15)
+    assert_allclose(infl_hat.resid_studentized, infl.resid_studentized, rtol=1e-12)
+    assert_allclose(infl_hat.d_params, infl.d_params, rtol=1e-12)
+    assert_allclose(infl_hat.cooks_distance[0], infl.cooks_distance[0], rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "container", [list, tuple, pd.Series, np.asarray], ids=lambda c: c.__name__
+)
+def test_mle_influence_resid_score_index_array_like(container):
+    # index given as a list raised TypeError in index[:, None]
+    endog = data_bin["constrict"].to_numpy()
+    exog = data_bin[["const", "log_rate", "log_volumne"]].to_numpy()
+    res = GLM(endog, exog, family=families.Binomial()).fit(tol=1e-12)
+    infl = MLEInfluence(res)
+    # score_obs and hessian of the logit model for the selected parameters
+    prob = res.fittedvalues
+    idx = [0, 2]
+    score_obs = (endog - prob)[:, None] * exog[:, idx]
+    hessian = -(exog[:, idx] * (prob * (1 - prob))[:, None]).T @ exog[:, idx]
+    joint = np.einsum("ij,jk,ik->i", score_obs, np.linalg.inv(-hessian), score_obs)
+    assert_allclose(infl.resid_score(index=container(idx)), joint, rtol=1e-8)
+    standardized = score_obs / np.sqrt(np.diag(-hessian))
+    resid = infl.resid_score(joint=False, index=container(idx))
+    assert_allclose(resid, standardized, rtol=1e-8, atol=1e-12)
 
 
 def test_glminfluence_direct_constructor():
@@ -667,6 +714,51 @@ class TestInfluencePoissonCompare(InfluenceCompareExact):
         cls.infl1 = res2.get_influence()
 
 
+def test_mle_influence_without_score_derivative():
+    # NegativeBinomial does not implement the derivative of the score with
+    # respect to endog, so there is no leverage and the measures are computed
+    # without it. This raised AttributeError.
+    from statsmodels.discrete.discrete_model import (
+        NegativeBinomial,
+        NegativeBinomialP,
+    )
+
+    rng = np.random.default_rng(40863)
+    n = 60
+    exog = np.column_stack([np.ones(n), rng.uniform(-1, 1, n)])
+    endog = rng.negative_binomial(2, 2 / (2 + np.exp(0.5 + 0.5 * exog[:, 1])))
+    res = NegativeBinomial(endog, exog).fit(method="newton", tol=1e-12, disp=0)
+    infl = res.get_influence()
+    with pytest.warns(UserWarning, match="hat matrix is not available"):
+        assert infl.hat_matrix_diag is None
+
+    # NegativeBinomialP with p=2 is the same model and has the leverage, its
+    # d_params includes the division by 1 - hii. The tolerance allows for
+    # the difference between the two estimates.
+    mod_p = NegativeBinomialP(endog, exog, p=2)
+    res_p = mod_p.fit(method="newton", tol=1e-12, disp=0)
+    assert_allclose(res.params, res_p.params, rtol=1e-8)
+    infl_p = res_p.get_influence()
+    hat = infl_p.hat_matrix_diag
+    # hat_matrix_diag warned when it was computed above. Later uses warn again
+    # only where its None result is not cached (it is from statsmodels 0.16)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "hat matrix is not available", UserWarning)
+        d_params = infl.d_params
+    assert_allclose(d_params, infl_p.d_params * (1 - hat)[:, None], rtol=1e-6)
+
+    cov_inv = np.linalg.inv(res.cov_params())
+    cooks = np.einsum("ij,jk,ik->i", d_params, cov_inv, d_params) / 3
+    assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-10)
+    with warnings.catch_warnings():
+        # the leverage warning and the default link warning of get_prediction
+        warnings.simplefilter("ignore", UserWarning)
+        frame = infl.summary_frame()
+    columns = ["dfb_const", "dfb_x1", "dfb_alpha", "cooks_d", "dffits_internal"]
+    assert list(frame.columns) == columns
+    assert_allclose(frame["cooks_d"], cooks, rtol=1e-10)
+
+
 def test_vif_instability():
     rs = np.random.RandomState(42)
     n = 500
@@ -693,6 +785,31 @@ def test_vif_instability():
     vif_true = variance_inflation_factor(clean_exog, 1, standardize=True)
     vif_false = variance_inflation_factor(clean_exog, 1, standardize=False)
     assert_allclose(vif_true, vif_false, rtol=1e-7)
+
+
+@pytest.mark.parametrize(
+    "alpha, level", [(0.05, "95%"), (0.1, "90%"), (0.01, "99%"), (0.025, "97.5%")]
+)
+def test_summary_table_confidence_level(alpha, level):
+    # The column labels of the intervals show the confidence level, they
+    # showed 95% for every alpha.
+    rng = np.random.default_rng(3344)
+    n = 20
+    exog = np.column_stack([np.ones(n), rng.standard_normal(n)])
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(n)
+    res = OLS(endog, exog).fit()
+    st, data, colnames = summary_table(res, alpha=alpha)
+    assert colnames[4:8] == [
+        f"Mean ci\n{level} low",
+        f"Mean ci\n{level} upp",
+        f"Predict ci\n{level} low",
+        f"Predict ci\n{level} upp",
+    ]
+    assert str(st).count(f"{level} low") == 2
+    # the intervals have this level
+    frame = res.get_prediction().summary_frame(alpha=alpha)
+    columns = ["mean_ci_lower", "mean_ci_upper", "obs_ci_lower", "obs_ci_upper"]
+    assert_allclose(data[:, 4:8], frame[columns], rtol=1e-10)
 
 
 def test_olsinfluence_closed_form_measures():
@@ -887,6 +1004,75 @@ def test_olsinfluence_looo_loop_matches_closed_form():
     )
     assert_allclose(infl_loop.dfbetas, infl_closed.dfbetas, rtol=1e-10)
     assert_allclose(infl_loop.cov_ratio, infl_closed.cov_ratio, rtol=1e-10)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "attribute", ["resid_studentized_external", "dfbetas", "cov_ratio"]
+)
+def test_olsinfluence_plot_influence_external_after_looo(attribute, close_figures):
+    # By default, plot_influence uses the externally studentized residuals
+    # once the leave-one-observation-out results are computed, by any of the
+    # measures that need them. It checked a wrong cache key and always used
+    # the internally studentized residuals.
+    rng = np.random.default_rng(27503)
+    n = 25
+    exog = np.column_stack([np.ones(n), rng.standard_normal((n, 2))])
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(n)
+    endog[4] += 4  # an outlier, where the two residuals differ most
+    res = OLS(endog, exog).fit()
+    # closed forms, e.g. Belsley, Kuh and Welsch (1980)
+    q, _ = np.linalg.qr(exog)
+    hat = (q**2).sum(1)
+    resid = res.resid
+    ssr = resid @ resid
+    resid_int = resid / np.sqrt(ssr / (n - 3) * (1 - hat))
+    sigma2_looo = (ssr - resid**2 / (1 - hat)) / (n - 3 - 1)
+    resid_ext = resid / np.sqrt(sigma2_looo * (1 - hat))
+
+    infl = OLSInfluence(res)
+    fig = infl.plot_influence()
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert_allclose(offsets[:, 1], resid_int, rtol=1e-10)
+
+    getattr(infl, attribute)
+    fig = infl.plot_influence()
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert_allclose(offsets[:, 0], hat, rtol=1e-10)
+    assert_allclose(offsets[:, 1], resid_ext, rtol=1e-10)
+    fig = infl.plot_influence(external=False)
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert_allclose(offsets[:, 1], resid_int, rtol=1e-10)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("influence_class", [MLEInfluence, GLMInfluence])
+def test_mle_influence_plot_influence_default_internal(
+    influence_class, close_figures
+):
+    # MLEInfluence and GLMInfluence have no externally studentized residuals.
+    # The default must not use them, also if leave-one-observation-out
+    # results are cached under the name that OLSInfluence uses.
+    endog = data_bin["constrict"].to_numpy()
+    exog = data_bin[["const", "log_rate", "log_volumne"]].to_numpy()
+    res = GLM(endog, exog, family=families.Binomial()).fit(tol=1e-12)
+    # internally studentized pearson residuals of the logit model
+    prob = res.fittedvalues
+    weights = prob * (1 - prob)
+    q, _ = np.linalg.qr(exog * np.sqrt(weights)[:, None])
+    hat = (q**2).sum(1)
+    resid_int = (endog - prob) / np.sqrt(weights * (1 - hat))
+
+    infl = influence_class(res)
+    assert_allclose(infl.resid_studentized, resid_int, rtol=1e-8)
+    infl._cache["_res_looo"] = {}
+    fig = infl.plot_influence()
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert_allclose(offsets[:, 0], hat, rtol=1e-8)
+    assert_allclose(offsets[:, 1], resid_int, rtol=1e-8)
+    assert fig.axes[0].get_ylabel() == "Studentized Residuals"
 
 
 @pytest.mark.parametrize("model_type", ["WLS", "WLS subclass"])

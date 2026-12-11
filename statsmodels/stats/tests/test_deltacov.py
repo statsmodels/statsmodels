@@ -8,6 +8,7 @@ License: BSD-3
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 import pytest
 from scipy import stats
 
@@ -91,6 +92,30 @@ class TestDeltacovOLS:
         # the following two use broadcasting
         assert_allclose(nl.predicted(), res.params[0], rtol=1e-12)
         assert_allclose(nl.se_vectorized(), res.bse[0], rtol=1e-12)
+
+    def test_wald_test_scalar(self):
+        # func with a scalar return has a scalar variance, wald_test raised
+        res = self.res
+        b1, b2 = res.params[1], res.params[2]
+
+        def fun(params):
+            return params[1] / params[2]
+
+        def fun_1d(params):
+            return np.array([params[1] / params[2]])
+
+        nl = NonlinearDeltaCov(fun, res.params, res.cov_params())
+        stat, pvalue = nl.wald_test(1.0)
+        assert np.ndim(stat) == 0
+        # the same as for a return with one element
+        nl_1d = NonlinearDeltaCov(fun_1d, res.params, res.cov_params())
+        stat_1d, pvalue_1d = nl_1d.wald_test(1.0)
+        assert_allclose(stat, stat_1d, rtol=1e-12)
+        assert_allclose(pvalue, pvalue_1d, rtol=1e-12)
+        # the squared z statistic with the delta method variance
+        grad = np.array([0, 1 / b2, -b1 / b2**2, 0])
+        var = grad @ res.cov_params() @ grad
+        assert_allclose(stat, (b1 / b2 - 1) ** 2 / var, rtol=1e-10)
 
     def test_wald_test(self):
         # fun = identity: predicted() = params, cov() = cov_params exactly,
@@ -253,9 +278,72 @@ def test_nonlinear_delta_cov_2d_function():
     expected = np.column_stack([np.exp(2 * linpred) * var_linpred, var_linpred])
     assert_allclose(nl.var(), expected, rtol=1e-12)
     assert_allclose(nl.se_vectorized(), np.sqrt(expected), rtol=1e-12)
-    # conf_int is only available for a 1-D return
-    with pytest.raises(RuntimeError, match="ci not 2 columns"):
+    # conf_int and summary are only available for a 1-D return
+    with pytest.raises(ValueError, match="conf_int requires that func returns"):
         nl.conf_int()
+    with pytest.raises(ValueError, match="summary requires that func returns"):
+        nl.summary()
+
+
+_DELTA_EXOG = np.array([[1.0, 0.5, 0.0], [1.0, -1.0, 2.0], [0.0, 1.0, 1.0]])
+
+
+@pytest.mark.parametrize(
+    "fun",
+    [lambda p: (_DELTA_EXOG @ p)[None, :], lambda p: (_DELTA_EXOG @ p)[:, None]],
+    ids=["row", "column"],
+)
+def test_nonlinear_delta_cov_2d_function_clear_error(fun):
+    # The numerical derivative of a 2-D return is 3-D, so that se_vectorized
+    # is 2-D. conf_int raised RuntimeError("something wrong: ci not 2
+    # columns") and summary an unrelated ValueError.
+    nl = NonlinearDeltaCov(fun, DELTA_PARAMS, DELTA_COV_PARAMS)
+    with pytest.raises(ValueError, match=r"func returns a scalar or a 1-D array"):
+        nl.conf_int()
+    with pytest.raises(ValueError, match=r"se has shape \((1, 3|3, 1)\)"):
+        nl.summary()
+
+    # With the Jacobian of the linear function, predicted is squeezed and se
+    # is 1-D, so that conf_int and summary work as for a 1-D return
+    exog, cov_params = _DELTA_EXOG, DELTA_COV_PARAMS
+    nl = NonlinearDeltaCov(fun, DELTA_PARAMS, cov_params, deriv=lambda p: exog)
+    nl_1d = NonlinearDeltaCov(lambda p: exog @ p, DELTA_PARAMS, cov_params)
+    se = np.sqrt(np.einsum("ij,jk,ik->i", exog, cov_params, exog))
+    assert_allclose(nl.se_vectorized(), se, rtol=1e-12)
+    assert_allclose(nl.conf_int(), nl_1d.conf_int(), rtol=1e-12)
+    assert_equal(str(nl.summary()), str(nl_1d.summary()))
+
+
+def test_nonlinear_delta_cov_one_element_2d_function():
+    # A 2-D return with one element works in conf_int and summary as a
+    # scalar return, also with the numerical derivative
+    nl = NonlinearDeltaCov(
+        lambda p: np.atleast_2d(p[0] / p[1]), DELTA_PARAMS, DELTA_COV_PARAMS
+    )
+    nl_scalar = NonlinearDeltaCov(lambda p: p[0] / p[1], DELTA_PARAMS, DELTA_COV_PARAMS)
+    q = stats.norm.isf(0.025)
+    expected = [[1.875 - q * DELTA_SE_R[0], 1.875 + q * DELTA_SE_R[0]]]
+    assert_allclose(nl.conf_int(), expected, rtol=1e-12)
+    assert_allclose(nl_scalar.conf_int(), expected, rtol=1e-12)
+    assert_equal(str(nl.summary()), str(nl_scalar.summary()))
+
+
+def test_nonlinear_delta_cov_series_params():
+    # func is called with params as given, a Series stays a Series also in
+    # the numerical derivatives, so that func can select by label
+    index = ["b1", "b2", "b3"]
+    params = pd.Series(DELTA_PARAMS, index=index)
+    types = []
+
+    def fun(p):
+        types.append(type(p))
+        b1, b2, b3 = p["b1"], p["b2"], p["b3"]
+        return np.array([b1 / b2, np.exp(b3), b1 * b2 * b3])
+
+    nl = NonlinearDeltaCov(fun, params, DELTA_COV_PARAMS)
+    assert_allclose(nl.predicted(), _delta_fun(DELTA_PARAMS), rtol=1e-14)
+    assert_allclose(nl.se_vectorized(), DELTA_SE_R, rtol=1e-12)
+    assert set(types) == {pd.Series}
 
 
 def test_deltacov_margeff():
