@@ -1980,6 +1980,31 @@ class TestGEE:
             list(res.params.index), ["I(y>0.0)", "I(y>1.0)", "I(y>2.0)", "x1", "x2"]
         )
 
+    @pytest.mark.parametrize(
+        "levels, names",
+        [
+            ([0.0, 1.0, 2.0], ["0.0", "1.0"]),
+            # distinct with one decimal, so unchanged
+            ([0.5, 1.25, 3.0], ["0.5", "1.2"]),
+            ([1.0, 1.04, 1.08], ["1.00", "1.04"]),
+            ([1.0, 1.001, 2.0], ["1.000", "1.001"]),
+        ],
+    )
+    @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+    def test_multicategory_level_names(self, model_class, levels, names):
+        # The values of the response in the parameter names have one decimal,
+        # or as many as are needed to tell them apart. With one decimal, 1.0
+        # and 1.04 gave the same name.
+        endog, exog, groups, _ = self._categorical_data(3)
+        endog = np.asarray(levels)[endog]
+        exog = pd.DataFrame(exog, columns=["a", "b"])
+        res = model_class(endog, exog, groups).fit()
+        if model_class is gee.OrdinalGEE:
+            expected = [f"I(y>{name})" for name in names] + ["a", "b"]
+        else:
+            expected = [f"{v}[{name}]" for name in names for v in ["a", "b"]]
+        assert_equal(list(res.params.index), expected)
+
     def test_ordinal_family_not_binomial(self):
         endog, exog, groups, _ = self._categorical_data(3)
         with pytest.raises(ValueError, match="must use a Binomial family"):

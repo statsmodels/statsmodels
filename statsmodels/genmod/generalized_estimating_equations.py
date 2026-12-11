@@ -2953,6 +2953,13 @@ class OrdinalGEE(GEE):
        ``fit`` returns None with a ``ConvergenceWarning`` when the
        parameters cannot be estimated, as ``NominalGEE.fit`` does. It
        raised an ``AttributeError``.
+
+    .. versionchanged:: 0.16.0
+
+       The values of the response in the names of the threshold
+       parameters have one decimal, or as many as are needed to tell them
+       apart. With one decimal, values such as 1.0 and 1.04 gave the same
+       name.
 """,
         }
     )
@@ -3106,7 +3113,7 @@ class OrdinalGEE(GEE):
         exog_out = np.concatenate((intercepts, exog_out), axis=1)
 
         # exog column names, including intercepts
-        xnames = [f"I(y>{v:.1f})" for v in endog_cuts]
+        xnames = [f"I(y>{v})" for v in _level_names(endog_cuts)]
         if type(self.exog_orig) is pd.DataFrame:
             xnames.extend(self.exog_orig.columns)
         else:
@@ -3348,6 +3355,18 @@ def _drop_formula_missing(missing_idx, *arrays):
     return tuple(None if x is None else np.asarray(x)[keep] for x in arrays)
 
 
+def _level_names(levels):
+    # The levels of the response in the parameter names of OrdinalGEE and
+    # NominalGEE, with one decimal, or with as many as are needed to tell
+    # them apart
+    digits = 1
+    names = [f"{v:.{digits}f}" for v in levels]
+    while len(set(names)) < len(names):
+        digits += 1
+        names = [f"{v:.{digits}f}" for v in levels]
+    return names
+
+
 class OrdinalGEEResultsWrapper(GEEResultsWrapper):
     pass
 
@@ -3382,6 +3401,12 @@ _gee_nominal_notes = (
 
        A 1d ``time`` is accepted, as documented. It raised an
        ``IndexError``.
+
+    .. versionchanged:: 0.16.0
+
+       The values of the response in the parameter names have one
+       decimal, or as many as are needed to tell them apart. With one
+       decimal, values such as 1.0 and 1.04 gave the same names.
 """
 )
 
@@ -3565,8 +3590,8 @@ class NominalGEE(GEE):
         else:
             xnames_in = [f"x{k:d}" for k in range(1, exog.shape[1] + 1)]
         xnames = []
-        for tr in endog_cuts:
-            xnames.extend([f"{v}[{tr:.1f}]" for v in xnames_in])
+        for tr in _level_names(endog_cuts):
+            xnames.extend([f"{v}[{tr}]" for v in xnames_in])
         exog_out = pd.DataFrame(exog_out, columns=xnames)
 
         # Preserve endog name if there is one
