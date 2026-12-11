@@ -19,7 +19,7 @@ from numpy.testing import (
 import pandas as pd
 from pandas.testing import assert_series_equal
 import pytest
-from scipy import stats
+from scipy import special, stats
 
 import statsmodels.api as sm
 from statsmodels.datasets import cpunish, longley
@@ -625,6 +625,12 @@ class TestGlmBinomial(CheckModelResultsMixin):
         for k in distr2.kwds:
             assert_allclose(distr.kwds[k], distr2.kwds[k], rtol=1e-13)
 
+        # check results method, the mean of the counts is n_trials * mu
+        distr3 = res1.get_distribution(n_trials=n)
+        for k in distr2.kwds:
+            assert_allclose(distr3.kwds[k], distr2.kwds[k], rtol=1e-13)
+        assert_allclose(distr3.mean(), mu_prob * n, rtol=1e-13)
+
 
 # FIXME: enable/xfail/skip or delete
 # TODO:
@@ -1146,6 +1152,16 @@ def test_score_test_ols():
     assert_allclose(co[0] * 97 / 100.0, co2[0], rtol=1e-13)
 
 
+def test_score_test_model_needs_k_constraints():
+    # Without exog_extra the number of constraints cannot be inferred
+    rng = np.random.default_rng(995)
+    x = add_constant(rng.uniform(size=(50, 2)))
+    y = x @ [1.0, 0.5, -0.5] + 0.5 * rng.standard_normal(50)
+    res = GLM(y, x).fit()
+    with pytest.raises(ValueError, match="k_constraints"):
+        res.model.score_test(res.params)
+
+
 def test_attribute_writable_resettable():
     # Regression test for mutables and class constructors.
     data = sm.datasets.longley.load()
@@ -1334,6 +1350,16 @@ def test_summary():
         model = sm.GLM(endog, exog, family=fa)
         rslt = model.fit(method=method)
         rslt.summary()
+
+
+def test_summary_title():
+    rng = np.random.default_rng(3293)
+    exog = add_constant(rng.standard_normal(40))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(40)
+    res = GLM(endog, exog).fit()
+    title = res.summary().tables[0].title
+    assert title == "Generalized Linear Model Regression Results"
+    assert res.summary(title="Gaussian GLM").tables[0].title == "Gaussian GLM"
 
 
 def check_score_hessian(results):
@@ -1767,6 +1793,24 @@ def test_glm_irls_method():
 
     # fit_gradient currently does not attach mle_settings
     assert_equal(res_g1.method, "bfgs")
+
+
+def test_gradient_fit_full_output_false():
+    # full_output=False of the optimizer is deprecated and does not change the
+    # estimate. The covariance is the inverse of the negative Hessian of the
+    # log-likelihood at the estimated scale, here of a non-canonical link.
+    rng = np.random.default_rng(1720)
+    exog = add_constant(rng.standard_normal((60, 2)))
+    endog = rng.gamma(2.0, np.exp(exog @ [0.5, 0.3, -0.2]) / 2.0)
+    mod = GLM(endog, exog, family=sm.families.Gamma(sm.families.links.Log()))
+    res_irls = mod.fit()
+    with pytest.warns(FutureWarning, match="full_output=False is deprecated"):
+        res = mod.fit(method="bfgs", full_output=False)
+    # BFGS stops at a gradient norm of 1e-5, far less precise than IRLS
+    assert_allclose(res.params, res_irls.params, rtol=1e-4)
+    hess = approx_hess(res.params, lambda p: mod.loglike(p, scale=res.scale))
+    # the numerical Hessian is accurate to about 1e-7 here
+    assert_allclose(res.cov_params(), np.linalg.inv(-hess), rtol=1e-4)
 
 
 class CheckWtdDuplicationMixin:
@@ -3239,6 +3283,33 @@ def test_ridge_matches_elastic_net_with_tiny_l1_wt(family):
     assert_allclose(res_ridge.params, res_enet.params, rtol=1e-5, atol=1e-4)
 
 
+def test_ridge_optimizer_failure_warns():
+    # With a regressor in the thousands, the first BFGS step from the default
+    # start overflows the Poisson mean and the optimizer stops with nan
+    rng = np.random.default_rng(2163)
+    n = 100
+    exog = add_constant(rng.uniform(0, 1000, n))
+    endog = rng.poisson(np.exp(0.5 + exog[:, 1] / 1000))
+    model = GLM(endog, exog, family=sm.families.Poisson())
+    alpha = 1e-3
+    with np.errstate(all="ignore"):
+        with pytest.warns(ConvergenceWarning, match="ridge optimization may have"):
+            model.fit_regularized(alpha=alpha, L1_wt=0)
+
+    # Newton's method for the minimum of -llf / n + alpha * |params|**2 / 2
+    start = model.fit().params
+    params = start.copy()
+    for _ in range(20):
+        mu = np.exp(exog @ params)
+        grad = exog.T @ (endog - mu) / n - alpha * params
+        hess = (exog.T * mu) @ exog / n + alpha * np.eye(2)
+        params = params + np.linalg.solve(hess, grad)
+    # from start_params near the minimum the fit converges
+    res = model.fit_regularized(alpha=alpha, L1_wt=0, start_params=start)
+    # BFGS stops at a gradient norm of 1e-5
+    assert_allclose(res.params, params, rtol=1e-5)
+
+
 class TestRegularized:
 
     def test_regularized(self):
@@ -3762,15 +3833,20 @@ def test_predict_invalid_which_raises():
         res.predict(which="not-a-real-option")
 
 
-def test_estimate_scale_invalid_scaletype_raises():
+@pytest.mark.parametrize(
+    "scaletype, match",
+    [("not-a-scale", "scaletype"), ([2.0], "not understood")],
+    ids=["str", "list"],
+)
+def test_estimate_scale_invalid_scaletype_raises(scaletype, match):
     # scaletype is a public, documented attribute that can be set directly
     # (not only through fit's validated `scale` argument), so
     # estimate_scale must independently validate it.
     data = longley.load()
     mod = GLM(data.endog, data.exog, family=sm.families.Gaussian())
     res = mod.fit()
-    mod.scaletype = "not-a-scale"
-    with pytest.raises(ValueError, match="scaletype"):
+    mod.scaletype = scaletype
+    with pytest.raises(ValueError, match=match):
         mod.estimate_scale(res.fittedvalues)
 
 
@@ -3797,6 +3873,53 @@ def test_glm_bic(iris):
     assert_almost_equal(model.bic, model.bic_llf, decimal=3)
 
 
+def test_pseudo_rsquared_kind(iris):
+    X = np.c_[np.ones(100), iris[50:, :4]]
+    y = np.array(iris)[50:, 4] - 1
+    res = GLM(y, X, family=sm.families.Binomial()).fit()
+    cox_snell = 1 - np.exp(2 * (res.llnull - res.llf) / 100)
+    mcfadden = 1 - res.llf / res.llnull
+    for kind in ["cs", "CS", "lr", "cox-snell"]:
+        assert_allclose(res.pseudo_rsquared(kind=kind), cox_snell, rtol=1e-12)
+    for kind in ["mcf", "McFadden"]:
+        assert_allclose(res.pseudo_rsquared(kind=kind), mcfadden, rtol=1e-12)
+    with pytest.raises(ValueError, match="only McFadden and Cox-Snell"):
+        res.pseudo_rsquared(kind="nagelkerke")
+
+
+@pytest.mark.parametrize("offset", [False, True], ids=["no offset", "offset"])
+def test_null_model_drops_penalization(offset):
+    # GLMGam adds the penalization to the init keywords of the model. The null
+    # model is the unpenalized GLM with a constant, offset and exposure.
+    from statsmodels.gam.api import BSplines, GLMGam
+
+    rng = np.random.default_rng(2515)
+    n = 200
+    x = rng.uniform(-2, 2, n)
+    off = rng.normal(scale=0.3, size=n) if offset else np.zeros(n)
+    endog = rng.poisson(np.exp(0.3 + np.sin(x) + off))
+    kwds = {"offset": off} if offset else {}
+    smoother = BSplines(x, df=6, degree=3)
+    res = GLMGam(
+        endog,
+        np.ones((n, 1)),
+        smoother=smoother,
+        alpha=1.0,
+        family=sm.families.Poisson(),
+        **kwds,
+    ).fit()
+    with warnings.catch_warnings():
+        # the GLM of the null model does not get the penalization keywords
+        warnings.simplefilter("error")
+        null_fitted = res.null
+    # the Poisson MLE of the constant solves sum(endog) = sum(exp(b + off))
+    null = np.exp(np.log(endog.sum() / np.exp(off).sum()) + off)
+    assert_allclose(null_fitted, null, rtol=1e-10)
+    deviance = 2 * np.sum(special.xlogy(endog, endog / null) - (endog - null))
+    assert_allclose(res.null_deviance, deviance, rtol=1e-10)
+    assert_allclose(res.llnull, stats.poisson.logpmf(endog, null).sum(), rtol=1e-10)
+
+
 def test_output_exposure_null():
     # GH 6953
 
@@ -3817,6 +3940,68 @@ def test_output_exposure_null():
     assert_allclose(model.llnull, null_model.llf)
     # Check that they are different
     assert np.abs(null_model_without_exposure.llf - model.llnull) > 1
+
+
+@pytest.mark.parametrize("kind", ["offset", "exposure", "scalar_exposure"])
+def test_get_distribution_offset_exposure(kind):
+    # The offset and exposure of the new observations were passed to
+    # Results.predict by position, as transform and exposure
+    rng = np.random.default_rng(3074)
+    nobs = 200
+    exog = add_constant(rng.normal(size=nobs))
+    pop = rng.uniform(1000, 5000, size=nobs)
+    endog = rng.poisson(pop * np.exp(-6 + 0.3 * exog[:, 1]))
+    exog_new = add_constant(np.array([-1.0, 0.0, 1.0]))
+    pop_new = np.array([2000.0, 3000.0, 4000.0])
+    if kind == "offset":
+        kwds, kwds_new = {"offset": np.log(pop)}, {"offset": np.log(pop_new)}
+    elif kind == "exposure":
+        kwds, kwds_new = {"exposure": pop}, {"exposure": pop_new}
+    else:
+        pop_new = 2500.0
+        kwds, kwds_new = {"exposure": pop}, {"exposure": pop_new}
+    res = GLM(endog, exog, family=sm.families.Poisson(), **kwds).fit()
+
+    distr = res.get_distribution(exog=exog_new, **kwds_new)
+    mean = pop_new * np.exp(exog_new @ res.params)
+    assert_allclose(distr.mean(), mean, rtol=1e-12)
+    assert_allclose(distr.mean(), res.predict(exog_new, **kwds_new), rtol=1e-12)
+
+
+@pytest.mark.parametrize("n_trials", [1, 4])
+def test_get_distribution_offset_binomial(n_trials):
+    # A link other than log: the offset is added to the linear predictor
+    rng = np.random.default_rng(3081)
+    nobs = 300
+    exog = add_constant(rng.normal(size=nobs))
+    offset = rng.uniform(-1, 1, size=nobs)
+    prob = special.expit(-0.5 + 0.8 * exog[:, 1] + offset)
+    endog = rng.binomial(1, prob)
+    exog_new = add_constant(np.array([-1.0, 0.0, 1.0]))
+    offset_new = np.array([-0.5, 0.25, 1.0])
+    res = GLM(endog, exog, family=sm.families.Binomial(), offset=offset).fit()
+
+    distr = res.get_distribution(exog=exog_new, offset=offset_new, n_trials=n_trials)
+    prob_new = special.expit(exog_new @ res.params + offset_new)
+    assert_allclose(distr.mean(), n_trials * prob_new, rtol=1e-12)
+    assert_allclose(distr.var(), n_trials * prob_new * (1 - prob_new), rtol=1e-12)
+
+
+def test_get_distribution_formula_exog():
+    # exog is the design matrix also for formula models: the formula is not
+    # applied to it, as before exposure and offset were passed by keyword
+    rng = np.random.default_rng(3080)
+    nobs = 100
+    data = pd.DataFrame({"z": rng.uniform(1, 10, size=nobs)})
+    pop = rng.uniform(1000, 5000, size=nobs)
+    data["y"] = rng.poisson(pop * np.exp(-6 + 0.3 * np.log(data["z"])))
+    mod = GLM.from_formula(
+        "y ~ np.log(z)", data, family=sm.families.Poisson(), exposure=pop
+    )
+    res = mod.fit()
+
+    distr = res.get_distribution(exog=res.model.exog[:3], exposure=pop[:3])
+    assert_allclose(distr.mean(), res.fittedvalues[:3], rtol=1e-12)
 
 
 def test_qaic():
@@ -3845,6 +4030,19 @@ def test_qaic():
     assert_allclose(qaic, 29.13266, rtol=1e-5, atol=1e-5)
     qaic1 = r.info_criteria(crit="qaic", scale=scale, dk_params=1)
     assert_allclose(qaic1, 31.13266, rtol=1e-5, atol=1e-5)
+
+
+def test_qaic_family_with_scale_warns():
+    rng = np.random.default_rng(2750)
+    exog = add_constant(rng.standard_normal((60, 2)))
+    endog = rng.gamma(2.0, np.exp(exog @ [0.5, 0.2, -0.2]) / 2.0)
+    res = GLM(endog, exog, family=sm.families.Gamma(sm.families.links.Log())).fit()
+    scale = 0.7
+    with pytest.warns(UserWarning, match="QAIC is only valid for Binomial"):
+        qaic = res.info_criteria("qaic", scale=scale)
+    # the log-likelihood with scale 1 is that of the exponential distribution
+    llf1 = stats.expon.logpdf(endog, scale=res.fittedvalues).sum()
+    assert_allclose(qaic, -2 * llf1 / scale + 2 * 3, rtol=1e-12)
 
 
 def test_tweedie_score():
@@ -3979,6 +4177,63 @@ def test_summary_after_remove_data():
     assert isinstance(res.summary(), Summary)
 
 
+def test_pickle_014_model_with_weights():
+    # Models pickled by statsmodels 0.14 lack the attributes that GLM.__init__
+    # sets since 0.15.0, and offset and exposure when they were not given
+    import pickle
+
+    rng = np.random.default_rng(448)
+    n = 80
+    exog = add_constant(rng.standard_normal((n, 2)))
+    endog = rng.poisson(np.exp(exog @ [0.5, 0.2, -0.3]))
+    freq_weights = rng.integers(1, 4, size=n).astype(float)
+    var_weights = rng.uniform(0.5, 2.0, size=n)
+    mod = GLM(
+        endog,
+        exog,
+        family=sm.families.Poisson(),
+        freq_weights=freq_weights,
+        var_weights=var_weights,
+    )
+    res = mod.fit(method="newton")
+    hessian = mod.hessian(res.params)
+    new_attributes = [
+        "_has_offset",
+        "_has_exposure",
+        "_offset_name",
+        "_exposure_name",
+        "_freq_weights_name",
+        "_var_weights_name",
+        "_optim_hessian",
+        "_tmp_like_exog",
+        "offset",
+        "exposure",
+    ]
+    for name in new_attributes:
+        del mod.__dict__[name]
+    mod2 = pickle.loads(pickle.dumps(mod))
+    assert mod2.offset is None
+    assert mod2.exposure is None
+    assert mod2.freq_weights_name is None
+    assert mod2.var_weights_name is None
+    # the weights are used as before, the Hessian works on the new buffer
+    assert_allclose(mod2.hessian(res.params), hessian, rtol=1e-13)
+    res2 = mod2.fit(method="newton")
+    assert_allclose(res2.params, res.params, rtol=1e-10)
+    assert_allclose(res2.bse, res.bse, rtol=1e-10)
+
+    # results pickled after remove_data, predict needs the new exog
+    res2.remove_data()
+    for name in new_attributes:
+        res2.model.__dict__.pop(name, None)
+    res3 = pickle.loads(pickle.dumps(res2))
+    assert res3.model.exog is None
+    exog_new = add_constant(rng.standard_normal((5, 2)))
+    assert_allclose(
+        res3.predict(exog_new), np.exp(exog_new @ res.params), rtol=1e-10
+    )
+
+
 def test_glm_get_margeff():
     # GLMResults.get_margeff is exported but had no direct test coverage
     # (only GEEResults.get_margeff, a different implementation, was
@@ -4012,6 +4267,65 @@ def test_glm_get_margeff():
         res_log.fittedvalues[:, None] * res_log.params[1:], axis=0
     )
     assert_allclose(me_log.margeff, manual, rtol=1e-10)
+
+
+@pytest.fixture(scope="module")
+def logit_margeff_data():
+    # a continuous, a binary and a count regressor
+    rng = np.random.default_rng(781)
+    n = 300
+    exog = np.column_stack(
+        [
+            np.ones(n),
+            rng.standard_normal(n),
+            (rng.standard_normal(n) > 0).astype(float),
+            rng.poisson(2.0, size=n).astype(float),
+        ]
+    )
+    prob = 1 / (1 + np.exp(-(exog @ [0.1, 0.5, -0.4, 0.2])))
+    endog = (rng.uniform(size=n) < prob).astype(float)
+    res_glm = GLM(endog, exog, family=sm.families.Binomial()).fit()
+    res_logit = discrete.Logit(endog, exog).fit(disp=0)
+    return res_glm, res_logit
+
+
+@pytest.mark.parametrize("at", ["overall", "mean"])
+@pytest.mark.parametrize(
+    "method, dummy, count",
+    [
+        ("dydx", False, False),
+        ("eyex", False, False),
+        ("dyex", False, False),
+        ("eydx", False, False),
+        ("dydx", True, False),
+        ("dydx", False, True),
+        ("eydx", True, True),
+    ],
+)
+def test_glm_get_margeff_matches_logit(logit_margeff_data, at, method, dummy, count):
+    # GLM with the logit link and Logit compute marginal effects separately
+    res_glm, res_logit = logit_margeff_data
+    me_glm = res_glm.get_margeff(at=at, method=method, dummy=dummy, count=count)
+    me_logit = res_logit.get_margeff(at=at, method=method, dummy=dummy, count=count)
+    assert_allclose(me_glm.margeff, me_logit.margeff, rtol=1e-10)
+    # the covariance of the IRLS and the Newton fit agree to about 1e-9
+    assert_allclose(me_glm.margeff_se, me_logit.margeff_se, rtol=1e-6)
+
+
+def test_glm_get_margeff_weights_warns():
+    rng = np.random.default_rng(3170)
+    n = 100
+    exog = add_constant(rng.standard_normal((n, 2)))
+    endog = rng.poisson(np.exp(exog @ [0.5, 0.2, -0.3]))
+    freq_weights = rng.integers(1, 4, size=n).astype(float)
+    res = GLM(
+        endog, exog, family=sm.families.Poisson(), freq_weights=freq_weights
+    ).fit()
+    with pytest.warns(UserWarning, match="weights are not taken into account"):
+        me = res.get_margeff()
+    # dy/dx of the log link is mu * params, averaged without the weights
+    expected = np.mean(res.fittedvalues[:, None] * res.params[1:], axis=0)
+    assert_allclose(me.margeff, expected, rtol=1e-10)
 
 
 def test_loglike_mu_matches_loglike():
@@ -4073,16 +4387,14 @@ def test_information_is_expected_hessian(family, draw, canonical):
         assert not np.allclose(info, observed, rtol=1e-3)
 
 
-def test_information_gamma_log_r():
-    # Reference values from R 4.6.1 (run on Windows):
+def _gamma_log_r_model():
+    # Data of the reference values from R in the tests below:
     # set.seed(10498); n <- 20
     # x1 <- round(rnorm(n), 4); x2 <- round(rnorm(n), 4)
     # mu <- exp(0.3 + 0.4 * x1 - 0.3 * x2)
     # y <- round(rgamma(n, shape = 2, scale = mu / 2), 4)
     # res <- glm(y ~ x1 + x2, family = Gamma(link = "log"),
     #            control = glm.control(epsilon = 1e-14, maxit = 100))
-    # s <- summary(res)
-    # info <- solve(s$cov.unscaled) / s$dispersion  # same as solve(vcov(res))
     x1 = [-0.5187, -1.0707, 0.3635, -1.297, 0.6649, 0.1877, -0.4882, 0.8527,
           0.0199, 0.479, 0.4426, -0.5357, -0.0187, 0.2637, 0.2202, -0.6578,
           1.0042, 0.7598, -0.6794, 0.2459]
@@ -4092,6 +4404,15 @@ def test_information_gamma_log_r():
     y = [1.2104, 0.1631, 4.1575, 0.946, 1.4853, 4.1807, 2.4526, 2.238, 1.6227,
          2.4873, 0.5084, 1.3624, 1.3715, 1.3068, 0.4653, 0.9678, 2.208, 1.2399,
          0.6384, 0.4924]
+    exog = sm.add_constant(np.column_stack([x1, x2]))
+    return GLM(y, exog, family=sm.families.Gamma(sm.families.links.Log()))
+
+
+def test_information_gamma_log_r():
+    # Reference values from R 4.6.1 (run on Windows) for the fit of
+    # _gamma_log_r_model:
+    # s <- summary(res)
+    # info <- solve(s$cov.unscaled) / s$dispersion  # same as solve(vcov(res))
     params_r = [0.432770407171019, 0.525183155183804, -0.201513605217730]
     scale_r = 0.449283634493362
     info_r = np.array([
@@ -4099,8 +4420,7 @@ def test_information_gamma_log_r():
         [0.52950960537049, 17.90427251834129, 1.10445930344105],
         [8.95781571153458, 1.10445930344105, 44.13389947390336],
     ])
-    exog = sm.add_constant(np.column_stack([x1, x2]))
-    mod = GLM(y, exog, family=sm.families.Gamma(sm.families.links.Log()))
+    mod = _gamma_log_r_model()
     res = mod.fit()
     assert_allclose(res.params, params_r, rtol=1e-6)
     assert_allclose(res.scale, scale_r, rtol=1e-6)
@@ -4110,6 +4430,120 @@ def test_information_gamma_log_r():
     assert_allclose(np.linalg.inv(info_r), res.cov_params(), rtol=1e-6)
     # the observed information differs for the non-canonical log link
     assert not np.allclose(-mod.hessian(res.params), info_r, rtol=1e-2)
+
+
+@pytest.mark.parametrize("cov_type", ["eim", "EIM"])
+def test_irls_cov_type_eim_gamma_log_r(cov_type):
+    # IRLS uses the expected information, so that cov_type="eim" is the
+    # nonrobust covariance. Reference values from R 4.6.2: vcov(res)
+    cov_r = np.array([
+        [0.023423628032578008, -0.000400082973825552, -0.004744259409313881],
+        [-0.000400082973825552, 0.055945778429044038, -0.001318849379257199],
+        [-0.004744259409313881, -0.001318849379257199, 0.023654261902699134],
+    ])
+    mod = _gamma_log_r_model()
+    res = mod.fit(cov_type=cov_type)
+    assert res.cov_type == "nonrobust"
+    assert_allclose(res.cov_params(), cov_r, rtol=1e-6)
+    # the expected information of Newton's method at its estimate
+    res_newton = mod.fit(method="newton", cov_type=cov_type)
+    assert_allclose(res_newton.cov_params(), cov_r, rtol=1e-6)
+
+
+def test_get_influence_gamma_log_r():
+    # Reference values from R 4.6.2 for the fit of _gamma_log_r_model:
+    # hatvalues(res), cooks.distance(res), rstandard(res, type = "pearson")
+    # R uses the weights of IRLS, which are those of the expected information.
+    hat_r = [
+        0.0995523494005105, 0.2566860076037136, 0.0868402268092319,
+        0.3040505752295005, 0.1033148520862098, 0.0674427838088753,
+        0.0850123002414120, 0.1379194435056563, 0.0511429300761902,
+        0.2831474991067964, 0.1230730729177307, 0.1131029504532555,
+        0.0575923547645254, 0.1926103909027767, 0.0920299453966670,
+        0.2783501752979175, 0.1770075936654159, 0.1630287069123608,
+        0.2659680401440309, 0.0621278016772232,
+    ]
+    cooks_r = [
+        1.45057413801206e-04, 2.00533630325590e-01, 8.49285123861962e-02,
+        8.11656624320063e-04, 7.28616557187034e-03, 9.94344956195999e-02,
+        7.76646045879146e-02, 9.57778305770515e-05, 5.81895929508797e-04,
+        3.74200472350309e-01, 5.28423777384969e-02, 1.66944910793064e-02,
+        8.51664543671949e-04, 4.27467183547545e-02, 3.69527643226178e-02,
+        5.24108649932411e-02, 5.03133440704951e-03, 4.81483755099649e-02,
+        6.62926820921065e-03, 2.47686571999471e-02,
+    ]
+    rstandard_r = [
+        -0.0627384912223820, -1.3198947210491827, 1.6368176412150668,
+        0.0746556569542366, -0.4355607675482642, 2.0309496853497935,
+        1.5835761027980666, -0.0423793510588897, 0.1799661736147165,
+        1.6858593167128337, -1.0628010718699032, 0.6266814757963691,
+        -0.2044710811627848, -0.7331852828723127, -1.0458159811353445,
+        -0.6384675022095857, -0.2649135571077289, -0.8611418311005185,
+        -0.2342805207586755, -1.0591090918948805,
+    ]
+    mod = _gamma_log_r_model()
+    res = mod.fit()
+    assert_allclose(res.get_hat_matrix_diag(observed=False), hat_r, rtol=1e-6)
+    infl = res.get_influence(observed=False)
+    assert_allclose(infl.hat_matrix_diag, hat_r, rtol=1e-6)
+    assert_allclose(infl.resid_studentized, rstandard_r, rtol=1e-6)
+    assert_allclose(infl.cooks_distance[0], cooks_r, rtol=1e-5)
+
+    # The weights of the observed information of the log link of Gamma are
+    # endog / mu, those of the expected information are 1
+    exog, endog, mu = mod.exog, mod.endog, res.fittedvalues
+    weights = endog / mu
+    xtwx_inv = np.linalg.inv((exog.T * weights) @ exog)
+    hat = weights * np.einsum("ij,jk,ik->i", exog, xtwx_inv, exog)
+    assert_allclose(res.get_hat_matrix_diag(), hat, rtol=1e-10)
+    infl = res.get_influence()
+    assert_allclose(infl.hat_matrix_diag, hat, rtol=1e-10)
+    resid_std = (endog - mu) / mu / np.sqrt(res.scale * (1 - hat))
+    assert_allclose(infl.resid_studentized, resid_std, rtol=1e-10)
+    cooks = resid_std**2 / 3 * hat / (1 - hat)
+    assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-10)
+
+
+@pytest.mark.parametrize("family", ["poisson", "gamma"])
+def test_generalized_leverage_glm(family):
+    # The generalized leverage of MLEInfluence is the derivative of the
+    # fitted value with respect to the endog of the same observation
+    from statsmodels.stats.outliers_influence import MLEInfluence
+
+    rng = np.random.default_rng(894)
+    n = 40
+    exog = add_constant(rng.standard_normal((n, 2)))
+    mu = np.exp(exog @ [0.5, 0.3, -0.2])
+    if family == "poisson":
+        fam = sm.families.Poisson()
+        endog = rng.poisson(mu).astype(float)
+    else:
+        fam = sm.families.Gamma(sm.families.links.Log())
+        endog = rng.gamma(2.0, mu / 2.0)
+    res = GLM(endog, exog, family=fam).fit(tol=1e-14)
+    leverage = MLEInfluence(res).hat_matrix_diag
+    if family == "poisson":
+        # canonical link, the hat matrix of the IRLS weights mu
+        w = res.fittedvalues
+        expected = w * np.einsum(
+            "ij,jk,ik->i", exog, np.linalg.inv((exog.T * w) @ exog), exog
+        )
+        assert_allclose(leverage, expected, rtol=1e-10)
+    else:
+        # the scale is estimated, central differences of refits
+        idx = [0, 7, 19, 33]
+        expected = []
+        for i in idx:
+            eps = 1e-4 * endog[i]
+            fitted = []
+            for sign in [1, -1]:
+                endog2 = endog.copy()
+                endog2[i] += sign * eps
+                res2 = GLM(endog2, exog, family=fam).fit(tol=1e-14)
+                fitted.append(res2.fittedvalues[i])
+            expected.append((fitted[0] - fitted[1]) / (2 * eps))
+        # the central differences are accurate to about 1e-9
+        assert_allclose(leverage[idx], expected, rtol=1e-6)
 
 
 def test_derivative_predict_matches_numerical_derivative():
@@ -4160,6 +4594,28 @@ def test_glm_predict_nonpositive_exposure_raises():
     # positive exposure keeps working
     pred = res.predict(x, exposure=np.full(60, 2.0))
     assert np.all(np.isfinite(pred))
+
+
+def test_glm_predict_exposure_needs_log_link():
+    rng = np.random.default_rng(1303)
+    x = add_constant(rng.standard_normal(40))
+    y = x @ [1.0, 0.5] + rng.standard_normal(40)
+    res = GLM(y, x).fit()
+    with pytest.raises(ValueError, match="exposure can only be used with the log"):
+        res.predict(x, exposure=np.full(40, 2.0))
+    # an offset is added to the linear predictor of the identity link
+    offset = rng.uniform(size=40)
+    pred = res.predict(x, offset=offset)
+    assert_allclose(pred, x @ res.params + offset, rtol=1e-13)
+
+
+@pytest.mark.parametrize("kind", ["offset", "exposure"])
+def test_glm_offset_exposure_length(kind):
+    rng = np.random.default_rng(494)
+    x = add_constant(rng.standard_normal(30))
+    y = rng.poisson(2.0, size=30)
+    with pytest.raises(ValueError, match=f"{kind} is not the same length as endog"):
+        GLM(y, x, family=sm.families.Poisson(), **{kind: np.ones(29)})
 
 
 def _offset_model_case(name, rng):
@@ -4434,6 +4890,56 @@ def test_irls_start_params_finite_but_large():
     assert not res.converged
     assert np.all(np.isfinite(res.params))
     assert np.all(np.isfinite(res.mu))
+
+
+def test_irls_nan_endog_raises():
+    rng = np.random.default_rng(1785)
+    exog = add_constant(rng.standard_normal(30))
+    endog = rng.poisson(np.exp(0.5 + 0.3 * exog[:, 1])).astype(float)
+    endog[4] = np.nan
+    with pytest.raises(ValueError, match="first guess on the deviance"):
+        GLM(endog, exog, family=sm.families.Poisson()).fit()
+    # missing="drop" fits the model of the other observations
+    res = GLM(endog, exog, family=sm.families.Poisson(), missing="drop").fit()
+    keep = np.isfinite(endog)
+    res_keep = GLM(endog[keep], exog[keep], family=sm.families.Poisson()).fit()
+    assert_allclose(res.params, res_keep.params, rtol=1e-13)
+
+
+def _inverse_gaussian_r_data():
+    # library(statmod); set.seed(1833); n <- 20; x <- round(rnorm(n), 4)
+    # mu <- exp(0.5 + x); y <- round(rinvgauss(n, mean = mu, shape = 2), 4)
+    x = [-1.3682, -0.1322, -1.2925, -1.4571, 1.2084, 0.9209, 0.351, 0.6642,
+         1.3595, 1.26, -0.5548, -0.4885, -0.301, -0.8683, 0.9586, 2.7662,
+         1.1181, 0.7781, -0.1276, 0.4628]
+    y = [0.4782, 1.5015, 0.357, 0.2146, 4.1921, 0.4333, 0.7945, 1.2208, 26.78,
+         1.6516, 0.1668, 0.9034, 0.7617, 0.579, 1.2455, 1.6532, 1.2216,
+         18.2679, 0.6628, 1.621]
+    return np.array(y), add_constant(np.array(x))
+
+
+def test_irls_start_mean_not_finite_inverse_gaussian():
+    # The first IRLS step of the default inverse squared link from the
+    # starting values of the mean gives a negative linear predictor, so that
+    # the mean is nan. R fails in the same way and asks for starting values.
+    endog, exog = _inverse_gaussian_r_data()
+    mod = GLM(endog, exog, family=sm.families.InverseGaussian())
+    with np.errstate(invalid="ignore"):
+        with pytest.raises(ValueError, match="starting values of the mean"):
+            mod.fit()
+    # Reference values from R 4.6.2:
+    # glm(y ~ x, family = inverse.gaussian, start = c(1 / mean(y)^2, 0),
+    #     control = glm.control(epsilon = 1e-14, maxit = 200))
+    res = mod.fit(start_params=[1 / endog.mean() ** 2, 0.0], tol=1e-12)
+    assert res.converged
+    assert_allclose(
+        res.params, [0.193162507693514757, -0.068758782544587629], rtol=1e-6
+    )
+    assert_allclose(
+        res.bse, [0.186530489314583020, 0.068839741066944959], rtol=1e-6
+    )
+    assert_allclose(res.deviance, 21.946912884139451, rtol=1e-8)
+    assert_allclose(res.scale, 1.8652313449468576, rtol=1e-8)
 
 
 def _halve_irls(devs, dev_prev):

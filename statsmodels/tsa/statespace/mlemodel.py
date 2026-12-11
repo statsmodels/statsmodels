@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
+from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
@@ -29,7 +30,12 @@ from statsmodels.tools.numdiff import (
     approx_hess_cs,
 )
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ModelWarning, PrecisionWarning, ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    HessianInversionWarning,
+    ModelWarning,
+    PrecisionWarning,
+    ValueWarning,
+)
 from statsmodels.tools.tools import Bunch, pinv_extended
 from statsmodels.tools.validation import array_like, is_int_like, string_like
 import statsmodels.tsa.base.prediction as pred
@@ -40,8 +46,16 @@ from .initialization import Initialization, _StationaryInitializationError
 from .kalman_filter import INVERT_UNIVARIATE, MEMORY_CONSERVE, SOLVE_LU
 from .kalman_smoother import SmootherResults
 from .news import NewsResults
+from .representation import _check_explosive_stationary
 from .simulation_smoother import SimulationSmoother
-from .tools import _safe_cond, concat, get_impact_dates, prepare_exog
+from .tools import (
+    _COV_NOT_PSD_MESSAGE,
+    _cov_params_not_psd,
+    _safe_cond,
+    concat,
+    get_impact_dates,
+    prepare_exog,
+)
 
 
 def _handle_args(names, defaults, *args, **kwargs):
@@ -77,6 +91,31 @@ def _handle_args(names, defaults, *args, **kwargs):
     return tuple(output_args) + (kwargs,)
 
 
+def _relative_epsilon(params, s, floor=None):
+    """
+    Steps of complex-step derivatives, relative to the parameters
+
+    Parameters
+    ----------
+    params : ndarray
+        Parameters at which the derivatives are evaluated.
+    s : float
+        Exponent of the steps, which are ``EPS**(1/s) * max(|params|, floor)``.
+    floor : ndarray, optional
+        Smallest scale of each step. The default, 0.1 for a parameter that is
+        zero and 0 for the others, makes the steps relative to the parameters.
+
+    Returns
+    -------
+    ndarray
+        The step of each parameter.
+    """
+    abs_params = np.abs(params)
+    if floor is None:
+        floor = np.where(abs_params > 0, 0.0, 0.1)
+    return np.finfo(float).eps ** (1.0 / s) * np.maximum(abs_params, floor)
+
+
 def _check_index(desired_index, dta, title="data"):
     given_index = None
     if isinstance(dta, (pd.Series, pd.DataFrame)):
@@ -107,8 +146,16 @@ def _pinv_rank(matrix):
     # for it): its pseudo-inverse is empty and its rank 0.
     if matrix.size == 0:
         return np.zeros_like(matrix), 0
-    pinv, singular_values = pinv_extended(matrix)
-    return pinv, np.linalg.matrix_rank(np.diag(singular_values))
+    # Both are computed for the matrix scaled to a unit diagonal, so that they
+    # do not depend on the units of the parameters. Small singular values are
+    # cut off relative to the largest, which a parameter in large units would
+    # dominate. A parameter without information (a zero on the diagonal) is
+    # not scaled.
+    scale = np.sqrt(np.abs(np.diag(matrix)))
+    scale = np.where(scale > 0, scale, 1.0)
+    scale = np.outer(scale, scale)
+    pinv, singular_values = pinv_extended(matrix / scale)
+    return pinv / scale, np.linalg.matrix_rank(np.diag(singular_values))
 
 
 class MLEModel(tsbase.TimeSeriesModel):
@@ -1118,7 +1165,25 @@ class MLEModel(tsbase.TimeSeriesModel):
 
         The loglikelihood is -inf if the states are initialized as stationary
         and the transition matrix has a unit root, so that the stationary
-        covariance of the initial state does not exist.
+        covariance of the initial state does not exist. It is -inf as well if
+        the transition matrix is explosive and the initial state covariance,
+        the solution of the discrete Lyapunov equation, is not a covariance
+        matrix (it has a negative eigenvalue), so that a fit does not end at
+        such parameters. The loglikelihood of the filter output (``llf`` of
+        ``filter`` and ``smooth``) and ``loglikeobs`` are computed from the
+        solution in that case: they are finite if every forecast error
+        variance is positive, and NaN in the periods in which one is not (see
+        the Notes of ``Representation.initialize_stationary``). With
+        ``complex_step=True``, -inf is returned as a real number, so that its
+        complex-step derivatives are zero.
+
+        .. versionchanged:: 0.16.0
+
+           The loglikelihood is -inf for an explosive transition matrix with
+           the stationary initialization whose Lyapunov solution is not a
+           covariance matrix. It was computed from the solution without the
+           observations with a forecast error variance that is not positive,
+           which could give exactly 0, and fits could end at such parameters.
 
         References
         ----------
@@ -1145,6 +1210,13 @@ class MLEModel(tsbase.TimeSeriesModel):
 
         try:
             loglike = self.ssm.loglike(complex_step=complex_step, **kwargs)
+            # The stationary covariance of the initial state does not exist
+            # for an explosive transition matrix either, which an optimizer
+            # can reach in models that use the stationary initialization
+            # without enforcing stationarity. The filter computes a
+            # loglikelihood from the Lyapunov solution, but it must not be
+            # maximized there.
+            self.ssm._check_explosive_stationary_initialization()
         except _StationaryInitializationError:
             # The transition matrix has a unit root, which can happen at the
             # boundary of the stationary region, for example in the line
@@ -1275,7 +1347,7 @@ class MLEModel(tsbase.TimeSeriesModel):
             (self.k_endog, self.k_endog, self.nobs, n)
         )
         if approx_complex_step:
-            epsilon = _get_epsilon(params, 2, None, n)
+            epsilon = _relative_epsilon(params, 2)
             increments = np.identity(n) * 1j * epsilon
 
             for i, ih in enumerate(increments):
@@ -1548,7 +1620,7 @@ class MLEModel(tsbase.TimeSeriesModel):
     def _score_complex_step(self, params, **kwargs):
         # the default epsilon can be too small
         # inversion_method = INVERT_UNIVARIATE | SOLVE_LU
-        epsilon = _get_epsilon(params, 2.0, None, len(params))
+        epsilon = _relative_epsilon(params, 2)
         kwargs["transformed"] = True
         kwargs["complex_step"] = True
         return approx_fprime_cs(params, self.loglike, epsilon=epsilon, kwargs=kwargs)
@@ -1717,6 +1789,11 @@ class MLEModel(tsbase.TimeSeriesModel):
            With the "harvey" method and finite differences,
            ``approx_centered=True`` was ignored and forward differences were
            used.
+
+           Complex-step derivatives take steps relative to parameters below
+           0.1 in absolute value. Before, they took the steps of a parameter
+           of 0.1, which are far too large for parameters such as the
+           variances of data in small units, and gave wrong scores.
         """
         (
             transformed,
@@ -1856,6 +1933,11 @@ class MLEModel(tsbase.TimeSeriesModel):
            column for each free parameter only. It also had columns for the
            fixed parameters, and with ``transformed=False`` it was evaluated
            with the fixed values transformed as if they were unconstrained.
+
+           Complex-step derivatives take steps relative to parameters below
+           0.1 in absolute value. Before, they took the steps of a parameter
+           of 0.1, which are far too large for parameters such as the
+           variances of data in small units, and gave wrong scores.
         """
         method = string_like(method, "method", options=("approx", "harvey"))
 
@@ -1919,7 +2001,7 @@ class MLEModel(tsbase.TimeSeriesModel):
             )
         elif method == "approx" and approx_complex_step:
             # the default epsilon can be too small
-            epsilon = _get_epsilon(params, 2.0, None, len(params))
+            epsilon = _relative_epsilon(params, 2)
             kwargs["complex_step"] = True
             score = approx_fprime_cs(
                 params, self.loglikeobs, epsilon=epsilon, kwargs=kwargs
@@ -1997,6 +2079,14 @@ class MLEModel(tsbase.TimeSeriesModel):
            added. Before, it raised with ``approx_complex_step=True``, and most
            other settings gave derivatives with respect to the constrained
            parameters, or at the wrong parameters.
+
+           With ``method="approx"`` and complex-step differentiation, the step
+           of a parameter below 0.1 in absolute value is that of the larger of
+           the parameter and its scale in one observation (the inverse of the
+           root mean square of its scores), if that scale is below 0.1.
+           Before, it was always that of a parameter of 0.1, which is far too
+           large for parameters such as the variances of data in small units,
+           and gave a wrong Hessian.
         """
         transformed, method, approx_complex_step, approx_centered, kwargs = (
             _handle_args(
@@ -2146,13 +2236,35 @@ class MLEModel(tsbase.TimeSeriesModel):
         on the `loglike` function
         """
         params = np.array(params, ndmin=1)
-        # the default epsilon can be too small
-        epsilon = _get_epsilon(params, 3.0, None, len(params))
         kwargs["transformed"] = True
         kwargs["complex_step"] = True
+        nobs = self.nobs - self.ssm.loglikelihood_burn
+        # The second derivatives difference complex-step first derivatives
+        # over real steps, which must be small relative to the scale on which
+        # the loglikelihood changes with a parameter. That scale depends on the
+        # units of the data (the variance of data in small units can be far
+        # below 0.1, the usual floor of the steps), so the floor is lowered to
+        # the scale of each parameter in one observation, the inverse of the
+        # root mean square of its scores. The loglikelihood of each
+        # observation is needed even if memory conservation does not store it.
+        memory_no_likelihood = self.ssm.memory_no_likelihood
+        self.ssm.memory_no_likelihood = False
+        try:
+            score_obs = approx_fprime_cs(
+                params,
+                self.loglikeobs,
+                epsilon=_relative_epsilon(params, 2),
+                kwargs=kwargs,
+            )
+        finally:
+            self.ssm.memory_no_likelihood = memory_no_likelihood
+        # A parameter that does not change the loglikelihood keeps the floor
+        with np.errstate(divide="ignore"):
+            scale = np.sqrt(nobs / np.sum(score_obs**2, axis=0))
+        epsilon = _relative_epsilon(params, 3, floor=np.fmin(0.1, scale))
         hessian = approx_hess_cs(params, self.loglike, epsilon=epsilon, kwargs=kwargs)
 
-        return hessian / (self.nobs - self.ssm.loglikelihood_burn)
+        return hessian / nobs
 
     @property
     def start_params(self):
@@ -2534,7 +2646,11 @@ class MLEModel(tsbase.TimeSeriesModel):
             but the model has been initialized, then that initialization is
             used. This must be specified if `anchor` is anything other than
             "start" or 0 (or else you can use the `simulate` method on a
-            results object rather than on the model object).
+            results object rather than on the model object). If it is
+            specified and `pretransformed_initial_state` is True, the initial
+            state covariance of the initialization is not used, and the
+            simulation runs also where the stationary initialization does not
+            exist, for example at a unit root.
         anchor : int, str, or datetime, optional
             First period for simulation. The simulation will be conditional on
             all existing datapoints prior to the `anchor`.  Type depends on the
@@ -2583,8 +2699,14 @@ class MLEModel(tsbase.TimeSeriesModel):
             If `initial_state` is provided, this flag indicates whether it
             should be directly used as the initial_state. If False, then it is
             assumed to contain draws from the standard Normal distribution that
-            must be transformed using the `initial_state_cov` covariance
-            matrix. Default is True.
+            are transformed with the mean and covariance matrix of the
+            initialization of the model (`initial_state` and
+            `initial_state_cov` of the state space representation), also when
+            `anchor` is after the start of the sample: the mean plus the
+            product of the lower triangular Cholesky factor of the covariance
+            matrix and the draws. (`MLEResults.simulate` uses the predicted
+            state mean and covariance matrix at `anchor` instead.) Default is
+            True.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             If `rng` is None, a new ``Generator`` is created using fresh
             entropy from the operating system. If `rng` is an int or
@@ -3000,6 +3122,22 @@ class MLEResults(tsbase.TimeSeriesModelResults):
     MLEModel
     statsmodels.tsa.statespace.kalman_filter.FilterResults
     statsmodels.tsa.statespace.representation.FrozenRepresentation
+
+    Notes
+    -----
+    The covariance matrices are pseudo-inverses, and their rank decides
+    whether `summary` warns that the covariance matrix is singular. Both are
+    computed for the matrices scaled to a unit diagonal, so that they do not
+    depend on the units of the parameters.
+
+    .. versionchanged:: 0.16.0
+
+       The pseudo-inverses and the ranks were computed for the unscaled
+       matrices, which cut off the directions of parameters with much less
+       information than others, such as the variances of data in large
+       units: for an AR(1) model of data with a standard deviation of 1e4,
+       every covariance matrix was wrong and `summary` warned that it was
+       singular.
     """
 
     def __init__(self, model, params, results, cov_type=None, cov_kwds=None, **kwargs):
@@ -3088,12 +3226,13 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             self._rank = None
             self._get_robustcov_results(cov_type=cov_type, use_self=True, **cov_kwds)
         except np.linalg.LinAlgError:
-            self._rank = 0
+            # As for cov_type="none": no note on the rank in the summary
+            self._rank = np.nan
             k_params = len(self.params)
             self.cov_params_default = np.zeros((k_params, k_params)) * np.nan
-            self.cov_kwds["cov_type"] = (
-                "Covariance matrix could not be calculated: singular."
-                " information matrix."
+            self.cov_kwds["description"] = (
+                "Covariance matrix could not be calculated: the information"
+                " matrix is not finite or is singular."
             )
         self.model.update(self.params, transformed=True, includes_fixed=True)
 
@@ -3313,7 +3452,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                 mask = np.ix_(self._free_params_index, self._free_params_index)
             else:
                 mask = np.s_[...]
-            res._rank = np.linalg.matrix_rank(res.cov_params_default[mask])
+            res._rank = _pinv_rank(res.cov_params_default[mask])[1]
         elif cov_type == "none":
             res.cov_params_default = np.zeros((k_params, k_params)) * np.nan
             res._rank = np.nan
@@ -3345,6 +3484,13 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             )
         else:
             raise NotImplementedError("Invalid covariance matrix type.")
+
+        if cov_type == "approx" and _cov_params_not_psd(res):
+            warnings.warn(
+                _COV_NOT_PSD_MESSAGE,
+                HessianInversionWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         return res
 
@@ -3452,21 +3598,18 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         if no_free_params:
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
-            singular_values = np.empty(0)
+            rank = 0
         elif len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
-            (tmp, singular_values) = pinv_extended(evaluated_hessian[mask])
+            (tmp, rank) = _pinv_rank(evaluated_hessian[mask])
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
             neg_cov[mask] = tmp
         else:
-            (neg_cov, singular_values) = pinv_extended(evaluated_hessian)
+            (neg_cov, rank) = _pinv_rank(evaluated_hessian)
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
         if self._rank is None:
-            if no_free_params:
-                self._rank = 0
-            else:
-                self._rank = np.linalg.matrix_rank(np.diag(singular_values))
+            self._rank = rank
         return -neg_cov
 
     @cache_readonly
@@ -4137,6 +4280,14 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             Additional arguments may required for forecasting beyond the end
             of the sample. See `FilterResults.predict` for more details.
 
+            .. deprecated:: 0.16.0
+
+               Keyword arguments that the state space model does not use
+               raise a TypeError in dynamic prediction and out-of-sample
+               forecasting, but in-sample prediction ignored them. There,
+               they are deprecated and will raise a TypeError after
+               statsmodels 0.18 is released.
+
         Returns
         -------
         predictions : PredictionResults
@@ -4322,6 +4473,14 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             Additional arguments may be required for forecasting beyond the end
             of the sample. See ``FilterResults.predict`` for more details.
 
+            .. deprecated:: 0.16.0
+
+               Keyword arguments that the state space model does not use
+               raise a TypeError in dynamic prediction and out-of-sample
+               forecasting, but in-sample prediction ignored them. There,
+               they are deprecated and will raise a TypeError after
+               statsmodels 0.18 is released.
+
         Returns
         -------
         predictions : ndarray, Series, or DataFrame
@@ -4447,12 +4606,13 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             must be shaped `nsimulations` x `k_posdef` where `k_posdef` is the
             same as in the state space model.
         initial_state : array_like, optional
-            If specified, this is the initial state vector to use in
-            simulation, which should be shaped (`k_states` x 1), where
-            `k_states` is the same as in the state space model. If unspecified,
-            but the model has been initialized, then that initialization is
-            used. This must be specified if `anchor` is anything other than
-            "start" or 0.
+            If specified, this is the state vector of the first simulated
+            period (the period at `anchor`), shaped (`k_states` x 1), or
+            (`k_states` x `repetitions`) for a different initial state in each
+            repetition, where `k_states` is the same as in the state space
+            model. If unspecified, it is drawn for each repetition from the
+            Normal distribution with the predicted state mean and covariance
+            matrix at `anchor` (`predicted_state` and `predicted_state_cov`).
         anchor : int, str, or datetime, optional
             Starting point from which to begin the simulations; type depends on
             the index of the given `endog` model. Two special cases are the
@@ -4489,9 +4649,23 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         pretransformed_initial_state : bool, optional
             If `initial_state` is provided, this flag indicates whether it
             should be directly used as the initial_state. If False, then it is
-            assumed to contain draws from the standard Normal distribution that
-            must be transformed using the `initial_state_cov` covariance
-            matrix. Default is True.
+            assumed to contain draws from the standard Normal distribution.
+            When `anchor` is after the start of the sample, they are
+            transformed into draws from the distribution that an unspecified
+            `initial_state` is drawn from: the predicted state mean at
+            `anchor` plus the product of the lower triangular Cholesky factor
+            of the predicted state covariance matrix at `anchor` and the
+            draws (for a singular matrix, a column of the factor whose pivot
+            is not positive is zero). When the simulation starts at the
+            start of the sample, the mean and the Cholesky factor of the
+            covariance matrix of the initialization of the model are used
+            instead, as in `MLEModel.simulate`. Default is True.
+
+            .. versionchanged:: 0.16.0
+
+               With `anchor` after the start of the sample, the draws were
+               transformed with the mean and covariance matrix of the
+               initialization of the model.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             If `rng` is None, a new ``Generator`` is created using fresh
             entropy from the operating system. If `rng` is an int or
@@ -4538,6 +4712,14 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         # Setup the initial state
         if initial_state is None:
+            # The predicted state distribution is computed from the initial
+            # one, which does not exist for the stationary initialization of an
+            # explosive transition matrix
+            _check_explosive_stationary(
+                self.filter_results.initialization,
+                self.filter_results.initial_state_cov,
+                self.filter_results.transition[..., 0],
+            )
             initial_state_moments = (
                 self.predicted_state[:, iloc],
                 self.predicted_state_cov[:, :, iloc],
@@ -4548,6 +4730,26 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             initial_state = rng.multivariate_normal(
                 *initial_state_moments, size=_repetitions
             ).T
+        elif not pretransformed_initial_state and iloc > 0:
+            # Transform the standard Normal draws with the predicted state mean
+            # and covariance matrix at the anchor (the model would use its
+            # initialization): mean + L z, with L the lower triangular Cholesky
+            # factor, where a pivot that is not positive (a singular matrix,
+            # e.g. with states known exactly) gives a zero column
+            initial_state = np.array(initial_state)
+            if initial_state.ndim < 2:
+                initial_state = np.atleast_2d(initial_state).T
+            cov = self.predicted_state_cov[:, :, iloc]
+            chol = np.zeros_like(cov)
+            for j in range(len(cov)):
+                pivot = cov[j, j] - chol[j, :j] @ chol[j, :j]
+                if pivot > 0:
+                    chol[j, j] = np.sqrt(pivot)
+                    chol[j + 1 :, j] = (
+                        cov[j + 1 :, j] - chol[j + 1 :, :j] @ chol[j, :j]
+                    ) / chol[j, j]
+            initial_state = self.predicted_state[:, iloc, None] + chol @ initial_state
+            pretransformed_initial_state = True
 
         scale = self.scale if self.filter_results.filter_concentrated else None
         with self.model.ssm.fixed_scale(scale):
@@ -5006,7 +5208,8 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             # `exog` arguments are meant to apply to the `comparison` dataset
             # or to this extension)
             if comparison_dataset and (exog is not None or len(kwargs) > 0):
-                if comparison is updated:
+                # `comparison` is the updated dataset if `self` is previous
+                if previous is self:
                     raise ValueError(
                         "If providing an updated dataset as the"
                         " `comparison` with a time-varying model,"
@@ -5422,6 +5625,16 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         for the new data. To retrieve results for both the new data and the
         original data, see the `append` method.
 
+        The new model is initialized with the predicted state of the first new
+        period, so it uses the predicted timing convention.
+
+        .. versionchanged:: 0.16.0
+
+           With the filtered timing convention (``timing_init_filtered``),
+           the new results were one period late: the new model treated the
+           predicted state of the first new period as the filtered state of
+           the period before.
+
         Examples
         --------
         >>> index = pd.period_range(start='2000', periods=2, freq='Y')
@@ -5472,6 +5685,11 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
     def _extend(self, mod, fit_kwargs):
         """Filter the extension starting from the last predicted state."""
+        # The initial state is the predicted state of the first new period,
+        # so the new model uses the predicted timing convention (with the
+        # filtered timing, it would treat it as the filtered state of the
+        # period before and be one period late)
+        mod.ssm.timing_init_filtered = False
         mod.ssm.initialization = Initialization(
             mod.k_states,
             "known",
@@ -5987,6 +6205,8 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                 f" with condition number {_safe_cond(cov_params):6.3g}. Standard errors may be"
                 " unstable."
             )
+        if self.cov_type == "approx" and _cov_params_not_psd(self):
+            etext.append(_COV_NOT_PSD_MESSAGE)
 
         if etext:
             etext = [f"[{i + 1}] {text}" for i, text in enumerate(etext)]

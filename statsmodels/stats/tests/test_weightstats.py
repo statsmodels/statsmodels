@@ -369,6 +369,9 @@ class CheckWeightstats1dMixin:
         assert_almost_equal(x1r.var(0, ddof=1), var1, 14)
         std1 = d1w.std_ddof(ddof=1)
         assert_almost_equal(x1r.std(0, ddof=1), std1, 14)
+        # weighted sum of squares of the deviations from the weighted mean
+        ss = ((x1r - x1r.mean(0)) ** 2).sum(0)
+        assert_allclose(d1w.sumsquares, ss, rtol=1e-13)
 
         assert_almost_equal(np.cov(x1r.T, bias=1 - d1w.ddof), d1w.cov, 14)
 
@@ -997,6 +1000,8 @@ def test_alternative_invalid():
     x1 = [1, 2, 3, 4, 5, 6, 2, 4, 6, 8]
     with pytest.raises(ValueError, match="alternative must be one of"):
         ztest(x1, value=3, alternative="bogus")
+    with pytest.raises(ValueError, match="alternative not recognized"):
+        DescrStatsW(x1).ttest_mean(3, alternative="bogus")
 
 
 def test_ttost_mean_matches_two_one_sided_ttests():
@@ -1288,3 +1293,93 @@ def test_ztest_zconfint_negative_ddof_raises():
     with pytest.raises(ValueError, match="ddof must be non-negative"):
         zconfint(x1, x2, ddof=-5)
     assert np.isfinite(ztest(x1, x2)[1])
+
+
+# Hand computed with the definition in the quantile docstring. For data
+# 1, 2, 3, 4 and probs 0.25, 0.5, 0.75 the unweighted cumulative weights
+# are 1, 2, 3, 4, so each p * 4 falls on a cumulative weight and the quantile
+# is the midpoint (1.5, 2.5, 3.5). With weights 2, 1, 1, 2 the cumulative
+# weights are 2, 3, 4, 6 and the sum is 6: p * 6 = 1.5 < 2 gives 1, 3 is a
+# cumulative weight and gives (2 + 3) / 2 = 2.5, 4.5 lies in (4, 6) and gives 4.
+QUANTILE_PROBS = [0.25, 0.5, 0.75]
+QUANTILE_WEIGHTS = [
+    (None, np.array([1.5, 2.5, 3.5])),
+    (np.array([2.0, 1.0, 1.0, 2.0]), np.array([1.0, 2.5, 4.0])),
+]
+
+
+@pytest.mark.parametrize("weights, expected", QUANTILE_WEIGHTS)
+@pytest.mark.parametrize(
+    "data, name",
+    [
+        (pd.Series([1.0, 2.0, 3.0, 4.0], name="score"), "score"),
+        (pd.Series([1.0, 2.0, 3.0, 4.0]), None),
+        (np.array([1.0, 2.0, 3.0, 4.0]), None),
+    ],
+    ids=["named", "unnamed", "ndarray"],
+)
+def test_quantile_pandas_series_name_preserved(data, name, weights, expected):
+    result = DescrStatsW(data, weights).quantile(QUANTILE_PROBS)
+    assert isinstance(result, pd.Series)
+    assert result.name == name
+    assert result.index.name == "p"
+    assert_allclose(result.index.to_numpy(), QUANTILE_PROBS)
+    assert_allclose(result.to_numpy(), expected)
+
+
+@pytest.mark.parametrize("weights, expected", QUANTILE_WEIGHTS)
+def test_quantile_pandas_dataframe_columns_preserved(weights, expected):
+    # unsorted labels: the stored labels must not be sorted
+    values = np.column_stack([[1.0, 2.0, 3.0, 4.0], [10.0, 20.0, 30.0, 40.0]])
+    data = pd.DataFrame(values, columns=["b", "a"])
+    result = DescrStatsW(data, weights).quantile(QUANTILE_PROBS)
+    expected_frame = pd.DataFrame(
+        np.column_stack([expected, 10 * expected]),
+        columns=["b", "a"],
+        index=pd.Index(QUANTILE_PROBS, name="p"),
+    )
+    pd.testing.assert_frame_equal(result, expected_frame)
+
+
+def test_quantile_generic_labels_for_ndarray_unchanged():
+    data = np.array([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]])
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert result.columns.tolist() == ["col1", "col2"]
+
+
+def test_quantile_pandas_multiindex_and_named_columns():
+    # unsorted labels: the stored labels must not be sorted
+    columns = pd.MultiIndex.from_tuples([("g", "b"), ("g", "a")], names=["grp", "var"])
+    data = pd.DataFrame([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]], columns=columns)
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert isinstance(result.columns, pd.MultiIndex)
+    assert result.columns.names == ["grp", "var"]
+    assert result.columns.tolist() == columns.tolist()
+
+    named = pd.Index(["b", "a"], name="vars")
+    data = pd.DataFrame([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]], columns=named)
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert result.columns.name == "vars"
+    assert result.columns.tolist() == ["b", "a"]
+
+
+class _NoInitDescrStatsW(DescrStatsW):
+    # a subclass that does not call super().__init__
+    def __init__(self, data):
+        self.data = np.asarray(data)
+        self.weights = np.ones(self.data.shape[0])
+        self.ddof = 0
+
+
+@pytest.mark.parametrize("ndim", [1, 2])
+def test_quantile_without_label_attributes(ndim):
+    # objects not created by __init__ of this version, for example unpickled
+    # from an earlier release, or subclasses that do not call super().__init__
+    data = np.array([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0], [4.0, 40.0]])
+    if ndim == 1:
+        data = data[:, 0]
+    result = _NoInitDescrStatsW(data).quantile([0.25, 0.75])
+    # generic labels, first column of the hand computed values 1.5, 3.5
+    first = result if ndim == 1 else result["col1"]
+    assert result.index.name == "p"
+    assert_allclose(first.to_numpy(), [1.5, 3.5])

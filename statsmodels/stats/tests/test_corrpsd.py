@@ -182,6 +182,41 @@ def test_corr_psd():
     assert_almost_equal(x2, y, decimal=14)
 
 
+def test_corr_nearest_not_square():
+    with pytest.raises(ValueError, match="not square"):
+        corr_nearest(np.ones((2, 3)))
+
+
+@pytest.mark.parametrize("method", ["clipped", "nearest"])
+def test_cov_nearest_return_all(method):
+    # The intermediate results: std is the square root of the diagonal of
+    # cov, corr the nearest correlation matrix of cov2corr(cov), and the
+    # returned cov is corr scaled back by std
+    from statsmodels.stats.correlation_tools import CovNearestResult
+
+    std = np.array([1.0, 2.0, 3.0])
+    corr = np.array([[1, -0.9, -0.9], [-0.9, 1, -0.9], [-0.9, -0.9, 1]])
+    cov = corr * np.outer(std, std)
+    with warns_or_none(IterationLimitWarning, match=ITER_LIMIT):
+        if method == "clipped":
+            corr_expected = corr_clipped(corr)
+        else:
+            corr_expected = corr_nearest(corr)
+        res = cov_nearest(cov, method=method, return_all=True)
+        res_obj = cov_nearest(cov, method=method, result_object=True)
+        res_cov = cov_nearest(cov, method=method)
+    assert isinstance(res, CovNearestResult)
+    assert_allclose(res.std, std, rtol=1e-13)
+    assert_allclose(res.corr, corr_expected, rtol=1e-10, atol=1e-13)
+    assert_allclose(res.cov, res.corr * np.outer(std, std), rtol=1e-13)
+    assert np.linalg.eigvalsh(res.cov).min() > -1e-10
+    assert_allclose(res.cov, res_cov, rtol=1e-13)
+    cov_, corr_, std_ = res_obj
+    assert_allclose(cov_, res.cov, rtol=1e-13)
+    assert_allclose(corr_, res.corr, rtol=1e-13)
+    assert_allclose(std_, res.std, rtol=1e-13)
+
+
 @pytest.mark.parametrize("method", ["clipped", "nearest"])
 def test_cov_nearest_min_diag(method):
     # GH#9675 cov_nearest returns nan for a zero or negative diagonal because
@@ -571,6 +606,28 @@ class Test_Factor:
         mat1 = rslt.corr.to_matrix()
         assert_allclose(mat, mat1, rtol=0.25, atol=1e-3, err_msg=err_msg)
 
+    def test_corr_nearest_factor_maxiter(self):
+        # Stopping before convergence is reported in the result; the
+        # factored matrix is still a correlation matrix, its diagonal is
+        # 1 - sum(root**2, 1) + sum(root**2, 1)
+        x = np.linspace(0, 2 * np.pi, 20)
+        root = 0.6 * np.column_stack([np.sin(x), np.cos(x)])
+        mat = root @ root.T
+        np.fill_diagonal(mat, 1.0)
+        rslt = corr_nearest_factor(mat, 2, maxiter=3, rng=np.random.RandomState(3))
+        assert rslt.Converged is False
+        assert rslt.Message == "spg_optim did not converge"
+        assert len(rslt.objective_values) == 4
+        assert_allclose(np.diag(rslt.corr.to_matrix()), np.ones(20), rtol=1e-13)
+
+    def test_corr_nearest_factor_matrix_type(self):
+        # np.matrix is neither an ndarray nor a sparse matrix
+        mat = np.eye(4) + 0.3 * (1 - np.eye(4))
+        with pytest.warns(PendingDeprecationWarning, match="matrix subclass"):
+            mat = np.matrix(mat)
+        with pytest.raises(ValueError, match="Matrix type not supported"):
+            corr_nearest_factor(mat, 1, rng=np.random.RandomState(3))
+
     @pytest.mark.slow
     @pytest.mark.parametrize("dm", [1, 2])
     @pytest.mark.skipif(PLATFORM_OSX, reason="Frequent random failure on OSX")
@@ -685,6 +742,24 @@ class Test_Factor:
         sr2 = np.linalg.solve(mat, rhs)
         assert_almost_equal(sr1, sr2)
 
+    @pytest.mark.parametrize("method", ["solve", "decorrelate"])
+    def test_rhs_dataframe(self, method):
+        # A DataFrame rhs gives a DataFrame with the same values
+        import pandas as pd
+
+        d = 10
+        rs = np.random.RandomState(5681939)
+        fac = FactoredPSDMatrix(np.linspace(1, 2, d), rs.normal(size=(d, 2)))
+        rhs = rs.normal(size=(d, 3))
+        rhs_df = pd.DataFrame(rhs, columns=["a", "b", "c"])
+        res = getattr(fac, method)(rhs_df)
+        assert isinstance(res, pd.DataFrame)
+        assert list(res.columns) == ["a", "b", "c"]
+        assert_allclose(res.values, getattr(fac, method)(rhs), rtol=1e-13)
+        if method == "solve":
+            expected = np.linalg.solve(fac.to_matrix(), rhs)
+            assert_allclose(res.values, expected, rtol=1e-10)
+
     @pytest.mark.parametrize("dm", [1, 2])
     def test_cov_nearest_factor_homog(self, dm):
 
@@ -731,6 +806,18 @@ class Test_Factor:
         mat2 = rslt.to_matrix()
 
         assert_allclose(mat1, mat2, rtol=0.25, atol=1e-3)
+
+    def test_corr_thresholded_default_minabs(self):
+        # Rows with correlations of exactly 0 and +-1, so that the result
+        # does not depend on where the default threshold lies in (0, 1)
+        c1 = np.array([1.0, -1, 1, -1, 1, -1, 1, -1])
+        c2 = np.array([1.0, 1, -1, -1, 1, 1, -1, -1])
+        data = np.vstack([c1, c2, 3 * c1 + 5, -2 * c2])
+        expected = np.corrcoef(data)
+        expected *= np.abs(expected) > 0.5
+        tcor = corr_thresholded(data)
+        assert_allclose(tcor.toarray(), expected, rtol=1e-13)
+        assert tcor.nnz == 8
 
     def test_corr_thresholded(self):
 

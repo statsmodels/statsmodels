@@ -27,7 +27,11 @@ import pytest
 
 import statsmodels.stats.power as smp
 from statsmodels.stats.tests.test_weightstats import Holder
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, HypothesisTestWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    HypothesisTestWarning,
+    ValueWarning,
+)
 from statsmodels.tools.testing import warns_or_none
 
 # The noncentral t distribution of SciPy on WASM is accurate to about 1e-6
@@ -489,6 +493,39 @@ class TestTTPowerTwoS6(CheckPowerMixin):
         cls.cls = smp.TTestIndPower
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_power_plot_alpha(close_figures):
+    # one line per nobs with alpha on the horizontal axis
+    # R 4.6.2, pwr 1.3-0,
+    # pwr.t.test(n = n, d = 0.5, sig.level = alpha, type = "two.sample")$power
+    alpha = np.array([0.01, 0.1])
+    expected = {
+        10: [0.0599219220191196, 0.288004402608513],
+        20: [0.14395508348645, 0.464065295964008],
+    }
+    fig = smp.TTestIndPower().plot_power(
+        dep_var="alpha", nobs=np.array([10, 20]), effect_size=0.5, alpha=alpha
+    )
+    ax = fig.axes[0]
+    assert ax.get_title() == "Power of Test"
+    assert ax.get_xlabel() == "alpha"
+    lines = ax.get_lines()
+    assert [line.get_label() for line in lines] == ["N=10.00", "N=20.00"]
+    for line, nobs in zip(lines, [10, 20], strict=True):
+        assert_allclose(line.get_xdata(), alpha, rtol=1e-15)
+        assert_allclose(line.get_ydata(), expected[nobs], rtol=POWER_RTOL)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_power_plot_invalid_dep_var(close_figures):
+    with pytest.raises(ValueError, match="depvar not implemented"):
+        smp.TTestIndPower().plot_power(
+            dep_var="power", nobs=np.array([10, 20]), effect_size=0.5
+        )
+
+
 def test_normal_power_explicit():
     # a few initial test cases for NormalIndPower
     d = 0.3
@@ -788,6 +825,22 @@ class TestFtestAnovaPower(CheckPowerMixin):
         cls.decimal = 4
 
 
+def test_ftest_anova_solve_power_k_groups():
+    # k_groups is not one of the documented targets and has no start value,
+    # the default start value is used with a warning
+    # R 4.6.2, pwr 1.3-0, with n per group = nobs / k:
+    # f <- function(k) pwr.anova.test(k = k, n = 60 / k, f = 0.3,
+    #                                 sig.level = 0.05)$power - 0.5
+    # uniroot(f, c(2, 10), tol = 1e-12)$root = 3.16948069910543
+    with pytest.warns(ValueWarning, match="using default start_value for k_groups"):
+        k_groups = smp.FTestAnovaPower().solve_power(
+            effect_size=0.3, nobs=60, alpha=0.05, power=0.5, k_groups=None
+        )
+    # the expanding bracket search stops at its default xtol of 1e-5, and the
+    # noncentral F cdf of scipy 1.12 and older is only accurate to about 1e-6
+    assert_allclose(k_groups, 3.16948069910543, rtol=1e-4)
+
+
 class TestFtestPower(CheckPowerMixin):
 
     @classmethod
@@ -927,6 +980,31 @@ def test_power_solver():
                 ratio=1,
                 alternative="larger",
             )
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+def test_solve_power_zero_effect_size_alpha(alternative):
+    # with effect size 0 the power is alpha for any sample size, so the alpha
+    # that gives a power is that power
+    tt = smp.TTestPower()
+    assert_allclose(tt.power(0, 10, 0.3, alternative=alternative), 0.3, rtol=1e-12)
+    with pytest.warns(HypothesisTestWarning, match="Effect size of 0"):
+        alpha = tt.solve_power(
+            effect_size=0, nobs=10, alpha=None, power=0.3, alternative=alternative
+        )
+    assert_allclose(alpha, 0.3, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kwds",
+    [
+        {"effect_size": None, "nobs": None, "alpha": 0.05, "power": 0.8},
+        {"effect_size": 0.5, "nobs": 20, "alpha": 0.05, "power": 0.8},
+    ],
+)
+def test_solve_power_needs_one_none(kwds):
+    with pytest.raises(ValueError, match="need exactly one keyword that is None"):
+        smp.TTestPower().solve_power(**kwds)
 
 
 @pytest.mark.parametrize("alpha", [0.05, 0.01])
@@ -1534,6 +1612,15 @@ def test_ttest_power_small_alpha_not_nan():
     assert_allclose(power, expected, rtol=POWER_RTOL)
 
 
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize("nobs, df", [(1, None), (10, 0), (10, -1)])
+def test_ttest_power_no_degrees_of_freedom_nan(alternative, nobs, df):
+    # the t distribution needs df > 0, so there is no power for nobs=1 (the
+    # default df is nobs - 1 = 0) or a non-positive df
+    power = smp.ttest_power(0.5, nobs, 0.05, df=df, alternative=alternative)
+    assert np.isnan(power)
+
+
 @pytest.mark.parametrize("nobs1", [685, 1237, 1833])
 def test_solve_effect_size_smaller(nobs1):
     # by symmetry the 'smaller' solution is minus the 'larger' solution
@@ -1612,6 +1699,22 @@ def test_solve_power_alpha_no_root_nan():
     assert np.isnan(alpha)
 
 
+def test_solve_power_evaluation_limit():
+    # A power function that never reaches the target power makes the bracket
+    # search expand forever if its iteration limit is raised. solve_power
+    # stops after 500 evaluations of the power function.
+    class ConstantPower(smp.TTestPower):
+        def power(self, effect_size, nobs, alpha, df=None, alternative="two-sided"):
+            return 0.1
+
+    pw = ConstantPower()
+    pw.start_bqexp["nobs"] = {
+        "low": 2.0, "start_upp": 50.0, "increasing": True, "max_it": 1000
+    }
+    with pytest.raises(RuntimeError, match="possible endless loop"):
+        pw.solve_power(effect_size=0.5, nobs=None, alpha=0.05, power=0.8)
+
+
 @pytest.mark.parametrize(
     "x, expected",
     [
@@ -1670,6 +1773,24 @@ def test_nct_sf_upper_tail_relative_accuracy():
     assert_allclose(
         smp.nct_sf(12.0, 29, nc), 7.6017385833974256e-11, rtol=1e-10, atol=atol
     )
+
+
+@pytest.mark.parametrize("convert", [list, np.asarray, pd.Series])
+def test_ncf_functions(convert):
+    # R 4.6.2: pf(c(1.5, 0.5), 3, 10, ncp = 1), lower.tail = FALSE for the sf,
+    # and qf(c(0.5, 0.9), 3, 10, ncp = 1). CDFLIB in scipy 1.18 agrees to about
+    # 1e-10, in scipy 1.12 and older the cdf only to about 1e-6 and the ppf
+    # to about 2e-5.
+    x = convert([1.5, 0.5])
+    cdf = smp.ncf_cdf(x, 3, 10, 1)
+    assert_allclose(cdf, [0.610722210842621, 0.219461610224718], rtol=2e-6)
+    sf = smp.ncf_sf(x, 3, 10, 1)
+    assert_allclose(sf, [0.389277789157379, 0.780538389775282], rtol=2e-6)
+    ppf = smp.ncf_ppf(convert([0.5, 0.9]), 3, 10, 1)
+    assert_allclose(ppf, [1.14539749047734, 3.609375905636], rtol=5e-5)
+    expected_type = pd.Series if convert is pd.Series else np.ndarray
+    for res in (cdf, sf, ppf):
+        assert isinstance(res, expected_type)
 
 
 @pytest.mark.parametrize(

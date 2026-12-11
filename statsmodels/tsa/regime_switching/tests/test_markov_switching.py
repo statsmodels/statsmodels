@@ -1578,3 +1578,224 @@ def test_exog_tvtp_forms(form):
         mod.regime_transition_matrix(params), ref.regime_transition_matrix(params)
     )
     assert_allclose(mod.loglike(params), ref.loglike(params), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "trend, exog_form, names",
+    [
+        ("c", "frame", ["const", "xa", "xb"]),
+        ("t", "frame", ["trend", "xa", "xb"]),
+        ("ct", "frame", ["const", "trend", "xa", "xb"]),
+        ("n", "frame", ["xa", "xb"]),
+        ("ct", "series", ["const", "trend", "xa"]),
+        ("c", "array", ["const", "x1", "x2"]),
+        ("t", "array", ["trend", "x1", "x2"]),
+        ("ct", "array", ["const", "trend", "x1", "x2"]),
+        ("t", None, ["trend"]),
+        ("ct", None, ["const", "trend"]),
+    ],
+)
+@pytest.mark.parametrize("order", [0, 1])
+def test_trend_and_exog_names(trend, exog_form, names, order):
+    rng = np.random.default_rng(20261122)
+    index = pd.date_range("2000-01-01", periods=40, freq="MS")
+    endog = pd.Series(rng.standard_normal(40), index=index)
+    frame = pd.DataFrame(rng.standard_normal((40, 2)), columns=["xa", "xb"], index=index)
+    exog = {"frame": frame, "series": frame["xa"], "array": frame.to_numpy()}.get(
+        exog_form
+    )
+    if order == 0:
+        model, kwargs = markov_regression.MarkovRegression, {}
+    else:
+        model, kwargs = markov_autoregression.MarkovAutoregression, {"order": 1}
+    # All coefficients switch, so that every name has a regime suffix
+    mod = model(endog, k_regimes=2, trend=trend, exog=exog, switching_exog=True, **kwargs)
+    assert mod.exog_names == names
+    coefficients = [f"{name}[{i}]" for name in names for i in range(2)]
+    ar_names = ["ar.L1[0]", "ar.L1[1]"] if order else []
+    expected = ["p[0->0]", "p[1->0]", *coefficients, "sigma2", *ar_names]
+    assert mod.param_names == expected
+
+    # Only the names change: the model of the same values as ndarrays has the
+    # same log-likelihood, and the results label the parameters
+    exog_array = None if exog is None else np.asarray(exog)
+    mod_array = model(
+        endog.to_numpy(),
+        k_regimes=2,
+        trend=trend,
+        exog=exog_array,
+        switching_exog=True,
+        **kwargs,
+    )
+    params = mod_array.start_params
+    assert_allclose(mod.loglikeobs(params), mod_array.loglikeobs(params), rtol=1e-13)
+    res = mod.smooth(params, cov_type="none")
+    assert res.params.index.tolist() == expected
+
+
+def two_regime_mean_data():
+    # Four blocks of ten observations that alternate between two means
+    rng = np.random.default_rng(20261122)
+    return rng.standard_normal(40) + np.repeat([0.0, 3.0, 0.0, 3.0], 10)
+
+
+@pytest.mark.parametrize("start, end", [(0, 39), (0, 9), (1, 39), (10, 20), (7, 7)])
+@pytest.mark.parametrize("conditional", [True, 1])
+def test_predict_conditional_start_end_regression(start, end, conditional):
+    # Conditional on S_t = i, the prediction is the regime mean mu_i
+    mod = markov_regression.MarkovRegression(two_regime_mean_data(), k_regimes=2)
+    mu = np.array([0.2, 2.8])
+    params = np.r_[0.9, 0.2, mu, 1.0]
+    predict = mod.predict(params, start=start, end=end, conditional=conditional)
+    expected = np.repeat(mu[:, None], end - start + 1, axis=1)
+    assert_allclose(predict, expected, rtol=1e-13)
+
+
+def test_predict_conditional_date_keys():
+    # Date keys select the same periods as their integer locations, 10 to 17
+    index = pd.date_range("2000-01-01", periods=40, freq="MS")
+    endog = pd.Series(two_regime_mean_data(), index=index)
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    mu = np.array([0.2, 2.8])
+    params = np.r_[0.9, 0.2, mu, 1.0]
+    predict = mod.predict(
+        params, start="2000-11-01", end="2001-06-01", conditional=True
+    )
+    assert_allclose(predict, np.repeat(mu[:, None], 8, axis=1), rtol=1e-13)
+
+
+@pytest.mark.parametrize("start, end", [(0, 38), (0, 9), (1, 38), (10, 20), (7, 7)])
+def test_predict_conditional_start_end_autoregression(start, end):
+    endog = two_regime_mean_data()
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=1)
+    mu = np.array([0.2, 2.8])
+    phi = np.array([0.5, -0.2])
+    params = np.r_[0.9, 0.2, mu, 1.0, phi]
+
+    # Conditional on (S_t, S_{t-1}) = (i, j): mu_i + phi_i (y_{t-1} - mu_j).
+    # The first observation is presample, so prediction n is for endog[n + 1]
+    # and its lag is endog[n]
+    lagged = endog[start : end + 1]
+    expected = mu[:, None, None] + phi[:, None, None] * (
+        lagged - mu[None, :, None]
+    )
+    predict = mod.predict(params, start=start, end=end, conditional=2)
+    assert_allclose(predict, expected, rtol=1e-13)
+
+    # With fewer conditioning regimes, the selected periods of the
+    # predictions for the full sample
+    for conditional in [False, 1]:
+        full = mod.predict(params, conditional=conditional)
+        assert full.shape[-1] == mod.nobs
+        predict = mod.predict(params, start=start, end=end, conditional=conditional)
+        assert_allclose(predict, full[..., start : end + 1], rtol=1e-13)
+
+
+@pytest.mark.parametrize("conditional", [False, True, 1, 2])
+def test_predict_one_observation_regression(conditional):
+    # With one observation, Pr[S_1 = i | y_1] is proportional to the ergodic
+    # probability of regime i times the density of y_1 given S_1 = i
+    endog = np.array([1.3])
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    p00, p10 = 0.8, 0.3
+    mu = np.array([0.5, 2.0])
+    params = np.r_[p00, p10, mu, 1.0]
+    ergodic = np.array([p10, 1 - p00]) / (1 - p00 + p10)
+    weights = ergodic * np.exp(-0.5 * (endog[0] - mu) ** 2)
+    weights /= weights.sum()
+    res = mod.smooth(params, cov_type="none")
+    if conditional is False:
+        expected = np.array([weights @ mu])
+        assert_allclose(res.fittedvalues, expected, rtol=1e-12)
+        assert_allclose(res.resid, endog - expected, rtol=1e-12)
+    else:
+        # Conditional on S_1 = i, the prediction is mu_i
+        expected = mu[:, None]
+    assert_allclose(mod.predict(params, conditional=conditional), expected, rtol=1e-12)
+    assert_allclose(res.predict(conditional=conditional), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("conditional", [False, 2, 3])
+def test_predict_one_observation_autoregression(conditional):
+    # endog[0] is the presample lag of the single observation endog[1]
+    endog = np.array([0.4, 2.1])
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=1)
+    p00, p10 = 0.8, 0.3
+    mu = np.array([0.5, 2.0])
+    phi = np.array([0.5, -0.2])
+    params = np.r_[p00, p10, mu, 1.0, phi]
+    # Conditional on (S_1, S_0) = (i, j): mu_i + phi_i (y_0 - mu_j)
+    means = mu[:, None] + phi[:, None] * (endog[0] - mu[None, :])
+    if conditional is False:
+        # Pr[S_1 = i, S_0 = j | y_1] is proportional to
+        # Pr[S_1 = i | S_0 = j] Pr[S_0 = j] times the density of y_1
+        transition = np.array([[p00, p10], [1 - p00, 1 - p10]])
+        ergodic = np.array([p10, 1 - p00]) / (1 - p00 + p10)
+        joint = transition * ergodic * np.exp(-0.5 * (endog[1] - means) ** 2)
+        expected = np.array([(joint * means).sum() / joint.sum()])
+    else:
+        expected = means[..., None]
+    predict = mod.predict(params, conditional=conditional)
+    assert_allclose(predict, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "order, index",
+    [
+        (0, pd.RangeIndex(5, 65)),
+        (1, pd.RangeIndex(60)),
+        (2, pd.RangeIndex(60)),
+        (2, pd.RangeIndex(10, 70)),
+    ],
+)
+def test_predict_default_start_with_range_index(order, index):
+    # A RangeIndex that does not start at zero (or that loses its first
+    # labels to the AR presample) predicts every observation, as the same
+    # model of an ndarray does
+    endog = np.random.default_rng(0).standard_normal(60) * np.repeat([1.0, 3.0], 30)
+    if order == 0:
+        model, kwargs = markov_regression.MarkovRegression, {}
+    else:
+        model, kwargs = markov_autoregression.MarkovAutoregression, {"order": order}
+    mod = model(pd.Series(endog, index=index), k_regimes=2, **kwargs)
+    mod_array = model(endog, k_regimes=2, **kwargs)
+    params = mod_array.start_params
+    res = mod.smooth(params, cov_type="none")
+    res_array = mod_array.smooth(params, cov_type="none")
+    nobs = 60 - order
+
+    expected = res_array.fittedvalues
+    assert expected.shape == (nobs,)
+    assert_allclose(mod.predict(params), expected, rtol=1e-13)
+    assert_allclose(mod.predict(params, start=0, end=nobs - 1), expected, rtol=1e-13)
+    pd.testing.assert_index_equal(res.fittedvalues.index, index[order:])
+    assert_allclose(res.fittedvalues, expected, rtol=1e-13)
+    assert_allclose(res.resid, endog[order:] - expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("trend", ["C", "T", "CT", "Ct", "N"])
+@pytest.mark.parametrize("order", [0, 1])
+def test_trend_is_case_insensitive(trend, order):
+    # An uppercase trend adds the same columns as the lowercase one: a
+    # constant and the time trend 1, ..., nobs, which are the same as an
+    # exog with these columns and switching coefficients
+    rng = np.random.default_rng(20261122)
+    endog = rng.standard_normal(40) + np.repeat([0.0, 3.0, 0.0, 3.0], 10)
+    columns = {"c": np.ones(40), "t": np.arange(1.0, 41.0)}
+    exog = [columns[name] for name in trend.lower() if name in columns]
+    exog = np.column_stack(exog) if exog else None
+    if order == 0:
+        model, kwargs = markov_regression.MarkovRegression, {}
+    else:
+        model, kwargs = markov_autoregression.MarkovAutoregression, {"order": 1}
+    mod = model(endog, k_regimes=2, trend=trend, **kwargs)
+    mod_exog = model(
+        endog, k_regimes=2, trend="n", exog=exog, switching_exog=True, **kwargs
+    )
+    assert mod.trend == trend.lower()
+    assert mod.k_trend == (0 if exog is None else exog.shape[1])
+    assert mod.k_params == mod_exog.k_params
+    params = mod_exog.start_params
+    assert_allclose(mod.loglikeobs(params), mod_exog.loglikeobs(params), rtol=1e-12)
+    expected = model(endog, k_regimes=2, trend=trend.lower(), **kwargs).param_names
+    assert mod.param_names == expected

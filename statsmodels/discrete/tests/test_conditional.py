@@ -8,8 +8,11 @@ from statsmodels.discrete.conditional_models import (
     ConditionalMNLogit,
     ConditionalPoisson,
 )
+from statsmodels.genmod import families
+from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.numdiff import approx_fprime
+from statsmodels.tools.sm_exceptions import ModelWarning
 
 
 @pytest.fixture(params=[ConditionalLogit, ConditionalPoisson, ConditionalMNLogit])
@@ -609,3 +612,58 @@ def test_summary_after_remove_data(fit_func):
     assert isinstance(res.summary(), Summary)
     res.remove_data()
     assert isinstance(res.summary(), Summary)
+
+
+def test_poisson_constant_positive_groups():
+    # A group with the same positive count in every period contributes to
+    # the conditional likelihood. Such groups were dropped, which changed
+    # the estimates. The conditional Poisson MLE equals the slopes of a
+    # Poisson regression with a dummy for each group (Hausman, Hall and
+    # Griliches, 1984), which uses every group.
+    rng = np.random.default_rng(20261207)
+    n_groups = 50
+    g = np.repeat(np.arange(n_groups), 2)
+    post = np.tile([0.0, 1.0], n_groups)
+    treat = np.repeat(rng.integers(0, 2, n_groups), 2).astype(float)
+    alpha = np.repeat(rng.normal(0.5, 0.5, n_groups), 2)
+    y = rng.poisson(np.exp(alpha + 0.2 * post + 0.3 * post * treat))
+    x = np.column_stack([post, post * treat])
+    # 13 groups have the same positive count twice, 5 groups only zeros
+    y_grp = y.reshape(n_groups, 2)
+    assert np.sum((y_grp[:, 0] == y_grp[:, 1]) & (y_grp[:, 0] > 0)) == 13
+    assert np.sum(y_grp.sum(1) == 0) == 5
+
+    with pytest.warns(ModelWarning, match="5 groups and 10 observations"):
+        result = ConditionalPoisson(y, x, groups=g).fit()
+    assert result.model.nobs == 90
+
+    dummies = (g[:, None] == np.arange(n_groups)).astype(float)
+    result_fe = GLM(
+        y, np.column_stack([x, dummies]), family=families.Poisson()
+    ).fit(tol=1e-12)
+    params_fe = result_fe.params[:2]
+    # the conditional score vanishes at the fixed-effects estimates; atol
+    # because the score is zero there, its terms are of the order of the
+    # counts
+    assert_allclose(result.model.score(params_fe), 0, atol=1e-8)
+    assert_allclose(result.params, params_fe, rtol=1e-4)
+    assert_allclose(result.bse, result_fe.bse[:2], rtol=1e-4)
+
+
+@pytest.mark.parametrize(
+    "model_class, nobs, msg",
+    [
+        (ConditionalLogit, 6, "2 groups and 6 observations for having no within"),
+        (ConditionalMNLogit, 6, "2 groups and 6 observations for having no within"),
+        (ConditionalPoisson, 9, "1 groups and 3 observations for having only zero"),
+    ],
+)
+def test_drop_groups(model_class, nobs, msg):
+    # A group with a constant positive endog contributes only to the
+    # conditional Poisson likelihood, a group of zeros to none of them
+    endog = np.array([1, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 1], dtype=float)
+    groups = np.repeat(np.arange(4), 3)
+    exog = np.random.default_rng(11553).normal(size=(12, 1))
+    with pytest.warns(ModelWarning, match=f"^Dropped {msg}"):
+        model = model_class(endog, exog, groups=groups)
+    assert model.nobs == nobs

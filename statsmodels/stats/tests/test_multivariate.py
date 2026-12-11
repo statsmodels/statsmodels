@@ -55,6 +55,10 @@ def test_mv_mean():
     assert_allclose(res.t2, res_stata.T2, rtol=1e-10)
     assert_equal(res.df, [res_stata.df_m, res_stata.df_r])
 
+    statistic, pvalue = smmv.test_mvmean(x[:, 1:3], [21, 21], return_results=False)
+    assert_allclose(statistic, res_stata.F, rtol=1e-10)
+    assert_allclose(pvalue, res_stata.p_F, rtol=1e-10)
+
     # diff of paired sample
     mask = x[:, -1] == 1
     x1 = x[mask, 1:3]
@@ -101,6 +105,9 @@ def test_mv_mean():
 
     # test from data
     res = smmv.confint_mvmean(x, lin_transf=np.eye(4), alpha=0.05)
+    assert_allclose(res, ci2, rtol=1e-13)
+    # the default lin_transf=None is the identity, the means themselves
+    res = smmv.confint_mvmean(x, alpha=0.05)
     assert_allclose(res, ci2, rtol=1e-13)
 
 
@@ -410,6 +417,9 @@ def test_mvmean_2indep():
     assert_allclose(res.t2, res_stata.T2, rtol=1e-10)
     assert_equal(res.df, [res_stata.df_m, res_stata.df_r])
 
+    with pytest.raises(ValueError, match="same number of columns"):
+        smmv.test_mvmean_2indep(x, y[:, :3])
+
 
 def test_confint_simult():
     # example from book for simultaneous confint
@@ -458,6 +468,12 @@ def test_confint_simult():
     assert_allclose(res_constr2[1], upps, rtol=1e-13)
 
 
+@pytest.mark.parametrize("nobs", [0, -3.5])
+def test_confint_mvmean_nonpositive_nobs_raises(nobs):
+    with pytest.raises(ValueError, match="nobs must be positive"):
+        confint_mvmean_fromstats(np.zeros(2), np.eye(2), nobs, lin_transf=np.eye(2))
+
+
 class TestCovStructure:
 
     @classmethod
@@ -504,6 +520,23 @@ class TestCovStructure:
         stat, pv = smmv.test_cov_blockdiagonal(cov, nobs, block_len)
         assert_allclose(stat, chi2, rtol=1e-7)
         assert_allclose(pv, p_chi2, rtol=1e-6)
+
+        # the last block can be left out, it is the remainder
+        stat, pv = smmv.test_cov_blockdiagonal(cov, nobs, [2])
+        assert_allclose(stat, chi2, rtol=1e-7)
+        assert_allclose(pv, p_chi2, rtol=1e-6)
+
+    @pytest.mark.parametrize(
+        "block_len, match",
+        [
+            ([2, 2], "sum of block_len larger than shape"),
+            # a negative length gives overlapping blocks
+            ([3, -1], "blocks do not have matching shape"),
+        ],
+    )
+    def test_blockdiagonal_invalid_block_len(self, block_len, match):
+        with pytest.raises(ValueError, match=match):
+            smmv.test_cov_blockdiagonal(self.cov, self.nobs, block_len)
 
     def test_covmat(self):
         cov, nobs = self.cov, self.nobs

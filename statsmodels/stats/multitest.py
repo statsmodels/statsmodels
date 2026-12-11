@@ -1063,13 +1063,13 @@ class NullDistribution:
 
         Parameters
         ----------
-        zscores : scalar or ndarray
+        zscores : float or array_like
             The point or points at which the density is to be
             evaluated.
 
         Returns
         -------
-        scalar or ndarray
+        float or ndarray
             The empirical null Z-score density evaluated at the given
             points.
         """

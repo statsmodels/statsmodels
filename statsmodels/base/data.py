@@ -210,7 +210,12 @@ class ModelData:
                 # should not be here
                 pass
 
-            if check_implicit and not hasconst:
+            if check_implicit and not hasconst and self.exog.shape[1] == 0:
+                # An exog without columns cannot span a constant. matrix_rank
+                # raises on it for older NumPy, so skip the rank check.
+                self.k_constant = 0
+                self.const_idx = None
+            elif check_implicit and not hasconst:
                 # look for implicit constant
                 # Compute rank of augmented matrix
                 augmented_exog = np.column_stack(

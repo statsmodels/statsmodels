@@ -563,6 +563,59 @@ class TestHuberConvergence:
         assert_allclose(s, s_a)
 
 
+# The slices of a 2d array iterate until the slowest one converges, so they
+# match the 1d results to the tolerance of the iteration and not exactly
+HUBER_TOL = 1e-12
+
+
+@pytest.mark.parametrize("axis", [0, 1, -1])
+@pytest.mark.parametrize("shape", [(30, 4), (4, 30)])
+def test_huber_scalar_mu_initscale_2d(shape, axis):
+    # A scalar mu or initscale is used for every slice along axis, GH 550
+    x = np.random.default_rng(20241210).standard_normal(shape) + 2
+    h = scale.Huber(tol=HUBER_TOL)
+    slices = np.moveaxis(x, axis, -1).reshape(-1, x.shape[axis])
+    mu, s = h(x, initscale=1.2, axis=axis)
+    expected = np.array([h(v, initscale=1.2) for v in slices])
+    assert_allclose(mu, expected[:, 0], rtol=1e-9)
+    assert_allclose(s, expected[:, 1], rtol=1e-9)
+    # mu is not estimated; a 0-d array and a list of one value are the same
+    mu, s = h(x, mu=1.5, axis=axis)
+    expected = np.array([h(v, mu=1.5) for v in slices])
+    assert_equal(mu, np.full(slices.shape[0], 1.5))
+    assert_allclose(s, expected[:, 1], rtol=1e-9)
+    for mu_in in (np.array(1.5), [1.5]):
+        assert_equal(h(x, mu=mu_in, axis=axis)[1], s)
+
+
+def test_huber_scalar_mu_initscale_3d():
+    x = np.random.default_rng(77).standard_normal((12, 3, 5)) + 1
+    h = scale.Huber(tol=HUBER_TOL)
+    mu, s = h(x, mu=0.9, initscale=1.1, axis=1)
+    assert_equal(mu.shape, (12, 5))
+    for i, j in itertools.product(range(12), range(5)):
+        _, s_ij = h(x[i, :, j], mu=0.9, initscale=1.1)
+        assert_allclose(s[i, j], s_ij, rtol=1e-9)
+
+
+def test_huber_mu_initscale_per_slice():
+    # one value per slice is still used for its own slice
+    x = np.random.default_rng(5).standard_normal((30, 3)) + np.array([0, 1, 2])
+    h = scale.Huber(tol=HUBER_TOL)
+    mu = np.array([0.0, 1.0, 2.0])
+    _, s = h(x, mu=mu, initscale=np.array([1.0, 1.1, 1.2]))
+    for j in range(3):
+        _, s_j = h(x[:, j], mu=mu[j], initscale=1.0 + 0.1 * j)
+        assert_allclose(s[j], s_j, rtol=1e-9)
+
+
+@pytest.mark.parametrize("kwargs", [{"mu": "a"}, {"initscale": "a"}])
+def test_huber_mu_initscale_validation(kwargs):
+    x = np.random.default_rng(5).standard_normal(30)
+    with pytest.raises(ValueError):
+        scale.Huber()(x, **kwargs)
+
+
 class TestHuberAxes:
     @classmethod
     def setup_class(cls):

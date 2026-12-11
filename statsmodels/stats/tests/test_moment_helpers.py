@@ -5,6 +5,7 @@ Author: Josef Perktold
 """
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
 from scipy import stats as scipy_stats
 
@@ -129,6 +130,20 @@ def test_mnc2mvsk_exponential():
     res = mnc2mvsk(mnc_scipy)
     expected = scipy_stats.expon.stats(moments="mvsk")
     assert_allclose(res, expected, atol=1e-13)
+
+
+def test_mnc2mc_exponential():
+    # Exponential(scale=1): non-central moments k!, central moments
+    # 1, 2 and 9 for k = 2, 3, 4
+    mnc = [1.0, 2.0, 6.0, 24.0]
+    assert_allclose(mnc2mc(mnc), [1.0, 1.0, 2.0, 9.0], rtol=1e-13)
+    # wmean=False returns the first central moment, zero, instead of the mean
+    assert_allclose(mnc2mc(mnc, wmean=False), [0.0, 1.0, 2.0, 9.0], rtol=1e-13)
+    # a Series is converted like a list
+    res = mnc2mc(pd.Series(mnc))
+    assert isinstance(res, list)
+    assert_allclose(res, [1.0, 1.0, 2.0, 9.0], rtol=1e-13)
+    assert_allclose(mc2mnc(pd.Series([1.0, 1.0, 2.0, 9.0])), mnc, rtol=1e-13)
 
 
 def test_mnc2mvsk_standard_normal():

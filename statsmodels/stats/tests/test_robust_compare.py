@@ -201,6 +201,13 @@ class TestTrimmedR1:
         tm2 = tm.reset_fraction(0.0)
         assert_equal(tm2.nobs_reduced, tm2.nobs)
 
+        # 18 observations: trimming 9 at each tail leaves none
+        with pytest.raises(ValueError, match="Proportion too big"):
+            TrimmedMean(tm.data[:18], 0.5)
+        tm3 = TrimmedMean(tm.data[:18], 0.45)
+        assert_equal(tm3.nobs_reduced, 2)
+        assert_allclose(tm3.mean_trimmed, np.sort(tm.data[:18])[8:10].mean())
+
     @pytest.mark.parametrize("axis", [0, 1])
     def test_vectorized(self, axis):
         tm = self.tm

@@ -1,10 +1,71 @@
 import numpy as np
 from numpy.testing import assert_allclose
+import pytest
 
 from statsmodels.stats.correlation_tools import (
     GaussianMultivariateKernel,
     kernel_covariance,
 )
+from statsmodels.tools.sm_exceptions import SpecificationWarning
+
+
+def _kernel_data():
+    # three independent copies of a 2-dimensional process at locations 0..3
+    rng = np.random.default_rng(4415)
+    exog = rng.standard_normal((12, 2))
+    loc = np.tile(np.arange(4.0), 3)
+    groups = np.repeat([10, 20, 30], 4)
+    return exog, loc, groups
+
+
+def test_kernel_covariance_bandwidth_vector():
+    # C(x, y) is the kernel weighted average of the products of all pairs of
+    # observations within a group; with one location column the Gaussian
+    # kernel is exp(-(x - loc)**2 / (2 * bw**2)) / bw
+    exog, loc, groups = _kernel_data()
+    bw = 0.8
+
+    def kern(x):
+        return np.exp(-((x - loc) ** 2) / (2 * bw**2)) / bw
+
+    def cov_by_hand(x, y):
+        kx, ky = kern(x), kern(y)
+        num, den = np.zeros((2, 2)), 0.0
+        for g in np.unique(groups):
+            idx = np.flatnonzero(groups == g)
+            for j1 in idx:
+                for j2 in idx:
+                    num += kx[j1] * ky[j2] * np.outer(exog[j1], exog[j2])
+                    den += kx[j1] * ky[j2]
+        return num / den
+
+    kernel = GaussianMultivariateKernel()
+    kernel.set_bandwidth(np.array([bw]))
+    assert_allclose(kernel.call(0.5, loc[:, None]), kern(0.5), rtol=1e-12)
+
+    # a 1-d loc is a single location column
+    for loc_arg in (loc, loc[:, None]):
+        cv = kernel_covariance(exog, loc_arg, groups, bw=np.array([bw]))
+        for x, y in [(0.0, 0.0), (0.5, 2.0), (3.0, 1.0)]:
+            assert_allclose(cv(x, y), cov_by_hand(x, y), rtol=1e-12)
+
+
+def test_kernel_covariance_no_nearby_data():
+    # Far outside the locations all kernel weights are zero
+    exog, loc, groups = _kernel_data()
+    cv = kernel_covariance(exog, loc, groups, bw=np.array([0.01]))
+    with pytest.warns(SpecificationWarning, match="Effective sample size is 0"):
+        res = cv(100.0, 100.0)
+    assert res.shape == (2, 2)
+    assert np.isnan(res).all()
+
+
+def test_kernel_covariance_rows_mismatch():
+    exog, loc, groups = _kernel_data()
+    with pytest.raises(ValueError, match="same number of rows"):
+        kernel_covariance(exog, loc[:-1], groups)
+    with pytest.raises(ValueError, match="same number of rows"):
+        kernel_covariance(exog, loc, groups[:-1])
 
 
 def test_kernel_covariance():

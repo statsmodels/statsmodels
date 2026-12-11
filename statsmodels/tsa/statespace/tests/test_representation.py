@@ -12,6 +12,7 @@ Kim, Chang-Jin, and Charles R. Nelson. 1999.
 Classical and Gibbs-Sampling Approaches with Applications".
 MIT Press Books. The MIT Press.
 """
+from contextlib import nullcontext
 from pathlib import Path
 import warnings
 
@@ -24,6 +25,7 @@ from numpy.testing import (
 import pandas as pd
 import pytest
 
+from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tsa.statespace import sarimax, tools
 from statsmodels.tsa.statespace.initialization import Initialization
 from statsmodels.tsa.statespace.kalman_filter import (
@@ -1073,9 +1075,10 @@ def test_predict():
         )
         assert_equal(str(w[0].message), message)
 
-    # Check that dynamic > nobs is an warning
+    # Check that dynamic > nobs is an warning (with end=11, dynamic=11 is after
+    # the end of prediction)
     with warnings.catch_warnings(record=True) as w:
-        res.predict(end=11, dynamic=11, obs_intercept=np.zeros((1, 1)))
+        res.predict(end=12, dynamic=11, obs_intercept=np.zeros((1, 2)))
         message = (
             "Dynamic prediction specified to begin during"
             " out-of-sample forecasting period, and so has no"
@@ -1160,6 +1163,58 @@ def test_predict():
         res.predict(end=res.nobs + 2, obs_cov=np.zeros((1, 1)))
     with pytest.raises(ValueError):
         res.predict(end=res.nobs + 2, obs_cov=np.zeros((1, 1, 1)))
+
+
+AFTER_END = "Dynamic prediction specified to begin after the end of prediction"
+OUT_OF_SAMPLE = "Dynamic prediction specified to begin during out-of-sample"
+
+
+@pytest.mark.parametrize("level", ["filter", "mle"])
+@pytest.mark.parametrize(
+    "start, end, dynamic, message",
+    [
+        # In-sample prediction of periods 2 to 7; FilterResults.predict
+        # excludes end=8, as the end of a slice. Dynamic prediction from
+        # period 7, the last one; from period 8 = end; from period 9
+        pytest.param(2, 8, 5, None, id="in-sample-last"),
+        pytest.param(2, 8, 6, AFTER_END, id="in-sample-end"),
+        pytest.param(2, 8, 7, AFTER_END, id="in-sample-after-end"),
+        # Prediction of periods 15 to 22 with nobs = 20. Dynamic prediction
+        # from period 19, the last observation; from period 20 = nobs; from
+        # period 22, the last one; from period 23 = end
+        pytest.param(15, 23, 4, None, id="last-observation"),
+        pytest.param(15, 23, 5, OUT_OF_SAMPLE, id="nobs"),
+        pytest.param(15, 23, 7, OUT_OF_SAMPLE, id="last"),
+        pytest.param(15, 23, 8, AFTER_END, id="end"),
+    ],
+)
+def test_predict_dynamic_without_effect_warns(level, start, end, dynamic, message):
+    # Dynamic prediction that begins after the last predicted period, or in
+    # the out-of-sample period (where it begins anyway), has no effect and
+    # warns. It did not warn when it began at the period right after them
+    # (dynamic == end, start + dynamic == nobs).
+    rng = np.random.default_rng(20261129)
+    endog = rng.standard_normal(20)
+    phi = 0.5
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).smooth([phi, 1.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        with pytest.warns(ValueWarning, match=message) if message else nullcontext():
+            if level == "filter":
+                pred = res.filter_results.predict(start, end, dynamic=dynamic)
+                pred = pred.forecasts[0]
+            else:
+                # MLEResults.predict includes end
+                pred = res.predict(start, end - 1, dynamic=dynamic)
+
+    # AR(1) forecasts: phi ** (t - o + 1) * y[o - 1] for period t, where o
+    # is the first period predicted from predicted values: t itself (the
+    # one-step forecast), the start of dynamic prediction, or nobs
+    origin = start + dynamic if message is None else np.inf
+    periods = np.arange(start, end)
+    o = np.minimum(np.minimum(periods, origin), 20).astype(int)
+    desired = phi ** (periods - o + 1) * endog[o - 1]
+    assert_allclose(pred, desired, rtol=1e-12)
 
 
 def test_standardized_forecasts_error():
@@ -1918,3 +1973,95 @@ def test_prediction_results_time_varying_dynamic():
     # Each forecast uses the intercept of its period
     forecasts = mod["design"] @ pred.predicted_state + desired
     assert_allclose(pred.forecasts, forecasts)
+
+
+def _diff_endog_model(k_endog):
+    # Ten observations with the sixth missing in the first series
+    endog = np.arange(10.0 * k_endog).reshape(10, k_endog)
+    endog[5, 0] = np.nan
+    mod = KalmanFilter(endog, k_states=1)
+    mod["design"] = np.ones((k_endog, 1))
+    mod["transition"] = [[0.5]]
+    mod["selection"] = [[1.0]]
+    mod["state_cov"] = [[1.0]]
+    mod["obs_cov"] = np.eye(k_endog)
+    mod.initialize_known([0.0], [[1.0]])
+    return mod
+
+
+@pytest.mark.parametrize("form", ["ndarray", "list", "series", "column"])
+@pytest.mark.parametrize("nobs_append", [0, 1])
+def test_diff_endog_univariate(form, nobs_append):
+    # A revision of the fourth observation, a value for the missing sixth one,
+    # and a new observation if appended
+    mod = _diff_endog_model(1)
+    new_endog = np.r_[np.arange(10.0), [10.0] * nobs_append]
+    new_endog[3] = 99.0
+    if form == "list":
+        new_endog = new_endog.tolist()
+    elif form == "series":
+        new_endog = pd.Series(new_endog)
+    elif form == "column":
+        new_endog = new_endog[:, None]
+    revision_ix, new_ix = mod.diff_endog(new_endog)
+    assert revision_ix == [(3, 0)]
+    assert new_ix == [(5, 0)] + [(10, 0)] * nobs_append
+
+
+@pytest.mark.parametrize("form", ["ndarray", "list", "dataframe"])
+def test_diff_endog_multivariate(form):
+    mod = _diff_endog_model(2)
+    new_endog = np.arange(20.0).reshape(10, 2)
+    new_endog[2, 1] = -1.0
+    new_endog[7, 0] = np.nan
+    if form == "list":
+        new_endog = new_endog.tolist()
+    elif form == "dataframe":
+        new_endog = pd.DataFrame(new_endog)
+    revision_ix, new_ix = mod.diff_endog(new_endog)
+    # A changed value, and a value that is no longer observed
+    assert revision_ix == [(2, 1), (7, 0)]
+    assert new_ix == [(5, 0)]
+
+
+def test_diff_endog_complex():
+    # The values are compared as given, so that a change of the imaginary
+    # part is a revision
+    mod = _diff_endog_model(1)
+    new_endog = np.arange(10.0) + 0j
+    new_endog[4] += 1j
+    revision_ix, new_ix = mod.diff_endog(new_endog)
+    assert revision_ix == [(4, 0)]
+    assert new_ix == [(5, 0)]
+
+
+@pytest.mark.parametrize("new_endog", [np.zeros(10), np.zeros((10, 1)), np.zeros((10, 3))])
+def test_diff_endog_wrong_columns(new_endog):
+    mod = _diff_endog_model(2)
+    with pytest.raises(ValueError, match="new_endog is required to have shape"):
+        mod.diff_endog(new_endog)
+
+
+@pytest.mark.parametrize("k_endog", [1, 2])
+@pytest.mark.parametrize("form", ["list", "pandas", "fortran"])
+def test_clone_array_like_endog(k_endog, form):
+    # Input other than an ndarray is read as shaped (nobs, k_endog), as a
+    # C-ordered ndarray is, and a Fortran-ordered ndarray is still read as
+    # shaped (k_endog, nobs)
+    mod = _diff_endog_model(k_endog)
+    endog = np.arange(12.0 * k_endog).reshape(12, k_endog) % 5
+    if k_endog == 1:
+        endog = endog[:, 0]
+    desired = mod.clone(endog).filter()
+    if form == "list":
+        new_endog = endog.tolist()
+    elif form == "fortran":
+        new_endog = np.asfortranarray(np.atleast_2d(endog.T))
+    elif k_endog == 1:
+        new_endog = pd.Series(endog)
+    else:
+        new_endog = pd.DataFrame(endog)
+    actual = mod.clone(new_endog).filter()
+    assert actual.nobs == 12
+    assert_allclose(actual.endog, desired.endog, rtol=1e-12)
+    assert_allclose(actual.llf, desired.llf, rtol=1e-12)

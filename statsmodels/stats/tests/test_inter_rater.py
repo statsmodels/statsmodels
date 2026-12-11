@@ -297,6 +297,15 @@ class TestWeightedCohens(CheckCohens):
         assert_almost_equal(kappa, self.res2[0], decimal=4)
 
 
+def test_results_bunch():
+    from statsmodels.stats.inter_rater import ResultsBunch
+
+    # a dict with attribute access, printed with its template "%r"
+    res = ResultsBunch(a=1, b="x")
+    assert_equal((res.a, res["b"]), (1, "x"))
+    assert_equal(str(res), "{'a': 1, 'b': 'x'}")
+
+
 def test_cohenskappa_weights():
     # some tests for equivalent results with different options
     rs = np.random.RandomState(9743678)
@@ -632,6 +641,20 @@ def test_aggregate_raters():
     assert_equal(np.unique(diagnoses), categories)
 
 
+def test_aggregate_raters_n_cat():
+    # with n_cat the data are the category codes 0, ..., n_cat - 1 and unused
+    # categories have a column of zeros; counts by hand
+    data = [[0, 0, 1], [1, 1, 1], [0, 2, 2]]
+    expected = np.array([[2, 1, 0, 0], [0, 3, 0, 0], [1, 0, 2, 0]])
+    counts, categories = aggregate_raters(data, n_cat=4)
+    assert_equal(counts, expected)
+    assert_equal(categories, np.arange(4))
+    # without n_cat only the categories in the data are used
+    counts, categories = aggregate_raters(data)
+    assert_equal(counts, expected[:, :3])
+    assert_equal(categories, [0, 1, 2])
+
+
 @pytest.mark.parametrize(
     "data",
     [
@@ -824,6 +847,13 @@ def test_cohens_kappa_rejects_non_finite_weights(weights, wt):
         warnings.simplefilter("error")
         with pytest.raises(ValueError, match="weights must be finite"):
             cohens_kappa(table, weights=weights, wt=wt)
+
+
+@pytest.mark.parametrize("weights", [None, [0, 1, 3]])
+def test_cohens_kappa_unknown_wt(weights):
+    table = [[10, 2, 1], [3, 12, 2], [1, 2, 9]]
+    with pytest.raises(ValueError, match="wt option is not known"):
+        cohens_kappa(table, weights=weights, wt="cubic")
 
 
 def test_cohens_kappa_toeplitz_equal_first_and_last_weights():

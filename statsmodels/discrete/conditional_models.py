@@ -39,6 +39,13 @@ def _check_cov_type(kwargs):
 
 class _ConditionalModel(base.LikelihoodModel):
 
+    _drop_reason = "having no within-group variance"
+
+    def _drop_group(self, y):
+        # A group in which endog is constant does not contribute to the
+        # conditional likelihood
+        return np.std(y) == 0
+
     def __init__(self, endog, exog, missing="none", **kwargs):
 
         if "groups" not in kwargs:
@@ -69,7 +76,8 @@ class _ConditionalModel(base.LikelihoodModel):
                 row_ix[g] = []
             row_ix[g].append(i)
 
-        # Split the data into groups and remove groups with no variation
+        # Split the data into groups and remove the groups that do not
+        # contribute to the conditional likelihood
         endog, exog = np.asarray(endog), np.asarray(exog)
         offset = kwargs.get("offset")
         self._endog_grp = []
@@ -84,7 +92,7 @@ class _ConditionalModel(base.LikelihoodModel):
         drops = [0, 0]
         for _, ix in row_ix.items():
             y = endog[ix].flat
-            if np.std(y) == 0:
+            if self._drop_group(y):
                 drops[0] += 1
                 drops[1] += len(y)
                 continue
@@ -99,7 +107,7 @@ class _ConditionalModel(base.LikelihoodModel):
         if drops[0] > 0:
             msg = (
                 f"Dropped {drops[0]} groups and {drops[1]} observations for "
-                f"having no within-group variance"
+                f"{self._drop_reason}"
             )
             warnings.warn(msg, ModelWarning, stacklevel=2)
 
@@ -495,7 +503,25 @@ class ConditionalPoisson(_ConditionalModel):
     missing : {'none', 'drop', 'raise'}, optional
         If 'none', no nan checking is done. If 'drop', any observations
         with nans are dropped. If 'raise', an error is raised.
+
+    Notes
+    -----
+    Groups in which every count is zero do not contribute to the conditional
+    likelihood and are dropped.
+
+    .. versionchanged:: 0.16.0
+
+       Groups in which every count is the same positive number are used.
+       They contribute to the conditional likelihood, but were dropped
+       before, which gave wrong estimates.
     """
+
+    _drop_reason = "having only zero counts"
+
+    def _drop_group(self, y):
+        # A group with a constant positive count contributes to the
+        # conditional likelihood, only a group without counts does not
+        return np.sum(y) == 0
 
     def loglike(self, params):
         """

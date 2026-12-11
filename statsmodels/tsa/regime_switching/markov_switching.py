@@ -784,6 +784,14 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             Zero-indexed observation number at which to start forecasting,
             i.e., the first forecast is start. Can also be a date string to
             parse or a datetime type. Default is the zeroth observation.
+
+            .. versionchanged:: 0.16.0
+
+               The default is the zeroth observation also for data with a
+               ``RangeIndex`` that does not start at zero, such as a
+               ``MarkovAutoregression`` of a Series with the default index.
+               Before, the first label of the index was used as a location,
+               so the first predictions were missing and ``resid`` raised.
         end : int, str, or datetime, optional
             Zero-indexed observation number at which to end forecasting, i.e.,
             the last forecast is end. Can also be a date string to
@@ -809,6 +817,29 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             current regime. For larger integers, returns predictions
             conditional on the current regime and some number of past regimes.
 
+            .. versionchanged:: 0.16.0
+
+               With `start` or `end`, conditional predictions are selected
+               along the time axis. Before, the selection was applied to the
+               regime axis, so the result had every period and the wrong
+               regimes (none if `start` was at least ``k_regimes``).
+
+               With a single observation (``nobs`` 1), predictions are
+               computed as with more observations. Before, the last regime
+               axis was taken for the time axis, so only the predictions for
+               the first regime of that axis were returned, without a time
+               axis: for ``MarkovRegression`` also with `conditional` False
+               (and so in ``fittedvalues`` and ``resid``), for
+               ``MarkovAutoregression`` with `conditional` at least
+               ``order``.
+
+               A ``MarkovAutoregression`` prediction conditional on the
+               current regime and fewer than ``order`` past regimes (True or
+               1 to ``order``) is the expected value given those regimes.
+               Before, it was multiplied by their probability, so it was
+               shrunk toward zero where that probability was below one.
+               Where the probability is zero, the prediction is NaN.
+
         Returns
         -------
         predict : ndarray
@@ -824,7 +855,8 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             forecasting is not implemented.
         """
         if start is None:
-            start = self._index[0]
+            # An integer is a location, also for a RangeIndex
+            start = 0
 
         # Handle start, end
         start, end, out_of_sample, prediction_index = self._get_prediction_index(
@@ -834,9 +866,12 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         if out_of_sample > 0:
             raise NotImplementedError
 
-        # Perform in-sample prediction
+        # Perform in-sample prediction. Drop the regime axes of length one
+        # (predictions that do not depend on that regime), never the last
+        # (time) axis, which has length one if nobs is 1
         predict = self.predict_conditional(params)
-        squeezed = np.squeeze(predict)
+        regime_axes = tuple(i for i, n in enumerate(predict.shape[:-1]) if n == 1)
+        squeezed = np.squeeze(predict, axis=regime_axes)
 
         # Check if we need to do weighted averaging
         if squeezed.ndim - 1 > conditional:
@@ -853,14 +888,22 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
                 results = self.filter(params, return_raw=True)
                 probabilities = results.predicted_joint_probabilities
 
-            # Compute weighted average
+            # Compute weighted average over the regimes that are not conditioned
+            # on, with weights that sum to one given the conditioning regimes
+            weights = probabilities
             predict = predict * probabilities
             for _ in range(predict.ndim - 1 - int(conditional)):
                 predict = np.sum(predict, axis=-2)
+                weights = np.sum(weights, axis=-2)
+            # Undefined (NaN) where the conditioning regimes have probability 0
+            predict = np.divide(
+                predict, weights, out=np.full_like(predict, np.nan), where=weights != 0
+            )
         else:
             predict = squeezed
 
-        return predict[start : end + out_of_sample + 1]
+        # Select the periods, the last axis
+        return predict[..., start : end + out_of_sample + 1]
 
     def predict_conditional(self, params):
         """
@@ -1365,6 +1408,19 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         MarkovSwitchingResults or ndarray
             The results object, or the array of maximizing (constrained)
             parameters if `return_params` is True.
+
+        Raises
+        ------
+        ValueError
+            If an iteration of the EM algorithm (see `em_iter`) of a
+            MarkovRegression or MarkovAutoregression model estimates a
+            variance that is zero, on the boundary of the parameter space
+            where the likelihood is unbounded, or NaN.
+
+            .. versionchanged:: 0.16.0
+
+               Before, a later step raised another error, such as a
+               ``LinAlgError`` from the next EM iteration.
         """
 
         if start_params is None:
@@ -1387,13 +1443,15 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
 
         # Get better start params through EM algorithm
         if em_iter and not self.tvtp:
-            start_params = self._fit_em(
+            em_params = self._fit_em(
                 start_params,
                 transformed=transformed,
                 maxiter=em_iter,
                 tolerance=0,
             )
-            transformed = True
+            if self._em_params_usable(em_params):
+                start_params = em_params
+                transformed = True
 
         if transformed:
             start_params = self.untransform_params(start_params)
@@ -1637,6 +1695,25 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
 
         # Return transformed parameters
         return self.transform_params(params)
+
+    def _em_params_usable(self, params):
+        """
+        Whether the optimizer can start from the parameters after EM
+
+        Parameters
+        ----------
+        params : ndarray
+            The (constrained) parameters after the EM iterations of `fit`.
+
+        Returns
+        -------
+        bool
+            True in the base class. A model whose EM step can estimate
+            parameters that `untransform_params` cannot map warns and returns
+            False for them, and `fit` then starts the optimizer from the
+            parameters before the EM iterations.
+        """
+        return True
 
     @property
     def start_params(self):
@@ -2082,12 +2159,13 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
             self._rank = None
             self._get_robustcov_results(cov_type=cov_type, use_self=True, **cov_kwds)
         except np.linalg.LinAlgError:
-            self._rank = 0
+            # As for cov_type="none": no note on the rank in the summary
+            self._rank = np.nan
             k_params = len(self.params)
             self.cov_params_default = np.zeros((k_params, k_params)) * np.nan
-            self.cov_kwds["cov_type"] = (
-                "Covariance matrix could not be calculated: singular."
-                " information matrix."
+            self.cov_kwds["description"] = (
+                "Covariance matrix could not be calculated: the information"
+                " matrix is not finite or is singular."
             )
 
         # Copy over arrays
@@ -2338,6 +2416,14 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
             Zero-indexed observation number at which to start forecasting,
             i.e., the first forecast is start. Can also be a date string to
             parse or a datetime type. Default is the zeroth observation.
+
+            .. versionchanged:: 0.16.0
+
+               The default is the zeroth observation also for data with a
+               ``RangeIndex`` that does not start at zero, such as a
+               ``MarkovAutoregression`` of a Series with the default index.
+               Before, the first label of the index was used as a location,
+               so the first predictions were missing and ``resid`` raised.
         end : int, str, or datetime, optional
             Zero-indexed observation number at which to end forecasting, i.e.,
             the last forecast is end. Can also be a date string to
@@ -2362,6 +2448,29 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
             predictions. If True or 1, returns predictions conditional on the
             current regime. For larger integers, returns predictions
             conditional on the current regime and some number of past regimes.
+
+            .. versionchanged:: 0.16.0
+
+               With `start` or `end`, conditional predictions are selected
+               along the time axis. Before, the selection was applied to the
+               regime axis, so the result had every period and the wrong
+               regimes (none if `start` was at least ``k_regimes``).
+
+               With a single observation (``nobs`` 1), predictions are
+               computed as with more observations. Before, the last regime
+               axis was taken for the time axis, so only the predictions for
+               the first regime of that axis were returned, without a time
+               axis: for ``MarkovRegression`` also with `conditional` False
+               (and so in ``fittedvalues`` and ``resid``), for
+               ``MarkovAutoregression`` with `conditional` at least
+               ``order``.
+
+               A ``MarkovAutoregression`` prediction conditional on the
+               current regime and fewer than ``order`` past regimes (True or
+               1 to ``order``) is the expected value given those regimes.
+               Before, it was multiplied by their probability, so it was
+               shrunk toward zero where that probability was below one.
+               Where the probability is zero, the prediction is NaN.
 
         Returns
         -------

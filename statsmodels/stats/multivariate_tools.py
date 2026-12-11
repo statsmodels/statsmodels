@@ -306,9 +306,13 @@ class CCStatsResult:
     roys_largest_root : float
         Roy's Largest Root statistic.
     df_resid : float
-        Residual degrees of freedom.
+        Residual degrees of freedom, ``k1 * (nobs - k2 - demean)``, where
+        k1 and k2 are the numbers of columns of x1 and x2 and demean
+        counts as 1 if true.
     df_model : float
-        Model (hypothesis) degrees of freedom.
+        ``(k1 * k2 - k1) / 2``, half of the hypothesis degrees of freedom
+        ``k1 * k2`` minus ``k1``. This is the value stored as "df_m" in the
+        dict returned by default.
     """
 
     ccorr: np.ndarray

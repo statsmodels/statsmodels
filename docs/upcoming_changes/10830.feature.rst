@@ -1,0 +1,8 @@
+- Add :class:`~statsmodels.genmod.distributed_gee.DistributedGEE`, a GEE fit
+  to data split into partitions of whole clusters, holding one partition in
+  memory at a time. It combines the fits of the partitions by aggregated
+  estimating equations (Lin and Xi, 2011) and refines the estimate with
+  Fisher scoring steps over the partitions (the same as Newton steps for
+  canonical links). With an independence working correlation the estimate
+  and its robust covariance converge to those of ``GEE``. It is available
+  from ``statsmodels.genmod.api``. :issue:`10793`, :pr:`10830`

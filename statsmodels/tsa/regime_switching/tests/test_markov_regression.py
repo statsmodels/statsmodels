@@ -3735,6 +3735,22 @@ def test_results_fittedvalues_resid_joint_likelihoods_cov_params_robust():
     assert_allclose(cov_robust, expected, rtol=1e-8)
 
 
+def test_cov_params_not_calculated_summary():
+    # With a NaN constant the Hessian is not finite and the covariance matrix
+    # cannot be calculated. The summary says so, and does not report a
+    # singular covariance matrix with condition number NaN.
+    endog = np.random.default_rng(0).standard_normal(30) + 10
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    res = mod.smooth([0.9, 0.1, np.nan, 11.0, 1.0])
+    assert np.all(np.isnan(res.cov_params_default))
+    assert res.cov_kwds["description"].startswith(
+        "Covariance matrix could not be calculated"
+    )
+    text = res.summary().as_text()
+    assert "Covariance matrix could not be calculated" in text
+    assert "singular or near-singular" not in text
+
+
 def test_hessian_respects_transformed():
     # GH#10148: hessian previously ignored transformed, unlike score().
     rng = np.random.default_rng(0)
@@ -4024,6 +4040,77 @@ def test_em_update_switching_variance():
         resid = endog - design @ beta
         assert_allclose(actual[[2 + i, 4 + i]], beta, rtol=1e-10)
         assert_allclose(actual[6 + i], np.sum(w * resid**2) / np.sum(w), rtol=1e-10)
+
+
+@pytest.mark.parametrize("trend", ["n", "c"])
+def test_em_zero_variance_raises(trend):
+    # Regime 0 has mean zero and a tiny variance, and observation 3 is
+    # exactly zero, so the smoothed probabilities of regime 0 are concentrated
+    # on it (the density of the other observations underflows to zero). The
+    # M-step (weighted least squares) then fits observation 3 exactly and
+    # estimates a variance of zero, where the likelihood is unbounded. The
+    # next EM iteration raised LinAlgError("SVD did not converge").
+    endog, _ = two_regime_data(nobs=12)
+    endog[3] = 0.0
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, trend=trend, switching_variance=True
+    )
+    # p[0->0], p[1->0], (const[0], const[1]), sigma2[0], sigma2[1]
+    const = [0.0, 2.0] if trend == "c" else []
+    params = np.r_[0.5, 0.5, const, 1e-30, 1.0]
+    probs = mod.smooth(params).smoothed_marginal_probabilities[:, 0]
+    # atol: the probabilities of the other observations are exactly zero, and
+    # that of observation 3 is one up to the density of regime 1 there
+    assert_allclose(probs, np.eye(12)[3], rtol=0, atol=1e-12)
+
+    with pytest.raises(ValueError, match=r"estimated sigma2\[0\] = 0\.0\. A"):
+        em_update(mod, params)
+
+
+def test_em_nan_variance_raises():
+    # Regime 1 has a tiny variance and no observation is near its mean, so
+    # its smoothed probabilities are zero in every period and the M-steps of
+    # its transition probabilities and its variance divide zero by zero
+    endog, _ = two_regime_data(nobs=12)
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, trend="n", switching_variance=True
+    )
+    params = np.r_[0.5, 0.5, 1.0, 1e-30]
+    probs = mod.smooth(params).smoothed_marginal_probabilities[:, 1]
+    # atol: exactly zero, since the density of regime 1 underflows
+    assert_allclose(probs, np.zeros(12), rtol=0, atol=1e-300)
+
+    # The divisions of zero by zero do not warn on every platform (not on
+    # Pyodide)
+    with np.errstate(invalid="ignore"):
+        with pytest.raises(ValueError, match=r"estimated sigma2\[1\] = nan\. A"):
+            em_update(mod, params)
+
+
+def test_fit_em_zero_variance():
+    # With few observations, the EM iterations of fit concentrate the
+    # smoothed probabilities of regime 0 on one observation, so that its
+    # variance goes to zero. The last EM iteration gives a variance of zero,
+    # so the fit returned NaN for the log-likelihood (with the EM steps
+    # before #11066 an earlier EM iteration raised LinAlgError("SVD did not
+    # converge")). For other data, whether the EM iterations reach a variance
+    # of exactly zero depends on the platform's rounding;
+    # test_em_zero_variance_raises checks the EM step at fixed parameters.
+    endog = [
+        -4.902361486979078,
+        -3.9713169719899586,
+        -2.9560041328580198,
+        1.3644360971163567,
+        -3.657782712278048,
+        -6.208283587598249,
+        -4.3575525559514166,
+        -1.775886687465325,
+    ]
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, switching_variance=True
+    )
+    with pytest.raises(ValueError, match=r"estimated sigma2\[0\] = 0\.0\. A"):
+        mod.fit(disp=False)
 
 
 @pytest.mark.parametrize("switching_variance", [False, True])

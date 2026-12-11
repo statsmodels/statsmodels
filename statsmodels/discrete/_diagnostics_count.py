@@ -341,6 +341,24 @@ def test_poisson_dispersion(results, method="all"):
         The instance also has a `summary_frame` method that returns the
         results as a pandas DataFrame.
 
+    Notes
+    -----
+    The "CT" tests are the t-tests of the auxiliary regressions of Cameron
+    and Trivedi [1]_. ``((y - mu)**2 - y) / mu`` is regressed on ``mu`` for the
+    alternative ``mu (1 + a mu)``, "CT nb2", and on a constant for the
+    alternative ``mu (1 + a)``, "CT nb1".
+
+    .. versionchanged:: 0.16.0
+
+       "CT nb1" regresses on a constant. Before, it regressed on ``mu`` and
+       was the same as "CT nb2".
+
+    References
+    ----------
+    .. [1] Cameron, A. Colin, and Pravin K. Trivedi. 1990. “Regression-Based
+           Tests for Overdispersion in the Poisson Model.” Journal of
+           Econometrics 46 (3): 347-64.
+           https://doi.org/10.1016/0304-4076(90)90014-K.
     """
 
     if method != "all":
@@ -383,7 +401,7 @@ def test_poisson_dispersion(results, method="all"):
     results_all.append([stat_ols_nb2, pval_ols_nb2])
     description.append(["CT nb2", "mu (1 + a mu)"])
 
-    res_ols_nb1 = OLS(endog_v, fitted).fit(use_t=False)
+    res_ols_nb1 = OLS(endog_v, np.ones(len(endog_v))).fit(use_t=False)
     stat_ols_nb1 = res_ols_nb1.tvalues[0]
     pval_ols_nb1 = res_ols_nb1.pvalues[0]
     results_all.append([stat_ols_nb1, pval_ols_nb1])

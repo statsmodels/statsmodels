@@ -121,8 +121,8 @@ class Table:
     table : array_like
         A contingency table.
     shift_zeros : bool, optional
-        If True and any cell count is zero, add 0.5 to all values
-        in the table.
+        If True, cells with a count of zero are set to 0.5. The other
+        cells are not changed.
 
     Attributes
     ----------
@@ -181,8 +181,8 @@ class Table:
             The raw data, from which a contingency table is constructed
             using the first two columns.
         shift_zeros : bool, optional
-            If True and any cell count is zero, add 0.5 to all values
-            in the table.
+            If True, cells with a count of zero are set to 0.5. The other
+            cells are not changed.
 
         Returns
         -------
@@ -492,8 +492,8 @@ class SquareTable(Table):
         A square contingency table, or DataFrame that is converted
         to a square form.
     shift_zeros : bool, optional
-        If True and any cell count is zero, add 0.5 to all values
-        in the table.
+        If True, cells with a count of zero are set to 0.5. The other
+        cells are not changed.
 
     Notes
     -----
@@ -711,8 +711,8 @@ class Table2x2(SquareTable):
     table : array_like
         A 2x2 contingency table
     shift_zeros : bool, optional
-        If True, 0.5 is added to all cells of the table if any cell is
-        equal to zero.
+        If True, cells with a count of zero are set to 0.5. The other
+        cells are not changed.
 
     Notes
     -----
@@ -748,8 +748,8 @@ class Table2x2(SquareTable):
             The raw data, the first column defines the rows and the
             second column defines the columns.
         shift_zeros : bool, optional
-            If True, and if there are any zeros in the contingency
-            table, add 0.5 to all four cells of the table.
+            If True, cells with a count of zero are set to 0.5. The other
+            cells are not changed.
 
         Returns
         -------

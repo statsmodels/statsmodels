@@ -45,6 +45,17 @@ _mask_map = {
 }
 
 
+def _calendar_freq_letter(freq):
+    # The first letter of the frequency string of the data, with business and
+    # custom business month, quarter and year rules (BME, BQS, BYE, CBMS, ...)
+    # reduced to their calendar counterparts, as in tsatools.freq_to_period
+    if freq is None:
+        return ""
+    if freq.startswith(("CBM", "BM", "BQ", "BY")):
+        freq = freq.lstrip("BC")
+    return freq[0]
+
+
 class UnobservedComponents(MLEModel):
     r"""
     Univariate unobserved components time series model
@@ -103,13 +114,21 @@ class UnobservedComponents(MLEModel):
     cycle_period_bounds : tuple, optional
         A tuple with lower and upper allowed bounds for the period of the
         cycle. If not provided, the following default bounds are used:
-        (1) if the data are annual, quarterly or monthly, the default bounds
-        allow the cyclical component to be between 1.5 and 12 years; depending
-        on the frequency of the endogenous variable, this will imply different
-        specific bounds.
+        (1) if the data are annual, quarterly or monthly (including
+        business-anchored frequencies such as "BYE", "BQS" or "BME"), the
+        default bounds allow the cyclical component to be between 1.5 and 12
+        years; depending on the frequency of the endogenous variable, this
+        will imply different specific bounds.
         (2) Otherwise (including if no date / time information is provided),
         the frequency is constrained to be between zero and :math:`\pi`, so
         the period is constrained to be in [2, infinity].
+
+        .. versionchanged:: 0.16.0
+
+           Business-anchored annual, quarterly and monthly frequencies get
+           the bounds of (1) and a cycle frequency that starts at that of a
+           three-year cycle, as their calendar counterparts do. They got the
+           bounds of (2).
     mle_regression : bool, optional
         Whether or not to estimate regression coefficients by maximum likelihood
         as one of hyperparameters. Default is True.
@@ -316,10 +335,11 @@ class UnobservedComponents(MLEModel):
     The default bounds, if none are provided, are selected in the following
     way:
 
-    1. If the data are annual, quarterly or monthly, the default bounds
-       allow the cyclical component to be between 1.5 and 12 years; depending
-       on the frequency of the endogenous variable, this will imply different
-       specific bounds.
+    1. If the data are annual, quarterly or monthly (including
+       business-anchored frequencies such as "BYE", "BQS" or "BME"), the
+       default bounds allow the cyclical component to be between 1.5 and 12
+       years; depending on the frequency of the endogenous variable, this
+       will imply different specific bounds.
     2. Otherwise (including if no date / time information is provided), the
        frequency is constrained to be between zero and :math:`\pi`, so the
        period is constrained to be in :math:`[2, \infty]`.
@@ -640,7 +660,7 @@ class UnobservedComponents(MLEModel):
         # Get bounds for the frequency of the cycle, if we know the frequency
         # of the data.
         if cycle_period_bounds is None:
-            freq = self.data.freq[0] if self.data.freq is not None else ""
+            freq = _calendar_freq_letter(self.data.freq)
             if freq in ("A", "Y"):
                 cycle_period_bounds = (1.5, 12)
             elif freq == "Q":
@@ -930,6 +950,26 @@ class UnobservedComponents(MLEModel):
 
     @property
     def start_params(self):
+        """
+        (list) Starting parameters for maximum likelihood estimation.
+
+        Missing observations are dropped before the starting parameters are
+        computed.
+
+        .. versionchanged:: 0.16.0
+
+           Missing observations are also dropped in models without a level.
+           Before, the starting parameters of such a model with missing data
+           were NaN, so ``fit`` returned NaN parameters, or computing them
+           raised an error.
+
+        .. versionchanged:: 0.16.0
+
+           The frequency of the cycle starts at that of a three-year cycle
+           for annual data also on pandas 2.2 and later, where the frequency
+           strings of annual data start with "Y". Before, it started in the
+           middle of its bounds there.
+        """
         if not hasattr(self, "parameters"):
             return []
 
@@ -958,7 +998,7 @@ class UnobservedComponents(MLEModel):
             elif self.stochastic_level:
                 _start_params["level_var"] = np.std(trend1) ** 2
         else:
-            resid = self.ssm.endog[0]
+            resid = endog[:, 0]
 
         # Regression
         if self.regression and self.mle_regression:
@@ -997,8 +1037,8 @@ class UnobservedComponents(MLEModel):
 
             # Set initial period estimate to 3 year, if we know the frequency
             # of the data observations
-            freq = self.data.freq[0] if self.data.freq is not None else ""
-            if freq == "A":
+            freq = _calendar_freq_letter(self.data.freq)
+            if freq in ("A", "Y"):
                 _start_params["cycle_freq"] = 2 * np.pi / 3
             elif freq == "Q":
                 _start_params["cycle_freq"] = 2 * np.pi / 12
@@ -1975,7 +2015,17 @@ class UnobservedComponentsResults(MLEResults):
     def summary(self, alpha=0.05, start=None):
         # Create the model name
 
-        model_name = [self.specification.trend_specification]
+        if self.specification.trend_specification is not None:
+            model_name = [self.specification.trend_specification]
+        elif self.specification.level:
+            # The only combination of level and trend components without a
+            # name that has a level: a stochastic level and a stochastic trend
+            # without an irregular component
+            model_name = ["stochastic level", "stochastic trend"]
+        else:
+            # No level or trend component: the name lists the other
+            # components only
+            model_name = []
 
         if self.specification.seasonal:
             seasonal_name = f"seasonal({self.specification.seasonal_periods:d})"

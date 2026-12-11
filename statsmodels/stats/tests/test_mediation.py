@@ -194,6 +194,39 @@ def test_mediation_boot_rng_reproducible_and_varies():
     assert not np.allclose(indirect[0][:, 0], indirect[0][:, 1])
 
 
+def test_mediator_name_from_formula():
+    # mediator=None takes the name from the left side of the formula of the
+    # mediator model; the analysis is the one with the name given.
+    rs = np.random.RandomState(5823)
+    n = 80
+    exp = rs.binomial(1, 0.5, size=n)
+    med = 0.5 * exp + rs.normal(size=n)
+    out = 0.3 * med + 0.2 * exp + rs.normal(size=n)
+    df = pd.DataFrame({"exp": exp, "med": med, "out": out})
+    outcome_model = sm.OLS.from_formula("out ~ exp + med", df)
+    mediator_model = sm.OLS.from_formula("med ~ exp", df)
+
+    med_guessed = Mediation(outcome_model, mediator_model, "exp")
+    med_named = Mediation(outcome_model, mediator_model, "exp", "med")
+    assert med_guessed.mediator == "med"
+    assert med_guessed._med_pos_outcome == med_named._med_pos_outcome == 2
+    smry_guessed = med_guessed.fit(n_rep=20, rng=31).summary()
+    smry_named = med_named.fit(n_rep=20, rng=31).summary()
+    assert_allclose(smry_guessed.to_numpy(), smry_named.to_numpy(), rtol=1e-13)
+
+    # without a formula the name cannot be inferred
+    outcome_model = sm.OLS(out, sm.add_constant(np.column_stack([exp, med])))
+    mediator_model = sm.OLS(med, sm.add_constant(exp))
+    with pytest.raises(ValueError, match="cannot infer mediator name"):
+        Mediation(outcome_model, mediator_model, (1, 1))
+
+
+def test_mediation_fit_unknown_method_raises():
+    med_obj = _make_mediation_example(np.random.RandomState(2394))
+    with pytest.raises(ValueError, match="method must be either"):
+        med_obj.fit(method="delta", n_rep=5, rng=0)
+
+
 @pytest.mark.slow
 def test_framing_example_formula():
 
