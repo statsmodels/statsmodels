@@ -1303,8 +1303,13 @@ def het_arch(
 
     Parameters
     ----------
-    resid : ndarray
-        residuals from an estimation, or time series
+    resid : array_like
+        residuals from an estimation, or time series, 1-d or a column with
+        shape (nobs, 1).
+
+        .. versionchanged:: 0.16.0
+
+           A list or a tuple is accepted. It used to raise a TypeError.
     nlags : int, default None
         Highest lag to use.
     store : bool, default False
@@ -1356,6 +1361,7 @@ def het_arch(
     -----
     verified against R:FinTS::ArchTest
     """
+    resid = array_like(resid, "resid", ndim=1)
     return acorr_lm(
         resid**2, nlags=nlags, store=store, ddof=ddof, result_object=result_object
     )
@@ -1705,7 +1711,7 @@ def het_goldfeldquandt(
     y : array_like
         endogenous variable
     x : array_like
-        exogenous variable, regressors
+        exogenous variable, regressors, 2-d with shape (nobs, k)
     idx : int, default None
         column index of variable according to which observations are
         sorted for the split
@@ -1763,10 +1769,10 @@ def het_goldfeldquandt(
     Raises
     ------
     ValueError
-        If ``split`` is not between 0 and the number of observations, if
-        ``split + drop`` is not smaller than the number of observations, or if
-        a subsample does not have more observations than the rank of its
-        regressors.
+        If ``x`` is not 2-d, if ``split`` is not between 0 and the number of
+        observations, if ``split + drop`` is not smaller than the number of
+        observations, or if a subsample does not have more observations than
+        the rank of its regressors.
 
     Notes
     -----
@@ -1793,6 +1799,13 @@ def het_goldfeldquandt(
     result_object = bool_like(result_object, "result_object", optional=True)
     x = np.asarray(x)
     y = np.asarray(y)  # **2
+    if x.ndim != 2:
+        # a 1-d x failed when its shape was unpacked
+        raise ValueError(
+            "x must be a 2-d array with one column per regressor, but has "
+            f"ndim {x.ndim}. Pass a single regressor as a column with shape "
+            "(nobs, 1)."
+        )
     nobs, nvars = x.shape
     split_given = split
     if split is None:

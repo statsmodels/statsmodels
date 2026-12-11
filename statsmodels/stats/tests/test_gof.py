@@ -8,6 +8,7 @@ import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
 
 try:
@@ -460,6 +461,31 @@ def test_chisquare_power():
                             err_msg=repr(vars(case)))
 
 
+def test_chisquare_uniform_2d():
+    # Without f_exp, a 2-d f_obs (also a DataFrame with one column) raised,
+    # because the totals of the columns were filled into a 1-d array.
+    # > freq = c(1048,  660,  510,  420,  362)
+    # > chisq.test(freq)
+    freq = np.array([1048, 660, 510, 420, 362])
+    f_obs = np.column_stack([freq, freq[::-1] + 10])
+    stat, pval = chisquare(f_obs)
+    assert stat.shape == pval.shape == (2,)
+    ref = stats.chisquare(f_obs, axis=0)
+    assert_allclose(stat, ref.statistic, rtol=1e-12)
+    assert_allclose(pval, ref.pvalue, rtol=1e-12)
+    assert_allclose(stat[0], 502.4133333333333, rtol=1e-12)
+    assert_allclose(pval[0], 2.0141295982790926e-107, rtol=1e-10)
+
+    stat, pval = chisquare(pd.DataFrame(freq))
+    assert_allclose(stat, [502.4133333333333], rtol=1e-12)
+    assert_allclose(pval, [2.0141295982790926e-107], rtol=1e-10)
+
+    # the noncentrality uses the total of each column
+    stat, pval = chisquare(f_obs, value=0.05)
+    nc = 0.05**2 * f_obs.sum(0)
+    assert_allclose(pval, stats.ncx2.sf(ref.statistic, 4, nc), rtol=1e-10)
+
+
 def test_chisquare():
     # TODO: no tests for ``value`` yet
     res1 = Holder()
@@ -591,6 +617,37 @@ def test_chisquare_effectsize_negative_probs_raises():
     es = chisquare_effectsize(np.array([0.3, 0.7]), np.array([0.5, 0.5]))
     assert np.isfinite(es)
     assert es >= 0
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+def test_chisquare_power_sequences(container):
+    # effect_size, nobs and n_bins as lists or tuples raised a TypeError in
+    # the arithmetic; the reference values are those of test_chisquare_power
+    # from pwr.chisq.test of the R package pwr
+    from .results.results_power import pwr_chisquare
+
+    cases = list(pwr_chisquare.values())
+    power = chisquare_power(
+        container(case.w for case in cases),
+        container(case.N for case in cases),
+        container(case.df + 1 for case in cases),
+        alpha=container(case.sig_level for case in cases),
+    )
+    # atol: as in test_chisquare_power, the R values are matched to 6 decimals
+    assert_allclose(power, [case.power for case in cases], rtol=0, atol=1e-6)
+    # a scalar result stays a scalar
+    assert np.ndim(chisquare_power(cases[0].w, cases[0].N, cases[0].df + 1)) == 0
+    # one sequence among scalars, against the scalar results
+    args = (0.3, 50, 5)
+    for pos, values in enumerate([(0.2, 0.3), (50, 80), (4, 5)]):
+        seq_args = list(args)
+        seq_args[pos] = container(values)
+        expected = []
+        for value in values:
+            scalar_args = list(args)
+            scalar_args[pos] = value
+            expected.append(chisquare_power(*scalar_args))
+        assert_allclose(chisquare_power(*seq_args), expected, rtol=1e-13)
 
 
 def test_chisquare_power_invalid_inputs_raises():

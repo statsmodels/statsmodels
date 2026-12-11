@@ -1,5 +1,5 @@
 import numpy as np
-from numpy.testing import assert_almost_equal
+from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
 from scipy import stats
@@ -9,6 +9,7 @@ from statsmodels.stats._lilliefors import (
     ksstat,
     kstest_fit,
     lilliefors,
+    pval_lf,
 )
 
 
@@ -134,6 +135,29 @@ def test_get_lilliefors_errors():
     rs = np.random.RandomState(84390204)
     with pytest.raises(ValueError):
         kstest_fit(rs.standard_normal(100), dist="unknown", pvalmethod="table")
+
+
+def test_pval_lf_array_unchanged():
+    # For n > 100, d_max was scaled in place, which changed the array of the
+    # caller, so that a second call returned a different pvalue.
+    d_max = np.array([0.05, 0.08])
+    original = d_max.copy()
+    pval = pval_lf(d_max, 400)
+    assert_equal(d_max, original)
+    assert_allclose(pval_lf(d_max, 400), pval, rtol=1e-15)
+    # Dallal and Wilkinson (1986): the statistic is scaled by (n / 100) ** 0.49
+    # and the formula is evaluated at n = 100
+    d = original * 4**0.49
+    nd = 100 + 2.78019
+    expected = np.exp(
+        -7.01256 * d**2 * nd
+        + 2.99587 * d * np.sqrt(nd)
+        - 0.122119
+        + 0.974598 / 10
+        + 1.67997 / 100
+    )
+    assert_allclose(pval, expected, rtol=1e-12)
+    assert_allclose(pval_lf(0.05, 400), expected[0], rtol=1e-12)
 
 
 def test_ksstat():

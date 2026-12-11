@@ -235,6 +235,21 @@ def test_shapiro():
     assert_almost_equal(sh, st_pv_R, 5)
 
 
+@pytest.mark.parametrize("container", [list, tuple])
+def test_adnorm_sequence(container):
+    # a list or tuple failed with an AttributeError when the number of
+    # observations was read from x.shape; R values from test_adnorm
+    ad = normal_ad(container(x))
+    assert_allclose(ad, [0.5867235358882148, 0.1115380760041617], rtol=1e-11)
+    data = np.column_stack((x, x**2))
+    ad = normal_ad(container(map(container, data)))
+    st_pv_R = [
+        [0.5867235358882148, 2.976266267594575],
+        [0.1115380760041617, 8.753003709960645e-08],
+    ]
+    assert_allclose(ad, st_pv_R, rtol=1e-10)
+
+
 def test_adnorm():
     # tests against R fBasics
     st_pv = []

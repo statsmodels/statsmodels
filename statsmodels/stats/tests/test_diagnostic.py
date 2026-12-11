@@ -465,6 +465,21 @@ class TestDiagnosticG:
         res3 = smsdia.het_arch(resid, nlags=5, result_object=False)
         assert_almost_equal(res3[:4], res1[:4], decimal=12)
 
+    @pytest.mark.parametrize("kind", ["list", "tuple", "Series", "column"])
+    def test_het_arch_array_like(self, kind):
+        # A list or a tuple failed at resid ** 2. The reference is R's
+        # ArchTest(residuals(fm), lags=4) of test_het_arch.
+        resid = np.asarray(self.res.resid)
+        resid = {
+            "list": resid.tolist(),
+            "tuple": tuple(resid),
+            "Series": pd.Series(resid),
+            "column": resid[:, None],
+        }[kind]
+        at4 = smsdia.het_arch(resid, nlags=4, result_object=True)
+        assert_allclose(at4.lm, 3.43473400836259, rtol=1e-11)
+        assert_allclose(at4.lmpval, 0.487871315392619, rtol=1e-11)
+
     def test_acorr_breusch_godfrey(self):
         res = self.res
 
@@ -3069,6 +3084,23 @@ def test_het_goldfeldquandt_empty_second_subsample(kwds):
     y = rng.standard_normal(60)
     with pytest.raises(ValueError, match=r"split \+ drop must be smaller"):
         smsdia.het_goldfeldquandt(y, x, result_object=False, **kwds)
+
+
+@pytest.mark.parametrize("ndim", [0, 1, 3])
+def test_het_goldfeldquandt_x_not_2d(ndim):
+    # a 1-d x failed with "not enough values to unpack"
+    rng = np.random.default_rng(8446)
+    x = rng.standard_normal(60)
+    y = rng.standard_normal(60)
+    x_bad = {0: x[0], 1: x, 3: x[:, None, None]}[ndim]
+    with pytest.raises(ValueError, match=f"x must be a 2-d array.*has ndim {ndim}"):
+        smsdia.het_goldfeldquandt(y, x_bad, result_object=True)
+    # a single regressor as a column is a regression without a constant
+    res = smsdia.het_goldfeldquandt(y, x[:, None], result_object=True)
+    ssr1 = np.sum((y[:30] - x[:30] * (x[:30] @ y[:30]) / (x[:30] @ x[:30])) ** 2)
+    ssr2 = np.sum((y[30:] - x[30:] * (x[30:] @ y[30:]) / (x[30:] @ x[30:])) ** 2)
+    assert_allclose(res.fval, (ssr2 / 29) / (ssr1 / 29), rtol=1e-12)
+    assert_allclose(res.pval, stats.f.sf(res.fval, 29, 29), rtol=1e-12)
 
 
 @pytest.mark.parametrize("split", [4, 56])
