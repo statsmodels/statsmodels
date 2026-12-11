@@ -1,0 +1,6 @@
+- ``cov_params`` of pandas and formula results returns the covariance of linear
+  combinations or of a subset of the parameters (``r_matrix``, ``other`` or
+  ``column``) without labels if it is not k x k. It raised a ValueError, which
+  also broke ``wald_test_noncent``, and a scalar ``column`` gave a k x k frame
+  filled with one variance. Such results are returned without labels; k x k
+  results keep the parameter names. :pr:`11769`

@@ -2243,7 +2243,7 @@ class LikelihoodModelResults(Results):
             return ContrastResults(F=F, df_denom=df_resid, df_num=J)  # invcov.shape[0])
         else:
             return ContrastResults(
-                chi2=F, df_denom=J, statistic=F, distribution="chi2", distargs=(J,)
+                chi2=F, df_denom=J, statistic=F, distribution="chi2", dist_args=(J,)
             )
 
     def wald_test_terms(

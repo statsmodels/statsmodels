@@ -1,0 +1,3 @@
+- Correct the definition of the residual in the docstring of
+  ``OrderedResults.resid_prob``: P(Y < y) - P(Y > y) with y the observed
+  choice. :pr:`11769`

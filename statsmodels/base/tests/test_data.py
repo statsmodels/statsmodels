@@ -1181,6 +1181,52 @@ def test_formula_missing_beta_exog_precision_formula(nan_in):
     assert_allclose(res.bse, res_complete.bse, rtol=1e-10)
 
 
+@pytest.mark.parametrize("use_formula", [True, False])
+def test_cov_params_subset_pandas(use_formula):
+    # cov_params with r_matrix, other or column is not k x k, so it cannot be
+    # labelled with the parameter names. Pandas and formula results raised a
+    # ValueError (shape mismatch), and a scalar column gave a k x k frame
+    # filled with that one variance
+    from statsmodels.formula.api import ols
+    from statsmodels.stats.contrast import wald_test_noncent
+
+    rng = np.random.default_rng(1)
+    df = pd.DataFrame(
+        {"a": np.repeat(["x", "y", "z", "w"], 10), "x": rng.standard_normal(40)}
+    )
+    df["y"] = df["x"] + (df["a"] == "y") + rng.standard_normal(40)
+    if use_formula:
+        res = ols("y ~ C(a) + x", df).fit()
+    else:
+        exog = pd.get_dummies(df["a"], prefix="a", drop_first=True, dtype=float)
+        exog.insert(0, "const", 1.0)
+        exog["x"] = df["x"]
+        res = OLS(df["y"], exog).fit()
+    cov = res.cov_params()
+    assert isinstance(cov, pd.DataFrame)
+    assert cov.shape == (5, 5)
+    cov_arr = cov.to_numpy()
+
+    r_matrix = np.eye(5)[[1, 2]]
+    other = np.eye(5)[[3]]
+    cov_r = res.cov_params(r_matrix=r_matrix)
+    assert isinstance(cov_r, np.ndarray)
+    assert_allclose(cov_r, r_matrix @ cov_arr @ r_matrix.T, rtol=1e-12)
+    cov_ro = res.cov_params(r_matrix=r_matrix, other=other)
+    assert_allclose(cov_ro, r_matrix @ cov_arr @ other.T, rtol=1e-12)
+    assert_allclose(res.cov_params(column=[1, 2]), cov_arr[1:3, 1:3], rtol=1e-12)
+    assert_allclose(res.cov_params(column=1), cov_arr[1, 1], rtol=1e-12)
+    assert np.ndim(res.cov_params(column=1)) == 0
+    # a k x k result keeps the parameter names
+    assert_frame_equal(res.cov_params(r_matrix=np.eye(5)), cov)
+
+    # wald_test_noncent uses cov_params(r_matrix=...), with value 0 it is the
+    # chi2 Wald statistic
+    stat = wald_test_noncent(res.params.to_numpy(), r_matrix, 0, res)
+    wald = res.wald_test(r_matrix, use_f=False, scalar=True)
+    assert_allclose(stat, wald.statistic, rtol=1e-10)
+
+
 def test_raise_nonfinite_exog():
     # we raise now in the has constant check before hitting the linear algebra
     from statsmodels.tools.sm_exceptions import MissingDataError

@@ -679,7 +679,17 @@ class PandasData(ModelData):
         return DataFrame(result, index=self.xnames, columns=self.ynames)
 
     def attach_cov(self, result):
-        return DataFrame(result, index=self.cov_names, columns=self.cov_names)
+        names = self.cov_names
+        # cov_params(r_matrix=..., other=... or column=...) returns the
+        # covariance of linear combinations or of a subset of the parameters,
+        # which the parameter names do not label
+        if (
+            result is not None
+            and names is not None
+            and np.shape(result) != (len(names), len(names))
+        ):
+            return result
+        return DataFrame(result, index=names, columns=names)
 
     def attach_cov_eq(self, result):
         return DataFrame(result, index=self.ynames, columns=self.ynames)
