@@ -3326,6 +3326,26 @@ def test_summary_singular_cov_params_fixed_params():
     assert float(match.group(1)) > 1e10
 
 
+@pytest.mark.parametrize("cov_type", ["approx", "oim", "opg", "robust"])
+def test_cov_params_not_calculated_summary(cov_type):
+    # With a NaN variance the information matrix is not finite and the
+    # covariance matrix cannot be calculated. The summary says so, and does
+    # not report a singular covariance matrix with condition number NaN.
+    endog = np.random.default_rng(0).standard_normal(20)
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).filter(
+        [0.5, np.nan], cov_type=cov_type
+    )
+    assert np.all(np.isnan(res.cov_params_default))
+    assert res.cov_kwds["description"].startswith(
+        "Covariance matrix could not be calculated"
+    )
+    # the heteroskedasticity test of the summary warns for NaN residuals
+    with pytest.warns(UserWarning, match="subset of data"):
+        text = res.summary().as_text()
+    assert "Covariance matrix could not be calculated" in text
+    assert "singular or near-singular" not in text
+
+
 @pytest.mark.parametrize("method", ["forecast", "get_forecast"])
 @pytest.mark.parametrize(
     "nobs, steps, dtype",

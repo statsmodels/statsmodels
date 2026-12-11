@@ -10,6 +10,7 @@ import json
 import pathlib
 import pickle
 import re
+import warnings
 
 import numpy as np
 from numpy.testing import (
@@ -1288,6 +1289,26 @@ GH8551_MODELS = [
         ["add", "mul"],
     )
 ]
+
+
+def test_cov_params_not_calculated_summary():
+    # With a NaN initial level the Hessian is not finite and the covariance
+    # matrix cannot be calculated. The summary says so, and does not report a
+    # singular covariance matrix with condition number NaN.
+    endog = np.random.default_rng(0).standard_normal(30) + 10
+    model = ETSModel(endog)
+    with warnings.catch_warnings():
+        # the loglikelihood of the complex-step Hessian at NaN
+        warnings.simplefilter("ignore", RuntimeWarning)
+        res = model.smooth([0.5, np.nan])
+    assert np.all(np.isnan(res.cov_params_default))
+    assert res.cov_kwds["description"].startswith(
+        "Covariance matrix could not be calculated"
+    )
+    with pytest.warns(UserWarning, match="subset of data"):
+        text = res.summary().as_text()
+    assert "Covariance matrix could not be calculated" in text
+    assert "singular or near-singular" not in text
 
 
 @pytest.mark.parametrize("data, error, trend, damped, seasonal", GH8551_MODELS)
