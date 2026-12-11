@@ -5,7 +5,7 @@ import pandas as pd
 from pandas import read_csv
 import pytest
 
-from statsmodels.formula.api import ols, wls
+from statsmodels.formula.api import gls, ols, wls
 from statsmodels.stats.anova import anova_lm
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning
 
@@ -636,3 +636,55 @@ def test_full_rank_control(typ):
     assert table.loc["Residual", "df"] == res.df_resid
     redundant = fit_rank_deficient(ols, "y ~ x + duplicate", data)
     np.testing.assert_allclose(redundant.fittedvalues, res.fittedvalues, atol=1e-12)
+
+
+def test_type1_wls():
+    # The Type I sums of squares were computed from the unweighted data,
+    # while the residual sum of squares was weighted.
+    # R 4.5.2, Duration and Weight as factors, without rows 1 to 3
+    # > anova(lm(log(Days + 1) ~ Duration * Weight, data, weights = ID))
+    data = kidney_table.drop([0, 1, 2])
+    res = wls(
+        "np.log(Days+1) ~ C(Duration) * C(Weight)", data, weights=data["ID"]
+    ).fit()
+    table = anova_lm(res, typ=1)
+
+    sum_sq = [20.65379078, 52.97251292, 3.255092624, 179.9735181]
+    f_value = [5.852768458, 7.505543559, 0.4612059752, np.nan]
+    pvalue = [0.01915790471, 0.00138934122, 0.633126655, np.nan]
+    np.testing.assert_equal(table["df"].values, [1, 2, 2, 51])
+    np.testing.assert_allclose(table["sum_sq"].values, sum_sq, rtol=1e-8)
+    np.testing.assert_allclose(table["F"].values, f_value, rtol=1e-8)
+    np.testing.assert_allclose(table["PR(>F)"].values, pvalue, rtol=1e-8)
+
+
+@pytest.mark.parametrize("model", ["wls", "gls", "ols_offset"])
+def test_type1_whitened_sequential_ssr(model):
+    # A Type I sum of squares is the reduction in the residual sum of
+    # squares, ssr, when the term is added to the preceding terms
+    rng = np.random.default_rng(11497)
+    nobs = 40
+    data = pd.DataFrame(
+        {
+            "a": rng.choice(["u", "v", "w"], size=nobs),
+            "x": rng.standard_normal(nobs),
+        }
+    )
+    data["y"] = 0.5 * data["x"] + rng.standard_normal(nobs)
+    if model == "wls":
+        kwargs = {"weights": rng.uniform(0.2, 5, size=nobs)}
+    elif model == "gls":
+        sigma = np.diag(rng.uniform(0.2, 5, size=nobs))
+        sigma[0, 1] = sigma[1, 0] = 0.1
+        kwargs = {"sigma": sigma}
+    else:
+        kwargs = {"offset": rng.standard_normal(nobs)}
+    func = {"wls": wls, "gls": gls, "ols_offset": ols}[model]
+    ssr = [
+        func(formula, data, **kwargs).fit().ssr
+        for formula in ["y ~ 1", "y ~ a", "y ~ a + x"]
+    ]
+    table = anova_lm(func("y ~ a + x", data, **kwargs).fit(), typ=1)
+    np.testing.assert_allclose(
+        table["sum_sq"].values, [ssr[0] - ssr[1], ssr[1] - ssr[2], ssr[2]], rtol=1e-10
+    )

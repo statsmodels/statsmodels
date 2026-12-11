@@ -65,9 +65,6 @@ def _check_full_rank(model, typ):
         )
 
 
-# NOTE: these need to take into account weights !
-
-
 def anova_single(model, **kwargs):
     """
     Anova table for one fitted linear model
@@ -111,8 +108,10 @@ def anova_single(model, **kwargs):
     if robust:
         robust = robust.lower()
 
-    endog = model.model.endog
-    exog = model.model.exog
+    # The sums of squares of WLS and GLS models are those of the whitened
+    # data, as is the residual sum of squares, ssr
+    endog = model.model.wendog
+    exog = model.model.wexog
     nobs = exog.shape[0]
 
     model_spec = model.model.data.model_spec
@@ -150,9 +149,10 @@ def anova1_lm_single(
     model : fitted linear model results instance
         A fitted linear model
     endog : ndarray
-        The dependent variable array from `model`.
+        The whitened dependent variable array, ``wendog``, from `model`.
     exog : ndarray
-        The design (independent variable) array from `model`.
+        The whitened design (independent variable) array, ``wexog``, from
+        `model`.
     nobs : int
         Number of observations in `model`.
     model_spec : ModelSpec
@@ -478,6 +478,16 @@ def anova_lm(*args, **kwargs):
     main effects in models containing interactions, but such tests can be
     difficult to interpret and may depend on the contrast coding used for
     categorical factors.
+
+    The sums of squares of WLS and GLS models are those of the whitened data,
+    ``wendog`` and ``wexog``, as is the residual sum of squares ``ssr``.
+
+    .. versionchanged:: 0.16.0
+
+       The Type I sums of squares of WLS and GLS models are computed from the
+       whitened data. Before, they were computed from the unweighted data,
+       while the residual sum of squares was weighted, which gave wrong
+       sums of squares, F statistics and p-values.
 
     See Also
     --------
