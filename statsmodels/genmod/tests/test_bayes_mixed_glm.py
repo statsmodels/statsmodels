@@ -1526,8 +1526,8 @@ def test_init_raises(arg, value, match):
 
 @pytest.mark.parametrize(
     "endog",
-    [np.zeros(50), 1.0 + (np.arange(50) % 2)],
-    ids=["all-zero", "one-two"],
+    [np.zeros(50), 1.0 + (np.arange(50) % 2), np.arange(50) % 3],
+    ids=["all-zero", "one-two", "three-values"],
 )
 def test_binomial_endog_values(endog):
     y, exog_fe, exog_vc, ident = gen_simple_logit(5, 10, 2)

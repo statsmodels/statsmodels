@@ -1380,7 +1380,7 @@ class BinomialBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             vc_names=vc_names,
         )
 
-        if not np.all(np.unique(endog) == np.r_[0, 1]):
+        if not np.array_equal(np.unique(endog), [0, 1]):
             msg = "endog values must be 0 and 1, and not all identical"
             raise ValueError(msg)
 
