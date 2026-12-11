@@ -4618,6 +4618,56 @@ def test_glm_offset_exposure_length(kind):
         GLM(y, x, family=sm.families.Poisson(), **{kind: np.ones(29)})
 
 
+def _one_column(values, kind):
+    if kind == "ndarray":
+        return values[:, None]
+    return pd.DataFrame({"v": values})
+
+
+@pytest.mark.parametrize("name", ["offset", "exposure"])
+@pytest.mark.parametrize("kind", ["ndarray", "DataFrame"])
+def test_glm_offset_exposure_one_column(name, kind):
+    # An offset or exposure with one column, such as df[["off"]], is used as
+    # the 1d array
+    rng = np.random.default_rng(3907)
+    n = 100
+    x = add_constant(rng.standard_normal(n))
+    values = rng.uniform(0.5, 2.0, size=n)
+    y = rng.poisson(values * np.exp(x @ [0.2, 0.3]))
+    if name == "offset":
+        values = np.log(values)
+
+    family = sm.families.Poisson()
+    expected = GLM(y, x, family=family, **{name: values}).fit()
+    res = GLM(y, x, family=family, **{name: _one_column(values, kind)}).fit()
+    assert_equal(getattr(res.model, name).ndim, 1)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+    assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-12)
+
+
+@pytest.mark.parametrize("name", ["offset", "exposure"])
+@pytest.mark.parametrize("kind", ["ndarray", "DataFrame"])
+def test_glm_predict_offset_exposure_one_column(name, kind):
+    # predict used an offset or exposure with one column as an (n, 1) array,
+    # which broadcast the prediction to an (n, n) array
+    rng = np.random.default_rng(3908)
+    n = 100
+    x = add_constant(rng.standard_normal(n))
+    y = rng.poisson(np.exp(x @ [0.2, 0.3]))
+    res = GLM(y, x, family=sm.families.Poisson()).fit()
+
+    values = rng.uniform(0.5, 2.0, size=n)
+    log_values = values if name == "offset" else np.log(values)
+    kwds = {name: _one_column(values, kind)}
+    expected = np.exp(x @ res.params + log_values)
+    assert_allclose(res.predict(x, **kwds), expected, rtol=1e-12)
+    # without exog, the model's exog is used with the given values
+    assert_allclose(res.predict(**kwds), expected, rtol=1e-12)
+    pred = res.get_prediction(x, **kwds)
+    assert_allclose(pred.predicted_mean, expected, rtol=1e-12)
+
+
 def _offset_model_case(name, rng):
     """Fit a model that stores an offset or exposure, return result and kwds"""
     nobs = 200

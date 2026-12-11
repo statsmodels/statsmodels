@@ -52,7 +52,12 @@ from statsmodels.tools.sm_exceptions import (
     HessianInversionWarning,
     PerfectSeparationWarning,
 )
-from statsmodels.tools.validation import float_like, is_float_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    float_like,
+    is_float_like,
+    string_like,
+)
 
 # need import in module instead of lazily to copy `__doc__`
 from . import families
@@ -64,6 +69,14 @@ def _check_convergence(criterion, iteration, atol, rtol):
     return np.allclose(
         criterion[iteration], criterion[iteration + 1], atol=atol, rtol=rtol
     )
+
+
+def _one_column_as_1d(value, name):
+    # An offset or exposure with one column, such as df[["off"]], is used as
+    # the 1d array, as in GEE. Other values are returned unchanged.
+    if np.shape(value)[1:] == (1,):
+        return array_like(value, name, ndim=1)
+    return value
 
 
 class GLM(base.LikelihoodModel):
@@ -95,6 +108,12 @@ class GLM(base.LikelihoodModel):
         Log(exposure) will be added to the linear prediction in the model.
         Exposure is only valid if the log link is used. If provided, it must be
         an array with the same length as endog.
+
+        .. versionchanged:: 0.16.0
+
+           An ``offset`` or ``exposure`` with one column, such as
+           ``df[["log_pop"]]``, is used as a 1d array. Before, ``fit``
+           raised a ``ValueError``.
     freq_weights : array_like, optional
         1d array of frequency weights. The default is None. If None is selected
         or a blank value, then the algorithm will replace with an array of 1's
@@ -353,11 +372,13 @@ class GLM(base.LikelihoodModel):
 
         if exposure is not None:
             exposure_array, self._exposure_name = _as_array_with_name(
-                exposure, "exposure"
+                _one_column_as_1d(exposure, "exposure"), "exposure"
             )
             exposure = np.log(exposure_array)
         if offset is not None:  # this should probably be done upstream
-            offset, self._offset_name = _as_array_with_name(offset, "offset")
+            offset, self._offset_name = _as_array_with_name(
+                _one_column_as_1d(offset, "offset"), "offset"
+            )
 
         if freq_weights is not None:
             freq_weights, self._freq_weights_name = _as_array_with_name(
@@ -1305,12 +1326,21 @@ class GLM(base.LikelihoodModel):
         `offset` values in the fit will be ignored.
 
         Exposure values must be strictly positive.
+
+        .. versionchanged:: 0.16.0
+
+           An ``offset`` or ``exposure`` with one column, such as
+           ``df[["log_pop"]]``, is used as a 1d array. Before, the
+           prediction was an array of shape (nobs, nobs), or a
+           ``DataFrame`` offset raised a ``ValueError``.
         """
         # Use fit offset if appropriate
         if offset is None and exog is None and self._has_offset:
             offset = self.offset
         elif offset is None:
             offset = 0.0
+        else:
+            offset = _one_column_as_1d(offset, "offset")
 
         if exposure is not None and not isinstance(
             self.family.link, families.links.Log
@@ -1324,7 +1354,7 @@ class GLM(base.LikelihoodModel):
         elif exposure is None:
             exposure = 0.0
         else:
-            exposure = np.asarray(exposure)
+            exposure = np.asarray(_one_column_as_1d(exposure, "exposure"))
             if np.any(exposure <= 0):
                 raise ValueError(
                     "exposure must be positive, got non-positive values"
