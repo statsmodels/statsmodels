@@ -860,6 +860,20 @@ class TestHasConstantLogit(CheckHasConstant):
         cls.fit_kwds = {"disp": False}
 
 
+@pytest.mark.parametrize("hasconst, k_constant", [(None, 0), (False, 0), (True, 1)])
+@pytest.mark.parametrize("pandas", [False, True])
+def test_handle_constant_exog_without_columns(hasconst, k_constant, pandas):
+    # matrix_rank of an exog without columns raised on older NumPy
+    y = np.arange(10.0)
+    x = np.empty((10, 0))
+    if pandas:
+        y, x = pd.Series(y), pd.DataFrame(x)
+    data = sm_data.handle_data(y, x, hasconst=hasconst)
+    assert data.k_constant == k_constant
+    assert data.const_idx is None
+    assert OLS(y, x, hasconst=hasconst).k_constant == k_constant
+
+
 def test_dtype_object():
     # see GH#880
     rs = np.random.RandomState(8643652)
