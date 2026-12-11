@@ -760,7 +760,14 @@ class CommonLevel(MLEModel):
 
 @pytest.mark.parametrize(
     "case",
-    ["univariate", "univariate-concentrated", "diffuse", "diffuse-concentrated"],
+    [
+        "univariate",
+        "univariate-concentrated",
+        "diffuse",
+        "diffuse-concentrated",
+        "collapsed",
+        "conventional",
+    ],
 )
 def test_complex_step_score_obs(case):
     # Complex-step derivatives do not depend on the step if every operation
@@ -770,7 +777,12 @@ def test_complex_step_score_obs(case):
     # with MSVC). Its rounding error in the imaginary part does not shrink
     # with the step, so the error of a score was about the rounding error of
     # the loglikelihood divided by the step: large for small parameters,
-    # whose steps are small
+    # whose steps are small. The collapse of the observation vector used
+    # Hermitian (conjugating) LAPACK routines, so that the derivatives with
+    # respect to the loading and the measurement variances were lost. Every
+    # filter detected the steady state from the real parts only, which
+    # stopped the recursions for the derivatives of the covariance matrices
+    # before these converged, the sooner the smaller the step
     endog = np.random.default_rng(5732).standard_normal((40, 2)).cumsum(0)
     # A negative forecast error of the second series in the first period,
     # where it has no diffuse forecast error variance
@@ -782,10 +794,7 @@ def test_complex_step_score_obs(case):
         mod.ssm.initialize_known(np.zeros(1), np.eye(1))
     mod.ssm.filter_univariate = case.startswith("univariate")
     mod.ssm.filter_concentrated = case.endswith("concentrated")
-    # No steady state: it would stop the recursions for the derivatives of
-    # the covariance matrices when those for the real parts converge, which
-    # happens earlier with smaller steps
-    mod.ssm.tolerance = 0
+    mod.ssm.filter_collapsed = case == "collapsed"
     params = mod.start_params
 
     score_obs = mod.score_obs(params)
@@ -799,7 +808,10 @@ def test_complex_step_score_obs(case):
     # atol: elements near zero carry the rounding error of the largest
     atol = 1e-12 * np.abs(score_obs).max()
     assert_allclose(score_obs, small_step, rtol=1e-10, atol=atol)
-    # Centered finite differences agree up to their own error
+    # Centered finite differences agree up to their own error. They are taken
+    # without the steady state, with which the loglikelihood jumps (by the
+    # tolerance) where the period of convergence changes with the parameters
+    mod.ssm.tolerance = 0
     desired = mod.score_obs(params, approx_complex_step=False, approx_centered=True)
     assert_allclose(
         score_obs, desired, rtol=1e-6, atol=1e-8 * np.abs(desired).max()
@@ -941,7 +953,9 @@ INDEFINITE_OBS_COV = {
                          ids=list(PSD_OBS_COV))
 def test_univariate_psd_obs_cov(obs_cov, complex_step):
     mod = ldl_obs_cov_model(obs_cov)
-    desired = mod.ssm.loglike()
+    # With the same complex_step, under which the filter does not use the
+    # steady state
+    desired = mod.ssm.loglike(complex_step=complex_step)
 
     mod.ssm.filter_univariate = True
     msg = PSD_OBS_COV_MSG + " encountered at period 0"
@@ -957,7 +971,7 @@ def test_univariate_psd_obs_cov(obs_cov, complex_step):
                          ids=list(PD_OBS_COV))
 def test_univariate_pd_obs_cov(obs_cov, complex_step):
     mod = ldl_obs_cov_model(obs_cov)
-    desired = mod.ssm.loglike()
+    desired = mod.ssm.loglike(complex_step=complex_step)
 
     mod.ssm.filter_univariate = True
     with warnings.catch_warnings():
