@@ -2181,13 +2181,15 @@ class GEE(GLM):
         Parameters
         ----------
         params : array_like
-            The GEE estimates of the regression parameters.
+            The GEE estimates of the regression parameters. For a model
+            with a constraint, those of the full model, as in the results.
         scale : float
             Estimated scale parameter
         cov_params : array_like
             An estimate of the covariance matrix for the
             model parameters.  Conventionally this is the robust
-            covariance matrix.
+            covariance matrix. For a model with a constraint, that of the
+            parameters of the full model, as in the results.
         n_step : int, optional
             The number of points in the trapezoidal approximation
             to the quasi-likelihood function.
@@ -2226,6 +2228,14 @@ class GEE(GLM):
            independence, which includes the inverse of the variance function
            of the family.  It was only correct for the Gaussian family.
 
+        .. versionchanged:: 0.16.0
+
+           The quasi-likelihood and the penalty are evaluated at `params`.
+           They used the means of the last fit of the model, whatever
+           `params` was. For a model with a constraint, QICu counts the
+           parameters that the constraint does not fix; such a model
+           raised an error.
+
         References
         ----------
         .. [Pan2001] W. Pan (2001).  Akaike's information criterion in generalized
@@ -2234,13 +2244,24 @@ class GEE(GLM):
 
         varfunc = self.family.variance
 
+        if self.constraint is not None:
+            # params and cov_params are those of the full model, as in the
+            # results. The fit uses the design reduced by the constraint, with
+            # params = param0 + lhs0 @ reduced params and lhs0' param0 = 0.
+            lhs0 = self.constraint.lhs0
+            params = np.dot(lhs0.T, params)
+            cov_params = np.dot(lhs0.T, np.dot(cov_params, lhs0))
+
         means = []
         omega = 0.0
         # omega^-1 is the model-based covariance assuming independence,
         # omega = D' V^-1 D with V = scale * diag(varfunc(mean))
 
         for i in range(self.num_group):
-            expval, lpr = self.cached_means[i]
+            lpr = np.dot(self.exog_li[i], params)
+            if self.offset_li is not None:
+                lpr += self.offset_li[i]
+            expval = self.family.link.inverse(lpr)
             means.append(expval)
             dmat = self.mean_deriv(self.exog_li[i], lpr)
             omega += np.dot(dmat.T, dmat / varfunc(expval)[:, None]) / scale
@@ -2263,7 +2284,8 @@ class GEE(GLM):
 
         ql = trapezoid(qv, dx=xv[1] - xv[0])
 
-        qicu = -2 * ql + 2 * self.exog.shape[1]
+        # the number of parameters that are not fixed by a constraint
+        qicu = -2 * ql + 2 * len(params)
         qic = -2 * ql + 2 * np.trace(np.dot(omega, cov_params))
 
         return ql, qic, qicu
