@@ -105,6 +105,8 @@ Results Classes
    :toctree: generated/
 
    GEEResults
+   NominalGEEResults
+   OrdinalGEEResults
    GEEMargins
 
 .. currentmodule:: statsmodels.genmod.distributed_gee
@@ -135,6 +137,7 @@ The dependence structures currently implemented are
    :toctree: generated/
 
    CovStruct
+   CategoricalCovStruct
    Autoregressive
    Equivalence
    Exchangeable
@@ -142,8 +145,22 @@ The dependence structures currently implemented are
    Independence
    Nested
    NominalIndependence
+   OrdinalIndependence
    Stationary
    Unstructured
+
+The working covariances for the ``cov_struct`` argument of
+:class:`~statsmodels.genmod.qif.QIF` are
+
+.. currentmodule:: statsmodels.genmod.qif
+
+.. autosummary::
+   :toctree: generated/
+
+   QIFCovariance
+   QIFAutoregressive
+   QIFExchangeable
+   QIFIndependence
 
 
 Families
