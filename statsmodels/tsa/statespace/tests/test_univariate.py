@@ -977,6 +977,70 @@ def test_univariate_indefinite_obs_cov_raises(obs_cov, complex_step):
         mod.ssm.loglike(complex_step=complex_step)
 
 
+NAN_OBS_COV = {
+    "diagonal, first": [[np.nan, 0.0], [0.0, 1.0]],
+    "diagonal, second": [[1.0, 0.0], [0.0, np.nan]],
+    "first variance": [[np.nan, 0.5], [0.5, 1.0]],
+    "second variance": [[1.0, 0.5], [0.5, np.nan]],
+    "covariance": [[1.0, np.nan], [np.nan, 1.0]],
+}
+
+
+@pytest.mark.parametrize("complex_step", [False, True])
+@pytest.mark.parametrize("obs_cov", list(NAN_OBS_COV.values()),
+                         ids=list(NAN_OBS_COV))
+def test_univariate_nan_obs_cov(obs_cov, complex_step):
+    # NaN in obs_cov, as from NaN parameters, gives a NaN loglikelihood in
+    # every period, as in the conventional filter. The univariate filter left
+    # out an observation with a NaN forecast error variance, as one with a
+    # zero variance, so the loglikelihood was finite (0.0 when every
+    # observation was left out)
+    mod = ldl_obs_cov_model(obs_cov)
+    assert np.all(np.isnan(mod.ssm.loglikeobs(complex_step=complex_step)))
+
+    mod.ssm.filter_univariate = True
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=PSD_OBS_COV_MSG)
+        llf_obs = mod.ssm.loglikeobs(complex_step=complex_step)
+    assert np.all(np.isnan(llf_obs))
+
+
+def test_conventional_fallback_nan_obs_cov():
+    # The conventional filter falls back to the univariate filter in a period
+    # in which the Cholesky factorization of the forecast error covariance
+    # matrix fails. Here it fails at the zero variance of a first series that
+    # does not load on the state, on every platform; LAPACK libraries that
+    # reject a NaN pivot, as on macOS, fail for any NaN. The NaN variance of
+    # the second series gave a loglikelihood of 0.0.
+    endog = np.c_[np.zeros(20), np.random.default_rng(2).standard_normal(20)]
+    mod = MLEModel(endog, k_states=1, k_posdef=1)
+    mod["design"] = [[0.0], [1.0]]
+    mod["obs_cov"] = [[0.0, 0.0], [0.0, np.nan]]
+    mod["transition"] = [[1.0]]
+    mod["selection"] = [[1.0]]
+    mod["state_cov"] = [[0.5]]
+    mod.ssm.initialize_known(np.zeros(1), np.eye(1))
+    assert np.all(np.isnan(mod.ssm.loglikeobs()))
+
+
+def test_exact_diffuse_nan_obs_cov():
+    # Two series on a common random walk level with an exact diffuse
+    # initialization. The first observation takes the diffuse part of the
+    # level's variance, so the second has a zero diffuse forecast error
+    # variance in the first period, and a NaN variance from its NaN
+    # measurement variance: it was left out, so the loglikelihood of the
+    # first period was finite
+    endog = np.random.default_rng(3).standard_normal((20, 2)).cumsum(0)
+    mod = MLEModel(endog, k_states=1, k_posdef=1)
+    mod["design"] = [[1.0], [1.0]]
+    mod["obs_cov"] = [[1.0, 0.0], [0.0, np.nan]]
+    mod["transition"] = [[1.0]]
+    mod["selection"] = [[1.0]]
+    mod["state_cov"] = [[0.5]]
+    mod.ssm.initialize_diffuse()
+    assert np.all(np.isnan(mod.ssm.loglikeobs()))
+
+
 def test_univariate_ill_conditioned_pd_obs_cov():
     # L D L' with L = [[1, 0, 0], [0.3, 1, 0], [0.2, 5e5, 1]] and
     # D = diag(1, 1e-12, 0.75): positive definite, condition number about
