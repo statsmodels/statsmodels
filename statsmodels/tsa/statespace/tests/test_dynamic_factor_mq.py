@@ -4225,7 +4225,12 @@ def test_fit_em_nonstationary_restart_factor_blocks(case):
             start_params, maxiter=2, em_initialization=False
         )
 
-    assert_allclose(res.params, res_diffuse.params, rtol=1e-10)
+    # The same steps twice, so the parameters agree up to rounding. Some
+    # idiosyncratic variances are zero up to rounding (6.8e-14 against
+    # 2.3e-14 on macOS), which rtol cannot compare. atol is the relative
+    # tolerance of the other parameters, applied to the size of the largest.
+    atol = 1e-10 * np.abs(res_diffuse.params).max()
+    assert_allclose(res.params, res_diffuse.params, rtol=1e-10, atol=atol)
     assert_allclose(res.llf, res_diffuse.llf, rtol=1e-10)
 
 
