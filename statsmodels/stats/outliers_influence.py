@@ -440,7 +440,9 @@ class MLEInfluence(_BaseInfluenceMixin):
         This is the generalized leverage (``hii``) computed as the local
         derivative of fittedvalues (predicted mean) with respect to the
         observed response for each observation.
-        Not available for ZeroInflated models because of nondifferentiability.
+        Not available for ZeroInflated models because of nondifferentiability,
+        and for models that do not implement the derivative of the score
+        with respect to the response, for example NegativeBinomial.
     d_params : ndarray
         Change in parameters computed with one Newton step using the
         full Hessian corrected by division by (1 - hii).
@@ -542,8 +544,9 @@ class MLEInfluence(_BaseInfluenceMixin):
         if hasattr(self, "_hat_matrix_diag"):
             return self._hat_matrix_diag
 
+        deriv = getattr(self.results.model, "_deriv_score_obs_dendog", None)
         try:
-            dsdy = self.results.model._deriv_score_obs_dendog(self.results.params)
+            dsdy = None if deriv is None else deriv(self.results.params)
         except NotImplementedError:
             dsdy = None
 

@@ -667,6 +667,51 @@ class TestInfluencePoissonCompare(InfluenceCompareExact):
         cls.infl1 = res2.get_influence()
 
 
+def test_mle_influence_without_score_derivative():
+    # NegativeBinomial does not implement the derivative of the score with
+    # respect to endog, so there is no leverage and the measures are computed
+    # without it. This raised AttributeError.
+    from statsmodels.discrete.discrete_model import (
+        NegativeBinomial,
+        NegativeBinomialP,
+    )
+
+    rng = np.random.default_rng(40863)
+    n = 60
+    exog = np.column_stack([np.ones(n), rng.uniform(-1, 1, n)])
+    endog = rng.negative_binomial(2, 2 / (2 + np.exp(0.5 + 0.5 * exog[:, 1])))
+    res = NegativeBinomial(endog, exog).fit(method="newton", tol=1e-12, disp=0)
+    infl = res.get_influence()
+    with pytest.warns(UserWarning, match="hat matrix is not available"):
+        assert infl.hat_matrix_diag is None
+
+    # NegativeBinomialP with p=2 is the same model and has the leverage, its
+    # d_params includes the division by 1 - hii. The tolerance allows for
+    # the difference between the two estimates.
+    mod_p = NegativeBinomialP(endog, exog, p=2)
+    res_p = mod_p.fit(method="newton", tol=1e-12, disp=0)
+    assert_allclose(res.params, res_p.params, rtol=1e-8)
+    infl_p = res_p.get_influence()
+    hat = infl_p.hat_matrix_diag
+    # hat_matrix_diag warned when it was computed above. Later uses warn again
+    # only where its None result is not cached (it is from statsmodels 0.16)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "hat matrix is not available", UserWarning)
+        d_params = infl.d_params
+    assert_allclose(d_params, infl_p.d_params * (1 - hat)[:, None], rtol=1e-6)
+
+    cov_inv = np.linalg.inv(res.cov_params())
+    cooks = np.einsum("ij,jk,ik->i", d_params, cov_inv, d_params) / 3
+    assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-10)
+    with warnings.catch_warnings():
+        # the leverage warning and the default link warning of get_prediction
+        warnings.simplefilter("ignore", UserWarning)
+        frame = infl.summary_frame()
+    columns = ["dfb_const", "dfb_x1", "dfb_alpha", "cooks_d", "dffits_internal"]
+    assert list(frame.columns) == columns
+    assert_allclose(frame["cooks_d"], cooks, rtol=1e-10)
+
+
 def test_vif_instability():
     rs = np.random.RandomState(42)
     n = 500
