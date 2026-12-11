@@ -1,0 +1,5 @@
+- :class:`~statsmodels.othermod.betareg.BetaModel` raises a ``ValueError``
+  with a message for ``endog`` outside the open interval (0, 1), where it
+  raised a bare ``AssertionError``. Until statsmodels 0.18 is released the
+  exception is also an ``AssertionError`` and is preceded by a
+  ``FutureWarning``; catch ``ValueError`` instead. :issue:`9048`, :pr:`11611`

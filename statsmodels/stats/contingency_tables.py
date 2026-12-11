@@ -160,6 +160,7 @@ class Table:
         _check_cell_counts(self.table)
 
         if shift_zeros and (self.table.min() == 0):
+            self.table = self.table.copy()
             self.table[self.table == 0] = 0.5
 
     def __str__(self):

@@ -173,6 +173,8 @@ class DynamicFactorMQStates(dict):
         If a dictionary, this defines the order of the factor blocks in the
         state vector. Otherwise, factors are ordered so that factors that load
         on more variables come first (and then alphabetically, to break ties).
+        The orders must be non-negative, and an order of 0 requires quarterly
+        variables (`k_endog_Q` > 0).
     factor_multiplicities : int or dict
         This argument provides a convenient way to specify multiple factors
         that load identically on variables. For example, one may want two
@@ -457,6 +459,21 @@ class DynamicFactorMQStates(dict):
                              " block of factors in `factor_orders`."
                              f" Duplicate entries for {duplicate_names}")
         self.factor_names = factor_names.tolist()
+
+        # Validate the orders. A block of order 0 has states only for the
+        # lags of its factors that the quarterly variables load on.
+        orders = self.factor_block_orders
+        negative = {block: int(order) for block, order in orders.items()
+                    if order < 0}
+        if negative:
+            raise ValueError("The order of each factor block must be"
+                             f" non-negative. Got {negative}.")
+        zero = [block for block, order in orders.items() if order == 0]
+        if zero and self.k_endog_Q == 0:
+            raise ValueError("A factor block of order 0 requires quarterly"
+                             " variables: with only monthly variables, the"
+                             " order of each factor block must be at least 1."
+                             f" Got order 0 for the block(s) {zero}.")
         self.max_factor_order = np.max(self.factor_block_orders)
 
         # Re-order the columns of the endog factor mapping to reflect the
@@ -751,6 +768,14 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         If a dictionary, this defines the order of the factor blocks in the
         state vector. Otherwise, factors are ordered so that factors that load
         on more variables come first (and then alphabetically, to break ties).
+        The orders must be non-negative, and an order of 0 (factors without
+        autoregression) requires quarterly variables.
+
+        .. versionchanged:: 0.16.0
+
+           A negative order, or an order of 0 with only monthly variables,
+           raises a ValueError. Such models could not be used, and raised
+           other errors when they were created or used.
     factor_multiplicities : int or dict, optional
         This argument provides a convenient way to specify multiple factors
         that load identically on variables. For example, one may want two
@@ -3005,12 +3030,17 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             nobs = Eaa.shape[0] - 1
 
             # want: x = B A^{-1}, so solve: x A = B or solve: A' x' = B'
-            try:
-                f_A = cho_solve(cho_factor(A), B.T).T
-            except LinAlgError:
-                # Fall back to general solver if there are problems with
-                # positive-definiteness
-                f_A = np.linalg.solve(A, B.T).T
+            if A.size == 0:
+                # A block of order 0 has no autoregressive coefficients (SciPy
+                # 1.8 cannot solve with an empty matrix)
+                f_A = np.zeros(B.shape)
+            else:
+                try:
+                    f_A = cho_solve(cho_factor(A), B.T).T
+                except LinAlgError:
+                    # Fall back to general solver if there are problems with
+                    # positive-definiteness
+                    f_A = np.linalg.solve(A, B.T).T
 
             f_Q = (C - f_A @ B.T) / nobs
             factor_ar += f_A.ravel().tolist()
@@ -4015,9 +4045,19 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             constructing the impacts of revisions and news. For example, if
             `state_index=[0, 1]` is passed, then only the impacts to the
             observed variables arising from the impacts to the first two
-            states will be returned. If the string "common" is passed and the
-            model includes idiosyncratic AR(1) components, news will only be
-            computed based on the common states. Default is to use all states.
+            states will be returned. If the string "common" is passed, news
+            will only be computed based on the common states, that is, the
+            factors and their lags, without the idiosyncratic states. Default
+            is to use all states.
+
+            .. versionchanged:: 0.16.0
+
+               "common" selects the factor states of every model. It
+               selected the first ``k_states - k_endog`` states, which are
+               the factor states only in models of monthly data with
+               idiosyncratic AR(1) terms. In other models, they included
+               idiosyncratic states or left out factor states, or news
+               raised an IndexError.
         return_raw : bool, optional
             Whether or not to return only the specific output or a full
             results object. Default is to return a full results object.
@@ -4059,9 +4099,9 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                In Handbook of economic forecasting, vol. 2, pp. 195-237.
                Elsevier, 2013.
         """
-        if state_index == "common":
-            state_index = (
-                np.arange(self.model.k_states - self.model.k_endog))
+        if isinstance(state_index, str) and state_index == "common":
+            # The factors and their lags come first in the state vector
+            state_index = np.arange(self.model._s.k_states_factors)
 
         news_results = super().news(
             comparison, impact_date=impact_date,
@@ -4166,6 +4206,15 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             to return contributions in the original scale of the data (i.e.
             before it was standardized by the model). Default is True.
 
+            .. versionchanged:: 0.16.0
+
+               The contributions in the original scale are those of the model
+               of the data in the original scale. The contributions of the
+               observations were those of the standardized data, and those of
+               the observation intercept used the means without dividing them
+               by the standard deviations, so for data with nonzero means the
+               contributions did not add up to the smoothed state or signal.
+
         Returns
         -------
         data_contributions : DataFrame
@@ -4219,14 +4268,25 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
         Denote the smoothed state at time :math:`t` by :math:`\alpha_t`. Then
         the smoothed signal is :math:`Z_t \alpha_t`, where :math:`Z_t` is the
         design matrix operative at time :math:`t`.
+
+        If the model standardized the data with the means :math:`\mu` and the
+        standard deviations :math:`\sigma` and `original_scale` is True, the
+        smoothed signal in the original scale is
+        :math:`\mu + \sigma Z_t \alpha_t`, and the contributions add up to
+        :math:`\sigma Z_t \alpha_t`: with the mean of each variable, they add
+        up to the smoothed signal (the prediction from `get_prediction` with
+        ``information_set="smoothed"`` and ``signal_only=True``).
         """
-        # De-meaning the data is like putting the mean into the observation
-        # intercept. To compute the decomposition correctly in the original
-        # scale, we need to account for this, so we fill in the observation
-        # intercept temporarily
+        # The model of the data in the original scale, y = mean + std * y_s,
+        # has the observation intercept mean, and its weights of y are those
+        # of the standardized data y_s divided by std. So the contribution of
+        # its intercept is that of the intercept mean / std in the model of
+        # y_s, which we fill in temporarily, and the contribution of y is
+        # that of y_s + mean / std
         if self.model.standardize and original_scale:
             cache_obs_intercept = self.model["obs_intercept"]
-            self.model["obs_intercept"] = self.model._endog_mean
+            self.model["obs_intercept"] = (
+                self.model._endog_mean / self.model._endog_std)
 
         # Compute the contributions
         (data_contributions, obs_intercept_contributions,
@@ -4237,6 +4297,8 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
         # Replace the original observation intercept
         if self.model.standardize and original_scale:
             self.model["obs_intercept"] = cache_obs_intercept
+            data_contributions = (
+                data_contributions - obs_intercept_contributions.to_numpy())
 
         # Reverse the effect of dividing by the standard deviation
         if (decomposition_of == "smoothed_signal"
@@ -4539,7 +4601,9 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
         extra_top_right = []
         mle_retvals = getattr(self, "mle_retvals", None)
         mle_settings = getattr(self, "mle_settings", None)
-        if mle_settings is not None and mle_settings.method == "em":
+        # The settings of an EM fit are a Bunch with method "em", those of
+        # other optimizers a dict without "method"
+        if mle_settings is not None and mle_settings.get("method") == "em":
             extra_top_right += [("EM Iterations", [f"{mle_retvals.iter}"])]
 
         # Get the basic summary tables

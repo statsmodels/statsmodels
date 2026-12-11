@@ -154,6 +154,15 @@ def _format_order(
         exog = array_like(exog, "exog", ndim=2, maxdim=2)
         keys = list(range(exog.shape[1]))
     else:
+        if not exog.columns.is_unique:
+            # The columns are selected by name, so that a duplicated name
+            # selects several columns
+            duplicated = exog.columns[exog.columns.duplicated()].unique()
+            raise ValueError(
+                "The column names of exog must be unique. Duplicated names: "
+                + ", ".join(str(name) for name in duplicated)
+                + "."
+            )
         keys = list(exog.columns)
     if order is None:
         exog_order = dict.fromkeys(keys)
@@ -236,6 +245,12 @@ class ARDL(AutoReg):
     exog : array_like, optional
         Exogenous variables to include in the model. Either a DataFrame or
         an 2-d array-like structure that can be converted to a NumPy array.
+        The column names of a DataFrame must be unique.
+
+        .. versionchanged:: 0.16.0
+
+            A DataFrame with duplicated column names raises a ValueError.
+            The regressors of such a DataFrame and their names were wrong.
     order : int, sequence of int, or dict, optional
         If int, uses lags 0, 1, ..., order for all exog variables. If
         sequence of int, uses the ``order`` for all variables. If a dict,
@@ -801,7 +816,8 @@ class ARDL(AutoReg):
                They were used by position, so that a DataFrame with the
                columns in another order gave wrong predictions. A
                replacement for a 1-d array or Series exog raised an
-               IndexError.
+               IndexError. Column names of different types, such as 0 and
+               "b", raised a TypeError.
         exog_oos : array_like, optional
             An array containing out-of-sample values of the exogenous
             variables. Must have the same number of columns as the exog
@@ -816,7 +832,8 @@ class ARDL(AutoReg):
                The columns of a DataFrame are selected by name. They were
                used by position, so that a DataFrame with the columns in
                another order gave wrong forecasts. Values for a 1-d array
-               or Series exog raised an IndexError.
+               or Series exog raised an IndexError. Column names of
+               different types, such as 0 and "b", raised a TypeError.
         fixed : array_like, optional
             A replacement fixed array.  Must have the same shape as the
             fixed data array used when the model was created.
@@ -840,13 +857,21 @@ class ARDL(AutoReg):
         start = min(start, self.data.endog.shape[0])
 
         def check_exog(arr, name, orig, exact):
+            if orig is None:
+                raise ValueError(
+                    f"{name} cannot be used since the model has no exog variables"
+                )
             if isinstance(orig, pd.DataFrame):
                 if not isinstance(arr, pd.DataFrame):
                     raise TypeError(
                         f"{name} must be a DataFrame when the original exog "
                         "was a DataFrame"
                     )
-                if sorted(arr.columns) != sorted(self.data.orig_exog.columns):
+                # Compared as sets, since names of different types, such as 0
+                # and "b", cannot be sorted
+                if len(arr.columns) != len(orig.columns) or (
+                    set(arr.columns) != set(orig.columns)
+                ):
                     raise ValueError(
                         f"{name} must have the same columns as the original exog"
                     )
@@ -1193,7 +1218,8 @@ class ARDLResults(AutoRegResults):
                The columns of a DataFrame are selected by name. They were
                used by position, so that a DataFrame with the columns in
                another order gave wrong forecasts. Values for a 1-d array
-               or Series exog raised an IndexError.
+               or Series exog raised an IndexError. Column names of
+               different types, such as 0 and "b", raised a TypeError.
         fixed : array_like, optional
             Fixed values to use out-of-sample. Must have same number of
             columns as original fixed data and at least `steps` rows
@@ -1439,7 +1465,8 @@ class ARDLResults(AutoRegResults):
                They were used by position, so that a DataFrame with the
                columns in another order gave wrong predictions. A
                replacement for a 1-d array or Series exog raised an
-               IndexError.
+               IndexError. Column names of different types, such as 0 and
+               "b", raised a TypeError.
         exog_oos : array_like, optional
             An array containing out-of-sample values of the exogenous variable.
             Must have the same number of columns as the exog used when the
@@ -1454,7 +1481,8 @@ class ARDLResults(AutoRegResults):
                The columns of a DataFrame are selected by name. They were
                used by position, so that a DataFrame with the columns in
                another order gave wrong forecasts. Values for a 1-d array
-               or Series exog raised an IndexError.
+               or Series exog raised an IndexError. Column names of
+               different types, such as 0 and "b", raised a TypeError.
         fixed : array_like, optional
             A replacement fixed array.  Must have the same shape as the
             fixed data array used when the model was created.
@@ -1779,6 +1807,13 @@ def ardl_select_order(
     exog : array_like
         Exogenous variables to include in the model. Either a DataFrame or
         an 2-d array-like structure that can be converted to a NumPy array.
+        The column names of a DataFrame must be unique.
+
+        .. versionchanged:: 0.16.0
+
+            A DataFrame with duplicated column names raises a ValueError.
+            The models of such a DataFrame were selected from wrong
+            regressors.
     maxorder : int or dict
         If int, sets a common max lag length for all exog variables. If
         a dict, then sets individual lag length. They keys are column names
@@ -2088,7 +2123,8 @@ class UECM(ARDL):
             100, for example), wrapped around, so that a change from 3 to 1
             of a uint8 variable was 254 instead of -2. A 1-d array or a
             Series is a single variable with the key 0, as in ARDL. They
-            raised a ValueError.
+            raised a ValueError. A DataFrame with duplicated column names
+            raises a ValueError that names them, as in ARDL.
     order : int or dict, optional
         If int, uses lags 0, 1, ..., order for all exog variables. If a
         dict, applies the lags series by series. If ``exog`` is anything
@@ -2643,7 +2679,11 @@ class UECM(ARDL):
                         "exog must be a DataFrame when the original exog was a "
                         "DataFrame"
                     )
-                if sorted(exog.columns) != sorted(orig_exog.columns):
+                # Compared as sets, since names of different types, such as 0
+                # and "b", cannot be sorted
+                if len(exog.columns) != len(orig_exog.columns) or (
+                    set(exog.columns) != set(orig_exog.columns)
+                ):
                     raise ValueError(
                         "exog must have the same columns as the original exog"
                     )

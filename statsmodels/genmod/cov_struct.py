@@ -16,7 +16,6 @@ from scipy import linalg as spl
 
 from statsmodels.stats.correlation_tools import cov_nearest
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     NotImplementedWarning,
@@ -69,8 +68,8 @@ class CovStruct:
 
         Parameters
         ----------
-        model : GEE class
-            A reference to the parent GEE class instance.
+        model : GEE
+            The parent GEE model.
         """
         self.model = model
 
@@ -199,8 +198,14 @@ class CovStruct:
 
     def summary(self):
         """
-        Returns a text summary of the current estimate of the
-        dependence structure.
+        Returns a summary of the current estimate of the dependence
+        structure.
+
+        Returns
+        -------
+        str or DataFrame
+            A text summary, or for some structures a DataFrame with the
+            estimated dependence parameters.
         """
         raise NotImplementedError
 
@@ -208,6 +213,12 @@ class CovStruct:
 class Independence(CovStruct):
     """
     An independence working dependence structure.
+
+    Parameters
+    ----------
+    cov_nearest_method : {"clipped", "nearest"}, optional
+        Not used. The working covariance matrix is diagonal and is never
+        projected.
     """
 
     @Appender(CovStruct.update.__doc__)
@@ -232,6 +243,14 @@ class Independence(CovStruct):
         return rslt
 
     def summary(self):
+        """
+        Returns a text summary of the dependence structure.
+
+        Returns
+        -------
+        str
+            A description of the independence structure.
+        """
         return "Observations within a cluster are modeled as being independent."
 
 
@@ -251,12 +270,24 @@ class Unstructured(CovStruct):
         Method for projecting a covariance matrix that is not positive
         semidefinite to the nearest such matrix. See `cov_nearest` in
         statsmodels.stats.correlation_tools for more information.
+
+    Notes
+    -----
+    With GEE weights, the product of the Pearson residuals of two
+    observations with weights w_j and w_k has the weight
+    sqrt(w_j * w_k) in the estimate of the correlation.
+
+    .. versionchanged:: 0.16.0
+
+       The correlation used the weights of the wrong observations: the
+       weight of the i'th observation of the data for the i'th group.
     """
 
     def __init__(self, cov_nearest_method="clipped"):
 
         super().__init__(cov_nearest_method)
 
+    @Appender(CovStruct.initialize.__doc__)
     def initialize(self, model):
 
         self.model = model
@@ -274,30 +305,22 @@ class Unstructured(CovStruct):
     @Appender(CovStruct.covariance_matrix.__doc__)
     def covariance_matrix(self, endog_expval, index):
 
-        if hasattr(self.model, "time"):
-            time_li = self.model.time_li
-            ix = time_li[index][:, 0]
-            return self.dep_params[np.ix_(ix, ix)], True
-
-        return self.dep_params, True
+        ix = self.model.time_li[index][:, 0]
+        return self.dep_params[np.ix_(ix, ix)], True
 
     @Appender(CovStruct.update.__doc__)
     def update(self, params):
 
         endog = self.model.endog_li
-        nobs = self.model.nobs
         varfunc = self.model.family.variance
         cached_means = self.model.cached_means
         has_weights = self.model.weights is not None
-        weights_li = self.model.weights
 
         time_li = self.model.time_li
         q = self.model.time.max() + 1
         csum = np.zeros((q, q))
-        wsum = 0.0
         cov = np.zeros((q, q))
 
-        scale = 0.0
         for i in range(self.model.num_group):
 
             # Get the Pearson residuals
@@ -306,16 +329,15 @@ class Unstructured(CovStruct):
             resid = (endog[i] - expval) / stdev
 
             ix = time_li[i][:, 0]
-            m = np.outer(resid, resid)
-            ssr = np.sum(np.diag(m))
 
-            w = weights_li[i] if has_weights else 1.0
-            csum[np.ix_(ix, ix)] += w
-            wsum += w * len(ix)
-            cov[np.ix_(ix, ix)] += w * m
-            scale += w * ssr
+            # A pair of observations has the weight sqrt(w_j * w_k)
+            if has_weights:
+                sw = np.sqrt(self.model.weights_li[i])
+            else:
+                sw = np.ones(len(resid))
+            csum[np.ix_(ix, ix)] += np.outer(sw, sw)
+            cov[np.ix_(ix, ix)] += np.outer(sw * resid, sw * resid)
         ddof = self.model.ddof_scale
-        scale /= wsum * (nobs - ddof) / float(nobs)
         cov /= csum - ddof
 
         sd = np.sqrt(np.diag(cov))
@@ -324,12 +346,33 @@ class Unstructured(CovStruct):
         self.dep_params = cov
 
     def summary(self):
+        """
+        Returns a text summary of the estimated correlation matrix.
+
+        Returns
+        -------
+        str
+            The estimated correlation matrix of the observations at all
+            time positions.
+        """
         return f"Estimated covariance structure:\n{self.dep_params}"
 
 
 class Exchangeable(CovStruct):
     """
     An exchangeable working dependence structure.
+
+    Notes
+    -----
+    With GEE weights, the squared Pearson residual of an observation with
+    weight w_j has the weight w_j, and the product of the Pearson residuals
+    of two observations with weights w_j and w_k has the weight
+    sqrt(w_j * w_k) in the estimate of the correlation.
+
+    .. versionchanged:: 0.16.0
+
+       The correlation used the weights of the wrong observations: the
+       weight of the i'th observation of the data for the i'th group.
     """
 
     def __init__(self):
@@ -351,7 +394,6 @@ class Exchangeable(CovStruct):
         cached_means = self.model.cached_means
 
         has_weights = self.model.weights is not None
-        weights_li = self.model.weights
 
         residsq_sum, scale = 0, 0
         fsum1, fsum2, n_pairs = 0.0, 0.0, 0.0
@@ -359,17 +401,22 @@ class Exchangeable(CovStruct):
             expval, _ = cached_means[i]
             stdev = np.sqrt(varfunc(expval))
             resid = (endog[i] - expval) / stdev
-            f = weights_li[i] if has_weights else 1.0
 
-            ssr = np.sum(resid * resid)
-            scale += f * ssr
-            fsum1 += f * len(endog[i])
+            # An observation has the weight w_j, and a pair of observations
+            # the weight sqrt(w_j * w_k)
+            if has_weights:
+                sw = np.sqrt(self.model.weights_li[i])
+            else:
+                sw = np.ones(len(resid))
+            wresid = sw * resid
+            ssr = np.sum(wresid * wresid)
+            scale += ssr
+            fsum1 += np.sum(sw * sw)
 
-            residsq_sum += f * (resid.sum() ** 2 - ssr) / 2
+            residsq_sum += (wresid.sum() ** 2 - ssr) / 2
+            fsum2 += (sw.sum() ** 2 - np.sum(sw * sw)) / 2
             ngrp = len(resid)
-            npr = 0.5 * ngrp * (ngrp - 1)
-            fsum2 += f * npr
-            n_pairs += npr
+            n_pairs += 0.5 * ngrp * (ngrp - 1)
 
         ddof = self.model.ddof_scale
         scale /= fsum1 * (nobs - ddof) / float(nobs)
@@ -407,6 +454,15 @@ class Exchangeable(CovStruct):
         return rslt
 
     def summary(self):
+        """
+        Returns a text summary of the estimated correlation.
+
+        Returns
+        -------
+        str
+            The estimated correlation between two observations in the
+            same cluster.
+        """
         return (
             "The correlation between two observations in the "
             f"same cluster is {self.dep_params:.3f}"
@@ -446,6 +502,13 @@ class Nested(CovStruct):
     group membership, but the variables should not be explicitly coded
     as categorical, i.e., use `0 + a` not `0 + C(a)`.
 
+    Parameters
+    ----------
+    cov_nearest_method : {"clipped", "nearest"}, optional
+        Method for projecting a covariance matrix that is not positive
+        semidefinite to the nearest such matrix. See `cov_nearest` in
+        statsmodels.stats.correlation_tools for more information.
+
     Notes
     -----
     The calculations for the nested structure involve all pairs of
@@ -468,8 +531,8 @@ class Nested(CovStruct):
 
         Parameters
         ----------
-        model : GEE class
-            A reference to the parent GEE class instance.
+        model : GEE
+            The parent GEE model.
         """
 
         super().initialize(model)
@@ -534,9 +597,6 @@ class Nested(CovStruct):
 
         nobs = self.model.nobs
         dim = len(params)
-
-        if self.designx is None:
-            self._compute_design(self.model)
 
         cached_means = self.model.cached_means
 
@@ -636,6 +696,18 @@ class Stationary(CovStruct):
         distances. If None (the default), behaves as False and a
         ``FutureWarning`` is issued because the default will change to
         True in a future version.
+
+    Notes
+    -----
+    With ``grid=True``, the autocorrelation at each lag is estimated from
+    the groups that have a pair of observations at that lag, and it is 0
+    at a lag that no group has.
+
+    .. versionchanged:: 0.16.0
+
+       With ``grid=True``, a group with `max_lag` observations made the
+       dependence parameters and the estimates NaN, and a group with fewer
+       observations raised ValueError.
     """
 
     def __init__(self, max_lag=1, grid=None):
@@ -653,6 +725,7 @@ class Stationary(CovStruct):
         self.grid = bool(grid)
         self.dep_params = np.zeros(max_lag + 1)
 
+    @Appender(CovStruct.initialize.__doc__)
     def initialize(self, model):
 
         super().initialize(model)
@@ -671,12 +744,26 @@ class Stationary(CovStruct):
             self.update_nogrid(params)
 
     def update_grid(self, params):
+        """
+        Update the dependence parameters for equally spaced data.
+
+        The autocovariance at each lag is the mean of the products of the
+        Pearson residuals at that lag within each cluster, averaged over
+        the clusters that have a pair at that lag, and divided by the
+        value at lag 0.
+
+        Parameters
+        ----------
+        params : sequence of float
+            Working values for the regression parameters.
+        """
 
         endog = self.model.endog_li
         cached_means = self.model.cached_means
         varfunc = self.model.family.variance
 
         dep_params = np.zeros(self.max_lag + 1)
+        ngrp = np.zeros(self.max_lag + 1)
         for i in range(self.model.num_group):
 
             expval, _ = cached_means[i]
@@ -684,14 +771,31 @@ class Stationary(CovStruct):
             resid = (endog[i] - expval) / stdev
 
             dep_params[0] += np.sum(resid * resid) / len(resid)
-            for j in range(1, self.max_lag + 1):
+            ngrp[0] += 1
+            for j in range(1, min(self.max_lag + 1, len(resid))):
                 v = resid[j:]
                 dep_params[j] += np.sum(resid[0:-j] * v) / len(v)
+                ngrp[j] += 1
 
+        # A lag without pairs has no information; it is not used by any group.
+        dep_params /= np.maximum(ngrp, 1)
         dep_params /= dep_params[0]
         self.dep_params = dep_params
 
     def update_nogrid(self, params):
+        """
+        Update the dependence parameters using the `time` distances.
+
+        For each distance up to `max_lag`, the products of the Pearson
+        residuals of the pairs at that distance are averaged within each
+        cluster that has such a pair, then over these clusters, and
+        divided by the mean squared Pearson residual.
+
+        Parameters
+        ----------
+        params : sequence of float
+            Working values for the regression parameters.
+        """
 
         endog = self.model.endog_li
         cached_means = self.model.cached_means
@@ -753,12 +857,30 @@ class Stationary(CovStruct):
         return cmat, True
 
     def covariance_matrix_grid(self, endog_expval, index):
+        """
+        Returns the working correlation matrix for equally spaced data.
+
+        Parameters
+        ----------
+        endog_expval : array_like
+            The expected values of endog for the cluster.
+        index : int
+            The index of the cluster.
+
+        Returns
+        -------
+        M : ndarray
+            The Toeplitz correlation matrix of the cluster.
+        is_cor : bool
+            Always True, `M` is a correlation matrix.
+        """
 
         from scipy.linalg import toeplitz
 
         r = np.zeros(len(endog_expval))
         r[0] = 1
-        r[1 : self.max_lag + 1] = self.dep_params[1:]
+        k = min(self.max_lag + 1, len(r))
+        r[1:k] = self.dep_params[1:k]
         return toeplitz(r), True
 
     @Appender(CovStruct.covariance_matrix_solve.__doc__)
@@ -770,7 +892,8 @@ class Stationary(CovStruct):
         from statsmodels.tools.linalg import stationary_solve
 
         r = np.zeros(len(expval))
-        r[0 : self.max_lag] = self.dep_params[1:]
+        k = min(self.max_lag, len(r))
+        r[0:k] = self.dep_params[1 : k + 1]
 
         rslt = []
         for x in rhs:
@@ -784,6 +907,16 @@ class Stationary(CovStruct):
         return rslt
 
     def summary(self):
+        """
+        Returns the estimated dependence parameters.
+
+        Returns
+        -------
+        DataFrame
+            A DataFrame with columns "Lag", the distances from 0 to
+            `max_lag`, and "Cov", the dependence parameter at each
+            distance.
+        """
 
         lag = np.arange(self.max_lag + 1)
         return pd.DataFrame({"Lag": lag, "Cov": self.dep_params})
@@ -910,8 +1043,6 @@ class Autoregressive(CovStruct):
             for i in range(self.model.num_group):
 
                 ngrp = len(endog[i])
-                if ngrp == 0:
-                    continue
 
                 # Loop over pairs of observations within a cluster
                 for j1 in range(ngrp):
@@ -1049,6 +1180,14 @@ class Autoregressive(CovStruct):
         return soln
 
     def summary(self):
+        """
+        Returns a text summary of the estimated autocorrelation.
+
+        Returns
+        -------
+        str
+            The estimated autocorrelation parameter.
+        """
 
         return f"Autoregressive(1) dependence parameter: {self.dep_params:.3f}\n"
 
@@ -1056,6 +1195,13 @@ class Autoregressive(CovStruct):
 class CategoricalCovStruct(CovStruct):
     """
     Parent class for covariance structure for categorical data models.
+
+    Parameters
+    ----------
+    cov_nearest_method : {"clipped", "nearest"}, optional
+        Method for projecting a covariance matrix that is not positive
+        semidefinite to the nearest such matrix. See `cov_nearest` in
+        statsmodels.stats.correlation_tools for more information.
 
     Attributes
     ----------
@@ -1068,6 +1214,7 @@ class CategoricalCovStruct(CovStruct):
         value.
     """
 
+    @Appender(CovStruct.initialize.__doc__)
     def initialize(self, model):
 
         super().initialize(model)
@@ -1110,6 +1257,17 @@ class GlobalOddsRatio(CategoricalCovStruct):
     pairs (c,c') to the indices of all between-subject pairs derived
     from the given cut points.
 
+    A pair of cut points whose observed 2x2 table has a zero cell has no
+    finite odds ratio.  Its inverse variance weight goes to zero with the
+    cell count, and it is left out of both the crude and the fitted pooled
+    odds ratios.  If all tables have a zero cell, the crude odds ratio is
+    1.
+
+    .. versionchanged:: 0.16.0
+
+       A zero cell in an observed table made the crude odds ratio NaN,
+       and the fit raised ValueError.
+
     References
     ----------
     PJ Heagerty and S Zeger. "Marginal Regression Models for Clustered
@@ -1127,6 +1285,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
         self.endog_type = endog_type
         self.dep_params = 0.0
 
+    @Appender(CovStruct.initialize.__doc__)
     def initialize(self, model):
 
         super().initialize(model)
@@ -1170,6 +1329,16 @@ class GlobalOddsRatio(CategoricalCovStruct):
 
         The pooled odds ratio is the inverse variance weighted average
         of the sample odds ratios of the tables.
+
+        Parameters
+        ----------
+        tables : sequence of ndarray
+            The 2x2 tables.
+
+        Returns
+        -------
+        float
+            The pooled odds ratio, or 1 if `tables` is empty.
         """
 
         if len(tables) == 0:
@@ -1210,6 +1379,11 @@ class GlobalOddsRatio(CategoricalCovStruct):
         odds ratio is the inverse variance weighted average of these
         odds ratios.  Since the covariate effects are ignored, this OR
         will generally be greater than the stratified OR.
+
+        Returns
+        -------
+        float
+            The crude global odds ratio.
         """
 
         cpp = self.cpp
@@ -1238,13 +1412,31 @@ class GlobalOddsRatio(CategoricalCovStruct):
                 tables[ky][0, 1] += endog_01[ix[:, 0], ix[:, 1]].sum()
                 tables[ky][0, 0] += endog_00[ix[:, 0], ix[:, 1]].sum()
 
-        return self.pooled_odds_ratio(list(tables.values()))
+        # A table with a zero cell has no finite odds ratio.  Its weight goes
+        # to zero with the cell count, and its weighted log odds ratio too,
+        # so it is left out here and in update.
+        self._or_keys = [ky for ky, tab in tables.items() if np.all(tab > 0)]
+        return self.pooled_odds_ratio([tables[ky] for ky in self._or_keys])
 
     def get_eyy(self, endog_expval, index):
         """
         Returns a matrix V such that V[i,j] is the joint probability
         that endog[i] = 1 and endog[j] = 1, based on the marginal
-        probabilities of endog and the global odds ratio `current_or`.
+        probabilities of endog and the current global odds ratio
+        `dep_params`.
+
+        Parameters
+        ----------
+        endog_expval : ndarray
+            The marginal probabilities of the binary indicators of the
+            cluster.
+        index : int
+            The index of the cluster.
+
+        Returns
+        -------
+        ndarray
+            The matrix of joint probabilities.
         """
 
         current_or = self.dep_params
@@ -1289,7 +1481,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
             return
 
         tables = {}
-        for ii in cpp[0]:
+        for ii in self._or_keys:
             tables[ii] = np.zeros((2, 2), dtype=np.float64)
 
         for i in range(self.model.num_group):
@@ -1302,7 +1494,7 @@ class GlobalOddsRatio(CategoricalCovStruct):
             emat_00 = 1.0 - (emat_11 + emat_10 + emat_01)
 
             cpp1 = cpp[i]
-            for ky in cpp1.keys():
+            for ky in self._or_keys:
                 ix = cpp1[ky]
                 tables[ky][1, 1] += emat_11[ix[:, 0], ix[:, 1]].sum()
                 tables[ky][1, 0] += emat_10[ix[:, 0], ix[:, 1]].sum()
@@ -1321,6 +1513,14 @@ class GlobalOddsRatio(CategoricalCovStruct):
             )
 
     def summary(self):
+        """
+        Returns a text summary of the estimated global odds ratio.
+
+        Returns
+        -------
+        str
+            The estimated global odds ratio.
+        """
         return f"Global odds ratio: {self.dep_params:.3f}\n"
 
 
@@ -1334,8 +1534,16 @@ class OrdinalIndependence(CategoricalCovStruct):
     mean values.
 
     There are no parameters to estimate in this covariance structure.
+
+    Parameters
+    ----------
+    cov_nearest_method : {"clipped", "nearest"}, optional
+        Method for projecting a covariance matrix that is not positive
+        semidefinite to the nearest such matrix. See `cov_nearest` in
+        statsmodels.stats.correlation_tools for more information.
     """
 
+    @Appender(CovStruct.covariance_matrix.__doc__)
     def covariance_matrix(self, expected_value, index):
 
         ibd = self.ibd[index]
@@ -1350,8 +1558,9 @@ class OrdinalIndependence(CategoricalCovStruct):
 
         return vmat, False
 
-    # Nothing to update
+    @Appender(CovStruct.update.__doc__)
     def update(self, params):
+        # Nothing to update
         pass
 
 
@@ -1365,8 +1574,16 @@ class NominalIndependence(CategoricalCovStruct):
     mean values.
 
     There are no parameters to estimate in this covariance structure.
+
+    Parameters
+    ----------
+    cov_nearest_method : {"clipped", "nearest"}, optional
+        Method for projecting a covariance matrix that is not positive
+        semidefinite to the nearest such matrix. See `cov_nearest` in
+        statsmodels.stats.correlation_tools for more information.
     """
 
+    @Appender(CovStruct.covariance_matrix.__doc__)
     def covariance_matrix(self, expected_value, index):
 
         ibd = self.ibd[index]
@@ -1379,8 +1596,9 @@ class NominalIndependence(CategoricalCovStruct):
 
         return vmat, False
 
-    # Nothing to update
+    @Appender(CovStruct.update.__doc__)
     def update(self, params):
+        # Nothing to update
         pass
 
 
@@ -1394,7 +1612,7 @@ class Equivalence(CovStruct):
 
     Parameters
     ----------
-    pairs : dict-like, optional
+    pairs : dict, optional
       A dictionary of dictionaries, where `pairs[group][label]`
       provides the indices of all pairs of observations in the group
       that have the same covariance value.  Specifically,
@@ -1444,7 +1662,7 @@ class Equivalence(CovStruct):
     >>> pairs[0][0] = (np.r_[0, 1, 2], np.r_[0, 1, 2])
     >>> pairs[0][1] = np.tril_indices(3, -1)
     >>> pairs[1][0] = (np.r_[3, 4, 5], np.r_[3, 4, 5])
-    >>> pairs[1][2] = 3 + np.tril_indices(3, -1)
+    >>> pairs[1][2] = tuple(3 + j for j in np.tril_indices(3, -1))
     """
 
     def __init__(self, pairs=None, labels=None, return_cov=False):
@@ -1471,7 +1689,7 @@ class Equivalence(CovStruct):
 
         self.return_cov = return_cov
 
-    def _make_pairs(self, i, j, rng):
+    def _make_pairs(self, i, j):
         """
         Create arrays containing all unique ordered pairs of i, j.
 
@@ -1489,20 +1707,16 @@ class Equivalence(CovStruct):
         mat.sort(1)
 
         # Remove repeated rows
-        try:
-            dtype = np.dtype((np.void, mat.dtype.itemsize * mat.shape[1]))
-            bmat = np.ascontiguousarray(mat).view(dtype)
-            _, idx = np.unique(bmat, return_index=True)
-        except TypeError:
-            # workaround for old numpy that cannot call unique with complex
-            # dtypes
-            bmat = np.dot(mat, rng.uniform(size=mat.shape[1]))
-            _, idx = np.unique(bmat, return_index=True)
+        dtype = np.dtype((np.void, mat.dtype.itemsize * mat.shape[1]))
+        bmat = np.ascontiguousarray(mat).view(dtype)
+        _, idx = np.unique(bmat, return_index=True)
         mat = mat[idx, :]
 
         return mat[:, 0], mat[:, 1]
 
-    def _pairs_from_labels(self, rng):
+    def _pairs_from_labels(self, rng=None):
+        # rng is not used.  It is accepted until the deprecated rng of
+        # initialize is removed.
 
         from collections import defaultdict
 
@@ -1530,7 +1744,7 @@ class Equivalence(CovStruct):
                     except KeyError:
                         continue
 
-                    i1, i2 = self._make_pairs(i1, i2, rng)
+                    i1, i2 = self._make_pairs(i1, i2)
 
                     clabel = str(lb1) + "/" + str(lb2)
 
@@ -1556,15 +1770,24 @@ class Equivalence(CovStruct):
 
         Parameters
         ----------
-        model : GEE class
-            A reference to the parent GEE class instance.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
-            If `rng` is None, a new ``Generator`` is created using fresh
-            entropy from the operating system. If `rng` is an int or array
-            of ints, a new ``Generator`` is created, seeded with `rng`. If
-            `rng` is already a ``Generator`` or ``RandomState`` instance,
-            that instance is used.
+        model : GEE
+            The parent GEE model.
+        rng : object, optional
+            Not used.
+
+            .. deprecated:: 0.16.0
+
+               `rng` is not used and will be removed after statsmodels
+               0.18 is released.
         """
+        if rng is not None:
+            warnings.warn(
+                "rng is not used and will be removed after statsmodels 0.18 "
+                "is released.",
+                FutureWarning,
+                stacklevel=2,
+            )
+
         super().initialize(model)
 
         if self.model.weights is not None:
@@ -1576,8 +1799,7 @@ class Equivalence(CovStruct):
             )
 
         if not hasattr(self, "pairs"):
-            rng = check_random_state(rng)
-            self._pairs_from_labels(rng)
+            self._pairs_from_labels()
 
         # Initialize so that any equivalence class containing a
         # variance parameter has value 1.

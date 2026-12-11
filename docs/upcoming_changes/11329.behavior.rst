@@ -1,0 +1,10 @@
+- ``UnobservedComponents`` with a stochastic level, ``trend=False`` and
+  ``stochastic_trend=True`` no longer depends on ``stochastic_trend``. The
+  starting value of the level variance of such a model differed from the one
+  with ``stochastic_trend=False``, so the estimates, log-likelihood and
+  forecasts differed. The start is now the same, so the results of these
+  models can change (for example, the log-likelihood of the model in the issue
+  goes from -446.42 to -447.92, the value with ``stochastic_trend=False``).
+  Models with a trend component are not affected, and ``clone`` of such a
+  model now starts from the same values as the model. :issue:`7613`,
+  :pr:`11329`

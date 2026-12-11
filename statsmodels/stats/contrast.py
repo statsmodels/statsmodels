@@ -153,7 +153,6 @@ class ContrastResults:
                 title = None
             # we have everything for a params table
             use_t = self.distribution == "t"
-            yname = "constraints"  # Not used in params_frame
             if xname is None:
                 xname = self.c_names
             from statsmodels.iolib.summary import summary_params
@@ -168,7 +167,6 @@ class ContrastResults:
                     pvalues,
                     self.conf_int(alpha),
                 ),
-                yname=yname,
                 xname=xname,
                 use_t=use_t,
                 title=title,
@@ -206,7 +204,6 @@ class ContrastResults:
         if self.effect is not None:
             # we have everything for a params table
             use_t = self.distribution == "t"
-            yname = "constraints"  # Not used in params_frame
             if xname is None:
                 xname = self.c_names
             from statsmodels.iolib.summary import summary_params_frame
@@ -220,7 +217,6 @@ class ContrastResults:
                     self.pvalue,
                     self.conf_int(alpha),
                 ),
-                yname=yname,
                 xname=xname,
                 use_t=use_t,
                 alpha=alpha,

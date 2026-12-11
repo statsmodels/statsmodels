@@ -72,7 +72,7 @@ def cffilter(x, low=6, high=32, drift=True):
     >>> import pandas as pd
     >>> dta = sm.datasets.macrodata.load_pandas().data
     >>> index = pd.period_range('1959Q1', '2009Q3', freq='Q')
-    >>> dta = dta.set_index(index)
+    >>> dta = dta.set_axis(index)
 
     >>> cf_cycles, cf_trend = sm.tsa.filters.cffilter(dta[["infl", "unemp"]])
 

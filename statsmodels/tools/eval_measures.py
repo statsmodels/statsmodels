@@ -384,6 +384,7 @@ def iqr(x1, x2, axis=0):
        and ``axis=None`` with ``x1`` and ``x2`` of different shapes, now use
        the broadcast difference. They used to return 0 (length 1), or raise
        an error (scalar, and different shapes with ``axis=None``).
+       Singleton dimensions that are not reduced are preserved.
 
     """
     x1 = array_like(x1, "x1", dtype=None, mindim=None)
@@ -402,7 +403,7 @@ def iqr(x1, x2, axis=0):
     sl = [slice(None)] * xdiff.ndim
     sl[axis] = idx
     iqr = np.diff(xdiff[tuple(sl)], axis=axis)
-    iqr = np.squeeze(iqr)  # drop reduced dimension
+    iqr = np.squeeze(iqr, axis=axis)  # drop the reduced dimension only
     return iqr
 
 

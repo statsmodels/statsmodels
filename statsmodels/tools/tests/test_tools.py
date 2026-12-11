@@ -230,6 +230,27 @@ class TestTools:
         assert_equal(y, np.array([[1.0], [3.0]]))
         assert_equal(x, np.array([[2.0], [4.0]]))
 
+    @pytest.mark.parametrize("axis", [1, -1, 0, -2])
+    def test_drop_missing_axis(self, axis):
+        # a negative axis used to raise an AxisError
+        _y = np.array([[1.0, 2.0, np.nan], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]])
+        _x = np.array([[1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [np.nan, 1.0, 1.0]])
+        if axis in (1, -1):
+            # rows with a nan anywhere in y (and x) are dropped
+            expected, expected_y, expected_x = _y[[1, 2]], _y[[1]], _x[[1]]
+        else:
+            # columns with a nan anywhere in y (and x) are dropped
+            expected, expected_y, expected_x = _y[:, :2], _y[:, [1]], _x[:, [1]]
+        assert_equal(tools.drop_missing(_y, axis=axis), expected)
+        y, x = tools.drop_missing(_y, _x, axis=axis)
+        assert_equal(y, expected_y)
+        assert_equal(x, expected_x)
+
+    @pytest.mark.parametrize("axis", [2, -3])
+    def test_drop_missing_axis_out_of_range(self, axis):
+        with pytest.raises(np.exceptions.AxisError):
+            tools.drop_missing(np.ones((3, 2)), axis=axis)
+
     def test_recipr(self):
         X = np.array([[2, 1], [-1, 0]])
         Y = tools.recipr(X)

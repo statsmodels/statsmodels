@@ -1,0 +1,6 @@
+- ``summary_top`` of ``statsmodels.iolib.summary`` raises a
+  ``TypeError`` or ``ValueError`` that names the argument for a
+  ``title`` that is not a str, and for items of ``gleft`` or
+  ``gright`` that are not (label, value) pairs or whose label is
+  not a str. These failed with unrelated errors, some only when
+  the table was printed. :pr:`11480`

@@ -1,0 +1,3 @@
+- Unknown keyword arguments of ``QuantReg.fit`` and ``ProcessMLE.fit`` warn
+  with a ``FutureWarning`` and will raise ``TypeError`` in statsmodels
+  0.17.0. :pr:`11574`

@@ -1,0 +1,5 @@
+- The docstrings of ``ProbPlot``, ``qqplot`` and ``mean_diff_plot`` are
+  corrected: the plotting positions are for ``i = 1, ..., nobs``, the points of
+  ``ProbPlot.ppplot`` with ``other`` use these positions, ``fit_params`` is the
+  tuple returned by the ``fit`` of the distribution, and ``mean_diff_plot``
+  uses no degrees-of-freedom correction for the standard deviation. :pr:`11517`

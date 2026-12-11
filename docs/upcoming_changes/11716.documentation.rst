@@ -1,0 +1,6 @@
+- Complete the docstrings of the GEE dependence structures in
+  ``statsmodels.genmod.cov_struct`` and of
+  :class:`~statsmodels.genmod.qif.QIF`: missing method docstrings and
+  parameters are added, the ``Equivalence`` example no longer raises a
+  ``TypeError``, and the definition of the scale and the formulas of ``aic``
+  and ``bic`` of QIF results are given. :pr:`11716`
