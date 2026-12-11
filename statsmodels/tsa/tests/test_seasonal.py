@@ -879,6 +879,28 @@ def test_extrapolate_trend_closest_points(extrapolate_trend):
     assert_allclose(res_rev.trend[::-1], res.trend)
 
 
+@pytest.mark.parametrize("extrapolate_trend", ["period", 5, 10])
+def test_extrapolate_trend_all_points(extrapolate_trend):
+    # With nobs = 2 * period only period trend values are defined, no more
+    # than the points to use, so both ends use the line fitted to all of them.
+    # With 10 the window at the end would start before the first observation.
+    period = 4
+    t = np.arange(2.0 * period)
+    x = 0.05 * t**2 + np.tile([1.0, -1.0, 2.0, -2.0], 2)
+    res = seasonal_decompose(x, period=period, extrapolate_trend=extrapolate_trend)
+
+    trend = seasonal_decompose(x, period=period).trend
+    defined = np.flatnonzero(~np.isnan(trend))
+    assert defined.shape[0] == period
+    line = np.polyval(np.polyfit(defined, trend[defined], 1), t)
+    assert_allclose(res.trend, np.where(np.isnan(trend), line, trend))
+
+    res_rev = seasonal_decompose(
+        x[::-1].copy(), period=period, extrapolate_trend=extrapolate_trend
+    )
+    assert_allclose(res_rev.trend[::-1], res.trend)
+
+
 def test_seasonal_decompose_too_short():
     rs = np.random.RandomState(43437241)
     dates = pd.date_range("2000-01-31", periods=4, freq=QUARTER_END)

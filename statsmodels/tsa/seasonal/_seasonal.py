@@ -50,7 +50,7 @@ def _extrapolate_trend(trend, npoints):
         - 1
         - next(i for i, vals in enumerate(trend[::-1]) if not np.any(np.isnan(vals)))
     )
-    front_last = min(front + npoints, back)
+    front_last = min(front + npoints, back + 1)
     back_first = max(front, back - npoints + 1)
 
     k, n = np.linalg.lstsq(
@@ -156,7 +156,9 @@ def seasonal_decompose(
 
            The extrapolation at the end of the series uses the closest
            points, including the last trend value. It left out the last
-           trend value and used one point further back before.
+           trend value and used one point further back before. When there
+           are no more defined trend values than points to use, both ends
+           use all of them; the start left out the last one before.
 
         .. deprecated:: 0.14
             ``extrapolate_trend="freq"`` is deprecated and will be removed
