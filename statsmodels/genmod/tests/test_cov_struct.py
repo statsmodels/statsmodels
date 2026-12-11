@@ -348,9 +348,13 @@ def test_grid_default_warns(klass, kwds):
     assert cs.grid is False
     result1 = gee.GEE(endog, exog, groups, cov_struct=cs).fit()
     result2 = gee.GEE(endog, exog, groups, cov_struct=klass(grid=False, **kwds)).fit()
-    assert_allclose(result1.params, result2.params, rtol=1e-10)
+    # Autoregressive estimates the dependence parameter with Brent's method
+    # (relative tolerance 1.5e-8), so the two fits can differ by about 1e-8
+    # where rounding is not reproducible: they differed by 3e-9 on macOS
+    # arm64. grid=True changes the estimates by more than 1e-4.
+    assert_allclose(result1.params, result2.params, rtol=1e-6)
     assert_allclose(
-        result1.cov_struct.dep_params, result2.cov_struct.dep_params, rtol=1e-10
+        result1.cov_struct.dep_params, result2.cov_struct.dep_params, rtol=1e-6
     )
 
 
