@@ -14,11 +14,16 @@ import numpy as np
 import numpy.linalg as npl
 from numpy.linalg import slogdet
 
+from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.numdiff import approx_hess
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    HessianInversionWarning,
+)
 from statsmodels.tools.validation import dict_like, string_like
 import statsmodels.tsa.base.tsa_model as tsbase
+import statsmodels.tsa.tsatools as tsa
 from statsmodels.tsa.vector_ar import util
 from statsmodels.tsa.vector_ar.hypothesis_test_results import ErrorBand
 from statsmodels.tsa.vector_ar.irf import IRAnalysis
@@ -947,6 +952,12 @@ class SVARResults(SVARProcess, VARResults):
     bse : ndarray
     coefs : ndarray (p x K x K)
         Estimated A_i matrices, A_i = coefs[i-1]
+    cov_ab : ndarray
+        The asymptotic covariance of the estimated free entries of A and B,
+        in the order of the parameters of `SVAR.loglike`. NaN if the model
+        is not identified at the estimates.
+
+        .. versionadded:: 0.16.0
     dates : pandas.Index or None
         The date index of `endog`, None if it has none.
     detomega : float
@@ -1054,6 +1065,100 @@ class SVARResults(SVARProcess, VARResults):
         self.coefs_exog = self.params[:k_trend].T
         self.k_trend = k_trend
         self.k_exog = k_trend  # now (0.9) required by VARProcess
+
+    @cache_readonly
+    def _jac_p(self):
+        # The derivative of vec(P), P = inv(A) @ B, with respect to the free
+        # entries of A and B in the order of SVAR.loglike (each matrix in
+        # row-major order): dP = -inv(A) dA P + inv(A) dB
+        neqs = self.neqs
+        inv_a = npl.inv(self.A)
+        p = inv_a @ self.B
+        jac = []
+        for mask, dvec in (
+            (self.A_mask, -np.kron(p.T, inv_a)),
+            (self.B_mask, np.kron(np.eye(neqs), inv_a)),
+        ):
+            rows, cols = np.nonzero(mask)
+            # vec stacks the columns
+            jac.append(dvec[:, cols * neqs + rows])
+        return np.hstack(jac)
+
+    @cache_readonly
+    def cov_ab(self):
+        r"""
+        Asymptotic covariance of the estimated free entries of A and B
+
+        A square ndarray with a row and a column for each entry of A and B
+        marked "E", in the order of the parameters of `SVAR.loglike`: those
+        of A and then those of B, each in row-major order (``A[A_mask]``
+        and ``B[B_mask]``).
+
+        .. versionadded:: 0.16.0
+
+        Notes
+        -----
+        The inverse of the information matrix of the Gaussian
+        log-likelihood of the structural parameters :math:`\gamma`, the free
+        entries of A and B, concentrated with respect to the VAR
+        coefficients (`SVAR.loglike`), at the estimates. With
+        :math:`P = A^{-1} B`, the covariance of the reduced-form errors
+        implied by the estimates :math:`\Sigma = P P'` and
+        :math:`D = \partial vec(\Sigma) / \partial \gamma'`, the information
+        matrix is
+
+        .. math::
+
+           \frac{T}{2} D' (\Sigma^{-1} \otimes \Sigma^{-1}) D,
+
+        where T is `nobs`. For a just-identified model :math:`\Sigma` is
+        `sigma_u`, and the information matrix is the negative Hessian of the
+        log-likelihood at the estimates. For an over-identified model it is
+        the expected information at the estimates.
+
+        It assumes Gaussian errors and a model that is identified at the
+        estimates (the order and rank conditions that `SVAR.fit` checks at
+        the starting values unless ``override`` is True). If the model is not
+        identified at the estimates, that is if :math:`D` has a rank (as
+        :func:`numpy.linalg.matrix_rank` decides it, the rule of
+        `SVAR.check_rank`) below the number of free entries, the information
+        matrix is singular and the covariance does not exist: `cov_ab` is
+        NaN, with a ``HessianInversionWarning``. This can happen only for
+        results of ``fit`` with ``override=True``.
+
+        The information matrix of the VAR coefficients and the structural
+        parameters is block diagonal, so the estimates of A and B are
+        asymptotically independent of those of the VAR coefficients. The
+        structural impulse response analysis uses both covariances
+        (``irf().cov(svar=True)``).
+
+        References
+        ----------
+        Lütkepohl, H. (2005) New Introduction to Multiple Time Series
+        Analysis. Springer. Chapter 9.
+        """
+        neqs = self.neqs
+        jac = self._jac_p
+        p = npl.inv(self.A) @ self.B
+        # derivative of vec(P P') with respect to the free entries
+        commutation = tsa.commutation_matrix(neqs, neqs)
+        d_sigma = (np.eye(neqs**2) + commutation) @ np.kron(p, np.eye(neqs)) @ jac
+        n_free = d_sigma.shape[1]
+        if np.linalg.matrix_rank(d_sigma) < n_free:
+            warnings.warn(
+                "The SVAR is not identified at the estimates (the rank "
+                "condition fails there), so the information matrix of the "
+                "estimates of A and B is singular and their covariance cov_ab "
+                "does not exist. It is NaN.",
+                HessianInversionWarning,
+                stacklevel=3,
+            )
+            return np.full((n_free, n_free), np.nan)
+        inv_sigma = npl.inv(p @ p.T)
+        information = (
+            self.nobs / 2 * d_sigma.T @ np.kron(inv_sigma, inv_sigma) @ d_sigma
+        )
+        return npl.inv(information)
 
     def irf(self, periods=10, var_order=None):
         """

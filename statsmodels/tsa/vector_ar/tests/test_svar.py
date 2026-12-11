@@ -5,6 +5,7 @@ Test SVAR estimation
 from statsmodels.compat.platform import PLATFORM_WIN
 
 from contextlib import nullcontext
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
@@ -13,10 +14,14 @@ import pytest
 from scipy import stats
 
 import statsmodels.datasets.macrodata
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, MissingDataError
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    HessianInversionWarning,
+    MissingDataError,
+)
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.vector_ar.hypothesis_test_results import ErrorBand
-from statsmodels.tsa.vector_ar.svar_model import SVAR, SVARProcess
+from statsmodels.tsa.vector_ar.svar_model import SVAR, SVARProcess, SVARResults
 from statsmodels.tsa.vector_ar.var_model import VAR
 
 from .results import results_svar_vars
@@ -364,6 +369,166 @@ def test_vars_hessian_inverse_information(name):
     assert_allclose(cov, expected, rtol=1e-2, atol=atol)
     # a column vector is accepted
     assert_allclose(model.hessian(theta_hat[:, None]), hess, rtol=1e-15)
+
+
+@pytest.mark.parametrize("name", list(VARS_MODELS))
+def test_vars_cov_ab(name):
+    # vars' cov_hat is the inverse of the information matrix of its scoring
+    # method at its estimates, in the coordinates (vec(A), vec(B)) with zero
+    # rows and columns for the fixed entries. cov_ab is compared at the
+    # estimates of vars (results with its A and B) and at those of statsmodels.
+    model, res, ref = _fit_vars_model(name)
+    idx = _vec_index(model)
+    expected = ref["cov_hat"][np.ix_(idx, idx)]
+    at_vars = SVARResults(
+        res.endog,
+        res.endog_lagged,
+        res.params,
+        res.sigma_u,
+        res.k_ar,
+        A=ref["A"],
+        B=ref["B"],
+        A_mask=res.A_mask,
+        B_mask=res.B_mask,
+        model=model,
+        names=res.names,
+    )
+    # identified models: no warning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cov_at_vars, cov = at_vars.cov_ab, res.cov_ab
+    # atol: entries that are zero in exact arithmetic are at rounding level
+    atol = 1e-12 * np.max(np.abs(expected))
+    assert_allclose(cov_at_vars, expected, rtol=1e-10, atol=atol)
+    # the estimates of newton agree with those of vars to about 1e-11
+    assert_allclose(cov, expected, rtol=1e-7, atol=atol)
+
+
+def _fit_ab_correlated():
+    # A just-identified AB model whose estimates of A and B are correlated (by
+    # up to 0.39). inv(A) B is lower triangular, so the estimate follows from
+    # the Cholesky factor of sigma_u; newton is started 1% away from it.
+    a = np.array([[1, 0, 0], ["E", 1, 0], [0, "E", 1]], dtype="U")
+    b = np.array([["E", 0, 0], [0, "E", 0], ["E", 0, "E"]], dtype="U")
+    model = SVAR(_macro_data(), "AB", A=a, B=b)
+    chol = np.linalg.cholesky(VAR(_macro_data()).fit(3).sigma_u)
+    a_hat = np.eye(3)
+    a_hat[1, 0] = -chol[1, 0] / chol[0, 0]
+    a_hat[2, 1] = -chol[2, 1] / chol[1, 1]
+    b_hat = a_hat @ chol
+    res = model.fit(
+        maxlags=3,
+        solver="newton",
+        A_guess=1.01 * a_hat[model.A_mask],
+        B_guess=1.01 * b_hat[model.B_mask],
+    )
+    return model, res
+
+
+@pytest.mark.parametrize("name", ["a", "b", "ab", "ab_correlated"])
+def test_cov_ab_inverse_hessian(name):
+    # For a just-identified model the information matrix at the estimates is
+    # the negative Hessian of the log-likelihood
+    if name == "ab_correlated":
+        model, res = _fit_ab_correlated()
+    else:
+        model, res, _ = _fit_vars_model(name)
+    cov = np.linalg.inv(-model.hessian(_theta(model, res.A, res.B)))
+    # numerical second derivatives (6e-5 relative here), compared as standard
+    # errors and correlations, since the entries of A and B differ in scale;
+    # atol: correlations are between -1 and 1, and some are zero
+    se = np.sqrt(np.diag(res.cov_ab))
+    se_hess = np.sqrt(np.diag(cov))
+    assert_allclose(se, se_hess, rtol=1e-3)
+    corr = res.cov_ab / np.outer(se, se)
+    assert_allclose(corr, cov / np.outer(se_hess, se_hess), rtol=1e-3, atol=1e-3)
+
+
+# Models that are not identified, fitted with override=True. The rank of the
+# derivative of the covariance of the model with respect to the free entries
+# is below their number at the estimates (3 of 6, 6 of 9 and 6 of 7), far
+# from the tolerance of the rank (2e-15 relative to the largest singular
+# value): the other singular values are below 3e-17 or above 8e-6 of it.
+_NOT_IDENTIFIED = {
+    # free entries at the same positions in A and B: inverting the information
+    # matrix raised a LinAlgError
+    "diag_diag": (_DIAG, _DIAG),
+    # more free entries than distinct entries of sigma_u: the inverse was
+    # garbage, with negative variances
+    "too_many": (_UNIT_LOWER, _LOWER),
+    # one free entry too many: the rank is one short
+    "one_too_many": (
+        _UNIT_LOWER,
+        np.array([["E", 0, 0], ["E", "E", 0], [0, 0, "E"]], dtype="U"),
+    ),
+}
+_NOT_IDENTIFIED_MSG = "The SVAR is not identified at the estimates"
+
+
+def _fit_not_identified(name):
+    a, b = _NOT_IDENTIFIED[name]
+    model = SVAR(_macro_data(), "AB", A=a, B=b)
+    # the Hessian of the fit may not be invertible, depending on the platform
+    with warns_or_none(HessianInversionWarning, match="Inverting hessian failed"):
+        return model.fit(maxlags=3, override=True)
+
+
+@pytest.mark.parametrize("name", list(_NOT_IDENTIFIED))
+def test_cov_ab_not_identified(name):
+    # The covariance does not exist: NaN with a warning, issued once
+    res = _fit_not_identified(name)
+    n_free = res.A_mask.sum() + res.B_mask.sum()
+    with pytest.warns(HessianInversionWarning, match=_NOT_IDENTIFIED_MSG):
+        cov = res.cov_ab
+    assert cov.shape == (n_free, n_free)
+    assert np.all(np.isnan(cov))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert np.all(np.isnan(res.cov_ab))
+
+
+@pytest.mark.parametrize("name", list(_NOT_IDENTIFIED))
+def test_svar_irf_cov_not_identified(name):
+    # Everything computed from cov_ab is NaN, at every horizon, including the
+    # impact period; the structural responses and the reduced-form
+    # covariances are not affected
+    res = _fit_not_identified(name)
+    irf = res.irf(4)
+    methods = [
+        "cov",
+        "cum_effect_cov",
+        "lr_effect_cov",
+        "stderr",
+        "cum_effect_stderr",
+        "lr_effect_stderr",
+    ]
+    with pytest.warns(HessianInversionWarning, match=_NOT_IDENTIFIED_MSG) as record:
+        values = [getattr(irf, method)(svar=True) for method in methods]
+    assert len(record) == 1
+    for value in values:
+        assert np.all(np.isnan(value))
+    assert np.all(np.isfinite(irf.svar_irfs))
+    for method in methods:
+        assert np.all(np.isfinite(getattr(irf, method)()))
+
+
+@pytest.mark.thread_unsafe(reason="uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("method", ["plot", "plot_cum_effects"])
+@pytest.mark.parametrize("name", list(_NOT_IDENTIFIED))
+def test_plot_not_identified(close_figures, name, method):
+    # The default plots run: the structural responses with NaN bands
+    res = _fit_not_identified(name)
+    irf = res.irf(4)
+    with pytest.warns(HessianInversionWarning, match=_NOT_IDENTIFIED_MSG):
+        fig = getattr(irf, method)()
+    values = irf.svar_irfs if method == "plot" else irf.svar_cum_effects
+    for i in range(3):
+        for j in range(3):
+            lines = [line.get_ydata() for line in fig.axes[3 * i + j].lines]
+            assert_allclose(lines[0], values[:, i, j], rtol=1e-12)
+            assert np.all(np.isnan(lines[1]))
+            assert np.all(np.isnan(lines[2]))
 
 
 @pytest.mark.parametrize("name", list(VARS_MODELS))
