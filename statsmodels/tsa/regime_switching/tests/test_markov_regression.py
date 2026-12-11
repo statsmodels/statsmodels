@@ -4509,9 +4509,10 @@ def test_fit_zero_transition_start_params(excess):
 
 
 def _correlation_rank(cov):
-    # The rank of the correlation matrix does not depend on the units of the
-    # parameters, unlike that of the covariance matrix
-    sd = np.sqrt(np.diag(cov))
+    # The rank of the matrix scaled to a unit diagonal does not depend on the
+    # units of the parameters, unlike that of the covariance matrix. Away
+    # from the maximum, the "approx" matrix can have negative variances.
+    sd = np.sqrt(np.abs(np.diag(cov)))
     return np.linalg.matrix_rank(cov / np.outer(sd, sd))
 
 
