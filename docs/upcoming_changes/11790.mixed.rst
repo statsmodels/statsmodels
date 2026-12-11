@@ -1,0 +1,11 @@
+- ``BinomialBayesMixedGLM`` and ``PoissonBayesMixedGLM`` raise a
+  ``ValueError`` that says that ``exog_vc`` or ``ident`` is required when it
+  is None, and a ``ValueError`` for a one-dimensional sparse ``exog_vc``,
+  which raised an ``IndexError``. ``BinomialBayesMixedGLM`` with an ``endog``
+  with three or more distinct values raises "endog values must be 0 and 1"
+  instead of a NumPy broadcast error. ``fit_map`` and ``fit_vb`` with
+  ``scale_fe=True`` restore the model's ``exog`` when the fit raises; before,
+  the model kept the standardized design matrix, and its next fit silently
+  treated it as the original one. ``fit_vb(verbose=True)`` no longer leaves
+  the model printing the gradient norm in later calls of ``vb_elbo_grad``.
+  :pr:`11790`
