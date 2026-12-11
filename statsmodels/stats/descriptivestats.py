@@ -316,7 +316,7 @@ class Description:
             col_types = "numeric"
         if categorical:
             include.append("category")
-            col_types += "and " if col_types != "" else ""
+            col_types += " and " if col_types != "" else ""
             col_types += "categorical"
         if not numeric and not categorical:
             raise ValueError("At least one of numeric and categorical must be True")
@@ -336,7 +336,7 @@ class Description:
         self._compute_top = "top" in self._stats
         self._compute_freq = "freq" in self._stats
         if self._compute_top and self._ntop <= 0 < sum(self._is_cat_like):
-            raise ValueError("top must be a non-negative integer")
+            raise ValueError("ntop must be a positive integer")
 
         # Expand special stats
         replacements = {

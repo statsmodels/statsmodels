@@ -176,6 +176,23 @@ def test_tabledist_asymptotic_raises():
         TableDist(DW_ALPHA, DW_SIZE, DW_CRIT, asymptotic=asymptotic)
 
 
+def test_tabledist_error_messages():
+    # an exception without arguments raised IndexError (exc.args[0]) while
+    # the message was built
+    def asymptotic(n):
+        raise RuntimeError
+
+    match = r"Calling asymptotic\(max\(size\) \+ 1\) failed"
+    with pytest.raises(RuntimeError, match=match):
+        TableDist(DW_ALPHA, DW_SIZE, DW_CRIT, asymptotic=asymptotic)
+    # missing space and misspelling
+    match = r"crit_table must have shape \(len\(size\), len\(alpha\)\)"
+    with pytest.raises(ValueError, match=match):
+        TableDist(DW_ALPHA, DW_SIZE, DW_CRIT[:, 1:])
+    with pytest.raises(ValueError, match="no asymptotic distribution is"):
+        TableDist(DW_ALPHA, DW_SIZE, DW_CRIT).crit(0.05, 11)
+
+
 @pytest.mark.parametrize("tail", ["sf", "cdf"])
 def test_tabledist_table_points(tail):
     lf = _dw_table(tail)

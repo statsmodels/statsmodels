@@ -123,6 +123,17 @@ def test_description_exceptions():
         Description(df, numeric=False, categorical=False)
 
 
+def test_description_error_messages():
+    # "numericand categorical" and "top must be a non-negative integer" for
+    # ntop = 0
+    match = "Selecting numeric and categorical results in an empty DataFrame"
+    with pytest.raises(ValueError, match=match):
+        Description(pd.Series(list("abcab")))
+    cat = pd.Series(list("abcab"), dtype="category")
+    with pytest.raises(ValueError, match="ntop must be a positive integer"):
+        Description(cat, ntop=0)
+
+
 def test_description_basic(df):
     res = Description(df)
     assert isinstance(res.frame, pd.DataFrame)

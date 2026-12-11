@@ -77,7 +77,7 @@ class TableDist:
             raise ValueError("size is not sorted")
         self.crit_table = np.asarray(crit_table)
         if self.crit_table.shape != (self.size.shape[0], self.alpha.shape[0]):
-            raise ValueError("crit_table must have shape"
+            raise ValueError("crit_table must have shape "
                              "(len(size), len(alpha))")
 
         self.n_alpha = len(alpha)
@@ -93,9 +93,9 @@ class TableDist:
             try:
                 cv = asymptotic(self.max_size + 1)
             except Exception as exc:
-                raise type(exc)("Calling asymptotic(self.size+1) failed. The "
-                                "error message was:"
-                                f"\n\n{exc.args[0]}") from exc
+                raise type(exc)("Calling asymptotic(max(size) + 1) failed. "
+                                "The error message was:"
+                                f"\n\n{exc}") from exc
             if len(cv) != len(alpha):
                 raise ValueError("asymptotic does not return len(alpha) "
                                  "values")
@@ -146,7 +146,7 @@ class TableDist:
                 cv = self.asymptotic(n)
             else:
                 raise ValueError("n is above max(size) and no asymptotic "
-                                 "distribtuion is provided")
+                                 "distribution is provided")
         else:
             cv = ([p(n) for p in self.polyn])
             if n > self.min_nobs:
