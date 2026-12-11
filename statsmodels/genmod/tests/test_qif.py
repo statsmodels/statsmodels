@@ -453,6 +453,44 @@ def test_qif_ddof_scale(family):
         assert_allclose([result1.scale, result2.scale], [1.0, 1.0], rtol=1e-15)
 
 
+@pytest.mark.parametrize("family", ["gamma", "inverse_gaussian"])
+def test_qif_scale_pearson(family):
+    # The scale is the mean squared Pearson residual, (y - mu) / mu for the
+    # gamma and (y - mu) / mu**1.5 for the inverse Gaussian family, with
+    # ddof_scale degrees of freedom, as the scale of a GLM.  estimate_scale
+    # uses the number of columns of exog before the model is fit.
+    rng = np.random.default_rng(3141)
+    sizes = np.tile([3, 4, 5, 6], 30)
+    groups = np.repeat(np.arange(len(sizes)), sizes)
+    n = len(groups)
+    exog = np.column_stack((np.ones(n), rng.standard_normal(n)))
+    u = np.repeat(rng.standard_normal(len(sizes)), sizes)
+    mean = np.exp(exog @ [1.0, 0.3] + 0.2 * u)
+    if family == "gamma":
+        fam = families.Gamma(families.links.Log())
+        endog = rng.gamma(4.0, mean / 4.0)
+        power = 2
+    else:
+        fam = families.InverseGaussian(families.links.Log())
+        endog = rng.wald(mean, 8.0)
+        power = 3
+    model = QIF(endog, exog, groups, family=fam, cov_struct=QIFExchangeable())
+    scale0 = model.estimate_scale([1.0, 0.3])
+    result = model.fit()
+    result0 = QIF(endog, exog, groups, family=fam).fit(ddof_scale=0)
+
+    for params, ddof, scale in [
+        ([1.0, 0.3], 2, scale0),
+        (result.params, 2, result.scale),
+        (result0.params, 0, result0.scale),
+    ]:
+        mu = np.exp(exog @ np.asarray(params))
+        chi2 = np.sum((endog - mu) ** 2 / mu**power)
+        assert_allclose(scale, chi2 / (n - ddof), rtol=1e-12)
+        glm = GLM(endog, exog, family=fam)
+        assert_allclose(scale * (n - ddof) / (n - 2), glm.estimate_scale(mu), rtol=1e-12)
+
+
 def test_qif_start_params():
     endog, exog, groups = _qif_data("gaussian")
     cs = QIFExchangeable()
