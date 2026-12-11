@@ -83,9 +83,9 @@ class TruncatedLFGeneric(CountModel):
         mask = self.endog > truncation
         self.exog = self.exog[mask]
         self.endog = self.endog[mask]
-        if offset is not None:
+        if offset is not None and np.ndim(self.offset) != 0:
             self.offset = self.offset[mask]
-        if exposure is not None:
+        if exposure is not None and np.ndim(self.exposure) != 0:
             self.exposure = self.exposure[mask]
 
         self.trunc = truncation
