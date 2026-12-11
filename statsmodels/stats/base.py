@@ -230,8 +230,12 @@ class AllPairsResults:
         import statsmodels.stats.multitest as smt
         maxlevel = max(len(ss) for ss in self.all_pairs_names)
 
-        text = (f"Corrected p-values using {smt.multitest_methods_names[self.multitest_method]} p-value correction\n\n")
+        # raises for a method that multipletests does not know
+        pvals = self.pval_corrected()
+        # multipletests accepts aliases in any case, e.g. "holm" or "HS"
+        method = smt.multitest_alias[self.multitest_method.lower()]
+        text = (f"Corrected p-values using {smt.multitest_methods_names[method]} p-value correction\n\n")
         text += "Pairs" + (" " * (maxlevel - 5 + 1)) + "p-values\n"
         text += "\n".join(f"{pairs}  {pv:6.4g}" for (pairs, pv) in
-                          zip(self.all_pairs_names, self.pval_corrected(), strict=True))
+                          zip(self.all_pairs_names, pvals, strict=True))
         return text

@@ -32,6 +32,40 @@ def test_holdertuple():
     assert_equal(ht.text, "just something")
 
 
+@pytest.mark.parametrize(
+    "method, name",
+    [
+        ("bonf", "Bonferroni"),
+        ("Bonferroni", "Bonferroni"),
+        ("holm", "Holm"),
+        ("HS", "Holm-Sidak"),
+        ("holm-sidak", "Holm-Sidak"),
+        ("fdr_i", "FDR Benjamini-Hochberg"),
+    ],
+)
+def test_allpairsresults_summary_method_alias(method, name):
+    # The summary raised a KeyError for the aliases of the methods that
+    # multipletests accepts
+    pvals_raw = np.array([0.01, 0.2, 0.03])
+    all_pairs = [(0, 1), (0, 2), (1, 2)]
+    res = AllPairsResults(pvals_raw, all_pairs, multitest_method=method)
+    text = res.summary()
+    assert text.startswith(f"Corrected p-values using {name} p-value correction")
+    assert str(res) == text
+    for p in res.pval_corrected():
+        assert f"{p:6.4g}" in text
+    if name == "Bonferroni":
+        # three comparisons, p * 3
+        expected = ["(0, 1)    0.03", "(0, 2)     0.6", "(1, 2)    0.09"]
+        assert text.splitlines()[-3:] == expected
+
+
+def test_allpairsresults_summary_unknown_method():
+    res = AllPairsResults([0.01, 0.2], [(0, 1), (0, 2)], multitest_method="bogus")
+    with pytest.raises(ValueError, match="method must be one of"):
+        res.summary()
+
+
 def test_allpairsresults_summary_pval_table():
     pvals_raw = np.array([0.01, 0.2, 0.03])
     all_pairs = [(0, 1), (0, 2), (1, 2)]

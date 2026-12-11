@@ -371,6 +371,85 @@ def test_local_fdr_correction_against_r_fdrtool(
     assert_allclose(res.lfdr, expected_lfdr, rtol=0, atol=1e-10)
 
 
+@pytest.mark.parametrize(
+    "pvals, null_proportion, expected_fdr, expected_lfdr",
+    [
+        # two zeros, sorted, with ties among the positive p-values
+        (
+            [0, 0, 0.001, 0.02, 0.02, 0.15, 0.4, 0.4, 0.8, 0.95],
+            0.9,
+            [0, 0, 0.0030000000000000005, 0.036000000000000004,
+             0.036000000000000004, 0.22401746724890831, 0.45000000000000001,
+             0.45000000000000001, 0.7615384615384615, 0.85499999999999998],
+            [0, 0, 0.0090000000000000028, 0.085499999999999993,
+             0.085499999999999993, 1, 1, 1, 1, 1],
+        ),
+        # one zero, unsorted
+        (
+            [0.3, 0, 0.012, 0.6, 0.002, 0.25, 0.9],
+            1.0,
+            [0.42000000000000004, 0, 0.028000000000000001,
+             0.70000000000000007, 0.0070000000000000001,
+             0.37611940298507462, 0.90000000000000002],
+            [1, 0, 0.070000000000000007, 1, 0.014000000000000002, 1, 1],
+        ),
+    ],
+)
+def test_local_fdr_correction_zero_pvalues(
+    pvals, null_proportion, expected_fdr, expected_lfdr
+):
+    # p-values of 0 are an atom of the empirical cdf with fdr = lfdr = 0, and
+    # the majorant starts at the mass of the atom, as fdrtool's grenander
+    # (R 4.6.2, fdrtool 1.2.18), whose x.knots start at (0, F(0)):
+    #
+    #   library(fdrtool)
+    #   options(digits = 17)
+    #   ref <- function(pvals, null_proportion = 1.0) {
+    #     g <- grenander(ecdf(pvals), type = "decreasing")
+    #     knots <- g$x.knots
+    #     heights <- g$F.knots
+    #     lcm_cdf <- approx(knots, heights, xout = pvals, rule = 2,
+    #                       ties = "ordered")$y
+    #     slope_at <- function(p) {
+    #       if (p == 0) return(Inf)
+    #       j <- which(knots >= p)[1]
+    #       (heights[j] - heights[j - 1]) / (knots[j] - knots[j - 1])
+    #     }
+    #     slopes <- vapply(pvals, slope_at, numeric(1))
+    #     list(fdr = pmin(1, null_proportion * pvals / lcm_cdf),
+    #          lfdr = pmin(1, null_proportion / slopes))
+    #   }
+    #   ref(c(0, 0, 0.001, 0.02, 0.02, 0.15, 0.4, 0.4, 0.8, 0.95), 0.9)
+    #   ref(c(0.3, 0, 0.012, 0.6, 0.002, 0.25, 0.9))
+    res = local_fdr_correction(pvals, null_proportion=null_proportion)
+    assert_allclose(res.fdr, expected_fdr, rtol=0, atol=1e-10)
+    assert_allclose(res.lfdr, expected_lfdr, rtol=0, atol=1e-10)
+
+    # the density of the positive p-values is that of the positive p-values
+    # alone times their share, so their lfdr is the lfdr of the positive
+    # p-values alone with null_proportion scaled by the inverse share
+    pvals = np.asarray(pvals)
+    pos = pvals > 0
+    share = pos.mean()
+    res_pos = local_fdr_correction(pvals[pos], null_proportion=null_proportion / share)
+    assert_allclose(res.lfdr[pos], res_pos.lfdr, rtol=1e-12)
+
+
+def test_multipletests_lfdr_zero_pvalue():
+    # the second case of test_local_fdr_correction_zero_pvalues
+    pvals = [0.3, 0, 0.012, 0.6, 0.002, 0.25, 0.9]
+    expected = [1, 0, 0.070000000000000007, 1, 0.014000000000000002, 1, 1]
+    reject, lfdr = multipletests(pvals, alpha=0.05, method="lfdr")[:2]
+    assert_allclose(lfdr, expected, rtol=0, atol=1e-10)
+    assert_equal(reject, [False, True, False, False, True, False, False])
+
+
+def test_local_fdr_correction_all_zero_pvalues():
+    res = local_fdr_correction([0.0, 0.0, 0.0])
+    assert_equal(res.fdr, np.zeros(3))
+    assert_equal(res.lfdr, np.zeros(3))
+
+
 class TestMultiTests2(CheckMultiTestsMixin):
     # case: all hypothesis rejected (except 'b' and 's'
     @classmethod
@@ -585,6 +664,27 @@ def test_fdrcorrection_invalid_method_raises():
         fdrcorrection_twostage(pvals, method="not-a-method")
 
 
+@pytest.mark.parametrize("shape", [(3, 3), (9, 1), (1, 9)])
+def test_fdrcorrection_pvals_not_1d_raises(shape):
+    # fdrcorrection checked the dimension with an assert, which python -O
+    # removes; fdrcorrection_twostage calls fdrcorrection. multipletests
+    # validates pvals with array_like since #11411.
+    pvals = np.linspace(0.01, 0.9, 9).reshape(shape)
+    with pytest.raises(ValueError, match="pvals must be 1-dimensional"):
+        fdrcorrection(pvals)
+    with pytest.raises(ValueError, match="pvals must be 1-dimensional"):
+        fdrcorrection_twostage(pvals)
+
+
+def test_pvals_scalar():
+    # a scalar is one p-value in multipletests, fdrcorrection requires 1-d
+    res = multipletests(0.02, method="b")
+    assert_equal(res[0], [True])
+    assert_allclose(res[1], [0.02], rtol=1e-12)
+    with pytest.raises(ValueError, match="pvals must be 1-dimensional"):
+        fdrcorrection(0.02)
+
+
 @pytest.mark.parametrize("method", sorted(multitest_methods_names))
 def test_issorted(method):
     # test that is_sorted keyword works correctly
@@ -609,6 +709,36 @@ def test_floating_precision(method):
     pvals = np.full(6000, 0.99)
     pvals[0] = 1.138569e-56
     assert multipletests(pvals, method=method)[1][0] > 1e-60
+
+
+@pytest.mark.parametrize("method", sorted(multitest_methods_names))
+def test_pvalue_one_no_warning(method):
+    # A p-value of exactly 1 warned "divide by zero" for the Sidak and
+    # Holm-Sidak methods (and GBS, fixed in #11383), although the corrected
+    # p-values are right
+    pvals = np.array([0.3, 0.01, 1.0, 0.04])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        reject, pvals_corrected = multipletests(pvals, method=method)[:2]
+    assert not reject[2]
+    p_sorted = np.sort(pvals)
+    m = len(pvals)
+    if method == "s":
+        expected = 1 - (1 - pvals) ** m
+    elif method == "hs":
+        # step-down Sidak, 1 - (1 - p_(i)) ** (m - i + 1), made monotone
+        raw = 1 - (1 - p_sorted) ** np.arange(m, 0, -1)
+        expected = np.maximum.accumulate(raw)[np.argsort(np.argsort(pvals))]
+    elif method == "fdr_gbs":
+        i = np.arange(1, m + 1)
+        with np.errstate(divide="ignore"):
+            q = (m + 1 - i) / i * p_sorted / (1 - p_sorted)
+        q = np.minimum.accumulate(np.maximum.accumulate(q)[::-1])[::-1]
+        expected = np.minimum(q, 1)[np.argsort(np.argsort(pvals))]
+    else:
+        return
+    assert_allclose(pvals_corrected, expected, rtol=1e-12)
+    assert_allclose(pvals_corrected[2], 1.0, rtol=1e-12)
 
 
 def test_tukeyhsd():

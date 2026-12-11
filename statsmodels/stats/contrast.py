@@ -1,6 +1,7 @@
 from statsmodels.compat.numpy import inplace_reshape
 
 import numpy as np
+import pandas as pd
 from scipy import stats
 from scipy.stats import f as fdist, t as student_t
 
@@ -44,8 +45,10 @@ class ContrastResults:
         If neither ``F`` nor ``t`` is given, ``statistic`` and
         ``distribution`` define the test. ``distribution`` is "chi2", with
         ``df_denom`` degrees of freedom, or "norm", for which ``statistic``
-        is an ndarray. ``dist_args`` holds the shape parameters of the
-        distribution. Other keywords are ignored.
+        is a float or array_like. ``dist_args`` holds the shape parameters
+        of the distribution. Other keywords are ignored. Without any test
+        statistic, ``distribution`` and ``statistic`` are None and
+        ``pvalue`` is nan.
     """
 
     def __init__(
@@ -92,11 +95,15 @@ class ContrastResults:
                 self.pvalue = self.dist.sf(self.statistic, df_denom)
                 self.df_denom = df_denom
             else:
-                "normal"
+                # "norm", the statistic can be a float or a sequence
+                value = np.asarray(value, dtype=float)
                 self.pvalue = np.full_like(value, np.nan)
                 not_nan = ~np.isnan(value)
                 self.pvalue[not_nan] = self.dist.sf(np.abs(value[not_nan])) * 2
         else:
+            # no test statistic, as in ContrastResults()
+            self.distribution = None
+            self.statistic = None
             self.pvalue = np.nan
 
         # cleanup
@@ -545,7 +552,8 @@ class WaldTestResults:
         """
         Return the table of the tests as a pandas DataFrame
 
-        This requires that the instance was created with a ``table``.
+        If the instance was created without a ``table``, the frame is built
+        from `statistic`, `pvalues` and the degrees of freedom.
 
         Returns
         -------
@@ -556,9 +564,20 @@ class WaldTestResults:
         # needs to be a method for consistency
         if self.dframe is not None:
             return self.dframe
+        table = self.table
+        if table is None:
+            # the same columns as a table, from the attributes
+            data = {
+                "statistic": np.ravel(self.statistic),
+                "pvalue": np.ravel(self.pvalues),
+                "df_constraint": self.df_constraints,
+            }
+            if self.distribution == "F":
+                data["df_denom"] = self.df_denom
+            table = pd.DataFrame(data)
         # rename the column nambes, but do not copy data
-        renaming = dict(zip(self.table.columns, self.col_names, strict=True))
-        self.dframe = self.table.rename(columns=renaming)
+        renaming = dict(zip(table.columns, self.col_names, strict=True))
+        self.dframe = table.rename(columns=renaming)
         return self.dframe
 
     def __str__(self):
@@ -758,7 +777,13 @@ def t_test_pairwise(
 
     mgr = FormulaManager()
     model_spec = result.model.data.model_spec
-    term_idx = mgr.get_term_names(model_spec).index(term_name)
+    term_names = mgr.get_term_names(model_spec)
+    if term_name not in term_names:
+        raise ValueError(
+            f"term_name {term_name!r} is not a term of the model. The terms "
+            f"are {term_names}."
+        )
+    term_idx = term_names.index(term_name)
     term = model_spec.terms[term_idx]
     idx_start = model_spec.term_slices[term].start
     if not ignore and len(term.factors) > 1:
@@ -876,6 +901,8 @@ def wald_test_noncent(params, r_matrix, value, results, diff=None, joint=True):
     -----
     Status : experimental, API will likely change
     """
+    if value is None:
+        value = 0
     if diff is None:
         diff = r_matrix @ params - value  # at parameter under alternative
 

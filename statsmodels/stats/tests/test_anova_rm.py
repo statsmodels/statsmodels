@@ -76,6 +76,18 @@ def test_repeated_measures_invalid_factor_name():
         AnovaRM(data.iloc[:16, :], "DV", "id", within=["C"])
 
 
+@pytest.mark.parametrize("within", [None, [], ()], ids=["None", "list", "tuple"])
+def test_repeated_measures_no_within_factor(within):
+    # None raised TypeError from the check for the factor name "C", and an
+    # empty list the misleading error about more than one observation per
+    # subject and cell
+    match = "within must be a list of the within-subject factors"
+    with pytest.raises(ValueError, match=match):
+        AnovaRM(data.iloc[:16, :], "DV", "id", within=within)
+    with pytest.raises(ValueError, match=match):
+        AnovaRM(data.iloc[:16, :], "DV", "id")
+
+
 def test_repeated_measures_collinearity():
     data1 = data.iloc[:48, :].copy()
     data1["E"] = data1["A"]
