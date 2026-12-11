@@ -1220,7 +1220,11 @@ class KalmanFilter(Representation):
             the model. The initial state is the state of the first simulated
             period: the first row of the returned `simulated_states` array.
             The model must be initialized (otherwise RuntimeError is raised),
-            also if `initial_state` is specified.
+            also if `initial_state` is specified. If it is specified and
+            `pretransformed_initial_state` is True, the initial state
+            covariance of the initialization is not used, and the simulation
+            runs also where the stationary initialization does not exist, for
+            example at a unit root.
         pretransformed_measurement_shocks : bool, optional
             If `measurement_shocks` is provided, this flag indicates whether it
             should be directly used as the shocks. If False, then it is assumed

@@ -699,8 +699,17 @@ class SimulationSmoothResults:
                 " dimensions of some system matrices change.)"
             )
 
-        # Initialize the state
-        self.model._initialize_state(prefix=prefix)
+        # Initialize the state. A simulation that only generates data from a
+        # given initial state does not use the initial state covariance, so
+        # it runs also if the stationary initialization does not exist, for
+        # example at a unit root.
+        fixed_initial_state = (
+            initial_state_variates is not None and pretransformed_initial_state_variates
+        )
+        self.model._initialize_state(
+            prefix=prefix,
+            check_stationary=not (fixed_initial_state and self.simulation_output == 0),
+        )
 
         # Draw the (independent) random variates for disturbances in the
         # simulation

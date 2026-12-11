@@ -676,6 +676,70 @@ def test_known_initialization():
     assert_allclose(actual, np.c_[0.8 * tmp, 0.2 * tmp])
 
 
+@pytest.mark.parametrize(
+    "method", ["model", "model_repetitions", "model_anchor_end", "ssm", "results"]
+)
+def test_simulate_given_initial_state_unit_root(method):
+    # A simulation from a given initial state does not use the covariance of
+    # the stationary initialization, which does not exist at a unit root, but
+    # the check of the stationary initialization raised there. The random walk
+    # from the initial state 2 with unit state shocks and no measurement
+    # shocks is 2, 3, 4, ...
+    endog = np.random.default_rng(1234).standard_normal(20)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    params = [1.0, 1.0]
+    nsimulations = 6
+    kwargs = {
+        "initial_state": [2.0],
+        "state_shocks": np.ones(nsimulations),
+        "measurement_shocks": np.zeros(nsimulations),
+    }
+    desired = 2.0 + np.arange(nsimulations)
+    if method == "model":
+        actual = mod.simulate(params, nsimulations, **kwargs)
+    elif method == "model_repetitions":
+        actual = mod.simulate(params, nsimulations, repetitions=2, **kwargs)
+        desired = np.c_[desired, desired]
+    elif method == "model_anchor_end":
+        actual = mod.simulate(params, nsimulations, anchor="end", **kwargs)
+    elif method == "ssm":
+        mod.update(params)
+        actual = mod.ssm.simulate(nsimulations, **kwargs)[0]
+    else:
+        # Results of a model with a diffuse initialization, simulated after
+        # the model is initialized as stationary again
+        mod.ssm.initialize_approximate_diffuse()
+        res = mod.smooth(params)
+        mod.ssm.initialize_stationary()
+        actual = res.simulate(nsimulations, anchor="start", **kwargs)
+    assert_allclose(np.squeeze(actual), desired, rtol=1e-12)
+
+
+@pytest.mark.parametrize("case", ["variates", "no_initial_state", "smoother"])
+def test_simulate_unit_root_initial_state_cov_used(case):
+    # Where the initial state covariance is used, a simulation at a unit root
+    # with the stationary initialization still raises: initial state variates
+    # that are transformed with it, an initial state drawn from the
+    # initialization, and the simulation smoother, whose Kalman filter starts
+    # from it also for a given initial state
+    endog = np.random.default_rng(1234).standard_normal(20)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    params = [1.0, 1.0]
+    with pytest.raises(np.linalg.LinAlgError, match="not stationary to numerical"):
+        if case == "variates":
+            mod.simulate(params, 6, initial_state=[0.5], pretransformed_initial_state=False)
+        elif case == "no_initial_state":
+            mod.simulate(params, 6, rng=0)
+        else:
+            mod.update(params)
+            sim = mod.simulation_smoother()
+            sim.simulate(
+                initial_state_variates=[2.0],
+                pretransformed_initial_state_variates=True,
+                rng=0,
+            )
+
+
 def test_sequential_simulate():
     # Test that we can perform simulation, change the system matrices, and then
     # perform simulation again (i.e., check that everything updates correctly

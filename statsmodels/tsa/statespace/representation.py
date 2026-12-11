@@ -1285,10 +1285,13 @@ class Representation:
 
         return prefix, dtype, create
 
-    def _initialize_state(self, prefix=None, complex_step=False):
+    def _initialize_state(self, prefix=None, complex_step=False, check_stationary=True):
         # TODO once the transition to using the Initialization objects is
         # complete, this should be moved entirely to the _{{prefix}}Statespace
         # object.
+        # check_stationary=False skips the check of the stationary initial
+        # state covariance, for a caller that does not use it (a simulation
+        # from a given initial state).
         if prefix is None:
             prefix = self.prefix
 
@@ -1306,7 +1309,7 @@ class Representation:
                 raise _StationaryInitializationError(
                     f"{exc} {_NOT_STATIONARY_MESSAGE}"
                 ) from exc
-            if self.initialization._uses_stationary():
+            if check_stationary and self.initialization._uses_stationary():
                 self._check_stationary_initialization(prefix)
         else:
             raise RuntimeError("Statespace model not initialized.")

@@ -2646,7 +2646,11 @@ class MLEModel(tsbase.TimeSeriesModel):
             but the model has been initialized, then that initialization is
             used. This must be specified if `anchor` is anything other than
             "start" or 0 (or else you can use the `simulate` method on a
-            results object rather than on the model object).
+            results object rather than on the model object). If it is
+            specified and `pretransformed_initial_state` is True, the initial
+            state covariance of the initialization is not used, and the
+            simulation runs also where the stationary initialization does not
+            exist, for example at a unit root.
         anchor : int, str, or datetime, optional
             First period for simulation. The simulation will be conditional on
             all existing datapoints prior to the `anchor`.  Type depends on the
