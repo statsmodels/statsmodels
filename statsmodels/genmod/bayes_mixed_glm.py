@@ -270,6 +270,11 @@ class _BayesMixedGLM(base.Model):
             )
         if not sparse.issparse(exog_vc):
             exog_vc = sparse.csr_array(array_like(exog_vc, "exog_vc", ndim=2))
+        elif exog_vc.ndim != 2:
+            raise ValueError(
+                "A sparse exog_vc must be two-dimensional, with one column per "
+                f"random effect, but has shape {exog_vc.shape}"
+            )
 
         if ident is None:
             raise ValueError(
