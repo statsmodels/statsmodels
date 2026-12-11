@@ -9,6 +9,7 @@ import pytest
 from statsmodels.genmod import cov_struct as cs, distributed_gee, families
 from statsmodels.genmod.api import DistributedGEE
 from statsmodels.genmod.generalized_estimating_equations import GEE
+from statsmodels.genmod.tests.results.results_distributed_gee import geepack
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, SingularMatrixWarning
 from statsmodels.tools.tools import add_constant
 
@@ -66,6 +67,38 @@ def test_matches_gee_independence(family):
     assert_allclose(res.pvalues, full.pvalues, rtol=1e-7)
     assert_allclose(res.conf_int(), full.conf_int(), rtol=1e-10)
     assert_equal((res.nobs, res.num_group, res.n_partitions), (1200, 300, 5))
+
+
+def make_reference_data():
+    # The data of the R code in results/results_distributed_gee.py. It is
+    # deterministic, so that R and this function build the same values.
+    i = np.arange(240)
+    groups = i // 4
+    x1, x2 = np.sin(0.7 * i), np.cos(0.3 * i)
+    wiggle = ((13 * i + 5 * groups) % 7) / 7
+    eta = 0.35 + 0.4 * x1 - 0.3 * x2
+    exog = add_constant(np.column_stack([x1, x2]))
+    endog = dict(
+        gaussian=eta + 2 * wiggle - 1 + 0.5 * np.sin(0.9 * groups),
+        poisson=np.floor(np.exp(eta) * (1 + 2 * wiggle)),
+        binomial=(wiggle + 0.3 * np.sin(0.9 * groups) > 0.45).astype(float),
+    )
+    return endog, exog, groups
+
+
+@pytest.mark.parametrize("family", list(FAMILIES))
+def test_matches_geepack(family):
+    # With an independence working correlation the estimate and the robust
+    # covariance converge to those of the full-data GEE, which geepack
+    # computes. The R code that produced the values is in
+    # results/results_distributed_gee.py.
+    endog, exog, groups = make_reference_data()
+    parts = as_tuples(split(endog[family], exog, groups))
+    res = DistributedGEE(parts, family=FAMILIES[family]()).fit()
+    assert res.converged
+    # converged to ctol=1e-8 standard errors
+    assert_allclose(res.params, geepack[family]["params"], rtol=1e-6)
+    assert_allclose(res.bse, geepack[family]["bse"], rtol=1e-6)
 
 
 def test_newton_passes_converge():
