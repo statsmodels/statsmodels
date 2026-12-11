@@ -127,7 +127,8 @@ _fit_regularized_doc = r"""
         Notes
         -----
         The elastic net uses a combination of L1 and L2 penalties.
-        The implementation closely follows the glmnet package in R.
+        The implementation closely follows the coordinate descent algorithm
+        of [FriedmanEtAl2008]_.
 
         The function that is minimized is:
 
@@ -145,32 +146,31 @@ _fit_regularized_doc = r"""
         an observation with weight 2 counts as two observations with weight 1.
 
         Every element of ``params`` is penalized, including the coefficient
-        of the constant, and the columns of ``exog`` are used as they are. R's
-        ``glmnet`` does not penalize the intercept and standardizes the
-        columns by default (``standardize=TRUE``). For OLS and a vector
-        ``alpha`` the fit has the estimates of ``glmnet``, where ``alpha`` is
-        its ``lambda`` and ``L1_wt`` is its ``alpha``:
+        of the constant, and the columns of ``exog`` are used as they are.
+        Elastic net fits often leave the intercept unpenalized and
+        standardize the columns. For OLS, a vector ``alpha`` gives the
+        estimates of such a fit, with the same penalty weight ``alpha`` and
+        share ``L1_wt`` of the L1 penalty:
 
-        * To leave the constant unpenalized, as ``glmnet`` with
-          ``intercept=TRUE`` and ``standardize=FALSE`` does, give it the
-          penalty weight 0. If the constant is the first of the ``k`` columns
-          of ``exog``, use ``alpha * np.r_[0.0, np.ones(k - 1)]``.
-        * To standardize the columns, as ``standardize=TRUE`` does, let
-          ``sd`` be the standard deviations of the columns other than the
-          constant, with the divisor ``n``. Use the weights
-          ``alpha * np.r_[0.0, sd**2]`` for the ridge penalty (``L1_wt=0``)
-          and ``alpha * np.r_[0.0, sd]`` for the lasso (``L1_wt=1``). For
-          other values of ``L1_wt``, divide the columns of ``exog`` by
-          ``sd``, fit with the weights ``alpha * np.r_[0.0, np.ones(k - 1)]``
-          and divide the estimated coefficients other than the constant by
-          ``sd``.
+        * To leave the constant unpenalized, give it the penalty weight 0.
+          If the constant is the first of the ``k`` columns of ``exog``, use
+          ``alpha * np.r_[0.0, np.ones(k - 1)]``.
+        * To standardize the columns, let ``sd`` be the standard deviations
+          of the columns other than the constant, with the divisor ``n``.
+          Use the weights ``alpha * np.r_[0.0, sd**2]`` for the ridge
+          penalty (``L1_wt=0``) and ``alpha * np.r_[0.0, sd]`` for the lasso
+          (``L1_wt=1``). For other values of ``L1_wt``, divide the columns
+          of ``exog`` by ``sd``, fit with the weights
+          ``alpha * np.r_[0.0, np.ones(k - 1)]`` and divide the estimated
+          coefficients other than the constant by ``sd``.
 
-        The estimates agree with those of ``glmnet`` up to the convergence
-        tolerances of the two algorithms. In R, use the family object
-        ``gaussian()``: the default ``family="gaussian"`` standardizes ``y``
-        and so divides the weight of the L2 penalty,
-        ``(1 - L1_wt) * alpha``, by the standard deviation of ``y`` (with the
-        divisor ``n``).
+        The estimates agree with those of such a fit up to the convergence
+        tolerances of the two algorithms. Fits that also standardize the
+        response, fitting ``endog / sd_y`` with the penalty weight
+        ``alpha / sd_y`` and multiplying the coefficients by ``sd_y``, where
+        ``sd_y`` is the standard deviation of ``endog`` with the divisor
+        ``n``, divide the weight of the L2 penalty, ``(1 - L1_wt) * alpha``,
+        by ``sd_y`` and leave that of the L1 penalty unchanged.
 
         Post-estimation results are based on the same data used to
         select variables, hence may be subject to overfitting biases.
@@ -509,10 +509,9 @@ class RegressionModel(base.LikelihoodModel):
         The regressors are checked column by column in the order of the
         Cholesky factorization: a column is treated as collinear with the
         preceding columns if its norm after projecting out the preceding
-        columns is less than ``tol = 1e-7`` times its own norm. This is the
-        criterion and the default tolerance of ``lm`` in R. A column that is
-        a linear combination of other columns always makes one of the pivots
-        of the factorization that small, or the factorization fail.
+        columns is less than ``tol = 1e-7`` times its own norm. A column that
+        is a linear combination of other columns always makes one of the
+        pivots of the factorization that small, or the factorization fail.
         """
         tol = 1e-7
         wexog = self.wexog
@@ -707,19 +706,18 @@ class RegressionModel(base.LikelihoodModel):
 
         **Collinearity check and fallback.** The regressors are checked
         column by column: if the norm of a column after projecting out the
-        preceding columns is less than 1e-7 times its norm, the default
-        tolerance of ``lm`` in R, or if the Cholesky factorization fails, the
-        regressors are treated as collinear, a ``SingularMatrixWarning`` is
-        raised and the model is estimated with "pinv" instead, including its
-        rank rule. Otherwise the rank is the number of columns. In contrast
-        to ``lm``, which drops an aliased column and reports an ``NA``
-        coefficient, the fallback keeps all columns and returns the
-        minimum-norm solution of "pinv". This check only prevents the
-        factorization from breaking down on (nearly) collinear regressors;
-        in the simulation it did not trigger below a condition number of
-        about 1e8. It does not trigger for designs that are merely
-        ill-conditioned, such as the regressor with a large mean above, and
-        it is not a guarantee of accuracy.
+        preceding columns is less than 1e-7 times its norm, or if the
+        Cholesky factorization fails, the regressors are treated as
+        collinear, a ``SingularMatrixWarning`` is raised and the model is
+        estimated with "pinv" instead, including its rank rule. Otherwise the
+        rank is the number of columns. Unlike a fit that drops an aliased
+        column and reports no coefficient for it, the fallback keeps all
+        columns and returns the minimum-norm solution of "pinv". This check
+        only prevents the factorization from breaking down on (nearly)
+        collinear regressors; in the simulation it did not trigger below a
+        condition number of about 1e8. It does not trigger for designs that
+        are merely ill-conditioned, such as the regressor with a large mean
+        above, and it is not a guarantee of accuracy.
         """
         # NOTE: pinv_wexog, normalized_cov_params, wexog_singular_values and
         # rank are recomputed from self.wexog on every call (rather than

@@ -285,7 +285,7 @@ _gee_init_doc = """
     estimator.
 
     The robust covariance provided here follows Liang and Zeger (1986)
-    and agrees with R's gee implementation.  To obtain the robust
+    and has no small-sample correction.  To obtain the robust
     standard errors reported in Stata, multiply by sqrt(N / (N - g)),
     where N is the total sample size, and g is the average group size.
     %(notes)s
@@ -458,7 +458,7 @@ _gee_fit_doc = """
     ``r = 1``, which cannot be changed.
 
     ``cov_type="fay_graubard"`` and ``"morel_bokossa_neerchal"`` have
-    been compared with the results of the R packages saws and geesmv for
+    been compared with other implementations of the two covariances for
     `GEE` with the Gaussian, Poisson and binomial families and the
     independence and exchangeable working correlations. `OrdinalGEE` and
     `NominalGEE` accept both values and return covariances, which have

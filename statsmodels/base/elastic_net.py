@@ -18,12 +18,12 @@ regularization.  The elastic net minimizes the objective function
 where nobs is the number of observations, or the sum of the frequency
 weights if the model has a ``wnobs`` attribute (GLM).
 
-The algorithm implemented here closely follows the implementation in
-the R glmnet package, documented here:
+The algorithm implemented here closely follows the coordinate descent
+algorithm of
 
-http://cran.r-project.org/web/packages/glmnet/index.html
-
-and here:
+Friedman, J., Hastie, T. and Tibshirani, R. (2010). Regularization paths
+for generalized linear models via coordinate descent. Journal of
+Statistical Software, 33(1), 1-22.
 
 http://www.jstatsoft.org/v33/i01/paper
 
@@ -354,32 +354,32 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     The ``var_weights`` of GLM are not part of ``n``.
 
     Every element of ``params`` is penalized, including the coefficient of
-    the constant, and the columns of ``exog`` are used as they are. R's
-    ``glmnet`` does not penalize the intercept and standardizes the columns by
-    default (``standardize=TRUE``). With a vector ``alpha`` the fit has the
-    estimates of ``glmnet``, where ``alpha`` is its ``lambda`` and ``L1_wt`` is
-    its ``alpha``:
+    the constant, and the columns of ``exog`` are used as they are. Elastic
+    net fits often leave the intercept unpenalized and standardize the
+    columns. A vector ``alpha`` gives the estimates of such a fit, with the
+    same penalty weight ``alpha`` and share ``L1_wt`` of the L1 penalty:
 
-    * To leave the constant unpenalized, as ``glmnet`` with
-      ``intercept=TRUE`` and ``standardize=FALSE`` does, give it the penalty
-      weight 0. If the constant is the first of the ``k`` columns of
-      ``exog``, use ``alpha * np.r_[0.0, np.ones(k - 1)]``.
-    * To standardize the columns, as ``standardize=TRUE`` does, let ``sd`` be
-      the standard deviations of the columns other than the constant, with the
-      divisor ``n`` (and the ``freq_weights`` as weights, if the model has
-      them). Use the weights ``alpha * np.r_[0.0, sd]`` for the lasso
-      (``L1_wt=1``). For other values of ``L1_wt``, divide the columns of
+    * To leave the constant unpenalized, give it the penalty weight 0. If the
+      constant is the first of the ``k`` columns of ``exog``, use
+      ``alpha * np.r_[0.0, np.ones(k - 1)]``.
+    * To standardize the columns, let ``sd`` be the standard deviations of
+      the columns other than the constant, with the divisor ``n`` (and the
+      ``freq_weights`` as weights, if the model has them). Use the weights
+      ``alpha * np.r_[0.0, sd]`` for the lasso (``L1_wt=1``). For other
+      values of ``L1_wt``, divide the columns of
       ``exog`` by ``sd``, fit with the weights
       ``alpha * np.r_[0.0, np.ones(k - 1)]`` and divide the estimated
       coefficients other than the constant by ``sd``. For the ridge penalty
       (``L1_wt=0``) the weights ``alpha * np.r_[0.0, sd**2]`` are the same fit
       as the standardized columns.
 
-    The estimates agree with those of ``glmnet`` up to the convergence
-    tolerances of the two algorithms. In R, use a family object such as
-    ``gaussian()``: the default ``family="gaussian"`` standardizes ``y`` and so
-    divides the weight of the L2 penalty, ``(1 - L1_wt) * alpha``, by the
-    standard deviation of ``y`` (with the divisor ``n``).
+    The estimates agree with those of such a fit up to the convergence
+    tolerances of the two algorithms. Fits of the Gaussian family that also
+    standardize the response, fitting ``endog / sd_y`` with the penalty
+    weight ``alpha / sd_y`` and multiplying the coefficients by ``sd_y``,
+    where ``sd_y`` is the standard deviation of ``endog`` computed as ``sd``
+    above, divide the weight of the L2 penalty, ``(1 - L1_wt) * alpha``, by
+    ``sd_y`` and leave that of the L1 penalty unchanged.
 
     When ``method`` is 'coord_descent', the computational approach
     used is to obtain a quadratic approximation to the smooth part of

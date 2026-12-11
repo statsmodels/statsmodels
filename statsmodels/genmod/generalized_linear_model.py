@@ -234,12 +234,12 @@ class GLM(base.LikelihoodModel):
     When the model is created with ``from_formula`` and the response is a
     categorical variable with two levels, for example a bool or str column, the
     ``Binomial`` family models the probability of the second level. The first
-    level is the failure and the second level is the success, as in the ``glm``
-    function of R. The levels of a bool column are ``False`` and ``True``, those
-    of a str column are sorted, and those of a pandas ``Categorical`` or of
-    ``C(y, levels=[...])`` are in the order of the categories or ``levels``.
-    ``endog_names`` shows the modeled level, for example ``"y[True]"``. Other
-    families raise a ``ValueError`` for a categorical response.
+    level is the failure and the second level is the success. The levels of a
+    bool column are ``False`` and ``True``, those of a str column are sorted,
+    and those of a pandas ``Categorical`` or of ``C(y, levels=[...])`` are in
+    the order of the categories or ``levels``. ``endog_names`` shows the
+    modeled level, for example ``"y[True]"``. Other families raise a
+    ``ValueError`` for a categorical response.
 
     statsmodels supports two separate definitions of weights: frequency weights
     and variance weights.
@@ -1511,13 +1511,10 @@ class GLM(base.LikelihoodModel):
             to "HC0" with a ``SpecificationWarning``.
             The robust (sandwich) covariance types use the inverse of the
             observed information as the bread. With ``optim_hessian="eim"``
-            and a method other than "IRLS", they use the inverse of the
-            expected information instead. The two agree for canonical links
-            and can differ for non-canonical links, such as the log link
-            with Gamma. For GLMs, ``vcovHC(type = "HC0")`` in the R package
-            sandwich uses the expected information. It corresponds to
-            ``cov_type="HC0"`` with ``optim_hessian="eim"`` and a method
-            other than "IRLS", for example ``method="newton"``.
+            and a method other than "IRLS", for example ``method="newton"``,
+            they use the inverse of the expected information instead. The two
+            agree for canonical links and can differ for non-canonical links,
+            such as the log link with Gamma.
         cov_kwds : dict-like, optional
             Extra arguments for calculating the covariance of the parameter
             estimates.
