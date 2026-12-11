@@ -1,0 +1,3 @@
+- ``Mediation.fit`` with an abbreviated method name such as "para" runs the
+  parametric method. It fitted the initial models of the parametric method and
+  then ran the bootstrap. :pr:`11768`

@@ -174,6 +174,22 @@ def test_mediation_fit_rng_types(method, rng):
     assert np.all(np.isfinite(np.asarray(summ)))
 
 
+@pytest.mark.parametrize(
+    "method, full",
+    [("para", "parametric"), ("param", "parametric"), ("boot", "bootstrap")],
+)
+def test_mediation_fit_method_abbreviation(method, full):
+    # "para" passed the check for the parametric method and fitted the initial
+    # models, but the replications compared the name with "parametric" and
+    # ran the bootstrap.
+    med_obj = _make_mediation_example(np.random.RandomState(7120))
+    res = med_obj.fit(method=method, n_rep=10, rng=11)
+    res_full = med_obj.fit(method=full, n_rep=10, rng=11)
+    for t in 0, 1:
+        assert_allclose(res.indirect_effects[t], res_full.indirect_effects[t], rtol=1e-13)
+        assert_allclose(res.direct_effects[t], res_full.direct_effects[t], rtol=1e-13)
+
+
 def test_mediation_boot_rng_reproducible_and_varies():
     # An int/array seed should behave like check_random_state everywhere
     # else in statsmodels: reproducible across calls, and each of the
@@ -285,6 +301,41 @@ def test_framing_example_moderator_formula():
     med_rslt = med.fit(method="parametric", n_rep=100, rng=rs)
     diff = np.asarray(med_rslt.summary() - framing_moderated_4231)
     assert_allclose(diff, 0, atol=1e-6)
+
+
+@pytest.mark.parametrize("method", ["parametric", "bootstrap"])
+@pytest.mark.parametrize("family", ["binomial", "poisson"])
+def test_discrete_mediator_model(method, family):
+    # Logit and Poisson mediator models raised TypeError: their
+    # get_distribution has no scale parameter. They are the GLM Binomial and
+    # Poisson models with the same estimates, so with the same draws the
+    # analysis is the one with the GLM mediator model.
+    rs = np.random.RandomState(3108)
+    n = 200
+    exp = rs.binomial(1, 0.5, size=n)
+    if family == "binomial":
+        med = rs.binomial(1, 1 / (1 + np.exp(0.3 - 0.9 * exp)))
+        discrete, glm_family = sm.Logit, sm.families.Binomial()
+    else:
+        med = rs.poisson(np.exp(0.2 + 0.5 * exp))
+        discrete, glm_family = sm.Poisson, sm.families.Poisson()
+    out = 0.5 * med + 0.3 * exp + rs.normal(size=n)
+    df = pd.DataFrame({"exp": exp, "med": med, "out": out})
+    outcome_model = sm.OLS.from_formula("out ~ exp + med", df)
+
+    mediator_model = discrete.from_formula("med ~ exp", df)
+    med_discrete = Mediation(
+        outcome_model, mediator_model, "exp", "med", mediator_fit_kwargs={"disp": 0}
+    )
+    res = med_discrete.fit(method=method, n_rep=30, rng=4)
+    mediator_model = sm.GLM.from_formula("med ~ exp", df, family=glm_family)
+    res_glm = Mediation(outcome_model, mediator_model, "exp", "med").fit(
+        method=method, n_rep=30, rng=4
+    )
+    # atol: some p-values are zero
+    assert_allclose(
+        res.summary().to_numpy(), res_glm.summary().to_numpy(), rtol=1e-8, atol=1e-12
+    )
 
 
 def t_est_mixedlm():

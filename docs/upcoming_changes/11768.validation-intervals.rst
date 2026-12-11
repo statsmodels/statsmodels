@@ -1,0 +1,8 @@
+- ``OaxacaBlinder`` raises ValueError if the ``bifurcate`` column does not have
+  exactly two groups. With more than two it fitted the group regressions to the
+  first two and the pooled regressions to all observations; with one it raised
+  IndexError. :pr:`11768`
+- ``OaxacaBlinder.variance`` raises ValueError for a ``decomp_type`` other than
+  2 or 3 before the bootstrap; it returned None after all replications.
+  ``OaxacaResults`` raises ValueError for a ``model_type`` other than 2 or 3;
+  its ``summary`` returned None. :pr:`11768`

@@ -16,6 +16,8 @@ mediator, the results should be similar or identical to the earlier
 Baron-Kenny approach.
 """
 
+import inspect
+
 import numpy as np
 import pandas as pd
 
@@ -66,7 +68,9 @@ class Mediation:
 
     Notes
     -----
-    The mediator model class must implement ``get_distribution``.
+    The mediator model class must implement ``get_distribution``. The scale
+    of the fitted mediator model is passed to it if it has a ``scale``
+    parameter, so that discrete models such as Logit and Poisson can be used.
 
     Examples
     --------
@@ -328,7 +332,13 @@ class Mediation:
         Parameters
         ----------
         method : str, optional
-            Either 'parametric' or 'bootstrap'.
+            Either 'parametric' or 'bootstrap'. Abbreviations starting with
+            'para' or 'boot' are accepted.
+
+            .. versionchanged:: 0.16.0
+
+                An abbreviation of 'parametric' such as 'para' used the
+                bootstrap.
         n_rep : int, optional
             The number of simulation replications.
         rng : int, array_like of int, numpy.random.Generator, numpy.random.RandomState, optional
@@ -346,7 +356,8 @@ class Mediation:
 
         rng = check_random_state(rng)
 
-        if method.startswith("para"):
+        parametric = method.startswith("para")
+        if parametric:
             # Initial fit to unperturbed data.
             outcome_result = self._fit_model(
                 self.outcome_model, self._outcome_fit_kwargs, rng
@@ -356,13 +367,16 @@ class Mediation:
             )
         elif not method.startswith("boot"):
             raise ValueError("method must be either 'parametric' or 'bootstrap'")
+        # the distributions of discrete models have no scale parameter
+        dist_kwds = inspect.signature(self.mediator_model.get_distribution).parameters
+        dist_scale = "scale" in dist_kwds
 
         indirect_effects = [[], []]
         direct_effects = [[], []]
 
         for _ in range(n_rep):
 
-            if method == "parametric":
+            if parametric:
                 # Realization of outcome model parameters from sampling distribution
                 outcome_params = self._simulate_params(outcome_result, rng)
 
@@ -385,7 +399,7 @@ class Mediation:
             for tm in 0, 1:
                 mex = self._get_mediator_exog(tm)
                 kwargs = {"exog": mex}
-                if hasattr(mediator_result, "scale"):
+                if dist_scale and hasattr(mediator_result, "scale"):
                     kwargs["scale"] = mediator_result.scale
                 gen = self.mediator_model.get_distribution(mediation_params, **kwargs)
                 try:

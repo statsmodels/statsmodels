@@ -52,6 +52,7 @@ import numpy as np
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.tools import add_constant
+from statsmodels.tools.validation import array_like
 
 
 class OaxacaBlinder:
@@ -70,7 +71,15 @@ class OaxacaBlinder:
         The column of the exogenous variable(s) on which to split. This would
         generally be the group that you wish to explain the two means for.
         Int of the column for a NumPy array or int/string for the name of
-        the column in Pandas.
+        the column in Pandas. The column must have exactly two distinct
+        values.
+
+        .. versionchanged:: 0.16.0
+
+            A column with another number of distinct values raises
+            ValueError. Previously a column with more than two values gave
+            a decomposition of the first two groups that used all groups in
+            the pooled regression.
     hasconst : bool, optional
         Indicates whether the two exogenous variables include a user-supplied
         constant. If True, a constant is assumed. If False, a constant is added
@@ -138,6 +147,8 @@ class OaxacaBlinder:
         if str(type(exog)).find("pandas") != -1:
             bifurcate = exog.columns.get_loc(bifurcate)
             endog, exog = np.array(endog), np.array(exog)
+        else:
+            exog = array_like(exog, "exog", ndim=2)
 
         self.two_fold_type = None
         self.bifurcate = bifurcate
@@ -149,6 +160,11 @@ class OaxacaBlinder:
         bi_col = exog[:, bifurcate]
         endog = np.column_stack((bi_col, endog))
         bi = np.unique(bi_col)
+        if len(bi) != 2:
+            raise ValueError(
+                "The bifurcate column must have exactly two distinct values, "
+                f"found {len(bi)}"
+            )
         self.bi_col = bi_col
         self.rng = check_random_state(rng)
 
@@ -211,9 +227,13 @@ class OaxacaBlinder:
 
         Parameters
         ----------
-        decomp_type : int
+        decomp_type : {2, 3}
             The type of decomposition being bootstrapped. Use 2 for the
             two-fold decomposition or 3 for the three-fold decomposition.
+
+            .. versionchanged:: 0.16.0
+
+                Other values raise ValueError. Previously they returned None.
         n : int, optional
             The number of bootstrap iterations to use to calculate the
             standard errors. This defaults to 5000, but is overridden by
@@ -230,6 +250,8 @@ class OaxacaBlinder:
             The bootstrapped standard errors for each effect of the
             requested decomposition.
         """
+        if decomp_type not in (2, 3):
+            raise ValueError(f"decomp_type must be 2 or 3, got {decomp_type!r}")
         if self.submitted_n is not None:
             n = self.submitted_n
         if self.submitted_conf is not None:
@@ -297,7 +319,7 @@ class OaxacaBlinder:
                 coef_eff_list.append(coef_eff)
                 int_eff_list.append(int_eff)
 
-            elif decomp_type == 2:
+            else:  # decomp_type == 2
                 len_f = len(exog_f)
                 len_s = len(exog_s)
 
@@ -343,7 +365,7 @@ class OaxacaBlinder:
                 np.std(np.sort(coef_eff_list)[low:high]),
                 np.std(np.sort(int_eff_list)[low:high]),
             ]
-        elif decomp_type == 2:
+        else:  # decomp_type == 2
             return [
                 np.std(np.sort(unexp_eff_list)[low:high]),
                 np.std(np.sort(exp_eff_list)[low:high]),
@@ -521,10 +543,15 @@ class OaxacaResults:
         (unexplained, explained, gap); for a three-fold decomposition
         this is (endowment effect, coefficient effect, interaction
         effect, gap).
-    model_type : int
+    model_type : {2, 3}
         The type of decomposition that produced ``results``. 2 indicates
         a two-fold decomposition and 3 indicates a three-fold
         decomposition.
+
+        .. versionchanged:: 0.16.0
+
+            Other values raise ValueError. Previously the instance was
+            created and its ``summary`` returned None.
     std_val : tuple of float or None, optional
         The bootstrapped standard errors corresponding to each value in
         ``results``, in the same order. None if standard errors were not
@@ -580,6 +607,8 @@ class OaxacaResults:
     """
 
     def __init__(self, results, model_type, std_val=None):
+        if model_type not in (2, 3):
+            raise ValueError(f"model_type must be 2 or 3, got {model_type!r}")
         self.params = results
         self.std = std_val
         self.model_type = model_type

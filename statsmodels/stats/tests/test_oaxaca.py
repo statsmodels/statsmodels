@@ -44,6 +44,19 @@ def test_oaxaca_results():
     np.testing.assert_almost_equal(inter_var, stata_results_std[2], 3)
 
 
+@pytest.mark.parametrize("convert", [list, tuple])
+def test_oaxaca_exog_sequences(convert):
+    # array_like exog: a list or tuple of rows raised TypeError
+    model = OaxacaBlinder(endog.tolist(), convert(map(convert, exog)), 3)
+    endow, coef, inter, gap = model.three_fold().params
+    unexp, exp, _ = model.two_fold().params
+    # Stata, see test_oaxaca_results
+    np.testing.assert_allclose(
+        [gap, endow, coef, inter], [158.7504, 321.7482, 75.45371, -238.4515], rtol=1e-6
+    )
+    np.testing.assert_allclose([exp, unexp], [130.8095, 27.94091], rtol=1e-6)
+
+
 class TestOaxacaNoSwap:
     @classmethod
     def setup_class(cls):
@@ -62,6 +75,19 @@ class TestOaxacaNoSwap:
         np.testing.assert_almost_equal(gap, stata_results_pooled[0], 3)
         np.testing.assert_almost_equal(exp, stata_results_pooled[1], 3)
         np.testing.assert_almost_equal(unexp, stata_results_pooled[2], 3)
+
+
+@pytest.mark.parametrize("n_groups", [1, 3])
+def test_oaxaca_bifurcate_needs_two_groups(n_groups):
+    # A third group was left out of the group regressions but kept in the
+    # pooled one, a silently wrong decomposition; one group raised IndexError.
+    groups = exog.copy()
+    if n_groups == 1:
+        groups[:, 3] = 1
+    else:
+        groups[:5, 3] = 2
+    with pytest.raises(ValueError, match="exactly two distinct values, found"):
+        OaxacaBlinder(endog, groups, 3)
 
 
 class TestOaxacaPandas:
@@ -396,6 +422,14 @@ def test_cotton_weights_follow_swapped_groups(swap):
     np.testing.assert_allclose(gap, sign * 158.750444444, rtol=1e-9)
 
 
+@pytest.mark.parametrize("decomp_type", [1, 4, "2"])
+def test_variance_unknown_decomp_type_raises(decomp_type):
+    # variance ran all bootstrap replications and returned None
+    model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(0))
+    with pytest.raises(ValueError, match="decomp_type must be 2 or 3"):
+        model.variance(decomp_type, n=3)
+
+
 @pytest.mark.slow
 def test_oaxaca_results_summary(capsys):
     # Check the returned summary against the same Stata-verified values
@@ -437,6 +471,13 @@ def test_oaxaca_results_summary(capsys):
     unexp_std, exp_std = two_fold_std.std
     assert f"Unexplained Standard Error: {unexp_std:.5f}" in out_two_std
     assert f"Explained Standard Error: {exp_std:.5f}" in out_two_std
+
+
+@pytest.mark.parametrize("model_type", [1, 4, "2"])
+def test_oaxaca_results_unknown_model_type_raises(model_type):
+    # summary() of a result with another model_type returned None
+    with pytest.raises(ValueError, match="model_type must be 2 or 3"):
+        OaxacaResults((1.0, 2.0, 3.0), model_type)
 
 
 @pytest.mark.parametrize(
