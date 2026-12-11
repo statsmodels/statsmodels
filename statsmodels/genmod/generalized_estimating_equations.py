@@ -622,7 +622,13 @@ class GEE(GLM):
             "extra_params": _gee_exposure_doc + base._missing_param_doc,
             "family_doc": _gee_family_doc,
             "example": _gee_example,
-            "notes": "",
+            "notes": """
+    .. versionchanged:: 0.16.0
+
+       ``from_formula`` drops the rows with a missing value in a variable
+       of the formula from ``weights`` and ``dep_data``, as from the other
+       variables. Data with missing values raised a ``ValueError``.
+""",
         }
     )
 
@@ -679,6 +685,10 @@ class GEE(GLM):
                 offset = offset[ii]
             if exposure is not None:
                 exposure = exposure[ii]
+            if weights is not None:
+                weights = weights[ii]
+            if dep_data is not None:
+                dep_data = dep_data[ii]
             del kwargs["missing_idx"]
 
         self.missing = missing
