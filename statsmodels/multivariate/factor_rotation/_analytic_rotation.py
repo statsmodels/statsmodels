@@ -5,6 +5,8 @@ This file contains analytic implementations of rotation methods.
 import numpy as np
 import scipy as sp
 
+from statsmodels.tools.validation import array_like, float_like
+
 
 def target_rotation(A, H, full_rank=False):
     r"""
@@ -36,7 +38,7 @@ def target_rotation(A, H, full_rank=False):
     ----------
     A : ndarray
         Non-rotated factors.
-    H : ndarray
+    H : array_like
         Target matrix.
     full_rank : bool, optional
         If set to True full rank is assumed. Default is False.
@@ -72,13 +74,13 @@ def procrustes(A, H):
     .. math::
         \phi(L) =\frac{1}{2}\|AT-H\|^2.
 
-    (With no further conditions on :math:`H`)
+    (With no further conditions on :math:`T`)
 
-    Under the assumption that :math:`A^*H` has full rank, the analytical
-    solution :math:`T` is given by:
+    Under the assumption that :math:`A` has full column rank, the
+    analytical solution :math:`T` is the least squares solution
 
     .. math::
-        T = (A^*HH^*A)^{-\frac{1}{2}}A^*H,
+        T = (A^*A)^{-1}A^*H,
 
     see Navarra, Simoncini (2010).
 
@@ -86,7 +88,7 @@ def procrustes(A, H):
     ----------
     A : ndarray
         Non-rotated factors.
-    H : ndarray
+    H : array_like
         Target matrix.
 
     Returns
@@ -102,18 +104,18 @@ def procrustes(A, H):
     return np.linalg.inv(A.T.dot(A)).dot(A.T).dot(H)
 
 
-def promax(A, k=2):
+def promax(A, k=4):
     r"""
     Performs promax rotation of the matrix :math:`A`.
 
-    This method was not very clear to me from the literature, this
-    implementation is as I understand it should work.
-
-    Promax rotation is performed in the following steps:
+    Promax rotation (Hendrickson and White, 1964) is performed in the
+    following steps:
 
     * Determine varimax rotated patterns :math:`V`.
 
-    * Construct a rotation target matrix :math:`|V_{ij}|^k/V_{ij}`
+    * Construct a rotation target matrix :math:`H` by raising the varimax
+      loadings to the power :math:`k` while keeping their sign,
+      :math:`H_{ij} = V_{ij}|V_{ij}|^{k-1}`.
 
     * Perform procrustes rotation towards the target to obtain T
 
@@ -125,17 +127,30 @@ def promax(A, k=2):
 
     Parameters
     ----------
-    A : ndarray
+    A : array_like
         Non-rotated factors.
     k : float, optional
-        Power parameter, should be positive.
+        Power parameter, should be positive. The default is 4.
+
+        .. versionchanged:: 0.16.0
+
+           The target is :math:`V_{ij}|V_{ij}|^{k-1}`, the loadings raised
+           to the power :math:`k`. Before, it was :math:`|V_{ij}|^k/V_{ij}`,
+           the power :math:`k-1`, so that the previous default ``k=2`` gave
+           the varimax rotation. The default is now 4.
 
     Returns
     -------
     ndarray
-        The rotated factors.
+        The rotated factors (the pattern matrix) :math:`L = A(T^*)^{-1}`, as
+        for the oblique methods of `rotate_factors`.
+
+        .. versionchanged:: 0.16.0
+
+           The structure matrix :math:`AT = LT^*T` was returned before.
     ndarray
-        The rotation matrix :math:`T`.
+        The rotation matrix :math:`T`. Its columns have unit length, so that
+        :math:`T^*T` is the correlation matrix of the rotated factors.
 
     References
     ----------
@@ -144,16 +159,23 @@ def promax(A, k=2):
 
     [2] Navarra, Simoncini (2010) - A guide to empirical orthogonal functions
     for climate data analysis
+
+    [3] Hendrickson, White (1964) - Promax: a quick method for rotation to
+    oblique simple structure
     """
-    assert k > 0
+    A = array_like(A, "A", ndim=2)
+    k = float_like(k, "k")
+    if not k > 0:
+        raise ValueError("k must be positive")
     # define rotation target using varimax rotation:
     from ._wrappers import rotate_factors
     V, T = rotate_factors(A, "varimax")
-    H = np.abs(V)**k/V
+    H = V * np.abs(V) ** (k - 1)
     # solve procrustes problem
     S = procrustes(A, H)  # np.linalg.inv(A.T.dot(A)).dot(A.T).dot(H);
     # normalize
     d = np.sqrt(np.diag(np.linalg.inv(S.T.dot(S))))
     D = np.diag(d)
     T = np.linalg.inv(S.dot(D)).T
-    return A.dot(T), T
+    # the pattern matrix L = A inv(T)' = A S D
+    return A.dot(S.dot(D)), T

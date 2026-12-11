@@ -1,0 +1,5 @@
+- Document the fields of ``NonNestedTestResult``, ``VuongTestResult``,
+  ``LMTestResult`` and ``GoldfeldQuandtResult`` in
+  ``statsmodels.stats.diagnostic``, and correct the types of ``split`` and
+  ``drop`` of ``het_goldfeldquandt`` and of ``power`` and ``test_type`` of
+  ``linear_reset``. :pr:`11751`

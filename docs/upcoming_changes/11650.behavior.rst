@@ -1,0 +1,6 @@
+- The summaries of ``mv_test`` of ``MANOVA``, ``MultivariateLSResults`` and
+  ``_MultivariateOLSResults`` and of ``CanCorr.corr_test`` show every degree
+  of freedom that is an integer without decimals, for example ``3`` instead
+  of ``3.0000`` for the Num DF of Pillai's trace. Degrees of freedom that are
+  not integers keep 4 decimals. The values in the tables do not change.
+  :pr:`11650`

@@ -1,5 +1,5 @@
 import numpy as np
-from numpy.testing import assert_equal
+from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
@@ -55,6 +55,57 @@ def test_allpairsresults_summary_pval_table():
         assert name in text
         assert f"{p:6.4g}" in text
     assert res.all_pairs_names == ["a-b", "a-c", "b-c"]
+
+
+def test_allpairsresults_n_levels_and_method():
+    # comparisons of two treatments with a control, level 0
+    pvals_raw = [0.01, 0.2]
+    all_pairs = [(0, 1), (0, 2)]
+    res = AllPairsResults(pvals_raw, all_pairs, multitest_method="b")
+    assert res.n_levels == 3
+    assert res.all_pairs_names == ["(0, 1)", "(0, 2)"]
+    # Bonferroni multiplies by the number of comparisons
+    assert_allclose(res.pval_corrected(), [0.02, 0.4], rtol=1e-12)
+    # a method given as argument replaces the default of the instance
+    holm = res.pval_corrected(method="holm")
+    assert_allclose(holm, [0.02, 0.2], rtol=1e-12)
+    sidak = res.pval_corrected(method="s")
+    assert_allclose(sidak, 1 - (1 - np.array(pvals_raw)) ** 2, rtol=1e-12)
+
+    # the number of levels can be larger than the levels in the pairs
+    res5 = AllPairsResults(pvals_raw, all_pairs, multitest_method="b", n_levels=5)
+    assert res5.n_levels == 5
+    table = res5.pval_table()
+    assert table.shape == (5, 5)
+    expected = np.zeros((5, 5))
+    expected[0, 1:3] = [0.02, 0.4]
+    assert_allclose(table, expected, rtol=1e-12)
+
+
+def test_results_store_str():
+    # ResultsStore is the container of the intermediate results of the
+    # diagnostic tests
+    import statsmodels.api as sm
+    from statsmodels.stats import diagnostic
+
+    rng = np.random.default_rng(20261131)
+    x = sm.add_constant(rng.standard_normal((40, 2)))
+    y = x @ [1.0, 0.5, 0.0] + rng.standard_normal(40) * np.linspace(0.5, 2, 40)
+    res_x = sm.OLS(y, x[:, :2]).fit()
+    res_z = sm.OLS(y, x[:, [0, 2]]).fit()
+    store = diagnostic.compare_j(res_x, res_z, store=True).res_store
+    assert isinstance(store, diagnostic.ResultsStore)
+    # the class name is the default text
+    assert str(store) == "ResultsStore"
+
+    gq = diagnostic.het_goldfeldquandt(y, x, store=True)
+    store = gq.res_store
+    resols1, resols2 = store.resols1, store.resols2
+    fval = (resols2.ssr / resols2.df_resid) / (resols1.ssr / resols1.df_resid)
+    assert_allclose(store.fval, fval, rtol=1e-12)
+    text = str(store)
+    assert text.startswith("The Goldfeld-Quandt test")
+    assert f"F-statistic ={fval:8.4f}" in text
 
 
 def test_holdertuple2():

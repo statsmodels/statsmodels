@@ -1,0 +1,8 @@
+- :func:`~statsmodels.tsa.seasonal.seasonal_decompose` with
+  ``extrapolate_trend`` fits the end of the trend to the
+  ``extrapolate_trend + 1`` defined values closest to the end, as documented
+  and as already done at the start. It left out the last defined value, so
+  the trend, seasonal and residual components near the end change unless the
+  trend is exactly linear. When there are no more defined values than that,
+  both ends use all of them; the start left out the last one, which changes
+  the start the same way. :pr:`11554`

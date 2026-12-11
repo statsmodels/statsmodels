@@ -50,8 +50,8 @@ def _extrapolate_trend(trend, npoints):
         - 1
         - next(i for i, vals in enumerate(trend[::-1]) if not np.any(np.isnan(vals)))
     )
-    front_last = min(front + npoints, back)
-    back_first = max(front, back - npoints)
+    front_last = min(front + npoints, back + 1)
+    back_first = max(front, back - npoints + 1)
 
     k, n = np.linalg.lstsq(
         np.c_[np.arange(front, front_last), np.ones(front_last - front)],
@@ -64,8 +64,8 @@ def _extrapolate_trend(trend, npoints):
     trend[:front] = extra
 
     k, n = np.linalg.lstsq(
-        np.c_[np.arange(back_first, back), np.ones(back - back_first)],
-        trend[back_first:back],
+        np.c_[np.arange(back_first, back + 1), np.ones(back + 1 - back_first)],
+        trend[back_first : back + 1],
         rcond=-1,
     )[0]
     extra = (np.arange(back + 1, trend.shape[0]) * np.c_[k] + np.c_[n]).T
@@ -151,6 +151,14 @@ def seasonal_decompose(
         if two_sided is False) considering this many (+1) closest points.
         If set to 'period', use `period` closest points. Setting this parameter
         results in no NaN values in trend or resid components. The default is 0.
+
+        .. versionchanged:: 0.16.0
+
+           The extrapolation at the end of the series uses the closest
+           points, including the last trend value. It left out the last
+           trend value and used one point further back before. When there
+           are no more defined trend values than points to use, both ends
+           use all of them; the start left out the last one before.
 
         .. deprecated:: 0.14
             ``extrapolate_trend="freq"`` is deprecated and will be removed

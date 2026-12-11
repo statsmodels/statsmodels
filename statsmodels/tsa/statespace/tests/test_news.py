@@ -1821,8 +1821,8 @@ def test_summary_details_groupby(source, groupby):
     for row, (_, value) in zip(values[1:], frame_rows(desired), strict=True):
         row = np.array(row)
         assert_equal(row[is_key], [str(x) for x in value[is_key]])
-        # The weights are rounded to 1.0 when they are within the tolerance
-        # of 1, otherwise all numbers are shown with 4 digits (atol for the
+        # The weights are shown as 1.0 when they are within 1e-10 of 1,
+        # otherwise all numbers are shown with 4 digits (atol for the
         # rounding to 4 digits)
         assert_allclose(row[~is_key].astype(float),
                         value[~is_key].astype(float), atol=5e-5)
@@ -1988,27 +1988,70 @@ def test_summary_details_single_impact_date():
     assert_("impact date = 2009Q4" in table.title)
 
 
-def test_summary_details_weights_below_tolerance():
-    # Weights smaller than the tolerance are shown as 0, while the impacts
-    # (larger than the tolerance) are shown
-    news = bivariate_news()
-    news.tolerance = 0.3
-    table = news.summary_details(sparsify=False)
+def bivariate_weight(source, impact_date, impacted, updated, scale=1.0,
+                     transition=((0.5, 0.1), (0.2, 0.9))):
+    # The weights of bivariate_news in closed form: the news of 2009Q3 (of
+    # both variables) has weights 0 on 2009Q2 (observed in both datasets), I
+    # on 2009Q3 and A**k on k periods later; the revisions of 2009Q2 (with
+    # the previous data) have weights A**k on k periods later. With the second
+    # variable multiplied by `scale`, each weight is multiplied by the ratio
+    # of the scales of the impacted and updated variables.
+    transition = np.array(transition)
+    variables = ["realgdp", "unemp"]
+    i, j = variables.index(impacted), variables.index(updated)
+    start = pd.Period("2009Q3" if source == "news" else "2009Q2", freq="Q")
+    k = (pd.Period(impact_date, freq="Q") - start).n
+    if k < 0:
+        return 0.0
+    weight = np.linalg.matrix_power(transition, k)[i, j]
+    return weight * (scale if i == 1 else 1.0) / (scale if j == 1 else 1.0)
+
+
+@pytest.mark.parametrize("source, kwargs", [
+    ("news", {}), ("revisions", {}),
+    # Without revision details
+    ("news", {"revisions_details_start": False}),
+    # The revisions of unemp, a variable without news
+    ("revisions", {"update": [1.0, np.nan]})],
+    ids=["news", "revisions", "news-no-revision-details",
+         "revisions-without-news"])
+@pytest.mark.parametrize("tolerance", [0, 1e-10, 0.3])
+def test_summary_details_weights_not_rounded_by_tolerance(source, kwargs,
+                                                          tolerance):
+    # The tolerance only selects the rows (those with an absolute impact
+    # larger than it). The weights 1 and 0 (up to rounding errors) are shown
+    # as "1.0" and "0", and the others with their values: with
+    # tolerance=0.3, the weight 0.9 is not shown as "1.0", nor the weights
+    # 0.1-0.28 of impacts above 0.3 as "0".
+    news = bivariate_news(**kwargs)
+    news.tolerance = tolerance
+    table = news.summary_details(source=source, sparsify=False,
+                                 float_format="%.4f")
     values = table_values(table)
-    details = news.details_by_impact
-    weight_col = values[0].index("weight")
-    impact_col = values[0].index("impact")
-    small = details[np.abs(details["weight"]) < 0.3]
-    assert_(len(small) > 0)
-    n_small = 0
+    details = (news.details_by_impact if source == "news"
+               else news.revision_details_by_impact)
+    assert_equal(len(values) - 1, len(details))
+    columns = values[0]
+    n_rounded = 0
     for row in values[1:]:
-        key = (row[4], row[5], row[0], row[1])
-        if key in small.index:
-            n_small += 1
-            impact = small.loc[key, "impact"]
-            assert_equal(row[weight_col], "0")
-            assert_equal(row[impact_col], f"{impact:.2f}")
-    assert_equal(n_small, len(small))
+        row = dict(zip(columns, row, strict=True))
+        date = row["update date" if source == "news" else "revision date"]
+        updated = row["updated variable" if source == "news"
+                      else "revised variable"]
+        k = (pd.Period(row["impact date"], freq="Q")
+             - pd.Period(date, freq="Q")).n
+        if k == 0 and row["impacted variable"] == updated:
+            assert_equal(row["weight"], "1.0")
+        elif k <= 0:
+            assert_equal(row["weight"], "0")
+        else:
+            desired = bivariate_weight(source, row["impact date"],
+                                       row["impacted variable"], updated)
+            # atol for the rounding to 4 digits
+            assert_allclose(float(row["weight"]), desired, rtol=0, atol=5e-5)
+            n_rounded += abs(desired - round(desired)) < tolerance
+    # Weights that the tolerance rounded to 1.0 or 0 before are in the table
+    assert_equal(n_rounded > 0, tolerance == 0.3)
 
 
 @pytest.mark.parametrize("sparsify", [True, False])
@@ -2190,11 +2233,6 @@ def test_get_details_and_impacts(include_revisions, include_updates):
         assert_equal(impacts.shape, (0, 0))
 
 
-# pandas < 3 warns in `get_impacts` with a `groupby` (stack without
-# future_stack)
-@pytest.mark.filterwarnings(
-    "ignore:The previous implementation of stack:FutureWarning")
-@pytest.mark.filterwarnings("ignore:The behavior of Index.insert:FutureWarning")
 def test_get_impacts_groupby():
     news = bivariate_news()
     impacts = news.get_impacts()
@@ -2396,8 +2434,8 @@ def test_summary_details_multiple_tables_by_impact(source, groupby):
                                    strict=True):
             row = np.array(row)
             assert_equal(row[is_key], [str(x) for x in value[is_key]])
-            # The weights are rounded to 1.0 when they are within the
-            # tolerance of 1 (atol for the rounding to 4 digits)
+            # The weights are shown as 1.0 when they are within 1e-10 of 1
+            # (atol for the rounding to 4 digits)
             assert_allclose(row[~is_key].astype(float),
                             value[~is_key].astype(float), rtol=0, atol=5e-5)
 
@@ -2835,3 +2873,282 @@ def test_summary_impact_date_no_news():
     assert_allclose(impacts["impact of revisions"],
                     [dta["infl"].iloc[-1], 0.5 * dta["infl"].iloc[-1]],
                     rtol=1e-12)
+
+
+def var_news_state_index(state_index=None, revisions_details_start=True):
+    # VAR(1) with an identity design matrix: the realgdp and unemp values of
+    # 2009Q1 and 2009Q2 are revised from 0 and 2009Q3 is new; the impacts
+    # are computed through 2010Q2 (three periods after the sample)
+    endog = dta[["realgdp", "unemp"]].copy()
+    endog["realgdp"] = np.log(endog["realgdp"]).diff() * 400
+    endog = endog.iloc[1:]
+    previous = endog.loc[:"2009Q2"].copy()
+    previous.loc["2009Q1":"2009Q2"] = 0.0
+    res = varmax.VARMAX(previous, trend="n").smooth(
+        np.r_[0.5, 0.1, 0.2, 0.9, 1.0, 0.1, 1.1])
+    return res.news(endog, start="2008Q4", end="2010Q2",
+                    revisions_details_start=revisions_details_start,
+                    state_index=state_index)
+
+
+@pytest.mark.parametrize("revisions_details_start", [True, False, "2009Q2"])
+def test_state_index_revision_impacts(revisions_details_start):
+    # With state_index, every impact is the impact through those states: in
+    # this VAR(1) with an identity design matrix, the impacts through the
+    # state of each variable are the full impacts on that variable and none
+    # on the other. That includes the impacts of the revisions, also those
+    # that are grouped (all of them, or those of 2009Q1), which were the
+    # impacts through all states.
+    full = var_news_state_index(
+        revisions_details_start=revisions_details_start)
+    attrs = ["revision_impacts", "revision_detailed_impacts",
+             "revision_grouped_impacts", "update_impacts"]
+
+    def get(news, attr):
+        # The detailed impacts are NaN if no revision has details
+        return getattr(news, attr).fillna(0)
+
+    # Each variable has impacts of revisions and news, so that the test
+    # discriminates
+    for attr in ["revision_impacts", "update_impacts"]:
+        assert_(np.all(np.abs(get(full, attr)).max() > 0.1))
+    columns = ["impact of revisions", "impact of news", "total impact"]
+    variables = ["realgdp", "unemp"]
+    for i, variable in enumerate(variables):
+        other = variables[1 - i]
+        news = var_news_state_index(
+            state_index=[i], revisions_details_start=revisions_details_start)
+        # atol for the impacts that are zero up to rounding errors (those on
+        # the dates observed in both datasets, and the detailed impacts of
+        # grouped revisions)
+        for attr in attrs:
+            assert_allclose(get(news, attr)[variable],
+                            get(full, attr)[variable], rtol=1e-10,
+                            atol=1e-13)
+            # The design matrix has an exact zero, so there is no impact
+            assert_allclose(get(news, attr)[other], 0, atol=1e-15)
+        # The impacts table leaves out the rows without impacts, those of the
+        # other variable; the estimates are those of all states
+        impacts = news.impacts
+        assert_equal(impacts.index.get_level_values(1).unique().tolist(),
+                     [variable])
+        desired = full.impacts.xs(variable, level=1, drop_level=False)
+        assert_allclose(impacts[columns], desired[columns], rtol=1e-10,
+                        atol=1e-13)
+        for column in ["estimate (prev)", "estimate (new)"]:
+            assert_allclose(impacts[column], desired[column], rtol=1e-12)
+
+    # Both states give the impacts without state_index
+    news = var_news_state_index(
+        state_index=[1, 0], revisions_details_start=revisions_details_start)
+    assert_allclose(news.impacts, full.impacts, rtol=1e-10, atol=1e-13)
+
+
+def test_state_index_revision_impacts_time_varying_design():
+    # With the regression coefficient as a state, the design matrix [1, x_t]
+    # varies over time. The revisions of two values change both the
+    # smoothed AR state and the smoothed coefficient, and the impacts
+    # through each state add up to the impacts without state_index. The
+    # last value is new, so that the impacts include a period after the
+    # previous sample.
+    rng = np.random.default_rng(5237)
+    nobs = 40
+    exog = rng.standard_normal(nobs)
+    endog = 0.8 * exog + rng.standard_normal(nobs)
+    previous = endog[:-1].copy()
+    previous[30:32] += [1.5, -2.0]
+    params = [0.5, 1.0]
+
+    def smooth(y):
+        mod = sarimax.SARIMAX(y, exog=exog[:len(y)], order=(1, 0, 0),
+                              mle_regression=False)
+        return mod.smooth(params)
+
+    res_prev = smooth(previous)
+    res = smooth(endog)
+
+    def news(state_index, revisions_details_start=False):
+        return res.news(res_prev, comparison_type="previous", start=28,
+                        end=nobs - 1, state_index=state_index,
+                        revisions_details_start=revisions_details_start)
+
+    desired = news(None).revision_impacts.iloc[:, 0].to_numpy()
+    impacts = [news([i]).revision_impacts.iloc[:, 0].to_numpy()
+               for i in range(2)]
+    # Both states have impacts, so that the test discriminates
+    assert_(np.all(np.abs(impacts[0]) > 1e-3))
+    assert_(np.all(np.abs(impacts[1]) > 1e-3))
+    # At the observed dates other than the revised ones, the total impact is
+    # zero, and the impacts through the two states cancel (atol for the
+    # rounding errors of the impacts, which are up to 2 in absolute value)
+    assert_allclose(impacts[0] + impacts[1], desired, rtol=1e-8,
+                    atol=1e-12)
+    # The detailed impacts (computed from the smoothed state weights) agree
+    for i in range(2):
+        detailed = news([i], revisions_details_start=True)
+        assert_allclose(detailed.revision_detailed_impacts.iloc[:, 0],
+                        impacts[i], rtol=1e-8)
+        assert_allclose(detailed.revision_impacts.iloc[:, 0], impacts[i],
+                        rtol=1e-8)
+
+
+@pytest.mark.parametrize("source", ["news", "revisions"])
+def test_summary_details_weights_relative_to_scale(source):
+    # The model of bivariate_news with a negative effect of realgdp on unemp
+    # and unemp multiplied by 1e12: the weights of unemp on realgdp are about
+    # 1e-13 and those of realgdp on unemp about -1e11. A weight is shown as 0
+    # if it is smaller than 1e-10 times the largest absolute weight of the
+    # same pair of variables, so the small weights are shown with their
+    # values, and the rounding errors of the weights 0 of realgdp on unemp
+    # (about 1e-6) as "0".
+    scale = 1e12
+    transition = ((0.5, 0.1), (-0.2, 0.9))
+    endog = dta[["realgdp", "unemp"]].copy()
+    endog["realgdp"] = np.log(endog["realgdp"]).diff() * 400
+    endog = endog.iloc[1:]
+    endog["unemp"] *= scale
+    previous = endog.loc[:"2009Q2"].copy()
+    previous.iloc[-1] = 0.0
+    params = np.r_[0.5, 0.1 / scale, -0.2 * scale, 0.9, 1.0, 0.1 * scale,
+                   1.1 * scale]
+    res = varmax.VARMAX(previous, trend="n").smooth(params)
+    news = res.news(endog, start="2009Q2", end="2010Q1",
+                    revisions_details_start=True, tolerance=0)
+    table = news.summary_details(source=source, sparsify=False,
+                                 float_format="%.4g")
+    values = table_values(table)
+    columns = values[0]
+    n_small = n_zero = 0
+    for row in values[1:]:
+        row = dict(zip(columns, row, strict=True))
+        date = row["update date" if source == "news" else "revision date"]
+        updated = row["updated variable" if source == "news"
+                      else "revised variable"]
+        impacted = row["impacted variable"]
+        k = (pd.Period(row["impact date"], freq="Q")
+             - pd.Period(date, freq="Q")).n
+        if k == 0 and impacted == updated:
+            assert_equal(row["weight"], "1.0")
+        elif k <= 0:
+            assert_equal(row["weight"], "0")
+            n_zero += impacted == "unemp"
+        else:
+            desired = bivariate_weight(source, row["impact date"], impacted,
+                                       updated, scale=scale,
+                                       transition=transition)
+            # rtol for the rounding to 4 significant digits
+            assert_allclose(float(row["weight"]), desired, rtol=1e-3)
+            n_small += abs(desired) < 1e-10
+    assert_(n_small > 0)
+    assert_(n_zero > 0)
+
+
+@pytest.mark.parametrize("source", ["news", "revisions"])
+def test_summary_details_small_weights(source):
+    # AR(1) with phi = 0.001: the weights phi**k of the revision of 2009Q2
+    # and of the news of 2009Q3 on k periods later are shown with their
+    # values down to 1e-9. The weight 0 of the news on 2009Q2 is shown as
+    # "0" if its impact is not 0 because of rounding errors (it is left out
+    # otherwise)
+    phi = 1e-3
+    endog = dta["infl"]
+    previous = endog.loc[:"2009Q2"].copy()
+    previous.iloc[-1] = 0.0
+    res = sarimax.SARIMAX(previous).smooth([phi, 1.0])
+    news = res.news(endog, start="2009Q2", end="2010Q1",
+                    revisions_details_start=True, tolerance=0)
+    table = news.summary_details(source=source, sparsify=False,
+                                 float_format="%.4g")
+    values = table_values(table)
+    start = pd.Period("2009Q3" if source == "news" else "2009Q2", freq="Q")
+    weights = {}
+    for row in values[1:]:
+        row = dict(zip(values[0], row, strict=True))
+        k = (pd.Period(row["impact date"], freq="Q") - start).n
+        weights[k] = row["weight"]
+    if source == "news" and -1 in weights:
+        assert_equal(weights.pop(-1), "0")
+    assert_equal(sorted(weights), [0, 1, 2] if source == "news"
+                 else [0, 1, 2, 3])
+    for k, weight in weights.items():
+        if k == 0:
+            assert_equal(weight, "1.0")
+        else:
+            # rtol for the rounding to 4 significant digits
+            assert_allclose(float(weight), phi**k, rtol=1e-3)
+
+
+@pytest.mark.parametrize("include_revisions", [True, False])
+@pytest.mark.parametrize("include_updates", [True, False])
+def test_get_impacts_groupby_rows(include_revisions, include_updates):
+    # Only unemp is revised (in 2009Q2) and only realgdp is new (in 2009Q3),
+    # so each date has impacts of one group only. The rows are the dates and
+    # groups with impacts, on every pandas version (pandas 3 kept all-NaN
+    # rows for the other group, and pandas < 3 warned).
+    endog = dta[["realgdp", "unemp"]].copy()
+    endog["realgdp"] = np.log(endog["realgdp"]).diff() * 400
+    endog = endog.iloc[1:]
+    previous = endog.loc[:"2009Q2"].copy()
+    previous.loc["2009Q2", "unemp"] = 0.0
+    updated = endog.copy()
+    updated.loc["2009Q3", "unemp"] = np.nan
+    res = varmax.VARMAX(previous, trend="n").smooth(
+        np.r_[0.5, 0.1, 0.2, 0.9, 1.0, 0.1, 1.1])
+    news = res.news(updated, start="2009Q2", end="2010Q1",
+                    revisions_details_start=True)
+    q2, q3 = pd.Period("2009Q2", freq="Q"), pd.Period("2009Q3", freq="Q")
+    rows = []
+    if include_revisions:
+        rows.append((q2, "unemp"))
+    if include_updates:
+        rows.append((q3, "realgdp"))
+    kwargs = {"include_revisions": include_revisions,
+              "include_updates": include_updates}
+    impacts = news.get_impacts(**kwargs)
+    assert_equal(impacts.index.tolist(), rows)
+
+    groups = {"realgdp": "real", "unemp": "labor"}
+    grouped = news.get_impacts(groupby=groups, **kwargs)
+    assert_equal(grouped.index.names, ["update date", "updated variable"])
+    assert_equal(grouped.index.tolist(),
+                 [(date, groups[variable]) for date, variable in rows])
+    if rows:
+        # Each group has a single variable
+        assert_allclose(grouped.to_numpy(),
+                        impacts.loc[rows, grouped.columns].to_numpy(),
+                        rtol=1e-12)
+
+
+@pytest.mark.parametrize("revisions_group", ["all prior revisions",
+                                             "revisions"])
+def test_get_impacts_groupby_dict_grouped_revisions(revisions_group):
+    # The revisions of 2009Q2 are all grouped ("all prior revisions"). A dict
+    # that does not map them keeps them as a group of their own (their row
+    # was dropped); a dict that maps them puts them in that group.
+    groupby = {"realgdp": "output", "unemp": "labor"}
+    if revisions_group != "all prior revisions":
+        groupby["all prior revisions"] = revisions_group
+    original = dict(groupby)
+    news = bivariate_news(revisions_details_start=False)
+    assert_equal(news.n_revisions_grouped, 2)
+    q2, q3 = pd.Period("2009Q2", freq="Q"), pd.Period("2009Q3", freq="Q")
+    grouped = news.get_impacts(groupby=groupby)
+    assert_equal(grouped.index.tolist(),
+                 [(q2, revisions_group), (q3, "labor"), (q3, "output")])
+    # The dict is not changed
+    assert_equal(groupby, original)
+    # The grouped revisions have the impacts of all revisions
+    desired = news.revision_impacts.stack(**FUTURE_STACK)
+    assert_allclose(grouped.loc[(q2, revisions_group), desired.index],
+                    desired, rtol=1e-12)
+    # Each news group has the impacts of its variable
+    impacts = news.get_impacts()
+    for variable, group in [("realgdp", "output"), ("unemp", "labor")]:
+        assert_allclose(grouped.loc[(q3, group)],
+                        impacts.loc[(q3, variable), grouped.columns],
+                        rtol=1e-12)
+    # Nothing is dropped: the sum over the rows is the total impact (atol
+    # as in test_get_details_and_impacts)
+    desired = news.total_impacts.stack(**FUTURE_STACK)
+    assert_allclose(grouped.sum()[desired.index], desired,
+                    rtol=1e-10, atol=1e-12)

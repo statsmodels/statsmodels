@@ -37,9 +37,10 @@ class Mediation:
         Regression model for the mediator variable.  Predictor
         variables include the treatment/exposure and any other
         variables of interest.
-    exposure : str or (int, int) tuple
+    exposure : str or sequence of int
         The name or column position of the treatment/exposure
-        variable.  If positions are given, the first integer is the
+        variable.  Positions are given as a pair of integers, a tuple
+        or a list ``(i, j)``.  If positions are given, the first integer is the
         column position of the exposure variable in the outcome model
         and the second integer is the position of the exposure variable
         in the mediator model.  If a string is given, it must be the name
@@ -190,7 +191,7 @@ class Mediation:
         if exp_is_2:
             if model == "outcome":
                 return exp[0]
-            elif model == "mediator":
+            else:  # model == "mediator"
                 return exp[1]
         else:
             return maybe_name_or_idx(exp, mod)[1]

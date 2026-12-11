@@ -1,0 +1,9 @@
+- The collinearity check of :class:`~statsmodels.multivariate.cancorr.CanCorr`
+  depended on the units of the data: exactly collinear variables with large
+  values, such as amounts in currency units, passed and gave canonical
+  correlations determined by rounding errors, and variables with very small
+  values that are not collinear were rejected. ``tolerance`` is now relative
+  to the largest singular value of the standardized data, so collinear data
+  raise and other data pass at every scale, and data whose standardized
+  condition number is above ``1 / tolerance`` now raise. Data that passed
+  the check and still pass give the same results. :pr:`11633`

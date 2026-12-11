@@ -1,0 +1,7 @@
+- ``savetxt`` accepts any sequence of formats as ``fmt``, such as an
+  array of strings, which raised ``UnboundLocalError``, and checks
+  its arguments before it opens the file, so an invalid argument no
+  longer empties an existing file. A wrong number of formats raises
+  ``ValueError`` instead of ``AttributeError``, and an ``X`` with more
+  than two dimensions ``ValueError`` instead of ``TypeError``.
+  :pr:`11430`

@@ -7,6 +7,7 @@
 # must be done.
 
 import numpy as np
+from numpy.testing import assert_allclose
 import pytest
 
 from statsmodels.datasets.ccard.data import load_pandas
@@ -243,6 +244,90 @@ class TestZeroModel:
         np.testing.assert_almost_equal(exp_std, zero_std_stata_results[1], 3)
 
 
+# Unexplained and explained effects of the Stata oaxaca two-fold decomposition
+# with weight(1) and weight(0), see TestOneModel and TestZeroModel. Both
+# effects are linear in the weight w of beta* = w * beta_1 + (1 - w) * beta_2,
+# so for any other weight they are the same combination of these two rows.
+# Group 1 is OWNRENT == 1 (27 homeowners, mean 361.75), the group with the
+# larger mean, group 2 is OWNRENT == 0 (45 renters, mean 203.00).
+STATA_WEIGHT_1 = np.array([75.45370, 83.29673])
+STATA_WEIGHT_0 = np.array([-162.9978, 321.7482])
+
+
+def test_two_fold_reimers():
+    # Reimers (1983) uses the average of the coefficients of both groups.
+    model = OaxacaBlinder(pd_endog, pd_exog, "OWNRENT")
+    unexp, exp, gap = model.two_fold(two_fold_type="reimers").params
+    expected = (STATA_WEIGHT_1 + STATA_WEIGHT_0) / 2
+    assert_allclose([unexp, exp], expected, rtol=1e-6)
+    assert_allclose(unexp + exp, gap, rtol=1e-12)
+
+
+def test_two_fold_cotton_no_swap():
+    # Cotton (1988) weights the coefficients of each group by its share of the
+    # observations. Without the swap the renters come first, so the effects
+    # are those with the homeowners first with the sign reversed, and the
+    # weight of the homeowners is their share 27 / 72.
+    model = OaxacaBlinder(pd_endog, pd_exog, "OWNRENT", swap=False)
+    unexp, exp, gap = model.two_fold(two_fold_type="cotton").params
+    w_owners = 27 / 72
+    expected = -(w_owners * STATA_WEIGHT_1 + (1 - w_owners) * STATA_WEIGHT_0)
+    assert_allclose([unexp, exp], expected, rtol=1e-6)
+    assert_allclose(unexp + exp, gap, rtol=1e-12)
+
+
+def test_two_fold_self_submitted_requires_weight():
+    model = OaxacaBlinder(pd_endog, pd_exog, "OWNRENT")
+    with pytest.raises(ValueError, match="Please submit weights"):
+        model.two_fold(two_fold_type="self_submitted")
+
+
+def _ols_params(y, x):
+    return np.linalg.lstsq(x, y, rcond=None)[0]
+
+
+@pytest.mark.parametrize("decomp", ["three_fold", "pooled", "cotton", "reimers"])
+def test_variance_bootstrap_recomputed(decomp):
+    # The bootstrap standard errors recomputed from the same draws of a
+    # Generator: each replication resamples the rows with
+    # rng.integers(0, nobs, nobs) and fits each group (homeowners first, the
+    # group with the larger mean) by least squares. With n=40 and conf=0.75
+    # the standard deviation (ddof=0) is taken over the sorted replications
+    # 10 to 29, int(40 * 0.25) to int(40 * 0.75) - 1.
+    n_boot = 40
+    model = OaxacaBlinder(endog, exog, 3, rng=np.random.default_rng(7349))
+    if decomp == "three_fold":
+        res = model.three_fold(std=True, n=n_boot, conf=0.75)
+    else:
+        res = model.two_fold(std=True, two_fold_type=decomp, n=n_boot, conf=0.75)
+
+    rng = np.random.default_rng(7349)
+    nobs = len(endog)
+    reps = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, nobs, size=nobs)
+        y, x = endog[idx], exog[idx]
+        owner = x[:, 3] == 1
+        x1, x2 = np.delete(x[owner], 3, axis=1), np.delete(x[~owner], 3, axis=1)
+        b1, b2 = _ols_params(y[owner], x1), _ols_params(y[~owner], x2)
+        m1, m2 = x1.mean(0), x2.mean(0)
+        if decomp == "three_fold":
+            reps.append(
+                [(m1 - m2) @ b2, m2 @ (b1 - b2), (m1 - m2) @ (b1 - b2)]
+            )
+            continue
+        if decomp == "pooled":
+            b_star = np.delete(_ols_params(y, x), 3)
+        elif decomp == "cotton":
+            w1 = owner.sum() / nobs
+            b_star = w1 * b1 + (1 - w1) * b2
+        else:
+            b_star = (b1 + b2) / 2
+        reps.append([m1 @ (b1 - b_star) + m2 @ (b_star - b2), (m1 - m2) @ b_star])
+    reps = np.sort(np.asarray(reps), axis=0)[10:30]
+    assert_allclose(res.std, reps.std(0), rtol=1e-8)
+
+
 @pytest.mark.slow
 class TestOmegaModel:
     @classmethod
@@ -287,6 +372,28 @@ class TestPooledModel:
 
         np.testing.assert_almost_equal(unexp_std, pool_std_stata_results[0], 3)
         np.testing.assert_almost_equal(exp_std, pool_std_stata_results[1], 3)
+
+
+@pytest.mark.parametrize("swap", [True, False])
+def test_cotton_weights_follow_swapped_groups(swap):
+    # The Cotton (1988) weights are the sample shares of the groups, which
+    # are 27 owners and 45 renters in this data. By default the groups are
+    # swapped so that the owners, with the higher mean, come first. Reference
+    # values from R 4.5.2, with the group regressions fit by lm:
+    # f1 <- lm(AVGEXP ~ AGE + INCOME + INCOMESQ, data=subset(d, OWNRENT == 1))
+    # f0 <- lm(AVGEXP ~ AGE + INCOME + INCOMESQ, data=subset(d, OWNRENT == 0))
+    # bstar <- (27 * coef(f1) + 45 * coef(f0)) / 72
+    # x1 <- colMeans(model.matrix(f1)); x0 <- colMeans(model.matrix(f0))
+    # explained <- sum((x1 - x0) * bstar)
+    # unexplained <- sum(x1 * (coef(f1) - bstar)) + sum(x0 * (bstar - coef(f0)))
+    # The decomposition of renters minus owners, without the swap, has the
+    # opposite signs.
+    sign = 1 if swap else -1
+    res = OaxacaBlinder(endog, exog, 3, swap=swap).two_fold(two_fold_type="cotton")
+    unexp, exp, gap = res.params
+    np.testing.assert_allclose(unexp, sign * -73.5784839291, rtol=1e-9)
+    np.testing.assert_allclose(exp, sign * 232.328928374, rtol=1e-9)
+    np.testing.assert_allclose(gap, sign * 158.750444444, rtol=1e-9)
 
 
 @pytest.mark.slow

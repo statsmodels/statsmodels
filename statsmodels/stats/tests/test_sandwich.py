@@ -15,7 +15,7 @@ from numpy.testing import assert_allclose, assert_almost_equal
 import pandas as pd
 import pytest
 
-from statsmodels.regression.linear_model import OLS
+from statsmodels.regression.linear_model import GLS, GLSAR, OLS, WLS
 import statsmodels.stats.sandwich_covariance as sw
 from statsmodels.tools.tools import add_constant
 
@@ -55,6 +55,29 @@ def test_cov_cluster_2groups():
     assert_almost_equal(bse_0, bse_pet0, decimal=4)
     assert_almost_equal(bse_1, bse_pet1, decimal=4)
     assert_almost_equal(bse_01, bse_pet01, decimal=4)
+
+
+def test_cov_cluster_2groups_two_column_group():
+    # Without group2, group holds both cluster dimensions as its two columns
+    cur_dir = Path(__file__).parent.resolve()
+    pet = pd.read_csv(cur_dir / "test_data.txt", delimiter=r"\s+", header=None)
+    pet = pet.values
+    res = OLS(pet[:, -1], add_constant(pet[:, 2])).fit()
+    groups = pet[:, :2].astype(int)
+
+    cov01, covg, covt = sw.cov_cluster_2groups(res, groups)
+    # Reference numbers from Petersen, see test_cov_cluster_2groups
+    assert_almost_equal(sw.se_cov(covg), [0.0670, 0.0506], decimal=4)
+    assert_almost_equal(sw.se_cov(covt), [0.0234, 0.0334], decimal=4)
+    assert_almost_equal(sw.se_cov(cov01), [0.0651, 0.0536], decimal=4)
+    # same as passing the two dimensions separately
+    expected = sw.cov_cluster_2groups(res, groups[:, 0], group2=groups[:, 1])
+    for actual, desired in zip((cov01, covg, covt), expected, strict=True):
+        assert_allclose(actual, desired, rtol=1e-12)
+
+    for bad in (groups[:, 0], np.column_stack([groups, groups[:, :1]])):
+        with pytest.raises(ValueError, match="two columns"):
+            sw.cov_cluster_2groups(res, bad)
 
 
 def test_hac_simple():
@@ -100,6 +123,140 @@ def test_hac_simple():
     assert_allclose(cov3, cov4)
 
 
+def _kernel_matrix(weights, nobs):
+    # W[t, s] = weights[|t - s|], zero beyond the last lag. With it the HAC
+    # inner matrix is the quadratic form x' W x.
+    lags = np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+    padded = np.zeros(nobs)
+    padded[: len(weights)] = weights
+    return padded[lags]
+
+
+def test_hac_weights():
+    # closed forms: Bartlett 1 - j / (nlags + 1), uniform 1 for all lags
+    assert_allclose(sw.weights_bartlett(3), [1.0, 0.75, 0.5, 0.25], rtol=1e-15)
+    assert_allclose(sw.weights_uniform(3), [1.0, 1.0, 1.0, 1.0], rtol=1e-15)
+    assert_allclose(sw.weights_uniform(0), [1.0], rtol=1e-15)
+
+
+def test_S_hac_white_simple_one_dimensional():
+    # a 1-d x is treated as a single column
+    rng = np.random.default_rng(3591)
+    x = rng.standard_normal(30)
+    weights = sw.weights_bartlett(3)
+    expected = x @ _kernel_matrix(weights, 30) @ x
+    assert_allclose(sw.S_hac_simple(x, nlags=3), [[expected]], rtol=1e-12)
+    assert_allclose(sw.S_white_simple(x), [[x @ x]], rtol=1e-12)
+
+
+@pytest.mark.parametrize("nlags", [0, 1, 4])
+def test_cov_hac_uniform_weights(nlags):
+    # HAC with the truncated uniform kernel against the quadratic form
+    rng = np.random.default_rng(3592)
+    nobs = 40
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    endog = exog.sum(1) + rng.standard_normal(nobs)
+    res = OLS(endog, exog).fit()
+    xu = exog * res.resid[:, None]
+    bread = np.linalg.inv(exog.T @ exog)
+    weights = np.ones(nlags + 1)
+    expected = bread @ xu.T @ _kernel_matrix(weights, nobs) @ xu @ bread
+
+    cov = sw.cov_hac(
+        res, nlags=nlags, weights_func=sw.weights_uniform, use_correction=False
+    )
+    assert_allclose(cov, expected, rtol=1e-10)
+    cov = sw.cov_hac(res, nlags=nlags, weights_func=sw.weights_uniform)
+    assert_allclose(cov, expected * nobs / (nobs - 3), rtol=1e-10)
+
+
+def test_cov_white_simple_ols():
+    # RegressionResults computes HC0 and HC1 independently; without the
+    # correction cov_white_simple is HC0, with the nobs / (nobs - k) default
+    # correction it is HC1
+    rng = np.random.default_rng(1980)
+    nobs = 50
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    endog = exog.sum(1) + (1 + np.abs(exog[:, 1])) * rng.standard_normal(nobs)
+    res = OLS(endog, exog).fit()
+
+    assert_allclose(sw.cov_white_simple(res, use_correction=False), res.cov_HC0,
+                    rtol=1e-10)
+    assert_allclose(sw.cov_white_simple(res), res.cov_HC1, rtol=1e-10)
+    # results instance without the wrapper
+    assert_allclose(sw.cov_white_simple(res._results), res.cov_HC1, rtol=1e-10)
+    # tuple of scores (jacobian) and inverse hessian, also as nested lists
+    jac = exog * res.resid[:, None]
+    hessian_inv = np.linalg.inv(exog.T @ exog)
+    cov = sw.cov_white_simple((jac, hessian_inv), use_correction=False)
+    assert_allclose(cov, res.cov_HC0, rtol=1e-10)
+    cov = sw.cov_white_simple((jac.tolist(), hessian_inv.tolist()))
+    assert_allclose(cov, res.cov_HC1, rtol=1e-10)
+
+    with pytest.raises(ValueError, match="need either tuple"):
+        sw.cov_white_simple(jac)
+
+
+@pytest.mark.parametrize("model", ["poisson", "glm"])
+def test_cov_white_simple_score_obs(model):
+    # Models with score_obs and hessian, against the sandwich computed by
+    # hand from the Poisson score (y - mu) x and hessian -X' diag(mu) X
+    from statsmodels.discrete.discrete_model import Poisson
+    from statsmodels.genmod import families
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    rng = np.random.default_rng(1981)
+    nobs = 80
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    endog = rng.poisson(np.exp(exog @ [0.5, 0.3, -0.2]))
+    if model == "poisson":
+        res = Poisson(endog, exog).fit(disp=0)
+    else:
+        res = GLM(endog, exog, family=families.Poisson()).fit()
+
+    # at the estimated params, so the reference does not depend on where the
+    # optimizer stopped
+    mu = np.exp(exog @ np.asarray(res.params))
+    score = (endog - mu)[:, None] * exog
+    bread = np.linalg.inv(exog.T @ (mu[:, None] * exog))
+    expected = bread @ score.T @ score @ bread
+    assert_allclose(sw.cov_white_simple(res, use_correction=False), expected,
+                    rtol=1e-10)
+    assert_allclose(sw.cov_white_simple(res), expected * nobs / (nobs - 3),
+                    rtol=1e-10)
+
+
+def test_sandwich_freq_weights_expanded():
+    # GLM with frequency weights: the sandwich is the same as for the data
+    # with each row repeated freq_weights times. The heteroscedasticity
+    # robust sandwich removes the weights that score_obs includes once,
+    # the cluster sandwich sums the weighted scores within each cluster.
+    from statsmodels.genmod import families
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    rng = np.random.default_rng(1982)
+    nobs = 60
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    endog = rng.poisson(np.exp(exog @ [0.5, 0.3, -0.2]))
+    freq = rng.integers(1, 4, size=nobs)
+    group = np.repeat(np.arange(12), 5)
+    res = GLM(endog, exog, family=families.Poisson(), freq_weights=freq).fit()
+
+    # expanded data evaluated at the same params, passed as (scores, bread)
+    idx = np.repeat(np.arange(nobs), freq.astype(np.intp))
+    mod_ex = GLM(endog[idx], exog[idx], family=families.Poisson())
+    score_ex = mod_ex.score_obs(res.params)
+    bread_ex = np.linalg.inv(mod_ex.hessian(res.params))
+
+    expected = sw.cov_white_simple((score_ex, bread_ex), use_correction=False)
+    assert_allclose(sw.cov_white_simple(res, use_correction=False), expected,
+                    rtol=1e-10)
+    expected = sw.cov_cluster((score_ex, bread_ex), group[idx],
+                              use_correction=False)
+    assert_allclose(sw.cov_cluster(res, group, use_correction=False), expected,
+                    rtol=1e-10)
+
+
 def test_cov_hc0_to_hc3_match_results_attributes():
     # cov_hc0..cov_hc3 are exported from statsmodels.stats.api but were only
     # ever exercised in examples/ex_sandwich.py, which pytest does not
@@ -125,6 +282,120 @@ def test_cov_hc0_to_hc3_match_results_attributes():
     assert_allclose(sw.cov_hc1(res), res.cov_HC1)
     assert_allclose(sw.cov_hc2(res), res.cov_HC2)
     assert_allclose(sw.cov_hc3(res), res.cov_HC3)
+
+
+def _heteroscedastic_data():
+    rng = np.random.default_rng(20261205)
+    nobs = 60
+    exog = add_constant(rng.standard_normal((nobs, 3)))
+    noise = rng.standard_normal(nobs) * (1 + np.abs(exog[:, 1]))
+    endog = exog @ [1.0, 0.5, -0.3, 0.2] + noise
+    weights = rng.uniform(0.5, 3.0, nobs)
+    return endog, exog, weights
+
+
+@pytest.mark.parametrize(
+    ("cov_func", "se_r"),
+    [
+        (
+            sw.cov_hc2,
+            [0.26531244963934053, 0.36175321352560252,
+             0.24825161094854442, 0.22163872111063507],
+        ),
+        (
+            sw.cov_hc3,
+            [0.28367512459389421, 0.39058691126070222,
+             0.26855308788105386, 0.23462887543094826],
+        ),
+    ],
+)
+def test_cov_hc2_hc3_wls_match_r(cov_func, se_r):
+    # R 4.6.2, sandwich 3.1.3, with the data of _heteroscedastic_data written
+    # to a csv file with 17 digits:
+    #   m <- lm(y ~ x1 + x2 + x3, data = d, weights = w)
+    #   sqrt(diag(vcovHC(m, type = "HC2")))  # and type = "HC3"
+    # cov_hc2 and cov_hc3 used the unweighted residuals for WLS results
+    endog, exog, weights = _heteroscedastic_data()
+    res = WLS(endog, exog, weights=weights).fit()
+    assert_allclose(sw.se_cov(cov_func(res)), se_r, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("cov_func", "se_r"),
+    [
+        (
+            sw.cov_hc0,
+            [0.24887829530519212, 0.33594182725464955,
+             0.23007947782924912, 0.20965528747222939],
+        ),
+        (
+            sw.cov_hc1,
+            [0.25761351008692351, 0.34773282739645839,
+             0.23815488534215637, 0.21701383982790906],
+        ),
+    ],
+)
+def test_cov_hc0_hc1_wls_match_r(cov_func, se_r):
+    # R 4.5.2, with the data of _heteroscedastic_data written to a csv file
+    # with 17 digits, and the sandwich of sandwich::vcovHC written out:
+    #   m <- lm(y ~ x1 + x2 + x3, data = d, weights = w)
+    #   X <- model.matrix(m); n <- nrow(X); k <- ncol(X)
+    #   bread <- solve(crossprod(X, d$w * X))
+    #   V0 <- bread %*% crossprod(X * (d$w * resid(m))) %*% bread
+    #   sqrt(diag(V0)); sqrt(diag(V0 * n / (n - k)))
+    # cov_hc0 and cov_hc1 used the unweighted residuals for WLS results
+    endog, exog, weights = _heteroscedastic_data()
+    res = WLS(endog, exog, weights=weights).fit()
+    assert_allclose(sw.se_cov(cov_func(res)), se_r, rtol=1e-12)
+
+
+@pytest.mark.parametrize("cov_name", ["cov_hc0", "cov_hc1"])
+def test_cov_hc0_hc1_gls_glsar_match_results(cov_name):
+    endog, exog, _ = _heteroscedastic_data()
+    nobs = len(endog)
+    sigma = 0.5 ** np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+    res_name = cov_name.replace("cov_hc", "cov_HC")
+    res = GLS(endog, exog, sigma=sigma).fit()
+    assert_allclose(
+        getattr(sw, cov_name)(res), getattr(res, res_name), rtol=1e-12
+    )
+    # whitening drops the first observation, so the whitened design has one
+    # row fewer than the unweighted residuals, and the function raised
+    res = GLSAR(endog, exog, rho=1).iterative_fit(2)
+    assert_allclose(
+        getattr(sw, cov_name)(res), getattr(res, res_name), rtol=1e-12
+    )
+
+
+@pytest.mark.parametrize("cov_name", ["cov_hc2", "cov_hc3"])
+def test_cov_hc2_hc3_gls_match_whitened_ols(cov_name):
+    # GLS with a full sigma is OLS on the whitened data, and the HC
+    # covariance of that OLS fit is the one of the GLS results
+    endog, exog, _ = _heteroscedastic_data()
+    nobs = len(endog)
+    sigma = 0.5 ** np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+    res = GLS(endog, exog, sigma=sigma).fit()
+    res_ols = OLS(res.model.whiten(endog), res.model.whiten(exog)).fit()
+    expected = getattr(res_ols, cov_name.replace("cov_hc", "cov_HC"))
+    assert_allclose(getattr(sw, cov_name)(res), expected, rtol=1e-12)
+    assert_allclose(
+        getattr(sw, cov_name)(res),
+        getattr(res, cov_name.replace("cov_hc", "cov_HC")),
+        rtol=1e-12,
+    )
+
+
+@pytest.mark.parametrize("cov_name", ["cov_hc2", "cov_hc3"])
+def test_cov_hc2_hc3_glsar_match_results(cov_name):
+    # whitening drops the first observation, so the whitened design has one
+    # row fewer than the unweighted residuals, and the function raised
+    endog, exog, _ = _heteroscedastic_data()
+    res = GLSAR(endog, exog, rho=1).iterative_fit(2)
+    assert_allclose(
+        getattr(sw, cov_name)(res),
+        getattr(res, cov_name.replace("cov_hc", "cov_HC")),
+        rtol=1e-12,
+    )
 
 
 def test_cov_hac_negative_nlags():

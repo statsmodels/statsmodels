@@ -490,7 +490,9 @@ class TestMICE:
         rs = np.random.RandomState(48476783)
         df = gendat()
         imp = mice.MICEData(df, perturbation_method="boot", rng=rs)
-        imp.set_imputer("x1", "x2 + y", fit_kwds={"alpha": 1, "L1_wt": 0})
+        imp.set_imputer(
+            "x1", "x2 + y", fit_kwds={"alpha": 1, "L1_wt": 0}, regularized=True
+        )
         imp.update_all()
 
     def test_MICE2(self):

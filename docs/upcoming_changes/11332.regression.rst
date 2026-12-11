@@ -1,0 +1,2 @@
+- ``OLS`` ``rsquared`` is nan when the dependent variable is constant,
+  instead of a large negative or non-finite value. :issue:`10647`, :pr:`11332`

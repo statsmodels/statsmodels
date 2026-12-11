@@ -21,6 +21,7 @@ import scipy.stats
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     EstimationWarning,
+    HessianInversionWarning,
     ValueWarning,
 )
 from statsmodels.tools.testing import warns_or_none
@@ -2548,7 +2549,12 @@ def test_seasonal_forecast_uses_final_season(trend, seasonal):
     }
     for i, value in enumerate(initial_seasonal):
         ets_params[f"initial_seasonal.{i}"] = value
-    ets_res = ets.smooth([ets_params[name] for name in ets.param_names])
+    # the parameters are not estimates of ETSModel: its covariance matrix is
+    # not positive semidefinite there
+    with pytest.warns(
+        HessianInversionWarning, match="Covariance matrix is not positive"
+    ):
+        ets_res = ets.smooth([ets_params[name] for name in ets.param_names])
     assert_allclose(res.fittedvalues, ets_res.fittedvalues, rtol=1e-10)
     assert_allclose(fcast, ets_res.forecast(h), rtol=1e-10)
 

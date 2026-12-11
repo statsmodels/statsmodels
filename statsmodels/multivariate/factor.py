@@ -15,7 +15,7 @@ from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
     SpecificationWarning,
 )
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 from .factor_rotation import promax, rotate_factors
 
@@ -127,7 +127,13 @@ class Factor(Model):
         Whether or not to apply squared multiple correlations (method='pa')
     endog_names : array_like of str, optional
         Names of endogenous variables.  If specified, it will be used
-        instead of the column names in endog
+        instead of the column names in endog.  If None, the column names
+        of endog are used, or, if endog is None, the column names of corr
+        if it is a DataFrame.
+
+        .. versionchanged:: 0.16.0
+
+           The column names of a DataFrame corr are used.
     nobs : int, optional
         The number of observations, not used if endog is present. Needs to
         be provided for inference if endog is None.
@@ -178,13 +184,13 @@ class Factor(Model):
             k_endog = endog.shape[1]
             nobs = endog.shape[0]
             corr = self.corr = np.corrcoef(endog, rowvar=0)
-        elif corr is not None:
+        else:  # corr is not None, checked in _check_args_1
+            if endog_names is None:
+                # The column names of a DataFrame correlation matrix
+                endog_names = getattr(corr, "columns", None)
             corr = self.corr = np.asarray(corr)
             k_endog = self.corr.shape[0]
             self.endog = None
-        else:
-            msg = "Either endog or corr must be provided."
-            raise ValueError(msg)
 
         _check_args_2(endog, n_factor, corr, nobs, k_endog)
 
@@ -206,11 +212,6 @@ class Factor(Model):
         self.uniqueness = None
         self.mle_retvals = None
 
-        if endog_names is None:
-            if hasattr(corr, "index"):
-                endog_names = corr.index
-            if hasattr(corr, "columns"):
-                endog_names = corr.columns
         self.endog_names = endog_names
 
     @property
@@ -256,22 +257,27 @@ class Factor(Model):
         Parameters
         ----------
         maxiter : int, optional
-            Maximum number of iterations for iterative estimation algorithms
+            Maximum number of iterations of the principal axis method, only
+            used for method 'pa'.
         tol : float, optional
-            Stopping criteria (error tolerance) for iterative estimation
-            algorithms
-        start : tuple of (array_like, array_like), optional
-            Starting values for the loadings and uniquenesses, currently
-            only used for ML estimation. If None, starting values are
-            obtained using the EM algorithm.
+            Stopping criterion of the principal axis method, only used for
+            method 'pa'.  The iterations stop when the norm of the change
+            in the communalities is less than `tol`.  Must be in (0, 0.01].
+        start : tuple of (ndarray, ndarray), optional
+            Starting values for the loadings (k_endog x n_factor) and the
+            uniquenesses (k_endog), only used for ML estimation. If None,
+            starting values are obtained using the EM algorithm.
         opt_method : str, optional
-            Optimization method for ML estimation
+            Optimization method for ML estimation, passed to
+            ``scipy.optimize.minimize``.
         opt : dict, optional
-            Keyword arguments passed to optimizer, only used for ML estimation
+            Options of the optimizer (the `options` argument of
+            ``scipy.optimize.minimize``), only used for ML estimation.  The
+            default is ``{"gtol": 1e-7}``.
         em_iter : int, optional
             The number of EM iterations before starting gradient optimization,
             only used for ML estimation.
-        rng : int, array_like of int, numpy.random.Generator, numpy.random.RandomState, optional
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             If `rng` is None, a new ``Generator`` is created using fresh
             entropy from the operating system. If `rng` is an int or array
             of ints, a new ``Generator`` is created, seeded with `rng`. If
@@ -393,12 +399,22 @@ class Factor(Model):
             The model parameters, either a packed representation of
             the model parameters or a 2-tuple containing a `k_endog x
             n_factor` matrix of factor loadings and a `k_endog` vector
-            of uniquenesses.
+            of uniquenesses.  The packed representation holds the square
+            roots of the uniquenesses followed by the loadings, one factor
+            at a time.
 
         Returns
         -------
         float
             The value of the log-likelihood evaluated at par.
+
+        Notes
+        -----
+        The value is the normal log-likelihood of the correlation matrix
+        ``C`` without its constant term and divided by
+        ``nobs * k_endog``, ``-(log|S| + tr(S^{-1} C)) / (2 * k_endog)``,
+        where ``S = L L' + diag(U)`` with loadings ``L`` and uniquenesses
+        ``U``.
         """
 
         if type(par) is np.ndarray:
@@ -437,12 +453,16 @@ class Factor(Model):
             The model parameters, either a packed representation of
             the model parameters or a 2-tuple containing a `k_endog x
             n_factor` matrix of factor loadings and a `k_endog` vector
-            of uniquenesses.
+            of uniquenesses.  The packed representation holds the square
+            roots of the uniquenesses followed by the loadings, one factor
+            at a time.
 
         Returns
         -------
         ndarray
-            The score function evaluated at par.
+            The score function evaluated at par, with shape
+            ``(k_endog * (n_factor + 1),)``.  It is the derivative with
+            respect to the packed parameters, also when `par` is a tuple.
         """
 
         if type(par) is np.ndarray:
@@ -658,19 +678,33 @@ class FactorResults:
 
     Attributes
     ----------
+    model : Factor
+        The model that was fit.
+    endog_names : ndarray or list of str
+        The names of the variables.
     uniqueness : ndarray
         The uniqueness (variance of uncorrelated errors unique to
         each variable)
     communality : ndarray
         1 - uniqueness
     loadings : ndarray
-        Each column is the loading vector for one factor
+        Each column is the loading vector for one factor.  These are the
+        rotated loadings after `rotate` has been called.
     loadings_no_rot : ndarray
-        Unrotated loadings, not available under maximum likelihood
-        analysis.
+        Unrotated loadings.  Under maximum likelihood estimation these
+        are rotated to satisfy condition IC3 of Bai and Li (2012), see
+        Notes.
+    rotation_method : str or None
+        The rotation applied by `rotate`, None if no rotation was applied.
+    rotation_matrix : ndarray
+        The rotation matrix returned by the rotation method, the identity
+        matrix if no rotation was applied.
     eigenvals : ndarray
-        The eigenvalues for a factor analysis obtained using
-        principal components; not available under ML estimation.
+        The eigenvalues of the reduced correlation matrix at the final
+        iteration of the principal axis method; not available under ML
+        estimation.
+    mle_retvals : scipy.optimize.OptimizeResult
+        The result of the optimizer; only available under ML estimation.
     n_comp : int
         Number of components (factors)
     nobs : int or None
@@ -743,11 +777,16 @@ class FactorResults:
         Stata. Some rotation methods such as promax do not produce the same
         results as the R or Stata default functions.
 
+        .. versionchanged:: 0.16.0
+
+           A call that raises, for example for an unknown method, leaves
+           rotation_method unchanged.  Before, it was set to the requested
+           method, so that summary labeled the loadings as rotated by it.
+
         See Also
         --------
         factor_rotation : subpackage that implements rotation methods
         """
-        self.rotation_method = method
         if method not in [
             "varimax",
             "quartimax",
@@ -773,12 +812,13 @@ class FactorResults:
             self.loadings, T = rotate_factors(self.loadings_no_rot, method)
         elif method == "oblimin":
             self.loadings, T = rotate_factors(self.loadings_no_rot, "quartimin")
-        elif method == "promax":
+        else:  # method == "promax"
             self.loadings, T = promax(self.loadings_no_rot)
-        else:
-            raise ValueError("rotation method not recognized")
 
         self.rotation_matrix = T
+        # set only after a successful rotation, so that a failed call leaves
+        # the labels of the results as they were
+        self.rotation_method = method
 
     def _corr_factors(self):
         """
@@ -922,7 +962,16 @@ class FactorResults:
         return factors
 
     def summary(self):
-        """Summary"""
+        """
+        Summarize the factor analysis
+
+        Returns
+        -------
+        Summary
+            The eigenvalues (principal axis method only), the
+            communalities, the unrotated loadings and, if a rotation was
+            applied, the rotated loadings.
+        """
         summ = summary2.Summary()
         summ.add_title("Factor analysis results")
         loadings_no_rot = pd.DataFrame(
@@ -1092,14 +1141,14 @@ class FactorResults:
             else:
                 return sty
 
-        if style == "strings":
-            ld = loadings_df
-            if decimals is not None:
-                ld = ld.round(decimals)
-            ld = ld.astype(str)
-            if threshold > 0:
-                ld[loadings_df.abs() < threshold] = ""
-            return ld
+        # style == "strings"
+        ld = loadings_df
+        if decimals is not None:
+            ld = ld.round(decimals)
+        ld = ld.astype(str)
+        if threshold > 0:
+            ld[loadings_df.abs() < threshold] = ""
+        return ld
 
     def plot_scree(self, ncomp=None):
         """
@@ -1108,18 +1157,50 @@ class FactorResults:
         Parameters
         ----------
         ncomp : int, optional
-            Number of loadings to include in the plot.  If None, will
-            include the same as the number of maximum possible loadings
+            Number of eigenvalues to include in the plot, between 1 and the
+            number of variables.  If None, all eigenvalues are included.
 
         Returns
         -------
         Figure
             Handle to the figure.
+
+        Raises
+        ------
+        ValueError
+            If ncomp is not between 1 and the number of variables.
+
+        Notes
+        -----
+        After a principal axis fit (method='pa'), the eigenvalues are those of
+        the reduced correlation matrix, which has the communalities on its
+        diagonal.  Maximum likelihood estimation (method='ml') does not
+        compute eigenvalues, and the plot shows the eigenvalues of the
+        correlation matrix.  The proportion of the variance explained is the
+        eigenvalue divided by the number of variables, the total variance of
+        the standardized variables.
+
+        .. versionchanged:: 0.16.0
+
+           The proportions were divided by the number of factors instead of
+           the number of variables.  After maximum likelihood estimation the
+           eigenvalues of the correlation matrix are plotted instead of
+           raising an AttributeError, and ncomp is checked.
         """
+        from statsmodels.tools.validation import int_like
+
+        if self.fa_method.lower() == "pa":
+            eigenvals = self.eigenvals
+        else:  # ML, which has no eigenvalues: those of the correlation matrix
+            eigenvals = np.linalg.eigvalsh(self.model.corr)[::-1]
+        ncomp = int_like(ncomp, "ncomp", optional=True)
+        n_eigenvals = len(eigenvals)
+        if ncomp is not None and not 1 <= ncomp <= n_eigenvals:
+            raise ValueError(f"ncomp must be between 1 and {n_eigenvals}, got {ncomp}")
         _import_mpl()
         from .plots import plot_scree
 
-        return plot_scree(self.eigenvals, self.n_comp, ncomp)
+        return plot_scree(eigenvals, self.model.k_endog, ncomp)
 
     def plot_loadings(self, loading_pairs=None, plot_prerotated=False):
         """
@@ -1139,6 +1220,20 @@ class FactorResults:
         -------
         list of Figure
             Handles to the figures.
+
+        Notes
+        -----
+        The axis labels show the percent of the total variance of the
+        standardized variables that each unrotated factor explains, the sum
+        of its squared unrotated loadings divided by the number of
+        variables.  For the principal axis method these sums are the largest
+        eigenvalues of the reduced correlation matrix.
+
+        .. versionchanged:: 0.16.0
+
+           The percentages were divided by the number of factors instead of
+           the number of variables, and the method raised an
+           ``AttributeError`` for maximum likelihood estimates.
         """
         _import_mpl()
         from .plots import plot_loadings
@@ -1150,7 +1245,8 @@ class FactorResults:
             title = "Prerotated Factor Pattern"
         else:
             title = f"{self.rotation_method} Rotated Factor Pattern"
-        var_explained = self.eigenvals / self.n_comp * 100
+        k_endog = self.model.k_endog
+        var_explained = (self.loadings_no_rot**2).sum(0) / k_endog * 100
 
         return plot_loadings(
             loadings,
@@ -1170,34 +1266,22 @@ class FactorResults:
         c.flat[:: c.shape[0] + 1] += self.uniqueness
         return c
 
-    def uniq_stderr(self, kurt=0):
+    def _ml_stderr(self, kurt):
         """
-        The standard errors of the uniquenesses
+        Asymptotic standard errors of the unrotated ML estimates
 
         Parameters
         ----------
-        kurt : float, optional
-            Excess kurtosis
+        kurt : ndarray
+            The excess kurtosis of the unique errors, one value per variable.
 
         Returns
         -------
-        ndarray
-            The standard errors of the uniquenesses
-
-        Notes
-        -----
-        If excess kurtosis is known, provide as `kurt`.  Standard
-        errors are only available if the model was fit using maximum
-        likelihood.  If `endog` is not provided, `nobs` must be
-        provided to obtain standard errors.
-
-        These are asymptotic standard errors.  See Bai and Li (2012)
-        for conditions under which the standard errors are valid.
-
-        The standard errors are only applicable to the original,
-        unrotated maximum likelihood solution.
+        load_se : ndarray
+            The standard errors of the loadings, k_endog x n_factor.
+        uniq_se : ndarray
+            The standard errors of the uniquenesses.
         """
-
         if self.fa_method.lower() != "ml":
             msg = "Standard errors only available under ML estimation"
             raise ValueError(msg)
@@ -1206,8 +1290,126 @@ class FactorResults:
             msg = "nobs is required to obtain standard errors."
             raise ValueError(msg)
 
-        v = self.uniqueness**2 * (2 + kurt)
-        return np.sqrt(v / self.nobs)
+        load = self.loadings_no_rot
+        uniq = self.uniqueness
+        p, k = load.shape
+        nl = p * k
+        npar = nl + p
+
+        # Information matrix of one observation of the covariance structure
+        # S = L L' + diag(U), I_ab = tr(S^-1 dS/da S^-1 dS/db) / 2, with the
+        # parameters ordered as the loadings one factor at a time, then the
+        # uniquenesses
+        sigma = load @ load.T
+        sigma.flat[:: p + 1] += uniq
+        w = np.linalg.inv(sigma)
+        g = w @ load
+        m = load.T @ g
+        info = np.empty((npar, npar))
+        info_ll = np.einsum("il,mj->jilm", g, g) + np.einsum("im,jl->jilm", w, m)
+        info[:nl, :nl] = info_ll.reshape(nl, nl)
+        info[:nl, nl:] = (w[None, :, :] * g.T[:, None, :]).reshape(nl, p)
+        info[nl:, :nl] = info[:nl, nl:].T
+        info[nl:, nl:] = w**2 / 2
+
+        # The loadings are identified by the condition that L' diag(U)^-1 L is
+        # diagonal (IC3 of Bai and Li), imposed with the bordered information
+        # matrix
+        rows, cols = np.triu_indices(k, 1)
+        ncon = rows.shape[0]
+        bordered = np.zeros((npar + ncon, npar + ncon))
+        bordered[:npar, :npar] = info
+        for c, (f1, f2) in enumerate(zip(rows, cols, strict=True)):
+            con = np.zeros(npar)
+            con[f1 * p : (f1 + 1) * p] = load[:, f2] / uniq
+            con[f2 * p : (f2 + 1) * p] = load[:, f1] / uniq
+            con[nl:] = -load[:, f1] * load[:, f2] / uniq**2
+            bordered[npar + c, :npar] = con
+            bordered[:npar, npar + c] = con
+        cov = np.linalg.inv(bordered)[:npar, :npar]
+
+        # The fourth cumulants of the unique errors add kurt * U**2 to the
+        # variances of the diagonal of the sample covariance matrix.  The
+        # derivatives of the score with respect to these elements are the
+        # columns of the information matrix of the uniquenesses.
+        score_u = cov @ info[:, nl:]
+        cov = cov + (score_u * (kurt * uniq**2)) @ score_u.T
+
+        # The model is fit to the correlation matrix, so the estimates are
+        # those of the covariance structure divided by the standard
+        # deviations s, L / s and U / s**2, with s = 1 at the estimates
+        jac = np.zeros((npar, npar))
+        for i in range(p):
+            idx = np.arange(i, nl, p)
+            jac[np.ix_(idx, idx)] = np.eye(k) - np.outer(load[i], load[i])
+            jac[idx, nl + i] = -load[i] / 2
+            jac[nl + i, idx] = -2 * uniq[i] * load[i]
+            jac[nl + i, nl + i] = 1 - uniq[i]
+        cov = jac @ cov @ jac.T / self.nobs
+
+        se = np.sqrt(np.diag(cov))
+        return se[:nl].reshape(k, p).T, se[nl:]
+
+    def uniq_stderr(self, kurt=0):
+        """
+        The standard errors of the uniquenesses
+
+        Parameters
+        ----------
+        kurt : float or array_like, optional
+            The excess kurtosis of the unique errors, either one value for
+            all variables or one value per variable.  The default, 0, is the
+            excess kurtosis of the normal distribution.
+
+        Returns
+        -------
+        ndarray
+            The standard errors of the uniquenesses
+
+        Notes
+        -----
+        Standard errors are only available if the model was fit using
+        maximum likelihood.  If `endog` is not provided, `nobs` must be
+        provided to obtain standard errors.
+
+        These are asymptotic standard errors of the maximum likelihood
+        estimates, which are estimated from the correlation matrix.  They
+        are computed from the information matrix of the factor model of the
+        covariance matrix, with the loadings identified by the condition
+        that ``L' diag(U)^{-1} L`` is diagonal, and transformed to the
+        scale of the correlation matrix with the delta method.  The factors
+        are assumed to be normal, and the unique errors to be independent
+        with excess kurtosis `kurt`.
+
+        The standard errors are only applicable to the original,
+        unrotated maximum likelihood solution.
+
+        .. versionchanged:: 0.16.0
+
+           The standard errors account for the estimation from the
+           correlation matrix and for the sampling variation of the
+           factors.  Before, they were ``U * sqrt((2 + kurt) / nobs)``,
+           the standard errors of the uniquenesses of a covariance matrix
+           with fixed factors and many variables, which differ from the
+           standard errors of the estimates by a factor of up to 2 or more.
+
+        References
+        ----------
+        .. [*] Lawley, D. N. and Maxwell, A. E. (1971). Factor Analysis as a
+           Statistical Method, 2nd ed. London: Butterworths.
+        .. [*] Jennrich, R. I. (1974). Simplified formulae for standard errors
+           in maximum-likelihood factor analysis. British Journal of
+           Mathematical and Statistical Psychology, 27, 122-131.
+        .. [*] Silvey, S. D. (1959). The Lagrangian multiplier test. Annals of
+           Mathematical Statistics, 30, 389-407.
+        """
+        kurt = array_like(kurt, "kurt", maxdim=1)
+        k_endog = self.uniqueness.shape[0]
+        if kurt.shape[0] not in (1, k_endog):
+            raise ValueError(
+                f"kurt must be a scalar or have one value per variable ({k_endog})"
+            )
+        return self._ml_stderr(np.broadcast_to(kurt, (k_endog,)))[1]
 
     @cache_readonly
     def load_stderr(self):
@@ -1218,20 +1420,30 @@ class FactorResults:
         maximum likelihood.  If `endog` is not provided, `nobs` must be
         provided to obtain standard errors.
 
-        These are asymptotic standard errors.  See Bai and Li (2012)
-        for conditions under which the standard errors are valid.
+        These are asymptotic standard errors of the maximum likelihood
+        estimates, which are estimated from the correlation matrix.  They
+        are computed from the information matrix of the factor model of the
+        covariance matrix, with the loadings identified by the condition
+        that ``L' diag(U)^{-1} L`` is diagonal, and transformed to the
+        scale of the correlation matrix with the delta method.  The factors
+        and the unique errors are assumed to be normal.
 
         The standard errors are only applicable to the original,
         unrotated maximum likelihood solution.
+
+        .. versionchanged:: 0.16.0
+
+           The standard errors account for the estimation from the
+           correlation matrix, for the sampling variation of the factors
+           and for the identification of the loadings.  Before, they were
+           ``sqrt(U / nobs)`` for every factor, the standard errors of the
+           loadings of a covariance matrix with fixed factors and many
+           variables, which differ from the standard errors of the
+           estimates by a factor of up to 2 or more.
+
+        See Also
+        --------
+        FactorResults.uniq_stderr
+            The standard errors of the uniquenesses, with references.
         """
-
-        if self.fa_method.lower() != "ml":
-            msg = "Standard errors only available under ML estimation"
-            raise ValueError(msg)
-
-        if self.nobs is None:
-            msg = "nobs is required to obtain standard errors."
-            raise ValueError(msg)
-
-        v = np.outer(self.uniqueness, np.ones(self.loadings.shape[1]))
-        return np.sqrt(v / self.nobs)
+        return self._ml_stderr(np.zeros(self.uniqueness.shape[0]))[0]

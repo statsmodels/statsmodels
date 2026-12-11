@@ -1,0 +1,4 @@
+- A GLM with the :class:`~statsmodels.genmod.families.family.Tweedie` family
+  and ``var_power=1``, the default, no longer emits "divide by zero" and
+  "invalid value" ``RuntimeWarning`` messages from the deviance when ``endog``
+  has zeros. The results are unchanged. :pr:`11694`

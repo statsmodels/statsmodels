@@ -52,7 +52,10 @@ MODELS = {
         "continuous",
         lambda y, x, **kw: WLS(y, x, weights=np.arange(1.0, NOBS + 1), **kw).fit(),
     ),
-    "QuantReg": ("continuous", lambda y, x, **kw: QuantReg(y, x, **kw).fit()),
+    "QuantReg": (
+        "continuous",
+        lambda y, x, **kw: QuantReg(y, x, **kw).fit(bandwidth_scale="resid"),
+    ),
     "RLM": ("continuous", lambda y, x, **kw: RLM(y, x, **kw).fit()),
     "GLM-Gaussian": ("continuous", lambda y, x, **kw: GLM(y, x, **kw).fit()),
     "GLM-Poisson": (
@@ -113,8 +116,6 @@ def test_bool_dummy_exog(model):
 @pytest.mark.parametrize("model", list(MODELS))
 def test_nullable_with_missing(model, dtype):
     # pd.NA in nullable inputs is dropped in the same way as nan in floats
-    if model == "MixedLM":
-        pytest.skip("missing='drop' is not supported by MixedLM, see GH 7978")
     kind, fit = MODELS[model]
     endog = ENDOG[kind].astype(float)
     endog[MISSING] = np.nan

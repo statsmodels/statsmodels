@@ -23,7 +23,11 @@ from statsmodels.iolib.summary import Summary
 from statsmodels.multivariate.pca import PCA
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import add_constant
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    EstimationWarning,
+    HessianInversionWarning,
+)
 from statsmodels.tsa.statespace import (
     dynamic_factor,
     dynamic_factor_mq,
@@ -3682,10 +3686,14 @@ def test_filter_low_memory():
     mod = dynamic_factor_mq.DynamicFactorMQ(endog, idiosyncratic_ar1=False)
     params = mod.start_params
     res = mod.filter(params, low_memory=True)
-    # MLEModel.filter
-    desired = super(dynamic_factor_mq.DynamicFactorMQ, mod).filter(
-        params, low_memory=True
-    )
+    # MLEModel.filter, whose default covariance matrix with low memory is
+    # cov_type="approx", not positive semidefinite at the start parameters
+    with pytest.warns(
+        HessianInversionWarning, match="Covariance matrix is not positive"
+    ):
+        desired = super(dynamic_factor_mq.DynamicFactorMQ, mod).filter(
+            params, low_memory=True
+        )
     res_full = mod.filter(params)
 
     conserve_memory = res.filter_results.conserve_memory
@@ -3918,3 +3926,513 @@ def test_bool_factor_arguments(value, arg):
     endog = _int_like_dfm_endog()
     with pytest.raises(ValueError, match=f"`{arg}` argument must"):
         dynamic_factor_mq.DynamicFactorMQ(endog, **{arg: value})
+
+
+def test_news_state_index_ndarray():
+    # An ndarray state_index (more than one element) selects the same states
+    # as the list with the same elements
+    endog = _ar1_factor_data()
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog.iloc[:-1], factor_orders=2)
+    params = mod.start_params
+    res = mod.smooth(params)
+    res_new = mod.clone(endog, retain_standardization=True).smooth(params)
+    assert_equal(mod.state_names[:3], ["0", "L1.0", "eps_M.y1"])
+
+    kwargs = {"impact_date": endog.index[-1], "comparison_type": "previous"}
+    news = res_new.news(res, state_index=np.array([0, 1, 2]), **kwargs)
+    desired = res_new.news(res, state_index=[0, 1, 2], **kwargs)
+    news_all = res_new.news(res, **kwargs)
+    assert_allclose(news.update_impacts, desired.update_impacts)
+    assert_allclose(news.total_impacts, desired.total_impacts)
+    assert_allclose(news.weights, desired.weights)
+    assert not np.allclose(news.update_impacts, news_all.update_impacts)
+
+
+@pytest.mark.parametrize(
+    "layout", ["monthly_ar1", "monthly_iid", "mixed_ar1", "mixed_iid"]
+)
+def test_news_common_states_layouts(layout):
+    # state_index="common" selects the factor states (the factors and their
+    # lags, which come first in the state vector) and none of the
+    # idiosyncratic states, for monthly and mixed-frequency data, with and
+    # without idiosyncratic AR(1) terms
+    endog_M = _ar1_factor_data()
+    endog_Q = _quarterly_series(np.linspace(-1.0, 1.0, 10) ** 2)
+    kwargs = {"idiosyncratic_ar1": layout.endswith("_ar1")}
+    if layout.startswith("monthly"):
+        # Without idiosyncratic AR(1) terms, the two factor states are all
+        # of the states (fewer than the three variables)
+        kwargs["factor_orders"] = 2
+        mod =dynamic_factor_mq.DynamicFactorMQ(endog_M.iloc[:-1], **kwargs)
+        mod_new = mod.clone(endog_M, retain_standardization=True)
+    else:
+        mod = dynamic_factor_mq.DynamicFactorMQ(
+            endog_M.iloc[:-1], endog_quarterly=endog_Q.iloc[:-1], **kwargs
+        )
+        mod_new = mod.clone(
+            endog_M, endog_quarterly=endog_Q, retain_standardization=True
+        )
+    params = mod.start_params
+    res = mod.smooth(params)
+    res_new = mod_new.smooth(params)
+
+    common = [i for i, name in enumerate(mod.state_names) if "eps_" not in name]
+    desired_common = {
+        "monthly_ar1": [0, 1],
+        "monthly_iid": [0, 1],
+        "mixed_ar1": [0, 1, 2, 3, 4],
+        "mixed_iid": [0, 1, 2, 3, 4],
+    }[layout]
+    assert_equal(common, desired_common)
+
+    kwargs = {"impact_date": endog_M.index[-1], "comparison_type": "previous"}
+    news = res_new.news(res, state_index="common", **kwargs)
+    desired = res_new.news(res, state_index=common, **kwargs)
+    assert_allclose(news.update_impacts, desired.update_impacts)
+    assert_allclose(news.total_impacts, desired.total_impacts)
+    assert_allclose(news.weights, desired.weights)
+    news_all = res_new.news(res, **kwargs)
+    if layout == "monthly_iid":
+        # All of the states are factor states
+        assert_equal(len(common), mod.k_states)
+        assert_allclose(news.update_impacts, news_all.update_impacts)
+    else:
+        assert not np.allclose(news.update_impacts, news_all.update_impacts)
+
+
+def _nonzero_mean_results(idiosyncratic_ar1, standardize=True):
+    endog = _ar1_factor_data(nobs=12, k_endog=2) + [3.0, -2.0]
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog, idiosyncratic_ar1=idiosyncratic_ar1, standardize=standardize
+    )
+    return endog, mod.smooth(mod.start_params)
+
+
+@pytest.mark.parametrize("decomposition_of", ["smoothed_state", "smoothed_signal"])
+@pytest.mark.parametrize("idiosyncratic_ar1", [False, True])
+def test_smoothed_decomposition_original_scale(idiosyncratic_ar1, decomposition_of):
+    # In the original scale, the decomposition is that of the model of the
+    # data in the original scale, y = mean + std * y_s: the model of the
+    # standardized data y_s with the observation intercept mean, the design
+    # multiplied by std and the observation covariance by std**2 (as in
+    # test_standardized_monthly), whose decomposition is computed by
+    # MLEResults
+    endog, res = _nonzero_mean_results(idiosyncratic_ar1)
+    params = res.params
+    mean = endog.mean().to_numpy()
+    std = endog.std().to_numpy()
+    mod2 = dynamic_factor_mq.DynamicFactorMQ(
+        endog, idiosyncratic_ar1=idiosyncratic_ar1, standardize=False
+    )
+    mod2.update(params)
+    mod2["obs_intercept"] = mean
+    mod2["design"] *= std[:, None]
+    mod2["obs_cov"] *= std[:, None] ** 2
+    # Prevent the model from overwriting these changes
+    mod2.update = lambda params, **kwargs: params
+    res2 = mod2.smooth(params)
+    assert_allclose(res2.llf, res.llf + np.log(std).sum() * -endog.shape[0])
+
+    actual = res.get_smoothed_decomposition(decomposition_of=decomposition_of)
+    desired = res2.get_smoothed_decomposition(decomposition_of=decomposition_of)
+    for actual_part, desired_part in zip(actual, desired, strict=True):
+        assert actual_part.index.equals(desired_part.index)
+        assert actual_part.columns.equals(desired_part.columns)
+        # atol: the contributions of the prior and the state intercept are
+        # zero, and the others are of order 1
+        assert_allclose(actual_part, desired_part, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.parametrize("idiosyncratic_ar1", [False, True])
+@pytest.mark.parametrize("original_scale", [True, False])
+def test_smoothed_decomposition_sums_nonzero_mean(original_scale, idiosyncratic_ar1):
+    # For data with nonzero means, the contributions add up to the smoothed
+    # state and, with the mean of each variable in the original scale, to the
+    # smoothed signal
+    endog, res = _nonzero_mean_results(idiosyncratic_ar1)
+    mod = res.model
+
+    contributions = res.get_smoothed_decomposition(
+        decomposition_of="smoothed_state", original_scale=original_scale
+    )
+    total = sum(contribution.sum(axis=1) for contribution in contributions)
+    total = total.unstack(level="state_to")[mod.state_names]
+    assert_allclose(total, res.smoothed_state.T, rtol=1e-10)
+
+    contributions = res.get_smoothed_decomposition(
+        decomposition_of="smoothed_signal", original_scale=original_scale
+    )
+    total = sum(contribution.sum(axis=1) for contribution in contributions)
+    total = total.unstack(level="variable_to")[mod.endog_names]
+    signal = res.get_prediction(
+        information_set="smoothed", signal_only=True, original_scale=original_scale
+    ).predicted_mean
+    if original_scale:
+        total += endog.mean()
+    assert_allclose(total, signal, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"factor_orders": -1}, "non-negative"),
+        ({"factor_orders": {"0": -2}}, "non-negative"),
+        ({"factor_orders": -1, "quarterly": True}, "non-negative"),
+        ({"factor_orders": 0}, "requires quarterly variables"),
+        ({"factors": 2, "factor_orders": {"0": 0, "1": 2}},
+         "requires quarterly variables"),
+        ({"factor_orders": 0, "factor_multiplicities": 2},
+         "requires quarterly variables"),
+    ],
+    ids=["negative", "negative-dict", "negative-quarterly", "zero-monthly",
+         "zero-block-monthly", "zero-multiplicity-monthly"],
+)
+def test_factor_orders_invalid(kwargs, match):
+    # Negative orders, and blocks of order 0 with only monthly variables
+    # (whose factors would have no states), raise a clear error. They raised
+    # other errors when the model was created or used.
+    kwargs = dict(kwargs)
+    endog = _ar1_factor_data(nobs=30, k_endog=4)
+    if kwargs.pop("quarterly", False):
+        kwargs["endog_quarterly"] = _quarterly_series(np.arange(10.0) % 3)
+    with pytest.raises(ValueError, match=match):
+        dynamic_factor_mq.DynamicFactorMQ(endog, **kwargs)
+
+
+@pytest.mark.parametrize("idiosyncratic_ar1", [True, False])
+def test_factor_orders_zero_quarterly(idiosyncratic_ar1):
+    # With quarterly variables, the factors have five lags in the state
+    # vector, and a block of order 0 is a factor without autoregression: the
+    # model of order 1 with an autoregressive coefficient of 0
+    endog = _ar1_factor_data(nobs=30, k_endog=3)
+    quarterly = _quarterly_series(np.sin(np.arange(10.0)))
+    kwargs = {"endog_quarterly": quarterly,
+              "idiosyncratic_ar1": idiosyncratic_ar1}
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog, factor_orders=0, **kwargs)
+    mod1 = dynamic_factor_mq.DynamicFactorMQ(endog, factor_orders=1, **kwargs)
+    assert_equal(mod.k_states, mod1.k_states)
+    assert "L1.0->0" in mod1.param_names
+    assert "L1.0->0" not in mod.param_names
+    params = pd.Series(0.5, index=mod.param_names)
+    params1 = params.reindex(mod1.param_names).fillna(0.0)
+
+    llf = mod.loglike(params.to_numpy())
+    assert_allclose(llf, mod1.loglike(params1.to_numpy()), rtol=1e-12)
+    res = mod.smooth(params.to_numpy())
+    res1 = mod1.smooth(params1.to_numpy())
+    assert_allclose(res.llf, llf, rtol=1e-12)
+    assert_allclose(res.smoothed_state, res1.smoothed_state, rtol=1e-10,
+                    atol=1e-12)  # some smoothed states are zero
+    # EM with given starting parameters: from the same smoothed states, an
+    # EM iteration gives the loadings and idiosyncratic parameters of the
+    # model of order 1 (only the factor transition and error variance are
+    # estimated differently)
+    with pytest.warns(ConvergenceWarning, match="EM reached maximum"):
+        res_em = mod.fit(params.to_numpy(), maxiter=1, disp=False)
+    with pytest.warns(ConvergenceWarning, match="EM reached maximum"):
+        res1_em = mod1.fit(params1.to_numpy(), maxiter=1, disp=False)
+    names = [name for name in mod.param_names
+             if name.startswith(("loading", "L1.eps", "sigma2"))]
+    assert_allclose(res_em.params[names], res1_em.params[names], rtol=1e-10)
+    # The iteration changed the parameters, so that the test discriminates
+    assert_(np.abs(res_em.params[names] - params[names]).max() > 0.1)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "factor_blocks",
+        "global_factor_blocks",
+        "global_second_factor_block",
+        "global_idiosyncratic",
+        "global_mixed_frequency",
+    ],
+)
+def test_fit_em_nonstationary_restart_factor_blocks(case):
+    # As in test_fit_em_nonstationary_restart, with two blocks of factors or
+    # a global stationary initialization, which is the stationary
+    # initialization of each block of states (the transition and state
+    # covariance matrices are block diagonal). Every block of factors is
+    # checked, and the block whose autoregression is explosive after the
+    # first EM step is switched to diffuse. The result is that of a fit with
+    # the default initialization and this block diffuse from the start
+    rng = np.random.default_rng(3)
+    endog = _trend_data()
+    kwargs = {"standardize": False}
+    # The block that is switched and its states (the factor and its lags)
+    block, diffuse = "('0',)", (0, 1)
+    if case in ("factor_blocks", "global_factor_blocks"):
+        kwargs.update(factors=2, idiosyncratic_ar1=False)
+    elif case == "global_second_factor_block":
+        # A common factor in y1 and y2, and a trend only in y3: the block of
+        # the trend factor comes second
+        factor = rng.standard_normal(20)
+        noise = 0.1 * rng.standard_normal((20, 2))
+        endog = pd.DataFrame(
+            {"y1": factor + noise[:, 0], "y2": factor + noise[:, 1], "y3": endog["y1"]},
+            index=endog.index,
+        )
+        kwargs["factors"] = {"y1": ["f"], "y2": ["f"], "y3": ["t"]}
+        kwargs["idiosyncratic_ar1"] = False
+        block, diffuse = "('t',)", (1, 2)
+    elif case == "global_mixed_frequency":
+        kwargs["endog_quarterly"] = _quarterly_series(rng.standard_normal(6))
+        diffuse = (0, 5)
+    mod_kwargs = dict(kwargs)
+    if case.startswith("global"):
+        mod_kwargs["initialization"] = "stationary"
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog, **mod_kwargs)
+    start_params = mod.start_params
+
+    msg = re.escape(repr([f"factor block: {block}"])) + ", and fitting was restarted"
+    msg_maxiter = "EM reached maximum number of iterations"
+    with pytest.warns(EstimationWarning, match=msg):
+        with pytest.warns(ConvergenceWarning, match=msg_maxiter):
+            res = mod.fit(maxiter=2, em_initialization=False)
+
+    # The same steps by hand (see test_fit_em_nonstationary_restart)
+    mod_diffuse = dynamic_factor_mq.DynamicFactorMQ(endog, **kwargs)
+    with pytest.warns(ConvergenceWarning, match=msg_maxiter):
+        mod_diffuse.fit_em(start_params, maxiter=1, return_params=True)
+    mod_diffuse.ssm.initialization.set(diffuse, "diffuse")
+    with pytest.warns(ConvergenceWarning, match=msg_maxiter):
+        res_diffuse = mod_diffuse.fit(
+            start_params, maxiter=2, em_initialization=False
+        )
+
+    assert_allclose(res.params, res_diffuse.params, rtol=1e-10)
+    assert_allclose(res.llf, res_diffuse.llf, rtol=1e-10)
+
+
+def test_fit_em_global_nonstationary_initialization():
+    # Without EM initialization, a global initialization that is not
+    # stationary has no states to switch to diffuse. So the first EM step is
+    # that with EM initialization, which changes the initialization only for
+    # the next steps
+    rng = np.random.default_rng(3)
+    endog = pd.DataFrame(
+        rng.standard_normal((20, 2)), index=_trend_data().index, columns=["m1", "m2"]
+    )
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        endog,
+        endog_quarterly=_quarterly_series(rng.standard_normal(6)),
+        initialization="approximate_diffuse",
+    )
+    msg_maxiter = "EM reached maximum number of iterations"
+    with pytest.warns(ConvergenceWarning, match=msg_maxiter):
+        params = mod.fit_em(maxiter=1, em_initialization=False, return_params=True)
+    with pytest.warns(ConvergenceWarning, match=msg_maxiter):
+        desired = mod.fit_em(maxiter=1, return_params=True)
+    assert_allclose(params, desired, rtol=1e-12)
+    assert_equal(mod.ssm.initialization.initialization_type, "approximate_diffuse")
+
+
+def test_fit_em_nonstationary_restart_untransformed_start_params():
+    # With transformed=False, the start parameters are transformed once, also
+    # for the EM iterations after a restart (here the idiosyncratic AR(1) of
+    # y3 is switched to diffuse after the first step), so the result is that
+    # of the transformed start parameters
+    rng = np.random.default_rng(3)
+    trend = _trend_data()["y1"]
+    factor = rng.standard_normal(20)
+    noise = 0.1 * rng.standard_normal((20, 2))
+    endog = pd.DataFrame(
+        {"y1": factor + noise[:, 0], "y2": factor + noise[:, 1], "y3": trend},
+        index=trend.index,
+    )
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog, standardize=False)
+    params = mod.start_params
+    unconstrained = mod.untransform_params(params)
+
+    msg = "idiosyncratic AR(1) for monthly variable: y3'], and fitting was restarted"
+    msg_maxiter = "EM reached maximum number of iterations"
+    with pytest.warns(EstimationWarning, match=re.escape(msg)):
+        with pytest.warns(ConvergenceWarning, match=msg_maxiter):
+            desired = mod.fit_em(
+                params, maxiter=3, em_initialization=False, return_params=True
+            )
+    with pytest.warns(EstimationWarning, match=re.escape(msg)):
+        with pytest.warns(ConvergenceWarning, match=msg_maxiter):
+            actual = mod.fit_em(
+                unconstrained,
+                transformed=False,
+                maxiter=3,
+                em_initialization=False,
+                return_params=True,
+            )
+    # rtol: the start parameters agree only up to the rounding of the
+    # transformation and its inverse
+    assert_allclose(actual, desired, rtol=1e-7)
+
+
+def _oscillating_data(case, seed=0):
+    # Two series of one factor whose autoregression is explosive with
+    # roots that are negative (alternating signs) or complex (an AR(2) with
+    # a modulus of 1.1), plus noise
+    rng = np.random.default_rng(seed)
+    t = np.arange(20)
+    if case.startswith("complex"):
+        factor = np.ones(20)
+        for i in range(2, 20):
+            factor[i] = 1.1 * factor[i - 1] - 1.21 * factor[i - 2]
+    else:
+        factor = (-1.0) ** t * (1 + 0.1 * t)
+    noise = 0.1 * rng.standard_normal((20, 2))
+    index = pd.period_range(start="2000-01", periods=20, freq="M")
+    return pd.DataFrame(
+        {"y1": factor + noise[:, 0], "y2": 0.5 * factor + noise[:, 1]}, index=index
+    )
+
+
+@pytest.mark.parametrize(
+    "case", ["negative", "complex", "negative_mixed_frequency", "quarterly"]
+)
+def test_fit_em_nonstationary_restart_eigenvalue_modulus(case):
+    # As in test_fit_em_nonstationary_restart, for blocks whose transition
+    # matrix has, after the first EM step, a negative or complex eigenvalue
+    # outside the unit circle, while the real parts of all eigenvalues are
+    # smaller than one. The block is switched to diffuse (the eigenvalues
+    # were compared with one instead of their modulus, so the block kept
+    # its stationary initialization) and the result is that of a fit with
+    # this block diffuse from the start
+    rng = np.random.default_rng(1)
+    kwargs = {"standardize": False}
+    switched = "factor block: ('0',)"
+    if case == "quarterly":
+        # Noise for the monthly variables, and a quarterly variable with
+        # alternating signs that grows
+        endog = pd.DataFrame(
+            np.random.default_rng(0).standard_normal((20, 2)),
+            index=pd.period_range(start="2000-01", periods=20, freq="M"),
+            columns=["m1", "m2"],
+        )
+        values = (-1.0) ** np.arange(6) * (1 + np.arange(6.0)) ** 2
+        kwargs["endog_quarterly"] = _quarterly_series(values)
+        switched = "idiosyncratic AR(1) for the block of quarterly variables"
+    else:
+        endog = _oscillating_data(case)
+        kwargs["idiosyncratic_ar1"] = False
+        if case == "complex":
+            kwargs["factor_orders"] = 2
+        elif case == "negative_mixed_frequency":
+            kwargs["endog_quarterly"] = _quarterly_series(rng.standard_normal(6))
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog, **kwargs)
+    msg_start = "Non-stationary starting autoregressive parameters"
+    if case == "quarterly":
+        start_params = mod.start_params
+    else:
+        with pytest.warns(EstimationWarning, match=msg_start):
+            start_params = mod.start_params
+    names = mod.state_names
+    if case == "quarterly":
+        start = names.index("eps_Q.q")
+        diffuse = (start, start + 5)
+    else:
+        diffuse = (0, sum("eps_" not in name for name in names))
+
+    # The eigenvalues of the block after one EM step with the model's
+    # initialization
+    msg_maxiter = "EM reached maximum number of iterations"
+    mod_step = dynamic_factor_mq.DynamicFactorMQ(endog, **kwargs)
+    with pytest.warns(ConvergenceWarning, match=msg_maxiter):
+        params1 = mod_step.fit_em(start_params, maxiter=1, return_params=True)
+    mod_step.update(params1)
+    block = slice(*diffuse)
+    eigenvalues = np.linalg.eigvals(mod_step["transition", block, block])
+    assert_(np.abs(eigenvalues).max() > 1.01)
+    assert_(eigenvalues.real.max() < 0.99)
+    if case == "complex":
+        assert_(np.abs(eigenvalues.imag).max() > 0.5)
+
+    msg = re.escape(repr([switched])) + ", and fitting was restarted"
+    with pytest.warns(EstimationWarning, match=msg):
+        with pytest.warns(ConvergenceWarning, match=msg_maxiter):
+            res = mod.fit(start_params, maxiter=2, em_initialization=False)
+
+    # The same steps by hand (see test_fit_em_nonstationary_restart)
+    mod_diffuse = dynamic_factor_mq.DynamicFactorMQ(endog, **kwargs)
+    with pytest.warns(ConvergenceWarning, match=msg_maxiter):
+        mod_diffuse.fit_em(start_params, maxiter=1, return_params=True)
+    mod_diffuse.ssm.initialization.set(diffuse, "diffuse")
+    with pytest.warns(ConvergenceWarning, match=msg_maxiter):
+        res_diffuse = mod_diffuse.fit(
+            start_params, maxiter=2, em_initialization=False
+        )
+
+    assert_allclose(res.params, res_diffuse.params, rtol=1e-10)
+    assert_allclose(res.llf, res_diffuse.llf, rtol=1e-10)
+
+
+@pytest.mark.parametrize("case", ["by_block", "global"])
+def test_fit_em_nonstationary_restart_keeps_initialization(case):
+    # A restart (the factor block of the trending data is switched to
+    # diffuse after the first EM step) uses the switched initialization for
+    # the fit only: the model keeps its initialization object, which is not
+    # changed. (The model's initialization was replaced by the default
+    # initialization, and an initialization set by block was changed in
+    # place.)
+    endog = _trend_data()
+    kwargs = {"standardize": False}
+    if case == "global":
+        kwargs["initialization"] = "stationary"
+
+    def model():
+        # A new model with the initialization of the case: by block, with the
+        # idiosyncratic AR(1) of y2 diffuse, or global stationary
+        mod = dynamic_factor_mq.DynamicFactorMQ(endog, **kwargs)
+        if case == "by_block":
+            mod.ssm.initialization.set(mod.state_names.index("eps_M.y2"), "diffuse")
+        return mod
+
+    mod = model()
+    init = mod.ssm.initialization
+    start_params = mod.start_params
+    desired = model().loglike(start_params)
+
+    msg = re.escape(repr(["factor block: ('0',)"])) + ", and fitting was restarted"
+    msg_maxiter = "EM reached maximum number of iterations"
+    with pytest.warns(EstimationWarning, match=msg):
+        with pytest.warns(ConvergenceWarning, match=msg_maxiter):
+            res = mod.fit(start_params, maxiter=2, em_initialization=False)
+
+    assert_(mod.ssm.initialization is init)
+    assert_equal(init.initialization_type,
+                 "stationary" if case == "global" else None)
+    assert_allclose(mod.loglike(start_params), desired, rtol=1e-12)
+
+    if case == "by_block":
+        # The fit is that with the factor block also diffuse from the start
+        # (see test_fit_em_nonstationary_restart)
+        mod_diffuse = model()
+        with pytest.warns(ConvergenceWarning, match=msg_maxiter):
+            mod_diffuse.fit_em(start_params, maxiter=1, return_params=True)
+        mod_diffuse.ssm.initialization.set((0, 1), "diffuse")
+        with pytest.warns(ConvergenceWarning, match=msg_maxiter):
+            res_diffuse = mod_diffuse.fit(
+                start_params, maxiter=2, em_initialization=False
+            )
+        assert_allclose(res.params, res_diffuse.params, rtol=1e-10)
+        assert_allclose(res.llf, res_diffuse.llf, rtol=1e-10)
+
+
+def test_results_summary_quasi_newton_fit():
+    # The summary of a fit with another optimizer than the EM algorithm (whose
+    # mle_settings are a dict) has no "EM Iterations" entry, and its tables
+    # of parameters are those of the results at the same parameters
+    endog = _ar1_factor_data(nobs=12)
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog, idiosyncratic_ar1=False)
+    msg = "Maximum Likelihood optimization failed to converge"
+    with pytest.warns(ConvergenceWarning, match=msg):
+        res = mod.fit(method="lbfgs", maxiter=2, disp=False)
+    assert isinstance(res.mle_settings, dict)
+    assert_equal(res.mle_settings["optimizer"], "lbfgs")
+
+    summary = res.summary()
+    assert "EM Iterations" not in str(summary)
+    llf = re.search(r"Log Likelihood\s+(\S+)", str(summary.tables[0])).group(1)
+    # atol: the summary shows the loglikelihood with three decimals
+    assert_allclose(float(llf), mod.loglike(res.params), rtol=0, atol=5e-4)
+    desired = mod.smooth(res.params).summary()
+    assert_equal(len(summary.tables), len(desired.tables))
+    for table, desired_table in zip(summary.tables[1:], desired.tables[1:], strict=True):
+        assert_equal(str(table), str(desired_table))

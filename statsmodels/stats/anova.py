@@ -65,9 +65,6 @@ def _check_full_rank(model, typ):
         )
 
 
-# NOTE: these need to take into account weights !
-
-
 def anova_single(model, **kwargs):
     """
     Anova table for one fitted linear model
@@ -111,8 +108,10 @@ def anova_single(model, **kwargs):
     if robust:
         robust = robust.lower()
 
-    endog = model.model.endog
-    exog = model.model.exog
+    # The sums of squares of WLS and GLS models are those of the whitened
+    # data, as is the residual sum of squares, ssr
+    endog = model.model.wendog
+    exog = model.model.wexog
     nobs = exog.shape[0]
 
     model_spec = model.model.data.model_spec
@@ -150,9 +149,10 @@ def anova1_lm_single(
     model : fitted linear model results instance
         A fitted linear model
     endog : ndarray
-        The dependent variable array from `model`.
+        The whitened dependent variable array, ``wendog``, from `model`.
     exog : ndarray
-        The design (independent variable) array from `model`.
+        The whitened design (independent variable) array, ``wexog``, from
+        `model`.
     nobs : int
         Number of observations in `model`.
     model_spec : ModelSpec
@@ -336,8 +336,36 @@ def anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust):
 
 def anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust):
     """
+    Anova type III table for one fitted linear model
+
+    Parameters
+    ----------
+    model : fitted linear model results instance
+        A fitted linear model
+    model_spec : ModelSpec
+        The model specification describing the terms of `model`.
+    n_rows : int
+        Number of rows of the terms other than the intercept, including the
+        residual row. A row for the intercept is added if the model has one.
+    test : {"F", "Chisq", "Cp", None}
+        Test statistic to provide.
+    pr_test : str
+        Name of the column holding the p-value for `test`, e.g., "PR(>F)".
+    robust : {None, "hc0", "hc1", "hc2", "hc3"}
+        Type of heteroscedasticity-robust covariance estimator to use, if
+        any.
+
+    Returns
+    -------
+    table : DataFrame
+        The Anova table with sum of squares, degrees of freedom, and, if
+        requested, the test statistic and p-value for each term, including
+        the intercept.
+
     Notes
     -----
+    Use of this function is discouraged. Use anova_lm instead.
+
     Type III: Each term is tested after all other terms in the model,
     including higher-order terms that contain it. This permits testing
     main effects in models containing interactions, but such tests can be
@@ -466,6 +494,15 @@ def anova_lm(*args, **kwargs):
     **Type I**: Sequential sums of squares. Each term is tested after the
     terms that precede it in the model. Consequently, the results depend
     on the order of the terms when the design is unbalanced.
+    The sums of squares of WLS and GLS models are those of the whitened data,
+    ``wendog`` and ``wexog``, as is the residual sum of squares ``ssr``.
+
+    .. versionchanged:: 0.16.0
+
+       The Type I sums of squares of WLS and GLS models are computed from the
+       whitened data. Before, they were computed from the unweighted data,
+       while the residual sum of squares was weighted, which gave wrong
+       sums of squares, F statistics and p-values.
 
     **Type II**: Each term is tested after all other terms except higher-order
     terms that contain it. Thus, main effects are not adjusted for
@@ -604,15 +641,18 @@ class AnovaRM:
         The dependent variable in `data`
     subject : str
         Specify the subject id
-    within : list[str]
+    within : list of str
         The within-subject factors
-    between : list[str]
-        The between-subject factors, this is not yet implemented
-    aggregate_func : {None, 'mean', callable}, optional
+    between : list of str, optional
+        The between-subject factors, this is not yet implemented and raises
+        NotImplementedError if it is not None.
+    aggregate_func : str or callable, optional
         If the data set contains more than a single observation per subject
         and cell of the specified model, this function will be used to
         aggregate the data before running the Anova. `None` (the default) will
-        not perform any aggregation; 'mean' is a shortcut to `numpy.mean`.
+        not perform any aggregation; 'mean' is a shortcut to
+        `pandas.Series.mean`, and other strings are passed to the ``agg``
+        method of the grouped data, for example 'median'.
         An exception will be raised if aggregation is required, but no
         aggregation function was specified.
 

@@ -1,0 +1,7 @@
+- :meth:`~statsmodels.robust.covariance.CovM.fit` without start values
+  started at the scale 1 and raised "LinAlgError: weighted covariance
+  determinant must be positive and finite" for data in large units, for
+  example standard normal data with three variables times 10. It starts at
+  the sample covariance matrix, so that the estimate is scale equivariant.
+  The estimate for data on which the fit converged before, such as the hbk
+  data, does not change. :pr:`11628`
