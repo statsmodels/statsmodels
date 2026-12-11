@@ -986,7 +986,7 @@ class _VariationalBayesMixedGLM:
         sd = array_like(sd, "sd", ndim=1, optional=True)
         minim_opts = dict_like(minim_opts, "minim_opts", optional=True, strict=False)
         scale_fe = bool_like(scale_fe, "scale_fe")
-        self.verbose = bool_like(verbose, "verbose")
+        verbose = bool_like(verbose, "verbose")
 
         n = self.k_fep + self.k_vcp + self.k_vc
         ml = self.k_fep + self.k_vcp + self.k_vc
@@ -1031,11 +1031,13 @@ class _VariationalBayesMixedGLM:
 
         start = np.concatenate((m, s))
 
-        # Fit with the scaled design matrix, and restore the original one
-        # also if the fit raises
+        # Fit with the scaled design matrix and the verbose setting of this
+        # fit, and restore the model's also if the fit raises
         if scale_fe:
             exog_save = self.exog
             self.exog, tmat = _scale_exog(exog_save)
+        verbose_save = self.verbose
+        self.verbose = verbose
         try:
             mm = minimize(
                 elbo, start, jac=elbo_grad, method=fit_method, options=minim_opts
@@ -1045,6 +1047,7 @@ class _VariationalBayesMixedGLM:
                     "VB fitting did not converge", ConvergenceWarning, stacklevel=2
                 )
         finally:
+            self.verbose = verbose_save
             if scale_fe:
                 self.exog = exog_save
 

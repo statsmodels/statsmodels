@@ -705,6 +705,9 @@ def test_fit_vb_verbose_not_converged(capsys):
     expected = np.sqrt(np.sum(mean_grad**2) + np.sum(sd_grad**2))
     assert out[0].startswith("|G|=")
     assert_allclose(float(out[0][4:]), expected, rtol=1e-6, atol=5e-7)
+    # verbose applies to that fit only: the gradient above printed nothing
+    assert not model.verbose
+    assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize("arg", ["mean", "sd"])
