@@ -16,7 +16,6 @@ from scipy import linalg as spl
 
 from statsmodels.stats.correlation_tools import cov_nearest
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     NotImplementedWarning,
@@ -1642,7 +1641,7 @@ class Equivalence(CovStruct):
 
         self.return_cov = return_cov
 
-    def _make_pairs(self, i, j, rng):
+    def _make_pairs(self, i, j):
         """
         Create arrays containing all unique ordered pairs of i, j.
 
@@ -1660,20 +1659,16 @@ class Equivalence(CovStruct):
         mat.sort(1)
 
         # Remove repeated rows
-        try:
-            dtype = np.dtype((np.void, mat.dtype.itemsize * mat.shape[1]))
-            bmat = np.ascontiguousarray(mat).view(dtype)
-            _, idx = np.unique(bmat, return_index=True)
-        except TypeError:
-            # workaround for old numpy that cannot call unique with complex
-            # dtypes
-            bmat = np.dot(mat, rng.uniform(size=mat.shape[1]))
-            _, idx = np.unique(bmat, return_index=True)
+        dtype = np.dtype((np.void, mat.dtype.itemsize * mat.shape[1]))
+        bmat = np.ascontiguousarray(mat).view(dtype)
+        _, idx = np.unique(bmat, return_index=True)
         mat = mat[idx, :]
 
         return mat[:, 0], mat[:, 1]
 
-    def _pairs_from_labels(self, rng):
+    def _pairs_from_labels(self, rng=None):
+        # rng is not used.  It is accepted until the deprecated rng of
+        # initialize is removed.
 
         from collections import defaultdict
 
@@ -1701,7 +1696,7 @@ class Equivalence(CovStruct):
                     except KeyError:
                         continue
 
-                    i1, i2 = self._make_pairs(i1, i2, rng)
+                    i1, i2 = self._make_pairs(i1, i2)
 
                     clabel = str(lb1) + "/" + str(lb2)
 
@@ -1729,13 +1724,22 @@ class Equivalence(CovStruct):
         ----------
         model : GEE
             The parent GEE model.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
-            If `rng` is None, a new ``Generator`` is created using fresh
-            entropy from the operating system. If `rng` is an int or array
-            of ints, a new ``Generator`` is created, seeded with `rng`. If
-            `rng` is already a ``Generator`` or ``RandomState`` instance,
-            that instance is used.
+        rng : object, optional
+            Not used.
+
+            .. deprecated:: 0.16.0
+
+               `rng` is not used and will be removed after statsmodels
+               0.18 is released.
         """
+        if rng is not None:
+            warnings.warn(
+                "rng is not used and will be removed after statsmodels 0.18 "
+                "is released.",
+                FutureWarning,
+                stacklevel=2,
+            )
+
         super().initialize(model)
 
         if self.model.weights is not None:
@@ -1747,8 +1751,7 @@ class Equivalence(CovStruct):
             )
 
         if not hasattr(self, "pairs"):
-            rng = check_random_state(rng)
-            self._pairs_from_labels(rng)
+            self._pairs_from_labels()
 
         # Initialize so that any equivalence class containing a
         # variance parameter has value 1.
