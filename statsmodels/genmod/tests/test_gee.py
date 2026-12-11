@@ -1652,6 +1652,7 @@ class TestGEE:
         messages = [str(w.message) for w in record]
         assert "Unable to estimate constrained GEE parameters." in messages
         assert messages[-1] == "GEE updates did not converge"
+        assert record[-1].category is ConvergenceWarning
 
     @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
     def test_multicategory_weights(self, model_class):
