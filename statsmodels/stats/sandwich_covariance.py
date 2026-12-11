@@ -276,7 +276,7 @@ def cov_hc0(results):
     """
     Heteroscedasticity robust covariance matrix, White's (1980) HC0
 
-    Defined as sqrt(diag(X.T X)^(-1)X.T diag(e_i^(2)) X(X.T X)^(-1)) where
+    Defined as (X.T X)^(-1)X.T diag(e_i^(2)) X(X.T X)^(-1) where
     e_i = resid[i]. See statsmodels.RegressionResults.
 
     .. versionchanged:: 0.16.0
@@ -308,7 +308,7 @@ def cov_hc1(results):
     """
     Heteroscedasticity robust covariance matrix, MacKinnon-White's HC1
 
-    Defined as sqrt(diag(n/(n-p)*HC_0)). See statsmodels.RegressionResults.
+    Defined as n/(n-p)*HC_0. See statsmodels.RegressionResults.
 
     .. versionchanged:: 0.16.0
 
@@ -832,8 +832,9 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
     results : result instance
        result of a regression, uses results.model.exog and results.resid
        TODO: this should use wexog instead
-    group : array_like of int
-        Integer-valued index of clusters or groups.
+    group : array_like
+        Cluster or group label of each observation. Labels that are not
+        integers, e.g. strings, are recoded to integers.
     use_correction : bool, optional
        If true (default), then the small sample correction factor is used.
     crv_type : {"cluster", "cluster-crv3", "cluster-jk"}, optional
@@ -1010,8 +1011,9 @@ def cov_white_simple(results, use_correction=True):
 
     Notes
     -----
-    This produces the same result as cov_hc0, and does not include any small
-    sample correction.
+    With ``use_correction=False`` this produces the same result as cov_hc0.
+    The default small sample correction multiplies it by
+    ``nobs / (nobs - k_params)``, which gives cov_hc1 for OLS.
 
     verified (against LinearRegressionResults and Peterson)
 
