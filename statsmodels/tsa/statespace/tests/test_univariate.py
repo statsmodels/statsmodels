@@ -953,7 +953,9 @@ INDEFINITE_OBS_COV = {
                          ids=list(PSD_OBS_COV))
 def test_univariate_psd_obs_cov(obs_cov, complex_step):
     mod = ldl_obs_cov_model(obs_cov)
-    desired = mod.ssm.loglike()
+    # With the same complex_step, under which the filter does not use the
+    # steady state
+    desired = mod.ssm.loglike(complex_step=complex_step)
 
     mod.ssm.filter_univariate = True
     msg = PSD_OBS_COV_MSG + " encountered at period 0"
@@ -969,7 +971,7 @@ def test_univariate_psd_obs_cov(obs_cov, complex_step):
                          ids=list(PD_OBS_COV))
 def test_univariate_pd_obs_cov(obs_cov, complex_step):
     mod = ldl_obs_cov_model(obs_cov)
-    desired = mod.ssm.loglike()
+    desired = mod.ssm.loglike(complex_step=complex_step)
 
     mod.ssm.filter_univariate = True
     with warnings.catch_warnings():
