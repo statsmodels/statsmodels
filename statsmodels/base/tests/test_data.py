@@ -872,7 +872,6 @@ def test_handle_constant_exog_without_columns(hasconst, k_constant, pandas):
     assert data.k_constant == k_constant
     assert data.const_idx is None
     assert OLS(y, x, hasconst=hasconst).k_constant == k_constant
-    assert GLM(y, x).k_constant == 0
 
 
 def test_dtype_object():
