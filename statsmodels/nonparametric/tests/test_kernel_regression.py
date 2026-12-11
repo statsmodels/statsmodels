@@ -6,6 +6,7 @@ import pytest
 from scipy import stats
 
 import statsmodels.api as sm
+from statsmodels.nonparametric import kernel_regression
 from statsmodels.nonparametric.kernel_regression import KernelReg
 from statsmodels.tools.testing import warns_or_none
 
@@ -1047,19 +1048,27 @@ def _nadaraya_watson(endog, exog, var_type, bw, point, ckertype):
     return weights @ endog / weights.sum()
 
 
+LC_MFX_CASES = [
+    ("c", "gaussian", [0.4]),
+    ("cc", "gaussian", [0.4, 0.6]),
+    ("oc", "gaussian", [0.4, 0.6]),
+    ("cu", "gaussian", [0.4, 0.6]),
+    ("c", "tricube", [1.0]),
+    ("cc", "tricube", [1.0, 1.2]),
+    ("cu", "tricube", [1.0, 0.6]),
+]
+
+
+@pytest.mark.parametrize("point", range(5))
 @pytest.mark.parametrize(
-    "var_type, ckertype, bw",
+    "var_type, ckertype, bw, col",
     [
-        ("c", "gaussian", [0.4]),
-        ("cc", "gaussian", [0.4, 0.6]),
-        ("oc", "gaussian", [0.4, 0.6]),
-        ("cu", "gaussian", [0.4, 0.6]),
-        ("c", "tricube", [1.0]),
-        ("cc", "tricube", [1.0, 1.2]),
-        ("cu", "tricube", [1.0, 0.6]),
+        (var_type, ckertype, bw, col)
+        for var_type, ckertype, bw in LC_MFX_CASES
+        for col in range(len(var_type))
     ],
 )
-def test_kernelreg_lc_mfx(var_type, ckertype, bw):
+def test_kernelreg_lc_mfx(var_type, ckertype, bw, col, point):
     # The marginal effects of the local constant estimator are the partial
     # derivatives of the mean with respect to the continuous variables and
     # nan for the discrete variables. They were 2 / nobs times the
@@ -1078,23 +1087,38 @@ def test_kernelreg_lc_mfx(var_type, ckertype, bw):
     model = KernelReg(
         endog, exog, var_type, reg_type="lc", bw=bw, ckertype=ckertype, rng=0
     )
-    points = exog[:5]
-    mean, mfx = model.fit(points)
-    assert mfx.shape == points.shape
+    x0 = exog[point]
+    mean, mfx = model.fit(x0[None, :])
+    assert mfx.shape == (1, len(var_type))
 
+    expected = _nadaraya_watson(endog, exog, var_type, bw, x0, ckertype)
+    npt.assert_allclose(mean[0], expected, rtol=1e-10)
+    if var_type[col] != "c":
+        assert np.isnan(mfx[0, col])
+        return
     step = 1e-5
-    for i, point in enumerate(points):
-        expected = _nadaraya_watson(endog, exog, var_type, bw, point, ckertype)
-        npt.assert_allclose(mean[i], expected, rtol=1e-10)
-        for j, vtype in enumerate(var_type):
-            if vtype != "c":
-                assert np.isnan(mfx[i, j])
-                continue
-            shift = np.zeros(len(var_type))
-            shift[j] = step
-            upper = model.fit(np.atleast_2d(point + shift))[0][0]
-            lower = model.fit(np.atleast_2d(point - shift))[0][0]
-            npt.assert_allclose(mfx[i, j], (upper - lower) / (2 * step), rtol=1e-6)
+    shift = np.zeros(len(var_type))
+    shift[col] = step
+    upper = model.fit((x0 + shift)[None, :])[0][0]
+    lower = model.fit((x0 - shift)[None, :])[0][0]
+    npt.assert_allclose(mfx[0, col], (upper - lower) / (2 * step), rtol=1e-6)
+
+
+def test_kernelreg_lc_sig_test_statistic():
+    # sig_test uses the marginal effects through the test statistic, the
+    # mean of the squared marginal effects of the tested variables. They were
+    # the same for all columns, so that a relevant and an irrelevant
+    # variable had the same statistic.
+    rng = np.random.default_rng(20261211)
+    nobs = 100
+    exog = rng.standard_normal((nobs, 2))
+    endog = 2 * np.sin(exog[:, 0]) + 0.2 * rng.standard_normal(nobs)
+    model = KernelReg(endog, exog, "cc", reg_type="lc", bw=[0.5, 0.5], rng=0)
+    stat = [
+        kernel_regression.TestRegCoefC(model, [j], nboot=2, rng=0).test_stat
+        for j in range(2)
+    ]
+    assert stat[0] > 10 * stat[1]
 
 
 def test_kernelreg_lc_mfx_other_kernel():
