@@ -703,6 +703,46 @@ class TestGEE:
         assert_almost_equal(mdf1.params, mdf2.params, decimal=6)
         assert_almost_equal(mdf1.standard_errors(), mdf2.standard_errors(), decimal=6)
 
+    @pytest.mark.parametrize("kind", ["list", "Series", "DataFrame"])
+    def test_time_weights_array_like(self, kind):
+        # time and weights are array_like, the results are those of ndarrays
+        rng = np.random.default_rng(7310)
+        n = 120
+        groups = np.repeat(np.arange(30), 4)
+        time = np.tile([0, 1, 3, 4], 30)
+        exog = np.column_stack((np.ones(n), rng.normal(size=n)))
+        endog = exog @ [1.0, 0.5] + rng.normal(size=n)
+        endog += 0.8 * np.repeat(rng.normal(size=30), 4)
+        weights = rng.uniform(1, 2, size=n)
+
+        def convert(x):
+            if kind == "list":
+                return list(x)
+            elif kind == "DataFrame" and x.dtype.kind == "i":
+                return pd.DataFrame({"t": x})
+            return pd.Series(x)
+
+        # the autoregressive and unstructured structures use time but not
+        # weights, unstructured needs integer times
+        unstr_time = np.tile(np.arange(4), 30)
+        for make_cs, kwargs in [
+            (lambda: cov_struct.Autoregressive(grid=False), {"time": time}),
+            (cov_struct.Unstructured, {"time": unstr_time}),
+            (cov_struct.Exchangeable, {"weights": weights}),
+        ]:
+            kwargs_kind = {key: convert(val) for key, val in kwargs.items()}
+            model = gee.GEE(endog, exog, groups, cov_struct=make_cs(), **kwargs)
+            expected = model.fit()
+            model = gee.GEE(endog, exog, groups, cov_struct=make_cs(), **kwargs_kind)
+            result = model.fit()
+            assert_allclose(result.params, expected.params, rtol=1e-12)
+            assert_allclose(result.bse, expected.bse, rtol=1e-12)
+            assert_allclose(
+                result.cov_struct.dep_params,
+                expected.cov_struct.dep_params,
+                rtol=1e-12,
+            )
+
     def test_logistic(self):
         # R code for comparing results:
 
