@@ -1,0 +1,11 @@
+- ``proportion_confint(..., method="binom_test")`` raised "ValueError: problem
+  with signs" for some counts and values of alpha, because the search for the
+  conservative upper limit stepped back below the estimate. :pr:`11762`
+- ``confint_proportions_2indep(..., method="score")`` returns intervals for
+  tables at the boundary: with ``compare="diff"`` it raised a ValueError if
+  both counts are 0 or both equal nobs, or if the estimated difference is -1 or
+  1, and with ``compare="odds-ratio"`` a ZeroDivisionError for any count of 0
+  or equal to nobs. :pr:`11762`
+- ``_score_confint_inversion`` with ``compare="ratio"`` no longer warns
+  "invalid value encountered in scalar divide"; its intervals do not change.
+  :pr:`11762`

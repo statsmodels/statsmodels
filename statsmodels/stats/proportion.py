@@ -111,6 +111,97 @@ def _bisection_search_conservative(
     return best_pt, best
 
 
+# The two-sided p-value of scipy.stats.binomtest adds the probabilities of the
+# outcomes that are at most this factor times the probability of the count.
+_BINOMTEST_RELERR = 1 + 1e-7
+
+
+def _binom_test_lower_outer(count: int, nobs: int, alpha: float, limit: float):
+    """
+    Smallest proportion below limit that the two-sided binomtest accepts
+
+    Used by proportion_confint to continue the search for a limit of the
+    "binom_test" interval outwards. The p-value of nobs - count at 1 - p is
+    the p-value of count at p, so that this also gives the upper limit.
+
+    Parameters
+    ----------
+    count : int
+        Number of successes, at least 1.
+    nobs : int
+        Number of trials.
+    alpha : float
+        Significance level.
+    limit : float
+        A lower limit found by root finding, a proportion where the p-value
+        crosses alpha.
+
+    Returns
+    -------
+    float or None
+        The smallest proportion with a p-value above alpha, if it is below
+        `limit`, otherwise None.
+
+    Notes
+    -----
+    The two-sided p-value adds the probabilities of the outcomes that are not
+    more likely than `count`. Below count / nobs, the outcome i < count is one
+    of them from the proportion p_i on, where its probability is
+    _BINOMTEST_RELERR times that of count. Between p_(i-1) and p_i, the p-value
+    is P(K <= i - 1) + P(K >= count), which first decreases and then increases
+    (the probability of the outcomes from i to count - 1 is unimodal in the
+    proportion), and it jumps up by P(K = i) at p_i. The p-value is not
+    monotone, and the set of accepted proportions can have gaps. The first
+    accepted proportion is either a p_i, or the root of the p-value in the
+    interval before the first p_i whose p-value is above alpha.
+    """
+    i = np.arange(count)
+    log_ratio = stats.binom.logpmf(i, nobs, 0.5) - stats.binom.logpmf(count, nobs, 0.5)
+    log_odds = (log_ratio - np.log(_BINOMTEST_RELERR)) / (count - i)
+    p_jump = 1 / (1 + np.exp(-log_odds))
+    # The root finding error of limit is far below this relative margin.
+    below = p_jump < limit * (1 - 1e-10)
+    i, p_jump = i[below], p_jump[below]
+    pval_jump = stats.binom.cdf(i, nobs, p_jump) + stats.binom.sf(
+        count - 1, nobs, p_jump
+    )
+    accepted = np.flatnonzero(pval_jump > alpha)
+    if accepted.size == 0:
+        return None
+    j = accepted[0]
+
+    def func(p):
+        # the p-value between p_(j-1) and p_j
+        return (
+            stats.binom.cdf(i[j] - 1, nobs, p)
+            + stats.binom.sf(count - 1, nobs, p)
+            - alpha
+        )
+
+    if func(p_jump[j]) <= 0:
+        return p_jump[j]
+    p_low = p_jump[j - 1] if j > 0 else 0.0
+    return optimize.brentq(
+        func, p_low, p_jump[j], xtol=FLOAT_INFO.tiny, rtol=4 * FLOAT_INFO.eps
+    )
+
+
+def _binom_test_rejected_above(func: Callable[[float], float], limit: float):
+    """
+    Step up from an upper limit to the first proportion that binomtest rejects
+
+    The limits of the "binom_test" interval are proportions where the test
+    rejects, func(limit) <= 0. At a limit from `_binom_test_lower_outer`,
+    rounding can leave the p-value of binomtest above alpha.
+    """
+    step = 4 * FLOAT_INFO.eps * (1 - limit)
+    val = limit
+    while func(val) > 0:
+        val = min(limit + step, 1.0)
+        step *= 2
+    return val
+
+
 def proportion_confint(
     count, nobs, alpha: float = 0.05, method="normal", alternative: str = "two-sided"
 ):
@@ -173,7 +264,15 @@ def proportion_confint(
     otherwise produce bounds slightly outside of it.
 
     Method "binom_test" directly inverts the binomial test in scipy.stats,
-    which has discrete steps.
+    which has discrete steps. The two-sided p-value is not monotone in the
+    proportion, so that the set of proportions that the test does not reject
+    can have gaps. The interval is the smallest interval that contains all of
+    them, as in the R package exactci.
+
+    .. versionchanged:: 0.16.0
+
+       Before, a limit could be the inner edge of such a gap, so that the
+       interval left out proportions that the test does not reject.
 
     TODO: binom_test intervals raise an exception in small samples if one
        interval bound is close to zero or one.
@@ -273,8 +372,16 @@ def proportion_confint(
                     new_ub = val + (upper_bnd - val) / 2**power
                     while func(new_ub) > 0 and power >= 0:
                         power -= 1
-                        new_ub = val - (upper_bnd - val) / 2**power
+                        new_ub = val + (upper_bnd - val) / 2**power
                     val, _ = _bisection_search_conservative(func, _q, new_ub)
+                # The set of accepted proportions can have gaps above
+                # c_work / n, on the side away from 0 (a scan of all
+                # nobs <= 120 found none below it). If proportions above val
+                # are accepted, continue outwards to the last of them. The
+                # p-value of n - c_work at 1 - p is the p-value of c_work at p.
+                outer = _binom_test_lower_outer(n - c_work, n, alpha, 1 - val)
+                if outer is not None:
+                    val = _binom_test_rejected_above(func, 1 - outer)
                 ci_upp.flat[index] = val
             if reverse:
                 temp = ci_upp.flat[index]
@@ -1769,6 +1876,20 @@ def confint_proportions_2indep(
         Lower and upper confidence limits for the chosen comparison
         (`compare`) of the two proportions.
 
+    Raises
+    ------
+    ValueError
+        If compare is "odds-ratio", and method is "logit" and a count is 0
+        or equal to its nobs, or method is "logit-smoothed" and both counts
+        are 0 or both are equal to their nobs. The log odds ratio or its
+        variance is not finite in these cases.
+
+        .. versionchanged:: 0.16.0
+
+           Before, these cases raised a ZeroDivisionError for Python
+           integers, and returned limits of nan, 0 or inf with
+           RuntimeWarnings for NumPy numbers.
+
     See Also
     --------
     test_proportions_2indep
@@ -1897,6 +2018,24 @@ def confint_proportions_2indep(
     elif compare == "odds-ratio":
         # odds_ratio = p1 / (1 - p1) / p2 * (1 - p2)
         if method in ["logit", "logit-adjusted", "logit-smoothed"]:
+            c1, n1, c2, n2 = map(np.asarray, (count1, nobs1, count2, nobs2))
+            if method == "logit" and np.any(
+                (c1 == 0) | (c1 == n1) | (c2 == 0) | (c2 == n2)
+            ):
+                raise ValueError(
+                    'method "logit" needs counts strictly between 0 and nobs. The '
+                    "log odds ratio or its variance is not finite if a count is 0 "
+                    'or equal to nobs. Use method "logit-adjusted" instead.'
+                )
+            if method == "logit-smoothed" and np.any(
+                ((c1 == 0) & (c2 == 0)) | ((c1 == n1) & (c2 == n2))
+            ):
+                raise ValueError(
+                    'method "logit-smoothed" needs counts that are not both 0 and '
+                    "not both equal to nobs. The smoothing adds nothing to the "
+                    "empty cells then, and the log odds ratio is not finite. Use "
+                    'method "logit-adjusted" instead.'
+                )
             if method == "logit-smoothed":
                 adjusted = _shrink_prob(
                     count1, nobs1, count2, nobs2, shrink_factor=2
@@ -1922,15 +2061,28 @@ def confint_proportions_2indep(
             upp = np.exp(np.log(odds_ratio_) + d_log)
 
         elif method == "score":
-            low, upp = _score_confint_inversion(
-                count1,
-                nobs1,
-                count2,
-                nobs2,
-                compare=compare,
-                alpha=alpha,
-                correction=correction,
-            )
+            if count1 in (0, nobs1) or count2 in (0, nobs2):
+                # The estimate is 0, inf or not defined, and a limit is 0 or
+                # inf. The logit interval gives no starting values.
+                low, upp = _score_confint_inversion_ratio(
+                    count1,
+                    nobs1,
+                    count2,
+                    nobs2,
+                    alpha=alpha,
+                    correction=correction,
+                    compare="odds-ratio",
+                )
+            else:
+                low, upp = _score_confint_inversion(
+                    count1,
+                    nobs1,
+                    count2,
+                    nobs2,
+                    compare=compare,
+                    alpha=alpha,
+                    correction=correction,
+                )
 
         else:
             raise ValueError("method not recognized")
@@ -3153,12 +3305,17 @@ def _score_confint_inversion(
     Returns
     -------
     low : float
-        Lower confidence bound.
+        Lower confidence bound. For `diff`, it is -1 if the estimate is -1.
     upp : float
-        Upper confidence bound.
+        Upper confidence bound. For `diff`, it is 1 if the estimate is 1.
     """
 
     def func(v):
+        if compare == "diff" and v == param:
+            # The p-value is 1 at the estimate. The score test divides 0 by 0
+            # there if both counts are 0, both are equal to nobs, or the
+            # estimate is -1 or 1.
+            return 1 - alpha
         r = test_proportions_2indep(
             count1,
             nobs1,
@@ -3172,17 +3329,21 @@ def _score_confint_inversion(
         )
         return r.pvalue - alpha
 
-    rt0 = test_proportions_2indep(
-        count1,
-        nobs1,
-        count2,
-        nobs2,
-        value=0,
-        compare=compare,
-        method="score",
-        correction=correction,
-        alternative="two-sided",
-    )
+    # only the estimates are used. The default null value, equal proportions,
+    # avoids the degenerate ratio of 0, which divides 0 by 0. The statistic is
+    # still 0 / 0 if both counts are 0 or both are equal to nobs.
+    with np.errstate(invalid="ignore"):
+        rt0 = test_proportions_2indep(
+            count1,
+            nobs1,
+            count2,
+            nobs2,
+            value=None,
+            compare=compare,
+            method="score",
+            correction=correction,
+            alternative="two-sided",
+        )
 
     # use default method to get starting values
     # this will not work if score confint becomes default
@@ -3226,25 +3387,38 @@ def _score_confint_inversion(
                 x = x + 0.5 * (limit - x)
             return x
 
-        ub = _expand(ub, 0.99999)
-        lb = _expand(lb, -0.99999)
+        if param < 1:
+            ub = _expand(ub, 0.99999)
+        if param > -1:
+            lb = _expand(lb, -0.99999)
 
-    # root finding for confint bounds
-    upp = optimize.brentq(func, param, ub)
-    low = optimize.brentq(func, lb, param)
+    # root finding for confint bounds. If the estimate of the difference is -1
+    # or 1, then it is also a limit, the p-value is 1 there.
+    if compare == "diff" and param == 1:
+        upp = 1.0
+    else:
+        upp = optimize.brentq(func, param, ub)
+    if compare == "diff" and param == -1:
+        low = -1.0
+    else:
+        low = optimize.brentq(func, lb, param)
     return low, upp
 
 
 def _score_confint_inversion_ratio(
-    count1, nobs1, count2, nobs2, alpha=0.05, correction=True
+    count1, nobs1, count2, nobs2, alpha=0.05, correction=True, compare="ratio"
 ):
     """
-    Compute score confidence interval of the risk ratio by inverting the test
+    Compute score confidence interval of the risk or odds ratio by inversion
 
-    This is used if a count is equal to nobs. Then the closed form of
-    Koopman/Nam in `_confint_riskratio_koopman` does not apply, because the
-    constrained estimate is on the boundary of the parameter space for
-    part of the range of the ratio.
+    For the risk ratio, this is used if a count is equal to nobs. Then the
+    closed form of Koopman/Nam in `_confint_riskratio_koopman` does not apply,
+    because the constrained estimate is on the boundary of the parameter space
+    for part of the range of the ratio.
+
+    For the odds ratio, this is used if a count is 0 or equal to nobs. Then
+    the estimate is 0, inf or not defined, and `_score_confint_inversion` has
+    no starting values.
 
     Parameters
     ----------
@@ -3258,15 +3432,20 @@ def _score_confint_inversion_ratio(
     correction : bool, optional
         If correction is True (default), then the Miettinen and Nurminen
         small sample correction to the variance nobs / (nobs - 1) is used.
+    compare : {"ratio", "odds-ratio"}, optional
+        The risk ratio p1 / p2 or the odds ratio p1 / (1 - p1) / (p2 / (1 - p2)).
+        For the odds ratio, a count must be 0 or equal to nobs.
 
     Returns
     -------
     low : float
-        Lower confidence bound, it is 0 if count1 is 0.
+        Lower confidence bound, it is 0 if count1 is 0, and for the odds ratio
+        also if count2 is equal to nobs2.
     upp : float
-        Upper confidence bound, it is inf if count2 is 0.
+        Upper confidence bound, it is inf if count2 is 0, and for the odds
+        ratio also if count1 is equal to nobs1.
     """
-    if count1 == nobs1 and count2 == nobs2:
+    if compare == "ratio" and count1 == nobs1 and count2 == nobs2:
         # The estimate is ratio=1, where the score test is 0 / 0. For ratio > 1
         # the constrained estimate is p1 = 1, p2 = 1 / ratio, and for ratio < 1
         # it is p1 = ratio, p2 = 1. The squared score statistic is then
@@ -3278,6 +3457,18 @@ def _score_confint_inversion_ratio(
             c_z2 *= nobs / (nobs - 1)
         return nobs1 / (nobs1 + c_z2), 1 + c_z2 / nobs2
 
+    # The p-value stays above alpha towards a ratio of 0 if the estimate is 0,
+    # and towards a ratio of inf if it is inf. Then the limit is 0 or inf.
+    if compare == "ratio":
+        low_zero, upp_inf = count1 == 0, count2 == 0
+    else:
+        # the odds ratio is 0 if p1 = 0 or p2 = 1, and inf if p1 = 1 or p2 = 0
+        low_zero = count1 == 0 or count2 == nobs2
+        upp_inf = count2 == 0 or count1 == nobs1
+    if low_zero and upp_inf:
+        # The ratio is not defined, the p-value is 1 for all values
+        return 0.0, np.inf
+
     def func(log_ratio):
         res = score_test_proportions_2indep(
             count1,
@@ -3285,7 +3476,7 @@ def _score_confint_inversion_ratio(
             count2,
             nobs2,
             value=np.exp(log_ratio),
-            compare="ratio",
+            compare=compare,
             correction=correction,
         )
         return res.pvalue - alpha
@@ -3304,24 +3495,31 @@ def _score_confint_inversion_ratio(
         bracket = sorted((log_inside, log_outside))
         return np.exp(optimize.brentq(func, *bracket))
 
-    if count1 > 0 and count2 > 0:
-        # The p-value is 1 at the estimate
+    if not (low_zero or upp_inf):
+        # The p-value is 1 at the estimate (only the risk ratio gets here)
         log_inside = np.log(count1 / nobs1 * nobs2 / count2)
     else:
-        # The estimate is 0 or inf. Start at the log-adjusted estimate and move
-        # to the side where the p-value goes to 1.
-        log_inside = np.log(
-            (count1 + 0.5) / (nobs1 + 0.5) * (nobs2 + 0.5) / (count2 + 0.5)
-        )
+        # The estimate is 0 or inf. Start at the estimate with 0.5 added to
+        # the counts (log-adjusted or logit-adjusted) and move to the side
+        # where the p-value goes to 1.
+        if compare == "ratio":
+            log_inside = np.log(
+                (count1 + 0.5) / (nobs1 + 0.5) * (nobs2 + 0.5) / (count2 + 0.5)
+            )
+        else:
+            log_inside = np.log(
+                (count1 + 0.5)
+                / (nobs1 - count1 + 0.5)
+                * (nobs2 - count2 + 0.5)
+                / (count2 + 0.5)
+            )
         for step in 2.0 ** np.arange(9):
             if func(log_inside) > 0:
                 break
-            log_inside += step if count2 == 0 else -step
+            log_inside += step if upp_inf else -step
 
-    # The p-value stays above alpha towards a ratio of 0 if count1 is 0, and
-    # towards a ratio of inf if count2 is 0. Then the limit is 0 or inf.
-    low = 0.0 if count1 == 0 else limit(log_inside, -1)
-    upp = np.inf if count2 == 0 else limit(log_inside, 1)
+    low = 0.0 if low_zero else limit(log_inside, -1)
+    upp = np.inf if upp_inf else limit(log_inside, 1)
     return low, upp
 
 

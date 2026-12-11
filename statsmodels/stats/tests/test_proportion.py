@@ -1096,6 +1096,44 @@ def test_confint_2indep():
     assert_allclose(ci, [1.246622, 56.461576], rtol=0.01)
 
 
+@pytest.mark.parametrize("int_type", [int, np.int64], ids=["python", "numpy"])
+@pytest.mark.parametrize(
+    "method, counts",
+    [
+        ("logit", (0, 10, 5, 10)),
+        ("logit", (5, 10, 0, 10)),
+        ("logit", (10, 10, 5, 10)),
+        ("logit", (5, 10, 10, 10)),
+        ("logit", (0, 10, 10, 10)),
+        ("logit-smoothed", (0, 10, 0, 10)),
+        ("logit-smoothed", (10, 10, 10, 10)),
+    ],
+)
+def test_confint_2indep_odds_ratio_logit_boundary_raises(method, counts, int_type):
+    # With a count of 0 or nobs, the logit interval divides by zero: Python
+    # ints raised a ZeroDivisionError, NumPy ints gave limits of nan, 0 or inf
+    # with RuntimeWarnings. The smoothed counts are 0 only if both counts are 0
+    # or both are equal to nobs.
+    counts = [int_type(c) for c in counts]
+    with pytest.raises(ValueError, match=f'method "{method}" needs counts'):
+        confint_proportions_2indep(*counts, compare="odds-ratio", method=method)
+
+
+@pytest.mark.parametrize("int_type", [int, np.int64], ids=["python", "numpy"])
+def test_confint_2indep_odds_ratio_logit_smoothed_one_zero(int_type):
+    # One count of 0 is smoothed: 2 * nobs_i * total_j / nobs**2 is added to
+    # each cell, here 0.25 to the successes and 0.75 to the failures of both
+    # samples (5 successes and 15 failures in 20 observations).
+    counts = [int_type(c) for c in (0, 10, 5, 10)]
+    ci = confint_proportions_2indep(
+        *counts, compare="odds-ratio", method="logit-smoothed"
+    )
+    log_or = np.log(0.25 / 10.75 / (5.25 / 5.75))
+    se = np.sqrt(1 / 0.25 + 1 / 10.75 + 1 / 5.25 + 1 / 5.75)
+    z = stats.norm.isf(0.025)
+    assert_allclose(ci, np.exp([log_or - z * se, log_or + z * se]), rtol=1e-12)
+
+
 @pytest.mark.parametrize("value", [-0.3, -0.1, 0.05, 0.2, 0.4])
 @pytest.mark.parametrize(
     "count1, nobs1, count2, nobs2",
@@ -1166,6 +1204,57 @@ def test_confint_2indep_propcis():
         count1, nobs1, count2, nobs2, compare="ratio", method="score", correction=False
     )
     assert_allclose(ci1, ci, atol=6e-7)
+
+
+# R 4.6.2, ratesci 1.1.1, bcf is the N / (N - 1) correction:
+# > scoreci(x1, n1, x2, n2, contrast = "OR", skew = FALSE, or_bias = FALSE,
+# +         bcf = bcf, precis = 12)$estimates[, c("lower", "upper")]
+# (PropCIs orscoreci differs from both in the fourth digit, also for tables
+# without a zero count.)
+_ODDS_RATIO_SCORE_BOUNDARY = [
+    # counts, limits with correction, limits without correction
+    ((0, 10, 0, 10), (0, np.inf), (0, np.inf)),
+    ((10, 10, 10, 10), (0, np.inf), (0, np.inf)),
+    ((0, 10, 10, 10), (0, 0.04087757859), (0, 0.036892014678)),
+    ((10, 10, 0, 10), (24.4632885432, np.inf), (27.1061368899, np.inf)),
+    ((0, 20, 5, 20), (0, 0.657242669544), (0, 0.63897962117)),
+    ((5, 20, 0, 20), (1.52150803096, np.inf), (1.56499513735, np.inf)),
+    ((3, 10, 10, 10), (0, 0.245448792129), (0, 0.229376252879)),
+    ((10, 10, 3, 10), (4.07416957047, np.inf), (4.3596492115, np.inf)),
+    ((0, 15, 25, 25), (0, 0.010341714721), (0, 0.009831426784)),
+]
+
+
+@pytest.mark.parametrize("correction", [True, False])
+@pytest.mark.parametrize("counts, ci_corr, ci_nocorr", _ODDS_RATIO_SCORE_BOUNDARY)
+def test_confint_2indep_odds_ratio_score_boundary(
+    counts, ci_corr, ci_nocorr, correction
+):
+    # A count of 0 or equal to nobs: the estimate is 0, inf or not defined, and
+    # the starting values from the "logit" interval raised ZeroDivisionError.
+    # The limit is 0 or inf on the side of the estimate.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        low, upp = confint_proportions_2indep(
+            *counts, compare="odds-ratio", method="score", correction=correction
+        )
+    low_r, upp_r = ci_corr if correction else ci_nocorr
+    # ratesci solves to about 1e-10
+    if low_r == 0:
+        assert_equal(low, 0)
+    else:
+        assert_allclose(low, low_r, rtol=1e-9)
+    assert_allclose(upp, upp_r, rtol=1e-9)
+    for limit in (low, upp):
+        if 0 < limit < np.inf:
+            _, pvalue = score_test_proportions_2indep(
+                *counts,
+                value=limit,
+                compare="odds-ratio",
+                correction=correction,
+                return_results=False,
+            )
+            assert_allclose(pvalue, 0.05, rtol=1e-8)
 
 
 def test_score_test_2indep():
@@ -1425,6 +1514,23 @@ def test_equivalence_2indep():
             correction=False,
         )
         assert_allclose(res.pvalue[0], alpha, atol=1e-10)
+
+
+@pytest.mark.parametrize("correction", [True, False])
+@pytest.mark.parametrize(
+    "counts", [(7, 34, 1, 34), (36, 40, 16, 80), (15, 40, 12, 60), (3, 20, 9, 25)]
+)
+def test_score_confint_inversion_ratio(counts, correction):
+    # Inverting the score test for the risk ratio numerically gives Koopman's
+    # interval, which has a closed form. The estimate was computed from a
+    # score test at a ratio of 0, which divided 0 by 0 with a RuntimeWarning.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ci = smprop._score_confint_inversion(
+            *counts, compare="ratio", correction=correction
+        )
+    res = smprop._confint_riskratio_koopman(*counts, correction=correction)
+    assert_allclose(ci, res.confint, rtol=1e-9)
 
 
 def test_score_confint_koopman_nam():
@@ -1844,6 +1950,84 @@ def test_proportion_confint_binom_test(count, nobs, alpha, alternative, expected
     assert_allclose(np.array([ci_low, ci_upp]), np.array(expected), rtol=rtol)
 
 
+@pytest.mark.parametrize(
+    "count, nobs, alpha",
+    [
+        (12, 40, 0.33019394),
+        (28, 40, 0.33019394),
+        (2, 35, 2.73322e-05),
+        (1, 17, 0.0008217208),
+    ],
+)
+def test_proportion_confint_binom_test_upper_search(count, nobs, alpha):
+    # The two-sided p-value of binomtest is not monotone in the proportion.
+    # For these alpha, brentq returns an upper limit where the p-value is
+    # still above alpha, and so is the p-value a step further. The search for
+    # a conservative limit then stepped backwards, below the estimate, and
+    # raised "ValueError: problem with signs". (28 is 40 - 12: the lower count
+    # is used for the upper limit and the result is mirrored.)
+    # Which side of the root brentq returns depends on the last bits of the
+    # p-values, so that the search may not run on every platform. Where it
+    # runs (Linux and Windows), the limits agree to 2e-8 with R's exactci,
+    # the smallest interval that contains all proportions that the test does
+    # not reject, for example for (12, 40) the upper limit 0.3891252560656 of
+    # > binom.exact(12, 40, conf.level = 1 - 0.33019394, tsmethod = "minlike",
+    # +             control = list(relErr = 1 + 1e-7, tol = 1e-14,
+    # +                            pRange = c(1e-10, 1 - 1e-10)))$conf.int
+    # Either way, the limits are boundaries of the set of proportions that
+    # the test does not reject: it rejects at the limits and does not reject
+    # just inside them (the conservative bisection stops within about 4e-9).
+    ci = proportion_confint(count, nobs, alpha=alpha, method="binom_test")
+    assert ci[0] <= count / nobs <= ci[1]
+    for limit, step in ((ci[0], 1e-7), (ci[1], -1e-7)):
+        if 0 < limit < 1:
+            assert stats.binomtest(count, nobs, p=limit).pvalue <= alpha
+            assert stats.binomtest(count, nobs, p=limit + step).pvalue >= alpha
+
+
+@pytest.mark.parametrize(
+    "count, nobs, alpha, expected",
+    [
+        (0, 20, 0.1, (0.0, 0.1466829959925)),
+        (0, 21, 0.1, (0.0, 0.1398019289302)),
+        (1, 17, 0.5, (0.0399533131452, 0.1614858219568)),
+        (1, 19, 0.5, (0.0358240020575, 0.1452060516057)),
+        (2, 22, 0.2, (0.0376305579426, 0.2305000292431)),
+        (3, 37, 2.73322e-05, (0.0015408796066, 0.4043817327550)),
+        (9, 38, 0.3, (0.1765348408398, 0.3313111894300)),
+        # mirrored, count > nobs / 2: the lower limit is 1 - upper of (1, 20)
+        (19, 20, 0.1, (0.7772520506401, 0.9947458259305)),
+    ],
+)
+def test_proportion_confint_binom_test_outer_limit(count, nobs, alpha, expected):
+    # The two-sided p-value is not monotone in the proportion, the set of
+    # proportions that the test does not reject has a gap above count / nobs
+    # (below it if count > nobs / 2) for these cases. The limit was the inner
+    # edge of the gap. It is the last proportion that is not rejected, which
+    # gives the smallest interval that contains all of them, as R's exactci
+    # 1.4.5:
+    # > binom.exact(1, 19, conf.level = 1 - 0.5, tsmethod = "minlike",
+    # +             control = exactci:::binomControl(relErr = 1 + 1e-7,
+    # +                 tol = 1e-14, pRange = c(1e-10, 1 - 1e-10)))$conf.int
+    # exactci puts the jumps of the p-value where two outcomes are equally
+    # likely, scipy where one is 1 + 1e-7 times as likely as the other, so
+    # that the limits at a jump differ by up to about 3e-8.
+    ci = proportion_confint(count, nobs, alpha=alpha, method="binom_test")
+    assert_allclose(ci, expected, rtol=5e-8)
+    if count <= nobs / 2:
+        limit, inside = ci[1], ci[1] - 1e-9
+        outside = np.linspace(ci[1], 1, 402)[1:-1]
+    else:
+        limit, inside = ci[0], ci[0] + 1e-9
+        outside = np.linspace(0, ci[0], 402)[1:-1]
+    # The limits are jumps of the p-value. The test rejects at the limit and on
+    # a grid of the proportions outside it, and does not reject just inside it.
+    assert stats.binomtest(count, nobs, p=limit).pvalue <= alpha
+    assert stats.binomtest(count, nobs, p=inside).pvalue > alpha
+    pvalues = [stats.binomtest(count, nobs, p=p).pvalue for p in outside]
+    assert max(pvalues) <= alpha
+
+
 def test_binom_test_alternative_deprecated_alias():
     # undocumented short forms still work but warn, and are equivalent to
     # spelling out the documented alternative
@@ -2227,6 +2411,69 @@ def test_confint_2indep_score_diff_bracket(counts, expected):
     # z**2 = qchisq(0.95, 1)
     res = confint_proportions_2indep(*counts, method="score", compare="diff")
     assert_allclose(res, expected, rtol=1e-7)
+
+
+# R 4.6.2, ratesci 1.1.1, bcf is the N / (N - 1) correction:
+# > scoreci(x1, n1, x2, n2, contrast = "RD", skew = FALSE, bcf = bcf,
+# +         precis = 12)$estimates[, c("lower", "upper")]
+# PropCIs 0.3.0 diffscoreci (with the correction) agrees to 1e-7, for example
+# > diffscoreci(0, 10, 0, 10, conf.level = 0.95)$conf.int
+# [1] -0.287933945656  0.287933945656
+_DIFF_SCORE_BOUNDARY = [
+    # counts, limits with correction, limits without correction
+    ((0, 10, 0, 10), (-0.287933941293, 0.287933941282),
+     (-0.277532799885, 0.277532799863)),
+    ((10, 10, 10, 10), (-0.287933941282, 0.287933941293),
+     (-0.277532799863, 0.277532799885)),
+    ((0, 15, 0, 25), (-0.136142484989, 0.208023577124),
+     (-0.133192250982, 0.203883301036)),
+    ((0, 10, 10, 10), (-1, -0.663641551895), (-1, -0.677749683894)),
+    ((10, 10, 0, 10), (0.663641551895, 1), (0.677749683894, 1)),
+    ((0, 15, 25, 25), (-1, -0.791976422876), (-1, -0.796116698964)),
+]
+
+
+@pytest.mark.parametrize("correction", [True, False])
+@pytest.mark.parametrize("counts, ci_corr, ci_nocorr", _DIFF_SCORE_BOUNDARY)
+def test_confint_2indep_score_diff_boundary(counts, ci_corr, ci_nocorr, correction):
+    # Both counts 0, both equal to nobs, or an estimate of -1 or 1: the score
+    # statistic is 0 / 0 at the estimate, and the root finding raised "The
+    # function value at x=0.0 is NaN; solver cannot continue". If the estimate
+    # is -1 or 1, it is also a limit.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        ci = confint_proportions_2indep(
+            *counts, method="score", compare="diff", correction=correction
+        )
+    # ratesci solves to about 1e-10
+    assert_allclose(ci, ci_corr if correction else ci_nocorr, rtol=1e-9)
+
+
+@pytest.mark.parametrize("correction", [True, False])
+@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("nobs1, nobs2", [(10, 10), (15, 25), (1, 3)])
+def test_confint_2indep_score_diff_all_zero_closed_form(
+    nobs1, nobs2, full, correction
+):
+    # If both counts are 0, the restricted MLE for diff > 0 is p2 = 0 and
+    # p1 = diff, and the squared score statistic is
+    # nobs1 * diff / ((1 - diff) * c), with c = N / (N - 1) if correction is
+    # True, else 1. It is crit**2 at diff = c crit**2 / (nobs1 + c crit**2),
+    # and likewise for diff < 0 with nobs2. If both counts are equal to nobs,
+    # the roles of the samples are swapped.
+    c_z2 = stats.norm.isf(0.025) ** 2
+    if correction:
+        c_z2 *= (nobs1 + nobs2) / (nobs1 + nobs2 - 1)
+    if full:
+        counts = (nobs1, nobs1, nobs2, nobs2)
+        expected = (-c_z2 / (nobs1 + c_z2), c_z2 / (nobs2 + c_z2))
+    else:
+        counts = (0, nobs1, 0, nobs2)
+        expected = (-c_z2 / (nobs2 + c_z2), c_z2 / (nobs1 + c_z2))
+    ci = confint_proportions_2indep(
+        *counts, method="score", compare="diff", correction=correction
+    )
+    assert_allclose(ci, expected, rtol=1e-10)
 
 
 @pytest.mark.parametrize(
