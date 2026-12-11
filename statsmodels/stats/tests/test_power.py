@@ -1319,6 +1319,69 @@ def test_normal_sample_size_one_tail():
     assert_array_equal(nobs_with_zeros[powers <= alphas], 0)
 
 
+# (function, fixed arguments, argument, values)
+_SEQUENCE_CASES = [
+    (smp.ttest_power, {"nobs": 20, "alpha": 0.05}, "effect_size", [0.5, -0.3]),
+    (smp.ttest_power, {"effect_size": 0.5, "alpha": 0.05}, "nobs", [20, 30]),
+    (smp.ttest_power, {"effect_size": 0.5, "nobs": 20}, "alpha", [0.05, 0.1]),
+    (smp.ttest_power, {"effect_size": 0.5, "nobs": 20, "alpha": 0.05}, "df",
+     [10, 30]),
+    (smp.normal_power, {"nobs": 20, "alpha": 0.05}, "effect_size", [0.5, -0.3]),
+    (smp.normal_power, {"effect_size": 0.5, "nobs": 20}, "alpha", [0.05, 0.1]),
+    (smp.normal_power, {"effect_size": 0.5, "nobs": 20, "alpha": 0.05}, "sigma",
+     [1.0, 2.0]),
+    (smp.normal_power_het, {"nobs": 20, "alpha": 0.05}, "diff", [0.5, -0.3]),
+    (smp.normal_power_het, {"diff": 0.5, "nobs": 20}, "alpha", [0.05, 0.1]),
+    (smp.normal_power_het, {"diff": 0.5, "nobs": 20, "alpha": 0.05}, "std_null",
+     [1.0, 2.0]),
+    (smp.normal_power_het, {"diff": 0.5, "nobs": 20, "alpha": 0.05},
+     "std_alternative", [1.0, 2.0]),
+    (smp.normal_sample_size_one_tail, {"diff": 0.5, "power": 0.8, "alpha": 0.05},
+     "std_null", [1.0, 2.0]),
+    (smp.normal_sample_size_one_tail, {"diff": 0.5, "power": 0.8, "alpha": 0.05},
+     "std_alternative", [1.0, 2.0]),
+    (smp.ftest_anova_power, {"nobs": 40, "alpha": 0.05}, "effect_size",
+     [0.3, 0.5]),
+    (smp.ftest_anova_power, {"effect_size": 0.3, "alpha": 0.05}, "nobs",
+     [40, 60]),
+    (smp.ftest_anova_power, {"effect_size": 0.3, "nobs": 40, "alpha": 0.05},
+     "k_groups", [2, 3]),
+    (smp.ftest_power, {"df2": 40, "df1": 3, "alpha": 0.05}, "effect_size",
+     [0.3, 0.1]),
+    (smp.ftest_power, {"effect_size": 0.3, "df1": 3, "alpha": 0.05}, "df2",
+     [40, 50]),
+    (smp.ftest_power, {"effect_size": 0.3, "df2": 40, "alpha": 0.05}, "df1",
+     [3, 5]),
+    (smp.ftest_power_f2, {"df_num": 3, "df_denom": 40, "alpha": 0.05},
+     "effect_size", [0.3, 0.1]),
+    (smp.ftest_power_f2, {"effect_size": 0.3, "df_num": 3, "alpha": 0.05},
+     "df_denom", [40, 50]),
+    (smp.ftest_power_f2, {"effect_size": 0.3, "df_denom": 40, "alpha": 0.05},
+     "df_num", [3, 5]),
+    (smp.TTestPower().power, {"effect_size": 0.5, "nobs": 20}, "alpha",
+     [0.05, 0.1]),
+    (smp.NormalIndPower().power, {"effect_size": 0.5, "nobs1": 20}, "alpha",
+     [0.05, 0.1]),
+]
+_SEQUENCE_IDS = [
+    f"{getattr(case[0], '__qualname__', case[0])}-{case[2]}" for case in _SEQUENCE_CASES
+]
+
+
+@pytest.mark.parametrize("convert", [list, tuple])
+@pytest.mark.parametrize(
+    "func, fixed, arg, values", _SEQUENCE_CASES, ids=_SEQUENCE_IDS
+)
+def test_power_sequence_arguments(func, fixed, arg, values, convert):
+    # the power functions broadcast arrays, and lists and tuples are converted
+    # to arrays. Python arithmetic with a list raised a TypeError, and
+    # ftest_power_f2 repeated a list effect_size 44 times (list * int)
+    expected = [func(**fixed, **{arg: value}) for value in values]
+    res = func(**fixed, **{arg: convert(values)})
+    assert np.shape(res) == (2,)
+    assert_allclose(res, expected, rtol=1e-12)
+
+
 @pytest.mark.parametrize(
     "power_func",
     [
