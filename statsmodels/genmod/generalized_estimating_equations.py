@@ -78,7 +78,7 @@ from statsmodels.tools.sm_exceptions import (
     SpecificationWarning,
     ValueWarning,
 )
-from statsmodels.tools.validation import array_like, is_float_like
+from statsmodels.tools.validation import array_like, bool_like, is_float_like
 
 
 class ParameterConstraint:
@@ -2980,8 +2980,6 @@ class OrdinalGEE(GEE):
         weights=None,
         **kwargs,
     ):
-        from statsmodels.tools.validation import array_like, bool_like
-
         update_dep = bool_like(update_dep, "update_dep")
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
@@ -3440,8 +3438,6 @@ class NominalGEE(GEE):
         weights=None,
         **kwargs,
     ):
-        from statsmodels.tools.validation import array_like, bool_like
-
         update_dep = bool_like(update_dep, "update_dep")
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
