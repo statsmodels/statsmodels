@@ -5,7 +5,7 @@ import pandas as pd
 from pandas import read_csv
 import pytest
 
-from statsmodels.formula.api import gls, ols, wls
+from statsmodels.formula.api import gls, glsar, ols, wls
 from statsmodels.stats.anova import anova_lm
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning
 
@@ -658,7 +658,7 @@ def test_type1_wls():
     np.testing.assert_allclose(table["PR(>F)"].values, pvalue, rtol=1e-8)
 
 
-@pytest.mark.parametrize("model", ["wls", "gls", "ols_offset"])
+@pytest.mark.parametrize("model", ["wls", "gls", "glsar", "ols_offset"])
 def test_type1_whitened_sequential_ssr(model):
     # A Type I sum of squares is the reduction in the residual sum of
     # squares, ssr, when the term is added to the preceding terms
@@ -677,14 +677,22 @@ def test_type1_whitened_sequential_ssr(model):
         sigma = np.diag(rng.uniform(0.2, 5, size=nobs))
         sigma[0, 1] = sigma[1, 0] = 0.1
         kwargs = {"sigma": sigma}
+    elif model == "glsar":
+        # all fits use the AR(1) coefficient of the iterative fit of the
+        # full model, with which its data are whitened
+        full = glsar("y ~ a + x", data, rho=1)
+        full_res = full.iterative_fit(maxiter=5)
+        kwargs = {"rho": full.rho}
     else:
         kwargs = {"offset": rng.standard_normal(nobs)}
-    func = {"wls": wls, "gls": gls, "ols_offset": ols}[model]
+    func = {"wls": wls, "gls": gls, "glsar": glsar, "ols_offset": ols}[model]
     ssr = [
         func(formula, data, **kwargs).fit().ssr
         for formula in ["y ~ 1", "y ~ a", "y ~ a + x"]
     ]
-    table = anova_lm(func("y ~ a + x", data, **kwargs).fit(), typ=1)
+    if model != "glsar":
+        full_res = func("y ~ a + x", data, **kwargs).fit()
+    table = anova_lm(full_res, typ=1)
     np.testing.assert_allclose(
         table["sum_sq"].values, [ssr[0] - ssr[1], ssr[1] - ssr[2], ssr[2]], rtol=1e-10
     )

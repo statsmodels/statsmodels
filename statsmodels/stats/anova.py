@@ -466,6 +466,15 @@ def anova_lm(*args, **kwargs):
     **Type I**: Sequential sums of squares. Each term is tested after the
     terms that precede it in the model. Consequently, the results depend
     on the order of the terms when the design is unbalanced.
+    The sums of squares of WLS and GLS models are those of the whitened data,
+    ``wendog`` and ``wexog``, as is the residual sum of squares ``ssr``.
+
+    .. versionchanged:: 0.16.0
+
+       The Type I sums of squares of WLS and GLS models are computed from the
+       whitened data. Before, they were computed from the unweighted data,
+       while the residual sum of squares was weighted, which gave wrong
+       sums of squares, F statistics and p-values.
 
     **Type II**: Each term is tested after all other terms except higher-order
     terms that contain it. Thus, main effects are not adjusted for
@@ -478,16 +487,6 @@ def anova_lm(*args, **kwargs):
     main effects in models containing interactions, but such tests can be
     difficult to interpret and may depend on the contrast coding used for
     categorical factors.
-
-    The sums of squares of WLS and GLS models are those of the whitened data,
-    ``wendog`` and ``wexog``, as is the residual sum of squares ``ssr``.
-
-    .. versionchanged:: 0.16.0
-
-       The Type I sums of squares of WLS and GLS models are computed from the
-       whitened data. Before, they were computed from the unweighted data,
-       while the residual sum of squares was weighted, which gave wrong
-       sums of squares, F statistics and p-values.
 
     See Also
     --------
