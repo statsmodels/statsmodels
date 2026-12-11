@@ -14,6 +14,7 @@ from statsmodels.genmod.qif import (
 )
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.numdiff import approx_fprime
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 
 def _start_params_model():
@@ -47,7 +48,8 @@ def test_fit_arguments():
     # maxiter is a count, the fit stops at the first gradient norm below
     # gtol, and ddof_scale enters the scale.
     model = _start_params_model()
-    result = model.fit(maxiter=1.0)
+    with pytest.warns(ConvergenceWarning, match="maxiter=1 iterations"):
+        result = model.fit(maxiter=1.0)
     assert len(result.fit_history["qif"]) == 1
     result = model.fit(start_params=np.zeros(2), gtol=1e-3, tol=1e-12)
     gnorm = np.asarray(result.fit_history["gradnorm"])
@@ -57,6 +59,33 @@ def test_fit_arguments():
     result = model.fit(ddof_scale=0)
     resid = model.endog - result.fittedvalues
     assert_allclose(result.scale, np.mean(resid**2), rtol=1e-12)
+
+
+@pytest.mark.parametrize("stop", ["gtol", "tol", "maxiter"])
+def test_fit_converged(stop):
+    # The fit converges when the gradient norm is below gtol or the norm of
+    # the Newton step is below tol.  Otherwise it stops at maxiter with a
+    # ConvergenceWarning.  A threshold of 0 is never reached.
+    model = _start_params_model()
+    kwds = {
+        "gtol": {"gtol": 1e-3, "tol": 0},
+        "tol": {"gtol": 0, "tol": 1e-3},
+        "maxiter": {"gtol": 0, "tol": 0, "maxiter": 3},
+    }[stop]
+    if stop == "maxiter":
+        with pytest.warns(ConvergenceWarning, match="did not converge"):
+            result = model.fit(start_params=np.zeros(2), **kwds)
+        assert len(result.fit_history["qif"]) == 3
+    else:
+        result = model.fit(start_params=np.zeros(2), **kwds)
+    assert result.converged is (stop != "maxiter")
+    gnorm = np.asarray(result.fit_history["gradnorm"])
+    snorm = np.asarray(result.fit_history["stepnorm"])
+    if stop == "gtol":
+        assert gnorm[-1] < 1e-3 < gnorm[0]
+    elif stop == "tol":
+        assert len(snorm) == len(gnorm)
+        assert snorm[-1] < 1e-3 < snorm[0]
 
 
 def test_fit_invalid_arguments():
@@ -482,10 +511,12 @@ def test_qif_start_params():
     jac = approx_fprime(start, lambda p: moments(p).mean(0), centered=True)
     grad = approx_fprime(start, lambda p: _qif_statistic(moments(p)), centered=True)
     step = np.linalg.solve(2 * jac.T @ np.linalg.solve(cmat, jac), grad)
-    result3 = QIF(endog, exog, groups, cov_struct=cs).fit(
-        start_params=start.copy(), maxiter=1
-    )
+    with pytest.warns(ConvergenceWarning, match="did not converge"):
+        result3 = QIF(endog, exog, groups, cov_struct=cs).fit(
+            start_params=start.copy(), maxiter=1
+        )
     assert len(result3.fit_history["qif"]) == 1
+    assert result3.converged is False
     # rtol for the finite differences
     assert_allclose(result3.params, start - step, rtol=1e-6)
 
