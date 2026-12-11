@@ -1341,6 +1341,55 @@ class TestGEE:
             if cov_type == "bias_reduced":
                 assert_allclose(result.cov_robust_bc.shape, np.r_[4, 4])
 
+    def test_constraint_start_params(self):
+        # The starting values of a constrained GEE are those of all
+        # coefficients, for example the estimates without the constraint,
+        # and are projected onto L b = R. They raised "shapes not aligned".
+        rng = np.random.default_rng(5208)
+        n = 200
+        exog = np.column_stack((np.ones(n), rng.standard_normal((n, 3))))
+        endog = rng.poisson(np.exp(exog @ [0.3, 0.5, 0.4, 0.0]))
+        groups = np.repeat(np.arange(50), 4)
+        lhs, rhs = np.array([[0.0, 1.0, -1.0, 0.0]]), np.array([0.1])
+
+        def model(constraint=(lhs, rhs)):
+            return gee.GEE(
+                endog,
+                exog,
+                groups,
+                family=families.Poisson(),
+                cov_struct=cov_struct.Exchangeable(),
+                constraint=constraint,
+            )
+
+        res_u = model(constraint=None).fit()
+        start = np.asarray(res_u.params)
+        # without iterations, fit returns the start projected onto L b = R
+        proj = start - lhs[0] * (lhs[0] @ start - rhs[0]) / (lhs[0] @ lhs[0])
+        res0 = model().fit(start_params=start, maxiter=0)
+        assert_allclose(res0.params, proj, rtol=1e-12)
+        # a start in the coordinates of the reduced design, which the fit
+        # uses, still works
+        mod = model()
+        start_reduced = mod.constraint.lhs0.T @ start
+        res0 = mod.fit(start_params=start_reduced, maxiter=0)
+        assert_allclose(res0.params, proj, rtol=1e-12)
+
+        res = model().fit(ctol=1e-10)
+        assert_allclose(res.params[1] - res.params[2], 0.1, rtol=1e-10)
+        for start in [res_u.params, res.params, list(np.zeros(4))]:
+            res1 = model().fit(start_params=start, ctol=1e-10)
+            # rtol: the fits solve the same equations to ctol=1e-10
+            assert_allclose(res1.params, res.params, rtol=1e-7)
+            assert_allclose(res1.bse, res.bse, rtol=1e-6)
+
+        # integer starting values are converted to float, also without a
+        # constraint; they raised a UFuncTypeError
+        res_u = model(constraint=None).fit(ctol=1e-10)
+        res1 = model(constraint=None).fit(start_params=[0, 0, 0, 0], ctol=1e-10)
+        # rtol: the fits solve the same equations to ctol=1e-10
+        assert_allclose(res1.params, res_u.params, rtol=1e-7)
+
     def test_linear(self):
         # library(gee)
 
