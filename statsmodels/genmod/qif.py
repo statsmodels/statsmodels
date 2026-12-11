@@ -418,7 +418,16 @@ class QIF(base.Model):
         Estimate the dispersion/scale.
 
         The scale parameter for binomial and Poisson families is
-        fixed at 1, otherwise it is estimated from the data.
+        fixed at 1, otherwise it is the sum of the squared Pearson
+        residuals divided by ``nobs - ddof_scale``, with `ddof_scale` from
+        the last call of `fit`, or the number of columns of exog.
+
+        .. versionchanged:: 0.16.0
+
+           The Pearson residuals replace the residuals, which gave a
+           scale that is not the dispersion of families other than
+           Gaussian.  Before `fit`, a row of exog was used as
+           `ddof_scale`.
 
         Parameters
         ----------
@@ -438,11 +447,11 @@ class QIF(base.Model):
         if hasattr(self, "ddof_scale"):
             ddof_scale = self.ddof_scale
         else:
-            ddof_scale = self.exog[1]
+            ddof_scale = self.exog.shape[1]
 
         lpr = np.dot(self.exog, params)
         mean = self.family.link.inverse(lpr)
-        resid = self.endog - mean
+        resid = (self.endog - mean) / np.sqrt(self.family.variance(mean))
         scale = np.sum(resid**2) / (self.nobs - ddof_scale)
 
         return scale
@@ -517,9 +526,15 @@ class QIF(base.Model):
         ddof_scale : int, optional
             Degrees of freedom for the scale parameter. Except for the
             binomial and Poisson families, for which the scale is 1, the
-            scale is the sum of squared residuals divided by
+            scale is the sum of squared Pearson residuals divided by
             `nobs - ddof_scale`. The default is the number of columns of
             exog.
+
+            .. versionchanged:: 0.16.0
+
+               The scale uses the Pearson residuals instead of the
+               residuals, which changes it for families other than
+               Gaussian.
 
         Returns
         -------
