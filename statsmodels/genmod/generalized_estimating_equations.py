@@ -755,19 +755,24 @@ class GEE(GLM):
         # Calling super creates self.exog, self.endog, etc. as
         # ndarrays and the original exog, endog, etc. are
         # self.data.endog, etc.
-        super().__init__(
-            endog,
-            exog,
-            groups=groups,
-            time=time,
-            offset=offset,
-            exposure=exposure,
-            weights=weights,
-            dep_data=dep_data,
-            missing=missing,
-            family=family,
-            **kwargs,
-        )
+        with warnings.catch_warnings():
+            # GEE has warned about the link above, GLM would warn again
+            warnings.filterwarnings(
+                "ignore", "The .* link function does not respect", DomainWarning
+            )
+            super().__init__(
+                endog,
+                exog,
+                groups=groups,
+                time=time,
+                offset=offset,
+                exposure=exposure,
+                weights=weights,
+                dep_data=dep_data,
+                missing=missing,
+                family=family,
+                **kwargs,
+            )
 
         # GLM turns a binomial endog with two columns into proportions and
         # keeps the numbers of trials, which the estimating equations of GEE
@@ -1448,7 +1453,7 @@ class GEE(GLM):
                 expval, i, sdev, (wdmat, wresid)
             )
             if rslt is None:
-                return None, None, None, None
+                return None, None, None
             vinv_d, vinv_resid = tuple(rslt)
 
             bmat += np.dot(dmat.T, vinv_d)
@@ -1611,13 +1616,18 @@ class GEE(GLM):
         else:
             offset = self._offset_exposure
 
-        model = GLM(
-            self.endog,
-            self.exog,
-            family=self.family,
-            offset=offset,
-            freq_weights=self.weights,
-        )
+        with warnings.catch_warnings():
+            # GEE has warned about the link when the model was created
+            warnings.filterwarnings(
+                "ignore", "The .* link function does not respect", DomainWarning
+            )
+            model = GLM(
+                self.endog,
+                self.exog,
+                family=self.family,
+                offset=offset,
+                freq_weights=self.weights,
+            )
         result = model.fit()
         return result.params
 

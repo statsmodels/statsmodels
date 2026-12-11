@@ -835,10 +835,14 @@ class TestGEE:
         msg = "The Identity link function does not respect the domain of the Poisson"
         with pytest.warns(DomainWarning, match=msg) as record:
             model = gee.GEE(endog, exog, groups, family=family)
-        # GEE warns at the line of the caller, GLM again inside GEE
-        assert any(Path(w.filename) == Path(__file__) for w in record)
-        # the GLM that gives the starting values warns again
-        with pytest.warns(DomainWarning, match=msg):
+        # GEE warns once, at the line of the caller; GLM.__init__ does not warn
+        # again
+        record = [w for w in record if issubclass(w.category, DomainWarning)]
+        assert len(record) == 1
+        assert Path(record[0].filename) == Path(__file__)
+        # nor does the GLM that gives the starting values
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DomainWarning)
             result = model.fit()
         with pytest.warns(DomainWarning, match=msg):
             result_glm = GLM(endog, exog, family=family).fit()
@@ -1294,6 +1298,17 @@ class TestGEE:
         msg = "Singular matrix encountered in GEE score test"
         with pytest.warns(ConvergenceWarning, match=msg):
             assert mod.compare_score_test(res_sub) is None
+
+    def test_solver_fails(self):
+        # The solver fails for the three columns of the design, in the first
+        # update of the parameters and again for their covariance. fit warns
+        # about both and returns None.
+        endog, exog, group = _solver_fails_data()
+        mod = gee.GEE(endog, exog, group, cov_struct=_WideDesignSolverFails())
+        msg = "Estimated covariance structure for GEE estimates is singular"
+        with pytest.warns(ConvergenceWarning, match=msg):
+            with pytest.warns(ConvergenceWarning, match="Singular matrix encountered"):
+                assert mod.fit() is None
 
     def test_constraint_solver_fails(self):
         # The constrained model is fit with the two columns of the reduced

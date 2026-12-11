@@ -1,0 +1,6 @@
+- ``GEE.fit`` with a user-defined dependence structure whose
+  ``covariance_matrix_solve`` fails (returns None) warns with a
+  ``ConvergenceWarning`` and returns None, instead of raising "too many values
+  to unpack". A ``GEE`` with a link that does not respect the domain of its
+  family issues the ``DomainWarning`` once, when the model is created, instead
+  of three times. :pr:`11803`
