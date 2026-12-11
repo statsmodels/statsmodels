@@ -1338,6 +1338,34 @@ def test_y_grid_rejects_non_1d(y_grid):
         etest_poisson_2indep(1, 1, 1, 1, y_grid=y_grid)
 
 
+@pytest.mark.parametrize(
+    "compare, method", [("ratio", "etest"), ("ratio", "etest-wald"),
+                        ("diff", "etest"), ("diff", "etest-wald")]
+)
+def test_poisson_2indep_etest_kwds(compare, method):
+    # etest_kwds are passed on to etest_poisson_2indep. For these small counts
+    # the default grid is 0, 1, ..., 100, a shorter grid truncates the
+    # distribution and changes the p-value.
+    method_etest = "wald" if method.endswith("wald") else "score"
+    args = (10, 20, 15, 25)
+    res_default = smr.test_poisson_2indep(*args, method=method, compare=compare)
+    res = smr.test_poisson_2indep(
+        *args, method=method, compare=compare,
+        etest_kwds={"y_grid": np.arange(101)},
+    )
+    assert_allclose(res.pvalue, res_default.pvalue, rtol=1e-13)
+
+    y_grid = np.arange(16)
+    res = smr.test_poisson_2indep(
+        *args, method=method, compare=compare, etest_kwds={"y_grid": y_grid}
+    )
+    expected = etest_poisson_2indep(
+        *args, method=method_etest, compare=compare, y_grid=y_grid
+    )
+    assert_allclose([res.statistic, res.pvalue], expected, rtol=1e-13)
+    assert res.pvalue < res_default.pvalue - 0.01
+
+
 def test_poisson_power_2ratio():
     # power compared to PASS documentation
 
@@ -1822,6 +1850,30 @@ def test_poisson_2indep_invalid_compare_raises():
         confint_poisson_2indep(5, 10, 8, 10, method="score", compare="not-a-compare")
 
 
+@pytest.mark.parametrize("compare", ["ratio", "diff"])
+def test_poisson_2indep_invalid_method_raises(compare):
+    with pytest.raises(ValueError, match='method "not-a-method" not recognized'):
+        smr.test_poisson_2indep(5, 10, 8, 10, method="not-a-method", compare=compare)
+    with pytest.raises(ValueError, match='method "not-a-method" not recognized'):
+        confint_poisson_2indep(
+            5, 10, 8, 10, method="not-a-method", compare=compare
+        )
+    with pytest.raises(ValueError, match="method not recognized"):
+        etest_poisson_2indep(5, 10, 8, 10, method="not-a-method", compare=compare)
+
+
+@pytest.mark.parametrize("value", [None, 1.5])
+def test_poisson_2indep_ratio_default_method(value):
+    # the documented default method for the ratio is "score"
+    res = smr.test_poisson_2indep(60, 514.775, 40, 543.087, value=value)
+    res_score = smr.test_poisson_2indep(
+        60, 514.775, 40, 543.087, value=value, method="score"
+    )
+    assert res.method == "score"
+    assert_allclose(res.statistic, res_score.statistic, rtol=1e-13)
+    assert_allclose(res.pvalue, res_score.pvalue, rtol=1e-13)
+
+
 @pytest.mark.parametrize(
     "count1, exposure1, count2, exposure2",
     [
@@ -1989,6 +2041,40 @@ def test_test_poisson_negative_value():
         smr.test_poisson(5, 10, -0.3, method="score")
 
 
+def test_test_poisson_invalid_options_raise():
+    with pytest.raises(ValueError, match="method needs to be specified"):
+        smr.test_poisson(5, 10, 0.3)
+    with pytest.raises(ValueError, match="unknown method"):
+        smr.test_poisson(5, 10, 0.3, method="not-a-method")
+    with pytest.raises(ValueError, match="alternative should be"):
+        smr.test_poisson(5, 10, 0.3, method="exact-c", alternative="not-an-alt")
+    with pytest.raises(ValueError, match="excess dispersion only supported"):
+        smr.test_poisson(5, 10, 0.3, method="sqrt", dispersion=2)
+
+
+@pytest.mark.parametrize("method", ["wald", "score"])
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+def test_test_poisson_dispersion(method, alternative):
+    # quasi-Poisson: the variance of the count is dispersion * mean, closed
+    # form of the z statistic with the variance at the estimated rate (wald)
+    # or at the rate under the null (score)
+    count, nobs, value, dispersion = 12, 20.0, 0.4, 2.5
+    rate = count / nobs
+    var_rate = rate if method == "wald" else value
+    z = (rate - value) / np.sqrt(dispersion * var_rate / nobs)
+    pvalue = {
+        "two-sided": 2 * stats.norm.sf(abs(z)),
+        "larger": stats.norm.sf(z),
+        "smaller": stats.norm.cdf(z),
+    }[alternative]
+    res = smr.test_poisson(
+        count, nobs, value, method=method, alternative=alternative,
+        dispersion=dispersion,
+    )
+    assert_allclose(res.statistic, z, rtol=1e-13)
+    assert_allclose(res.pvalue, pvalue, rtol=1e-12)
+
+
 @pytest.mark.parametrize(
     "fn, kwargs",
     [
@@ -2017,6 +2103,24 @@ def test_confint_poisson_invalid_inputs_raises(method):
         smr.confint_poisson(5, 0, method=method)
     with pytest.raises(ValueError, match="alpha must be in the range"):
         smr.confint_poisson(5, 10, method=method, alpha=1.5)
+
+
+def test_confint_poisson_invalid_method_raises():
+    with pytest.raises(ValueError, match="method needs to be specified"):
+        smr.confint_poisson(5, 10)
+    with pytest.raises(ValueError, match="unknown method"):
+        smr.confint_poisson(5, 10, method="not-a-method")
+
+
+def test_confint_poisson_exact_zero_count_array():
+    # the lower limit for a zero count is 0 also in an array of counts
+    # R 4.6.2: poisson.test(0, 10)$conf.int and poisson.test(3, 10)$conf.int
+    # 0.000000000000000 0.368887945411394
+    # 0.0618672122895602 0.876727306974232
+    low, upp = smr.confint_poisson(np.array([0, 3]), 10, method="exact-c")
+    assert_equal(low[0], 0)
+    assert_allclose(low[1], 0.0618672122895602, rtol=1e-12)
+    assert_allclose(upp, [0.368887945411394, 0.876727306974232], rtol=1e-12)
 
 
 def test_tolerance_int_poisson_invalid_inputs_raises():

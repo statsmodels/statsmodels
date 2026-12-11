@@ -136,14 +136,87 @@ def nct_sf(x, df, nc):
 
 
 def ncf_cdf(x, dfn, dfd, nc):
+    """
+    Cumulative distribution function of the noncentral F distribution
+
+    Parameters
+    ----------
+    x : array_like
+        Quantiles.
+    dfn : array_like
+        Numerator degrees of freedom.
+    dfd : array_like
+        Denominator degrees of freedom.
+    nc : array_like
+        Noncentrality parameter.
+
+    Returns
+    -------
+    cdf : float or ndarray
+        The cdf at ``x``, with the type of the input if it is a pandas Series
+        or DataFrame.
+
+    Notes
+    -----
+    This uses ``scipy.special.ncfdtr``.
+    """
     return special.ncfdtr(dfn, dfd, nc, x)
 
 
 def ncf_sf(x, dfn, dfd, nc):
+    """
+    Survival function of the noncentral F distribution
+
+    Parameters
+    ----------
+    x : array_like
+        Quantiles.
+    dfn : array_like
+        Numerator degrees of freedom.
+    dfd : array_like
+        Denominator degrees of freedom.
+    nc : array_like
+        Noncentrality parameter.
+
+    Returns
+    -------
+    sf : float or ndarray
+        The survival function at ``x``, with the type of the input if it is a
+        pandas Series or DataFrame.
+
+    Notes
+    -----
+    This is computed as ``1 - ncf_cdf(x, dfn, dfd, nc)``, so it has no
+    relative accuracy far in the upper tail.
+    """
     return 1 - special.ncfdtr(dfn, dfd, nc, x)
 
 
 def ncf_ppf(q, dfn, dfd, nc):
+    """
+    Quantile function of the noncentral F distribution
+
+    Parameters
+    ----------
+    q : array_like
+        Probabilities.
+    dfn : array_like
+        Numerator degrees of freedom.
+    dfd : array_like
+        Denominator degrees of freedom.
+    nc : array_like
+        Noncentrality parameter.
+
+    Returns
+    -------
+    ppf : float or ndarray
+        The quantile at ``q``, with the type of the input if it is a pandas
+        Series or DataFrame.
+
+    Notes
+    -----
+    This uses ``scipy.special.ncfdtri``.
+    """
     return special.ncfdtri(dfn, dfd, nc, q)
 
 
@@ -602,6 +675,29 @@ class Power:
             }
 
     def power(self, *args, **kwds):
+        """
+        Calculate the power of the test
+
+        The base class has no power function, it is defined by the subclasses
+        for the specific test.
+
+        Parameters
+        ----------
+        *args
+            Positional arguments of the power function of the subclass.
+        **kwds
+            Keyword arguments of the power function of the subclass.
+
+        Returns
+        -------
+        power : float or ndarray
+            Power of the test, see the ``power`` method of the subclass.
+
+        Raises
+        ------
+        NotImplementedError
+            Always for the base class.
+        """
         raise NotImplementedError
 
     def _power_identity(self, *args, **kwds):
@@ -2019,128 +2115,6 @@ class GofChisquarePower(Power):
         """
         return super().solve_power(
             effect_size=effect_size, nobs=nobs, n_bins=n_bins, alpha=alpha, power=power
-        )
-
-
-class _GofChisquareIndPower(Power):
-    """
-    Statistical Power calculations for chisquare goodness-of-fit test
-
-    TODO: this is not working yet
-          for 2sample case need two nobs in function
-          no one-sided chisquare test, is there one? use normal distribution?
-          -> drop one-sided options?
-    """
-
-    def power(self, effect_size, nobs1, alpha, ratio=1, alternative="two-sided"):
-        """
-        Calculate the power of a chisquare for two independent sample
-
-        Parameters
-        ----------
-        effect_size : float
-            standardized effect size, difference between the two means divided
-            by the standard deviation. effect size has to be positive.
-        nobs1 : int or float
-            number of observations of sample 1. The number of observations of
-            sample two is ratio times the size of sample 1,
-            i.e., ``nobs2 = nobs1 * ratio``
-        alpha : float in interval (0,1)
-            significance level, e.g., 0.05, is the probability of a type I
-            error, that is wrong rejections if the Null Hypothesis is true.
-        ratio : float, optional
-            ratio of the number of observations in sample 2 relative to
-            sample 1. see description of nobs1
-        alternative : {'two-sided', 'one-sided'}, optional
-            extra argument to choose whether the power is calculated for a
-            two-sided (default) or one sided test.
-            'one-sided' assumes we are in the relevant tail.
-
-        Returns
-        -------
-        power : float
-            Power of the test, e.g., 0.8, is one minus the probability of a
-            type II error. Power is the probability that the test correctly
-            rejects the Null Hypothesis if the Alternative Hypothesis is true.
-
-        """
-
-        from statsmodels.stats.gof import chisquare_power
-
-        nobs2 = nobs1 * ratio
-        # equivalent to nobs = n1*n2/(n1+n2)=n1*ratio/(1+ratio)
-        nobs = 1.0 / (1.0 / nobs1 + 1.0 / nobs2)
-        return chisquare_power(effect_size, nobs, alpha)
-
-    # method is only added to have explicit keywords and docstring
-    def solve_power(
-        self,
-        effect_size=None,
-        nobs1=None,
-        alpha=None,
-        power=None,
-        ratio=1.0,
-        alternative="two-sided",
-    ):
-        """
-        Solve for any one parameter of the power of a two sample chisquare-test
-
-        for the chisquare-test the keywords are:
-            effect_size, nobs1, alpha, power, ratio
-
-        exactly one needs to be ``None``, all others need numeric values
-
-        Parameters
-        ----------
-        effect_size : None or float
-            standardized effect size, difference between the two means divided
-            by the standard deviation.
-        nobs1 : None or int or float
-            number of observations of sample 1. The number of observations of
-            sample two is ratio times the size of sample 1,
-            i.e., ``nobs2 = nobs1 * ratio``
-        alpha : None or float in interval (0,1)
-            significance level, e.g., 0.05, is the probability of a type I
-            error, that is wrong rejections if the Null Hypothesis is true.
-        power : None or float in interval (0,1)
-            power of the test, e.g., 0.8, is one minus the probability of a
-            type II error. Power is the probability that the test correctly
-            rejects the Null Hypothesis if the Alternative Hypothesis is true.
-        ratio : None or float, optional
-            ratio of the number of observations in sample 2 relative to
-            sample 1. see description of nobs1
-            The default for ratio is 1; to solve for ratio given the other
-            arguments it has to be explicitly set to None.
-        alternative : {'two-sided', 'one-sided'}, optional
-            extra argument to choose whether the power is calculated for a
-            two-sided (default) or one sided test.
-            'one-sided' assumes we are in the relevant tail.
-
-        Returns
-        -------
-        value : float
-            The value of the parameter that was set to None in the call. The
-            value solves the power equation given the remaining parameters.
-
-
-        Notes
-        -----
-        The function uses scipy.optimize for finding the value that satisfies
-        the power equation. It first uses ``brentq`` with a prior search for
-        bounds. If this fails to find a root, ``fsolve`` is used. If ``fsolve``
-        also fails, then, for ``alpha``, ``power`` and ``effect_size``,
-        ``brentq`` with fixed bounds is used. If these also fail to find a solution
-        of the power equation, for example because it has no solution, a
-        ``ConvergenceWarning`` is issued and ``nan`` is returned.
-
-        """
-        return super().solve_power(
-            effect_size=effect_size,
-            nobs1=nobs1,
-            alpha=alpha,
-            power=power,
-            ratio=ratio,
-            alternative=alternative,
         )
 
 

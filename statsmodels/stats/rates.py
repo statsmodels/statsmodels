@@ -2451,54 +2451,6 @@ def power_equivalence_poisson_2indep(
         return pow_[0]
 
 
-def _power_equivalence_het_v0(
-    es_low,
-    es_upp,
-    nobs,
-    alpha=0.05,
-    std_null_low=None,
-    std_null_upp=None,
-    std_alternative=None,
-):
-    """
-    Power for equivalence test
-
-    Parameters
-    ----------
-    es_low : float
-        Effect size relative to the lower equivalence margin.
-    es_upp : float
-        Effect size relative to the upper equivalence margin.
-    nobs : float or int
-        Number of observations.
-    alpha : float in interval (0, 1), optional
-        Significance level of the test.
-    std_null_low : float, optional
-        Standard deviation under the null hypothesis at the lower margin.
-    std_null_upp : float, optional
-        Standard deviation under the null hypothesis at the upper margin.
-    std_alternative : float, optional
-        Standard deviation under the alternative hypothesis.
-
-    Returns
-    -------
-    float
-        Power of the equivalence test.
-    """
-
-    s0_low = std_null_low
-    s0_upp = std_null_upp
-    s1 = std_alternative
-
-    crit = norm.isf(alpha)
-    pow_ = (
-        norm.cdf((np.sqrt(nobs) * es_low - crit * s0_low) / s1)
-        + norm.cdf((np.sqrt(nobs) * es_upp - crit * s0_upp) / s1)
-        - 1
-    )
-    return pow_
-
-
 def _power_equivalence_het(
     es_low,
     es_upp,
