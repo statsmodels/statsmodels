@@ -22,7 +22,7 @@ from statsmodels.tools.sm_exceptions import (
     OutputWarning,
     SingularMatrixWarning,
 )
-from statsmodels.tools.validation import bool_like
+from statsmodels.tools.validation import bool_like, string_like
 
 
 class CovStruct:
@@ -1243,7 +1243,13 @@ class GlobalOddsRatio(CategoricalCovStruct):
     Parameters
     ----------
     endog_type : {"ordinal", "nominal"}
-        Whether the endog variable is ordinal or nominal.
+        Whether the endog variable is ordinal or nominal. Not case
+        sensitive.
+
+        .. versionchanged:: 0.16.0
+
+           Other values raise.  Before, any value other than "ordinal",
+           including "Ordinal", was used as "nominal".
 
     Notes
     -----
@@ -1291,7 +1297,9 @@ class GlobalOddsRatio(CategoricalCovStruct):
 
     def __init__(self, endog_type):
         super().__init__()
-        self.endog_type = endog_type
+        self.endog_type = string_like(
+            endog_type, "endog_type", options=("ordinal", "nominal")
+        )
         self.dep_params = 0.0
 
     @Appender(CovStruct.initialize.__doc__)

@@ -629,6 +629,36 @@ def test_global_odds_ratio_pairs_both_orders(endog_type, klass, swap):
     assert_allclose(gor.observed_crude_oddsratio(), 1.5, rtol=1e-12)
 
 
+@pytest.mark.parametrize("endog_type", ["Ordinal", "NOMINAL"])
+def test_global_odds_ratio_endog_type_case(endog_type):
+    # endog_type is not case sensitive.  Within a subject, the indicators
+    # of an ordinal outcome are nested, those of a nominal outcome are
+    # exclusive.
+    endog, exog, groups = _load_categorical(CATEGORICAL_DATA[gee.OrdinalGEE])
+    out = []
+    for name in [endog_type, endog_type.lower()]:
+        gor = cov_struct.GlobalOddsRatio(name)
+        model = gee.OrdinalGEE(endog, exog, groups, cov_struct=gor)
+        assert gor.endog_type == endog_type.lower()
+        expval = np.linspace(0.6, 0.2, len(model.endog_li[0]))
+        out.append(gor.covariance_matrix(expval, 0)[0])
+    assert_allclose(out[0], out[1], rtol=1e-15)
+    # The first subject's three indicators
+    if endog_type == "Ordinal":
+        block = np.minimum.outer(expval[:3], expval[:3])
+    else:
+        block = np.diag(expval[:3])
+    assert_allclose(out[0][:3, :3], block - np.outer(expval[:3], expval[:3]), rtol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "endog_type, error", [("ordered", ValueError), ("", ValueError), (None, TypeError)]
+)
+def test_global_odds_ratio_endog_type_invalid(endog_type, error):
+    with pytest.raises(error, match="endog_type must be"):
+        cov_struct.GlobalOddsRatio(endog_type)
+
+
 @pytest.mark.parametrize(
     "endog_type, klass, klass_ind",
     [
