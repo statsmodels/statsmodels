@@ -1498,12 +1498,21 @@ def test_init_names():
     assert model.vc_names is None
 
 
-@pytest.mark.parametrize("value", [0, 0.0, np.nan], ids=["int-zero", "zero", "nan"])
+@pytest.mark.parametrize(
+    "value, exc, match",
+    [
+        (0, ValueError, "must be positive"),
+        (0.0, ValueError, "must be positive"),
+        (np.nan, ValueError, "must be positive"),
+        (None, TypeError, "must be float_like"),
+    ],
+    ids=["int-zero", "zero", "nan", "none"],
+)
 @pytest.mark.parametrize("arg", ["vcp_p", "fe_p"])
-def test_prior_sd_raises(arg, value):
+def test_prior_sd_raises(arg, value, exc, match):
     # A zero or NaN prior standard deviation gave a NaN log posterior
     y, exog_fe, exog_vc, ident = gen_simple_logit(5, 10, 2)
-    with pytest.raises(ValueError, match=f"{arg} must be positive"):
+    with pytest.raises(exc, match=f"{arg} {match}"):
         BinomialBayesMixedGLM(y, exog_fe, exog_vc, ident, **{arg: value})
 
 
