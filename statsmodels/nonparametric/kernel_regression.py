@@ -54,6 +54,36 @@ from ._kernel_base import (
 __all__ = ["KernelCensoredReg", "KernelReg"]
 
 
+def _d_ckernel(ckertype, h, Xi, x):
+    """
+    Derivative of a continuous kernel with respect to x
+
+    Parameters
+    ----------
+    ckertype : {"gaussian", "tricube"}
+        The kernel.
+    h : float
+        The bandwidth.
+    Xi : ndarray
+        The values of the training set.
+    x : float
+        The value at which the derivative is evaluated.
+
+    Returns
+    -------
+    ndarray
+        The derivative of ``kernel_func[ckertype](h, Xi, x)`` with respect
+        to `x` at each point in `Xi`.
+    """
+    u = (Xi - x) / h
+    if ckertype == "gaussian":
+        return u * kernel_func["gaussian"](h, Xi, x) / h
+    # tricube, |u| is clamped to 1 as in the kernel, so that the derivative
+    # is 0 outside of its support
+    abs_u = np.minimum(np.abs(u), 1)
+    return (70.0 / 81) * 9 * u**2 * np.sign(u) * (1 - abs_u**3) ** 2 / h
+
+
 class KernelReg(GenericKDE):
     """
     Nonparametric kernel regression class
@@ -304,7 +334,10 @@ class KernelReg(GenericKDE):
         G : ndarray
             The value of the conditional mean at `data_predict`.
         B_x : ndarray
-            The marginal effects.
+            The marginal effects, the partial derivatives of `G` with respect
+            to the continuous variables. They are nan for the discrete
+            variables, and for all variables if `ckertype` is not "gaussian"
+            or "tricube".
         """
         ker_x = gpke(
             bw,
@@ -320,24 +353,31 @@ class KernelReg(GenericKDE):
         G_numer = (ker_x * endog).sum(axis=0)
         G_denom = ker_x.sum(axis=0)
         G = G_numer / G_denom
-        nobs = exog.shape[0]
-        f_x = G_denom / float(nobs)
-        ker_xc = gpke(
-            bw,
-            data=exog,
-            data_predict=data_predict,
-            var_type=self.var_type,
-            ckertype="d_gaussian",
-            # okertype='wangryzin_reg',
-            tosum=False,
-        )
-
-        ker_xc = ker_xc[:, np.newaxis]
-        d_mx = -(endog * ker_xc).sum(axis=0) / float(nobs)  # * np.prod(bw[:, ix_cont]))
-        d_fx = -ker_xc.sum(axis=0) / float(nobs)  # * np.prod(bw[:, ix_cont]))
-        B_x = d_mx / f_x - G * d_fx / f_x
-        B_x = (G_numer * d_fx - G_denom * d_mx) / (G_denom**2)
-        # B_x = (f_x * d_mx - m_x * d_fx) / (f_x ** 2)
+        # The derivative of G with respect to a continuous variable of
+        # data_predict is sum(d_ker * (endog - G)) / sum(ker_x), where d_ker
+        # is the product kernel with the factor of this variable replaced by
+        # its derivative. The derivative with respect to a discrete variable
+        # is not defined, and the derivatives of the continuous kernels are
+        # only available for the Gaussian and tricube kernels.
+        ix_cont, _, _ = _get_type_pos(self.var_type)
+        B_x = np.full(exog.shape[1], np.nan)
+        if self.ckertype in ("gaussian", "tricube"):
+            kertypes = dict(c=self.ckertype, o=self.okertype, u=self.ukertype)
+            k_val = np.column_stack(
+                [
+                    kernel_func[kertypes[vtype]](bw[ii], exog[:, ii], data_predict[ii])
+                    for ii, vtype in enumerate(self.var_type)
+                ]
+            )
+            d_ker = np.empty((exog.shape[0], ix_cont.sum()))
+            for col, ii in enumerate(np.flatnonzero(ix_cont)):
+                factors = k_val.copy()
+                factors[:, ii] = _d_ckernel(
+                    self.ckertype, bw[ii], exog[:, ii], data_predict[ii]
+                )
+                d_ker[:, col] = factors.prod(axis=1)
+            d_ker /= np.prod(bw[ix_cont])
+            B_x[ix_cont] = (d_ker * (endog - G)).sum(axis=0) / G_denom
         return G, B_x
 
     def aic_hurvich(self, bw, func=None):
@@ -479,6 +519,20 @@ class KernelReg(GenericKDE):
             The regression result for the mean (i.e., the actual curve).
         mfx : ndarray
             The marginal effects, i.e., the partial derivatives of the mean.
+            With ``reg_type="lc"``, the marginal effects of the discrete
+            variables are nan, and all marginal effects are nan if
+            `ckertype` is not "gaussian" or "tricube".
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With ``reg_type="lc"``, the marginal effects are the partial
+           derivatives of the mean with respect to each continuous variable.
+           Before, they used the derivative of the Gaussian kernel for every
+           `ckertype`, were ``2 / nobs`` times the derivative with a single
+           variable, and all columns had the same value with several
+           variables.
         """
         func = self.est[self.reg_type]
         if data_predict is None:
