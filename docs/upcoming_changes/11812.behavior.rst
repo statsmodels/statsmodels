@@ -1,0 +1,5 @@
+- The parameter names of ``OrdinalGEE`` and ``NominalGEE`` show the values of
+  the response with as many decimals as are needed to tell them apart. With
+  one decimal, values such as 1.0 and 1.04 gave duplicate names, for example
+  ``I(y>1.0)`` twice. Names of values that are distinct with one decimal do
+  not change. :pr:`11812`

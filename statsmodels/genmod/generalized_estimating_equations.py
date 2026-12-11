@@ -69,7 +69,7 @@ from statsmodels.graphics._regressionplots_doc import (
 
 # used for wrapper:
 import statsmodels.regression.linear_model as lm
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import cache_readonly, cached_data
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
@@ -80,7 +80,7 @@ from statsmodels.tools.sm_exceptions import (
     SpecificationWarning,
     ValueWarning,
 )
-from statsmodels.tools.validation import array_like, is_float_like
+from statsmodels.tools.validation import array_like, bool_like, is_float_like
 
 
 class ParameterConstraint:
@@ -3038,6 +3038,24 @@ class OrdinalGEE(GEE):
        groups, time, offset, weights and dependence data, as from the
        response and the covariates. Data with missing values raised a
        ``ValueError``.
+
+    .. versionchanged:: 0.16.0
+
+       A 1d ``time`` is accepted, as documented. It raised an
+       ``IndexError``.
+
+    .. versionchanged:: 0.16.0
+
+       ``fit`` returns None with a ``ConvergenceWarning`` when the
+       parameters cannot be estimated, as ``NominalGEE.fit`` does. It
+       raised an ``AttributeError``.
+
+    .. versionchanged:: 0.16.0
+
+       The values of the response in the names of the threshold
+       parameters have one decimal, or as many as are needed to tell them
+       apart. With one decimal, values such as 1.0 and 1.04 gave the same
+       name.
 """,
         }
     )
@@ -3058,8 +3076,6 @@ class OrdinalGEE(GEE):
         weights=None,
         **kwargs,
     ):
-        from statsmodels.tools.validation import array_like, bool_like
-
         update_dep = bool_like(update_dep, "update_dep")
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
@@ -3120,7 +3136,8 @@ class OrdinalGEE(GEE):
         groups : array_like
             The group labels.
         time : None or array_like
-            The 2d array of time values. If None, the time is zero.
+            The 1d or 2d array of time values, with one row per
+            observation. If None, the time is zero.
         offset : None or array_like
             The offset. If None, the offset is zero.
 
@@ -3158,7 +3175,10 @@ class OrdinalGEE(GEE):
         exog = np.asarray(exog)
         endog = np.asarray(endog)
         groups = np.asarray(groups)
-        time = np.asarray(time)
+        # One row per observation, as in GEE
+        time = array_like(time, "time", dtype=None, maxdim=2)
+        if time.ndim == 1:
+            time = time[:, None]
         offset = np.asarray(offset)
 
         # The unique outcomes, except the greatest one.
@@ -3192,7 +3212,7 @@ class OrdinalGEE(GEE):
         exog_out = np.concatenate((intercepts, exog_out), axis=1)
 
         # exog column names, including intercepts
-        xnames = [f"I(y>{v:.1f})" for v in endog_cuts]
+        xnames = [f"I(y>{v})" for v in _level_names(endog_cuts)]
         if type(self.exog_orig) is pd.DataFrame:
             xnames.extend(self.exog_orig.columns)
         else:
@@ -3240,6 +3260,11 @@ class OrdinalGEE(GEE):
             cov_type=cov_type,
             use_t=use_t,
         )
+        if rslt is None:
+            warnings.warn(
+                "GEE updates did not converge", ConvergenceWarning, stacklevel=2
+            )
+            return None
 
         rslt = rslt._results  # use unwrapped instance
         res_kwds = {k: getattr(rslt, k) for k in rslt._props}
@@ -3470,6 +3495,18 @@ def _drop_formula_missing(missing_idx, *arrays):
     return tuple(None if x is None else np.asarray(x)[keep] for x in arrays)
 
 
+def _level_names(levels):
+    # The levels of the response in the parameter names of OrdinalGEE and
+    # NominalGEE, with one decimal, or with as many as are needed to tell
+    # them apart
+    digits = 1
+    names = [f"{v:.{digits}f}" for v in levels]
+    while len(set(names)) < len(names):
+        digits += 1
+        names = [f"{v:.{digits}f}" for v in levels]
+    return names
+
+
 class OrdinalGEEResultsWrapper(GEEResultsWrapper):
     pass
 
@@ -3499,6 +3536,17 @@ _gee_nominal_notes = (
        groups, time, offset, weights and dependence data, as from the
        response and the covariates. Data with missing values raised a
        ``ValueError``.
+
+    .. versionchanged:: 0.16.0
+
+       A 1d ``time`` is accepted, as documented. It raised an
+       ``IndexError``.
+
+    .. versionchanged:: 0.16.0
+
+       The values of the response in the parameter names have one
+       decimal, or as many as are needed to tell them apart. With one
+       decimal, values such as 1.0 and 1.04 gave the same names.
 """
 )
 
@@ -3532,8 +3580,6 @@ class NominalGEE(GEE):
         weights=None,
         **kwargs,
     ):
-        from statsmodels.tools.validation import array_like, bool_like
-
         update_dep = bool_like(update_dep, "update_dep")
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
@@ -3604,7 +3650,8 @@ class NominalGEE(GEE):
         groups : array_like
             The group labels.
         time : None or array_like
-            The 2d array of time values. If None, the time is zero.
+            The 1d or 2d array of time values, with one row per
+            observation. If None, the time is zero.
         offset : None or array_like
             The offset. If None, the offset is zero.
 
@@ -3643,7 +3690,10 @@ class NominalGEE(GEE):
         exog = np.asarray(exog)
         endog = np.asarray(endog)
         groups = np.asarray(groups)
-        time = np.asarray(time)
+        # One row per observation, as in GEE
+        time = array_like(time, "time", dtype=None, maxdim=2)
+        if time.ndim == 1:
+            time = time[:, None]
         offset = np.asarray(offset)
 
         # The unique outcomes, except the greatest one.
@@ -3682,8 +3732,8 @@ class NominalGEE(GEE):
         else:
             xnames_in = [f"x{k:d}" for k in range(1, exog.shape[1] + 1)]
         xnames = []
-        for tr in endog_cuts:
-            xnames.extend([f"{v}[{tr:.1f}]" for v in xnames_in])
+        for tr in _level_names(endog_cuts):
+            xnames.extend([f"{v}[{tr}]" for v in xnames_in])
         exog_out = pd.DataFrame(exog_out, columns=xnames)
 
         # Preserve endog name if there is one
@@ -3885,6 +3935,34 @@ class NominalGEEResults(GEEResults):
         "This class summarizes the fit of a marginal regression model "
         "for a nominal response using GEE.\n" + _gee_results_doc
     )
+
+    @cached_data
+    def resid_working(self):
+        """
+        Working residuals.
+
+        .. versionchanged:: 0.16.0
+
+           The working residuals are computed. They raised a ``TypeError``.
+
+        For each observation, the working residuals are ``J^{-1} (y - mu)``,
+        where ``y`` and ``mu`` are the indicators and the fitted
+        probabilities of the categories except the largest, and
+        ``J = diag(mu) - mu mu'`` is the derivative of ``mu`` with respect
+        to the linear predictors. This is the multivariate form of the
+        working residuals of a GLM, the response residuals divided by the
+        derivative of the mean with respect to the linear predictor. It
+        equals ``y / mu - y_0 / mu_0``, where ``y_0`` and ``mu_0`` are the
+        indicator and the probability of the largest category. For a
+        binary response they are ``(y - mu) / (mu (1 - mu))``.
+        """
+        ncut = self.model.ncut
+        endog = np.reshape(self._endog, (-1, ncut))
+        prob = np.reshape(self.mu, (-1, ncut))
+        # J^{-1} = diag(1 / mu) + 1 1' / mu_0, so that J^{-1} (y - mu) is
+        # y / mu - 1 + (sum(y) - sum(mu)) / mu_0 = y / mu - y_0 / mu_0
+        base = (1 - endog.sum(1)) / (1 - prob.sum(1))
+        return (endog / prob - base[:, None]).ravel()
 
     def plot_distribution(self, ax=None, exog_values=None):
         """

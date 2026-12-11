@@ -1,0 +1,9 @@
+- ``OrdinalGEE`` and ``NominalGEE`` accept a 1-d ``time``, as documented, also
+  a column named by ``time`` in ``from_formula``; it raised an ``IndexError``.
+  ``resid_working`` of ``NominalGEE`` results returns the working residuals,
+  ``y / mu - y_0 / mu_0`` for the indicator ``y`` and the probability ``mu``
+  of each category except the largest, where ``y_0`` and ``mu_0`` are those of
+  the largest category; it raised a ``TypeError``. ``OrdinalGEE.fit`` returns
+  None with a ``ConvergenceWarning`` when the parameters cannot be estimated,
+  for example when the solver of a dependence structure fails, as
+  ``NominalGEE.fit`` does; it raised an ``AttributeError``. :pr:`11812`

@@ -1855,6 +1855,28 @@ class TestGEE:
         expected = np.r_[lres.params, lres.params[1]]
         assert_allclose(rslt.params, expected, rtol=1e-7)
 
+    def test_ordinal_fit_fails(self):
+        # The constrained model is fit with the two columns of the reduced
+        # design. Expanding the estimates to the three columns of the full
+        # design solves again, that solver fails and GEE.fit returns None.
+        # OrdinalGEE.fit then returns None with a warning, as NominalGEE.fit
+        # does. It raised an AttributeError.
+        y, x, groups, _ = self._three_category_data()
+        constraint = (np.array([[0.0, 0.0, 1.0]]), np.zeros(1))
+        model = gee.OrdinalGEE(
+            y,
+            x[:, :1],
+            groups,
+            cov_struct=_WideDesignSolverFails(),
+            constraint=constraint,
+        )
+        with pytest.warns(ConvergenceWarning) as record:
+            assert model.fit() is None
+        messages = [str(w.message) for w in record]
+        assert "Unable to estimate constrained GEE parameters." in messages
+        assert messages[-1] == "GEE updates did not converge"
+        assert record[-1].category is ConvergenceWarning
+
     @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
     def test_multicategory_weights(self, model_class):
         # Integer weights give the fit of the data with each observation
@@ -2182,6 +2204,31 @@ class TestGEE:
             list(res.params.index), ["I(y>0.0)", "I(y>1.0)", "I(y>2.0)", "x1", "x2"]
         )
 
+    @pytest.mark.parametrize(
+        "levels, names",
+        [
+            ([0.0, 1.0, 2.0], ["0.0", "1.0"]),
+            # distinct with one decimal, so unchanged
+            ([0.5, 1.25, 3.0], ["0.5", "1.2"]),
+            ([1.0, 1.04, 1.08], ["1.00", "1.04"]),
+            ([1.0, 1.001, 2.0], ["1.000", "1.001"]),
+        ],
+    )
+    @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+    def test_multicategory_level_names(self, model_class, levels, names):
+        # The values of the response in the parameter names have one decimal,
+        # or as many as are needed to tell them apart. With one decimal, 1.0
+        # and 1.04 gave the same name.
+        endog, exog, groups, _ = self._categorical_data(3)
+        endog = np.asarray(levels)[endog]
+        exog = pd.DataFrame(exog, columns=["a", "b"])
+        res = model_class(endog, exog, groups).fit()
+        if model_class is gee.OrdinalGEE:
+            expected = [f"I(y>{name})" for name in names] + ["a", "b"]
+        else:
+            expected = [f"{v}[{name}]" for name in names for v in ["a", "b"]]
+        assert_equal(list(res.params.index), expected)
+
     def test_ordinal_family_not_binomial(self):
         endog, exog, groups, _ = self._categorical_data(3)
         with pytest.raises(ValueError, match="must use a Binomial family"):
@@ -2197,6 +2244,24 @@ class TestGEE:
         assert_allclose(mod.time, np.repeat(time, 2, axis=0))
         mod = model_class(endog, exog, groups)
         assert mod.time_orig is None
+
+    @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+    def test_multicategory_time_1d(self, model_class):
+        # A 1d time, also a column named in from_formula, has one value per
+        # observation like a 2d time with one column. It raised an IndexError.
+        endog, exog, groups, _ = self._categorical_data(3)
+        time = np.tile(np.arange(4.0), len(endog) // 4)
+        expected = np.repeat(time, 2)[:, None]
+        res_2d = model_class(endog, exog, groups, time=time[:, None]).fit()
+        mod = model_class(endog, exog, groups, time=time)
+        assert_allclose(mod.time, expected)
+        assert_allclose(mod.fit().params, res_2d.params, rtol=1e-12)
+
+        df = pd.DataFrame(
+            {"y": endog, "x1": exog[:, 0], "x2": exog[:, 1], "g": groups, "t": time}
+        )
+        mod = model_class.from_formula("y ~ 0 + x1 + x2", "g", data=df, time="t")
+        assert_allclose(mod.time, expected)
 
     def test_nominal_offset_intercept_shift(self):
         # A constant offset c added to the linear predictor of every
@@ -2242,6 +2307,35 @@ class TestGEE:
         with pytest.warns(ValueWarning, match="Offset/exposure ignored"):
             deriv = mod.mean_deriv_exog(exog, params, np.ones(len(endog)))
         assert_allclose(deriv, expected, rtol=1e-10)
+
+    @pytest.mark.parametrize("ncat", [2, 3])
+    def test_nominal_resid_working(self, ncat):
+        # The working residuals r of an observation solve J r = y - p, where
+        # y and p are the indicators and the probabilities of the categories
+        # except the largest and J = diag(p) - p p' is the derivative of p
+        # with respect to the linear predictors. For two categories they are
+        # the working residuals (y - p) g'(p) of the logit link g. They
+        # raised a TypeError.
+        endog, exog, groups, _ = self._categorical_data(3)
+        if ncat == 2:
+            endog = 1 * (endog > 0)
+        exog = tools.add_constant(exog)
+        res = gee.NominalGEE(endog, exog, groups).fit()
+        ncut = ncat - 1
+
+        coef = np.asarray(res.params).reshape(ncut, -1)
+        expval = np.exp(exog @ coef.T)
+        prob = expval / (1 + expval.sum(1))[:, None]
+        resp = (endog[:, None] == np.arange(ncut)) - prob
+        jac = prob[:, :, None] * (np.eye(ncut) - prob[:, None, :])
+        resid_working = np.asarray(res.resid_working)
+        assert resid_working.shape == (len(endog) * ncut,)
+        # Compare J r with y - p, none of which is zero. Some r are zero.
+        jac_resid = np.einsum("ijk,ik->ij", jac, resid_working.reshape(-1, ncut))
+        assert_allclose(jac_resid, resp, rtol=1e-10)
+        if ncat == 2:
+            logit_deriv = families.links.Logit().deriv(prob.ravel())
+            assert_allclose(resid_working, resp.ravel() * logit_deriv, rtol=1e-10)
 
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
