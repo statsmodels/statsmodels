@@ -1,3 +1,4 @@
 - :meth:`~statsmodels.stats.meta_analysis.CombineResults.conf_int_samples`
-  refreshes study confidence intervals when inputs change. Calls that pass
-  ``nobs`` or ``ci_func`` always recompute. :pr:`11460`
+  computes the intervals again when ``nobs`` or ``ci_func`` is given. A
+  second call with the same ``alpha`` and ``use_t`` but another ``nobs`` or a
+  ``ci_func`` returned the intervals of the first call. :pr:`11460`
