@@ -271,6 +271,37 @@ class TestGEE:
         fig = result.plot_distribution()
         assert_equal(isinstance(fig, plt.Figure), True)
 
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    def test_nominal_plot_means(self, close_figures):
+        # Variables that are not given are held at their means, here the
+        # constant at 1 and x2 at the mean of x2
+        import matplotlib.pyplot as plt
+
+        rng = np.random.default_rng(5283)
+        n = 300
+        exog = pd.DataFrame(
+            {
+                "const": np.ones(n),
+                "x1": rng.standard_normal(n) + 1.0,
+                "x2": rng.uniform(0, 2, size=n),
+            }
+        )
+        endog = rng.integers(0, 3, size=n)
+        groups = np.repeat(np.arange(n // 3), 3)
+        result = gee.NominalGEE(endog, exog, groups).fit()
+
+        fig, ax = plt.subplots()
+        result.plot_distribution(ax=ax, exog_values=[{}, {"x1": 0.5}])
+        coef = np.asarray(result.params).reshape(2, 3)
+        means = exog.mean(axis=0).to_numpy()
+        for line, x1 in zip(ax.lines, [means[1], 0.5], strict=True):
+            eta = coef @ np.r_[1.0, x1, means[2]]
+            prob = np.exp(eta) / (1 + np.exp(eta).sum())
+            expected = np.r_[prob, 1 - prob.sum()]
+            assert_allclose(line.get_xydata()[:, 0], [0, 1, 2])
+            assert_allclose(line.get_xydata()[:, 1], expected, rtol=1e-10)
+
     def test_margins_poisson(self):
         # Check marginal effects for a Poisson GEE fit.
 
