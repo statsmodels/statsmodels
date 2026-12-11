@@ -77,8 +77,9 @@ class DistributedGEE:
     Fits a GEE to data that are split into partitions of whole clusters,
     holding one partition in memory at a time. A first pass fits a ``GEE``
     to each partition and combines the estimates with the aggregated
-    estimating equations of Lin and Xi (2011). Further passes take Newton
-    steps on the estimating equations of all the data.
+    estimating equations of Lin and Xi (2011). Further passes take Fisher
+    scoring steps on the estimating equations of all the data (Newton steps
+    for canonical links).
 
     The estimate converges to the full-data ``GEE`` estimate when all
     partitions share the dependence parameters: with an independence
