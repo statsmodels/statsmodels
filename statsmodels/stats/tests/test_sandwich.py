@@ -398,6 +398,25 @@ def test_cov_hc2_hc3_glsar_match_results(cov_name):
     )
 
 
+@pytest.mark.parametrize("func", ["cov_hc0", "cov_hc1", "cov_hc2", "cov_hc3"])
+def test_cov_hc_pandas(func):
+    # The residuals of the results of pandas data are a Series, which cannot
+    # be indexed with [:, None]
+    rng = np.random.default_rng(1985)
+    nobs = 50
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    endog = exog.sum(1) + (1 + np.abs(exog[:, 1])) * rng.standard_normal(nobs)
+    res = OLS(endog, exog).fit()
+    exog_df = pd.DataFrame(exog, columns=["const", "x1", "x2"])
+    res_pd = OLS(pd.Series(endog, name="y"), exog_df).fit()
+
+    cov = getattr(sw, func)(res_pd)
+    assert isinstance(cov, np.ndarray)
+    # RegressionResults computes the HC covariances independently
+    expected = getattr(res, "cov_" + func[-3:].upper())
+    assert_allclose(cov, expected, rtol=1e-10)
+
+
 def test_cov_hac_negative_nlags():
     # a negative nlags used to leak a bare IndexError from the kernel loop
     rs = np.random.RandomState(12345)

@@ -20,7 +20,7 @@ from statsmodels.tools.sm_exceptions import (
     iteration_limit_doc,
 )
 from statsmodels.tools.tools import Bunch
-from statsmodels.tools.validation import bool_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, string_like
 
 
 def clip_evals(x, value=0):  # threshold=0, value=0):
@@ -571,7 +571,12 @@ class FactoredPSDMatrix:
     diag : 1d array_like
         See above
     root : 2d array_like
-        See above
+        See above. A 1d `root` is used as a single column.
+
+        .. versionchanged:: 0.16.0
+
+           A 1d `root` gave wrong results instead of being used as a
+           single column.
 
     Notes
     -----
@@ -581,9 +586,9 @@ class FactoredPSDMatrix:
     """
 
     def __init__(self, diag, root):
-        self.diag = diag
-        self.root = root
-        root = root / np.sqrt(diag)[:, None]
+        self.diag = array_like(diag, "diag", dtype=None)
+        self.root = array_like(root, "root", dtype=None, ndim=2)
+        root = self.root / np.sqrt(self.diag)[:, None]
         u, s, vt = np.linalg.svd(root, 0)
         self.factor = u
         self.scales = s**2
@@ -990,8 +995,11 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     if minabs is None:
         minabs = 1.0 / float(ncol)
 
-    # Row-standardize the data
-    data = data.copy()
+    # Row-standardize the data, integer data in floating point
+    if data.dtype.kind in "biu":
+        data = data.astype(np.float64)
+    else:
+        data = data.copy()
     data -= data.mean(1)[:, None]
     sd = data.std(1, ddof=1)
     ii = np.flatnonzero(sd > 1e-5)
@@ -1071,7 +1079,7 @@ class MultivariateKernel:
             A vector of non-negative bandwidth values.
         """
 
-        self.bw = bw
+        self.bw = array_like(bw, "bw", dtype=None)
         self._setup()
 
     def _setup(self):
@@ -1128,8 +1136,18 @@ class GaussianMultivariateKernel(MultivariateKernel):
         -------
         ndarray
             The kernel weight for each row of `loc`.
+
+        Notes
+        -----
+        The weight is the product of the univariate Gaussian kernels,
+        ``exp(-sum_j (x_j - loc_ij)**2 / (2 * bw_j**2)) / prod_j bw_j``.
+
+        .. versionchanged:: 0.16.0
+
+           The univariate kernels were summed instead of multiplied, which
+           gave wrong weights if `loc` has more than one column.
         """
-        return np.exp(-((x - loc) ** 2) / (2 * self.bw2)).sum(1) / self.bwk
+        return np.exp(-(((x - loc) ** 2) / (2 * self.bw2)).sum(1)) / self.bwk
 
 
 def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
@@ -1144,6 +1162,12 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
     The data used for estimation can be observed at arbitrary values of the
     position vector, and there can be multiple independent observations
     from the process.
+
+    .. versionchanged:: 0.16.0
+
+       The default kernel, `GaussianMultivariateKernel`, summed the
+       univariate kernels instead of multiplying them, which gave wrong
+       estimates if `loc` has more than one column.
 
     Parameters
     ----------

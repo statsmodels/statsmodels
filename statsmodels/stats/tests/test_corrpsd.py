@@ -10,7 +10,7 @@ from statsmodels.compat.platform import PLATFORM_OSX
 import warnings
 
 import numpy as np
-from numpy.testing import assert_allclose, assert_almost_equal
+from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
 from scipy import sparse
 
@@ -434,6 +434,27 @@ def test_corrpsd_threshold(threshold):
     assert_allclose(evals[0], threshold, rtol=0.25, atol=1e-15)
 
 
+@pytest.mark.parametrize(
+    "dtype", [np.int64, np.int32, np.uint8, np.bool_, np.float64]
+)
+def test_corr_thresholded_integer_data(dtype):
+    # Integer data could not be standardized in place
+    rs = np.random.RandomState(5681941)
+    data = rs.randint(0, 5, size=(6, 40))
+    data[3] = data[0] + data[1]
+    if dtype is np.bool_:
+        data = data > 2
+    data = data.astype(dtype)
+    data_orig = data.copy()
+    fcor = np.corrcoef(data.astype(np.float64))
+    fcor *= np.abs(fcor) >= 0.2
+    tcor = corr_thresholded(data, 0.2)
+    assert_allclose(tcor.toarray(), fcor, rtol=1e-12)
+    # the input is not changed
+    assert data.dtype == dtype
+    assert_equal(data, data_orig)
+
+
 class Test_Factor:
 
     def test_corr_nearest_factor_arrpack(self):
@@ -728,6 +749,46 @@ class Test_Factor:
         ld2 = fac.logdet()
 
         assert_almost_equal(ld, ld2)
+
+    @pytest.mark.parametrize("kind", ["list", "pandas"])
+    def test_array_like_inputs(self, kind):
+        # diag and root are array_like; a list root failed in to_matrix and
+        # a Series diag in the constructor
+        import pandas as pd
+
+        d = 8
+        dg = np.linspace(1, 2, d)
+        rs = np.random.RandomState(5681940)
+        root = rs.normal(size=(d, 2))
+        if kind == "list":
+            fac = FactoredPSDMatrix(dg.tolist(), root.tolist())
+        else:
+            fac = FactoredPSDMatrix(pd.Series(dg), pd.DataFrame(root))
+        mat = np.diag(dg) + root @ root.T
+        assert_allclose(fac.to_matrix(), mat, rtol=1e-13)
+        rhs = rs.normal(size=(d, 3))
+        assert_allclose(fac.solve(rhs), np.linalg.solve(mat, rhs), rtol=1e-10)
+        assert_allclose(fac.logdet(), np.linalg.slogdet(mat)[1], rtol=1e-12)
+        dcr = fac.decorrelate(rhs)
+        assert_allclose(dcr.T @ dcr, rhs.T @ np.linalg.solve(mat, rhs), rtol=1e-10)
+
+    @pytest.mark.parametrize("kind", ["array", "list"])
+    def test_root_one_dimensional(self, kind):
+        # A 1-d root is a single column, Diag + root root'. It added
+        # sum(root**2) to every element in to_matrix instead.
+        d = 6
+        dg = np.linspace(1, 2, d)
+        rng = np.random.default_rng(5681943)
+        root = rng.standard_normal(d)
+        fac = FactoredPSDMatrix(dg, root if kind == "array" else root.tolist())
+        mat = np.diag(dg) + np.outer(root, root)
+        assert fac.root.shape == (d, 1)
+        assert_allclose(fac.to_matrix(), mat, rtol=1e-13)
+        rhs = rng.standard_normal((d, 2))
+        assert_allclose(fac.solve(rhs), np.linalg.solve(mat, rhs), rtol=1e-10)
+        assert_allclose(fac.logdet(), np.linalg.slogdet(mat)[1], rtol=1e-12)
+        dcr = fac.decorrelate(rhs)
+        assert_allclose(dcr.T @ dcr, rhs.T @ np.linalg.solve(mat, rhs), rtol=1e-10)
 
     def test_solve(self):
 
