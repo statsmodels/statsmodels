@@ -24,6 +24,7 @@ import pandas as pd
 import pytest
 
 from statsmodels import datasets
+from statsmodels.tools.numdiff import approx_fprime_cs
 from statsmodels.tools.sm_exceptions import OutputWarning
 from statsmodels.tsa.statespace.mlemodel import MLEModel
 from statsmodels.tsa.statespace.sarimax import SARIMAX
@@ -730,6 +731,79 @@ def test_time_varying_transition():
                     sim2.simulated_measurement_disturbance)
     assert_allclose(sim1.simulated_state_disturbance,
                     sim2.simulated_state_disturbance)
+
+
+class CommonLevel(MLEModel):
+    # Two series with a random walk level in common; the parameters are the
+    # loading of the second series, the measurement variances and the level
+    # variance. With an exact diffuse level, the second series has no
+    # diffuse forecast error variance in the first period.
+    def __init__(self, endog):
+        super().__init__(endog, k_states=1, k_posdef=1)
+        self["transition"] = [[1.0]]
+        self["selection"] = [[1.0]]
+
+    @property
+    def param_names(self):
+        return ["loading", "sigma2.1", "sigma2.2", "sigma2.level"]
+
+    @property
+    def start_params(self):
+        return np.array([1e-4, 1.0, 2.0, 0.5])
+
+    def update(self, params, **kwargs):
+        params = super().update(params, **kwargs)
+        self["design"] = np.array([[1.0], [params[0]]])
+        self["obs_cov"] = np.diag(params[1:3])
+        self["state_cov"] = params[3:4].reshape(1, 1)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["univariate", "univariate-concentrated", "diffuse", "diffuse-concentrated"],
+)
+def test_complex_step_score_obs(case):
+    # Complex-step derivatives do not depend on the step if every operation
+    # is analytic. The univariate filter (also in the exact diffuse periods)
+    # squared complex forecast errors with z**2, which Cython computes with
+    # the C function cpow wherever C99 complex numbers are available (not
+    # with MSVC). Its rounding error in the imaginary part does not shrink
+    # with the step, so the error of a score was about the rounding error of
+    # the loglikelihood divided by the step: large for small parameters,
+    # whose steps are small
+    endog = np.random.default_rng(5732).standard_normal((40, 2)).cumsum(0)
+    # A negative forecast error of the second series in the first period,
+    # where it has no diffuse forecast error variance
+    endog[0] = [1.0, -2.0]
+    mod = CommonLevel(endog)
+    if case.startswith("diffuse"):
+        mod.ssm.initialize_diffuse()
+    else:
+        mod.ssm.initialize_known(np.zeros(1), np.eye(1))
+    mod.ssm.filter_univariate = case.startswith("univariate")
+    mod.ssm.filter_concentrated = case.endswith("concentrated")
+    # No steady state: it would stop the recursions for the derivatives of
+    # the covariance matrices when those for the real parts converge, which
+    # happens earlier with smaller steps
+    mod.ssm.tolerance = 0
+    params = mod.start_params
+
+    score_obs = mod.score_obs(params)
+    # The same derivatives with steps of 1e-20 times the parameters
+    small_step = approx_fprime_cs(
+        params,
+        mod.loglikeobs,
+        epsilon=1e-20 * params,
+        kwargs={"transformed": True, "complex_step": True},
+    )
+    # atol: elements near zero carry the rounding error of the largest
+    atol = 1e-12 * np.abs(score_obs).max()
+    assert_allclose(score_obs, small_step, rtol=1e-10, atol=atol)
+    # Centered finite differences agree up to their own error
+    desired = mod.score_obs(params, approx_complex_step=False, approx_centered=True)
+    assert_allclose(
+        score_obs, desired, rtol=1e-6, atol=1e-8 * np.abs(desired).max()
+    )
 
 
 def nondiagonal_obs_cov_model(initialization="approximate_diffuse",
