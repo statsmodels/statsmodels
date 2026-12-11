@@ -240,12 +240,14 @@ def proportion_confint(
         When a pandas object is returned, then the index is taken from `count`.
         For DataFrames, columns are also taken from `count` when the output has
         the same number of columns. When side is not "two-sided", lower or upper
-        bound is set to 0 or 1 respectively. This bound is the scalar 0 or 1
-        also if the other bound is an array or a pandas object.
+        bound is set to 0 or 1 respectively, with the same type and shape as the
+        other bound.
 
         .. versionchanged:: 0.16.0
            DataFrame columns are preserved when the output has the same number of
-           columns as `count`.
+           columns as `count`. For array or pandas input, the bound that is set
+           to 0 or 1 is an array or pandas object like the other bound. Before,
+           it was the scalar 0 or 1.
 
     Notes
     -----
@@ -424,6 +426,10 @@ def proportion_confint(
     if method in ["normal", "agresti_coull", "wilson"]:
         ci_low = np.clip(ci_low, 0, 1)
         ci_upp = np.clip(ci_upp, 0, 1)
+    if alternative == "larger":
+        ci_low = np.zeros(np.shape(ci_upp))
+    elif alternative == "smaller":
+        ci_upp = np.ones(np.shape(ci_low))
     if is_pandas:
         container = pd.Series if isinstance(count, pd.Series) else pd.DataFrame
         kwargs = {"index": count.index}
@@ -434,10 +440,6 @@ def proportion_confint(
             kwargs["columns"] = count.columns
         ci_low = container(ci_low, **kwargs)
         ci_upp = container(ci_upp, **kwargs)
-    if alternative == "larger":
-        ci_low = 0
-    elif alternative == "smaller":
-        ci_upp = 1
     if is_scalar:
         return float(ci_low), float(ci_upp)
     return ci_low, ci_upp

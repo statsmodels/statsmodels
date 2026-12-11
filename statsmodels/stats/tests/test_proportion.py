@@ -2041,6 +2041,43 @@ def test_proportion_confint(count, nobs, method, alpha, alternative, expected):
     assert_allclose(np.array([ci_low, ci_upp]), np.array(expected))
 
 
+@pytest.mark.parametrize(
+    "method", ["normal", "agresti_coull", "beta", "wilson", "jeffreys", "binom_test"]
+)
+@pytest.mark.parametrize("alternative", ["larger", "smaller"])
+@pytest.mark.parametrize("kind", ["list", "ndarray", "Series", "DataFrame"])
+def test_proportion_confint_one_sided_shape(method, alternative, kind):
+    # The bound that a one-sided interval does not compute was the scalar 0 or
+    # 1 for array and pandas input. It has the type and shape of the other
+    # bound, which agrees elementwise with the intervals of scalar input.
+    count = np.array([[0, 3, 10], [5, 7, 9]])
+    nobs = 10
+    if kind == "list":
+        count = count[0].tolist()
+    elif kind == "Series":
+        count = pd.Series(count[0], index=["a", "b", "c"])
+    elif kind == "DataFrame":
+        count = pd.DataFrame(count, index=["a", "b"])
+    ci_low, ci_upp = proportion_confint(
+        count, nobs, method=method, alternative=alternative
+    )
+    if alternative == "larger":
+        fixed, computed, value, idx = ci_low, ci_upp, 0.0, 1
+    else:
+        fixed, computed, value, idx = ci_upp, ci_low, 1.0, 0
+    assert type(fixed) is type(computed)
+    assert type(fixed) is (np.ndarray if kind in ("list", "ndarray") else type(count))
+    assert fixed.shape == computed.shape == np.shape(count)
+    assert_equal(np.asarray(fixed), np.full(np.shape(count), value))
+    if kind in ("Series", "DataFrame"):
+        assert fixed.index.equals(count.index)
+    expected = [
+        proportion_confint(c, nobs, method=method, alternative=alternative)[idx]
+        for c in np.ravel(count)
+    ]
+    assert_allclose(np.ravel(computed), expected, rtol=1e-13)
+
+
 def test_proportion_confint_invalid_alternative_raises():
     with pytest.raises(ValueError, match="alternative"):
         proportion_confint(50, 100, alternative="not-a-real-alternative")
