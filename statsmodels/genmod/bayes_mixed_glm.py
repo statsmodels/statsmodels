@@ -263,11 +263,19 @@ class _BayesMixedGLM(base.Model):
         elif not isinstance(exog, pd.DataFrame):
             exog = array_like(exog, "exog", ndim=2)
 
+        if exog_vc is None:
+            raise ValueError(
+                "exog_vc is required: the design matrix of the random effects, "
+                "one column per random effect"
+            )
         if not sparse.issparse(exog_vc):
             exog_vc = sparse.csr_array(array_like(exog_vc, "exog_vc", ndim=2))
 
         if ident is None:
-            raise ValueError("ident must be a one-dimensional array")
+            raise ValueError(
+                "ident is required: a one-dimensional array of integer labels, "
+                "one per column of exog_vc"
+            )
         ident = array_like(ident, "ident", dtype=None, mindim=0, shape=(None,))
 
         if len(ident) != exog_vc.shape[1]:

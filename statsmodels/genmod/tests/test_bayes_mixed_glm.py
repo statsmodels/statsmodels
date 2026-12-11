@@ -1503,11 +1503,19 @@ def test_init_names():
     [
         ("exog", np.ones((50, 2, 2)), "exog"),
         ("exog_vc", np.ones((50, 5, 2)), "exog_vc"),
+        ("exog_vc", None, "exog_vc is required"),
         ("ident", np.zeros(4, dtype=int), "len.ident. should match"),
         ("ident", np.zeros(5), "ident must have an integer dtype"),
         ("vcp_names", ["v1", "v2"], "lengths of vcp_names and ident"),
     ],
-    ids=["exog-3d", "exog_vc-3d", "ident-length", "ident-float", "vcp_names"],
+    ids=[
+        "exog-3d",
+        "exog_vc-3d",
+        "exog_vc-none",
+        "ident-length",
+        "ident-float",
+        "vcp_names",
+    ],
 )
 def test_init_raises(arg, value, match):
     y, exog_fe, exog_vc, ident = gen_simple_logit(5, 10, 2)
@@ -1533,7 +1541,7 @@ def test_binomial_endog_values(endog):
         (np.zeros((5, 1), dtype=int), "ident must have"),
         (np.zeros((1, 5), dtype=int), "ident must have"),
         (0, "ident must have"),
-        (None, "ident must be a one-dimensional array"),
+        (None, "ident is required"),
     ],
     ids=["column", "row", "scalar", "none"],
 )
