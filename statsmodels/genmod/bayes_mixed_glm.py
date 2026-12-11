@@ -325,11 +325,24 @@ class _BayesMixedGLM(base.Model):
         elif not isinstance(exog, pd.DataFrame):
             exog = array_like(exog, "exog", ndim=2)
 
+        if exog_vc is None:
+            raise ValueError(
+                "exog_vc is required: the design matrix of the random effects, "
+                "one column per random effect"
+            )
         if not sparse.issparse(exog_vc):
             exog_vc = sparse.csr_array(array_like(exog_vc, "exog_vc", ndim=2))
+        elif exog_vc.ndim != 2:
+            raise ValueError(
+                "A sparse exog_vc must be two-dimensional, with one column per "
+                f"random effect, but has shape {exog_vc.shape}"
+            )
 
         if ident is None:
-            raise ValueError("ident must be a one-dimensional array")
+            raise ValueError(
+                "ident is required: a one-dimensional array of integer labels, "
+                "one per column of exog_vc"
+            )
         ident = array_like(ident, "ident", dtype=None, mindim=0, shape=(None,))
 
         if len(ident) != exog_vc.shape[1]:
@@ -693,9 +706,6 @@ class _BayesMixedGLM(base.Model):
 
         minim_opts = dict_like(minim_opts, "minim_opts", optional=True, strict=False)
         scale_fe = bool_like(scale_fe, "scale_fe")
-        if scale_fe:
-            exog_save = self.exog
-            self.exog, tmat = _scale_exog(exog_save)
 
         def fun(params):
             return -self.logposterior(params)
@@ -706,22 +716,29 @@ class _BayesMixedGLM(base.Model):
         rng = check_random_state(rng)
         start = self._get_start(rng)
 
-        r = minimize(fun, start, method=method, jac=grad, options=minim_opts)
-        if not r.success:
-            msg = "Laplace fitting did not converge, |gradient|={:.6f}".format(np.sqrt(
-                np.sum(r.jac**2)
-            ))
-            warnings.warn(msg, ConvergenceWarning, stacklevel=2)
-
         from statsmodels.tools.numdiff import approx_fprime
 
-        hess = approx_fprime(r.x, grad)
-        cov = np.linalg.inv(hess)
+        # Fit with the scaled design matrix, and restore the original one
+        # also if the fit raises
+        if scale_fe:
+            exog_save = self.exog
+            self.exog, tmat = _scale_exog(exog_save)
+        try:
+            r = minimize(fun, start, method=method, jac=grad, options=minim_opts)
+            if not r.success:
+                gnorm = np.sqrt(np.sum(r.jac**2))
+                msg = f"Laplace fitting did not converge, |gradient|={gnorm:.6f}"
+                warnings.warn(msg, ConvergenceWarning, stacklevel=2)
+
+            hess = approx_fprime(r.x, grad)
+            cov = np.linalg.inv(hess)
+        finally:
+            if scale_fe:
+                self.exog = exog_save
 
         params = r.x
 
         if scale_fe:
-            self.exog = exog_save
             k = self.k_fep
             params[:k] = tmat @ params[:k]
             cov[:k] = tmat @ cov[:k]
@@ -1074,11 +1091,7 @@ class _VariationalBayesMixedGLM:
         sd = array_like(sd, "sd", ndim=1, optional=True)
         minim_opts = dict_like(minim_opts, "minim_opts", optional=True, strict=False)
         scale_fe = bool_like(scale_fe, "scale_fe")
-        self.verbose = bool_like(verbose, "verbose")
-
-        if scale_fe:
-            exog_save = self.exog
-            self.exog, tmat = _scale_exog(exog_save)
+        verbose = bool_like(verbose, "verbose")
 
         n = self.k_fep + self.k_vcp + self.k_vc
         ml = self.k_fep + self.k_vcp + self.k_vc
@@ -1122,18 +1135,32 @@ class _VariationalBayesMixedGLM:
             return -np.concatenate((gm, gs))
 
         start = np.concatenate((m, s))
-        mm = minimize(elbo, start, jac=elbo_grad, method=fit_method, options=minim_opts)
-        if not mm.success:
-            warnings.warn(
-                "VB fitting did not converge", ConvergenceWarning, stacklevel=2
+
+        # Fit with the scaled design matrix and the verbose setting of this
+        # fit, and restore the model's also if the fit raises
+        if scale_fe:
+            exog_save = self.exog
+            self.exog, tmat = _scale_exog(exog_save)
+        verbose_save = self.verbose
+        self.verbose = verbose
+        try:
+            mm = minimize(
+                elbo, start, jac=elbo_grad, method=fit_method, options=minim_opts
             )
+            if not mm.success:
+                warnings.warn(
+                    "VB fitting did not converge", ConvergenceWarning, stacklevel=2
+                )
+        finally:
+            self.verbose = verbose_save
+            if scale_fe:
+                self.exog = exog_save
 
         n = len(mm.x) // 2
         params = mm.x[0:n]
         va = np.exp(2 * mm.x[n:])
 
         if scale_fe:
-            self.exog = exog_save
             k = self.k_fep
             params[:k] = tmat @ params[:k]
             va[:k] = tmat**2 @ va[:k]
@@ -1474,7 +1501,7 @@ class BinomialBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             vc_names=vc_names,
         )
 
-        if not np.all(np.unique(endog) == np.r_[0, 1]):
+        if not np.array_equal(np.unique(endog), [0, 1]):
             msg = "endog values must be 0 and 1, and not all identical"
             raise ValueError(msg)
 

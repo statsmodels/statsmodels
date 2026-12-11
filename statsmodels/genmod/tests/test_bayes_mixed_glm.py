@@ -729,6 +729,9 @@ def test_fit_vb_verbose_not_converged(capsys):
     expected = np.sqrt(np.sum(mean_grad**2) + np.sum(sd_grad**2))
     assert out[0].startswith("|G|=")
     assert_allclose(float(out[0][4:]), expected, rtol=1e-6, atol=5e-7)
+    # verbose applies to that fit only: the gradient above printed nothing
+    assert not model.verbose
+    assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize("arg", ["mean", "sd"])
@@ -1366,6 +1369,31 @@ def test_scale_fe_integer_exog(method):
     assert_allclose(rslt_int.cov_params(), cov, rtol=1e-6, atol=atol)
 
 
+@pytest.mark.parametrize(
+    "method, kwargs, match",
+    [
+        ("fit_map", {"method": "no-such-method"}, "no-such-method"),
+        ("fit_vb", {"fit_method": "no-such-method"}, "no-such-method"),
+        ("fit_vb", {"mean": np.zeros(3)}, "mean has incorrect length"),
+    ],
+    ids=["fit_map-method", "fit_vb-method", "fit_vb-mean"],
+)
+def test_scale_fe_exog_restored_after_error(method, kwargs, match):
+    # A fit with scale_fe=True that raises, for example for a misspelled
+    # optimizer, leaves model.exog as it was, so that the next fit of the
+    # model is right
+    y, exog, exog_vc, ident, _, _ = _unscaled_poisson(True)
+    model = PoissonBayesMixedGLM(y, exog, exog_vc, ident, vcp_p=0.5)
+    with pytest.raises(ValueError, match=match):
+        getattr(model, method)(scale_fe=True, **kwargs)
+    assert_equal(model.exog, exog)
+
+    rslt = getattr(model, method)(scale_fe=True, rng=np.random.default_rng(10))
+    ref_model = PoissonBayesMixedGLM(y, exog, exog_vc, ident, vcp_p=0.5)
+    ref = getattr(ref_model, method)(scale_fe=True, rng=np.random.default_rng(10))
+    assert_allclose(rslt.params, ref.params, rtol=1e-10)
+
+
 @pytest.mark.parametrize("convert", [list, pd.Series, lambda x: x[:, None]])
 def test_fit_vb_start_array_like(convert):
     y, exog_fe, exog_vc, ident = gen_simple_poisson(10, 10, 1)
@@ -1681,11 +1709,25 @@ def test_prior_sd_deprecated(cls, arg, value, expected, match):
     [
         ("exog", np.ones((50, 2, 2)), "exog"),
         ("exog_vc", np.ones((50, 5, 2)), "exog_vc"),
+        ("exog_vc", None, "exog_vc is required"),
+        (
+            "exog_vc",
+            sparse.coo_array(np.ones(50)),
+            r"sparse exog_vc must be two-dimensional, .* has shape \(50,\)",
+        ),
         ("ident", np.zeros(4, dtype=int), "len.ident. should match"),
         ("ident", np.zeros(5), "ident must have an integer dtype"),
         ("vcp_names", ["v1", "v2"], "lengths of vcp_names and ident"),
     ],
-    ids=["exog-3d", "exog_vc-3d", "ident-length", "ident-float", "vcp_names"],
+    ids=[
+        "exog-3d",
+        "exog_vc-3d",
+        "exog_vc-none",
+        "exog_vc-sparse-1d",
+        "ident-length",
+        "ident-float",
+        "vcp_names",
+    ],
 )
 def test_init_raises(arg, value, match):
     y, exog_fe, exog_vc, ident = gen_simple_logit(5, 10, 2)
@@ -1696,8 +1738,8 @@ def test_init_raises(arg, value, match):
 
 @pytest.mark.parametrize(
     "endog",
-    [np.zeros(50), 1.0 + (np.arange(50) % 2)],
-    ids=["all-zero", "one-two"],
+    [np.zeros(50), 1.0 + (np.arange(50) % 2), np.arange(50) % 3],
+    ids=["all-zero", "one-two", "three-values"],
 )
 def test_binomial_endog_values(endog):
     y, exog_fe, exog_vc, ident = gen_simple_logit(5, 10, 2)
@@ -1711,7 +1753,7 @@ def test_binomial_endog_values(endog):
         (np.zeros((5, 1), dtype=int), "ident must have"),
         (np.zeros((1, 5), dtype=int), "ident must have"),
         (0, "ident must have"),
-        (None, "ident must be a one-dimensional array"),
+        (None, "ident is required"),
     ],
     ids=["column", "row", "scalar", "none"],
 )
