@@ -2114,7 +2114,10 @@ def test_dynamic_factor_fit_explosive_region():
     )
     res = mod.fit(method="nm", maxiter=20000, disp=False)
     mod_stationary = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
-    res_stationary = mod_stationary.fit(disp=False)
+    # L-BFGS-B takes 49 or 50 iterations, depending on the SciPy version;
+    # with the default maxiter=50 it did not converge with SciPy 1.14
+    res_stationary = mod_stationary.fit(maxiter=200, disp=False)
+    assert res_stationary.mle_retvals["converged"]
     assert res.mle_retvals["converged"]
     assert abs(res.params[-1]) < 1
     assert_allclose(res.llf, res_stationary.llf, rtol=1e-6)
