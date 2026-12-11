@@ -1088,6 +1088,22 @@ def test_equivalence_oneway_margin_array_like(margin_type, container):
     assert_allclose(res_g.pvalue, res.pvalue, rtol=1e-13)
 
 
+@pytest.mark.parametrize("alpha", [0, 1, 1.5, -0.05])
+def test_equivalence_oneway_alpha_out_of_range(alpha):
+    # alpha outside (0, 1) returned nan critical values and power silently
+    nobs = np.array([20, 25, 30])
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        equivalence_oneway_generic(2.0, 3, nobs, 0.5, (2, 72), alpha=alpha)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        power_equivalence_oneway(0.01, 0.1, 75, n_groups=3, alpha=alpha)
+    # the critical value is the alpha quantile of the noncentral F
+    # distribution at the margin, nc = nobs_t * margin
+    from scipy import special
+
+    res = equivalence_oneway_generic(2.0, 3, nobs, 0.5, (2, 72), alpha=0.1)
+    assert_allclose(special.ncfdtr(2, 72, 75 * 0.5, res.crit_f), 0.1, rtol=1e-8)
+
+
 def test_confint_effectsize_oneway_invalid_nobs_raises():
     # a negative nobs previously produced a negative f2 bound silently
     with pytest.raises(ValueError, match="nobs must be positive"):

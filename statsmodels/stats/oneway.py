@@ -1268,6 +1268,8 @@ def equivalence_oneway_generic(
         )
     # a list cannot be multiplied by the number of observations
     equiv_margin = np.asarray(equiv_margin)
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     nobs_t = nobs.sum()
     nobs_mean = nobs_t / n_groups
 
@@ -1484,6 +1486,8 @@ def power_equivalence_oneway(
         the alternative.
     """
 
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     # one of n_groups or df has to be specified
     if df is None:
         if n_groups is None:
