@@ -648,3 +648,22 @@ def test_poisson_constant_positive_groups():
     assert_allclose(result.model.score(params_fe), 0, atol=1e-8)
     assert_allclose(result.params, params_fe, rtol=1e-4)
     assert_allclose(result.bse, result_fe.bse[:2], rtol=1e-4)
+
+
+@pytest.mark.parametrize(
+    "model_class, nobs, msg",
+    [
+        (ConditionalLogit, 6, "2 groups and 6 observations for having no within"),
+        (ConditionalMNLogit, 6, "2 groups and 6 observations for having no within"),
+        (ConditionalPoisson, 9, "1 groups and 3 observations for having only zero"),
+    ],
+)
+def test_drop_groups(model_class, nobs, msg):
+    # A group with a constant positive endog contributes only to the
+    # conditional Poisson likelihood, a group of zeros to none of them
+    endog = np.array([1, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 1], dtype=float)
+    groups = np.repeat(np.arange(4), 3)
+    exog = np.random.default_rng(11553).normal(size=(12, 1))
+    with pytest.warns(ModelWarning, match=f"^Dropped {msg}"):
+        model = model_class(endog, exog, groups=groups)
+    assert model.nobs == nobs
