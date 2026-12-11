@@ -3250,10 +3250,7 @@ def test_fit_em_untransformed_start_params():
     transformed = mod.transform_params(unconstrained)
     assert_allclose(transformed, params)
 
-    # The EM iterations start from exactly the transformed parameters. From
-    # parameters that differ by rounding (e.g. `params`), the second iteration
-    # can differ by 1e-3 since the forecast error covariance of the first
-    # period is singular with the EM initialization of this model.
+    # The EM iterations start from exactly the transformed parameters
     msg = "EM reached maximum number of iterations"
     with pytest.warns(ConvergenceWarning, match=msg):
         desired = mod.fit_em(transformed, maxiter=2, return_params=True)
@@ -3262,6 +3259,34 @@ def test_fit_em_untransformed_start_params():
             unconstrained, transformed=False, maxiter=2, return_params=True
         )
     assert_allclose(actual, desired, rtol=1e-12)
+
+
+def test_fit_em_start_params_rounding():
+    # With the EM initialization (the default), the initial state covariance
+    # matrix of an EM iteration is the smoothed one of the first period of
+    # the previous iteration. With idiosyncratic AR(1) terms and no
+    # measurement error, it is singular when the first period is fully
+    # observed, and so is the forecast error covariance matrix of the first
+    # period. The conventional filter used that matrix wherever its Cholesky
+    # factorization succeeded, which depends on rounding, so that start
+    # parameters differing in the last digits gave different EM iterations
+    # and loglikelihoods of the results
+    endog = _ar1_factor_data()
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog)
+    rng = np.random.default_rng(12345)
+    eps = np.finfo(float).eps
+    msg = "EM reached maximum number of iterations"
+    params = []
+    llf = []
+    for _ in range(40):
+        ulps = rng.integers(-4, 5, size=mod.k_params)
+        start_params = mod.start_params * (1 + eps * ulps)
+        with pytest.warns(ConvergenceWarning, match=msg):
+            res = mod.fit_em(start_params, maxiter=2)
+        params.append(res.params.to_numpy())
+        llf.append(res.llf)
+    assert_allclose(params, np.tile(params[0], (40, 1)), rtol=1e-10)
+    assert_allclose(llf, llf[0], rtol=1e-10)
 
 
 @pytest.mark.parametrize("mstep_method", ["nonmissing", "missing"])
