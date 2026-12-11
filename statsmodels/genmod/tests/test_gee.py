@@ -778,10 +778,14 @@ class TestGEE:
         msg = "The Identity link function does not respect the domain of the Poisson"
         with pytest.warns(DomainWarning, match=msg) as record:
             model = gee.GEE(endog, exog, groups, family=family)
-        # GEE warns at the line of the caller, GLM again inside GEE
-        assert any(Path(w.filename) == Path(__file__) for w in record)
-        # the GLM that gives the starting values warns again
-        with pytest.warns(DomainWarning, match=msg):
+        # GEE warns once, at the line of the caller; GLM.__init__ does not warn
+        # again
+        record = [w for w in record if issubclass(w.category, DomainWarning)]
+        assert len(record) == 1
+        assert Path(record[0].filename) == Path(__file__)
+        # nor does the GLM that gives the starting values
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DomainWarning)
             result = model.fit()
         with pytest.warns(DomainWarning, match=msg):
             result_glm = GLM(endog, exog, family=family).fit()
