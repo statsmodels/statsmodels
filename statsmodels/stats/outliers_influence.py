@@ -39,7 +39,9 @@ def outlier_test(
     Parameters
     ----------
     model_results : RegressionResults
-        Linear model results
+        Linear model results. The results instance must have a
+        ``get_influence`` method that returns an ``OLSInfluence`` instance,
+        as OLS results do.
     method : str, optional
         - `bonferroni` : one-step correction
         - `sidak` : one-step correction
@@ -135,6 +137,13 @@ def reset_ramsey(res, degree=5):
         Maximum power to include in the RESET test.  Powers 0 and 1 are
         excluded, so that degree tests powers 2, ..., degree of the fitted
         values.
+
+    Returns
+    -------
+    ContrastResults
+        The results of the F-test that the coefficients of the powers of the
+        fitted values are zero, with attributes ``fvalue``, ``pvalue``,
+        ``df_num`` and ``df_denom``.
 
     Notes
     -----
@@ -364,7 +373,7 @@ class _BaseInfluenceMixin:
         ax : matplotlib axis instance, optional
             The plot will be added to the `ax` if provided, otherwise a new
             figure is created.
-        idx : {None, int}, optional
+        idx : int, optional
             Some attributes require an additional index to select the y-var.
             In dfbetas this refers to the column index.
         **kwds
@@ -699,7 +708,9 @@ class MLEInfluence(_BaseInfluenceMixin):
 
         Returns
         -------
-        array : 1-D or 2-D residuals
+        ndarray
+            The residuals, 1-D if `joint` is True and 2-D with one column
+            for each selected parameter otherwise.
 
         Notes
         -----
@@ -1014,9 +1025,10 @@ class OLSInfluence(_BaseInfluenceMixin):
 
         Parameters
         ----------
-        sigma : float, optional
-            estimate of the standard deviation of the residuals. If None, then
-            the estimate from the regression results is used.
+        sigma : float or ndarray, optional
+            estimate of the standard deviation of the residuals, either one
+            value or one value for each observation. If None, then the
+            estimate from the regression results is used.
 
         Returns
         -------
@@ -1489,7 +1501,7 @@ def summary_table(res, alpha=0.05):
        table with results that can be printed
     data : ndarray
        calculated measures and statistics for the table
-    ss2 : list[str]
+    ss2 : list of str
        column_names for table (Note: rows of table are observations)
     """
 
