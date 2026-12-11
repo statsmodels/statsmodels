@@ -942,12 +942,16 @@ def test_poisson_2indep(
 
     Parameters
     ----------
-    count1 : int
-        Number of events in first sample, treatment group.
+    count1 : int or array_like
+        Number of events in first sample, treatment group. All methods
+        except the etests ('etest', 'etest-score' and 'etest-wald') accept
+        an array of counts and compute the test elementwise; the etests need
+        scalar counts.
     exposure1 : float
         Total exposure (time * subjects) in first sample.
-    count2 : int
-        Number of events in second sample, control group.
+    count2 : int or array_like
+        Number of events in second sample, control group. Arrays as for
+        ``count1``.
     exposure2 : float
         Total exposure (time * subjects) in second sample.
     value : float, optional
@@ -1802,12 +1806,15 @@ def confint_poisson_2indep(
 
     Parameters
     ----------
-    count1 : int
-        Number of events in first sample.
+    count1 : int or array_like
+        Number of events in first sample. All methods except 'score' and
+        'score-log' accept an array of counts and compute the limits
+        elementwise; 'score' and 'score-log' invert a test numerically and
+        need scalar counts.
     exposure1 : float
         Total exposure (time * subjects) in first sample.
-    count2 : int
-        Number of events in second sample.
+    count2 : int or array_like
+        Number of events in second sample. Arrays as for ``count1``.
     exposure2 : float
         Total exposure (time * subjects) in second sample.
     method : str, optional
