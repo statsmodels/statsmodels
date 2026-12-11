@@ -509,10 +509,9 @@ class RegressionModel(base.LikelihoodModel):
         The regressors are checked column by column in the order of the
         Cholesky factorization: a column is treated as collinear with the
         preceding columns if its norm after projecting out the preceding
-        columns is less than ``tol = 1e-7`` times its own norm. This is the
-        criterion and the default tolerance of ``lm`` in R. A column that is
-        a linear combination of other columns always makes one of the pivots
-        of the factorization that small, or the factorization fail.
+        columns is less than ``tol = 1e-7`` times its own norm. A column that
+        is a linear combination of other columns always makes one of the
+        pivots of the factorization that small, or the factorization fail.
         """
         tol = 1e-7
         wexog = self.wexog
@@ -707,19 +706,18 @@ class RegressionModel(base.LikelihoodModel):
 
         **Collinearity check and fallback.** The regressors are checked
         column by column: if the norm of a column after projecting out the
-        preceding columns is less than 1e-7 times its norm, the default
-        tolerance of ``lm`` in R, or if the Cholesky factorization fails, the
-        regressors are treated as collinear, a ``SingularMatrixWarning`` is
-        raised and the model is estimated with "pinv" instead, including its
-        rank rule. Otherwise the rank is the number of columns. In contrast
-        to ``lm``, which drops an aliased column and reports an ``NA``
-        coefficient, the fallback keeps all columns and returns the
-        minimum-norm solution of "pinv". This check only prevents the
-        factorization from breaking down on (nearly) collinear regressors;
-        in the simulation it did not trigger below a condition number of
-        about 1e8. It does not trigger for designs that are merely
-        ill-conditioned, such as the regressor with a large mean above, and
-        it is not a guarantee of accuracy.
+        preceding columns is less than 1e-7 times its norm, or if the
+        Cholesky factorization fails, the regressors are treated as
+        collinear, a ``SingularMatrixWarning`` is raised and the model is
+        estimated with "pinv" instead, including its rank rule. Otherwise the
+        rank is the number of columns. Unlike a fit that drops an aliased
+        column and reports no coefficient for it, the fallback keeps all
+        columns and returns the minimum-norm solution of "pinv". This check
+        only prevents the factorization from breaking down on (nearly)
+        collinear regressors; in the simulation it did not trigger below a
+        condition number of about 1e8. It does not trigger for designs that
+        are merely ill-conditioned, such as the regressor with a large mean
+        above, and it is not a guarantee of accuracy.
         """
         # NOTE: pinv_wexog, normalized_cov_params, wexog_singular_values and
         # rank are recomputed from self.wexog on every call (rather than
