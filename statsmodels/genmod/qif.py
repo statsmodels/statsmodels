@@ -277,11 +277,6 @@ class QIF(base.Model):
             msg = "QIF: groups and endog should have the same length"
             raise ValueError(msg)
 
-        if len(self.endog) != self.exog.shape[0]:
-            msg = ("QIF: the length of endog should be equal to the "
-                   "number of rows of exog.")
-            raise ValueError(msg)
-
     def objective(self, params):
         """
         Calculate the QIF objective function and its gradient.
