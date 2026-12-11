@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 from pandas import read_csv
 import pytest
+from scipy import stats
 
 from statsmodels.formula.api import gls, glsar, ols, wls
 from statsmodels.stats.anova import anova_lm
@@ -726,3 +727,70 @@ def test_type1_whitened_sequential_ssr(model):
     np.testing.assert_allclose(
         table["sum_sq"].values, [ssr[0] - ssr[1], ssr[1] - ssr[2], ssr[2]], rtol=1e-10
     )
+
+
+def kidney_models():
+    data = kidney_table
+    formulas = [
+        "np.log(Days+1) ~ 1",
+        "np.log(Days+1) ~ C(Duration)",
+        "np.log(Days+1) ~ C(Duration) + C(Weight)",
+        "np.log(Days+1) ~ C(Duration) * C(Weight)",
+    ]
+    return [ols(formula, data).fit() for formula in formulas]
+
+
+# R 4.5.2, the sequence of models of kidney_models
+# d <- read.table("kidney.txt", header = TRUE)  # kidney_table
+# d$logDays <- log(d$Days + 1)
+# d$Duration <- factor(d$Duration); d$Weight <- factor(d$Weight)
+# m0 <- lm(logDays ~ 1, d); m1 <- lm(logDays ~ Duration, d)
+# m2 <- lm(logDays ~ Duration + Weight, d); m3 <- lm(logDays ~ Duration * Weight, d)
+# a <- anova(m0, m1, m2, m3, test = "Chisq")
+# a[["Sum of Sq"]] / (deviance(m3) / df.residual(m3)); a[["Pr(>Chi)"]]
+kidney_chisq = np.array([4.358292810, 31.613489565, 1.184080879])
+kidney_chisq_pvalue = np.array([3.682919577e-02, 1.365268167e-07, 5.531973666e-01])
+
+
+def test_anova_lm_chisq_compare():
+    table = anova_lm(*kidney_models(), test="Chisq")
+    np.testing.assert_allclose(
+        table["Chisq"].values, np.r_[np.nan, kidney_chisq], rtol=1e-8
+    )
+    np.testing.assert_allclose(
+        table["Pr(>Chisq)"].values, np.r_[np.nan, kidney_chisq_pvalue], rtol=1e-8
+    )
+    # anova(m2, m3, test = "Chisq")
+    table = anova_lm(*kidney_models()[2:], test="Chisq")
+    np.testing.assert_allclose(
+        table["Pr(>Chisq)"].values, [np.nan, 0.5531973666], rtol=1e-8
+    )
+
+
+def test_anova_lm_chisq_typ1():
+    # The sequential sums of squares are the reductions of the ssr of the
+    # nested models, so the statistics are the same as in R's comparison
+    table = anova_lm(kidney_models()[-1], typ=1, test="Chisq")
+    np.testing.assert_allclose(
+        table["Chisq"].values, np.r_[kidney_chisq, np.nan], rtol=1e-8
+    )
+    np.testing.assert_allclose(
+        table["PR(>Chisq)"].values, np.r_[kidney_chisq_pvalue, np.nan], rtol=1e-8
+    )
+
+
+@pytest.mark.parametrize("typ", [2, 3])
+@pytest.mark.parametrize("robust", [None, "hc3"])
+def test_anova_lm_chisq_typ23(typ, robust):
+    # The Wald chi-square statistic is df times the F statistic
+    data = kidney_table.drop([0, 1, 2])
+    res = ols("np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum)", data).fit()
+    table_f = anova_lm(res, typ=typ, robust=robust)
+    table = anova_lm(res, typ=typ, robust=robust, test="Chisq")
+    chisq = table_f["F"].values * table_f["df"].values
+    np.testing.assert_allclose(table["Chisq"].values, chisq, rtol=1e-12)
+    pvalue = stats.chi2.sf(chisq, table_f["df"].values)
+    np.testing.assert_allclose(table["PR(>Chisq)"].values, pvalue, rtol=1e-12)
+    assert np.isnan(table["Chisq"].iloc[-1])
+    np.testing.assert_allclose(table["sum_sq"], table_f["sum_sq"], rtol=1e-12)
+    np.testing.assert_equal(table["df"].values, table_f["df"].values)

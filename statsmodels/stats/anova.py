@@ -25,6 +25,40 @@ def _get_covariance(model, robust):
         raise ValueError(f"robust options {robust} not understood")
 
 
+def _fill_term_test(table, row, test, pr_test, f_test, df, scale):
+    """
+    Fill in the test statistic, p-value and sum of squares of a term
+
+    Parameters
+    ----------
+    table : DataFrame
+        The Anova table, modified in place.
+    row : str
+        The row label of the term in `table`.
+    test : {"F", "Chisq", "Cp", None}
+        Test statistic to provide. The statistic and p-value are only
+        filled in for "F" and "Chisq".
+    pr_test : str
+        Name of the column holding the p-value for `test`.
+    f_test : ContrastResults
+        The F test that all coefficients of the term are zero.
+    df : int
+        The number of restrictions of the test.
+    scale : float
+        The scale estimate of the model, ``ssr / df_resid``.
+    """
+    fvalue = float(np.squeeze(f_test.fvalue))
+    if test == "F":
+        table.loc[row, test] = fvalue
+        table.loc[row, pr_test] = f_test.pvalue
+    elif test == "Chisq":
+        # the Wald chi-square statistic
+        table.loc[row, test] = fvalue * df
+        table.loc[row, pr_test] = stats.chi2.sf(fvalue * df, df)
+    # back out the sum of squares from the F statistic
+    table.loc[row, "sum_sq"] = fvalue * df * scale
+
+
 def _check_full_rank(model, typ):
     """
     Raise if the design matrix of a fitted linear model is rank deficient
@@ -216,6 +250,11 @@ def anova1_lm_single(
         table[test] = (table["sum_sq"] / table["df"]) / (model.ssr / model.df_resid)
         table[pr_test] = stats.f.sf(table["F"], table["df"], model.df_resid)
         table.loc["Residual", [test, pr_test]] = np.nan, np.nan
+    elif test == "Chisq":
+        # sum of squares divided by the scale estimate of the model
+        table[test] = table["sum_sq"] / (model.ssr / model.df_resid)
+        table[pr_test] = stats.chi2.sf(table[test], table["df"])
+        table.loc["Residual", [test, pr_test]] = np.nan, np.nan
     table["mean_sq"] = table["sum_sq"] / table["df"]
     return table
 
@@ -270,6 +309,7 @@ def anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust):
 
     table = DataFrame(np.zeros((n_rows, 4)), columns=names)
     robust_cov = _get_covariance(model, robust)
+    scale = model.ssr / model.df_resid
     col_order = []
     index = []
     for i, term in enumerate(terms_info):
@@ -307,21 +347,14 @@ def anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust):
             r = L1.shape[0]
         # from IPython.core.debugger import Pdb; Pdb().set_trace()
 
-        if test == "F":
-            f = model.f_test(L12, cov_p=robust_cov)
-            table.loc[table.index[i], test] = f.fvalue
-            table.loc[table.index[i], pr_test] = f.pvalue
-        # need to back out SSR from f_test
+        f = model.f_test(L12, cov_p=robust_cov)
+        _fill_term_test(table, table.index[i], test, pr_test, f, r, scale)
 
         table.loc[table.index[i], "df"] = r
         col_order.append(cols.start)
         index.append(mgr.get_term_name(term))
     table.index = Index([*index, "Residual"])
     table = table.iloc[np.argsort([*col_order, model.model.exog.shape[1] + 1])]
-    # back out sum of squares from f_test
-
-    ssr = table[test] * table["df"] * model.ssr / model.df_resid
-    table["sum_sq"] = ssr
     # fill in residual
 
     table.loc["Residual", ["sum_sq", "df", test, pr_test]] = (
@@ -382,6 +415,7 @@ def anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust):
 
     table = DataFrame(np.zeros((n_rows, 4)), columns=names)
     cov = _get_covariance(model, robust)
+    scale = model.ssr / model.df_resid
     index = []
     for i, term in enumerate(terms_info):
         # grab term, hypothesis is that term == 0
@@ -391,11 +425,8 @@ def anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust):
         L12 = L1
         r = L1.shape[0]
 
-        if test == "F":
-            f = model.f_test(L12, cov_p=cov)
-            table.loc[table.index[i], test] = f.fvalue
-            table.loc[table.index[i], pr_test] = f.pvalue
-        # need to back out SSR from f_test
+        f = model.f_test(L12, cov_p=cov)
+        _fill_term_test(table, table.index[i], test, pr_test, f, r, scale)
 
         table.loc[table.index[i], "df"] = r
         # col_order.append(cols.start)
@@ -404,10 +435,6 @@ def anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust):
     table.index = Index([*index, "Residual"])
     # NOTE: Do not need to sort because terms are an ordered dict now
     # table = table.iloc[np.argsort(col_order + [model.model.exog.shape[1]+1])]
-    # back out sum of squares from f_test
-
-    ssr = table[test] * table["df"] * model.ssr / model.df_resid
-    table["sum_sq"] = ssr
     # fill in residual
 
     table.loc["Residual", ["sum_sq", "df", test, pr_test]] = (
@@ -431,7 +458,17 @@ def anova_lm(*args, **kwargs):
         Estimate of variance, If None, will be estimated from the largest
         model. Default is None.
     test : {"F", "Chisq", "Cp", None}, optional
-        Test statistics to provide. Default is "F".
+        Test statistics to provide. Default is "F". The "Chisq" statistic
+        is the sum of squares divided by the scale, which is ``df`` times
+        the F statistic, and its p-value is computed from the chi-square
+        distribution with ``df`` degrees of freedom.
+
+        .. versionchanged:: 0.16.0
+
+           ``test="Chisq"`` computes the chi-square statistic and its
+           p-value. Before, both were 0. The sums of squares of Type II
+           and III tables are computed for every ``test``. Before, they
+           were 0 unless ``test`` was "F".
     typ : {1, 2, 3, "I", "II", "III"}, optional
         The type of Anova test to perform. Default is I, more see notes.
     robust : {None, "hc0", "hc1", "hc2", "hc3"}, optional
@@ -574,6 +611,11 @@ def anova_lm(*args, **kwargs):
         table[pr_test] = stats.f.sf(table["F"], table["df_diff"], table["df_resid"])
         # for earlier scipy - stats.f.sf(np.nan, 10, 2) -> 0 not nan
         table.loc[table["F"].isna(), pr_test] = np.nan
+    elif test == "Chisq":
+        # as in R, the reduction of the residual sum of squares divided by
+        # the scale
+        table[test] = table["ss_diff"] / scale
+        table[pr_test] = stats.chi2.sf(table[test], table["df_diff"])
 
     return table
 
