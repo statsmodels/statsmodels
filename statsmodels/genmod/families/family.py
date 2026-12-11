@@ -22,6 +22,30 @@ from . import links as L, varfuncs as V
 FLOAT_EPS = np.finfo(float).eps
 
 
+class _DeprecatedClassAttribute:
+    """
+    Class attribute that gives a FutureWarning when it is read.
+
+    The warning is given when the attribute is read from the class and from
+    an instance.
+    """
+
+    def __init__(self, value):
+        self._value = value
+
+    def __set_name__(self, owner, name):
+        self._name = name
+
+    def __get__(self, obj, objtype=None):
+        warnings.warn(
+            f"{objtype.__name__}.{self._name} is not used. It is deprecated "
+            "and will be removed after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return self._value
+
+
 class Family:
     """
     The parent class for one-parameter exponential families.
@@ -42,13 +66,22 @@ class Family:
         for the family.
         If False, then the link is not checked.
 
+    Attributes
+    ----------
+    valid : list of float
+        Not used.
+
+        .. deprecated:: 0.16.0
+
+           ``valid`` is deprecated and will be removed after statsmodels
+           0.18 is released.
+
     See Also
     --------
     :ref:`links` : Further details on links.
     """
 
-    # TODO: change these class attributes, use valid somewhere...
-    valid = [-np.inf, np.inf]
+    valid = _DeprecatedClassAttribute([-np.inf, np.inf])
     links = []
 
     def _setlink(self, link):
@@ -406,6 +439,13 @@ class Poisson(Family):
     variance : varfuncs.Power
         ``variance`` is an instance of
         statsmodels.genmod.families.varfuncs.mu
+    valid : list of float
+        Not used.
+
+        .. deprecated:: 0.16.0
+
+           ``valid`` is deprecated and will be removed after statsmodels
+           0.18 is released.
 
     See Also
     --------
@@ -415,7 +455,7 @@ class Poisson(Family):
 
     links = [L.Log, L.Identity, L.Sqrt]
     variance = V.mu
-    valid = [0, np.inf]
+    valid = _DeprecatedClassAttribute([0, np.inf])
     safe_links = [
         L.Log,
     ]

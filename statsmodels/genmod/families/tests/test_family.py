@@ -198,6 +198,23 @@ def test_family_link_class_raises(family, check_link):
         family(link=L.Log, check_link=check_link)
 
 
+@pytest.mark.parametrize("family", _FAMILY_FACTORIES, ids=_FAMILY_IDS)
+def test_family_valid_deprecated(family):
+    # valid is not used; reading it from the class or an instance warns
+    fam = family()
+    name = type(fam).__name__
+    expected = [0, np.inf] if name == "Poisson" else [-np.inf, np.inf]
+    match = rf"{name}\.valid is not used"
+    with pytest.warns(FutureWarning, match=match) as record:
+        assert_equal(type(fam).valid, expected)
+    # the warning points at the code that reads the attribute
+    assert record[0].filename == __file__
+    with pytest.warns(FutureWarning, match=match):
+        assert_equal(fam.valid, expected)
+    with pytest.warns(FutureWarning, match=r"Family\.valid is not used"):
+        assert_equal(F.Family.valid, [-np.inf, np.inf])
+
+
 @pytest.mark.parametrize("power", [1.1, 1.5, 1.9])
 def test_tweedie_loglike_obs(power):
     """Test that Tweedie loglike is normalized to 1."""
