@@ -315,7 +315,7 @@ class QuantReg(RegressionModel):
             resid = np.where(resid < 0, q * resid, (1 - q) * resid)
             resid = np.abs(resid)
             xstar = exog / resid[:, np.newaxis]
-            diff = np.max(np.abs(beta - beta0))
+            diff = np.max(np.abs(beta - beta0), initial=0.0)
             history["params"].append(beta)
             history["mse"].append(np.mean(resid * resid))
 
