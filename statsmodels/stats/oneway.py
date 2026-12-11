@@ -245,10 +245,16 @@ def convert_effectsize_fsqu(f2=None, eta2=None):
 
     """
     if f2 is not None:
-        eta2 = 1 / (1 + 1 / f2)
+        f2 = np.asarray(f2, dtype=float)[()]
+        # f2 = 0 is eta2 = 1 / inf = 0
+        with np.errstate(divide="ignore"):
+            eta2 = 1 / (1 + 1 / f2)
 
     elif eta2 is not None:
-        f2 = eta2 / (1 - eta2)
+        eta2 = np.asarray(eta2, dtype=float)[()]
+        # eta2 = 1 is f2 = inf
+        with np.errstate(divide="ignore"):
+            f2 = eta2 / (1 - eta2)
 
     res = EffectSizeFsquResult(f2=f2, eta2=eta2)
     return res

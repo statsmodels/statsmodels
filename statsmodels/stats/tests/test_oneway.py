@@ -37,7 +37,6 @@ from statsmodels.stats.oneway import (
 )
 import statsmodels.stats.power as smpwr
 from statsmodels.stats.robust_compare import scale_transform
-from statsmodels.tools.testing import warns_or_none
 
 
 def test_oneway_effectsize():
@@ -1072,10 +1071,35 @@ def test_confint_effectsize_oneway_invalid_nobs_raises():
         smo.confint_effectsize_oneway(2.0, (3, 57), nobs=-5)
     with pytest.raises(ValueError, match="nobs must be positive"):
         smo.confint_effectsize_oneway(2.0, (3, 57), nobs=0)
-    # the lower confidence limit of f2 is zero, which divides by zero
-    with warns_or_none(RuntimeWarning, match="divide by zero encountered"):
+
+
+def test_confint_effectsize_oneway_zero_lower_limit():
+    # The lower confidence limit of the noncentrality is zero if the p-value
+    # of the F test is above alpha / 2. The conversion to eta2 divided by
+    # zero (RuntimeWarning, ZeroDivisionError for a Python float).
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
         res = smo.confint_effectsize_oneway(2.0, (3, 57))
-    assert np.isfinite(res.f2).all()
+    assert_equal(res.ci_nc[0], 0)
+    assert_equal(res.f2[0], 0)
+    assert_equal(res.eta2[0], 0)
+    # the upper limit: eta2 = f2 / (1 + f2) with f2 = nc / nobs, nobs = 61
+    f2_upp = res.ci_nc[1] / 61
+    assert_allclose(res.f2[1], f2_upp, rtol=1e-13)
+    assert_allclose(res.eta2[1], f2_upp / (1 + f2_upp), rtol=1e-13)
+
+    for f2 in [0.0, 0, [0.0, 0.25], (0.0, 0.25)]:
+        res = smo.convert_effectsize_fsqu(f2=f2)
+        assert_allclose(res.eta2, np.array([0.0, 0.2])[: np.size(f2)], rtol=1e-13)
+    # eta2 = 1 is an infinite f2
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = smo.convert_effectsize_fsqu(eta2=[0.2, 1.0])
+    assert_allclose(res.f2, [0.25, np.inf], rtol=1e-13)
+    res = smo.convert_effectsize_fsqu(eta2=1)
+    assert_equal(res.f2, np.inf)
 
 
 @pytest.mark.parametrize("use_var", ["unequal", "equal", "bf"])
