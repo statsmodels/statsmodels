@@ -17,6 +17,7 @@ except ImportError:
 from scipy import stats
 
 from statsmodels.stats.gof import (
+    ChisquareResult,
     chisquare,
     chisquare_effectsize,
     chisquare_power,
@@ -46,6 +47,31 @@ def test_powerdiscrepancy_lambd_aliases():
 
     with pytest.raises(ValueError, match="lambd"):
         powerdiscrepancy(observed, expected, lambd="not-a-lambd")
+
+
+@pytest.mark.parametrize("lambd", [0, 1, 2 / 3, -0.5])
+@pytest.mark.parametrize("axis", [0, 1])
+def test_powerdiscrepancy_2d_expected(lambd, axis):
+    # expected counts for each series, as counts or as probabilities
+    observed = np.array([[2.0, 4.0, 2.0, 1.0, 1.0], [3.0, 1.0, 6.0, 5.0, 5.0]])
+    probs = np.array([[0.1, 0.3, 0.2, 0.2, 0.2], [0.3, 0.1, 0.2, 0.2, 0.2]])
+    counts = probs * observed.sum(1, keepdims=True)
+    if axis == 0:
+        observed, probs, counts = observed.T, probs.T, counts.T
+    ref = stats.power_divergence(observed, counts, lambda_=lambd, axis=axis)
+    for expected in [counts, probs]:
+        stat, pval = powerdiscrepancy(observed, expected, lambd=lambd, axis=axis)
+        assert stat.shape == pval.shape == (1, 2)
+        assert_allclose(stat.ravel(), ref.statistic, rtol=1e-12)
+        assert_allclose(pval.ravel(), ref.pvalue, rtol=1e-12)
+
+
+def test_powerdiscrepancy_errors():
+    observed = np.array([2.0, 4.0, 2.0, 1.0, 1.0])
+    with pytest.raises(ValueError, match="same number of observations"):
+        powerdiscrepancy(observed, np.full(5, 1.5))
+    with pytest.raises(ValueError, match="same number of bins"):
+        powerdiscrepancy(observed, np.full(4, 0.25))
 
 
 # Reference values for zero observed counts, G (log likelihood ratio) test
@@ -398,6 +424,33 @@ def test_gof_binning_discrete_skellam_generic_ppf(arg):
     assert_allclose([chis, pval], stats.chisquare(freq, expfreq))
 
 
+class ConstantCdf(NoPpf):
+    """A distribution without a usable ppf whose cdf is a constant."""
+
+    def __init__(self, dist, value):
+        super().__init__(dist)
+        self.value = value
+
+    def cdf(self, x, *arg):
+        return np.full(np.shape(x), self.value)
+
+
+@pytest.mark.parametrize(
+    "dist, value",
+    [(stats.poisson, np.nan), (stats.dlaplace, 1.0)],
+    ids=["nan-above", "one-below"],
+)
+def test_gof_binning_discrete_cdf_fallback_no_bracket(dist, value):
+    # The search with the cdf expands towards an infinite end of the support.
+    # A cdf that never reaches the quantile (nan), or that reaches it
+    # everywhere (1, unbounded below), gives no bracket. The doubling steps
+    # overflow to infinity before the search gives up.
+    sample = np.arange(10)
+    with np.errstate(over="ignore"):
+        with pytest.raises(RuntimeError, match="could not bracket the quantile"):
+            gof_binning_discrete(sample, ConstantCdf(dist, value), (0.5,))
+
+
 def test_chisquare_power():
     from .results.results_power import pwr_chisquare
     for case in pwr_chisquare.values():
@@ -458,6 +511,50 @@ def test_chisquare():
         stat, pval = chisquare(freq, pr)
         assert_almost_equal(stat, res.statistic, decimal=12)
         assert_almost_equal(pval, res.p_value, decimal=13)
+
+
+def test_chisquare_uniform():
+    # > freq = c(1048,  660,  510,  420,  362)
+    # > ct = chisq.test(freq)
+    # printed with options(digits = 17)
+    freq = np.array([1048, 660, 510, 420, 362])
+    stat, pval = chisquare(freq)
+    assert_allclose(stat, 502.4133333333333, rtol=1e-12)
+    assert_allclose(pval, 2.0141295982790926e-107, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "value, ddof, r_pvalue",
+    [
+        (0.05, 0, 0.98100228966613856),
+        (0.1, 0, 0.99999724840509674),
+        (0.05, 1, 0.96531121163492439),
+    ],
+)
+def test_chisquare_value(value, ddof, r_pvalue):
+    # Under the null hypothesis that the effect size is value, the statistic
+    # has a noncentral chisquare distribution with noncentrality
+    # value ** 2 * nobs.
+    # > freq = c(1048,  660,  510,  420,  362)
+    # > pr1 = c(1020,  690,  510,  420,  360)
+    # > c1 = chisq.test(freq, p = pr1, rescale.p = TRUE)
+    # > pchisq(c1$statistic, 4 - ddof, ncp = value^2 * sum(freq),
+    # +        lower.tail = FALSE)
+    freq = np.array([1048, 660, 510, 420, 362])
+    pr1 = np.array([1020, 690, 510, 420, 360])
+    stat, pval = chisquare(freq, pr1, value=value, ddof=ddof)
+    assert_allclose(stat, 2.084086388178453, rtol=1e-12)
+    assert_allclose(pval, r_pvalue, rtol=1e-12)
+
+    res = chisquare(freq, pr1, value=value, ddof=ddof, return_basic=False)
+    assert isinstance(res, ChisquareResult)
+    assert_allclose([res.chisq, res.pvalue], [stat, pval], rtol=1e-15)
+    assert res.df == 4 - ddof
+    assert res.distribution == "ncx2"
+    res0 = chisquare(freq, pr1, return_basic=False)
+    assert_allclose(res0.pvalue, 0.72029651761105, rtol=1e-12)
+    assert res0.df == 4
+    assert res0.distribution == "chi2"
 
 
 def test_chisquare_effectsize():
