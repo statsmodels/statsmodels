@@ -1141,6 +1141,35 @@ def test_poisson_formula_vcp_vc_names():
     assert mod_default.vcp_names == ["z1", "z2"]
 
 
+@pytest.mark.parametrize("cls", [BinomialBayesMixedGLM, PoissonBayesMixedGLM])
+def test_from_formula_vcp_vc_names(cls):
+    data = gen_crossed_logit_pandas(5, 8, 1, 0.5)
+    vc_fml = {"a": "0 + C(a)", "b": "0 + C(b)"}
+    vcp_names = ["subject", "block"]
+    vc_names = [f"s{k}" for k in range(5)] + [f"b{k}" for k in range(5)]
+    model = cls.from_formula(
+        "y ~ 1", vc_fml, data, vcp_p=0.5, vcp_names=vcp_names, vc_names=vc_names
+    )
+    ref = cls.from_formula("y ~ 1", vc_fml, data, vcp_p=0.5)
+    assert type(model) is cls
+    assert model.vcp_names == vcp_names
+    assert model.vc_names == vc_names
+    assert model.names == ["Intercept", *vcp_names, *vc_names]
+    assert ref.vcp_names == ["a", "b"]
+    # Only the names differ: 1 fixed effect, 2 variance parameters and 10
+    # random effects
+    params = np.linspace(-0.5, 0.5, 13)
+    assert_allclose(model.logposterior(params), ref.logposterior(params), rtol=1e-13)
+
+    # The results use the names
+    rslt = model.fit_vb(rng=np.random.default_rng(482))
+    assert list(rslt.summary().tables[0].index) == ["Intercept", *vcp_names]
+    assert list(rslt.cov_params().index) == model.names
+    re = rslt.random_effects("block")
+    assert list(re.index) == vc_names[5:]
+    assert_allclose(re["Mean"], rslt.vc_mean[5:])
+
+
 @pytest.mark.parametrize("family", ["binomial", "poisson"])
 def test_from_formula_matches_arrays(family):
     vcp_p, fe_p = 0.7, 1.5
