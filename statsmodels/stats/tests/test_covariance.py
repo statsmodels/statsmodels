@@ -4,6 +4,7 @@ import pytest
 from scipy import linalg
 
 from statsmodels.stats.covariance import (
+    TransformCorrNormalResult,
     corr_normal_scores,
     corr_quadrant,
     corr_rank,
@@ -44,6 +45,37 @@ def test_transform_corr_normal():
     assert_allclose(v, vs, atol=0.05)
 
 
+@pytest.mark.parametrize(
+    "method", ["pearson", "gauss_rank", "kendall", "Kendal", "quadrant", "spearman"]
+)
+def test_transform_corr_normal_population_values(method):
+    # At the bivariate normal with correlation rho, Kendall's tau and the
+    # quadrant correlation are 2 / pi * arcsin(rho), and Spearman's rho is
+    # 6 / pi * arcsin(rho / 2) (Croux and Dehon 2010). The transformation
+    # maps these population values back to rho.
+    rho = np.array([-0.6, 0.0, 0.3, 0.9])
+    if method in ("pearson", "gauss_rank"):
+        corr = rho
+    elif method == "spearman":
+        corr = 6 / np.pi * np.arcsin(rho / 2)
+    else:
+        corr = 2 / np.pi * np.arcsin(rho)
+
+    res = transform_corr_normal(corr, method)
+    assert isinstance(res, np.ndarray)
+    assert_allclose(res, rho, rtol=1e-12, atol=1e-15)  # atol for rho = 0
+
+    res = transform_corr_normal(corr, method, result_object=True)
+    assert isinstance(res, TransformCorrNormalResult)
+    assert res.var is None
+    assert_allclose(res.corr, rho, rtol=1e-12, atol=1e-15)
+
+
+def test_transform_corr_normal_invalid_method():
+    with pytest.raises(ValueError, match="method not recognized"):
+        transform_corr_normal(np.array([0.5]), "pearsonr")
+
+
 def test_corr_qu_ns_REGRESSION():
     # regression tests, numbers from results
     nobs, k_vars = 100, 3
@@ -67,6 +99,30 @@ def test_corr_qu_ns_REGRESSION():
     res_cnq = np.array([[1.0, 0.28, 0.12], [0.28, 1.0, 0.28], [0.12, 0.28, 1.00]])
     cnq = corr_quadrant(x)
     assert_allclose(cnq, res_cnq, atol=1e-4)
+
+
+@pytest.mark.parametrize("case", ["even", "odd", "ties"])
+def test_corr_quadrant_normalize(case):
+    # sign(x - median) is -1, 0 or 1, so the diagonal is the fraction of
+    # observations that differ from the median: one for an even number of
+    # distinct values, (nobs - 1) / nobs for an odd number and less with
+    # ties at the median. normalize divides by the square roots.
+    nobs = 41 if case == "odd" else 40
+    rng = np.random.default_rng(5871)
+    x = rng.standard_normal((nobs, 3))
+    x[:, 1] += x[:, 0]
+    if case == "ties":
+        x[:, 2] = np.round(x[:, 2])
+    frac = (x != np.median(x, 0)).mean(0)
+    corr = corr_quadrant(x)
+    assert_allclose(np.diag(corr), frac, rtol=1e-12)
+    if case == "even":
+        assert_allclose(frac, 1.0, rtol=1e-15)
+    elif case == "odd":
+        assert_allclose(frac, (nobs - 1) / nobs, rtol=1e-15)
+    corr_norm = corr_quadrant(x, normalize=True)
+    assert_allclose(corr_norm, corr / np.sqrt(np.outer(frac, frac)), rtol=1e-12)
+    assert_allclose(np.diag(corr_norm), np.ones(3), rtol=1e-12)
 
 
 @pytest.mark.parametrize("func", [corr_rank, corr_normal_scores, corr_quadrant])
