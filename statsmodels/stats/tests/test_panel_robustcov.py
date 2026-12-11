@@ -9,11 +9,62 @@ Author: Josef Perktold
 from statsmodels.compat.python import lmap
 
 import numpy as np
-from numpy.testing import assert_almost_equal
+from numpy.testing import assert_allclose, assert_almost_equal
+import pytest
 
-from statsmodels.regression.linear_model import OLS
+from statsmodels.regression.linear_model import OLS, WLS
 import statsmodels.stats.sandwich_covariance as sw
 from statsmodels.tools.tools import add_constant
+
+# R 4.6.2, sandwich 3.1.3, with the data of _grunfeld_firms written to a csv
+# file (columns firm, year, value, capital, invest):
+#   library(sandwich)
+#   d <- read.csv("grunfeld200.csv")
+#   fm <- lm(invest ~ value + capital, data = d)
+#   vcovJK(fm, cluster = ~firm, center = "estimate")  # cluster-crv3
+#   vcovJK(fm, cluster = ~firm, center = "mean")  # cluster-jk
+#   w <- 1 / d$capital
+#   w <- w / mean(w)
+#   fw <- lm(invest ~ value + capital, data = d, weights = w)
+#   vcovJK(fw, cluster = ~firm, center = "estimate")
+#   vcovJK(fw, cluster = ~firm, center = "mean")
+# Rows and columns in R's order: (Intercept), value, capital
+COV_JK_R = {
+    ("ols", "cluster-crv3"): [
+        [1211.97157865370514, 0.21734026725564201, -4.48479500388896479],
+        [0.21734026725564201, 0.00026017599928057666, -0.00066643541643590664],
+        [-4.48479500388896479, -0.00066643541643590664, 0.02170638763151611431],
+    ],
+    ("ols", "cluster-jk"): [
+        [1184.91048888398564, 0.22592458776120891, -4.39717748219606186],
+        [0.22592458776120891, 0.00025745288061945190, -0.00069422945187630361],
+        [-4.39717748219606186, -0.00069422945187630361, 0.02142270245205979418],
+    ],
+    ("wls", "cluster-crv3"): [
+        [113.926392528373697, -0.055720972888367866, -0.301172121070063969],
+        [-0.055720972888367866, 0.00010551811460896029, 0.00051864139062095444],
+        [-0.301172121070063969, 0.00051864139062095444, 0.00694238950613396393],
+    ],
+    ("wls", "cluster-jk"): [
+        [113.028438926224084, -0.057007607804561558, -0.296204761176111608],
+        [-0.057007607804561558, 0.00010367455676409422, 0.00052575888384728527],
+        [-0.296204761176111608, 0.00052575888384728527, 0.00691491073188886009],
+    ],
+}
+
+
+def _grunfeld_firms():
+    # The first 200 rows, ten firms with 20 years each, as in
+    # test_panel_robust_cov; exog is value, capital and the constant
+    import statsmodels.datasets.grunfeld as gr
+
+    data = gr.data.load_pandas()
+    endog = np.asarray(data.endog[:200], dtype=float)
+    exog = np.asarray(data.exog[["value", "capital"]][:200], dtype=float)
+    exog = add_constant(exog, prepend=False)
+    firm = np.asarray(data.exog["firm"][:200]).astype(str)
+    year = np.asarray(data.exog["year"][:200]).astype(int)
+    return endog, exog, firm, year
 
 
 def test_panel_robust_cov():
@@ -73,6 +124,94 @@ def test_panel_robust_cov():
     assert_almost_equal(rcov, res_stata.cov_dk4_stata, decimal=4)
 
 
+@pytest.mark.parametrize("model", ["ols", "wls"])
+@pytest.mark.parametrize("crv_type", ["cluster-crv3", "cluster-jk"])
+def test_cov_cluster_jackknife(crv_type, model):
+    endog, exog, firm, _ = _grunfeld_firms()
+    if model == "wls":
+        weights = 1 / exog[:, 1]
+        weights /= weights.mean()
+        res = WLS(endog, exog, weights=weights).fit()
+    else:
+        weights = np.ones(len(endog))
+        res = OLS(endog, exog).fit()
+
+    cov = sw.cov_cluster(res, firm, crv_type=crv_type)
+    perm = [1, 2, 0]  # from R's order to the order of exog
+    cov_r = np.array(COV_JK_R[(model, crv_type)])[np.ix_(perm, perm)]
+    assert_allclose(cov, cov_r, rtol=1e-9)
+
+    # Without the (G - 1) / G correction, the sum of the outer products of
+    # the leave-one-firm-out estimates, centered at the full sample estimate
+    # (CRV3) or at their mean (jackknife), refitted here with lstsq
+    sqrt_w = np.sqrt(weights)
+    wexog = exog * sqrt_w[:, None]
+    wendog = endog * sqrt_w
+    params = np.array(
+        [
+            np.linalg.lstsq(wexog[firm != g], wendog[firm != g], rcond=None)[0]
+            for g in np.unique(firm)
+        ]
+    )
+    center = res.params if crv_type == "cluster-crv3" else params.mean(0)
+    dev = params - center
+    cov = sw.cov_cluster(res, firm, use_correction=False, crv_type=crv_type)
+    assert_allclose(cov, dev.T @ dev, rtol=1e-8)
+    assert_allclose(cov * 9 / 10, cov_r, rtol=1e-9)
+
+
+@pytest.mark.parametrize("crv_type", ["cluster", "cluster-crv3", "cluster-jk"])
+def test_cov_cluster_group_labels(crv_type):
+    # The covariance does not depend on how the clusters are labeled
+    endog, exog, firm, _ = _grunfeld_firms()
+    res = OLS(endog, exog).fit()
+    expected = sw.cov_cluster(res, firm, crv_type=crv_type)
+    codes = np.unique(firm, return_inverse=True)[1].ravel()
+    for group in (codes, 7 * codes + 3, codes.tolist(), codes.astype(float)):
+        cov = sw.cov_cluster(res, group, crv_type=crv_type)
+        assert_allclose(cov, expected, rtol=1e-12)
+
+
+def test_cov_nw_panel_uniform_kernel_is_cluster():
+    # With the uniform kernel and nlags covering all periods of a firm, the
+    # panel HAC sums all products within a firm as the cluster robust
+    # inner matrix does, and use_correction="cluster" uses the same small
+    # sample correction as cov_cluster
+    from .results.results_panelrobust import results as res_stata
+
+    endog, exog, firm, _ = _grunfeld_firms()
+    res = OLS(endog, exog).fit()
+    tidx = [(i * 20, 20 * (i + 1)) for i in range(10)]
+
+    expected = sw.cov_cluster(res, firm)
+    assert_almost_equal(expected, res_stata.cov_clu_stata, decimal=4)
+    for correction in ("cluster", "clu", "c"):
+        cov = sw.cov_nw_panel(
+            res, 19, tidx, weights_func=sw.weights_uniform, use_correction=correction
+        )
+        assert_allclose(cov, expected, rtol=1e-10)
+
+    # nlags=0 without correction is White's HC0
+    cov = sw.cov_nw_panel(res, 0, tidx, use_correction=False)
+    assert_allclose(cov, res.cov_HC0, rtol=1e-10)
+
+
+@pytest.mark.parametrize("correction", ["cluster", "c"])
+def test_cov_nw_groupsum_corrections(correction):
+    # With nlags=0 Driscoll and Kraay is the cluster robust covariance with
+    # the time periods as clusters, also with the same correction
+    endog, exog, _, year = _grunfeld_firms()
+    res = OLS(endog, exog).fit()
+    time = year - year.min()
+    cov = sw.cov_nw_groupsum(res, 0, time, use_correction=correction)
+    assert_allclose(cov, sw.cov_cluster(res, time), rtol=1e-10)
+
+    # "hac" uses the time series correction nobs / (nobs - k_params)
+    cov0 = sw.cov_nw_groupsum(res, 4, time, use_correction=False)
+    cov = sw.cov_nw_groupsum(res, 4, time, use_correction="hac")
+    assert_allclose(cov, cov0 * 200 / 197, rtol=1e-12)
+
+
 def test_cov_cluster_invalid_crv_type_raises():
     import pytest
 
@@ -89,6 +228,29 @@ def test_cov_cluster_invalid_crv_type_raises():
     # cov_cluster_2groups only supports "cluster", not "cluster-crv3"/"cluster-jk"
     with pytest.raises(NotImplementedError, match="Two-way clustering"):
         sw.cov_cluster_2groups(res, group, group2=group, crv_type="cluster-crv3")
+
+
+@pytest.mark.parametrize("crv_type", ["cluster-crv3", "cluster-jk"])
+def test_cov_cluster_jackknife_raises(crv_type):
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    rng = np.random.default_rng(89014)
+    exog = add_constant(rng.standard_normal((60, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(60)
+    # integer labels with the default int dtype are used as they are
+    group = 10 * np.repeat(np.arange(10, dtype=int), 6)
+
+    # the leave-one-cluster-out refit needs a linear regression model
+    res_glm = GLM(endog, exog).fit()
+    with pytest.raises(TypeError, match="linear regression model"):
+        sw.cov_cluster(res_glm, group, crv_type=crv_type)
+
+    # a regressor that is nonzero only in cluster 30 is not identified
+    # without that cluster; the message names the label
+    exog_fe = np.column_stack([exog, (group == 30).astype(float)])
+    res = OLS(endog, exog_fe).fit()
+    with pytest.raises(ValueError, match="removing cluster 30 leaves a rank"):
+        sw.cov_cluster(res, group, crv_type=crv_type)
 
 
 def test_cov_cluster_single_cluster_raises():

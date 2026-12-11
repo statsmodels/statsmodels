@@ -17,9 +17,10 @@ import pytest
 
 from statsmodels.base import data as sm_data
 from statsmodels.discrete.discrete_model import Logit
-from statsmodels.formula import handle_formula_data
+from statsmodels.formula import handle_formula_data, options as formula_options
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.sm_exceptions import MissingDataError
 
@@ -859,6 +860,20 @@ class TestHasConstantLogit(CheckHasConstant):
         cls.fit_kwds = {"disp": False}
 
 
+@pytest.mark.parametrize("hasconst, k_constant", [(None, 0), (False, 0), (True, 1)])
+@pytest.mark.parametrize("pandas", [False, True])
+def test_handle_constant_exog_without_columns(hasconst, k_constant, pandas):
+    # matrix_rank of an exog without columns raised on older NumPy
+    y = np.arange(10.0)
+    x = np.empty((10, 0))
+    if pandas:
+        y, x = pd.Series(y), pd.DataFrame(x)
+    data = sm_data.handle_data(y, x, hasconst=hasconst)
+    assert data.k_constant == k_constant
+    assert data.const_idx is None
+    assert OLS(y, x, hasconst=hasconst).k_constant == k_constant
+
+
 def test_dtype_object():
     # see GH#880
     rs = np.random.RandomState(8643652)
@@ -883,6 +898,40 @@ def test_dtype_actual_object():
     y = pd.Series(rs.randint(2, size=40))
     with pytest.raises(ValueError):
         sm_data.handle_data(y, df)
+
+
+def test_formula_missing_extra_arrays_1d_and_2d():
+    # Missing values in a 1-d extra array changed the mask that selected the
+    # rows of endog and exog from the rows of the square 2-d arrays, which
+    # raised a broadcast error
+    rng = np.random.default_rng(20261208)
+    nobs = 10
+    data = pd.DataFrame(
+        {"y": rng.standard_normal(nobs), "x": rng.standard_normal(nobs)}
+    )
+    data.loc[2, "y"] = np.nan
+    weights = rng.uniform(size=nobs)
+    weights[6] = np.nan
+    sigma = np.eye(nobs) + 0.5
+    (endog, exog), missing_idx, _ = handle_formula_data(
+        data, None, "y ~ x", depth=2, missing="drop"
+    )
+
+    model_data = sm_data.handle_data(
+        endog,
+        exog,
+        missing="drop",
+        missing_idx=missing_idx,
+        weights=weights,
+        sigma=sigma,
+    )
+
+    keep = np.ones(nobs, dtype=bool)
+    keep[[2, 6]] = False
+    assert_equal(np.asarray(model_data.endog), data["y"].to_numpy()[keep])
+    assert_equal(np.asarray(model_data.exog)[:, 1], data["x"].to_numpy()[keep])
+    assert_equal(model_data.weights, weights[keep])
+    assert_equal(model_data.sigma, sigma[np.ix_(keep, keep)])
 
 
 def test_formula_missing_extra_arrays():
@@ -959,6 +1008,141 @@ def test_formula_missing_extra_arrays():
     kwargs.update({"weights": weights_wrong_size, "missing_idx": missing_idx})
     with pytest.raises(ValueError):
         sm_data.handle_data(endog, exog, **kwargs)
+
+
+def _data_2d_extra(pandas):
+    rng = np.random.default_rng(20261208)
+    nobs = 10
+    endog = rng.standard_normal(nobs)
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    # an array with one row for each observation, such as more regressors,
+    # and a square nobs x nobs array, such as sigma of GLS
+    extra = rng.standard_normal((nobs, 2))
+    sigma = rng.standard_normal((nobs, nobs))
+    if pandas:
+        endog = pd.Series(endog, name="y")
+        exog = pd.DataFrame(exog, columns=["const", "x"])
+        extra = pd.DataFrame(extra, columns=["z1", "z2"])
+    return endog, exog, extra, sigma
+
+
+@pytest.mark.parametrize("pandas", [False, True])
+@pytest.mark.parametrize("nan_in", ["exog", "extra", "sigma"])
+def test_missing_drop_2d_extra_arrays(pandas, nan_in):
+    # Every 2-d extra array was treated as an nobs x nobs matrix, so that
+    # dropping the columns of an array with two columns raised an IndexError.
+    # Only the rows of an array that is not square are dropped.
+    endog, exog, extra, sigma = _data_2d_extra(pandas)
+    if nan_in == "exog":
+        if pandas:
+            exog.iloc[[2, 5], 1] = np.nan
+        else:
+            exog[[2, 5], 1] = np.nan
+    elif nan_in == "extra":
+        if pandas:
+            extra.iloc[2, 0] = extra.iloc[5, 1] = np.nan
+        else:
+            extra[2, 0] = extra[5, 1] = np.nan
+    else:
+        sigma[[2, 5], [5, 2]] = np.nan
+    keep = np.ones(10, dtype=bool)
+    keep[[2, 5]] = False
+
+    data = sm_data.handle_data(endog, exog, "drop", extra=extra, sigma=sigma)
+    assert_equal(data.missing_row_idx, [2, 5])
+    assert_equal(np.asarray(data.endog), np.asarray(endog)[keep])
+    assert_equal(np.asarray(data.exog), np.asarray(exog)[keep])
+    assert_equal(data.extra, np.asarray(extra)[keep])
+    assert_equal(data.sigma, sigma[np.ix_(keep, keep)])
+
+
+def test_missing_drop_3d_extra_array_raises():
+    endog, exog, _, _ = _data_2d_extra(False)
+    exog[2, 1] = np.nan
+    with pytest.raises(ValueError, match="more than 2 dimensions"):
+        sm_data.handle_data(endog, exog, "drop", extra=np.ones((10, 2, 2)))
+
+
+@pytest.mark.parametrize("nan_in_extra", [False, True])
+def test_formula_missing_2d_extra_arrays(nan_in_extra):
+    # With the formula interface, the rows with missing values are dropped
+    # from endog and exog before the data handling. An extra array with two
+    # columns raised "Shape mismatch between endog/exog and extra 2d arrays".
+    endog, exog, extra, sigma = _data_2d_extra(False)
+    data = pd.DataFrame({"y": endog, "x": exog[:, 1]})
+    data.loc[[2, 5], "y"] = np.nan
+    keep = np.ones(10, dtype=bool)
+    keep[[2, 5]] = False
+    extra_arrays = {"extra": extra, "sigma": sigma}
+    if nan_in_extra:
+        extra[7, 1] = np.nan
+        keep[7] = False
+        del extra_arrays["sigma"]
+
+    (endog, exog), missing_idx, _ = handle_formula_data(
+        data, None, "y ~ x", depth=2, missing="drop"
+    )
+    model_data = sm_data.handle_data(
+        endog, exog, "drop", missing_idx=missing_idx, **extra_arrays
+    )
+    assert_equal(np.asarray(model_data.endog), data["y"].to_numpy()[keep])
+    assert_equal(np.asarray(model_data.exog)[:, 1], data["x"].to_numpy()[keep])
+    assert_equal(model_data.extra, extra[keep])
+    if not nan_in_extra:
+        assert_equal(model_data.sigma, sigma[np.ix_(keep, keep)])
+
+
+@pytest.mark.parametrize("nan_in", ["x", "z"])
+@pytest.mark.parametrize("pandas", [False, True])
+def test_missing_drop_beta_exog_precision_2d(pandas, nan_in):
+    # BetaModel with missing="drop" and an exog_precision with two columns
+    # raised an IndexError if a row had a missing value
+    rng = np.random.default_rng(20261208)
+    nobs = 40
+    x = rng.standard_normal(nobs)
+    z = rng.uniform(1, 3, nobs)
+    mu = 1 / (1 + np.exp(-0.3 - 0.5 * x))
+    data = pd.DataFrame({"y": rng.beta(20 * mu, 20 * (1 - mu)), "x": x, "z": z})
+    data["const"] = 1.0
+    data.loc[[3, 17], nan_in] = np.nan
+    complete = data.dropna()
+    endog, exog, exog_precision = data["y"], data[["const", "x"]], data[["const", "z"]]
+    if not pandas:
+        endog, exog, exog_precision = map(np.asarray, (endog, exog, exog_precision))
+
+    res = BetaModel(endog, exog, exog_precision=exog_precision, missing="drop").fit()
+    res_complete = BetaModel(
+        complete["y"].to_numpy(),
+        complete[["const", "x"]].to_numpy(),
+        exog_precision=complete[["const", "z"]].to_numpy(),
+    ).fit()
+    assert_equal(res.nobs, 38)
+    assert_equal(res.model.exog_precision, complete[["const", "z"]].to_numpy())
+    assert_allclose(res.params, res_complete.params, rtol=1e-10)
+    assert_allclose(res.bse, res_complete.bse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("nan_in", ["y", "x"])
+def test_formula_missing_beta_exog_precision_formula(nan_in):
+    # BetaModel.from_formula with a precision formula with two columns and a
+    # missing value in the variables of the mean formula raised "Shape
+    # mismatch between endog/exog and extra 2d arrays"
+    rng = np.random.default_rng(1208)
+    nobs = 40
+    x = rng.standard_normal(nobs)
+    z = rng.uniform(1, 3, nobs)
+    mu = 1 / (1 + np.exp(-0.3 - 0.5 * x))
+    data = pd.DataFrame({"y": rng.beta(20 * mu, 20 * (1 - mu)), "x": x, "z": z})
+    data.loc[[3, 17], nan_in] = np.nan
+
+    res = BetaModel.from_formula("y ~ x", data, exog_precision_formula="~ z").fit()
+    res_complete = BetaModel.from_formula(
+        "y ~ x", data.dropna(), exog_precision_formula="~ z"
+    ).fit()
+    assert_equal(res.nobs, 38)
+    assert_equal(res.model.exog_precision, res_complete.model.exog_precision)
+    assert_allclose(res.params, res_complete.params, rtol=1e-10)
+    assert_allclose(res.bse, res_complete.bse, rtol=1e-10)
 
 
 def test_raise_nonfinite_exog():
@@ -1109,5 +1293,78 @@ def test_formula_pickle_other_columns(monkeypatch):
         state["orig_exog"] = state["orig_exog"].add_suffix(" old")
 
     _, _, pkl = formula_pickle(monkeypatch, rename)
+    with pytest.raises(ValueError, match="model was estimated with"):
+        pickle.loads(pkl)
+
+
+@pytest.fixture(params=["patsy", "formulaic"])
+def formula_engine(request, monkeypatch):
+    pytest.importorskip(request.param)
+    monkeypatch.setattr(formula_options, "formula_engine", request.param)
+    return request.param
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+def test_formula_pickle_drop_cols(formula_engine):
+    # PHReg.from_formula drops the intercept with drop_cols; the pickle loads
+    # and predicts with the same columns
+    from statsmodels.duration.hazard_regression import PHReg
+
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.standard_normal((50, 2)), columns=["x1", "x2"])
+    df["t"] = rng.exponential(size=50)
+    res = PHReg.from_formula("t ~ x1 + x2", data=df).fit()
+    res2 = pickle.loads(pickle.dumps(res))
+    assert res2.model.exog_names == ["x1", "x2"]
+    assert_allclose(res2.params, res.params, rtol=1e-13)
+    assert_allclose(
+        res2.predict(exog=df.iloc[:5]).predicted_values,
+        res.predict(exog=df.iloc[:5]).predicted_values,
+        rtol=1e-13,
+    )
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+def test_formula_pickle_drop_several_cols(formula_engine):
+    # Several dropped terms, one of them not leading, are all removed again
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.standard_normal((50, 3)), columns=["x1", "x2", "x3"])
+    df["y"] = df["x1"] + rng.standard_normal(50)
+    res = OLS.from_formula(
+        "y ~ x1 + x2 + x3", data=df, drop_cols=["Intercept", "x2"]
+    ).fit()
+    assert res.model.exog_names == ["x1", "x3"]
+    res2 = pickle.loads(pickle.dumps(res))
+    assert res2.model.exog_names == ["x1", "x3"]
+    assert_allclose(res2.params, res.params, rtol=1e-13)
+    assert_allclose(res2.predict(df.iloc[:5]), res.predict(df.iloc[:5]), rtol=1e-13)
+
+
+def test_formula_pickle_reordered_columns(monkeypatch):
+    # The rebuilt design holds every estimated column, but in another order
+    def reverse(state):
+        state["orig_exog"] = state["orig_exog"].iloc[:, ::-1]
+
+    _, _, pkl = formula_pickle(monkeypatch, reverse)
+    with pytest.raises(ValueError, match="model was estimated with"):
+        pickle.loads(pkl)
+
+
+def test_formula_pickle_extra_column(monkeypatch):
+    # The model was estimated with a column the rebuilt design does not have
+    def extra(state):
+        state["orig_exog"] = state["orig_exog"].assign(extra=1.0)
+
+    _, _, pkl = formula_pickle(monkeypatch, extra)
+    with pytest.raises(ValueError, match="model was estimated with"):
+        pickle.loads(pkl)
+
+
+def test_formula_pickle_dropped_and_reordered(monkeypatch):
+    # Columns left out and the rest reordered: not what drop_cols produces
+    def drop_and_reverse(state):
+        state["orig_exog"] = state["orig_exog"].iloc[:, 1:].iloc[:, ::-1]
+
+    _, _, pkl = formula_pickle(monkeypatch, drop_and_reverse)
     with pytest.raises(ValueError, match="model was estimated with"):
         pickle.loads(pkl)

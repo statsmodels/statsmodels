@@ -7,7 +7,8 @@ import pandas as pd
 
 from statsmodels.base import model
 import statsmodels.base.wrapper as wrap
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, MissingDataError
+from statsmodels.tools.validation import array_like, bool_like
 
 
 class _DimReductionRegression(model.Model):
@@ -15,6 +16,15 @@ class _DimReductionRegression(model.Model):
 
     def __init__(self, endog, exog, **kwargs):
         super().__init__(endog, exog, **kwargs)
+        # With missing="none" (the default) endog is not checked, and the
+        # estimates would be silently nan or wrong (the base model already
+        # raises for nan in exog). pd.isna also takes the group labels of
+        # CORE, which can be strings
+        if pd.isna(self.endog).any():
+            raise MissingDataError(
+                "endog contains missing values (nan). Remove them, or use "
+                'missing="drop" to drop the rows that contain them.'
+            )
 
     def _prep(self, n_slice):
 
@@ -22,8 +32,8 @@ class _DimReductionRegression(model.Model):
         ii = np.argsort(self.endog)
         x = self.exog[ii, :]
 
-        # Whiten the data
-        x -= x.mean(0)
+        # Whiten the data (not in place, exog can be an integer array)
+        x = x - x.mean(0)
         covx = np.dot(x.T, x) / x.shape[0]
         covxr = np.linalg.cholesky(covx)
         x = np.linalg.solve(covxr, x.T).T
@@ -44,6 +54,16 @@ class SlicedInverseReg(_DimReductionRegression):
         The dependent variable
     exog : array_like, 2d
         The covariates
+    **kwargs
+        Keyword arguments of the base model, such as `missing`. With the
+        default ``missing="none"``, missing values in endog raise a
+        MissingDataError, as those in exog do.
+
+        .. versionchanged:: 0.16.0
+
+           Missing values in endog raise a MissingDataError with
+           ``missing="none"``. They were used in the estimation, which gave
+           nan or wrong results without an error.
 
     References
     ----------
@@ -167,7 +187,14 @@ class SlicedInverseReg(_DimReductionRegression):
         return gr.ravel()
 
     def fit_regularized(
-        self, ndim=1, pen_mat=None, slice_n=20, maxiter=100, gtol=1e-3, **kwargs
+        self,
+        ndim=1,
+        pen_mat=None,
+        slice_n=20,
+        maxiter=100,
+        gtol=1e-3,
+        start_params=None,
+        **kwargs,
     ):
         """
         Estimate the EDR space using regularized SIR
@@ -176,11 +203,12 @@ class SlicedInverseReg(_DimReductionRegression):
         ----------
         ndim : int, optional
             The number of EDR directions to estimate
-        pen_mat : None or array_like
+        pen_mat : array_like
             A 2d array such that the squared Frobenius norm of
             ``dot(pen_mat, dirs)`` is added to the objective function,
             where `dirs` is an orthogonal array whose columns span
-            the estimated EDR space.
+            the estimated EDR space. Required, a ValueError is raised if
+            it is None.
         slice_n : int, optional
             Target number of observations per slice
         maxiter : int, optional
@@ -189,9 +217,17 @@ class SlicedInverseReg(_DimReductionRegression):
         gtol : float, optional
             If the norm of the gradient of the objective function
             falls below this value, the algorithm has converged.
+        start_params : array_like, optional
+            Starting values for the EDR directions, a (k_vars, ndim) array.
+            By default, the first `ndim` coordinate axes.
+
+            .. versionchanged:: 0.16.0
+
+               It is a parameter of the signature. It was read from
+               `**kwargs`, and passing it warned that keyword arguments are
+               not taken.
         **kwargs
-            Extra keyword arguments. These trigger a RuntimeWarning; ``start_params``
-            can provide starting values.
+            Extra keyword arguments. These trigger a RuntimeWarning.
 
         Returns
         -------
@@ -220,15 +256,13 @@ class SlicedInverseReg(_DimReductionRegression):
         if pen_mat is None:
             raise ValueError("pen_mat is a required argument")
 
-        start_params = kwargs.get("start_params", None)
-
         # Number of slices
         n_slice = self.exog.shape[0] // slice_n
 
         # Sort the data by endog
         ii = np.argsort(self.endog)
         x = self.exog[ii, :]
-        x -= x.mean(0)
+        x = x - x.mean(0)
 
         covx = np.cov(x.T)
 
@@ -242,7 +276,7 @@ class SlicedInverseReg(_DimReductionRegression):
         self._slice_props = n / n.sum()
         self.ndim = ndim
         self.k_vars = covx.shape[0]
-        self.pen_mat = pen_mat
+        self.pen_mat = array_like(pen_mat, "pen_mat", ndim=2)
         self._covx = covx
         self.n_slice = n_slice
         self._slice_means = mn
@@ -251,10 +285,13 @@ class SlicedInverseReg(_DimReductionRegression):
             params = np.zeros((self.k_vars, ndim))
             params[0:ndim, 0:ndim] = np.eye(ndim)
         else:
-            if start_params.shape[1] != ndim:
-                msg = "Shape of start_params is not compatible with ndim"
+            params = array_like(start_params, "start_params", ndim=2)
+            if params.shape != (self.k_vars, ndim):
+                msg = (
+                    "Shape of start_params is not compatible with ndim, it "
+                    f"must be ({self.k_vars}, {ndim})"
+                )
                 raise ValueError(msg)
-            params = start_params
 
         params, _, cnvrg = _grass_opt(
             params, self._regularized_objective, self._regularized_grad, maxiter, gtol
@@ -280,6 +317,16 @@ class PrincipalHessianDirections(_DimReductionRegression):
         The dependent variable
     exog : array_like, 2d
         The covariates
+    **kwargs
+        Keyword arguments of the base model, such as `missing`. With the
+        default ``missing="none"``, missing values in endog raise a
+        MissingDataError, as those in exog do.
+
+        .. versionchanged:: 0.16.0
+
+           Missing values in endog raise a MissingDataError with
+           ``missing="none"``. They were used in the estimation, which gave
+           nan or wrong results without an error.
 
     Notes
     -----
@@ -293,7 +340,7 @@ class PrincipalHessianDirections(_DimReductionRegression):
     of Stein's lemma. JASA 87:420.
     """
 
-    def fit(self, **kwargs):
+    def fit(self, resid=False, **kwargs):
         """
         Estimate the EDR space using PHD
 
@@ -303,8 +350,13 @@ class PrincipalHessianDirections(_DimReductionRegression):
             If True, use least squares regression to remove the
             linear relationship between each covariate and the
             response, before conducting PHD.
+
+            .. versionchanged:: 0.16.0
+
+               It is a parameter of the signature and can be given by
+               position.
         **kwargs
-            Additional keyword arguments. May include ``resid``.
+            Additional keyword arguments, ignored.
 
         Returns
         -------
@@ -312,8 +364,6 @@ class PrincipalHessianDirections(_DimReductionRegression):
             Results instance that can be used to access the estimated
             parameters.
         """
-        resid = kwargs.get("resid", False)
-
         y = self.endog - self.endog.mean()
         x = self.exog - self.exog.mean(0)
 
@@ -354,6 +404,21 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
     bc : bool, optional
         If True, use the bias-corrected CSAVE method of Li and Zhu.
 
+        .. versionchanged:: 0.16.0
+
+           ``np.True_`` and 1 also select the bias-corrected method (only
+           ``True`` did, anything else was silently treated as False).
+    **kwargs
+        Keyword arguments of the base model, such as `missing`. With the
+        default ``missing="none"``, missing values in endog raise a
+        MissingDataError, as those in exog do.
+
+        .. versionchanged:: 0.16.0
+
+           Missing values in endog raise a MissingDataError with
+           ``missing="none"``. They were used in the estimation, which gave
+           nan or wrong results without an error.
+
     References
     ----------
     RD Cook.  SAVE: A method for dimension reduction and graphics
@@ -365,14 +430,13 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
     https://arxiv.org/pdf/0708.0462.pdf
     """
 
-    def __init__(self, endog, exog, **kwargs):
-        super(SAVE, self).__init__(endog, exog, **kwargs)
+    def __init__(self, endog, exog, bc=False, **kwargs):
+        super().__init__(endog, exog, **kwargs)
 
-        self.bc = False
-        if "bc" in kwargs and kwargs["bc"] is True:
-            self.bc = True
+        self.bc = bool_like(bc, "bc")
+        self._init_keys.append("bc")
 
-    def fit(self, **kwargs):
+    def fit(self, slice_n=50, **kwargs):
         """
         Estimate the EDR space
 
@@ -380,8 +444,13 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
         ----------
         slice_n : int, optional
             Number of observations per slice
+
+            .. versionchanged:: 0.16.0
+
+               It is a parameter of the signature and can be given by
+               position.
         **kwargs
-            Additional keyword arguments. May include ``slice_n``.
+            Additional keyword arguments, ignored.
 
         Returns
         -------
@@ -389,9 +458,6 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
             Results instance that can be used to access the estimated
             EDR space and corresponding eigenvalues.
         """
-        # Sample size per slice
-        slice_n = kwargs.get("slice_n", 50)
-
         # Number of slices
         n_slice = self.exog.shape[0] // slice_n
 
@@ -583,6 +649,14 @@ class CovarianceReduction(_DimReductionRegression):
     The model and methodology are as described in Cook and Forzani.
     The optimization method follows Edelman et al.
 
+    endog and exog must not contain missing values.
+
+    .. versionchanged:: 0.16.0
+
+       Missing values in endog raise a MissingDataError, as those in exog
+       do. They were used in the estimation, which gave nan or wrong
+       results without an error.
+
     References
     ----------
     DR Cook, L Forzani (2008).  Covariance reducing models: an alternative
@@ -680,10 +754,15 @@ class CovarianceReduction(_DimReductionRegression):
 
         Parameters
         ----------
-        start_params : ndarray, optional
+        start_params : array_like, optional
             Starting value for the projection matrix. May be
             rectangular, or flattened. If None, an identity-based
             starting value is used.
+
+            .. versionchanged:: 0.16.0
+
+               A flattened array or a list is accepted. They raised an
+               error.
         maxiter : int, optional
             The maximum number of gradient steps to take.
         gtol : float, optional
@@ -703,7 +782,8 @@ class CovarianceReduction(_DimReductionRegression):
             params = np.zeros((p, d))
             params[0:d, 0:d] = np.eye(d)
         else:
-            params = start_params
+            params = array_like(start_params, "start_params", maxdim=2)
+            params = params.reshape((p, d))
 
         # _grass_opt is designed for minimization, we are doing maximization
         # here so everything needs to be flipped.

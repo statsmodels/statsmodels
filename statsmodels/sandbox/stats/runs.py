@@ -21,10 +21,11 @@ TODO
 
 
 import numpy as np
+import pandas as pd
 from scipy import stats
 from scipy.special import comb
 
-from statsmodels.tools.validation import array_like, string_like
+from statsmodels.tools.validation import array_like, bool_like, string_like
 
 
 class Runs:
@@ -157,15 +158,24 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
     Parameters
     ----------
     x : array_like
-        data, numeric, contains either one group, if y is also given, or
-        both groups, if additionally a group indicator is provided
-    y : array_like (optional)
-        data, numeric
-    groups : array_like
+        1-dimensional data, numeric, contains either one group, if y is also
+        given, or both groups, if additionally a group indicator is provided.
+        Must not contain NaN.
+    y : array_like, optional
+        1-dimensional data, numeric. Must not contain NaN.
+    groups : array_like, optional
         group labels or indicator the data for both groups is given in a
         single 1-dimensional array, x. If group labels are not [0,1], then
         the unique values found in groups are used as the two group labels.
-    correction : bool
+        It must have the same length as x and must not contain missing
+        values. It is not used if y is given.
+
+        .. versionchanged:: 0.16.0
+
+           Any two distinct labels are accepted, for example 1 and 2, or
+           strings. Labels other than 0 and 1 used to give a wrong result
+           or raise an error.
+    correction : bool, optional
         Following the SAS manual, for samplesize below 50, the test
         statistic is corrected by 0.5. This can be turned off with
         correction=False, and was included to match R, tseries, which
@@ -210,6 +220,13 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
     larger), but conservative (i.e., reject less often than nominal) with a
     sample size of 10 in each group.
 
+    .. versionchanged:: 0.16.0
+
+       The arguments are validated. A ``groups`` that does not have the same
+       length as ``x``, NaN in ``x``, ``y`` or ``groups`` and an empty ``y``
+       now raise a ``ValueError`` instead of returning a meaningless result
+       or raising an unrelated error. Integer data with ties is accepted.
+
     See Also
     --------
     runs_test_1samp
@@ -217,20 +234,35 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
     RunsProb
 
     """
-    x = np.asarray(x)
+    x = array_like(x, "x", ndim=1)
+    correction = bool_like(correction, "correction")
     if y is not None:
-        y = np.asarray(y)
+        y = array_like(y, "y", ndim=1)
+        if x.shape[0] == 0 or y.shape[0] == 0:
+            raise ValueError("x and y must not be empty")
         groups = np.concatenate((np.zeros(len(x)), np.ones(len(y))))
         # note reassigning x
         x = np.concatenate((x, y))
         gruni = np.arange(2)
     elif groups is not None:
+        groups = array_like(groups, "groups", dtype=None, ndim=1)
+        if groups.shape[0] != x.shape[0]:
+            raise ValueError("groups must have the same length as x")
+        if pd.isna(groups).any():
+            raise ValueError("groups must not contain missing values (NaN)")
         gruni = np.unique(groups)
         if gruni.size != 2:  # pylint: disable=E1103
             raise ValueError("not exactly two groups specified")
-        # require groups to be numeric ???
     else:
         raise ValueError("either y or groups is necessary")
+    if np.isnan(x).any():
+        raise ValueError("x and y must not contain missing values (NaN)")
+
+    # Runs encodes the two samples as 0 and 1, so map the two actual group
+    # labels onto those codes. This also handles non-numeric labels and
+    # python lists of labels.
+    groups = np.where(groups == gruni[1], 1, 0)
+    gruni = np.arange(2)
 
     xargsort = np.argsort(x)
     # check for ties

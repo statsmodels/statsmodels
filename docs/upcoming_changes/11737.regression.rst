@@ -1,0 +1,2 @@
+- ``ProcessMLE`` accepts nested lists for ``exog``, ``exog_scale``,
+  ``exog_smooth`` and ``exog_noise``. :pr:`11737`

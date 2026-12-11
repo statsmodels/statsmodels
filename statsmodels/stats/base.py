@@ -138,7 +138,7 @@ class AllPairsResults:
         method that is used by default for p-value correction. This is used
         as default by the methods like if the multiple-testing method is not
         specified as argument.
-    levels : list[str] or None, optional
+    levels : list of str, optional
         optional names of the levels or groups
     n_levels : None or int, optional
         If None, then the number of levels or groups is inferred from the

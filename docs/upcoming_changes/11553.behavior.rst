@@ -1,0 +1,6 @@
+- :class:`~statsmodels.discrete.conditional_models.ConditionalPoisson` keeps
+  groups whose count is the same positive value in every observation, which
+  contribute to the conditional likelihood, and drops only groups in which
+  every count is zero. It dropped every group with a constant count, which
+  biased the estimates. ``ConditionalLogit`` and ``ConditionalMNLogit`` are
+  unchanged. :pr:`11553`

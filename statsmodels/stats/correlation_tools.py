@@ -607,9 +607,9 @@ class FactoredPSDMatrix:
 
         Returns
         -------
-        ndarray
+        ndarray or DataFrame
             C^{-1/2} * rhs, where C is the covariance matrix represented
-            by this class instance.
+            by this class instance. A DataFrame if `rhs` is a DataFrame.
 
         Notes
         -----
@@ -646,9 +646,9 @@ class FactoredPSDMatrix:
 
         Returns
         -------
-        ndarray
+        ndarray or DataFrame
             C^{-1} * rhs, where C is the covariance matrix represented
-            by this class instance.
+            by this class instance. A DataFrame if `rhs` is a DataFrame.
 
         Notes
         -----
@@ -1040,6 +1040,25 @@ class MultivariateKernel:
         self.bw2 = None
 
     def call(self, x, loc):
+        """
+        Kernel weights of `x` relative to each row of `loc`
+
+        Subclasses implement this method; the base class raises
+        ``NotImplementedError``.
+
+        Parameters
+        ----------
+        x : float or ndarray
+            A point in the domain, a scalar or a 1d array with one value
+            per column of `loc`.
+        loc : ndarray
+            A 2d array whose rows are points in the domain.
+
+        Returns
+        -------
+        ndarray
+            The kernel weight for each row of `loc`.
+        """
         raise NotImplementedError
 
     def set_bandwidth(self, bw):
@@ -1094,6 +1113,22 @@ class GaussianMultivariateKernel(MultivariateKernel):
     """The Gaussian (squared exponential) multivariate kernel"""
 
     def call(self, x, loc):
+        """
+        Gaussian kernel weights of `x` relative to each row of `loc`
+
+        Parameters
+        ----------
+        x : float or ndarray
+            A point in the domain, a scalar or a 1d array with one value
+            per column of `loc`.
+        loc : ndarray
+            A 2d array whose rows are points in the domain.
+
+        Returns
+        -------
+        ndarray
+            The kernel weight for each row of `loc`.
+        """
         return np.exp(-((x - loc) ** 2) / (2 * self.bw2)).sum(1) / self.bwk
 
 

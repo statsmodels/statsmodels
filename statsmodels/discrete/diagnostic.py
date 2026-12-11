@@ -167,6 +167,13 @@ class PoissonDiagnostic(CountDiagnostic):
         DispersionResults
             See :class:`~statsmodels.discrete._diagnostics_count.DispersionResults`
             for a description of the attributes.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The "CT nb1" test regresses on a constant. Before, it was the same
+           as the "CT nb2" test.
         """
         res = test_poisson_dispersion(self.results)
         return res

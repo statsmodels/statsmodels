@@ -1,0 +1,2 @@
+- Add docstrings to ``ncf_cdf``, ``ncf_sf``, ``ncf_ppf`` and ``Power.power`` in
+  ``statsmodels.stats.power``. :pr:`11748`

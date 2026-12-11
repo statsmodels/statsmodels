@@ -1,0 +1,7 @@
+- ``fit`` of :class:`~statsmodels.miscmodels.count.PoissonGMLE` returns a
+  :class:`~statsmodels.miscmodels.count.PoissonGMLEResults`, whose
+  ``predict_distribution`` returns the frozen ``scipy.stats.poisson``
+  distribution at the estimated parameters for the data of the model or a
+  new ``exog``. ``PoissonGMLE.predict_distribution`` has a new keyword
+  ``params``, and ``exog`` is optional. After ``fit``,
+  ``predict_distribution`` always raised a ``ValueError``. :pr:`11622`

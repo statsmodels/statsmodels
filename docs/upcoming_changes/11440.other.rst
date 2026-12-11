@@ -1,0 +1,4 @@
+- ``csv2st`` of ``statsmodels.iolib.table`` reads a CSV file
+  with a header row and no data rows as a table without data
+  rows, instead of raising ``IndexError``, and raises
+  ``OSError`` for a file without rows. :pr:`11440`

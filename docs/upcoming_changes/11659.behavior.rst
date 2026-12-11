@@ -1,0 +1,6 @@
+- :meth:`~statsmodels.robust.robust_linear_model.RLM.fit` with a function
+  as ``scale_est`` stores the name of the function in
+  ``fit_options["scale_est"]`` of the results, instead of the function. The
+  "Scale Est." row of ``summary`` and ``summary2`` shows the name instead of
+  the repr of the function with a memory address, and ``summary`` no longer
+  widens its top table to fit it. :pr:`11659`

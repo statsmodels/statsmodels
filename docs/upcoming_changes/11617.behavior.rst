@@ -1,0 +1,8 @@
+- :class:`~statsmodels.base.model.GenericLikelihoodModel` counts the
+  parameters without a name in ``exog_names`` as extra parameters already in
+  the first fit, as a model with ``extra_params_names`` does. The first fit
+  of such a model, for example one without ``exog``, has a different
+  ``df_model``, ``df_resid``, ``aic`` and ``bic`` than before; without
+  ``exog``, ``aic`` and ``bic`` counted every parameter twice. A refit no
+  longer warns about ``df_model`` and ``df_resid`` or reduces ``df_resid``
+  again. :pr:`11617`

@@ -1,0 +1,2 @@
+- ``sunspots.load_pandas`` no longer emits a ``Pandas4Warning`` with pandas 3.2
+  about passing an array to ``DataFrame.set_index``. :pr:`11423`

@@ -1,0 +1,3 @@
+- ``fboxplot`` no longer raises ``ZeroDivisionError`` when exactly one curve is
+  an outlier. The outlier is drawn with the first color of ``cmap_outliers``.
+  :pr:`11507`

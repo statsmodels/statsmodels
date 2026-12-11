@@ -11,9 +11,10 @@ import statsmodels.base.wrapper as wrap
 from statsmodels.multivariate.pca import PCA
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools.data import _is_using_pandas
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.tools import Bunch
+from statsmodels.tools.tools import Bunch, pinv_extended
 from statsmodels.tools.validation import string_like
 from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.tsatools import lagmat
@@ -28,6 +29,13 @@ from .tools import (
     unconstrain_stationary_multivariate,
     unconstrain_stationary_univariate,
 )
+
+
+def _ols_params(exog, endog):
+    # The OLS coefficients of each column of a 2-d endog, computed as OLS
+    # does, which deprecates endog with more than one column
+    pinv_exog, _ = pinv_extended(exog, rcond=default_rcond(*exog.shape))
+    return np.dot(pinv_exog, endog)
 
 
 class DynamicFactor(MLEModel):
@@ -507,12 +515,11 @@ class DynamicFactor(MLEModel):
         if self.k_factors > 0:
             # Use principal components + OLS as starting values
             res_pca = PCA(endog, ncomp=self.k_factors)
-            mod_ols = OLS(endog, res_pca.factors)
-            res_ols = mod_ols.fit()
+            loadings = _ols_params(res_pca.factors, endog)
 
             # Using OLS params for the loadings tends to gives higher starting
             # log-likelihood.
-            params[self._params_loadings] = res_ols.params.T.ravel()
+            params[self._params_loadings] = loadings.T.ravel()
             # params[self._params_loadings] = res_pca.loadings.ravel()
 
             # However, using res_ols.resid tends to causes non-invertible
@@ -522,11 +529,10 @@ class DynamicFactor(MLEModel):
 
         # 2. Exog (OLS on residuals)
         if self.k_exog > 0:
-            mod_ols = OLS(endog, exog=exog)
-            res_ols = mod_ols.fit()
+            beta = _ols_params(exog, endog)
             # In the form: beta.x1.y1, beta.x2.y1, beta.x1.y2, ...
-            params[self._params_exog] = res_ols.params.T.ravel()
-            endog = res_ols.resid
+            params[self._params_exog] = beta.T.ravel()
+            endog = endog - np.dot(exog, beta)
 
         # 3. Factors (VAR on res_pca.factors)
         stationary = True
@@ -621,7 +627,18 @@ class DynamicFactor(MLEModel):
                 error_cov_params += res_error.params[-1:].tolist()
 
             params[self._params_error_transition] = np.r_[error_ar_params]
-            params[self._params_error_cov] = np.r_[error_cov_params]
+            # The innovation variances of the autoregressions, as in the
+            # other cases: their mean ("scalar"), themselves ("diagonal") or
+            # the Cholesky factor of their diagonal matrix ("unstructured")
+            error_cov_params = np.r_[error_cov_params]
+            if self.error_cov_type == "scalar":
+                params[self._params_error_cov] = error_cov_params.mean()
+            elif self.error_cov_type == "diagonal":
+                params[self._params_error_cov] = error_cov_params
+            else:
+                cov_factor = np.diag(error_cov_params**0.5)
+                params[self._params_error_cov] = (
+                    cov_factor[self._idx_lower_error_cov].ravel())
 
         return params
 
@@ -1303,7 +1320,7 @@ class DynamicFactorResults(MLEResults):
                     np.array(self.data.param_names)[mask].tolist()
                 ]
 
-                return summary_params(res, yname=None, xname=param_names,
+                return summary_params(res, xname=param_names,
                                       alpha=alpha, use_t=False, title=title)
 
             k_endog = self.model.k_endog

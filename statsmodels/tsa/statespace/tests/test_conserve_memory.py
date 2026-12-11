@@ -28,6 +28,16 @@ dta = macrodata.load_pandas().data
 dta.index = pd.date_range(start="1959-01-01", end="2009-07-01", freq="QS")
 
 
+# With memory_no_likelihood the default covariance matrix is cov_type="approx",
+# which is not positive semidefinite at some of the parameters below (they
+# are not estimates)
+COV_NOT_PSD_IGNORE = (
+    "ignore:Covariance matrix is not positive semidefinite"
+    ":statsmodels.tools.sm_exceptions.HessianInversionWarning"
+)
+
+
+@pytest.mark.filterwarnings(COV_NOT_PSD_IGNORE)
 @pytest.mark.parametrize("concentrate", [True, False])
 @pytest.mark.parametrize("univariate", [True, False])
 @pytest.mark.parametrize("diffuse", [True, False])
@@ -61,6 +71,7 @@ def test_memory_no_likelihood(concentrate, univariate, diffuse,
     assert_allclose(res1.llf, res2.llf)
 
 
+@pytest.mark.filterwarnings(COV_NOT_PSD_IGNORE)
 @pytest.mark.parametrize("concentrate", [True, False])
 @pytest.mark.parametrize("univariate", [True, False])
 @pytest.mark.parametrize("diffuse", [True, False])
@@ -97,6 +108,7 @@ def test_memory_no_likelihood_extras(concentrate, univariate, diffuse,
     assert_allclose(res1.llf, res2.llf)
 
 
+@pytest.mark.filterwarnings(COV_NOT_PSD_IGNORE)
 @pytest.mark.parametrize("univariate", [True, False])
 @pytest.mark.parametrize("diffuse", [True, False])
 def test_memory_no_likelihood_multivariate(univariate, diffuse):
@@ -125,6 +137,7 @@ def test_memory_no_likelihood_multivariate(univariate, diffuse):
     assert_allclose(res1.llf, res2.llf)
 
 
+@pytest.mark.filterwarnings(COV_NOT_PSD_IGNORE)
 @pytest.mark.parametrize("univariate", [True, False])
 @pytest.mark.parametrize("diffuse", [True, False])
 @pytest.mark.parametrize("collapsed", [True, False])

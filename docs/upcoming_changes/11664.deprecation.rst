@@ -1,0 +1,6 @@
+- The integer columns ``0, 1, ..., k_endog - 1`` of ``params``, ``bse``,
+  ``tvalues``, ``pvalues`` and ``predict`` of the results of
+  ``MultivariateLS`` are deprecated: after statsmodels 0.18 is released the
+  default of ``use_endog_names`` in ``MultivariateLS.fit`` is ``True``.
+  Leaving it unset issues a ``FutureWarning`` once if the endog names are
+  not ``0, 1, ..., k_endog - 1``. :pr:`11664`
