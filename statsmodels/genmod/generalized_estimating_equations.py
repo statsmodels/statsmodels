@@ -333,7 +333,13 @@ _gee_fit_doc = """
         iterations
     start_params : array_like, optional
         A vector of starting values for the regression
-        coefficients.  If None, a default is chosen.
+        coefficients.  If None, a default is chosen.  With a
+        constraint, the values are projected onto the constraint.
+
+        .. versionchanged:: 0.16.0
+           With a constraint, the starting values of all regression
+           coefficients are accepted, for example the estimates of
+           another fit. They raised a ``ValueError``.
     params_niter : int, optional
         The number of Gauss-Seidel updates of the mean structure
         parameters that take place prior to each update of the
@@ -1624,7 +1630,16 @@ class GEE(GLM):
         if start_params is None:
             mean_params = self._starting_params()
         else:
-            start_params = np.asarray(start_params)
+            start_params = array_like(start_params, "start_params", ndim=1)
+            if (
+                self.constraint is not None
+                and len(start_params) == self.constraint.lhs0.shape[0]
+            ):
+                # Values of the full model, as in the results. The fit uses
+                # the design reduced by the constraint, with params = param0 +
+                # lhs0 @ reduced params and lhs0' param0 = 0, so this projects
+                # them onto the constraint.
+                start_params = np.dot(self.constraint.lhs0.T, start_params)
             mean_params = start_params.copy()
 
         self.update_cached_means(mean_params)
