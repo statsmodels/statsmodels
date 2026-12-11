@@ -289,6 +289,28 @@ class TestPooledModel:
         np.testing.assert_almost_equal(exp_std, pool_std_stata_results[1], 3)
 
 
+@pytest.mark.parametrize("swap", [True, False])
+def test_cotton_weights_follow_swapped_groups(swap):
+    # The Cotton (1988) weights are the sample shares of the groups, which
+    # are 27 owners and 45 renters in this data. By default the groups are
+    # swapped so that the owners, with the higher mean, come first. Reference
+    # values from R 4.5.2, with the group regressions fit by lm:
+    # f1 <- lm(AVGEXP ~ AGE + INCOME + INCOMESQ, data=subset(d, OWNRENT == 1))
+    # f0 <- lm(AVGEXP ~ AGE + INCOME + INCOMESQ, data=subset(d, OWNRENT == 0))
+    # bstar <- (27 * coef(f1) + 45 * coef(f0)) / 72
+    # x1 <- colMeans(model.matrix(f1)); x0 <- colMeans(model.matrix(f0))
+    # explained <- sum((x1 - x0) * bstar)
+    # unexplained <- sum(x1 * (coef(f1) - bstar)) + sum(x0 * (bstar - coef(f0)))
+    # The decomposition of renters minus owners, without the swap, has the
+    # opposite signs.
+    sign = 1 if swap else -1
+    res = OaxacaBlinder(endog, exog, 3, swap=swap).two_fold(two_fold_type="cotton")
+    unexp, exp, gap = res.params
+    np.testing.assert_allclose(unexp, sign * -73.5784839291, rtol=1e-9)
+    np.testing.assert_allclose(exp, sign * 232.328928374, rtol=1e-9)
+    np.testing.assert_allclose(gap, sign * 158.750444444, rtol=1e-9)
+
+
 @pytest.mark.slow
 def test_oaxaca_results_summary(capsys):
     # Check the returned summary against the same Stata-verified values

@@ -18,6 +18,7 @@ from statsmodels.graphics._regressionplots_doc import _plot_influence_doc
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.stats.multitest import multipletests
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
@@ -564,7 +565,11 @@ class MLEInfluence(_BaseInfluenceMixin):
             exog = np.column_stack(get_exogs())
         else:
             exog = self.exog
-        return (exog * np.linalg.pinv(exog).T).sum(1)
+        # The exog of zero-inflated models can share a column, e.g. a
+        # constant in both parts. pinv's default cutoff of 1e-15 does not
+        # scale with nobs and can keep the zero singular value.
+        rcond = default_rcond(*exog.shape)
+        return (exog * np.linalg.pinv(exog, rcond=rcond).T).sum(1)
 
     @cache_readonly
     def d_params(self):

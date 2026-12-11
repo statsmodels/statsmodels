@@ -1,0 +1,5 @@
+- ``fvalue`` and ``f_pvalue`` of ``OLS`` and ``WLS`` are nan when the model has
+  a constant and the dependent variable is constant, as ``rsquared`` is, instead
+  of numbers computed from rounding noise. ``rsquared`` of ``WLS`` is also nan
+  when the dependent variable is constant over the observations with a nonzero
+  weight, instead of ``-inf``. :issue:`10647`, :pr:`11488`

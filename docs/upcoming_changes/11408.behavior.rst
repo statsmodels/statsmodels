@@ -1,0 +1,19 @@
+- :func:`~statsmodels.tsa.tsatools.detrend` with ``axis=-1`` and 2-d data
+  detrends along the last axis. It detrended along axis 0. :pr:`11408`
+- ``kdesum`` in ``statsmodels.nonparametric.kdetools`` with an ``axis`` other
+  than the first, or ``None``, returns the sum of the differences along that
+  axis for each element of ``x``. With 2-d ``x``, ``axis=1`` returned an
+  ``(nobs, nobs)`` array and ``axis=None`` one sum per row. :pr:`11408`
+- :func:`~statsmodels.robust.norms.estimate_location` and
+  :func:`~statsmodels.stats.gof.chisquare_effectsize` with square data and an
+  ``axis`` other than the first computed along the wrong axis, so their
+  results change. ``chisquare_effectsize`` normalizes the broadcast
+  probability arrays along ``axis``, so results also change for arrays of
+  different dimensions, which were normalized each along its own ``axis``.
+  :pr:`11408`
+- :func:`~statsmodels.robust.scale.mad`, :func:`~statsmodels.robust.scale.iqr`
+  and :func:`~statsmodels.robust.scale.qn_scale` return nan for each element
+  of the reduced shape for an empty array with more than one dimension.
+  ``mad`` returned an uninitialized array with arbitrary values, ``iqr`` and
+  ``qn_scale`` a single nan. :func:`~statsmodels.tools.eval_measures.iqr`
+  keeps the dimensions of length one that are not reduced. :pr:`11408`

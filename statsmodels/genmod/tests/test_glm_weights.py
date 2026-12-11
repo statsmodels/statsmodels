@@ -979,6 +979,17 @@ def test_incompatible_input():
         GLM(endog, exog, family=family, var_weights=[weights, weights])
 
 
+@pytest.mark.parametrize("ncol", [1, 2])
+@pytest.mark.parametrize("kind", ["freq", "var"])
+def test_weights_too_many_dimensions(kind, ncol):
+    # weights with the length of endog in the first dimension
+    weights = np.ones((17, ncol))
+    exog = cpunish_data.exog
+    endog = cpunish_data.endog
+    with pytest.raises(ValueError, match=f"{kind} weights has too many dimensions"):
+        GLM(endog, exog, family=sm.families.Poisson(), **{f"{kind}_weights": weights})
+
+
 def test_poisson_residuals():
     nobs, k_exog = 100, 5
     rs = np.random.RandomState(987125)
@@ -1003,6 +1014,59 @@ def test_poisson_residuals():
     assert_allclose(res_poi_e.resid_deviance, res_poi_w.resid_deviance)
     assert_allclose(res_poi_e.resid_anscombe, res_poi_w.resid_anscombe)
     assert_allclose(res_poi_e.resid_anscombe_unscaled, res_poi_w.resid_anscombe)
+
+
+@pytest.mark.parametrize("observed", [True, False])
+@pytest.mark.parametrize(
+    "family",
+    [sm.families.Poisson(), sm.families.Gamma(sm.families.links.Log())],
+    ids=["poisson", "gamma"],
+)
+def test_score_test_freq_weights_vs_repeated(family, observed):
+    # the score test warns with freq_weights, but it is the test of the data
+    # with repeated observations
+    rng = np.random.default_rng(2928)
+    nobs = 60
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    mu = np.exp(exog @ [0.5, 0.2, -0.3])
+    if isinstance(family, sm.families.Poisson):
+        endog = rng.poisson(mu).astype(float)
+    else:
+        endog = rng.gamma(3.0, mu / 3.0)
+    exog_extra = rng.standard_normal(nobs) + 0.3 * endog
+    freq_weights = rng.integers(1, 4, size=nobs).astype(np.intp)
+    res = GLM(endog, exog, family=family, freq_weights=freq_weights).fit()
+    with pytest.warns(UserWarning, match="not been verified with freq_weights"):
+        st = res.score_test(exog_extra=exog_extra, observed=observed)
+    res_rep = GLM(
+        np.repeat(endog, freq_weights),
+        np.repeat(exog, freq_weights, axis=0),
+        family=family,
+    ).fit()
+    st_rep = res_rep.score_test(
+        exog_extra=np.repeat(exog_extra, freq_weights), observed=observed
+    )
+    assert_allclose(st.statistic, st_rep.statistic, rtol=1e-8)
+    assert_allclose(st.pvalue, st_rep.pvalue, rtol=1e-8)
+    assert st.k_constraint == st_rep.k_constraint == 1
+
+
+def test_score_test_var_weights_gaussian():
+    # var_weights of Gaussian are the weights of weighted least squares
+    rng = np.random.default_rng(2934)
+    nobs = 60
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    exog_extra = rng.standard_normal(nobs)
+    endog = exog @ [0.5, 0.2, -0.3] + 0.3 * exog_extra + rng.standard_normal(nobs)
+    var_weights = rng.uniform(0.5, 2.0, size=nobs)
+    res = GLM(endog, exog, var_weights=var_weights).fit()
+    with pytest.warns(UserWarning, match="not been verified with var_weights"):
+        st = res.score_test(exog_extra=exog_extra)
+    sw = np.sqrt(var_weights)
+    res_t = GLM(endog * sw, exog * sw[:, None]).fit()
+    st_t = res_t.score_test(exog_extra=exog_extra * sw)
+    assert_allclose(st.statistic, st_t.statistic, rtol=1e-10)
+    assert_allclose(st.pvalue, st_t.pvalue, rtol=1e-10)
 
 
 @pytest.mark.parametrize(

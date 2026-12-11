@@ -1,10 +1,20 @@
-from statsmodels.compat.scipy import _mquantiles, _mquantiles_numpy, _next_regular
+from statsmodels.compat.scipy import (
+    SP_LT_2,
+    _mquantiles,
+    _mquantiles_numpy,
+    _next_regular,
+    csr_array,
+    dia_array,
+    diags_array,
+    eye_array,
+)
 
 import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pytest
+from scipy import sparse
 
 PROBS = np.array([0, 0.001, 0.01, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99, 0.999, 1])
 
@@ -23,6 +33,29 @@ HF_METHODS = [
 @pytest.fixture(params=[_mquantiles, _mquantiles_numpy], ids=["dispatch", "numpy"])
 def mquantiles(request):
     return request.param
+
+
+@pytest.mark.parametrize(
+    "make, expected",
+    [
+        (lambda: csr_array(np.diag([1.0, 2.0, 3.0])), np.diag([1.0, 2.0, 3.0])),
+        (
+            lambda: dia_array((np.array([[1.0, 2.0, 3.0]]), [0]), shape=(3, 3)),
+            np.diag([1.0, 2.0, 3.0]),
+        ),
+        (lambda: diags_array(np.array([1.0, 2.0, 3.0])), np.diag([1.0, 2.0, 3.0])),
+        (lambda: eye_array(3, 3), np.eye(3)),
+    ],
+    ids=["csr_array", "dia_array", "diags_array", "eye_array"],
+)
+def test_sparse_array_classes(make, expected):
+    # Sparse arrays in SciPy 2, which deprecates the sparse matrix classes,
+    # and sparse matrices before
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        value = make()
+    assert isinstance(value, sparse.spmatrix if SP_LT_2 else sparse.sparray)
+    assert_allclose(value.toarray(), expected, rtol=1e-15)
 
 
 def test_next_regular():

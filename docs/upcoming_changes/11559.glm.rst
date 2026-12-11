@@ -1,0 +1,4 @@
+- ``hat_matrix_exog_diag`` of the influence of a zero-inflated model, which
+  is the leverage of the influence plot, treats a column repeated in the
+  exog of both parts, such as a constant, as one column. The near-zero
+  singular value was inverted, and the leverage was wrong. :pr:`11559`

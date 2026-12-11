@@ -15,7 +15,10 @@ import pytest
 
 import statsmodels.iolib.summary
 from statsmodels.iolib.summary import forg
-from statsmodels.tools.sm_exceptions import EstimationWarning
+from statsmodels.tools.sm_exceptions import (
+    EstimationWarning,
+    HessianInversionWarning,
+)
 from statsmodels.tsa.statespace import sarimax, varmax
 from statsmodels.tsa.statespace.kalman_filter import FilterResults
 
@@ -326,13 +329,18 @@ class TestVAR_measurement_error(CheckLutkepohl):
         true["dynamic_predict"] = var_results.iloc[1:][
             ["dyn_predict_diag1", "dyn_predict_diag2", "dyn_predict_diag3"]
         ]
-        super().setup_class(
-            true,
-            order=(1, 0),
-            trend="n",
-            error_cov_type="diagonal",
-            measurement_error=True,
-        )
+        # The measurement error variances are zero, on the bound of their
+        # range, where the covariance matrix is not positive semidefinite
+        with pytest.warns(
+            HessianInversionWarning, match="Covariance matrix is not positive"
+        ):
+            super().setup_class(
+                true,
+                order=(1, 0),
+                trend="n",
+                error_cov_type="diagonal",
+                measurement_error=True,
+            )
 
         # Create another filter results with positive measurement errors
         cls.true_measurement_error_variances = [1.0, 2.0, 3.0]
