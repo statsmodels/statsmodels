@@ -4734,6 +4734,79 @@ def test_margeff_dummy_count(margeff_independence, dummy, count):
         assert_allclose(marg.margeff[3], change.mean(), rtol=1e-10)
 
 
+def _binary_multicategory_model(margeff_independence, model_class, **kwargs):
+    # OrdinalGEE models P(y = 1) and NominalGEE models P(y = 0) of a binary
+    # response with the logit link, like binomial GEEs of y and of 1 - y with
+    # a constant
+    res_bin, _ = margeff_independence["binomial"]
+    endog = res_bin.model.endog
+    exog = res_bin.model.exog
+    groups = res_bin.model.groups
+    if model_class is gee.OrdinalGEE:
+        mod = gee.OrdinalGEE(endog, exog[:, 1:], groups, **kwargs)
+        endog_bin = endog
+    else:
+        mod = gee.NominalGEE(endog, exog, groups, **kwargs)
+        endog_bin = 1 - endog
+    mod_bin = gee.GEE(endog_bin, exog, groups, family=families.Binomial(), **kwargs)
+    return mod, mod_bin
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"dummy": True},
+        {"count": True},
+        {"dummy": True, "count": True, "method": "eydx"},
+        {"dummy": True, "count": True, "at": "mean"},
+    ],
+)
+@pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+def test_margeff_dummy_count_binary_multicategory(
+    margeff_independence, model_class, kwargs
+):
+    # The discrete changes of the dummy and count regressors and their
+    # standard errors equal those of the binomial GEE. They raised
+    # NotImplementedError because the model had an offset of zeros.
+    mod, mod_bin = _binary_multicategory_model(margeff_independence, model_class)
+    res = mod.fit(ctol=1e-12)
+    res_bin = mod_bin.fit(ctol=1e-12)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        marg = res.get_margeff(**kwargs)
+    marg_bin = res_bin.get_margeff(**kwargs)
+    # rtol: both fits are solved to ctol=1e-12
+    assert_allclose(marg.margeff, marg_bin.margeff, rtol=1e-8)
+    assert_allclose(marg.margeff_se, marg_bin.margeff_se, rtol=1e-8)
+    # no offset was given, so the model has none
+    assert mod.offset is None
+
+    if kwargs == {"dummy": True}:
+        # the average change of expit(x'b) when the dummy goes from 0 to 1
+        exog = res.model.exog
+        params = np.asarray(res.params)
+        hi, lo = exog.copy(), exog.copy()
+        hi[:, 3], lo[:, 3] = 1, 0
+        change = 1 / (1 + np.exp(-hi @ params)) - 1 / (1 + np.exp(-lo @ params))
+        assert_allclose(marg.margeff[2], change.mean(), rtol=1e-10)
+
+
+@pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+def test_margeff_dummy_count_multicategory_offset(margeff_independence, model_class):
+    # with an offset of the user the discrete changes are not available, as
+    # for a binomial GEE with an offset
+    res_bin, _ = margeff_independence["binomial"]
+    offset = np.linspace(-0.2, 0.2, len(res_bin.model.endog))
+    mod, mod_bin = _binary_multicategory_model(
+        margeff_independence, model_class, offset=offset
+    )
+    assert_allclose(mod.offset, offset, rtol=1e-12)
+    for res in [mod.fit(), mod_bin.fit()]:
+        for kwargs in [{"dummy": True}, {"count": True}]:
+            with pytest.raises(NotImplementedError, match="offset and exposure"):
+                res.get_margeff(**kwargs)
+
+
 def test_margeff_at_all(margeff_independence):
     # the marginal effect at each observation, p (1 - p) b for the logit
     res, _ = margeff_independence["binomial"]

@@ -2765,6 +2765,13 @@ class GEEResults(GLMResults):
 
            P-values and confidence intervals follow ``use_t`` of the results.
 
+        .. versionchanged:: 0.16.0
+
+           ``dummy=True`` and ``count=True`` are available for a binary
+           ``OrdinalGEE`` or ``NominalGEE`` without an offset. They raised
+           ``NotImplementedError``, because these models had an offset of
+           zeros when none was given; their ``offset`` is now None.
+
         Parameters
         ----------
         at : {"overall", "mean", "median", "zero", "all"}, optional
@@ -3049,6 +3056,11 @@ class OrdinalGEE(GEE):
         endog, exog, groups, time, offset = self.setup_ordinal(
             endog, exog, groups, time, offset
         )
+        if self.offset_orig is None:
+            # setup_ordinal returns zeros, but the model has no offset, as a
+            # GEE without one (the marginal effects of dummy and count
+            # regressors are not available with an offset)
+            offset = None
 
         # One row per observation and threshold, as in setup_ordinal
         ncut = len(self.endog_values) - 1
@@ -3510,6 +3522,10 @@ class NominalGEE(GEE):
         endog, exog, groups, time, offset = self.setup_nominal(
             endog, exog, groups, time, offset
         )
+        if self.offset_orig is None:
+            # setup_nominal returns zeros, but the model has no offset, as a
+            # GEE without one
+            offset = None
 
         # One row per observation and category, as in setup_nominal
         if weights is not None:
@@ -3780,6 +3796,19 @@ class NominalGEE(GEE):
 
         dmat -= expval[:, None] * (bmat * expval_mb) / denom[:, None] ** 2
 
+        return dmat
+
+    def _derivative_predict(self, params, exog, transform="dydx"):
+        # The derivative of the probabilities with respect to the parameters,
+        # for the standard errors of the marginal effects of dummy and count
+        # regressors. GLM's version needs the derivative of the inverse link,
+        # which the multinomial logit link does not have.
+        if self.offset is not None:
+            raise NotImplementedError("offset and exposure not supported")
+        lin_pred = np.dot(exog, params)
+        dmat = self.mean_deriv(exog, lin_pred)
+        if "ey" in transform:
+            dmat /= self.family.link.inverse(lin_pred)[:, None]
         return dmat
 
     @Appender(_gee_multicategory_fit_doc)
