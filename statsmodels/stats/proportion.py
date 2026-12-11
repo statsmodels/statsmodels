@@ -3153,12 +3153,17 @@ def _score_confint_inversion(
     Returns
     -------
     low : float
-        Lower confidence bound.
+        Lower confidence bound. For `diff`, it is -1 if the estimate is -1.
     upp : float
-        Upper confidence bound.
+        Upper confidence bound. For `diff`, it is 1 if the estimate is 1.
     """
 
     def func(v):
+        if compare == "diff" and v == param:
+            # The p-value is 1 at the estimate. The score test divides 0 by 0
+            # there if both counts are 0, both are equal to nobs, or the
+            # estimate is -1 or 1.
+            return 1 - alpha
         r = test_proportions_2indep(
             count1,
             nobs1,
@@ -3173,18 +3178,20 @@ def _score_confint_inversion(
         return r.pvalue - alpha
 
     # only the estimates are used. The default null value, equal proportions,
-    # avoids the degenerate ratio of 0, which divides 0 by 0.
-    rt0 = test_proportions_2indep(
-        count1,
-        nobs1,
-        count2,
-        nobs2,
-        value=None,
-        compare=compare,
-        method="score",
-        correction=correction,
-        alternative="two-sided",
-    )
+    # avoids the degenerate ratio of 0, which divides 0 by 0. The statistic is
+    # still 0 / 0 if both counts are 0 or both are equal to nobs.
+    with np.errstate(invalid="ignore"):
+        rt0 = test_proportions_2indep(
+            count1,
+            nobs1,
+            count2,
+            nobs2,
+            value=None,
+            compare=compare,
+            method="score",
+            correction=correction,
+            alternative="two-sided",
+        )
 
     # use default method to get starting values
     # this will not work if score confint becomes default
@@ -3228,12 +3235,21 @@ def _score_confint_inversion(
                 x = x + 0.5 * (limit - x)
             return x
 
-        ub = _expand(ub, 0.99999)
-        lb = _expand(lb, -0.99999)
+        if param < 1:
+            ub = _expand(ub, 0.99999)
+        if param > -1:
+            lb = _expand(lb, -0.99999)
 
-    # root finding for confint bounds
-    upp = optimize.brentq(func, param, ub)
-    low = optimize.brentq(func, lb, param)
+    # root finding for confint bounds. If the estimate of the difference is -1
+    # or 1, then it is also a limit, the p-value is 1 there.
+    if compare == "diff" and param == 1:
+        upp = 1.0
+    else:
+        upp = optimize.brentq(func, param, ub)
+    if compare == "diff" and param == -1:
+        low = -1.0
+    else:
+        low = optimize.brentq(func, lb, param)
     return low, upp
 
 

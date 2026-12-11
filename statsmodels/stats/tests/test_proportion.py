@@ -2281,6 +2281,69 @@ def test_confint_2indep_score_diff_bracket(counts, expected):
     assert_allclose(res, expected, rtol=1e-7)
 
 
+# R 4.6.2, ratesci 1.1.1, bcf is the N / (N - 1) correction:
+# > scoreci(x1, n1, x2, n2, contrast = "RD", skew = FALSE, bcf = bcf,
+# +         precis = 12)$estimates[, c("lower", "upper")]
+# PropCIs 0.3.0 diffscoreci (with the correction) agrees to 1e-7, for example
+# > diffscoreci(0, 10, 0, 10, conf.level = 0.95)$conf.int
+# [1] -0.287933945656  0.287933945656
+_DIFF_SCORE_BOUNDARY = [
+    # counts, limits with correction, limits without correction
+    ((0, 10, 0, 10), (-0.287933941293, 0.287933941282),
+     (-0.277532799885, 0.277532799863)),
+    ((10, 10, 10, 10), (-0.287933941282, 0.287933941293),
+     (-0.277532799863, 0.277532799885)),
+    ((0, 15, 0, 25), (-0.136142484989, 0.208023577124),
+     (-0.133192250982, 0.203883301036)),
+    ((0, 10, 10, 10), (-1, -0.663641551895), (-1, -0.677749683894)),
+    ((10, 10, 0, 10), (0.663641551895, 1), (0.677749683894, 1)),
+    ((0, 15, 25, 25), (-1, -0.791976422876), (-1, -0.796116698964)),
+]
+
+
+@pytest.mark.parametrize("correction", [True, False])
+@pytest.mark.parametrize("counts, ci_corr, ci_nocorr", _DIFF_SCORE_BOUNDARY)
+def test_confint_2indep_score_diff_boundary(counts, ci_corr, ci_nocorr, correction):
+    # Both counts 0, both equal to nobs, or an estimate of -1 or 1: the score
+    # statistic is 0 / 0 at the estimate, and the root finding raised "The
+    # function value at x=0.0 is NaN; solver cannot continue". If the estimate
+    # is -1 or 1, it is also a limit.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        ci = confint_proportions_2indep(
+            *counts, method="score", compare="diff", correction=correction
+        )
+    # ratesci solves to about 1e-10
+    assert_allclose(ci, ci_corr if correction else ci_nocorr, rtol=1e-9)
+
+
+@pytest.mark.parametrize("correction", [True, False])
+@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("nobs1, nobs2", [(10, 10), (15, 25), (1, 3)])
+def test_confint_2indep_score_diff_all_zero_closed_form(
+    nobs1, nobs2, full, correction
+):
+    # If both counts are 0, the restricted MLE for diff > 0 is p2 = 0 and
+    # p1 = diff, and the squared score statistic is
+    # nobs1 * diff / ((1 - diff) * c), with c = N / (N - 1) if correction is
+    # True, else 1. It is crit**2 at diff = c crit**2 / (nobs1 + c crit**2),
+    # and likewise for diff < 0 with nobs2. If both counts are equal to nobs,
+    # the roles of the samples are swapped.
+    c_z2 = stats.norm.isf(0.025) ** 2
+    if correction:
+        c_z2 *= (nobs1 + nobs2) / (nobs1 + nobs2 - 1)
+    if full:
+        counts = (nobs1, nobs1, nobs2, nobs2)
+        expected = (-c_z2 / (nobs1 + c_z2), c_z2 / (nobs2 + c_z2))
+    else:
+        counts = (0, nobs1, 0, nobs2)
+        expected = (-c_z2 / (nobs2 + c_z2), c_z2 / (nobs1 + c_z2))
+    ci = confint_proportions_2indep(
+        *counts, method="score", compare="diff", correction=correction
+    )
+    assert_allclose(ci, expected, rtol=1e-10)
+
+
 @pytest.mark.parametrize(
     "count1, nobs1, count0, nobs0, delta, prop0, stat",
     [
