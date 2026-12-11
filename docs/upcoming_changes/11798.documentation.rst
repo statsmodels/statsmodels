@@ -1,0 +1,6 @@
+- The Notes of ``score_test`` of GLM and discrete results, ``fit_elasticnet``,
+  ``OLS.fit_regularized``, ``OLS.fit``, ``GLM``, ``GLM.fit``, ``GEE`` and
+  ``GEE.fit`` describe the rank tolerance, the elastic net recipes, the
+  collinearity check and the covariances by themselves instead of by
+  comparison with other software. The tolerances, numbers and recipes are
+  unchanged. :pr:`11798`
