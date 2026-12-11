@@ -959,6 +959,18 @@ class Autoregressive(CovStruct):
         and a ``FutureWarning`` is issued because the default will
         change to True in a future version.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       With ``grid=False``, the working correlation of two observations
+       is ``dep_params ** distance``, with the distance between their
+       `time` values, the distance that `dep_params` is estimated for.
+       Before, the distance was the difference of the positions of the
+       observations within their cluster, so that the estimates change
+       when the times are not equally spaced or not in the order of the
+       rows.
+
     References
     ----------
     B Rosner, A Munoz.  Autoregressive modeling for the analysis of
@@ -992,6 +1004,37 @@ class Autoregressive(CovStruct):
 
         # The autocorrelation parameter
         self.dep_params = 0.0
+
+    @Appender(CovStruct.initialize.__doc__)
+    def initialize(self, model):
+
+        super().initialize(model)
+
+        if self.grid:
+            return
+
+        # The distances between the observations of each cluster.  If they
+        # are a positive multiple `spacing` of the differences of the
+        # positions (equally spaced times in order), the correlation matrix
+        # is that of the positions with dep_params ** spacing, which has a
+        # tridiagonal inverse.  rtol allows for rounding in the times; the
+        # zero diagonal is exact, so atol=0.
+        self._dist = []
+        self._spacing = []
+        for time in model.time_li:
+            n = time.shape[0]
+            dist = np.zeros((n, n))
+            for j1 in range(n):
+                for j2 in range(j1):
+                    dist[j1, j2] = self.dist_func(time[j1, :], time[j2, :])
+            dist += dist.T
+            self._dist.append(dist)
+            lag = np.abs(np.subtract.outer(np.arange(n), np.arange(n)))
+            spacing = dist[-1, 0] / (n - 1) if n > 1 else 1.0
+            if spacing > 0 and np.allclose(dist, spacing * lag, rtol=1e-12, atol=0):
+                self._spacing.append(spacing)
+            else:
+                self._spacing.append(None)
 
     @Appender(CovStruct.update.__doc__)
     def update(self, params):
@@ -1114,8 +1157,12 @@ class Autoregressive(CovStruct):
         ngrp = len(endog_expval)
         if self.dep_params == 0:
             return np.eye(ngrp, dtype=np.float64), True
-        idx = np.arange(ngrp)
-        cmat = self.dep_params ** np.abs(idx[:, None] - idx[None, :])
+        if self.grid:
+            idx = np.arange(ngrp)
+            dist = np.abs(idx[:, None] - idx[None, :])
+        else:
+            dist = self._dist[index]
+        cmat = self.dep_params**dist
         return cmat, True
 
     @Appender(CovStruct.covariance_matrix_solve.__doc__)
@@ -1124,6 +1171,11 @@ class Autoregressive(CovStruct):
 
         k = len(expval)
         r = self.dep_params
+        if not self.grid:
+            spacing = self._spacing[index]
+            if spacing is None:
+                return super().covariance_matrix_solve(expval, index, stdev, rhs)
+            r = r**spacing
         soln = []
 
         # RHS has 1 row
