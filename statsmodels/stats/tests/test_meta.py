@@ -653,13 +653,15 @@ def test_conf_int_samples_changed_nobs():
 
     ci = res.conf_int_samples(alpha=alpha, use_t=True, nobs=np.array([3, 3]))
     # Closed-form upper quantile of Student's t with 2 degrees of freedom.
+    # SciPy 1.14 (minimum supported and used by Pyodide) differs from this
+    # closed form by ~1e-11, so keep the tolerance version-robust.
     p = 1 - alpha
     critical_value = np.sqrt(2) * p / np.sqrt(1 - p**2)
     expected = (effects - critical_value, effects + critical_value)
-    assert_allclose(ci, expected, rtol=1e-12, atol=0)
+    assert_allclose(ci, expected, rtol=1e-9, atol=0)
 
     summary, _ = res.summary_array(alpha=alpha)
-    assert_allclose(summary[:2, 2:4], np.column_stack(expected), rtol=1e-12, atol=0)
+    assert_allclose(summary[:2, 2:4], np.column_stack(expected), rtol=1e-9, atol=0)
 
 
 def test_combine_effects_invalid_inputs_raises():
