@@ -1974,6 +1974,24 @@ class TestGEE:
         mod = model_class(endog, exog, groups)
         assert mod.time_orig is None
 
+    @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+    def test_multicategory_time_1d(self, model_class):
+        # A 1d time, also a column named in from_formula, has one value per
+        # observation like a 2d time with one column. It raised an IndexError.
+        endog, exog, groups, _ = self._categorical_data(3)
+        time = np.tile(np.arange(4.0), len(endog) // 4)
+        expected = np.repeat(time, 2)[:, None]
+        res_2d = model_class(endog, exog, groups, time=time[:, None]).fit()
+        mod = model_class(endog, exog, groups, time=time)
+        assert_allclose(mod.time, expected)
+        assert_allclose(mod.fit().params, res_2d.params, rtol=1e-12)
+
+        df = pd.DataFrame(
+            {"y": endog, "x1": exog[:, 0], "x2": exog[:, 1], "g": groups, "t": time}
+        )
+        mod = model_class.from_formula("y ~ 0 + x1 + x2", "g", data=df, time="t")
+        assert_allclose(mod.time, expected)
+
     def test_nominal_offset_intercept_shift(self):
         # A constant offset c added to the linear predictor of every
         # category is the same as adding c to the intercept of every

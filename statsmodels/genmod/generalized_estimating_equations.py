@@ -2942,6 +2942,11 @@ class OrdinalGEE(GEE):
        groups, time, offset, weights and dependence data, as from the
        response and the covariates. Data with missing values raised a
        ``ValueError``.
+
+    .. versionchanged:: 0.16.0
+
+       A 1d ``time`` is accepted, as documented. It raised an
+       ``IndexError``.
 """,
         }
     )
@@ -3019,7 +3024,8 @@ class OrdinalGEE(GEE):
         groups : array_like
             The group labels.
         time : None or array_like
-            The 2d array of time values. If None, the time is zero.
+            The 1d or 2d array of time values, with one row per
+            observation. If None, the time is zero.
         offset : None or array_like
             The offset. If None, the offset is zero.
 
@@ -3057,7 +3063,10 @@ class OrdinalGEE(GEE):
         exog = np.asarray(exog)
         endog = np.asarray(endog)
         groups = np.asarray(groups)
-        time = np.asarray(time)
+        # One row per observation, as in GEE
+        time = array_like(time, "time", dtype=None, maxdim=2)
+        if time.ndim == 1:
+            time = time[:, None]
         offset = np.asarray(offset)
 
         # The unique outcomes, except the greatest one.
@@ -3357,6 +3366,11 @@ _gee_nominal_notes = (
        groups, time, offset, weights and dependence data, as from the
        response and the covariates. Data with missing values raised a
        ``ValueError``.
+
+    .. versionchanged:: 0.16.0
+
+       A 1d ``time`` is accepted, as documented. It raised an
+       ``IndexError``.
 """
 )
 
@@ -3458,7 +3472,8 @@ class NominalGEE(GEE):
         groups : array_like
             The group labels.
         time : None or array_like
-            The 2d array of time values. If None, the time is zero.
+            The 1d or 2d array of time values, with one row per
+            observation. If None, the time is zero.
         offset : None or array_like
             The offset. If None, the offset is zero.
 
@@ -3497,7 +3512,10 @@ class NominalGEE(GEE):
         exog = np.asarray(exog)
         endog = np.asarray(endog)
         groups = np.asarray(groups)
-        time = np.asarray(time)
+        # One row per observation, as in GEE
+        time = array_like(time, "time", dtype=None, maxdim=2)
+        if time.ndim == 1:
+            time = time[:, None]
         offset = np.asarray(offset)
 
         # The unique outcomes, except the greatest one.
