@@ -9,7 +9,6 @@ License: BSD-3
 
 from statsmodels.compat.python import lzip
 
-from collections import defaultdict
 import warnings
 
 import numpy as np
@@ -906,9 +905,6 @@ class OLSInfluence(_BaseInfluenceMixin):
     with a non-trivial ``sigma`` or GLSAR, are not whitened and the measures
     are incorrect, without an error or warning. GLS without ``sigma`` is the
     same as OLS.
-
-    The leave-one-variable-out (LOVO) auxiliary regression are currently not
-    used.
     """
 
     def __init__(self, results):
@@ -1217,87 +1213,6 @@ class OLSInfluence(_BaseInfluenceMixin):
         resid_var
         """
         return np.sqrt(self.resid_var)
-
-    def _ols_xnoti(self, drop_idx, endog_idx="endog", store=True):
-        """
-        regression results from LOVO auxiliary regression with cache
-
-        The result instances are stored, which could use a large amount of
-        memory if the datasets are large. There are too many combinations to
-        store them all, except for small problems.
-
-        Parameters
-        ----------
-        drop_idx : int
-            index of exog that is dropped from the regression
-        endog_idx : 'endog' or int, optional
-            If 'endog', then the endogenous variable of the result instance
-            is regressed on the exogenous variables, excluding the one at
-            drop_idx. If endog_idx is an integer, then the exog with that
-            index is regressed with OLS on all other exogenous variables.
-            (The latter is the auxiliary regression for the variance inflation
-            factor.)
-        store : bool, optional
-            If True, the result instance is cached for reuse.
-
-        Notes
-        -----
-        This needs more thought, memory versus speed.
-        Not yet used in any other parts, not sufficiently tested.
-        """
-        if endog_idx == "endog":
-            stored = self.aux_regression_endog
-            if drop_idx in stored:
-                return stored[drop_idx]
-            x_i = self.results.model.endog
-
-        else:
-            # nested dictionary, one per endog_idx
-            stored = self.aux_regression_exog.setdefault(endog_idx, {})
-            if drop_idx in stored:
-                return stored[drop_idx]
-
-            x_i = self.exog[:, endog_idx]
-
-        k_vars = self.exog.shape[1]
-        mask = np.arange(k_vars) != drop_idx
-        x_noti = self.exog[:, mask]
-        res = OLS(x_i, x_noti).fit()
-        if store:
-            stored[drop_idx] = res
-
-        return res
-
-    def _get_drop_vari(self, attributes):
-        """
-        Regress endog on exog without one of the variables
-
-        This uses a k_vars loop, only attributes of the OLS instance are
-        stored.
-
-        Parameters
-        ----------
-        attributes : list[str]
-           These are the names of the attributes of the auxiliary OLS results
-           instance that are stored and returned.
-
-        Notes
-        -----
-        Not yet used.
-        """
-        from statsmodels.sandbox.tools.cross_val import LeaveOneOut
-
-        endog = self.results.model.endog
-        exog = self.exog
-
-        cv_iter = LeaveOneOut(self.k_vars)
-        res_loo = defaultdict(list)
-        for inidx, _ in cv_iter:
-            for att in attributes:
-                res_i = self.model_class(endog, exog[:, inidx]).fit()
-                res_loo[att].append(getattr(res_i, att))
-
-        return res_loo
 
     @cache_readonly
     def _res_looo(self):

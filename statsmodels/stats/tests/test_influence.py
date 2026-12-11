@@ -806,46 +806,6 @@ def test_olsinfluence_plot_influence_default_external(ols_results, close_figures
     assert fig.axes[0].get_ylabel() == "Studentized Residuals"
 
 
-def test_olsinfluence_ols_xnoti_and_get_drop_vari():
-    rs = np.random.RandomState(20260822)
-    n = 50
-    exog = np.column_stack([np.ones(n), rs.standard_normal((n, 3))])
-    endog = exog @ [1.0, 0.5, -0.5, 0.2] + rs.standard_normal(n)
-    res = OLS(endog, exog).fit()
-    infl = OLSInfluence(res)
-
-    # _ols_xnoti: exog[:, endog_idx] regressed on the other exog columns
-    drop_idx, endog_idx = 1, 2
-    aux = infl._ols_xnoti(drop_idx, endog_idx=endog_idx)
-    mask = np.arange(exog.shape[1]) != drop_idx
-    expected = OLS(exog[:, endog_idx], exog[:, mask]).fit()
-    assert_allclose(aux.params, expected.params)
-
-    # cached on repeated calls with store=True, and the cache actually
-    # persists on the instance (this used to silently discard it: see the
-    # BUG commit removing a stray `stored = {}` and a broken `hasattr`
-    # check that made this method crash on every call)
-    assert infl.aux_regression_exog[endog_idx][drop_idx] is aux
-    aux2 = infl._ols_xnoti(drop_idx, endog_idx=endog_idx)
-    assert aux2 is aux
-
-    # endog_idx="endog": original endog regressed on exog minus drop_idx
-    aux_endog = infl._ols_xnoti(drop_idx)
-    expected_endog = OLS(endog, exog[:, mask]).fit()
-    assert_allclose(aux_endog.params, expected_endog.params)
-    assert infl.aux_regression_endog[drop_idx] is aux_endog
-    assert infl._ols_xnoti(drop_idx) is aux_endog
-
-    # _get_drop_vari: leave-one-*variable*-out loop, collecting the
-    # requested attribute from each k_vars-1 auxiliary fit
-    res_loo = infl._get_drop_vari(["params"])
-    assert len(res_loo["params"]) == infl.k_vars
-    for j, params_j in enumerate(res_loo["params"]):
-        mask_j = np.arange(infl.k_vars) != j
-        expected_j = OLS(endog, exog[:, mask_j]).fit().params
-        assert_allclose(params_j, expected_j)
-
-
 # OLSInfluence should not warn about the rank deficient auxiliary regression
 @pytest.mark.filterwarnings(
     "error::statsmodels.tools.sm_exceptions.SingularMatrixWarning"
