@@ -753,9 +753,9 @@ def test_fit_unknown_kwargs_warn(kwargs, names):
     rs = np.random.default_rng(30)
     X = sm.add_constant(rs.standard_normal(50))
     y = X @ np.array([1.0, 2.0]) + rs.standard_normal(50)
-    expected = QuantReg(y, X).fit(0.25)
+    expected = QuantReg(y, X).fit(0.25, bandwidth_scale="resid")
     with pytest.warns(FutureWarning, match=f"keyword arguments {names}, ") as rec:
-        res = QuantReg(y, X).fit(0.25, **kwargs)
+        res = QuantReg(y, X).fit(0.25, bandwidth_scale="resid", **kwargs)
     assert len(rec) == 1
     assert rec[0].filename == __file__
     assert "TypeError in statsmodels 0.17.0" in str(rec[0].message)
@@ -898,7 +898,8 @@ def test_bandwidth_scale_resid_matches_r(q):
     y, X = _uniform_data()
     res = QuantReg(y, X).fit(q, kernel="gau", bandwidth_scale="resid")
     params, bse = R_UNIFORM_KER[q]
-    assert_allclose(res.params, params, rtol=1e-6)
+    # IRLS stops at p_tol=1e-6; R solves the linear program exactly
+    assert_allclose(res.params, params, rtol=1e-5)
     assert_allclose(res.bse, bse, rtol=1e-5)
 
 
