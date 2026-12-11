@@ -319,7 +319,7 @@ class OaxacaBlinder:
                 coef_eff_list.append(coef_eff)
                 int_eff_list.append(int_eff)
 
-            elif decomp_type == 2:
+            else:  # decomp_type == 2
                 len_f = len(exog_f)
                 len_s = len(exog_s)
 
@@ -365,7 +365,7 @@ class OaxacaBlinder:
                 np.std(np.sort(coef_eff_list)[low:high]),
                 np.std(np.sort(int_eff_list)[low:high]),
             ]
-        elif decomp_type == 2:
+        else:  # decomp_type == 2
             return [
                 np.std(np.sort(unexp_eff_list)[low:high]),
                 np.std(np.sort(exp_eff_list)[low:high]),
