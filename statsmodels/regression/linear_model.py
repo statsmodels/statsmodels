@@ -127,7 +127,8 @@ _fit_regularized_doc = r"""
         Notes
         -----
         The elastic net uses a combination of L1 and L2 penalties.
-        The implementation closely follows the glmnet package in R.
+        The implementation closely follows the coordinate descent algorithm
+        of [FriedmanEtAl2008]_.
 
         The function that is minimized is:
 
@@ -145,32 +146,31 @@ _fit_regularized_doc = r"""
         an observation with weight 2 counts as two observations with weight 1.
 
         Every element of ``params`` is penalized, including the coefficient
-        of the constant, and the columns of ``exog`` are used as they are. R's
-        ``glmnet`` does not penalize the intercept and standardizes the
-        columns by default (``standardize=TRUE``). For OLS and a vector
-        ``alpha`` the fit has the estimates of ``glmnet``, where ``alpha`` is
-        its ``lambda`` and ``L1_wt`` is its ``alpha``:
+        of the constant, and the columns of ``exog`` are used as they are.
+        Elastic net fits often leave the intercept unpenalized and
+        standardize the columns. For OLS, a vector ``alpha`` gives the
+        estimates of such a fit, with the same penalty weight ``alpha`` and
+        share ``L1_wt`` of the L1 penalty:
 
-        * To leave the constant unpenalized, as ``glmnet`` with
-          ``intercept=TRUE`` and ``standardize=FALSE`` does, give it the
-          penalty weight 0. If the constant is the first of the ``k`` columns
-          of ``exog``, use ``alpha * np.r_[0.0, np.ones(k - 1)]``.
-        * To standardize the columns, as ``standardize=TRUE`` does, let
-          ``sd`` be the standard deviations of the columns other than the
-          constant, with the divisor ``n``. Use the weights
-          ``alpha * np.r_[0.0, sd**2]`` for the ridge penalty (``L1_wt=0``)
-          and ``alpha * np.r_[0.0, sd]`` for the lasso (``L1_wt=1``). For
-          other values of ``L1_wt``, divide the columns of ``exog`` by
-          ``sd``, fit with the weights ``alpha * np.r_[0.0, np.ones(k - 1)]``
-          and divide the estimated coefficients other than the constant by
-          ``sd``.
+        * To leave the constant unpenalized, give it the penalty weight 0.
+          If the constant is the first of the ``k`` columns of ``exog``, use
+          ``alpha * np.r_[0.0, np.ones(k - 1)]``.
+        * To standardize the columns, let ``sd`` be the standard deviations
+          of the columns other than the constant, with the divisor ``n``.
+          Use the weights ``alpha * np.r_[0.0, sd**2]`` for the ridge
+          penalty (``L1_wt=0``) and ``alpha * np.r_[0.0, sd]`` for the lasso
+          (``L1_wt=1``). For other values of ``L1_wt``, divide the columns
+          of ``exog`` by ``sd``, fit with the weights
+          ``alpha * np.r_[0.0, np.ones(k - 1)]`` and divide the estimated
+          coefficients other than the constant by ``sd``.
 
-        The estimates agree with those of ``glmnet`` up to the convergence
-        tolerances of the two algorithms. In R, use the family object
-        ``gaussian()``: the default ``family="gaussian"`` standardizes ``y``
-        and so divides the weight of the L2 penalty,
-        ``(1 - L1_wt) * alpha``, by the standard deviation of ``y`` (with the
-        divisor ``n``).
+        The estimates agree with those of such a fit up to the convergence
+        tolerances of the two algorithms. Fits that also standardize the
+        response, fitting ``endog / sd_y`` with the penalty weight
+        ``alpha / sd_y`` and multiplying the coefficients by ``sd_y``, where
+        ``sd_y`` is the standard deviation of ``endog`` with the divisor
+        ``n``, divide the weight of the L2 penalty, ``(1 - L1_wt) * alpha``,
+        by ``sd_y`` and leave that of the L1 penalty unchanged.
 
         Post-estimation results are based on the same data used to
         select variables, hence may be subject to overfitting biases.
