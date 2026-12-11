@@ -142,11 +142,14 @@ class TestPoissonDiagnosticClass:
 
 
 def test_dispersion_cameron_trivedi():
-    # Reference values from R 4.5.2, the t values of the auxiliary
+    # Reference values from R 4.6.2, the t values of the auxiliary
     # regressions of Cameron and Trivedi, as in AER::dispersiontest with
-    # trafo=2 and trafo=1:
+    # trafo=2 and trafo=1. The data are statsmodels.datasets.cpunish, read
+    # from statsmodels/datasets/cpunish/cpunish.csv:
+    # d <- read.csv("cpunish.csv")
     # m <- glm(EXECUTIONS ~ INCOME + PERPOVERTY + PERBLACK + VC100k96 +
-    #          SOUTH + DEGREE, family = poisson, data = cpunish)
+    #          SOUTH + DEGREE, family = poisson, data = d)
+    # y <- d$EXECUTIONS
     # aux <- ((y - fitted(m))^2 - y) / fitted(m)
     # summary(lm(aux ~ 0 + fitted(m)))$coef[1, 3]  # CT nb2
     # summary(lm(aux ~ 1))$coef[1, 3]  # CT nb1
@@ -160,6 +163,7 @@ def test_dispersion_cameron_trivedi():
     t_disp = res.get_diagnostic().test_dispersion()
 
     assert_equal(t_disp.method[3:5], ["CT nb2", "CT nb1"])
+    assert_equal(t_disp.alternative[3:5], ["mu (1 + a mu)", "mu (1 + a)"])
     assert_allclose(
         t_disp.statistic[3:5], [-0.2146602686046, 0.4166157166480], rtol=1e-7
     )
