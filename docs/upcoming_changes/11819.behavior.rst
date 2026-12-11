@@ -1,0 +1,7 @@
+- The covariance matrices of Markov switching results are computed
+  for the matrices scaled to a unit diagonal, so that they change
+  for parameters in very different units, and for a singular
+  matrix they are a different generalized inverse, which does not
+  depend on the units of the parameters. Whether ``summary`` warns
+  that the covariance matrix is singular no longer depends on the
+  units either. :pr:`11819`

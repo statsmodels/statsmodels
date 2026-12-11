@@ -3735,6 +3735,28 @@ def test_results_fittedvalues_resid_joint_likelihoods_cov_params_robust():
     assert_allclose(cov_robust, expected, rtol=1e-8)
 
 
+@pytest.mark.parametrize("cov_type", ["approx", "opg", "robust"])
+def test_cov_params_large_units(cov_type):
+    # Rescaling the data by c rescales the constants by c, the variance by
+    # c**2 and the covariance matrix accordingly. For data in large units
+    # there is far less information about the variance than about the
+    # other parameters, and cutting off small singular values relative to the
+    # largest dropped its direction, so that the covariance matrix was wrong
+    # and singular.
+    params = np.array([0.98, 0.02, 3.7, 9.6, 4.4])
+    scale = 1e4
+    d = np.array([1, 1, scale, scale, scale**2])
+    endog = np.asarray(fedfunds)
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    desired = mod.smooth(params, cov_type=cov_type).cov_params()
+    mod = markov_regression.MarkovRegression(scale * endog, k_regimes=2)
+    res = mod.smooth(params * d, cov_type=cov_type)
+    # The numerical errors scale with the largest element
+    atol = 1e-8 * np.abs(desired).max()
+    assert_allclose(res.cov_params() / np.outer(d, d), desired, rtol=1e-8, atol=atol)
+    assert "singular" not in str(res.summary())
+
+
 def test_cov_params_not_calculated_summary():
     # With a NaN constant the Hessian is not finite and the covariance matrix
     # cannot be calculated. The summary says so, and does not report a
@@ -4486,29 +4508,35 @@ def test_fit_zero_transition_start_params(excess):
     assert_allclose(res, params, rtol=1e-11)
 
 
+def _correlation_rank(cov):
+    # The rank of the matrix scaled to a unit diagonal does not depend on the
+    # units of the parameters, unlike that of the covariance matrix. Away
+    # from the maximum, the "approx" matrix can have negative variances.
+    sd = np.sqrt(np.abs(np.diag(cov)))
+    return np.linalg.matrix_rank(cov / np.outer(sd, sd))
+
+
 @pytest.mark.parametrize(
     "nobs, cov_type, expected_rank",
-    [(10, "robust", 3), (10, "opg", 5), (10, "approx", 5), (None, "robust", 5)],
+    [(4, "robust", 4), (4, "opg", 4), (4, "approx", 5), (None, "robust", 5)],
 )
 def test_summary_singular_warning_follows_cov_type(nobs, cov_type, expected_rank):
-    # At the parameters of TestFedFundsConstShort, the smoothed probability of
-    # regime 1 in the last 10 observations is below 4e-5 in every period, so
-    # its constant is hardly identified. The OPG and Hessian matrices still
-    # have full rank, but the robust matrix, inv(H inv(OPG) H), squares their
-    # conditioning and has rank 3 of 5. With all observations, it has full
-    # rank.
-    endog = fedfunds if nobs is None else fedfunds[-nobs:]
+    # With 4 observations and 5 parameters, the OPG matrix is a sum of 4
+    # outer products and has rank 4, and so has the robust matrix,
+    # inv(H inv(OPG) H). The Hessian has full rank. With all observations,
+    # every matrix has full rank.
+    endog = fedfunds[:nobs]
     mod = markov_regression.MarkovRegression(endog, k_regimes=2)
     params = np.r_[0.9820939, 0.0503587, 3.70877, 9.556793, 2.107562**2]
     res = mod.smooth(params, cov_type=cov_type)
-    rank = np.linalg.matrix_rank(res.cov_params())
+    rank = _correlation_rank(res.cov_params())
     # Also computed for the OPG and approx results, which keep the rank of
     # their own matrix
-    rank_robust = np.linalg.matrix_rank(res.cov_params_robust)
+    rank_robust = _correlation_rank(res.cov_params_robust)
 
     summary = res.summary().as_text()
 
     assert rank == expected_rank
-    assert rank_robust == (3 if nobs == 10 else 5)
+    assert rank_robust == (4 if nobs == 4 else 5)
     singular = "Covariance matrix is singular or near-singular" in summary
     assert singular is bool(rank < len(params))
