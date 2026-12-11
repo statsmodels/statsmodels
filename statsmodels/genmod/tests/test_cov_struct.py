@@ -555,8 +555,8 @@ def test_global_odds_ratio_pooled_odds_ratio():
 
 def _crude_or_reference(endog, groups, endog_type):
     # Tables of the indicators of all pairs of distinct observations
-    # (subjects) in the same cluster, for each pair of cut points, pooled
-    # over the clusters.
+    # (subjects) in the same cluster, in both orders, for each pair of cut
+    # points, pooled over the clusters.
     levels = np.unique(endog)
     ncut = len(levels) - 1
     tables = {}
@@ -568,7 +568,7 @@ def _crude_or_reference(endog, groups, endog_type):
             ind = y[:, None] == levels[None, :ncut]
         ind = ind.astype(np.intp)
         for s in range(len(y)):
-            for t in range(s):
+            for t in np.flatnonzero(np.arange(len(y)) != s):
                 for k1 in range(ncut):
                     for k2 in range(k1 + 1):
                         tab = tables.setdefault((k2, k1), np.zeros((2, 2)))
@@ -602,6 +602,58 @@ def test_global_odds_ratio(endog_type, klass, klass_ind):
     assert_allclose(result1.cov_struct.dep_params, 1.0, rtol=1e-15)
     assert_allclose(result1.params, result0.params, rtol=1e-8)
     assert_allclose(result1.bse, result0.bse, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "endog_type, klass", [("ordinal", gee.OrdinalGEE), ("nominal", gee.NominalGEE)]
+)
+@pytest.mark.parametrize("swap", [False, True])
+def test_global_odds_ratio_pairs_both_orders(endog_type, klass, swap):
+    # Binary outcomes in clusters of two subjects: one cluster (1, 0), three
+    # (0, 1), three (1, 1) and two (0, 0).  Each pair of subjects enters the
+    # table of the single cut point in both orders, so the table has the
+    # cells 2 * 2 (both 0), 1 + 3 twice (one of each) and 2 * 3 (both 1),
+    # and its odds ratio is 4 * 6 / (4 * 4) = 1.5, also after swapping the
+    # rows of the first cluster.  (The indicator is y for ordinal and 1 - y
+    # for nominal data, which gives the same odds ratio.)
+    pairs = [(1, 0)] + [(0, 1)] * 3 + [(1, 1)] * 3 + [(0, 0)] * 2
+    endog = np.array(pairs, dtype=np.float64).ravel()
+    if swap:
+        endog[:2] = endog[1::-1]
+    groups = np.repeat(np.arange(len(pairs)), 2)
+    exog = np.linspace(-1, 1, len(endog))[:, None]
+    gor = cov_struct.GlobalOddsRatio(endog_type)
+    klass(endog, exog, groups, cov_struct=gor)
+    assert_allclose(gor.crude_or, 1.5, rtol=1e-12)
+    assert_allclose(gor.dep_params, 1.5, rtol=1e-12)
+    assert_allclose(gor.observed_crude_oddsratio(), 1.5, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "endog_type, klass, klass_ind",
+    [
+        ("ordinal", gee.OrdinalGEE, cov_struct.OrdinalIndependence),
+        ("nominal", gee.NominalGEE, cov_struct.NominalIndependence),
+    ],
+)
+def test_global_odds_ratio_row_order(endog_type, klass, klass_ind):
+    # The fit does not depend on the order of the rows within the clusters.
+    endog, exog, groups = _load_categorical(CATEGORICAL_DATA[klass])
+    rng = np.random.default_rng(2468)
+    shuffled = np.concatenate(
+        [rng.permutation(np.flatnonzero(groups == g)) for g in np.unique(groups)]
+    )
+    out = []
+    for rows in [np.arange(len(endog)), shuffled]:
+        y, x, g = endog[rows], exog[rows], groups[rows]
+        result0 = klass(y, x, g, cov_struct=klass_ind()).fit(ctol=CTOL)
+        gor = cov_struct.GlobalOddsRatio(endog_type)
+        result = klass(y, x, g, cov_struct=gor).fit(
+            ctol=CTOL, start_params=result0.params
+        )
+        out.append((gor.crude_or, gor.dep_params, result.params, result.bse))
+    for ref, shuf in zip(out[0], out[1], strict=True):
+        assert_allclose(shuf, ref, rtol=1e-8)
 
 
 def _plackett_p11(a, b, psi):
@@ -643,7 +695,7 @@ def test_global_odds_ratio_zero_cell():
     for lb in model.group_labels:
         mu = mean[model.group_indices[lb]].reshape(-1, ncut)
         for s in range(len(mu)):
-            for t in range(s):
+            for t in np.flatnonzero(np.arange(len(mu)) != s):
                 for k2, k1 in keys:
                     a, b = mu[s, k1], mu[t, k2]
                     p11 = _plackett_p11(a, b, gor.dep_params)
