@@ -373,6 +373,25 @@ def test_large_ntop(df):
     assert "top_15" in res.frame.index
 
 
+@pytest.mark.parametrize("kind", ["timestamp", "interval", "tuple"])
+def test_summary_categories_not_numbers(kind):
+    # summary formatted every value that is not a str as a number, so that
+    # categories such as Timestamps, Intervals (pd.cut) or tuples raised
+    if kind == "timestamp":
+        dates = ["2000-01-02", "2000-01-01", "2000-01-02"]
+        data = pd.Series(pd.to_datetime(dates)).astype("category")
+    elif kind == "interval":
+        data = pd.cut(pd.Series([1.0, 5.0, 2.0]), [0, 3, 6])
+    else:
+        data = pd.Series([("a", 1), ("b", 2), ("a", 1)]).astype("category")
+    res = Description(data)
+    lines = str(res).splitlines()
+    top_1 = next(line for line in lines if line.startswith("top_1"))
+    assert top_1.split(None, 1)[1].strip() == str(res.frame.loc["top_1", 0])
+    freq_1 = next(line for line in lines if line.startswith("freq_1"))
+    assert freq_1.split()[1] == "0.6667"
+
+
 def test_categorical_ntop_freq_length():
     # The categorical `freq` rows used a hardcoded 5 instead of `ntop`, so a
     # categorical column with at least `ntop` distinct values raised a

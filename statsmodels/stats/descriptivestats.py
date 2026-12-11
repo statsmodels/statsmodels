@@ -587,9 +587,14 @@ class Description:
         def _formatter(v):
             if isinstance(v, str):
                 return v
-            elif v // 1 == v:
-                return str(int(v))
-            return f"{v:0.4g}"
+            try:
+                if v // 1 == v:
+                    return str(int(v))
+                return f"{v:0.4g}"
+            except TypeError:
+                # categories that are not numbers, e.g., Timestamps or
+                # Intervals
+                return str(v)
 
         return SimpleTable(
             data,
