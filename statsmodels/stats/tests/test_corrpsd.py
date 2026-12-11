@@ -10,7 +10,7 @@ from statsmodels.compat.platform import PLATFORM_OSX
 import warnings
 
 import numpy as np
-from numpy.testing import assert_allclose, assert_almost_equal
+from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
 from scipy import sparse
 
@@ -432,6 +432,27 @@ def test_corrpsd_threshold(threshold):
     y = cov_nearest(x, n_fact=100, threshold=threshold)
     evals = np.linalg.eigvalsh(y)
     assert_allclose(evals[0], threshold, rtol=0.25, atol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "dtype", [np.int64, np.int32, np.uint8, np.bool_, np.float64]
+)
+def test_corr_thresholded_integer_data(dtype):
+    # Integer data could not be standardized in place
+    rs = np.random.RandomState(5681941)
+    data = rs.randint(0, 5, size=(6, 40))
+    data[3] = data[0] + data[1]
+    if dtype is np.bool_:
+        data = data > 2
+    data = data.astype(dtype)
+    data_orig = data.copy()
+    fcor = np.corrcoef(data.astype(np.float64))
+    fcor *= np.abs(fcor) >= 0.2
+    tcor = corr_thresholded(data, 0.2)
+    assert_allclose(tcor.toarray(), fcor, rtol=1e-12)
+    # the input is not changed
+    assert data.dtype == dtype
+    assert_equal(data, data_orig)
 
 
 class Test_Factor:

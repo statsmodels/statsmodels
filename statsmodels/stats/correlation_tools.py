@@ -990,8 +990,11 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
     if minabs is None:
         minabs = 1.0 / float(ncol)
 
-    # Row-standardize the data
-    data = data.copy()
+    # Row-standardize the data, integer data in floating point
+    if data.dtype.kind in "biu":
+        data = data.astype(np.float64)
+    else:
+        data = data.copy()
     data -= data.mean(1)[:, None]
     sd = data.std(1, ddof=1)
     ii = np.flatnonzero(sd > 1e-5)
