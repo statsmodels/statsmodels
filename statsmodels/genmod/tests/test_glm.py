@@ -4171,6 +4171,21 @@ def test_qaic_family_with_scale_warns():
     assert_allclose(qaic, -2 * llf1 / scale + 2 * 3, rtol=1e-12)
 
 
+@pytest.mark.parametrize("crit", ["aicc", "hqic", "qic", ""])
+def test_info_criteria_unknown_crit_raises(crit):
+    # an unknown criterion returned None before
+    rng = np.random.default_rng(2751)
+    exog = add_constant(rng.standard_normal((60, 2)))
+    endog = rng.poisson(np.exp(exog @ [0.5, 0.2, -0.2]))
+    res = GLM(endog, exog, family=sm.families.Poisson()).fit()
+    llf = stats.poisson.logpmf(endog, res.fittedvalues).sum()
+    # the name is case-insensitive
+    assert_allclose(res.info_criteria("AIC"), -2 * llf + 2 * 3, rtol=1e-12)
+    assert_allclose(res.info_criteria("Bic"), -2 * llf + 3 * np.log(60), rtol=1e-12)
+    with pytest.raises(ValueError, match="crit must be one of"):
+        res.info_criteria(crit)
+
+
 def test_tweedie_score():
 
     rs = np.random.RandomState(3242)
