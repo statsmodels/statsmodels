@@ -492,7 +492,7 @@ def test_cov_spherical(cov, nobs):
        H0 &: \Sigma = \sigma I \\
        H1 &: \Sigma \neq \sigma I
 
-    where :math:`\sigma_i` is the common variance with unspecified value.
+    where :math:`\sigma` is the common variance with unspecified value.
 
     Parameters
     ----------

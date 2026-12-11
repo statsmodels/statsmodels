@@ -1,5 +1,6 @@
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal, assert_equal
+import pandas as pd
 import pytest
 
 import statsmodels.api as sm
@@ -16,6 +17,9 @@ try:
     has_cvxopt = True
 except ImportError:
     has_cvxopt = False
+
+requires_cvxopt = pytest.mark.skipif(not has_cvxopt, reason="requires cvxopt")
+design_methods = ["equi", pytest.param("sdp", marks=requires_cvxopt)]
 
 
 def test_equi():
@@ -38,11 +42,57 @@ def test_equi():
     assert_allclose(cm1 - cm3, np.diag(sl * np.ones(4)), rtol=1e-4, atol=1e-4)
 
 
+@pytest.mark.parametrize("nobs", [9, 10])
+def test_equi_needs_twice_as_many_observations_as_variables(nobs):
+    # The equi-correlated construction of Barber and Candes needs n >= 2p:
+    # the knockoffs are built in the orthogonal complement of the p columns.
+    rs = np.random.default_rng(9283)
+    exog = rs.normal(size=(nobs, 5))
+    endog = rs.normal(size=nobs)
+    if nobs < 10:
+        with pytest.raises(ValueError, match="n >= 2\\*p"):
+            RegressionFDR(endog, exog, kr.CorrelationEffects(), rng=rs)
+    else:
+        kn = RegressionFDR(endog, exog, kr.CorrelationEffects(), rng=rs)
+        # standardized columns and knockoffs with the same Gram matrix
+        gram = kn.exog.T @ kn.exog
+        assert_allclose(gram[:5, :5], gram[5:, 5:], rtol=1e-8, atol=1e-10)
+        assert_allclose(np.diag(gram), np.ones(10), rtol=1e-10)
+
+
+@pytest.mark.skipif(has_cvxopt, reason="cvxopt is installed")
+def test_sdp_without_cvxopt_raises():
+    rs = np.random.default_rng(2342)
+    exog = rs.normal(size=(20, 4))
+    endog = rs.normal(size=20)
+    with pytest.raises(ValueError, match="require installation of cvxopt"):
+        RegressionFDR(endog, exog, kr.OLSEffects(), design_method="sdp", rng=rs)
+
+
+def test_dataframe_exog_names():
+    # Column names of a DataFrame label the results; the values are those of
+    # the same data as an ndarray, which is labeled x0, x1, ...
+    rs = np.random.default_rng(3811)
+    x = rs.normal(size=(60, 4))
+    y = x[:, 0] + rs.normal(size=60)
+    names = ["income", "age", "height", "weight"]
+
+    kn_df = RegressionFDR(y, pd.DataFrame(x, columns=names), kr.OLSEffects(), rng=12)
+    kn_arr = RegressionFDR(y, x, kr.OLSEffects(), rng=12)
+
+    assert list(kn_df.fdr_df.index) == names
+    assert list(kn_arr.fdr_df.index) == ["x0", "x1", "x2", "x3"]
+    assert_allclose(kn_df.stats, kn_arr.stats, rtol=1e-12)
+    assert_allclose(kn_df.fdr_df.to_numpy(), kn_arr.fdr_df.to_numpy(), rtol=1e-12)
+    summ = kn_df.summary().as_text()
+    assert "Regression FDR results" in summ
+    for name in names:
+        assert name in summ
+
+
+@requires_cvxopt
 def test_sdp():
     # Test the structure of the SDP knockoff construction.
-
-    if not has_cvxopt:
-        return
 
     rs = np.random.RandomState(2342)
     exog = rs.normal(size=(10, 4))
@@ -107,11 +157,8 @@ def test_threshold():
         kr.RegModelEffects(sm.OLS, True, fit_kws={"L1_wt": 0, "alpha": 1}),
     ],
 )
-@pytest.mark.parametrize("method", ["equi", "sdp"])
+@pytest.mark.parametrize("method", design_methods)
 def test_testers(p, tester, method):
-
-    if method == "sdp" and not has_cvxopt:
-        return
 
     rs = np.random.RandomState(2432)
     n = 200
@@ -126,7 +173,7 @@ def test_testers(p, tester, method):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("method", ["equi", "sdp"])
+@pytest.mark.parametrize("method", design_methods)
 @pytest.mark.parametrize(
     "tester,n,p,es",
     [
@@ -140,9 +187,6 @@ def test_sim(method, tester, n, p, es):
     # This function assesses the performance of the knockoff approach
     # relative to its theoretical claims.
 
-    if method == "sdp" and not has_cvxopt:
-        return
-
     rs = np.random.RandomState(43234)
 
     # Number of variables with a non-zero coefficient
@@ -153,9 +197,6 @@ def test_sim(method, tester, n, p, es):
 
     # Number of siumulation replications
     nrep = 10
-
-    if method == "sdp" and not has_cvxopt:
-        return
 
     fdr, power = 0, 0
     for _ in range(nrep):
@@ -168,7 +209,7 @@ def test_sim(method, tester, n, p, es):
         coeff = es * (-1) ** np.arange(npos)
         y = np.dot(x[:, 0:npos], coeff) + rs.normal(size=n)
 
-        kn = RegressionFDR(y, x, tester, rng=rs)
+        kn = RegressionFDR(y, x, tester, design_method=method, rng=rs)
 
         # Threshold to achieve the target FDR
         tr = kn.threshold(target_fdr)

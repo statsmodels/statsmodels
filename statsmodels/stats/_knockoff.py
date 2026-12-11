@@ -159,6 +159,16 @@ class RegressionFDR:
             return np.inf
 
     def summary(self):
+        """
+        Summarize the knockoff statistics and estimated FDRs
+
+        Returns
+        -------
+        Summary
+            A summary instance with the table ``fdr_df``: for each
+            covariate the knockoff statistic and the knockoff+ and
+            knockoff estimates of the false discovery rate.
+        """
 
         summ = summary2.Summary()
         summ.add_title("Regression FDR results")
