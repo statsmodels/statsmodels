@@ -1620,6 +1620,12 @@ class GEE(GLM):
         if self.weights is not None and cov_type == "naive":
             raise ValueError("when using weights, cov_type may not be naive")
 
+        if self.constraint is not None:
+            # A previous fit restored the full design for its results, see
+            # _handle_constraint; the fit uses the design reduced by the
+            # constraint, as exog_li does
+            self.exog = self.constraint.reduced_exog()
+
         if start_params is None:
             mean_params = self._starting_params()
         else:

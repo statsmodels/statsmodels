@@ -1319,6 +1319,40 @@ class TestGEE:
             mdf = md.fit()
             assert_almost_equal(mdf.params[3], 0, decimal=10)
 
+    @pytest.mark.parametrize(
+        "options",
+        [{}, {"cov_type": "naive"}, {"cov_type": "bias_reduced"}, {"scale": "X2"}],
+    )
+    def test_constraint_refit(self, options):
+        # A model with a constraint can be fit again, with the same or other
+        # options, and gives the results of a new model. The first fit
+        # restores the full design for its results, which the second fit
+        # used as the design reduced by the constraint.
+        rng = np.random.default_rng(4410)
+        n = 120
+        groups = np.repeat(np.arange(30), 4)
+        exog = np.column_stack((np.ones(n), rng.normal(size=(n, 2))))
+        endog = rng.poisson(np.exp(exog @ [0.2, 0.4, 0.4])).astype(float)
+        constraint = (np.array([[0.0, 1.0, -1.0]]), np.zeros(1))
+
+        def make_model():
+            return gee.GEE(
+                endog, exog, groups, family=families.Poisson(), constraint=constraint
+            )
+
+        model = make_model()
+        first = model.fit()
+        second = model.fit(**options)
+        expected = make_model().fit(**options)
+        assert_allclose(second.params, expected.params, rtol=1e-12)
+        assert_allclose(second.bse, expected.bse, rtol=1e-12)
+        score, score_expected = second.score_test(), expected.score_test()
+        assert_allclose(score["statistic"], score_expected["statistic"], rtol=1e-10)
+        # the results of the first fit still have the full design
+        expected = make_model().fit()
+        assert_allclose(first.params, expected.params, rtol=1e-12)
+        assert_allclose(first.fittedvalues, expected.fittedvalues, rtol=1e-12)
+
     @pytest.mark.parametrize("offset_type", ["ndarray", "Series", "formula"])
     def test_constraint_offset(self, offset_type):
         # The constraint b1 = 0.5 is fit as a model with 0.5 * x1 added to
