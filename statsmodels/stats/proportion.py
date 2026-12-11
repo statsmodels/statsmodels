@@ -904,6 +904,16 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     return es
 
 
+def _sequence_to_array(x):
+    """
+    Convert a list or tuple to an ndarray
+
+    Other values, including pandas objects and scalars, are returned
+    unchanged, so that the type of the results does not change for them.
+    """
+    return np.asarray(x) if isinstance(x, (list, tuple)) else x
+
+
 def std_prop(prop, nobs):
     """
     Standard error for the estimate of a proportion
@@ -912,16 +922,19 @@ def std_prop(prop, nobs):
 
     Parameters
     ----------
-    prop : array_like
+    prop : float or array_like
         proportion
-    nobs : int, array_like
+    nobs : int or array_like
         number of observations
 
     Returns
     -------
-    std : array_like
-        standard error for a proportion of nobs independent observations
+    std : float, ndarray, Series or DataFrame
+        standard error for a proportion of nobs independent observations. A
+        pandas object if prop or nobs is one.
     """
+    prop = _sequence_to_array(prop)
+    nobs = _sequence_to_array(nobs)
     return np.sqrt(prop * (1.0 - prop) / nobs)
 
 
@@ -1213,7 +1226,7 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
     if alternative == "two-sided":
         pval = stats.binomtest(count, n=nobs, p=prop).pvalue
     elif alternative == "larger":
-        pval = stats.binom.sf(count - 1, nobs, prop)
+        pval = stats.binom.sf(np.subtract(count, 1), nobs, prop)
     elif alternative == "smaller":
         pval = stats.binom.cdf(count, nobs, prop)
     return pval
@@ -1725,10 +1738,11 @@ def proportions_chisquare_allpairs(count, nobs, multitest_method="hs"):
 
     Parameters
     ----------
-    count : {int, array_like}
-        the number of successes in nobs trials.
-    nobs : int
-        the number of trials or observations.
+    count : array_like
+        the number of successes in nobs trials, one count per sample.
+    nobs : int or array_like
+        the number of trials or observations, either the same for all
+        samples or one per sample.
     multitest_method : str, optional
         This chooses the method for the multiple testing p-value correction,
         that is used as default in the results.
@@ -1746,6 +1760,8 @@ def proportions_chisquare_allpairs(count, nobs, multitest_method="hs"):
     -----
     Yates continuity correction is not available.
     """
+    count = np.asarray(count)
+    nobs = np.broadcast_to(np.asarray(nobs), count.shape)
     # all_pairs = lmap(list, lzip(*np.triu_indices(4, 1)))
     all_pairs = lzip(*np.triu_indices(len(count), 1))
     pvals = [
@@ -1768,10 +1784,11 @@ def proportions_chisquare_pairscontrol(
 
     Parameters
     ----------
-    count : {int, array_like}
-        the number of successes in nobs trials.
-    nobs : int
-        the number of trials or observations.
+    count : array_like
+        the number of successes in nobs trials, one count per sample.
+    nobs : int or array_like
+        the number of trials or observations, either the same for all
+        samples or one per sample.
     value : None or float, optional
         Value of the proportion under the null hypothesis. Not yet
         implemented.
@@ -1807,6 +1824,8 @@ def proportions_chisquare_pairscontrol(
     )
     if value is not None:
         raise NotImplementedError
+    count = np.asarray(count)
+    nobs = np.broadcast_to(np.asarray(nobs), count.shape)
     # all_pairs = lmap(list, lzip(*np.triu_indices(4, 1)))
     all_pairs = [(0, k) for k in range(1, len(count))]
     pvals = [
@@ -3183,6 +3202,7 @@ def power_proportions_2indep(
             f"diff must keep prop1 = prop2 + diff inside [0, 1], got "
             f"prop2={prop2}, diff={diff}"
         )
+    diff, prop2, nobs1, alpha = map(_sequence_to_array, (diff, prop2, nobs1, alpha))
 
     p_pooled, std_null, std_alt = _std_2prop_power(
         diff, prop2, ratio=ratio, alpha=alpha, value=value
@@ -3249,8 +3269,9 @@ def samplesize_proportions_2indep_onetail(
 
     Returns
     -------
-    nobs1 : float
-        Number of observations in sample 1.
+    nobs1 : float, ndarray or Series
+        Number of observations in sample 1. An ndarray if an argument is
+        array_like, a Series if diff or prop2 is a Series.
     """
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_sample_size_one_tail
@@ -3275,6 +3296,7 @@ def samplesize_proportions_2indep_onetail(
             f"diff must keep prop1 = prop2 + diff inside [0, 1], got "
             f"prop2={prop2}, diff={diff}"
         )
+    diff, prop2, power, alpha = map(_sequence_to_array, (diff, prop2, power, alpha))
 
     if alternative == "two-sided":
         alpha = alpha / 2

@@ -209,6 +209,29 @@ def test_proportion_effect_size():
     assert_almost_equal(es, 0.2013579207903309, decimal=13)
 
 
+@pytest.mark.parametrize("convert", [list, tuple, np.asarray])
+def test_std_prop_array_like(convert):
+    # prop and nobs are array_like; lists and tuples raised a TypeError
+    prop, nobs = [0.2, 0.5], [10, 40]
+    expected = [np.sqrt(0.2 * 0.8 / 10), np.sqrt(0.25 / 40)]
+    assert_allclose(smprop.std_prop(convert(prop), convert(nobs)), expected, rtol=1e-14)
+    std = smprop.std_prop(convert(prop), 10)
+    assert_allclose(std, [np.sqrt(0.2 * 0.8 / 10), np.sqrt(0.25 / 10)], rtol=1e-14)
+    std = smprop.std_prop(0.2, convert(nobs))
+    assert_allclose(std, [np.sqrt(0.16 / 10), np.sqrt(0.16 / 40)], rtol=1e-14)
+    # a Series is kept
+    res = smprop.std_prop(pd.Series(prop, index=["a", "b"]), convert(nobs))
+    assert isinstance(res, pd.Series)
+    assert_allclose(res, expected, rtol=1e-14)
+    # power_ztost_prop computes the variances with std_prop
+    res = smprop.power_ztost_prop(convert([0.4, 0.3]), 0.6, 100, 0.5, discrete=False)
+    expected = [
+        smprop.power_ztost_prop(low, 0.6, 100, 0.5, discrete=False)[0]
+        for low in [0.4, 0.3]
+    ]
+    assert_allclose(res[0], expected, rtol=1e-13)
+
+
 def test_confint_multinomial_proportions():
     from .results.results_multinomial_proportions import res_multinomial
 
@@ -562,6 +585,25 @@ def test_binom_test():
     assert_almost_equal(ci_2s, binom_test_2sided.conf_int, decimal=13)
     assert_almost_equal(ci_upp, binom_test_less.conf_int[1], decimal=13)
     assert_almost_equal(ci_low, binom_test_greater.conf_int[0], decimal=13)
+
+
+@pytest.mark.parametrize("convert", [list, tuple, np.asarray])
+def test_binom_test_one_sided_array_like(convert):
+    # The one-sided tests broadcast over count; a list or tuple raised a
+    # TypeError for "larger" (count - 1). R binom.test(51, 235, 1/6, "greater")
+    # and binom.test(40, 235, 1/6, "greater"), and the same with "less"
+    count = convert([51, 40])
+    pval = smprop.binom_test(count, 235, prop=1.0 / 6, alternative="larger")
+    expected = [stats.binom.sf(50, 235, 1 / 6), stats.binom.sf(39, 235, 1 / 6)]
+    assert_allclose(pval[0], 0.02654424571169085, rtol=1e-12)
+    assert_allclose(pval, expected, rtol=1e-13)
+    pval = smprop.binom_test(count, 235, prop=1.0 / 6, alternative="smaller")
+    assert_allclose(pval[0], 0.982022657605858, rtol=1e-12)
+    # binom_tost uses the one-sided tests at the limits
+    pval, pval_low, pval_upp = smprop.binom_tost(count, 235, 0.1, 0.3)
+    assert_allclose(pval_low, stats.binom.sf([50, 39], 235, 0.1), rtol=1e-13)
+    assert_allclose(pval_upp, stats.binom.cdf([51, 40], 235, 0.3), rtol=1e-13)
+    assert_allclose(pval, np.maximum(pval_low, pval_upp), rtol=1e-15)
 
 
 def test_binom_rejection_interval():
@@ -1780,6 +1822,42 @@ def test_confint_2indep_ratio_score_all_tables(nobs1, nobs2, alpha, correction):
             assert (upp == np.inf) == (count2 == 0)
 
 
+@pytest.mark.parametrize("convert", [list, tuple, np.asarray])
+def test_power_2indep_array_like(convert):
+    # diff, prop2, nobs1, power and alpha are array_like. Lists and tuples
+    # raised a TypeError (prop2 + diff is a list concatenation). Each element
+    # agrees with the scalar computation, which test_power_2indep checks
+    # against R.
+    diff, prop2, nobs1, alpha = [-0.25, -0.15], [0.75, 0.65], [76.7, 83.4], [0.05, 0.1]
+    res = power_proportions_2indep(
+        convert(diff), convert(prop2), convert(nobs1), ratio=2, alpha=convert(alpha)
+    )
+    for i in range(2):
+        res_i = power_proportions_2indep(
+            diff[i], prop2[i], nobs1[i], ratio=2, alpha=alpha[i]
+        )
+        for name in ["power", "p_pooled", "std_null", "std_alt", "nobs1", "nobs2"]:
+            assert_allclose(getattr(res, name)[i], getattr(res_i, name), rtol=1e-13)
+    power = [0.9, 0.5]
+    n = samplesize_proportions_2indep_onetail(
+        convert(diff), convert(prop2), convert(power), ratio=2, alpha=convert(alpha)
+    )
+    expected = [
+        samplesize_proportions_2indep_onetail(
+            diff[i], prop2[i], power[i], ratio=2, alpha=alpha[i]
+        )
+        for i in range(2)
+    ]
+    assert_allclose(n, expected, rtol=1e-13)
+    # an array diff with a scalar prop2
+    res = power_proportions_2indep(convert(diff), 0.7, 80, return_results=False)
+    expected = [power_proportions_2indep(d, 0.7, 80).power for d in diff]
+    assert_allclose(res, expected, rtol=1e-13)
+    n = samplesize_proportions_2indep_onetail(convert(diff), 0.7, 0.8)
+    expected = [samplesize_proportions_2indep_onetail(d, 0.7, 0.8) for d in diff]
+    assert_allclose(n, expected, rtol=1e-13)
+
+
 def test_power_2indep():
     # test against R
     pow_ = power_proportions_2indep(-0.25, 0.75, 76.70692)
@@ -2396,6 +2474,36 @@ def test_proportions_chisquare_allpairs_invalid_inputs_raises():
         smprop.proportions_chisquare_pairscontrol(
             np.array([11, 3, 5]), np.array([10.0, 10.0, 10.0])
         )
+
+
+@pytest.mark.parametrize(
+    "convert",
+    [list, tuple, np.asarray, lambda x: pd.Series(x, index=["a", "b", "c"])],
+    ids=["list", "tuple", "ndarray", "series"],
+)
+@pytest.mark.parametrize("scalar_nobs", [False, True])
+def test_proportions_chisquare_pairs_array_like(convert, scalar_nobs):
+    # count is array_like and nobs an int or array_like. A list, a tuple, a
+    # Series with labels and an int nobs raised an error. The p-values are
+    # those of the chi-square test of independence of the 2x2 table of each
+    # pair, without continuity correction.
+    count = np.array([20, 12, 15])
+    nobs = 50 if scalar_nobs else [50, 40, 60]
+    table = np.column_stack([count, np.broadcast_to(nobs, 3) - count])
+    res = smprop.proportions_chisquare_allpairs(
+        convert(count.tolist()), nobs if scalar_nobs else convert(nobs)
+    )
+    pairs = [(0, 1), (0, 2), (1, 2)]
+    pvals = [
+        stats.chi2_contingency(table[list(p)], correction=False)[1] for p in pairs
+    ]
+    assert_equal(res.all_pairs, pairs)
+    assert_allclose(res.pvals_raw, pvals, rtol=1e-13)
+    res = smprop.proportions_chisquare_pairscontrol(
+        convert(count.tolist()), nobs if scalar_nobs else convert(nobs)
+    )
+    assert_equal(res.all_pairs, pairs[:2])
+    assert_allclose(res.pvals_raw, pvals[:2], rtol=1e-13)
 
 
 def test_proportion_effectsize_invalid_inputs_raises():
