@@ -1,0 +1,4 @@
+- ``GEEResults.qic`` of a GEE fit with a linear ``constraint`` no longer
+  raises. QIC and QICu equal those of the model without the constrained
+  parameters, and QICu counts the parameters that the constraint does not fix.
+  :pr:`11805`
