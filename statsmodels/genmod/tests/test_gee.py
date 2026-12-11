@@ -1537,6 +1537,125 @@ class TestGEE:
         model1 = gee.OrdinalGEE(y, x, groups, cov_struct=odi)
         model1.fit()
 
+    @staticmethod
+    def _three_category_data():
+        # A response with three ordered categories from a latent logistic
+        # regression on two covariates, in groups of four
+        rng = np.random.default_rng(0)
+        n = 200
+        x = rng.standard_normal((n, 2))
+        latent = x @ np.r_[0.5, -0.5] + rng.logistic(size=n)
+        y = np.digitize(latent, [-0.5, 0.8]).astype(np.float64)
+        groups = np.repeat(np.arange(n // 4), 4)
+        return y, x, groups, rng
+
+    def test_multicategory_constraint(self):
+        # With OrdinalIndependence, OrdinalGEE is the cumulative logit model,
+        # so that the constraint b1 + b2 = 0 gives the fit of OrderedModel on
+        # x1 - x2, with thresholds equal to minus the intercepts
+        from statsmodels.discrete.discrete_model import Logit
+        from statsmodels.miscmodels.ordinal_model import OrderedModel
+
+        y, x, groups, _ = self._three_category_data()
+        lhs = np.array([[0.0, 0.0, 1.0, 1.0]])
+        model = gee.OrdinalGEE(y, x, groups, constraint=(lhs, np.zeros(1)))
+        assert model.constraint is not None
+        rslt = model.fit(ctol=1e-10)
+
+        omod = OrderedModel(y, x[:, 0] - x[:, 1], distr="logit")
+        ores = omod.fit(method="bfgs", disp=False, gtol=1e-9, maxiter=1000)
+        thresholds = omod.transform_threshold_params(ores.params)[1:-1]
+        expected = np.r_[-thresholds, ores.params[0], -ores.params[0]]
+        assert_allclose(rslt.params, expected, rtol=1e-6)
+        assert rslt.score_test()["df"] == 1
+
+        # With two categories, NominalGEE models P(y = 0) by a logit, so that
+        # the constraint b1 = b2 gives the logit of 1 - y on 1 and x1 + x2
+        yb = (y > 0).astype(np.float64)
+        exog = np.column_stack((np.ones(len(y)), x))
+        lhs = np.array([[0.0, 1.0, -1.0]])
+        model = gee.NominalGEE(yb, exog, groups, constraint=(lhs, np.zeros(1)))
+        assert model.constraint is not None
+        rslt = model.fit(ctol=1e-10)
+        logit = Logit(1 - yb, np.column_stack((np.ones(len(y)), x.sum(1))))
+        lres = logit.fit(method="newton", tol=1e-12, disp=False)
+        expected = np.r_[lres.params, lres.params[1]]
+        assert_allclose(rslt.params, expected, rtol=1e-7)
+
+    @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+    def test_multicategory_weights(self, model_class):
+        # Integer weights give the fit of the data with each observation
+        # repeated as often as its weight, in the same group
+        y, x, groups, rng = self._three_category_data()
+        if model_class is gee.NominalGEE:
+            x = np.column_stack((np.ones(len(y)), x))
+        weights = rng.integers(1, 4, size=len(y)).astype(np.intp)
+        model = model_class(y, x, groups, weights=weights.astype(np.float64))
+        rslt = model.fit(ctol=1e-10)
+        ix = np.repeat(np.arange(len(y)), weights)
+        rslt_rep = model_class(y[ix], x[ix], groups[ix]).fit(ctol=1e-10)
+        assert_allclose(rslt.params, rslt_rep.params, rtol=1e-8)
+        assert_allclose(rslt.bse, rslt_rep.bse, rtol=1e-8)
+
+    @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+    def test_multicategory_update_dep(self, model_class):
+        # Exchangeable starts at zero correlation, so that with
+        # update_dep=False the fit is the independence fit
+        y, x, groups, _ = self._three_category_data()
+        if model_class is gee.NominalGEE:
+            x = np.column_stack((np.ones(len(y)), x))
+        model = model_class(
+            y, x, groups, cov_struct=cov_struct.Exchangeable(), update_dep=False
+        )
+        assert model.update_dep is False
+        rslt = model.fit(ctol=1e-10)
+        model_ind = model_class(y, x, groups, cov_struct=cov_struct.Independence())
+        rslt_ind = model_ind.fit(ctol=1e-10)
+        assert_allclose(rslt.params, rslt_ind.params, rtol=1e-10)
+
+    @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+    @pytest.mark.parametrize(
+        "kwargs, error, msg",
+        [
+            ({"update_dep": np.array([True, False])}, TypeError, "update_dep must"),
+            ({"weights": np.ones((200, 2))}, ValueError, "weights is required"),
+            ({"dep_data": np.ones((200, 2, 2))}, ValueError, "dep_data must"),
+        ],
+    )
+    def test_multicategory_invalid_args(self, model_class, kwargs, error, msg):
+        y, x, groups, _ = self._three_category_data()
+        with pytest.raises(error, match=msg):
+            model_class(y, x, groups, **kwargs)
+
+    def test_multicategory_dep_data(self):
+        # dep_data has one row per observation and is repeated for the rows
+        # of the binary indicators, as groups and time are. The ordinal fit
+        # is the binomial GEE of the indicators.
+        y, x, groups, _ = self._three_category_data()
+        subgroups = np.repeat(np.arange(len(y) // 2), 2)
+        model = gee.OrdinalGEE(
+            y, x, groups, cov_struct=cov_struct.Nested(), dep_data=subgroups
+        )
+        rslt = model.fit()
+        model_bin = gee.GEE(
+            model.endog,
+            model.exog,
+            model.groups,
+            family=families.Binomial(),
+            cov_struct=cov_struct.Nested(),
+            dep_data=np.repeat(subgroups, 2),
+        )
+        rslt_bin = model_bin.fit()
+        assert_allclose(rslt.params, rslt_bin.params, rtol=1e-8)
+        assert_allclose(rslt.bse, rslt_bin.bse, rtol=1e-8)
+
+        exog = np.column_stack((np.ones(len(y)), x))
+        model = gee.NominalGEE(
+            y, exog, groups, cov_struct=cov_struct.Nested(), dep_data=subgroups
+        )
+        assert_equal(np.squeeze(model.dep_data), np.repeat(subgroups, 2))
+        model.fit()
+
     @pytest.mark.smoke
     def test_nominal_independence(self):
 
