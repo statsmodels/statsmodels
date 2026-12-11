@@ -1,0 +1,3 @@
+- ``fleiss_kappa`` raises ValueError if the subjects do not all have the same
+  number of ratings. This was an assert, which raised AssertionError without a
+  message and was skipped with ``python -O``. :pr:`11761`

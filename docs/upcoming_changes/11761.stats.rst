@@ -1,0 +1,8 @@
+- Lists and tuples are accepted where the contingency table classes document
+  array_like: the table of ``SquareTable`` and ``Table2x2``, the data of
+  ``Table.from_data``, ``SquareTable.from_data`` and ``Table2x2.from_data``,
+  the scores of ``Table.test_ordinal_association`` and ``alpha`` of the odds
+  ratio and risk ratio confidence intervals of ``Table2x2``. They raised
+  AttributeError or TypeError. :pr:`11761`
+- Printing a ``KappaResults``, the results class of ``cohens_kappa``, created
+  with a given ``alpha`` raised ``KeyError: 'alpha_ci'``. :pr:`11761`
