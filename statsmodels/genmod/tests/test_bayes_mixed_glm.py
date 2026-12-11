@@ -1622,6 +1622,61 @@ def test_init_names():
 
 
 @pytest.mark.parametrize(
+    "value, exc, match",
+    [
+        (0, ValueError, "must be positive"),
+        (0.0, ValueError, "must be positive"),
+        (np.nan, ValueError, "must be positive"),
+        (None, TypeError, "must be float_like"),
+    ],
+    ids=["int-zero", "zero", "nan", "none"],
+)
+@pytest.mark.parametrize("arg", ["vcp_p", "fe_p"])
+def test_prior_sd_raises(arg, value, exc, match):
+    # A zero or NaN prior standard deviation gave a NaN log posterior
+    y, exog_fe, exog_vc, ident = gen_simple_logit(5, 10, 2)
+    with pytest.raises(exc, match=f"{arg} {match}"):
+        BinomialBayesMixedGLM(y, exog_fe, exog_vc, ident, **{arg: value})
+
+
+@pytest.mark.parametrize(
+    "value, expected, match",
+    [
+        (-0.5, 0.5, "is used as its absolute value"),
+        ("0.5", 0.5, "A str or a bool is deprecated"),
+        (True, 1.0, "A str or a bool is deprecated"),
+        (np.True_, 1.0, "A str or a bool is deprecated"),
+    ],
+    ids=["negative", "str", "bool", "numpy-bool"],
+)
+@pytest.mark.parametrize("arg", ["vcp_p", "fe_p"])
+@pytest.mark.parametrize("cls", [BinomialBayesMixedGLM, PoissonBayesMixedGLM])
+def test_prior_sd_deprecated(cls, arg, value, expected, match):
+    # These values ran, with the prior standard deviation `expected`: only
+    # its square is used
+    y, exog_fe, exog_vc, ident = gen_simple_logit(5, 10, 2)
+    ref = cls(y, exog_fe, exog_vc, ident, **{arg: expected})
+    with pytest.warns(FutureWarning, match=match):
+        model = cls(y, exog_fe, exog_vc, ident, **{arg: value})
+    assert_allclose(getattr(model, arg), expected, rtol=1e-15)
+    # 2 fixed effects, 1 variance parameter and 5 random effects
+    params = np.linspace(-0.5, 0.5, 8)
+    sd = np.linspace(0.3, 0.7, 8)
+    assert_allclose(model.logposterior(params), ref.logposterior(params), rtol=1e-13)
+    assert_allclose(model.vb_elbo(params, sd), ref.vb_elbo(params, sd), rtol=1e-13)
+
+    # from_formula: one warning, the same model
+    data = gen_crossed_logit_pandas(5, 8, 1, 0.5)
+    vc_fml = {"a": "0 + C(a)"}
+    ref = cls.from_formula("y ~ 1", vc_fml, data, **{arg: expected})
+    with pytest.warns(FutureWarning, match=match) as record:
+        model = cls.from_formula("y ~ 1", vc_fml, data, **{arg: value})
+    assert len([w for w in record if w.category is FutureWarning]) == 1
+    params = np.linspace(-0.5, 0.5, len(ref.names))
+    assert_allclose(model.logposterior(params), ref.logposterior(params), rtol=1e-13)
+
+
+@pytest.mark.parametrize(
     "arg, value, match",
     [
         ("exog", np.ones((50, 2, 2)), "exog"),

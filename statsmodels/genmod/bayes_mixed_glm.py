@@ -65,7 +65,9 @@ from statsmodels.tools.validation import (
     array_like,
     bool_like,
     dict_like,
+    float_like,
     int_like,
+    is_bool_like,
     string_like,
 )
 
@@ -121,9 +123,30 @@ _init_doc = r"""
         Prior standard deviation for variance component parameters
         (the prior standard deviation of log(s) is vcp_p, where s is
         the standard deviation of a random effect).  Default is 1.
+        Must be positive.
+
+        .. versionchanged:: 0.16.0
+
+           0 and NaN raise a ValueError; before, they gave NaN results.
+
+        .. deprecated:: 0.16.0
+
+           A negative value (which acted as its absolute value), a str
+           and a bool are deprecated and will raise after statsmodels
+           0.18 is released.
     fe_p : float, optional
         Prior standard deviation for fixed effects parameters.  Default
-        is 2.
+        is 2.  Must be positive.
+
+        .. versionchanged:: 0.16.0
+
+           0 and NaN raise a ValueError; before, they gave NaN results.
+
+        .. deprecated:: 0.16.0
+
+           A negative value (which acted as its absolute value), a str
+           and a bool are deprecated and will raise after statsmodels
+           0.18 is released.
     fep_names : list of str, optional
         The names of the fixed effects parameters (corresponding to
         columns of exog).  If None, the column names of `exog` are used
@@ -227,6 +250,36 @@ def _check_which(which, linear):
     return which
 
 
+def _check_prior_sd(value, name):
+    """
+    Validate the prior standard deviation ``vcp_p`` or ``fe_p``.
+
+    Only the square of the value is used, so a negative value acted as its
+    absolute value; it and a str or a bool are deprecated.
+    """
+    if isinstance(value, str) or is_bool_like(value, strict=True):
+        value = float(value)
+        warnings.warn(
+            f"{name} must be a float. A str or a bool is deprecated and will "
+            "raise a TypeError after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=4,
+        )
+    value = float_like(value, name)
+    if value == 0 or np.isnan(value):
+        raise ValueError(f"{name} must be positive, got {value}")
+    if value < 0:
+        warnings.warn(
+            f"{name} must be positive. A negative {name} is used as its "
+            "absolute value, which is deprecated and will raise a ValueError "
+            "after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=4,
+        )
+        value = -value
+    return value
+
+
 def _scale_exog(exog):
     """
     Scale the fixed effects design matrix for ``scale_fe=True``.
@@ -306,8 +359,8 @@ class _BayesMixedGLM(base.Model):
             raise ValueError(msg)
 
         ident = ident.astype(int)
-        vcp_p = float(vcp_p)
-        fe_p = float(fe_p)
+        vcp_p = _check_prior_sd(vcp_p, "vcp_p")
+        fe_p = _check_prior_sd(fe_p, "fe_p")
 
         # Number of fixed effects parameters
         k_fep = exog.shape[1]
