@@ -4659,13 +4659,17 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             is not positive is zero). When the simulation starts at the
             start of the sample, the mean and the Cholesky factor of the
             covariance matrix of the initialization of the model are used
-            instead, as in `MLEModel.simulate`. Default is True.
+            instead, as in `MLEModel.simulate`. Ignored if `initial_state` is
+            not given. Default is True.
 
             .. versionchanged:: 0.16.0
 
                With `anchor` after the start of the sample, the draws were
                transformed with the mean and covariance matrix of the
-               initialization of the model.
+               initialization of the model. Without `initial_state`, False
+               transformed the state drawn from the predicted state at
+               `anchor` again with the initialization of the model, as if it
+               were standard Normal draws.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             If `rng` is None, a new ``Generator`` is created using fresh
             entropy from the operating system. If `rng` is an int or
@@ -4730,6 +4734,9 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             initial_state = rng.multivariate_normal(
                 *initial_state_moments, size=_repetitions
             ).T
+            # The drawn states are used as they are, whatever the flag, which
+            # is for a given initial_state
+            pretransformed_initial_state = True
         elif not pretransformed_initial_state and iloc > 0:
             # Transform the standard Normal draws with the predicted state mean
             # and covariance matrix at the anchor (the model would use its

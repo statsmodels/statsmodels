@@ -2520,3 +2520,60 @@ def test_simulate_standardized_initial_state_singular():
     )
     state = res.predicted_state[:, -1] + np.array([0.0, np.sqrt(2.0) * z[1]])
     assert_allclose(sim, [state.sum(), 1.0 + 0.5 * state[1]], rtol=1e-10)
+
+
+@pytest.mark.parametrize("repetitions", [None, 3])
+@pytest.mark.parametrize("anchor, iloc", [("start", 0), (4, 4), ("end", 12)])
+@pytest.mark.parametrize("pretransformed", [True, False])
+def test_simulate_drawn_initial_state(pretransformed, anchor, iloc, repetitions):
+    # Without initial_state, the initial state is drawn from the predicted state
+    # mean and covariance matrix at the anchor. With
+    # pretransformed_initial_state=False, which is for a given initial_state,
+    # the drawn state was transformed again with the initialization of the
+    # model, as if it were standard Normal draws.
+    phi = np.array([0.5, 0.2, -0.1])
+    endog = np.random.default_rng(1913).standard_normal(12)
+    mod = sarimax.SARIMAX(endog, order=(3, 0, 0), measurement_error=True)
+    res = mod.smooth(np.r_[phi, 0.5, 1.0])
+    nsim = 3
+    zero = np.zeros((nsim, 1))
+    reps = 1 if repetitions is None else repetitions
+    states = np.random.default_rng(20261129).multivariate_normal(
+        res.predicted_state[:, iloc], res.predicted_state_cov[:, :, iloc], size=reps
+    )
+    sim = res.simulate(
+        nsim,
+        anchor=anchor,
+        repetitions=repetitions,
+        measurement_shocks=zero,
+        state_shocks=zero,
+        pretransformed_initial_state=pretransformed,
+        rng=np.random.default_rng(20261129),
+    )
+    sim = np.reshape(sim, (nsim, reps))
+    for i in range(reps):
+        desired = _ar_zero_shock_path(phi, states[i], nsim)
+        assert_allclose(sim[:, i], desired, rtol=1e-10)
+
+
+def test_varmax_simulate_drawn_initial_state():
+    # VARMAXResults.simulate passes pretransformed_initial_state on to
+    # MLEResults.simulate, so that its drawn initial state was transformed again
+    # as well
+    endog = np.random.default_rng(1915).standard_normal((20, 2))
+    mod = varmax.VARMAX(endog, order=(1, 0), trend="n", measurement_error=True)
+    coefs = np.array([[0.5, 0.1], [-0.2, 0.3]])
+    res = mod.smooth(np.r_[coefs.ravel(), 1.0, 0.2, 0.8, 0.5, 0.4])
+    state = np.random.default_rng(7).multivariate_normal(
+        res.predicted_state[:, -1], res.predicted_state_cov[:, :, -1], size=1
+    )[0]
+    zero = np.zeros((2, 2))
+    sim = res.simulate(
+        2,
+        anchor="end",
+        measurement_shocks=zero,
+        state_shocks=zero,
+        pretransformed_initial_state=False,
+        rng=np.random.default_rng(7),
+    )
+    assert_allclose(sim, np.array([state, coefs @ state]), rtol=1e-10)
