@@ -3968,6 +3968,25 @@ def test_get_distribution_offset_exposure(kind):
     assert_allclose(distr.mean(), res.predict(exog_new, **kwds_new), rtol=1e-12)
 
 
+@pytest.mark.parametrize("n_trials", [1, 4])
+def test_get_distribution_offset_binomial(n_trials):
+    # A link other than log: the offset is added to the linear predictor
+    rng = np.random.default_rng(3081)
+    nobs = 300
+    exog = add_constant(rng.normal(size=nobs))
+    offset = rng.uniform(-1, 1, size=nobs)
+    prob = special.expit(-0.5 + 0.8 * exog[:, 1] + offset)
+    endog = rng.binomial(1, prob)
+    exog_new = add_constant(np.array([-1.0, 0.0, 1.0]))
+    offset_new = np.array([-0.5, 0.25, 1.0])
+    res = GLM(endog, exog, family=sm.families.Binomial(), offset=offset).fit()
+
+    distr = res.get_distribution(exog=exog_new, offset=offset_new, n_trials=n_trials)
+    prob_new = special.expit(exog_new @ res.params + offset_new)
+    assert_allclose(distr.mean(), n_trials * prob_new, rtol=1e-12)
+    assert_allclose(distr.var(), n_trials * prob_new * (1 - prob_new), rtol=1e-12)
+
+
 def test_get_distribution_formula_exog():
     # exog is the design matrix also for formula models: the formula is not
     # applied to it, as before exposure and offset were passed by keyword

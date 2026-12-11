@@ -344,7 +344,7 @@ def test_poisson_dispersion(results, method="all"):
     Notes
     -----
     The "CT" tests are the t-tests of the auxiliary regressions of Cameron
-    and Trivedi. ``((y - mu)**2 - y) / mu`` is regressed on ``mu`` for the
+    and Trivedi [1]_. ``((y - mu)**2 - y) / mu`` is regressed on ``mu`` for the
     alternative ``mu (1 + a mu)``, "CT nb2", and on a constant for the
     alternative ``mu (1 + a)``, "CT nb1".
 
@@ -352,6 +352,13 @@ def test_poisson_dispersion(results, method="all"):
 
        "CT nb1" regresses on a constant. Before, it regressed on ``mu`` and
        was the same as "CT nb2".
+
+    References
+    ----------
+    .. [1] Cameron, A. Colin, and Pravin K. Trivedi. 1990. “Regression-Based
+           Tests for Overdispersion in the Poisson Model.” Journal of
+           Econometrics 46 (3): 347-64.
+           https://doi.org/10.1016/0304-4076(90)90014-K.
     """
 
     if method != "all":
