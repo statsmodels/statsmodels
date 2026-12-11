@@ -626,7 +626,9 @@ class HoltWintersResults(Results):
         else:
             lvl[-1, :] = level[start_idx - 1]
             b[-1, :] = _trend[start_idx - 1]
-        if 0 <= start_idx <= m:
+        if seasonal is None:
+            pass  # without seasonality, s is set to its neutral value below
+        elif 0 <= start_idx <= m:
             initial_seasons = self.params["initial_seasons"]
             _s = np.concatenate((initial_seasons[start_idx:], season[:start_idx]))
             s[-m:, :] = np.tile(_s, (repetitions, 1)).T
