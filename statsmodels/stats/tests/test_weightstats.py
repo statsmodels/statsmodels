@@ -556,6 +556,18 @@ def test_ttest_ind_with_uneq_var():
 
 
 @pytest.mark.parametrize("usevar", ["pooled", "unequal"])
+def test_ttest_ind_weights_none(usevar):
+    # weights=None raised TypeError ("'NoneType' object is not subscriptable"),
+    # it is the same as the default (None, None), unit weights
+    a = [1.0, 2.0, 3.0, 4.0]
+    b = [1.1, 2.9, 4.2]
+    res = ttest_ind(a, b, usevar=usevar, weights=None)
+    res_sp = stats.ttest_ind(a, b, equal_var=usevar == "pooled")
+    assert_allclose(res[:2], res_sp, rtol=1e-12)
+    assert_allclose(res, ttest_ind(a, b, usevar=usevar), rtol=1e-15)
+
+
+@pytest.mark.parametrize("usevar", ["pooled", "unequal"])
 def test_ttest_ind_extreme_scale(usevar):
     # At this scale the deviations and their squares are finite, but their
     # weighted sum overflows. The variance and the test result are still
@@ -663,6 +675,52 @@ def test_ztest_ztost():
     res1a = CompareMeans(d1, d2).ztest_ind()
     assert_allclose(res1a[1], res2[1], rtol=0.03)
     assert_almost_equal(res1a, res1, decimal=12)
+
+
+def test_ztest_mean_alternative():
+    # mean 1.1 and standard error sqrt(0.74 / 4), the variance uses ddof=0
+    # and the standard error of the mean divides by nobs - 1
+    d1 = DescrStatsW([0.5, 1.5, 1.0, 2.5, 0.0])
+    zstat = 0.6 / np.sqrt(0.74 / 4)
+    for alternative, pvalue in [
+        ("two-sided", 2 * stats.norm.sf(zstat)),
+        ("larger", stats.norm.sf(zstat)),
+        ("smaller", stats.norm.cdf(zstat)),
+    ]:
+        res = d1.ztest_mean(0.5, alternative=alternative)
+        assert_allclose(res, (zstat, pvalue), rtol=1e-13)
+    # an unknown alternative raised UnboundLocalError
+    with pytest.raises(ValueError, match="alternative not recognized"):
+        d1.ztest_mean(0.5, alternative="bogus")
+
+
+@pytest.mark.parametrize(
+    "alias,canonical",
+    [("2-sided", "two-sided"), ("2s", "two-sided"), ("l", "larger"), ("s", "smaller")],
+)
+@pytest.mark.parametrize("method", ["ttest_mean", "ztest_mean"])
+def test_mean_test_alternative_deprecated_alias(method, alias, canonical):
+    # the deprecated short forms raised in ttest_mean (ValueError) and
+    # ztest_mean (UnboundLocalError) although ztest and the other functions
+    # accept them with a FutureWarning
+    d1 = DescrStatsW([0.5, 1.5, 1.0, 2.5, 0.0], weights=[1, 2, 1, 1, 3])
+    test = getattr(d1, method)
+    with pytest.warns(
+        FutureWarning,
+        match=(
+            f"alternative='{alias}' is a deprecated alias for "
+            rf"alternative='{canonical}' and will be removed after statsmodels "
+            r"0\.17 is released"
+        ),
+    ):
+        res_alias = test(0.5, alternative=alias)
+    res = test(0.5, alternative=canonical)
+    assert_allclose(res_alias, res, rtol=1e-15)
+    # the deprecated forms are case sensitive like in ztest, and a value that
+    # is not a string, also an unhashable one, raises the same ValueError
+    for value in [alias.upper(), [alias]]:
+        with pytest.raises(ValueError, match="alternative not recognized"):
+            test(0.5, alternative=value)
 
 
 # test for ztest and z confidence interval against R BSDA z.test
@@ -1281,6 +1339,37 @@ def test_quantile_probs_out_of_range():
         DescrStatsW(x).quantile(np.array([0.5, 2.0]))
     q = DescrStatsW(x).quantile(np.array([0.25, 0.75]))
     assert np.isfinite(q).all()
+
+
+@pytest.mark.parametrize("container", [list, tuple, np.array])
+def test_ztest_zconfint_ddof_array_like(container):
+    # ddof is array_like with one value per column, a list or tuple raised
+    # TypeError in nobs - ddof
+    rng = np.random.default_rng(4290315)
+    x1 = rng.standard_normal((20, 3))
+    x2 = rng.standard_normal((15, 3)) + 0.3
+    ddof = container([1.0, 0.0, 2.5])
+
+    # one sample: z = mean / sqrt(sum of squares / (nobs * (nobs - ddof)))
+    ss = ((x1 - x1.mean(0)) ** 2).sum(0)
+    zstat = x1.mean(0) / np.sqrt(ss / (20 * (20 - np.array([1.0, 0.0, 2.5]))))
+    assert_allclose(ztest(x1, ddof=ddof)[0], zstat, rtol=1e-13)
+
+    # each column with its own scalar ddof
+    res = {
+        usevar: ztest(x1, x2, value=0.1, ddof=ddof, usevar=usevar)
+        for usevar in ["pooled", "unequal"]
+    }
+    ci = zconfint(x1, x2, ddof=ddof)
+    ci1 = zconfint(x1, ddof=ddof)
+    for j, ddof_j in enumerate([1.0, 0.0, 2.5]):
+        for usevar in ["pooled", "unequal"]:
+            res_j = ztest(x1[:, j], x2[:, j], value=0.1, ddof=ddof_j, usevar=usevar)
+            assert_allclose(np.array(res[usevar])[:, j], res_j, rtol=1e-13)
+        ci_j = zconfint(x1[:, j], x2[:, j], ddof=ddof_j)
+        assert_allclose(np.array(ci)[:, j], ci_j, rtol=1e-13)
+        ci1_j = zconfint(x1[:, j], ddof=ddof_j)
+        assert_allclose(np.array(ci1)[:, j], ci1_j, rtol=1e-13)
 
 
 def test_ztest_zconfint_negative_ddof_raises():

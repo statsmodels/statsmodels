@@ -245,10 +245,16 @@ def convert_effectsize_fsqu(f2=None, eta2=None):
 
     """
     if f2 is not None:
-        eta2 = 1 / (1 + 1 / f2)
+        f2 = np.asarray(f2, dtype=float)[()]
+        # f2 = 0 is eta2 = 1 / inf = 0
+        with np.errstate(divide="ignore"):
+            eta2 = 1 / (1 + 1 / f2)
 
     elif eta2 is not None:
-        f2 = eta2 / (1 - eta2)
+        eta2 = np.asarray(eta2, dtype=float)[()]
+        # eta2 = 1 is f2 = inf
+        with np.errstate(divide="ignore"):
+            f2 = eta2 / (1 - eta2)
 
     res = EffectSizeFsquResult(f2=f2, eta2=eta2)
     return res
@@ -1260,6 +1266,10 @@ def equivalence_oneway_generic(
         raise ValueError(
             f"equiv_margin must be positive, got {equiv_margin}"
         )
+    # a list cannot be multiplied by the number of observations
+    equiv_margin = np.asarray(equiv_margin)
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     nobs_t = nobs.sum()
     nobs_mean = nobs_t / n_groups
 
@@ -1476,6 +1486,8 @@ def power_equivalence_oneway(
         the alternative.
     """
 
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     # one of n_groups or df has to be specified
     if df is None:
         if n_groups is None:

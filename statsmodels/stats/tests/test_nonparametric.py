@@ -460,6 +460,31 @@ def test_rank_compare_2indep1():
     assert_allclose(ci_tr, 1 - np.array(res2_t.ci)[::-1], rtol=0.005)
 
 
+@pytest.mark.parametrize("column", ["count1", "count2", "both"])
+def test_rank_compare_ord_column_counts(column):
+    # counts in a single column, shape (k, 1), raised ValueError in
+    # np.concatenate, they are the same as 1-d counts
+    levels = [-2, -1, 0, 1, 2]
+    new = [24, 37, 21, 19, 6]
+    active = [11, 51, 22, 21, 7]
+    count1 = np.array(new)[:, None] if column in ("count1", "both") else new
+    count2 = np.array(active)[:, None] if column in ("count2", "both") else active
+    res = rank_compare_2ordinal(count1, count2)
+    # the full version with the counts expanded to observations
+    res2 = rank_compare_2indep(np.repeat(levels, new), np.repeat(levels, active))
+    assert_allclose(res.prob1, res2.prob1, rtol=1e-13)
+    assert_allclose(res.var_prob, res2.var_prob, rtol=1e-13)
+    assert_allclose(res.df, res2.df, rtol=1e-13)
+    # integer counts give integer numbers of observations, as for 1-d counts
+    assert (res.nobs_1, res.nobs_2) == (107, 112)
+    assert np.issubdtype(np.asarray(res.nobs_1).dtype, np.integer)
+    assert np.issubdtype(np.asarray(res.nobs_2).dtype, np.integer)
+
+    # a row of counts is not squeezed
+    with pytest.raises(ValueError, match="count1 is required to have ndim 1"):
+        rank_compare_2ordinal(np.array(new)[None, :], active)
+
+
 def test_rank_compare_ord():
     # compare ordinal count version with full version
     # Example from Munzel and Hauschke 2003
@@ -478,6 +503,27 @@ def test_rank_compare_ord():
         s1 = str(res1.summary())
         s2 = str(res2.summary())
         assert s1 == s2
+
+
+@pytest.mark.parametrize("use_t", [np.False_, 0])
+def test_rank_compare_use_t_false_like(use_t):
+    # conf_int checked `use_t is False`: with a false value that is not the
+    # bool False, rank_compare_2indep raised TypeError (df is None) and
+    # rank_compare_2ordinal used the t distribution for the interval while
+    # test_prob_superior used the normal distribution
+    levels = [-2, -1, 0, 1, 2]
+    new = [24, 37, 21, 19, 6]
+    active = [11, 51, 22, 21, 7]
+    res_ord = rank_compare_2ordinal(new, active, use_t=use_t)
+    # normal interval prob1 +- z * sqrt(var_prob)
+    z = stats.norm.ppf(0.975)
+    ci = res_ord.prob1 + np.array([-1, 1]) * z * np.sqrt(res_ord.var_prob)
+    assert_allclose(res_ord.conf_int(), ci, rtol=1e-13)
+
+    res = rank_compare_2indep(np.repeat(levels, new), np.repeat(levels, active),
+                              use_t=use_t)
+    assert_allclose(res.conf_int(), ci, rtol=1e-13)
+    assert str(res.summary()) == str(res_ord.summary())
 
 
 def test_rank_compare_vectorized():

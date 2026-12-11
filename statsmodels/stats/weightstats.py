@@ -36,14 +36,34 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.validation import string_like
 
 # Undocumented short forms accepted for backwards compatibility by
-# _tstat_generic, _tconfint_generic, _zstat_generic, _zstat_generic2 and
-# _zconfint_generic. Deprecated in favor of the documented spellings.
+# _tstat_generic, _tconfint_generic, _zstat_generic, _zstat_generic2,
+# _zconfint_generic and DescrStatsW.ttest_mean and ztest_mean. Deprecated in
+# favor of the documented spellings.
 _ALTERNATIVE_ALIASES = {
     "2-sided": "two-sided",
     "2s": "two-sided",
     "l": "larger",
     "s": "smaller",
 }
+
+
+def _replace_alternative_alias(alternative):
+    """
+    Replace a deprecated short form of alternative by its documented value
+
+    The short forms warn with the same FutureWarning as in the generic test
+    functions. Any other value is returned unchanged for the caller to check.
+    """
+    if isinstance(alternative, str) and alternative in _ALTERNATIVE_ALIASES:
+        alternative = string_like(
+            alternative,
+            "alternative",
+            options=("two-sided", "larger", "smaller"),
+            lower=False,
+            deprecated=_ALTERNATIVE_ALIASES,
+            removed_after="0.17",
+        )
+    return alternative
 
 
 class DescrStatsW:
@@ -507,6 +527,7 @@ class DescrStatsW:
 
         """
         # TODO: check direction with R, smaller=less, larger=greater
+        alternative = _replace_alternative_alias(alternative)
         tstat = (self.mean - value) / self.std_mean
         dof = self.sum_weights - 1
         # TODO: use outsourced
@@ -619,6 +640,7 @@ class DescrStatsW:
         >>> sm.stats.DescrStatsW(x1, np.array(w1)*21./20).ztest_mean(0.5)
         (2.5819888974716116, 0.0098232745075192366)
         """
+        alternative = _replace_alternative_alias(alternative)
         tstat = (self.mean - value) / self.std_mean
         # TODO: use outsourced
         if alternative == "two-sided":
@@ -627,6 +649,8 @@ class DescrStatsW:
             pvalue = stats.norm.sf(tstat)
         elif alternative == "smaller":
             pvalue = stats.norm.cdf(tstat)
+        else:
+            raise ValueError("alternative not recognized")
 
         return tstat, pvalue
 
@@ -1480,7 +1504,12 @@ def ttest_ind(
         of freedom is used
     weights : tuple of array_like, optional
         Case weights for the two samples. For details on weights see
-        ``DescrStatsW``
+        ``DescrStatsW``. None, the same as the default ``(None, None)``,
+        uses unit weights for both samples.
+
+        .. versionchanged:: 0.16.0
+
+           None is accepted.
     value : float, optional
         difference between the means under the Null hypothesis.
 
@@ -1493,6 +1522,8 @@ def ttest_ind(
     df : int or float
         degrees of freedom used in the t-test
     """
+    if weights is None:
+        weights = (None, None)
     cm = CompareMeans(
         DescrStatsW(x1, weights=weights[0], ddof=0),
         DescrStatsW(x2, weights=weights[1], ddof=0),
@@ -1631,6 +1662,10 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
         )
+    if not (hasattr(x1, "shape") or hasattr(x2, "shape")):
+        # lists and tuples cannot be subtracted, one array is enough and
+        # pandas objects keep their index alignment in x1 - x2
+        x1 = np.asarray(x1)
     if transform:
         if transform is np.log:
             # avoid hstack in special case
@@ -1709,6 +1744,8 @@ def ztest(
     )
     if not np.all(np.greater_equal(ddof, 0)):
         raise ValueError(f"ddof must be non-negative, got {ddof}")
+    # a list ddof cannot be subtracted from nobs
+    ddof = np.asarray(ddof)
 
     x1 = np.asarray(x1)
     nobs1 = x1.shape[0]
@@ -1801,6 +1838,8 @@ def zconfint(
     _ = string_like(usevar, "usevar", options=("pooled",), lower=False)
     if not np.all(np.greater_equal(ddof, 0)):
         raise ValueError(f"ddof must be non-negative, got {ddof}")
+    # a list ddof cannot be subtracted from nobs
+    ddof = np.asarray(ddof)
 
     x1 = np.asarray(x1)
     nobs1 = x1.shape[0]

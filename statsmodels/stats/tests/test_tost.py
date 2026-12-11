@@ -410,6 +410,33 @@ class TestTostp2(CheckTostMixin):
         cls.res1.pvalue = res[0]
 
 
+@pytest.mark.parametrize("container", [list, tuple])
+def test_ttost_paired_list(container):
+    # lists and tuples raised TypeError in x1 - x2
+    from scipy import stats
+
+    x, y = clinic[:15, 3], clinic[15:, 3]
+    res = smws.ttost_paired(container(x), container(y), -0.6, 0.6)
+    assert_almost_equal(res[0], tost_clinic_paired.p_value, decimal=13)
+    # the two one-sided paired t-tests
+    tt1 = stats.ttest_1samp(x - y, -0.6, alternative="greater")
+    tt2 = stats.ttest_1samp(x - y, 0.6, alternative="less")
+    assert_almost_equal(res[1], (tt1[0], tt1[1], 14), decimal=12)
+    assert_almost_equal(res[2], (tt2[0], tt2[1], 14), decimal=12)
+    # one list is enough to pair by position
+    res2 = smws.ttost_paired(container(x), y, -0.6, 0.6)
+    assert_almost_equal(res2[0], tost_clinic_paired.p_value, decimal=13)
+
+    # Series are paired by their index
+    import pandas as pd
+
+    index = np.arange(15)
+    x2 = pd.Series(x, index=index)
+    y2 = pd.Series(y[::-1], index=index[::-1])
+    res3 = smws.ttost_paired(x2, y2, -0.6, 0.6)
+    assert_almost_equal(res3[0], tost_clinic_paired.p_value, decimal=13)
+
+
 class TestTosti1(CheckTostMixin):
     @classmethod
     def setup_class(cls):
