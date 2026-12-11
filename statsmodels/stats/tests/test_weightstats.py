@@ -694,6 +694,35 @@ def test_ztest_mean_alternative():
         d1.ztest_mean(0.5, alternative="bogus")
 
 
+@pytest.mark.parametrize(
+    "alias,canonical",
+    [("2-sided", "two-sided"), ("2s", "two-sided"), ("l", "larger"), ("s", "smaller")],
+)
+@pytest.mark.parametrize("method", ["ttest_mean", "ztest_mean"])
+def test_mean_test_alternative_deprecated_alias(method, alias, canonical):
+    # the deprecated short forms raised in ttest_mean (ValueError) and
+    # ztest_mean (UnboundLocalError) although ztest and the other functions
+    # accept them with a FutureWarning
+    d1 = DescrStatsW([0.5, 1.5, 1.0, 2.5, 0.0], weights=[1, 2, 1, 1, 3])
+    test = getattr(d1, method)
+    with pytest.warns(
+        FutureWarning,
+        match=(
+            f"alternative='{alias}' is a deprecated alias for "
+            rf"alternative='{canonical}' and will be removed after statsmodels "
+            r"0\.17 is released"
+        ),
+    ):
+        res_alias = test(0.5, alternative=alias)
+    res = test(0.5, alternative=canonical)
+    assert_allclose(res_alias, res, rtol=1e-15)
+    # the deprecated forms are case sensitive like in ztest, and a value that
+    # is not a string, also an unhashable one, raises the same ValueError
+    for value in [alias.upper(), [alias]]:
+        with pytest.raises(ValueError, match="alternative not recognized"):
+            test(0.5, alternative=value)
+
+
 # test for ztest and z confidence interval against R BSDA z.test
 # Note: I needed to calculate the pooled standard deviation for R
 #       std = np.std(np.concatenate((x-x.mean(),y-y.mean())), ddof=2)

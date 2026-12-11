@@ -36,14 +36,34 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.validation import string_like
 
 # Undocumented short forms accepted for backwards compatibility by
-# _tstat_generic, _tconfint_generic, _zstat_generic, _zstat_generic2 and
-# _zconfint_generic. Deprecated in favor of the documented spellings.
+# _tstat_generic, _tconfint_generic, _zstat_generic, _zstat_generic2,
+# _zconfint_generic and DescrStatsW.ttest_mean and ztest_mean. Deprecated in
+# favor of the documented spellings.
 _ALTERNATIVE_ALIASES = {
     "2-sided": "two-sided",
     "2s": "two-sided",
     "l": "larger",
     "s": "smaller",
 }
+
+
+def _replace_alternative_alias(alternative):
+    """
+    Replace a deprecated short form of alternative by its documented value
+
+    The short forms warn with the same FutureWarning as in the generic test
+    functions. Any other value is returned unchanged for the caller to check.
+    """
+    if isinstance(alternative, str) and alternative in _ALTERNATIVE_ALIASES:
+        alternative = string_like(
+            alternative,
+            "alternative",
+            options=("two-sided", "larger", "smaller"),
+            lower=False,
+            deprecated=_ALTERNATIVE_ALIASES,
+            removed_after="0.17",
+        )
+    return alternative
 
 
 class DescrStatsW:
@@ -507,6 +527,7 @@ class DescrStatsW:
 
         """
         # TODO: check direction with R, smaller=less, larger=greater
+        alternative = _replace_alternative_alias(alternative)
         tstat = (self.mean - value) / self.std_mean
         dof = self.sum_weights - 1
         # TODO: use outsourced
@@ -619,6 +640,7 @@ class DescrStatsW:
         >>> sm.stats.DescrStatsW(x1, np.array(w1)*21./20).ztest_mean(0.5)
         (2.5819888974716116, 0.0098232745075192366)
         """
+        alternative = _replace_alternative_alias(alternative)
         tstat = (self.mean - value) / self.std_mean
         # TODO: use outsourced
         if alternative == "two-sided":
