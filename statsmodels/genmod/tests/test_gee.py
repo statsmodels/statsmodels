@@ -3180,20 +3180,28 @@ def test_plots(close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
-def test_plot_isotropic_dependence_values(close_figures):
+@pytest.mark.parametrize("order", ["group", "wave"])
+def test_plot_isotropic_dependence_values(close_figures, order):
     import matplotlib.pyplot as plt
 
     # Groups of three at times 0, 1, 2: the bins of the time differences
     # 0, 1 and 2 hold the mean products of residuals at lags 0, 1 and 2,
-    # divided by the mean at lag 0.
+    # divided by the mean at lag 0.  The rows are sorted by group, or by
+    # wave (time) and then by group; the default time is the position of a
+    # row in its group either way.
     rng = np.random.default_rng(3)
     n_groups = 30
     groups = np.repeat(np.arange(n_groups), 3)
     exog = tools.add_constant(rng.standard_normal(3 * n_groups))
     endog = exog @ [1.0, 0.5] + np.repeat(rng.standard_normal(n_groups), 3)
     endog += rng.standard_normal(3 * n_groups)
-    res = gee.GEE(endog, exog, groups).fit()
-    resid = np.asarray(res.resid).reshape(n_groups, 3)
+    rows = np.arange(3 * n_groups)
+    if order == "wave":
+        rows = rows.reshape(n_groups, 3).T.ravel()
+    res = gee.GEE(endog[rows], exog[rows], groups[rows]).fit()
+    resid = np.empty(3 * n_groups)
+    resid[rows] = res.resid
+    resid = resid.reshape(n_groups, 3)
     lag0 = np.mean(resid**2)
     lag1 = np.mean(np.r_[resid[:, 0] * resid[:, 1], resid[:, 1] * resid[:, 2]])
     lag2 = np.mean(resid[:, 0] * resid[:, 2])

@@ -455,6 +455,39 @@ def test_stationary_nogrid_moment_estimator():
     assert_allclose(smry["Cov"], expected, rtol=1e-6, atol=1e-14)
 
 
+@pytest.mark.parametrize("order", ["wave", "shuffled"])
+def test_stationary_default_time_rows_not_sorted(order):
+    # Without time, the time of an observation is its position among the
+    # rows of its cluster, also when the rows are not sorted by cluster:
+    # long data sorted by wave, then by subject, or clusters in another
+    # order.  The fit is that of the rows sorted by cluster.
+    sizes = [4, 3, 5] * 6
+    endog, exog, groups = _cluster_data(31, sizes)
+    position = np.concatenate([np.arange(s) for s in sizes])
+    if order == "wave":
+        rows = np.lexsort((groups, position))
+    else:
+        rng = np.random.default_rng(0)
+        rows = np.concatenate(
+            [np.flatnonzero(groups == g) for g in rng.permutation(len(sizes))]
+        )
+
+    def fit(r):
+        cs = cov_struct.Stationary(max_lag=2, grid=False)
+        model = gee.GEE(endog[r], exog[r], groups[r], cov_struct=cs)
+        return model, model.fit(ctol=CTOL)
+
+    _, ref = fit(np.arange(len(endog)))
+    model, result = fit(rows)
+    assert_allclose(model.time[:, 0], position[rows])
+    assert_allclose(result.params, ref.params, rtol=1e-8)
+    # The lag-0 entry is zero (no pair of observations shares a time); atol
+    # is for that entry.
+    assert_allclose(
+        result.cov_struct.dep_params, ref.cov_struct.dep_params, rtol=1e-8, atol=1e-14
+    )
+
+
 def test_autoregressive_grid_moment_estimator():
     # Clusters with a single observation do not contribute to the lag-one
     # autocorrelation of the grid estimator.
