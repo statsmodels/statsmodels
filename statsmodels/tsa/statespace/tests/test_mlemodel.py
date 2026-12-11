@@ -4485,3 +4485,31 @@ def test_cov_params_every_param_fixed(cov_type, attribute):
     assert "(fixed)" in summary
     # The same matrix as an attribute of results with another type
     assert np.isnan(getattr(desired, attribute)).all()
+
+
+@pytest.mark.parametrize("comparison_type", ["updated", "previous"])
+def test_news_time_varying_dataset_beyond_end_message(comparison_type):
+    # With a time-varying model, a dataset with its exog as the comparison,
+    # and an impact date beyond the end of the updated data, the error named
+    # a previous dataset also when the dataset was the updated one
+    rng = np.random.default_rng(4321)
+    exog = rng.standard_normal(23)
+    endog = 0.7 * exog[:21] + rng.standard_normal(21)
+
+    def smooth(nobs):
+        mod = sarimax.SARIMAX(
+            endog[:nobs],
+            exog=exog[:nobs],
+            order=(0, 0, 0),
+            time_varying_regression=True,
+            mle_regression=False,
+        )
+        return mod.smooth([0.5, 1.0])
+
+    if comparison_type == "updated":
+        res, nobs = smooth(20), 21
+    else:
+        res, nobs = smooth(21), 20
+    match = f"providing an {comparison_type} dataset as the `comparison`"
+    with pytest.raises(ValueError, match=match):
+        res.news(endog[:nobs], exog=exog[:nobs], impact_date=22)
