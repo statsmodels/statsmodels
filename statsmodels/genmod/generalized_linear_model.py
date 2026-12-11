@@ -2037,8 +2037,8 @@ class GLM(base.LikelihoodModel):
         domain of the family: infinite for the default inverse power link of
         ``Gamma``, 1 for the log link of ``Binomial`` or 0 for the identity
         link of ``Poisson``. The fit then starts at the least squares fit to
-        ``exog`` of the link of ``family.starting_mu(endog)``, which is where
-        ``fit`` starts.
+        ``exog`` of the link of ``family.starting_mu(endog)``, the mean at
+        which ``fit`` starts, less the offset and the log of the exposure.
 
         .. versionchanged:: 0.16.0
 
@@ -2180,7 +2180,7 @@ class GLM(base.LikelihoodModel):
         # Zero, unless the mean there is outside of the domain of the family,
         # as for the inverse power link of Gamma (infinite) or the log link of
         # Binomial (1), where the optimizers fail. Then the least squares fit
-        # of the link of the starting mean, which is where IRLS starts.
+        # of the link of the mean at which IRLS starts, less the offset.
         start_params = np.zeros(self.exog.shape[1])
         with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
             mu = self.predict(start_params)
