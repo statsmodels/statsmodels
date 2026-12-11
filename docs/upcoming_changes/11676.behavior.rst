@@ -1,4 +1,5 @@
 - The "CT nb1" result of ``test_poisson_dispersion``
   and of ``PoissonDiagnostic.test_dispersion`` is the t-test of the auxiliary
   regression on a constant, for the alternative ``mu (1 + a)``. It regressed
-  on ``mu`` and repeated the "CT nb2" result. :pr:`11676`
+  on ``mu`` and repeated the "CT nb2" result, so the statistic and the
+  p-value of "CT nb1" change. :pr:`11676`
