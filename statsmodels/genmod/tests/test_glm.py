@@ -3310,6 +3310,36 @@ def test_ridge_optimizer_failure_warns():
     assert_allclose(res.params, params, rtol=1e-5)
 
 
+def test_ridge_optimizer_failure_warns_trust_constr():
+    # The warning of a failed ridge fit used the jac of the result of
+    # scipy.optimize.minimize, which is a list for trust-constr (and None for
+    # newton-cg if it stops in its first iteration), and raised TypeError.
+    # With the regressors of cpunish in their units (income in dollars),
+    # trust-constr stops at its iteration limit far from the minimum.
+    data = cpunish.load()
+    exog = add_constant(np.asarray(data.exog, dtype=float))
+    endog = np.asarray(data.endog, dtype=float)
+    model = GLM(endog, exog, family=sm.families.Poisson())
+    alpha = 0.01
+    # the trial steps of the optimizer overflow the Poisson mean
+    with np.errstate(all="ignore"):
+        with pytest.warns(ConvergenceWarning, match="ridge optimization may") as rec:
+            res = model.fit_regularized(
+                alpha=alpha, L1_wt=0, opt_method="trust-constr"
+            )
+    msg = [str(w.message) for w in rec if "ridge optimization" in str(w.message)]
+    ngrad = float(re.search(r"\|grad\|=([0-9.]+)", msg[0]).group(1))
+
+    def objective(params):
+        llf = model.loglike(params, scale=1)
+        return -llf / len(endog) + alpha * np.sum(params**2) / 2
+
+    # the numerical gradient of the objective at the estimates
+    grad = approx_fprime(res.params, objective, centered=True)
+    assert ngrad > 1
+    assert_allclose(ngrad, np.linalg.norm(grad), rtol=1e-4)
+
+
 class TestRegularized:
 
     def test_regularized(self):

@@ -2182,7 +2182,8 @@ class GLM(base.LikelihoodModel):
         params = mr.x
 
         if not mr.success:
-            ngrad = np.sqrt(np.sum(mr.jac**2))
+            # mr.jac is None or a list for some methods of minimize
+            ngrad = np.sqrt(np.sum(grad(params) ** 2))
             msg = f"GLM ridge optimization may have failed, |grad|={ngrad:f}"
             warnings.warn(msg, ConvergenceWarning, stacklevel=2)
 
