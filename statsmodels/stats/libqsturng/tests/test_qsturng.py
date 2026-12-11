@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 from numpy.testing import (
+    assert_allclose,
     assert_almost_equal,
     assert_array_almost_equal,
     assert_equal,
@@ -41,6 +42,25 @@ class TestQsturng:
             qsturng([0.8932, 0.9345, 0.9827], [4, 4, 4], [6, 6, 6]),
             5,
         )
+
+    @pytest.mark.parametrize(
+        "p, v, expected",
+        [(0.95, 2, 8.33078255119), (0.95, 3, 5.90966324856), (0.99, 4, 8.11979180634)],
+    )
+    def test_three_groups_small_v(self, p, v, expected):
+        # R 4.6.2: qtukey(c(0.95, 0.95, 0.99), 3, c(2, 3, 4))
+        # r = 3 and v <= 4.364 use the small v correction of eq. 2.8 in
+        # Gleason (1999). The approximation is within 2e-3 of R here, which
+        # is larger than the effect of the correction (about 5e-4).
+        assert_allclose(qsturng(p, 3, v), expected, rtol=2e-3)
+
+    def test_zero_dim_array(self):
+        # 0-d arrays are scalars
+        expected = qsturng(0.95, 3, 10.0)
+        assert_allclose(expected, 3.87677674919, rtol=1e-3)  # R qtukey(0.95, 3, 10)
+        assert_allclose(qsturng(0.95, 3, np.array(10.0)), expected, rtol=1e-14)
+        zero_dim = qsturng(np.array(0.95), np.array(3), np.array(10.0))
+        assert_allclose(zero_dim, expected, rtol=1e-14)
 
     def test_invalid_parameters(self):
         # p < .1
@@ -173,6 +193,18 @@ class TestPsturng:
 
         with pytest.raises(ValueError, match=r"q passed 1 is less than 8.96"):
             psturng(1, 4, 1.5)
+
+    def test_bounds(self):
+        # The returned p is bound between .001 and .9 for v >= 2 and has
+        # .001 as the lower bound for 1 <= v < 2. R 4.6.2:
+        # ptukey(c(0.01, 100), 3, 10, lower.tail=FALSE) is
+        # 0.999972434015 and 3.28626015289e-14, outside of the bounds.
+        assert_allclose(psturng(0.01, 3, 10), 0.9, rtol=1e-12)
+        assert_allclose(psturng(100.0, 3, 10), 0.001, rtol=1e-12)
+        # above the quantile for p = .999 and v = 1, qsturng(0.999, 3, 1)
+        assert qsturng(0.999, 3, 1) < 5000
+        assert_allclose(psturng(5000.0, 3, 1.5), 0.001, rtol=1e-12)
+        assert_allclose(psturng([0.01, 100.0], 3, 10), [0.9, 0.001], rtol=1e-12)
 
     def test_invalid_parameters(self):
         # q < 0
