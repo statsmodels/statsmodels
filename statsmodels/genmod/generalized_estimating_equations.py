@@ -634,11 +634,12 @@ def _check_args(endog, exog, groups, time, offset, exposure):
     if groups.size != endog.size:
         raise ValueError("'groups' and 'endog' should have the same size")
 
-    if time is not None and (time.size != endog.size):
-        raise ValueError("'time' and 'endog' should have the same size")
+    # time can have several columns, with one row per observation
+    if time is not None and (time.shape[0] != endog.size):
+        raise ValueError("'time' and 'endog' should have the same number of rows")
 
     if offset is not None and (offset.size != endog.size):
-        raise ValueError("'offset and 'endog' should have the same size")
+        raise ValueError("'offset' and 'endog' should have the same size")
 
     if exposure is not None and (exposure.size != endog.size):
         raise ValueError("'exposure' and 'endog' should have the same size")
@@ -660,6 +661,12 @@ class GEE(GLM):
        ``from_formula`` drops the rows with a missing value in a variable
        of the formula from ``weights`` and ``dep_data``, as from the other
        variables. Data with missing values raised a ``ValueError``.
+
+    .. versionchanged:: 0.16.0
+
+       ``time`` can have several columns, as documented, and an ``offset``
+       or ``exposure`` with one column, such as ``df[["off"]]``, is used as
+       a 1d array. Both raised a ``ValueError``.
 """,
         }
     )
@@ -704,6 +711,13 @@ class GEE(GLM):
         # keep the dtype of time, Unstructured needs integer times
         time = array_like(time, "time", dtype=None, maxdim=2, optional=True)
         weights = array_like(weights, "weights", ndim=1, optional=True)
+        # An offset or exposure with one column, such as df[["off"]], is used
+        # as a 1d array, as weights are. Other shapes keep their names and
+        # are checked by GLM and _check_args.
+        if np.shape(offset)[1:] == (1,):
+            offset = array_like(offset, "offset", ndim=1)
+        if np.shape(exposure)[1:] == (1,):
+            exposure = array_like(exposure, "exposure", ndim=1)
 
         if "missing_idx" in kwargs and kwargs["missing_idx"] is not None:
             # If here, we are entering from super.from_formula; missing
