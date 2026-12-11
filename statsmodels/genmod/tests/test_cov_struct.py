@@ -700,6 +700,34 @@ def test_autoregressive_nogrid_time_unit(unit):
     assert result.cov_struct.cov_adjust == []
 
 
+def test_autoregressive_nogrid_rows_not_sorted():
+    # The estimator regresses each observation on those before it in time,
+    # so that the rows of each cluster in another order give the fit of the
+    # rows sorted by (irregular) time.  The estimator used the order of the
+    # rows.
+    sizes = [4, 3, 5, 4, 2, 6] * 6
+    endog, exog, groups = _cluster_data(1357, sizes)
+    rng = np.random.default_rng(97531)
+    time = [np.sort(rng.choice(24, size=k, replace=False)) for k in sizes]
+    time = np.concatenate(time).astype(np.float64)
+    rows = np.concatenate(
+        [rng.permutation(np.flatnonzero(groups == g)) for g in range(len(sizes))]
+    )
+
+    def fit(r):
+        cs = cov_struct.Autoregressive(grid=False)
+        model = gee.GEE(endog[r], exog[r], groups[r], time=time[r], cov_struct=cs)
+        return model.fit()
+
+    ref = fit(np.arange(len(endog)))
+    result = fit(rows)
+    rho = ref.cov_struct.dep_params
+    assert 0.1 < rho < 0.9
+    assert_allclose(result.cov_struct.dep_params, rho, rtol=1e-8)
+    assert_allclose(result.params, ref.params, rtol=1e-8)
+    assert_allclose(result.bse, ref.bse, rtol=1e-8)
+
+
 @pytest.mark.parametrize("sizes", ["same", "other"])
 def test_autoregressive_nogrid_reused(sizes):
     # One instance passed to a second model, for example in analyses of
