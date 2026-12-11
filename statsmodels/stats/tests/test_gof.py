@@ -619,6 +619,37 @@ def test_chisquare_effectsize_negative_probs_raises():
     assert es >= 0
 
 
+@pytest.mark.parametrize("container", [list, tuple])
+def test_chisquare_power_sequences(container):
+    # effect_size, nobs and n_bins as lists or tuples raised a TypeError in
+    # the arithmetic; the reference values are those of test_chisquare_power
+    # from pwr.chisq.test of the R package pwr
+    from .results.results_power import pwr_chisquare
+
+    cases = list(pwr_chisquare.values())
+    power = chisquare_power(
+        container(case.w for case in cases),
+        container(case.N for case in cases),
+        container(case.df + 1 for case in cases),
+        alpha=container(case.sig_level for case in cases),
+    )
+    # atol: as in test_chisquare_power, the R values are matched to 6 decimals
+    assert_allclose(power, [case.power for case in cases], rtol=0, atol=1e-6)
+    # a scalar result stays a scalar
+    assert np.ndim(chisquare_power(cases[0].w, cases[0].N, cases[0].df + 1)) == 0
+    # one sequence among scalars, against the scalar results
+    args = (0.3, 50, 5)
+    for pos, values in enumerate([(0.2, 0.3), (50, 80), (4, 5)]):
+        seq_args = list(args)
+        seq_args[pos] = container(values)
+        expected = []
+        for value in values:
+            scalar_args = list(args)
+            scalar_args[pos] = value
+            expected.append(chisquare_power(*scalar_args))
+        assert_allclose(chisquare_power(*seq_args), expected, rtol=1e-13)
+
+
 def test_chisquare_power_invalid_inputs_raises():
     # impossible inputs previously returned nan power silently
     with pytest.raises(ValueError, match="nobs must be positive"):

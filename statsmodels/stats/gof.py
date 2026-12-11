@@ -23,7 +23,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy import special, stats
 
-from statsmodels.tools.validation import int_like, string_like
+from statsmodels.tools.validation import array_like, int_like, string_like
 
 
 # copied from regression/stats.utils
@@ -637,12 +637,17 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
 
     Returns
     -------
-    power : float
+    power : float or ndarray
         power of the test at given significance level at effect size
 
     Notes
     -----
     This function also works vectorized if all arguments broadcast.
+
+    .. versionchanged:: 0.16.0
+
+       effect_size, nobs and n_bins can be lists or tuples. They used to
+       raise a TypeError.
 
     This can also be used to calculate the power for power divergence test.
     However, for the range of more extreme values of the power divergence
@@ -659,6 +664,9 @@ def chisquare_power(effect_size, nobs, n_bins, alpha=0.05, ddof=0):
     statsmodels.stats.GofChisquarePower
 
     """
+    effect_size = array_like(effect_size, "effect_size", mindim=0)
+    nobs = array_like(nobs, "nobs", mindim=0)
+    n_bins = array_like(n_bins, "n_bins", mindim=0)
     if not np.all(np.greater(nobs, 0)):
         raise ValueError("nobs must be positive")
     if not np.all(np.greater_equal(n_bins, 1)):
