@@ -231,6 +231,11 @@ _gee_init_doc = """
     offset : array_like, optional
         An offset to be included in the fit.  If provided, must be
         an array whose length is the number of rows in exog.
+
+        .. versionchanged:: 0.16.0
+           ``OrdinalGEE`` and ``NominalGEE`` use an offset with one
+           column, such as ``df[["off"]]``, as a 1d array. It raised a
+           ``ValueError``.
     dep_data : array_like, optional
         Additional data passed to the dependence structure.
     constraint : tuple of ndarray, optional
@@ -3079,6 +3084,10 @@ class OrdinalGEE(GEE):
         update_dep = bool_like(update_dep, "update_dep")
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
+        # An offset with one column, such as df[["off"]], is used as a 1d
+        # array, as weights are
+        if np.shape(offset)[1:] == (1,):
+            offset = array_like(offset, "offset", ndim=1)
         groups, time, offset, dep_data, weights = _drop_formula_missing(
             kwargs.pop("missing_idx", None), groups, time, offset, dep_data, weights
         )
@@ -3583,6 +3592,10 @@ class NominalGEE(GEE):
         update_dep = bool_like(update_dep, "update_dep")
         weights = array_like(weights, "weights", ndim=1, optional=True)
         dep_data = array_like(dep_data, "dep_data", dtype=None, maxdim=2, optional=True)
+        # An offset with one column, such as df[["off"]], is used as a 1d
+        # array, as weights are
+        if np.shape(offset)[1:] == (1,):
+            offset = array_like(offset, "offset", ndim=1)
         groups, time, offset, dep_data, weights = _drop_formula_missing(
             kwargs.pop("missing_idx", None), groups, time, offset, dep_data, weights
         )

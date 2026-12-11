@@ -2280,6 +2280,36 @@ class TestGEE:
         assert_allclose(res1.params, res0.params - shift, rtol=1e-7)
         assert_allclose(res1.bse, res0.bse, rtol=1e-7)
 
+    @pytest.mark.parametrize("kind", ["ndarray", "DataFrame", "formula"])
+    @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
+    def test_multicategory_offset_one_column(self, model_class, kind):
+        # An offset with one column, such as df[["off"]], gives the fit with
+        # the 1d offset. It raised "setting an array element with a sequence".
+        endog, exog, groups, offset = self._categorical_data(3)
+        data = pd.DataFrame(
+            {"y": endog, "x1": exog[:, 0], "x2": exog[:, 1], "g": groups, "off": offset}
+        )
+        if kind == "formula":
+            # a missing value, dropped from the offset as from the other data
+            data.loc[5, "x1"] = np.nan
+            formula = "y ~ x1 + x2"
+            if model_class is gee.OrdinalGEE:
+                formula = "y ~ 0 + x1 + x2"
+            mod1 =model_class.from_formula(formula, "g", data, offset="off")
+            mod2 = model_class.from_formula(formula, "g", data, offset=data[["off"]])
+        else:
+            if model_class is gee.NominalGEE:
+                exog = tools.add_constant(exog)
+            mod1 = model_class(endog, exog, groups, offset=offset)
+            offset2 = offset[:, None] if kind == "ndarray" else data[["off"]]
+            mod2 = model_class(endog, exog, groups, offset=offset2)
+        assert mod2.offset_orig.ndim == 1
+        assert_allclose(mod2.offset_orig, mod1.offset_orig, rtol=1e-15)
+        assert_allclose(mod2.offset, mod1.offset, rtol=1e-15)
+        res1, res2 = mod1.fit(), mod2.fit()
+        assert_allclose(res2.params, res1.params, rtol=1e-12)
+        assert_allclose(res2.bse, res1.bse, rtol=1e-12)
+
     def test_nominal_family_argument(self):
         # passing the default multinomial family explicitly gives the same fit
         endog, exog, groups, _ = self._categorical_data(3)
