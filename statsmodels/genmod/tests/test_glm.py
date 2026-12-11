@@ -3293,8 +3293,14 @@ def test_ridge_optimizer_failure_warns():
     model = GLM(endog, exog, family=sm.families.Poisson())
     alpha = 1e-3
     with np.errstate(all="ignore"):
-        with pytest.warns(ConvergenceWarning, match="ridge optimization may have"):
-            model.fit_regularized(alpha=alpha, L1_wt=0)
+        with pytest.warns(ConvergenceWarning, match="ridge optimization may have") as rec:
+            res = model.fit_regularized(alpha=alpha, L1_wt=0)
+        # the warning reports the gradient at the returned params, wherever
+        # BFGS stops (nan if the mean overflows there)
+        grad = -model.score(res.params, scale=1) / n + alpha * res.params
+    ngrad = float(re.search(r"\|grad\|=(\S+)", str(rec[0].message)).group(1))
+    # atol: the message has 6 decimals
+    assert_allclose(ngrad, np.linalg.norm(grad), rtol=1e-9, atol=5e-7)
 
     # Newton's method for the minimum of -llf / n + alpha * |params|**2 / 2
     start = model.fit().params
@@ -3310,35 +3316,55 @@ def test_ridge_optimizer_failure_warns():
     assert_allclose(res.params, params, rtol=1e-5)
 
 
-def test_ridge_optimizer_failure_warns_trust_constr():
+@pytest.mark.parametrize("opt_method", ["newton-cg", "trust-constr"])
+def test_ridge_optimizer_failure_warns_jac(opt_method):
     # The warning of a failed ridge fit used the jac of the result of
-    # scipy.optimize.minimize, which is a list for trust-constr (and None for
-    # newton-cg if it stops in its first iteration), and raised TypeError.
-    # With the regressors of star98 in their units, trust-constr stops at its
-    # iteration limit far from the minimum.
-    from statsmodels.datasets.star98 import load
+    # scipy.optimize.minimize, which is None for newton-cg if it stops in its
+    # first iteration and a list for trust-constr, and raised TypeError.
+    # Both fits fail at the default start (zeros), on every platform:
+    # - newton-cg: the canonical link of the Gamma family gives an infinite
+    #   mean at zero, so that the gradient is nan and the conjugate gradient
+    #   loop of the first iteration does not stop (comparisons with nan are
+    #   false) until newton-cg gives up.
+    # - trust-constr: with a regressor in the thousands, the first trial step
+    #   (of length 1, the initial trust radius) gives a linear predictor of
+    #   several hundred, which overflows the Poisson mean. The objective is
+    #   nan there, so the step is rejected and the trust radius is unchanged,
+    #   and the same step is tried until the iteration limit.
+    if opt_method == "newton-cg":
+        from statsmodels.datasets import scotland
 
-    data = load()
-    endog = np.asarray(data.endog, dtype=float)
-    exog = add_constant(np.asarray(data.exog, dtype=float))
-    model = GLM(endog, exog, family=sm.families.Binomial())
-    alpha = 0.01
-    # the trial steps of the optimizer overflow in the logit link
+        data = scotland.load()
+        endog = np.asarray(data.endog, dtype=float)
+        exog = add_constant(np.asarray(data.exog, dtype=float))
+        with pytest.warns(DomainWarning, match="InversePower link function"):
+            model = GLM(endog, exog, family=sm.families.Gamma())
+        alpha = 0.01
+    else:
+        rng = np.random.default_rng(2163)
+        exog = add_constant(rng.uniform(0, 1000, 100))
+        endog = rng.poisson(np.exp(0.5 + exog[:, 1] / 1000))
+        model = GLM(endog, exog, family=sm.families.Poisson())
+        alpha = 1e-3
     with np.errstate(all="ignore"):
         with pytest.warns(ConvergenceWarning, match="ridge optimization may") as rec:
-            res = model.fit_regularized(
-                alpha=alpha, L1_wt=0, opt_method="trust-constr"
-            )
-    msg = [str(w.message) for w in rec if "ridge optimization" in str(w.message)]
-    ngrad = float(re.search(r"\|grad\|=([0-9.]+)", msg[0]).group(1))
+            res = model.fit_regularized(alpha=alpha, L1_wt=0, opt_method=opt_method)
+    assert len(rec) == 1
+    ngrad = float(re.search(r"\|grad\|=(\S+)", str(rec[0].message)).group(1))
 
-    # the gradient of -llf / n + alpha * |params|**2 / 2 for the logit link
-    mu = special.expit(exog @ res.params)
-    grad = -exog.T @ (endog[:, 0] - endog.sum(1) * mu) / len(endog)
-    grad += alpha * res.params
-    assert ngrad > 1
-    # the message has 6 decimals
-    assert_allclose(ngrad, np.linalg.norm(grad), rtol=1e-6)
+    if opt_method == "newton-cg":
+        # the mean, and so the gradient, is not finite at the estimates
+        with np.errstate(divide="ignore"):
+            mu = 1 / (exog @ res.params)
+        assert not np.any(np.isfinite(mu))
+        assert np.isnan(ngrad)
+    else:
+        # the gradient of -llf / n + alpha * |params|**2 / 2 for the log link
+        mu = np.exp(exog @ res.params)
+        grad = -exog.T @ (endog - mu) / len(endog) + alpha * res.params
+        # the message has 6 decimals, which for a norm of about 1e3 is a
+        # relative rounding error of at most 5e-10
+        assert_allclose(ngrad, np.linalg.norm(grad), rtol=1e-9)
 
 
 class TestRegularized:
