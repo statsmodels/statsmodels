@@ -3077,7 +3077,9 @@ class GLMResults(base.LikelihoodModelResults):
         else:
             scale = self.scale
 
-        mu = self.predict(exog, exposure=exposure, offset=offset, which="mean")
+        mu = self.predict(
+            exog, transform=False, exposure=exposure, offset=offset, which="mean"
+        )
 
         kwds = {}
         if np.any(n_trials != 1) and isinstance(self.model.family, families.Binomial):
