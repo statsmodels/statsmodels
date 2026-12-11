@@ -364,7 +364,12 @@ def test_qif_results(family, cov_struct):
     assert_allclose(result.qif, qif, rtol=1e-8)
     nparams = exog.shape[1]
     assert_allclose(result.aic, qif + 2 * nparams, rtol=1e-8)
-    assert_allclose(result.bic, qif + np.log(len(endog)) * nparams, rtol=1e-8)
+    # The BIC penalty is the log of the number of subjects (clusters), the
+    # sample size of the QIF statistic: Song, Jiang, Park and Qu (2009),
+    # Statistics in Medicine 28, Sections 2.1 and 2.4.
+    ngroups = len(np.unique(groups))
+    assert ngroups < len(endog)
+    assert_allclose(result.bic, qif + np.log(ngroups) * nparams, rtol=1e-8)
 
     # The covariance of the estimate is (G' C^-1 G)^-1, with G the Jacobian
     # of the mean estimating function, here by central differences, and C
