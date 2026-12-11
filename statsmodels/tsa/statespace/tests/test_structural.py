@@ -935,8 +935,32 @@ def test_invalid_freq_seasonal(kwargs, match):
         ("QS", (6, 48), 2 * np.pi / 12),
         ("MS", (18, 144), 2 * np.pi / 36),
         ("D", (2, np.inf), np.pi / 2),
+        # business-anchored frequencies as their calendar counterparts (they
+        # got the bounds of daily data)
+        ("BYE", (1.5, 12), 2 * np.pi / 3),
+        ("BYS", (1.5, 12), 2 * np.pi / 3),
+        ("BQE", (6, 48), 2 * np.pi / 12),
+        ("BQS", (6, 48), 2 * np.pi / 12),
+        ("BME", (18, 144), 2 * np.pi / 36),
+        ("BMS", (18, 144), 2 * np.pi / 36),
+        ("CBMS", (18, 144), 2 * np.pi / 36),
+        # business days are not a calendar frequency
+        ("B", (2, np.inf), np.pi / 2),
     ],
-    ids=["annual", "quarterly", "monthly", "daily"],
+    ids=[
+        "annual",
+        "quarterly",
+        "monthly",
+        "daily",
+        "business-year-end",
+        "business-year-start",
+        "business-quarter-end",
+        "business-quarter-start",
+        "business-month-end",
+        "business-month-start",
+        "custom-business-month-start",
+        "business-day",
+    ],
 )
 def test_cycle_frequency_bounds(freq, bounds, start):
     # The default periods of the cycle are 1.5 to 12 years for annual,
