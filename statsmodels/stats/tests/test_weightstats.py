@@ -369,6 +369,9 @@ class CheckWeightstats1dMixin:
         assert_almost_equal(x1r.var(0, ddof=1), var1, 14)
         std1 = d1w.std_ddof(ddof=1)
         assert_almost_equal(x1r.std(0, ddof=1), std1, 14)
+        # weighted sum of squares of the deviations from the weighted mean
+        ss = ((x1r - x1r.mean(0)) ** 2).sum(0)
+        assert_allclose(d1w.sumsquares, ss, rtol=1e-13)
 
         assert_almost_equal(np.cov(x1r.T, bias=1 - d1w.ddof), d1w.cov, 14)
 
@@ -997,6 +1000,8 @@ def test_alternative_invalid():
     x1 = [1, 2, 3, 4, 5, 6, 2, 4, 6, 8]
     with pytest.raises(ValueError, match="alternative must be one of"):
         ztest(x1, value=3, alternative="bogus")
+    with pytest.raises(ValueError, match="alternative not recognized"):
+        DescrStatsW(x1).ttest_mean(3, alternative="bogus")
 
 
 def test_ttost_mean_matches_two_one_sided_ttests():
