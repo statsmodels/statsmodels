@@ -258,11 +258,12 @@ class TestGEE:
         # p_j (1 - p_j) b of P(y > c_j) = expit(a_j + x'b) over the
         # observations and the thresholds c_j. For more than two categories
         # they have rows for the threshold indicators, which is deprecated.
+        # The second regressor is a count, treated as continuous by default.
         rng = np.random.default_rng(3297)
         n = 120
-        exog = rng.standard_normal((n, 2))
+        exog = np.column_stack((rng.standard_normal(n), rng.integers(0, 5, size=n)))
         latent = exog @ [1.0, -0.5] + rng.logistic(size=n)
-        endog = np.digitize(latent, [-0.5, 0.8])
+        endog = np.digitize(latent, [-1.5, -0.2])
         groups = np.repeat(np.arange(n // 3), 3)
         result = gee.OrdinalGEE(endog, exog, groups).fit()
         msg = "more than two response categories is deprecated"
@@ -273,6 +274,12 @@ class TestGEE:
         prob = 1 / (1 + np.exp(-(params[:2] + (exog @ params[2:])[:, None])))
         expected = (prob * (1 - prob)).mean() * params
         assert_allclose(marg.margeff, expected, rtol=1e-10)
+
+        # the docstring of GEEResults.get_margeff, with the deprecation
+        doc = gee.OrdinalGEEResults.get_margeff.__doc__
+        summary = "Get marginal effects of the fitted model\n\n"
+        assert doc.startswith(summary + ".. deprecated:: 0.16.0\n")
+        assert "\nParameters\n----------\nat : " in doc
 
     @pytest.mark.parametrize(
         "kwargs",
