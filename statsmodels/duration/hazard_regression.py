@@ -15,6 +15,7 @@ hazards model.
 http://www.mwsug.org/proceedings/2006/stats/MWSUG-2006-SD08.pdf
 """
 
+from statsmodels.compat.numpy import np_matrix_rank
 from statsmodels.compat.pandas import deprecate_kwarg
 
 import numpy as np
@@ -657,8 +658,8 @@ class PHReg(model.LikelihoodModel):
         # TODO: not used?
         self.missing = missing
 
-        self.df_resid = float(self.exog.shape[0] - np.linalg.matrix_rank(self.exog))
-        self.df_model = float(np.linalg.matrix_rank(self.exog))
+        self.df_resid = float(self.exog.shape[0] - np_matrix_rank(self.exog))
+        self.df_model = float(np_matrix_rank(self.exog))
 
         ties = string_like(ties, "ties", options=("efron", "breslow", "exact"))
         if ties == "exact" and self.weights is not None and np.any(self.weights != 1):

@@ -146,6 +146,7 @@ Therefore, optimization methods requiring the Hessian matrix such as
 the Newton-Raphson algorithm cannot be used for model fitting.
 
 """
+from statsmodels.compat.numpy import np_matrix_rank
 from statsmodels.compat.pandas import deprecate_kwarg
 from statsmodels.compat.scipy import diags_array
 
@@ -3408,8 +3409,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         super().__init__(model, params, normalized_cov_params=cov_params)
         self.nobs = self.model.nobs
         exog = self.model.exog
-        # older NumPy cannot compute the rank of a matrix without columns
-        rank = np.linalg.matrix_rank(exog) if exog.shape[1] > 0 else 0
+        rank = np_matrix_rank(exog)
         self.df_resid = self.nobs - rank
         # The fixed effects that are counted in aic and bic, all if None
         self._fe_nonzero = None

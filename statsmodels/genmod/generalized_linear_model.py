@@ -18,6 +18,7 @@ McCullagh, P. and Nelder, J.A.  1989.  "Generalized Linear Models." 2nd ed.
     Chapman & Hall, Boca Rotan.
 """
 
+from statsmodels.compat.numpy import np_matrix_rank
 import inspect
 import warnings
 
@@ -461,7 +462,7 @@ class GLM(base.LikelihoodModel):
         """
         Initialize a generalized linear model.
         """
-        self.df_model = np.linalg.matrix_rank(self.exog) - 1
+        self.df_model = np_matrix_rank(self.exog) - 1
 
         if (self.freq_weights is not None) and (
             self.freq_weights.shape[0] == self.endog.shape[0]

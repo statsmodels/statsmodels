@@ -30,6 +30,7 @@ R. Davidson and J.G. MacKinnon.  "Econometric Theory and Methods," Oxford,
 
 W. Green.  "Econometric Analysis," 5th ed., Pearson, 2003.
 """
+from statsmodels.compat.numpy import np_matrix_rank
 from __future__ import annotations
 
 from statsmodels.compat.numpy import inplace_reshape
@@ -451,7 +452,7 @@ class RegressionModel(base.LikelihoodModel):
         """
         if self._df_model is None:
             if self.rank is None:
-                self.rank = np.linalg.matrix_rank(self.exog)
+                self.rank = np_matrix_rank(self.exog)
             self._df_model = float(self.rank - self.k_constant)
         return self._df_model
 
@@ -469,7 +470,7 @@ class RegressionModel(base.LikelihoodModel):
         """
         if self._df_resid is None:
             if self.rank is None:
-                self.rank = np.linalg.matrix_rank(self.exog)
+                self.rank = np_matrix_rank(self.exog)
             self._df_resid = self.nobs - self.rank
         return self._df_resid
 

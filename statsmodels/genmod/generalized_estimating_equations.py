@@ -31,6 +31,7 @@ sandwich estimators for cluster-randomized trials with binary outcomes.
 Statistics in Medicine, 34(2), 281-296.
 """
 
+from statsmodels.compat.numpy import np_matrix_rank
 from statsmodels.compat.python import lzip
 
 from collections import defaultdict
@@ -838,7 +839,7 @@ class GEE(GLM):
         self.nobs = sum(group_ns)
         # Rank based, matching the other models, so that a singular design
         # cannot give a negative df_resid or a negative scale, see #1928
-        rank = np.linalg.matrix_rank(self.exog)
+        rank = np_matrix_rank(self.exog)
         self.df_model = rank - 1  # assumes constant
         self.df_resid = self.nobs - rank
 
