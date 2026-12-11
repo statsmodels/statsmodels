@@ -3942,6 +3942,49 @@ def test_output_exposure_null():
     assert np.abs(null_model_without_exposure.llf - model.llnull) > 1
 
 
+@pytest.mark.parametrize("kind", ["offset", "exposure", "scalar_exposure"])
+def test_get_distribution_offset_exposure(kind):
+    # The offset and exposure of the new observations were passed to
+    # Results.predict by position, as transform and exposure
+    rng = np.random.default_rng(3074)
+    nobs = 200
+    exog = add_constant(rng.normal(size=nobs))
+    pop = rng.uniform(1000, 5000, size=nobs)
+    endog = rng.poisson(pop * np.exp(-6 + 0.3 * exog[:, 1]))
+    exog_new = add_constant(np.array([-1.0, 0.0, 1.0]))
+    pop_new = np.array([2000.0, 3000.0, 4000.0])
+    if kind == "offset":
+        kwds, kwds_new = {"offset": np.log(pop)}, {"offset": np.log(pop_new)}
+    elif kind == "exposure":
+        kwds, kwds_new = {"exposure": pop}, {"exposure": pop_new}
+    else:
+        pop_new = 2500.0
+        kwds, kwds_new = {"exposure": pop}, {"exposure": pop_new}
+    res = GLM(endog, exog, family=sm.families.Poisson(), **kwds).fit()
+
+    distr = res.get_distribution(exog=exog_new, **kwds_new)
+    mean = pop_new * np.exp(exog_new @ res.params)
+    assert_allclose(distr.mean(), mean, rtol=1e-12)
+    assert_allclose(distr.mean(), res.predict(exog_new, **kwds_new), rtol=1e-12)
+
+
+def test_get_distribution_formula_exog():
+    # exog is the design matrix also for formula models: the formula is not
+    # applied to it, as before exposure and offset were passed by keyword
+    rng = np.random.default_rng(3080)
+    nobs = 100
+    data = pd.DataFrame({"z": rng.uniform(1, 10, size=nobs)})
+    pop = rng.uniform(1000, 5000, size=nobs)
+    data["y"] = rng.poisson(pop * np.exp(-6 + 0.3 * np.log(data["z"])))
+    mod = GLM.from_formula(
+        "y ~ np.log(z)", data, family=sm.families.Poisson(), exposure=pop
+    )
+    res = mod.fit()
+
+    distr = res.get_distribution(exog=res.model.exog[:3], exposure=pop[:3])
+    assert_allclose(distr.mean(), res.fittedvalues[:3], rtol=1e-12)
+
+
 def test_qaic():
 
     # Example from documentation of R package MuMIn
