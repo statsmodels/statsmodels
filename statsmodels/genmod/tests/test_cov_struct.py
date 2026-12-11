@@ -700,6 +700,36 @@ def test_autoregressive_nogrid_time_unit(unit):
     assert result.cov_struct.cov_adjust == []
 
 
+@pytest.mark.parametrize("sizes", ["same", "other"])
+def test_autoregressive_nogrid_reused(sizes):
+    # One instance passed to a second model, for example in analyses of
+    # subgroups, gives the fit of a new instance: the estimator uses the
+    # distances of the second model's times.  It used those of the first
+    # model, which raised for another number of pairs of observations and
+    # gave a wrong estimate for the same number.
+    rng = np.random.default_rng(2468)
+
+    def data(seed, sizes):
+        endog, exog, groups = _cluster_data(seed, sizes)
+        times = [np.sort(rng.choice(24, size=k, replace=False)) for k in sizes]
+        return endog, exog, groups, np.concatenate(times).astype(np.float64)
+
+    sizes1 = [4, 3, 5, 4, 2, 6] * 6
+    sizes2 = sizes1 if sizes == "same" else [3, 5, 2] * 10
+    shared = cov_struct.Autoregressive(grid=False)
+    endog, exog, groups, time = data(1111, sizes1)
+    gee.GEE(endog, exog, groups, time=time, cov_struct=shared).fit()
+    endog, exog, groups, time = data(2222, sizes2)
+    result = gee.GEE(endog, exog, groups, time=time, cov_struct=shared).fit()
+    fresh = cov_struct.Autoregressive(grid=False)
+    ref = gee.GEE(endog, exog, groups, time=time, cov_struct=fresh).fit()
+    assert 0.1 < fresh.dep_params < 0.9
+    # The fits start from different dependence parameters, the first
+    # model's and zero; rtol for GEE's stopping rule.
+    assert_allclose(shared.dep_params, fresh.dep_params, rtol=1e-6)
+    assert_allclose(result.params, ref.params, rtol=1e-6)
+
+
 def _woolf_pooled_or(tables):
     # Inverse variance weighted mean of the log odds ratios.
     lor = np.array([np.log(t[0, 0] * t[1, 1] / (t[0, 1] * t[1, 0])) for t in tables])

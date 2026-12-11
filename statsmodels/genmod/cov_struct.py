@@ -1029,12 +1029,15 @@ class Autoregressive(CovStruct):
         # zero diagonal is exact, so atol=0.
         self._dist = []
         self._spacing = []
+        designx = []
         for time in model.time_li:
             n = time.shape[0]
             dist = np.zeros((n, n))
             for j1 in range(n):
                 for j2 in range(j1):
                     dist[j1, j2] = self.dist_func(time[j1, :], time[j2, :])
+            # The distances of the pairs (j1, j2), j2 < j1, for the estimator
+            designx.append(dist[np.tril_indices(n, -1)])
             dist += dist.T
             self._dist.append(dist)
             lag = np.abs(np.subtract.outer(np.arange(n), np.arange(n)))
@@ -1043,6 +1046,7 @@ class Autoregressive(CovStruct):
                 self._spacing.append(spacing)
             else:
                 self._spacing.append(None)
+        self.designx = np.concatenate(designx)
 
     @Appender(CovStruct.update.__doc__)
     def update(self, params):
@@ -1084,24 +1088,7 @@ class Autoregressive(CovStruct):
     def _update_nogrid(self, params):
 
         endog = self.model.endog_li
-        time = self.model.time_li
-
-        # Only need to compute this once
-        if self.designx is not None:
-            designx = self.designx
-        else:
-            designx = []
-            for i in range(self.model.num_group):
-
-                ngrp = len(endog[i])
-
-                # Loop over pairs of observations within a cluster
-                for j1 in range(ngrp):
-                    for j2 in range(j1):
-                        designx.append(self.dist_func(time[i][j1, :], time[i][j2, :]))
-
-            designx = np.array(designx)
-            self.designx = designx
+        designx = self.designx
 
         scale = self.model.estimate_scale()
         varfunc = self.model.family.variance
