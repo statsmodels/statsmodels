@@ -3314,14 +3314,16 @@ def test_ridge_optimizer_failure_warns_trust_constr():
     # The warning of a failed ridge fit used the jac of the result of
     # scipy.optimize.minimize, which is a list for trust-constr (and None for
     # newton-cg if it stops in its first iteration), and raised TypeError.
-    # With the regressors of cpunish in their units (income in dollars),
-    # trust-constr stops at its iteration limit far from the minimum.
-    data = cpunish.load()
-    exog = add_constant(np.asarray(data.exog, dtype=float))
+    # With the regressors of star98 in their units, trust-constr stops at its
+    # iteration limit far from the minimum.
+    from statsmodels.datasets.star98 import load
+
+    data = load()
     endog = np.asarray(data.endog, dtype=float)
-    model = GLM(endog, exog, family=sm.families.Poisson())
+    exog = add_constant(np.asarray(data.exog, dtype=float))
+    model = GLM(endog, exog, family=sm.families.Binomial())
     alpha = 0.01
-    # the trial steps of the optimizer overflow the Poisson mean
+    # the trial steps of the optimizer overflow in the logit link
     with np.errstate(all="ignore"):
         with pytest.warns(ConvergenceWarning, match="ridge optimization may") as rec:
             res = model.fit_regularized(
@@ -3330,14 +3332,13 @@ def test_ridge_optimizer_failure_warns_trust_constr():
     msg = [str(w.message) for w in rec if "ridge optimization" in str(w.message)]
     ngrad = float(re.search(r"\|grad\|=([0-9.]+)", msg[0]).group(1))
 
-    def objective(params):
-        llf = model.loglike(params, scale=1)
-        return -llf / len(endog) + alpha * np.sum(params**2) / 2
-
-    # the numerical gradient of the objective at the estimates
-    grad = approx_fprime(res.params, objective, centered=True)
+    # the gradient of -llf / n + alpha * |params|**2 / 2 for the logit link
+    mu = special.expit(exog @ res.params)
+    grad = -exog.T @ (endog[:, 0] - endog.sum(1) * mu) / len(endog)
+    grad += alpha * res.params
     assert ngrad > 1
-    assert_allclose(ngrad, np.linalg.norm(grad), rtol=1e-4)
+    # the message has 6 decimals
+    assert_allclose(ngrad, np.linalg.norm(grad), rtol=1e-6)
 
 
 class TestRegularized:
