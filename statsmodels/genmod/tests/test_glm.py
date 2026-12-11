@@ -1813,6 +1813,35 @@ def test_gradient_fit_full_output_false():
     assert_allclose(res.cov_params(), np.linalg.inv(-hess), rtol=1e-4)
 
 
+@pytest.mark.parametrize("method", ["newton", "bfgs", "lbfgs", "nm"])
+def test_gradient_fit_converged(method):
+    # the results of the gradient methods had no converged attribute, and
+    # the deprecated full_output=False dropped mle_retvals
+    rng = np.random.default_rng(1721)
+    exog = add_constant(rng.standard_normal((80, 2)))
+    endog = rng.poisson(np.exp(exog @ [0.5, 0.3, -0.2]))
+    mod = GLM(endog, exog, family=sm.families.Poisson())
+    res_irls = mod.fit()
+    res = mod.fit(method=method)
+    assert res.converged
+    # the optimizers stop at a gradient norm of about 1e-5 (nm: a simplex
+    # of size 1e-4), far less precise than IRLS
+    assert_allclose(res.params, res_irls.params, rtol=1e-3)
+
+    with pytest.warns(FutureWarning, match="full_output=False is deprecated"):
+        res_fo = mod.fit(method=method, full_output=False)
+    assert res_fo.converged
+    assert sorted(res_fo.mle_retvals) == sorted(res.mle_retvals)
+    assert_allclose(res_fo.params, res.params, rtol=1e-12)
+    assert_equal(res_fo.fit_history["iteration"], res.fit_history["iteration"])
+
+    # one iteration from zeros is far from the estimates
+    with pytest.warns(ConvergenceWarning):
+        res1 = mod.fit(method=method, maxiter=1, max_start_irls=0)
+    assert not res1.converged
+    assert np.max(np.abs(res1.params - res_irls.params)) > 0.1
+
+
 class CheckWtdDuplicationMixin:
     decimal_params = DECIMAL_4
 

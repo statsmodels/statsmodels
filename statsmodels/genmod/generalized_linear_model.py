@@ -1510,10 +1510,16 @@ class GLM(base.LikelihoodModel):
         use_t : bool, optional
             If True, the Student t-distribution is used for inference.
         full_output : bool, optional
-            Set to True to have all available output in the Results object's
+            Deprecated: False has no effect and issues a ``FutureWarning``.
+            The output of the optimizer is in the Results object's
             mle_retvals attribute. The output is dependent on the solver.
             See LikelihoodModelResults notes section for more information.
             Not used if method is IRLS.
+
+            .. versionchanged:: 0.16.0
+
+               ``mle_retvals`` is also set with ``full_output=False``.
+               Before, it was missing.
         disp : bool, optional
             Set to True to print convergence messages.  Not used if method is
             IRLS.
@@ -1736,10 +1742,12 @@ class GLM(base.LikelihoodModel):
 
         # TODO: iteration count is not always available
         history = {"iteration": 0}
-        if full_output:
-            glm_results.mle_retvals = rslt.mle_retvals
-            if "iterations" in rslt.mle_retvals:
-                history["iteration"] = rslt.mle_retvals["iterations"]
+        # LikelihoodModel.fit always returns the optimizer output, also with
+        # the deprecated full_output=False
+        glm_results.mle_retvals = rslt.mle_retvals
+        if "iterations" in rslt.mle_retvals:
+            history["iteration"] = rslt.mle_retvals["iterations"]
+        glm_results.converged = rslt.mle_retvals["converged"]
         glm_results.method = method
         glm_results.fit_history = history
 
@@ -2308,6 +2316,14 @@ class GLMResults(base.LikelihoodModelResults):
 
     Attributes
     ----------
+    converged : bool
+        Whether the fit converged. For ``method="IRLS"``, whether the
+        convergence criterion was met; for the other methods, the
+        ``converged`` flag of the optimizer in ``mle_retvals``.
+
+        .. versionchanged:: 0.16.0
+
+           Also set for methods other than "IRLS".
     df_model : float
         See GLM.df_model
     df_resid : float
