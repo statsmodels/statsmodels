@@ -1406,7 +1406,7 @@ class GEE(GLM):
                 expval, i, sdev, (wdmat, wresid)
             )
             if rslt is None:
-                return None, None, None, None
+                return None, None, None
             vinv_d, vinv_resid = tuple(rslt)
 
             bmat += np.dot(dmat.T, vinv_d)

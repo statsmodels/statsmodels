@@ -1171,6 +1171,17 @@ class TestGEE:
         with pytest.warns(ConvergenceWarning, match=msg):
             assert mod.compare_score_test(res_sub) is None
 
+    def test_solver_fails(self):
+        # The solver fails for the three columns of the design, in the first
+        # update of the parameters and again for their covariance. fit warns
+        # about both and returns None.
+        endog, exog, group = _solver_fails_data()
+        mod = gee.GEE(endog, exog, group, cov_struct=_WideDesignSolverFails())
+        msg = "Estimated covariance structure for GEE estimates is singular"
+        with pytest.warns(ConvergenceWarning, match=msg):
+            with pytest.warns(ConvergenceWarning, match="Singular matrix encountered"):
+                assert mod.fit() is None
+
     def test_constraint_solver_fails(self):
         # The constrained model is fit with the two columns of the reduced
         # design; expanding the estimates to the three columns of the full
