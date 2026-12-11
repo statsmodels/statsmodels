@@ -1821,6 +1821,71 @@ class TestGEE:
 
         check_wrapper(rslt2)
 
+    @pytest.mark.thread_unsafe(reason="changes the global formula engine")
+    @pytest.mark.parametrize("engine", ["patsy", "formulaic"])
+    @pytest.mark.parametrize(
+        "case", ["missing", "names", "dep_data_formula", "ordinal", "nominal"]
+    )
+    def test_formula_subset(self, case, engine, monkeypatch):
+        # With subset, the columns named by groups, time, offset, exposure
+        # and dep_data come from the same rows as the variables of the
+        # formula: the model is the model of data.loc[subset]
+        from statsmodels.formula import options as formula_options
+
+        pytest.importorskip(engine)
+        monkeypatch.setattr(formula_options, "formula_engine", engine)
+        rng = np.random.default_rng(9316)
+        n = 200
+        df = pd.DataFrame(
+            {
+                "y": rng.poisson(2, size=n).astype(float),
+                "y3": rng.integers(0, 3, size=n).astype(float),
+                "x1": rng.normal(size=n),
+                "g": np.repeat(np.arange(n // 4), 4),
+                "t": np.tile(np.arange(4.0), n // 4),
+                "off": rng.uniform(-0.3, 0.3, size=n),
+                "expo": rng.uniform(1, 2, size=n),
+                "sub": np.repeat(np.arange(n // 2), 2),
+            },
+            index=1000 + np.arange(n),
+        )
+        subset = np.arange(n) < 150
+        nobs = 150
+        model_class = gee.GEE
+        formula = "y ~ x1"
+        kwargs = {"family": families.Poisson()}
+        if case == "missing":
+            # the rows with a missing value are dropped after the subset
+            df.loc[[1003, 1050, 1190], "x1"] = np.nan
+            nobs = 148
+        elif case in ("names", "dep_data_formula"):
+            # index labels select the rows
+            subset = df.index[20:180]
+            nobs = 160
+            dep_data = ["sub"] if case == "names" else "0 + sub"
+            kwargs.update(time="t", offset="off", exposure="expo", dep_data=dep_data)
+        else:
+            model_class = gee.OrdinalGEE if case == "ordinal" else gee.NominalGEE
+            formula = "y3 ~ 0 + x1" if case == "ordinal" else "y3 ~ x1"
+            kwargs = {}
+
+        def make_model(data, **extra):
+            kw = dict(kwargs, **extra)
+            if "dep_data" in kw:
+                # each model gets its own dependence structure
+                kw["cov_struct"] = cov_struct.Nested()
+            return model_class.from_formula(formula, "g", data, **kw)
+
+        model = make_model(df, subset=subset)
+        result = model.fit()
+        df_subset = df.loc[subset]
+        result_subset = make_model(df_subset).fit()
+        assert_equal(len(np.unique(model.groups)), len(np.unique(df_subset["g"])))
+        if model_class is gee.GEE:
+            assert_equal(model.nobs, nobs)
+        assert_allclose(result.params, result_subset.params, rtol=1e-10)
+        assert_allclose(result.bse, result_subset.bse, rtol=1e-10)
+
     def test_formula_environment(self):
         """
         Test that GEE uses the right environment for formulas."""
