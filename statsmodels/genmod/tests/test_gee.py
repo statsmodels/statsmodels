@@ -1137,6 +1137,77 @@ class TestGEE:
             mdf = md.fit()
             assert_almost_equal(mdf.params[3], 0, decimal=10)
 
+    @pytest.mark.parametrize("offset_type", ["ndarray", "Series", "formula"])
+    def test_constraint_offset(self, offset_type):
+        # The constraint b1 = 0.5 is fit as a model with 0.5 * x1 added to
+        # the offset. The offset of the user and the fitted values must not
+        # include it, and the estimates are those of the model on the
+        # reduced design.
+        rng = np.random.default_rng(3907)
+        n = 120
+        x1, x2 = rng.normal(size=(2, n))
+        offset = rng.uniform(-0.3, 0.3, size=n)
+        groups = np.repeat(np.arange(30), 4)
+        endog = rng.poisson(np.exp(0.2 + 0.5 * x1 - 0.3 * x2 + offset))
+        data = pd.DataFrame({"y": endog, "x1": x1, "x2": x2, "g": groups})
+        data["off"] = offset
+        exog = np.column_stack((np.ones(n), x1, x2))
+        constraint = (np.array([[0.0, 1.0, 0.0]]), np.array([0.5]))
+        fam = families.Poisson()
+        cs = cov_struct.Exchangeable()
+
+        if offset_type == "formula":
+            model = gee.GEE.from_formula(
+                "y ~ x1 + x2",
+                "g",
+                data,
+                offset="off",
+                family=fam,
+                cov_struct=cs,
+                constraint=constraint,
+            )
+            user_offset = data["off"]
+        else:
+            if offset_type == "Series":
+                user_offset = data["off"]
+            else:
+                user_offset = offset.copy()
+            model = gee.GEE(
+                endog,
+                exog,
+                groups,
+                family=fam,
+                cov_struct=cs,
+                offset=user_offset,
+                constraint=constraint,
+            )
+        result = model.fit()
+        params = np.asarray(result.params)
+
+        assert_allclose(np.asarray(user_offset), offset, rtol=1e-15)
+        assert_allclose(
+            np.asarray(result.fittedvalues),
+            np.exp(exog @ params + offset),
+            rtol=1e-12,
+        )
+
+        model_red = gee.GEE(
+            endog,
+            exog[:, [0, 2]],
+            groups,
+            family=fam,
+            cov_struct=cov_struct.Exchangeable(),
+            offset=offset + 0.5 * x1,
+        )
+        result_red = model_red.fit()
+        # both fits stop when the norm of the score is below ctol=1e-6
+        assert_allclose(params[[0, 2]], result_red.params, rtol=1e-6)
+        assert_allclose(params[1], 0.5, rtol=1e-12)
+        assert_allclose(np.asarray(result.bse)[[0, 2]], result_red.bse, rtol=1e-5)
+        assert_allclose(
+            np.asarray(result.fittedvalues), result_red.fittedvalues, rtol=1e-6
+        )
+
     def test_nested_linear(self):
 
         family = families.Gaussian()

@@ -223,6 +223,11 @@ _gee_init_doc = """
         q-dimensional vector.  If constraint is provided, a score
         test is performed to compare the constrained model to the
         unconstrained model.
+
+        .. versionchanged:: 0.16.0
+           With an offset, the fitted values and residuals no longer count
+           the part of the linear predictor fixed by the constraint twice,
+           and the offset that is passed in is no longer modified.
     update_dep : bool, optional
         If true, the dependence parameters are optimized, otherwise
         they are held fixed at their starting values.
@@ -742,10 +747,11 @@ class GEE(GLM):
                 constraint[0], constraint[1], self.exog
             )
 
-            if self._offset_exposure is not None:
-                self._offset_exposure += self.constraint.offset_increment()
-            else:
-                self._offset_exposure = self.constraint.offset_increment().copy()
+            # Not in place: without exposure, _offset_exposure is the offset
+            # of the model, which can share its memory with the user's data.
+            self._offset_exposure = (
+                self._offset_exposure + self.constraint.offset_increment()
+            )
             self.exog = self.constraint.reduced_exog()
 
         # Create list of row indices for each group
