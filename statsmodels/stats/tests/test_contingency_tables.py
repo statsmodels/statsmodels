@@ -12,6 +12,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy import stats
 
 import statsmodels.api as sm
 import statsmodels.stats.contingency_tables as ctab
@@ -583,6 +584,18 @@ def test_cochranq():
     assert_equal(len(b1), 3)
     assert_allclose(tuple(b1), (b1.statistic, b1.pvalue, b1.df))
     assert_equal(b1.df, 1)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [[[1], [0], [1], [1]], np.ones((4, 1)), np.empty((4, 0))],
+    ids=["list-1-column", "1-column", "0-columns"],
+)
+def test_cochrans_q_fewer_than_two_columns_raises(data):
+    # The test compares k >= 2 proportions. One column gave a statistic of
+    # 0 / 0 = nan with a RuntimeWarning, no column an IndexError.
+    with pytest.raises(ValueError, match=r"at least 2 columns, got [01]"):
+        ctab.cochrans_q(data)
 
 
 def test_cochrans_q_return_object_deprecated():
@@ -1180,6 +1193,30 @@ def test_table2x2_confint_invalid_alpha_raises():
     assert 0 < lo < hi
 
 
+@pytest.mark.parametrize("convert", [list, tuple, np.asarray])
+def test_table2x2_confint_alpha_array_like(convert):
+    # alpha is float or array_like; a list or tuple raised a TypeError.
+    # Closed forms: log estimate +- z(alpha / 2) * se
+    t2 = ctab.Table2x2(np.array([[10.0, 5.0], [8.0, 12.0]]))
+    alpha = np.array([0.05, 0.1])
+    z = stats.norm.isf(alpha / 2)
+    log_or = np.log(10 * 12 / (5 * 8))
+    se_or = np.sqrt(1 / 10 + 1 / 5 + 1 / 8 + 1 / 12)
+    p = np.array([10 / 15, 8 / 20])
+    log_rr = np.log(p[0] / p[1])
+    se_rr = np.sqrt(np.sum((1 - p) / (np.array([15, 20]) * p)))
+    expected = {
+        "log_oddsratio_confint": (log_or - z * se_or, log_or + z * se_or),
+        "log_riskratio_confint": (log_rr - z * se_rr, log_rr + z * se_rr),
+    }
+    expected["oddsratio_confint"] = np.exp(expected["log_oddsratio_confint"])
+    expected["riskratio_confint"] = np.exp(expected["log_riskratio_confint"])
+    for name, (low, upp) in expected.items():
+        lcb, ucb = getattr(t2, name)(alpha=convert(alpha.tolist()))
+        assert_allclose(lcb, low, rtol=1e-13, err_msg=name)
+        assert_allclose(ucb, upp, rtol=1e-13, err_msg=name)
+
+
 @pytest.mark.parametrize("adjust", [False, True])
 def test_equal_odds_reciprocal_overflow_legacy(adjust):
     # This unsupported scaling must retain the old NaN/warning behavior,
@@ -1441,6 +1478,50 @@ def test_mcnemar_array_like(convert):
     # erfc(sqrt(x / 2))
     assert_allclose(res.statistic, 9 / 7, rtol=1e-14)
     assert_allclose(res.pvalue, erfc(sqrt(9 / 14)), rtol=1e-12)
+
+
+def _nested(convert, rows):
+    return convert([convert(row) for row in rows])
+
+
+@pytest.mark.parametrize("convert", [list, tuple, np.asarray])
+def test_tables_array_like(convert):
+    # Tables and raw data are array_like. A list or tuple raised an error in
+    # SquareTable, a tuple in Table2x2, and both in from_data.
+    t3 = [[10, 5, 3], [4, 12, 6], [2, 5, 15]]
+    st = ctab.SquareTable(_nested(convert, t3))
+    assert_equal(st.table, t3)
+    # Bowker: sum over i < j of (n_ij - n_ji)**2 / (n_ij + n_ji)
+    bowker = (5 - 4) ** 2 / 9 + (3 - 2) ** 2 / 5 + (6 - 5) ** 2 / 11
+    assert_allclose(st.symmetry().statistic, bowker, rtol=1e-12)
+
+    t2 = ctab.Table2x2(_nested(convert, [[10, 5], [4, 12]]))
+    assert_allclose(t2.oddsratio, 10 * 12 / (5 * 4), rtol=1e-14)
+
+    # counts of the pairs of values in the two columns, by hand
+    data = _nested(convert, [[0, 0], [0, 1], [1, 0], [1, 1], [1, 1]])
+    for cls in [ctab.Table, ctab.SquareTable, ctab.Table2x2]:
+        tab = cls.from_data(data, shift_zeros=False)
+        assert_equal(tab.table, [[1, 1], [1, 2]])
+
+
+@pytest.mark.parametrize("convert", [list, tuple, np.asarray, pd.Series])
+def test_ordinal_association_scores_array_like(convert):
+    # Scores are array_like, lists and tuples raised a TypeError. The squared
+    # z-score is (n - 1) r**2, where r is the correlation between the row and
+    # the column scores of the n observations.
+    table = np.array([[10, 5, 3], [4, 12, 6], [2, 5, 15]])
+    row_scores = np.array([0.0, 1.0, 3.0])
+    col_scores = np.array([1.0, 2.0, 2.5])
+    n = table.sum()
+    u = row_scores - table.sum(1) @ row_scores / n
+    v = col_scores - table.sum(0) @ col_scores / n
+    r = (u @ table @ v) / np.sqrt((table.sum(1) @ u**2) * (table.sum(0) @ v**2))
+    tab = ctab.Table(table)
+    res = tab.test_ordinal_association(
+        convert(row_scores.tolist()), convert(col_scores.tolist())
+    )
+    assert_allclose(res.zscore, np.sqrt(n - 1) * r, rtol=1e-12)
 
 
 @pytest.mark.parametrize(

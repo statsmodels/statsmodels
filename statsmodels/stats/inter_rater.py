@@ -259,6 +259,14 @@ def fleiss_kappa(table, method="fleiss"):
     kappa : float
         Fleiss's or Randolph's kappa statistic for inter rater agreement.
 
+    Raises
+    ------
+    ValueError
+        If the table is not 2-d, if the subjects do not all have the same
+        number of ratings, or if the method is not known.
+    TypeError
+        If the method is not a string.
+
     Notes
     -----
     No variance or hypothesis tests yet.
@@ -305,7 +313,11 @@ def fleiss_kappa(table, method="fleiss"):
     n_rater = table.sum(1)
     n_rat = n_rater.max()
     # assume fully ranked
-    assert n_total == n_sub * n_rat
+    if np.any(n_rater != n_rat):
+        raise ValueError(
+            "every subject (row of table) must have the same number of "
+            f"ratings, got between {n_rater.min():g} and {n_rat:g}"
+        )
 
     # marginal frequency  of categories
     p_cat = table.sum(0) / n_total
@@ -1061,7 +1073,9 @@ class KappaResults(ResultsBunch):
     std_kappa : float
         Standard deviation of kappa.
     alpha : float
-        One-sided probability for confidence interval.
+        One-sided probability for confidence interval. The default is 0.025,
+        for a 95% interval. Another value can be given when the results are
+        created.
     kappa_low : float
         Lower (1-alpha) confidence limit.
     kappa_upp : float
@@ -1092,7 +1106,8 @@ class KappaResults(ResultsBunch):
     def _initialize(self):
         if "alpha" not in self:
             self["alpha"] = 0.025
-            self["alpha_ci"] = _int_ifclose(100 - 0.025 * 200)[1]
+        # the coverage in percent of the interval, printed by __str__
+        self["alpha_ci"] = _int_ifclose(100 - self["alpha"] * 200)[1]
         self["std_kappa"] = np.sqrt(self["var_kappa"])
         self["std_kappa0"] = np.sqrt(self["var_kappa0"])
 
