@@ -2999,34 +2999,36 @@ class GLMResults(base.LikelihoodModelResults):
         self.model.df_resid = mod_df_resid
         return res
 
-    def _hat_weights(self, observed, scale=None):
+    def _hat_weights(self, observed, scale=None, warn=True):
         """
         Weights of the Hessian used in the hat matrix and influence measures
 
         The weights of the observed information are negative for observations
         far from the mean with some non-canonical links, for example the log
         link of the Gaussian family. The expected information is used then,
-        with a warning. Weights that are zero, for example those of the
-        observations with endog equal to 1 of a Binomial model with log
-        link, can be negative by rounding and are set to zero.
+        with a warning if `warn` is true. Weights that are zero, for example
+        those of the observations with endog equal to 1 of a Binomial model
+        with log link, can be negative by rounding and are set to zero.
 
-        `scale` is passed to ``hessian_factor``.
+        `scale` is passed to ``hessian_factor``. Returns the weights and
+        whether the expected information replaced the observed information.
         """
         weights = self.model.hessian_factor(
             self.params, scale=scale, observed=observed
         )
         eim = self.model.hessian_factor(self.params, scale=scale, observed=False)
         if np.any(weights < -np.sqrt(np.finfo(float).eps) * eim):
-            warnings.warn(
-                "Some weights of the observed information are negative, which "
-                "the link function gives for observations far from the mean. "
-                "The expected information is used instead. Use observed=False "
-                "to avoid this warning.",
-                SpecificationWarning,
-                stacklevel=3,
-            )
-            return eim
-        return np.maximum(weights, 0)
+            if warn:
+                warnings.warn(
+                    "Some weights of the observed information are negative, "
+                    "which the link function gives for observations far from "
+                    "the mean. The expected information is used instead. Use "
+                    "observed=False to avoid this warning.",
+                    SpecificationWarning,
+                    stacklevel=3,
+                )
+            return eim, True
+        return np.maximum(weights, 0), False
 
     def get_hat_matrix_diag(self, observed=True):
         """
@@ -3056,7 +3058,7 @@ class GLMResults(base.LikelihoodModelResults):
             The diagonal of the hat matrix computed from the observed
             or expected hessian.
         """
-        weights = self._hat_weights(observed)
+        weights, _ = self._hat_weights(observed)
         wexog = np.sqrt(weights)[:, None] * self.model.exog
 
         hd = (wexog * np.linalg.pinv(wexog).T).sum(1)
@@ -3092,7 +3094,7 @@ class GLMResults(base.LikelihoodModelResults):
         """
         from statsmodels.stats.outliers_influence import GLMInfluence
 
-        weights = self._hat_weights(observed)
+        weights, _ = self._hat_weights(observed)
         weights_sqrt = np.sqrt(weights)
         wexog = weights_sqrt[:, None] * self.model.exog
         wendog = weights_sqrt * self.model.endog
