@@ -1828,6 +1828,55 @@ def test_simulate_keywords(austourists):
     assert np.all(res == res2)
 
 
+@pytest.mark.parametrize("anchor", [0, "start"], ids=["anchor-0", "anchor-start"])
+@pytest.mark.parametrize("seasonal", [None, "add"], ids=["level", "seasonal"])
+@pytest.mark.parametrize(
+    "trend, damped",
+    [(None, False), ("add", False), ("add", True)],
+    ids=["no-trend", "trend", "damped-trend"],
+)
+def test_simulate_anchor_start(austourists, trend, damped, seasonal, anchor):
+    # Anchoring at the start of the sample (a model without seasonality
+    # raised a ValueError) begins the simulation at the initial states.
+    level0, trend0, seasons0 = 40.0, 0.5, [2.0, -3.0, 0.0, 1.0]
+    phi = 0.9
+    res = ExponentialSmoothing(
+        austourists,
+        trend=trend,
+        damped_trend=damped,
+        seasonal=seasonal,
+        seasonal_periods=4 if seasonal else None,
+        initialization_method="known",
+        initial_level=level0,
+        initial_trend=trend0 if trend else None,
+        initial_seasonal=seasons0 if seasonal else None,
+    ).fit(
+        smoothing_level=0.4,
+        smoothing_trend=0.25 if trend else None,
+        smoothing_seasonal=0.2 if seasonal else None,
+        damping_trend=phi if damped else None,
+        optimized=False,
+    )
+    nobs = len(austourists)
+
+    # Without errors the simulation is the forecast from the initial states,
+    # computed here in closed form.
+    steps = np.arange(1, 7)
+    expected = np.full(steps.shape, level0)
+    if trend:
+        expected += trend0 * (np.cumsum(phi**steps) if damped else steps)
+    if seasonal:
+        expected += np.asarray(seasons0)[(steps - 1) % 4]
+    sim = res.simulate(6, anchor=anchor, random_errors=np.zeros((6, 1)))
+    assert_allclose(np.asarray(sim), expected, rtol=1e-12)
+
+    # Replaying the fitted innovations must reproduce the whole sample.
+    observed = np.asarray(austourists)
+    innovations = observed - np.asarray(res.fittedvalues)
+    sim = res.simulate(nobs, anchor=anchor, random_errors=innovations[:, None])
+    assert_allclose(np.asarray(sim), observed, rtol=1e-12)
+
+
 def test_simulate_boxcox(austourists):
     """
     check if simulation results with boxcox fits are reasonable
