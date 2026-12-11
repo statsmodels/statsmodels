@@ -1950,8 +1950,8 @@ class FTestAnovaPower(Power):
         Parameters
         ----------
         effect_size : None or float
-            standardized effect size, mean divided by the standard deviation.
-            effect size has to be positive.
+            standardized effect size. The effect size is here Cohen's f,
+            square root of "f2". effect size has to be positive.
         nobs : None or int or float
             sample size, number of observations.
         alpha : None or float in interval (0,1)
@@ -1981,6 +1981,15 @@ class FTestAnovaPower(Power):
         of the power equation, for example because it has no solution, a
         ``ConvergenceWarning`` is issued and ``nan`` is returned.
 
+        The effect size is found with ``brentq``, starting with the bracket
+        (1e-8, 1 - 1e-8), whose upper bound is doubled up to 1000 while the
+        power at it is below the target.
+
+        .. versionchanged:: 0.16.0
+
+           Effect sizes larger than 1 are found, and nan with a
+           ``ConvergenceWarning`` is returned if there is no solution. Both
+           cases used to raise a ``ValueError``.
         """
         # update start values for root finding
         if k_groups is not None:
@@ -2019,7 +2028,28 @@ class FTestAnovaPower(Power):
                 power=power,
             )
 
-        val, r = optimize.brentq(func, 1e-8, 1 - 1e-8, full_output=True)
+        # Cohen's f is not bounded by 1. The power increases with f, so the
+        # upper bound is doubled until the power at it exceeds the target.
+        upp = 1 - 1e-8
+        while func(upp) < 0 and upp < 1000:
+            upp *= 2
+        try:
+            val, r = optimize.brentq(func, 1e-8, upp, full_output=True)
+        except ValueError:
+            # no sign change in the bracket, e.g. for a power below alpha
+            from statsmodels.tools.sm_exceptions import (
+                ConvergenceWarning,
+                convergence_doc,
+            )
+
+            warnings.warn(
+                convergence_doc
+                + "The power equation has no solution for the effect size in "
+                f"(1e-8, {upp}); returning nan.",
+                ConvergenceWarning,
+                stacklevel=3,
+            )
+            return np.nan
         if not r.converged:
             print(r)
         return val

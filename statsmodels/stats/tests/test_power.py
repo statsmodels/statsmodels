@@ -786,6 +786,45 @@ def test_ftest_power():
     assert_almost_equal(res1, res2.power, decimal=5)
 
 
+@pytest.mark.parametrize(
+    "nobs, k_groups, power, expected",
+    [
+        (4, 2, 0.8, 2.82674463057855),
+        (4, 2, 0.99, 4.83251637002921),
+        (10, 2, 0.9, 1.17397556199534),
+        (12, 3, 0.8, 1.06863428482254),
+        (40, 4, 0.8, 0.551325913517358),
+    ],
+)
+def test_ftest_anova_solve_effect_size(nobs, k_groups, power, expected):
+    # Cohen's f is not bounded by 1, effect sizes above 1 raised a ValueError
+    # R 4.6.2, pwr 1.3-0, with n = nobs / k_groups per group; the default
+    # tolerance of pwr.anova.test(..., power = 0.9)$f is only about 1e-5:
+    # f <- function(x) pwr.anova.test(k = 2, n = 5, f = x,
+    #                                 sig.level = 0.05)$power - 0.9
+    # uniroot(f, c(0.01, 10), tol = 1e-13)$root
+    es = smp.FTestAnovaPower().solve_power(
+        effect_size=None, nobs=nobs, alpha=0.05, power=power, k_groups=k_groups
+    )
+    # brentq's default xtol is 2e-12. The noncentral F cdf of scipy 1.18 is
+    # accurate to about 1e-10, but in scipy 1.12 and older only to about 1e-6,
+    # which moves the root by up to 2e-5.
+    assert_allclose(es, expected, rtol=5e-5)
+    assert_allclose(
+        smp.ftest_anova_power(es, nobs, 0.05, k_groups=k_groups), power, rtol=1e-8
+    )
+
+
+def test_ftest_anova_solve_effect_size_no_solution():
+    # the power is at least alpha for any effect size, as documented, nan is
+    # returned with a ConvergenceWarning; brentq raised a ValueError
+    with pytest.warns(ConvergenceWarning, match="no solution for the effect size"):
+        es = smp.FTestAnovaPower().solve_power(
+            effect_size=None, nobs=40, alpha=0.05, power=0.04, k_groups=4
+        )
+    assert np.isnan(es)
+
+
 # class based version of two above test for Ftest
 class TestFtestAnovaPower(CheckPowerMixin):
 
