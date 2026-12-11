@@ -310,7 +310,7 @@ def proportion_confint(
 
     if method == "binom_test":
         count_a = _check(np.asarray(count_a), "count")
-        nobs_a = _check(np.asarray(nobs_a), "count")
+        nobs_a = _check(np.asarray(nobs_a), "nobs")
 
     q_ = count_a / nobs_a
 
@@ -980,7 +980,7 @@ def _power_ztost(
     z_upp = (k_upp - mean_alt + continuity[1] * 0.5 / nobs) / std_alt
     if dist == "norm":
         power = stats.norm.cdf(z_upp) - stats.norm.cdf(z_low)
-    elif dist == "binom":
+    else:  # "binom", power_ztost_prop checks dist
         power = stats.binom.cdf(k_upp, nobs, mean_alt) - stats.binom.cdf(
             k_low - 1, nobs, mean_alt
         )
@@ -1301,7 +1301,7 @@ def power_ztost_prop(
         proportion under the alternative
     alpha : float or array_like in (0,1), optional
         significance level of the test
-    dist : str in ['norm', 'binom'], optional
+    dist : {"norm", "binom"}, optional
         This defines the distribution to evaluate the power of the test. The
         critical values of the TOST test are always based on the normal
         approximation, but the distribution for the power can be either the
@@ -1372,6 +1372,7 @@ def power_ztost_prop(
         np.any(np.asarray(p_alt) < 0) or np.any(np.asarray(p_alt) > 1)
     ):
         raise ValueError("p_alt must be in the range [0, 1]")
+    dist = string_like(dist, "dist", options=("norm", "binom"), lower=False)
 
     mean_low = low
     var_low = std_prop(low, nobs) ** 2
@@ -1612,6 +1613,11 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
         prop_var_low = prop_var_upp = 0.5 * (low + upp)
     elif np.isreal(prop_var):
         prop_var_low = prop_var_upp = prop_var
+    else:
+        raise ValueError(
+            "prop_var must be 'sample', 'null', 'limits' or a float in (0, 1), "
+            f"got {prop_var!r}"
+        )
 
     tt1 = proportions_ztest(
         count, nobs, alternative="larger", prop_var=prop_var_low, value=low
@@ -1938,6 +1944,8 @@ def confint_proportions_2indep(
     if compare.lower() == "or":
         compare = "odds-ratio"
     if method is None:
+        if compare not in method_default:
+            raise ValueError("compare not recognized")
         method = method_default[compare]
 
     method = method.lower()
@@ -2345,12 +2353,13 @@ def score_test_proportions_2indep(
         diff, ratio or odds-ratio under the null hypothesis. If value is None,
         then equality of proportions under the Null is assumed,
         i.e., value=0 for 'diff' or value=1 for either rate or odds-ratio.
-    compare : str in ['diff', 'ratio', 'odds-ratio'], optional
+    compare : {"diff", "ratio", "odds-ratio", "or"}, optional
         If compare is diff, then the confidence interval is for diff = p1 - p2.
         If compare is ratio, then the confidence interval is for the risk ratio
         defined by ratio = p1 / p2.
         If compare is odds-ratio, then the confidence interval is for the
-        odds-ratio defined by or = p1 / (1 - p1) / (p2 / (1 - p2)
+        odds-ratio defined by or = p1 / (1 - p1) / (p2 / (1 - p2). "or" is
+        an alias of "odds-ratio".
     alternative : {'two-sided', 'smaller', 'larger'}, optional
         alternative hypothesis, which can be two-sided or either one of the
         one-sided tests.
@@ -2374,6 +2383,9 @@ def score_test_proportions_2indep(
     Status: experimental, the type or extra information in the return might
     change.
     """
+    compare = string_like(
+        compare, "compare", options=("diff", "ratio", "or", "odds-ratio"), lower=False
+    )
 
     value_default = 0 if compare == "diff" else 1
     if value is None:
@@ -2439,7 +2451,7 @@ def score_test_proportions_2indep(
         # diff_stat = (p1 / p0 - ratio)   # NCSS/PASS
         diff_stat = p1 - ratio * p0  # Miettinen Nurminen
 
-    elif compare in ["or", "odds-ratio"]:
+    else:  # "or" or "odds-ratio"
         # odds ratio
         oratio = value
 
@@ -2681,6 +2693,8 @@ def test_proportions_2indep(
     if compare.lower() == "or":
         compare = "odds-ratio"
     if method is None:
+        if compare not in method_default:
+            raise ValueError(f'compare "{compare}" not recognized')
         method = method_default[compare]
 
     method = method.lower()

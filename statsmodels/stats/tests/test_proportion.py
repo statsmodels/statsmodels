@@ -972,6 +972,15 @@ def test_power_ztost_prop_norm():
     assert_almost_equal(np.maximum(power, 0), res_power, decimal=4)
 
 
+@pytest.mark.parametrize(
+    "dist, exc", [("normal", ValueError), ("Binom", ValueError), (None, TypeError)]
+)
+def test_power_ztost_prop_invalid_dist(dist, exc):
+    # an unknown dist raised an UnboundLocalError after the computation
+    with pytest.raises(exc, match="dist must be"):
+        smprop.power_ztost_prop(0.4, 0.6, 50, 0.5, dist=dist)
+
+
 def test_proportion_ztests():
     # currently only consistency test with proportions chisquare
     # Note: alternative handling is generic
@@ -1293,6 +1302,32 @@ def test_score_test_2indep():
         )[:2]
         assert_allclose(s0, s1, rtol=1e-8)
         assert_allclose(pv0, pv1, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "func, match",
+    [
+        (score_test_proportions_2indep, "compare must be one of"),
+        (smprop.test_proportions_2indep, 'compare "risk-ratio" not recognized'),
+        (confint_proportions_2indep, "compare not recognized"),
+    ],
+)
+def test_2indep_invalid_compare(func, match):
+    # without a method an unknown compare raised an UnboundLocalError in the
+    # score test and a KeyError in the others
+    with pytest.raises(ValueError, match=match):
+        func(7, 34, 1, 34, compare="risk-ratio")
+
+
+def test_score_test_2indep_or_alias():
+    # "or" is accepted as an alias of "odds-ratio"
+    for value in [None, 2.5]:
+        res_or = score_test_proportions_2indep(7, 34, 1, 34, value=value, compare="or")
+        res = score_test_proportions_2indep(
+            7, 34, 1, 34, value=value, compare="odds-ratio"
+        )
+        assert_allclose(res_or.statistic, res.statistic, rtol=1e-14)
+        assert_allclose(res_or.variance, res.variance, rtol=1e-14)
 
 
 def test_test_2indep():
@@ -1859,6 +1894,14 @@ def test_int_check():
     assert_allclose(a, c)
 
 
+def test_int_check_names():
+    # the message for a non-integral nobs said count
+    with pytest.raises(ValueError, match="nobs must have an integral dtype"):
+        proportion_confint(10, 20.5, method="binom_test")
+    with pytest.raises(ValueError, match="count must have an integral dtype"):
+        proportion_confint(10.5, 20, method="binom_test")
+
+
 @pytest.mark.parametrize("count", np.arange(10, 90, 5))
 @pytest.mark.parametrize("method", list(probci_methods.keys()) + ["binom_test"])
 def test_ci_symmetry_array(count, method):
@@ -2321,6 +2364,13 @@ def test_proportions_ztost_invalid_interval_raises():
     # an inverted equivalence interval previously returned p-value 1.0
     with pytest.raises(ValueError, match="equivalence interval must satisfy low < upp"):
         smprop.proportions_ztost(5, 100, 0.6, 0.3)
+
+
+@pytest.mark.parametrize("prop_var", ["limit", "Sample", ""])
+def test_proportions_ztost_invalid_prop_var(prop_var):
+    # an unknown string raised an UnboundLocalError
+    with pytest.raises(ValueError, match="prop_var must be 'sample', 'null'"):
+        smprop.proportions_ztost(5, 20, 0.1, 0.4, prop_var=prop_var)
 
 
 def test_samplesize_proportions_2indep_onetail_invalid_inputs_raises():
