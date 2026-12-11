@@ -152,7 +152,7 @@ class RegressionFDR:
         self.fdr_df = df
 
     def threshold(self, tfdr):
-        """
+        r"""
         Return the threshold statistic for a given target FDR
 
         Parameters
@@ -165,10 +165,36 @@ class RegressionFDR:
         float
             The threshold statistic corresponding to `tfdr`, or
             np.inf if no such threshold exists.
-        """
 
-        if np.min(self._ufdr) <= tfdr:
-            return self._unq[self._ufdr <= tfdr][0]
+        Notes
+        -----
+        The threshold is the knockoff threshold of Barber and Candes
+        (2015), the smallest t among the nonzero absolute values of the
+        statistics W, ``abs(stats)``, at which the estimated FDR
+
+        .. math::
+
+           \frac{\#\{j: W_j \le -t\}}{\max(1, \#\{j: W_j \ge t\})}
+
+        is at most `tfdr`. The variables with ``stats >= threshold`` are
+        selected.
+
+        .. versionchanged:: 0.16.0
+
+            The threshold is taken over the nonzero absolute values of the
+            statistics. Previously it was the smallest statistic whose
+            estimated FDR was at most `tfdr`. It could be zero or negative,
+            and then variables with a zero or negative statistic were
+            selected.
+        """
+        stats = np.sort(self.stats)
+        t = np.unique(np.abs(stats))
+        t = t[t > 0]
+        numer = np.searchsorted(stats, -t, side="right")
+        denom = len(stats) - np.searchsorted(stats, t, side="left")
+        below = numer / np.maximum(denom, 1) <= tfdr
+        if np.any(below):
+            return t[below][0]
         else:
             return np.inf
 

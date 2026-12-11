@@ -138,17 +138,42 @@ def test_equi_repeated_eigenvalues(corr, seed):
 
 
 def test_threshold():
-    # threshold() is exercised in test_sim below, but that test is marked
-    # slow; check it here as a fast, non-slow test with a real assertion.
+    # The knockoff threshold of Barber and Candes (2015) is the smallest t
+    # among the nonzero |W_j| with #{j: W_j <= -t} / max(1, #{j: W_j >= t})
+    # at most the target FDR q.
     #
-    # Two boundary cases are fully deterministic, independent of the
-    # random equi-correlated construction: a negative target FDR can
-    # never be achieved (FDR estimates are always >= 0), and an
-    # arbitrarily large target FDR is trivially achieved by the smallest
-    # observed statistic. A third, "real" target is checked against the
-    # independently populated `stats`/`fdr` attributes (computed earlier
-    # in __init__, before threshold() ever runs), confirming threshold()
-    # returns the *smallest* statistic whose fdr is at or below target.
+    # Statistics given in advance: with W = (-0.1, 10, 11, ..., 30) and
+    # q = 0.1, t = 0.1 has the estimated FDR 1 / 21, so the threshold is 0.1
+    # and the 21 positive statistics are selected. The smallest statistic,
+    # -0.1, was returned, which selected all 22 variables. With q = 0.04,
+    # 1 / 21 is too large, and the next candidate, 10, has the estimate 0.
+    # A zero statistic is not a candidate: t = 0 would have the estimate
+    # 2 / 22 <= 0.1 and select the zero as well. With W = (-5, 2, 6, ..., 14),
+    # the estimate at t = 2 is 1 / 10, counting W = 2 itself in #{W_j >= t},
+    # so the threshold for q = 0.105 is 2. Without counting it, the estimates
+    # at t = 2 and t = 5 would be 1 / 9 and the threshold 6.
+    class FixedEffects(kr.RegressionEffects):
+        def __init__(self, stats):
+            self._stats = stats
+
+        def stats(self, parent):
+            return self._stats
+
+    cases = [
+        (np.r_[-0.1, np.arange(10.0, 31.0)], {0.1: 0.1, 0.04: 10}, 21),
+        (np.r_[-0.1, 0.0, np.arange(10.0, 31.0)], {0.1: 0.1, 0.04: 10}, 21),
+        (np.r_[-5.0, 2.0, np.arange(6.0, 15.0)], {0.105: 2}, 10),
+    ]
+    for stats, thresholds, n_selected in cases:
+        rs = np.random.default_rng(4588)
+        x = rs.normal(size=(50, len(stats)))
+        kn = RegressionFDR(rs.normal(size=50), x, FixedEffects(stats), rng=rs)
+        for tfdr, expected in thresholds.items():
+            assert kn.threshold(tfdr) == expected
+        assert np.sum(kn.stats >= kn.threshold(max(thresholds))) == n_selected
+
+    # OLS statistics of 15 signals and 15 noise variables, against the
+    # estimated FDR computed from its definition at every candidate t.
     rs = np.random.default_rng(4589)
     n, p, npos, es = 300, 30, 15, 6.0
     x = rs.normal(size=(n, p))
@@ -157,18 +182,24 @@ def test_threshold():
     y = x[:, :npos].dot(coeff) + rs.normal(size=n)
 
     kn = RegressionFDR(y, x, kr.OLSEffects(), rng=rs)
+    w = kn.stats
+    candidates = np.unique(np.abs(w[w != 0]))
 
+    def fdr_estimate(t):
+        return np.sum(w <= -t) / max(1, np.sum(w >= t))
+
+    # A negative target FDR is never met. Any target is met by the smallest
+    # candidate if it is large enough; that was the smallest statistic, a
+    # negative one here.
+    assert np.min(w) < 0
     assert kn.threshold(-1.0) == np.inf
-    assert kn.threshold(1e6) == np.min(kn.stats)
+    assert kn.threshold(1e6) == candidates[0]
 
     tfdr = 0.1
     tr = kn.threshold(tfdr)
-    unq_stats = np.unique(kn.stats)
-    fdr_at = {s: kn.fdr[kn.stats == s][0] for s in unq_stats}
-
-    assert tr != np.inf
-    assert fdr_at[tr] <= tfdr
-    assert all(fdr_at[s] > tfdr for s in unq_stats if s < tr)
+    assert tr in candidates
+    assert fdr_estimate(tr) <= tfdr
+    assert all(fdr_estimate(t) > tfdr for t in candidates[candidates < tr])
 
 
 @pytest.mark.parametrize("convert", [list, tuple])
