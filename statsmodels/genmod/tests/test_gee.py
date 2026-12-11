@@ -253,6 +253,60 @@ class TestGEE:
         with pytest.raises(NotImplementedError, match=msg):
             model.mean_deriv_exog(model.exog, result.params.values)
 
+    def test_margins_ordinal_three_categories(self):
+        # The marginal effects of OrdinalGEE average the derivatives
+        # p_j (1 - p_j) b of P(y > c_j) = expit(a_j + x'b) over the
+        # observations and the thresholds c_j. For more than two categories
+        # they have rows for the threshold indicators, which is deprecated.
+        # The second regressor is a count, treated as continuous by default.
+        rng = np.random.default_rng(3297)
+        n = 120
+        exog = np.column_stack((rng.standard_normal(n), rng.integers(0, 5, size=n)))
+        latent = exog @ [1.0, -0.5] + rng.logistic(size=n)
+        endog = np.digitize(latent, [-1.5, -0.2])
+        groups = np.repeat(np.arange(n // 3), 3)
+        result = gee.OrdinalGEE(endog, exog, groups).fit()
+        msg = "more than two response categories is deprecated"
+        with pytest.warns(FutureWarning, match=msg):
+            marg = result.get_margeff()
+
+        params = np.asarray(result.params)
+        prob = 1 / (1 + np.exp(-(params[:2] + (exog @ params[2:])[:, None])))
+        expected = (prob * (1 - prob)).mean() * params
+        assert_allclose(marg.margeff, expected, rtol=1e-10)
+
+        # the docstring of GEEResults.get_margeff, with the deprecation
+        doc = gee.OrdinalGEEResults.get_margeff.__doc__
+        summary = "Get marginal effects of the fitted model\n\n"
+        assert doc.startswith(summary + ".. deprecated:: 0.16.0\n")
+        assert "\nParameters\n----------\nat : " in doc
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [{}, {"at": "mean"}, {"method": "eydx"}, {"atexog": {1: 0.5}}],
+    )
+    def test_margins_ordinal_binary(self, kwargs):
+        # For a binary response, OrdinalGEE models P(y > c) = expit(a + x'b)
+        # like a binomial GEE with a constant, and the marginal effects
+        # agree, without a warning
+        rng = np.random.default_rng(3297)
+        n = 120
+        exog = rng.standard_normal((n, 2))
+        latent = exog @ [1.0, -0.5] + rng.logistic(size=n)
+        endog = 1.0 * (latent > 0.5)
+        groups = np.repeat(np.arange(n // 3), 3)
+        res_ord = gee.OrdinalGEE(endog, exog, groups).fit(ctol=1e-10)
+        res_bin = gee.GEE(
+            endog, tools.add_constant(exog), groups, family=families.Binomial()
+        ).fit(ctol=1e-10)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            marg = res_ord.get_margeff(**kwargs)
+        marg_bin = res_bin.get_margeff(**kwargs)
+        # rtol: both fits are solved to ctol=1e-10
+        assert_allclose(marg.margeff, marg_bin.margeff, rtol=1e-8)
+        assert_allclose(marg.margeff_se, marg_bin.margeff_se, rtol=1e-8)
+
     @pytest.mark.smoke
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
@@ -4381,7 +4435,8 @@ def test_small_sample_cov_naive_not_finite(cov_type):
 def _margeff_model(model_class, use_t=False):
     endog, exog, groups = _small_cluster_data()
     if model_class is gee.OrdinalGEE:
-        endog = np.digitize(endog, [0.5, 1.5])
+        # two categories, get_margeff with more is deprecated
+        endog = np.digitize(endog, [1.0])
         mod = gee.OrdinalGEE(endog, exog[:, 1:], groups)
     else:
         mod = gee.GEE(1.0 * (endog > 1), exog, groups, family=families.Binomial())

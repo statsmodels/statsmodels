@@ -35,6 +35,7 @@ from statsmodels.compat.numpy import np_matrix_rank
 from statsmodels.compat.python import lzip
 
 from collections import defaultdict
+import inspect
 import warnings
 
 import numpy as np
@@ -3160,12 +3161,53 @@ class OrdinalGEE(GEE):
         return OrdinalGEEResultsWrapper(ord_rslt)
 
 
+_ordinal_margeff_deprecation = """\
+.. deprecated:: 0.16.0
+
+   For a response with more than two categories, the marginal effects
+   are deprecated and will raise ``NotImplementedError`` after
+   statsmodels 0.18 is released. They have rows for the indicators of
+   the thresholds, and the effect of a covariate is the derivative of
+   ``P(y > c)`` averaged over the thresholds ``c``, not its effect on
+   the probability of a category. The marginal effects of a binary
+   response do not change.
+"""
+
+
+def _ordinal_margeff_doc():
+    # The docstring of GEEResults.get_margeff with the deprecation after its
+    # summary line. Docstrings are None under python -OO.
+    doc = inspect.cleandoc(GEEResults.get_margeff.__doc__ or "")
+    summary, _, rest = doc.partition("\n\n")
+    return f"{summary}\n\n{_ordinal_margeff_deprecation}\n{rest}"
+
+
 class OrdinalGEEResults(GEEResults):
 
     __doc__ = (
         "This class summarizes the fit of a marginal regression model "
         "for an ordinal response using GEE.\n" + _gee_results_doc
     )
+
+    def get_margeff(
+        self, at="overall", method="dydx", atexog=None, dummy=False, count=False
+    ):
+        if len(self.model.endog_values) > 2:
+            warnings.warn(
+                "get_margeff of OrdinalGEE with more than two response "
+                "categories is deprecated and will raise NotImplementedError "
+                "after statsmodels 0.18 is released. The marginal effects "
+                "include the threshold indicators, and the effect of a "
+                "covariate is the derivative of P(y > c) averaged over the "
+                "thresholds c.",
+                FutureWarning,
+                stacklevel=2,
+            )
+        return super().get_margeff(
+            at=at, method=method, atexog=atexog, dummy=dummy, count=count
+        )
+
+    get_margeff.__doc__ = _ordinal_margeff_doc()
 
     def plot_distribution(self, ax=None, exog_values=None):
         """
