@@ -1219,6 +1219,24 @@ def test_simulate_zero_pivot_cov_time_varying(cov):
     assert_allclose(actual, desired, rtol=1e-12)
 
 
+@pytest.mark.parametrize("cov", ["initial_state_cov", "state_cov", "obs_cov"])
+def test_simulate_zero_pivot_nan_cov(cov):
+    # A NaN variance, as from NaN parameters, gives NaN draws of its
+    # variable. The zero variance first makes potrf stop, and the LDL'
+    # decomposition took the NaN pivot for a zero one, so the draws were 0.
+    # (The macOS LAPACK's potrf also stops at a NaN pivot, so there a NaN
+    # matrix gave zero draws.)
+    value = np.array([[0.0, 0.0], [0.0, np.nan]])
+    mod, mean = known_cov_model(cov, value)
+    draws = np.random.default_rng(20261211).standard_normal((4, 2))
+
+    actual = simulate_standardized(mod, cov, draws)
+    # NaN wherever the draws of that variable enter. (Products with zero
+    # coefficients can carry NaN to the other variable, depending on BLAS.)
+    rows = slice(1, None) if cov == "state_cov" else slice(None)
+    assert np.all(np.isnan(actual[rows, 1]))
+
+
 @pytest.mark.parametrize(
     "dtype, prefix",
     [(np.float32, "s"), (np.float64, "d"), (np.complex64, "c"), (complex, "z")],
