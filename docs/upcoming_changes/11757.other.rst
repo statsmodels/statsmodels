@@ -1,0 +1,3 @@
+- Models with an ``exog`` without columns (OLS, WLS, GLM, GEE, PHReg, RLM,
+  QuantReg and the generic likelihood models) can be created and fitted on
+  NumPy 2.0 to 2.2. :pr:`11757`
