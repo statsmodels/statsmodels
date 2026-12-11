@@ -1746,29 +1746,30 @@ class TestGEE:
         mod = gee.OrdinalGEE(endog, exog, groups, None, family, va)
         rslt = mod.fit()
 
-        # Regression test
+        # Regression test, updated when the odds ratio tables started to
+        # pool the pairs of subjects in both orders
         cf = np.r_[
-            1.09250002,
-            0.0217443,
-            -0.39851092,
-            -0.01812116,
-            0.03023969,
-            1.18258516,
-            0.01803453,
-            -1.10203381,
+            1.09235725,
+            0.02143157,
+            -0.39884493,
+            -0.01863927,
+            0.02975621,
+            1.18097451,
+            0.01853159,
+            -1.10239688,
         ]
         assert_almost_equal(rslt.params, cf, decimal=5)
 
         # Regression test
         se = np.r_[
-            0.10883461,
-            0.10330197,
-            0.11177088,
-            0.05486569,
-            0.05997153,
-            0.09168148,
-            0.05953324,
-            0.0853862,
+            0.10877866,
+            0.10325312,
+            0.11170143,
+            0.05489142,
+            0.05994674,
+            0.09165318,
+            0.05951126,
+            0.08539427,
         ]
         assert_almost_equal(rslt.bse, se, decimal=5)
 
@@ -2123,9 +2124,10 @@ class TestGEE:
         mod2 = gee.NominalGEE(endog, exog, groups, cov_struct=va)
         rslt2 = mod2.fit(start_params=rslt1.params)
 
-        # Regression test
-        cf2 = np.r_[0.45448248, 0.41945568, -0.92008924, -0.50485758]
-        se2 = np.r_[0.09632274, 0.07433944, 0.13264646, 0.0911768]
+        # Regression test, updated when the odds ratio tables started to
+        # pool the pairs of subjects in both orders
+        cf2 = np.r_[0.45374133, 0.42435128, -0.91991444, -0.49941044]
+        se2 = np.r_[0.09652659, 0.0739616, 0.13238531, 0.08985783]
         assert_allclose(rslt2.params, cf2, rtol=1e-5)
         assert_allclose(rslt2.standard_errors(), se2, rtol=1e-5)
 

@@ -22,7 +22,7 @@ from statsmodels.tools.sm_exceptions import (
     OutputWarning,
     SingularMatrixWarning,
 )
-from statsmodels.tools.validation import bool_like
+from statsmodels.tools.validation import bool_like, string_like
 
 
 class CovStruct:
@@ -1243,7 +1243,13 @@ class GlobalOddsRatio(CategoricalCovStruct):
     Parameters
     ----------
     endog_type : {"ordinal", "nominal"}
-        Whether the endog variable is ordinal or nominal.
+        Whether the endog variable is ordinal or nominal. Not case
+        sensitive.
+
+        .. versionchanged:: 0.16.0
+
+           Other values raise.  Before, any value other than "ordinal",
+           including "Ordinal", was used as "nominal".
 
     Notes
     -----
@@ -1255,7 +1261,9 @@ class GlobalOddsRatio(CategoricalCovStruct):
 
     `cpp` is a dictionary where cpp[group] is a map from cut-point
     pairs (c,c') to the indices of all between-subject pairs derived
-    from the given cut points.
+    from the given cut points.  Each pair of subjects enters in both
+    orders: the indicator of c' of either subject with the indicator of
+    c of the other.
 
     A pair of cut points whose observed 2x2 table has a zero cell has no
     finite odds ratio.  Its inverse variance weight goes to zero with the
@@ -1267,6 +1275,13 @@ class GlobalOddsRatio(CategoricalCovStruct):
 
        A zero cell in an observed table made the crude odds ratio NaN,
        and the fit raised ValueError.
+
+    .. versionchanged:: 0.16.0
+
+       The tables pool each pair of subjects in both orders.  Before, a
+       pair entered in the order of its rows only, so that the odds ratio
+       and the estimates depended on the order of the rows within a
+       cluster.
 
     References
     ----------
@@ -1282,7 +1297,9 @@ class GlobalOddsRatio(CategoricalCovStruct):
 
     def __init__(self, endog_type):
         super().__init__()
-        self.endog_type = endog_type
+        self.endog_type = string_like(
+            endog_type, "endog_type", options=("ordinal", "nominal")
+        )
         self.dep_params = 0.0
 
     @Appender(CovStruct.initialize.__doc__)
@@ -1305,6 +1322,9 @@ class GlobalOddsRatio(CategoricalCovStruct):
             # Number of subjects in this group
             m = int(len(v) / self._ncut)
             i1, i2 = np.tril_indices(m, -1)
+            # Both orders of each pair of subjects, so that the tables do
+            # not depend on the order of the rows within the cluster
+            i1, i2 = np.r_[i1, i2], np.r_[i2, i1]
 
             cpp1 = {}
             for k1 in range(self._ncut):
