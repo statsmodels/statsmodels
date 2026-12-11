@@ -1,0 +1,6 @@
+- ``RegressionFDR`` accepts a list, a tuple or a 1-d array as ``exog``, and
+  raises ValueError for an unknown ``design_method``. They raised
+  AttributeError, IndexError or UnboundLocalError. :pr:`11766`
+- The equi-correlated knockoff design of ``RegressionFDR`` uses the real
+  eigenvalues of x'x. Some orthogonal designs raised RuntimeError("Expected
+  real eigenvalues, got imaginary."), depending on LAPACK. :pr:`11766`
