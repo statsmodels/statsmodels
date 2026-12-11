@@ -13,6 +13,8 @@ from statsmodels.genmod.tests.results.results_distributed_gee import geepack
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, SingularMatrixWarning
 from statsmodels.tools.tools import add_constant
 
+pytestmark = pytest.mark.slow
+
 N_GROUPS, GROUP_SIZE, N_PARTS = 300, 4, 5
 FAMILIES = {
     "gaussian": families.Gaussian,
