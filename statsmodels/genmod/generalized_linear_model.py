@@ -19,6 +19,7 @@ McCullagh, P. and Nelder, J.A.  1989.  "Generalized Linear Models." 2nd ed.
 """
 
 from statsmodels.compat.numpy import np_matrix_rank
+
 import inspect
 import warnings
 

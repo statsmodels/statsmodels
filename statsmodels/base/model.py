@@ -1,6 +1,6 @@
-from statsmodels.compat.numpy import np_matrix_rank
 from __future__ import annotations
 
+from statsmodels.compat.numpy import np_matrix_rank
 from statsmodels.compat.python import lzip
 
 from collections import defaultdict

@@ -15,6 +15,7 @@ R Venables, B Ripley. 'Modern Applied Statistics in S'  Springer, New York,
 """
 
 from statsmodels.compat.numpy import np_matrix_rank
+
 import warnings
 
 import numpy as np

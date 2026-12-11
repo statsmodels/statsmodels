@@ -16,6 +16,7 @@ Prinoth (christian at prinoth dot name).
 """
 
 from statsmodels.compat.numpy import np_matrix_rank
+
 import warnings
 
 import numpy as np

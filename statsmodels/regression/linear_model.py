@@ -30,10 +30,9 @@ R. Davidson and J.G. MacKinnon.  "Econometric Theory and Methods," Oxford,
 
 W. Green.  "Econometric Analysis," 5th ed., Pearson, 2003.
 """
-from statsmodels.compat.numpy import np_matrix_rank
 from __future__ import annotations
 
-from statsmodels.compat.numpy import inplace_reshape
+from statsmodels.compat.numpy import inplace_reshape, np_matrix_rank
 from statsmodels.compat.python import lrange, lzip
 
 from typing import TYPE_CHECKING, Literal, NamedTuple
