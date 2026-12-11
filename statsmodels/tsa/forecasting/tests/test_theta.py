@@ -417,7 +417,10 @@ def test_invalid_method(seasonal_y):
 
 @pytest.mark.parametrize("use_mle", [True, False])
 def test_prediction_interval_one_step(seasonal_y, use_mle):
-    res = ThetaModel(seasonal_y, period=PERIOD, use_test=False).fit(use_mle=use_mle)
+    model = ThetaModel(
+        seasonal_y, period=PERIOD, use_test=False, method="multiplicative"
+    )
+    res = model.fit(use_mle=use_mle)
     fcast = res.forecast(12, theta=3)
     pi = res.prediction_intervals(12, theta=3, alpha=0.1)
     assert list(pi.columns) == ["lower", "upper"]
@@ -427,6 +430,38 @@ def test_prediction_interval_one_step(seasonal_y, use_mle):
     season = seasonal_decompose(seasonal_y, model="mul", period=PERIOD).seasonal
     half_width *= season[len(seasonal_y) % PERIOD]
     assert_allclose(pi["upper"].iloc[0] - fcast.iloc[0], half_width, rtol=1e-10)
+
+
+@pytest.mark.parametrize("use_mle", [True, False])
+@pytest.mark.parametrize(
+    "method,deseasonalize",
+    [("multiplicative", True), ("additive", True), ("auto", False)],
+    ids=["multiplicative", "additive", "not-deseasonalized"],
+)
+def test_prediction_interval_seasonal_ratio(seasonal_y, method, deseasonalize, use_mle):
+    # Only multiplicative adjustment scales the half-width, by the seasonal
+    # factor of each forecast period. The unscaled half-width of the
+    # deseasonalized series is z * sqrt(sigma2 * (1 + (h - 1) * alpha**2)).
+    # 91 observations do not end at a full cycle, and 14 steps wrap it.
+    y = seasonal_y[:91]
+    model = ThetaModel(
+        y, period=PERIOD, use_test=False, method=method, deseasonalize=deseasonalize
+    )
+    res = model.fit(use_mle=use_mle)
+    steps = 14
+    alpha = res.params.iloc[1]
+    unscaled = stats.norm.ppf(0.95) * np.sqrt(
+        res.sigma2 * (1 + np.arange(steps) * alpha**2)
+    )
+    pi = res.prediction_intervals(steps, alpha=0.1)
+    ratio = (pi["upper"] - pi["lower"]) / 2 / unscaled
+    if method == "multiplicative" and deseasonalize:
+        expected = res.forecast_components(steps)["seasonal"]
+        # The factors differ from one, so that the test can detect no scaling.
+        assert np.ptp(expected) > 0.1
+    else:
+        expected = np.ones(steps)
+    assert_allclose(ratio, expected, rtol=1e-12)
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
