@@ -1222,7 +1222,7 @@ class VARMAXResults(MLEResults):
                         param_name = f"{param_name} (fixed)"
                     param_names.append(param_name)
 
-                return summary_params(res, yname=None, xname=param_names,
+                return summary_params(res, xname=param_names,
                                       alpha=alpha, use_t=False, title=title)
 
             # Add parameter tables for each endogenous variable

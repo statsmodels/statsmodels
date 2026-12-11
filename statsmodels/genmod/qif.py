@@ -10,6 +10,7 @@ from statsmodels.genmod.families import links, varfuncs
 from statsmodels.genmod.generalized_linear_model import GLM
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools.validation import array_like, float_like, int_like
 
 
 class QIFCovariance:
@@ -60,6 +61,25 @@ class QIFIndependence(QIFCovariance):
         self.num_terms = 1
 
     def mat(self, dim, term):
+        """
+        Returns the term'th basis matrix, which is a dim x dim
+        matrix.
+
+        The only basis matrix (term 0) is the identity matrix.
+
+        Parameters
+        ----------
+        dim : int
+            The dimension of the basis matrix.
+        term : int
+            The index of the basis matrix to return.
+
+        Returns
+        -------
+        ndarray or None
+            The dim x dim basis matrix for `term`, or None if `term`
+            is not 0.
+        """
         if term == 0:
             return np.eye(dim)
         else:
@@ -75,6 +95,26 @@ class QIFExchangeable(QIFCovariance):
         self.num_terms = 2
 
     def mat(self, dim, term):
+        """
+        Returns the term'th basis matrix, which is a dim x dim
+        matrix.
+
+        The basis matrices are the identity matrix (term 0) and the
+        matrix of ones (term 1).
+
+        Parameters
+        ----------
+        dim : int
+            The dimension of the basis matrix.
+        term : int
+            The index of the basis matrix to return, 0 or 1.
+
+        Returns
+        -------
+        ndarray or None
+            The dim x dim basis matrix for `term`, or None if `term`
+            is greater than 1.
+        """
         if term == 0:
             return np.eye(dim)
         elif term == 1:
@@ -92,6 +132,33 @@ class QIFAutoregressive(QIFCovariance):
         self.num_terms = 3
 
     def mat(self, dim, term):
+        """
+        Returns the term'th basis matrix, which is a dim x dim
+        matrix.
+
+        The basis matrices are the identity matrix (term 0), the matrix
+        with ones on the first sub- and superdiagonal (term 1), and the
+        matrix with ones in the first and last positions of the
+        diagonal (term 2).
+
+        Parameters
+        ----------
+        dim : int
+            The dimension of the basis matrix, at least 3.
+        term : int
+            The index of the basis matrix to return, 0, 1 or 2.
+
+        Returns
+        -------
+        ndarray or None
+            The dim x dim basis matrix for `term`, or None if `term`
+            is greater than 2.
+
+        Raises
+        ------
+        ValueError
+            If `dim` is less than 3.
+        """
 
         if dim < 3:
             msg = ("Groups must have size at least 3 for "
@@ -114,6 +181,24 @@ class QIFAutoregressive(QIFCovariance):
             return None
 
 
+def _ginv(cmat):
+    """
+    Generalized inverse of the covariance of the estimating equations.
+
+    The estimating equations of the basis matrices can be linearly
+    dependent, and then `cmat` is singular.  The QIF statistic and its
+    derivatives do not depend on the choice of the generalized inverse,
+    since the mean of the estimating equations is in the column space of
+    `cmat`.  The rank is decided on the correlation matrix, so that it
+    does not depend on the scale of the estimating equations.
+    """
+    sd = np.sqrt(np.diag(cmat))
+    evals, evecs = np.linalg.eigh(cmat / np.outer(sd, sd))
+    keep = evals > 1e-10 * evals[-1]
+    evecs = evecs[:, keep] / sd[:, None]
+    return np.dot(evecs / evals[keep], evecs.T)
+
+
 class QIF(base.Model):
     """
     Fit a regression model using quadratic inference functions (QIF).
@@ -130,15 +215,16 @@ class QIF(base.Model):
     groups : array_like
         Labels indicating which group each observation belongs to.
         Observations in different groups should be independent.
-    family : genmod family, optional
+    family : Family, optional
         An instance of a GLM family. The default is Gaussian.
-    cov_struct : QIFCovariance instance, optional
+    cov_struct : QIFCovariance, optional
         An instance of a QIFCovariance. The default is
         QIFIndependence.
-    missing : str, optional
-        Available options are 'none', 'drop', and 'raise'. If 'none', no nan
-        checking is done. If 'drop', any observations with nans are dropped.
-        If 'raise', an error is raised.
+    missing : {"none", "drop", "raise"}, optional
+        If 'none', no nan checking is done. If 'drop', any observations
+        with nans are dropped. If 'raise', an error is raised.
+    **kwargs
+        Extra arguments that are passed to the base model.
 
     References
     ----------
@@ -173,6 +259,8 @@ class QIF(base.Model):
         super().__init__(endog, exog, groups=groups,
                          missing=missing, **kwargs)
 
+        # The base model drops the rows with missing values from groups
+        groups = np.asarray(self.groups)
         self.group_names = list(set(groups))
         self.nobs = len(self.endog)
 
@@ -187,11 +275,6 @@ class QIF(base.Model):
 
         if len(groups) != len(self.endog):
             msg = "QIF: groups and endog should have the same length"
-            raise ValueError(msg)
-
-        if len(self.endog) != self.exog.shape[0]:
-            msg = ("QIF: the length of endog should be equal to the "
-                   "number of rows of exog.")
             raise ValueError(msg)
 
     def objective(self, params):
@@ -219,6 +302,26 @@ class QIF(base.Model):
         gn_deriv : ndarray
             The gradients of each estimating equation with
             respect to the parameter.
+
+        Raises
+        ------
+        ValueError
+            If there are not more groups than estimating equations.
+
+        Notes
+        -----
+        When the estimating equations are linearly dependent, `cmat` is
+        singular and a generalized inverse of `cmat` is used.  This
+        happens for example in a linear model with an intercept and the
+        QIFAutoregressive covariance, or the QIFExchangeable covariance
+        with equal group sizes.
+
+        .. versionchanged:: 0.16.0
+
+           A singular `cmat` raised LinAlgError or gave meaningless
+           values; a generalized inverse is now used.  With no more
+           groups than estimating equations the QIF statistic is
+           constant, which now raises ValueError.
         """
 
         endog = self.endog
@@ -236,6 +339,11 @@ class QIF(base.Model):
         p = exog.shape[1]
 
         d = p * m
+        if len(self.groups_ix) <= d:
+            raise ValueError(
+                "QIF needs more groups than estimating equations, there are "
+                f"{len(self.groups_ix)} groups and {d} estimating equations"
+            )
         gn = np.zeros(d)
         gi = np.zeros(d)
         gi_deriv = np.zeros((d, p))
@@ -290,16 +398,16 @@ class QIF(base.Model):
         gn_deriv /= ngrp
         cmat /= ngrp**2
 
-        qif = np.dot(gn, np.linalg.solve(cmat, gn))
+        cinv = _ginv(cmat)
+        qif = np.dot(gn, np.dot(cinv, gn))
 
         gcg = np.zeros(p)
         for j in range(p):
             cn_deriv[j] /= len(self.groups_ix)**2
-            u = np.linalg.solve(cmat, cn_deriv[j]).T
-            u = np.linalg.solve(cmat, u)
+            u = np.dot(cinv, np.dot(cn_deriv[j], cinv))
             gcg[j] = np.dot(gn, np.dot(u, gn))
 
-        grad = 2 * np.dot(gn_deriv.T, np.linalg.solve(cmat, gn)) - gcg
+        grad = 2 * np.dot(gn_deriv.T, np.dot(cinv, gn)) - gcg
 
         return qif, grad, cmat, gn, gn_deriv
 
@@ -356,10 +464,15 @@ class QIF(base.Model):
             An array_like object of booleans, integers, or index
             values that indicate the subset of the data to use when
             fitting the model.
+        *args
+            Additional positional arguments that are passed to the model.
+        **kwargs
+            Additional keyword arguments that are passed to the model.
 
         Returns
         -------
-        model : QIF model instance
+        QIF
+            The model instance.
         """
 
         if isinstance(groups, str):
@@ -382,18 +495,35 @@ class QIF(base.Model):
             Maximum number of iterations.
         start_params : array_like, optional
             Starting values
+
+            .. versionchanged:: 0.16.0
+
+               `start_params` is copied and no longer updated in place to
+               the estimate, and integer starting values are accepted.
         tol : float, optional
             Convergence threshold for difference of successive
             estimates.
         gtol : float, optional
             Convergence threshold for gradient.
         ddof_scale : int, optional
-            Degrees of freedom for the scale parameter
+            Degrees of freedom for the scale parameter. Except for the
+            binomial and Poisson families, for which the scale is 1, the
+            scale is the sum of squared residuals divided by
+            `nobs - ddof_scale`. The default is the number of columns of
+            exog.
 
         Returns
         -------
-        QIFResults object
+        QIFResults
+            The results instance.
         """
+
+        maxiter = int_like(maxiter, "maxiter")
+        if maxiter < 1:
+            raise ValueError("maxiter must be at least 1")
+        tol = float_like(tol, "tol")
+        gtol = float_like(gtol, "gtol")
+        ddof_scale = float_like(ddof_scale, "ddof_scale", optional=True)
 
         if ddof_scale is None:
             self.ddof_scale = self.exog.shape[1]
@@ -405,7 +535,10 @@ class QIF(base.Model):
             result = model.fit()
             params = result.params
         else:
-            params = start_params
+            # A copy, since the iterations update params in place
+            params = array_like(
+                start_params, "start_params", shape=(self.exog.shape[1],)
+            ).copy()
 
         for _ in range(maxiter):
 
@@ -418,7 +551,7 @@ class QIF(base.Model):
             if gnorm < gtol:
                 break
 
-            cjac = 2 * np.dot(gn_deriv.T, np.linalg.solve(cmat, gn_deriv))
+            cjac = 2 * np.dot(gn_deriv.T, np.dot(_ginv(cmat), gn_deriv))
             step = np.linalg.solve(cjac, grad)
 
             snorm = np.sqrt(np.sum(step * step))
@@ -427,7 +560,7 @@ class QIF(base.Model):
                 break
             params -= step
 
-        vcov = np.dot(gn_deriv.T, np.linalg.solve(cmat, gn_deriv))
+        vcov = np.dot(gn_deriv.T, np.dot(_ginv(cmat), gn_deriv))
         vcov = np.linalg.inv(vcov)
         scale = self.estimate_scale(params)
 
@@ -461,6 +594,10 @@ class QIFResults(base.LikelihoodModelResults):
     def aic(self):
         """
         An AIC-like statistic for models fit using QIF.
+
+        The QIF statistic plus twice the number of parameters.  Not
+        available with the QIFIndependence covariance, for which the QIF
+        statistic is zero.
         """
         if isinstance(self.model.cov_struct, QIFIndependence):
             msg = "AIC not available with QIFIndependence covariance"
@@ -472,6 +609,10 @@ class QIFResults(base.LikelihoodModelResults):
     def bic(self):
         """
         A BIC-like statistic for models fit using QIF.
+
+        The QIF statistic plus the log of the number of observations
+        times the number of parameters.  Not available with the
+        QIFIndependence covariance, for which the QIF statistic is zero.
         """
         if isinstance(self.model.cov_struct, QIFIndependence):
             msg = "BIC not available with QIFIndependence covariance"
@@ -494,11 +635,12 @@ class QIFResults(base.LikelihoodModelResults):
         Parameters
         ----------
         yname : str, optional
-            Default is `y`
+            Name of the endogenous variable. The default is the name of
+            the model's endog.
         xname : list of str, optional
-            Names for the exogenous variables, default is `var_#` where `#`
-            is the 0-based index of the regressor. Must match the number of
-            parameters in the model
+            Names for the exogenous variables. The default is the names
+            of the model's exog. Must match the number of parameters in
+            the model.
         title : str, optional
             Title for the top table. If not None, then this replaces
             the default title
@@ -551,8 +693,7 @@ class QIFResults(base.LikelihoodModelResults):
         from statsmodels.iolib.summary import Summary
         smry = Summary()
         smry.add_table_2cols(self, gleft=top_left, gright=top_right,
-                             yname=yname, xname=xname,
-                             title=title)
+                             yname=yname, title=title)
         smry.add_table_params(self, yname=yname, xname=xname,
                               alpha=alpha, use_t=False)
 

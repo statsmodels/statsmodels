@@ -7,11 +7,13 @@ Unit tests table.py.
 """
 import numpy as np
 from numpy.testing import assert_equal
+import pytest
 
 __docformat__ = "restructuredtext en"
 
 from statsmodels.iolib.table import (
     Cell,
+    Row,
     SimpleTable,
     default_html_fmt,
     default_latex_fmt,
@@ -65,12 +67,49 @@ def custom_labeller(cell):
 
 
 class TestCell:
+    def test_copy_without_datatype(self):
+        # A cell without a row and a datatype has none to copy, and takes the
+        # datatype of the row it is put in
+        source = Cell("x")
+        copy = Cell(source, row=Row([], datatype="header"))
+        assert copy.data == "x"
+        assert copy.datatype == "header"
+        # A cell in a row has the datatype of the row, which its copy keeps
+        in_row = Row(["y"], datatype="stub")[0]
+        assert Cell(in_row).datatype == "stub"
+
+    def test_copy_does_not_change_source(self):
+        # The formatting of a cell made from a cell is its own
+        source = Cell(1.5, datatype=0)
+        copy = Cell(source, data_fmts=["%.3f"])
+        assert copy.format(0, "txt") == "1.500"
+        assert source.format(0, "txt") == "1.5"
+
     def test_celldata(self):
         celldata = cell0data, cell1data, row1data[0], row1data[1]
         cells = [Cell(datum, datatype=i % 2)
                  for i, datum in enumerate(celldata)]
         for cell, datum in zip(cells, celldata, strict=True):
             assert_equal(cell.data, datum)
+
+    def test_str(self):
+        assert str(Cell(3.5)) == "3.5"
+        assert str(Cell("abc", datatype="stub")) == "abc"
+
+    def test_copy(self):
+        # A cell made from a cell has its data, datatype and formatting
+        source = Cell(3.14159, datatype=0, data_fmts=["%.2f"])
+        copy = Cell(source)
+        assert copy.data == source.data
+        assert copy.datatype == 0
+        assert copy.format(0, "txt") == source.format(0, "txt") == "3.14"
+
+    def test_unknown_datatype(self):
+        cell = Cell("x", datatype="bogus")
+        with pytest.raises(ValueError, match="Unknown cell datatype: bogus"):
+            cell.alignment("txt")
+        with pytest.raises(ValueError, match="Unknown cell datatype: bogus"):
+            cell.format(0, "txt")
 
 
 class TestSimpleTable:

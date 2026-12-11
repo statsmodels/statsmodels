@@ -876,10 +876,9 @@ class DiscreteMargins:
             )
         else:
             yname = model.endog_names
-            yname_list = [yname]
 
         smry.add_table_2cols(
-            self, gleft=top_left, gright=[], yname=yname, xname=exog_names, title=title
+            self, gleft=top_left, gright=[], yname=yname, title=title
         )
 
         # NOTE: add_table_params is not general enough yet for margeff
@@ -903,7 +902,6 @@ class DiscreteMargins:
                 )
                 tble = summary_params(
                     restup,
-                    yname=yname_list[eq],
                     xname=exog_names,
                     alpha=alpha,
                     use_t=False,
@@ -928,7 +926,6 @@ class DiscreteMargins:
             restup = (results, margeff, margeff_se, tvalues, pvalues, conf_int)
             table = summary_params(
                 restup,
-                yname=yname,
                 xname=exog_names,
                 alpha=alpha,
                 use_t=False,

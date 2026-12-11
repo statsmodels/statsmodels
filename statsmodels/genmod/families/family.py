@@ -28,11 +28,14 @@ class Family:
 
     Parameters
     ----------
-    link : a link function instance
-        Link is the linear transformation function.
-        See the individual families for available links.
-    variance : a variance function
-        Measures the variance as a function of the mean probabilities.
+    link : Link
+        An instance of a link function, the transformation of the mean
+        that is linear in the parameters. A link class instead of an instance
+        raises a TypeError. See the individual families for available links.
+    variance : callable
+        An instance of a variance function from
+        statsmodels.genmod.families.varfuncs, which gives the variance as a
+        function of the mean and has a ``deriv`` method.
         See the individual families for the default variance function.
     check_link : bool, optional
         If True (default), then an exception is raised if the link is invalid
@@ -70,10 +73,9 @@ class Family:
         if self._check_link:
             if not isinstance(link, L.Link):
                 raise TypeError("The input should be a valid Link object.")
-            if hasattr(self, "links"):
-                if not any(isinstance(link, _) for _ in self.links):
-                    msg = "Invalid link for family, should be in %s. (got %s)"
-                    raise ValueError(msg % (repr(self.links), link))
+            if not any(isinstance(link, _) for _ in self.links):
+                msg = "Invalid link for family, should be in %s. (got %s)"
+                raise ValueError(msg % (repr(self.links), link))
 
     def _getlink(self):
         """
@@ -108,7 +110,7 @@ class Family:
         Returns
         -------
         mu_0 : ndarray
-            The first guess on the transformed response variable.
+            The first guess of the mean of the response variable.
 
         Notes
         -----
@@ -126,8 +128,8 @@ class Family:
 
         Parameters
         ----------
-        mu : array_like
-            The transformed mean response variable in the exponential family
+        mu : ndarray
+            The mean response variable in the exponential family
 
         Returns
         -------
@@ -151,9 +153,9 @@ class Family:
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -193,9 +195,9 @@ class Family:
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -248,7 +250,7 @@ class Family:
 
         Parameters
         ----------
-        mu : array_like
+        mu : ndarray
             The mean response variables
 
         Returns
@@ -266,9 +268,9 @@ class Family:
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             Usually the endogenous response variable.
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -296,9 +298,9 @@ class Family:
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             Usually the endogenous response variable.
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -334,15 +336,20 @@ class Family:
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
         scale : float, optional
             An optional argument to divide the residuals by sqrt(scale).
             The default is 1.
+
+        Returns
+        -------
+        resid_anscombe : ndarray
+            The Anscombe residuals as defined below.
 
         See Also
         --------
@@ -383,9 +390,9 @@ class Poisson(Family):
 
     Parameters
     ----------
-    link : a link instance, optional
+    link : Link, optional
         The default link for the Poisson family is the log link. Available
-        links are log, identity, and sqrt. See statsmodels.families.links for
+        links are log, identity, and sqrt. See statsmodels.genmod.families.links for
         more information.
     check_link : bool, optional
         If True (default), then an exception is raised if the link is invalid
@@ -394,15 +401,15 @@ class Poisson(Family):
 
     Attributes
     ----------
-    Poisson.link : a link instance
+    link : Link
         The link function of the Poisson instance.
-    Poisson.variance : varfuncs instance
+    variance : varfuncs.Power
         ``variance`` is an instance of
         statsmodels.genmod.families.varfuncs.mu
 
     See Also
     --------
-    statsmodels.genmod.families.family.Family : Parent class for all links.
+    statsmodels.genmod.families.family.Family : Parent class for all families.
     :ref:`links` : Further details on links.
     """
 
@@ -424,9 +431,9 @@ class Poisson(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable.
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
 
         Returns
@@ -452,9 +459,9 @@ class Poisson(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             Usually the endogenous response variable.
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -483,9 +490,9 @@ class Poisson(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -519,7 +526,7 @@ class Poisson(Family):
 
         Parameters
         ----------
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         scale : float, optional
             The scale parameter is ignored.
@@ -529,8 +536,8 @@ class Poisson(Family):
 
         Returns
         -------
-        distribution instance
-
+        dist : scipy.stats distribution
+            A frozen scipy.stats.poisson distribution with mean `mu`.
         """
 
         return stats.poisson(mu)
@@ -542,7 +549,7 @@ class Gaussian(Family):
 
     Parameters
     ----------
-    link : a link instance, optional
+    link : Link, optional
         The default link for the Gaussian family is the identity link.
         Available links are log, identity, and inverse.
         See statsmodels.genmod.families.links for more information.
@@ -553,15 +560,15 @@ class Gaussian(Family):
 
     Attributes
     ----------
-    Gaussian.link : a link instance
+    link : Link
         The link function of the Gaussian instance
-    Gaussian.variance : varfunc instance
+    variance : varfuncs.VarianceFunction
         ``variance`` is an instance of
         statsmodels.genmod.families.varfuncs.constant
 
     See Also
     --------
-    statsmodels.genmod.families.family.Family : Parent class for all links.
+    statsmodels.genmod.families.family.Family : Parent class for all families.
     :ref:`links` : Further details on links.
     """
 
@@ -580,9 +587,9 @@ class Gaussian(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable.
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
 
         Returns
@@ -605,9 +612,9 @@ class Gaussian(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             Usually the endogenous response variable.
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -622,8 +629,16 @@ class Gaussian(Family):
 
         Notes
         -----
-        If the link is the identity link function then the
-        log-likelihood function is the same as the classical OLS model.
+        The log-likelihood of observation i is
+
+        .. math::
+
+           ll_i = -1 / 2 * (var\_weights_i * (Y_i - \mu_i)^2 / scale +
+                  \log(2 * \pi * scale / var\_weights_i))
+
+        for any link. With the identity link, no weights and the maximum
+        likelihood estimate of the scale, :math:`scale = SSR / nobs`, the sum
+        is the log-likelihood of the classical OLS model
 
         .. math::
 
@@ -633,15 +648,7 @@ class Gaussian(Family):
 
         .. math::
 
-           SSR = \sum_i (Y_i - g^{-1}(\mu_i))^2
-
-        If the link is not the identity link then the log-likelihood
-        function is defined as
-
-        .. math::
-
-           ll_i = -1 / 2 \sum_i  * var\_weights * ((Y_i - mu_i)^2 / scale +
-                                                \log(2 * \pi * scale))
+           SSR = \sum_i (Y_i - \mu_i)^2
         """
         ll_obs = -var_weights * (endog - mu) ** 2 / scale
         ll_obs += -np.log(scale / var_weights) - np.log(2 * np.pi)
@@ -654,9 +661,9 @@ class Gaussian(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -689,7 +696,7 @@ class Gaussian(Family):
 
         Parameters
         ----------
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         scale : float
             The scale parameter is required argument for get_distribution.
@@ -698,8 +705,9 @@ class Gaussian(Family):
 
         Returns
         -------
-        distribution instance
-
+        dist : scipy.stats distribution
+            A frozen scipy.stats.norm distribution with mean `mu` and variance
+            ``scale / var_weights``.
         """
 
         scale_n = scale / var_weights
@@ -712,7 +720,7 @@ class Gamma(Family):
 
     Parameters
     ----------
-    link : a link instance, optional
+    link : Link, optional
         The default link for the Gamma family is the inverse link.
         Available links are log, identity, and inverse.
         See statsmodels.genmod.families.links for more information.
@@ -723,15 +731,15 @@ class Gamma(Family):
 
     Attributes
     ----------
-    Gamma.link : a link instance
+    link : Link
         The link function of the Gamma instance
-    Gamma.variance : varfunc instance
+    variance : varfuncs.Power
         ``variance`` is an instance of
-        statsmodels.genmod.family.varfuncs.mu_squared
+        statsmodels.genmod.families.varfuncs.mu_squared
 
     See Also
     --------
-    statsmodels.genmod.families.family.Family : Parent class for all links.
+    statsmodels.genmod.families.family.Family : Parent class for all families.
     :ref:`links` : Further details on links.
     """
 
@@ -752,9 +760,9 @@ class Gamma(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable.
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
 
         Returns
@@ -780,9 +788,9 @@ class Gamma(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             Usually the endogenous response variable.
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -800,8 +808,8 @@ class Gamma(Family):
         .. math::
 
             ll_i = var\_weights_i / scale * (\ln(var\_weights_i * endog_i /
-            (scale * \mu_i)) - (var\_weights_i * endog_i) /
-            (scale * \mu_i)) - \ln \Gamma(var\_weights_i / scale) - \ln(\endog_i)
+            (scale * \mu_i)) - endog_i / \mu_i) -
+            \ln \Gamma(var\_weights_i / scale) - \ln(endog_i)
 
         **Note on weights parameterization**
 
@@ -838,9 +846,9 @@ class Gamma(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -872,7 +880,7 @@ class Gamma(Family):
 
         Parameters
         ----------
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         scale : float
             The scale parameter is required argument for get_distribution.
@@ -881,8 +889,9 @@ class Gamma(Family):
 
         Returns
         -------
-        distribution instance
-
+        dist : scipy.stats distribution
+            A frozen scipy.stats.gamma distribution with mean `mu` and variance
+            ``scale / var_weights * mu**2``.
         """
         # combine var_weights with scale
         scale_ = scale / var_weights
@@ -897,9 +906,10 @@ class Binomial(Family):
 
     Parameters
     ----------
-    link : a link instance, optional
+    link : Link, optional
         The default link for the Binomial family is the logit link.
-        Available links are logit, probit, cauchy, log, loglog, and cloglog.
+        Available links are logit, probit, cauchy, log, logc, cloglog, loglog
+        and identity, and CDFLink and the other subclasses of Logit.
         See statsmodels.genmod.families.links for more information.
     check_link : bool, optional
         If True (default), then an exception is raised if the link is invalid
@@ -908,15 +918,15 @@ class Binomial(Family):
 
     Attributes
     ----------
-    Binomial.link : a link instance
+    link : Link
         The link function of the Binomial instance
-    Binomial.variance : varfunc instance
+    variance : varfuncs.Binomial
         ``variance`` is an instance of
         statsmodels.genmod.families.varfuncs.binary
 
     See Also
     --------
-    statsmodels.genmod.families.family.Family : Parent class for all links.
+    statsmodels.genmod.families.family.Family : Parent class for all families.
     :ref:`links` : Further details on links.
 
     Notes
@@ -962,6 +972,19 @@ class Binomial(Family):
     def starting_mu(self, y):
         r"""
         The starting values for the IRLS algorithm for the Binomial family.
+
+        Parameters
+        ----------
+        y : ndarray
+            The untransformed response variable, the proportion of successes.
+
+        Returns
+        -------
+        mu_0 : ndarray
+            The first guess of the mean of the response variable.
+
+        Notes
+        -----
         A good choice for the binomial family is :math:`\mu_0 = (Y_i + 0.5)/2`
         """
         return (y + 0.5) / 2
@@ -973,18 +996,25 @@ class Binomial(Family):
         Parameters
         ----------
         endog : ndarray
-            Endogenous response variable
+            Endogenous response variable, 1d or 2d with two columns
         freq_weights : ndarray
-            1d array of frequency weights
+            1d array of frequency weights. It is not used.
 
         Returns
         -------
-        If `endog` is binary, returns `endog`
+        endog : ndarray
+            If `endog` is 1d, `endog` unchanged. If `endog` is a 2d array, the
+            input is assumed to be in the format (successes, failures) and
+            successes / (successes + failures) is returned.
+        n_trials : ndarray
+            The number of trials of each observation, ones if `endog` is 1d
+            and successes + failures if it is 2d. `n` is set to it in the
+            2d case.
 
-        If `endog` is a 2d array, then the input is assumed to be in the format
-        (successes, failures) and
-        successes/(success + failures) is returned.  And n is set to
-        successes + failures.
+        Raises
+        ------
+        ValueError
+            If `endog` has more than two columns.
         """
         # if not np.all(np.asarray(freq_weights) == 1):
         #     self.variance = V.Binomial(n=freq_weights)
@@ -1008,9 +1038,9 @@ class Binomial(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable.
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
 
         Returns
@@ -1037,14 +1067,14 @@ class Binomial(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             Usually the endogenous response variable.
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
         scale : float, optional
-            The scale parameter. The default is 1.
+            The scale parameter is ignored.
 
         Returns
         -------
@@ -1091,9 +1121,9 @@ class Binomial(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -1156,21 +1186,23 @@ class Binomial(Family):
 
         Parameters
         ----------
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         scale : float, optional
             The scale parameter is ignored.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
-            var_weights are ignored for Poisson.
-        n_trials : int, optional
-            Number of trials for the binomial distribution. The default is 1
-            which corresponds to a Bernoulli random variable.
+            var_weights are ignored for Binomial.
+        n_trials : int or array_like, optional
+            Number of trials for the binomial distribution, a scalar or one
+            per observation. The default is 1 which corresponds to a Bernoulli
+            random variable.
 
         Returns
         -------
-        distribution instance
-
+        dist : scipy.stats distribution
+            A frozen scipy.stats.binom distribution with `n_trials` trials and
+            success probability `mu`.
         """
 
         return stats.binom(n=n_trials, p=mu)
@@ -1182,7 +1214,7 @@ class InverseGaussian(Family):
 
     Parameters
     ----------
-    link : a link instance, optional
+    link : Link, optional
         The default link for the inverse Gaussian family is the
         inverse squared link.
         Available links are InverseSquared, Inverse, Log, and Identity.
@@ -1194,15 +1226,15 @@ class InverseGaussian(Family):
 
     Attributes
     ----------
-    InverseGaussian.link : a link instance
+    link : Link
         The link function of the inverse Gaussian instance
-    InverseGaussian.variance : varfunc instance
+    variance : varfuncs.Power
         ``variance`` is an instance of
         statsmodels.genmod.families.varfuncs.mu_cubed
 
     See Also
     --------
-    statsmodels.genmod.families.family.Family : Parent class for all links.
+    statsmodels.genmod.families.family.Family : Parent class for all families.
     :ref:`links` : Further details on links.
 
     Notes
@@ -1231,9 +1263,9 @@ class InverseGaussian(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable.
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
 
         Returns
@@ -1256,9 +1288,9 @@ class InverseGaussian(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             Usually the endogenous response variable.
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -1276,8 +1308,8 @@ class InverseGaussian(Family):
         .. math::
 
            ll_i = -1/2 * (var\_weights_i * (endog_i - \mu_i)^2 /
-           (scale * endog_i * \mu_i^2) + \ln(scale * \endog_i^3 /
-           var\_weights_i) - \ln(2 * \pi))
+           (scale * endog_i * \mu_i^2) + \ln(scale * endog_i^3 /
+           var\_weights_i) + \ln(2 * \pi))
         """
         ll_obs = -var_weights * (endog - mu) ** 2 / (scale * endog * mu**2)
         ll_obs += -np.log(scale * endog**3 / var_weights) - np.log(2 * np.pi)
@@ -1290,9 +1322,9 @@ class InverseGaussian(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -1323,7 +1355,7 @@ class InverseGaussian(Family):
 
         Parameters
         ----------
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         scale : float
             The scale parameter is required argument for get_distribution.
@@ -1332,8 +1364,9 @@ class InverseGaussian(Family):
 
         Returns
         -------
-        distribution instance
-
+        dist : scipy.stats distribution
+            A frozen scipy.stats.invgauss distribution with mean `mu` and
+            variance ``scale / var_weights * mu**3``.
         """
         # combine var_weights with scale
         scale_ = scale / var_weights
@@ -1347,14 +1380,15 @@ class NegativeBinomial(Family):
 
     Parameters
     ----------
-    link : a link instance, optional
+    link : Link, optional
         The default link for the negative binomial family is the log link.
         Available links are log, cloglog, identity, nbinom and power.
         See statsmodels.genmod.families.links for more information.
     alpha : float, optional
         The ancillary parameter for the negative binomial distribution.
-        For now ``alpha`` is assumed to be nonstochastic.  The default value
-        is 1.  Permissible values are usually assumed to be between .01 and 2.
+        For now ``alpha`` is assumed to be nonstochastic.  If it is not
+        given, the value 1 is used and a ValueWarning is issued.
+        Permissible values are usually assumed to be between .01 and 2.
     check_link : bool, optional
         If True (default), then an exception is raised if the link is invalid
         for the family.
@@ -1362,21 +1396,22 @@ class NegativeBinomial(Family):
 
     Attributes
     ----------
-    NegativeBinomial.link : a link instance
+    link : Link
         The link function of the negative binomial instance
-    NegativeBinomial.variance : varfunc instance
+    variance : varfuncs.NegativeBinomial
         ``variance`` is an instance of
-        statsmodels.genmod.families.varfuncs.nbinom
+        statsmodels.genmod.families.varfuncs.NegativeBinomial with the
+        ``alpha`` of the family.
+    alpha : float
+        The ancillary parameter.
 
     See Also
     --------
-    statsmodels.genmod.families.family.Family : Parent class for all links.
+    statsmodels.genmod.families.family.Family : Parent class for all families.
     :ref:`links` : Further details on links.
 
     Notes
     -----
-    Power link functions are not yet supported.
-
     Parameterization for :math:`y=0, 1, 2, \ldots` is
 
     .. math::
@@ -1420,9 +1455,9 @@ class NegativeBinomial(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable.
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
 
         Returns
@@ -1452,9 +1487,9 @@ class NegativeBinomial(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             Usually the endogenous response variable.
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -1473,9 +1508,9 @@ class NegativeBinomial(Family):
 
         .. math::
 
-           llf = \sum_i var\_weights_i / scale * (Y_i * \log{(\alpha * \mu_i /
-                 (1 + \alpha * \mu_i))} - \log{(1 + \alpha * \mu_i)}/
-                 \alpha + Constant)
+           ll_i = var\_weights_i / scale * (Y_i * \log{(\alpha * \mu_i /
+                  (1 + \alpha * \mu_i))} - \log{(1 + \alpha * \mu_i)}/
+                  \alpha + Constant)
 
         where :math:`Constant` is defined as:
 
@@ -1483,12 +1518,6 @@ class NegativeBinomial(Family):
 
            Constant = \ln \Gamma{(Y_i + 1/ \alpha )} - \ln \Gamma(Y_i + 1) -
                       \ln \Gamma{(1/ \alpha )}
-
-        constant = (special.gammaln(endog + 1 / self.alpha) -
-                    special.gammaln(endog+1)-special.gammaln(1/self.alpha))
-        return (endog * np.log(self.alpha * mu / (1 + self.alpha * mu)) -
-                np.log(1 + self.alpha * mu) / self.alpha +
-                constant) * var_weights / scale
         """
         ll_obs = endog * np.log(self.alpha * mu)
         ll_obs -= (endog + 1 / self.alpha) * np.log(1 + self.alpha * mu)
@@ -1503,9 +1532,9 @@ class NegativeBinomial(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -1556,7 +1585,7 @@ class NegativeBinomial(Family):
 
         Parameters
         ----------
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         scale : float, optional
             The scale parameter is ignored.
@@ -1566,8 +1595,9 @@ class NegativeBinomial(Family):
 
         Returns
         -------
-        distribution instance
-
+        dist : scipy.stats distribution
+            A frozen scipy.stats.nbinom distribution with mean `mu` and
+            variance ``mu + alpha * mu**2``.
         """
         size = 1.0 / self.alpha
         prob = size / (size + mu)
@@ -1580,7 +1610,7 @@ class Tweedie(Family):
 
     Parameters
     ----------
-    link : a link instance, optional
+    link : Link, optional
         The default link for the Tweedie family is the log link.
         Available links are log, Power and any aliases of power.
         See statsmodels.genmod.families.links for more information.
@@ -1588,9 +1618,10 @@ class Tweedie(Family):
         The variance power. The default is 1.
     eql : bool, optional
         If True, the Extended Quasi-Likelihood is used, else the
-        likelihood is used.
+        likelihood is used. The default is False.
         In both cases, for likelihood computations the var_power
-        must be between 1 and 2.
+        must be between 1 and 2: with eql=True another var_power raises a
+        ValueError, with eql=False the log-likelihood is NaN.
     check_link : bool, optional
         If True (default), then an exception is raised if the link is invalid
         for the family.
@@ -1598,24 +1629,28 @@ class Tweedie(Family):
 
     Attributes
     ----------
-    Tweedie.link : a link instance
+    link : Link
         The link function of the Tweedie instance
-    Tweedie.variance : varfunc instance
+    variance : varfuncs.Power
         ``variance`` is an instance of
         statsmodels.genmod.families.varfuncs.Power
-    Tweedie.var_power : float
+    var_power : float
         The power parameter of the variance function.
+    eql : bool
+        Whether the Extended Quasi-Likelihood is used.
 
     See Also
     --------
-    statsmodels.genmod.families.family.Family : Parent class for all links.
+    statsmodels.genmod.families.family.Family : Parent class for all families.
     :ref:`links` : Further details on links.
 
     Notes
     -----
-    Log-likelihood function not implemented because of the complexity of
-    calculating an infinite series of summations. The variance power can be
-    estimated using the ``estimate_tweedie_power`` function that is part of the
+    The log-likelihood with eql=False is the Poisson log-likelihood for
+    var_power 1, the Gamma log-likelihood for var_power 2, and the compound
+    Poisson-gamma log-likelihood, evaluated as a series, for var_power between
+    1 and 2. The variance power can be estimated using the
+    ``estimate_tweedie_power`` method of the
     statsmodels.genmod.generalized_linear_model.GLM class.
     """
 
@@ -1642,9 +1677,9 @@ class Tweedie(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable.
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
 
         Returns
@@ -1690,7 +1725,8 @@ class Tweedie(Family):
         """
         p = self.var_power
         if p == 1:
-            dev = np.where(endog == 0, mu, endog * np.log(endog / mu) + (mu - endog))
+            # xlogy is 0 at endog = 0, so the unit deviance is mu there
+            dev = special.xlogy(endog, endog / mu) + (mu - endog)
         elif p == 2:
             endog1 = self._clean(endog)
             dev = ((endog - mu) / mu) - np.log(endog1 / mu)
@@ -1709,9 +1745,9 @@ class Tweedie(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             Usually the endogenous response variable.
-        mu : array_like
+        mu : ndarray
             Usually but not always the fitted mean response variable.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
@@ -1726,9 +1762,12 @@ class Tweedie(Family):
 
         Notes
         -----
-        If eql is True, the Extended Quasi-Likelihood is used.  At present,
-        this method returns NaN if eql is False.  When the actual likelihood
-        is implemented, it will be accessible by setting eql to False.
+        For var_power 1 and 2 the Poisson and the Gamma log-likelihoods are
+        returned, also if eql is True. Otherwise, if eql is True, the Extended
+        Quasi-Likelihood is used. If eql is False, the full log-likelihood is
+        used for var_power between 1 and 2, the log of the compound
+        Poisson-gamma density evaluated as a series (Dunn and Smyth, 2005),
+        and NaN is returned for other values of var_power.
 
         The Extended Quasi-Likelihood of Nelder and Pregibon (1987) is
 
@@ -1754,6 +1793,10 @@ class Tweedie(Family):
 
         References
         ----------
+        PK Dunn, GK Smyth (2005).  Series evaluation of Tweedie exponential
+        dispersion model densities.  Statistics and Computing 15,
+        pp 267-280.
+
         R Kaas (2005).  Compound Poisson Distributions and GLM's -- Tweedie's
         Distribution.
         https://core.ac.uk/download/pdf/6347266.pdf#page=11
@@ -1798,8 +1841,7 @@ class Tweedie(Family):
             ll_obs = (endog * theta - kappa) / scale
             idx = endog > 0
             if np.any(idx):
-                if not np.isscalar(endog):
-                    endog = endog[idx]
+                endog = endog[idx]
                 if not np.isscalar(scale):
                     scale = scale[idx]
                 x = ((p - 1) * scale / endog) ** alpha
@@ -1837,9 +1879,9 @@ class Tweedie(Family):
 
         Parameters
         ----------
-        endog : array_like
+        endog : ndarray
             The endogenous response variable
-        mu : array_like
+        mu : ndarray
             The inverse of the link function at the linear predicted values.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.

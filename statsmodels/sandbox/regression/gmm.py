@@ -367,7 +367,6 @@ class IVRegressionResults(RegressionResults):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
         smry.add_table_params(self, yname=yname, xname=xname, alpha=alpha, use_t=True)
@@ -377,7 +376,6 @@ class IVRegressionResults(RegressionResults):
             gleft=diagn_left,
             gright=diagn_right,
             yname=yname,
-            xname=xname,
             title="",
         )
 
@@ -1420,7 +1418,6 @@ class GMMResults(LikelihoodModelResults):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
         smry.add_table_params(

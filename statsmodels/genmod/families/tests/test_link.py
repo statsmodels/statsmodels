@@ -2,12 +2,16 @@
 Test functions for genmod.families.links
 """
 
+from decimal import Decimal, localcontext
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_less, assert_equal
+import pandas as pd
 import pytest
 from scipy import stats
 
 from statsmodels.genmod import families
+from statsmodels.genmod.families import varfuncs
 from statsmodels.tools import numdiff as nd
 
 # Family instances
@@ -143,6 +147,255 @@ def test_inverse_deriv2():
             d2 = link.inverse_deriv2(z)
             d2a = nd.approx_fprime(np.r_[z], link.inverse_deriv)
             assert_allclose(d2, d2a, rtol=5e-6, atol=1e-6, err_msg=str(link))
+
+
+def _power_closed_form(a):
+    # g(p) = p**a and its inverse z**(1/a), with the derivatives written out
+    b = 1.0 / a
+    return {
+        "__call__": lambda p: p**a,
+        "deriv": lambda p: a * p ** (a - 1),
+        "deriv2": lambda p: a * (a - 1) * p ** (a - 2),
+        "inverse": lambda z: z**b,
+        "inverse_deriv": lambda z: b * z ** (b - 1),
+        "inverse_deriv2": lambda z: b * (b - 1) * z ** (b - 2),
+    }
+
+
+def _cauchy_g(p):
+    return np.tan(np.pi * (p - 0.5))
+
+
+def _loglog_inverse_deriv(z):
+    return np.exp(-np.exp(-z) - z)
+
+
+def _nbinom_inverse(z, alpha):
+    return np.exp(z) / (alpha * (1 - np.exp(z)))
+
+
+_NB_ALPHA = 0.7
+
+# Closed forms of the link g, its first two derivatives, the inverse link and
+# its first two derivatives, written independently of the implementations.
+# Probabilities in (0, 1) for the binary links, positive means for the others.
+_CLOSED_FORM_LINKS = [
+    (
+        links.Logit(),
+        "prob",
+        {
+            "__call__": lambda p: np.log(p / (1 - p)),
+            "deriv": lambda p: 1 / (p * (1 - p)),
+            "deriv2": lambda p: (2 * p - 1) / (p * (1 - p)) ** 2,
+            "inverse": lambda z: 1 / (1 + np.exp(-z)),
+            "inverse_deriv": lambda z: np.exp(z) / (1 + np.exp(z)) ** 2,
+            "inverse_deriv2": lambda z: (
+                np.exp(z) * (1 - np.exp(z)) / (1 + np.exp(z)) ** 3
+            ),
+        },
+    ),
+    (links.Power(power=2.0), "pos", _power_closed_form(2.0)),
+    (links.Power(power=1.0 / 3), "pos", _power_closed_form(1.0 / 3)),
+    (links.Power(power=-0.5), "pos", _power_closed_form(-0.5)),
+    (links.Power(power=1.5), "pos", _power_closed_form(1.5)),
+    (links.InversePower(), "pos", _power_closed_form(-1.0)),
+    (links.Sqrt(), "pos", _power_closed_form(0.5)),
+    (links.InverseSquared(), "pos", _power_closed_form(-2.0)),
+    (
+        links.Identity(),
+        "pos",
+        {
+            "__call__": lambda p: p,
+            "deriv": np.ones_like,
+            "deriv2": np.zeros_like,
+            "inverse": lambda z: z,
+            "inverse_deriv": np.ones_like,
+            "inverse_deriv2": np.zeros_like,
+        },
+    ),
+    (
+        links.Log(),
+        "pos",
+        {
+            "__call__": np.log,
+            "deriv": lambda p: 1 / p,
+            "deriv2": lambda p: -1 / p**2,
+            "inverse": np.exp,
+            "inverse_deriv": np.exp,
+            "inverse_deriv2": np.exp,
+        },
+    ),
+    (
+        links.LogC(),
+        "prob",
+        {
+            "__call__": lambda p: np.log(1 - p),
+            "deriv": lambda p: -1 / (1 - p),
+            "deriv2": lambda p: -1 / (1 - p) ** 2,
+            "inverse": lambda z: 1 - np.exp(z),
+            "inverse_deriv": lambda z: -np.exp(z),
+            "inverse_deriv2": lambda z: -np.exp(z),
+        },
+    ),
+    (
+        links.Probit(),
+        "prob",
+        {
+            "__call__": stats.norm.ppf,
+            "deriv": lambda p: 1 / stats.norm.pdf(stats.norm.ppf(p)),
+            "deriv2": lambda p: (
+                stats.norm.ppf(p) / stats.norm.pdf(stats.norm.ppf(p)) ** 2
+            ),
+            "inverse": stats.norm.cdf,
+            "inverse_deriv": stats.norm.pdf,
+            "inverse_deriv2": lambda z: -z * stats.norm.pdf(z),
+        },
+    ),
+    (
+        links.Cauchy(),
+        "prob",
+        {
+            "__call__": _cauchy_g,
+            "deriv": lambda p: np.pi * (1 + _cauchy_g(p) ** 2),
+            "deriv2": lambda p: (
+                2 * np.pi**2 * _cauchy_g(p) * (1 + _cauchy_g(p) ** 2)
+            ),
+            "inverse": lambda z: 0.5 + np.arctan(z) / np.pi,
+            "inverse_deriv": lambda z: 1 / (np.pi * (1 + z**2)),
+            "inverse_deriv2": lambda z: -2 * z / (np.pi * (1 + z**2) ** 2),
+        },
+    ),
+    (
+        links.CLogLog(),
+        "prob",
+        {
+            "__call__": lambda p: np.log(-np.log(1 - p)),
+            "deriv": lambda p: -1 / ((1 - p) * np.log(1 - p)),
+            "deriv2": lambda p: (
+                -(1 + np.log(1 - p)) / ((1 - p) ** 2 * np.log(1 - p) ** 2)
+            ),
+            "inverse": lambda z: 1 - np.exp(-np.exp(z)),
+            "inverse_deriv": lambda z: np.exp(z - np.exp(z)),
+            "inverse_deriv2": lambda z: np.exp(z - np.exp(z)) * (1 - np.exp(z)),
+        },
+    ),
+    (
+        links.LogLog(),
+        "prob",
+        {
+            "__call__": lambda p: -np.log(-np.log(p)),
+            "deriv": lambda p: -1 / (p * np.log(p)),
+            "deriv2": lambda p: (1 + np.log(p)) / (p * np.log(p)) ** 2,
+            "inverse": lambda z: np.exp(-np.exp(-z)),
+            "inverse_deriv": _loglog_inverse_deriv,
+            "inverse_deriv2": lambda z: _loglog_inverse_deriv(z) * (np.exp(-z) - 1),
+        },
+    ),
+    (
+        links.NegativeBinomial(alpha=_NB_ALPHA),
+        "pos",
+        {
+            "__call__": lambda p: np.log(_NB_ALPHA * p / (1 + _NB_ALPHA * p)),
+            "deriv": lambda p: 1 / (p + _NB_ALPHA * p**2),
+            "deriv2": lambda p: (
+                -(1 + 2 * _NB_ALPHA * p) / (p + _NB_ALPHA * p**2) ** 2
+            ),
+            "inverse": lambda z: _nbinom_inverse(z, _NB_ALPHA),
+            "inverse_deriv": lambda z: (
+                np.exp(z) / (_NB_ALPHA * (1 - np.exp(z)) ** 2)
+            ),
+            "inverse_deriv2": lambda z: (
+                np.exp(z) * (1 + np.exp(z)) / (_NB_ALPHA * (1 - np.exp(z)) ** 3)
+            ),
+        },
+    ),
+]
+
+_LINK_METHODS = [
+    "__call__",
+    "deriv",
+    "deriv2",
+    "inverse",
+    "inverse_deriv",
+    "inverse_deriv2",
+]
+
+
+@pytest.mark.parametrize("method", _LINK_METHODS)
+@pytest.mark.parametrize(
+    "link, domain, closed_form",
+    _CLOSED_FORM_LINKS,
+    ids=[
+        type(case[0]).__name__ + (
+            f"({case[0].power:g})" if type(case[0]) is links.Power else ""
+        )
+        for case in _CLOSED_FORM_LINKS
+    ],
+)
+def test_link_closed_form(link, domain, closed_form, method):
+    # Every method of every link against its closed form, including the
+    # links that use the generic Link.inverse_deriv2 (Logit, Log, CLogLog,
+    # NegativeBinomial) and Power links that are not one of the aliases.
+    if domain == "prob":
+        p = np.array([0.03, 0.15, 0.3, 0.45, 0.62, 0.8, 0.95])
+    else:
+        p = np.array([0.2, 0.5, 1.0, 2.5, 7.0])
+    # the inverse methods are evaluated at the linear predictors of p
+    z = closed_form["__call__"](p)
+    x = z if method.startswith("inverse") else p
+    actual = getattr(link, method)(x)
+    expected = closed_form[method](x)
+    assert_allclose(actual, expected, rtol=1e-10)
+    if method == "inverse":
+        assert_allclose(actual, p, rtol=1e-10)
+
+
+_EPS = np.finfo(float).eps
+_CLOSED_FORMS = {type(case[0]): case[2] for case in _CLOSED_FORM_LINKS}
+_CLOSED_FORMS[links.CDFLink] = _CLOSED_FORMS[links.Probit]
+
+# Links and methods that clip their argument to [eps, 1 - eps] ("prob") or to
+# [eps, inf) ("pos") (CLogLog is checked in test_cloglog_clipping_boundaries)
+_CLIPPED_METHODS = [
+    (links.Logit(), "__call__", "prob"),
+    (links.Logit(), "deriv", "prob"),
+    (links.Log(), "__call__", "pos"),
+    (links.Log(), "deriv", "pos"),
+    (links.Log(), "deriv2", "pos"),
+    (links.LogC(), "__call__", "prob"),
+    (links.LogC(), "deriv", "prob"),
+    (links.LogC(), "deriv2", "prob"),
+    (links.CDFLink(), "__call__", "prob"),
+    (links.CDFLink(), "deriv", "prob"),
+    (links.CDFLink(), "deriv2", "prob"),
+    (links.Probit(), "deriv2", "prob"),
+    (links.Cauchy(), "deriv2", "prob"),
+    (links.LogLog(), "__call__", "prob"),
+    (links.LogLog(), "deriv", "prob"),
+    (links.LogLog(), "deriv2", "prob"),
+    (links.NegativeBinomial(alpha=_NB_ALPHA), "__call__", "pos"),
+]
+
+
+@pytest.mark.parametrize(
+    "link, method, domain",
+    _CLIPPED_METHODS,
+    ids=[f"{type(c[0]).__name__}-{c[1]}" for c in _CLIPPED_METHODS],
+)
+def test_link_clips_domain_edges(link, method, domain):
+    # Values on or outside the edge of the domain are moved to the nearest
+    # value inside it, eps or 1 - eps, so the result is the finite value of
+    # the closed form there.
+    func = getattr(link, method)
+    closed_form = _CLOSED_FORMS[type(link)][method]
+    # rtol=1e-6: CDFLink.deriv2 differentiates the pdf numerically
+    edges = [(np.array([-1.0, 0.0, _EPS]), _EPS)]
+    if domain == "prob":
+        edges.append((np.array([1 - _EPS, 1.0, 2.0]), 1 - _EPS))
+    for values, bound in edges:
+        actual = func(values)
+        assert np.all(np.isfinite(actual))
+        assert_allclose(actual, closed_form(np.full(3, bound)), rtol=1e-6)
 
 
 def test_invlogit_stability():
@@ -289,3 +542,242 @@ def test_negative_binomial_link_array_alpha():
     assert_allclose(link(mu), np.log(mu / (mu + 1 / alpha)))
     with pytest.raises(ValueError, match="alpha must be positive"):
         links.NegativeBinomial(alpha=np.array([0.5, -1.0, 2.0]))
+
+
+_ALL_LINKS = [
+    links.Logit(),
+    links.Power(2.0),
+    links.Identity(),
+    links.InversePower(),
+    links.Sqrt(),
+    links.Log(),
+    links.LogC(),
+    links.CDFLink(),
+    links.Probit(),
+    links.Cauchy(),
+    links.CLogLog(),
+    links.LogLog(),
+    links.NegativeBinomial(alpha=0.7),
+]
+_ALL_LINK_METHODS = [
+    "__call__", "deriv", "deriv2", "inverse", "inverse_deriv", "inverse_deriv2"
+]
+# Logit.deriv2 still raises for a list, it is not changed here
+_LINK_ARRAY_LIKE_CASES = [
+    (link, method)
+    for link in _ALL_LINKS
+    for method in _ALL_LINK_METHODS
+    if not (type(link) is links.Logit and method == "deriv2")
+]
+
+
+@pytest.mark.parametrize("container", [list, tuple, pd.Series])
+@pytest.mark.parametrize(
+    "link, method",
+    _LINK_ARRAY_LIKE_CASES,
+    ids=[f"{type(link).__name__}.{m}" for link, m in _LINK_ARRAY_LIKE_CASES],
+)
+def test_link_array_like_input(link, method, container):
+    # the methods are documented as array_like; nine raised a TypeError for
+    # a list or a tuple
+    p = np.array([0.2, 0.5, 0.9])
+    x = link(p) if method.startswith("inverse") else p
+    expected = getattr(link, method)(x)
+    result = getattr(link, method)(container(x.tolist()))
+    assert_allclose(np.asarray(result), expected, rtol=1e-12)
+
+
+_ALL_VARFUNCS = [
+    varfuncs.VarianceFunction(),
+    varfuncs.Power(),
+    varfuncs.Power(power=1.5),
+    varfuncs.Power(power=2),
+    varfuncs.Binomial(),
+    varfuncs.Binomial(n=3),
+    varfuncs.NegativeBinomial(alpha=0.5),
+]
+
+
+@pytest.mark.parametrize("container", [list, tuple, pd.Series])
+@pytest.mark.parametrize("method", ["__call__", "deriv"])
+@pytest.mark.parametrize(
+    "varfunc",
+    _ALL_VARFUNCS,
+    ids=[
+        f"{type(vf).__name__}({getattr(vf, 'power', getattr(vf, 'n', ''))})"
+        for vf in _ALL_VARFUNCS
+    ],
+)
+def test_varfunc_array_like_input(varfunc, method, container):
+    # Power.deriv and both methods of Binomial raised a TypeError for a list
+    # or a tuple
+    mu = np.array([0.2, 0.5, 0.9])
+    expected = getattr(varfunc, method)(mu)
+    result = getattr(varfunc, method)(container(mu.tolist()))
+    assert_allclose(np.asarray(result), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("power", [0.5, 1.0, 1.5, 2.0, 3.0])
+def test_power_varfunc_deriv(power):
+    # v(mu) = |mu|**power, so v'(mu) = power * sign(mu) * |mu|**(power - 1);
+    # a scalar raised an IndexError
+    mu = np.array([-2.0, -0.5, 0.5, 3.0])
+    expected = power * np.sign(mu) * np.abs(mu) ** (power - 1)
+    varfunc = varfuncs.Power(power=power)
+    assert_allclose(varfunc.deriv(mu), expected, rtol=1e-12)
+    for value, exp in zip(mu, expected, strict=True):
+        assert_allclose(varfunc.deriv(value), exp, rtol=1e-12)
+    if power >= 1:
+        # the right derivative at zero: 1 for power 1 and 0 above
+        assert_allclose(varfunc.deriv(0.0), power * 0.0 ** (power - 1), rtol=1e-12)
+
+
+def _cloglog_reference(p, method):
+    """Evaluate a CLogLog quantity with an independent 80-digit oracle."""
+    with localcontext() as ctx:
+        ctx.prec = 80
+        one = Decimal(1)
+        eps = Decimal(float(np.finfo(float).eps))
+
+        def as_decimal(value):
+            # Match the actual binary input, including float32 inputs, rather
+            # than the idealized decimal value used to construct that input.
+            return Decimal(float(value))
+
+        p = as_decimal(p)
+        if method == "inverse":
+            z = p
+            return float(one - (-z.exp()).exp())
+        if method == "inverse_deriv":
+            z = p
+            return float((z - z.exp()).exp())
+        if p.is_nan():
+            return float("nan")
+        p = min(max(p, eps), one - eps)
+        ell = (one - p).ln()
+        if method == "__call__":
+            return float((-ell).ln())
+        if method == "deriv":
+            return float(one / ((p - one) * ell))
+        if method == "deriv2":
+            d2 = -one / ((one - p) ** 2 * ell)
+            return float(d2 * (one + one / ell))
+        raise ValueError(f"Unknown CLogLog method: {method}")
+
+
+# All references below are nonzero, so atol=0 is intentional: relative error
+# remains meaningful for tiny probabilities and must not hide complete underflow.
+@pytest.mark.parametrize("method", ["__call__", "deriv", "deriv2"])
+@pytest.mark.parametrize("p", [1e-8, 1e-10, 1e-12])
+def test_cloglog_tiny_probability_high_precision(p, method):
+    actual = getattr(cloglog, method)(p)
+    expected = _cloglog_reference(p, method)
+    # A few binary64 ulps cover correctly rounded ufunc results without allowing
+    # the cancellation error in log(1-p), which is many orders larger here.
+    assert_allclose(actual, expected, rtol=3e-15, atol=0)
+
+
+@pytest.mark.parametrize("method", ["__call__", "deriv", "deriv2"])
+@pytest.mark.parametrize(
+    "container", [float, list, np.array], ids=["scalar", "list", "array"]
+)
+def test_cloglog_ordinary_probability_high_precision(method, container):
+    values = [0.01, 0.1, 0.5, 0.9]
+    p = values[0] if container is float else container(values)
+    actual = getattr(cloglog, method)(p)
+    expected = np.array(
+        [_cloglog_reference(value, method) for value in np.atleast_1d(p)]
+    )
+    if np.ndim(p) == 0:
+        expected = expected[0]
+    assert_allclose(actual, expected, rtol=2e-14, atol=0)
+
+
+@pytest.mark.parametrize(
+    "container", [float, list, np.array], ids=["scalar", "list", "array"]
+)
+def test_cloglog_inverse_high_precision(container):
+    values = [-50.0, -40.0, -20.0, -5.0, 0.0, 1.0]
+    z = values[1] if container is float else container(values)
+    expected = np.array(
+        [_cloglog_reference(value, "inverse") for value in np.atleast_1d(z)]
+    )
+    if np.ndim(z) == 0:
+        expected = expected[0]
+    assert_allclose(cloglog.inverse(z), expected, rtol=5e-15, atol=0)
+
+
+@pytest.mark.parametrize("method", ["__call__", "deriv", "deriv2"])
+def test_cloglog_float32_tiny_probability(method):
+    p = np.array([1e-10, 0.5], dtype=np.float32)
+    expected = np.array(
+        [_cloglog_reference(value, method) for value in p]
+    )
+    actual = getattr(cloglog, method)(p)
+    # _clean promotes these inputs to float64. Keep the references at float64
+    # precision so the old cancellation error cannot hide behind float32 ulps.
+    assert_allclose(actual, expected, rtol=3e-14, atol=0)
+
+
+@pytest.mark.parametrize("method", ["__call__", "deriv", "deriv2"])
+def test_cloglog_clipping_boundaries(method):
+    eps = np.finfo(float).eps
+    p = np.array(
+        [
+            -np.inf,
+            -1.0,
+            0.0,
+            np.nextafter(eps, 0),
+            eps,
+            0.5,
+            1.0 - eps,
+            np.nextafter(1.0 - eps, 1),
+            1.0,
+            2.0,
+            np.inf,
+            np.nan,
+        ]
+    )
+    expected = np.array([_cloglog_reference(value, method) for value in p])
+    assert_allclose(
+        getattr(cloglog, method)(p), expected, rtol=3e-14, atol=0, equal_nan=True
+    )
+
+
+def test_cloglog_inverse_remains_unclipped():
+    tiny = cloglog.inverse(-50.0)
+    assert 0 < tiny < np.finfo(float).eps
+    assert cloglog.inverse(40.0) == 1.0
+
+
+@pytest.mark.parametrize("z", [-50.0, -40.0, -5.0, 0.0, 1.0])
+def test_cloglog_inverse_deriv_high_precision(z):
+    expected = _cloglog_reference(z, "inverse_deriv")
+    assert_allclose(cloglog.inverse_deriv(z), expected, rtol=5e-15, atol=0)
+
+
+@pytest.mark.parametrize("p", [0.01, 0.1, 0.5, 0.9])
+def test_cloglog_derivatives_complex_step(p):
+    h = 1e-20
+    p_complex = p + 1j * h
+    # Complex-step differentiation has no subtractive cancellation and provides
+    # a control independent of both analytic derivative formulas. Tiny-p
+    # accuracy is checked separately against Decimal because NumPy's complex
+    # log1p path still loses real precision there.
+    d1 = cloglog(p_complex).imag / h
+    d2 = cloglog.deriv(p_complex).imag / h
+    assert_allclose(d1, _cloglog_reference(p, "deriv"), rtol=5e-14, atol=0)
+    assert_allclose(d2, _cloglog_reference(p, "deriv2"), rtol=5e-14, atol=0)
+
+
+@pytest.mark.parametrize("p", [0.05, 0.25, 0.5, 0.9])
+def test_cloglog_derivatives_finite_difference(p):
+    eps = np.finfo(float).eps
+    h1 = np.cbrt(eps)
+    h2 = eps**0.25
+    d1_numeric = (cloglog(p + h1) - cloglog(p - h1)) / (2 * h1)
+    d2_numeric = (cloglog(p + h2) - 2 * cloglog(p) + cloglog(p - h2)) / h2**2
+    # Central differences have O(h^2) truncation error; these tolerances are
+    # deliberately looser than the high-precision and complex-step controls.
+    assert_allclose(cloglog.deriv(p), d1_numeric, rtol=2e-8, atol=0)
+    assert_allclose(cloglog.deriv2(p), d2_numeric, rtol=5e-6, atol=0)

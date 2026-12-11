@@ -1,0 +1,6 @@
+- The tables ``stats`` and ``stats_mv`` of the results of
+  :meth:`~statsmodels.multivariate.cancorr.CanCorr.corr_test`, and
+  ``results[key]["stat"]`` and ``summary_frame`` of the results of
+  ``mv_test`` of ``MANOVA``, ``MultivariateLSResults`` and
+  ``_MultivariateOLSResults``, have columns of dtype ``float64`` instead of
+  ``object``. The values and the summaries do not change. :pr:`11624`

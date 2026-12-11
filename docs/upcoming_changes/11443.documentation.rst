@@ -1,0 +1,11 @@
+- Correct docstrings in ``statsmodels.regression``: the linear models and
+  their results classes, feasible GLS,
+  :class:`~statsmodels.regression._prediction.PredictionResults` and the
+  types accepted by ``get_prediction``, the bandwidths of
+  :class:`~statsmodels.regression.quantile_regression.QuantReg`, the keywords
+  of :meth:`~statsmodels.regression.process_regression.ProcessMLE.fit`, the
+  arguments of the dimension reduction models, and
+  :class:`~statsmodels.regression.rolling.RollingOLS`,
+  :class:`~statsmodels.regression.rolling.RollingWLS` and
+  :class:`~statsmodels.regression.recursive_ls.RecursiveLS`.
+  :pr:`11443`
