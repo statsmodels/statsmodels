@@ -23,7 +23,7 @@ from statsmodels.stats.weightstats import (
     _zconfint_generic,
     _zstat_generic,
 )
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 def rankdata_2samp(x1, x2):
@@ -674,9 +674,16 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
     ----------
     count1 : array_like
         Counts of the first sample, categories are assumed to be ordered.
+        One-dimensional; a single column, shape (k, 1), is treated as
+        one-dimensional.
+
+        .. versionchanged:: 0.16.0
+
+           A single column of counts is accepted.
     count2 : array_like
         Counts of the second sample, number of categories and ordering needs
-        to be the same as for sample 1.
+        to be the same as for sample 1. One-dimensional or a single column,
+        as `count1`.
     ddof : int, optional
         Degrees of freedom correction for variance estimation. The default
         ddof=1 corresponds to `rank_compare_2indep`.
@@ -705,8 +712,9 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
 
     """
 
-    count1 = np.asarray(count1)
-    count2 = np.asarray(count2)
+    # a column of counts is squeezed, the dtype is kept for nobs
+    count1 = array_like(count1, "count1", dtype=None, ndim=1)
+    count2 = array_like(count2, "count2", dtype=None, ndim=1)
     nobs1, nobs2 = count1.sum(), count2.sum()
     freq1 = count1 / nobs1
     freq2 = count2 / nobs2
