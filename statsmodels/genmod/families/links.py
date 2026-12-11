@@ -2,6 +2,8 @@
 Defines the link functions to be used with GLM and GEE families.
 """
 
+import warnings
+
 import numpy as np
 import scipy.stats
 
@@ -832,6 +834,11 @@ class CDFLink(Logit):
         """
         Second derivative of the link function g''(p)
 
+        .. deprecated:: 0.16.0
+
+           ``deriv2_numdiff`` is deprecated and will be removed after
+           statsmodels 0.18 is released. Use ``deriv2``.
+
         Implemented through numerical differentiation of `deriv`.
 
         Parameters
@@ -847,6 +854,12 @@ class CDFLink(Logit):
         """
         from statsmodels.tools.numdiff import _approx_fprime_scalar
 
+        warnings.warn(
+            "deriv2_numdiff is deprecated and will be removed after "
+            "statsmodels 0.18 is released. Use deriv2.",
+            FutureWarning,
+            stacklevel=2,
+        )
         p = np.atleast_1d(p)
         # Note: special function for norm.ppf does not support complex
         return _approx_fprime_scalar(p, self.deriv, centered=True)

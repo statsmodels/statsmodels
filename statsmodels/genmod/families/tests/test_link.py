@@ -515,12 +515,14 @@ def test_cdflink_deriv2_numdiff():
     # second derivative of the link function (central difference of
     # `deriv`). It should agree with CDFLink's analytic deriv2 (which
     # is computed via inverse_deriv2 rather than by differencing) to
-    # numerical-differentiation accuracy.
+    # numerical-differentiation accuracy. It is deprecated.
     link = links.CDFLink(dbn=stats.norm)
     p = np.linspace(0.05, 0.95, 9)
 
     analytic = link.deriv2(p)
-    numeric = link.deriv2_numdiff(p)
+    with pytest.warns(FutureWarning, match="deriv2_numdiff is deprecated") as rec:
+        numeric = link.deriv2_numdiff(p)
+    assert rec[0].filename == __file__
     assert_allclose(numeric, analytic, rtol=5e-6, atol=1e-6)
 
 
