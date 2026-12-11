@@ -625,6 +625,13 @@ class ThetaModelResults:
         :math:`\sigma^2(1 + (h-1)\alpha^2)`. The prediction interval
         assumes that innovations are normally distributed.
 
+        With multiplicative seasonal adjustment, the half-width is the
+        half-width of the deseasonalized series times the seasonal factor of
+        each forecast period. This treats the seasonal factors as known and
+        assumes that the noise of the adjusted series is the same size in
+        every season, as in :math:`y = s x` with additive IMA noise in
+        :math:`x`.
+
         .. versionchanged:: 0.16.0
 
            The variance is :math:`\sigma^2(1 + (h-1)\alpha^2)`. It used to
@@ -693,6 +700,13 @@ class ThetaModelResults:
         with moving average coefficient :math:`\alpha-1`, and so is
         :math:`\sigma^2(1 + (h-1)\alpha^2)`. The prediction interval
         assumes that innovations are normally distributed.
+
+        With multiplicative seasonal adjustment, the half-width is the
+        half-width of the deseasonalized series times the seasonal factor of
+        each forecast period. This treats the seasonal factors as known and
+        assumes that the noise of the adjusted series is the same size in
+        every season, as in :math:`y = s x` with additive IMA noise in
+        :math:`x`.
 
         .. versionchanged:: 0.16.0
 
