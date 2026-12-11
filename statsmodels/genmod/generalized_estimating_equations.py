@@ -2270,11 +2270,6 @@ class GEEResults(GLMResults):
                 cov = self.cov_robust_mbn
 
             self.cov_params_default = cov
-        elif self.cov_type != cov_type:
-            raise ValueError(
-                "cov_type in argument is different from "
-                "already attached cov_type"
-            )
 
     @cache_readonly
     def resid(self):
@@ -3454,7 +3449,6 @@ class NominalGEE(GEE):
         for tr in endog_cuts:
             xnames.extend([f"{v}[{tr:.1f}]" for v in xnames_in])
         exog_out = pd.DataFrame(exog_out, columns=xnames)
-        exog_out = pd.DataFrame(exog_out, columns=xnames)
 
         # Preserve endog name if there is one
         if isinstance(self.endog_orig, pd.Series):
@@ -3958,11 +3952,7 @@ class GEEMargins:
             ("At:", [self.margeff_options["at"]]),
         ]
 
-        from statsmodels.iolib.summary import (
-            Summary,
-            summary_params,
-            table_extend,
-        )
+        from statsmodels.iolib.summary import Summary, summary_params
 
         exog_names = model.exog_names[:]  # copy
         smry = Summary()
@@ -3971,79 +3961,36 @@ class GEEMargins:
         if const_idx is not None:
             exog_names.pop(const_idx)
 
-        J = int(getattr(model, "J", 1))
-        if J > 1:
-            yname, yname_list = results._get_endog_name(
-                model.endog_names, None, all=True
-            )
-        else:
-            yname = model.endog_names
-
         smry.add_table_2cols(
-            self, gleft=top_left, gright=[], yname=yname, title=title
+            self, gleft=top_left, gright=[], yname=model.endog_names, title=title
         )
 
         # NOTE: add_table_params is not general enough yet for margeff
         # could use a refactor with getattr instead of hard-coded params
         # tvalues etc.
-        table = []
         conf_int = self.conf_int(alpha)
         margeff = self.margeff
         margeff_se = self.margeff_se
         tvalues = self.tvalues
         pvalues = self.pvalues
-        if J > 1:
-            for eq in range(J):
-                restup = (
-                    results,
-                    margeff[:, eq],
-                    margeff_se[:, eq],
-                    tvalues[:, eq],
-                    pvalues[:, eq],
-                    conf_int[:, :, eq],
-                )
-                tble = summary_params(
-                    restup,
-                    xname=exog_names,
-                    alpha=alpha,
-                    use_t=False,
-                    skip_header=True,
-                )
-                tble.title = yname_list[eq]
-                # overwrite coef with method name
-                header = [
-                    "",
-                    _transform_names[method],
-                    "std err",
-                    self._stat_name,
-                    f"P>|{self._stat_name}|",
-                    f"[{alpha / 2}",
-                    f"{1 - alpha / 2}]",
-                ]
-                tble.insert_header_row(0, header)
-                # from IPython.core.debugger import Pdb; Pdb().set_trace()
-                table.append(tble)
-
-            table = table_extend(table, keep_headers=True)
-        else:
-            restup = (results, margeff, margeff_se, tvalues, pvalues, conf_int)
-            table = summary_params(
-                restup,
-                xname=exog_names,
-                alpha=alpha,
-                use_t=False,
-                skip_header=True,
-            )
-            header = [
-                "",
-                _transform_names[method],
-                "std err",
-                self._stat_name,
-                f"P>|{self._stat_name}|",
-                f"[{alpha / 2}",
-                f"{1 - alpha / 2}]",
-            ]
-            table.insert_header_row(0, header)
+        restup = (results, margeff, margeff_se, tvalues, pvalues, conf_int)
+        table = summary_params(
+            restup,
+            xname=exog_names,
+            alpha=alpha,
+            use_t=False,
+            skip_header=True,
+        )
+        header = [
+            "",
+            _transform_names[method],
+            "std err",
+            self._stat_name,
+            f"P>|{self._stat_name}|",
+            f"[{alpha / 2}",
+            f"{1 - alpha / 2}]",
+        ]
+        table.insert_header_row(0, header)
 
         smry.tables.append(table)
         return smry
