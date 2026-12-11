@@ -884,6 +884,80 @@ def test_glmgam_results_hat_matrix_cv_gcv_test_significance():
         assert_allclose(wt.df_denom, res.edf[idx:idx + k_constraints].sum())
 
 
+@pytest.mark.parametrize(
+    "family, alpha",
+    [("gaussian_log", 1.0), ("gaussian_log", 1e6), ("gaussian", 10.0), ("gamma_log", 10.0)],
+)
+def test_glmgam_hat_matrix_penalized(family, alpha):
+    # The hat matrix of GLMGam is w x' (X' W X + 2 S)^-1 x, with the weights W
+    # of the fit (penalized_wls uses twice the penalty matrix S) and the
+    # weights w of the observed information. Its edf are the diagonal of
+    # (X' W X + 2 S)^-1 X' w X.
+    # - Gaussian, log link: the weights of the observed information,
+    #   mu * (2 * mu - endog), are negative for some observations of the
+    #   ccard data, so that the expected information, w = W = mu**2, is used
+    #   with a warning. Before, edf, df_model, scale and the hat matrix were
+    #   nan. With alpha=1e6 the penalty lowers edf.sum() from 6 to about 5.5,
+    #   with alpha=1 it has almost no effect.
+    # - Gaussian, identity link: w = W = 1.
+    # - Gamma, log link: w = endog / mu, all positive, and W = 1.
+    from statsmodels.datasets import ccard
+    from statsmodels.genmod.families import Gamma, links
+    from statsmodels.tools.sm_exceptions import SpecificationWarning
+
+    data = ccard.load_pandas().data
+    endog = data["AVGEXP"].to_numpy(dtype=float)
+    smoother = BSplines(data[["AGE"]].to_numpy(dtype=float), df=[4], degree=[3])
+    exog = np.column_stack(
+        [np.ones(len(endog)), data[["INCOME", "OWNRENT"]].to_numpy(dtype=float)]
+    )
+    fam = {
+        "gaussian_log": Gaussian(links.Log()),
+        "gaussian": Gaussian(),
+        "gamma_log": Gamma(links.Log()),
+    }[family]
+    model = GLMGam(endog, exog, smoother=smoother, alpha=[alpha], family=fam)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        res = model.fit(tol=1e-12)
+        edf = res.edf
+        hat_matrix_diag = res.hat_matrix_diag
+        hat_influence = res.get_influence().hat_matrix_diag
+        # a later fit of the same model changes its df_resid and so the
+        # scale that it estimates, which the hat matrix of res must not use
+        model.fit(maxiter=1)
+        hat_refit = res.get_hat_matrix_diag()
+    if family == "gaussian_log":
+        assert {w.category for w in record} == {SpecificationWarning}
+        msg = "Some weights of the observed information are negative"
+        assert all(str(w.message).startswith(msg) for w in record)
+    else:
+        assert len(record) == 0
+
+    mu = res.fittedvalues
+    x = np.column_stack([exog, smoother.basis])
+    if family == "gaussian_log":
+        weights_fit = weights = mu**2
+    elif family == "gaussian":
+        weights_fit = weights = np.ones(len(endog))
+    else:
+        weights_fit = np.ones(len(endog))
+        weights = endog / mu
+    penalty = block_diag(np.zeros((3, 3)), alpha * smoother.smoothers[0].cov_der2)
+    cov = np.linalg.inv((x.T * weights_fit) @ x + 2 * penalty)
+    hat = weights * np.einsum("ij,jk,ik->i", x, cov, x)
+    edf_expected = np.diag(cov @ (x.T * weights) @ x)
+    assert_allclose(hat_matrix_diag, hat, rtol=1e-8)
+    # get_influence uses the penalized hat matrix of GLMGam, not that of GLM
+    assert_allclose(hat_influence, hat, rtol=1e-8)
+    assert_allclose(hat_refit, hat, rtol=1e-8)
+    assert_allclose(edf, edf_expected, rtol=1e-8)
+    assert_allclose(res.df_model, edf_expected.sum() - 1, rtol=1e-8)
+    resid_pearson = endog - mu if family != "gamma_log" else (endog - mu) / mu
+    scale = np.sum(resid_pearson**2) / (len(endog) - edf_expected.sum())
+    assert_allclose(res.scale, scale, rtol=1e-8)
+
+
 def _fit_gam_with_formula_exog():
     mgr = FormulaManager()
     rng = np.random.default_rng(4212)

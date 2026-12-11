@@ -544,6 +544,17 @@ class GLMGamResults(GLMResults):
             This is only relevant for models that implement both observed
             and expected Hessian, which is currently only GLM. Other
             models only use the observed Hessian.
+
+            .. versionchanged:: 0.16.0
+
+               Weights of the observed hessian that are zero up to rounding
+               are set to zero. If some weights are negative, which some
+               non-canonical links, for example the log link of the
+               Gaussian family, give for observations far from the mean, the
+               expected hessian is used with a ``SpecificationWarning``, as
+               in ``GLMResults.get_hat_matrix_diag``. This also applies to
+               ``edf``, which is computed when the model is fit, and to
+               ``hat_matrix_diag``. Before, these were nan.
         _axis : int, optional
             This is mainly for internal use. By default it returns the usual
             diagonal of the hat matrix. If _axis is zero, then the result
@@ -556,9 +567,7 @@ class GLMGamResults(GLMResults):
             The diagonal of the hat matrix computed from the observed
             or expected hessian.
         """
-        weights = self.model.hessian_factor(
-            self.params, scale=self.scale, observed=observed
-        )
+        weights = self._hat_weights(observed, scale=self.scale)
         wexog = np.sqrt(weights)[:, None] * self.model.exog
 
         # we can use inverse hessian directly instead of computing it from

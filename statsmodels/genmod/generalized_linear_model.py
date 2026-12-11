@@ -2999,7 +2999,7 @@ class GLMResults(base.LikelihoodModelResults):
         self.model.df_resid = mod_df_resid
         return res
 
-    def _hat_weights(self, observed):
+    def _hat_weights(self, observed, scale=None):
         """
         Weights of the Hessian used in the hat matrix and influence measures
 
@@ -3009,9 +3009,13 @@ class GLMResults(base.LikelihoodModelResults):
         with a warning. Weights that are zero, for example those of the
         observations with endog equal to 1 of a Binomial model with log
         link, can be negative by rounding and are set to zero.
+
+        `scale` is passed to ``hessian_factor``.
         """
-        weights = self.model.hessian_factor(self.params, observed=observed)
-        eim = self.model.hessian_factor(self.params, observed=False)
+        weights = self.model.hessian_factor(
+            self.params, scale=scale, observed=observed
+        )
+        eim = self.model.hessian_factor(self.params, scale=scale, observed=False)
         if np.any(weights < -np.sqrt(np.finfo(float).eps) * eim):
             warnings.warn(
                 "Some weights of the observed information are negative, which "
