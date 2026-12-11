@@ -137,13 +137,14 @@ class DescrStatsW:
         self.ddof = ddof
 
         # Remember pandas labels, if any, so methods returning pandas objects
-        # can use them instead of generic ones; see gh-771.
+        # can use them instead of generic ones; see gh-771. Store the columns
+        # as-is so a MultiIndex and the columns' name are preserved.
         import pandas as pd
 
         self._data_name = None
         self._data_columns = None
         if isinstance(data, pd.DataFrame):
-            self._data_columns = list(data.columns)
+            self._data_columns = data.columns
         elif isinstance(data, pd.Series):
             self._data_name = data.name
 
@@ -299,6 +300,13 @@ class DescrStatsW:
             a named Series yields a Series with the same name, and a
             DataFrame yields a DataFrame with the same column labels.
             Otherwise generic labels are used.
+
+            .. versionchanged:: 0.16.0
+               The pandas output keeps the labels of the input: a
+               DataFrame's columns (including ``MultiIndex`` columns)
+               and a Series's ``name``. Previously it always used
+               generic ``col1, col2, ...`` columns and an unnamed
+               Series.
 
         Notes
         -----

@@ -1320,3 +1320,28 @@ def test_quantile_generic_labels_for_ndarray_unchanged():
     data = np.array([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]])
     result = DescrStatsW(data).quantile([0.25, 0.75])
     assert result.columns.tolist() == ["col1", "col2"]
+
+
+def test_quantile_pandas_multiindex_and_named_columns():
+    columns = pd.MultiIndex.from_tuples(
+        [("g", "a"), ("g", "b")], names=["grp", "var"]
+    )
+    data = pd.DataFrame([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]], columns=columns)
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert isinstance(result.columns, pd.MultiIndex)
+    assert result.columns.names == ["grp", "var"]
+    assert result.columns.tolist() == columns.tolist()
+
+    named = pd.Index(["a", "b"], name="vars")
+    data = pd.DataFrame([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]], columns=named)
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert result.columns.name == "vars"
+    assert result.columns.tolist() == ["a", "b"]
+
+
+def test_quantile_pandas_unnamed_series():
+    data = pd.Series([1.0, 2.0, 3.0, 4.0])
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert isinstance(result, pd.Series)
+    assert result.name is None
+    assert result.index.name == "p"
