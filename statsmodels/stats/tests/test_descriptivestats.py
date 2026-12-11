@@ -450,6 +450,22 @@ def test_description_without_percentiles():
     assert_allclose(res[0], [0.0, 3.0, np.sqrt(22 / 4)], rtol=1e-14)
 
 
+def test_description_stats_str():
+    # A str is a single statistic. "mean" was iterated by character and
+    # raised "m, e, a, n are not known statistics".
+    x = pd.Series([1.0, 2.0, 2.0, 3.0, 7.0])
+    res = Description(x, stats="mean").frame
+    assert list(res.index) == ["mean"]
+    assert_allclose(res[0], [3.0], rtol=1e-14)
+    pd.testing.assert_frame_equal(describe(x, "ci"), describe(x, ["ci"]))
+    assert list(describe(x, "ci").index) == ["upper_ci", "lower_ci"]
+    cat = pd.Series(list("abcab"), dtype="category")
+    pd.testing.assert_frame_equal(describe(cat, "top", ntop=2),
+                                  describe(cat, ["top"], ntop=2))
+    with pytest.raises(ValueError, match=r"^means are not known statistics"):
+        Description(x, stats="means")
+
+
 def test_empty_columns(df):
     # Do not modify original df
     df_orig = df.copy()

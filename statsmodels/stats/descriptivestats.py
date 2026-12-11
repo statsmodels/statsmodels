@@ -193,7 +193,7 @@ class Description:
     data : array_like
         Data to describe, with at most 2 dimensions. Must be convertible to a
         pandas DataFrame. 1-d input is described as a single column.
-    stats : sequence of str, optional
+    stats : str or sequence of str, optional
         Statistics to include. If not provided the full set of statistics is
         computed. This list may evolve across versions to reflect best
         practices. Supported options are:
@@ -201,7 +201,7 @@ class Description:
         "iqr_normal", "mad", "mad_normal", "coef_var", "range", "max",
         "min", "skew", "kurtosis", "jarque_bera", "mode",
         "median", "percentiles", "distinct", "top", and "freq". See Notes for
-        details.
+        details. A str selects a single statistic.
     numeric : bool, optional
         Whether to include numeric columns in the descriptive statistics.
         Default is True.
@@ -328,6 +328,8 @@ class Description:
         self._is_numeric = [is_numeric_dtype(dt) for dt in self._data.dtypes]
         self._is_cat_like = [is_categorical_dtype(dt) for dt in self._data.dtypes]
 
+        if isinstance(stats, str):
+            stats = [stats]
         if stats is not None:
             undef = [stat for stat in stats if stat not in DEFAULT_STATISTICS]
             if undef:
