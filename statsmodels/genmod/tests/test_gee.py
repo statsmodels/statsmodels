@@ -736,7 +736,10 @@ class TestGEE:
             kwargs[name] = np.ones((n, 2))
         if name == "exposure":
             kwargs["family"] = families.Poisson()
-        match = "Leading dimension of 'exog'" if name == "endog" else f"'{name}"
+        if name == "endog":
+            match = "Leading dimension of 'exog'"
+        else:
+            match = f"'{name}' and 'endog' should have the same"
         with pytest.raises(ValueError, match=match):
             gee.GEE(**kwargs)
 
@@ -851,6 +854,73 @@ class TestGEE:
                 expected.cov_struct.dep_params,
                 rtol=1e-12,
             )
+
+    def test_time_two_columns(self):
+        # time can have one row per observation and several columns, such as
+        # coordinates. The default distance of the autoregressive structure
+        # is the sum of the absolute differences of the columns. Both columns
+        # increase within each group, so it is the absolute difference of
+        # their sums, and the fit equals the one with the sums as time.
+        rng = np.random.default_rng(5318)
+        n_groups, size = 50, 5
+        groups = np.repeat(np.arange(n_groups), size)
+        time = np.column_stack(
+            (np.tile(np.arange(size), n_groups), np.tile([0, 2, 3, 5, 8], n_groups))
+        )
+        exog = np.column_stack((np.ones(n_groups * size), rng.normal(size=groups.size)))
+        dist = time.sum(1)[:size]
+        corr = 0.8 ** np.abs(dist[:, None] - dist[None, :])
+        errors = rng.normal(size=(n_groups, size)) @ np.linalg.cholesky(corr).T
+        endog = exog @ [1.0, 0.5] + errors.ravel()
+
+        results = []
+        for t in [time, time.sum(1)]:
+            model = gee.GEE(
+                endog,
+                exog,
+                groups,
+                time=t,
+                cov_struct=cov_struct.Autoregressive(grid=False),
+            )
+            results.append(model.fit())
+        result, expected = results
+        assert_equal(result.model.time, time)
+        assert_allclose(result.params, expected.params, rtol=1e-10)
+        assert_allclose(result.bse, expected.bse, rtol=1e-10)
+        assert_allclose(
+            result.cov_struct.dep_params, expected.cov_struct.dep_params, rtol=1e-10
+        )
+
+    @pytest.mark.parametrize("name", ["offset", "exposure"])
+    @pytest.mark.parametrize("kind", ["ndarray", "DataFrame"])
+    def test_offset_exposure_one_column(self, name, kind):
+        # An offset or exposure with one column is used as the 1d array
+        rng = np.random.default_rng(2876)
+        n = 120
+        groups = np.repeat(np.arange(30), 4)
+        exog = np.column_stack((np.ones(n), rng.normal(size=n)))
+        values = rng.uniform(0.5, 2.0, size=n)
+        endog = rng.poisson(values * np.exp(exog @ [0.2, 0.3])).astype(float)
+        if name == "offset":
+            values = np.log(values)
+        column = values[:, None] if kind == "ndarray" else pd.DataFrame({"v": values})
+
+        results = []
+        for value in [values, column]:
+            model = gee.GEE(
+                endog,
+                exog,
+                groups,
+                family=families.Poisson(),
+                cov_struct=cov_struct.Exchangeable(),
+                **{name: value},
+            )
+            results.append(model.fit())
+        expected, result = results
+        assert_equal(getattr(model, name).ndim, 1)
+        assert_allclose(result.params, expected.params, rtol=1e-12)
+        assert_allclose(result.bse, expected.bse, rtol=1e-12)
+        assert_allclose(result.fittedvalues, expected.fittedvalues, rtol=1e-12)
 
     def test_logistic(self):
         # R code for comparing results:
