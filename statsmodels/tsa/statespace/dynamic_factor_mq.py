@@ -28,6 +28,7 @@ from statsmodels.tools.tools import Bunch
 from statsmodels.tools.validation import int_like, is_int_like, string_like
 from statsmodels.tsa.statespace import initialization, mlemodel
 from statsmodels.tsa.statespace._quarterly_ar1 import QuarterlyAR1
+from statsmodels.tsa.statespace.kalman_filter import FILTER_UNIVARIATE
 from statsmodels.tsa.statespace.kalman_smoother import (
     SMOOTHER_STATE,
     SMOOTHER_STATE_AUTOCOV,
@@ -2729,6 +2730,23 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         --------
         statsmodels.tsa.statespace.mlemodel.MLEModel.fit
         statsmodels.tsa.statespace.mlemodel.MLEResults
+
+        Notes
+        -----
+        The expectation steps and the results use the univariate Kalman
+        filter, which handles a singular forecast error covariance matrix
+        exactly. With the EM initialization, the matrix of the first period
+        is singular in many models, for example with idiosyncratic AR(1)
+        terms and no measurement error (the defaults) when every variable is
+        observed in the first period.
+
+        .. versionchanged:: 0.16.0
+
+           The univariate Kalman filter is used. With the conventional
+           filter, the estimates and the loglikelihood of such models depended
+           on rounding: start parameters that differ in the last digits could
+           give fits that stop after a different number of iterations, at
+           different estimates.
         """
         if self._has_fixed_params:
             raise NotImplementedError("Cannot fit using the EM algorithm while"
@@ -2752,7 +2770,16 @@ class DynamicFactorMQ(mlemodel.MLEModel):
 
         disp = int(disp)
 
-        # Perform expectation-maximization
+        # Perform expectation-maximization. The expectation steps and the
+        # results use the univariate filter: with the EM initialization, the
+        # initial state covariance matrix is the smoothed one of the first
+        # period of the previous iteration, which is singular in many models
+        # (e.g. with idiosyncratic AR(1) terms and no measurement error, when
+        # the first period is fully observed), and so is the forecast error
+        # covariance matrix of the first period. The univariate filter
+        # handles that exactly, while the conventional filter switches to it
+        # only where the Cholesky factorization fails, which depends on
+        # rounding
         s = self._s
         llf = []
         params = [start_params]
@@ -2937,8 +2964,10 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             # Note that because we are using params[-1], we are actually using
             # the results from one additional iteration compared to the
             # iteration at which we declared convergence.
-            result = self.smooth(params[-1], transformed=True,
-                                 cov_type=cov_type, cov_kwds=cov_kwds)
+            result = self.smooth(
+                params[-1], transformed=True, cov_type=cov_type,
+                cov_kwds=cov_kwds,
+                filter_method=self.ssm.filter_method | FILTER_UNIVARIATE)
             if em_initialization:
                 self.ssm.initialization = base_init
 
@@ -2977,10 +3006,12 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         if init is not None:
             base_init = self.ssm.initialization
             self.ssm.initialization = init
-        # Perform smoothing, only saving what is required
+        # Perform smoothing, only saving what is required, with the univariate
+        # filter (see fit_em)
         res = self.ssm.smooth(
             SMOOTHER_STATE | SMOOTHER_STATE_COV | SMOOTHER_STATE_AUTOCOV,
-            update_filter=False)
+            update_filter=False,
+            filter_method=self.ssm.filter_method | FILTER_UNIVARIATE)
         res.llf_obs = np.array(
             self.ssm._kalman_filter.loglikelihood, copy=True)
         # Reset initialization
