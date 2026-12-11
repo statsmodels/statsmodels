@@ -1,0 +1,13 @@
+- :class:`~statsmodels.tsa.regime_switching.markov_autoregression.MarkovAutoregression`:
+  when the EM iterations that improve the starting parameters of ``fit``
+  (``em_iter``) estimated autoregressive coefficients that are not
+  stationary, as can happen for series close to a unit root, ``fit``
+  returned NaN autoregressive coefficients and a NaN log-likelihood with
+  only a ``ConvergenceWarning``. It now warns with an
+  ``EstimationWarning`` and starts the optimizer from the starting
+  parameters before the EM iterations. ``untransform_params`` raises a
+  ``ValueError`` for non-stationary autoregressive coefficients instead
+  of returning NaN, so that ``fit(search_reps=...)`` skips search
+  candidates that end there; before, such a candidate could be kept and
+  the fit returned NaN parameters or raised a ``LinAlgError``.
+  :pr:`11397`

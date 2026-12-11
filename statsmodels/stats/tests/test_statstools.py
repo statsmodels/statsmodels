@@ -493,6 +493,41 @@ def test_omni_normtest_axis_validation():
     assert np.ndim(res[0]) == 0
 
 
+@pytest.mark.parametrize(
+    "shape, axis",
+    [
+        ((5, 5), -1),
+        ((6, 40), -1),
+        ((40, 6), -2),
+        ((6, 40), 1),
+        ((3, 4, 40), -1),
+        ((3, 40, 4), -2),
+        ((40, 3, 4), -3),
+    ],
+)
+def test_robust_skewness_negative_axis(shape, axis):
+    # a negative axis put the reduced axis back in the wrong place for the
+    # mean and median, so sk3 and sk4 were wrong for square input and other
+    # shapes raised
+    rng = np.random.default_rng(20261208)
+    y = rng.standard_exponential(shape)
+    sk = robust_skewness(y, axis=axis)
+
+    slices = np.moveaxis(y, axis, -1).reshape(-1, shape[axis])
+    out_shape = np.delete(np.array(shape), axis)
+    expected = np.array([robust_skewness(s) for s in slices])
+    for i in range(4):
+        assert_allclose(sk[i], expected[:, i].reshape(out_shape), rtol=1e-12)
+
+    mean = slices.mean(1)
+    median = np.median(slices, 1)
+    mad = np.abs(slices - median[:, None]).mean(1)
+    sk3 = (mean - median) / mad
+    sk4 = (mean - median) / slices.std(1)
+    assert_allclose(sk[2], sk3.reshape(out_shape), rtol=1e-12)
+    assert_allclose(sk[3], sk4.reshape(out_shape), rtol=1e-12)
+
+
 def test_robust_kurtosis_invalid_percentile_bands_raises():
     rs = np.random.RandomState(937652345)
     x = rs.standard_normal(200)

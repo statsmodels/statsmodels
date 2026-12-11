@@ -159,7 +159,8 @@ from statsmodels.iolib.tableformatting import fmt_params
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.tools import Bunch, pinv_extended
+from statsmodels.tools.sm_exceptions import HessianInversionWarning
+from statsmodels.tools.tools import Bunch, _pinv_extended_scaled
 from statsmodels.tools.validation import (
     array_like,
     bool_like,
@@ -174,6 +175,10 @@ import statsmodels.tsa.exponential_smoothing._ets_smooth as smooth
 from statsmodels.tsa.exponential_smoothing.initialization import (
     _initialization_heuristic,
     _initialization_simple,
+)
+from statsmodels.tsa.statespace.tools import (
+    _COV_NOT_PSD_MESSAGE,
+    _cov_params_not_psd,
 )
 from statsmodels.tsa.tsatools import freq_to_period
 
@@ -776,14 +781,14 @@ class ETSModel(base.StateSpaceMLEModel):
         exog : None
             ETS models have no exogenous variables.
         """
-        endog = np.require(data.orig_endog, requirements="WC")
+        endog = np.require(data.orig_endog, requirements=["W", "C"])
         if endog.ndim == 2 and endog.shape[1] == 1:
             # a single column: an (nobs, 1) array or a one-column DataFrame
-            endog = np.require(endog[:, 0], requirements="WC")
+            endog = np.require(endog[:, 0], requirements=["W", "C"])
         if endog.ndim != 1:
             raise ValueError("endog must be 1-dimensional")
         if endog.dtype != np.double:
-            endog = np.require(endog, requirements="WC", dtype=float)
+            endog = np.require(endog, requirements=["W", "C"], dtype=float)
         return endog, None
 
     @property
@@ -1679,6 +1684,21 @@ class ETSResults(base.StateSpaceMLEResults):
     results : tuple
         The fitted values and the states of the model at `params`, as
         returned by ``model.smooth(params, return_raw=True)``.
+
+    Notes
+    -----
+    The covariance matrix is a pseudo-inverse, and its rank decides whether
+    `summary` warns that the covariance matrix is singular. Both are computed
+    for the matrices scaled to a unit diagonal, so that they do not depend on
+    the units of the parameters.
+
+    .. versionchanged:: 0.16.0
+
+       The pseudo-inverse and the rank were computed for the unscaled
+       matrices, which cut off the directions of parameters with much less
+       information than others, such as the initial states of data in large
+       units: for an ETS model of data scaled by 1e6, the covariance matrix
+       could be wrong and `summary` warned that it was singular.
     """
 
     def __init__(self, model, params, results):
@@ -1774,13 +1794,20 @@ class ETSResults(base.StateSpaceMLEResults):
             self.cov_kwds["description"] = descriptions["approx"].format(
                 approx_type=approx_type_str
             )
+            if _cov_params_not_psd(self):
+                warnings.warn(
+                    _COV_NOT_PSD_MESSAGE,
+                    HessianInversionWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
         except np.linalg.LinAlgError:
-            self._rank = 0
+            # As for cov_type="none": no note on the rank in the summary
+            self._rank = np.nan
             k_params = len(self.params)
             self.cov_params_default = np.zeros((k_params, k_params)) * np.nan
-            self.cov_kwds["cov_type"] = (
-                "Covariance matrix could not be calculated: singular."
-                " information matrix."
+            self.cov_kwds["description"] = (
+                "Covariance matrix could not be calculated: the information"
+                " matrix is not finite or is singular."
             )
 
     def _cov_params_approx(self, approx_complex_step=True, approx_centered=False):
@@ -1819,7 +1846,7 @@ class ETSResults(base.StateSpaceMLEResults):
         for j, i in enumerate(reduced):
             if i in others:
                 jac[last, j] = -1
-        neg_cov_reduced, singular_values = pinv_extended(
+        neg_cov_reduced, singular_values = _pinv_extended_scaled(
             jac.T @ evaluated_hessian @ jac
         )
         neg_cov = np.zeros_like(evaluated_hessian) * np.nan
@@ -1937,29 +1964,12 @@ class ETSResults(base.StateSpaceMLEResults):
             gamma = self.smoothing_seasonal
             m = self.seasonal_periods
             k = np.asarray((h - 1) / m, dtype=int)
-        if self.damped_trend:
-            phi = self.damping_trend
         model = self.model.short_name
         if model == "ANN":
             return 1 + alpha**2 * (h - 1)
         elif model == "AAN":
             return 1 + (h - 1) * (
                 alpha**2 + alpha * beta * h + beta**2 * h / 6 * (2 * h - 1)
-            )
-        elif model == "AAdN":
-            return (
-                1
-                + alpha**2 * (h - 1)
-                + (
-                    (beta * phi * h)
-                    / ((1 - phi) ** 2)
-                    * (2 * alpha * (1 - phi) + beta * phi)
-                )
-                - (
-                    (beta * phi * (1 - phi**h))
-                    / ((1 - phi) ** 2 * (1 - phi**2))
-                    * (2 * alpha * (1 - phi**2) + beta * phi * (1 + 2 * phi - phi**h))
-                )
             )
         elif model == "ANA":
             return 1 + alpha**2 * (h - 1) + gamma * k * (2 * alpha + gamma)
@@ -1970,25 +1980,15 @@ class ETSResults(base.StateSpaceMLEResults):
                 * (alpha**2 + alpha * beta * h + (beta**2) / 6 * h * (2 * h - 1))
                 + gamma * k * (2 * alpha + gamma + beta * m * (k + 1))
             )
-        elif model == "AAdA":
-            return (
-                1
-                + alpha**2 * (h - 1)
-                + gamma * k * (2 * alpha + gamma)
-                + (beta * phi * h)
-                / ((1 - phi) ** 2)
-                * (2 * alpha * (1 - phi) + beta * phi)
-                - (
-                    (beta * phi * (1 - phi**h))
-                    / ((1 - phi) ** 2 * (1 - phi**2))
-                    * (2 * alpha * (1 - phi**2) + beta * phi * (1 + 2 * phi - phi**h))
-                )
-                + (
-                    (2 * beta * gamma * phi)
-                    / ((1 - phi) * (1 - phi**m))
-                    * (k * (1 - phi**m) - phi**m * (1 - phi ** (m * k)))
-                )
-            )
+        elif model in ("AAdN", "AAdA"):
+            # Sum the squared innovation weights (Hyndman et al., 2008,
+            # Table 6.2) to avoid cancellation as the damping tends to one.
+            h = np.asarray(steps, dtype=np.intp)
+            lags = np.arange(1, h.max(initial=1))
+            weights = alpha + beta * np.cumsum(self.damping_trend ** lags)
+            if model == "AAdA":
+                weights[m - 1 :: m] += gamma
+            return np.cumsum(np.r_[1.0, weights**2])[h - 1]
         else:
             raise NotImplementedError
 
@@ -2562,6 +2562,12 @@ class ETSResults(base.StateSpaceMLEResults):
             (default, if available) or 'simulated'. 'exact' is available
             for the models with additive errors and no multiplicative
             components, "ANN", "AAN", "AAdN", "ANA", "AAA" and "AAdA".
+
+            .. versionchanged:: 0.16.0
+
+               Exact prediction intervals for additive damped trends use a
+               stable forecast variance when the damping parameter is near or
+               equal to 1.
 
             .. deprecated:: 0.16.0
 

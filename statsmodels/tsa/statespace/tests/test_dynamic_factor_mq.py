@@ -23,7 +23,11 @@ from statsmodels.iolib.summary import Summary
 from statsmodels.multivariate.pca import PCA
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import add_constant
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    EstimationWarning,
+    HessianInversionWarning,
+)
 from statsmodels.tsa.statespace import (
     dynamic_factor,
     dynamic_factor_mq,
@@ -3682,10 +3686,14 @@ def test_filter_low_memory():
     mod = dynamic_factor_mq.DynamicFactorMQ(endog, idiosyncratic_ar1=False)
     params = mod.start_params
     res = mod.filter(params, low_memory=True)
-    # MLEModel.filter
-    desired = super(dynamic_factor_mq.DynamicFactorMQ, mod).filter(
-        params, low_memory=True
-    )
+    # MLEModel.filter, whose default covariance matrix with low memory is
+    # cov_type="approx", not positive semidefinite at the start parameters
+    with pytest.warns(
+        HessianInversionWarning, match="Covariance matrix is not positive"
+    ):
+        desired = super(dynamic_factor_mq.DynamicFactorMQ, mod).filter(
+            params, low_memory=True
+        )
     res_full = mod.filter(params)
 
     conserve_memory = res.filter_results.conserve_memory
@@ -4045,3 +4053,26 @@ def test_fit_em_nonstationary_restart_untransformed_start_params():
     # rtol: the start parameters agree only up to the rounding of the
     # transformation and its inverse
     assert_allclose(actual, desired, rtol=1e-7)
+
+
+def test_results_summary_quasi_newton_fit():
+    # The summary of a fit with another optimizer than the EM algorithm (whose
+    # mle_settings are a dict) has no "EM Iterations" entry, and its tables
+    # of parameters are those of the results at the same parameters
+    endog = _ar1_factor_data(nobs=12)
+    mod = dynamic_factor_mq.DynamicFactorMQ(endog, idiosyncratic_ar1=False)
+    msg = "Maximum Likelihood optimization failed to converge"
+    with pytest.warns(ConvergenceWarning, match=msg):
+        res = mod.fit(method="lbfgs", maxiter=2, disp=False)
+    assert isinstance(res.mle_settings, dict)
+    assert_equal(res.mle_settings["optimizer"], "lbfgs")
+
+    summary = res.summary()
+    assert "EM Iterations" not in str(summary)
+    llf = re.search(r"Log Likelihood\s+(\S+)", str(summary.tables[0])).group(1)
+    # atol: the summary shows the loglikelihood with three decimals
+    assert_allclose(float(llf), mod.loglike(res.params), rtol=0, atol=5e-4)
+    desired = mod.smooth(res.params).summary()
+    assert_equal(len(summary.tables), len(desired.tables))
+    for table, desired_table in zip(summary.tables[1:], desired.tables[1:], strict=True):
+        assert_equal(str(table), str(desired_table))

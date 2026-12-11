@@ -1,0 +1,6 @@
+- The values ``"linpred"`` for ``"linear"``, and ``"linpred_precision"`` and
+  ``"linear_precision"`` for ``"linear-precision"``, of ``which`` in
+  ``predict`` and ``get_prediction`` of
+  :class:`~statsmodels.othermod.betareg.BetaModel` and its results are
+  deprecated. They give the same predictions with a ``FutureWarning``, and
+  will be removed after statsmodels 0.18 is released. :pr:`11654`

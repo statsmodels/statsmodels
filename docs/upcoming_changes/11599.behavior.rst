@@ -1,0 +1,4 @@
+- ``str`` and ``repr`` of :class:`~statsmodels.multivariate.pca.PCA` showed
+  the method of ``method="nipals"`` as ``SVD`` and left out the
+  ``method:`` label for ``method="svd"``. They now show ``method: SVD``,
+  ``method: Eigenvalue`` or ``method: NIPALS``. :pr:`11599`

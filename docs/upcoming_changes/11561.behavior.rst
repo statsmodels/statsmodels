@@ -1,0 +1,8 @@
+- ``eigenvals`` of regression results with fewer observations than
+  parameters includes the zero eigenvalues of ``X'X``, so
+  ``condition_number`` is ``inf`` and the summary notes the small
+  eigenvalue. :pr:`11561`
+- ``resid_pearson`` and ``cov_HC0``-``cov_HC3`` of OLS, WLS, GLS, GLSAR and
+  QuantReg results are pandas objects for pandas data. :pr:`11561`
+- ``get_robustcov_results`` sets ``n_groups`` on the returned results, not
+  on the original ones. :pr:`11561`

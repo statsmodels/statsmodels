@@ -37,6 +37,7 @@ jobs:
           CYTHON_VERSION: 3.0.10
           PATSY_VERSION: 0.5.6
           FORMULAIC_VERSION: 1.1.0
+          coverage: true
         python_312_sdist:
           # Builds and installs an sdist, which also covers building a wheel
           # and testing the installed package
@@ -54,6 +55,7 @@ jobs:
           PANDAS_VERSION: 2.3.3
           SCIPY_VERSION: 1.15.3
           SM_TEST_COPY_ON_WRITE: 1
+          # The only job with cvxopt, for the square root lasso tests
         python_313_formulaic_no_patsy:
           python.version: '3.13'
           python.architecture: 'x64'
@@ -63,6 +65,8 @@ jobs:
         python_314_pre:
           python.version: '3.14'
           python.architecture: 'x64'
+          USE_CVXOPT: true
+          coverage: true
           pip.pre: true
         python_315_no_formulaic:
           # Newest Python, runs the full test suite. Coverage is measured on

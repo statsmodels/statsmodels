@@ -1,0 +1,3 @@
+- The example in the ``FTestPowerF2`` docstring now verifies the power with
+  the effect size ``f2``. It used ``f``, which gave 0.9997 and not the 0.9
+  shown. :pr:`11452`

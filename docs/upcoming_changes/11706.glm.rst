@@ -1,0 +1,5 @@
+- ``from_formula`` of ``GEE``, ``OrdinalGEE`` and ``NominalGEE`` applies
+  ``subset`` before it looks up the columns named by ``groups``, ``time``,
+  ``offset``, ``exposure`` and ``dep_data``. With ``subset`` and ``groups``
+  given as a column name it raised a broadcasting ``ValueError`` or an
+  ``IndexError``. :pr:`11706`

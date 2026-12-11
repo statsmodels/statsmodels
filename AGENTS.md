@@ -23,6 +23,42 @@ merged."
 - Ensure features taken from upstream packages, `numpy`, `scipy`, `pandas`, etc.,
   are compatible with the minimum versions in `pyproject.toml`.
 
+## What is worth a pull request
+
+Reviewer time is the scarcest resource in this project. A change has to be
+worth more than the review, maintenance and behavior change it costs. Check
+this before you start, not after the pull request is open.
+
+- Fix bugs that a real analysis hits: data a user could plausibly have, used
+  through a documented public workflow (a model's `fit()`, a results method,
+  a documented function). The pull request needs a reproducer through the
+  public API that fails on `main`.
+- Do not open issues or pull requests for problems that no realistic
+  workflow hits. None of these justifies a change on its own:
+  - integer or boolean values where the data are continuous, for example
+    integer residuals from a regression. If such input must be handled at
+    all, convert it to a floating dtype where it enters (see "Inputs and
+    edge cases"); do not add an integer code path;
+  - overflow, underflow or loss of precision at magnitudes that no real data
+    set has;
+  - input that only a direct call to a private (`_`-prefixed) or internal
+    helper can produce, when its public callers never pass it;
+  - an unusual call order, or model or results attributes changed by hand
+    after construction;
+  - a missing check, or a clearer error message, for an argument that
+    already raises.
+- An exception on contrived input is not a bug. A silently wrong result on
+  realistic input is the most serious kind of bug, and those are the reports
+  that matter.
+- Do not search the code for edge cases to fix. If you found a problem by
+  reading the code, by static analysis or by fuzzing, show the realistic
+  workflow that reaches it, or leave it alone.
+- If you notice an unlikely edge case while working on something else,
+  mention it in the pull request description. Do not add code for it.
+- Hardening is not free. Input that worked before and would now raise needs
+  a `FutureWarning` cycle (see "Inputs and edge cases"), and every new branch
+  needs a test and has to be maintained.
+
 ## Environment setup
 
 ```bash
@@ -189,8 +225,11 @@ in review. Check before submitting:
 
 ### Inputs and edge cases
 
-- Validate every argument of a public function or method fully before it is
-  used: its type, its dimensions or shape, and its allowed values. Always
+- In code you write or change, validate every argument of a public function
+  or method fully before it is used: its type, its dimensions or shape, and
+  its allowed values. A check missing from code you are not otherwise
+  changing is not, on its own, a reason for a pull request (see "What is
+  worth a pull request"). Always
   prefer the helpers in `statsmodels.tools.validation` to hand-written checks
   (`isinstance`, `np.asarray`, `int(x)`, `if x not in (...)`), and use them
   consistently wherever an argument needs checking, so that the same kind of
@@ -210,6 +249,17 @@ in review. Check before submitting:
   - Check each element of a sequence argument, not only the container.
   - Input that gave a correct result and would now raise needs a
     `FutureWarning` first, as with any deprecation.
+- Convert numeric input data to a floating dtype where it enters, and write
+  the computation for floating point only. Input that is already floating
+  point may keep its dtype (`float32` is fine where the code handles it).
+  Anything else, such as integer or boolean input, is converted to
+  `float64`. When in doubt, convert to `float64`; `array_like` does this by
+  default (`dtype=np.double`), so do not pass `dtype=None` only to keep an
+  integer dtype. Do not add separate code paths for integer input, or tests
+  of integer-only behavior such as integer overflow. Keep an integer dtype
+  only for values the code needs as integers: indices, lags, group or
+  category labels, and counts used as sizes or repeats (as `np.intp`, see
+  "Testing conventions").
 - For the degenerate input that a change touches (empty, constant, NaN,
   rank-deficient design), raise a clear error or return NaN by a documented
   rule, and test it. Do not return a plausible number silently. Silence a
@@ -309,7 +359,9 @@ not reimplement it standalone:
     sites. Describe the pattern once in the PR description, list the functions
     that were changed, and keep the change uniform so it can be checked
     mechanically. Each changed function still needs a test (parametrize over
-    the shared pattern where possible).
+    the shared pattern where possible). The batch must still be worth a pull
+    request: applying a fix for a contrived edge case everywhere does not
+    make it worthwhile.
 - Commit subject line under ~80 chars; prefix with the informal type tag
   used throughout `git log` (see `docs/source/dev/maintainer_notes.rst`):
   - `ENH:` new feature
