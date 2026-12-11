@@ -916,6 +916,20 @@ def test_twosample_poisson_diff(case):
     assert_allclose((t.statistic, t.pvalue), res2, atol=0.0007)
 
 
+@pytest.mark.parametrize(
+    "value, expected", [(None, (2.0818, 0.0187)), (0.0002, (1.5023, 0.06651))]
+)
+def test_twosample_poisson_diff_default_method(value, expected):
+    # the documented default method is "score" for the difference too, it
+    # used to raise an AttributeError; score test of Ng et al 2007, see
+    # cases_diff_ng
+    t = smr.test_poisson_2indep(
+        41, 28010, 15, 19017, value=value, compare="diff", alternative="larger"
+    )
+    assert t.method == "score"
+    assert_allclose((t.statistic, t.pvalue), expected, atol=0.0006)
+
+
 def test_twosample_poisson_r():
     # testing against R package `exactci
     from .results.results_rates import res_pexact_cond, res_pexact_cond_midp
@@ -1096,6 +1110,55 @@ def test_confint_poisson_2indep():
     # skew=FALSE, cc=0, level=0.90)
     ci1 = (-0.9232, -0.3188)  # from Li et al 2011
     assert_allclose(ci, ci1, atol=0.006)
+
+
+@pytest.mark.parametrize("convert", [list, tuple, pd.Series])
+@pytest.mark.parametrize(
+    "func, method, compare",
+    [
+        ("test", "waldccv", "diff"),
+        ("confint", "waldccv", "diff"),
+        ("confint", "waldcc", "ratio"),
+        ("confint", "wald-log", "ratio"),
+    ],
+)
+def test_poisson_2indep_sequence_counts(func, method, compare, convert):
+    # These methods used the counts as given, and lists and tuples raised a
+    # TypeError (list + float). The results are the closed forms, elementwise.
+    # Series are not converted, the limits stay Series.
+    count1, exposure1 = np.array([60, 6]), np.array([51477.5, 51.0])
+    count2, exposure2 = np.array([30, 1]), np.array([54308.7, 54.0])
+    alpha = 0.1
+    args = (convert(count1), convert(exposure1), convert(count2), convert(exposure2))
+    crit = stats.norm.isf(alpha / 2)
+    rate1, rate2 = count1 / exposure1, count2 / exposure2
+    std_ccv = np.sqrt((count1 + 0.5) / exposure1**2 + (count2 + 0.5) / exposure2**2)
+    if func == "test":
+        res = smr.test_poisson_2indep(*args, method=method, compare=compare)
+        stat = (rate1 - rate2) / std_ccv
+        assert_allclose(res.statistic, stat, rtol=1e-12)
+        assert_allclose(res.pvalue, 2 * stats.norm.sf(np.abs(stat)), rtol=1e-12)
+        if convert is pd.Series:
+            assert isinstance(res.statistic, pd.Series)
+        return
+
+    ci = confint_poisson_2indep(*args, method=method, compare=compare, alpha=alpha)
+    if method == "waldccv":
+        expected = (rate1 - rate2 - crit * std_ccv, rate1 - rate2 + crit * std_ccv)
+    else:
+        c = 0.5 if method == "waldcc" else 0
+        log_ratio = np.log((count1 + c) / (count2 + c) * exposure2 / exposure1)
+        half = crit * np.sqrt(1 / (count1 + c) + 1 / (count2 + c))
+        expected = (np.exp(log_ratio - half), np.exp(log_ratio + half))
+    assert_allclose(ci[0], expected[0], rtol=1e-12)
+    assert_allclose(ci[1], expected[1], rtol=1e-12)
+    if method == "waldcc":
+        # Li, Tang and Wong (2014), published to four decimals, as in
+        # test_confint_poisson_2indep
+        assert_allclose([ci[0][0], ci[1][0]], (1.4523, 3.0154), atol=0.0005)
+    if convert is pd.Series:
+        assert isinstance(ci[0], pd.Series)
+        assert isinstance(ci[1], pd.Series)
 
 
 def test_tost_poisson():
@@ -2028,6 +2091,26 @@ def test_test_poisson_result_types(method):
     assert_allclose(res_list.nobs, [2.0, 3.0, 2.5], rtol=1e-14)
 
 
+@pytest.mark.parametrize("dispersion", [0.5, 2.5])
+def test_test_poisson_waldccv_dispersion(dispersion):
+    # waldccv adds 0.5 to the count in the variance, which quasi-Poisson
+    # scales by the dispersion; dispersion different from 1 used to raise
+    count, nobs, value = 12, 20.0, 0.4
+    rate = count / nobs
+    z = (rate - value) / np.sqrt(dispersion * (rate + 0.5 / nobs) / nobs)
+    res = smr.test_poisson(
+        count, nobs, value, method="waldccv", dispersion=dispersion
+    )
+    assert_allclose(res.statistic, z, rtol=1e-13)
+    assert_allclose(res.pvalue, 2 * stats.norm.sf(abs(z)), rtol=1e-12)
+    res1 = smr.test_poisson(count, nobs, value, method="waldccv")
+    assert_allclose(res.statistic * np.sqrt(dispersion), res1.statistic, rtol=1e-13)
+    # "waldcc" is not a method, the check of the dispersion listed it instead
+    # of "waldccv"
+    with pytest.raises(ValueError, match="excess dispersion only supported"):
+        smr.test_poisson(count, nobs, value, method="waldcc", dispersion=2)
+
+
 @pytest.mark.parametrize("nobs", [0, -10])
 def test_test_poisson_bad_exposure(nobs):
     # a zero exposure used to leak a bare ZeroDivisionError and a negative
@@ -2358,6 +2441,46 @@ def test_power_equivalence_negbin_poisson_limit(
     assert_allclose(pow_nb, pow_p, rtol=1e-13)
 
 
+@pytest.mark.parametrize("method_var", ["score", "alt", "ftotal"])
+def test_power_negbin_dispersion_array(method_var):
+    # dispersion is documented as array_like, the result is the array of the
+    # results for the elements; "score" raised "The truth value of an array
+    # with more than one element is ambiguous"
+    dispersion = np.array([0.0, 0.1, 0.5])
+    kwds = {"nobs_ratio": 1.5, "method_var": method_var}
+    pow_ = power_negbin_ratio_2indep(
+        0.1, 0.15, 500, dispersion=dispersion, return_results=False, **kwds
+    )
+    expected = [
+        power_negbin_ratio_2indep(
+            0.1, 0.15, 500, dispersion=disp, return_results=False, **kwds
+        )
+        for disp in dispersion
+    ]
+    assert pow_.shape == (3,)
+    assert_allclose(pow_, expected, rtol=1e-13)
+    # the variance under the alternative grows with the dispersion
+    assert np.all(np.diff(pow_) < 0)
+
+    pow_ = power_equivalence_neginb_2indep(
+        0.1, 0.12, 2000, 0.8, 1.25, dispersion=dispersion, **kwds
+    )
+    expected = [
+        power_equivalence_neginb_2indep(
+            0.1, 0.12, 2000, 0.8, 1.25, dispersion=disp, **kwds
+        )
+        for disp in dispersion
+    ]
+    assert pow_.shape == (3,)
+    assert_allclose(pow_, expected, rtol=1e-13)
+    # dispersion 0 is the Poisson case, see the test above
+    method_var_poisson = "score" if method_var == "ftotal" else method_var
+    pow_p = power_equivalence_poisson_2indep(
+        0.1, 0.12, 2000, 0.8, 1.25, nobs_ratio=1.5, method_var=method_var_poisson
+    )
+    assert_allclose(pow_[0], pow_p, rtol=1e-13)
+
+
 def _tost_power_exact(
     rate1, rate2, nobs1, low, upp, nobs_ratio, method, alpha=0.05
 ):
@@ -2621,6 +2744,97 @@ def test_power_ratio_2indep_value_array_like(func, method_var):
     for value in [values, np.array(values), pd.Series(values)]:
         power = func(1.0, 2.0, 10, value=value, **kwds)
         assert_allclose(power, expected, rtol=1e-12)
+
+
+def _tost_pvalue(**kwds):
+    return smr.tost_poisson_2indep(**kwds).pvalue
+
+
+def _nonequivalence_pvalue(**kwds):
+    return nonequivalence_poisson_2indep(**kwds).pvalue
+
+
+_TWO_SAMPLES = {"count1": 10, "exposure1": 100, "count2": 12, "exposure2": 100}
+# (id, function, fixed arguments, argument, values)
+_SEQUENCE_CASES = [
+    ("confint_poisson-count", confint_poisson,
+     {"exposure": 10.0, "method": "exact-c"}, "count", [3, 7]),
+    ("confint_poisson-exposure", confint_poisson,
+     {"count": 5, "method": "score"}, "exposure", [10.0, 20.0]),
+    ("confint_poisson-alpha", confint_poisson,
+     {"count": 5, "exposure": 10.0, "method": "wald"}, "alpha", [0.05, 0.1]),
+    ("tolerance_int_poisson-count", tolerance_int_poisson,
+     {"exposure": 1.0, "method": "score"}, "count", [15, 30]),
+    ("tolerance_int_poisson-prob", tolerance_int_poisson,
+     {"count": 10, "exposure": 2.0, "method": "exact-c"}, "prob", [0.9, 0.95]),
+    ("tolerance_int_poisson-alpha", tolerance_int_poisson,
+     {"count": 10, "exposure": 2.0, "method": "exact-c", "alternative": "larger"},
+     "alpha", [0.05, 0.1]),
+    ("confint_quantile_poisson-count", confint_quantile_poisson,
+     {"exposure": 2.0, "prob": 0.5, "method": "exact-c"}, "count", [10, 20]),
+    ("confint_quantile_poisson-alpha", confint_quantile_poisson,
+     {"count": 10, "exposure": 2.0, "prob": 0.5, "method": "exact-c",
+      "alternative": "smaller"}, "alpha", [0.05, 0.1]),
+    ("tost_poisson_2indep-low", _tost_pvalue,
+     dict(_TWO_SAMPLES, upp=0.05, compare="diff"), "low", [-0.05, -0.04]),
+    ("nonequivalence_poisson_2indep-upp", _nonequivalence_pvalue,
+     dict(_TWO_SAMPLES, low=-0.05, compare="diff"), "upp", [0.05, 0.06]),
+    ("power_poisson_ratio_2indep-alpha", power_poisson_ratio_2indep,
+     {"rate1": 0.1, "rate2": 0.15, "nobs1": 300, "alternative": "two-sided",
+      "return_results": False}, "alpha", [0.05, 0.1]),
+    ("power_poisson_ratio_2indep-dispersion", power_poisson_ratio_2indep,
+     {"rate1": 0.1, "rate2": 0.15, "nobs1": 300, "return_results": False},
+     "dispersion", [1.0, 1.5]),
+    ("power_poisson_diff_2indep-alpha", power_poisson_diff_2indep,
+     {"rate1": 0.1, "rate2": 0.15, "nobs1": 300, "return_results": False},
+     "alpha", [0.05, 0.1]),
+    ("power_negbin_ratio_2indep-alpha", power_negbin_ratio_2indep,
+     {"rate1": 0.1, "rate2": 0.15, "nobs1": 500, "dispersion": 0.5,
+      "return_results": False}, "alpha", [0.05, 0.1]),
+    ("power_negbin_ratio_2indep-dispersion", power_negbin_ratio_2indep,
+     {"rate1": 0.1, "rate2": 0.15, "nobs1": 500, "return_results": False},
+     "dispersion", [0.2, 0.5]),
+    ("power_equivalence_poisson_2indep-low", power_equivalence_poisson_2indep,
+     {"rate1": 0.1, "rate2": 0.1, "nobs1": 1000, "upp": 1.25,
+      "method_var": "score"}, "low", [0.8, 0.85]),
+    ("power_equivalence_poisson_2indep-dispersion",
+     power_equivalence_poisson_2indep,
+     {"rate1": 0.1, "rate2": 0.1, "nobs1": 1000, "low": 0.8, "upp": 1.25},
+     "dispersion", [1.0, 1.5]),
+    ("power_equivalence_neginb_2indep-low", power_equivalence_neginb_2indep,
+     {"rate1": 0.1, "rate2": 0.1, "nobs1": 1000, "upp": 1.25, "dispersion": 0.5,
+      "method_var": "ftotal"}, "low", [0.8, 0.85]),
+    ("power_equivalence_neginb_2indep-upp", power_equivalence_neginb_2indep,
+     {"rate1": 0.1, "rate2": 0.1, "nobs1": 1000, "low": 0.8, "dispersion": 0.5,
+      "method_var": "score"}, "upp", [1.25, 1.3]),
+    ("power_equivalence_neginb_2indep-dispersion",
+     power_equivalence_neginb_2indep,
+     {"rate1": 0.1, "rate2": 0.1, "nobs1": 1000, "low": 0.8, "upp": 1.25},
+     "dispersion", [0.5, 0.7]),
+]
+
+
+@pytest.mark.parametrize("convert", [list, tuple])
+@pytest.mark.parametrize(
+    "func, fixed, arg, values",
+    [case[1:] for case in _SEQUENCE_CASES],
+    ids=[case[0] for case in _SEQUENCE_CASES],
+)
+def test_rates_sequence_arguments(func, fixed, arg, values, convert):
+    # arguments documented as array_like accept lists and tuples, the result
+    # is the array of the results for the elements. Python arithmetic with
+    # a list raised a TypeError.
+    def leaves(result):
+        if isinstance(result, tuple):
+            return [np.asarray(item, dtype=float) for item in result]
+        return [np.asarray(result, dtype=float)]
+
+    expected = [leaves(func(**fixed, **{arg: value})) for value in values]
+    result = leaves(func(**fixed, **{arg: convert(values)}))
+    assert len(result) == len(expected[0])
+    for k, leaf in enumerate(result):
+        desired = np.array([e[k] for e in expected])
+        assert_allclose(np.broadcast_to(leaf, desired.shape), desired, rtol=1e-12)
 
 
 @pytest.mark.parametrize(

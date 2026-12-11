@@ -53,6 +53,27 @@ _ALTERNATIVE_ALIASES = {"2s": "two-sided"}
 _POWER_ROOT_TOL = 1e-4
 
 
+def _asarray_sequence(*args):
+    """
+    Convert lists and tuples to arrays
+
+    Scalars, arrays and pandas objects are returned as they are, so that the
+    results of the arithmetic have the types of the arguments. Python
+    arithmetic with lists and tuples fails or repeats the sequence.
+
+    Parameters
+    ----------
+    *args
+        The arguments to convert.
+
+    Returns
+    -------
+    tuple
+        The arguments, lists and tuples converted with ``np.asarray``.
+    """
+    return tuple(np.asarray(x) if isinstance(x, (list, tuple)) else x for x in args)
+
+
 def nct_cdf(x, df, nc):
     """
     Cumulative distribution function of the noncentral t distribution
@@ -226,14 +247,14 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
 
     Parameters
     ----------
-    effect_size : float
+    effect_size : float or array_like
         Standardized effect size, mean divided by the standard deviation.
-    nobs : int or float
+    nobs : int, float or array_like
         Sample size, number of observations.
-    alpha : float in interval (0,1)
+    alpha : float or array_like in interval (0,1)
         Significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
-    df : int or float, optional
+    df : int, float or array_like, optional
         Degrees of freedom. By default this is None, and ``df = nobs - 1``
         is used.
     alternative : {'two-sided', 'larger', 'smaller'}, optional
@@ -248,6 +269,7 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
+    effect_size, nobs, alpha, df = _asarray_sequence(effect_size, nobs, alpha, df)
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     d = effect_size
@@ -296,19 +318,19 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
 
     Parameters
     ----------
-    effect_size : float
+    effect_size : float or array_like
         difference in the estimated means or statistics under the alternative
         normalized by the standard deviation (without division by sqrt(nobs).
-    nobs : float or int
+    nobs : float, int or array_like
         number of observations
-    alpha : float in interval (0,1)
+    alpha : float or array_like in interval (0,1)
         significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
     alternative : {'two-sided', 'larger', 'smaller'}, optional
         extra argument to choose whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
         either 'larger', 'smaller'.
-    sigma : float, optional
+    sigma : float or array_like, optional
         The standard deviation used to standardize the effect size.
 
     Returns
@@ -318,6 +340,9 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
+    effect_size, nobs, alpha, sigma = _asarray_sequence(
+        effect_size, nobs, alpha, sigma
+    )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
@@ -357,17 +382,17 @@ def normal_power_het(
 
     Parameters
     ----------
-    diff : float
+    diff : float or array_like
         difference in the estimated means or statistics under the alternative.
-    nobs : float or int
+    nobs : float, int or array_like
         number of observations
-    alpha : float in interval (0,1)
+    alpha : float or array_like in interval (0,1)
         significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
-    std_null : float, optional
+    std_null : float or array_like, optional
         standard deviation under the Null hypothesis without division by
         sqrt(nobs)
-    std_alternative : float, optional
+    std_alternative : float or array_like, optional
         standard deviation under the Alternative hypothesis without division
         by sqrt(nobs). If None, ``std_alternative`` is set to the value of
         ``std_null``.
@@ -383,6 +408,9 @@ def normal_power_het(
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
+    diff, nobs, alpha, std_null, std_alternative = _asarray_sequence(
+        diff, nobs, alpha, std_null, std_alternative
+    )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
@@ -426,21 +454,21 @@ def normal_sample_size_one_tail(diff, power, alpha, std_null=1.0, std_alternativ
 
     Parameters
     ----------
-    diff : float
+    diff : float or array_like
         difference in the estimated means or statistics under the alternative.
-    power : float in interval (0,1)
+    power : float or array_like in interval (0,1)
         power of the test, e.g., 0.8, is one minus the probability of a type II
         error. Power is the probability that the test correctly rejects the
         Null Hypothesis if the Alternative Hypothesis is true.
-    alpha : float in interval (0,1)
+    alpha : float or array_like in interval (0,1)
         significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
         Note: alpha is used for one tail. Use alpha/2 for two-sided
         alternative.
-    std_null : float, optional
+    std_null : float or array_like, optional
         standard deviation under the Null hypothesis without division by
         sqrt(nobs)
-    std_alternative : float, optional
+    std_alternative : float or array_like, optional
         standard deviation under the Alternative hypothesis without division
         by sqrt(nobs). Defaults to None. If None, ``std_alternative`` is set
         to the value of ``std_null``.
@@ -454,7 +482,9 @@ def normal_sample_size_one_tail(diff, power, alpha, std_null=1.0, std_alternativ
         std_alternative is equal to std_null.
 
     """
-
+    diff, power, alpha, std_null, std_alternative = _asarray_sequence(
+        diff, power, alpha, std_null, std_alternative
+    )
     if std_alternative is None:
         std_alternative = std_null
 
@@ -474,14 +504,14 @@ def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
 
     Parameters
     ----------
-    effect_size : float
+    effect_size : float or array_like
         Standardized effect size, according to Cohen's f definition.
-    nobs : int or float
+    nobs : int, float or array_like
         Total sample size, sum over all groups.
-    alpha : float in interval (0,1)
+    alpha : float or array_like in interval (0,1)
         Significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
-    k_groups : int, optional
+    k_groups : int or array_like, optional
         Number of groups in the one-way ANOVA. Default is 2.
     df : None
         Unused. Included for compatibility; degrees of freedom are
@@ -494,6 +524,9 @@ def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
         type II error. Power is the probability that the test correctly
         rejects the Null Hypothesis if the Alternative Hypothesis is true.
     """
+    effect_size, nobs, alpha, k_groups = _asarray_sequence(
+        effect_size, nobs, alpha, k_groups
+    )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     df_num = k_groups - 1
@@ -509,15 +542,15 @@ def ftest_power(effect_size, df2, df1, alpha, ncc=1):
 
     Parameters
     ----------
-    effect_size : float
+    effect_size : float or array_like
         The effect size is here Cohen's ``f``, the square root of ``f2``.
-    df2 : int or float
+    df2 : int, float or array_like
         Denominator degrees of freedom.
         This corresponds to the df_resid in Wald tests.
-    df1 : int or float
+    df1 : int, float or array_like
         Numerator degrees of freedom.
         This corresponds to the number of constraints in Wald tests.
-    alpha : float in interval (0,1)
+    alpha : float or array_like in interval (0,1)
         significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
     ncc : int, optional
@@ -548,6 +581,7 @@ def ftest_power(effect_size, df2, df1, alpha, ncc=1):
     models, with df_num (df1) as number of constraints and d_denom (df2) as
     df_resid.
     """
+    effect_size, df2, df1, alpha = _asarray_sequence(effect_size, df2, df1, alpha)
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     df_num, df_denom = df1, df2
@@ -576,15 +610,15 @@ def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
 
     Parameters
     ----------
-    effect_size : float
+    effect_size : float or array_like
         Cohen's f2 effect size or noncentrality divided by nobs.
-    df_num : int or float
+    df_num : int, float or array_like
         Numerator degrees of freedom.
         This corresponds to the number of constraints in Wald tests.
-    df_denom : int or float
+    df_denom : int, float or array_like
         Denominator degrees of freedom.
         This corresponds to the df_resid in Wald tests.
-    alpha : float in interval (0,1)
+    alpha : float or array_like in interval (0,1)
         significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
     ncc : int, optional
@@ -612,6 +646,10 @@ def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
     models, with df_num (df1) as number of constraints and d_denom (df2) as
     df_resid.
     """
+    # a list effect_size used to be repeated by the multiplication below
+    effect_size, df_num, df_denom, alpha = _asarray_sequence(
+        effect_size, df_num, df_denom, alpha
+    )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
@@ -1950,8 +1988,8 @@ class FTestAnovaPower(Power):
         Parameters
         ----------
         effect_size : None or float
-            standardized effect size, mean divided by the standard deviation.
-            effect size has to be positive.
+            standardized effect size. The effect size is here Cohen's f,
+            square root of "f2". effect size has to be positive.
         nobs : None or int or float
             sample size, number of observations.
         alpha : None or float in interval (0,1)
@@ -1981,6 +2019,15 @@ class FTestAnovaPower(Power):
         of the power equation, for example because it has no solution, a
         ``ConvergenceWarning`` is issued and ``nan`` is returned.
 
+        The effect size is found with ``brentq``, starting with the bracket
+        (1e-8, 1 - 1e-8), whose upper bound is doubled up to 1000 while the
+        power at it is below the target.
+
+        .. versionchanged:: 0.16.0
+
+           Effect sizes larger than 1 are found, and nan with a
+           ``ConvergenceWarning`` is returned if there is no solution. Both
+           cases used to raise a ``ValueError``.
         """
         # update start values for root finding
         if k_groups is not None:
@@ -2019,7 +2066,28 @@ class FTestAnovaPower(Power):
                 power=power,
             )
 
-        val, r = optimize.brentq(func, 1e-8, 1 - 1e-8, full_output=True)
+        # Cohen's f is not bounded by 1. The power increases with f, so the
+        # upper bound is doubled until the power at it exceeds the target.
+        upp = 1 - 1e-8
+        while func(upp) < 0 and upp < 1000:
+            upp *= 2
+        try:
+            val, r = optimize.brentq(func, 1e-8, upp, full_output=True)
+        except ValueError:
+            # no sign change in the bracket, e.g. for a power below alpha
+            from statsmodels.tools.sm_exceptions import (
+                ConvergenceWarning,
+                convergence_doc,
+            )
+
+            warnings.warn(
+                convergence_doc
+                + "The power equation has no solution for the effect size in "
+                f"(1e-8, {upp}); returning nan.",
+                ConvergenceWarning,
+                stacklevel=3,
+            )
+            return np.nan
         if not r.converged:
             print(r)
         return val

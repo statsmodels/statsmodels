@@ -21,6 +21,27 @@ from statsmodels.tools.validation import array_like, string_like
 norm = stats.norm
 
 
+def _asarray_sequence(*args):
+    """
+    Convert lists and tuples to arrays
+
+    Scalars, arrays and pandas objects are returned as they are, so that the
+    results of the arithmetic have the types of the arguments. Python
+    arithmetic with lists and tuples fails or repeats the sequence.
+
+    Parameters
+    ----------
+    *args
+        The arguments to convert.
+
+    Returns
+    -------
+    tuple
+        The arguments, lists and tuples converted with ``np.asarray``.
+    """
+    return tuple(np.asarray(x) if isinstance(x, (list, tuple)) else x for x in args)
+
+
 method_names_poisson_1samp = {
     "test": [
         "wald",
@@ -114,7 +135,12 @@ def test_poisson(
         data follows a Poisson distribution. Dispersion different from 1
         corresponds to excess-dispersion in Poisson quasi-likelihood (GLM).
         Dispersion coefficient different from one is currently only used in
-        wald and score method.
+        the wald, waldccv and score methods.
+
+        .. versionchanged:: 0.16.0
+
+           The waldccv method uses the dispersion, it used to raise a
+           ``ValueError``.
 
     Returns
     -------
@@ -169,8 +195,11 @@ def test_poisson(
         raise ValueError(msg)
 
     if dispersion != 1:
-        if method not in ["wald", "waldcc", "score"]:
-            msg = "excess dispersion only supported in wald and score methods"
+        if method not in ["wald", "waldccv", "score"]:
+            msg = (
+                "excess dispersion only supported in wald, waldccv and score "
+                "methods"
+            )
             raise ValueError(msg)
 
     dist = "normal"
@@ -537,6 +566,7 @@ def tolerance_int_poisson(
        Poisson and Binomial Variables.” Journal of Quality Technology 13 (2):
        100-110. https://doi.org/10.1080/00224065.1981.11980998.
     """
+    count, exposure, prob, alpha = _asarray_sequence(count, exposure, prob, alpha)
     if np.any(np.asarray(count) < 0):
         raise ValueError("count must be non-negative")
     if np.any(np.asarray(exposure) <= 0):
@@ -629,6 +659,7 @@ def confint_quantile_poisson(
     Hahn, Gerald J, and William Q Meeker. 2010. Statistical Intervals: A Guide
     for Practitioners.
     """
+    count, exposure, prob, alpha = _asarray_sequence(count, exposure, prob, alpha)
     if np.any(np.asarray(count) < 0):
         raise ValueError("count must be non-negative")
     if np.any(np.asarray(exposure) <= 0):
@@ -911,12 +942,16 @@ def test_poisson_2indep(
 
     Parameters
     ----------
-    count1 : int
-        Number of events in first sample, treatment group.
+    count1 : int or array_like
+        Number of events in first sample, treatment group. All methods
+        except the etests ('etest', 'etest-score' and 'etest-wald') accept
+        an array of counts and compute the test elementwise; the etests need
+        scalar counts.
     exposure1 : float
         Total exposure (time * subjects) in first sample.
-    count2 : int
-        Number of events in second sample, control group.
+    count2 : int or array_like
+        Number of events in second sample, control group. Arrays as for
+        ``count1``.
     exposure2 : float
         Total exposure (time * subjects) in second sample.
     value : float, optional
@@ -1021,6 +1056,12 @@ def test_poisson_2indep(
        https://doi.org/10.1016/j.csda.2006.02.004.
 
     """
+    # Some methods use the counts as given, and Python arithmetic with lists
+    # and tuples fails. Scalars and pandas objects are kept as they are, so
+    # that the results keep their types.
+    count1, count2 = (
+        np.asarray(x) if isinstance(x, (list, tuple)) else x for x in (count1, count2)
+    )
 
     # shortcut names
     y1, n1, y2, n2 = (
@@ -1103,6 +1144,9 @@ def test_poisson_2indep(
             raise ValueError(f'method "{method}" not recognized')
 
     else:  # compare == "diff"
+        if method is None:
+            # default method
+            method = "score"
         if value is None:
             value = 0
         if method == "wald":
@@ -1547,6 +1591,7 @@ def tost_poisson_2indep(
     test_poisson_2indep
     confint_poisson_2indep
     """
+    low, upp = _asarray_sequence(low, upp)
     if not np.all(np.less_equal(low, upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low <= upp, got low={low}, upp={upp}"
@@ -1704,6 +1749,7 @@ def nonequivalence_poisson_2indep(
        Econometrics 7 (2): 21. https://doi.org/10.3390/econometrics7020021.
 
     """
+    low, upp = _asarray_sequence(low, upp)
     if not np.all(np.less_equal(low, upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low <= upp, got low={low}, upp={upp}"
@@ -1760,12 +1806,15 @@ def confint_poisson_2indep(
 
     Parameters
     ----------
-    count1 : int
-        Number of events in first sample.
+    count1 : int or array_like
+        Number of events in first sample. All methods except 'score' and
+        'score-log' accept an array of counts and compute the limits
+        elementwise; 'score' and 'score-log' invert a test numerically and
+        need scalar counts.
     exposure1 : float
         Total exposure (time * subjects) in first sample.
-    count2 : int
-        Number of events in second sample.
+    count2 : int or array_like
+        Number of events in second sample. Arrays as for ``count1``.
     exposure2 : float
         Total exposure (time * subjects) in second sample.
     method : str, optional
@@ -1832,6 +1881,12 @@ def confint_poisson_2indep(
        Ratio of Two Poisson Rates." Computational Statistics & Data Analysis
        34 (3): 345-356. https://doi.org/10.1016/S0167-9473(99)00100-0.
     """
+    # Some methods use the counts as given, and Python arithmetic with lists
+    # and tuples fails. Scalars and pandas objects are kept as they are, so
+    # that the results keep their types.
+    count1, count2 = (
+        np.asarray(x) if isinstance(x, (list, tuple)) else x for x in (count1, count2)
+    )
 
     # shortcut names
     y1, n1, y2, n2 = (
@@ -2168,6 +2223,7 @@ def power_poisson_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    alpha, dispersion = _asarray_sequence(alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -2390,6 +2446,7 @@ def power_equivalence_poisson_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    low, upp, alpha, dispersion = _asarray_sequence(low, upp, alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -2634,6 +2691,7 @@ def power_poisson_diff_2indep(
     .. [2] PASS manual chapter 436
 
     """
+    (alpha,) = _asarray_sequence(alpha)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -2721,10 +2779,12 @@ def _var_cmle_negbin(rate1, rate2, nobs_ratio, exposure=1, value=1, dispersion=0
         1 + nobs_ratio * value
     )
     c = rate0 + nobs_ratio * rate1
-    if dispersion == 0:
-        r0 = -c / b
-    else:
-        r0 = (-b - np.sqrt(b**2 - 4 * a * c)) / (2 * a)
+    # The quadratic equation for r0 is linear in the Poisson case, dispersion
+    # = 0, where the quadratic formula divides 0 by 0. dispersion can be an
+    # array with zero and positive elements.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r0_quad = (-b - np.sqrt(b**2 - 4 * a * c)) / (2 * a)
+    r0 = np.where(np.equal(dispersion, 0), -c / b, r0_quad)[()]
     r1 = r0 * value
     v = (
         1 / exposure / r0 * (1 + 1 / value / nobs_ratio)
@@ -2863,6 +2923,7 @@ def power_negbin_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    alpha, dispersion = _asarray_sequence(alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -3019,6 +3080,7 @@ def power_equivalence_neginb_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    low, upp, alpha, dispersion = _asarray_sequence(low, upp, alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):

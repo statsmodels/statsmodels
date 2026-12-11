@@ -1,0 +1,21 @@
+- ``test_poisson_2indep`` with ``compare="diff"`` uses its documented default
+  method "score"; without a method it raised AttributeError. :pr:`11763`
+- ``power_negbin_ratio_2indep`` and ``power_equivalence_neginb_2indep`` accept
+  an array ``dispersion`` with ``method_var="score"``. :pr:`11763`
+- ``FTestAnovaPower.solve_power`` finds effect sizes above 1, which small
+  samples need, and returns nan with a ConvergenceWarning, as documented, if
+  there is no solution. Both raised a ValueError from the root finder.
+  :pr:`11763`
+- Lists and tuples are accepted where the functions in
+  ``statsmodels.stats.rates`` document array_like arguments
+  (``tolerance_int_poisson``, ``confint_quantile_poisson``,
+  ``tost_poisson_2indep``, ``nonequivalence_poisson_2indep`` and the power
+  functions), and in the counts of the Wald methods of ``test_poisson_2indep``
+  and ``confint_poisson_2indep``. They raised TypeError. :pr:`11763`
+- ``test_poisson(..., method="waldccv")`` accepts ``dispersion``; it raised
+  "excess dispersion only supported in wald and score methods". :pr:`11763`
+- The power functions in ``statsmodels.stats.power`` (``ttest_power``,
+  ``normal_power``, ``normal_power_het``, ``normal_sample_size_one_tail``,
+  ``ftest_anova_power``, ``ftest_power``, ``ftest_power_f2``) and the ``power``
+  methods that use them accept lists and tuples. Most raised TypeError, and
+  ``ftest_power_f2`` repeated a list ``effect_size``. :pr:`11763`
