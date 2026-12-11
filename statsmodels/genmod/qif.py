@@ -1,4 +1,5 @@
 from collections import defaultdict
+import warnings
 
 import numpy as np
 
@@ -10,6 +11,7 @@ from statsmodels.genmod.families import links, varfuncs
 from statsmodels.genmod.generalized_linear_model import GLM
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.validation import array_like, float_like, int_like
 
 
@@ -493,6 +495,13 @@ class QIF(base.Model):
         ----------
         maxiter : int, optional
             Maximum number of iterations.
+
+            .. versionchanged:: 0.16.0
+
+               A ``ConvergenceWarning`` is issued when the fit stops at
+               `maxiter` iterations before the gradient norm is below
+               `gtol` or the norm of the step is below `tol`, and the
+               results have a `converged` attribute.
         start_params : array_like, optional
             Starting values
 
@@ -540,6 +549,7 @@ class QIF(base.Model):
                 start_params, "start_params", shape=(self.exog.shape[1],)
             ).copy()
 
+        converged = False
         for _ in range(maxiter):
 
             qif, grad, cmat, _, gn_deriv = self.objective(params)
@@ -549,6 +559,7 @@ class QIF(base.Model):
             self._fit_history["gradnorm"].append(gnorm)
 
             if gnorm < gtol:
+                converged = True
                 break
 
             cjac = 2 * np.dot(gn_deriv.T, np.dot(_ginv(cmat), gn_deriv))
@@ -557,14 +568,23 @@ class QIF(base.Model):
             snorm = np.sqrt(np.sum(step * step))
             self._fit_history["stepnorm"].append(snorm)
             if snorm < tol:
+                converged = True
                 break
             params -= step
+
+        if not converged:
+            warnings.warn(
+                f"QIF did not converge in maxiter={maxiter} iterations",
+                ConvergenceWarning,
+                stacklevel=2,
+            )
 
         vcov = np.dot(gn_deriv.T, np.dot(_ginv(cmat), gn_deriv))
         vcov = np.linalg.inv(vcov)
         scale = self.estimate_scale(params)
 
         rslt = QIFResults(self, params, vcov / scale, scale)
+        rslt.converged = converged
         rslt.fit_history = self._fit_history
         self._fit_history = defaultdict(list)
 
@@ -580,6 +600,12 @@ class QIFResults(base.LikelihoodModelResults):
     qif : float
         The value of the QIF objective function at the estimated
         parameters.
+    converged : bool
+        True if the fit stopped because the gradient norm or the norm of
+        the step was below its threshold, False if it stopped at the
+        maximum number of iterations.
+
+        .. versionadded:: 0.16.0
     """
     def __init__(self, model, params, cov_params, scale,
                  use_t=False, **kwds):
