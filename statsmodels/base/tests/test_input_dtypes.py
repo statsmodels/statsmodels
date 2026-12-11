@@ -52,7 +52,10 @@ MODELS = {
         "continuous",
         lambda y, x, **kw: WLS(y, x, weights=np.arange(1.0, NOBS + 1), **kw).fit(),
     ),
-    "QuantReg": ("continuous", lambda y, x, **kw: QuantReg(y, x, **kw).fit()),
+    "QuantReg": (
+        "continuous",
+        lambda y, x, **kw: QuantReg(y, x, **kw).fit(bandwidth_scale="resid"),
+    ),
     "RLM": ("continuous", lambda y, x, **kw: RLM(y, x, **kw).fit()),
     "GLM-Gaussian": ("continuous", lambda y, x, **kw: GLM(y, x, **kw).fit()),
     "GLM-Poisson": (
