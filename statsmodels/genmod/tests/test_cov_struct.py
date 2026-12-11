@@ -14,6 +14,7 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
+from scipy.linalg import toeplitz
 
 from statsmodels.genmod import cov_struct
 import statsmodels.genmod.generalized_estimating_equations as gee
@@ -273,6 +274,49 @@ def test_grid_default_warns(klass, kwds):
     assert_allclose(
         result1.cov_struct.dep_params, result2.cov_struct.dep_params, rtol=1e-10
     )
+
+
+@pytest.mark.parametrize("min_size, max_lag", [(1, 3), (2, 3), (2, 6)])
+def test_stationary_grid_short_clusters(min_size, max_lag):
+    # Clusters with no more than max_lag observations.  The autocorrelation
+    # at each lag is the mean, over the clusters with a pair at that lag, of
+    # the within-cluster mean product of the Pearson residuals at that lag,
+    # divided by the same mean at lag 0.  No cluster has a pair at lag 6.
+    sizes = [min_size, 4, 3, 5, 2, 6] * 6
+    endog, exog, groups = _cluster_data(5150, sizes)
+    cs = cov_struct.Stationary(max_lag=max_lag, grid=True)
+    model = gee.GEE(endog, exog, groups, cov_struct=cs)
+    result = model.fit(ctol=CTOL)
+
+    resid = _pearson_resid(model, result.params)
+    lag_sum = np.zeros(max_lag + 1)
+    lag_n = np.zeros(max_lag + 1, dtype=np.intp)
+    for r in resid:
+        for d in range(min(max_lag + 1, len(r))):
+            lag_sum[d] += np.mean(r[d:] * r[: len(r) - d])
+            lag_n[d] += 1
+    acf = np.where(lag_n > 0, lag_sum / np.maximum(lag_n, 1), 0)
+    acf /= acf[0]
+    assert_allclose(cs.dep_params, acf, rtol=1e-6)
+
+    # The working correlation of each cluster is the Toeplitz matrix of the
+    # autocorrelations, and the estimate is the generalized least squares
+    # estimate with these correlations.
+    acf = np.r_[acf, np.zeros(max(sizes))]
+    xvx, xvy = 0, 0
+    for i, lb in enumerate(model.group_labels):
+        ii = model.group_indices[lb]
+        vmat = toeplitz(acf[: len(ii)])
+        cmat, is_cor = cs.covariance_matrix(result.fittedvalues[ii], i)
+        assert is_cor
+        assert_allclose(cmat, vmat, rtol=1e-6)
+        rhs = (exog[ii], endog[ii])
+        soln = cs.covariance_matrix_solve(np.zeros(len(ii)), i, np.ones(len(ii)), rhs)
+        for x, y in zip(rhs, soln, strict=True):
+            assert_allclose(y, np.linalg.solve(vmat, x), rtol=1e-6)
+        xvx = xvx + exog[ii].T @ np.linalg.solve(vmat, exog[ii])
+        xvy = xvy + exog[ii].T @ np.linalg.solve(vmat, endog[ii])
+    assert_allclose(result.params, np.linalg.solve(xvx, xvy), rtol=1e-7)
 
 
 def test_stationary_nogrid_moment_estimator():
