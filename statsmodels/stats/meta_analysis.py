@@ -102,9 +102,8 @@ class CombineResults:
             Number of observations used for degrees of freedom computation.
             Only used if use_t is true.
         ci_func : None or callable, optional
-            User provided function to compute confidence intervals.
-            This is not used yet and will allow using non-standard confidence
-            intervals.
+            User-provided function to compute confidence intervals. It receives
+            ``alpha`` and, when available, ``use_t`` as keyword arguments.
 
         Returns
         -------
@@ -116,15 +115,21 @@ class CombineResults:
         -----
         CombineResults currently only has information from the combine_effects
         function, which does not provide details about individual samples.
+
+        .. versionchanged:: 0.16.0
+
+           Calls that supply ``nobs`` or ``ci_func`` recompute the intervals
+           even if intervals for the same ``alpha`` and ``use_t`` are cached.
+           With ``use_t=None``, the cache uses the result's ``use_t`` setting.
         """
         # this is a bit messy, we don't have enough information about
         # computing conf_int already in results for other than normal
         # TODO: maybe there is a better
-        if (alpha, use_t) in self.cache_ci:
-            return self.cache_ci[(alpha, use_t)]
-
         if use_t is None:
             use_t = self.use_t
+
+        if nobs is None and ci_func is None and (alpha, use_t) in self.cache_ci:
+            return self.cache_ci[(alpha, use_t)]
 
         if ci_func is not None:
             kwds = {"use_t": use_t} if use_t is not None else {}
