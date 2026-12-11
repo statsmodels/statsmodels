@@ -1,11 +1,57 @@
 import numpy as np
-from numpy.testing import assert_almost_equal
+from numpy.testing import assert_allclose, assert_almost_equal
+import pandas as pd
 import pytest
+from scipy import stats
+from scipy.spatial.distance import pdist
 
 from statsmodels.datasets import get_rdataset
 from statsmodels.datasets.tests.test_utils import IGNORED_EXCEPTIONS
 import statsmodels.stats.dist_dependence_measures as ddm
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
+
+
+@pytest.mark.parametrize(
+    "form", ["list", "tuple", "series", "frame", "column", "int", "frame-2d"]
+)
+def test_array_like_inputs(form):
+    # R energy values (nV^2, dCor, dCov, dVarX, dVarY), see
+    # test_statistics_for_1d_input (x = 1, ..., 20) and setup_class
+    # (x = 1, ..., 100 in 20 rows) below
+    x = np.arange(1, 21, dtype=float)
+    index = pd.date_range("2000-01-01", periods=20, freq="D")
+    if form == "frame-2d":
+        x = np.arange(1, 101, dtype=float).reshape((20, 5))
+        expected = (45829, 0.9999704, 47.86925, 47.28702, 48.46151)
+    else:
+        expected = (398.94623, 0.9996107, 4.4662414, 4.2294799, 4.7199304)
+    y = x + np.log(x)
+    convert = {
+        "list": lambda: (list(x), list(y)),
+        "tuple": lambda: (tuple(x), tuple(y)),
+        "series": lambda: (pd.Series(x, index=index), pd.Series(y, index=index)),
+        "frame": lambda: (pd.DataFrame({"x": x}), pd.DataFrame({"y": y})),
+        "column": lambda: (x[:, None], y[:, None]),
+        "int": lambda: (np.arange(1, 21), y),
+        "frame-2d": lambda: (pd.DataFrame(x), pd.DataFrame(y)),
+    }
+    xx, yy = convert[form]()
+    res = ddm.distance_statistics(xx, yy)
+    # the R values have 5 to 8 significant digits
+    assert_allclose(res[:5], expected, rtol=1e-5)
+    assert_allclose(ddm.distance_correlation(xx, yy), expected[1], rtol=1e-5)
+    assert_allclose(ddm.distance_covariance(xx, yy), expected[2], rtol=1e-5)
+    assert_allclose(ddm.distance_variance(xx), expected[3], rtol=1e-5)
+    # S is the product of the means of the n x n distance matrices, whose
+    # diagonals are 0
+    x2, y2 = x.reshape((20, -1)), y.reshape((20, -1))
+    s = (2 * pdist(x2).sum() / 20**2) * (2 * pdist(y2).sum() / 20**2)
+    assert_allclose(res.S, s, rtol=1e-12)
+    # asymptotic test: sqrt(n dCov^2 / S) and the two-sided normal p-value
+    statistic, pval, method = ddm.distance_covariance_test(xx, yy, method="asym")
+    assert method == "asym"
+    assert_allclose(statistic, np.sqrt(expected[0] / s), rtol=1e-5)
+    assert_allclose(pval, 2 * stats.norm.sf(statistic), rtol=1e-12)
 
 
 class TestDistDependenceMeasures:

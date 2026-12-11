@@ -33,6 +33,7 @@ import pandas as pd
 import pytest
 
 import statsmodels.api as sm
+from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.formula.api import glm, ols
 import statsmodels.tools._testing as smt
@@ -384,6 +385,73 @@ def test_ttest_tvalues(fit_model):
         "Conf. Int. Upp.",
     ]
     assert_array_equal(summf.columns.values, cols)
+
+
+class _KnownScaleLeastSquares(GenericLikelihoodModel):
+    # The Gaussian loglikelihood of endog - offset with known standard
+    # deviation sigma, up to a constant, so that the maximizer is weighted
+    # least squares. offset and sigma are keyword arguments of the model, so
+    # they are among the keywords that recreate the model, as the offset of
+    # OrderedModel. sigma is a scalar or an array of the observations.
+    def __init__(self, endog, exog, offset=None, sigma=None, **kwds):
+        super().__init__(endog, exog, offset=offset, sigma=sigma, **kwds)
+
+    def _wresid(self, params):
+        resid = self.endog - np.asarray(self.offset) - self.exog @ params
+        return resid / np.asarray(self.sigma)
+
+    def loglike(self, params):
+        wresid = self._wresid(params)
+        return -0.5 * (wresid @ wresid)
+
+    def score(self, params):
+        wexog = self.exog / np.asarray(self.sigma)[..., None]
+        return wexog.T @ self._wresid(params)
+
+    def hessian(self, params):
+        wexog = self.exog / np.asarray(self.sigma)[..., None]
+        return -wexog.T @ wexog
+
+
+@pytest.mark.parametrize("pandas", [False, True])
+@pytest.mark.parametrize("sigma_shape", ["scalar", "single", "nobs"])
+def test_bootstrap_resamples_init_arrays(pandas, sigma_shape):
+    # bootstrap resampled endog and exog, but passed the offset and the other
+    # arrays of the observations in the model keywords unchanged
+    nobs = 40
+    rng = np.random.default_rng(20261208)
+    exog = np.column_stack((np.ones(nobs), rng.standard_normal(nobs)))
+    offset = rng.uniform(-3, 3, size=nobs)
+    sigma = {
+        "scalar": np.asarray(2.0),
+        "single": np.array([2.0]),
+        "nobs": rng.uniform(0.5, 2, size=nobs),
+    }[sigma_shape]
+    endog = offset + exog @ [1.0, 0.5] + sigma * rng.standard_normal(nobs)
+    if pandas:
+        index = pd.date_range("2000-01-01", periods=nobs, freq="D")
+        endog = pd.Series(endog, index=index, name="y")
+        exog = pd.DataFrame(exog, index=index, columns=["const", "x"])
+        offset = pd.Series(offset, index=index, name="offset")
+    res = _KnownScaleLeastSquares(endog, exog, offset=offset, sigma=sigma).fit(
+        method="newton", disp=0
+    )
+
+    nrep = 3
+    _, _, boot_params = res.bootstrap(nrep=nrep, method="newton", rng=123)
+
+    # weighted least squares on the rows that bootstrap draws
+    endog, exog, offset = map(np.asarray, (endog, exog, offset))
+    sigma = np.broadcast_to(sigma, (nobs,))
+    rng_boot = np.random.default_rng(123)
+    expected = []
+    for _ in range(nrep):
+        idx = rng_boot.integers(nobs, size=nobs)
+        wexog = exog[idx] / sigma[idx, None]
+        wendog = (endog[idx] - offset[idx]) / sigma[idx]
+        expected.append(np.linalg.lstsq(wexog, wendog, rcond=None)[0])
+    # Newton reaches the maximizer of the quadratic loglikelihood in one step
+    assert_allclose(boot_params, expected, rtol=1e-10)
 
 
 class TestGenericOLS(CheckGenericMixin):
@@ -970,6 +1038,63 @@ class TestWaldAnovaRankDeficient:
         assert interaction_df < 4
 
 
+class _NormalUnnamedParams(GenericLikelihoodModel):
+    # Gaussian loglikelihood with the mean exog @ params[:-1], or params[0]
+    # without exog, and the log of the standard deviation params[-1]. Without
+    # exog no parameter has a name, with exog the last one has none.
+    def loglikeobs(self, params):
+        mean = params[0] if self.exog is None else self.exog @ params[:-1]
+        resid = (self.endog - mean) / np.exp(params[-1])
+        return -0.5 * (np.log(2 * np.pi) + resid**2) - params[-1]
+
+
+class _NormalDeclaredExtraParams(_NormalUnnamedParams):
+    # declares the parameters without names as extra parameters, with their
+    # degrees of freedom, as DiscretizedModel does
+    def __init__(self, endog):
+        super().__init__(endog)
+        self.k_extra = 2
+        self.df_model = 0
+        self.df_resid = len(endog) - 2
+
+
+@pytest.mark.parametrize("case", ["no-exog", "exog", "declared-extra"])
+def test_generic_refit_unnamed_params(case):
+    # The first fit named the parameters without names after the results were
+    # created, which made them extra parameters and subtracted them from
+    # df_resid again. Without exog, the first fit counted them in df_model,
+    # too, which doubled their number in aic and bic, and the next fit warned
+    # that df_model and df_resid differ. With exog, the first fit warned and
+    # did not subtract them from df_resid. If the model declared them in
+    # k_extra and df_resid, the next fit warned.
+    rng = np.random.default_rng(20261208)
+    nobs = 50
+    x = rng.standard_normal(nobs)
+    endog = 1.0 + 0.5 * x + rng.standard_normal(nobs)
+    if case == "exog":
+        model = _NormalUnnamedParams(endog, np.column_stack([np.ones(nobs), x]))
+        names, df_model = ["const", "x1", "par0"], 1
+    elif case == "no-exog":
+        model = _NormalUnnamedParams(endog)
+        names, df_model = ["par0", "par1"], 0
+    else:
+        model = _NormalDeclaredExtraParams(endog)
+        names, df_model = ["par0", "par1"], 0
+    k_params = len(names)
+    start_params = np.zeros(k_params)
+    with pytest_warns(None):
+        res1 = model.fit(start_params=start_params, method="bfgs", disp=0)
+        res2 = model.fit(start_params=start_params, method="bfgs", disp=0)
+    assert model.exog_names == names
+    assert_allclose(res2.params, res1.params, rtol=1e-12)
+    for res in [res1, res2]:
+        assert_allclose(res.df_model, df_model, rtol=1e-12)
+        assert_allclose(res.df_resid, nobs - k_params, rtol=1e-12)
+        assert_allclose(res.aic, -2 * res.llf + 2 * k_params, rtol=1e-12)
+        bic = -2 * res.llf + np.log(nobs) * k_params
+        assert_allclose(res.bic, bic, rtol=1e-12)
+
+
 def test_conf_int_alpha_validation():
     # alpha outside (0, 1) previously returned inf/-inf or reversed bounds
     # silently from conf_int, t_test intervals, and prediction intervals
@@ -1004,6 +1129,55 @@ def test_invalid_missing_option_raises():
         sm.GLM(y, X, missing="bogus")
     res = sm.OLS(y, X, missing="none").fit()
     assert np.isfinite(res.params).all()
+
+
+class _LeastSquaresOwnLoglike(GenericLikelihoodModel):
+    # Least squares with its own methods given to GenericLikelihoodModel as
+    # the loglike, score and hessian functions, so that a model recreated from
+    # endog, exog and the init keywords has them, too
+    def __init__(self, endog, exog, **kwds):
+        super().__init__(
+            endog,
+            exog,
+            loglike=self._loglike,
+            score=self._score,
+            hessian=self._hessian,
+            **kwds,
+        )
+
+    def _loglike(self, params):
+        resid = self.endog - self.exog @ params
+        return -0.5 * resid @ resid
+
+    def _score(self, params):
+        return self.exog.T @ (self.endog - self.exog @ params)
+
+    def _hessian(self, params):
+        return -self.exog.T @ self.exog
+
+
+def test_bootstrap_loglike_given_to_model():
+    rng = np.random.default_rng(20261208)
+    nobs = 30
+    exog = sm.add_constant(rng.standard_normal(nobs))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(nobs)
+
+    # The loglike of another model depends only on params, so that every
+    # replication would give the estimate of the original data. The model
+    # recreated without it raised an AttributeError.
+    mod = GenericLikelihoodModel(endog, exog, loglike=sm.OLS(endog, exog).loglike)
+    res = mod.fit(method="bfgs", disp=0)
+    with pytest.raises(NotImplementedError, match="loglike function is given"):
+        res.bootstrap(nrep=2, rng=0)
+
+    # a model that gives its own methods is recreated with them
+    res = _LeastSquaresOwnLoglike(endog, exog).fit(method="newton", disp=0)
+    _, _, params = res.bootstrap(nrep=3, method="newton", rng=123)
+    draws = np.random.default_rng(123)
+    for value in params:
+        idx = draws.integers(nobs, size=nobs)
+        desired = np.linalg.lstsq(exog[idx], endog[idx], rcond=None)[0]
+        assert_allclose(value, desired, rtol=1e-10)
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,4 @@
+- Correct docstrings in ``statsmodels.stats.outliers_influence``: the return
+  value of ``reset_ramsey``, that ``outlier_test`` needs results with a
+  ``get_influence`` method, the return type of ``MLEInfluence.resid_score``,
+  and an array ``sigma`` in ``get_resid_studentized_external``. :pr:`11754`

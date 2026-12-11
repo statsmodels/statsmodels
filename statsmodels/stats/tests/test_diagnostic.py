@@ -34,7 +34,7 @@ from statsmodels.discrete.discrete_model import (
     Poisson,
     Probit,
 )
-from statsmodels.regression.linear_model import GLS, OLS, WLS
+from statsmodels.regression.linear_model import GLS, GLSAR, OLS, WLS
 import statsmodels.stats.diagnostic as smsdia
 import statsmodels.stats.outliers_influence as oi
 import statsmodels.stats.sandwich_covariance as sw
@@ -324,6 +324,33 @@ class TestDiagnosticG:
         assert_allclose(pval["increasing"] + pval["decreasing"], 1.0, rtol=1e-12)
         smaller = min(pval["increasing"], pval["decreasing"])
         assert_allclose(pval["two-sided"], 2 * smaller, rtol=1e-12)
+
+    @pytest.mark.parametrize(
+        "alternative, r_pvalue",
+        [
+            ("increasing", 0.77672571648176514),
+            ("decreasing", 0.22327428351823492),
+            ("two-sided", 0.44654856703646983),
+        ],
+    )
+    def test_het_goldfeldquandt_idx(self, alternative, r_pvalue):
+        # The observations are sorted by the second column of exog (ggdp,
+        # which has no ties) before the sample is split.
+        # > fm = lm(ginv ~ ggdp + lint)
+        # > gq = gqtest(fm, order.by = ~ggdp, alternative = "greater")
+        # > gq = gqtest(fm, order.by = ~ggdp, alternative = "less")
+        # > gq = gqtest(fm, order.by = ~ggdp, alternative = "two.sided")
+        res = smsdia.het_goldfeldquandt(
+            self.endog, self.exog, idx=1, alternative=alternative, result_object=True
+        )
+        assert_allclose(res.fval, 0.85705697758771349, rtol=1e-12)
+        assert_allclose(res.pval, r_pvalue, rtol=1e-12)
+        # > gq = gqtest(fm, point = 0.4, order.by = ~ggdp)  # df = (119, 77)
+        res = smsdia.het_goldfeldquandt(
+            self.endog, self.exog, idx=1, split=0.4, result_object=True
+        )
+        assert_allclose(res.fval, 0.76690645006333436, rtol=1e-12)
+        assert_allclose(res.pval, 0.90404468917656544, rtol=1e-12)
 
     def test_het_breusch_pagan(self):
         res = self.res
@@ -745,6 +772,27 @@ class TestDiagnosticG:
 
         jt2 = smsdia.compare_j(res, res2, result_object=False)
         assert_almost_equal(jt2, jtest[1][3:5], decimal=12)
+
+    def test_compare_j_store(self):
+        # The stored auxiliary regression is "M2 + fitted(M1)" of R's jtest,
+        # see test_compare_j.
+        jt = smsdia.compare_j(self.res, self.res2, store=True)
+        assert isinstance(jt, smsdia.NonNestedTestResult)
+        assert_allclose(jt.statistic, 2.715438978051544, rtol=1e-12)
+        assert_allclose(jt.pvalue, 0.007203854534057954, rtol=1e-10)
+        store = jt.res_store
+        res_zx = store.res_zx
+        assert_allclose(res_zx.params[0], 1.305687653016899, rtol=1e-12)
+        assert_allclose(res_zx.bse[0], 0.4808385176653064, rtol=1e-12)
+        assert_allclose(store.teststat, 2.715438978051544, rtol=1e-12)
+        assert_allclose(store.pvalue, 0.007203854534057954, rtol=1e-10)
+        # the reference distribution is the t distribution with the residual
+        # degrees of freedom of the auxiliary regression, 202 - 4
+        assert_allclose(
+            2 * store.dist.sf(abs(jt.statistic)),
+            2 * stats.t.sf(2.715438978051544, 198),
+            rtol=1e-10,
+        )
 
     @pytest.mark.parametrize("comp", [smsdia.compare_cox, smsdia.compare_j])
     def test_compare_error(self, comp, diagnostic_data):
@@ -1333,6 +1381,28 @@ def test_linear_lm_direct():
     assert_allclose(lm_res[0], stat)
 
 
+def test_linear_lm_func():
+    # A user supplied transformation replaces the squares of the non-constant
+    # columns in the auxiliary regression.
+    rs = np.random.default_rng(38342002)
+    nobs = 200
+    exog = add_constant(rs.uniform(1, 3, size=(nobs, 2)))
+    endog = exog.sum(1) + np.log(exog[:, 1]) + 0.1 * rs.standard_normal(nobs)
+    res = OLS(endog, exog).fit()
+    lm, lm_pval, ftest = smsdia.linear_lm(res.resid, exog, func=np.log)
+
+    aug = np.column_stack([exog, np.log(exog[:, 1:])])
+    resid_aug = res.resid - aug @ np.linalg.lstsq(aug, res.resid, rcond=None)[0]
+    # the residuals have mean zero, so the R-squared is 1 - SSR / sum(e ** 2)
+    rsquared = 1 - resid_aug @ resid_aug / (res.resid @ res.resid)
+    assert_allclose(lm, nobs * rsquared, rtol=1e-10)
+    assert_allclose(lm_pval, stats.chi2.sf(nobs * rsquared, 2), rtol=1e-10)
+    # F test of the two added columns
+    fval = (res.ssr - resid_aug @ resid_aug) / 2 / (resid_aug @ resid_aug / (nobs - 5))
+    assert_allclose(ftest.fvalue, fval, rtol=1e-10)
+    assert_allclose(ftest.pvalue, stats.f.sf(fval, 2, nobs - 5), rtol=1e-10)
+
+
 # TODO: make this a test or move/remove
 def grangertest():
     # > gt = grangertest(ginv, ggdp, order=4)
@@ -1905,6 +1975,34 @@ def test_ljungbox_auto_lag_threshold_excludes_lag_zero():
     assert smsdia.acorr_ljungbox(data, auto_lag=True).shape[0] == 1
 
 
+def test_ljungbox_auto_lag_boxpierce():
+    # With boxpierce=True the automatic lag maximises the penalised Box-Pierce
+    # statistic n * sum(rho_j ** 2) of Escanciano and Lobato (2009) instead of
+    # the Ljung-Box statistic. On this short MA(3) series the two choose
+    # different lags.
+    rs = np.random.default_rng(41)
+    e = rs.standard_normal(43)
+    y = e[3:] + 0.5 * e[:-3]
+    nobs = y.shape[0]
+    lags = np.arange(1, nobs)
+    rho = acf(y, nlags=nobs - 1, fft=False)[1:]
+    if np.abs(rho).max() * np.sqrt(nobs) <= np.sqrt(2.4 * np.log(nobs)):
+        penalty = lags * np.log(nobs)
+    else:
+        penalty = 2 * lags
+    bp_lag = np.argmax(nobs * np.cumsum(rho**2) - penalty) + 1
+    q_lb = nobs * (nobs + 2) * np.cumsum(rho**2 / (nobs - lags))
+    lb_lag = np.argmax(q_lb - penalty) + 1
+    assert (bp_lag, lb_lag) == (3, 11)
+
+    res = smsdia.acorr_ljungbox(y, auto_lag=True, boxpierce=True)
+    assert_equal(res.index.to_numpy(), np.arange(1, bp_lag + 1))
+    assert_allclose(res["bp_stat"], nobs * np.cumsum(rho**2)[:bp_lag], rtol=1e-10)
+    assert_allclose(res["lb_stat"], q_lb[:bp_lag], rtol=1e-10)
+    res_lb = smsdia.acorr_ljungbox(y, auto_lag=True)
+    assert_equal(res_lb.index.to_numpy(), np.arange(1, lb_lag + 1))
+
+
 @pytest.mark.parametrize(
     "lags, msg",
     [
@@ -2213,6 +2311,49 @@ def test_reset_bool_power(power):
         smsdia.linear_reset(res, power=power)
 
 
+def test_reset_errors():
+    rng = np.random.default_rng(20261127)
+    x = add_constant(rng.standard_normal((50, 2)))
+    y = x @ np.ones(3) + rng.standard_normal(50)
+    res = OLS(y, x).fit()
+    with pytest.raises(TypeError, match="result must come from a linear"):
+        smsdia.linear_reset(y)
+    with pytest.raises(ValueError, match="exog contains only a constant"):
+        smsdia.linear_reset(OLS(y, np.ones(50)).fit())
+    with pytest.raises(ValueError, match="power must be >= 2"):
+        smsdia.linear_reset(res, power=1)
+    with pytest.raises(ValueError, match="power must be an integer or list"):
+        smsdia.linear_reset(res, power="two")
+    binary = np.column_stack([np.ones(50), np.arange(50) % 2])
+    res_binary = OLS(y, binary).fit()
+    with pytest.raises(ValueError, match="only constant or binary"):
+        smsdia.linear_reset(res_binary, test_type="exog")
+
+
+def test_reset_princomp_no_constant():
+    # Without a constant the principal component is computed from the raw
+    # exog, which is neither demeaned nor standardized, so it is the
+    # projection on the first right singular vector of exog. Its scale and
+    # sign do not change the test of the coefficients of its powers.
+    rng = np.random.default_rng(20261127)
+    nobs = 120
+    x = 1 + rng.standard_normal((nobs, 3))
+    y = x @ np.ones(3) + 0.1 * (x @ np.ones(3)) ** 2 + rng.standard_normal(nobs)
+    res = OLS(y, x).fit()
+    assert res.k_constant == 0
+    actual = smsdia.linear_reset(res, power=3, test_type="princomp")
+
+    pc = x @ np.linalg.svd(x, full_matrices=False)[2][0]
+    aug = np.column_stack([x, pc**2, pc**3])
+    ssr_aug = np.sum((y - aug @ np.linalg.lstsq(aug, y, rcond=None)[0]) ** 2)
+    # Wald chi-square statistic of two restrictions in a nonrobust OLS
+    stat = (res.ssr - ssr_aug) / (ssr_aug / (nobs - aug.shape[1]))
+    # rtol: the component comes from the iterative NIPALS algorithm, which
+    # stops at a tolerance (the difference is about 1e-8 here)
+    assert_allclose(actual.statistic, stat, rtol=1e-6)
+    assert_allclose(actual.pvalue, stats.chi2.sf(stat, 2), rtol=1e-6)
+
+
 @pytest.mark.smoke
 @pytest.mark.parametrize("store", [True, False])
 @pytest.mark.parametrize("ddof", [0, 2])
@@ -2264,6 +2405,32 @@ def test_rainbow_smoke_order_by(frac, order_by):
     y = x @ np.ones((3, 1)) + e
     res = OLS(y, x).fit()
     smsdia.linear_rainbow(res, frac=frac, order_by=order_by)
+
+
+@pytest.mark.parametrize("name", ["x2", "__index__"])
+def test_rainbow_order_by_column_named_index(name):
+    # The sort keeps the row positions in a helper column, whose name must not
+    # clash with a column of exog. Ordering by a column name agrees with the
+    # positions that sort that column, and with the F test of the central
+    # subset computed directly.
+    rs = np.random.default_rng(38342097)
+    nobs = 200
+    x = pd.DataFrame(
+        rs.standard_normal((nobs, 3)), columns=["__index__", "__index___", "x2"]
+    )
+    y = x.sum(axis=1) + 0.5 * x["x2"] ** 2 + rs.standard_normal(nobs)
+    res = OLS(y, x).fit()
+    order = np.argsort(x[name].to_numpy())
+    actual = smsdia.linear_rainbow(res, order_by=name)
+    expected = smsdia.linear_rainbow(res, order_by=order)
+    assert_allclose(actual, expected, rtol=1e-12)
+
+    # the central half of the ordered observations, 200 - 100 left out
+    mid = order[50:150]
+    res_mid = OLS(y.iloc[mid], x.iloc[mid]).fit()
+    fstat = (res.ssr - res_mid.ssr) / 100 / (res_mid.ssr / 97)
+    assert_allclose(actual[0], fstat, rtol=1e-10)
+    assert_allclose(actual[1], stats.f.sf(fstat, 100, 97), rtol=1e-10)
 
 
 @pytest.mark.parametrize("add_const", [False, True])
@@ -2539,6 +2706,41 @@ def test_small_skip():
     # standardized recursive residuals from ``skip`` onward
     hc = smsdia.linear_harvey_collier(res)
     assert_allclose(hc, stats.ttest_1samp(ref_std[skip:], 0), rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("alpha", [0.90, 0.95, 0.99])
+def test_recursive_olsresiduals_cusum_bounds(alpha):
+    # The CUSUM bounds are the lines through +-a sqrt(n - k) and
+    # +-3 a sqrt(n - k) of Brown, Durbin and Evans (1975). a is chosen so
+    # that a Brownian motion crosses one of them with probability 1 - alpha,
+    # 2 * (1 - Phi(3 a) + exp(-4 a ** 2) Phi(a)) = 1 - alpha. The constants are
+    # given to three decimals.
+    rs = np.random.default_rng(20261127)
+    nobs, skip = 60, 3
+    x = add_constant(rs.standard_normal((nobs, 2)))
+    y = x.sum(1) + rs.standard_normal(nobs)
+    res = OLS(y, x).fit()
+    lower, upper = smsdia.recursive_olsresiduals(res, alpha=alpha)[6]
+    nrr = nobs - skip
+    a = upper[0] / np.sqrt(nrr)
+    size = 2 * (stats.norm.sf(3 * a) + np.exp(-4 * a**2) * stats.norm.cdf(a))
+    assert_allclose(size, 1 - alpha, rtol=2e-3)
+    # straight lines that reach +-3 a sqrt(n - k) at observation n
+    assert upper.shape == (nrr,)
+    assert_allclose(np.diff(upper), 2 * a / np.sqrt(nrr), rtol=1e-12)
+    assert_allclose(upper[-1] + 2 * a / np.sqrt(nrr), 3 * a * np.sqrt(nrr), rtol=1e-12)
+    assert_allclose(lower, -upper, rtol=1e-15)
+
+
+def test_recursive_olsresiduals_errors():
+    rs = np.random.default_rng(20261127)
+    x = add_constant(rs.standard_normal((30, 2)))
+    y = x.sum(1) + rs.standard_normal(30)
+    res = OLS(y, x).fit()
+    with pytest.raises(ValueError, match=r"alpha can only be 0\.9, 0\.95 or 0\.99"):
+        smsdia.recursive_olsresiduals(res, alpha=0.8)
+    with pytest.raises(TypeError, match="res a regression results instance"):
+        smsdia.recursive_olsresiduals(y)
 
 
 # R code used in testing
@@ -2946,6 +3148,170 @@ def test_compare_cox_j_mismatched_nobs():
         smsdia.compare_cox(res_x1, res_x1_x2)
     with pytest.raises(ValueError, match=msg):
         smsdia.compare_j(res_x1, res_x1_x2)
+
+
+def _cox_data(seed, case, nobs=60):
+    # model x with x1 and x2 is the true model, model z has x3 instead of x2
+    rng = np.random.default_rng(seed)
+    x = rng.standard_normal((nobs, 3))
+    weights = np.exp(rng.standard_normal(nobs))
+    if case == "wls":
+        u = rng.standard_normal(nobs) / np.sqrt(weights)
+    else:
+        # AR(1) errors with correlation 0.5 ** |i - j| and unit variance
+        e = rng.standard_normal(nobs)
+        u = e.copy()
+        for t in range(1, nobs):
+            u[t] = 0.5 * u[t - 1] + np.sqrt(0.75) * e[t]
+    y = 1 + x[:, 0] + 0.3 * x[:, 1] + u
+    return y, add_constant(x[:, :2]), add_constant(x[:, [0, 2]]), weights
+
+
+@pytest.mark.parametrize("model", ["wls", "gls-diagonal", "gls-dense", "glsar"])
+def test_compare_cox_whitened(model):
+    # The Cox test of WLS, GLS and GLSAR results is the Cox test of OLS on the
+    # whitened data, whose sums of squared residuals are those of the results
+    y, exog_x, exog_z, weights = _cox_data(20261131, "wls")
+    nobs = y.shape[0]
+    distances = np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+    sigma_dense = 0.5**distances / np.sqrt(np.outer(weights, weights))
+    mod_class, kwds = {
+        "wls": (WLS, {"weights": weights}),
+        "gls-diagonal": (GLS, {"sigma": 1 / weights}),
+        "gls-dense": (GLS, {"sigma": sigma_dense}),
+        "glsar": (GLSAR, {"rho": np.array([0.5])}),
+    }[model]
+    res_x = mod_class(y, exog_x, **kwds).fit()
+    res_z = mod_class(y, exog_z, **kwds).fit()
+    ols_x = OLS(res_x.model.wendog, res_x.model.wexog).fit()
+    ols_z = OLS(res_z.model.wendog, res_z.model.wexog).fit()
+
+    for res_a, res_b, ols_a, ols_b in [
+        (res_x, res_z, ols_x, ols_z),
+        (res_z, res_x, ols_z, ols_x),
+    ]:
+        result = smsdia.compare_cox(res_a, res_b, result_object=True)
+        expected = smsdia.compare_cox(ols_a, ols_b, result_object=True)
+        # rtol: the whitened data of the OLS fits are rounded differently
+        assert_allclose(result.statistic, expected.statistic, rtol=1e-10)
+        assert_allclose(result.pvalue, expected.pvalue, rtol=1e-10)
+
+
+# Reference values from R 4.5.3 with lmtest 0.9.40. The data are generated by
+# _cox_data (seed 20261189 with "wls" for WLS and GLSAR, seed 20261284 with
+# "gls" for GLS) and written to csv with 17 digits. coxtest ignores the
+# weights of a weighted lm, so it is applied to the whitened data, with
+# X <- cbind(1, d$x1, d$x2) and Z <- cbind(1, d$x1, d$x3):
+# WLS:
+#   yw <- sqrt(d$w) * d$y; Xw <- sqrt(d$w) * X; Zw <- sqrt(d$w) * Z
+# GLS with sigma = 0.5^|i - j|: L <- t(chol(S)), and y, X and Z are
+# premultiplied by the inverse of L (forwardsolve(L, v))
+# GLSAR with rho = 0.5: v[t] - 0.5 * v[t - 1] without the first row, e.g.
+#   yw <- d$y[-1] - 0.5 * d$y[-n]; Xw <- X[-1, ] - 0.5 * X[-n, ]
+# then
+#   coxtest(lm(yw ~ 0 + Xw), lm(yw ~ 0 + Zw))
+@pytest.mark.parametrize(
+    "case, reverse, statistic, pvalue",
+    [
+        ("wls", False, -1.42857208346791, 0.153127262674327),
+        ("wls", True, -3.01385994713348, 0.00257946852172484),
+        ("gls", False, -1.40685225939901, 0.159471202456321),
+        ("gls", True, -3.33816786455551, 0.000843327846380985),
+        ("glsar", False, 0.218784197958513, 0.826818156884931),
+    ],
+    ids=["wls", "wls-reverse", "gls-dense", "gls-dense-reverse", "glsar"],
+)
+def test_compare_cox_weighted_r_reference(case, reverse, statistic, pvalue):
+    if case == "gls":
+        y, exog_x, exog_z, weights = _cox_data(20261284, "gls")
+    else:
+        y, exog_x, exog_z, weights = _cox_data(20261189, "wls")
+    if case == "wls":
+        kwds = {"weights": weights}
+        mod_class = WLS
+    elif case == "glsar":
+        kwds = {"rho": 0.5}
+        mod_class = GLSAR
+    else:
+        nobs = y.shape[0]
+        distances = np.abs(np.subtract.outer(np.arange(nobs), np.arange(nobs)))
+        kwds = {"sigma": 0.5**distances}
+        mod_class = GLS
+    res_x = mod_class(y, exog_x, **kwds).fit()
+    res_z = mod_class(y, exog_z, **kwds).fit()
+    if reverse:
+        res_x, res_z = res_z, res_x
+
+    result = smsdia.compare_cox(res_x, res_z, result_object=True)
+
+    # rtol: R prints 15 significant digits
+    assert_allclose(result.statistic, statistic, rtol=1e-12)
+    assert_allclose(result.pvalue, pvalue, rtol=1e-12)
+
+
+@pytest.mark.parametrize("case", ["wls-weights", "ols-wls", "glsar-rho", "glsar-order"])
+def test_compare_cox_different_whitening(case):
+    # the Cox test needs both models to whiten the data in the same way
+    y, exog_x, exog_z, weights = _cox_data(20261131, "wls")
+    rho = np.array([0.5])
+    res_x, res_z = {
+        "wls-weights": (
+            WLS(y, exog_x, weights=weights),
+            WLS(y, exog_z, weights=weights**2),
+        ),
+        "ols-wls": (OLS(y, exog_x), WLS(y, exog_z, weights=weights)),
+        "glsar-rho": (GLSAR(y, exog_x, rho=rho), GLSAR(y, exog_z, rho=0.6 * rho)),
+        "glsar-order": (
+            GLSAR(y, exog_x, rho=rho),
+            GLSAR(y, exog_z, rho=np.array([0.5, 0.2])),
+        ),
+    }[case]
+    res_x = res_x.fit()
+    res_z = res_z.fit()
+    msg = "the two models must whiten the data in the same way"
+    with pytest.raises(ValueError, match=msg):
+        smsdia.compare_cox(res_x, res_z, result_object=False)
+    with pytest.raises(ValueError, match=msg):
+        smsdia.compare_cox(res_z, res_x, result_object=False)
+
+
+def test_compare_cox_glsar_iterative_fit():
+    # GLSAR results of iterative_fit estimate rho for each model, so two of
+    # them whiten the data in different ways; the second model fit with the
+    # rho of the first whitens the data in the same way
+    y, exog_x, exog_z, _ = _cox_data(20261284, "gls")
+    res_x = GLSAR(y, exog_x, rho=1).iterative_fit(maxiter=10)
+    res_z_own_rho = GLSAR(y, exog_z, rho=1).iterative_fit(maxiter=10)
+    with pytest.raises(ValueError, match=r"rho=res_x\.model\.rho"):
+        smsdia.compare_cox(res_x, res_z_own_rho, result_object=True)
+
+    res_z = GLSAR(y, exog_z, rho=res_x.model.rho).fit()
+    ols_x = OLS(res_x.model.wendog, res_x.model.wexog).fit()
+    ols_z = OLS(res_z.model.wendog, res_z.model.wexog).fit()
+    for res_a, res_b, ols_a, ols_b in [
+        (res_x, res_z, ols_x, ols_z),
+        (res_z, res_x, ols_z, ols_x),
+    ]:
+        result = smsdia.compare_cox(res_a, res_b, result_object=True)
+        expected = smsdia.compare_cox(ols_a, ols_b, result_object=True)
+        # rtol: the whitened data of the OLS fits are rounded differently
+        assert_allclose(result.statistic, expected.statistic, rtol=1e-10)
+        assert_allclose(result.pvalue, expected.pvalue, rtol=1e-10)
+
+
+def test_compare_cox_whitening_rounding():
+    # rho that differs only by rounding whitens the data in the same way,
+    # including the whitened values close to zero
+    y, exog_x, exog_z, _ = _cox_data(20261131, "gls")
+    res_x = GLSAR(y, exog_x, rho=0.5).fit()
+    res_z = GLSAR(y, exog_z, rho=0.5 + 1e-12).fit()
+    res_z_same = GLSAR(y, exog_z, rho=0.5).fit()
+
+    result = smsdia.compare_cox(res_x, res_z, result_object=True)
+    expected = smsdia.compare_cox(res_x, res_z_same, result_object=True)
+    # rtol: rho differs by 1e-12
+    assert_allclose(result.statistic, expected.statistic, rtol=1e-8)
+    assert_allclose(result.pvalue, expected.pvalue, rtol=1e-8)
 
 
 def test_goldfeldquandt_split_validation():

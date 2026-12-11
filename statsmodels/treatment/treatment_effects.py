@@ -1132,9 +1132,10 @@ class TreatmentEffect:
         --------
         TreatmentEffectResults
         """
-        # need indicator for reordered observations
+        # need indicator for reordered observations, treated are last.
+        # The count is an integer also for a float treatment indicator.
         tind = np.zeros(len(self.treatment))
-        tind[-self.treatment.sum():] = 1
+        tind[-int(self.treat_mask.sum()):] = 1
         if effect_group == "all":
             probt = None
         elif effect_group in [1, "treated"]:

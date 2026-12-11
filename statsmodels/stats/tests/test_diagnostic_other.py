@@ -10,8 +10,12 @@ License: BSD-3
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
+from scipy import stats
 
-from statsmodels.regression.linear_model import OLS
+from statsmodels.discrete.discrete_model import Logit, Poisson
+from statsmodels.genmod import families
+from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.regression.linear_model import OLS, WLS
 import statsmodels.stats._diagnostic_other as diao
 from statsmodels.stats._diagnostic_other import CMTNewey, CMTTauchen
 
@@ -112,6 +116,44 @@ class TestCMTOLS(CheckCMT):
         cls.weights = weights
         cls.L = L
 
+    def test_ztest(self):
+        # z_j**2 is the chisquare statistic of the j-th tested moment alone,
+        # and the two-sided p-value is the chisquare p-value with df = 1
+        moms, covm, cov_moms = self.moms, self.covm, self.cov_moms
+        newey = CMTNewey(moms, covm, self.moms_deriv, self.weights, self.L)
+        tauchen = CMTTauchen(
+            moms[:-2], cov_moms[:-2, :-2], moms[-2:], cov_moms[-2:, :-2], covm
+        )
+        stat_newey, pval_newey = newey.ztest()
+        stat_tauchen, pval_tauchen = tauchen.ztest()
+        for j in range(2):
+            newey_j = CMTNewey(
+                moms, covm, self.moms_deriv, self.weights, self.L[j : j + 1]
+            ).chisquare
+            idx = [0, 1, 2, 3, 4 + j]
+            tauchen_j = CMTTauchen(
+                moms[:-2],
+                cov_moms[:-2, :-2],
+                moms[4 + j : 5 + j],
+                cov_moms[4 + j : 5 + j, :-2],
+                covm[np.ix_(idx, idx)],
+            ).chisquare
+            assert newey_j[2] == 1
+            assert tauchen_j[2] == 1
+            assert_allclose(stat_newey[j] ** 2, newey_j[0], rtol=1e-12)
+            assert_allclose(pval_newey[j], newey_j[1], rtol=1e-12)
+            assert_allclose(stat_tauchen[j] ** 2, tauchen_j[0], rtol=1e-12)
+            assert_allclose(pval_tauchen[j], tauchen_j[1], rtol=1e-12)
+        # both are the z-statistics of the generic conditional moment test
+        tres = diao.conditional_moment_test_generic(
+            self.moms_obs[:, -2:],
+            cov_moms[-2:, :-2],
+            self.moms_obs[:, :-2],
+            cov_moms[:-2, :-2],
+        )
+        assert_allclose(stat_newey, tres.tvalues, rtol=1e-12)
+        assert_allclose(stat_tauchen, tres.tvalues, rtol=1e-12)
+
     def res_score(self):
         res_ols = self.res_ols
         nobs = self.nobs
@@ -142,6 +184,12 @@ class TestCMTOLS(CheckCMT):
             moms[:-2], cov_moms[:-2, :-2], moms[-2:], cov_moms[-2:, :-2], cov_moms
         ).chisquare
         res_all.append(("Tauchen", tres))
+
+        # only the inverse Hessian given: information matrix identity
+        tres = diao.lm_robust(
+            moms, np.eye(moms.shape[0])[-2:], np.linalg.inv(cov_moms), None
+        )
+        res_all.append(("score mle Ainv only", tres))
 
         return res_all
 
@@ -191,6 +239,19 @@ class TestCMTOLS(CheckCMT):
             cov_params=np.linalg.inv(covm),
         )
         res_all.append(("scoreV QMLE", tres))
+
+        moms_test, moms_incl = moms_obs[:, -2:], moms_obs[:, :-2]
+        tres = diao.conditional_moment_test_regression(moms_test, mom_incl=moms_incl)
+        res_all.append(("cmt regression OPG", tres))
+
+        # OPG estimates of the derivatives of the moment conditions
+        tres = diao.conditional_moment_test_generic(
+            moms_test,
+            moms_test.T.dot(moms_incl),
+            moms_incl,
+            moms_incl.T.dot(moms_incl),
+        )
+        res_all.append(("cmt OPG", (tres.stat_cmt, tres.pval_cmt)))
 
         return res_all
 
@@ -290,7 +351,212 @@ class TestCMTOLS(CheckCMT):
 
         res_all.append(("score reparam QMLE", tres))
 
+        # the default joint variance of the moments given explicitly, with the
+        # tested moments first
+        idx = [4, 5, 0, 1, 2, 3]
+        tres = diao.conditional_moment_test_generic(
+            moms_obs[:, -2:],
+            cov_moms[-2:, :-2],
+            moms_obs[:, :-2],
+            cov_moms[:-2, :-2],
+            var_mom_all=covm[np.ix_(idx, idx)],
+        )
+        res_all.append(("cmt var_mom_all", (tres.stat_cmt, tres.pval_cmt)))
+
         return res_all
+
+
+def test_cm_test_robust_weights():
+    # With WLS weights, the test is the unweighted test of the regression
+    # transformed by the square root of the weights. Reference: Boos' robust
+    # score test for the last two parameters, computed from the score and
+    # the Hessian of the transformed regression.
+    rng = np.random.default_rng(204718)
+    nobs = 100
+    x0 = np.column_stack((np.ones(nobs), rng.standard_normal((nobs, 2))))
+    x1 = rng.standard_normal((nobs, 2))
+    weights = rng.uniform(0.5, 2, nobs)
+    endog = x0.sum(1) + rng.standard_normal(nobs) / np.sqrt(weights)
+    resid = WLS(endog, x0, weights=weights).fit().resid
+
+    w_sqrt = np.sqrt(weights)
+    exog = np.column_stack((x0, x1)) * w_sqrt[:, None]
+    score_obs = (resid * w_sqrt)[:, None] * exog
+    hess = exog.T @ exog
+    proj = np.column_stack(
+        (-hess[-2:, :-2] @ np.linalg.inv(hess[:-2, :-2]), np.eye(2))
+    )
+    score = proj @ score_obs.sum(0)
+    cov_score = proj @ score_obs.T @ score_obs @ proj.T
+    stat_ref = score @ np.linalg.solve(cov_score, score)
+
+    stat, pval, stat2 = diao.cm_test_robust(resid, x0, x1, weights=weights)
+    assert_allclose(stat, stat_ref, rtol=1e-10)
+    assert_allclose(pval, stats.chi2.sf(stat_ref, 2), rtol=1e-10)
+    assert_allclose(stat2, stat_ref, rtol=1e-10)
+
+    # a constant weight does not change the test
+    res_const = diao.cm_test_robust(resid, x0, x1, weights=3.0)
+    res_one = diao.cm_test_robust(resid, x0, x1)
+    assert_allclose(res_const, res_one, rtol=1e-12)
+
+
+def test_conditional_moment_test_generic_no_mom_incl():
+    # Without mom_incl, there is no correction for the estimation of the
+    # parameters: the variance of the tested moments is their outer product
+    # or var_mom_all, and the statistic is mom_sum' var^{-1} mom_sum.
+    rng = np.random.default_rng(518302)
+    nobs = 50
+    mom_test = rng.standard_normal((nobs, 2)) + [0.3, 0.0]
+    mom_sum = mom_test.sum(0)
+
+    res = diao.conditional_moment_test_generic(mom_test, None, None, None)
+    # OPG: explained sum of squares of the regression of ones on the moments
+    fitted = mom_test @ np.linalg.lstsq(mom_test, np.ones(nobs), rcond=None)[0]
+    ess = fitted @ fitted
+    assert_allclose(res.var_cm, mom_test.T @ mom_test, rtol=1e-13)
+    assert_allclose(res.stat_cmt, ess, rtol=1e-10)
+    assert_allclose(res.pval_cmt, stats.chi2.sf(ess, 2), rtol=1e-10)
+    se = np.sqrt([mom_test[:, 0] @ mom_test[:, 0], mom_test[:, 1] @ mom_test[:, 1]])
+    assert_allclose(res.tvalues, mom_sum / se, rtol=1e-12)
+
+    var = nobs * np.array([[2.0, 0.5], [0.5, 1.0]])
+    res = diao.conditional_moment_test_generic(
+        mom_test, None, None, None, var_mom_all=var
+    )
+    stat = mom_sum @ np.linalg.solve(var, mom_sum)
+    assert_allclose(res.var_cm, var, rtol=1e-13)
+    assert_allclose(res.stat_cmt, stat, rtol=1e-12)
+    assert_allclose(res.pval_cmt, stats.chi2.sf(stat, 2), rtol=1e-12)
+    assert_allclose(
+        res.tvalues, mom_sum / np.sqrt(nobs * np.array([2.0, 1.0])), rtol=1e-12
+    )
+
+
+@pytest.mark.parametrize("cov_type", ["OPG", "HC0"])
+def test_conditional_moment_test_regression_no_mom_incl(cov_type):
+    rng = np.random.default_rng(518302)
+    nobs = 50
+    mom_test = rng.standard_normal((nobs, 2)) + [0.3, 0.0]
+    ones = np.ones(nobs)
+    params = np.linalg.lstsq(mom_test, ones, rcond=None)[0]
+    fitted = mom_test @ params
+    if cov_type == "OPG":
+        # nobs times the uncentered R-squared of regressing ones on moments
+        stat = fitted @ fitted
+    else:
+        # Wald test that all parameters of this regression are zero with the
+        # HC0 covariance of the parameters
+        resid = ones - fitted
+        xtx_inv = np.linalg.inv(mom_test.T @ mom_test)
+        cov = xtx_inv @ (mom_test.T * resid**2) @ mom_test @ xtx_inv
+        stat = params @ np.linalg.solve(cov, params)
+    res = diao.conditional_moment_test_regression(mom_test, cov_type=cov_type)
+    assert_allclose(res[0], stat, rtol=1e-10)
+    assert_allclose(res[1], stats.chi2.sf(stat, 2), rtol=1e-10)
+
+
+class TestLMTestGLM:
+    # Reference: the score test in terms of the quasi-score and the expected
+    # information of the GLM for exog extended by exog_extra, with
+    # dmu = dmu / dlinpred and v the variance function at the fitted mean
+    #   score_i = dmu_i / v_i * (y_i - mu_i) * [x_i, z_i]
+    #   hess = sum_i dmu_i**2 / v_i * [x_i, z_i]' [x_i, z_i]
+    #   c1 = score' hess^{-1} score
+    #   c2 = c1 / (pearson_chi2 / nobs)
+    #   c3 = Boos' robust score test with the outer product of score_i
+
+    @classmethod
+    def setup_class(cls):
+        rng = np.random.default_rng(97531)
+        nobs = 200
+        x = np.column_stack((np.ones(nobs), rng.standard_normal((nobs, 2))))
+        z = rng.standard_normal((nobs, 2))
+        linpred = 0.2 + 0.3 * x[:, 1] - 0.2 * x[:, 2] + 0.15 * z[:, 0]
+        y_count = rng.poisson(np.exp(linpred))
+        y_binary = (rng.uniform(size=nobs) < stats.norm.cdf(linpred)).astype(float)
+        probit = families.Binomial(families.links.Probit())
+        cls.exog_extra = z
+        cls.results = {
+            "glm-poisson": GLM(y_count, x, family=families.Poisson()).fit(),
+            "glm-probit": GLM(y_binary, x, family=probit).fit(),
+            "discrete-poisson": Poisson(y_count, x).fit(disp=0),
+            "discrete-logit": Logit(y_binary, x).fit(disp=0),
+        }
+
+    @staticmethod
+    def score_test_reference(res, exog_extra):
+        model = res.model
+        family = model.family
+        linpred = model.exog @ np.asarray(res.params)
+        mu = family.link.inverse(linpred)
+        dmu = family.link.inverse_deriv(linpred)
+        var = family.variance(mu)
+        exog = np.column_stack((model.exog, exog_extra))
+        nobs, k_extra = exog_extra.shape
+        score_obs = (dmu / var * (model.endog - mu))[:, None] * exog
+        hess = (exog.T * (dmu**2 / var)) @ exog
+        score = score_obs.sum(0)
+        c1 = score @ np.linalg.solve(hess, score)
+        pearson_chi2 = ((model.endog - mu) ** 2 / var).sum()
+        c2 = c1 / (pearson_chi2 / nobs)
+        proj = np.column_stack(
+            (
+                -hess[-k_extra:, :-k_extra] @ np.linalg.inv(hess[:-k_extra, :-k_extra]),
+                np.eye(k_extra),
+            )
+        )
+        score_c = proj @ score
+        cov_score_c = proj @ score_obs.T @ score_obs @ proj.T
+        c3 = score_c @ np.linalg.solve(cov_score_c, score_c)
+        return np.array([c1, c2, c3]), dmu
+
+    @staticmethod
+    def check(tres, ref, k_extra):
+        assert isinstance(tres, diao.TestResults)
+        assert_allclose([tres.c1, tres.c2, tres.c3], ref, rtol=1e-10)
+        pvals = [tres.pval1, tres.pval2, tres.pval3]
+        assert_allclose(pvals, stats.chi2.sf(ref, k_extra), rtol=1e-10)
+
+    @pytest.mark.parametrize(
+        "case", ["glm-poisson", "glm-probit", "discrete-poisson", "discrete-logit"]
+    )
+    def test_exog_extra(self, case):
+        res = self.results[case]
+        ref, _ = self.score_test_reference(res, self.exog_extra)
+        self.check(diao.lm_test_glm(res, self.exog_extra), ref, 2)
+
+    @pytest.mark.parametrize("case", ["glm-poisson", "glm-probit"])
+    def test_mean_deriv(self, case):
+        # the derivative of the mean with respect to the parameters of
+        # exog_extra is dmu * exog_extra, so mean_deriv=dmu * exog_extra is
+        # the same test as exog_extra
+        res = self.results[case]
+        z = self.exog_extra
+        ref, dmu = self.score_test_reference(res, z)
+        tres = diao.lm_test_glm(res, None, mean_deriv=dmu[:, None] * z)
+        self.check(tres, ref, 2)
+        # exog_extra and mean_deriv together are stacked
+        tres = diao.lm_test_glm(res, z[:, :1], mean_deriv=dmu[:, None] * z[:, 1:])
+        self.check(tres, ref, 2)
+
+    def test_no_extra_raises(self):
+        with pytest.raises(ValueError, match="either exog_extra or mean_deriv"):
+            diao.lm_test_glm(self.results["glm-poisson"], None)
+
+    def test_summary(self):
+        # nothing independent exists for the text, the rows show the attributes
+        tres = diao.lm_test_glm(self.results["glm-poisson"], self.exog_extra)
+        summ = tres.summary()
+        rows = [
+            ("nonrobust", tres.c1, tres.pval1),
+            ("dispersed", tres.c2, tres.pval2),
+            ("HC", tres.c3, tres.pval3),
+        ]
+        for name, stat, pval in rows:
+            assert f"{name:<12}  statistic = {stat:6.4f}  pvalue = {pval:6.5f}" in summ
+        assert summ.startswith("Specification Test (LM, score)\n")
+        assert summ.endswith("test is not robust to correlation across observations")
 
 
 def test_conditional_moment_test_generic_invalid_cov_type_raises():

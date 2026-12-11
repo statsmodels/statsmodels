@@ -1,0 +1,6 @@
+- ``MixedLMResults.t_test`` raises a ``ValueError`` for an empty or blank
+  restriction and for an empty or 3-d ``r_matrix``, and a ``TypeError`` for
+  ``None`` and for a non-string in a list of restrictions. These raised an
+  ``IndexError``, an ``AttributeError`` or an error of the formula parser. A
+  tuple of strings and a 1-d array or Series (one restriction), which raised,
+  are accepted. :pr:`11412`

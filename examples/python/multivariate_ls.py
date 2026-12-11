@@ -57,7 +57,7 @@ data_mvreg.head()
 
 formula = "locus_of_control + self_concept + motivation ~ read + write + science + prog"
 mod = MultivariateLS.from_formula(formula, data=data_mvreg)
-res = mod.fit()
+res = mod.fit(use_endog_names=True)
 
 
 # ### Multivariate hypothesis tests mv_test

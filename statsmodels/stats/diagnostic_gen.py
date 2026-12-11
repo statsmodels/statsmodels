@@ -84,9 +84,9 @@ def test_chisquare_binning(
 
     Parameters
     ----------
-    counts : array_like
+    counts : array_like, 2-D (nobs, k_choices)
         Observed frequency, i.e., counts for all choices
-    expected : array_like
+    expected : array_like, 2-D (nobs, k_choices)
         Expected counts or probability. If expected are counts, then they
         need to sum to the same total count as the sum of observed.
         If those sums are unequal and all expected values are smaller or equal
@@ -216,9 +216,11 @@ def prob_larger_ordinal_choice(prob):
     Returns
     -------
     cdf_mid : ndarray
-        mid cdf, i.e., ``P(x < y) + 0.5 P(x=y)``
+        mid cdf, i.e., ``P(x < y) + 0.5 P(x=y)``, where ``x`` is a random
+        variable with distribution ``prob`` and ``y`` is the observed choice,
+        for all possible choices ``y``.
     r : ndarray
-        Probability residual ``P(x > y) - P(x < y)`` for all possible choices.
+        Probability residual ``P(x < y) - P(x > y)`` for all possible choices.
         Computed as ``r = cdf_mid * 2 - 1``
 
     See Also
@@ -265,10 +267,12 @@ def prob_larger_2ordinal(probs1, probs2):
 
     Returns
     -------
-    prob1 : float
+    prob1 : float or ndarray
         Probability that random draw from distribution 1 is larger than a
         random draw from distribution 2. Pr(x1 > x2) + 0.5 * Pr(x1 = x2)
-    prob2 : float
+        An ndarray with the broadcast shape of the inputs without the last
+        axis if either input has more than one dimension.
+    prob2 : float or ndarray
         prob2 = 1 - prob1 = Pr(x1 < x2) + 0.5 * Pr(x1 = x2)
     """
     #    count1 = np.asarray(count1)

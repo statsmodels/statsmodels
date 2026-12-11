@@ -98,7 +98,7 @@ def _check_nested_exog(small, large):
     Parameters
     ----------
     small : ndarray
-        exog from smaller model
+        exog from smaller model, with no more columns than large
     large : ndarray
         exog from larger model
 
@@ -108,8 +108,6 @@ def _check_nested_exog(small, large):
         True if small is nested by large
     """
 
-    if small.shape[1] > large.shape[1]:
-        return False
     coef = np.linalg.lstsq(large, small, rcond=None)[0]
     err = small - large @ coef
     return np.linalg.matrix_rank(np.c_[large, err]) == large.shape[1]
@@ -147,11 +145,48 @@ def _check_nested_results(results_x, results_z):
 
 
 class NonNestedTestResult(NamedTuple):
-    """Result of :func:`compare_cox` and :func:`compare_j`."""
+    """
+    Result of :func:`compare_cox` and :func:`compare_j`.
+
+    Parameters
+    ----------
+    statistic : float
+        The test statistic, a z statistic for the Cox test and a t statistic
+        for the J test.
+    pvalue : float
+        The two-sided p-value of the statistic.
+    res_store : ResultsStore or None
+        An instance of a dummy class with intermediate results attached as
+        attributes, if ``store`` was True, otherwise None.
+    """
 
     statistic: float
     pvalue: float
     res_store: ResultsStore | None
+
+
+def _check_same_whitening(results_x, results_z):
+    # the Cox test combines the whitened data of the two models, which needs
+    # both models to whiten the data in the same way
+    model_x = results_x.model
+    model_z = results_z.model
+    data = np.column_stack((model_x.endog, model_x.exog, model_z.exog))
+    whitened_x = np.asarray(model_x.whiten(data))
+    whitened_z = np.asarray(model_z.whiten(data))
+    # the same weights, sigma or rho give the same whitened data up to
+    # rounding; atol relative to the largest value, so that elements close to
+    # zero do not fail the comparison because of rounding
+    if whitened_x.shape != whitened_z.shape or not np.allclose(
+        whitened_x, whitened_z, rtol=1e-10, atol=1e-10 * np.abs(whitened_z).max()
+    ):
+        raise ValueError(
+            "the two models must whiten the data in the same way, for "
+            "example WLS models with the same weights, GLS models with the "
+            "same sigma or GLSAR models with the same rho. GLSAR results of "
+            "iterative_fit estimate rho for each model; fit the second model "
+            "with the rho of the first, for example "
+            "GLSAR(y, exog_z, rho=res_x.model.rho).fit()"
+        )
 
 
 def compare_cox(
@@ -201,6 +236,14 @@ def compare_cox(
     res_store : ResultsStore, optional
         Intermediate results. Returned if store is True.
 
+    Raises
+    ------
+    TypeError
+        If a result does not come from a linear regression model.
+    ValueError
+        If the models are nested, have different ``endog`` or numbers of
+        observations, or whiten the data in different ways.
+
     Notes
     -----
     Tests of non-nested hypothesis might not provide unambiguous answers.
@@ -211,6 +254,24 @@ def compare_cox(
 
     Matches results for Example 8.3 in Greene
 
+    The test uses the whitened data of the models, ``wendog`` and ``wexog``.
+    For ``OLS`` results these are ``endog`` and ``exog``. For ``WLS``, ``GLS``
+    and ``GLSAR`` results it is the Cox test of the transformed models, whose
+    sums of squared residuals are the ``ssr`` of the results. Both models must
+    whiten the data in the same way, for example ``WLS`` models with the same
+    weights, ``GLS`` models with the same ``sigma`` or ``GLSAR`` models with
+    the same ``rho``. ``GLSAR`` results of ``iterative_fit`` estimate ``rho``
+    for each model, so fit the second model with the ``rho`` of the first, for
+    example ``GLSAR(y, exog_z, rho=res_x.model.rho).fit()``.
+
+    .. versionchanged:: 0.16.0
+
+        The auxiliary regressions used the data before whitening, although
+        the sums of squared residuals of ``WLS``, ``GLS`` and ``GLSAR``
+        results are those of the whitened data. The statistic and the p-value
+        change for these results, and models that whiten the data in
+        different ways raise a ``ValueError``. ``OLS`` results are unchanged.
+
     References
     ----------
     .. [1] Greene, W. H. Econometric Analysis. New Jersey. Prentice Hall;
@@ -219,12 +280,15 @@ def compare_cox(
     result_object = bool_like(result_object, "result_object", optional=True)
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="Cox comparison"))
-    x = results_x.model.exog
-    z = results_z.model.exog
-    nobs = results_x.model.endog.shape[0]
+    _check_same_whitening(results_x, results_z)
+    # the auxiliary regressions use the whitened data, as the sums of squared
+    # residuals of the results do; for OLS these are the data of the model
+    x = results_x.model.wexog
+    z = results_z.model.wexog
+    nobs = results_x.model.wendog.shape[0]
     sigma2_x = results_x.ssr / nobs
     sigma2_z = results_z.ssr / nobs
-    yhat_x = results_x.fittedvalues
+    yhat_x = results_x.model.whiten(results_x.fittedvalues)
     res_dx = OLS(yhat_x, z).fit()
     err_zx = res_dx.resid
     res_xzx = OLS(err_zx, x).fit()
@@ -315,6 +379,11 @@ def compare_j(results_x, results_z, store=False, *, result_object: bool | None =
     From description in Greene, section 8.3.3. Matches results for Example
     8.3, Greene.
 
+    The auxiliary regression is an unweighted ``OLS`` regression of ``endog``
+    on the fitted values of ``results_x`` and the ``exog`` of ``results_z``.
+    The weights of ``WLS``, ``GLS`` and ``GLSAR`` results enter the test only
+    through the fitted values.
+
     Tests of non-nested hypothesis might not provide unambiguous answers.
     The test should be performed in both directions and it is possible
     that both or neither test rejects. See Greene for more information.
@@ -365,6 +434,13 @@ class VuongTestResult(NamedTuple):
     Result of :func:`compare_vuong`.
 
     .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    statistic : float
+        Vuong z-statistic. Positive values favor the first model.
+    pvalue : float
+        P-value for the chosen alternative.
     """
 
     statistic: float
@@ -758,6 +834,10 @@ def compare_encompassing(results_x, results_z, cov_type="nonrobust", cov_kwds=No
     Performs two Wald tests where models x and z are compared to a model
     that nests the two. The Wald tests are performed by using an OLS
     regression.
+
+    The regressions use the ``endog`` and ``exog`` of the models without
+    weights, so the test ignores the weights of ``WLS``, ``GLS`` and
+    ``GLSAR`` results.
     """
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="Testing encompassing"))
@@ -1040,6 +1120,20 @@ def acorr_ljungbox(
 class LMTestResult(NamedTuple):
     """
     Result of :func:`acorr_lm`, :func:`het_arch`, and  :func:`acorr_breusch_godfrey`.
+
+    Parameters
+    ----------
+    lm : float
+        Lagrange multiplier test statistic.
+    lmpval : float
+        The p-value of the Lagrange multiplier test.
+    fval : float
+        The F statistic of the F test, an alternative version of the same test.
+    fpval : float
+        The p-value of the F test.
+    res_store : ResultsStore or None
+        An instance of a dummy class with intermediate results attached as
+        attributes, if ``store`` was True, otherwise None.
     """
 
     lm: float
@@ -1566,7 +1660,22 @@ def het_white(resid, exog, interaction_terms=True):
 
 
 class GoldfeldQuandtResult(NamedTuple):
-    """Result of :func:`het_goldfeldquandt`."""
+    """
+    Result of :func:`het_goldfeldquandt`.
+
+    Parameters
+    ----------
+    fval : float
+        The F statistic, the ratio of the residual variances of the second and
+        the first subsample.
+    pval : float
+        The p-value of the F statistic for the chosen alternative.
+    ordering : str
+        The alternative used, "increasing", "decreasing" or "two-sided".
+    res_store : ResultsStore or None
+        An instance of a dummy class with intermediate results attached as
+        attributes, if ``store`` was True, otherwise None.
+    """
 
     fval: float
     pval: float
@@ -1600,13 +1709,13 @@ def het_goldfeldquandt(
     idx : int, default None
         column index of variable according to which observations are
         sorted for the split
-    split : {int, float}, default None
+    split : int or float, default None
         If an integer, this is the index at which sample is split.
         If a float in 0<split<1 then split is interpreted as fraction
         of the observations in the first sample. If None, uses nobs//2.
-    drop : {int, float}, default None
+    drop : int or float, default None
         If this is not None, then observations are dropped from the middle
-        part of the sorted series. If 0<split<1 then split is interpreted
+        part of the sorted series. If 0<drop<1 then drop is interpreted
         as fraction of the number of observations to be dropped.
         Note: Currently, observations are dropped between split and
         split+drop, where split and drop are the indices (given by rounding
@@ -1680,7 +1789,6 @@ def het_goldfeldquandt(
        residual degrees of freedom.
 
     Results are identical to R, but the drop option is defined differently.
-    (sorting by idx not tested yet)
     """
     result_object = bool_like(result_object, "result_object", optional=True)
     x = np.asarray(x)
@@ -1804,7 +1912,7 @@ def linear_reset(
     ----------
     res : RegressionResults
         A results instance from a linear regression.
-    power : {int, list[int]}, default 3
+    power : int or list of int, default 3
         The maximum power to include in the model, if an integer. Includes
         powers 2, 3, ..., power. If an list of integers, includes all powers
         in the list.
@@ -1813,7 +1921,7 @@ def linear_reset(
 
            A float with an integral value, such as 3.0, is the maximum power,
            as an int is.
-    test_type : str, default "fitted"
+    test_type : {"fitted", "exog", "princomp"}, default "fitted"
         The type of augmentation to use:
 
         * "fitted" : (default) Augment regressors with powers of fitted values.

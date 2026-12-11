@@ -1,0 +1,7 @@
+- ``df_model`` of
+  :class:`~statsmodels.multivariate.multivariate_ols.MultivariateLSResults`
+  assumed that ``exog`` has a constant and was too small by the number of
+  endog variables for a model without one. It is now the sum of the
+  ``df_model`` of the OLS regressions of the equations, so ``df_model`` and
+  "Df Model" in ``summary()`` change for models without a constant. No test
+  statistic, p-value or standard error uses it. :pr:`11648`

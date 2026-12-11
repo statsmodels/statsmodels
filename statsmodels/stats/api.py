@@ -60,7 +60,12 @@ from .diagnostic import (
     spec_white,
 )
 from .gof import chisquare_effectsize, gof_chisquare_discrete, powerdiscrepancy
-from .inter_rater import cohens_kappa, fleiss_kappa, krippendorff_alpha
+from .inter_rater import (
+    cohens_kappa,
+    fleiss_kappa,
+    krippendorff_alpha,
+    krippendorff_alpha_bootstrap,
+)
 from .mediation import Mediation
 from .meta_analysis import (
     combine_effects,
@@ -102,6 +107,7 @@ from .oneway import (  # mean and scale; power; from stats; effect size
     equivalence_scale_oneway,
     f2_to_wellek,
     fstat_to_wellek,
+    icc_oneway,
     power_equivalence_oneway,
     simulate_power_equivalence_oneway,
     test_scale_oneway,
@@ -274,9 +280,11 @@ __all__ = [
     "het_breuschpagan",
     "het_goldfeldquandt",
     "het_white",
+    "icc_oneway",
     "jarque_bera",
     "jonckheere_terpstra",
     "krippendorff_alpha",
+    "krippendorff_alpha_bootstrap",
     "lilliefors",
     "linear_harvey_collier",
     "linear_lm",

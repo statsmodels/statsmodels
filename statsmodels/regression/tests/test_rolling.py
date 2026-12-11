@@ -4,6 +4,8 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 from io import BytesIO
 from itertools import product
+import subprocess
+import sys
 import warnings
 
 import numpy as np
@@ -12,8 +14,10 @@ import pandas as pd
 import pytest
 
 from statsmodels import tools
+from statsmodels.regression import rolling
 from statsmodels.regression.linear_model import WLS
 from statsmodels.regression.rolling import RollingOLS, RollingWLS
+from statsmodels.tools.sm_exceptions import MissingDataError
 from statsmodels.tools.testing import warns_or_none
 
 
@@ -130,6 +134,17 @@ def test_weighted_against_wls(weighted_data):
         assert_allclose(get_single(res.uncentered_tss, i - 1), wls.uncentered_tss)
 
 
+def test_rsquared_no_constant():
+    # RollingOLS without a constant reuses RegressionResults.rsquared with an
+    # array uncentered_tss (GH#11332).
+    y, x, _ = gen_data(250, 3, False)
+    res = RollingOLS(y, x, window=100).fit()
+    r2 = np.asarray(res.rsquared)
+    assert r2.shape == (250,)
+    assert np.all(np.isnan(r2[:99]))
+    assert np.all(np.isfinite(r2[99:]))
+
+
 @pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
 @pytest.mark.parametrize("use_t", [None, True, False])
 def test_against_wls_inference(data, use_t, cov_type):
@@ -163,6 +178,78 @@ def test_against_wls_inference(data, use_t, cov_type):
         assert_allclose(ci_val, wls_ci)
 
 
+@pytest.mark.parametrize("pandas", [False, True])
+def test_conf_int_layout(pandas):
+    # ndarray: (nobs, 2, nvar) with lower and upper limits in ci[i, 0] and
+    # ci[i, 1]; pandas: columns (variable, "lower") and (variable, "upper")
+    y, x, _ = gen_data(250, 3, True, pandas=pandas)
+    res = RollingOLS(y, x, window=100).fit()
+    ci = res.conf_int(alpha=0.1)
+    i = 150
+    # use_t is False by default: normal quantiles
+    wls = WLS(get_sub(y, i + 1, 100), get_sub(x, i + 1, 100)).fit(use_t=False)
+    expected = wls.conf_int(alpha=0.1)
+    if pandas:
+        names = list(x.columns)
+        expected_cols = pd.MultiIndex.from_product((names, ("lower", "upper")))
+        pd.testing.assert_index_equal(ci.columns, expected_cols)
+        pd.testing.assert_index_equal(ci.index, y.index)
+        lower = ci.xs("lower", axis=1, level=1).iloc[i]
+        upper = ci.xs("upper", axis=1, level=1).iloc[i]
+    else:
+        assert ci.shape == (250, 2, 4)
+        lower, upper = ci[i]
+    assert_allclose(lower, expected[:, 0], rtol=1e-10)
+    assert_allclose(upper, expected[:, 1], rtol=1e-10)
+
+
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0", "HCCM"])
+@pytest.mark.parametrize("use_t", [True, False])
+def test_pandas_return_types(cov_type, use_t):
+    # pvalues, centered_tss, uncentered_tss and fvalue are pandas for pandas
+    # input, as params, bse and tvalues are, with the values of WLS on the
+    # window. They were ndarrays (fvalue only for HC0 and HCCM).
+    y, x, _ = gen_data(250, 3, True, pandas=True)
+    res = RollingOLS(y, x, window=100).fit(cov_type=cov_type, use_t=use_t)
+    res_np = RollingOLS(np.asarray(y), np.asarray(x), window=100).fit(
+        cov_type=cov_type, use_t=use_t
+    )
+    wls_cov_type = "HC0" if cov_type == "HCCM" else cov_type
+    i = 150
+    wls = WLS(get_sub(y, i + 1, 100), get_sub(x, i + 1, 100)).fit(
+        cov_type=wls_cov_type, use_t=use_t
+    )
+    pvalues = res.pvalues
+    assert isinstance(pvalues, pd.DataFrame)
+    pd.testing.assert_index_equal(pvalues.index, y.index)
+    pd.testing.assert_index_equal(pvalues.columns, x.columns)
+    assert isinstance(res_np.pvalues, np.ndarray)
+    assert_allclose(pvalues, res_np.pvalues, rtol=1e-12)
+    assert_allclose(pvalues.iloc[i], wls.pvalues, rtol=1e-8)
+    for attr in ("centered_tss", "uncentered_tss", "fvalue"):
+        value = getattr(res, attr)
+        assert isinstance(value, pd.Series), attr
+        pd.testing.assert_index_equal(value.index, y.index)
+        assert isinstance(getattr(res_np, attr), np.ndarray), attr
+        assert_allclose(value, getattr(res_np, attr), rtol=1e-12)
+        assert_allclose(value.iloc[i], getattr(wls, attr), rtol=1e-8)
+    assert np.all(np.isnan(res.fvalue.iloc[:99]))
+    assert isinstance(res.f_pvalue, pd.Series)
+    assert_allclose(res.f_pvalue.iloc[i], wls.f_pvalue, rtol=1e-8)
+
+
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+def test_pandas_fvalue_constant_only(cov_type):
+    # A model with only a constant has no slope to test: fvalue is nan in
+    # every window, and a Series for pandas input
+    y, x, _ = gen_data(50, 0, True, pandas=True)
+    res = RollingOLS(y, x, window=20).fit(cov_type=cov_type)
+    fvalue = res.fvalue
+    assert isinstance(fvalue, pd.Series)
+    pd.testing.assert_index_equal(fvalue.index, y.index)
+    assert np.all(np.isnan(fvalue))
+
+
 def test_raise(data):
     y, x, w = data
 
@@ -177,6 +264,46 @@ def test_raise(data):
     res = mod.fit()
     params = np.asarray(res.params)
     assert np.any(np.isnan(params[100:]))
+
+
+@pytest.mark.parametrize("crit", ["aic", "bic", "aicc", "hqic"])
+@pytest.mark.parametrize("dk_params", [0, 1])
+@pytest.mark.parametrize("pandas", [False, True])
+def test_info_criteria(crit, dk_params, pandas):
+    # Each window's criterion is that of WLS on the window, and the windows
+    # that are not estimated are nan without a warning. aicc raised a
+    # ValueError, and bic and hqic warned about the log of zero observations.
+    y, x, w = gen_data(60, 2, True, pandas=pandas, weights=True)
+    res = RollingWLS(y, x, window=12, weights=w).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ic = res.info_criteria(crit, dk_params=dk_params)
+    assert isinstance(ic, pd.Series if pandas else np.ndarray)
+    ic = np.asarray(ic)
+    assert np.all(np.isnan(ic[:11]))
+    for i in range(12, 61):
+        wls = WLS(get_sub(y, i, 12), get_sub(x, i, 12), weights=get_sub(w, i, 12))
+        expected = wls.fit().info_criteria(crit, dk_params=dk_params)
+        assert_allclose(ic[i - 1], expected, rtol=1e-10)
+
+
+def test_info_criteria_aicc_without_dof():
+    # aicc is inf when nobs is not larger than the parameters plus one
+    y, x, _ = gen_data(30, 2, True)
+    res = RollingOLS(y, x, window=5).fit()
+    aicc = res.info_criteria("aicc")
+    assert np.all(np.isfinite(aicc[4:]))
+    aicc = res.info_criteria("aicc", dk_params=1)
+    assert np.all(np.isnan(aicc[:4]))
+    expected = WLS(y[:5], x[:5]).fit().info_criteria("aicc", dk_params=1)
+    assert expected == np.inf
+    assert np.all(np.isposinf(aicc[4:]))
+    # Negative degrees of freedom, where the formula would give a finite value
+    res = RollingOLS(y, x, window=4).fit()
+    aicc = res.info_criteria("aicc", dk_params=1)
+    expected = WLS(y[:4], x[:4]).fit().info_criteria("aicc", dk_params=1)
+    assert expected == np.inf
+    assert np.all(np.isposinf(aicc[3:]))
 
 
 def test_error():
@@ -194,6 +321,29 @@ def test_error():
         RollingWLS(y, x, min_nobs=1)
     with pytest.raises(ValueError, match="min_nobs must be larger"):
         RollingWLS(y, x, window=60, min_nobs=100)
+
+
+@pytest.mark.parametrize(
+    "line, expected",
+    [("        indented", "    indented"), ("unindented", "unindented"), ("", "")],
+)
+def test_strip4_deprecated(line, expected):
+    with pytest.warns(FutureWarning, match="strip4 is deprecated") as record:
+        assert rolling.strip4(line) == expected
+    assert record[0].filename == __file__
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="subprocess is not available")
+def test_import_does_not_warn_strip4():
+    # The docstrings of the models are built with the private helper
+    code = (
+        "import warnings\n"
+        "warnings.filterwarnings('error', message='strip4')\n"
+        "import statsmodels.regression.rolling as rolling\n"
+        "lines = rolling.common_params.splitlines()\n"
+        "assert lines[2].startswith('endog : array_like'), lines[2]\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 def test_save_load(data):
@@ -225,6 +375,48 @@ def test_formula():
     assert_allclose(res.params, alt_res.params)
     ols_mod = RollingOLS.from_formula(fmla, window=100, data=data)
     ols_mod.fit()
+
+
+def formula_data():
+    rs = np.random.default_rng(73104)
+    n = 40
+    data = pd.DataFrame(rs.standard_normal((n, 3)), columns=["y", "a", "b"])
+    data["w"] = rs.uniform(0.5, 2.0, n)
+    data["s"] = np.where(np.arange(n) % 2, "u", "v")
+    return data
+
+
+@pytest.mark.parametrize("subset", [None, "mask", "labels"])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_formula_subset_weights(subset, weighted):
+    # The weights correspond to the rows of the subset, as in WLS.from_formula
+    data = formula_data()
+    keep = np.arange(data.shape[0]) >= 5
+    if subset is None:
+        sub, rows = None, data
+    else:
+        sub = keep if subset == "mask" else data.index[keep]
+        rows = data[keep]
+    kwargs = {"weights": rows["w"].to_numpy()} if weighted else {}
+    mod = RollingWLS.from_formula("y ~ a + b", data, 10, subset=sub, **kwargs)
+    res = mod.fit()
+    pd.testing.assert_frame_equal(mod.data.frame, rows)
+    pd.testing.assert_index_equal(res.params.index, rows.index)
+    w = rows["w"].to_numpy() if weighted else np.ones(rows.shape[0])
+    x = np.column_stack([np.ones(rows.shape[0]), rows["a"], rows["b"]])
+    y = rows["y"].to_numpy()
+    expected = [
+        WLS(y[i - 10 : i], x[i - 10 : i], weights=w[i - 10 : i]).fit().params
+        for i in range(10, rows.shape[0] + 1)
+    ]
+    assert np.all(np.isnan(res.params.iloc[:9]))
+    assert_allclose(res.params.iloc[9:], expected, rtol=1e-10)
+
+
+def test_formula_non_numeric_endog():
+    data = formula_data()
+    with pytest.raises(ValueError, match="endog has evaluated to an array with"):
+        RollingOLS.from_formula("s ~ a + b", data, window=10)
 
 
 @pytest.mark.thread_unsafe(reason="uses matplotlib")
@@ -330,6 +522,40 @@ def test_plot_iterable_variables(make_variables, close_figures):
         assert_allclose(ax.get_lines()[0].get_ydata(), expected, rtol=1e-12)
 
 
+@pytest.mark.thread_unsafe(reason="uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_period_index(close_figures):
+    # Periods are plotted at their timestamps, with the confidence interval
+    y, x, _ = gen_data(250, 3, True, pandas=True)
+    index = pd.period_range("1990-01", periods=250, freq="M")
+    y = y.set_axis(index)
+    x = x.set_axis(index)
+    res = RollingOLS(y, x, window=100).fit()
+    fig = res.plot_recursive_coefficient(variables="x0", alpha=0.1)
+    lines = fig.axes[0].get_lines()
+    assert len(lines) == 3
+    expected_dates = index[99:].to_timestamp()
+    for line in lines:
+        assert np.all(pd.DatetimeIndex(line.get_xdata()) == expected_dates)
+    ci = res.conf_int(alpha=0.1).iloc[99:]
+    assert_allclose(lines[0].get_ydata(), res.params["x0"].iloc[99:], rtol=1e-12)
+    assert_allclose(lines[1].get_ydata(), ci[("x0", "lower")], rtol=1e-12)
+    assert_allclose(lines[2].get_ydata(), ci[("x0", "upper")], rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_params_only_without_ci(close_figures):
+    # Without standard errors the confidence interval is nan and not plotted
+    y, x, _ = gen_data(250, 3, True)
+    res = RollingOLS(y, x, window=100).fit(params_only=True)
+    fig = res.plot_recursive_coefficient(variables=1)
+    ax = fig.axes[0]
+    assert len(ax.get_lines()) == 1
+    assert ax.get_legend() is None
+    assert_allclose(ax.get_lines()[0].get_ydata(), res.params[99:, 1], rtol=1e-12)
+
+
 @pytest.mark.parametrize("params_only", [True, False])
 def test_methods(basic_data, params_only):
     y, x, _ = basic_data
@@ -392,6 +618,112 @@ def test_expanding(basic_data):
     assert np.all(np.isfinite(params[first:]))
 
 
+@pytest.mark.parametrize("model", [RollingOLS, RollingWLS])
+@pytest.mark.parametrize(
+    "value, expected, deprecated",
+    [
+        (True, True, False),
+        (np.True_, True, False),
+        (1, True, False),
+        (np.False_, False, False),
+        (0, False, False),
+        ("yes", True, True),
+        # Converted as before: a non-empty string is True
+        ("False", True, True),
+        (0.0, False, True),
+        (np.array([1.0]), True, True),
+        # A Series with one value is squeezed: bool() of a Series raises
+        (pd.Series([1.0]), True, True),
+    ],
+)
+def test_expanding_bool_like(model, value, expected, deprecated):
+    # Values other than bools warn and are converted as before; they will
+    # raise in 0.17.0. The warning points at the caller.
+    y, x, _ = gen_data(60, 1, True)
+    if deprecated:
+        with pytest.warns(FutureWarning, match="expanding of type") as record:
+            mod = model(y, x, 30, min_nobs=10, expanding=value)
+        assert len(record) == 1
+        assert record[0].filename == __file__
+    else:
+        mod = model(y, x, 30, min_nobs=10, expanding=value)
+    params = mod.fit().params
+    reference = RollingOLS(y, x, 30, min_nobs=10, expanding=expected).fit().params
+    assert_array_equal(np.isnan(params), np.isnan(reference))
+    # Expanding windows estimate from observation min_nobs on
+    assert np.isfinite(params[9, 0]) == expected
+    assert_allclose(params, reference, rtol=1e-12)
+
+
+def test_expanding_not_bool_like():
+    y, x, _ = gen_data(60, 1, True)
+    with pytest.raises(TypeError, match="expanding must be a bool"):
+        RollingOLS(y, x, 30, expanding=np.array([1.0, 0.0]))
+
+
+@pytest.mark.parametrize(
+    "use_t, expected, deprecated",
+    [
+        (None, True, False),
+        (True, True, False),
+        (np.False_, False, False),
+        (0, False, False),
+        ("x", True, True),
+        (0.0, False, True),
+    ],
+)
+def test_fit_use_t_bool_like(use_t, expected, deprecated):
+    # None selects the t distribution for the nonrobust covariance
+    y, x, _ = gen_data(60, 1, True)
+    mod = RollingOLS(y, x, 30)
+    if deprecated:
+        with pytest.warns(FutureWarning, match="use_t of type") as record:
+            res = mod.fit(use_t=use_t)
+        assert record[0].filename == __file__
+    else:
+        res = mod.fit(use_t=use_t)
+    assert res.use_t is expected
+    i = 40
+    wls = WLS(get_sub(y, i + 1, 30), get_sub(x, i + 1, 30)).fit(use_t=expected)
+    assert_allclose(res.pvalues[i], wls.pvalues, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "params_only, expected, deprecated",
+    [
+        (False, False, False),
+        (np.True_, True, False),
+        (1, True, False),
+        ("x", True, True),
+        ("False", True, True),
+        (0.0, False, True),
+    ],
+)
+def test_fit_params_only_bool_like(params_only, expected, deprecated):
+    # params_only skips everything but the parameters, so bse is nan
+    y, x, _ = gen_data(60, 1, True)
+    mod = RollingOLS(y, x, 30)
+    if deprecated:
+        with pytest.warns(FutureWarning, match="params_only of type") as record:
+            res = mod.fit(params_only=params_only)
+        assert record[0].filename == __file__
+    else:
+        res = mod.fit(params_only=params_only)
+    reference = mod.fit()
+    assert_allclose(res.params, reference.params, rtol=1e-12)
+    assert np.all(np.isnan(res.bse[29:])) == expected
+    assert np.all(np.isfinite(res.bse[29:])) == (not expected)
+
+
+def test_fit_bool_not_bool_like():
+    y, x, _ = gen_data(60, 1, True)
+    mod = RollingOLS(y, x, 30)
+    with pytest.raises(TypeError, match="use_t must be a bool or None"):
+        mod.fit(use_t=np.array([1.0, 0.0]))
+    with pytest.raises(TypeError, match="params_only must be a bool"):
+        mod.fit(params_only=np.array([1.0, 0.0]))
+
+
 def test_expanding_window_larger_than_nobs():
     # GH 9287: expanding with window > nobs must not raise IndexError
     rs = np.random.RandomState(987499302)
@@ -417,6 +749,32 @@ def test_has_nan_first_obs_in_window():
     expected = np.zeros(30, dtype=bool)
     expected[10:15] = True
     assert_array_equal(mod._has_nan, expected)
+
+
+@pytest.mark.parametrize("form", ["list", "tuple", "column", "int"])
+def test_array_like_inputs(form):
+    # Lists, tuples, an (nobs, 1) endog and integer data are array_like
+    rs = np.random.default_rng(81236)
+    n = 30
+    x = np.column_stack([np.ones(n), rs.integers(-5, 6, (n, 2))]).astype(float)
+    y = rs.integers(-10, 11, n).astype(float)
+    w = rs.integers(1, 4, n).astype(float)
+    if form == "list":
+        endog, exog, weights = y.tolist(), x.tolist(), w.tolist()
+    elif form == "tuple":
+        endog, exog, weights = tuple(y), tuple(map(tuple, x)), tuple(w)
+    elif form == "column":
+        endog, exog, weights = y[:, None], x, w
+    else:
+        endog, exog, weights = y.astype(int), x.astype(int), w.astype(int)
+    res = RollingWLS(endog, exog, window=10, weights=weights).fit()
+    expected = [
+        WLS(y[i - 10 : i], x[i - 10 : i], weights=w[i - 10 : i]).fit()
+        for i in range(10, n + 1)
+    ]
+    assert isinstance(res.params, np.ndarray)
+    assert_allclose(res.params[9:], [e.params for e in expected], rtol=1e-10)
+    assert_allclose(res.bse[9:], [e.bse for e in expected], rtol=1e-10)
 
 
 @pytest.mark.parametrize("weighted", [False, True])
@@ -596,6 +954,36 @@ def test_get_resid_formula():
     assert_allclose(
         res.get_resid(out_of_sample=True), alt.get_resid(out_of_sample=True)
     )
+
+
+@pytest.mark.parametrize("missing", [None, "drop", "skip"])
+def test_formula_missing(missing):
+    # Rows with missing values are kept by the formula and handled by the
+    # model, "skip" by default. With formulaic, any missing value raised.
+    y, x, _ = gen_data(40, 2, True, pandas=True)
+    data = pd.concat([y, x], axis=1)
+    data.loc[data.index[20], "x0"] = np.nan
+    kwargs = {} if missing is None else {"missing": missing}
+    res = RollingOLS.from_formula("y ~ x0 + x1", data, window=10, **kwargs).fit()
+    pd.testing.assert_index_equal(res.params.index, data.index)
+    yv, xv = y.to_numpy(), x.to_numpy()
+    for end in range(10, 41):
+        rows = np.arange(end - 10, end)
+        rows = rows[rows != 20]
+        params = res.params.iloc[end - 1]
+        if missing in (None, "skip") and rows.shape[0] < 10:
+            assert np.all(np.isnan(params))
+        else:
+            expected = WLS(yv[rows], xv[rows]).fit().params
+            assert_allclose(params, expected, rtol=1e-10)
+
+
+def test_formula_missing_raise():
+    y, x, _ = gen_data(40, 2, True, pandas=True)
+    data = pd.concat([y, x], axis=1)
+    data.loc[data.index[20], "x0"] = np.nan
+    with pytest.raises(MissingDataError):
+        RollingOLS.from_formula("y ~ x0 + x1", data, window=10, missing="raise")
 
 
 @pytest.mark.parametrize("pandas", [False, True])

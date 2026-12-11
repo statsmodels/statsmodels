@@ -4,8 +4,9 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
+from scipy import stats
 
-from statsmodels.stats._adnorm import normal_ad
+from statsmodels.stats._adnorm import anderson_statistic, normal_ad
 from statsmodels.stats.stattools import (
     _medcouple_1d,
     durbin_watson,
@@ -128,6 +129,14 @@ def test_omni_normtest_axis():
     assert_almost_equal(nt3, nt1, decimal=13)
 
 
+def test_omni_normtest_too_few_observations():
+    # the kurtosis test of scipy needs at least 8 observations
+    with pytest.warns(ValueWarning, match="less than 8 observations; 7 samples"):
+        stat, pval = omni_normtest(x[:7])
+    assert np.isnan(stat)
+    assert np.isnan(pval)
+
+
 def test_jarque_bera():
     # tests against R fBasics
     st_pv_R = np.array([1.9662677226861689, 0.3741367669648314])
@@ -145,6 +154,61 @@ def test_jarque_bera():
     st_pv_R = np.array([2.6489315748495761, 0.2659449923067881])
     jb = jarque_bera(np.exp(-(x**2)))[:2]
     assert_almost_equal(jb, st_pv_R, 14)
+
+
+@pytest.mark.parametrize("resids", [[], [1.0], np.array([[2.0]])])
+def test_jarque_bera_too_few_elements(resids):
+    with pytest.raises(ValueError, match="at least 2 elements"):
+        jarque_bera(resids)
+
+
+def test_anderson_statistic_distributions():
+    # R, DescTools 0.99.60:
+    # > m <- mean(x); s <- sqrt(mean((x - m)^2))
+    # > AndersonDarlingTest(x, null = "pnorm", mean = m, sd = s)$statistic
+    # > AndersonDarlingTest(abs(x), null = "pexp", rate = 1)$statistic
+    # > AndersonDarlingTest(abs(x), null = "pexp", rate = 2)$statistic
+    # a fitted callable distribution uses the maximum likelihood estimates
+    # of its fit method, here the standard deviation with divisor n
+    a2 = anderson_statistic(x, dist=stats.norm)
+    assert_allclose(a2, 0.57222886526900396, rtol=1e-12)
+    a2 = anderson_statistic(np.abs(x), dist=stats.expon, fit=False, params=(0, 1))
+    assert_allclose(a2, 1.1773934089600928, rtol=1e-12)
+    a2 = anderson_statistic(np.abs(x), dist=stats.expon, fit=False, params=(0, 0.5))
+    assert_allclose(a2, 1.1830721312227972, rtol=1e-12)
+    # columns of a 2-d array with given parameters
+    a2 = anderson_statistic(
+        np.column_stack([np.abs(x), np.abs(x)]),
+        dist=stats.expon,
+        fit=False,
+        params=(0, 0.5),
+    )
+    assert_allclose(a2, [1.1830721312227972] * 2, rtol=1e-12)
+
+
+def test_anderson_statistic_invalid_dist():
+    with pytest.raises(ValueError, match="dist must be 'norm' or a Callable"):
+        anderson_statistic(x, dist="t")
+    with pytest.raises(ValueError, match="if fit is false, then dist must be"):
+        anderson_statistic(x, dist="norm", fit=False)
+
+
+def test_normal_ad_small_statistic():
+    # Normal quantiles give a statistic below 0.2, where the p-value is
+    # 1 - exp(-13.436 + 101.14 z - 223.73 z ** 2) with the adjusted statistic
+    # z = A2 (1 + 0.75 / n + 2.25 / n ** 2) (D'Agostino and Stephens, 1986).
+    # > x <- round(qnorm(((1:20) - 0.5) / 20), 4)
+    # > a <- AndersonDarlingTest(x, null = "pnorm", mean = mean(x), sd = sd(x))
+    # > z <- a$statistic * (1 + 0.75 / 20 + 2.25 / 400)
+    # > 1 - exp(-13.436 + 101.14 * z - 223.73 * z^2)
+    q = np.round(stats.norm.ppf((np.arange(1, 21) - 0.5) / 20), 4)
+    ad2, pval = normal_ad(q)
+    # rtol: the statistic is a small difference of sums of logs
+    assert_allclose(ad2, 0.044267067888775102, rtol=1e-11)
+    assert_allclose(pval, 0.99990319333864275, rtol=1e-12)
+    # the same branch for the columns of a 2-d array
+    ad2_2d, pval_2d = normal_ad(np.column_stack([q, q]))
+    assert_allclose(pval_2d, [pval, pval], rtol=1e-12)
 
 
 def test_shapiro():
@@ -491,6 +555,41 @@ def test_omni_normtest_axis_validation():
     omni_normtest(data.T, axis=-1)
     res = omni_normtest(rs.standard_normal(40))
     assert np.ndim(res[0]) == 0
+
+
+@pytest.mark.parametrize(
+    "shape, axis",
+    [
+        ((5, 5), -1),
+        ((6, 40), -1),
+        ((40, 6), -2),
+        ((6, 40), 1),
+        ((3, 4, 40), -1),
+        ((3, 40, 4), -2),
+        ((40, 3, 4), -3),
+    ],
+)
+def test_robust_skewness_negative_axis(shape, axis):
+    # a negative axis put the reduced axis back in the wrong place for the
+    # mean and median, so sk3 and sk4 were wrong for square input and other
+    # shapes raised
+    rng = np.random.default_rng(20261208)
+    y = rng.standard_exponential(shape)
+    sk = robust_skewness(y, axis=axis)
+
+    slices = np.moveaxis(y, axis, -1).reshape(-1, shape[axis])
+    out_shape = np.delete(np.array(shape), axis)
+    expected = np.array([robust_skewness(s) for s in slices])
+    for i in range(4):
+        assert_allclose(sk[i], expected[:, i].reshape(out_shape), rtol=1e-12)
+
+    mean = slices.mean(1)
+    median = np.median(slices, 1)
+    mad = np.abs(slices - median[:, None]).mean(1)
+    sk3 = (mean - median) / mad
+    sk4 = (mean - median) / slices.std(1)
+    assert_allclose(sk[2], sk3.reshape(out_shape), rtol=1e-12)
+    assert_allclose(sk[3], sk4.reshape(out_shape), rtol=1e-12)
 
 
 def test_robust_kurtosis_invalid_percentile_bands_raises():

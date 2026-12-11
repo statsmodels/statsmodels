@@ -1,0 +1,4 @@
+- ``seasonal_diagnostic_plot`` includes the last, incomplete cycle. When the
+  number of observations is not a multiple of the period, the last observation
+  of the first subseries was left out of the points, the smooth line and the
+  mean. :pr:`11530`

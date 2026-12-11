@@ -188,6 +188,22 @@ class TestTEffects:
             getattr(self.teff, meth)(effect_group="invalid")
 
 
+@pytest.mark.parametrize("effect_group", ["all", 1])
+def test_ra_float_treatment(effect_group):
+    # A treatment indicator with float dtype, as from a float column of a
+    # DataFrame, gives the same results as an integer indicator. The
+    # reference values are from Stata, as in TestTEffects.test_effects.
+    formula_outcome = "bweight ~ prenatal1_ + mmarried_ + mage + fbaby_"
+    mod = OLS.from_formula(formula_outcome, dta_cat)
+    tind = np.asarray(dta_cat["mbsmoke_"], dtype=float)
+    teff = TreatmentEffect(mod, tind, results_select=res_probit)
+    res = teff.ra(effect_group=effect_group)
+    res2 = res_st.results_ra
+    table = res2.table if effect_group == "all" else res2.table_t
+    assert_allclose(res.results_gmm.params[:2], table[:2, 0], rtol=5e-5)
+    assert_allclose(res.results_gmm.bse[:2], table[:2, 1], rtol=1e-3)
+
+
 def test_aipw_pom_terms_invalid():
     x = np.full(3, 0.5)
     with pytest.raises(ValueError, match="incorrect option"):

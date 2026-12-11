@@ -18,6 +18,7 @@ McCullagh, P. and Nelder, J.A.  1989.  "Generalized Linear Models." 2nd ed.
     Chapman & Hall, Boca Rotan.
 """
 
+import inspect
 import warnings
 
 import numpy as np
@@ -80,7 +81,7 @@ class GLM(base.LikelihoodModel):
         is the number of regressors. An intercept is not included by default
         and should be added by the user (models specified using a formula
         include an intercept by default). See `statsmodels.tools.add_constant`.
-    family : family class instance, optional
+    family : Family, optional
         The default is Gaussian.  To specify the binomial distribution, use
         family = sm.families.Binomial().
         Each family can take a link instance as an argument.  See
@@ -134,9 +135,7 @@ class GLM(base.LikelihoodModel):
         See Notes. Note that `var_weights` is a reference to the data so that
         if data is already an array and it is changed, then `var_weights`
         changes as well.
-    iteration : int
-        The number of iterations that fit has run.  Initialized at 0.
-    family : family class instance
+    family : Family
         The distribution family of the model. Can be any family in
         sm.families.  Default is Gaussian.
     mu : ndarray
@@ -152,9 +151,6 @@ class GLM(base.LikelihoodModel):
         as well. `n_trials` is the number of binomial trials and only available
         with that distribution. See sm.families.Binomial for more
         information.
-    normalized_cov_params : ndarray
-        The p x p normalized covariance of the design / exogenous data.
-        This is approximately equal to (X.T X)^(-1)
     offset : ndarray or None
         Include offset in model with coefficient constrained to 1.
     scale : float
@@ -505,9 +501,6 @@ class GLM(base.LikelihoodModel):
             self.freq_weights = np.ones(endog.shape[0])
             # TODO: check do we want to keep None as sentinel for freq_weights
 
-        if np.shape(self.freq_weights) == () and self.freq_weights > 1:
-            self.freq_weights = self.freq_weights * np.ones(endog.shape[0])
-
         if var_weights is not None:
             if var_weights.shape[0] != endog.shape[0]:
                 raise ValueError("var weights not the same length as endog")
@@ -532,6 +525,19 @@ class GLM(base.LikelihoodModel):
     def loglike_mu(self, mu, scale=1.0):
         """
         Evaluate the log-likelihood for a generalized linear model.
+
+        Parameters
+        ----------
+        mu : array_like
+            The mean of `endog` for each observation.
+        scale : float, optional
+            The scale parameter. The default is 1.
+
+        Returns
+        -------
+        float
+            The log-likelihood, including the `var_weights` and
+            `freq_weights` of the model.
         """
         scale = float_like(scale, "scale")
         return self.family.loglike(
@@ -541,6 +547,21 @@ class GLM(base.LikelihoodModel):
     def loglike(self, params, scale=None):
         """
         Evaluate the log-likelihood for a generalized linear model.
+
+        Parameters
+        ----------
+        params : array_like
+            Parameter at which the log-likelihood is evaluated.
+        scale : float, optional
+            If scale is None, then the default scale will be calculated.
+            Default scale is defined by `self.scaletype` and set in fit.
+            If scale is not None, then it is used as a fixed scale.
+
+        Returns
+        -------
+        float
+            The log-likelihood, including the `var_weights` and
+            `freq_weights` of the model.
         """
         scale = float_like(scale, "scale", optional=True)
         lin_pred = np.dot(self.exog, params) + self._offset_exposure
@@ -558,7 +579,7 @@ class GLM(base.LikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which score is evaluated.
         scale : float, optional
             If scale is None, then the default scale will be calculated.
@@ -581,7 +602,7 @@ class GLM(base.LikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which score is evaluated.
         scale : float, optional
             If scale is None, then the default scale will be calculated.
@@ -606,7 +627,7 @@ class GLM(base.LikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             parameter at which score is evaluated
         scale : float, optional
             If scale is None, then the default scale will be calculated.
@@ -635,25 +656,26 @@ class GLM(base.LikelihoodModel):
 
     def hessian_factor(self, params, scale=None, observed=True):
         """
-        Weights for calculating Hessian
+        Weights of the negative Hessian of the log-likelihood
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             parameter at which Hessian is evaluated
         scale : float, optional
             If scale is None, then the default scale will be calculated.
             Default scale is defined by `self.scaletype` and set in fit.
             If scale is not None, then it is used as a fixed scale.
         observed : bool, optional
-            If True, then the observed Hessian is returned. If false then the
-            expected information matrix is returned.
+            If True, then the weights of the observed information matrix, the
+            negative Hessian, are returned. If false then the weights of the
+            expected information matrix are returned.
 
         Returns
         -------
         hessian_factor : ndarray, 1d
             A 1d weight vector used in the calculation of the Hessian.
-            The hessian is obtained by `(exog.T * hessian_factor).dot(exog)`
+            The hessian is obtained by `-(exog.T * hessian_factor).dot(exog)`
         """
 
         # calculating eim_factor
@@ -672,8 +694,6 @@ class GLM(base.LikelihoodModel):
         # calculating oim_factor, eim_factor is with scale=1
 
         score_factor = self.score_factor(params, scale=1.0)
-        if eim_factor.ndim > 1 or score_factor.ndim > 1:
-            raise RuntimeError("something wrong")
 
         tmp = self.family.variance(mu) * self.family.link.deriv2(mu)
         tmp += self.family.variance.deriv(mu) * self.family.link.deriv(mu)
@@ -682,9 +702,6 @@ class GLM(base.LikelihoodModel):
         # correct for duplicatee iweights in oim_factor and score_factor
         tmp /= self.iweights * self.n_trials
         oim_factor = eim_factor * (1 + tmp)
-
-        if tmp.ndim > 1:
-            raise RuntimeError("something wrong")
 
         if not scale == 1:
             oim_factor /= scale
@@ -697,7 +714,7 @@ class GLM(base.LikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             parameter at which Hessian is evaluated
         scale : float, optional
             If scale is None, then the default scale will be calculated.
@@ -733,7 +750,7 @@ class GLM(base.LikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which the information is evaluated.
         scale : float, optional
             If scale is None, then the default scale will be calculated.
@@ -871,7 +888,7 @@ class GLM(base.LikelihoodModel):
         dmat = self.exog * idl[:, None]
         return dmat
 
-    def _deriv_score_obs_dendog(self, params, scale=None):
+    def _deriv_score_obs_dendog(self, params):
         """
         Derivative of score_obs w.r.t. endog
 
@@ -879,22 +896,17 @@ class GLM(base.LikelihoodModel):
         ----------
         params : ndarray
             parameter at which score is evaluated
-        scale : float, optional
-            If scale is None, then the default scale will be calculated.
-            Default scale is defined by `self.scaletype` and set in fit.
-            If scale is not None, then it is used as a fixed scale.
 
         Returns
         -------
         derivative : ndarray, 2d
-            The derivative of the score_obs with respect to endog. This
-            can is given by `score_factor0[:, None] * exog` where
-            `score_factor0` is the score_factor without the residual.
+            The derivative of the score_obs with respect to endog at the
+            scale defined by `self.scaletype`. This is given by
+            `score_factor0[:, None] * exog` where `score_factor0` is the
+            score_factor without the residual.
         """
-        scale = float_like(scale, "scale", optional=True)
         mu = self.predict(params)
-        if scale is None:
-            scale = self.estimate_scale(mu)
+        scale = self.estimate_scale(mu)
 
         score_factor = 1 / self.family.link.deriv(mu)
         score_factor /= self.family.variance(mu)
@@ -939,10 +951,11 @@ class GLM(base.LikelihoodModel):
 
         Returns
         -------
-        chi2_stat : float
-            chisquare statistic for the score test
-        p-value : float
-            P-value of the score test based on the chisquare distribution.
+        chi2_stat : ndarray
+            chisquare statistic for the score test, an array of shape (1,).
+        pvalue : ndarray
+            P-value of the score test based on the chisquare distribution, an
+            array of shape (1,).
         df : int
             Degrees of freedom used in the p-value calculation. This is equal
             to the number of constraints. With `exog_extra` it is
@@ -1213,7 +1226,7 @@ class GLM(base.LikelihoodModel):
 
         Parameters
         ----------
-        mu : array_like
+        mu : ndarray
             Fitted mean response variable
         method : str, optional
             Scipy optimizer used to solve the Pearson equation. Only brentq
@@ -1262,7 +1275,7 @@ class GLM(base.LikelihoodModel):
         params : array_like
             Parameters / coefficients of a GLM.
         exog : array_like, optional
-            Design / exogenous data. Is exog is None, model exog is used.
+            Design / exogenous data. If exog is None, model exog is used.
         exposure : array_like, optional
             Exposure time values, only can be used with the log link
             function.  See notes for details.
@@ -1350,7 +1363,7 @@ class GLM(base.LikelihoodModel):
         ----------
         params : array_like
             The model parameters.
-        scale : scalar, optional
+        scale : float, optional
             The scale parameter.
         exog : array_like, optional
             The predictor variable matrix.
@@ -1360,9 +1373,10 @@ class GLM(base.LikelihoodModel):
             Log(exposure) will be added to the linear prediction.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
-        n_trials : int, optional
-            Number of trials for the binomial distribution. The default is 1
-            which corresponds to a Bernoulli random variable.
+        n_trials : int or array_like, optional
+            Number of trials for the binomial distribution, the same for all
+            observations or one for each. The default is 1 which corresponds
+            to a Bernoulli random variable.
 
         Returns
         -------
@@ -1481,6 +1495,15 @@ class GLM(base.LikelihoodModel):
             The type of parameter estimate covariance matrix to compute.
             "HC1", "HC2" and "HC3" are not implemented for GLM and fall back
             to "HC0" with a ``SpecificationWarning``.
+            The robust (sandwich) covariance types use the inverse of the
+            observed information as the bread. With ``optim_hessian="eim"``
+            and a method other than "IRLS", they use the inverse of the
+            expected information instead. The two agree for canonical links
+            and can differ for non-canonical links, such as the log link
+            with Gamma. For GLMs, ``vcovHC(type = "HC0")`` in the R package
+            sandwich uses the expected information. It corresponds to
+            ``cov_type="HC0"`` with ``optim_hessian="eim"`` and a method
+            other than "IRLS", for example ``method="newton"``.
         cov_kwds : dict-like, optional
             Extra arguments for calculating the covariance of the parameter
             estimates.
@@ -1507,10 +1530,10 @@ class GLM(base.LikelihoodModel):
             must be satisfied. Defaults to 0 which means ``rtol`` is not used.
             Convergence is attained when:
             :math:`rtol * prior + atol > abs(current - prior)`
-        tol_criterion : str, optional
+        tol_criterion : {"deviance", "params"}, optional
             (available with IRLS fits) Defaults to ``'deviance'``. Can
             optionally be ``'params'``.
-        wls_method : str, optional
+        wls_method : {"lstsq", "pinv", "qr"}, optional
             (available with IRLS fits) options are 'lstsq', 'pinv' and 'qr'
             specifies which linear algebra function to use for the irls
             optimization. Default is `lstsq` which uses the same underlying
@@ -1538,6 +1561,11 @@ class GLM(base.LikelihoodModel):
             `LikelihoodModel.fit`.
 
             .. versionadded:: 0.16.0
+
+        Returns
+        -------
+        GLMResults
+            The results of the fit.
 
         Notes
         -----
@@ -1897,7 +1925,7 @@ class GLM(base.LikelihoodModel):
             reformulation of the L1 problem with slsqp, an interior
             point style method, and only supports the lasso penalty
             (L1_wt must be 1).
-        alpha : scalar or array_like, optional
+        alpha : float or array_like, optional
             The penalty weight.  If a scalar, the same penalty weight
             applies to all variables in the model.  If a vector, it
             must have the same length as `params`, and contains a
@@ -1917,8 +1945,11 @@ class GLM(base.LikelihoodModel):
 
         Returns
         -------
-        GLMResults
-            An array or a GLMResults object, same type returned by `fit`.
+        RegularizedResultsWrapper or GLMResults
+            The penalized estimates in a ``RegularizedResults`` instance. With
+            ``refit=True``, the unpenalized fit of the model with only the
+            variables that have non-zero coefficients, except for the ridge
+            fit (``L1_wt=0``), which ignores `refit`.
 
         Notes
         -----
@@ -2229,7 +2260,7 @@ class GLM(base.LikelihoodModel):
     def offset_name(self):
         """
         Name of the offset variable if available. If offset is not a Series,
-        defaults to 'offset'.
+        defaults to 'offset'. None if the model has no offset.
         """
         return self._offset_name
 
@@ -2237,7 +2268,7 @@ class GLM(base.LikelihoodModel):
     def exposure_name(self):
         """
         Name of the exposure variable if available. If exposure is not a Series,
-        defaults to 'exposure'.
+        defaults to 'exposure'. None if the model has no exposure.
         """
         return self._exposure_name
 
@@ -2245,7 +2276,8 @@ class GLM(base.LikelihoodModel):
     def freq_weights_name(self):
         """
         Name of the freq weights variable if available. If freq_weights is not a
-        Series, defaults to 'freq_weights'.
+        Series, defaults to 'freq_weights'. None if the model has no
+        freq_weights.
         """
         return self._freq_weights_name
 
@@ -2253,14 +2285,19 @@ class GLM(base.LikelihoodModel):
     def var_weights_name(self):
         """
         Name of var weights variable if available. If var_weights is not a Series,
-        defaults to 'var_weights'.
-
+        defaults to 'var_weights'. None if the model has no var_weights.
         """
         return self._var_weights_name
 
 
 get_prediction_doc = Docstring(pred.get_prediction_glm.__doc__)
 get_prediction_doc.remove_parameters("pred_kwds")
+
+# GLMResults.score_test has no r_matrix and scale arguments. The docstring
+# starts on the line of the quotes, so it must be dedented before parsing
+# (it is None under python -OO).
+_score_test_doc = Docstring(inspect.cleandoc(pinfer.score_test.__doc__ or ""))
+_score_test_doc.remove_parameters(["r_matrix", "scale"])
 
 
 class GLMResults(base.LikelihoodModelResults):
@@ -2278,12 +2315,13 @@ class GLMResults(base.LikelihoodModelResults):
     fit_history : dict
         Contains information about the iterations. Its keys are `iteration`,
         `deviance` and `params`.
-    model : class instance
+    model : GLM
         Pointer to GLM model instance that called fit.
-    nobs : float
+    nobs : int
         The number of observations n.
     normalized_cov_params : ndarray
-        See GLM docstring
+        The nonrobust covariance of the parameter estimates divided by
+        `scale`.
     params : ndarray
         The coefficients of the fitted model.  Note that interpretation
         of the coefficients often depends on the distribution family and the
@@ -2557,6 +2595,16 @@ class GLMResults(base.LikelihoodModelResults):
         estimated scale if the provided scale is None.  In the Gaussian
         case with linear link, the concentrated log-likelihood is
         returned.
+
+        Parameters
+        ----------
+        scale : float, optional
+            The scale parameter of the log-likelihood.
+
+        Returns
+        -------
+        float
+            The log-likelihood at the estimated parameters.
         """
 
         _modelfamily = self.family
@@ -2692,8 +2740,8 @@ class GLMResults(base.LikelihoodModelResults):
 
         Parameters
         ----------
-        crit : str
-            One of 'aic', 'bic', or 'qaic'.
+        crit : {"aic", "bic", "qaic"}
+            The information criterion.
         scale : float, optional
             The scale parameter estimated using the parent model,
             used only for qaic.
@@ -2901,7 +2949,7 @@ class GLMResults(base.LikelihoodModelResults):
 
         return res
 
-    @Appender(pinfer.score_test.__doc__)
+    @Appender(str(_score_test_doc))
     def score_test(
         self,
         exog_extra=None,
@@ -3026,11 +3074,18 @@ class GLMResults(base.LikelihoodModelResults):
             Offset variable for predicted mean.
         exposure : array_like, optional
             Log(exposure) will be added to the linear prediction.
+
+            .. versionchanged:: 0.16.0
+
+               `exposure` and `offset` are used in the predicted mean. Before,
+               an `offset` was used as the exposure, an array `exposure`
+               raised a ValueError and a scalar `exposure` was ignored.
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
-        n_trials : int, optional
-            Number of trials for the binomial distribution. The default is 1
-            which corresponds to a Bernoulli random variable.
+        n_trials : int or array_like, optional
+            Number of trials for the binomial distribution, the same for all
+            observations or one for each. The default is 1 which corresponds
+            to a Bernoulli random variable.
 
         Returns
         -------
@@ -3062,7 +3117,9 @@ class GLMResults(base.LikelihoodModelResults):
         else:
             scale = self.scale
 
-        mu = self.predict(exog, exposure, offset, which="mean")
+        mu = self.predict(
+            exog, transform=False, exposure=exposure, offset=offset, which="mean"
+        )
 
         kwds = {}
         if np.any(n_trials != 1) and isinstance(self.model.family, families.Binomial):
@@ -3085,7 +3142,7 @@ class GLMResults(base.LikelihoodModelResults):
 
         Parameters
         ----------
-        at : str, optional
+        at : {"overall", "mean", "median", "zero", "all"}, optional
             Options are:
 
             - 'overall', The average of the marginal effects at each
@@ -3099,7 +3156,7 @@ class GLMResults(base.LikelihoodModelResults):
             Note that if `exog` is specified, then marginal effects for all
             variables not specified by `exog` are calculated using the `at`
             option.
-        method : str, optional
+        method : {"dydx", "eyex", "dyex", "eydx"}, optional
             Options are:
 
             - 'dydx' - dy/dx - No transformation is made and marginal effects
@@ -3114,10 +3171,11 @@ class GLMResults(base.LikelihoodModelResults):
             using the midpoint method. 'dyex' and 'eyex' do not make sense
             for discrete variables. For interpretations of these methods
             see notes below.
-        atexog : array_like, optional
+        atexog : dict or ndarray, optional
             Optionally, you can provide the exogenous variables over which to
             get the marginal effects.  This should be a dictionary with the key
-            as the zero-indexed column number and the value of the dictionary.
+            as the zero-indexed column number and the value of the dictionary,
+            or an array with the same number of columns as `exog`.
             Default is None for all independent variables less the constant.
         dummy : bool, optional
             If False, treats binary variables (if present) as continuous.  This
@@ -3253,6 +3311,7 @@ class GLMResults(base.LikelihoodModelResults):
             ("Date:", None),
             ("Time:", None),
             ("No. Iterations:", ["{:d}".format(self.fit_history["iteration"])]),
+            ("Covariance Type:", [self.cov_type]),
         ]
 
         def _prsquared():
@@ -3278,9 +3337,6 @@ class GLMResults(base.LikelihoodModelResults):
             ("Pseudo R-squ. (CS):", [f"{prsquared:#6.4g}"]),
         ]
 
-        if hasattr(self, "cov_type"):
-            top_left.append(("Covariance Type:", [self.cov_type]))
-
         if title is None:
             title = "Generalized Linear Model Regression Results"
 
@@ -3293,7 +3349,6 @@ class GLMResults(base.LikelihoodModelResults):
             gleft=top_left,
             gright=top_right,
             yname=yname,
-            xname=xname,
             title=title,
         )
         smry.add_table_params(

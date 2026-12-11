@@ -102,9 +102,8 @@ class CombineResults:
             Number of observations used for degrees of freedom computation.
             Only used if use_t is true.
         ci_func : None or callable, optional
-            User provided function to compute confidence intervals.
-            This is not used yet and will allow using non-standard confidence
-            intervals.
+            User-provided function to compute confidence intervals. It receives
+            ``alpha`` and, when available, ``use_t`` as keyword arguments.
 
         Returns
         -------
@@ -116,15 +115,26 @@ class CombineResults:
         -----
         CombineResults currently only has information from the combine_effects
         function, which does not provide details about individual samples.
+
+        The intervals are cached for each ``alpha`` and ``use_t``. A call that
+        supplies ``nobs`` or ``ci_func`` replaces the cached intervals, so that
+        later calls without them, and ``summary_array``, ``summary_frame`` and
+        ``plot_forest``, return the intervals of the most recent call.
+
+        .. versionchanged:: 0.16.0
+
+           Calls that supply ``nobs`` or ``ci_func`` recompute the intervals
+           even if intervals for the same ``alpha`` and ``use_t`` are cached.
+           With ``use_t=None``, the cache uses the result's ``use_t`` setting.
         """
         # this is a bit messy, we don't have enough information about
         # computing conf_int already in results for other than normal
         # TODO: maybe there is a better
-        if (alpha, use_t) in self.cache_ci:
-            return self.cache_ci[(alpha, use_t)]
-
         if use_t is None:
             use_t = self.use_t
+
+        if nobs is None and ci_func is None and (alpha, use_t) in self.cache_ci:
+            return self.cache_ci[(alpha, use_t)]
 
         if ci_func is not None:
             kwds = {"use_t": use_t} if use_t is not None else {}
@@ -698,6 +708,12 @@ def combine_effects(
         below 1 and ``i2`` was negative (or ``-inf`` if ``q`` is zero) if ``q``
         is smaller than ``k - 1``.
 
+    .. versionchanged:: 0.16.0
+
+        Cochran's Q and the DerSimonian and Laird estimate of ``tau2`` are
+        computed more accurately when effect estimates share a large common
+        offset.
+
     References
     ----------
     Borenstein, Michael. 2009. Introduction to Meta-Analysis.
@@ -743,8 +759,11 @@ def combine_effects(
 
     # random effects computation
 
-    q = (weights_fe * eff**2).sum(axis=0)
-    q -= (weights_fe * eff).sum() ** 2 / w_total_fe
+    # Recenter the residuals to correct rounding of the weighted mean at a
+    # large common offset without changing the reported mean.
+    residual = eff - mean_effect_fe
+    residual = residual - (weights_rel_fe * residual).sum()
+    q = (weights_fe * residual**2).sum(axis=0)
     df = k - 1
     method = string_like(
         method_re, "method_re", options=("iterated", "pm", "chi2", "dl"), lower=True

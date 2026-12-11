@@ -7,8 +7,10 @@ Statistician, Vol. 40, No. 4 (Nov., 1986), pp. 294-296
 """
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal
+import pytest
 
 from statsmodels.stats import tabledist
+from statsmodels.stats._lilliefors import get_lilliefors_table
 from statsmodels.stats.tabledist import TableDist
 
 
@@ -49,7 +51,7 @@ def test_tabledist():
     assert_almost_equal(lf.crit(0.15, 20), 0.166)
     assert_almost_equal(lf.crit3(0.15, 20), 0.166)
 
-    assert .159 <= lf.crit(0.17, 20) <= 166
+    assert .159 <= lf.crit(0.17, 20) <= .166
     assert .159 <= lf.crit3(0.17, 20) <= .166
 
     assert .159 <= lf.crit(0.19, 20) <= .166
@@ -70,10 +72,11 @@ def test_tabledist():
     delta = np.abs(vals - crit_lf)
     assert_allclose(delta, np.zeros_like(delta))
 
-    # 6.9388939039072284e-18)
-    print(np.max(np.abs(np.array(
-        [lf.crit3(c, size[i]) for i in range(len(size)) for c in
-         lf.alpha]).reshape(-1, lf.n_alpha) - crit_lf)))
+    # Rbf interpolates, so crit3 is exact at the table points up to the
+    # accuracy of the dense linear solve in Rbf (about 3e-12 here)
+    vals = [lf.crit3(c, size[i]) for i in range(len(size)) for c in lf.alpha]
+    vals = np.array(vals).reshape(-1, lf.n_alpha)
+    assert_allclose(vals, crit_lf, rtol=1e-8)
     # 4.0615705243496336e-12)
     vals = [lf.crit3(c, size[i]) for i in range(len(size))
             for c in lf.alpha[:-1] * 1.1]
@@ -100,6 +103,184 @@ def test_tabledist():
             for c in crit_lf[i, :-1]]
     vals = np.array(vals).reshape(-1, lf.n_alpha - 1)
     assert (vals > lf.alpha[:-1]).all()
+
+
+# Dallal and Wilkinson (1986), Table 1, rows n = 4, ..., 10, in upper tail
+# probabilities (sf). The columns are alpha = 0.001, 0.01, 0.05, 0.1, 0.15,
+# 0.2, so the critical values decrease along each row.
+DW_ALPHA = np.array([0.001, 0.01, 0.05, 0.1, 0.15, 0.2])
+DW_SIZE = np.arange(4.0, 11.0)
+DW_CRIT = np.array([[303, 321, 346, 376, 413, 433],
+                    [289, 303, 319, 343, 397, 439],
+                    [269, 281, 297, 323, 371, 424],
+                    [252, 264, 280, 304, 351, 402],
+                    [239, 250, 265, 288, 333, 384],
+                    [227, 238, 252, 274, 317, 365],
+                    [217, 228, 241, 262, 304, 352]])[:, ::-1] / 1000.
+
+
+def _dw_table(tail="sf", **kwargs):
+    if tail == "sf":
+        return TableDist(DW_ALPHA, DW_SIZE, DW_CRIT, **kwargs)
+    # the same table in lower tail probabilities (cdf), where the critical
+    # values increase along each row
+    return TableDist(1 - DW_ALPHA[::-1], DW_SIZE, DW_CRIT[:, ::-1], **kwargs)
+
+
+def _asymptotic(n):
+    # Shrinks with 1 / sqrt(n) as the Lilliefors statistic does, and differs
+    # from the last row of the table (n = 10) at n = 10
+    return DW_CRIT[-1] * np.sqrt(9.0 / n)
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"alpha": DW_ALPHA[None, :]}, "alpha is not 1d"),
+        ({"alpha": DW_ALPHA[::-1]}, "alpha is not sorted"),
+        ({"size": DW_SIZE[None, :]}, "size is not 1d"),
+        ({"size": np.r_[DW_SIZE[:-1], 9.0]}, "size is not sorted"),
+        ({"crit_table": DW_CRIT[:, 1:]}, "crit_table must have shape"),
+        (
+            {"asymptotic": lambda n: _asymptotic(n)[1:]},
+            "asymptotic does not return len",
+        ),
+        ({"min_nobs": 11}, r"min_nobs > max\(size\)"),
+        ({"max_nobs": 11}, r"max_nobs > max\(size\)"),
+    ],
+    ids=[
+        "alpha-2d",
+        "alpha-decreasing",
+        "size-2d",
+        "size-repeated",
+        "crit-table-shape",
+        "asymptotic-length",
+        "min-nobs",
+        "max-nobs",
+    ],
+)
+def test_tabledist_invalid_input(kwargs, match):
+    args = {"alpha": DW_ALPHA, "size": DW_SIZE, "crit_table": DW_CRIT}
+    args.update(kwargs)
+    with pytest.raises(ValueError, match=match):
+        TableDist(**args)
+
+
+def test_tabledist_asymptotic_raises():
+    def asymptotic(n):
+        raise OverflowError(f"cannot evaluate at n = {n}")
+
+    # the error type is kept and the message shows the original message for
+    # the check at max(size) + 1
+    with pytest.raises(OverflowError, match="cannot evaluate at n = 11"):
+        TableDist(DW_ALPHA, DW_SIZE, DW_CRIT, asymptotic=asymptotic)
+
+
+@pytest.mark.parametrize("tail", ["sf", "cdf"])
+def test_tabledist_table_points(tail):
+    lf = _dw_table(tail)
+    alpha = DW_ALPHA if tail == "sf" else 1 - DW_ALPHA[::-1]
+    crit = DW_CRIT if tail == "sf" else DW_CRIT[:, ::-1]
+    for i, n in enumerate(DW_SIZE):
+        assert_allclose([lf.prob(c, n) for c in crit[i]], alpha, rtol=1e-13)
+        assert_allclose(lf.crit(alpha, n), crit[i], rtol=1e-13)
+
+
+@pytest.mark.parametrize("tail", ["sf", "cdf"])
+def test_tabledist_prob_array(tail):
+    lf = _dw_table(tail)
+    # Row n = 5: critical values 0.439, 0.397, 0.343, 0.319, 0.303, 0.289 for
+    # sf = 0.001, 0.01, 0.05, 0.1, 0.15, 0.2. 0.331 is halfway between 0.343
+    # and 0.319, 0.37 halfway between 0.397 and 0.343. Values outside of the
+    # row get the probability of the closest end of the row.
+    x = np.array([[0.1, 0.289, 0.331], [0.37, 0.439, 0.5]])
+    sf = np.array([[0.2, 0.2, 0.075], [0.03, 0.001, 0.001]])
+    expected = sf if tail == "sf" else 1 - sf
+    res = lf.prob(x, 5)
+    assert res.shape == x.shape
+    assert_allclose(res, expected, rtol=1e-12)
+    # the scalar path agrees element by element
+    assert_allclose(res, [[lf.prob(v, 5) for v in row] for row in x], rtol=1e-14)
+
+
+def test_tabledist_cdf_equals_one_minus_sf():
+    sf = _dw_table("sf")
+    cdf = _dw_table("cdf")
+    # between rows n = 6 and n = 7
+    x = np.linspace(0.27, 0.40, 14)
+    assert_allclose(cdf.prob(x, 6.5), 1 - sf.prob(x, 6.5), rtol=1e-12)
+    prob = np.linspace(0.001, 0.2, 21)
+    assert_allclose(cdf.crit(1 - prob, 6.5), sf.crit(prob, 6.5), rtol=1e-12)
+
+
+def test_tabledist_linear_interpolation():
+    lf = _dw_table()
+    # halfway between alpha = 0.05 and 0.1 in row n = 5 (0.343 and 0.319)
+    assert_allclose(lf.crit(0.075, 5), 0.331, rtol=1e-12)
+    assert_allclose(lf.crit([0.001, 0.075, 0.2], 5), [0.439, 0.331, 0.289],
+                    rtol=1e-12)
+    # a quarter of the way from n = 5 to n = 6 at alpha = 0.05 (0.343, 0.323)
+    assert_allclose(lf.crit(0.05, 5.25), 0.338, rtol=1e-12)
+    assert_allclose(lf.prob(0.338, 5.25), 0.05, rtol=1e-12)
+
+
+def test_tabledist_asymptotic():
+    lf = _dw_table(asymptotic=_asymptotic)
+    # max(size) uses the table, larger sizes the asymptotic critical values
+    assert_allclose(lf.crit(DW_ALPHA, 10), DW_CRIT[-1], rtol=1e-13)
+    assert_allclose([lf.prob(c, 10) for c in DW_CRIT[-1]], DW_ALPHA,
+                    rtol=1e-13)
+    for n in [10.5, 40, 1000]:
+        cv = _asymptotic(n)
+        assert_allclose(lf.crit(DW_ALPHA, n), cv, rtol=1e-13)
+        assert_allclose([lf.prob(c, n) for c in cv], DW_ALPHA, rtol=1e-13)
+    # sizes within the table do not use the asymptotic critical values
+    assert_allclose(lf.crit(DW_ALPHA, 7), DW_CRIT[3], rtol=1e-13)
+
+
+def test_tabledist_above_table_without_asymptotic():
+    lf = _dw_table()
+    with pytest.raises(ValueError, match=r"n is above max\(size\)"):
+        lf.crit(0.05, 11)
+    with pytest.raises(ValueError, match=r"n is above max\(size\)"):
+        lf.prob(0.3, 10.5)
+
+
+def test_lilliefors_table_dallal_wilkinson():
+    # The Lilliefors table comes from a simulation with 10,000,000
+    # replications. Dallal and Wilkinson (1986, Table 1) publish the same
+    # quantiles rounded to 3 decimals, for alpha = 0.1, 0.05 and 0.01 below.
+    # n = 900 is not a size of the simulated table (800 and 1600 are), so it
+    # checks the interpolation in n. atol: the published values are rounded
+    # to 3 decimals and come from an approximation themselves.
+    published = {
+        10: [0.241, 0.262, 0.304],
+        20: [0.176, 0.192, 0.223],
+        40: [0.128, 0.139, 0.162],
+        100: [0.082, 0.089, 0.104],
+        400: [0.041, 0.045, 0.052],
+        900: [0.028, 0.030, 0.035],
+    }
+    lf = get_lilliefors_table("norm")
+    for n, crit in published.items():
+        assert_allclose(lf.crit([0.1, 0.05, 0.01], n), crit, atol=1e-3)
+
+
+@pytest.mark.parametrize("dist", ["norm", "exp"])
+def test_lilliefors_table_monotone(dist):
+    # Both tables decrease in alpha (upper tail probabilities) and, from n = 5
+    # on, in n. Linear interpolation keeps this between the table points, and
+    # prob inverts crit.
+    lf = get_lilliefors_table(dist)
+    alpha = np.linspace(lf.alpha[0], lf.alpha[-1], 101)
+    for n in [5, 7.5, 33, 1000, 2000]:
+        crit = lf.crit(alpha, n)
+        assert np.all(np.diff(crit) < 0)
+        assert_allclose(lf.prob(crit, n), alpha, rtol=1e-10)
+    nobs = np.linspace(5, lf.max_size, 101)
+    for prob in lf.alpha:
+        crit = np.array([lf.crit(prob, n) for n in nobs])
+        assert np.all(np.diff(crit) < 0)
 
 
 def test_no_interp2d():

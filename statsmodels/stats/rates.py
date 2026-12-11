@@ -312,6 +312,11 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     sqrt-v is a corrected square root method attributed to vandenbrouke, which
     might also be deleted.
 
+    .. versionchanged:: 0.16.0
+       Array-like inputs are converted to ndarrays for `count`, `exposure`, and
+       `alpha`. Scalar inputs retain scalar results; pandas inputs no longer
+       preserve Series indexes or alignment.
+
     Todo:
 
     - missing dispersion,
@@ -338,6 +343,12 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        https://doi.org/10.1080/03610920802255856.
 
     """
+    count = array_like(count, "count", dtype=None, mindim=0)
+    exposure = array_like(exposure, "exposure", dtype=None, mindim=0)
+    alpha = array_like(alpha, "alpha", dtype=None, mindim=0)
+    count = count.item() if count.ndim == 0 else count
+    exposure = exposure.item() if exposure.ndim == 0 else exposure
+    alpha = alpha.item() if alpha.ndim == 0 else alpha
     if np.any(np.asarray(count) < 0):
         raise ValueError("count must be non-negative")
     if np.any(np.asarray(exposure) <= 0):
@@ -2438,54 +2449,6 @@ def power_equivalence_poisson_2indep(
         return res
     else:
         return pow_[0]
-
-
-def _power_equivalence_het_v0(
-    es_low,
-    es_upp,
-    nobs,
-    alpha=0.05,
-    std_null_low=None,
-    std_null_upp=None,
-    std_alternative=None,
-):
-    """
-    Power for equivalence test
-
-    Parameters
-    ----------
-    es_low : float
-        Effect size relative to the lower equivalence margin.
-    es_upp : float
-        Effect size relative to the upper equivalence margin.
-    nobs : float or int
-        Number of observations.
-    alpha : float in interval (0, 1), optional
-        Significance level of the test.
-    std_null_low : float, optional
-        Standard deviation under the null hypothesis at the lower margin.
-    std_null_upp : float, optional
-        Standard deviation under the null hypothesis at the upper margin.
-    std_alternative : float, optional
-        Standard deviation under the alternative hypothesis.
-
-    Returns
-    -------
-    float
-        Power of the equivalence test.
-    """
-
-    s0_low = std_null_low
-    s0_upp = std_null_upp
-    s1 = std_alternative
-
-    crit = norm.isf(alpha)
-    pow_ = (
-        norm.cdf((np.sqrt(nobs) * es_low - crit * s0_low) / s1)
-        + norm.cdf((np.sqrt(nobs) * es_upp - crit * s0_upp) / s1)
-        - 1
-    )
-    return pow_
 
 
 def _power_equivalence_het(

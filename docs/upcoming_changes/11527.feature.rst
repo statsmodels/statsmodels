@@ -1,0 +1,5 @@
+- ``month_plot`` and ``quarter_plot`` have a keyword-only argument
+  ``all_seasons``. With ``all_seasons=True``, every month or quarter has a slot
+  and a label, empty for a season without observations, so that plots of series
+  with different missing seasons line up. ``seasonal_plot`` accepts groups
+  without observations, which raised ``IndexError``. :pr:`11527`

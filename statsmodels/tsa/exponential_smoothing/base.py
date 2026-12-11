@@ -16,10 +16,14 @@ from statsmodels.tools.numdiff import (
     approx_hess_cs,
 )
 from statsmodels.tools.sm_exceptions import PrecisionWarning
-from statsmodels.tools.tools import pinv_extended
+from statsmodels.tools.tools import _pinv_extended_scaled
 from statsmodels.tools.validation import string_like
 import statsmodels.tsa.base.tsa_model as tsbase
-from statsmodels.tsa.statespace.tools import _safe_cond
+from statsmodels.tsa.statespace.tools import (
+    _COV_NOT_PSD_MESSAGE,
+    _cov_params_not_psd,
+    _safe_cond,
+)
 from statsmodels.tsa.stattools._stattools import (
     breakvar_heteroskedasticity_test,
 )
@@ -467,13 +471,13 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
         if len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
             if len(self.fixed_params) < self.k_params:
-                (tmp, singular_values) = pinv_extended(evaluated_hessian[mask])
+                (tmp, singular_values) = _pinv_extended_scaled(evaluated_hessian[mask])
             else:
                 tmp, singular_values = np.nan, [np.nan]
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
             neg_cov[mask] = tmp
         else:
-            (neg_cov, singular_values) = pinv_extended(evaluated_hessian)
+            (neg_cov, singular_values) = _pinv_extended_scaled(evaluated_hessian)
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
         self._rank = np.linalg.matrix_rank(np.diag(singular_values))
@@ -925,6 +929,8 @@ class StateSpaceMLEResults(tsbase.TimeSeriesModelResults):
                 f" with condition number {_safe_cond(cov_params):6.3g}. Standard errors may be"
                 " unstable."
             )
+        if _cov_params_not_psd(self):
+            etext.append(_COV_NOT_PSD_MESSAGE)
 
         if etext:
             etext = [

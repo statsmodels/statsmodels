@@ -16,6 +16,7 @@ import pytest
 
 from statsmodels.iolib.summary import Summary, forg
 from statsmodels.multivariate.pca import PCA
+from statsmodels.tools.sm_exceptions import HessianInversionWarning
 from statsmodels.tsa.statespace import dynamic_factor
 
 from .results import results_dynamic_factor, results_varmax
@@ -213,7 +214,12 @@ class TestDynamicFactor2(CheckDynamicFactor):
         true["dynamic_predict"] = output_results.iloc[1:][
             ["dyn_predict_dfm2_1", "dyn_predict_dfm2_2", "dyn_predict_dfm2_3"]
         ]
-        return super().setup_model(true, k_factors=2, factor_order=1)
+        # Stata's MLE on this model does not converge (see test_mle): the
+        # covariance matrix at its parameters is not positive semidefinite
+        with pytest.warns(
+            HessianInversionWarning, match="Covariance matrix is not positive"
+        ):
+            return super().setup_model(true, k_factors=2, factor_order=1)
 
     def test_mle(self):
         # Stata's MLE on this model does not converge, so no reason to check
@@ -334,7 +340,10 @@ class TestDynamicFactor_exog1(CheckDynamicFactor):
     def test_bse_approx(self):
         model, results = self.construct_model()
         bse = results._cov_params_approx().diagonal() ** 0.5
-        assert_allclose(bse**2, self.true["var_oim"], atol=1e-5)
+        # The variances of Stata are accurate to about 2e-4: they differ by
+        # that much from variances computed from a Hessian obtained by
+        # Richardson extrapolation of differences of complex-step scores
+        assert_allclose(bse**2, self.true["var_oim"], rtol=3e-4)
 
 
 class TestDynamicFactor_exog2(CheckDynamicFactor):
@@ -1071,6 +1080,39 @@ def test_start_params_nans():
     assert_allclose(mod2.start_params, mod1.start_params)
 
 
+def test_start_params_loadings_exog_ols():
+    # The starting loadings are the OLS coefficients of each series on the
+    # principal components, and the starting exog coefficients those of the
+    # series less the principal component fit on exog, one OLS per series
+    from statsmodels.regression.linear_model import OLS
+
+    rng = np.random.default_rng(20261214)
+    nobs = 80
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    factor = np.cumsum(rng.standard_normal(nobs)) / 5
+    endog = (
+        np.outer(factor, [1.0, 0.5, -0.8])
+        + exog @ np.array([[0.2, -0.1, 0.3], [0.5, 0.0, -0.4]])
+        + rng.standard_normal((nobs, 3))
+    )
+    mod = dynamic_factor.DynamicFactor(endog, k_factors=2, factor_order=1, exog=exog)
+    start_params = mod.start_params
+
+    res_pca = PCA(endog, ncomp=2)
+    loadings = np.array(
+        [OLS(endog[:, j], res_pca.factors).fit().params for j in range(3)]
+    )
+    assert_allclose(start_params[mod._params_loadings], loadings.ravel(),
+                    rtol=1e-10)
+    resid = endog - res_pca.factors @ res_pca.loadings.T
+    beta = np.array([OLS(resid[:, j], exog).fit().params for j in range(3)])
+    assert_allclose(start_params[mod._params_exog], beta.ravel(), rtol=1e-10)
+    # the error variances are those of the residuals of the exog regressions
+    resid_exog = resid - exog @ beta.T
+    assert_allclose(start_params[mod._params_error_cov], resid_exog.var(axis=0),
+                    rtol=1e-10)
+
+
 def test_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
     dta = pd.DataFrame(
@@ -1392,3 +1434,46 @@ def test_error_cov_start_invalid():
     args = [endog, 1, 1, None, 1, True, "unstructured", True, "cholesky"]
     with pytest.raises(TypeError, match="positional argument"):
         dynamic_factor.DynamicFactor(*args)
+
+
+@pytest.mark.parametrize("error_cov_type", ["scalar", "unstructured"])
+@pytest.mark.parametrize(
+    "k_factors, error_order", [(0, 1), (1, 1), (1, 2)]
+)
+def test_start_params_error_ar_cov_type(k_factors, error_order, error_cov_type):
+    # With autoregressive errors (error_var=False), the start of the error
+    # covariance was the innovation variance of each series' autoregression
+    # for every error_cov_type, so with "scalar" and "unstructured" it raised
+    # "could not broadcast input array". As in the other cases, it is their
+    # mean ("scalar") or the Cholesky factor of their diagonal matrix
+    # ("unstructured"); the other starting parameters are those with
+    # "diagonal".
+    endog = error_var_data()
+    kwargs = dict(
+        k_factors=k_factors,
+        factor_order=k_factors,
+        error_order=error_order,
+        error_var=False,
+    )
+    mod = dynamic_factor.DynamicFactor(endog, error_cov_type=error_cov_type, **kwargs)
+    diagonal = dynamic_factor.DynamicFactor(
+        endog, error_cov_type="diagonal", **kwargs
+    )
+    start_params = mod.start_params
+    desired = diagonal.start_params
+    variances = desired[diagonal._params_error_cov]
+    if error_cov_type == "scalar":
+        error_cov = [variances.mean()]
+    else:
+        error_cov = np.diag(variances**0.5)[np.tril_indices(3)]
+    assert_allclose(start_params[mod._params_error_cov], error_cov, rtol=1e-12)
+    other = np.ones(mod.k_params, dtype=bool)
+    other[mod._params_error_cov] = False
+    other_desired = np.ones(diagonal.k_params, dtype=bool)
+    other_desired[diagonal._params_error_cov] = False
+    assert_allclose(start_params[other], desired[other_desired], rtol=1e-12)
+    if error_cov_type == "unstructured":
+        # The same error covariance matrix as the diagonal start
+        assert_allclose(
+            mod.loglike(start_params), diagonal.loglike(desired), rtol=1e-12
+        )
