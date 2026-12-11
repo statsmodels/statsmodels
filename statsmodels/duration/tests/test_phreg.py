@@ -841,6 +841,37 @@ def test_predict_survival_r(ties, surv_r):
     assert_allclose(pred.predicted_values, surv_r, rtol=1e-9)
 
 
+@pytest.mark.parametrize("case", ["plain", "full"])
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_get_distribution_masses(case, ties):
+    # The mass of a subject at a failure time is the drop of its survival
+    # function exp(-exp(linpred) * H0) at that time, with H0 the baseline
+    # cumulative hazard, which includes the jump at the failure time. The mass
+    # that remains after the last failure time is put on that time.
+    time, status, exog, entry, strata, offset = _baseline_hazard_data()
+    kwds = {"ties": ties}
+    if case == "full":
+        kwds.update(entry=entry, strata=strata, offset=offset)
+    rslt = PHReg(time, exog, status, **kwds).fit()
+    dist = rslt.get_distribution()
+    base = rslt.baseline_cumulative_hazard
+    surv = rslt.model.surv
+    for k, (uft, cumhaz, _) in enumerate(base):
+        for i in surv.stratum_rows[k]:
+            linpred = exog[i] @ rslt.params
+            if case == "full":
+                linpred += offset[i]
+            # the survival function just before each failure time
+            sf = [1.0] + [np.exp(-np.exp(linpred) * h) for h in cumhaz[:-1]]
+            mass = [sf[j] - sf[j + 1] for j in range(len(sf) - 1)] + [sf[-1]]
+            nk = len(uft)
+            assert_allclose(dist.xk[i, :nk], uft)
+            assert_allclose(dist.pk[i, :nk], mass, rtol=1e-12, atol=1e-14)
+            assert_allclose(dist.pk[i, nk:], 0, atol=1e-14)
+            assert_allclose(dist.pk[i].sum(), 1, rtol=1e-12)
+            assert_allclose(dist.mean()[i], np.dot(uft, mass), rtol=1e-12)
+
+
 def _weights_model(case, weights="w"):
     d = weights_results.data
     exog = np.column_stack([d["x"], d["z"]])
@@ -1335,3 +1366,27 @@ def test_exact_not_implemented():
     base_b = mod_b.baseline_cumulative_hazard(res.params)[0]
     for a, b in zip(base, base_b, strict=True):
         assert_allclose(a, b, rtol=1e-14)
+
+
+def test_exact_fit_regularized_not_implemented():
+    # fit_regularized maximizes the Breslow likelihood, not the exact one
+    d = exact_results.data
+    exog = np.column_stack([d["x"], d["z"]])
+    mod = PHReg(d["time"], exog, d["status"], ties="exact")
+    with pytest.raises(NotImplementedError, match="fit_regularized"):
+        mod.fit_regularized(alpha=0.0)
+
+
+@pytest.mark.parametrize("name", list(exact_results.results))
+def test_exact_martingale_residuals_sum(name):
+    # With ties="exact" the cumulative hazard is the Breslow estimate, so the
+    # martingale residuals of a stratum add up to 0, also away from the fit.
+    case = exact_results.results[name]
+    mod = _exact_model(case)
+    strata = exact_results.data["g"] if case["strata"] else np.zeros(40)
+    res = mod.fit(disp=0)
+    for params in (res.params, np.zeros(2), res.params + [0.7, -0.4]):
+        resid = mod._martingale_residuals(params)
+        for g in np.unique(strata):
+            assert_allclose(np.nansum(resid[strata == g]), 0, atol=1e-10)
+    assert_allclose(res.martingale_residuals, mod._martingale_residuals(res.params))
