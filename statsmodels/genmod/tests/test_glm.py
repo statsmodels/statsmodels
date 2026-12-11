@@ -38,6 +38,7 @@ from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     DomainWarning,
     PerfectSeparationWarning,
+    SpecificationWarning,
     ValueWarning,
 )
 from statsmodels.tools.tools import add_constant
@@ -4569,6 +4570,90 @@ def test_get_influence_gamma_log_r():
     resid_std = (endog - mu) / mu / np.sqrt(res.scale * (1 - hat))
     assert_allclose(infl.resid_studentized, resid_std, rtol=1e-10)
     cooks = resid_std**2 / 3 * hat / (1 - hat)
+    assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-10)
+
+
+def test_get_influence_observed_binomial_log_zero_weights():
+    # With the log link of the Binomial family, the weight of the observed
+    # information of an observation with endog 1 is zero, since its
+    # log-likelihood is the linear predictor. Rounding made some of them
+    # negative, and the hat matrix was nan or raised LinAlgError. The
+    # weights of the observations with endog 0 are mu / (1 - mu)**2.
+    from statsmodels.datasets import anes96
+
+    data = anes96.load_pandas().data
+    endog = data["vote"].to_numpy(dtype=float)
+    exog = add_constant(data[["age", "educ", "income"]].to_numpy(dtype=float))
+    family = sm.families.Binomial(sm.families.links.Log())
+    with pytest.warns(DomainWarning, match="Log link function does not"):
+        res = GLM(endog, exog, family=family).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        hat_matrix_diag = res.get_hat_matrix_diag()
+        infl = res.get_influence()
+
+    mu = res.fittedvalues
+    weights = (1 - endog) * mu / (1 - mu) ** 2
+    xtwx_inv = np.linalg.inv((exog.T * weights) @ exog)
+    hat = weights * np.einsum("ij,jk,ik->i", exog, xtwx_inv, exog)
+    # atol: the weights of the observations with endog 1 are zero up to
+    # rounding, about 1e-16 of those of the expected information; the hat
+    # values of the other observations are larger than 1e-3
+    assert_allclose(hat_matrix_diag, hat, rtol=1e-10, atol=1e-12)
+    assert_allclose(infl.hat_matrix_diag, hat, rtol=1e-10, atol=1e-12)
+    resid_std = (endog - mu) / np.sqrt(mu * (1 - mu) * (1 - hat))
+    assert_allclose(infl.resid_studentized, resid_std, rtol=1e-10)
+    cooks = resid_std**2 / 4 * hat / (1 - hat)
+    assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.parametrize("family", ["gaussian", "inverse_gaussian"])
+def test_get_influence_observed_negative_weights(family):
+    # With the log link, the weights of the observed information of the
+    # Gaussian family, mu * (2 * mu - endog), are negative for observations
+    # far above the mean, and those of the inverse Gaussian family,
+    # (2 * endog - mu) / mu**2, for observations far below it. Their square
+    # root was nan, and the hat matrix was nan or raised LinAlgError. The
+    # expected information is used then, with weights mu**2 and 1 / mu.
+    from statsmodels.datasets import ccard
+
+    data = ccard.load_pandas().data
+    endog = data["AVGEXP"].to_numpy(dtype=float)
+    regressors = ["AGE", "INCOME", "INCOMESQ", "OWNRENT"]
+    exog = add_constant(data[regressors].to_numpy(dtype=float))
+    link = sm.families.links.Log()
+    if family == "gaussian":
+        res = GLM(endog, exog, family=sm.families.Gaussian(link)).fit()
+        mu = res.fittedvalues
+        weights_oim = mu * (2 * mu - endog)
+        weights = mu**2
+        resid_pearson = endog - mu
+    else:
+        res = GLM(endog, exog, family=sm.families.InverseGaussian(link)).fit()
+        mu = res.fittedvalues
+        weights_oim = (2 * endog - mu) / mu**2
+        weights = 1 / mu
+        resid_pearson = (endog - mu) / mu**1.5
+    assert np.any(weights_oim < 0)
+
+    msg = "Some weights of the observed information are negative"
+    with pytest.warns(SpecificationWarning, match=msg) as record:
+        hat_matrix_diag = res.get_hat_matrix_diag()
+    # one warning, which points at the caller
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    with pytest.warns(SpecificationWarning, match=msg) as record:
+        infl = res.get_influence()
+    assert len(record) == 1
+    assert record[0].filename == __file__
+
+    xtwx_inv = np.linalg.inv((exog.T * weights) @ exog)
+    hat = weights * np.einsum("ij,jk,ik->i", exog, xtwx_inv, exog)
+    assert_allclose(hat_matrix_diag, hat, rtol=1e-10)
+    assert_allclose(infl.hat_matrix_diag, hat, rtol=1e-10)
+    resid_std = resid_pearson / np.sqrt(res.scale * (1 - hat))
+    assert_allclose(infl.resid_studentized, resid_std, rtol=1e-10)
+    cooks = resid_std**2 / 5 * hat / (1 - hat)
     assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-10)
 
 

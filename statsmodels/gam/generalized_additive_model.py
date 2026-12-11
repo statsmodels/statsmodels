@@ -9,6 +9,7 @@ created on 08/07/2015
 
 from collections.abc import Iterable
 import copy  # check if needed when dropping python 2.7
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -37,6 +38,7 @@ from statsmodels.tools.linalg import matrix_sqrt
 # import statsmodels.regression._tools as reg_tools  # TODO: use this for pirls
 from statsmodels.tools.sm_exceptions import (
     PerfectSeparationError,
+    SpecificationWarning,
     ValueWarning,
 )
 
@@ -531,7 +533,7 @@ class GLMGamResults(GLMResults):
 
         return self.wald_test(constraints, df_constraints=df_constraints)
 
-    def get_hat_matrix_diag(self, observed=True, _axis=1):
+    def get_hat_matrix_diag(self, observed=True, _axis=1, _warn=True):
         """
         Compute the diagonal of the hat matrix
 
@@ -544,11 +546,26 @@ class GLMGamResults(GLMResults):
             This is only relevant for models that implement both observed
             and expected Hessian, which is currently only GLM. Other
             models only use the observed Hessian.
+
+            .. versionchanged:: 0.16.0
+
+               Weights of the observed hessian that are zero up to rounding
+               are set to zero. If some weights are negative, which some
+               non-canonical links, for example the log link of the
+               Gaussian family, give for observations far from the mean, the
+               expected hessian is used with a ``SpecificationWarning``, as
+               in ``GLMResults.get_hat_matrix_diag``. This also applies to
+               ``edf``, which is computed when the model is fit, and to
+               ``hat_matrix_diag``, for which ``GLMGam.fit`` issues the
+               warning once. Before, these were nan.
         _axis : int, optional
             This is mainly for internal use. By default it returns the usual
             diagonal of the hat matrix. If _axis is zero, then the result
             corresponds to the effective degrees of freedom, ``edf`` for each
             column of exog.
+        _warn : bool, optional
+            This is for internal use. If false, then no warning is issued
+            when the expected hessian replaces the observed hessian.
 
         Returns
         -------
@@ -556,9 +573,7 @@ class GLMGamResults(GLMResults):
             The diagonal of the hat matrix computed from the observed
             or expected hessian.
         """
-        weights = self.model.hessian_factor(
-            self.params, scale=self.scale, observed=observed
-        )
+        weights, _ = self._hat_weights(observed, scale=self.scale, warn=_warn)
         wexog = np.sqrt(weights)[:, None] * self.model.exog
 
         # we can use inverse hessian directly instead of computing it from
@@ -572,9 +587,10 @@ class GLMGamResults(GLMResults):
         hd = (wexog * hess_inv.dot(wexog.T).T).sum(axis=_axis)
         return hd
 
+    # GLMGam.fit warns if the expected information replaces the observed one
     @cache_readonly
     def edf(self):
-        return self.get_hat_matrix_diag(_axis=0)
+        return self.get_hat_matrix_diag(_axis=0, _warn=False)
 
     @cache_readonly
     def hat_matrix_trace(self):
@@ -582,7 +598,7 @@ class GLMGamResults(GLMResults):
 
     @cache_readonly
     def hat_matrix_diag(self):
-        return self.get_hat_matrix_diag(observed=True)
+        return self.get_hat_matrix_diag(observed=True, _warn=False)
 
     @cache_readonly
     def gcv(self):
@@ -852,6 +868,15 @@ class GLMGam(PenalizedMixin, GLM):
         Returns
         -------
         res : instance of wrapped GLMGamResults
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           If some weights of the observed hessian are negative, then the
+           hat matrix and ``edf`` of the results use the expected hessian
+           and a ``SpecificationWarning`` is issued. Before, ``edf``,
+           ``df_model`` and ``scale`` were nan.
         """
         # TODO: temporary hack to remove attribute
         # formula also might be attached which in inherited from_formula
@@ -903,6 +928,18 @@ class GLMGam(PenalizedMixin, GLM):
                 disp=disp,
                 max_start_irls=0,
                 **kwargs,
+            )
+        # edf, and with it df_model, df_resid and the scale estimate, does not
+        # warn when it uses the expected information, so warn once here
+        if res._hat_weights(True, warn=False)[1]:
+            warnings.warn(
+                "Some weights of the observed information are negative, which "
+                "the link function gives for observations far from the mean. "
+                "The expected information is used instead for the hat matrix "
+                "and the effective degrees of freedom, edf, and so for "
+                "df_model, df_resid and the scale estimate.",
+                SpecificationWarning,
+                stacklevel=2,
             )
         return res
 

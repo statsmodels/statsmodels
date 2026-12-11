@@ -884,6 +884,164 @@ def test_glmgam_results_hat_matrix_cv_gcv_test_significance():
         assert_allclose(wt.df_denom, res.edf[idx:idx + k_constraints].sum())
 
 
+@pytest.mark.parametrize(
+    "family, alpha",
+    [
+        ("gaussian_log", 1.0),
+        ("gaussian_log", 1e6),
+        ("gaussian", 10.0),
+        ("gamma_log", 10.0),
+    ],
+)
+def test_glmgam_hat_matrix_penalized(family, alpha):
+    # The hat matrix of GLMGam is w x' (X' W X + 2 S)^-1 x, with the weights W
+    # of the fit (penalized_wls uses twice the penalty matrix S) and the
+    # weights w of the observed information. Its edf are the diagonal of
+    # (X' W X + 2 S)^-1 X' w X.
+    # - Gaussian, log link: the weights of the observed information,
+    #   mu * (2 * mu - endog), are negative for some observations of the
+    #   ccard data (8 have endog > 2 * mu, the largest endog / mu is 5 with
+    #   alpha=1e6 and 80 with alpha=1), so that the expected information,
+    #   w = mu**2, is used with a warning. Before, edf, df_model, scale and
+    #   the hat matrix were nan. With alpha=1e6 the penalty lowers edf.sum()
+    #   from 6 to about 5.5, with alpha=1 it has almost no effect.
+    #   W = mu**2 is model.weights of the last PIRLS
+    #   iteration, which uses the mu of the iteration before. Where PIRLS
+    #   stops depends on the BLAS: this W differs from mu**2 at the final
+    #   params by 4e-12 to 2e-8 on one machine, and edf computed with the
+    #   latter differed by 2.5e-8 on Linux.
+    # - Gaussian, identity link: w = W = 1.
+    # - Gamma, log link: w = endog / mu, all positive, and W = 1.
+    from statsmodels.datasets import ccard
+    from statsmodels.genmod.families import Gamma, links
+    from statsmodels.tools.sm_exceptions import SpecificationWarning
+
+    data = ccard.load_pandas().data
+    endog = data["AVGEXP"].to_numpy(dtype=float)
+    smoother = BSplines(data[["AGE"]].to_numpy(dtype=float), df=[4], degree=[3])
+    exog = np.column_stack(
+        [np.ones(len(endog)), data[["INCOME", "OWNRENT"]].to_numpy(dtype=float)]
+    )
+    fam = {
+        "gaussian_log": Gaussian(links.Log()),
+        "gaussian": Gaussian(),
+        "gamma_log": Gamma(links.Log()),
+    }[family]
+    model = GLMGam(endog, exog, smoother=smoother, alpha=[alpha], family=fam)
+    with warnings.catch_warnings(record=True) as record_fit:
+        warnings.simplefilter("always")
+        res = model.fit(tol=1e-12)
+        weights_pirls = model.weights.copy()
+        edf = res.edf
+        hat_matrix_diag = res.hat_matrix_diag
+    with warnings.catch_warnings(record=True) as record_influence:
+        warnings.simplefilter("always")
+        hat_influence = res.get_influence().hat_matrix_diag
+    with warnings.catch_warnings():
+        # a later fit of the same model changes its df_resid and so the
+        # scale that it estimates, which the hat matrix of res must not use
+        warnings.simplefilter("ignore", SpecificationWarning)
+        model.fit(maxiter=1)
+    with warnings.catch_warnings(record=True) as record_get:
+        warnings.simplefilter("always")
+        hat_refit = res.get_hat_matrix_diag()
+    n_warn = int(family == "gaussian_log")
+    # fit warns once with what it did, edf and hat_matrix_diag do not warn
+    msg_fit = (
+        "Some weights of the observed information are negative, which the "
+        "link function gives for observations far from the mean. The expected "
+        "information is used instead for the hat matrix and the effective "
+        "degrees of freedom, edf, and so for df_model, df_resid and the scale "
+        "estimate."
+    )
+    # the methods with an observed argument warn as in GLM
+    msg_get = (
+        "Some weights of the observed information are negative, which the "
+        "link function gives for observations far from the mean. The expected "
+        "information is used instead. Use observed=False to avoid this warning."
+    )
+    for record, msg in [
+        (record_fit, msg_fit),
+        (record_influence, msg_get),
+        (record_get, msg_get),
+    ]:
+        expected = [(SpecificationWarning, msg, __file__)] * n_warn
+        assert [(w.category, str(w.message), w.filename) for w in record] == expected
+
+    mu = res.fittedvalues
+    x = np.column_stack([exog, smoother.basis])
+    if family == "gaussian_log":
+        weights = mu**2
+        weights_fit = weights_pirls
+    elif family == "gaussian":
+        weights_fit = weights = np.ones(len(endog))
+    else:
+        weights_fit = np.ones(len(endog))
+        weights = endog / mu
+    penalty = block_diag(np.zeros((3, 3)), alpha * smoother.smoothers[0].cov_der2)
+    cov = np.linalg.inv((x.T * weights_fit) @ x + 2 * penalty)
+    hat = weights * np.einsum("ij,jk,ik->i", x, cov, x)
+    edf_expected = np.diag(cov @ (x.T * weights) @ x)
+    # both sides use the same params and weights, so they differ by rounding
+    # only: cond(X' W X + 2 S) is at most 1.5e5, cond * eps is 3e-11
+    assert_allclose(hat_matrix_diag, hat, rtol=1e-8)
+    # get_influence uses the penalized hat matrix of GLMGam, not that of GLM
+    assert_allclose(hat_influence, hat, rtol=1e-8)
+    assert_allclose(hat_refit, hat, rtol=1e-8)
+    assert_allclose(edf, edf_expected, rtol=1e-8)
+    assert_allclose(res.df_model, edf_expected.sum() - 1, rtol=1e-8)
+    resid_pearson = endog - mu if family != "gamma_log" else (endog - mu) / mu
+    scale = np.sum(resid_pearson**2) / (len(endog) - edf_expected.sum())
+    assert_allclose(res.scale, scale, rtol=1e-8)
+
+
+@pytest.mark.parametrize("method", ["pirls", "bfgs"])
+def test_glmgam_observed_hat_warns_once_per_fit(method):
+    # The weights of the observed information of the Gaussian log model,
+    # mu * (2 * mu - endog), are negative if endog > 2 * mu. The fit warns
+    # once, although it computes edf for its results, and for "bfgs" also for
+    # the PIRLS start values, and the attributes based on edf and the hat
+    # matrix do not warn again.
+    from statsmodels.datasets import ccard
+    from statsmodels.genmod.families import links
+    from statsmodels.tools.sm_exceptions import SpecificationWarning
+
+    data = ccard.load_pandas().data
+    endog = data["AVGEXP"].to_numpy(dtype=float)
+    smoother = BSplines(data[["AGE"]].to_numpy(dtype=float), df=[4], degree=[3])
+    exog = np.column_stack(
+        [np.ones(len(endog)), data[["INCOME", "OWNRENT"]].to_numpy(dtype=float)]
+    )
+    model = GLMGam(
+        endog, exog, smoother=smoother, alpha=[1.0], family=Gaussian(links.Log())
+    )
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        res = model.fit(method=method)
+        for attr in ["edf", "hat_matrix_diag", "gcv", "cv"]:
+            getattr(res, attr)
+        res.summary()
+    # where "bfgs" stops depends on the platform, so the sign of the weights
+    # is checked at its params, and its own warnings are not tested here
+    n_warn = int(np.any(endog > 2 * res.fittedvalues))
+    if method == "pirls":
+        # 8 observations of the ccard data have endog > 2 * mu, up to
+        # endog / mu = 80
+        assert n_warn == 1
+    msg = (
+        "Some weights of the observed information are negative, which the "
+        "link function gives for observations far from the mean. The expected "
+        "information is used instead for the hat matrix and the effective "
+        "degrees of freedom, edf, and so for df_model, df_resid and the scale "
+        "estimate."
+    )
+    record = [w for w in record if issubclass(w.category, SpecificationWarning)]
+    expected = [(msg, __file__)] * n_warn
+    assert [(str(w.message), w.filename) for w in record] == expected
+    assert np.all(np.isfinite(res.edf))
+    assert np.isfinite(res.scale)
+
+
 def _fit_gam_with_formula_exog():
     mgr = FormulaManager()
     rng = np.random.default_rng(4212)
