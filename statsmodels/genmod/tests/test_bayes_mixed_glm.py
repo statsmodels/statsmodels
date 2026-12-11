@@ -1442,6 +1442,59 @@ def test_ident_array_like(convert):
     assert_allclose(model.logposterior(params), ref.logposterior(params), rtol=1e-13)
 
 
+@pytest.mark.parametrize(
+    "labels, expected",
+    [
+        ([1, 1, 2, 2, 2], [0, 0, 1, 1, 1]),
+        ([3, 3, 7, 7, 7], [0, 0, 1, 1, 1]),
+        ([7, 7, 3, 3, 3], [1, 1, 0, 0, 0]),
+    ],
+    ids=["one-based", "gap", "unsorted"],
+)
+@pytest.mark.parametrize("cls", [BinomialBayesMixedGLM, PoissonBayesMixedGLM])
+def test_ident_relabelled(cls, labels, expected):
+    # Labels other than 0, 1, ..., k - 1 give the model of the labels
+    # 0, 1, ..., k - 1 in sorted order: one variance parameter per distinct
+    # label, no unused ones
+    y, exog_fe, exog_vc, _ = gen_simple_logit(5, 10, 2)
+    ref = cls(y, exog_fe, exog_vc, expected)
+    model = cls(y, exog_fe, exog_vc, np.array(labels))
+    assert_equal(model.ident, expected)
+    assert model.k_vcp == 2
+    assert model.names == ["FE_1", "FE_2", "VC_1", "VC_2"]
+
+    # The same log posterior, ELBO and gradients at the same parameters:
+    # 2 fixed effects, 2 variance parameters and 5 random effects
+    params = np.linspace(-0.5, 0.5, 9)
+    sd = np.linspace(0.3, 0.7, 9)
+    assert_allclose(model.logposterior(params), ref.logposterior(params), rtol=1e-13)
+    assert_allclose(
+        model.logposterior_grad(params), ref.logposterior_grad(params), rtol=1e-13
+    )
+    assert_allclose(model.vb_elbo(params, sd), ref.vb_elbo(params, sd), rtol=1e-13)
+    grads = model.vb_elbo_grad(params, sd)
+    ref_grads = ref.vb_elbo_grad(params, sd)
+    for grad, ref_grad in zip(grads, ref_grads, strict=True):
+        assert_allclose(grad, ref_grad, rtol=1e-13)
+
+    # Custom names of the variance components, in the sorted order of the
+    # labels
+    model = cls(y, exog_fe, exog_vc, np.array(labels), vcp_names=["a", "b"])
+    ref = cls(y, exog_fe, exog_vc, expected, vcp_names=["a", "b"])
+    rslt = model.fit_vb(rng=np.random.default_rng(1708))
+    ref_rslt = ref.fit_vb(rng=np.random.default_rng(1708))
+    assert_allclose(rslt.params, ref_rslt.params, rtol=1e-10)
+    summ = rslt.summary().tables[0]
+    assert list(summ.index) == ["FE_1", "FE_2", "a", "b"]
+    assert_allclose(summ["Post. Mean"], rslt.params[:4])
+    assert_allclose(summ["Post. SD"], np.sqrt(rslt.cov_params()[:4]))
+    for term in ["b", 1]:
+        re = rslt.random_effects(term)
+        ref_re = ref_rslt.random_effects(term)
+        assert_equal(re.index.to_numpy(), np.flatnonzero(np.array(expected) == 1))
+        assert_allclose(re["Mean"], ref_re["Mean"], rtol=1e-10)
+
+
 @pytest.mark.parametrize("cls", [BinomialBayesMixedGLM, PoissonBayesMixedGLM])
 @pytest.mark.parametrize(
     "form, names",

@@ -105,9 +105,18 @@ _init_doc = r"""
         array will be converted to sparse internally.
     ident : array_like of int
         Array of integer labels showing which random terms (columns
-        of `exog_vc`) have a common variance.  The variance parameters
-        are indexed by the labels, so the labels of k variance components
-        should be 0, 1, ..., k - 1.
+        of `exog_vc`) have a common variance.  The variance components
+        are the distinct labels in sorted order: the model relabels them
+        0, 1, ..., k - 1 (its `ident` attribute), and the variance
+        parameters and `vcp_names` follow this order.
+
+        .. versionchanged:: 0.16.0
+
+           Labels other than 0, 1, ..., k - 1, such as 1-based labels or
+           labels with gaps, are relabelled.  Before, every integer from
+           0 to the largest label had a variance parameter, also those
+           that no random effect used, and `summary` raised for custom
+           `vcp_names`.
     vcp_p : float, optional
         Prior standard deviation for variance component parameters
         (the prior standard deviation of log(s) is vcp_p, where s is
@@ -277,6 +286,10 @@ class _BayesMixedGLM(base.Model):
         if not np.issubdtype(ident.dtype, np.integer):
             msg = "ident must have an integer dtype"
             raise ValueError(msg)
+
+        # The variance components are the distinct labels in sorted order:
+        # relabel them 0, 1, ..., k_vcp - 1
+        ident = np.unique(ident, return_inverse=True)[1]
 
         # Get the fixed effects parameter names
         if fep_names is None:
@@ -1248,7 +1261,9 @@ class BayesMixedGLMResults:
             If None, results for all random effects are returned.
             Otherwise, results for the random effects of one variance
             component are returned.  An int refers to an element of the
-            `ident` vector, or to a position in the `vc_formulas` dict.
+            model's `ident` attribute (the labels of `ident` relabelled
+            0, 1, ..., k - 1 in sorted order), or to a position in the
+            `vc_formulas` dict.
             A str is the name of the variance component, an element of
             `vcp_names` (a key of `vc_formulas`).
 
