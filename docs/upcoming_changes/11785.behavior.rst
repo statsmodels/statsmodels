@@ -1,0 +1,8 @@
+- ``fit_regularized`` of ``OLS``, ``WLS``, ``GLS``, ``GLM``, ``PHReg`` and the
+  conditional models with the elastic net (``L1_wt > 0``) updates a zero
+  coefficient again once the other coefficients converge. Before, it stayed
+  zero, and the fit could stop, with ``converged`` True and no warning, at
+  estimates that do not minimize the penalized objective, for example with an
+  unpenalized constant and regressors whose mean is not zero. The estimates of
+  such fits change, and some of these fits need more than ``maxiter``
+  iterations to converge. :issue:`9428`, :pr:`11785`

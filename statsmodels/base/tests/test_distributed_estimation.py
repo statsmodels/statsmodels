@@ -487,13 +487,14 @@ def test_non_zero_params():
 
     db_mod = DistributedModel(m, join_kwds={"threshold": 0.13})
     fitOLSdb = db_mod.fit(_data_gen(y, X, m), fit_kwds={"alpha": 0.1})
-    ols_mod = OLS(y, X)
-    fitOLS = ols_mod.fit_regularized(alpha=0.1)
 
+    # The thresholded estimates have the zeros of beta. The lasso fit of
+    # OLS(y, X).fit_regularized(alpha=0.1) is not the reference: at its
+    # minimum the coefficient of the zero of beta at index 6 is -0.002.
     nz_params_db = 1 * (fitOLSdb.params != 0)
-    nz_params_ols = 1 * (fitOLS.params != 0)
+    nz_beta = 1 * (beta != 0)
 
-    assert_allclose(nz_params_db, nz_params_ols)
+    assert_allclose(nz_params_db, nz_beta)
 
 
 def test_repeat_partition():

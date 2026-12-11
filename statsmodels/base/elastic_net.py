@@ -144,11 +144,11 @@ def _coord_descent(model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
 
         # Sweep through the parameters
         params_save = params.copy()
+        full_sweep = not params_zero.any()
         for k in range(k_exog):
 
-            # Under the active set method, if a parameter becomes
-            # zero we do not try to change it again.
-            # TODO : give the user the option to switch this off
+            # Under the active set method, a parameter that becomes zero
+            # is skipped until the other parameters converge.
             if params_zero[k]:
                 continue
 
@@ -179,8 +179,13 @@ def _coord_descent(model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
         # Check for convergence
         pchange = np.max(np.abs(params - params_save))
         if pchange < cnvrg_tol:
-            converged = True
-            break
+            if full_sweep:
+                converged = True
+                break
+            # The parameters that are zero were skipped, so the next sweep
+            # goes through all parameters, and a parameter that does not
+            # stay zero is in the active set again.
+            params_zero[:] = False
 
     # Set approximate zero coefficients to be exactly zero
     params[np.abs(params) < zero_tol] = 0
@@ -371,7 +376,17 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     -loglike/n + alpha*(1-L1_wt)*|params|_2^2/2
 
     then repeatedly optimize the L1 penalized version of this function
-    along coordinate axes.
+    along coordinate axes. A coefficient that becomes zero is skipped until
+    the other coefficients converge, and the fit converges only in a sweep
+    through all coefficients.
+
+    .. versionchanged:: 0.16.0
+
+       A coefficient that became zero is updated again once the other
+       coefficients converge. Before, it stayed zero, and the fit could
+       stop, with ``converged`` true and no warning, at estimates that do
+       not minimize the objective function, for example with an unpenalized
+       constant and regressors whose mean is not zero.
 
     When ``method`` is 'l1_slsqp', the L1 penalized problem (L1_wt
     must be 1) is reformulated as a smooth constrained problem in

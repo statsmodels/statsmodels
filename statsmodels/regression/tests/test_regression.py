@@ -1838,6 +1838,83 @@ class TestRegularizedFit:
                 assert_almost_equal(rslt1.params, rslt3.params, decimal=3)
 
 
+@pytest.mark.parametrize(
+    "family, seed, L1_wt",
+    [("ols", 124, 1.0), ("ols", 124, 0.5), ("binomial", 112, 1.0)],
+)
+def test_regularized_revisits_zero_coefficients(family, seed, L1_wt):
+    # The coordinate descent of the elastic net skips the coefficients that
+    # are zero. It did not update them again, so that the fit could stop,
+    # with converged true and no warning, at estimates that do not minimize
+    # the objective. With an unpenalized constant and regressors whose mean
+    # is not zero, a coefficient that is zero in the first two sweeps can be
+    # nonzero at the minimum. Before, these fits violated the optimality
+    # conditions by 0.017, 0.067 and 0.014.
+    from scipy import optimize
+
+    from statsmodels.genmod.families import Binomial
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    rng = np.random.default_rng(seed)
+    nobs = 100
+    means = np.array([0.5, 1.0, 2.0])
+    beta = np.array([0.4, -0.3, 0.2])
+    x = rng.normal(means, 1.0, size=(nobs, 3))
+    exog = add_constant(x)
+    if family == "ols":
+        endog = 1.0 + x @ beta + rng.standard_normal(nobs)
+        model = OLS(endog, exog)
+    else:
+        prob = 1 / (1 + np.exp(-(x - means) @ beta))
+        endog = (rng.uniform(size=nobs) < prob).astype(float)
+        model = GLM(endog, exog, family=Binomial())
+    # the constant is not penalized
+    alpha = 0.1 * np.array([0.0, 1.0, 1.0, 1.0])
+    res = model.fit_regularized(alpha=alpha, L1_wt=L1_wt, maxiter=300)
+    params = np.asarray(res.params)
+    assert res.converged
+
+    # The objective is -loglike / nobs, with scale 1, plus the penalty
+    # sum(l2 * params**2 / 2 + l1 * abs(params))
+    l1 = alpha * L1_wt
+    l2 = alpha * (1 - L1_wt)
+
+    def grad(b):
+        # gradient of the smooth part of the objective
+        return -model.score(b, scale=1) / nobs + l2 * b
+
+    # Optimality conditions. atol: the fit stops when a sweep changes no
+    # coefficient by more than cnvrg_tol=1e-10, which leaves a gradient of
+    # about 1e-10 (7e-11 and 2e-11 here).
+    g = grad(params)
+    nonzero = params != 0
+    assert_allclose(g[nonzero], -l1[nonzero] * np.sign(params[nonzero]), atol=1e-8)
+    assert np.all(np.abs(g[~nonzero]) <= l1[~nonzero] + 1e-8)
+
+    # Independent reference: params = u - v with u, v >= 0 makes the
+    # objective smooth, -loglike / nobs + sum(l2 * params**2 / 2 + l1 * (u + v))
+    k = exog.shape[1]
+
+    def objective(z):
+        b = z[:k] - z[k:]
+        value = -model.loglike(b, scale=1) / nobs + l2 @ b**2 / 2 + l1 @ (z[:k] + z[k:])
+        gb = grad(b)
+        return value, np.r_[gb + l1, -gb + l1]
+
+    opt = optimize.minimize(
+        objective,
+        np.zeros(2 * k),
+        jac=True,
+        method="L-BFGS-B",
+        bounds=[(0, None)] * (2 * k),
+        options={"ftol": 1e-15, "gtol": 1e-12, "maxiter": 10000},
+    )
+    expected = opt.x[:k] - opt.x[k:]
+    # atol: L-BFGS-B reaches the zero coefficients only up to its tolerance,
+    # about 1e-9 here
+    assert_allclose(params, expected, rtol=1e-6, atol=1e-7)
+
+
 def test_formula_missing_cat():
     # gh-805
 
