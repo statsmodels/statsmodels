@@ -652,7 +652,13 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
     nobs : int or array_like
         number of observations used in the estimation of the covariance
     block_len : list of int
-        list of length of each square block
+        list of length of each square block. The last block can be left
+        out, it is the remainder. There must be at least two blocks.
+
+        .. versionchanged:: 0.16.0
+
+            A single block raises ValueError. Previously it raised
+            ZeroDivisionError.
 
     Returns
     -------
@@ -679,6 +685,11 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
     if k != sum(k_blocks):
         msg = "sample covariances and blocks do not have matching shape"
         raise ValueError(msg)
+    if sum(ki > 0 for ki in k_blocks) < 2:
+        raise ValueError(
+            "block_len must give at least two blocks, got one block of all "
+            f"{k} variables"
+        )
     logdet_blocks = sum(_logdet(c) for c in cov_blocks)
     a2 = k**2 - sum(ki**2 for ki in k_blocks)
     a3 = k**3 - sum(ki**3 for ki in k_blocks)
@@ -769,7 +780,12 @@ def test_cov_oneway(cov_list, nobs_list):
     ----------
     cov_list : list of array_like
         Covariance matrices of the sample, estimated with denominator
-        ``(N - 1)``, i.e., `ddof=1`.
+        ``(N - 1)``, i.e., `ddof=1`. At least two samples are needed.
+
+        .. versionchanged:: 0.16.0
+
+            A single sample raises ValueError. Previously it raised
+            ZeroDivisionError.
     nobs_list : list of int
         List of the number of observations used in the estimation of the
         covariance for each sample.
@@ -803,6 +819,8 @@ def test_cov_oneway(cov_list, nobs_list):
     # Note stata uses nobs in cov, this uses nobs - 1
     cov_list = [np.asarray(cov) for cov in cov_list]
     m = len(cov_list)
+    if m < 2:
+        raise ValueError(f"test_cov_oneway needs at least two samples, got {m}")
     nobs = sum(nobs_list)  # total number of observations
     k = cov_list[0].shape[0]
 

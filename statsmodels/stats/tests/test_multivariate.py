@@ -587,6 +587,32 @@ class TestCovStructure:
         assert_allclose(pv, pv_2, rtol=1e-6)
 
 
+def test_degenerate_input_raises():
+    # One block in test_cov_blockdiagonal and one sample in test_cov_oneway
+    # raised ZeroDivisionError. test_mvmean needs more observations than
+    # variables (the F distribution has nobs - k_vars denominator degrees of
+    # freedom), which #11411 checks.
+    rs = np.random.default_rng(6271)
+    for nobs in (2, 3):
+        with pytest.raises(ValueError, match="number of observations must be"):
+            smmv.test_mvmean(rs.normal(size=(nobs, 3)))
+    # with one more observation, T^2 = n xbar' S^-1 xbar has F(3, 1)
+    x = rs.normal(size=(4, 3))
+    res = smmv.test_mvmean(x)
+    xbar = x.mean(0)
+    t2 = 4 * xbar @ np.linalg.solve(np.cov(x, rowvar=False), xbar)
+    assert_allclose(res.t2, t2, rtol=1e-10)
+    assert_equal(res.df, (3, 1))
+
+    cov = np.array([[2.0, 0.5, 0.1], [0.5, 1.0, 0.3], [0.1, 0.3, 1.5]])
+    # [0, 3] is an empty block and one of all variables
+    for block_len in ([3], [0, 3]):
+        with pytest.raises(ValueError, match="at least two blocks, got one block"):
+            smmv.test_cov_blockdiagonal(cov, 50, block_len)
+    with pytest.raises(ValueError, match="at least two samples, got 1"):
+        smmv.test_cov_oneway([cov], [50])
+
+
 def test_cov_oneway():
     # from Stata 14
     p_chi2 = .1944866419800838
