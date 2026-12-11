@@ -1920,15 +1920,23 @@ def confint_proportions_2indep(
             upp = np.exp(np.log(odds_ratio_) + d_log)
 
         elif method == "score":
-            low, upp = _score_confint_inversion(
-                count1,
-                nobs1,
-                count2,
-                nobs2,
-                compare=compare,
-                alpha=alpha,
-                correction=correction,
-            )
+            if count1 in (0, nobs1) or count2 in (0, nobs2):
+                # The logit interval that `_score_confint_inversion` uses for
+                # the starting values divides by zero, and the estimate is 0
+                # or inf, if a count is 0 or equal to nobs.
+                low, upp = _score_confint_inversion_oddsratio(
+                    count1, nobs1, count2, nobs2, alpha=alpha, correction=correction
+                )
+            else:
+                low, upp = _score_confint_inversion(
+                    count1,
+                    nobs1,
+                    count2,
+                    nobs2,
+                    compare=compare,
+                    alpha=alpha,
+                    correction=correction,
+                )
 
         else:
             raise ValueError("method not recognized")
@@ -3328,6 +3336,89 @@ def _score_confint_inversion_ratio(
     # towards a ratio of inf if count2 is 0. Then the limit is 0 or inf.
     low = 0.0 if count1 == 0 else limit(log_inside, -1)
     upp = np.inf if count2 == 0 else limit(log_inside, 1)
+    return low, upp
+
+
+def _score_confint_inversion_oddsratio(
+    count1, nobs1, count2, nobs2, alpha=0.05, correction=True
+):
+    """
+    Compute score confidence interval of the odds ratio by inverting the test
+
+    This is used if a count is 0 or equal to nobs. Then the estimate of the
+    odds ratio is 0 or inf, or not defined, and the logit interval that
+    `_score_confint_inversion` uses for the starting values is not defined.
+
+    Parameters
+    ----------
+    count1, nobs1 : int
+        Count and sample size for first sample.
+    count2, nobs2 : int
+        Count and sample size for the second sample.
+    alpha : float in interval (0,1), optional
+        Significance level, e.g., 0.05, is the probability of a type I
+        error, that is wrong rejections if the Null Hypothesis is true.
+    correction : bool, optional
+        If correction is True (default), then the Miettinen and Nurminen
+        small sample correction to the variance nobs / (nobs - 1) is used.
+
+    Returns
+    -------
+    low : float
+        Lower confidence bound, it is 0 if count1 is 0 or count2 is nobs2.
+    upp : float
+        Upper confidence bound, it is inf if count1 is nobs1 or count2 is 0.
+    """
+    # The p-value of the score test goes to 1 towards an odds ratio of 0 if
+    # count1 is 0 or count2 is nobs2, and towards inf if count1 is nobs1 or
+    # count2 is 0. Then the limit on that side is 0 or inf.
+    low_zero = count1 == 0 or count2 == nobs2
+    upp_inf = count1 == nobs1 or count2 == 0
+    if low_zero and upp_inf:
+        # both counts are 0 or both are equal to nobs, the p-value is 1
+        return 0.0, np.inf
+
+    def func(log_oratio):
+        res = score_test_proportions_2indep(
+            count1,
+            nobs1,
+            count2,
+            nobs2,
+            value=np.exp(log_oratio),
+            compare="odds-ratio",
+            correction=correction,
+        )
+        return res.pvalue - alpha
+
+    def limit(log_inside, sign):
+        # The p-value is above alpha at log_inside and goes to 0, so that it
+        # is below alpha at some point in the direction sign. Expand the
+        # bracket until it contains the limit.
+        step = 1.0
+        for _ in range(9):
+            log_outside = log_inside + sign * step
+            if func(log_outside) < 0:
+                break
+            log_inside = log_outside
+            step *= 2
+        bracket = sorted((log_inside, log_outside))
+        return np.exp(optimize.brentq(func, *bracket))
+
+    # The estimate is 0 or inf. Start at the logit-adjusted estimate and move
+    # to the side where the p-value goes to 1.
+    log_inside = np.log(
+        (count1 + 0.5)
+        / (nobs1 - count1 + 0.5)
+        * (nobs2 - count2 + 0.5)
+        / (count2 + 0.5)
+    )
+    for step in 2.0 ** np.arange(9):
+        if func(log_inside) > 0:
+            break
+        log_inside += step if upp_inf else -step
+
+    low = 0.0 if low_zero else limit(log_inside, -1)
+    upp = np.inf if upp_inf else limit(log_inside, 1)
     return low, upp
 
 

@@ -1,0 +1,7 @@
+- The score confidence interval of the odds ratio (``method="score"`` and
+  ``compare="odds-ratio"`` in
+  :func:`~statsmodels.stats.proportion.confint_proportions_2indep`) raised
+  ``ZeroDivisionError`` if a count is 0 or equal to ``nobs``. The limits are
+  now found by inverting the score test on the log scale; a limit is 0 or
+  ``inf`` where the p-value does not go to 0. Results for other tables are
+  unchanged. :pr:`11733`

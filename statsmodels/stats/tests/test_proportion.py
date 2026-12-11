@@ -1573,6 +1573,159 @@ def test_confint_2indep_ratio_score_all_tables(nobs1, nobs2, alpha, correction):
             assert (upp == np.inf) == (count2 == 0)
 
 
+# Reference values for the score confint of the odds ratio computed in R 4.4.0
+# with ratesci 1.0.0:
+#
+#   library(ratesci)
+#   scoreci(x1, n1, x0, n0, contrast = "OR", distrib = "bin", skew = FALSE,
+#           or_bias = FALSE, bcf = correction, level = 1 - alpha,
+#           precis = 12)$estimates[1, c("lower", "upper")]
+#
+# bcf=TRUE is the small sample correction nobs / (nobs - 1), i.e.
+# correction=True, bcf=FALSE is correction=False. or_bias=FALSE turns off the
+# bias correction of the odds ratio score that ratesci uses by default. Most
+# tables have a count that is 0 or equal to nobs, the last two of each block
+# have none.
+# columns: count1, nobs1, count2, nobs2, alpha, correction, low, upp
+_ODDSRATIO_SCORE_RATESCI = [
+    (0, 20, 4, 20, 0.05, True, 0, 0.875061421708),
+    (15, 15, 10, 20, 0.05, True, 3.33554187852, np.inf),
+    (4, 20, 0, 20, 0.05, True, 1.14277692422, np.inf),
+    (5, 20, 20, 20, 0.05, True, 0, 0.079528440023),
+    (0, 10, 10, 10, 0.05, True, 0, 0.0408775785903),
+    (10, 10, 0, 10, 0.05, True, 24.4632885432, np.inf),
+    (0, 10, 3, 15, 0.05, True, 0, 1.89375690163),
+    (10, 10, 7, 15, 0.05, True, 2.35745217044, np.inf),
+    (1, 1, 0, 1, 0.05, True, 0.0677653422248, np.inf),
+    (0, 20, 0, 20, 0.05, True, 0, np.inf),
+    (20, 20, 20, 20, 0.05, True, 0, np.inf),
+    (7, 20, 4, 20, 0.05, True, 0.530636743364, 8.62830387598),
+    (3, 10, 12, 15, 0.05, True, 0.0172663011262, 0.662570732844),
+    (0, 20, 4, 20, 0.05, False, 0, 0.850953524486),
+    (15, 15, 10, 20, 0.05, False, 3.44861312205, np.inf),
+    (4, 20, 0, 20, 0.05, False, 1.17515231, np.inf),
+    (5, 20, 20, 20, 0.05, False, 0, 0.0771342115465),
+    (0, 10, 10, 10, 0.05, False, 0, 0.0368920146778),
+    (10, 10, 0, 10, 0.05, False, 27.1061368899, np.inf),
+    (0, 10, 3, 15, 0.05, False, 0, 1.80701986353),
+    (10, 10, 7, 15, 0.05, False, 2.47640464401, np.inf),
+    (1, 1, 0, 1, 0.05, False, 0.271061368899, np.inf),
+    (7, 20, 4, 20, 0.05, False, 0.539488905272, 8.49152812205),
+    (3, 10, 12, 15, 0.05, False, 0.0178735451575, 0.640230940039),
+    (0, 20, 4, 20, 0.5, True, 0, 0.0938305202542),
+    (15, 15, 10, 20, 0.5, True, 31.8555695066, np.inf),
+    (4, 20, 0, 20, 0.5, True, 10.6575131129, np.inf),
+    (5, 20, 20, 20, 0.5, True, 0, 0.00785334834216),
+    (0, 10, 10, 10, 0.5, True, 0, 0.000573316202483),
+    (10, 10, 0, 10, 0.5, True, 1744.23816341, np.inf),
+    (0, 10, 3, 15, 0.5, True, 0, 0.191627780749),
+    (10, 10, 7, 15, 0.5, True, 23.8797886395, np.inf),
+    (1, 1, 0, 1, 0.5, True, 4.8316846632, np.inf),
+    (7, 20, 4, 20, 0.5, True, 1.31131566908, 3.53688630676),
+    (3, 10, 12, 15, 0.5, True, 0.056068591821, 0.204731860692),
+    (0, 20, 4, 20, 0.5, False, 0, 0.0914636380294),
+    (15, 15, 10, 20, 0.5, False, 32.8013264884, np.inf),
+    (4, 20, 0, 20, 0.5, False, 10.9333066292, np.inf),
+    (5, 20, 20, 20, 0.5, False, 0, 0.00765389107022),
+    (0, 10, 10, 10, 0.5, False, 0, 0.000517417872721),
+    (10, 10, 0, 10, 0.5, False, 1932.67386528, np.inf),
+    (0, 10, 3, 15, 0.5, False, 0, 0.183834077552),
+    (10, 10, 7, 15, 0.5, False, 24.8910306368, np.inf),
+    (1, 1, 0, 1, 0.5, False, 19.3267386528, np.inf),
+    (7, 20, 4, 20, 0.5, False, 1.31945892762, 3.51509760036),
+    (3, 10, 12, 15, 0.5, False, 0.0568006708749, 0.202093939794),
+]
+
+
+@pytest.mark.parametrize(
+    "count1, nobs1, count2, nobs2, alpha, correction, low, upp",
+    _ODDSRATIO_SCORE_RATESCI,
+)
+def test_confint_2indep_oddsratio_score_ratesci(
+    count1, nobs1, count2, nobs2, alpha, correction, low, upp
+):
+    ci = confint_proportions_2indep(
+        count1,
+        nobs1,
+        count2,
+        nobs2,
+        compare="odds-ratio",
+        method="score",
+        alpha=alpha,
+        correction=correction,
+    )
+    # the limits that are 0 or inf are exact
+    assert_allclose(ci, (low, upp), rtol=1e-6, atol=0)
+
+
+@pytest.mark.parametrize(
+    "count1, nobs1, count2, nobs2, ci_expected",
+    [
+        (0, 20, 4, 20, (0, 0.8758)),
+        (15, 15, 10, 20, (3.334, np.inf)),
+        (0, 20, 0, 20, (0, np.inf)),
+    ],
+)
+def test_confint_2indep_oddsratio_score_propcis(
+    count1, nobs1, count2, nobs2, ci_expected
+):
+    # R 4.4.0, PropCIs 0.3-0, orscoreci(x1, n1, x2, n2, 0.95)$conf.int, which
+    # uses the small sample correction. orscoreci steps through the odds ratio
+    # by a factor of 1.001 and returns the first value outside of the
+    # interval, so its limits are up to 0.1% too wide. The values above are
+    # rounded to 4 digits.
+    ci = confint_proportions_2indep(
+        count1, nobs1, count2, nobs2, compare="odds-ratio", method="score"
+    )
+    assert_allclose(ci, ci_expected, rtol=1.5e-3, atol=0)
+
+
+@pytest.mark.parametrize("correction", [True, False])
+@pytest.mark.parametrize("alpha", [0.05, 0.5, 0.8])
+@pytest.mark.parametrize("nobs1, nobs2", [(1, 1), (2, 5), (6, 9)])
+def test_confint_2indep_oddsratio_score_all_tables(nobs1, nobs2, alpha, correction):
+    # All tables, including the tables with a count equal to nobs or 0. The
+    # limits contain the estimate, and the p-value of the score test is alpha
+    # at the finite limits.
+    for count1 in range(nobs1 + 1):
+        for count2 in range(nobs2 + 1):
+            low, upp = confint_proportions_2indep(
+                count1,
+                nobs1,
+                count2,
+                nobs2,
+                compare="odds-ratio",
+                method="score",
+                alpha=alpha,
+                correction=correction,
+            )
+            low_zero = count1 == 0 or count2 == nobs2
+            upp_inf = count1 == nobs1 or count2 == 0
+            if not (low_zero and upp_inf):
+                # the odds ratio is not defined if both counts are 0 or both
+                # are equal to nobs
+                den = count2 * (nobs1 - count1)
+                oratio = count1 * (nobs2 - count2) / den if den > 0 else np.inf
+                assert low <= oratio * (1 + 1e-12)
+                assert oratio <= upp * (1 + 1e-12)
+            for limit in (low, upp):
+                if 0 < limit < np.inf:
+                    _, pvalue = score_test_proportions_2indep(
+                        count1,
+                        nobs1,
+                        count2,
+                        nobs2,
+                        value=limit,
+                        compare="odds-ratio",
+                        correction=correction,
+                        return_results=False,
+                    )
+                    assert_allclose(pvalue, alpha, rtol=1e-6)
+            # the limits are 0 and inf if the p-value does not go to 0
+            assert (low == 0) == low_zero
+            assert (upp == np.inf) == upp_inf
+
+
 def test_power_2indep():
     # test against R
     pow_ = power_proportions_2indep(-0.25, 0.75, 76.70692)
