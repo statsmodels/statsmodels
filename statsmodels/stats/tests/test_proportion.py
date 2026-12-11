@@ -762,6 +762,35 @@ def test_power_ztost_prop():
         assert_almost_equal(np.maximum(power, 0), res_power, decimal=4)
 
 
+@pytest.mark.parametrize("p_alt", [-0.1, 1.1])
+def test_power_ztost_prop_p_alt_invalid(p_alt):
+    with pytest.raises(ValueError, match="p_alt must be in the range"):
+        smprop.power_ztost_prop(0.4, 0.6, 50, p_alt=p_alt)
+
+
+@pytest.mark.parametrize("continuity", [0, 1, (1, 1), (1, 0), (0, 2)])
+def test_power_ztost_prop_continuity(continuity):
+    # Closed form of the normal power without discretization: the rejection
+    # region k_low <= p <= k_upp of the TOST, with k_low = low + z * se(low)
+    # and k_upp = upp - z * se(upp), shifted by continuity * 0.5 / nobs, a
+    # tuple sets the shift of the lower and the upper limit separately
+    low, upp, nobs, p_alt, alpha = 0.4, 0.6, 100, 0.52, 0.05
+    c_low, c_upp = continuity if isinstance(continuity, tuple) else (continuity,) * 2
+    crit = stats.norm.isf(alpha)
+    k_low = low + crit * np.sqrt(low * (1 - low) / nobs)
+    k_upp = upp - crit * np.sqrt(upp * (1 - upp) / nobs)
+    sd_alt = np.sqrt(p_alt * (1 - p_alt) / nobs)
+    z_low = (k_low - p_alt - c_low * 0.5 / nobs) / sd_alt
+    z_upp = (k_upp - p_alt + c_upp * 0.5 / nobs) / sd_alt
+    power = stats.norm.cdf(z_upp) - stats.norm.cdf(z_low)
+
+    res = smprop.power_ztost_prop(
+        low, upp, nobs, p_alt, alpha=alpha, discrete=False, continuity=continuity
+    )
+    assert_allclose(res[0], power, rtol=1e-12)
+    assert_allclose(res[1][0], (k_low, k_upp, z_low, z_upp), rtol=1e-12)
+
+
 def test_ztost():
     xfair = np.repeat([1, 0], [228, 762 - 228])
 
@@ -966,6 +995,11 @@ def test_proportion_ztests():
     # test only p-value
     assert_almost_equal(res1[1], res2[1], decimal=13)
     assert_array_less(0, res2[-1][1])  # expected should be positive
+
+
+def test_proportions_ztest_more_than_two_samples():
+    with pytest.raises(NotImplementedError, match="more than two samples"):
+        smprop.proportions_ztest([3, 5, 7], [10, 10, 10])
 
 
 def test_confint_2indep():
@@ -1283,6 +1317,36 @@ def test_test_2indep():
     assert_allclose(res.pvalue, alpha, atol=1e-10)
 
 
+def test_test_2indep_odds_ratio_alias():
+    # "or" is an alias of "odds-ratio", the default method is the Wald test of
+    # the log odds ratio with 0.5 added to the four cells (Gart)
+    res = smprop.test_proportions_2indep(7, 34, 1, 34, compare="or")
+    assert res.compare == "odds-ratio"
+    assert res.method == "logit-adjusted"
+    cells = np.array([7.5, 27.5, 1.5, 33.5])
+    log_or = np.log(cells[0] * cells[3] / (cells[1] * cells[2]))
+    statistic = log_or / np.sqrt((1 / cells).sum())
+    assert_allclose(res.statistic, statistic, rtol=1e-13)
+    assert_allclose(res.pvalue, 2 * stats.norm.sf(statistic), rtol=1e-12)
+    assert_allclose(res.odds_ratio, 7 / 27 / (1 / 33), rtol=1e-13)
+
+
+def test_test_2indep_newcomb_not_available():
+    with pytest.raises(NotImplementedError, match="newcomb not available"):
+        smprop.test_proportions_2indep(7, 34, 1, 34, method="newcomb")
+
+
+@pytest.mark.parametrize("compare", ["diff", "ratio", "odds-ratio"])
+def test_test_2indep_invalid_method_raises(compare):
+    with pytest.raises(ValueError, match="not recognized"):
+        smprop.test_proportions_2indep(7, 34, 1, 34, method="bogus", compare=compare)
+
+
+def test_test_2indep_invalid_compare_raises():
+    with pytest.raises(ValueError, match='compare "bogus" not recognized'):
+        smprop.test_proportions_2indep(7, 34, 1, 34, method="wald", compare="bogus")
+
+
 def test_equivalence_2indep():
     # this checks the pvalue of the equivalence test at value equal to the
     # confidence limit
@@ -1378,16 +1442,18 @@ def test_score_confint_koopman_nam():
     results_nam.p0_roots = [0.1278, 0.2939, 0.4876]
     results_nam.conf_int = [2.940, 7.152]
 
-    res = smprop._confint_riskratio_koopman(x1, n1, x0, n0, alpha=0.05)
+    # Nam does not use the small sample correction. The published values have
+    # 4 and 3 decimals.
+    res = smprop._confint_riskratio_koopman(x1, n1, x0, n0, alpha=0.05, correction=False)
 
-    assert_allclose(res.p_roots, results_nam.p0_roots, atol=4)
-    assert_allclose(res.confint, results_nam.conf_int, atol=3)
+    assert_allclose(res.p_roots, results_nam.p0_roots, atol=5e-5)
+    assert_allclose(res.confint, results_nam.conf_int, atol=5e-4)
 
     table = [67, 9, 7, 16]  # [67, 7, 9, 16]
     resp = smprop._confint_riskratio_paired_nam(table, alpha=0.05)
     # TODO: currently regression test, need verified results
     ci_old = [0.917832, 1.154177]
-    assert_allclose(resp.confint, ci_old, atol=3)
+    assert_allclose(resp.confint, ci_old, rtol=1e-6)
 
 
 @pytest.mark.parametrize(
@@ -1626,6 +1692,29 @@ def test_power_2indep():
 
     n2 = samplesize_proportions_2indep_onetail(-0.1, 0.2, pwr_st, ratio=2)
     assert_allclose(n2, n, rtol=1e-4)
+
+
+@pytest.mark.parametrize("alternative", ["larger", "smaller"])
+def test_samplesize_2indep_one_sided(alternative):
+    # R: power.prop.test(p1 = 0.5, p2 = 0.75, power = 0.9,
+    #                    alternative = "one.sided", tol = 1e-13)$n
+    # (the default tol of uniroot gives 62.3355114474162)
+    n = samplesize_proportions_2indep_onetail(
+        -0.25, 0.75, 0.9, alpha=0.05, alternative=alternative
+    )
+    assert_allclose(n, 62.3355080370964, rtol=1e-10)
+    # the same as the two-sided sample size with twice the level
+    n2 = samplesize_proportions_2indep_onetail(-0.25, 0.75, 0.9, alpha=0.1)
+    assert_allclose(n, n2, rtol=1e-13)
+
+
+@pytest.mark.parametrize("func", ["power", "samplesize"])
+def test_power_2indep_value_not_implemented(func):
+    with pytest.raises(NotImplementedError, match="non-zero diff under null"):
+        if func == "power":
+            power_proportions_2indep(-0.25, 0.75, 50, value=0.1)
+        else:
+            samplesize_proportions_2indep_onetail(-0.25, 0.75, 0.9, value=0.1)
 
 
 @pytest.mark.parametrize("count", np.arange(10, 90, 5))
@@ -1976,6 +2065,20 @@ def test_proportions_chisquare_nonfinite_and_value_domain_raises():
         smprop.proportions_chisquare(3, 10, value=1.5)
 
 
+@pytest.mark.parametrize(
+    "nobs, match",
+    [
+        (np.inf, "nobs must be finite"),
+        ([10, np.nan], "nobs must be finite"),
+        (0, "nobs must be positive"),
+        ([10, -1], "nobs must be positive"),
+    ],
+)
+def test_proportions_chisquare_invalid_nobs_raises(nobs, match):
+    with pytest.raises(ValueError, match=match):
+        smprop.proportions_chisquare([0, 0], nobs)
+
+
 def test_proportions_ztest_invalid_inputs_raises():
     # impossible counts previously returned (nan, nan) or silently wrong
     # p-values (a negative count in a 2-sample test gave z=-2.98, p=0.0029)
@@ -2004,6 +2107,30 @@ def test_binom_tost_invalid_interval_raises():
         smprop.binom_tost(5, 100, 0.6, 0.3)
     p = smprop.binom_tost(5, 100, 0.1, 0.3)
     assert np.isfinite(p).all()
+
+
+@pytest.mark.parametrize("prop_var", ["sample", "limits", "null", 0.3])
+def test_proportions_ztost_prop_var(prop_var):
+    # Closed form of the two one-sided z-tests at the equivalence limits.
+    # The variance uses the sample proportion, each limit, the midpoint of the
+    # limits, or the given proportion.
+    count, nobs, low, upp = 15, 60, 0.15, 0.4
+    prop = count / nobs
+    var_props = {
+        "sample": (prop, prop),
+        "limits": (low, upp),
+        "null": ((low + upp) / 2,) * 2,
+        0.3: (0.3, 0.3),
+    }[prop_var]
+    z_low = (prop - low) / np.sqrt(var_props[0] * (1 - var_props[0]) / nobs)
+    z_upp = (prop - upp) / np.sqrt(var_props[1] * (1 - var_props[1]) / nobs)
+    pvalue, res_low, res_upp = smprop.proportions_ztost(
+        count, nobs, low, upp, prop_var=prop_var
+    )
+    assert_allclose(res_low, (z_low, stats.norm.sf(z_low)), rtol=1e-13)
+    assert_allclose(res_upp, (z_upp, stats.norm.cdf(z_upp)), rtol=1e-13)
+    pvalue_max = max(stats.norm.sf(z_low), stats.norm.cdf(z_upp))
+    assert_allclose(pvalue, pvalue_max, rtol=1e-12)
 
 
 def test_proportions_ztost_invalid_interval_raises():
@@ -2044,6 +2171,8 @@ def test_proportion_effectsize_invalid_inputs_raises():
     with pytest.raises(ValueError, match="prop2 must be in the range"):
         smprop.proportion_effectsize(0.2, 1.2)
     assert np.isfinite(smprop.proportion_effectsize(0.5, 0.4))
+    with pytest.raises(ValueError, match='only "normal" is implemented'):
+        smprop.proportion_effectsize(0.5, 0.4, method="arcsin")
 
 
 def test_confint_proportions_2indep_invalid_inputs_raises():
@@ -2053,6 +2182,29 @@ def test_confint_proportions_2indep_invalid_inputs_raises():
         smprop.confint_proportions_2indep(-1, 10, 3, 10)
     with pytest.raises(ValueError, match="nobs1 and nobs2 must be positive"):
         smprop.confint_proportions_2indep(1, 0, 3, 10)
+
+
+@pytest.mark.parametrize("compare", ["diff", "ratio", "odds-ratio"])
+def test_confint_proportions_2indep_invalid_method_raises(compare):
+    with pytest.raises(ValueError, match="method not recognized"):
+        confint_proportions_2indep(7, 34, 1, 34, method="bogus", compare=compare)
+
+
+def test_confint_proportions_2indep_invalid_compare_raises():
+    with pytest.raises(ValueError, match="compare not recognized"):
+        confint_proportions_2indep(7, 34, 1, 34, method="wald", compare="bogus")
+
+
+@pytest.mark.parametrize("func", ["confint", "test"])
+def test_proportions_2indep_logit_smoothed_not_vectorized(func):
+    # the smoothing toward independence is only implemented for scalars
+    count1, count2 = np.array([7, 6]), np.array([1, 2])
+    kwds = {"compare": "odds-ratio", "method": "logit-smoothed"}
+    with pytest.raises(ValueError, match="function is not vectorized"):
+        if func == "confint":
+            confint_proportions_2indep(count1, 34, count2, 34, **kwds)
+        else:
+            smprop.test_proportions_2indep(count1, 34, count2, 34, **kwds)
 
 
 @pytest.mark.parametrize(

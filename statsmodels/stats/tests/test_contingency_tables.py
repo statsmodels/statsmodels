@@ -15,6 +15,7 @@ import pytest
 
 import statsmodels.api as sm
 import statsmodels.stats.contingency_tables as ctab
+from statsmodels.tools.sm_exceptions import SingularMatrixWarning
 from statsmodels.tools.testing import warns_or_none
 
 cur_dir = Path(__file__).resolve().parent
@@ -45,6 +46,26 @@ def test_homogeneity():
         # Test Bhapkar via its relationship to Stuart_Maxwell.
         hmb = st.homogeneity(method="bhapkar")
         assert_allclose(hmb.statistic, hm.statistic / (1 - hm.statistic / table.sum()))
+
+
+@pytest.mark.parametrize("method", ["stuart_maxwell", "bhapkar"])
+def test_homogeneity_one_category(method):
+    # the margins of a 1 x 1 table are equal, nothing can be tested
+    hm = ctab.SquareTable(np.array([[5]])).homogeneity(method)
+    assert_equal((hm.statistic, hm.pvalue, hm.df), (0, 1, 0))
+
+
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="no LinAlgError for singular matrices")
+@pytest.mark.parametrize("method", ["stuart_maxwell", "bhapkar"])
+def test_homogeneity_singular(method):
+    # without off-diagonal counts the covariance matrix of the differences
+    # between the margins is zero
+    st = ctab.SquareTable(np.diag([5, 6, 7]), shift_zeros=False)
+    with pytest.warns(SingularMatrixWarning, match="Unable to invert"):
+        hm = st.homogeneity(method)
+    assert np.isnan(hm.statistic)
+    assert np.isnan(hm.pvalue)
+    assert_equal(hm.df, 2)
 
 
 def test_SquareTable_from_data():
@@ -82,6 +103,12 @@ def test_SquareTable_nonsquare():
     assert_equal(e, df2.table)
 
 
+def test_SquareTable_nonsquare_ndarray():
+    # only a DataFrame is made square, the categories of an ndarray are unknown
+    with pytest.raises(ValueError, match="table must be square"):
+        ctab.SquareTable(np.ones((2, 3)))
+
+
 def test_cumulative_odds():
 
     table = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
@@ -108,6 +135,43 @@ def test_local_odds():
     assert_allclose(
         np.log(loc_odds), tbl_obj.local_log_oddsratios, atol=1e-5, rtol=1e-5
     )
+
+
+def test_table_dataframe_labels():
+    # The estimates of a DataFrame table keep its labels. Closed forms:
+    # local log odds ratio log(a d / (b c)) of the 2x2 table of adjacent
+    # cells, cumulative log odds ratio of the table collapsed below and to the
+    # right of a cell
+    table = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 10]])
+    index, columns = ["a", "b", "c"], ["x", "y", "z"]
+    tab = ctab.Table(pd.DataFrame(table, index=index, columns=columns))
+    n = table.sum()
+
+    row, col = tab.marginal_probabilities
+    assert_allclose(row, table.sum(1) / n, rtol=1e-14)
+    assert_allclose(col, table.sum(0) / n, rtol=1e-14)
+    assert_equal(list(row.index), index)
+    assert_equal(list(col.index), columns)
+
+    probs = tab.independence_probabilities
+    expected = np.outer(table.sum(1), table.sum(0)) / n**2
+    assert_allclose(probs, expected, rtol=1e-14)
+    assert_equal(list(probs.index), index)
+    assert_equal(list(probs.columns), columns)
+
+    for name, value in [
+        ("local_log_oddsratios", np.log(1 * 5 / (2 * 4))),
+        ("cumulative_log_oddsratios", np.log(1 * 29 / ((2 + 3) * (4 + 7)))),
+    ]:
+        lor = getattr(tab, name)
+        assert isinstance(lor, pd.DataFrame)
+        assert_equal(list(lor.index), index)
+        assert_equal(list(lor.columns), columns)
+        assert_allclose(lor.loc["a", "x"], value, rtol=1e-14)
+        # odds ratios are only defined for the cells that are not in the last
+        # row or column
+        assert lor.iloc[-1].isna().all()
+        assert lor.iloc[:, -1].isna().all()
 
 
 def test_shifting():
@@ -160,6 +224,19 @@ def test_stratified_table_cube():
 
     assert_allclose(ct1.oddsratio_pooled, ct2.oddsratio_pooled)
     assert_allclose(ct1.logodds_pooled, ct2.logodds_pooled)
+
+
+@pytest.mark.parametrize(
+    "tables, match",
+    [
+        (np.ones((2, 3, 4)), "If an ndarray, argument must be 2x2xn"),
+        (np.ones((2, 2)), "If an ndarray, argument must be 2x2xn"),
+        ([np.ones((2, 2)), np.ones((2, 3))], "all of its elements should be 2x2"),
+    ],
+)
+def test_stratified_table_not_2x2(tables, match):
+    with pytest.raises(ValueError, match=match):
+        ctab.StratifiedTable(tables)
 
 
 def test_resids():
@@ -226,6 +303,31 @@ def test_ordinal_association():
         )
 
 
+def test_ordinal_association_default_scores():
+    # The default scores are 0, 1, 2, ... The squared z-score of the linear by
+    # linear test is (n - 1) r**2, where r is the correlation between the row
+    # and the column scores of the n observations (Agresti). In R, with the
+    # observations expanded from the table,
+    # (n - 1) * cor(row_score, col_score)^2 = 60.206171406894512
+    tab = ctab.Table(tables[2], shift_zeros=False)
+    rslt = tab.test_ordinal_association()
+    assert_allclose(rslt.zscore**2, 60.206171406894512, rtol=1e-12)
+    assert rslt.zscore > 0
+    rslt1 = tab.test_ordinal_association(np.arange(3), np.arange(3))
+    assert_allclose(rslt.statistic, rslt1.statistic, rtol=1e-14)
+    assert_allclose(rslt.pvalue, rslt1.pvalue, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kwds, name",
+    [({"row_scores": np.arange(2)}, "row_scores"), ({"col_scores": np.arange(4)}, "col_scores")],
+)
+def test_ordinal_association_scores_length(kwds, name):
+    tab = ctab.Table(tables[2])
+    with pytest.raises(ValueError, match=f"The length of `{name}` must match"):
+        tab.test_ordinal_association(**kwds)
+
+
 def test_chi2_association():
 
     rs = np.random.RandomState(8743)
@@ -242,6 +344,20 @@ def test_chi2_association():
     assert_allclose(b.pvalue, rslt_scipy[1])
 
 
+def test_bunch_str():
+    # one line per result, sorted by name, the names padded to the longest
+    b = ctab.Table(tables[2]).test_nominal_association()
+    assert_equal(
+        str(b).split("\n"),
+        [
+            f"df          {b.df}",
+            f"pvalue      {b.pvalue}",
+            f"statistic   {b.statistic}",
+        ],
+    )
+    assert_equal(repr(b), "<bunch containing results, print to see contents>")
+
+
 def test_symmetry():
 
     for k, table in enumerate(tables):
@@ -250,6 +366,11 @@ def test_symmetry():
         assert_allclose(b.statistic, r_results.loc[k, "bowker_stat"])
         assert_equal(b.df, r_results.loc[k, "bowker_df"])
         assert_allclose(b.pvalue, r_results.loc[k, "bowker_pvalue"])
+
+
+def test_symmetry_invalid_method():
+    with pytest.raises(ValueError, match="must be 'bowker'"):
+        ctab.SquareTable(tables[2]).symmetry(method="mcnemar")
 
 
 def test_mcnemar():
@@ -311,6 +432,15 @@ def test_mcnemar_correction_unequal_counts():
     assert_allclose(res.statistic, 9 / 5, rtol=1e-14)
 
 
+def test_mcnemar_exact_non_integer():
+    table = np.array([[5, 2.5], [3, 5]])
+    with pytest.raises(ValueError, match="exact can only be used with tables"):
+        ctab.mcnemar(table)
+    # the chi-square test does not need integers, (3 - 2.5)**2 / (3 + 2.5)
+    res = ctab.mcnemar(table, exact=False, correction=False)
+    assert_allclose(res.statistic, 0.25 / 5.5, rtol=1e-14)
+
+
 def test_mcnemar_non_2x2():
     # GH#9485: mcnemar only uses the [0, 1] and [1, 0] cells, so a table
     # that is not 2x2 must raise instead of silently ignoring the rest.
@@ -345,6 +475,15 @@ def test_from_data_stratified():
     assert_equal(tab1.table, e)
 
 
+def test_from_data_stratified_invalid_stratum():
+    # a takes a single value in the second stratum
+    df = pd.DataFrame(
+        {"a": [0, 1, 0, 1, 0, 0], "b": [0, 0, 1, 1, 0, 1], "s": [0, 0, 0, 0, 1, 1]}
+    )
+    with pytest.raises(ValueError, match="Invalid table dimensions"):
+        ctab.StratifiedTable.from_data("a", "b", "s", df)
+
+
 def test_from_data_2x2():
 
     df = pd.DataFrame([[1, 1, 1, 0, 1, 0, 1, 0], [0, 1, 0, 1, 0, 1, 0, 0]]).T
@@ -357,6 +496,21 @@ def test_from_data_2x2():
     # Test ndarray
     tab1 = ctab.Table2x2.from_data(np.asarray(df), shift_zeros=False)
     assert_equal(tab1.table, e)
+
+
+@pytest.mark.parametrize("as_frame", [False, True])
+def test_from_data_table(as_frame):
+    # counts of the pairs of values in the first two columns, by hand
+    data = np.array([[0, 0, 9], [0, 1, 9], [1, 0, 9], [1, 1, 9], [1, 1, 9], [2, 1, 9]])
+    data = pd.DataFrame(data) if as_frame else data
+    tab = ctab.Table.from_data(data, shift_zeros=False)
+    assert_equal(tab.table, [[1, 1], [1, 2], [0, 1]])
+
+
+@pytest.mark.parametrize("table", [np.ones((3, 3)), np.ones(4), np.ones((2, 2, 2))])
+def test_table2x2_not_2x2(table):
+    with pytest.raises(ValueError, match="Table2x2 takes a 2x2 table"):
+        ctab.Table2x2(table)
 
 
 def test_cochranq():
