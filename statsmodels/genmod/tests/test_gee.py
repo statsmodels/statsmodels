@@ -253,36 +253,52 @@ class TestGEE:
         with pytest.raises(NotImplementedError, match=msg):
             model.mean_deriv_exog(model.exog, result.params.values)
 
-    @pytest.mark.parametrize("ncat", [2, 3])
-    def test_margins_ordinal(self, ncat):
+    def test_margins_ordinal_three_categories(self):
         # The marginal effects of OrdinalGEE average the derivatives
         # p_j (1 - p_j) b of P(y > c_j) = expit(a_j + x'b) over the
-        # observations and the thresholds c_j. With two categories the
-        # threshold indicator is the constant. With more, the effects have
-        # rows for the threshold indicators, which is deprecated.
+        # observations and the thresholds c_j. For more than two categories
+        # they have rows for the threshold indicators, which is deprecated.
         rng = np.random.default_rng(3297)
         n = 120
         exog = rng.standard_normal((n, 2))
         latent = exog @ [1.0, -0.5] + rng.logistic(size=n)
-        endog = np.digitize(latent, [-0.5, 0.8][: ncat - 1])
+        endog = np.digitize(latent, [-0.5, 0.8])
         groups = np.repeat(np.arange(n // 3), 3)
         result = gee.OrdinalGEE(endog, exog, groups).fit()
-        if ncat == 2:
-            with warnings.catch_warnings():
-                warnings.simplefilter("error")
-                marg = result.get_margeff()
-        else:
-            msg = "more than two response categories is deprecated"
-            with pytest.warns(FutureWarning, match=msg):
-                marg = result.get_margeff()
+        msg = "more than two response categories is deprecated"
+        with pytest.warns(FutureWarning, match=msg):
+            marg = result.get_margeff()
 
         params = np.asarray(result.params)
-        ncut = ncat - 1
-        prob = 1 / (1 + np.exp(-(params[:ncut] + (exog @ params[ncut:])[:, None])))
+        prob = 1 / (1 + np.exp(-(params[:2] + (exog @ params[2:])[:, None])))
         expected = (prob * (1 - prob)).mean() * params
-        if ncat == 2:
-            expected = expected[1:]
         assert_allclose(marg.margeff, expected, rtol=1e-10)
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [{}, {"at": "mean"}, {"method": "eydx"}, {"atexog": {1: 0.5}}],
+    )
+    def test_margins_ordinal_binary(self, kwargs):
+        # For a binary response, OrdinalGEE models P(y > c) = expit(a + x'b)
+        # like a binomial GEE with a constant, and the marginal effects
+        # agree, without a warning
+        rng = np.random.default_rng(3297)
+        n = 120
+        exog = rng.standard_normal((n, 2))
+        latent = exog @ [1.0, -0.5] + rng.logistic(size=n)
+        endog = 1.0 * (latent > 0.5)
+        groups = np.repeat(np.arange(n // 3), 3)
+        res_ord = gee.OrdinalGEE(endog, exog, groups).fit(ctol=1e-10)
+        res_bin = gee.GEE(
+            endog, tools.add_constant(exog), groups, family=families.Binomial()
+        ).fit(ctol=1e-10)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            marg = res_ord.get_margeff(**kwargs)
+        marg_bin = res_bin.get_margeff(**kwargs)
+        # rtol: both fits are solved to ctol=1e-10
+        assert_allclose(marg.margeff, marg_bin.margeff, rtol=1e-8)
+        assert_allclose(marg.margeff_se, marg_bin.margeff_se, rtol=1e-8)
 
     @pytest.mark.smoke
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
