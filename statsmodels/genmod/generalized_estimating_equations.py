@@ -3281,6 +3281,19 @@ class OrdinalGEEResultsWrapper(GEEResultsWrapper):
 wrap.populate_wrapper(OrdinalGEEResultsWrapper, OrdinalGEEResults)
 
 
+_gee_nominal_notes = (
+    _gee_nointercept
+    + """
+    .. versionchanged:: 0.16.0
+
+       The estimates and standard errors of a response with more than two
+       categories changed, because the derivative of the mean left out
+       terms. With NominalIndependence, the default, the estimates are the
+       maximum likelihood estimates of the multinomial logit model.
+"""
+)
+
+
 class NominalGEE(GEE):
 
     __doc__ = (
@@ -3290,7 +3303,7 @@ class NominalGEE(GEE):
             "extra_params": base._missing_param_doc,
             "family_doc": _gee_nominal_family_doc,
             "example": _gee_nominal_example,
-            "notes": _gee_nointercept,
+            "notes": _gee_nominal_notes,
         }
     )
 
@@ -3453,6 +3466,12 @@ class NominalGEE(GEE):
         """
         Derivative of the expected endog with respect to the parameters.
 
+        .. versionchanged:: 0.16.0
+
+           The derivative of the probability of a category includes the
+           terms of the other categories of the same observation, which
+           were left out.
+
         Parameters
         ----------
         exog : array_like
@@ -3486,8 +3505,12 @@ class NominalGEE(GEE):
         # expval' / denom.
         dmat = mprob[:, None] * exog
 
-        # Second term of the derivative: -expval * denom' / denom^2
+        # Second term of the derivative: -expval * denom' / denom^2, where
+        # denom' sums expval * exog over the rows of all categories of the
+        # same observation
         ddenom = expval[:, None] * exog
+        ddenom = np.reshape(ddenom, (-1, self.ncut, ddenom.shape[1])).sum(1)
+        ddenom = np.repeat(ddenom, self.ncut, axis=0)
         dmat -= mprob[:, None] * ddenom / denom[:, None]
 
         return dmat

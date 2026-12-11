@@ -1552,6 +1552,59 @@ class TestGEE:
             model1 = gee.NominalGEE(y, x, groups, cov_struct=nmi)
             model1.fit()
 
+    def test_nominal_mean_deriv(self):
+        # The derivative of P(y = c_j) = exp(x'b_j) / (1 + sum_k exp(x'b_k))
+        # with respect to b_k is p_j (1{j = k} - p_k) x
+        endog, exog, groups = load_data("gee_nominal_1.csv", icept=False)
+        model = gee.NominalGEE(endog, exog, groups)
+        ncut = model.ncut
+        assert ncut == 2
+        params = np.r_[0.4, 0.5, -0.9, -0.5]
+        lin_pred = model.exog @ params
+        deriv = model.mean_deriv(model.exog, lin_pred)
+
+        coef = params.reshape(ncut, -1)
+        eta = exog @ coef.T
+        prob = np.exp(eta) / (1 + np.exp(eta).sum(1))[:, None]
+        expected = np.empty((exog.shape[0], ncut, ncut * exog.shape[1]))
+        for j in range(ncut):
+            for k in range(ncut):
+                fac = prob[:, j] * ((j == k) - prob[:, k])
+                cols = slice(k * exog.shape[1], (k + 1) * exog.shape[1])
+                expected[:, j, cols] = fac[:, None] * exog
+        expected = expected.reshape(-1, ncut * exog.shape[1])
+        assert_allclose(deriv, expected, rtol=1e-12)
+
+    def test_nominal_independence_mnlogit(self):
+        # With NominalIndependence, the working covariance of the indicators
+        # of an observation is their multinomial covariance, so that the
+        # estimating equations are the score equations of the multinomial
+        # logit. The parameters of category c_j are those of MNLogit with
+        # the largest category as the base, here recoded to 0 since MNLogit
+        # uses the first category as the base. The naive covariance is the
+        # inverse information and the robust covariance is the cluster
+        # covariance without small-sample correction.
+        from statsmodels.discrete.discrete_model import MNLogit
+
+        endog, exog, groups = load_data("gee_nominal_1.csv", icept=False)
+        mod = gee.NominalGEE(endog, exog, groups)
+        assert isinstance(mod.cov_struct, cov_struct.NominalIndependence)
+        rslt = mod.fit(ctol=1e-10)
+
+        cats = np.unique(endog)
+        y_mnl = np.where(endog == cats[-1], 0, np.searchsorted(cats, endog) + 1)
+        mnl = MNLogit(y_mnl, exog).fit(method="newton", tol=1e-12, disp=False)
+        mnl_cl = MNLogit(y_mnl, exog).fit(
+            method="newton",
+            tol=1e-12,
+            disp=False,
+            cov_type="cluster",
+            cov_kwds={"groups": groups.astype(np.intp), "use_correction": False},
+        )
+        assert_allclose(rslt.params, mnl.params.T.ravel(), rtol=1e-7)
+        assert_allclose(rslt.standard_errors("naive"), mnl.bse.T.ravel(), rtol=1e-6)
+        assert_allclose(rslt.bse, mnl_cl.bse.T.ravel(), rtol=1e-6)
+
     @pytest.mark.smoke
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
@@ -1579,11 +1632,13 @@ class TestGEE:
         mod1 = gee.NominalGEE(endog, exog, groups, cov_struct=va)
         rslt1 = mod1.fit()
 
-        # Regression test
-        cf1 = np.r_[0.450009, 0.451959, -0.918825, -0.468266]
-        se1 = np.r_[0.08915936, 0.07005046, 0.12198139, 0.08281258]
-        assert_allclose(rslt1.params, cf1, rtol=1e-5, atol=1e-5)
-        assert_allclose(rslt1.standard_errors(), se1, rtol=1e-5, atol=1e-5)
+        # The solution of the independence estimating equations and its
+        # sandwich standard errors, computed with numerical derivatives of
+        # the multinomial probabilities and scipy.optimize.root
+        cf1 = np.r_[0.44944752, 0.45569985, -0.92007064, -0.46766728]
+        se1 = np.r_[0.09801821, 0.07718842, 0.13229421, 0.08544553]
+        assert_allclose(rslt1.params, cf1, rtol=1e-5)
+        assert_allclose(rslt1.standard_errors(), se1, rtol=1e-5)
 
         # Test with global odds ratio dependence
         va = cov_struct.GlobalOddsRatio("nominal")
@@ -1591,10 +1646,10 @@ class TestGEE:
         rslt2 = mod2.fit(start_params=rslt1.params)
 
         # Regression test
-        cf2 = np.r_[0.455365, 0.415334, -0.916589, -0.502116]
-        se2 = np.r_[0.08803614, 0.06628179, 0.12259726, 0.08411064]
-        assert_allclose(rslt2.params, cf2, rtol=1e-5, atol=1e-5)
-        assert_allclose(rslt2.standard_errors(), se2, rtol=1e-5, atol=1e-5)
+        cf2 = np.r_[0.45448248, 0.41945568, -0.92008924, -0.50485758]
+        se2 = np.r_[0.09632274, 0.07433944, 0.13264646, 0.0911768]
+        assert_allclose(rslt2.params, cf2, rtol=1e-5)
+        assert_allclose(rslt2.standard_errors(), se2, rtol=1e-5)
 
         # Make sure we get the correct results type
         assert_equal(type(rslt1), gee.NominalGEEResultsWrapper)
