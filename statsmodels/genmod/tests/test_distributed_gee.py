@@ -1,4 +1,5 @@
 import gc
+import warnings
 import weakref
 
 import numpy as np
@@ -263,6 +264,22 @@ def test_callable_partitions_and_names():
     assert_allclose(res.t_test("dose = 0").pvalue, res.pvalues[2], rtol=1e-12)
 
 
+def test_summary_names_without_warning():
+    # summary passed xname to Summary.add_table_2cols, where it is deprecated
+    # and unused, so that every call warned
+    endog, exog, groups = make_data("gaussian")
+    res = DistributedGEE(as_tuples(split(endog, exog, groups))).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        default = res.summary()
+        custom = res.summary(xname=["a", "b", "c"], yname="resp", title="T")
+    assert [row[0] for row in default.tables[1].data[1:]] == ["const", "x1", "x2"]
+    assert default.tables[0].data[0][1] == "y"
+    assert [row[0] for row in custom.tables[1].data[1:]] == ["a", "b", "c"]
+    assert custom.tables[0].data[0][1] == "resp"
+    assert custom.tables[0].title == "T"
+
+
 def test_use_t():
     endog, exog, groups = make_data("binomial")
     fam = families.Binomial()
@@ -354,6 +371,11 @@ def test_empty_raises():
         DistributedGEE([]).fit()
 
 
+# Whether the GEE fit of a partition with a singular information matrix
+# reaches its iteration limit depends on the rounding in the linear solves
+@pytest.mark.filterwarnings(
+    "ignore:Iteration limit:statsmodels.tools.sm_exceptions.IterationLimitWarning"
+)
 def test_collinear_raises():
     endog, exog, groups = make_data("gaussian")
     exog = np.column_stack([exog, exog[:, 1]])
