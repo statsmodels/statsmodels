@@ -1377,7 +1377,17 @@ class BinomialBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             raise ValueError(msg)
 
     @classmethod
-    def from_formula(cls, formula, vc_formulas, data, vcp_p=1, fe_p=2, eval_env=None):
+    def from_formula(
+        cls,
+        formula,
+        vc_formulas,
+        data,
+        vcp_p=1,
+        fe_p=2,
+        vcp_names=None,
+        vc_names=None,
+        eval_env=None,
+    ):
         """
         Create a BinomialBayesMixedGLM from a formula and a DataFrame.
 
@@ -1409,6 +1419,17 @@ class BinomialBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             deviations of the random effects.
         fe_p : float, optional
             The prior standard deviation for the fixed effects parameters.
+        vcp_names : list of str, optional
+            The names of the variance component parameters, one for each
+            item of `vc_formulas`.  If None, the keys of `vc_formulas`.
+
+            .. versionadded:: 0.16.0
+        vc_names : list of str, optional
+            The names of the random effect realizations, one for each
+            column of the random effects design matrix.  If None, the
+            column names that the formulas in `vc_formulas` create.
+
+            .. versionadded:: 0.16.0
         eval_env : int or dict, optional
             The namespace in which variables of the formulas that are not in
             ``data`` are looked up. None (the default) or 1 is the namespace
@@ -1440,8 +1461,8 @@ class BinomialBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             vcp_p=x.vcp_p,
             fe_p=x.fe_p,
             fep_names=x.fep_names,
-            vcp_names=x.vcp_names,
-            vc_names=x.vc_names,
+            vcp_names=vcp_names if vcp_names is not None else x.vcp_names,
+            vc_names=vc_names if vc_names is not None else x.vc_names,
         )
         mod.data = x.data
 
