@@ -15,6 +15,38 @@ from statsmodels.stats.multivariate import confint_mvmean_fromstats
 from statsmodels.tools.testing import Holder
 
 
+@pytest.mark.parametrize("shape", ["1d", "column"])
+def test_mvmean_one_variable(shape):
+    # With one variable Hotelling's T^2 is the square of the t statistic and
+    # the F test is the two-sided t test; the confidence interval is the t
+    # interval. A 1-d array raised ValueError in confint_mvmean; #11303 and
+    # #11411 fixed test_mvmean and test_mvmean_2indep.
+    from scipy import stats
+
+    rs = np.random.default_rng(5150)
+    x = rs.normal(0.3, 1.0, size=25)
+    y = rs.normal(0.0, 1.0, size=30)
+    xx, yy = (x, y) if shape == "1d" else (x[:, None], y[:, None])
+
+    res = smmv.test_mvmean(xx, 0.1)
+    tt = stats.ttest_1samp(x, 0.1)
+    assert_allclose(res.t2, tt.statistic**2, rtol=1e-12)
+    assert_allclose(res.statistic, tt.statistic**2, rtol=1e-12)
+    assert_allclose(res.pvalue, tt.pvalue, rtol=1e-10)
+    assert_equal(res.df, (1, 24))
+
+    res = smmv.test_mvmean_2indep(xx, yy)
+    tt = stats.ttest_ind(x, y)
+    assert_allclose(res.t2, tt.statistic**2, rtol=1e-12)
+    assert_allclose(res.pvalue, tt.pvalue, rtol=1e-10)
+    assert_equal(res.df, (1, 53))
+
+    low, upp, values = smmv.confint_mvmean(xx, alpha=0.1)
+    ci = weightstats.DescrStatsW(x).tconfint_mean(alpha=0.1)
+    assert_allclose(np.concatenate([low, upp]), ci, rtol=1e-12)
+    assert_allclose(values, [x.mean()], rtol=1e-13)
+
+
 def test_mv_mean():
     # names = ['id', 'mpg1', 'mpg2', 'add']
     x = np.asarray([[1.0, 24.0, 23.5, 1.0],
@@ -555,6 +587,32 @@ class TestCovStructure:
         assert_allclose(pv, pv_2, rtol=1e-6)
 
 
+def test_degenerate_input_raises():
+    # One block in test_cov_blockdiagonal and one sample in test_cov_oneway
+    # raised ZeroDivisionError. test_mvmean needs more observations than
+    # variables (the F distribution has nobs - k_vars denominator degrees of
+    # freedom), which #11411 checks.
+    rs = np.random.default_rng(6271)
+    for nobs in (2, 3):
+        with pytest.raises(ValueError, match="number of observations must be"):
+            smmv.test_mvmean(rs.normal(size=(nobs, 3)))
+    # with one more observation, T^2 = n xbar' S^-1 xbar has F(3, 1)
+    x = rs.normal(size=(4, 3))
+    res = smmv.test_mvmean(x)
+    xbar = x.mean(0)
+    t2 = 4 * xbar @ np.linalg.solve(np.cov(x, rowvar=False), xbar)
+    assert_allclose(res.t2, t2, rtol=1e-10)
+    assert_equal(res.df, (3, 1))
+
+    cov = np.array([[2.0, 0.5, 0.1], [0.5, 1.0, 0.3], [0.1, 0.3, 1.5]])
+    # [0, 3] is an empty block and one of all variables
+    for block_len in ([3], [0, 3]):
+        with pytest.raises(ValueError, match="at least two blocks, got one block"):
+            smmv.test_cov_blockdiagonal(cov, 50, block_len)
+    with pytest.raises(ValueError, match="at least two samples, got 1"):
+        smmv.test_cov_oneway([cov], [50])
+
+
 def test_cov_oneway():
     # from Stata 14
     p_chi2 = .1944866419800838
@@ -594,6 +652,15 @@ def test_cov_oneway():
     assert_allclose(res.statistic_chi2, chi2, rtol=1e-10)
     assert_allclose(res.pvalue_chi2, p_chi2, rtol=1e-6)
     assert_equal(res.df_chi2, df)
+
+
+@pytest.mark.parametrize("nobs", [1, 0, -2])
+def test_cov_nobs_too_small_raises(nobs):
+    # test_cov needs nobs - 1 > 0: nobs=0 gave nan with warnings, a negative
+    # nobs a finite statistic and p-value, and nobs=1 ZeroDivisionError
+    cov = np.array([[2.0, 0.5], [0.5, 1.0]])
+    with pytest.raises(ValueError, match="nobs must be larger than 1"):
+        smmv.test_cov(cov, nobs, np.eye(2))
 
 
 @pytest.mark.parametrize("nobs", [0, -2])

@@ -204,7 +204,8 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
     Parameters
     ----------
     data : array_like
-        data with observations in rows and variables in columns
+        data with observations in rows and variables in columns. A
+        1-dimensional array is treated as a single variable (one column).
     lin_transf : array_like or None, optional
         The linear transformation or contrast matrix for transforming the
         vector of means. If this is None, then the identity matrix is used
@@ -246,7 +247,7 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
     Statistical Analysis. 6th ed. Upper Saddle River, N.J: Pearson Prentice
     Hall.
     """
-    x = np.asarray(data)
+    x = array_like(data, "data", ndim=2)
     nobs, k_vars = x.shape
     mean = x.mean(0)
     cov = np.cov(x, rowvar=False, ddof=0)
@@ -428,7 +429,13 @@ def test_cov(cov, nobs, cov_null):
         Covariance matrix of the data, estimated with denominator ``(N - 1)``,
         i.e., `ddof=1`.
     nobs : int
-        number of observations used in the estimation of the covariance
+        number of observations used in the estimation of the covariance,
+        at least 2.
+
+        .. versionchanged:: 0.16.0
+
+            Smaller values raise ValueError. Previously 0 gave nan, a
+            negative number a test statistic and 1 ZeroDivisionError.
     cov_null : array_like
         covariance under the null hypothesis
 
@@ -457,6 +464,8 @@ def test_cov(cov, nobs, cov_null):
     # Bartlett 1954 has fewer terms
     cov = array_like(cov, "cov", ndim=2)
     nobs = int_like(nobs, "nobs")
+    if nobs < 2:
+        raise ValueError(f"nobs must be larger than 1, got {nobs}")
     cov_null = array_like(cov_null, "cov_null", ndim=2)
 
     S = cov * (nobs - 1) / nobs
@@ -643,7 +652,13 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
     nobs : int or array_like
         number of observations used in the estimation of the covariance
     block_len : list of int
-        list of length of each square block
+        list of length of each square block. The last block can be left
+        out, it is the remainder. There must be at least two blocks.
+
+        .. versionchanged:: 0.16.0
+
+            A single block raises ValueError. Previously it raised
+            ZeroDivisionError.
 
     Returns
     -------
@@ -670,6 +685,11 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
     if k != sum(k_blocks):
         msg = "sample covariances and blocks do not have matching shape"
         raise ValueError(msg)
+    if sum(ki > 0 for ki in k_blocks) < 2:
+        raise ValueError(
+            "block_len must give at least two blocks, got one block of all "
+            f"{k} variables"
+        )
     logdet_blocks = sum(_logdet(c) for c in cov_blocks)
     a2 = k**2 - sum(ki**2 for ki in k_blocks)
     a3 = k**3 - sum(ki**3 for ki in k_blocks)
@@ -760,7 +780,12 @@ def test_cov_oneway(cov_list, nobs_list):
     ----------
     cov_list : list of array_like
         Covariance matrices of the sample, estimated with denominator
-        ``(N - 1)``, i.e., `ddof=1`.
+        ``(N - 1)``, i.e., `ddof=1`. At least two samples are needed.
+
+        .. versionchanged:: 0.16.0
+
+            A single sample raises ValueError. Previously it raised
+            ZeroDivisionError.
     nobs_list : list of int
         List of the number of observations used in the estimation of the
         covariance for each sample.
@@ -794,6 +819,8 @@ def test_cov_oneway(cov_list, nobs_list):
     # Note stata uses nobs in cov, this uses nobs - 1
     cov_list = [np.asarray(cov) for cov in cov_list]
     m = len(cov_list)
+    if m < 2:
+        raise ValueError(f"test_cov_oneway needs at least two samples, got {m}")
     nobs = sum(nobs_list)  # total number of observations
     k = cov_list[0].shape[0]
 
