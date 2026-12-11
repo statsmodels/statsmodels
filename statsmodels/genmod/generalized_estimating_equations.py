@@ -3161,6 +3161,12 @@ class OrdinalGEEResults(GEEResults):
         Plot the fitted probabilities of endog in an ordinal model,
         for specified values of the predictors.
 
+        .. versionchanged:: 0.16.0
+
+           A covariate whose name starts with "I(", such as a formula term
+           ``I(x ** 2)``, is no longer taken for the intercept of a
+           threshold, which raised a ``ValueError``.
+
         Parameters
         ----------
         ax : matplotlib.axes.Axes, optional
@@ -3206,9 +3212,8 @@ class OrdinalGEEResults(GEEResults):
             ]
 
         exog_means = self.model.exog.mean(0)
-        ix_icept = [
-            i for i, x in enumerate(self.model.exog_names) if x.startswith("I(")
-        ]
+        # The intercepts of the thresholds are the first columns
+        ix_icept = list(range(len(self.model.endog_values) - 1))
 
         for ev in exog_values:
 
