@@ -192,7 +192,7 @@ class QuantReg(RegressionModel):
             .. deprecated:: 0.16.0
 
                ``endog`` is deprecated and will be removed in statsmodels
-               0.17.0.
+               0.18.0.
         **kwargs
             Not used. Passing any keyword argument, such as ``use_t`` or
             ``cov_type``, which are ignored, warns.
@@ -232,7 +232,7 @@ class QuantReg(RegressionModel):
             bandwidth_scale, "bandwidth_scale", optional=True,
             options=("resid", "endog"), lower=False,
         )
-        # TODO(0.17.0): remove "endog" and this warning; default to "resid"
+        # TODO(0.18.0): remove "endog" and this warning; default to "resid"
         if bandwidth_scale is None:
             warnings.warn(
                 "The kernel bandwidth of QuantReg is scaled by the standard "
@@ -242,7 +242,7 @@ class QuantReg(RegressionModel):
                 "earlier versions. Pass bandwidth_scale=\"resid\" to silence "
                 "this warning, or bandwidth_scale=\"endog\" for the earlier "
                 "bandwidth, which is deprecated and will be removed in "
-                "statsmodels 0.17.0.",
+                "statsmodels 0.18.0.",
                 FutureWarning,
                 stacklevel=2,
             )
@@ -250,7 +250,7 @@ class QuantReg(RegressionModel):
         elif bandwidth_scale == "endog":
             warnings.warn(
                 "bandwidth_scale=\"endog\" is deprecated and will be removed "
-                "in statsmodels 0.17.0. The residuals give the scale used by "
+                "in statsmodels 0.18.0. The residuals give the scale used by "
                 "R's quantreg and Koenker (2005).",
                 FutureWarning,
                 stacklevel=2,
