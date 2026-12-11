@@ -2423,6 +2423,33 @@ def test_regularized_refit():
     assert_allclose(result1.bse[ii], result2.bse)
 
 
+def test_regularized_refit_pandas_and_list_start():
+    # the refit results were not wrapped, so that the names of the pandas
+    # data were lost, and a list start_params raised TypeError
+    n = 100
+    p = 5
+    rs = np.random.RandomState(3132)
+    names = [f"x{i}" for i in range(p)]
+    xmat = pd.DataFrame(rs.normal(size=(n, p)), columns=names)
+    # covariates 0 and 2 matter
+    yvec = pd.Series(xmat["x0"] + xmat["x2"] + rs.normal(size=n), name="y")
+    model = OLS(yvec, xmat)
+    result = model.fit_regularized(alpha=2.0, L1_wt=0.5, refit=True)
+    expected = OLS(yvec, xmat[["x0", "x2"]]).fit()
+    assert isinstance(result.params, pd.Series)
+    assert list(result.params.index) == names
+    assert list(result.bse.index) == names
+    assert_equal(np.flatnonzero(result.params), [0, 2])
+    assert_allclose(result.params[["x0", "x2"]], expected.params, rtol=1e-10)
+    assert_allclose(result.bse[["x0", "x2"]], expected.bse, rtol=1e-10)
+    assert list(result.resid.index) == list(yvec.index)
+    assert_allclose(result.resid, yvec - xmat @ result.params, rtol=1e-12)
+
+    expected = model.fit_regularized(alpha=0.5, L1_wt=0.5)
+    result = model.fit_regularized(alpha=0.5, L1_wt=0.5, start_params=[0] * p)
+    assert_allclose(result.params, expected.params, rtol=1e-12)
+
+
 def test_regularized_predict():
     # this also compares WLS with GLS
     n = 100

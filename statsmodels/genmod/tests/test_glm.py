@@ -3540,6 +3540,45 @@ class TestRegularized:
         ).fit()
         assert_allclose(result.params[ii], expected.params, rtol=1e-8)
 
+    @pytest.mark.parametrize("method", ["elastic_net", "l1_slsqp"])
+    def test_regularized_refit_pandas_names(self, method):
+        # the refit results were not wrapped, so that the names of the
+        # pandas data were lost
+        endog, exog = self._load_enet_data("binomial")
+        names = [f"x{i}" for i in range(exog.shape[1])]
+        exog = pd.DataFrame(exog, columns=names)
+        endog = pd.Series(endog, name="y")
+        model = GLM(endog, exog, family=sm.families.Binomial())
+        result = model.fit_regularized(method=method, alpha=0.1, refit=True)
+        ii = np.flatnonzero(result.params)
+        assert 0 < len(ii) < exog.shape[1]
+
+        expected = GLM(endog, exog.iloc[:, ii], family=sm.families.Binomial()).fit()
+        assert isinstance(result.params, pd.Series)
+        assert list(result.params.index) == names
+        assert list(result.bse.index) == names
+        assert_allclose(result.params.iloc[ii], expected.params, rtol=1e-8)
+        assert_allclose(result.bse.iloc[ii], expected.bse, rtol=1e-8)
+        assert_allclose(result.fittedvalues, model.predict(result.params), rtol=1e-12)
+        assert list(result.fittedvalues.index) == list(endog.index)
+
+    def test_regularized_start_params_list(self):
+        # a list start_params raised TypeError with method="elastic_net",
+        # and integer starting values gave integer estimates
+        endog, exog = self._load_enet_data("binomial")
+        k = exog.shape[1]
+        model = GLM(endog, exog, family=sm.families.Binomial())
+        expected = model.fit_regularized(alpha=0.05, L1_wt=0.5)
+        result = model.fit_regularized(alpha=0.05, L1_wt=0.5, start_params=[0] * k)
+        assert_allclose(result.params, expected.params, rtol=1e-12)
+        result = model.fit_regularized(
+            alpha=0.05, L1_wt=0.5, start_params=tuple(np.ones(k))
+        )
+        # the same minimum from another start, to the convergence tolerance
+        assert_allclose(result.params, expected.params, rtol=1e-6, atol=1e-8)
+        with pytest.raises(ValueError, match="start_params is required to have"):
+            model.fit_regularized(alpha=0.05, start_params=np.zeros(k - 1))
+
     def test_regularized_l1_slsqp_no_convergence_warns(self):
         from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
