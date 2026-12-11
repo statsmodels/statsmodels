@@ -16,6 +16,57 @@ from statsmodels.iolib.summary import Summary
 from statsmodels.tools.numdiff import approx_fprime
 
 
+def _start_params_model():
+    rng = np.random.default_rng(5501)
+    groups = np.repeat(np.arange(60), 4)
+    x = rng.standard_normal((240, 2))
+    u = np.repeat(rng.standard_normal(60), 4)
+    y = x @ [1.0, -0.5] + u + rng.standard_normal(240)
+    return QIF(y, x, groups, cov_struct=QIFExchangeable())
+
+
+@pytest.mark.parametrize("kind", ["array", "series", "int"])
+def test_start_params_not_modified(kind):
+    # start_params is not updated in place, and integer starting values are
+    # accepted.  The estimate does not depend on the start.
+    model = _start_params_model()
+    expected = model.fit(gtol=1e-10, tol=1e-12)
+    start = {
+        "array": np.array([0.5, 0.5]),
+        "series": pd.Series([0.5, 0.5]),
+        "int": np.array([0, 0]),
+    }[kind]
+    orig = start.copy()
+    result = model.fit(start_params=start, gtol=1e-10, tol=1e-12)
+    assert_allclose(start, orig, rtol=1e-15)
+    # rtol for the stopping rule
+    assert_allclose(result.params, expected.params, rtol=1e-6)
+
+
+def test_fit_arguments():
+    # maxiter is a count, the fit stops at the first gradient norm below
+    # gtol, and ddof_scale enters the scale.
+    model = _start_params_model()
+    result = model.fit(maxiter=1.0)
+    assert len(result.fit_history["qif"]) == 1
+    result = model.fit(start_params=np.zeros(2), gtol=1e-3, tol=1e-12)
+    gnorm = np.asarray(result.fit_history["gradnorm"])
+    assert len(gnorm) > 1
+    assert gnorm[-1] < 1e-3
+    assert np.all(gnorm[:-1] >= 1e-3)
+    result = model.fit(ddof_scale=0)
+    resid = model.endog - result.fittedvalues
+    assert_allclose(result.scale, np.mean(resid**2), rtol=1e-12)
+
+
+def test_fit_invalid_arguments():
+    model = _start_params_model()
+    with pytest.raises(ValueError, match="maxiter must be at least 1"):
+        model.fit(maxiter=0)
+    with pytest.raises(ValueError, match="start_params"):
+        model.fit(start_params=np.zeros(3))
+
+
 @pytest.mark.parametrize(
     "fam", [families.Gaussian(), families.Poisson(), families.Binomial()]
 )
