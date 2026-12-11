@@ -140,11 +140,23 @@ def ncf_cdf(x, dfn, dfd, nc):
 
 
 def ncf_sf(x, dfn, dfd, nc):
-    return 1 - special.ncfdtr(dfn, dfd, nc, x)
+    # 1 - ncfdtr loses the upper tail to cancellation; scipy's ncf.sf
+    # keeps relative accuracy there. It returns sf - 1 for nc == 0
+    # (scipy gh-26188), so fall back to the central F sf in that case.
+    sf = stats.ncf.sf(x, dfn, dfd, nc)
+    return np.where(np.asarray(nc) == 0, stats.f.sf(x, dfn, dfd), sf)[()]
 
 
 def ncf_ppf(q, dfn, dfd, nc):
-    return special.ncfdtri(dfn, dfd, nc, q)
+    # ncfdtri(q) cancels for q close to 1; invert the survival
+    # function there to keep the upper tail.
+    q = np.asarray(q, dtype=float)
+    res = np.where(
+        q <= 0.5,
+        special.ncfdtri(dfn, dfd, nc, q),
+        stats.ncf.isf(1 - q, dfn, dfd, nc),
+    )
+    return res[()]
 
 
 def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
