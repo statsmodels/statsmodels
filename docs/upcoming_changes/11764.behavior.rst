@@ -1,0 +1,4 @@
+- ``RankCompareResult.conf_int`` uses the normal distribution for any false
+  ``use_t``, such as 0 or ``numpy.False_``. Results of
+  ``rank_compare_2ordinal`` used a t interval and those of
+  ``rank_compare_2indep`` raised TypeError. :pr:`11764`
