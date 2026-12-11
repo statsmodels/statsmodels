@@ -18,6 +18,7 @@ from statsmodels.stats.effect_size import (
     _noncentrality_chisquare,
 )
 from statsmodels.tools.sm_exceptions import ModelWarning
+from statsmodels.tools.validation import array_like
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +100,13 @@ def test_chisquare_binning(
         ``counts`` and ``expected`` is used for binning instead.
     bins : int, optional
         Number of bins or groups to use for binning the data based on
-        ``sort_var``. Default is 10.
+        ``sort_var``. Default is 10. It must not be larger than the number
+        of observations.
+
+        .. versionchanged:: 0.16.0
+
+           A ``bins`` larger than the number of observations raises
+           ValueError. Before, the empty bins gave a nan statistic.
     df : int, optional
         Degrees of freedom of the chisquare distribution used to compute
         the p-value of the test. If None, then the degrees of freedom are
@@ -141,6 +148,14 @@ def test_chisquare_binning(
 
     observed = np.asarray(counts)
     expected = np.asarray(expected)
+    nobs = observed.shape[0]
+    # a scalar is the number of bins, an array the indices that split the
+    # observations as in np.array_split
+    if np.ndim(bins) == 0 and bins > nobs:
+        raise ValueError(
+            f"bins={bins} is larger than the number of observations, {nobs}. "
+            "bins must be at most nobs, so that no bin is empty."
+        )
     n_observed = observed.sum()
     n_expected = expected.sum()
     if not np.allclose(n_observed, n_expected, atol=1e-13):
@@ -160,6 +175,9 @@ def test_chisquare_binning(
 
     # k = 1 if observed.ndim == 1 else observed.shape[1]
     if sort_var is not None:
+        # an (nobs, 1) sort_var is one variable, argsort of a 2-dim array
+        # would sort each row
+        sort_var = array_like(sort_var, "sort_var", dtype=None, ndim=1)
         argsort = np.argsort(sort_var, kind=sort_method)
     else:
         argsort = np.arange(observed.shape[0])
@@ -212,6 +230,7 @@ def prob_larger_ordinal_choice(prob):
     prob : array_like
         Expected probabilities for ordinal choices, e.g., from prediction of
         an ordinal model with observations in rows and choices in columns.
+        The choices are along the last axis.
 
     Returns
     -------
@@ -236,10 +255,8 @@ def prob_larger_ordinal_choice(prob):
 
     prob = np.asarray(prob)
     cdf = prob.cumsum(-1)
-    if cdf.ndim == 1:
-        cdf_ = np.concatenate(([0], cdf))
-    elif cdf.ndim == 2:
-        cdf_ = np.concatenate((np.zeros((len(cdf), 1)), cdf), axis=1)
+    # cdf of zero before the first choice
+    cdf_ = np.concatenate((np.zeros((*cdf.shape[:-1], 1)), cdf), axis=-1)
     # r_1 = cdf_[..., 1:] + cdf_[..., :-1] - 1
     cdf_mid = (cdf_[..., 1:] + cdf_[..., :-1]) / 2
     r = cdf_mid * 2 - 1
@@ -328,6 +345,7 @@ def cov_multinomial(probs):
         along the last two axes.
     """
 
+    probs = np.asarray(probs)
     k = probs.shape[-1]
     di = np.diag_indices(k, 2)
     cov = probs[..., None] * probs[..., None, :]
@@ -349,8 +367,10 @@ def var_multinomial(probs):
 
     Returns
     -------
-    ndarray
-        Variance of the multinomial distribution for each choice.
+    ndarray, Series or DataFrame
+        Variance of the multinomial distribution for each choice, a Series
+        or DataFrame if `probs` is one.
     """
-    var = probs * (1 - probs)
+    # the ufuncs convert a list and keep a pandas input as pandas
+    var = np.multiply(probs, np.subtract(1, probs))
     return var

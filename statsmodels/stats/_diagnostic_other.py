@@ -239,6 +239,13 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     ----------
     result : GLMResults instance
         results instance with the constrained model
+        Models with ``freq_weights`` or ``var_weights`` are not supported.
+
+        .. versionchanged:: 0.16.0
+
+           A model with ``freq_weights`` or ``var_weights`` raises
+           NotImplementedError. The weights were ignored, so that the
+           statistics were wrong.
     exog_extra : array_like or None
         additional exogenous variables for variable addition test
         This can be set to None if mean_deriv is provided.
@@ -274,13 +281,18 @@ def lm_test_glm(result, exog_extra, mean_deriv=None):
     and other articles and text book by Wooldridge
     """
 
-    if hasattr(result, "_result"):
-        res = result._result
-    else:
-        res = result
+    # the results instance without the pandas wrapper, which would return
+    # residuals as Series for a model with pandas data
+    res = getattr(result, "_results", result)
 
     mod = result.model
     nobs = mod.endog.shape[0]
+    # the auxiliary regressions do not use the weights
+    for weights in ["freq_weights", "var_weights"]:
+        if getattr(mod, f"_has_{weights}", False):
+            raise NotImplementedError(
+                f"lm_test_glm does not support models with {weights}."
+            )
 
     # mean_func = mod.family.link.inverse
     dlinkinv = mod.family.link.inverse_deriv
@@ -369,7 +381,8 @@ def cm_test_robust(resid, resid_deriv, instruments, weights=1):
     weights : array_like, optional
         This is a weights function as used in WLS. The moment
         restrictions are multiplied by weights. This corresponds to the
-        inverse of the variance in a heteroskedastic model.
+        inverse of the variance in a heteroskedastic model. Either a
+        scalar or nobs weights, (nobs,) or (nobs, 1).
 
     Returns
     -------
@@ -406,9 +419,10 @@ def cm_test_robust(resid, resid_deriv, instruments, weights=1):
 
     from statsmodels.stats.multivariate_tools import partial_project
 
-    w_sqrt = np.sqrt(weights)
-    if np.size(weights) > 1:
-        w_sqrt = w_sqrt[:, None]
+    w_sqrt = np.sqrt(np.asarray(weights))
+    if w_sqrt.size > 1:
+        # one weight per observation, as a column
+        w_sqrt = w_sqrt.reshape(-1, 1)
     pp = partial_project(instruments * w_sqrt, resid_deriv * w_sqrt)
     mom_resid = pp.resid
 
