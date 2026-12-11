@@ -27,6 +27,7 @@ import pandas as pd
 
 from statsmodels.iolib import summary2
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.validation import array_like
 
 
 class RegressionFDR:
@@ -38,7 +39,8 @@ class RegressionFDR:
     endog : array_like
         The dependent variable of the regression
     exog : array_like
-        The independent variables of the regression
+        The independent variables of the regression, one per column. A
+        1-d array is a single variable.
     regeffects : RegressionEffects instance
         An instance of a RegressionEffects class that can compute
         effect sizes for the regression coefficients.
@@ -79,25 +81,37 @@ class RegressionFDR:
     alternative approach involving semidefinite programming.  See
     Barber and Candes for more information about both approaches.  The
     sdp approach requires that the cvxopt package be installed.
+
+    .. versionchanged:: 0.16.0
+
+        A `method` other than 'knockoff', a `design_method` other than
+        'equi' or 'sdp' and any other keyword argument raise. Previously
+        `method` and unknown keyword arguments were ignored.
     """
 
     def __init__(self, endog, exog, regeffects, method="knockoff", rng=None, **kwargs):
 
-        if hasattr(exog, "columns"):
-            self.xnames = exog.columns
-        else:
-            self.xnames = [f"x{j:d}" for j in range(exog.shape[1])]
+        if method != "knockoff":
+            raise ValueError(f"method must be 'knockoff', got {method!r}")
+        design_method = kwargs.pop("design_method", "equi")
+        if design_method not in ("equi", "sdp"):
+            raise ValueError(
+                f"design_method must be 'equi' or 'sdp', got {design_method!r}"
+            )
+        if kwargs:
+            raise TypeError(f"unexpected keyword arguments: {', '.join(kwargs)}")
 
-        exog = np.asarray(exog)
+        xnames = getattr(exog, "columns", None)
+        exog = array_like(exog, "exog", ndim=2)
         endog = np.asarray(endog)
-
-        if "design_method" not in kwargs:
-            kwargs["design_method"] = "equi"
+        if xnames is None:
+            xnames = [f"x{j:d}" for j in range(exog.shape[1])]
+        self.xnames = xnames
 
         self.rng = check_random_state(rng)
-        if kwargs["design_method"] == "equi":
+        if design_method == "equi":
             exog1, exog2, _ = _design_knockoff_equi(exog, self.rng)
-        elif kwargs["design_method"] == "sdp":
+        else:
             exog1, exog2, _ = _design_knockoff_sdp(exog, self.rng)
         endog = endog - np.mean(endog)
 
@@ -138,7 +152,7 @@ class RegressionFDR:
         self.fdr_df = df
 
     def threshold(self, tfdr):
-        """
+        r"""
         Return the threshold statistic for a given target FDR
 
         Parameters
@@ -151,10 +165,36 @@ class RegressionFDR:
         float
             The threshold statistic corresponding to `tfdr`, or
             np.inf if no such threshold exists.
-        """
 
-        if np.min(self._ufdr) <= tfdr:
-            return self._unq[self._ufdr <= tfdr][0]
+        Notes
+        -----
+        The threshold is the knockoff threshold of Barber and Candes
+        (2015), the smallest t among the nonzero absolute values of the
+        statistics W, ``abs(stats)``, at which the estimated FDR
+
+        .. math::
+
+           \frac{\#\{j: W_j \le -t\}}{\max(1, \#\{j: W_j \ge t\})}
+
+        is at most `tfdr`. The variables with ``stats >= threshold`` are
+        selected.
+
+        .. versionchanged:: 0.16.0
+
+            The threshold is taken over the nonzero absolute values of the
+            statistics. Previously it was the smallest statistic whose
+            estimated FDR was at most `tfdr`. It could be zero or negative,
+            and then variables with a zero or negative statistic were
+            selected.
+        """
+        stats = np.sort(self.stats)
+        t = np.unique(np.abs(stats))
+        t = t[t > 0]
+        numer = np.searchsorted(stats, -t, side="right")
+        denom = len(stats) - np.searchsorted(stats, t, side="left")
+        below = numer / np.maximum(denom, 1) <= tfdr
+        if np.any(below):
+            return t[below][0]
         else:
             return np.inf
 
@@ -248,13 +288,10 @@ def _design_knockoff_equi(exog, rng):
     exog = exog / xnm
 
     xcov = np.dot(exog.T, exog)
-    ev, _ = np.linalg.eig(xcov)
-
-    if np.iscomplexobj(ev):
-        if np.all(ev.imag == 0):
-            ev = ev.real
-        else:
-            raise RuntimeError("Expected real eigenvalues, got imaginary.")
+    # xcov is symmetric, so the symmetric eigenvalue solver applies; it returns
+    # real eigenvalues, also repeated ones, which the general solver can
+    # return as a complex pair whose imaginary part is rounding error.
+    ev = np.linalg.eigvalsh(xcov)
     evmin = np.min(ev)
 
     sl = min(2 * evmin, 1)
