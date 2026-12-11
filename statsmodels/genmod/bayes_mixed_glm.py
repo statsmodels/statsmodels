@@ -868,6 +868,34 @@ class _VariationalBayesMixedGLM:
         fep_mean_grad += np.dot(self.endog, self.exog)
         vc_mean_grad += self.exog_vc.transpose().dot(self.endog)
 
+        grads = (
+            fep_mean_grad,
+            fep_sd_grad,
+            vcp_mean_grad,
+            vcp_sd_grad,
+            vc_mean_grad,
+            vc_sd_grad,
+        )
+        return self._vb_elbo_grad_finish(
+            grads, fep_mean, vcp_mean, vc_mean, fep_sd, vcp_sd, vc_sd
+        )
+
+    def _vb_elbo_grad_finish(
+        self, grads, fep_mean, vcp_mean, vc_mean, fep_sd, vcp_sd, vc_sd
+    ):
+        # Add the gradients of the prior terms and of the entropy to the
+        # gradients of the expected log-likelihood, `grads`, with respect to
+        # fep_mean, fep_sd, vcp_mean, vcp_sd, vc_mean and vc_sd.  Returns the
+        # gradients with respect to the means and to the standard deviations.
+        (
+            fep_mean_grad,
+            fep_sd_grad,
+            vcp_mean_grad,
+            vcp_sd_grad,
+            vc_mean_grad,
+            vc_sd_grad,
+        ) = grads
+
         (
             fep_mean_grad_i,
             fep_sd_grad_i,
@@ -962,6 +990,12 @@ class _VariationalBayesMixedGLM:
             E* log p(y, fe, vcp, vc) - E* log q
 
         where E* is expectation with respect to the product of qj.
+
+        .. versionchanged:: 0.16.0
+
+           ``PoissonBayesMixedGLM`` computes the expected log-likelihood
+           in the ELBO in closed form instead of with a 10-point
+           quadrature rule, so its results change slightly.
 
         References
         ----------
@@ -1653,18 +1687,30 @@ class PoissonBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
         -------
         float
             The evidence lower bound value.
+
+        Notes
+        -----
+        The expected log-likelihood is computed in closed form: for a
+        linear predictor lp with a normal distribution with mean m and
+        variance v, E exp(lp) = exp(m + v / 2).
+
+        .. versionchanged:: 0.16.0
+
+           Computed in closed form.  Before, the expectation used a
+           10-point Gauss-Legendre rule, with a relative error of about
+           1e-3.
         """
 
         fep_mean, vcp_mean, vc_mean = self._unpack(vb_mean)
         fep_sd, vcp_sd, vc_sd = self._unpack(vb_sd)
         tm, tv = self._lp_stats(fep_mean, fep_sd, vc_mean, vc_sd)
 
-        def h(z):
-            return -np.exp(tm + np.sqrt(tv) * z)
+        # E[y * lp - exp(lp)] for the linear predictor lp ~ N(tm, tv)
+        iv = np.sum(self.endog * tm - np.exp(tm + tv / 2))
+        iv += self._elbo_common(fep_mean, fep_sd, vcp_mean, vcp_sd, vc_mean, vc_sd)
 
-        return self.vb_elbo_base(
-            h, tm, fep_mean, vcp_mean, vc_mean, fep_sd, vcp_sd, vc_sd
-        )
+        # The entropy of the variational distribution, without its constant
+        return iv + np.sum(np.log(vb_sd))
 
     def vb_elbo_grad(self, vb_mean, vb_sd):
         """
@@ -1686,16 +1732,35 @@ class PoissonBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             The gradient of the ELBO with respect to `vb_mean`.
         sd_grad : ndarray
             The gradient of the ELBO with respect to `vb_sd`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The gradient of the closed-form ELBO, see `vb_elbo`.  Before,
+           the gradient of the ELBO computed with a 10-point
+           Gauss-Legendre rule.
         """
 
         fep_mean, vcp_mean, vc_mean = self._unpack(vb_mean)
         fep_sd, vcp_sd, vc_sd = self._unpack(vb_sd)
         tm, tv = self._lp_stats(fep_mean, fep_sd, vc_mean, vc_sd)
 
-        def h(z):
-            y = -np.exp(tm + np.sqrt(tv) * z)
-            return y
-
-        return self.vb_elbo_grad_base(
-            h, tm, tv, fep_mean, vcp_mean, vc_mean, fep_sd, vcp_sd, vc_sd
+        # The derivatives of E[y * lp - exp(lp)] = y * tm - exp(tm + tv / 2)
+        # with respect to tm and tv.  tm is linear in the means, and tv in the
+        # variances, of the fixed and random effects; the variance
+        # parameters do not enter.
+        ex = np.exp(tm + tv / 2)
+        d_tm = self.endog - ex
+        d_tv = -ex / 2
+        grads = (
+            np.dot(d_tm, self.exog),
+            2 * fep_sd * np.dot(d_tv, self.exog**2),
+            0.0,
+            0.0,
+            self.exog_vc.transpose().dot(d_tm),
+            2 * vc_sd * self.exog_vc2.transpose().dot(d_tv),
+        )
+        return self._vb_elbo_grad_finish(
+            grads, fep_mean, vcp_mean, vc_mean, fep_sd, vcp_sd, vc_sd
         )

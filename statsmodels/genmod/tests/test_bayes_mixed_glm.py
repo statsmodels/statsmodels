@@ -638,23 +638,29 @@ def test_vb_elbo(family):
     fe_s, _, vc_s = np.split(vb_sd, [1, 3])
     tm = exog_fe @ fe_m + exog_vc @ vc_m
     tv = exog_fe**2 @ fe_s**2 + exog_vc**2 @ vc_s**2
+    # y * lp - b(lp), with b(lp) = exp(lp) (Poisson) or log(1 + exp(lp))
+    # (binomial).  E b(lp) by adaptive quadrature, accurate to about 1e-12.
     if family == "poisson":
-        # y * lp - exp(lp), E exp(lp) = exp(tm + tv / 2)
-        expected = np.sum(y * tm - np.exp(tm + tv / 2))
+        b = np.exp
     else:
-        # y * lp - log(1 + exp(lp))
-        def f(z, m, v):
-            return np.logaddexp(0, m + np.sqrt(v) * z) * stats.norm.pdf(z)
 
-        e_log1p = [
-            integrate.quad(f, -10, 10, args=(m, v))[0]
-            for m, v in zip(tm, tv, strict=True)
-        ]
-        expected = np.sum(y * tm) - np.sum(e_log1p)
-    # vb_elbo computes the expectation with a 10 point Gauss-Legendre rule on
-    # [-5, 5], whose error is about 1e-3 relative
+        def b(lp):
+            return np.logaddexp(0, lp)
+
+    def f(z, m, v):
+        return b(m + np.sqrt(v) * z) * stats.norm.pdf(z)
+
+    e_b = [
+        integrate.quad(f, -12, 12, args=(m, v), epsabs=0, epsrel=1e-12)[0]
+        for m, v in zip(tm, tv, strict=True)
+    ]
+    expected = np.sum(y * tm) - np.sum(e_b)
+    # The Poisson ELBO is in closed form.  The binomial one computes the
+    # expectation with a 10 point Gauss-Legendre rule on [-5, 5], whose error
+    # is about 1e-3 relative.
     data_part = elbo - _elbo_prior_entropy(model, vb_mean, vb_sd)
-    assert_allclose(data_part, expected, rtol=2e-3)
+    rtol = 1e-10 if family == "poisson" else 2e-3
+    assert_allclose(data_part, expected, rtol=rtol)
 
     # The other terms in closed form, without quadrature: change only the
     # distribution of the variance parameters, which leaves tm and tv as
@@ -667,6 +673,24 @@ def test_vb_elbo(family):
         model, vb_mean, vb_sd
     )
     assert_allclose(model.vb_elbo(vb_mean2, vb_sd2) - elbo, diff, rtol=1e-10)
+
+
+def test_vb_elbo_grad_poisson():
+    # The gradient of the closed-form Poisson ELBO against central
+    # differences, whose relative error here is below 1e-7
+    model = _crossed_model("poisson", vcp_p=0.8, fe_p=1.5)[0]
+    rng = np.random.default_rng(5520)
+    vb_mean = rng.normal(scale=0.5, size=13)
+    vb_sd = rng.uniform(0.2, 0.6, size=13)
+    mean_grad, sd_grad = model.vb_elbo_grad(vb_mean, vb_sd)
+    expected_mean = numdiff.approx_fprime(
+        vb_mean, lambda m: model.vb_elbo(m, vb_sd), centered=True
+    )
+    expected_sd = numdiff.approx_fprime(
+        vb_sd, lambda s: model.vb_elbo(vb_mean, s), centered=True
+    )
+    assert_allclose(mean_grad, expected_mean, rtol=1e-6)
+    assert_allclose(sd_grad, expected_sd, rtol=1e-6)
 
 
 @pytest.mark.parametrize("family", ["binomial", "poisson"])
@@ -782,16 +806,18 @@ def test_simple_poisson_vb():
         atol=1e-4,
     )
 
+    # The VB values changed in 0.16.0, when the Poisson ELBO became closed
+    # form (it used a 10 point quadrature rule)
     assert_allclose(
         rslt2.params[0:5],
-        np.r_[-0.07088814, -0.06373107, -0.22770786, 1.12923746, -1.26161339],
+        np.r_[-0.07089053, -0.06371687, -0.22670944, 1.12856558, -1.26287514],
         rtol=1e-4,
         atol=1e-4,
     )
 
     assert_allclose(
         rslt2.cov_params()[0:5],
-        np.r_[0.00747782, 0.0092554, 0.04508904, 0.02934488, 0.20312746],
+        np.r_[0.00754041, 0.00932921, 0.04507286, 0.02960456, 0.20420758],
         rtol=1e-4,
         atol=1e-4,
     )
@@ -970,9 +996,11 @@ def test_crossed_poisson_vb():
         atol=1e-4,
     )
 
+    # The VB values changed in 0.16.0, when the Poisson ELBO became closed
+    # form (it used a 10 point quadrature rule)
     assert_allclose(
         rslt2.params[0:5],
-        np.r_[-0.54691502, 0.22297158, -0.52673802, -0.06218684, 0.74385237],
+        np.r_[-0.54690069, 0.22307719, -0.52610186, -0.06279196, 0.74320363],
         rtol=1e-4,
         atol=1e-4,
     )
