@@ -3735,6 +3735,28 @@ def test_results_fittedvalues_resid_joint_likelihoods_cov_params_robust():
     assert_allclose(cov_robust, expected, rtol=1e-8)
 
 
+@pytest.mark.parametrize("cov_type", ["approx", "opg", "robust"])
+def test_cov_params_large_units(cov_type):
+    # Rescaling the data by c rescales the constants by c, the variance by
+    # c**2 and the covariance matrix accordingly. For data in large units
+    # there is far less information about the variance than about the
+    # other parameters, and cutting off small singular values relative to the
+    # largest dropped its direction, so that the covariance matrix was wrong
+    # and singular.
+    params = np.array([0.98, 0.02, 3.7, 9.6, 4.4])
+    scale = 1e4
+    d = np.array([1, 1, scale, scale, scale**2])
+    endog = np.asarray(fedfunds)
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    desired = mod.smooth(params, cov_type=cov_type).cov_params()
+    mod = markov_regression.MarkovRegression(scale * endog, k_regimes=2)
+    res = mod.smooth(params * d, cov_type=cov_type)
+    # The numerical errors scale with the largest element
+    atol = 1e-8 * np.abs(desired).max()
+    assert_allclose(res.cov_params() / np.outer(d, d), desired, rtol=1e-8, atol=atol)
+    assert "singular" not in str(res.summary())
+
+
 def test_cov_params_not_calculated_summary():
     # With a NaN constant the Hessian is not finite and the covariance matrix
     # cannot be calculated. The summary says so, and does not report a

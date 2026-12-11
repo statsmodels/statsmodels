@@ -24,7 +24,7 @@ from statsmodels.tools.numdiff import (
 )
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import EstimationWarning, MissingDataError
-from statsmodels.tools.tools import Bunch, pinv_extended
+from statsmodels.tools.tools import Bunch, _pinv_extended_scaled
 from statsmodels.tools.validation import array_like, is_int_like
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.regime_switching._hamilton_filter import (
@@ -2121,6 +2121,21 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
         `HamiltonFilterResults.expected_durations`. With time-varying
         transition probabilities and pandas data, a DataFrame indexed like
         the data.
+
+    Notes
+    -----
+    The covariance matrices are pseudo-inverses, and their rank decides
+    whether `summary` warns that the covariance matrix is singular. Both are
+    computed for the matrices scaled to a unit diagonal, so that they do not
+    depend on the units of the parameters.
+
+    .. versionchanged:: 0.16.0
+
+       The pseudo-inverses and the ranks were computed for the unscaled
+       matrices, which cut off the directions of parameters with much less
+       information than others, such as the variance of data in large units:
+       for a Markov switching model of data scaled by 1e4, every covariance
+       matrix could be wrong and `summary` warned that it was singular.
     """
 
     use_t = False
@@ -2308,7 +2323,7 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
         Hessian approximated by complex-step differentiation.
         """
         evaluated_hessian = self._hessian()
-        neg_cov, singular_values = pinv_extended(evaluated_hessian)
+        neg_cov, singular_values = _pinv_extended_scaled(evaluated_hessian)
 
         if self._rank is None:
             self._rank = np.linalg.matrix_rank(np.diag(singular_values))
@@ -2322,7 +2337,9 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
         product of gradients method.
         """
         score_obs = self._score_obs().T
-        cov_params, singular_values = pinv_extended(np.inner(score_obs, score_obs))
+        cov_params, singular_values = _pinv_extended_scaled(
+            np.inner(score_obs, score_obs)
+        )
 
         if self._rank is None:
             self._rank = np.linalg.matrix_rank(np.diag(singular_values))
@@ -2347,7 +2364,7 @@ class MarkovSwitchingResults(tsbase.TimeSeriesModelResults):
         set_rank = self._rank is None
         cov_opg = self.cov_params_opg
         evaluated_hessian = self._hessian()
-        cov_params, singular_values = pinv_extended(
+        cov_params, singular_values = _pinv_extended_scaled(
             np.dot(np.dot(evaluated_hessian, cov_opg), evaluated_hessian)
         )
         if set_rank:
