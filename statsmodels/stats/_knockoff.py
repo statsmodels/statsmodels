@@ -262,13 +262,10 @@ def _design_knockoff_equi(exog, rng):
     exog = exog / xnm
 
     xcov = np.dot(exog.T, exog)
-    ev, _ = np.linalg.eig(xcov)
-
-    if np.iscomplexobj(ev):
-        if np.all(ev.imag == 0):
-            ev = ev.real
-        else:
-            raise RuntimeError("Expected real eigenvalues, got imaginary.")
+    # xcov is symmetric, so its eigenvalues are real. The general solver can
+    # return close eigenvalues, such as those of orthogonal columns, as a
+    # complex pair whose imaginary part is rounding error.
+    ev = np.linalg.eig(xcov)[0].real
     evmin = np.min(ev)
 
     sl = min(2 * evmin, 1)

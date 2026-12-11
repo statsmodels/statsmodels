@@ -111,6 +111,32 @@ def test_sdp():
     assert_allclose(cm1 - cm3, np.diag(sl * np.ones(4)), rtol=1e-5, atol=1e-5)
 
 
+@pytest.mark.parametrize(
+    "corr, seed", [(0.0, 31), (0.0, 60), (0.0, 196), (0.0, 299), (0.6, 70), (0.6, 377)]
+)
+def test_equi_repeated_eigenvalues(corr, seed):
+    # Designs with a repeated eigenvalue of x'x: orthonormal columns
+    # (eigenvalue 1) and equicorrelated columns with correlation 0.6
+    # (eigenvalue 0.4, p - 1 times). The general eigenvalue solver can return
+    # repeated eigenvalues as complex pairs with a tiny imaginary part, which
+    # raised RuntimeError. Which seeds do that depends on LAPACK; these cover
+    # Windows and Linux builds of NumPy 1.23 to 2.5. The knockoffs are real,
+    # s = min(2 * (1 - corr), 1), and [X X_k]'[X X_k] has the blocks Sigma
+    # and Sigma - s I.
+    p = 6
+    sigma = (1 - corr) * np.eye(p) + corr
+    rs = np.random.default_rng(seed)
+    q, _ = np.linalg.qr(rs.normal(size=(30, p)))
+    x = q @ np.linalg.cholesky(sigma).T
+    y = x[:, 0] + rs.normal(size=30)
+    kn = RegressionFDR(y, x, kr.OLSEffects(), rng=rs)
+    assert kn.exog.dtype == np.float64
+    cross = sigma - min(2 * (1 - corr), 1) * np.eye(p)
+    expected = np.block([[sigma, cross], [cross, sigma]])
+    # atol: some elements are zero up to rounding
+    assert_allclose(kn.exog.T @ kn.exog, expected, rtol=1e-10, atol=1e-10)
+
+
 def test_threshold():
     # threshold() is exercised in test_sim below, but that test is marked
     # slow; check it here as a fast, non-slow test with a real assertion.
