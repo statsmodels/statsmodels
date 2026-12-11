@@ -428,17 +428,17 @@ class ProcessMLE(base.LikelihoodModel):
         if hasattr(exog, "columns"):
             xnames = list(exog.columns)
         else:
-            xnames = [f"Mean{j:d}" for j in range(exog.shape[1])]
+            xnames = [f"Mean{j:d}" for j in range(self.exog.shape[1])]
 
         if hasattr(exog_scale, "columns"):
             xnames += list(exog_scale.columns)
         else:
-            xnames += [f"Scale{j:d}" for j in range(exog_scale.shape[1])]
+            xnames += [f"Scale{j:d}" for j in range(self.exog_scale.shape[1])]
 
         if hasattr(exog_smooth, "columns"):
             xnames += list(exog_smooth.columns)
         else:
-            xnames += [f"Smooth{j:d}" for j in range(exog_smooth.shape[1])]
+            xnames += [f"Smooth{j:d}" for j in range(self.exog_smooth.shape[1])]
 
         if self._has_noise:
             if hasattr(exog_noise, "columns"):
@@ -446,7 +446,7 @@ class ProcessMLE(base.LikelihoodModel):
                 xnames += list(exog_noise.columns)
             else:
                 # If numpy-like, create default names
-                xnames += [f"Noise{j:d}" for j in range(exog_noise.shape[1])]
+                xnames += [f"Noise{j:d}" for j in range(self.exog_noise.shape[1])]
 
         self.data.param_names = xnames
 

@@ -367,6 +367,36 @@ def test_pandas_inputs(noise):
     assert names[-1] == ("no1" if noise else "sm1")
 
 
+@pytest.mark.parametrize("missing", ["none", "drop"])
+@pytest.mark.parametrize("noise", [False, True])
+def test_list_inputs(noise, missing):
+    # Nested lists give the same model as arrays; the names used to call
+    # .shape on the raw arguments
+    rng = np.random.default_rng(20261211)
+    y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(50, model1, noise, rng=rng)
+    arrays = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups)
+
+    def tolist(x):
+        return None if x is None else x.tolist()
+
+    mod = ProcessMLE(
+        tolist(y),
+        tolist(x_mean),
+        tolist(x_sc),
+        tolist(x_sm),
+        tolist(x_no),
+        tolist(time),
+        tolist(groups),
+        missing=missing,
+    )
+    assert mod.data.param_names == arrays.data.param_names
+    assert mod.k_scale == x_sc.shape[1]
+    assert mod.k_smooth == x_sm.shape[1]
+    params = arrays._get_start() + 0.1
+    assert_allclose(mod.loglike(params), arrays.loglike(params), rtol=1e-12)
+    assert_allclose(mod.score(params), arrays.score(params), rtol=1e-10)
+
+
 @pytest.mark.parametrize("noise", [False, True])
 @pytest.mark.parametrize("const", [False, True])
 def test_degrees_of_freedom(const, noise):
