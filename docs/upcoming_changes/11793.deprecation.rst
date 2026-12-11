@@ -1,0 +1,6 @@
+- The unused class attributes ``Family.valid`` and ``Poisson.valid`` of the
+  GLM families, the method ``CDFLink.deriv2_numdiff`` of the links (use
+  ``deriv2``) and keyword arguments to a call of the ``Log`` and ``LogC``
+  links, which were ignored, are deprecated. Each gives a ``FutureWarning``;
+  they will be removed (keyword arguments will raise a ``TypeError``) after
+  statsmodels 0.18 is released. :pr:`11793`

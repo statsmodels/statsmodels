@@ -2,12 +2,26 @@
 Defines the link functions to be used with GLM and GEE families.
 """
 
+import warnings
+
 import numpy as np
 import scipy.stats
 
 from statsmodels.tools.validation import array_like
 
 FLOAT_EPS = np.finfo(float).eps
+
+
+def _warn_extra_ignored(extra, name):
+    """Warn that the keyword arguments of a link call are ignored."""
+    if extra:
+        warnings.warn(
+            f"Keyword arguments are ignored by {name}.__call__. Passing them "
+            "is deprecated and will raise a TypeError after statsmodels 0.18 "
+            "is released.",
+            FutureWarning,
+            stacklevel=3,
+        )
 
 
 class Link:
@@ -499,6 +513,14 @@ class Log(Link):
         ----------
         p : array_like
             Mean parameters
+        **extra
+            Ignored.
+
+            .. deprecated:: 0.16.0
+
+               Additional keyword arguments are ignored. Passing any is
+               deprecated and will raise a TypeError after statsmodels 0.18
+               is released.
 
         Returns
         -------
@@ -509,6 +531,7 @@ class Log(Link):
         -----
         g(p) = log(p)
         """
+        _warn_extra_ignored(extra, "Log")
         x = self._clean(p)
         return np.log(x)
 
@@ -613,6 +636,14 @@ class LogC(Link):
         ----------
         p : array_like
             Mean parameters
+        **extra
+            Ignored.
+
+            .. deprecated:: 0.16.0
+
+               Additional keyword arguments are ignored. Passing any is
+               deprecated and will raise a TypeError after statsmodels 0.18
+               is released.
 
         Returns
         -------
@@ -623,6 +654,7 @@ class LogC(Link):
         -----
         g(p) = log(1-p)
         """
+        _warn_extra_ignored(extra, "LogC")
         x = self._clean(p)
         return np.log(1 - x)
 
@@ -832,6 +864,11 @@ class CDFLink(Logit):
         """
         Second derivative of the link function g''(p)
 
+        .. deprecated:: 0.16.0
+
+           ``deriv2_numdiff`` is deprecated and will be removed after
+           statsmodels 0.18 is released. Use ``deriv2``.
+
         Implemented through numerical differentiation of `deriv`.
 
         Parameters
@@ -847,6 +884,12 @@ class CDFLink(Logit):
         """
         from statsmodels.tools.numdiff import _approx_fprime_scalar
 
+        warnings.warn(
+            "deriv2_numdiff is deprecated and will be removed after "
+            "statsmodels 0.18 is released. Use deriv2.",
+            FutureWarning,
+            stacklevel=2,
+        )
         p = np.atleast_1d(p)
         # Note: special function for norm.ppf does not support complex
         return _approx_fprime_scalar(p, self.deriv, centered=True)
