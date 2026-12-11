@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from statsmodels.compat.numpy import np_matrix_rank
 from statsmodels.compat.python import lzip
 
 from collections import defaultdict
@@ -1063,7 +1064,7 @@ class GenericLikelihoodModel(LikelihoodModel):
         # and should contain any preprocessing that needs to be done for a model
         if self.exog is not None:
             # assume constant
-            er = np.linalg.matrix_rank(self.exog)
+            er = np_matrix_rank(self.exog)
             self.df_model = float(er - 1)
             self.df_resid = float(self.exog.shape[0] - er)
         else:

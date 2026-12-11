@@ -244,7 +244,8 @@ def pinv_extended(x, rcond=1e-15):
     s_orig = np.copy(s)
     m = u.shape[0]
     n = vt.shape[1]
-    cutoff = rcond * np.maximum.reduce(s)
+    # initial: no singular values for a matrix without rows or columns
+    cutoff = rcond * np.maximum.reduce(s, initial=0.0)
     for i in range(min(n, m)):
         if s[i] > cutoff:
             s[i] = 1.0 / s[i]

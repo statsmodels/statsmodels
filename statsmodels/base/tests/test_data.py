@@ -874,6 +874,42 @@ def test_handle_constant_exog_without_columns(hasconst, k_constant, pandas):
     assert OLS(y, x, hasconst=hasconst).k_constant == k_constant
 
 
+def _fit_empty_exog(name, y, x):
+    import statsmodels.api as sm
+
+    groups = np.repeat(np.arange(10), 3)
+    models = {
+        "OLS": lambda: sm.OLS(y, x).fit(),
+        "WLS": lambda: sm.WLS(y, x, weights=np.ones(len(y))).fit(),
+        "GLM": lambda: sm.GLM(y, x).fit(),
+        "GEE": lambda: sm.GEE(y, x, groups=groups).fit(),
+        "PHReg": lambda: sm.PHReg(np.abs(y) + 1, x).fit(),
+        "RLM": lambda: sm.RLM(y, x).fit(),
+        "QuantReg": lambda: sm.QuantReg(y, x).fit(0.5, bandwidth_scale="resid"),
+    }
+    return models[name]()
+
+
+@pytest.mark.parametrize(
+    "name", ["OLS", "WLS", "GLM", "GEE", "PHReg", "RLM", "QuantReg"]
+)
+def test_fit_exog_without_columns(name):
+    # numpy.linalg.matrix_rank and the pseudo-inverse raised for an exog
+    # without columns on NumPy < 2.3
+    y = np.random.default_rng(0).standard_normal(30)
+    x = np.empty((30, 0))
+    res = _fit_empty_exog(name, y, x)
+    assert np.asarray(res.params).shape == (0,)
+    assert res.model.df_resid == 30
+
+
+def test_generic_likelihood_exog_without_columns():
+    from statsmodels.base.model import GenericLikelihoodModel
+
+    mod = GenericLikelihoodModel(np.zeros(30), np.empty((30, 0)))
+    assert mod.df_resid == 30
+
+
 def test_dtype_object():
     # see GH#880
     rs = np.random.RandomState(8643652)

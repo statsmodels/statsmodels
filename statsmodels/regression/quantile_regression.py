@@ -15,6 +15,8 @@ code written by James P. Lesage in Applied Econometrics Using MATLAB(1999).PP.
 Prinoth (christian at prinoth dot name).
 """
 
+from statsmodels.compat.numpy import np_matrix_rank
+
 import warnings
 
 import numpy as np
@@ -276,7 +278,7 @@ class QuantReg(RegressionModel):
         endog = self.endog
         exog = self.exog
         nobs = self.nobs
-        exog_rank = np.linalg.matrix_rank(self.exog)
+        exog_rank = np_matrix_rank(self.exog)
         self.rank = exog_rank
         self.df_model = float(self.rank - self.k_constant)
         self.df_resid = self.nobs - self.rank
@@ -313,7 +315,7 @@ class QuantReg(RegressionModel):
             resid = np.where(resid < 0, q * resid, (1 - q) * resid)
             resid = np.abs(resid)
             xstar = exog / resid[:, np.newaxis]
-            diff = np.max(np.abs(beta - beta0))
+            diff = np.max(np.abs(beta - beta0), initial=0.0)
             history["params"].append(beta)
             history["mse"].append(np.mean(resid * resid))
 

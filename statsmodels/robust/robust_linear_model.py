@@ -14,6 +14,8 @@ R Venables, B Ripley. 'Modern Applied Statistics in S'  Springer, New York,
     2002.
 """
 
+from statsmodels.compat.numpy import np_matrix_rank
+
 import warnings
 
 import numpy as np
@@ -132,8 +134,8 @@ class RLM(base.LikelihoodModel):
         self.normalized_cov_params = np.dot(
             self.pinv_wexog, np.transpose(self.pinv_wexog)
         )
-        self.df_resid = float(self.exog.shape[0] - np.linalg.matrix_rank(self.exog))
-        self.df_model = float(np.linalg.matrix_rank(self.exog) - 1)
+        self.df_resid = float(self.exog.shape[0] - np_matrix_rank(self.exog))
+        self.df_model = float(np_matrix_rank(self.exog) - 1)
         self.nobs = float(self.endog.shape[0])
 
     def score(self, params):
