@@ -1,0 +1,7 @@
+- :func:`~statsmodels.multivariate.factor_rotation.promax` returned the
+  structure matrix ``A T`` instead of the rotated loadings, the pattern
+  matrix ``A inv(T)'`` that the oblique rotations of ``rotate_factors``
+  return. ``FactorResults.rotate("promax")`` stored the structure matrix as
+  the loadings, which the summary, the loading plots and the factor scores
+  use as the pattern matrix. ``promax`` now returns the pattern matrix, so
+  the promax loadings change; the rotation matrix does not. :pr:`11631`

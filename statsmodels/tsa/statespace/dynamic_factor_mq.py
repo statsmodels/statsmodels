@@ -172,6 +172,8 @@ class DynamicFactorMQStates(dict):
         If a dictionary, this defines the order of the factor blocks in the
         state vector. Otherwise, factors are ordered so that factors that load
         on more variables come first (and then alphabetically, to break ties).
+        The orders must be non-negative, and an order of 0 requires quarterly
+        variables (`k_endog_Q` > 0).
     factor_multiplicities : int or dict
         This argument provides a convenient way to specify multiple factors
         that load identically on variables. For example, one may want two
@@ -456,6 +458,21 @@ class DynamicFactorMQStates(dict):
                              " block of factors in `factor_orders`."
                              f" Duplicate entries for {duplicate_names}")
         self.factor_names = factor_names.tolist()
+
+        # Validate the orders. A block of order 0 has states only for the
+        # lags of its factors that the quarterly variables load on.
+        orders = self.factor_block_orders
+        negative = {block: int(order) for block, order in orders.items()
+                    if order < 0}
+        if negative:
+            raise ValueError("The order of each factor block must be"
+                             f" non-negative. Got {negative}.")
+        zero = [block for block, order in orders.items() if order == 0]
+        if zero and self.k_endog_Q == 0:
+            raise ValueError("A factor block of order 0 requires quarterly"
+                             " variables: with only monthly variables, the"
+                             " order of each factor block must be at least 1."
+                             f" Got order 0 for the block(s) {zero}.")
         self.max_factor_order = np.max(self.factor_block_orders)
 
         # Re-order the columns of the endog factor mapping to reflect the
@@ -750,6 +767,14 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         If a dictionary, this defines the order of the factor blocks in the
         state vector. Otherwise, factors are ordered so that factors that load
         on more variables come first (and then alphabetically, to break ties).
+        The orders must be non-negative, and an order of 0 (factors without
+        autoregression) requires quarterly variables.
+
+        .. versionchanged:: 0.16.0
+
+           A negative order, or an order of 0 with only monthly variables,
+           raises a ValueError. Such models could not be used, and raised
+           other errors when they were created or used.
     factor_multiplicities : int or dict, optional
         This argument provides a convenient way to specify multiple factors
         that load identically on variables. For example, one may want two
@@ -2580,6 +2605,13 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         transformed : bool, optional
             Whether or not `start_params` is already transformed. Default is
             True.
+
+            .. versionchanged:: 0.16.0
+
+               With ``transformed=False``, the start parameters are
+               transformed once. When the EM iterations restarted (see
+               `em_initialization`), they restarted from the transformed
+               start parameters transformed a second time.
         cov_type : str, optional
             The `cov_type` keyword governs the method for calculating the
             covariance matrix of parameter estimates. Can be one of:
@@ -2632,6 +2664,16 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             initialization, these states are switched to a diffuse
             initialization (with an `EstimationWarning`) and the EM
             iterations restart.
+
+            .. versionchanged:: 0.16.0
+
+               Every block of factors is checked, also with a global
+               initialization. In models without idiosyncratic AR(1) terms
+               and quarterly variables, only the first block of factors was
+               checked, and only with a global initialization, so a
+               non-stationary block could keep its stationary initialization
+               (with a loglikelihood of 0). In other models, a global
+               initialization raised an error.
         mstep_method : {'missing', 'nonmissing'}, optional
             The EM algorithm maximization step. If there are no NaN values
             in the dataset, this can be set to "nonmissing" (which is slightly
@@ -2725,35 +2767,35 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                 init = self.ssm.initialization
                 iloc = np.arange(self.k_states)
 
-                # We may only have global initialization if we have no
-                # quarterly variables and idiosyncratic_ar1=False
-                if self.k_endog_Q == 0 and not self.idiosyncratic_ar1:
-                    block = s.factor_blocks[0]
-                    if init.initialization_type == "stationary":
+                # A global initialization applies to every block of states. A
+                # global stationary initialization is the stationary
+                # initialization of each block (the transition and state
+                # covariance matrices are block diagonal), so the blocks are
+                # used instead, and a single block can be switched to diffuse.
+                # (With a single block of factors and no other states, the
+                # initialization of the blocks is again global.)
+                if init.initialization_type == "stationary":
+                    init = self._default_initialization()
+                global_type = init.initialization_type
+
+                # Factor blocks
+                for block in s.factor_blocks:
+                    b = tuple(iloc[block["factors"]])
+                    init_type = global_type or init.blocks[b].initialization_type
+                    if init_type == "stationary":
                         Tb = T[block["factors"], block["factors"]]
                         if not np.all(np.linalg.eigvals(Tb) < (1 - 1e-10)):
                             init.set(block["factors"], "diffuse")
                             switch_init.append(
                                 "factor block:"
                                 f" {tuple(block.factor_names)}")
-                else:
-                    # Factor blocks
-                    for block in s.factor_blocks:
-                        b = tuple(iloc[block["factors"]])
-                        init_type = init.blocks[b].initialization_type
-                        if init_type == "stationary":
-                            Tb = T[block["factors"], block["factors"]]
-                            if not np.all(np.linalg.eigvals(Tb) < (1 - 1e-10)):
-                                init.set(block["factors"], "diffuse")
-                                switch_init.append(
-                                    "factor block:"
-                                    f" {tuple(block.factor_names)}")
 
                 if self.idiosyncratic_ar1:
                     endog_names = self._get_endog_names(as_string=True)
                     # Monthly variables
                     for j in range(s["idio_ar_M"].start, s["idio_ar_M"].stop):
-                        init_type = init.blocks[(j,)].initialization_type
+                        init_type = (
+                            global_type or init.blocks[(j,)].initialization_type)
                         if init_type == "stationary":
                             if not np.abs(T[j, j]) < (1 - 1e-10):
                                 init.set(j, "diffuse")
@@ -2765,7 +2807,8 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                     # Quarterly variables
                     if self.k_endog_Q > 0:
                         b = tuple(iloc[s["idio_ar_Q"]])
-                        init_type = init.blocks[b].initialization_type
+                        init_type = (
+                            global_type or init.blocks[b].initialization_type)
                         if init_type == "stationary":
                             Tb = T[s["idio_ar_Q"], s["idio_ar_Q"]]
                             if not np.all(np.linalg.eigvals(Tb) < (1 - 1e-10)):
@@ -2781,8 +2824,10 @@ class DynamicFactorMQ(mlemodel.MLEModel):
                          " switched to diffuse for the following: "
                          f" {switch_init}, and fitting was restarted.",
                          EstimationWarning, stacklevel=2)
+                    self.ssm.initialization = init
+                    # The parameters in `params` are transformed
                     results = self.fit_em(
-                        start_params=params[-1], transformed=transformed,
+                        start_params=params[-1], transformed=True,
                         cov_type=cov_type, cov_kwds=cov_kwds,
                         maxiter=maxiter, tolerance=tolerance,
                         em_initialization=em_initialization,
@@ -2972,12 +3017,17 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             nobs = Eaa.shape[0] - 1
 
             # want: x = B A^{-1}, so solve: x A = B or solve: A' x' = B'
-            try:
-                f_A = cho_solve(cho_factor(A), B.T).T
-            except LinAlgError:
-                # Fall back to general solver if there are problems with
-                # positive-definiteness
-                f_A = np.linalg.solve(A, B.T).T
+            if A.size == 0:
+                # A block of order 0 has no autoregressive coefficients (SciPy
+                # 1.8 cannot solve with an empty matrix)
+                f_A = np.zeros(B.shape)
+            else:
+                try:
+                    f_A = cho_solve(cho_factor(A), B.T).T
+                except LinAlgError:
+                    # Fall back to general solver if there are problems with
+                    # positive-definiteness
+                    f_A = np.linalg.solve(A, B.T).T
 
             f_Q = (C - f_A @ B.T) / nobs
             factor_ar += f_A.ravel().tolist()
@@ -4528,7 +4578,9 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
         extra_top_right = []
         mle_retvals = getattr(self, "mle_retvals", None)
         mle_settings = getattr(self, "mle_settings", None)
-        if mle_settings is not None and mle_settings.method == "em":
+        # The settings of an EM fit are a Bunch with method "em", those of
+        # other optimizers a dict without "method"
+        if mle_settings is not None and mle_settings.get("method") == "em":
             extra_top_right += [("EM Iterations", [f"{mle_retvals.iter}"])]
 
         # Get the basic summary tables

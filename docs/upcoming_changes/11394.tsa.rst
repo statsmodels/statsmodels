@@ -1,0 +1,12 @@
+- The results of
+  :class:`~statsmodels.tsa.exponential_smoothing.ets.ETSModel`, and
+  those of the state space models, such as
+  :class:`~statsmodels.tsa.statespace.sarimax.SARIMAX`, with
+  ``cov_type="approx"``, returned a covariance matrix of the
+  parameters that was not positive semidefinite without a warning:
+  negative variances, standard errors of NaN, and negative Wald
+  statistics. This happens when the estimate is on a bound of the
+  parameters, which is common for the smoothing parameters of
+  ``ETSModel``, or is not a maximum of the likelihood. They warn with a
+  ``HessianInversionWarning``, and ``summary`` notes it. The
+  covariance matrix does not change. :pr:`11394`

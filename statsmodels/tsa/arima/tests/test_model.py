@@ -23,6 +23,7 @@ from scipy.linalg import toeplitz
 from statsmodels.datasets import macrodata
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import GLS
+from statsmodels.tools.sm_exceptions import HessianInversionWarning
 from statsmodels.tsa.arima.estimators.burg import burg
 from statsmodels.tsa.arima.estimators.hannan_rissanen import hannan_rissanen
 from statsmodels.tsa.arima.estimators.innovations import innovations, innovations_mle
@@ -846,7 +847,13 @@ def test_arima_low_memory_non_statespace_method():
     y, _ = _contract_arima_data()
     mod = ARIMA(y, order=(2, 0, 0), trend="n")
     conserve_memory = mod.ssm.conserve_memory
-    res = mod.fit(method="yule_walker", low_memory=True)
+    # With low memory the covariance matrix is cov_type="approx", which is not
+    # positive semidefinite at the Yule-Walker estimates (not a maximum of the
+    # loglikelihood)
+    with pytest.warns(
+        HessianInversionWarning, match="Covariance matrix is not positive"
+    ):
+        res = mod.fit(method="yule_walker", low_memory=True)
     assert mod.ssm.conserve_memory == conserve_memory
     assert res.filter_results.conserve_memory != conserve_memory
     assert res.smoothed_state is None

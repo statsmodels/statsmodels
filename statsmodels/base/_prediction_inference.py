@@ -954,7 +954,16 @@ def get_prediction(
 
     elif (which == "mean") and (use_endpoint is True) and (average is False):
         # endpoint transformation
-        k1 = self.model.exog.shape[1]
+        if exog is None:
+            k1 = self.model.exog.shape[1]
+        else:
+            # the columns of exog, which do not need the exog of the model
+            # that remove_data deletes
+            exog, row_labels = _get_exog_predict(
+                self, exog=exog, transform=transform, row_labels=row_labels
+            )
+            transform = False
+            k1 = exog.shape[1]
         if len(self.params) > k1:
             # TODO: we allow endpoint transformation only for the first link
             index = np.arange(k1)

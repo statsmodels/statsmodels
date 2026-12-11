@@ -5,6 +5,8 @@ Defines the link functions to be used with GLM and GEE families.
 import numpy as np
 import scipy.stats
 
+from statsmodels.tools.validation import array_like
+
 FLOAT_EPS = np.finfo(float).eps
 
 
@@ -66,9 +68,23 @@ class Link:
 
     def deriv2(self, p):
         """
-        Second derivative of the link function g''(p)
+        Second derivative of the link function g''(p).
 
-        implemented through numerical differentiation
+        Parameters
+        ----------
+        p : array_like
+            Mean parameters
+
+        Returns
+        -------
+        g''(p) : ndarray
+            The value of the second derivative of the link function g''(p)
+
+        Notes
+        -----
+        This reference implementation uses complex-step numerical
+        differentiation of `deriv`. Subclasses can override it with a closed
+        form.
         """
         from statsmodels.tools.numdiff import _approx_fprime_cs_scalar
 
@@ -85,7 +101,7 @@ class Link:
 
         Returns
         -------
-        g'^(-1)(z) : ndarray
+        g^(-1)'(z) : ndarray
             The value of the derivative of the inverse of the link function
 
         Notes
@@ -106,7 +122,7 @@ class Link:
 
         Returns
         -------
-        g'^(-1)(z) : ndarray
+        g^(-1)''(z) : ndarray
             The value of the second derivative of the inverse of the link
             function
 
@@ -125,11 +141,8 @@ class Logit(Link):
 
     Notes
     -----
-    call and derivative use a private method _clean to make trim p by
+    call and derivative use a private method _clean to trim p by
     machine epsilon so that p is in (0,1)
-
-    Alias of Logit:
-    logit = Logit()
     """
 
     def _clean(self, p):
@@ -208,9 +221,6 @@ class Logit(Link):
         Notes
         -----
         g'(p) = 1 / (p * (1 - p))
-
-        Alias for `Logit`:
-        logit = Logit()
         """
         p = self._clean(p)
         return 1.0 / (p * (1 - p))
@@ -226,7 +236,7 @@ class Logit(Link):
 
         Returns
         -------
-        g'^(-1)(z) : ndarray
+        g^(-1)'(z) : ndarray
             The value of the derivative of the inverse of the logit function
         """
         t = np.exp(z)
@@ -283,11 +293,11 @@ class Power(Link):
         Returns
         -------
         z : array_like
-            Power transform of x
+            Power transform of `p`
 
         Notes
         -----
-        g(p) = x**self.power
+        g(p) = p**power
         """
         if self.power == 1:
             return p
@@ -376,7 +386,7 @@ class Power(Link):
         -------
         g^(-1)'(z) : ndarray
             The value of the derivative of the inverse of the power transform
-        function
+            function
         """
         if self.power == 1:
             return np.ones_like(z)
@@ -394,9 +404,9 @@ class Power(Link):
 
         Returns
         -------
-        g^(-1)'(z) : ndarray
-            The value of the derivative of the inverse of the power transform
-        function
+        g^(-1)''(z) : ndarray
+            The value of the second derivative of the inverse of the power
+            transform function
         """
         if self.power == 1:
             return np.zeros_like(z)
@@ -446,7 +456,7 @@ class InverseSquared(Power):
     -----
     g(`p`) = 1/(`p`\*\*2)
 
-    Alias of statsmodels.genmod.families.links.Power(power=2.)
+    Alias of statsmodels.genmod.families.links.Power(power=-2.)
     """
 
     def __init__(self):
@@ -474,8 +484,8 @@ class Log(Link):
 
     Notes
     -----
-    call and derivative call a private method _clean to trim the data by
-    machine epsilon so that p is in (0,1). log is an alias of Log.
+    call and derivatives call a private method _clean to trim the data by
+    machine epsilon so that p is in (eps, inf).
     """
 
     def _clean(self, x):
@@ -509,12 +519,12 @@ class Log(Link):
         Parameters
         ----------
         z : array_like
-            The inverse of the link function at `p`
+            `z` is usually the linear predictor for a GLM or GEE model.
 
         Returns
         -------
         p : ndarray
-            The mean probabilities given the value of the inverse `z`
+            The mean, the value of the inverse link function at `z`
 
         Notes
         -----
@@ -534,11 +544,11 @@ class Log(Link):
         Returns
         -------
         g'(p) : ndarray
-            derivative of log transform of x
+            derivative of log transform of `p`
 
         Notes
         -----
-        g'(x) = 1/x
+        g'(p) = 1/p
         """
         p = self._clean(p)
         return 1.0 / p
@@ -555,11 +565,11 @@ class Log(Link):
         Returns
         -------
         g''(p) : ndarray
-            Second derivative of log transform of x
+            Second derivative of log transform of `p`
 
         Notes
         -----
-        g''(x) = -1/x^2
+        g''(p) = -1/p^2
         """
         p = self._clean(p)
         return -1.0 / p**2
@@ -571,7 +581,7 @@ class Log(Link):
         Parameters
         ----------
         z : array_like
-            The inverse of the link function at `p`
+            `z` is usually the linear predictor for a GLM or GEE model.
 
         Returns
         -------
@@ -588,8 +598,8 @@ class LogC(Link):
 
     Notes
     -----
-    call and derivative call a private method _clean to trim the data by
-    machine epsilon so that p is in (0,1). logc is an alias of LogC.
+    call and derivatives call a private method _clean to trim the data by
+    machine epsilon so that p is in (eps, 1 - eps).
     """
 
     def _clean(self, x):
@@ -623,12 +633,12 @@ class LogC(Link):
         Parameters
         ----------
         z : array_like
-            The inverse of the link function at `p`
+            `z` is usually the linear predictor for a GLM or GEE model.
 
         Returns
         -------
         p : ndarray
-            The mean probabilities given the value of the inverse `z`
+            The mean, the value of the inverse link function at `z`
 
         Notes
         -----
@@ -648,11 +658,11 @@ class LogC(Link):
         Returns
         -------
         g'(p) : ndarray
-            derivative of log-complement transform of x
+            derivative of log-complement transform of `p`
 
         Notes
         -----
-        g'(x) = -1/(1 - x)
+        g'(p) = -1/(1 - p)
         """
         p = self._clean(p)
         return -1.0 / (1.0 - p)
@@ -669,11 +679,11 @@ class LogC(Link):
         Returns
         -------
         g''(p) : ndarray
-            Second derivative of log-complement transform of x
+            Second derivative of log-complement transform of `p`
 
         Notes
         -----
-        g''(x) = -(-1/(1 - x))^2
+        g''(p) = -1/(1 - p)^2
         """
         p = self._clean(p)
         return -1 * np.power(-1.0 / (1.0 - p), 2)
@@ -686,7 +696,7 @@ class LogC(Link):
         Parameters
         ----------
         z : array_like
-            The inverse of the link function at `p`
+            `z` is usually the linear predictor for a GLM or GEE model.
 
         Returns
         -------
@@ -703,7 +713,7 @@ class LogC(Link):
         Parameters
         ----------
         z : array_like
-            The inverse of the link function at `p`
+            `z` is usually the linear predictor for a GLM or GEE model.
 
         Returns
         -------
@@ -714,10 +724,9 @@ class LogC(Link):
         return -np.exp(z)
 
 
-# TODO: the CDFLink is untested
 class CDFLink(Logit):
     """
-    The use the CDF of a scipy.stats distribution
+    The link given by the inverse CDF of a scipy.stats distribution
 
     CDFLink is a subclass of logit in order to use its _clean method
     for the link and its derivative.
@@ -725,11 +734,8 @@ class CDFLink(Logit):
     Parameters
     ----------
     dbn : scipy.stats distribution, optional
+        A continuous distribution with ``ppf``, ``cdf`` and ``pdf`` methods.
         Default is dbn=scipy.stats.norm
-
-    Notes
-    -----
-    The CDF link is untested.
     """
 
     def __init__(self, dbn=scipy.stats.norm):
@@ -763,12 +769,13 @@ class CDFLink(Logit):
         Parameters
         ----------
         z : array_like
-            The value of the inverse of the link function at `p`
+            `z` is usually the linear predictor for a GLM or GEE model.
 
         Returns
         -------
         p : ndarray
-            Mean probabilities.  The value of the inverse of CDF link of `z`
+            Mean probabilities.  The value of the inverse of the CDF link at
+            `z`
 
         Notes
         -----
@@ -801,7 +808,21 @@ class CDFLink(Logit):
         """
         Second derivative of the link function g''(p)
 
-        implemented through numerical differentiation
+        Parameters
+        ----------
+        p : array_like
+            Mean parameters
+
+        Returns
+        -------
+        g''(p) : ndarray
+            The value of the second derivative of the CDF link function
+
+        Notes
+        -----
+        g''(p) = -g^(-1)''(z) / g^(-1)'(z)^3 with z = g(p). It is exact if
+        `inverse_deriv2` has a closed form; otherwise it uses the numerical
+        `inverse_deriv2` of CDFLink.
         """
         p = self._clean(p)
         linpred = self.dbn.ppf(p)
@@ -811,7 +832,18 @@ class CDFLink(Logit):
         """
         Second derivative of the link function g''(p)
 
-        implemented through numerical differentiation
+        Implemented through numerical differentiation of `deriv`.
+
+        Parameters
+        ----------
+        p : array_like
+            Mean parameters
+
+        Returns
+        -------
+        g''(p) : ndarray
+            The value of the second derivative of the CDF link function, at
+            least 1d
         """
         from statsmodels.tools.numdiff import _approx_fprime_scalar
 
@@ -826,13 +858,13 @@ class CDFLink(Logit):
         Parameters
         ----------
         z : array_like
-            The inverse of the link function at `p`
+            `z` is usually the linear predictor for a GLM or GEE model.
 
         Returns
         -------
         g^(-1)'(z) : ndarray
-            The value of the derivative of the inverse of the logit function.
-            This is just the pdf in a CDFLink,
+            The value of the derivative of the inverse of the CDF link
+            function. This is the pdf of `dbn` at `z`.
         """
         return self.dbn.pdf(z)
 
@@ -849,13 +881,12 @@ class CDFLink(Logit):
         -------
         g^(-1)''(z) : ndarray
             The value of the second derivative of the inverse of the link
-            function
+            function, at least 1d
 
         Notes
         -----
-        This method should be overwritten by subclasses.
-
-        The inherited method is implemented through numerical differentiation.
+        This method is implemented through numerical differentiation of
+        `inverse_deriv`. Subclasses can override it with a closed form.
         """
         from statsmodels.tools.numdiff import _approx_fprime_scalar
 
@@ -873,12 +904,17 @@ class Probit(CDFLink):
     -----
     g(p) = scipy.stats.norm.ppf(p)
 
-    probit is an alias of CDFLink.
+    Probit is CDFLink with the default dbn=scipy.stats.norm.
     """
 
     def inverse_deriv2(self, z):
         """
         Second derivative of the inverse link function
+
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
 
         Parameters
         ----------
@@ -895,6 +931,7 @@ class Probit(CDFLink):
         -----
         This is the derivative of the pdf in a CDFLink
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return -z * self.dbn.pdf(z)
 
     def deriv2(self, p):
@@ -925,7 +962,7 @@ class Cauchy(CDFLink):
     -----
     g(p) = scipy.stats.cauchy.ppf(p)
 
-    cauchy is an alias of CDFLink with dbn=scipy.stats.cauchy
+    Cauchy is CDFLink with dbn=scipy.stats.cauchy.
     """
 
     def __init__(self):
@@ -954,6 +991,11 @@ class Cauchy(CDFLink):
         """
         Second derivative of the inverse of the Cauchy transform
 
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+
         Parameters
         ----------
         z : array_like
@@ -965,6 +1007,7 @@ class Cauchy(CDFLink):
             The value of the second derivative of the inverse of the
             Cauchy link function
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return -2 * z / (np.pi * (z**2 + 1) ** 2)
 
 
@@ -977,7 +1020,9 @@ class CLogLog(Logit):
 
     Notes
     -----
-    CLogLog is untested.
+    .. versionchanged:: 0.16.0
+        Improved numerical accuracy for small probabilities using ``log1p``
+        and ``expm1``.
     """
 
     def __call__(self, p):
@@ -999,7 +1044,7 @@ class CLogLog(Logit):
         g(p) = log(-log(1-p))
         """
         p = self._clean(p)
-        return np.log(-np.log(1 - p))
+        return np.log(-np.log1p(-p))
 
     def inverse(self, z):
         """
@@ -1009,7 +1054,7 @@ class CLogLog(Logit):
         Parameters
         ----------
         z : array_like
-            The value of the inverse of the CLogLog link function at `p`
+            `z` is usually the linear predictor for a GLM or GEE model.
 
         Returns
         -------
@@ -1020,7 +1065,7 @@ class CLogLog(Logit):
         -----
         g^(-1)(`z`) = 1-exp(-exp(`z`))
         """
-        return 1 - np.exp(-np.exp(z))
+        return -np.expm1(-np.exp(z))
 
     def deriv(self, p):
         """
@@ -1041,11 +1086,11 @@ class CLogLog(Logit):
         g'(p) = - 1 / ((p-1)*log(1-p))
         """
         p = self._clean(p)
-        return 1.0 / ((p - 1) * (np.log(1 - p)))
+        return 1.0 / ((p - 1) * (np.log1p(-p)))
 
     def deriv2(self, p):
         """
-        Second derivative of the C-Log-Log ink function
+        Second derivative of the C-Log-Log link function
 
         Parameters
         ----------
@@ -1058,7 +1103,7 @@ class CLogLog(Logit):
             The second derivative of the CLogLog link function
         """
         p = self._clean(p)
-        fl = np.log(1 - p)
+        fl = np.log1p(-p)
         d2 = -1 / ((1 - p) ** 2 * fl)
         d2 *= 1 + 1 / fl
         return d2
@@ -1070,7 +1115,7 @@ class CLogLog(Logit):
         Parameters
         ----------
         z : array_like
-            The value of the inverse of the CLogLog link function at `p`
+            `z` is usually the linear predictor for a GLM or GEE model.
 
         Returns
         -------
@@ -1113,11 +1158,16 @@ class LogLog(Logit):
         """
         Inverse of Log-Log transform link function
 
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+
 
         Parameters
         ----------
         z : array_like
-            The value of the inverse of the LogLog link function at `p`
+            `z` is usually the linear predictor for a GLM or GEE model.
 
         Returns
         -------
@@ -1128,6 +1178,7 @@ class LogLog(Logit):
         -----
         g^(-1)(`z`) = exp(-exp(-`z`))
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return np.exp(-np.exp(-z))
 
     def deriv(self, p):
@@ -1173,32 +1224,44 @@ class LogLog(Logit):
         """
         Derivative of the inverse of the Log-Log transform link function
 
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+
         Parameters
         ----------
         z : array_like
-            The value of the inverse of the LogLog link function at `p`
+            `z` is usually the linear predictor for a GLM or GEE model.
 
         Returns
         -------
         g^(-1)'(z) : ndarray
             The derivative of the inverse of the LogLog link function
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return np.exp(-np.exp(-z) - z)
 
     def inverse_deriv2(self, z):
         """
         Second derivative of the inverse of the Log-Log transform link function
 
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+
         Parameters
         ----------
         z : array_like
-            The value of the inverse of the LogLog link function at `p`
+            `z` is usually the linear predictor for a GLM or GEE model.
 
         Returns
         -------
         g^(-1)''(z) : ndarray
             The second derivative of the inverse of the LogLog link function
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return self.inverse_deriv(z) * (np.exp(-z) - 1)
 
 
@@ -1247,10 +1310,15 @@ class NegativeBinomial(Link):
         """
         Inverse of the negative binomial transform
 
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+
         Parameters
         ----------
         z : array_like
-            The value of the inverse of the negative binomial link at `p`.
+            `z` is usually the linear predictor for a GLM or GEE model.
 
         Returns
         -------
@@ -1261,11 +1329,17 @@ class NegativeBinomial(Link):
         -----
         g^(-1)(z) = exp(z)/(alpha*(1-exp(z)))
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return -1 / (self.alpha * (1 - np.exp(-z)))
 
     def deriv(self, p):
         """
         Derivative of the negative binomial transform
+
+        .. versionchanged:: 0.16.0
+
+           `p` is converted to an array, a list works and a Series gives an
+           ndarray.
 
         Parameters
         ----------
@@ -1279,13 +1353,19 @@ class NegativeBinomial(Link):
 
         Notes
         -----
-        g'(x) = 1/(x+alpha*x^2)
+        g'(p) = 1/(p+alpha*p^2)
         """
+        p = array_like(p, "p", dtype=None, mindim=0)
         return 1 / (p + self.alpha * p**2)
 
     def deriv2(self, p):
         """
         Second derivative of the negative binomial link function.
+
+        .. versionchanged:: 0.16.0
+
+           `p` is converted to an array, a list works and a Series gives an
+           ndarray.
 
         Parameters
         ----------
@@ -1300,8 +1380,9 @@ class NegativeBinomial(Link):
 
         Notes
         -----
-        g''(x) = -(1+2*alpha*x)/(x+alpha*x^2)^2
+        g''(p) = -(1+2*alpha*p)/(p+alpha*p^2)^2
         """
+        p = array_like(p, "p", dtype=None, mindim=0)
         numer = -(1 + 2 * self.alpha * p)
         denom = (p + self.alpha * p**2) ** 2
         return numer / denom
