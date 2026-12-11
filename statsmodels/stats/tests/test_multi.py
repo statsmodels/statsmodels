@@ -585,6 +585,27 @@ def test_fdrcorrection_invalid_method_raises():
         fdrcorrection_twostage(pvals, method="not-a-method")
 
 
+@pytest.mark.parametrize("shape", [(3, 3), (9, 1), (1, 9)])
+def test_fdrcorrection_pvals_not_1d_raises(shape):
+    # fdrcorrection checked the dimension with an assert, which python -O
+    # removes; fdrcorrection_twostage calls fdrcorrection. multipletests
+    # validates pvals with array_like since #11411.
+    pvals = np.linspace(0.01, 0.9, 9).reshape(shape)
+    with pytest.raises(ValueError, match="pvals must be 1-dimensional"):
+        fdrcorrection(pvals)
+    with pytest.raises(ValueError, match="pvals must be 1-dimensional"):
+        fdrcorrection_twostage(pvals)
+
+
+def test_pvals_scalar():
+    # a scalar is one p-value in multipletests, fdrcorrection requires 1-d
+    res = multipletests(0.02, method="b")
+    assert_equal(res[0], [True])
+    assert_allclose(res[1], [0.02], rtol=1e-12)
+    with pytest.raises(ValueError, match="pvals must be 1-dimensional"):
+        fdrcorrection(0.02)
+
+
 @pytest.mark.parametrize("method", sorted(multitest_methods_names))
 def test_issorted(method):
     # test that is_sorted keyword works correctly

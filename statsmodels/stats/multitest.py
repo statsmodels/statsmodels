@@ -446,7 +446,8 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
 
     """
     pvals = np.asarray(pvals)
-    assert pvals.ndim == 1, "pvals must be 1-dimensional, that is of shape (n,)"
+    if pvals.ndim != 1:
+        raise ValueError("pvals must be 1-dimensional, that is of shape (n,)")
     # alpha == 1 is allowed here: fdrcorrection_twostage legitimately calls
     # this with a capped stage-2 alpha of 1 (reject every p-value <= 1)
     alpha = float_like(alpha, "alpha")
