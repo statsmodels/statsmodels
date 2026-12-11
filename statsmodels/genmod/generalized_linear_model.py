@@ -20,6 +20,7 @@ McCullagh, P. and Nelder, J.A.  1989.  "Generalized Linear Models." 2nd ed.
 
 from statsmodels.compat.numpy import np_matrix_rank
 
+import copy
 import inspect
 import warnings
 
@@ -88,6 +89,13 @@ class GLM(base.LikelihoodModel):
         family = sm.families.Binomial().
         Each family can take a link instance as an argument.  See
         sm.families.family for more information.
+
+        .. versionchanged:: 0.16.0
+
+           A ``Binomial`` instance is copied, so that each model keeps its
+           own number of trials. Before, a ``Binomial`` instance used in a
+           model with a two-column endog kept those trials, and a later
+           model with the same instance used them.
     offset : array_like, optional
         An offset to be included in the model.  If provided, must be
         an array whose length is the number of rows in exog.
@@ -139,7 +147,8 @@ class GLM(base.LikelihoodModel):
         changes as well.
     family : Family
         The distribution family of the model. Can be any family in
-        sm.families.  Default is Gaussian.
+        sm.families.  Default is Gaussian. For ``Binomial``, a copy of the
+        instance that was passed.
     mu : ndarray
         The mean response of the transformed variable.  `mu` is the value of
         the inverse of the link function at lin_pred, where lin_pred is the
@@ -1446,6 +1455,9 @@ class GLM(base.LikelihoodModel):
         # preprocessing
         self.n_trials = np.ones(self.endog.shape[0])  # For binomial
         if isinstance(self.family, families.Binomial):
+            # initialize stores the number of trials in the family, so each
+            # model gets its own copy of a family instance that is shared
+            self.family = copy.copy(self.family)
             tmp = self.family.initialize(self.endog, self.freq_weights)
             self.endog = tmp[0]
             self.n_trials = tmp[1]

@@ -391,6 +391,41 @@ def test_binomial_counts_initialize_loglike():
         F.Binomial().initialize(np.ones((5, 3)), np.ones(5))
 
 
+@pytest.mark.parametrize("first", ["two-column", "one-column"])
+def test_binomial_instance_shared_by_glms(first):
+    # GLM stored the trials of a two-column endog in the Binomial instance,
+    # so a later model with the same instance used them: on star98 the
+    # one-column model had scale 21722 instead of 14.46. The results of the
+    # first model are used after the second model is fit.
+    from statsmodels.datasets import star98
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    data = star98.load()
+    counts = np.asarray(data.endog, dtype=float)
+    exog = np.column_stack(
+        [np.ones(counts.shape[0]), np.asarray(data.exog, dtype=float)]
+    )
+    trials = counts.sum(1)
+    models = {
+        "two-column": lambda fam: GLM(counts, exog, family=fam),
+        "one-column": lambda fam: GLM(
+            counts[:, 0] / trials, exog, family=fam, var_weights=trials
+        ),
+    }
+    second = "one-column" if first == "two-column" else "two-column"
+    shared = F.Binomial()
+    results = {
+        first: models[first](shared).fit(scale="dev"),
+        second: models[second](shared).fit(scale="dev"),
+    }
+    for name, res in results.items():
+        expected = models[name](F.Binomial()).fit(scale="dev")
+        assert_allclose(res.params, expected.params, rtol=1e-10)
+        assert_allclose(res.scale, expected.scale, rtol=1e-10)
+        assert_allclose(res.llf, expected.llf, rtol=1e-10)
+        assert_allclose(res.bse, expected.bse, rtol=1e-10)
+
+
 def _binomial_counts():
     # Binomial with n trials per observation, set as in GLM
     fam = F.Binomial()
