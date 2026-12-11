@@ -15,6 +15,7 @@ from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 from scipy.linalg import toeplitz
+from scipy.optimize import minimize_scalar
 
 from statsmodels.genmod import cov_struct
 import statsmodels.genmod.generalized_estimating_equations as gee
@@ -580,6 +581,93 @@ def test_autoregressive_nogrid_time_correlation(kind):
         xvx = xvx + exog[ii].T @ np.linalg.solve(vmat, exog[ii])
         xvy = xvy + exog[ii].T @ np.linalg.solve(vmat, endog[ii])
     assert_allclose(result.params, np.linalg.solve(xvx, xvy), rtol=1e-10)
+
+
+@pytest.mark.filterwarnings(
+    "error::statsmodels.tools.sm_exceptions.IterationLimitWarning"
+)
+@pytest.mark.parametrize("unit", [1.0, 1000.0])
+def test_autoregressive_nogrid_close_times_independent(unit):
+    # Independent observations at uniform times in [0, unit], the closest
+    # two 2.6e-4 * unit apart.  The estimate is zero, so that the fit is
+    # the independence fit.  With times in [0, 1], the search for dep_params
+    # itself alternated between zero and about 1e-11, a correlation of 0.99
+    # of the closest pair, and the fit reached the iteration limit.
+    rng = np.random.default_rng(57)
+    groups = np.repeat(np.arange(20), 5)
+    exog = np.column_stack((np.ones(100), rng.standard_normal(100)))
+    endog = rng.standard_normal(100)
+    time = np.sort(rng.uniform(size=(20, 5)), axis=1).ravel()
+
+    cs = cov_struct.Autoregressive(grid=False)
+    model = gee.GEE(endog, exog, groups, time=unit * time, cov_struct=cs)
+    result = model.fit()
+    assert cs.dep_params == 0
+    ind = gee.GEE(endog, exog, groups, cov_struct=cov_struct.Independence()).fit()
+    assert_allclose(result.params, ind.params, rtol=1e-10)
+    assert_allclose(result.bse, ind.bse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("seed", [11, 22, 33])
+@pytest.mark.parametrize("unit", [1.0, 1 / 64])
+def test_autoregressive_nogrid_objective(seed, unit):
+    # The estimator regresses each observation on each earlier one in its
+    # cluster, with coefficient dep_params ** distance, by least squares
+    # with weights from the previous estimate.  Compare the last update of
+    # the fit with a direct minimization of this objective over the decay
+    # rate -log(dep_params), for irregular times with a decay of 3 per
+    # unit of time.  In a unit 64 times as long, the decay is 192 per unit:
+    # the search for dep_params itself stopped at 1e-8 and gave zero.
+    rng = np.random.default_rng(seed)
+    sizes = [4, 3, 5, 4, 2, 6] * 5
+    groups = np.repeat(np.arange(len(sizes)), sizes)
+    n = len(groups)
+    exog = np.column_stack((np.ones(n), rng.standard_normal(n)))
+    time = np.concatenate([np.sort(rng.uniform(size=k)) for k in sizes])
+    endog = exog @ [1.0, 0.5]
+    for g in range(len(sizes)):
+        ii = groups == g
+        corr = np.exp(-3 * np.abs(np.subtract.outer(time[ii], time[ii])))
+        endog[ii] += np.linalg.cholesky(corr) @ rng.standard_normal(ii.sum())
+    time = unit * time
+
+    cs = cov_struct.Autoregressive(grid=False)
+    model = gee.GEE(endog, exog, groups, time=time, cov_struct=cs)
+    result = model.fit()
+
+    # The last update used the mean parameters and the dependence parameter
+    # of the iteration before.  The scale of the Pearson residuals does not
+    # change the minimizer.
+    resid = endog - exog @ result.fit_history["params"][-2]
+    dep = result.fit_history["dep_params"][-2]
+    pairs = []
+    for lb in model.group_labels:
+        ii = model.group_indices[lb]
+        for j1 in range(len(ii)):
+            for j0 in range(j1):
+                dist = time[ii[j1]] - time[ii[j0]]
+                pairs.append((resid[ii[j1]], resid[ii[j0]], dist))
+    r1, r0, dist = np.array(pairs).T
+    wts = 1 / (1 - dep ** (2 * dist))
+
+    def objective(log_decay):
+        coef = np.exp(-np.exp(log_decay) * dist)
+        return np.sum(wts * (r1 - coef * r0) ** 2)
+
+    grid = np.linspace(np.log(0.01 / unit), np.log(1e4 / unit), 2001)
+    k = np.argmin([objective(x) for x in grid])
+    opt = minimize_scalar(
+        objective,
+        bounds=(grid[k - 1], grid[k + 1]),
+        method="bounded",
+        options={"xatol": 1e-10},
+    )
+    decay = -np.log(cs.dep_params)
+    # Brent's method finds the correlation of the closest pair, near one,
+    # with a relative tolerance of 1.5e-8, so that the decay is less
+    # precise; the objective is flat at the minimum.
+    assert_allclose(decay, np.exp(opt.x), rtol=1e-4)
+    assert objective(np.log(decay)) <= opt.fun * (1 + 1e-10)
 
 
 @pytest.mark.parametrize("unit", [2.5, 0.5])

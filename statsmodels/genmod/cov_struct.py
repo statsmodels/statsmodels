@@ -971,6 +971,14 @@ class Autoregressive(CovStruct):
        when the times are not equally spaced or not in the order of the
        rows.
 
+       The search for `dep_params` is for the correlation of the two
+       closest observations, so that it does not depend on the unit of
+       time, and the estimate is zero if that correlation is below 1e-8.
+       Before, the estimate was zero if `dep_params` was below 1e-8, which
+       for times less than one unit apart can be a large correlation of
+       the closest observations, and the fit could alternate between the
+       two estimates.
+
     References
     ----------
     B Rosner, A Munoz.  Autoregressive modeling for the analysis of
@@ -1119,9 +1127,20 @@ class Autoregressive(CovStruct):
 
         residmat = np.array(residmat)
 
+        # Search for rho = dep_params ** dmin, the correlation of the closest
+        # pair, so that the search and its rules (a correlation below 1e-8
+        # is zero, the right bracket ends below 1 - 1e-6) do not depend on
+        # the unit of time, and zero means that no working correlation is
+        # above 1e-8.  For distances below one, a dep_params below 1e-8 can
+        # be a correlation near one of the closest pairs, and the fit could
+        # alternate between zero and such an estimate.  With the closest
+        # pairs one unit apart, as for integer times, nothing changes.
+        dmin = designx.min()
+        expo = designx / dmin
+
         # Need to minimize this
-        def fitfunc(a):
-            dif = residmat[:, 0] - (a**designx) * residmat[:, 1]
+        def fitfunc(rho):
+            dif = residmat[:, 0] - (rho**expo) * residmat[:, 1]
             return np.dot(dif**2, wts)
 
         # Left bracket point
@@ -1150,7 +1169,11 @@ class Autoregressive(CovStruct):
 
         from scipy.optimize import brent
 
-        self.dep_params = brent(fitfunc, brack=[b_lft, b_ctr, b_rgt])
+        rho = brent(fitfunc, brack=[b_lft, b_ctr, b_rgt])
+        # dep_params underflows to zero, the independence structure, for a
+        # decay of the correlation faster than about exp(-745) per unit of
+        # time.
+        self.dep_params = rho ** (1 / dmin)
 
     @Appender(CovStruct.covariance_matrix.__doc__)
     def covariance_matrix(self, endog_expval, index):
