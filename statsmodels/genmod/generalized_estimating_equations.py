@@ -3589,6 +3589,13 @@ class NominalGEE(GEE):
         Derivative of the expected endog with respect to exog for the
         multinomial model, used in analyzing marginal effects.
 
+        .. versionchanged:: 0.16.0
+
+           Raises ``NotImplementedError`` for a response with more than two
+           categories, for which the derivative was wrong or raised a
+           ``ValueError``. Marginal effects (``get_margeff``) are only
+           available for a binary response.
+
         Parameters
         ----------
         exog : array_like
@@ -3611,6 +3618,11 @@ class NominalGEE(GEE):
         offset_exposure should be None for the multinomial family.
         """
 
+        if self.ncut > 1:
+            raise NotImplementedError(
+                "The derivative with respect to exog, and the marginal "
+                "effects, are only available for a binary response"
+            )
         if offset_exposure is not None:
             warnings.warn(
                 "Offset/exposure ignored for the multinomial family",

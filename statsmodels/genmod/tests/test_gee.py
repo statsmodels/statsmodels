@@ -234,6 +234,25 @@ class TestGEE:
         assert_allclose(marg.margeff, np.r_[-0.41197961], rtol=1e-5)
         assert_allclose(marg.margeff_se, np.r_[0.1379962], rtol=1e-6)
 
+    @pytest.mark.parametrize("k_exog", [2, 3])
+    def test_margins_multinomial_three_categories(self, k_exog):
+        # The marginal effects of a response with three categories have one
+        # column per category, which GEEMargins cannot represent. With two
+        # covariates they were wrong, with three they raised a ValueError.
+        rng = np.random.default_rng(3297)
+        n = 120
+        exog = np.column_stack((np.ones(n), rng.standard_normal((n, k_exog - 1))))
+        endog = rng.integers(0, 3, size=n)
+        groups = np.repeat(np.arange(n // 3), 3)
+
+        model = gee.NominalGEE(endog, exog, groups)
+        result = model.fit()
+        msg = "only available for a binary response"
+        with pytest.raises(NotImplementedError, match=msg):
+            result.get_margeff()
+        with pytest.raises(NotImplementedError, match=msg):
+            model.mean_deriv_exog(model.exog, result.params.values)
+
     @pytest.mark.smoke
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
