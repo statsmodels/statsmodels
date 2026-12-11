@@ -1,0 +1,11 @@
+- Unknown options of ``power_ztost_prop`` (``dist``), ``proportions_ztost``
+  (``prop_var``), ``score_test_proportions_2indep`` (``compare``) and, with the
+  default method, ``test_proportions_2indep`` and
+  ``confint_proportions_2indep`` (``compare``) raise a ValueError; they raised
+  UnboundLocalError or KeyError. :pr:`11777`
+- Lists and tuples are accepted where the proportion functions document
+  array_like: ``std_prop``, the one-sided ``binom_test``,
+  ``power_proportions_2indep``, ``samplesize_proportions_2indep_onetail``,
+  ``proportions_chisquare_allpairs`` and
+  ``proportions_chisquare_pairscontrol``. The pairwise functions also accept an
+  int ``nobs`` and a labelled Series of counts. :pr:`11777`

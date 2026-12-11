@@ -240,12 +240,14 @@ def proportion_confint(
         When a pandas object is returned, then the index is taken from `count`.
         For DataFrames, columns are also taken from `count` when the output has
         the same number of columns. When side is not "two-sided", lower or upper
-        bound is set to 0 or 1 respectively. This bound is the scalar 0 or 1
-        also if the other bound is an array or a pandas object.
+        bound is set to 0 or 1 respectively, with the same type and shape as the
+        other bound.
 
         .. versionchanged:: 0.16.0
            DataFrame columns are preserved when the output has the same number of
-           columns as `count`.
+           columns as `count`. For array or pandas input, the bound that is set
+           to 0 or 1 is an array or pandas object like the other bound. Before,
+           it was the scalar 0 or 1.
 
     Notes
     -----
@@ -310,7 +312,7 @@ def proportion_confint(
 
     if method == "binom_test":
         count_a = _check(np.asarray(count_a), "count")
-        nobs_a = _check(np.asarray(nobs_a), "count")
+        nobs_a = _check(np.asarray(nobs_a), "nobs")
 
     q_ = count_a / nobs_a
 
@@ -424,6 +426,10 @@ def proportion_confint(
     if method in ["normal", "agresti_coull", "wilson"]:
         ci_low = np.clip(ci_low, 0, 1)
         ci_upp = np.clip(ci_upp, 0, 1)
+    if alternative == "larger":
+        ci_low = np.zeros(np.shape(ci_upp))
+    elif alternative == "smaller":
+        ci_upp = np.ones(np.shape(ci_low))
     if is_pandas:
         container = pd.Series if isinstance(count, pd.Series) else pd.DataFrame
         kwargs = {"index": count.index}
@@ -434,10 +440,6 @@ def proportion_confint(
             kwargs["columns"] = count.columns
         ci_low = container(ci_low, **kwargs)
         ci_upp = container(ci_upp, **kwargs)
-    if alternative == "larger":
-        ci_low = 0
-    elif alternative == "smaller":
-        ci_upp = 1
     if is_scalar:
         return float(ci_low), float(ci_upp)
     return ci_low, ci_upp
@@ -450,7 +452,13 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     Parameters
     ----------
     counts : array_like of int, 1-D
-        Number of observations in each category.
+        Number of observations in each category. A 2-D array with one
+        column, shape (k, 1), is used as the 1-D array of its k values.
+
+        .. versionchanged:: 0.16.0
+
+           A (k, 1) array gives a (k, 2) array of confidence intervals.
+           Before, the result had the shape (1, k, 2).
     alpha : float in (0, 1), optional
         Significance level, defaults to 0.05.
     method : {'goodman', 'sison-glaz'}, optional
@@ -532,6 +540,9 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1), bounds excluded")
     counts = np.array(counts, dtype=float)
+    if counts.ndim == 2 and counts.shape[1] == 1:
+        # one column, for example a one-column DataFrame
+        counts = counts[:, 0]
     if (counts < 0).any():
         raise ValueError("counts must be >= 0")
 
@@ -904,6 +915,16 @@ def proportion_effectsize(prop1, prop2, method="normal"):
     return es
 
 
+def _sequence_to_array(x):
+    """
+    Convert a list or tuple to an ndarray
+
+    Other values, including pandas objects and scalars, are returned
+    unchanged, so that the type of the results does not change for them.
+    """
+    return np.asarray(x) if isinstance(x, (list, tuple)) else x
+
+
 def std_prop(prop, nobs):
     """
     Standard error for the estimate of a proportion
@@ -912,16 +933,19 @@ def std_prop(prop, nobs):
 
     Parameters
     ----------
-    prop : array_like
+    prop : float or array_like
         proportion
-    nobs : int, array_like
+    nobs : int or array_like
         number of observations
 
     Returns
     -------
-    std : array_like
-        standard error for a proportion of nobs independent observations
+    std : float, ndarray, Series or DataFrame
+        standard error for a proportion of nobs independent observations. A
+        pandas object if prop or nobs is one.
     """
+    prop = _sequence_to_array(prop)
+    nobs = _sequence_to_array(nobs)
     return np.sqrt(prop * (1.0 - prop) / nobs)
 
 
@@ -980,7 +1004,7 @@ def _power_ztost(
     z_upp = (k_upp - mean_alt + continuity[1] * 0.5 / nobs) / std_alt
     if dist == "norm":
         power = stats.norm.cdf(z_upp) - stats.norm.cdf(z_low)
-    elif dist == "binom":
+    else:  # "binom", power_ztost_prop checks dist
         power = stats.binom.cdf(k_upp, nobs, mean_alt) - stats.binom.cdf(
             k_low - 1, nobs, mean_alt
         )
@@ -1213,7 +1237,7 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
     if alternative == "two-sided":
         pval = stats.binomtest(count, n=nobs, p=prop).pvalue
     elif alternative == "larger":
-        pval = stats.binom.sf(count - 1, nobs, prop)
+        pval = stats.binom.sf(np.subtract(count, 1), nobs, prop)
     elif alternative == "smaller":
         pval = stats.binom.cdf(count, nobs, prop)
     return pval
@@ -1301,7 +1325,7 @@ def power_ztost_prop(
         proportion under the alternative
     alpha : float or array_like in (0,1), optional
         significance level of the test
-    dist : str in ['norm', 'binom'], optional
+    dist : {"norm", "binom"}, optional
         This defines the distribution to evaluate the power of the test. The
         critical values of the TOST test are always based on the normal
         approximation, but the distribution for the power can be either the
@@ -1372,6 +1396,7 @@ def power_ztost_prop(
         np.any(np.asarray(p_alt) < 0) or np.any(np.asarray(p_alt) > 1)
     ):
         raise ValueError("p_alt must be in the range [0, 1]")
+    dist = string_like(dist, "dist", options=("norm", "binom"), lower=False)
 
     mean_low = low
     var_low = std_prop(low, nobs) ** 2
@@ -1612,6 +1637,11 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
         prop_var_low = prop_var_upp = 0.5 * (low + upp)
     elif np.isreal(prop_var):
         prop_var_low = prop_var_upp = prop_var
+    else:
+        raise ValueError(
+            "prop_var must be 'sample', 'null', 'limits' or a float in (0, 1), "
+            f"got {prop_var!r}"
+        )
 
     tt1 = proportions_ztest(
         count, nobs, alternative="larger", prop_var=prop_var_low, value=low
@@ -1719,10 +1749,11 @@ def proportions_chisquare_allpairs(count, nobs, multitest_method="hs"):
 
     Parameters
     ----------
-    count : {int, array_like}
-        the number of successes in nobs trials.
-    nobs : int
-        the number of trials or observations.
+    count : array_like
+        the number of successes in nobs trials, one count per sample.
+    nobs : int or array_like
+        the number of trials or observations, either the same for all
+        samples or one per sample.
     multitest_method : str, optional
         This chooses the method for the multiple testing p-value correction,
         that is used as default in the results.
@@ -1740,6 +1771,8 @@ def proportions_chisquare_allpairs(count, nobs, multitest_method="hs"):
     -----
     Yates continuity correction is not available.
     """
+    count = np.asarray(count)
+    nobs = np.broadcast_to(np.asarray(nobs), count.shape)
     # all_pairs = lmap(list, lzip(*np.triu_indices(4, 1)))
     all_pairs = lzip(*np.triu_indices(len(count), 1))
     pvals = [
@@ -1762,10 +1795,11 @@ def proportions_chisquare_pairscontrol(
 
     Parameters
     ----------
-    count : {int, array_like}
-        the number of successes in nobs trials.
-    nobs : int
-        the number of trials or observations.
+    count : array_like
+        the number of successes in nobs trials, one count per sample.
+    nobs : int or array_like
+        the number of trials or observations, either the same for all
+        samples or one per sample.
     value : None or float, optional
         Value of the proportion under the null hypothesis. Not yet
         implemented.
@@ -1801,6 +1835,8 @@ def proportions_chisquare_pairscontrol(
     )
     if value is not None:
         raise NotImplementedError
+    count = np.asarray(count)
+    nobs = np.broadcast_to(np.asarray(nobs), count.shape)
     # all_pairs = lmap(list, lzip(*np.triu_indices(4, 1)))
     all_pairs = [(0, k) for k in range(1, len(count))]
     pvals = [
@@ -1938,6 +1974,8 @@ def confint_proportions_2indep(
     if compare.lower() == "or":
         compare = "odds-ratio"
     if method is None:
+        if compare not in method_default:
+            raise ValueError("compare not recognized")
         method = method_default[compare]
 
     method = method.lower()
@@ -2345,12 +2383,13 @@ def score_test_proportions_2indep(
         diff, ratio or odds-ratio under the null hypothesis. If value is None,
         then equality of proportions under the Null is assumed,
         i.e., value=0 for 'diff' or value=1 for either rate or odds-ratio.
-    compare : str in ['diff', 'ratio', 'odds-ratio'], optional
+    compare : {"diff", "ratio", "odds-ratio", "or"}, optional
         If compare is diff, then the confidence interval is for diff = p1 - p2.
         If compare is ratio, then the confidence interval is for the risk ratio
         defined by ratio = p1 / p2.
         If compare is odds-ratio, then the confidence interval is for the
-        odds-ratio defined by or = p1 / (1 - p1) / (p2 / (1 - p2)
+        odds-ratio defined by or = p1 / (1 - p1) / (p2 / (1 - p2). "or" is
+        an alias of "odds-ratio".
     alternative : {'two-sided', 'smaller', 'larger'}, optional
         alternative hypothesis, which can be two-sided or either one of the
         one-sided tests.
@@ -2374,6 +2413,9 @@ def score_test_proportions_2indep(
     Status: experimental, the type or extra information in the return might
     change.
     """
+    compare = string_like(
+        compare, "compare", options=("diff", "ratio", "or", "odds-ratio"), lower=False
+    )
 
     value_default = 0 if compare == "diff" else 1
     if value is None:
@@ -2439,7 +2481,7 @@ def score_test_proportions_2indep(
         # diff_stat = (p1 / p0 - ratio)   # NCSS/PASS
         diff_stat = p1 - ratio * p0  # Miettinen Nurminen
 
-    elif compare in ["or", "odds-ratio"]:
+    else:  # "or" or "odds-ratio"
         # odds ratio
         oratio = value
 
@@ -2681,6 +2723,8 @@ def test_proportions_2indep(
     if compare.lower() == "or":
         compare = "odds-ratio"
     if method is None:
+        if compare not in method_default:
+            raise ValueError(f'compare "{compare}" not recognized')
         method = method_default[compare]
 
     method = method.lower()
@@ -3169,6 +3213,7 @@ def power_proportions_2indep(
             f"diff must keep prop1 = prop2 + diff inside [0, 1], got "
             f"prop2={prop2}, diff={diff}"
         )
+    diff, prop2, nobs1, alpha = map(_sequence_to_array, (diff, prop2, nobs1, alpha))
 
     p_pooled, std_null, std_alt = _std_2prop_power(
         diff, prop2, ratio=ratio, alpha=alpha, value=value
@@ -3235,8 +3280,9 @@ def samplesize_proportions_2indep_onetail(
 
     Returns
     -------
-    nobs1 : float
-        Number of observations in sample 1.
+    nobs1 : float, ndarray or Series
+        Number of observations in sample 1. An ndarray if an argument is
+        array_like, a Series if diff or prop2 is a Series.
     """
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_sample_size_one_tail
@@ -3261,6 +3307,7 @@ def samplesize_proportions_2indep_onetail(
             f"diff must keep prop1 = prop2 + diff inside [0, 1], got "
             f"prop2={prop2}, diff={diff}"
         )
+    diff, prop2, power, alpha = map(_sequence_to_array, (diff, prop2, power, alpha))
 
     if alternative == "two-sided":
         alpha = alpha / 2
