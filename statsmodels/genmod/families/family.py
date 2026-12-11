@@ -1065,6 +1065,11 @@ class Binomial(Family):
         The log-likelihood function for each observation in terms of the fitted
         mean response for the Binomial distribution.
 
+        .. versionchanged:: 0.16.0
+
+           The log-likelihood is divided by `scale`, as for the Poisson and
+           negative binomial families. Before, `scale` was ignored.
+
         Parameters
         ----------
         endog : ndarray
@@ -1074,7 +1079,7 @@ class Binomial(Family):
         var_weights : array_like, optional
             1d array of variance (analytic) weights. The default is 1.
         scale : float, optional
-            The scale parameter is ignored.
+            The scale parameter. The default is 1.
 
         Returns
         -------
@@ -1088,14 +1093,14 @@ class Binomial(Family):
 
         .. math::
 
-         ll_i = \sum_i (y_i * \log(\mu_i/(1-\mu_i)) + \log(1-\mu_i)) *
-               var\_weights_i
+         ll_i = var\_weights_i / scale * (y_i * \log(\mu_i/(1-\mu_i)) +
+               \log(1-\mu_i))
 
         If the endogenous variable is binomial:
 
         .. math::
 
-           ll_i = \sum_i var\_weights_i * (\ln \Gamma(n+1) -
+           ll_i = var\_weights_i / scale * (\ln \Gamma(n+1) -
                   \ln \Gamma(y_i + 1) - \ln \Gamma(n_i - y_i +1) + y_i *
                   \log(\mu_i / (n_i - \mu_i)) + n * \log(1 - \mu_i/n_i))
 
@@ -1113,7 +1118,7 @@ class Binomial(Family):
             - special.gammaln(n - y + 1)
             + y * np.log((mu + 1e-20) / (1 - mu + 1e-20))
             + n * np.log(1 - mu + 1e-20)
-        ) * var_weights
+        ) * (var_weights / scale)
 
     def resid_anscombe(self, endog, mu, var_weights=1.0, scale=1.0):
         r"""
