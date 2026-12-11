@@ -1096,6 +1096,44 @@ def test_confint_2indep():
     assert_allclose(ci, [1.246622, 56.461576], rtol=0.01)
 
 
+@pytest.mark.parametrize("int_type", [int, np.int64], ids=["python", "numpy"])
+@pytest.mark.parametrize(
+    "method, counts",
+    [
+        ("logit", (0, 10, 5, 10)),
+        ("logit", (5, 10, 0, 10)),
+        ("logit", (10, 10, 5, 10)),
+        ("logit", (5, 10, 10, 10)),
+        ("logit", (0, 10, 10, 10)),
+        ("logit-smoothed", (0, 10, 0, 10)),
+        ("logit-smoothed", (10, 10, 10, 10)),
+    ],
+)
+def test_confint_2indep_odds_ratio_logit_boundary_raises(method, counts, int_type):
+    # With a count of 0 or nobs, the logit interval divides by zero: Python
+    # ints raised a ZeroDivisionError, NumPy ints gave limits of nan, 0 or inf
+    # with RuntimeWarnings. The smoothed counts are 0 only if both counts are 0
+    # or both are equal to nobs.
+    counts = [int_type(c) for c in counts]
+    with pytest.raises(ValueError, match=f'method "{method}" needs counts'):
+        confint_proportions_2indep(*counts, compare="odds-ratio", method=method)
+
+
+@pytest.mark.parametrize("int_type", [int, np.int64], ids=["python", "numpy"])
+def test_confint_2indep_odds_ratio_logit_smoothed_one_zero(int_type):
+    # One count of 0 is smoothed: 2 * nobs_i * total_j / nobs**2 is added to
+    # each cell, here 0.25 to the successes and 0.75 to the failures of both
+    # samples (5 successes and 15 failures in 20 observations).
+    counts = [int_type(c) for c in (0, 10, 5, 10)]
+    ci = confint_proportions_2indep(
+        *counts, compare="odds-ratio", method="logit-smoothed"
+    )
+    log_or = np.log(0.25 / 10.75 / (5.25 / 5.75))
+    se = np.sqrt(1 / 0.25 + 1 / 10.75 + 1 / 5.25 + 1 / 5.75)
+    z = stats.norm.isf(0.025)
+    assert_allclose(ci, np.exp([log_or - z * se, log_or + z * se]), rtol=1e-12)
+
+
 @pytest.mark.parametrize("value", [-0.3, -0.1, 0.05, 0.2, 0.4])
 @pytest.mark.parametrize(
     "count1, nobs1, count2, nobs2",

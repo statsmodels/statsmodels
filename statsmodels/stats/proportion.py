@@ -1769,6 +1769,20 @@ def confint_proportions_2indep(
         Lower and upper confidence limits for the chosen comparison
         (`compare`) of the two proportions.
 
+    Raises
+    ------
+    ValueError
+        If compare is "odds-ratio", and method is "logit" and a count is 0
+        or equal to its nobs, or method is "logit-smoothed" and both counts
+        are 0 or both are equal to their nobs. The log odds ratio or its
+        variance is not finite in these cases.
+
+        .. versionchanged:: 0.16.0
+
+           Before, these cases raised a ZeroDivisionError for Python
+           integers, and returned limits of nan, 0 or inf with
+           RuntimeWarnings for NumPy numbers.
+
     See Also
     --------
     test_proportions_2indep
@@ -1897,6 +1911,24 @@ def confint_proportions_2indep(
     elif compare == "odds-ratio":
         # odds_ratio = p1 / (1 - p1) / p2 * (1 - p2)
         if method in ["logit", "logit-adjusted", "logit-smoothed"]:
+            c1, n1, c2, n2 = map(np.asarray, (count1, nobs1, count2, nobs2))
+            if method == "logit" and np.any(
+                (c1 == 0) | (c1 == n1) | (c2 == 0) | (c2 == n2)
+            ):
+                raise ValueError(
+                    'method "logit" needs counts strictly between 0 and nobs. The '
+                    "log odds ratio or its variance is not finite if a count is 0 "
+                    'or equal to nobs. Use method "logit-adjusted" instead.'
+                )
+            if method == "logit-smoothed" and np.any(
+                ((c1 == 0) & (c2 == 0)) | ((c1 == n1) & (c2 == n2))
+            ):
+                raise ValueError(
+                    'method "logit-smoothed" needs counts that are not both 0 and '
+                    "not both equal to nobs. The smoothing adds nothing to the "
+                    "empty cells then, and the log odds ratio is not finite. Use "
+                    'method "logit-adjusted" instead.'
+                )
             if method == "logit-smoothed":
                 adjusted = _shrink_prob(
                     count1, nobs1, count2, nobs2, shrink_factor=2
