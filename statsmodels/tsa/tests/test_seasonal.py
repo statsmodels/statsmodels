@@ -879,26 +879,49 @@ def test_extrapolate_trend_closest_points(extrapolate_trend):
     assert_allclose(res_rev.trend[::-1], res.trend)
 
 
+@pytest.mark.parametrize("form", ["1d", "2d", "series"])
 @pytest.mark.parametrize("extrapolate_trend", ["period", 5, 10])
-def test_extrapolate_trend_all_points(extrapolate_trend):
+def test_extrapolate_trend_all_points(extrapolate_trend, form):
     # With nobs = 2 * period only period trend values are defined, no more
     # than the points to use, so both ends use the line fitted to all of them.
     # With 10 the window at the end would start before the first observation.
+    # The seasonal and resid components follow from the extrapolated trend.
     period = 4
     t = np.arange(2.0 * period)
-    x = 0.05 * t**2 + np.tile([1.0, -1.0, 2.0, -2.0], 2)
+    season = np.tile([1.0, -1.0, 2.0, -2.0], 2)
+    columns = [0.05 * t**2 + season, 10 - 0.02 * t**3 + np.roll(season, 1)]
+    data = columns[0] if form != "2d" else np.column_stack(columns)
+    index = pd.date_range("2000-01-01", periods=2 * period, freq="MS")
+    x = pd.Series(data, index=index, name="x") if form == "series" else data
     res = seasonal_decompose(x, period=period, extrapolate_trend=extrapolate_trend)
 
-    trend = seasonal_decompose(x, period=period).trend
-    defined = np.flatnonzero(~np.isnan(trend))
-    assert defined.shape[0] == period
-    line = np.polyval(np.polyfit(defined, trend[defined], 1), t)
-    assert_allclose(res.trend, np.where(np.isnan(trend), line, trend))
+    expected = []
+    for col in [data] if data.ndim == 1 else columns:
+        trend = seasonal_decompose(col, period=period).trend
+        defined = np.flatnonzero(~np.isnan(trend))
+        assert defined.shape[0] == period
+        line = np.polyval(np.polyfit(defined, trend[defined], 1), t)
+        trend = np.where(np.isnan(trend), line, trend)
+        detrended = col - trend
+        means = np.array([detrended[i::period].mean() for i in range(period)])
+        seasonal = np.tile(means - means.mean(), 2)
+        expected.append((seasonal, trend, detrended - seasonal))
+    for i, name in enumerate(["seasonal", "trend", "resid"]):
+        component = getattr(res, name)
+        assert_allclose(
+            np.asarray(component),
+            np.column_stack([e[i] for e in expected]).squeeze(),
+            atol=1e-12,
+        )
+        if form == "series":
+            assert isinstance(component, pd.Series)
+            assert component.index.equals(index)
+    assert_allclose(res.seasonal + res.trend + res.resid, x, atol=1e-12)
 
     res_rev = seasonal_decompose(
-        x[::-1].copy(), period=period, extrapolate_trend=extrapolate_trend
+        data[::-1].copy(), period=period, extrapolate_trend=extrapolate_trend
     )
-    assert_allclose(res_rev.trend[::-1], res.trend)
+    assert_allclose(res_rev.trend[::-1], np.asarray(res.trend))
 
 
 def test_seasonal_decompose_too_short():
