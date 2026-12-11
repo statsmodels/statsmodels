@@ -2037,6 +2037,35 @@ class TestGEE:
             deriv = mod.mean_deriv_exog(exog, params, np.ones(len(endog)))
         assert_allclose(deriv, expected, rtol=1e-10)
 
+    @pytest.mark.parametrize("ncat", [2, 3])
+    def test_nominal_resid_working(self, ncat):
+        # The working residuals r of an observation solve J r = y - p, where
+        # y and p are the indicators and the probabilities of the categories
+        # except the largest and J = diag(p) - p p' is the derivative of p
+        # with respect to the linear predictors. For two categories they are
+        # the working residuals (y - p) g'(p) of the logit link g. They
+        # raised a TypeError.
+        endog, exog, groups, _ = self._categorical_data(3)
+        if ncat == 2:
+            endog = 1 * (endog > 0)
+        exog = tools.add_constant(exog)
+        res = gee.NominalGEE(endog, exog, groups).fit()
+        ncut = ncat - 1
+
+        coef = np.asarray(res.params).reshape(ncut, -1)
+        expval = np.exp(exog @ coef.T)
+        prob = expval / (1 + expval.sum(1))[:, None]
+        resp = (endog[:, None] == np.arange(ncut)) - prob
+        jac = prob[:, :, None] * (np.eye(ncut) - prob[:, None, :])
+        resid_working = np.asarray(res.resid_working)
+        assert resid_working.shape == (len(endog) * ncut,)
+        # Compare J r with y - p, none of which is zero. Some r are zero.
+        jac_resid = np.einsum("ijk,ik->ij", jac, resid_working.reshape(-1, ncut))
+        assert_allclose(jac_resid, resp, rtol=1e-10)
+        if ncat == 2:
+            logit_deriv = families.links.Logit().deriv(prob.ravel())
+            assert_allclose(resid_working, resp.ravel() * logit_deriv, rtol=1e-10)
+
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
     def test_ordinal_plot_distribution_values(self, close_figures):

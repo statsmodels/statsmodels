@@ -67,7 +67,7 @@ from statsmodels.graphics._regressionplots_doc import (
 
 # used for wrapper:
 import statsmodels.regression.linear_model as lm
-from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools._decorators import cache_readonly, cached_data
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
@@ -3744,6 +3744,34 @@ class NominalGEEResults(GEEResults):
         "This class summarizes the fit of a marginal regression model "
         "for a nominal response using GEE.\n" + _gee_results_doc
     )
+
+    @cached_data
+    def resid_working(self):
+        """
+        Working residuals.
+
+        .. versionchanged:: 0.16.0
+
+           The working residuals are computed. They raised a ``TypeError``.
+
+        For each observation, the working residuals are ``J^{-1} (y - mu)``,
+        where ``y`` and ``mu`` are the indicators and the fitted
+        probabilities of the categories except the largest, and
+        ``J = diag(mu) - mu mu'`` is the derivative of ``mu`` with respect
+        to the linear predictors. This is the multivariate form of the
+        working residuals of a GLM, the response residuals divided by the
+        derivative of the mean with respect to the linear predictor. It
+        equals ``y / mu - y_0 / mu_0``, where ``y_0`` and ``mu_0`` are the
+        indicator and the probability of the largest category. For a
+        binary response they are ``(y - mu) / (mu (1 - mu))``.
+        """
+        ncut = self.model.ncut
+        endog = np.reshape(self._endog, (-1, ncut))
+        prob = np.reshape(self.mu, (-1, ncut))
+        # J^{-1} = diag(1 / mu) + 1 1' / mu_0, so that J^{-1} (y - mu) is
+        # y / mu - 1 + (sum(y) - sum(mu)) / mu_0 = y / mu - y_0 / mu_0
+        base = (1 - endog.sum(1)) / (1 - prob.sum(1))
+        return (endog / prob - base[:, None]).ravel()
 
     def plot_distribution(self, ax=None, exog_values=None):
         """
