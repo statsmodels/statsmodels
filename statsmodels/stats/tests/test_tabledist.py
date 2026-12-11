@@ -238,6 +238,38 @@ def test_tabledist_asymptotic():
     assert_allclose(lf.crit(DW_ALPHA, 7), DW_CRIT[3], rtol=1e-13)
 
 
+def test_tabledist_blend_asymptotic():
+    # From min_nobs to max_nobs the critical values are a linear blend of
+    # those in the table and the asymptotic ones. The blend multiplied a list
+    # by a float and raised TypeError.
+    lf = _dw_table(asymptotic=_asymptotic, min_nobs=6, max_nobs=9)
+    rows = {
+        6.5: (DW_CRIT[2] + DW_CRIT[3]) / 2,
+        7: DW_CRIT[3],
+        8.25: 0.75 * DW_CRIT[4] + 0.25 * DW_CRIT[5],
+    }
+    for n, row in rows.items():
+        w = (n - 6) / (9 - 6)
+        expected = w * _asymptotic(n) + (1 - w) * row
+        assert_allclose(lf.crit(DW_ALPHA, n), expected, rtol=1e-12)
+        assert_allclose([lf.prob(c, n) for c in expected], DW_ALPHA,
+                        rtol=1e-12)
+        assert_allclose(lf.prob(expected, n), DW_ALPHA, rtol=1e-12)
+    # only the table up to min_nobs, only the asymptotic values from max_nobs
+    assert_allclose(lf.crit(DW_ALPHA, 6), DW_CRIT[2], rtol=1e-13)
+    for n in [9, 9.5, 10]:
+        assert_allclose(lf.crit(DW_ALPHA, n), _asymptotic(n), rtol=1e-13)
+    # with min_nobs == max_nobs the weight was 0 / 0 (ZeroDivisionError)
+    lf = _dw_table(asymptotic=_asymptotic, min_nobs=7, max_nobs=7)
+    assert_allclose(lf.crit(DW_ALPHA, 7), DW_CRIT[3], rtol=1e-13)
+    assert_allclose(lf.crit(DW_ALPHA, 7.5), _asymptotic(7.5), rtol=1e-13)
+    # min_nobs without an asymptotic distribution (TypeError: None called)
+    lf = _dw_table(min_nobs=7)
+    assert_allclose(lf.crit(DW_ALPHA, 7), DW_CRIT[3], rtol=1e-13)
+    with pytest.raises(ValueError, match="n is above min_nobs"):
+        lf.crit(0.05, 8)
+
+
 def test_tabledist_above_table_without_asymptotic():
     lf = _dw_table()
     with pytest.raises(ValueError, match=r"n is above max\(size\)"):

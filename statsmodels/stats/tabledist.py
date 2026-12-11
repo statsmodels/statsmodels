@@ -40,7 +40,8 @@ class TableDist:
         alpha[i]
     min_nobs : int, optional
         Minimum number of observations to use the asymptotic distribution. If
-        not provided, uses max(size).
+        not provided, uses max(size). A value below max(size) requires
+        asymptotic.
     max_nobs : int, optional
         Maximum number of observations to use the tabular distribution. If not
         provided, uses max(size)
@@ -53,7 +54,10 @@ class TableDist:
     the critical values from the tabular distribution and the asymptotic
     distribution are linearly blended using the formula
     :math:`w cv_a + (1-w) cv_t` where the weight is
-    :math:`w = (n - a_{min}) / (a_{max} - a_{min})`. This ensures the
+    :math:`w = (n - a_{min}) / (a_{max} - a_{min})` for
+    :math:`a_{min} < n < a_{max}`, with :math:`a_{min}` = min_nobs and
+    :math:`a_{max}` = max_nobs, and :math:`w = 1` from :math:`n = a_{max}` on.
+    This ensures the
     transition between the tabular and the asymptotic critical values is
     continuous. If these are not provided, then the asymptotic critical value
     is used for nobs > max(size).
@@ -146,10 +150,17 @@ class TableDist:
         else:
             cv = ([p(n) for p in self.polyn])
             if n > self.min_nobs:
-                w = (n - self.min_nobs) / (self.max_nobs - self.min_nobs)
-                w = min(1.0, w)
-                a_cv = self.asymptotic(n)
-                cv = w * a_cv + (1 - w) * cv
+                if self.asymptotic is None:
+                    raise ValueError("n is above min_nobs and no asymptotic "
+                                     "distribution is provided")
+                # weight of the asymptotic critical values, 1 from max_nobs on
+                # (also when max_nobs equals min_nobs)
+                if n >= self.max_nobs:
+                    w = 1.0
+                else:
+                    w = (n - self.min_nobs) / (self.max_nobs - self.min_nobs)
+                a_cv = np.asarray(self.asymptotic(n))
+                cv = w * a_cv + (1 - w) * np.asarray(cv)
 
         return cv
 
