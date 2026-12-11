@@ -3842,6 +3842,89 @@ def test_results_qic_fixed_scale(family):
         assert abs(qic_coarse - qic) > 1e3 * rtol * abs(qic)
 
 
+@pytest.mark.parametrize("family", [families.Gaussian, families.Poisson])
+def test_qic_params(family):
+    # GEE.qic evaluates the quasi-likelihood and the penalty at params, not
+    # at the means of the fit; closed forms as in test_results_qic_fixed_scale
+    y, x1, x2, g = simple_qic_data(family)
+    offset = np.linspace(-0.2, 0.2, len(y))
+    if family is families.Poisson:
+        y = 3 * y + np.r_[0, 1, 2, 0, 1, 2, 0, 1, 1, 0, 2, 0, 1, 1, 0]
+    exog = np.column_stack((x2, x1))
+    model = gee.GEE(
+        y,
+        exog,
+        groups=g,
+        family=family(),
+        cov_struct=cov_struct.Exchangeable(),
+        offset=offset,
+    )
+    res = model.fit()
+    params = res.params + np.array([0.3, -0.2])
+    scale = 1.5
+    lin_pred = exog @ params + offset
+    if family is families.Gaussian:
+        mu = lin_pred
+        ql = -np.sum((y - mu) ** 2) / (2 * scale)
+        omega = exog.T @ exog / scale
+        rtol = 1e-8
+    else:
+        mu = np.exp(lin_pred)
+        ylogy = np.zeros_like(mu)
+        ylogy[y > 0] = y[y > 0] * np.log(y[y > 0])
+        ql = np.sum(y * np.log(mu) - ylogy - mu + y) / scale
+        omega = exog.T @ (mu[:, None] * exog) / scale
+        # the integral is evaluated with the trapezoidal rule
+        rtol = 1e-5
+    cov_params = np.array([[0.2, -0.05], [-0.05, 0.1]])
+    result = model.qic(params, scale, cov_params)
+    expected_qic = -2 * ql + 2 * np.trace(omega @ cov_params)
+    assert_allclose(result, [ql, expected_qic, -2 * ql + 4], rtol=rtol)
+
+
+@pytest.mark.parametrize("rhs", [0.0, 0.5])
+def test_qic_constraint(rhs):
+    # A constraint b1 = rhs gives the model without x1 and with rhs * x1 in
+    # the offset. QL, QIC and QICu are those of that model, at the same
+    # parameters, with the parameters and covariance of the full model.
+    rng = np.random.default_rng(6253)
+    n = 120
+    groups = np.repeat(np.arange(30), 4)
+    x1, x2 = rng.normal(size=(2, n))
+    exog = np.column_stack((np.ones(n), x1, x2))
+    endog = rng.poisson(np.exp(0.2 + 0.5 * x1 - 0.3 * x2)).astype(float)
+    constraint = (np.array([[0.0, 1.0, 0.0]]), np.array([rhs]))
+    model = gee.GEE(
+        endog,
+        exog,
+        groups,
+        family=families.Poisson(),
+        cov_struct=cov_struct.Exchangeable(),
+        constraint=constraint,
+    )
+    res = model.fit()
+    model_red = gee.GEE(
+        endog,
+        exog[:, [0, 2]],
+        groups,
+        family=families.Poisson(),
+        cov_struct=cov_struct.Exchangeable(),
+        offset=rhs * x1,
+    )
+    res_red = model_red.fit()
+
+    # at the parameters of the reduced model, embedded in the full model
+    params = np.array([res_red.params[0], rhs, res_red.params[1]])
+    cov_params = np.zeros((3, 3))
+    cov_params[np.ix_([0, 2], [0, 2])] = res_red.cov_params()
+    result = model.qic(params, 1.0, cov_params)
+    expected = model_red.qic(res_red.params, 1.0, res_red.cov_params())
+    assert_allclose(result, expected, rtol=1e-10)
+
+    # both fits stop when the norm of the score is below ctol=1e-6
+    assert_allclose(res.qic(scale=1.0), res_red.qic(scale=1.0), rtol=1e-6)
+
+
 def test_summary_names_title():
     endog, exog, groups = _small_cluster_data()
     res = gee.GEE(endog, exog, groups).fit()
