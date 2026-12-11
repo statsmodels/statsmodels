@@ -162,7 +162,10 @@ cdef int {{prefix}}check1({{prefix}}KalmanFilter kfilter, {{cython_type}} foreca
 
 cdef int {{prefix}}check2({{prefix}}KalmanFilter kfilter, int i, {{cython_type}} forecast_error_cov):
     if not kfilter.converged:
-        kfilter.forecast_error_ipiv[i] = forecast_error_cov{{if combined_prefix == 'z'}}.real{{endif}} > kfilter.tolerance_diffuse
+        # A NaN variance is not a zero one: the observation is used, so that
+        # NaN carries through to the loglikelihood (as in the conventional
+        # filter) instead of the observation being left out
+        kfilter.forecast_error_ipiv[i] = not (forecast_error_cov{{if combined_prefix == 'z'}}.real{{endif}} <= kfilter.tolerance_diffuse)
     return kfilter.forecast_error_ipiv[i]
 
 cdef {{cython_type}} {{prefix}}forecast_error_cov_inv({{prefix}}KalmanFilter kfilter, {{prefix}}Statespace model, int i, {{cython_type}} forecast_error_cov):
