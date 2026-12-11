@@ -334,7 +334,10 @@ class TestDynamicFactor_exog1(CheckDynamicFactor):
     def test_bse_approx(self):
         model, results = self.construct_model()
         bse = results._cov_params_approx().diagonal() ** 0.5
-        assert_allclose(bse**2, self.true["var_oim"], atol=1e-5)
+        # The variances of Stata are accurate to about 2e-4: they differ by
+        # that much from variances computed from a Hessian obtained by
+        # Richardson extrapolation of differences of complex-step scores
+        assert_allclose(bse**2, self.true["var_oim"], rtol=3e-4)
 
 
 class TestDynamicFactor_exog2(CheckDynamicFactor):
