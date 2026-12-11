@@ -144,12 +144,13 @@ def proportion_confint(
 
     Returns
     -------
-    ci_low, ci_upp : {float, ndarray, Series, DataFrame}
+    ci_low, ci_upp : float, ndarray, Series or DataFrame
         larger and smaller confidence level with coverage (approximately) 1-alpha.
         When a pandas object is returned, then the index is taken from `count`.
         For DataFrames, columns are also taken from `count` when the output has
         the same number of columns. When side is not "two-sided", lower or upper
-        bound is set to 0 or 1 respectively.
+        bound is set to 0 or 1 respectively. This bound is the scalar 0 or 1
+        also if the other bound is an array or a pandas object.
 
         .. versionchanged:: 0.16.0
            DataFrame columns are preserved when the output has the same number of
@@ -763,8 +764,9 @@ def proportion_effectsize(prop1, prop2, method="normal"):
 
     Returns
     -------
-    es : float or ndarray
-        effect size for (transformed) prop1 - prop2
+    es : float, ndarray or Series
+        effect size for (transformed) prop1 - prop2. A Series if prop1 or
+        prop2 is a Series.
 
     Notes
     -----
@@ -933,8 +935,10 @@ def binom_tost_reject_interval(low, upp, nobs, alpha=0.05):
 
     Returns
     -------
-    x_low, x_upp : float
-        lower and upper bound of rejection region
+    x_low, x_upp : float or ndarray
+        lower and upper bound of rejection region. x_low has the shape that
+        low, nobs and alpha broadcast to, and x_upp the shape of upp, nobs
+        and alpha.
     """
     if not np.all(np.less(low, upp)):
         raise ValueError(
@@ -1076,7 +1080,8 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
 
     Notes
     -----
-    This uses scipy.stats.binom_test for the two-sided alternative.
+    This uses scipy.stats.binomtest for the two-sided alternative. Whether
+    it accepts arrays depends on the version of SciPy.
 
     The one-sided alternatives broadcast over `count`, `nobs` and `prop`,
     which is used by `binom_tost` and `test_poisson_2indep`.
@@ -1207,9 +1212,10 @@ def power_ztost_prop(
         If discrete is false, then the TOST critical values are used as
         floating point numbers, and the power is calculated based on the
         rejection region that is not discretized.
-    continuity : bool or float, optional
+    continuity : bool, float or tuple of two floats, optional
         adjust the rejection region for the normal power probability. This has
-        an effect only if ``dist='norm'``
+        an effect only if ``dist='norm'``. A tuple gives the adjustment of the
+        lower and of the upper limit of the rejection region.
     critval_continuity : bool or float, optional
         If this is non-zero, then the critical values of the tost rejection
         region are adjusted before converting to integers. This affects both
@@ -1217,10 +1223,11 @@ def power_ztost_prop(
 
     Returns
     -------
-    power : float
+    power : float or ndarray
         statistical power of the equivalence test.
-    (k_low, k_upp, z_low, z_upp) : tuple of floats
-        critical limits in intermediate steps
+    ((k_low, k_upp, z_low, z_upp),) : tuple
+        tuple of length one that contains the tuple of the critical limits in
+        intermediate steps, floats or ndarrays.
         temporary return, will be changed
 
     Notes
@@ -1466,7 +1473,7 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
         the number of successes in nobs trials. If this is array_like, then
         the assumption is that this represents the number of successes for
         each independent sample
-    nobs : int
+    nobs : int or array_like
         the number of trials or observations, with the same length as
         count.
     low, upp : float
@@ -1527,7 +1534,7 @@ def proportions_chisquare(count, nobs, value=None):
         the number of successes in nobs trials. If this is array_like, then
         the assumption is that this represents the number of successes for
         each independent sample
-    nobs : int
+    nobs : int or array_like
         the number of trials or observations, with the same length as
         count.
     value : float or array_like, optional
@@ -3006,11 +3013,11 @@ def power_proportions_2indep(
 
     Returns
     -------
-    PowerProportionsResult or float
+    PowerProportionsResult, float or ndarray
         If return_results is True (default), then a
         :class:`PowerProportionsResult` namedtuple is returned.
         If return_results is False, then only the power is returned as a
-        float.
+        float, or as an ndarray if an argument is array_like.
     """
     # TODO: avoid possible circular import, check if needed
     from statsmodels.stats.power import normal_power_het
