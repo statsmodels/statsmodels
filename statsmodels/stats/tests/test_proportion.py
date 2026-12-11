@@ -1861,6 +1861,41 @@ def test_proportion_confint_binom_test(count, nobs, alpha, alternative, expected
     assert_allclose(np.array([ci_low, ci_upp]), np.array(expected), rtol=rtol)
 
 
+@pytest.mark.parametrize(
+    "count, nobs, alpha",
+    [
+        (12, 40, 0.33019394),
+        (28, 40, 0.33019394),
+        (2, 35, 2.73322e-05),
+        (1, 17, 0.0008217208),
+    ],
+)
+def test_proportion_confint_binom_test_upper_search(count, nobs, alpha):
+    # The two-sided p-value of binomtest is not monotone in the proportion.
+    # For these alpha, brentq returns an upper limit where the p-value is
+    # still above alpha, and so is the p-value a step further. The search for
+    # a conservative limit then stepped backwards, below the estimate, and
+    # raised "ValueError: problem with signs". (28 is 40 - 12: the lower count
+    # is used for the upper limit and the result is mirrored.)
+    # Which side of the root brentq returns depends on the last bits of the
+    # p-values, so that the search may not run on every platform. Where it
+    # runs (Linux and Windows), the limits agree to 2e-8 with R's exactci,
+    # the smallest interval that contains all proportions that the test does
+    # not reject, for example for (12, 40) the upper limit 0.3891252560656 of
+    # > binom.exact(12, 40, conf.level = 1 - 0.33019394, tsmethod = "minlike",
+    # +             control = list(relErr = 1 + 1e-7, tol = 1e-14,
+    # +                            pRange = c(1e-10, 1 - 1e-10)))$conf.int
+    # Either way, the limits are boundaries of the set of proportions that
+    # the test does not reject: it rejects at the limits and does not reject
+    # just inside them (the conservative bisection stops within about 4e-9).
+    ci = proportion_confint(count, nobs, alpha=alpha, method="binom_test")
+    assert ci[0] <= count / nobs <= ci[1]
+    for limit, step in ((ci[0], 1e-7), (ci[1], -1e-7)):
+        if 0 < limit < 1:
+            assert stats.binomtest(count, nobs, p=limit).pvalue <= alpha
+            assert stats.binomtest(count, nobs, p=limit + step).pvalue >= alpha
+
+
 def test_binom_test_alternative_deprecated_alias():
     # undocumented short forms still work but warn, and are equivalent to
     # spelling out the documented alternative

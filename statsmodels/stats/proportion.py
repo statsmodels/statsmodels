@@ -273,7 +273,7 @@ def proportion_confint(
                     new_ub = val + (upper_bnd - val) / 2**power
                     while func(new_ub) > 0 and power >= 0:
                         power -= 1
-                        new_ub = val - (upper_bnd - val) / 2**power
+                        new_ub = val + (upper_bnd - val) / 2**power
                     val, _ = _bisection_search_conservative(func, _q, new_ub)
                 ci_upp.flat[index] = val
             if reverse:
