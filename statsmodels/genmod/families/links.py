@@ -12,6 +12,18 @@ from statsmodels.tools.validation import array_like
 FLOAT_EPS = np.finfo(float).eps
 
 
+def _warn_extra_ignored(extra, name):
+    """Warn that the keyword arguments of a link call are ignored."""
+    if extra:
+        warnings.warn(
+            f"Keyword arguments are ignored by {name}.__call__. Passing them "
+            "is deprecated and will raise a TypeError after statsmodels 0.18 "
+            "is released.",
+            FutureWarning,
+            stacklevel=3,
+        )
+
+
 class Link:
     """
     A generic link function for one-parameter exponential family.
@@ -501,6 +513,14 @@ class Log(Link):
         ----------
         p : array_like
             Mean parameters
+        **extra
+            Ignored.
+
+            .. deprecated:: 0.16.0
+
+               Additional keyword arguments are ignored. Passing any is
+               deprecated and will raise a TypeError after statsmodels 0.18
+               is released.
 
         Returns
         -------
@@ -511,6 +531,7 @@ class Log(Link):
         -----
         g(p) = log(p)
         """
+        _warn_extra_ignored(extra, "Log")
         x = self._clean(p)
         return np.log(x)
 
@@ -615,6 +636,14 @@ class LogC(Link):
         ----------
         p : array_like
             Mean parameters
+        **extra
+            Ignored.
+
+            .. deprecated:: 0.16.0
+
+               Additional keyword arguments are ignored. Passing any is
+               deprecated and will raise a TypeError after statsmodels 0.18
+               is released.
 
         Returns
         -------
@@ -625,6 +654,7 @@ class LogC(Link):
         -----
         g(p) = log(1-p)
         """
+        _warn_extra_ignored(extra, "LogC")
         x = self._clean(p)
         return np.log(1 - x)
 

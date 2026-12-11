@@ -3,6 +3,7 @@ Test functions for genmod.families.links
 """
 
 from decimal import Decimal, localcontext
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_less, assert_equal
@@ -524,6 +525,25 @@ def test_cdflink_deriv2_numdiff():
         numeric = link.deriv2_numdiff(p)
     assert rec[0].filename == __file__
     assert_allclose(numeric, analytic, rtol=5e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "link, transform",
+    [(links.Log(), np.log), (links.LogC(), lambda p: np.log1p(-p))],
+    ids=["Log", "LogC"],
+)
+def test_log_call_extra_deprecated(link, transform):
+    # Log and LogC accept and ignore keyword arguments; passing any warns
+    p = np.array([0.1, 0.5, 0.9])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert_allclose(link(p), transform(p), rtol=1e-13)
+    name = type(link).__name__
+    match = rf"ignored by {name}\.__call__"
+    with pytest.warns(FutureWarning, match=match) as rec:
+        value = link(p, alpha=2.0)
+    assert rec[0].filename == __file__
+    assert_allclose(value, transform(p), rtol=1e-13)
 
 
 def test_negative_binomial_link_invalid_alpha_raises():
