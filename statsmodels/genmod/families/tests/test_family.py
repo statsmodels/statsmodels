@@ -426,6 +426,48 @@ def test_binomial_instance_shared_by_glms(first):
         assert_allclose(res.bse, expected.bse, rtol=1e-10)
 
 
+def test_binomial_family_of_fitted_glm():
+    # The family of a fitted two-column model, res.model.family, has the
+    # trials of that model, and a one-column model with it used them: on
+    # star98 the scale was 36971 instead of 17.6 and IRLS did not converge.
+    from statsmodels.datasets import star98
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    data = star98.load()
+    counts = np.asarray(data.endog, dtype=float)
+    exog = np.column_stack(
+        [np.ones(counts.shape[0]), np.asarray(data.exog, dtype=float)[:, :5]]
+    )
+    trials = counts.sum(1)
+    res_counts = GLM(counts, exog, family=F.Binomial()).fit()
+    family = res_counts.model.family
+
+    prop = counts[:, 0] / trials
+    res = GLM(prop, exog, family=family, var_weights=trials).fit(scale="dev")
+    expected = GLM(prop, exog, family=F.Binomial(), var_weights=trials).fit(
+        scale="dev"
+    )
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_allclose(res.scale, expected.scale, rtol=1e-10)
+    assert_allclose(res.bse, expected.bse, rtol=1e-10)
+
+    # Bernoulli data with as many rows
+    rng = np.random.default_rng(9813)
+    endog = (rng.uniform(size=prop.shape[0]) < prop).astype(float)
+    res = GLM(endog, exog, family=family).fit()
+    expected = stats.bernoulli.logpmf(endog, res.fittedvalues).sum()
+    assert_allclose(res.llf, expected, rtol=1e-10)
+
+    # The null model of a two-column model with an offset is rebuilt from it
+    # with the proportions and n_trials, and keeps the trials: llnull equals
+    # the llf of the constant-only model. Both are IRLS fits, and the llf is
+    # flat at the optimum, so they agree to far more than rtol.
+    offset = np.linspace(-0.1, 0.1, counts.shape[0])
+    res_offset = GLM(counts, exog, family=F.Binomial(), offset=offset).fit()
+    expected = GLM(counts, exog[:, :1], family=F.Binomial(), offset=offset).fit()
+    assert_allclose(res_offset.llnull, expected.llf, rtol=1e-9)
+
+
 def _binomial_counts():
     # Binomial with n trials per observation, set as in GLM
     fam = F.Binomial()
