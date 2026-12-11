@@ -610,15 +610,33 @@ class QIFResults(base.LikelihoodModelResults):
         """
         A BIC-like statistic for models fit using QIF.
 
-        The QIF statistic plus the log of the number of observations
-        times the number of parameters.  Not available with the
-        QIFIndependence covariance, for which the QIF statistic is zero.
+        The QIF statistic plus the log of the number of groups times the
+        number of parameters.  As for the QIF statistic, the sample size is
+        the number of independent groups (subjects), see Song et al.
+        (2009), Section 2.4.  Not available with the QIFIndependence
+        covariance, for which the QIF statistic is zero.
+
+        .. versionchanged:: 0.16.0
+
+           The log of the number of groups replaces the log of the number
+           of observations.
+
+        References
+        ----------
+        P. X.-K. Song, Z. Jiang, E. Park, A. Qu (2009).  Quadratic
+        inference functions in marginal models for longitudinal data.
+        Statistics in Medicine 28:29, 3683-3696.
+
+        L. Wang, A. Qu (2009).  Consistent model selection and data-driven
+        smooth tests for longitudinal data in the estimating equations
+        approach.  Journal of the Royal Statistical Society, Series B
+        71:1, 177-190.
         """
         if isinstance(self.model.cov_struct, QIFIndependence):
             msg = "BIC not available with QIFIndependence covariance"
             raise ValueError(msg)
         df = self.model.exog.shape[1]
-        return self.qif + np.log(self.model.nobs)*df
+        return self.qif + np.log(len(self.model.groups_ix)) * df
 
     @cache_readonly
     def fittedvalues(self):
