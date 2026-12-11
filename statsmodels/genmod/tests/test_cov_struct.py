@@ -258,6 +258,84 @@ def test_weights_not_implemented(make_cs):
     assert_allclose(dp2, dp1, rtol=1e-10)
 
 
+WEIGHTED_STRUCTURES = {
+    "exchangeable": (cov_struct.Exchangeable, [4, 3, 5, 4, 3, 4] * 5),
+    # complete clusters, so that the correlation is positive definite
+    "unstructured": (cov_struct.Unstructured, [4] * 30),
+}
+
+
+@pytest.mark.parametrize("name", ["exchangeable", "unstructured"])
+def test_weights_replicate_clusters(name):
+    # Weights that are constant within each cluster are frequency weights of
+    # the clusters: the fit equals the fit of the data with each cluster
+    # repeated as often as its weight.  ddof_scale=0 so that the degrees of
+    # freedom do not depend on the number of observations.
+    klass, sizes = WEIGHTED_STRUCTURES[name]
+    endog, exog, groups = _cluster_data(4096, sizes)
+    time = np.concatenate([np.arange(m) for m in sizes])
+    cluster_weights = np.random.default_rng(17).integers(1, 4, len(sizes))
+    weights = cluster_weights[groups].astype(np.float64)
+    result1 = gee.GEE(
+        endog, exog, groups, time=time, weights=weights, cov_struct=klass()
+    ).fit(ddof_scale=0, ctol=CTOL)
+
+    reps = np.repeat(np.arange(len(sizes)), cluster_weights)
+    idx = np.concatenate([np.flatnonzero(groups == g) for g in reps])
+    groups2 = np.repeat(np.arange(len(reps)), np.asarray(sizes)[reps])
+    result2 = gee.GEE(
+        endog[idx], exog[idx], groups2, time=time[idx], cov_struct=klass()
+    ).fit(ddof_scale=0, ctol=CTOL)
+    assert_allclose(result1.params, result2.params, rtol=1e-8)
+    assert_allclose(
+        result1.cov_struct.dep_params, result2.cov_struct.dep_params, rtol=1e-8
+    )
+
+
+@pytest.mark.parametrize("weighted", [True, False])
+@pytest.mark.parametrize("name", ["exchangeable", "unstructured"])
+def test_weights_vary_within_clusters(name, weighted):
+    # The squared Pearson residual of an observation has its weight w_j, and
+    # the product of the Pearson residuals of a pair the weight
+    # sqrt(w_j * w_k).  Every fifth observation is dropped, so that the
+    # observed times differ between the clusters.
+    klass, sizes = WEIGHTED_STRUCTURES[name]
+    endog, exog, groups = _cluster_data(8192, sizes)
+    time = np.concatenate([np.arange(m) for m in sizes])
+    keep = np.arange(len(endog)) % 5 != 4
+    endog, exog, groups, time = endog[keep], exog[keep], groups[keep], time[keep]
+    weights = np.random.default_rng(23).uniform(0.5, 2, len(endog))
+    model = gee.GEE(
+        endog,
+        exog,
+        groups,
+        time=time,
+        weights=weights if weighted else None,
+        cov_struct=klass(),
+    )
+    result = model.fit(ddof_scale=0, ctol=CTOL)
+
+    resid = _pearson_resid(model, result.params)
+    if not weighted:
+        weights = np.ones(len(endog))
+    wts = [weights[model.group_indices[lb]] for lb in model.group_labels]
+    tms = [time[model.group_indices[lb]] for lb in model.group_labels]
+    q = max(sizes)
+    num, den = np.zeros((q, q)), np.zeros((q, q))
+    for r, w, t in zip(resid, wts, tms, strict=True):
+        sw = np.sqrt(w)
+        num[np.ix_(t, t)] += np.outer(sw * r, sw * r)
+        den[np.ix_(t, t)] += np.outer(sw, sw)
+    if name == "exchangeable":
+        offdiag = ~np.eye(q, dtype=bool)
+        var = np.trace(num) / np.trace(den)
+        expected = num[offdiag].sum() / den[offdiag].sum() / var
+    else:
+        cov = num / den
+        expected = cov / np.sqrt(np.outer(np.diag(cov), np.diag(cov)))
+    assert_allclose(result.cov_struct.dep_params, expected, rtol=1e-6)
+
+
 @pytest.mark.parametrize(
     "klass, kwds",
     [(cov_struct.Stationary, {"max_lag": 2}), (cov_struct.Autoregressive, {})],
