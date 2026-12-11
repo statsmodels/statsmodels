@@ -1,0 +1,11 @@
+- :class:`~statsmodels.tsa.regime_switching.markov_regression.MarkovRegression`
+  and
+  :class:`~statsmodels.tsa.regime_switching.markov_autoregression.MarkovAutoregression`:
+  the covariance matrices of the results are pseudo-inverses that
+  cut off small singular values relative to the largest, which
+  dropped the direction of the variance for data in large units.
+  For data scaled by 1e4, the standard errors were wrong with
+  every covariance type (from 1e3 with ``cov_type="approx"`` and
+  ``"robust"``) and ``summary`` warned that the covariance
+  matrix was singular. The pseudo-inverses and their ranks are now
+  computed for the matrices scaled to a unit diagonal. :pr:`11819`
