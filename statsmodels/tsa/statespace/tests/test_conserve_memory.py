@@ -378,7 +378,10 @@ def test_kalman_gain_not_stored(conserve_memory, nobs):
     # or gave wrong values (2 periods), from the matrices of other periods
     endog = dta["infl"].iloc[:nobs]
     mod = sarimax.SARIMAX(endog, order=(1, 0, 1))
-    res = mod.filter([0.5, 0.2, 2.0], conserve_memory=conserve_memory)
+    # No covariance matrix: with MEMORY_CONSERVE it is the numerical Hessian,
+    # which is not positive semidefinite at these parameters, and so warns
+    res = mod.filter([0.5, 0.2, 2.0], conserve_memory=conserve_memory,
+                     cov_type="none")
     with pytest.raises(ValueError, match="The Kalman gain is not available"):
         _ = res.filter_results.kalman_gain
 
