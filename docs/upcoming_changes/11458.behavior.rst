@@ -1,0 +1,4 @@
+- The baseline cumulative hazard of ``PHReg`` now includes the jump at each
+  failure time, and Efron fits use the Efron increments, so
+  ``baseline_cumulative_hazard``, the predicted cumulative hazard and survival
+  and ``get_distribution`` change. :pr:`11458`

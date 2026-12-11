@@ -1,0 +1,7 @@
+- ``PHReg.baseline_cumulative_hazard`` returned the cumulative hazard just
+  before each failure time, 0 at the first failure time and without the jump
+  at the last one, and used the Breslow increments for ``ties="efron"``. It
+  now matches ``survfit.coxph`` of R's survival package, with and without
+  case weights, and so do ``baseline_cumulative_hazard_function``,
+  ``predict(pred_type="cumhaz")``, ``predict(pred_type="surv")`` and
+  ``get_distribution``. :pr:`11458`

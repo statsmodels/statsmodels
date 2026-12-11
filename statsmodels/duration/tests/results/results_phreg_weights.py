@@ -30,10 +30,10 @@ The models with strata, offset and entry times also have
 - ``resid_schoenfeld``: ``resid(fit, type = "schoenfeld")`` in data order,
   NaN for the censored observations
 
-``baseline_increments`` contains the increments at the failure times of the
-Breslow estimate of the baseline cumulative hazard, ``diff(c(0, cumhaz))``
-from ``survfit(fit, newdata = data.frame(x = 0, z = 0))``, for models without
-strata and offset.
+``baseline_cumhaz`` contains the baseline cumulative hazard at the failure
+times of each stratum, ``survfit(fit, newdata = data.frame(x = 0, z = 0,
+off = 0))$cumhaz``, for some of the models. It uses the Breslow or the Efron
+increments, as the ties method of the model.
 """
 
 import numpy as np
@@ -663,25 +663,91 @@ results = {
     },
 }
 
-baseline_increments = {
-    "breslow": {
-        "time": np.array([1, 2, 3, 4, 5, 6, 7, 10]),
-        "increment": np.array(
-            [
-                0.268391779261, 0.267596481455, 0.334605252742, 0.364575370599,
-                0.572195589567, 0.0414066761009, 0.616370359801, 2.38682668065,
-            ]
-        ),
-    },
-    "breslow_entry": {
-        "time": np.array([1, 2, 3, 4, 5, 6, 7, 10]),
-        "increment": np.array(
-            [
-                0.294547471207, 0.292194825723, 0.38973726025, 0.370972750589,
-                0.58402805941, 0.0419019028002, 0.6350404841, 2.51558120183,
-            ]
-        ),
-    },
+baseline_cumhaz = {
+    "breslow": [
+        {
+            "time": np.array([1, 2, 3, 4, 5, 6, 7, 10]),
+            "cumhaz": np.array(
+                [
+                    0.268391779261, 0.535988260716, 0.870593513458, 1.23516888406,
+                    1.80736447362, 1.84877114972, 2.46514150953, 4.85196819018,
+                ]
+            ),
+        },
+    ],
+    "breslow_entry": [
+        {
+            "time": np.array([1, 2, 3, 4, 5, 6, 7, 10]),
+            "cumhaz": np.array(
+                [
+                    0.294547471207, 0.586742296931, 0.976479557181, 1.34745230777,
+                    1.93148036718, 1.97338226998, 2.60842275408, 5.12400395591,
+                ]
+            ),
+        },
+    ],
+    "breslow_strata_offset_entry": [
+        {
+            "time": np.array([1, 2, 3, 4, 10]),
+            "cumhaz": np.array(
+                [
+                    0.346300104236, 0.775910359497, 1.08116470767, 1.36946907452,
+                    3.3703241397,
+                ]
+            ),
+        },
+        {
+            "time": np.array([1, 2, 3, 4, 5, 6, 7]),
+            "cumhaz": np.array(
+                [
+                    0.179061438259, 0.339019463769, 0.767478587237, 1.21015170265,
+                    2.15583837096, 2.24508841972, 4.93173623917,
+                ]
+            ),
+        },
+    ],
+    "efron": [
+        {
+            "time": np.array([1, 2, 3, 4, 5, 6, 7, 10]),
+            "cumhaz": np.array(
+                [
+                    0.32255136179, 0.653381872663, 1.04372002597, 1.4710481407,
+                    2.14386454561, 2.18633907651, 2.84942257617, 5.55713054564,
+                ]
+            ),
+        },
+    ],
+    "efron_entry": [
+        {
+            "time": np.array([1, 2, 3, 4, 5, 6, 7, 10]),
+            "cumhaz": np.array(
+                [
+                    0.361183246219, 0.735390008515, 1.21037705781, 1.64974316231,
+                    2.34047783896, 2.38366327175, 3.07832201183, 6.02495670569,
+                ]
+            ),
+        },
+    ],
+    "efron_strata_offset_entry": [
+        {
+            "time": np.array([1, 2, 3, 4, 10]),
+            "cumhaz": np.array(
+                [
+                    0.451727680663, 1.02196251262, 1.36466392256, 1.68542816997,
+                    3.87736495246,
+                ]
+            ),
+        },
+        {
+            "time": np.array([1, 2, 3, 4, 5, 6, 7]),
+            "cumhaz": np.array(
+                [
+                    0.198993732921, 0.388557761183, 0.905983624153, 1.39984234512,
+                    2.58547287747, 2.6734615173, 5.54215048217,
+                ]
+            ),
+        },
+    ],
 }
 
 R_SCRIPT = """\
@@ -762,12 +828,15 @@ for (ties in c("breslow", "efron")) for (st in 0:1) for (off in 0:1) for (ent in
     out(paste0(key, ":resid_schoenfeld"), t(sch))
   }
 }
-# Increments of the Breslow baseline cumulative hazard (covariates and
-# offset 0), the weighted number of events over the weighted risk set
-for (ent in 0:1) {
-  f <- coxph(fml(0, 0, ent), data = d, weights = w, ties = "breslow", control = ctl)
-  sf <- survfit(f, newdata = data.frame(x = 0, z = 0), censor = FALSE)
-  out(paste0("breslow_0_0_", ent, ":haz_time"), sf$time)
-  out(paste0("breslow_0_0_", ent, ":haz_incr"), diff(c(0, sf$cumhaz)))
+# Baseline cumulative hazard (covariates and offset 0)
+for (ties in c("breslow", "efron")) for (case in c("", "_entry", "_strata_offset_entry")) {
+  st <- case == "_strata_offset_entry"
+  f <- coxph(fml(st, st, case != ""), data = d, weights = w, ties = ties, control = ctl)
+  sf <- survfit(f, newdata = data.frame(x = 0, z = 0, off = 0), censor = FALSE)
+  for (s in if (st) names(sf$strata) else "") {
+    sfs <- if (st) sf[s] else sf
+    out(paste0(ties, case, ":", s, ":time"), sfs$time)
+    out(paste0(ties, case, ":", s, ":cumhaz"), sfs$cumhaz)
+  }
 }
 """
