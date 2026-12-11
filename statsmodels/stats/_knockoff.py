@@ -288,10 +288,10 @@ def _design_knockoff_equi(exog, rng):
     exog = exog / xnm
 
     xcov = np.dot(exog.T, exog)
-    # xcov is symmetric, so its eigenvalues are real. The general solver can
-    # return close eigenvalues, such as those of orthogonal columns, as a
-    # complex pair whose imaginary part is rounding error.
-    ev = np.linalg.eig(xcov)[0].real
+    # xcov is symmetric, so the symmetric eigenvalue solver applies; it returns
+    # real eigenvalues, also repeated ones, which the general solver can
+    # return as a complex pair whose imaginary part is rounding error.
+    ev = np.linalg.eigvalsh(xcov)
     evmin = np.min(ev)
 
     sl = min(2 * evmin, 1)
