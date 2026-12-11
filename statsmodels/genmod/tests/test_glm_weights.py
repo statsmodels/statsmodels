@@ -932,6 +932,61 @@ class TestBinomialVsVarWeights(CheckWeight):
         ).fit()
 
 
+@pytest.mark.parametrize("scale", ["X2", "dev"])
+def test_binomial_two_column_estimated_scale(scale):
+    # The X2 scale of a two-column (successes, failures) endog left out the
+    # number of trials, so that it was about 1 / trials too small.
+    from statsmodels.datasets.star98 import load
+
+    data = load()
+    endog = np.asarray(data.endog, dtype=float)
+    exog = add_constant(np.asarray(data.exog, dtype=float))
+    trials = endog.sum(1)
+    prop = endog[:, 0] / trials
+    res = GLM(endog, exog, family=sm.families.Binomial()).fit(scale=scale)
+
+    # Pearson's chi-square and the deviance of the counts at the fitted mean
+    mu = res.fittedvalues
+    if scale == "X2":
+        stat = np.sum(trials * (prop - mu) ** 2 / (mu * (1 - mu)))
+    else:
+        succ, fail = endog.T
+        stat = 2 * np.sum(
+            succ * np.log(succ / (trials * mu))
+            + fail * np.log(fail / (trials * (1 - mu)))
+        )
+    assert_allclose(res.scale, stat / res.df_resid, rtol=1e-10)
+    # IRLS computes the covariance at the weights of its last iteration,
+    # which differ between fits at the convergence tolerance
+    res1 = GLM(endog, exog, family=sm.families.Binomial()).fit()
+    assert_allclose(res.bse, res1.bse * np.sqrt(res.scale), rtol=1e-5)
+
+    # the proportions with the number of trials as var_weights: the same
+    # scale at the same mean, and the same fit to the convergence tolerance
+    mod2 = GLM(prop, exog, family=sm.families.Binomial(), var_weights=trials)
+    res2 = mod2.fit(scale=scale)
+    assert_allclose(mod2.estimate_scale(mu), res.scale, rtol=1e-10)
+    assert_allclose(res2.scale, res.scale, rtol=1e-5)
+    assert_allclose(res2.bse, res.bse, rtol=1e-5)
+
+    if scale == "X2":
+        # R 4.6.2: summary(glm(cbind(succ, fail) ~ X, family=quasibinomial()))
+        # with the columns of star98.csv, succ = PR50M and
+        # fail = MATHTOT - PR50M. R's dispersion is computed from the
+        # working residuals of the last IRLS iteration.
+        bse_r = [
+            5.862938998562503, 0.001644910669371401, 0.002279547847319497,
+            0.002818487155676617, 0.001644602968943169, 0.1135118615664895,
+            0.2165872148541922, 0.05277849768003483, 1.200897755151471,
+            0.2322266482435905, 0.1239572929258127, 0.004752924067881941,
+            0.0008546370682482370, 0.007219439668768922, 0.001796674526763200,
+            0.003647923658529888, 0.05499844425351728, 0.02824615367998094,
+            0.005683966893827819, 0.0001132926879919000, 0.001322851888317894,
+        ]
+        assert_allclose(res.scale, 14.3685143281055, rtol=1e-6)
+        assert_allclose(res.bse, bse_r, rtol=1e-5)
+
+
 class TestGlmGaussianWLS(CheckWeight):
     @classmethod
     def setup_class(cls):

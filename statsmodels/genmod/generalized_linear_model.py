@@ -1228,7 +1228,10 @@ class GLM(base.LikelihoodModel):
             )
 
     def _estimate_x2_scale(self, mu):
-        resid = np.power(self.endog - mu, 2) * self.iweights
+        # endog of a Binomial model with (successes, failures) columns is the
+        # proportion of successes, so the squared residuals are weighted by
+        # the number of trials, as in pearson_chi2
+        resid = np.power(self.endog - mu, 2) * self.iweights * self.n_trials
         return np.sum(resid / self.family.variance(mu)) / self.df_resid
 
     def estimate_tweedie_power(self, mu, method="brentq", low=1.01, high=5.0):
@@ -1506,6 +1509,13 @@ class GLM(base.LikelihoodModel):
             `X2` is Pearson's chi-square divided by `df_resid`.
             The default is 1 for the Binomial and Poisson families.
             `dev` is the deviance divided by df_resid
+
+            .. versionchanged:: 0.16.0
+
+               For a Binomial model with a two-column (successes, failures)
+               endog, `X2` uses Pearson's chi-square of the counts,
+               ``pearson_chi2``. Before, it left out the number of trials,
+               so that the scale and the standard errors were too small.
         cov_type : str, optional
             The type of parameter estimate covariance matrix to compute.
             "HC1", "HC2" and "HC3" are not implemented for GLM and fall back
