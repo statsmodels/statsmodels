@@ -1,4 +1,5 @@
 import gc
+import warnings
 import weakref
 
 import numpy as np
@@ -261,6 +262,22 @@ def test_callable_partitions_and_names():
     assert "count" in text
     assert "No. partitions:" in text
     assert_allclose(res.t_test("dose = 0").pvalue, res.pvalues[2], rtol=1e-12)
+
+
+def test_summary_names_without_warning():
+    # summary passed xname to Summary.add_table_2cols, where it is deprecated
+    # and unused, so that every call warned
+    endog, exog, groups = make_data("gaussian")
+    res = DistributedGEE(as_tuples(split(endog, exog, groups))).fit()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        default = res.summary()
+        custom = res.summary(xname=["a", "b", "c"], yname="resp", title="T")
+    assert [row[0] for row in default.tables[1].data[1:]] == ["const", "x1", "x2"]
+    assert default.tables[0].data[0][1] == "y"
+    assert [row[0] for row in custom.tables[1].data[1:]] == ["a", "b", "c"]
+    assert custom.tables[0].data[0][1] == "resp"
+    assert custom.tables[0].title == "T"
 
 
 def test_use_t():
