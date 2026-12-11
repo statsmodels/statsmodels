@@ -2498,13 +2498,15 @@ def _check_dynamic(dynamic, start, end, nobs):
     start : int
         The location of the first forecast.
     end : int
-        The end of the forecasts. ``FilterResults.predict`` passes the
-        location after the final forecast (exclusive, out-of-sample forecasts
-        included), and ``STLForecastResults`` the location of the final
-        in-sample forecast (inclusive). Dynamic prediction that begins after
-        `end` has no effect.
+        The location after the final forecast (exclusive, as the end of a
+        slice), out-of-sample forecasts included. ``FilterResults.predict``
+        passes its `end`, and ``STLForecastResults`` its inclusive in-sample
+        end plus the number of out-of-sample forecasts plus one. Dynamic
+        prediction that begins at or after `end` has no effect.
     nobs : int
-        The number of observations in the time series.
+        The number of observations in the time series. Dynamic prediction
+        that begins at or after `nobs`, in the out-of-sample period, has no
+        effect.
 
     Returns
     -------
@@ -2513,8 +2515,7 @@ def _check_dynamic(dynamic, start, end, nobs):
         are no in-sample dynamic forecasts.
     ndynamic : int
         The number of in-sample dynamic forecasts, ``min(end, nobs) -
-        dynamic``, for an exclusive `end` (``STLForecastResults`` does not
-        use it).
+        dynamic`` (``STLForecastResults`` does not use it).
     """
     if dynamic is None:
         return dynamic, 0
@@ -2526,11 +2527,11 @@ def _check_dynamic(dynamic, start, end, nobs):
     if dynamic < 0:
         raise ValueError("Dynamic prediction cannot begin prior to the"
                          " first observation in the sample.")
-    elif dynamic > end:
+    elif dynamic >= end:
         warn("Dynamic prediction specified to begin after the end of"
              " prediction, and so has no effect.", ValueWarning, stacklevel=2)
         return None, 0
-    elif dynamic > nobs:
+    elif dynamic >= nobs:
         warn("Dynamic prediction specified to begin during"
              " out-of-sample forecasting period, and so has no"
              " effect.", ValueWarning, stacklevel=2)

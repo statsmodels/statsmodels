@@ -1,0 +1,5 @@
+- Predictions of a :class:`~statsmodels.othermod.betareg.BetaModel` for new
+  ``exog`` and ``exog_precision`` work after ``remove_data``: ``predict`` of
+  the model and of the results, ``get_prediction``,
+  ``get_distribution_params`` and ``get_distribution``. They raised an
+  ``AttributeError``. :pr:`11657`

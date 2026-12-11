@@ -1,0 +1,3 @@
+- Non-integral, string or bool ``order`` in ``burg`` and non-bool
+  ``use_t`` in regression results warn with a ``FutureWarning`` and will
+  raise in statsmodels 0.17.0. :pr:`11561`

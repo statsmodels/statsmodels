@@ -26,7 +26,7 @@ from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import HessianInversionWarning, ValueWarning
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.ar_model import AutoReg
 from statsmodels.tsa.arima.model import ARIMA
@@ -2218,8 +2218,13 @@ def test_oos_end_key_models(model):
     elif model == "ARIMA":
         res = ARIMA(y, order=(1, 0, 0)).smooth([10.0, 0.5, 1.0])
     else:
-        # ndarray data with dates; predictions are ndarrays
-        res = ETSModel(y.to_numpy(), dates=index).smooth([0.3, 10.0])
+        # ndarray data with dates; predictions are ndarrays. The parameters
+        # are not estimates, the covariance matrix is not positive
+        # semidefinite there
+        with pytest.warns(
+            HessianInversionWarning, match="Covariance matrix is not positive"
+        ):
+            res = ETSModel(y.to_numpy(), dates=index).smooth([0.3, 10.0])
     pred = res.predict(start="2002-11", end="2003Q2")
     expected_index = pd.date_range("2002-11-01", "2003-06-01", freq="MS")
     assert res.model.data.predict_dates.equals(expected_index)

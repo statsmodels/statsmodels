@@ -1,0 +1,6 @@
+- Correct the docstrings of
+  :class:`~statsmodels.genmod.generalized_estimating_equations.GEE`:
+  ``exposure`` is documented, ``GEE.from_formula`` shows the description of
+  ``missing`` instead of a ``{missing_param_doc}`` placeholder, ``dep_data``
+  of ``from_formula`` is a formula or a sequence of column names, and the
+  parameters and return types of several methods are given. :pr:`11700`

@@ -865,3 +865,51 @@ def test_effectsize_2proportions_invalid_counts_raises():
     assert np.isfinite(eff).all()
     eff, var_eff = effectsize_2proportions(20, 20, 30, 30)
     assert np.isfinite(eff).all()
+
+
+@pytest.mark.parametrize("offset", [0.0, 2.0**40])
+def test_combine_effects_cochran_q_with_large_common_offset(offset):
+    # With unit variances, eff = offset + (-2, 0, 2) gives Q = 8
+    # and DerSimonian-Laird tau^2 = (8 - 2) / (3 - 1) = 3.
+    eff = np.array([-2.0, 0.0, 2.0]) + offset
+    res = combine_effects(eff, np.ones(3), method_re="dl")
+    assert_allclose(res.q, 8.0, rtol=1e-12, atol=0)
+    assert_allclose(res.tau2, 3.0, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("offset", [0.0, 2.0**52, -(2.0**52)])
+@pytest.mark.parametrize(
+    ("variance", "expected_q"), [([1.0, 1.0], 0.5), ([1.0, 3.0], 0.25)]
+)
+def test_combine_effects_cochran_q_resolves_sub_ulp_weighted_mean(
+    offset, variance, expected_q
+):
+    # With two effects, Q = (eff[1] - eff[0])**2 / (var[0] + var[1]).
+    # The mean at a large common offset may not itself be representable.
+    eff = np.array([offset, offset + 1])
+    res = combine_effects(eff, np.array(variance), method_re="dl")
+    assert_allclose(res.q, expected_q, rtol=1e-15, atol=0)
+    assert_equal(res.tau2, 0)
+
+
+def test_combine_effects_cochran_q_low_weight_outlier():
+    # The first effect is far from the others but has negligible weight.
+    # Q was rounded from the pairwise identity sum(w_i w_j (x_i-x_j)^2)
+    # over i < j, divided by sum(w), using the exact binary64 input values.
+    effect = np.array([1e4, 0.3, 1.1, 2.7, 1.9])
+    variance = np.array([1e12, 1, 2, 1, 3])
+    res = combine_effects(effect, variance, method_re="dl")
+    assert_allclose(res.q, 3.0118646763551213, rtol=1e-14, atol=0)
+
+
+def test_combine_effects_cochran_q_codata():
+    # CODATA 2022 (p. 54): three measurements of the inverse fine-structure
+    # constant, with the reported standard uncertainties squared.
+    # https://physics.nist.gov/cuu/pdf/JPCRD2022CODATA.pdf#page=54
+    # References are from exact rational arithmetic on the binary64 inputs,
+    # using Q = sum_{i < j} w_i w_j (eff_i - eff_j)^2 / sum_i w_i.
+    effect = np.array([137.035999046, 137.035999206, 137.035999166])
+    variance = np.array([729e-18, 121e-18, 225e-18])
+    res = combine_effects(effect, variance, method_re="dl")
+    assert_allclose(res.q, 31.0199400789365, rtol=1e-12, atol=0)
+    assert_allclose(res.tau2, 3.77203880675326e-15, rtol=1e-12, atol=0)

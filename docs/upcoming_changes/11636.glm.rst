@@ -1,0 +1,4 @@
+- ``exog_precision`` of :class:`~statsmodels.othermod.betareg.BetaModel`
+  accepts any array_like, as documented, and a 1-d array, a Series or a list
+  is a single precision variable. A list raised an ``AttributeError``, and a
+  1-d array or a Series an ``IndexError``. :pr:`11636`

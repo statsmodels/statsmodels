@@ -1,0 +1,4 @@
+- ``hdrboxplot`` no longer raises ``TypeError`` for data given as a list of
+  arrays or lists when a curve is an outlier. The labels are the index of the
+  data only for a DataFrame, and the positions of the curves otherwise.
+  :pr:`11508`

@@ -13,6 +13,7 @@ estimators of scale' Computational statistics. Physica, Heidelberg, 1992.
 """
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from scipy import stats
@@ -244,6 +245,16 @@ def _qn_naive(a, c=ONE_OVER_SQRT2_GAUSSIAN_5_8):
         return output
 
 
+def _unsqueeze_or_broadcast(data, axis, shape):
+    # tools.unsqueeze, but a single value is used for every slice along axis
+    data = np.asarray(data)
+    if data.size == 1:
+        newshape = list(shape)
+        newshape[axis] = 1
+        return np.broadcast_to(data.reshape(()), newshape)
+    return tools.unsqueeze(data, axis, shape)
+
+
 class Huber:
     """
     Huber's proposal 2 for estimating location and scale jointly
@@ -255,7 +266,13 @@ class Huber:
     tol : float, optional
         Tolerance for convergence.  Default value is 1e-08.
     maxiter : int, optional
-        Maximum number of iterations.  Default value is 30.
+        Maximum number of iterations.  Default value is 1000. The joint
+        iteration converges linearly and can need a few hundred iterations
+        when a large share of the observations is clipped.
+
+        .. versionchanged:: 0.16.0
+
+           The default was 30.
     norm : statsmodels.robust.norms.RobustNorm, optional
         A robust norm used in M estimator of location. If None,
         the location estimator defaults to a one-step
@@ -277,7 +294,7 @@ class Huber:
     (array(3.2054980819923693), array(0.67365260010478967))
     """
 
-    def __init__(self, c=1.5, tol=1.0e-08, maxiter=30, norm=None):
+    def __init__(self, c=1.5, tol=1.0e-08, maxiter=1000, norm=None):
         self.c = c
         self.maxiter = maxiter
         self.tol = tol
@@ -296,12 +313,24 @@ class Huber:
         ----------
         a : array_like
             1d array
-        mu : float or None, optional
+        mu : float, array_like or None, optional
             If the location mu is supplied then it is not reestimated.
-            Default is None, which means that it is estimated.
-        initscale : float or None, optional
+            Default is None, which means that it is estimated. A scalar is
+            used for every slice along `axis`.
+
+            .. versionchanged:: 0.16.0
+
+               A scalar is accepted for data of any dimension. It raised a
+               ValueError before.
+        initscale : float, array_like or None, optional
             A first guess on scale.  If initscale is None then the standardized
-            median absolute deviation of a is used.
+            median absolute deviation of a is used. A scalar is used for every
+            slice along `axis`.
+
+            .. versionchanged:: 0.16.0
+
+               A scalar is accepted for data of any dimension. It raised a
+               ValueError before.
         axis : int, optional
             Axis along which to estimate location and scale. Default is 0.
 
@@ -329,14 +358,15 @@ class Huber:
             est_mu = True
         else:
             n = a.shape[axis]
+            mu = array_like(mu, "mu", mindim=None)
             est_mu = False
 
         if initscale is None:
             scale = mad(a, axis=axis)
         else:
-            scale = initscale
-        scale = tools.unsqueeze(scale, axis, a.shape)
-        mu = tools.unsqueeze(mu, axis, a.shape)
+            scale = array_like(initscale, "initscale", mindim=None)
+        scale = _unsqueeze_or_broadcast(scale, axis, a.shape)
+        mu = _unsqueeze_or_broadcast(mu, axis, a.shape)
         return self._estimate_both(a, scale, mu, axis, est_mu, n)
 
     def _estimate_both(self, a, scale, mu, axis, est_mu, n):
@@ -434,7 +464,7 @@ class HuberScale:
     d : float, optional
         d is the tuning constant for Huber's scale.  Default is 2.5
     tol : float, optional
-        The convergence tolerance
+        The convergence tolerance.  Default is 1e-08.
     maxiter : int, optional
         The maximum number of iterations.  The default is 30.
 
@@ -447,7 +477,7 @@ class HuberScale:
     -----
     Huber's scale is the iterative solution to
 
-    scale_(i+1)**2 = 1/(n*h)*sum(chi(r/sigma_i)*sigma_i**2
+    scale_(i+1)**2 = 1/(n*h)*sum(chi(r/scale_i))*scale_i**2
 
     where the Huber function is
 
@@ -455,13 +485,19 @@ class HuberScale:
     chi(x) = (d**2)/2       for \|x\| >= d
 
     and the Huber constant h = (n-p)/n*(d**2 + (1-d**2)*
-    scipy.stats.norm.cdf(d) - .5 - d*sqrt(2*pi)*exp(-0.5*d**2)
+    scipy.stats.norm.cdf(d) - .5 - d/sqrt(2*pi)*exp(-0.5*d**2))
+
+    The iteration starts at the normalized median absolute deviation of the
+    residuals, :func:`mad`.
     """
 
     def __init__(self, d=2.5, tol=1e-08, maxiter=30):
         self.d = d
         self.tol = tol
         self.maxiter = maxiter
+
+    def __repr__(self):
+        return f"{self.__class__.__name__}(d={self.d})"
 
     def __call__(self, df_resid, nobs, resid):
         """
@@ -473,8 +509,8 @@ class HuberScale:
             The number of residual degrees of freedom in the model.
         nobs : float
             The number of observations.
-        resid : ndarray
-            The residuals from which the scale is estimated.
+        resid : array_like
+            The residuals from which the scale is estimated, 1-D.
 
         Returns
         -------
@@ -514,7 +550,27 @@ class HuberScale:
         return scalehist[-1]
 
 
-hubers_scale = HuberScale()
+# A HuberScale instance with the default constants. Nothing in statsmodels
+# has used it since 2013; it is deprecated and kept until statsmodels 0.18
+# is released.
+_hubers_scale = HuberScale()
+
+_DEPRECATED = {
+    "hubers_scale": _hubers_scale,
+}
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        warnings.warn(
+            f"statsmodels.robust.scale.{name} is not used by statsmodels and "
+            "is deprecated. It will be removed after statsmodels 0.18 is "
+            "released. Use HuberScale() instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return _DEPRECATED[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class MScale:
@@ -552,9 +608,10 @@ class MScale:
         ----------
         data : array_like
             Data, currently assumed to be 1-dimensional.
-        start_scale : str or float, optional
+        start_scale : {"mad"} or float, optional
             Starting value of scale or method to compute the starting value.
-            Default is using 'mad', no other string options are available.
+            Default is "mad", the median absolute deviation around zero; no
+            other string options are available.
         maxiter : int, optional
             Maximum number of iterations.
         rtol : float, optional
@@ -591,11 +648,12 @@ class ScaleTrimmedResult(NamedTuple):
 
     Parameters
     ----------
-    scale : ndarray
+    scale : float or ndarray
         Estimated scale based on the symmetrically trimmed sample.
-    center : ndarray
+    center : float or ndarray
         Center used to compute the scale, either estimated from the data
-        or the user-provided value.
+        or the user-provided value. An estimated center of data with more
+        than one dimension keeps `axis` as a dimension of length 1.
     center_type : str
         How `center` was obtained, one of ``"median"``, ``"mean"``,
         ``"tmean"`` or ``"user"``.
@@ -634,26 +692,27 @@ def scale_trimmed(data, alpha, center="median", axis=0, distr=None, distargs=Non
     data : array_like
         dataset, by default (axis=0) observations are assumed to be in rows
         and variables in columns.
-    alpha : float in interval (0, 1)
-        Trimming fraction in each tail. The floor(nobs * alpha) smallest
-        observations are trimmed, and the same number of the largest
-        observations are trimmed. scale estimate is base on a fraction
-        (1 - 2 * alpha) of observations.
+    alpha : float
+        Trimming fraction in each tail, in the interval [0, 0.5). The
+        floor(nobs * alpha) smallest observations are trimmed, and the same
+        number of the largest observations are trimmed. The scale estimate is
+        based on a fraction (1 - 2 * alpha) of observations.
     center : {"median", "med", "mean", "tmean"} or array_like, optional
         `center` defines how the trimmed sample is centered. 'median' (or
         the alias 'med') and 'mean' are calculated on the full sample.
         `tmean` is the trimmed mean, calculated with the trimmed sample.
         If `center` is array_like then it needs to be scalar or correspond
         to the shape of the data reduced by axis. Default is 'median'.
-    axis : int, optional
-        Axis along which scale is estimated. The default is 0.
-    distr : None, "raw" or distribution instance, optional
-        Default if distr is None is the normal distribution `scipy.stats.norm`.
-        This is the reference distribution to normalize the scale.
+    axis : int or None, optional
+        Axis along which scale is estimated. The default is 0. If None,
+        the scale of the flattened data is estimated.
+    distr : {"raw"} or scipy.stats distribution, optional
+        The reference distribution to normalize the scale. The default is
+        the normal distribution `scipy.stats.norm`.
         Note: This cannot be a frozen instance, since it does not have an
         `expect` method.
         If distr is 'raw', then the scale is not normalized.
-    distargs : tuple or None, optional
+    distargs : tuple, optional
         Arguments for the distribution.
 
     Returns
@@ -811,9 +870,9 @@ def scale_tau(
 
     Parameters
     ----------
-    data : array_like, 1-D or 2-D
-        If data is 2d, then the location and scale estimates
-        are calculated for each column
+    data : array_like
+        1-D or 2-D data. If data is 2-D, then the location and scale
+        estimates are calculated for each column.
     cm : float, optional
         constant used in call to weight_mean
     cs : float, optional
@@ -877,7 +936,6 @@ def _scale_iter(
     atol=1e-8,
     meef_scale=None,
     scale_bias=None,
-    iter_method="rho",
     ddof=0,
 ):
     """
@@ -902,9 +960,6 @@ def _scale_iter(
     scale_bias : float, optional
         Factor in moment condition to obtain fisher consistency of the
         scale estimate at the normal distribution.
-    iter_method : {"rho", "weights"}, optional
-        Method used in the iteration. "rho" uses the rho function
-        directly, otherwise a weighted sum of squares is used.
     ddof : int, optional
         Degrees of freedom used in the denominator of the variance
         computation. Default is 0.
@@ -920,16 +975,9 @@ def _scale_iter(
         scale0 = mad(x, center=0)
 
     for _ in range(maxiter):
-        x_scaled = x / scale0
-        if iter_method == "rho":
-            scale = scale0 * np.sqrt(
-                np.sum(meef_scale(x / scale0)) / scale_bias / (nobs - ddof)
-            )
-        else:
-            weights_scale = meef_scale(x_scaled) / (1e-50 + x_scaled**2)
-            scale2 = (weights_scale * x**2).sum() / (nobs - ddof)
-            scale2 /= scale_bias
-            scale = np.sqrt(scale2)
+        scale = scale0 * np.sqrt(
+            np.sum(meef_scale(x / scale0)) / scale_bias / (nobs - ddof)
+        )
         if np.allclose(scale, scale0, atol=atol, rtol=rtol):
             break
         scale0 = scale

@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
+from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
@@ -29,7 +30,12 @@ from statsmodels.tools.numdiff import (
     approx_hess_cs,
 )
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import ModelWarning, PrecisionWarning, ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    HessianInversionWarning,
+    ModelWarning,
+    PrecisionWarning,
+    ValueWarning,
+)
 from statsmodels.tools.tools import Bunch, pinv_extended
 from statsmodels.tools.validation import array_like, is_int_like, string_like
 import statsmodels.tsa.base.prediction as pred
@@ -41,7 +47,14 @@ from .kalman_filter import INVERT_UNIVARIATE, MEMORY_CONSERVE, SOLVE_LU
 from .kalman_smoother import SmootherResults
 from .news import NewsResults
 from .simulation_smoother import SimulationSmoother
-from .tools import _safe_cond, concat, get_impact_dates, prepare_exog
+from .tools import (
+    _COV_NOT_PSD_MESSAGE,
+    _cov_params_not_psd,
+    _safe_cond,
+    concat,
+    get_impact_dates,
+    prepare_exog,
+)
 
 
 def _handle_args(names, defaults, *args, **kwargs):
@@ -77,6 +90,31 @@ def _handle_args(names, defaults, *args, **kwargs):
     return tuple(output_args) + (kwargs,)
 
 
+def _relative_epsilon(params, s, floor=None):
+    """
+    Steps of complex-step derivatives, relative to the parameters
+
+    Parameters
+    ----------
+    params : ndarray
+        Parameters at which the derivatives are evaluated.
+    s : float
+        Exponent of the steps, which are ``EPS**(1/s) * max(|params|, floor)``.
+    floor : ndarray, optional
+        Smallest scale of each step. The default, 0.1 for a parameter that is
+        zero and 0 for the others, makes the steps relative to the parameters.
+
+    Returns
+    -------
+    ndarray
+        The step of each parameter.
+    """
+    abs_params = np.abs(params)
+    if floor is None:
+        floor = np.where(abs_params > 0, 0.0, 0.1)
+    return np.finfo(float).eps ** (1.0 / s) * np.maximum(abs_params, floor)
+
+
 def _check_index(desired_index, dta, title="data"):
     given_index = None
     if isinstance(dta, (pd.Series, pd.DataFrame)):
@@ -99,6 +137,24 @@ def _check_index(desired_index, dta, title="data"):
                 " that extends the index of the"
                 " model."
             )
+
+
+def _pinv_rank(matrix):
+    # The pseudo-inverse of a matrix and its rank. The matrix of the free
+    # parameters is empty if every parameter is fixed (pinv_extended raises
+    # for it): its pseudo-inverse is empty and its rank 0.
+    if matrix.size == 0:
+        return np.zeros_like(matrix), 0
+    # Both are computed for the matrix scaled to a unit diagonal, so that they
+    # do not depend on the units of the parameters. Small singular values are
+    # cut off relative to the largest, which a parameter in large units would
+    # dominate. A parameter without information (a zero on the diagonal) is
+    # not scaled.
+    scale = np.sqrt(np.abs(np.diag(matrix)))
+    scale = np.where(scale > 0, scale, 1.0)
+    scale = np.outer(scale, scale)
+    pinv, singular_values = pinv_extended(matrix / scale)
+    return pinv / scale, np.linalg.matrix_rank(np.diag(singular_values))
 
 
 class MLEModel(tsbase.TimeSeriesModel):
@@ -186,7 +242,7 @@ class MLEModel(tsbase.TimeSeriesModel):
             The exogenous data, if any.
         """
         endog = np.require(
-            np.array(self.data.orig_endog, copy=True), requirements="CW"
+            np.array(self.data.orig_endog, copy=True), requirements=["W", "C"]
         ).copy()
         exog = self.data.orig_exog
         if exog is not None:
@@ -1239,38 +1295,21 @@ class MLEModel(tsbase.TimeSeriesModel):
         params,
         transformed=True,
         includes_fixed=False,
-        approx_complex_step=None,
+        approx_complex_step=False,
         approx_centered=False,
-        res=None,
+        *,
+        res,
         **kwargs,
     ):
+        # `res` is the output of the filter at `params`. The callers check
+        # that complex-step differentiation is only used with transformed
+        # parameters.
         params = np.array(params, ndmin=1)
-
-        # We cannot use complex-step differentiation with non-transformed
-        # parameters
-        if approx_complex_step is None:
-            approx_complex_step = transformed
-        if not transformed and approx_complex_step:
-            raise ValueError(
-                "Cannot use complex-step approximations to"
-                " calculate the observed_information_matrix"
-                " with untransformed parameters."
-            )
 
         # If we're using complex-step differentiation, then we cannot use
         # Cholesky factorization
         if approx_complex_step:
             kwargs["inversion_method"] = INVERT_UNIVARIATE | SOLVE_LU
-
-        # Get values at the params themselves
-        if res is None:
-            self.update(
-                params,
-                transformed=transformed,
-                includes_fixed=includes_fixed,
-                complex_step=approx_complex_step,
-            )
-            res = self.ssm.filter(complex_step=approx_complex_step, **kwargs)
 
         # Setup
         n = len(params)
@@ -1282,7 +1321,7 @@ class MLEModel(tsbase.TimeSeriesModel):
             (self.k_endog, self.k_endog, self.nobs, n)
         )
         if approx_complex_step:
-            epsilon = _get_epsilon(params, 2, None, n)
+            epsilon = _relative_epsilon(params, 2)
             increments = np.identity(n) * 1j * epsilon
 
             for i, ih in enumerate(increments):
@@ -1555,7 +1594,7 @@ class MLEModel(tsbase.TimeSeriesModel):
     def _score_complex_step(self, params, **kwargs):
         # the default epsilon can be too small
         # inversion_method = INVERT_UNIVARIATE | SOLVE_LU
-        epsilon = _get_epsilon(params, 2.0, None, len(params))
+        epsilon = _relative_epsilon(params, 2)
         kwargs["transformed"] = True
         kwargs["complex_step"] = True
         return approx_fprime_cs(params, self.loglike, epsilon=epsilon, kwargs=kwargs)
@@ -1724,6 +1763,11 @@ class MLEModel(tsbase.TimeSeriesModel):
            With the "harvey" method and finite differences,
            ``approx_centered=True`` was ignored and forward differences were
            used.
+
+           Complex-step derivatives take steps relative to parameters below
+           0.1 in absolute value. Before, they took the steps of a parameter
+           of 0.1, which are far too large for parameters such as the
+           variances of data in small units, and gave wrong scores.
         """
         (
             transformed,
@@ -1863,6 +1907,11 @@ class MLEModel(tsbase.TimeSeriesModel):
            column for each free parameter only. It also had columns for the
            fixed parameters, and with ``transformed=False`` it was evaluated
            with the fixed values transformed as if they were unconstrained.
+
+           Complex-step derivatives take steps relative to parameters below
+           0.1 in absolute value. Before, they took the steps of a parameter
+           of 0.1, which are far too large for parameters such as the
+           variances of data in small units, and gave wrong scores.
         """
         method = string_like(method, "method", options=("approx", "harvey"))
 
@@ -1926,7 +1975,7 @@ class MLEModel(tsbase.TimeSeriesModel):
             )
         elif method == "approx" and approx_complex_step:
             # the default epsilon can be too small
-            epsilon = _get_epsilon(params, 2.0, None, len(params))
+            epsilon = _relative_epsilon(params, 2)
             kwargs["complex_step"] = True
             score = approx_fprime_cs(
                 params, self.loglikeobs, epsilon=epsilon, kwargs=kwargs
@@ -2004,6 +2053,14 @@ class MLEModel(tsbase.TimeSeriesModel):
            added. Before, it raised with ``approx_complex_step=True``, and most
            other settings gave derivatives with respect to the constrained
            parameters, or at the wrong parameters.
+
+           With ``method="approx"`` and complex-step differentiation, the step
+           of a parameter below 0.1 in absolute value is that of the larger of
+           the parameter and its scale in one observation (the inverse of the
+           root mean square of its scores), if that scale is below 0.1.
+           Before, it was always that of a parameter of 0.1, which is far too
+           large for parameters such as the variances of data in small units,
+           and gave a wrong Hessian.
         """
         transformed, method, approx_complex_step, approx_centered, kwargs = (
             _handle_args(
@@ -2153,13 +2210,35 @@ class MLEModel(tsbase.TimeSeriesModel):
         on the `loglike` function
         """
         params = np.array(params, ndmin=1)
-        # the default epsilon can be too small
-        epsilon = _get_epsilon(params, 3.0, None, len(params))
         kwargs["transformed"] = True
         kwargs["complex_step"] = True
+        nobs = self.nobs - self.ssm.loglikelihood_burn
+        # The second derivatives difference complex-step first derivatives
+        # over real steps, which must be small relative to the scale on which
+        # the loglikelihood changes with a parameter. That scale depends on the
+        # units of the data (the variance of data in small units can be far
+        # below 0.1, the usual floor of the steps), so the floor is lowered to
+        # the scale of each parameter in one observation, the inverse of the
+        # root mean square of its scores. The loglikelihood of each
+        # observation is needed even if memory conservation does not store it.
+        memory_no_likelihood = self.ssm.memory_no_likelihood
+        self.ssm.memory_no_likelihood = False
+        try:
+            score_obs = approx_fprime_cs(
+                params,
+                self.loglikeobs,
+                epsilon=_relative_epsilon(params, 2),
+                kwargs=kwargs,
+            )
+        finally:
+            self.ssm.memory_no_likelihood = memory_no_likelihood
+        # A parameter that does not change the loglikelihood keeps the floor
+        with np.errstate(divide="ignore"):
+            scale = np.sqrt(nobs / np.sum(score_obs**2, axis=0))
+        epsilon = _relative_epsilon(params, 3, floor=np.fmin(0.1, scale))
         hessian = approx_hess_cs(params, self.loglike, epsilon=epsilon, kwargs=kwargs)
 
-        return hessian / (self.nobs - self.ssm.loglikelihood_burn)
+        return hessian / nobs
 
     @property
     def start_params(self):
@@ -2639,8 +2718,6 @@ class MLEModel(tsbase.TimeSeriesModel):
             if isinstance(iloc, slice):
                 iloc = iloc.start
 
-        if iloc < 0:
-            iloc = self.nobs + iloc
         if iloc > self.nobs:
             raise ValueError("Cannot anchor simulation outside of the sample.")
 
@@ -2879,8 +2956,6 @@ class MLEModel(tsbase.TimeSeriesModel):
             if isinstance(iloc, slice):
                 iloc = iloc.start
 
-        if iloc < 0:
-            iloc = self.nobs + iloc
         if iloc >= self.nobs:
             raise ValueError(
                 "Cannot anchor impulse responses outside of the sample."
@@ -3011,6 +3086,22 @@ class MLEResults(tsbase.TimeSeriesModelResults):
     MLEModel
     statsmodels.tsa.statespace.kalman_filter.FilterResults
     statsmodels.tsa.statespace.representation.FrozenRepresentation
+
+    Notes
+    -----
+    The covariance matrices are pseudo-inverses, and their rank decides
+    whether `summary` warns that the covariance matrix is singular. Both are
+    computed for the matrices scaled to a unit diagonal, so that they do not
+    depend on the units of the parameters.
+
+    .. versionchanged:: 0.16.0
+
+       The pseudo-inverses and the ranks were computed for the unscaled
+       matrices, which cut off the directions of parameters with much less
+       information than others, such as the variances of data in large
+       units: for an AR(1) model of data with a standard deviation of 1e4,
+       every covariance matrix was wrong and `summary` warned that it was
+       singular.
     """
 
     def __init__(self, model, params, results, cov_type=None, cov_kwds=None, **kwargs):
@@ -3099,12 +3190,13 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             self._rank = None
             self._get_robustcov_results(cov_type=cov_type, use_self=True, **cov_kwds)
         except np.linalg.LinAlgError:
-            self._rank = 0
+            # As for cov_type="none": no note on the rank in the summary
+            self._rank = np.nan
             k_params = len(self.params)
             self.cov_params_default = np.zeros((k_params, k_params)) * np.nan
-            self.cov_kwds["cov_type"] = (
-                "Covariance matrix could not be calculated: singular."
-                " information matrix."
+            self.cov_kwds["description"] = (
+                "Covariance matrix could not be calculated: the information"
+                " matrix is not finite or is singular."
             )
         self.model.update(self.params, transformed=True, includes_fixed=True)
 
@@ -3297,12 +3389,6 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             res = self
         else:
             raise NotImplementedError
-            res = self.__class__(
-                self.model,
-                self.params,
-                normalized_cov_params=self.normalized_cov_params,
-                scale=self.scale,
-            )
 
         # Set the new covariance type
         res.cov_type = cov_type
@@ -3330,7 +3416,7 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                 mask = np.ix_(self._free_params_index, self._free_params_index)
             else:
                 mask = np.s_[...]
-            res._rank = np.linalg.matrix_rank(res.cov_params_default[mask])
+            res._rank = _pinv_rank(res.cov_params_default[mask])[1]
         elif cov_type == "none":
             res.cov_params_default = np.zeros((k_params, k_params)) * np.nan
             res._rank = np.nan
@@ -3362,6 +3448,13 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             )
         else:
             raise NotImplementedError("Invalid covariance matrix type.")
+
+        if cov_type == "approx" and _cov_params_not_psd(res):
+            warnings.warn(
+                _COV_NOT_PSD_MESSAGE,
+                HessianInversionWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         return res
 
@@ -3400,15 +3493,15 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         if len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
-            (tmp, singular_values) = pinv_extended(evaluated_hessian[mask])
+            (tmp, rank) = _pinv_rank(evaluated_hessian[mask])
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
             neg_cov[mask] = tmp
         else:
-            (neg_cov, singular_values) = pinv_extended(evaluated_hessian)
+            (neg_cov, rank) = _pinv_rank(evaluated_hessian)
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
         if self._rank is None:
-            self._rank = np.linalg.matrix_rank(np.diag(singular_values))
+            self._rank = rank
         return -neg_cov
 
     @cache_readonly
@@ -3433,15 +3526,15 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         if len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
-            (tmp, singular_values) = pinv_extended(evaluated_hessian[mask])
+            (tmp, rank) = _pinv_rank(evaluated_hessian[mask])
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
             neg_cov[mask] = tmp
         else:
-            (neg_cov, singular_values) = pinv_extended(evaluated_hessian)
+            (neg_cov, rank) = _pinv_rank(evaluated_hessian)
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
         if self._rank is None:
-            self._rank = np.linalg.matrix_rank(np.diag(singular_values))
+            self._rank = rank
         return -neg_cov
 
     @cache_readonly
@@ -3469,21 +3562,18 @@ class MLEResults(tsbase.TimeSeriesModelResults):
 
         if no_free_params:
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
-            singular_values = np.empty(0)
+            rank = 0
         elif len(self.fixed_params) > 0:
             mask = np.ix_(self._free_params_index, self._free_params_index)
-            (tmp, singular_values) = pinv_extended(evaluated_hessian[mask])
+            (tmp, rank) = _pinv_rank(evaluated_hessian[mask])
             neg_cov = np.zeros_like(evaluated_hessian) * np.nan
             neg_cov[mask] = tmp
         else:
-            (neg_cov, singular_values) = pinv_extended(evaluated_hessian)
+            (neg_cov, rank) = _pinv_rank(evaluated_hessian)
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
         if self._rank is None:
-            if no_free_params:
-                self._rank = 0
-            else:
-                self._rank = np.linalg.matrix_rank(np.diag(singular_values))
+            self._rank = rank
         return -neg_cov
 
     @cache_readonly
@@ -3505,6 +3595,9 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         return self.cov_params_robust_oim
 
     def _cov_params_robust_oim(self, approx_complex_step=True, approx_centered=False):
+        # If this is the covariance matrix of the results, the rank is that of
+        # this matrix, not that of the OPG matrix, which sets it first
+        set_rank = self._rank is None
         cov_opg = self._cov_params_opg(
             approx_complex_step=approx_complex_step, approx_centered=approx_centered
         )
@@ -3525,19 +3618,19 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             cov_opg = cov_opg[mask]
             evaluated_hessian = evaluated_hessian[mask]
 
-            tmp, singular_values = pinv_extended(
+            tmp, rank = _pinv_rank(
                 np.dot(np.dot(evaluated_hessian, cov_opg), evaluated_hessian)
             )
 
             cov_params[mask] = tmp
         else:
-            (cov_params, singular_values) = pinv_extended(
+            (cov_params, rank) = _pinv_rank(
                 np.dot(np.dot(evaluated_hessian, cov_opg), evaluated_hessian)
             )
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
-        if self._rank is None:
-            self._rank = np.linalg.matrix_rank(np.diag(singular_values))
+        if set_rank:
+            self._rank = rank
         return cov_params
 
     @cache_readonly
@@ -3545,6 +3638,13 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         """
         (array) The QMLE variance / covariance matrix. Computed using the
         method from Harvey (1989) as the evaluated hessian.
+
+        .. versionchanged:: 0.16.0
+
+           For results with ``cov_type="robust"`` or ``"robust_oim"``, the
+           rank of this matrix decides whether ``summary`` warns that the
+           covariance matrix is singular. The rank of the outer product of
+           gradients matrix was used.
         """
         return self._cov_params_robust_oim(
             self._cov_approx_complex_step, self._cov_approx_centered
@@ -3553,6 +3653,9 @@ class MLEResults(tsbase.TimeSeriesModelResults):
     def _cov_params_robust_approx(
         self, approx_complex_step=True, approx_centered=False
     ):
+        # If this is the covariance matrix of the results, the rank is that of
+        # this matrix, not that of the OPG matrix, which sets it first
+        set_rank = self._rank is None
         cov_opg = self._cov_params_opg(
             approx_complex_step=approx_complex_step, approx_centered=approx_centered
         )
@@ -3574,19 +3677,19 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             cov_opg = cov_opg[mask]
             evaluated_hessian = evaluated_hessian[mask]
 
-            tmp, singular_values = pinv_extended(
+            tmp, rank = _pinv_rank(
                 np.dot(np.dot(evaluated_hessian, cov_opg), evaluated_hessian)
             )
 
             cov_params[mask] = tmp
         else:
-            (cov_params, singular_values) = pinv_extended(
+            (cov_params, rank) = _pinv_rank(
                 np.dot(np.dot(evaluated_hessian, cov_opg), evaluated_hessian)
             )
 
         self.model.update(self.params, transformed=True, includes_fixed=True)
-        if self._rank is None:
-            self._rank = np.linalg.matrix_rank(np.diag(singular_values))
+        if set_rank:
+            self._rank = rank
         return cov_params
 
     @cache_readonly
@@ -3594,6 +3697,13 @@ class MLEResults(tsbase.TimeSeriesModelResults):
         """
         (array) The QMLE variance / covariance matrix. Computed using the
         numerical Hessian as the evaluated hessian.
+
+        .. versionchanged:: 0.16.0
+
+           For results with ``cov_type="robust_approx"``, the rank of this
+           matrix decides whether ``summary`` warns that the covariance matrix
+           is singular. The rank of the outer product of gradients matrix was
+           used.
         """
         return self._cov_params_robust_approx(
             self._cov_approx_complex_step, self._cov_approx_centered
@@ -4528,8 +4638,6 @@ class MLEResults(tsbase.TimeSeriesModelResults):
             if isinstance(iloc, slice):
                 iloc = iloc.start
 
-        if iloc < 0:
-            iloc = self.nobs + iloc
         if iloc > self.nobs:
             raise ValueError("Cannot anchor simulation outside of the sample.")
 
@@ -5986,6 +6094,8 @@ class MLEResults(tsbase.TimeSeriesModelResults):
                 f" with condition number {_safe_cond(cov_params):6.3g}. Standard errors may be"
                 " unstable."
             )
+        if self.cov_type == "approx" and _cov_params_not_psd(self):
+            etext.append(_COV_NOT_PSD_MESSAGE)
 
         if etext:
             etext = [f"[{i + 1}] {text}" for i, text in enumerate(etext)]

@@ -1,0 +1,8 @@
+- The F approximation of the Hotelling-Lawley trace in ``mv_test`` of
+  ``MANOVA``, ``MultivariateLS`` and ``_MultivariateOLS`` used the wrong
+  denominator degrees of freedom when the residual degrees of freedom are
+  at most the number of dependent variables plus one. The F value, the
+  denominator degrees of freedom and the p-value were wrong in most such
+  cases, including every hypothesis with one degree of freedom, where they
+  now agree with the other three statistics. The trace and the other
+  statistics do not change. :pr:`11592`

@@ -12,6 +12,7 @@ Kim, Chang-Jin, and Charles R. Nelson. 1999.
 Classical and Gibbs-Sampling Approaches with Applications".
 MIT Press Books. The MIT Press.
 """
+from contextlib import nullcontext
 from pathlib import Path
 import warnings
 
@@ -24,6 +25,7 @@ from numpy.testing import (
 import pandas as pd
 import pytest
 
+from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tsa.statespace import sarimax, tools
 from statsmodels.tsa.statespace.initialization import Initialization
 from statsmodels.tsa.statespace.kalman_filter import (
@@ -1073,9 +1075,10 @@ def test_predict():
         )
         assert_equal(str(w[0].message), message)
 
-    # Check that dynamic > nobs is an warning
+    # Check that dynamic > nobs is an warning (with end=11, dynamic=11 is after
+    # the end of prediction)
     with warnings.catch_warnings(record=True) as w:
-        res.predict(end=11, dynamic=11, obs_intercept=np.zeros((1, 1)))
+        res.predict(end=12, dynamic=11, obs_intercept=np.zeros((1, 2)))
         message = (
             "Dynamic prediction specified to begin during"
             " out-of-sample forecasting period, and so has no"
@@ -1160,6 +1163,58 @@ def test_predict():
         res.predict(end=res.nobs + 2, obs_cov=np.zeros((1, 1)))
     with pytest.raises(ValueError):
         res.predict(end=res.nobs + 2, obs_cov=np.zeros((1, 1, 1)))
+
+
+AFTER_END = "Dynamic prediction specified to begin after the end of prediction"
+OUT_OF_SAMPLE = "Dynamic prediction specified to begin during out-of-sample"
+
+
+@pytest.mark.parametrize("level", ["filter", "mle"])
+@pytest.mark.parametrize(
+    "start, end, dynamic, message",
+    [
+        # In-sample prediction of periods 2 to 7; FilterResults.predict
+        # excludes end=8, as the end of a slice. Dynamic prediction from
+        # period 7, the last one; from period 8 = end; from period 9
+        pytest.param(2, 8, 5, None, id="in-sample-last"),
+        pytest.param(2, 8, 6, AFTER_END, id="in-sample-end"),
+        pytest.param(2, 8, 7, AFTER_END, id="in-sample-after-end"),
+        # Prediction of periods 15 to 22 with nobs = 20. Dynamic prediction
+        # from period 19, the last observation; from period 20 = nobs; from
+        # period 22, the last one; from period 23 = end
+        pytest.param(15, 23, 4, None, id="last-observation"),
+        pytest.param(15, 23, 5, OUT_OF_SAMPLE, id="nobs"),
+        pytest.param(15, 23, 7, OUT_OF_SAMPLE, id="last"),
+        pytest.param(15, 23, 8, AFTER_END, id="end"),
+    ],
+)
+def test_predict_dynamic_without_effect_warns(level, start, end, dynamic, message):
+    # Dynamic prediction that begins after the last predicted period, or in
+    # the out-of-sample period (where it begins anyway), has no effect and
+    # warns. It did not warn when it began at the period right after them
+    # (dynamic == end, start + dynamic == nobs).
+    rng = np.random.default_rng(20261129)
+    endog = rng.standard_normal(20)
+    phi = 0.5
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).smooth([phi, 1.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        with pytest.warns(ValueWarning, match=message) if message else nullcontext():
+            if level == "filter":
+                pred = res.filter_results.predict(start, end, dynamic=dynamic)
+                pred = pred.forecasts[0]
+            else:
+                # MLEResults.predict includes end
+                pred = res.predict(start, end - 1, dynamic=dynamic)
+
+    # AR(1) forecasts: phi ** (t - o + 1) * y[o - 1] for period t, where o
+    # is the first period predicted from predicted values: t itself (the
+    # one-step forecast), the start of dynamic prediction, or nobs
+    origin = start + dynamic if message is None else np.inf
+    periods = np.arange(start, end)
+    o = np.minimum(np.minimum(periods, origin), 20).astype(int)
+    desired = phi ** (periods - o + 1) * endog[o - 1]
+    assert_allclose(pred, desired, rtol=1e-12)
 
 
 def test_standardized_forecasts_error():

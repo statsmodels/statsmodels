@@ -1,0 +1,6 @@
+- :func:`~statsmodels.stats.meta_analysis.combine_effects` now computes
+  Cochran's Q more accurately when effect estimates share a large common
+  offset. Previously, Q and the DerSimonian-Laird estimate of between-study
+  variance (``tau2``) could be inaccurate or incorrectly reported as zero, and
+  so could ``i2``, ``h2`` and the p-value of ``test_homogeneity``, which are
+  computed from Q. :pr:`11129`

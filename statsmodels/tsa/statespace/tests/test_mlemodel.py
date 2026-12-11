@@ -25,7 +25,11 @@ from scipy.linalg import solve_discrete_lyapunov
 from statsmodels.datasets import macrodata, nile
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.numdiff import approx_fprime, approx_hess3
-from statsmodels.tools.sm_exceptions import PrecisionWarning, ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    HessianInversionWarning,
+    PrecisionWarning,
+    ValueWarning,
+)
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.statespace import (
     dynamic_factor,
@@ -2412,6 +2416,69 @@ def test_hessian_complex_step_ar1():
     assert_allclose(mod.hessian(_AR1_PARAMS), cf.hessian / mod.nobs, rtol=1e-8)
 
 
+@pytest.mark.parametrize("scale", [1e-3, 1e-6])
+def test_complex_step_derivatives_small_units_ar1(scale):
+    # For data in small units, the variance is far below 0.1, the usual floor
+    # of the steps of numerical derivatives, and steps of that size are far
+    # too large for it
+    endog = scale * _AR1_ENDOG
+    params = _AR1_PARAMS * [1, scale**2]
+    cf = _ar1_closed_form(endog, *params)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    assert_allclose(mod.score(params), cf.score_obs.sum(0), rtol=1e-8)
+    assert_allclose(mod.opg_information_matrix(params), cf.opg, rtol=1e-8)
+    assert_allclose(mod.hessian(params), cf.hessian / mod.nobs, rtol=1e-7)
+    # The steps of the Hessian need the loglikelihood of each observation,
+    # which is not stored with memory conservation
+    mod.ssm.memory_no_likelihood = True
+    assert_allclose(mod.hessian(params), cf.hessian / mod.nobs, rtol=1e-7)
+    assert mod.ssm.memory_no_likelihood
+
+
+def test_hessian_complex_step_near_zero_coefficient_ar1():
+    # Steps relative to a coefficient that is near zero, but whose scale is
+    # not small, would be so small that rounding errors dominate
+    params = np.array([1e-12, 1.5])
+    cf = _ar1_closed_form(_AR1_ENDOG, *params)
+    mod = _ar1_model()
+    assert_allclose(mod.hessian(params), cf.hessian / mod.nobs, rtol=1e-8)
+
+
+def test_hessian_complex_step_natural_units():
+    # For data in natural units, where the scale of every parameter in one
+    # observation is above 0.1, the steps are the usual ones,
+    # EPS**(1/3) * max(|x|, 0.1), also for a coefficient below 0.1
+    from statsmodels.tools.numdiff import approx_hess_cs
+
+    endog = np.random.default_rng(0).standard_normal(200)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    params = np.array([0.05, 1.0])
+    epsilon = np.finfo(float).eps ** (1 / 3) * np.maximum(np.abs(params), 0.1)
+    kwargs = {"transformed": True, "complex_step": True}
+    desired = approx_hess_cs(params, mod.loglike, epsilon=epsilon, kwargs=kwargs)
+    assert_allclose(mod.hessian(params, average=False), desired, rtol=1e-14)
+
+
+@pytest.mark.parametrize("scale", [1e-3, 1e-6])
+def test_observed_information_matrix_small_units(scale):
+    # Rescaling the data by c rescales the variances by c**2 and the
+    # loglikelihood by a constant, so the information matrix scales by
+    # c**-4. In a local level model the forecast error variances are not
+    # linear in the variances, so that complex steps that are large relative
+    # to the variances give wrong derivatives. The identity is exact if the
+    # filter does not stop at a steady state, which it detects with an
+    # absolute tolerance.
+    params = np.array([1.2, 0.3])
+    info = []
+    for c in [1, scale]:
+        mod = structural.UnobservedComponents(
+            c * _AR1_ENDOG, "llevel", use_exact_diffuse=True
+        )
+        mod.ssm.tolerance = 0
+        info.append(mod.observed_information_matrix(c**2 * params))
+    assert_allclose(info[1] * scale**4, info[0], rtol=1e-8)
+
+
 @pytest.mark.parametrize("approx_centered", [False, True])
 def test_hessian_finite_difference_ar1(approx_centered):
     # Second derivatives by finite differences of finite differences are only
@@ -2426,6 +2493,9 @@ def test_hessian_finite_difference_ar1(approx_centered):
     assert_allclose(actual, cf.hessian / mod.nobs, rtol=0.1)
 
 
+COV_NOT_PSD = "Covariance matrix is not positive semidefinite"
+
+
 @pytest.mark.parametrize(
     "approx_centered, approx_type",
     [(False, "finite differences"), (True, "centered finite differences")],
@@ -2434,8 +2504,11 @@ def test_cov_params_approx_finite_difference(approx_centered, approx_type):
     cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
     mod = _ar1_model()
     cov_kwds = {"approx_complex_step": False, "approx_centered": approx_centered}
+    # minus the Hessian is indefinite at these parameters (see
+    # test_cov_params_approx_not_psd_warns)
     with pytest.warns(PrecisionWarning, match="finite differences"):
-        res = mod.filter(_AR1_PARAMS, cov_type="approx", cov_kwds=cov_kwds)
+        with pytest.warns(HessianInversionWarning, match=COV_NOT_PSD):
+            res = mod.filter(_AR1_PARAMS, cov_type="approx", cov_kwds=cov_kwds)
     assert res.cov_kwds["description"] == (
         f"Covariance matrix calculated using numerical ({approx_type})"
         " differentiation."
@@ -2445,6 +2518,106 @@ def test_cov_params_approx_finite_difference(approx_centered, approx_type):
     assert_allclose(res.cov_params_default, desired, rtol=0.1)
 
 
+def test_cov_params_approx_not_psd_warns():
+    # At these parameters minus the Hessian of the loglikelihood (closed
+    # form) is indefinite, so the covariance matrix computed from its inverse
+    # has a negative eigenvalue. It is returned unchanged, with a warning and
+    # a note in the summary.
+    cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
+    assert np.linalg.eigvalsh(-cf.hessian)[0] < 0
+    with pytest.warns(HessianInversionWarning, match=COV_NOT_PSD):
+        res = _ar1_model().filter(_AR1_PARAMS, cov_type="approx")
+    assert_allclose(res.cov_params_default, np.linalg.inv(-cf.hessian), rtol=1e-6)
+    assert COV_NOT_PSD in res.summary().as_text()
+
+
+def test_cov_params_approx_not_psd_fixed_params():
+    # Only the free parameters are checked. At these parameters the second
+    # derivative of the loglikelihood in sigma2 is positive (closed form): with
+    # the AR coefficient fixed, the variance of sigma2 is negative, and with
+    # sigma2 fixed, the variance of the AR coefficient is positive
+    cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
+    mod = _ar1_model()
+    with mod.fix_params({"ar.L1": _AR1_PARAMS[0]}):
+        with pytest.warns(HessianInversionWarning, match=COV_NOT_PSD):
+            res = mod.filter(_AR1_PARAMS[1:], cov_type="approx")
+    assert_allclose(res.cov_params_default[1, 1], -1 / cf.hessian[1, 1], rtol=1e-6)
+    with mod.fix_params({"sigma2": _AR1_PARAMS[1]}):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", HessianInversionWarning)
+            res = mod.filter(_AR1_PARAMS[:1], cov_type="approx")
+    assert_allclose(res.cov_params_default[0, 0], -1 / cf.hessian[0, 0], rtol=1e-6)
+
+
+def test_cov_params_approx_positive_definite_no_warning():
+    params = [0.2, 0.5]
+    cf = _ar1_closed_form(_AR1_ENDOG, *params)
+    assert np.linalg.eigvalsh(-cf.hessian)[0] > 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", HessianInversionWarning)
+        res = _ar1_model().filter(params, cov_type="approx")
+    assert_allclose(res.cov_params_default, np.linalg.inv(-cf.hessian), rtol=1e-6)
+    assert COV_NOT_PSD not in res.summary().as_text()
+
+
+@pytest.mark.parametrize("cov_type", ["oim", "opg", "robust", "robust_approx"])
+def test_cov_params_not_approx_no_psd_warning(cov_type):
+    # The other covariance matrices are positive semidefinite by
+    # construction (the information matrix of Harvey (1989) and the outer
+    # product of the scores are sums of outer products), also where the
+    # Hessian is indefinite
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", HessianInversionWarning)
+        res = _ar1_model().filter(_AR1_PARAMS, cov_type=cov_type)
+    assert np.all(np.linalg.eigvalsh(res.cov_params_default) > 0)
+    assert COV_NOT_PSD not in res.summary().as_text()
+
+
+def test_summary_cov_not_psd_only_approx():
+    # Rounding errors can give the covariance matrices that are positive
+    # semidefinite by construction small negative eigenvalues (about -1e-6
+    # after scaling to a unit diagonal, for some SARIMAX models with
+    # cov_type="opg"). The summary does not report them.
+    # the results, not their wrapper, whose attributes summary uses
+    res = _ar1_model().filter([0.2, 0.5], cov_type="opg")._results
+    eigvals, eigvecs = np.linalg.eigh(res.cov_params_default)
+    eigvals[0] = -1e-6 * eigvals[-1]
+    res.cov_params_default = (eigvecs * eigvals) @ eigvecs.T
+    assert COV_NOT_PSD not in res.summary().as_text()
+    # the same matrix from the numerical Hessian is reported
+    res.cov_type = "approx"
+    assert COV_NOT_PSD in res.summary().as_text()
+
+
+def test_cov_params_approx_zero_variance_no_warning():
+    # The coefficient of an exog column of zeros does not change the
+    # loglikelihood, so its variance is zero: the covariance matrix is
+    # singular, but positive semidefinite, and the scaling of the check
+    # leaves the zero variance alone (no division by zero)
+    endog = np.random.default_rng(1).standard_normal(50)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0), exog=np.zeros(50))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = mod.filter([0.5, 0.1, 1.0], cov_type="approx")
+    # atol: the exact row is zero; the other variances are about 0.03, 0.07
+    assert_allclose(res.cov_params_default[0], 0, atol=1e-12)
+    assert np.all(np.diag(res.cov_params_default)[1:] > 0.01)
+
+
+def test_cov_params_approx_nan_summary():
+    # With a NaN variance the covariance matrix cannot be computed and is
+    # NaN; the summary does not call it not positive semidefinite
+    endog = np.random.default_rng(0).standard_normal(20)
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).filter(
+        [0.5, np.nan], cov_type="approx"
+    )
+    assert np.all(np.isnan(res.cov_params_default))
+    # the heteroskedasticity test of the summary warns for NaN residuals
+    with pytest.warns(UserWarning, match="subset of data"):
+        text = res.summary().as_text()
+    assert COV_NOT_PSD not in text
+
+
 def test_aicc_ar1():
     # aicc = -2 llf + 2 k n / (n - k - 1), with k = 2 parameters
     cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_PARAMS)
@@ -2452,6 +2625,76 @@ def test_aicc_ar1():
     nobs, k = len(_AR1_ENDOG), 2
     desired = -2 * cf.llf + 2 * k + 2 * k * (k + 1) / (nobs - k - 1)
     assert_allclose(res.aicc, desired, rtol=1e-12)
+
+
+# Parameters near the maximum, where the Hessian is negative definite
+_AR1_DEFINITE_PARAMS = np.array([0.5, 0.5])
+
+
+@pytest.mark.parametrize(
+    "cov_type", ["approx", "oim", "opg", "robust_oim", "robust_approx"]
+)
+@pytest.mark.parametrize("fixed", [False, True])
+def test_cov_params_large_units_ar1(cov_type, fixed):
+    # For data in large units there is far less information about the
+    # variance than about the AR coefficient. Cutting off small singular
+    # values relative to the largest dropped the direction of the variance,
+    # so that every covariance matrix was wrong and singular.
+    scale = 1e5
+    endog = scale * _AR1_ENDOG
+    params = _AR1_DEFINITE_PARAMS * [1, scale**2]
+    cf = _ar1_closed_form(endog, *params)
+    nobs = len(endog)
+    info = {"approx": -cf.hessian, "oim": nobs * cf.oim, "opg": nobs * cf.opg}
+    if cov_type.startswith("robust"):
+        inv = np.linalg.inv(info[cov_type.split("_")[1]])
+        desired = inv @ info["opg"] @ inv
+    else:
+        desired = np.linalg.inv(info[cov_type])
+    if fixed:
+        # With the intercept fixed at zero, the model is the same
+        mod = sarimax.SARIMAX(endog, order=(1, 0, 0), trend="c")
+        with mod.fix_params({"intercept": 0.0}):
+            res = mod.smooth(params, cov_type=cov_type)
+        actual = res.cov_params()[1:, 1:]
+    else:
+        mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+        res = mod.smooth(params, cov_type=cov_type)
+        actual = res.cov_params()
+    assert_allclose(actual, desired, rtol=1e-6)
+    assert "singular" not in str(res.summary())
+
+
+def test_apply_large_units_ar1():
+    # apply, append and extend keep the covariance matrix with cov_type
+    # "custom", whose rank decides whether summary warns that it is singular
+    scale = 1e5
+    endog = scale * _AR1_ENDOG
+    params = _AR1_DEFINITE_PARAMS * [1, scale**2]
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).smooth(params)
+    res_apply = res.apply(endog)
+    assert res_apply.cov_type == "opg"
+    assert "singular" not in str(res_apply.summary())
+
+
+@pytest.mark.parametrize("cov_type", ["approx", "opg"])
+def test_cov_params_parameter_without_information_ar1(cov_type):
+    # The coefficient of a regressor that is zero has no information: its
+    # row of the covariance matrix is zero, the other rows are those of the
+    # model without it, and the covariance matrix is singular
+    cf = _ar1_closed_form(_AR1_ENDOG, *_AR1_DEFINITE_PARAMS)
+    nobs = len(_AR1_ENDOG)
+    info = {"approx": -cf.hessian, "opg": nobs * cf.opg}[cov_type]
+    mod = sarimax.SARIMAX(_AR1_ENDOG, exog=np.zeros(nobs), order=(1, 0, 0))
+    res = mod.smooth(np.r_[1.0, _AR1_DEFINITE_PARAMS], cov_type=cov_type)
+    cov = res.cov_params()
+    # The zeros are those of the pseudo-inverse, up to its rounding errors
+    assert_allclose(cov[0], np.zeros(3), atol=1e-12 * np.abs(cov).max())
+    assert_allclose(cov[1:, 1:], np.linalg.inv(info), rtol=1e-6)
+    # The z-statistic of the coefficient divides by its standard error of 0
+    with np.errstate(divide="ignore"):
+        summary = str(res.summary())
+    assert "singular" in summary
 
 
 def test_lutkepohl_information_criteria_time_varying_state_cov_raises():
@@ -2805,7 +3048,10 @@ def test_get_prediction_low_memory_filtered():
     # Without the filtered states (low memory), filtered predictions are NaN,
     # while the one-step-ahead predictions phi y_{t-1} are available
     phi = _AR1_PARAMS[0]
-    res = _ar1_model().filter(_AR1_PARAMS, low_memory=True)
+    # the default covariance matrix with low memory is cov_type="approx",
+    # which is not positive semidefinite at these parameters
+    with pytest.warns(HessianInversionWarning, match=COV_NOT_PSD):
+        res = _ar1_model().filter(_AR1_PARAMS, low_memory=True)
     pred = res.get_prediction(start=1, end=5, information_set="filtered")
     assert np.all(np.isnan(pred.predicted_mean))
     assert np.all(np.isnan(pred.var_pred_mean))
@@ -3193,6 +3439,26 @@ def test_summary_singular_cov_params_fixed_params():
     assert float(match.group(1)) > 1e10
 
 
+@pytest.mark.parametrize("cov_type", ["approx", "oim", "opg", "robust"])
+def test_cov_params_not_calculated_summary(cov_type):
+    # With a NaN variance the information matrix is not finite and the
+    # covariance matrix cannot be calculated. The summary says so, and does
+    # not report a singular covariance matrix with condition number NaN.
+    endog = np.random.default_rng(0).standard_normal(20)
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).filter(
+        [0.5, np.nan], cov_type=cov_type
+    )
+    assert np.all(np.isnan(res.cov_params_default))
+    assert res.cov_kwds["description"].startswith(
+        "Covariance matrix could not be calculated"
+    )
+    # the heteroskedasticity test of the summary warns for NaN residuals
+    with pytest.warns(UserWarning, match="subset of data"):
+        text = res.summary().as_text()
+    assert "Covariance matrix could not be calculated" in text
+    assert "singular or near-singular" not in text
+
+
 @pytest.mark.parametrize("method", ["forecast", "get_forecast"])
 @pytest.mark.parametrize(
     "nobs, steps, dtype",
@@ -3368,3 +3634,142 @@ def test_positional_flag_also_by_keyword_raises(func):
         match = f"^got multiple values for keyword argument '{name}'$"
     with pytest.raises(TypeError, match=match):
         getattr(mod, func)([0.5, 4.0], value, **{name: value})
+
+
+@pytest.mark.parametrize("func", ["model", "results"])
+@pytest.mark.parametrize("use_dates", [False, True])
+def test_simulate_negative_anchor_is_from_the_end(func, use_dates):
+    # A negative integer anchor counts from the end of the sample, as an
+    # index does: the location from _get_index_loc is never negative. With
+    # exog, the observation intercept differs by period, so the simulations
+    # depend on the anchor.
+    rng = np.random.default_rng(9753)
+    endog = rng.standard_normal(20)
+    exog = rng.standard_normal(20)
+    if use_dates:
+        index = pd.date_range("2000-01-01", periods=20, freq="MS")
+        endog = pd.Series(endog, index=index)
+        exog = pd.Series(exog, index=index)
+    mod = sarimax.SARIMAX(endog, exog=exog, order=(1, 0, 0))
+    params = [2.0, 0.5, 1.0]
+    shocks = rng.standard_normal((4, 2))
+
+    def simulate(anchor):
+        kwds = {
+            "anchor": anchor,
+            "measurement_shocks": shocks[:, 0],
+            "state_shocks": shocks[:, 1],
+            "initial_state": [0.3],
+        }
+        if func == "model":
+            out = mod.simulate(params, 4, **kwds)
+        else:
+            out = mod.smooth(params).simulate(4, **kwds)
+        return np.asarray(out)
+
+    desired = simulate(15)
+    assert_allclose(simulate(-5), desired, rtol=1e-14)
+    assert not np.allclose(simulate(14), desired)
+
+
+@pytest.mark.parametrize(
+    "cov_type, rank_at_mle, rank_singular",
+    [
+        ("opg", 2, 2),
+        ("oim", 2, 2),
+        ("approx", 2, None),
+        ("robust", 2, 2),
+        ("robust_oim", 2, 2),
+        ("robust_approx", 2, None),
+    ],
+)
+@pytest.mark.parametrize("at_mle", [True, False])
+def test_summary_singular_warning_follows_robust_cov_type(
+    cov_type, rank_at_mle, rank_singular, at_mle
+):
+    # White noise with a regressor, at the OLS coefficient b. With the
+    # residuals e and s2 = 2 * mean(e**2), the derivatives of the
+    # loglikelihood with respect to b and s2, -sum(x * e) / s2**2, and twice
+    # with respect to s2, nobs / (2 * s2**2) - sum(e**2) / s2**3, are zero, so
+    # the Hessian is diag(-sum(x**2) / s2, 0), of rank 1. Harvey's OIM matrix
+    # is diag(sum(x**2) / s2, nobs / (2 * s2**2)) and the scores
+    # x * e / s2 and (e**2 / s2 - 1) / (2 * s2) are not collinear, so the OIM
+    # and OPG matrices have rank 2. The robust matrix inv(H inv(OPG) H) has
+    # the rank of H: 2 with Harvey's OIM matrix as H ("robust"), 1 with the
+    # numerical Hessian ("robust_approx"). At the MLE, s2 = mean(e**2), the
+    # Hessian is diag(-sum(x**2) / s2, -nobs / (2 * s2**2)), of rank 2.
+    #
+    # The zero entry of the numerical Hessian is the difference of two
+    # complex-step evaluations that agree to within about one ulp, so it is 0
+    # or a multiple of about 3e-11 (1e-12 relative to the other entry),
+    # depending on the platform's rounding (the BLAS kernel, for one). The
+    # summary takes the rank of a matrix scaled to a unit diagonal, where an
+    # entry that is not exactly zero counts however small it is, so the rank
+    # of both the "approx" and the "robust_approx" matrix is 1 or 2 (None
+    # below). The robust matrix squares the relative size of the entry (to
+    # about 1e-24), but scaling to a unit diagonal undoes that.
+    rng = np.random.default_rng(1234)
+    nobs = 50
+    x = rng.standard_normal(nobs)
+    y = 0.5 * x + rng.standard_normal(nobs)
+    beta = (x @ y) / (x @ x)
+    resid = y - beta * x
+    sigma2 = (1 if at_mle else 2) * (resid @ resid) / nobs
+    mod = sarimax.SARIMAX(y, exog=x, order=(0, 0, 0))
+    res = mod.smooth([beta, sigma2], cov_type=cov_type)
+    # The other robust matrices (rank 2, and 1 or 2, here) do not change the
+    # rank of the results' own matrix
+    for name in ["cov_params_robust_oim", "cov_params_robust_approx"]:
+        getattr(res, name)
+
+    cov_params = res.cov_params()
+    # The rank of the matrix scaled to a unit diagonal, as in the summary; a
+    # parameter without information (a zero on the diagonal) is not scaled
+    scale = np.sqrt(np.abs(np.diag(cov_params)))
+    scale = np.where(scale > 0, scale, 1.0)
+    rank = int(np.linalg.matrix_rank(cov_params / np.outer(scale, scale)))
+    expected_rank = rank_at_mle if at_mle else rank_singular
+    if expected_rank is None:
+        # Singular to the accuracy of the finite differences: the ratio of
+        # the singular values is below 1e-25 if the entry is zero, and about
+        # 1e-12 ("approx") or 1e-24 ("robust_approx") if not; 0.3 at the MLE
+        singular_values = np.linalg.svd(cov_params, compute_uv=False)
+        assert singular_values.min() < 1e-8 * singular_values.max()
+    else:
+        assert rank == expected_rank
+    # The warning follows the rank of the results' own matrix
+    summary = res.summary().as_text()
+    singular = "Covariance matrix is singular or near-singular" in summary
+    assert singular is (rank < 2)
+
+
+@pytest.mark.parametrize(
+    "cov_type, attribute",
+    [
+        ("oim", "cov_params_oim"),
+        ("approx", "cov_params_approx"),
+        ("robust", "cov_params_robust"),
+        ("robust_oim", "cov_params_robust_oim"),
+        ("robust_approx", "cov_params_robust_approx"),
+    ],
+)
+def test_cov_params_every_param_fixed(cov_type, attribute):
+    # With every parameter fixed, these covariance matrices raised "zero-size
+    # array to reduction operation maximum" from the pseudo-inverse of the
+    # empty matrix of the free parameters. As for "opg", the covariance matrix
+    # is NaN, and the summary does not warn that it is singular.
+    endog = np.random.default_rng(2077).standard_normal(50)
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0))
+    with mod.fix_params({"ar.L1": 0.5, "sigma2": 1.0}):
+        res = mod.fit(cov_type=cov_type, disp=False)
+        desired = mod.fit(cov_type="opg", disp=False)
+    assert_allclose(res.llf, desired.llf, rtol=1e-12)
+    assert res.cov_params().shape == (2, 2)
+    assert np.isnan(res.cov_params()).all()
+    assert np.isnan(desired.cov_params()).all()
+    assert np.isnan(res.bse).all()
+    summary = res.summary().as_text()
+    assert "Covariance matrix is singular or near-singular" not in summary
+    assert "(fixed)" in summary
+    # The same matrix as an attribute of results with another type
+    assert np.isnan(getattr(desired, attribute)).all()

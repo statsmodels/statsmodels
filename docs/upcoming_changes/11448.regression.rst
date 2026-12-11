@@ -1,0 +1,6 @@
+- :class:`~statsmodels.regression.process_regression.ProcessMLE` sets
+  ``df_model`` and ``df_resid`` on the model, so fits with a constant no
+  longer warn that ``df_resid`` differs; gradient-free optimizers get no
+  ``jac`` and stop with a ``ConvergenceWarning`` instead of
+  ``AttributeError``; ``fit`` no longer changes the ``minim_opts`` dict;
+  and ``GaussianCovariance`` accepts lists and Series. :pr:`11448`
