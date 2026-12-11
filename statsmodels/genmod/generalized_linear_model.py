@@ -3043,8 +3043,8 @@ class GLMResults(base.LikelihoodModelResults):
                weights are negative, which some non-canonical links, for
                example the log link of the Gaussian family, give for
                observations far from the mean, the expected hessian is used
-               with a ``SpecificationWarning``. Before, the hat matrix was
-               nan or a ``LinAlgError`` was raised in both cases.
+               with a ``SpecificationWarning``. Before, the hat matrix could
+               not be computed in both cases.
 
         Returns
         -------
