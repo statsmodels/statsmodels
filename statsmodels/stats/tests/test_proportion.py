@@ -1985,6 +1985,49 @@ def test_proportion_confint_binom_test_upper_search(count, nobs, alpha):
             assert stats.binomtest(count, nobs, p=limit + step).pvalue >= alpha
 
 
+@pytest.mark.parametrize(
+    "count, nobs, alpha, expected",
+    [
+        (0, 20, 0.1, (0.0, 0.1466829959925)),
+        (0, 21, 0.1, (0.0, 0.1398019289302)),
+        (1, 17, 0.5, (0.0399533131452, 0.1614858219568)),
+        (1, 19, 0.5, (0.0358240020575, 0.1452060516057)),
+        (2, 22, 0.2, (0.0376305579426, 0.2305000292431)),
+        (3, 37, 2.73322e-05, (0.0015408796066, 0.4043817327550)),
+        (9, 38, 0.3, (0.1765348408398, 0.3313111894300)),
+        # mirrored, count > nobs / 2: the lower limit is 1 - upper of (1, 20)
+        (19, 20, 0.1, (0.7772520506401, 0.9947458259305)),
+    ],
+)
+def test_proportion_confint_binom_test_outer_limit(count, nobs, alpha, expected):
+    # The two-sided p-value is not monotone in the proportion, the set of
+    # proportions that the test does not reject has a gap above count / nobs
+    # (below it if count > nobs / 2) for these cases. The limit was the inner
+    # edge of the gap. It is the last proportion that is not rejected, which
+    # gives the smallest interval that contains all of them, as R's exactci
+    # 1.4.5:
+    # > binom.exact(1, 19, conf.level = 1 - 0.5, tsmethod = "minlike",
+    # +             control = exactci:::binomControl(relErr = 1 + 1e-7,
+    # +                 tol = 1e-14, pRange = c(1e-10, 1 - 1e-10)))$conf.int
+    # exactci puts the jumps of the p-value where two outcomes are equally
+    # likely, scipy where one is 1 + 1e-7 times as likely as the other, so
+    # that the limits at a jump differ by up to about 3e-8.
+    ci = proportion_confint(count, nobs, alpha=alpha, method="binom_test")
+    assert_allclose(ci, expected, rtol=5e-8)
+    if count <= nobs / 2:
+        limit, inside = ci[1], ci[1] - 1e-9
+        outside = np.linspace(ci[1], 1, 402)[1:-1]
+    else:
+        limit, inside = ci[0], ci[0] + 1e-9
+        outside = np.linspace(0, ci[0], 402)[1:-1]
+    # The limits are jumps of the p-value. The test rejects at the limit and on
+    # a grid of the proportions outside it, and does not reject just inside it.
+    assert stats.binomtest(count, nobs, p=limit).pvalue <= alpha
+    assert stats.binomtest(count, nobs, p=inside).pvalue > alpha
+    pvalues = [stats.binomtest(count, nobs, p=p).pvalue for p in outside]
+    assert max(pvalues) <= alpha
+
+
 def test_binom_test_alternative_deprecated_alias():
     # undocumented short forms still work but warn, and are equivalent to
     # spelling out the documented alternative

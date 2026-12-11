@@ -111,6 +111,97 @@ def _bisection_search_conservative(
     return best_pt, best
 
 
+# The two-sided p-value of scipy.stats.binomtest adds the probabilities of the
+# outcomes that are at most this factor times the probability of the count.
+_BINOMTEST_RELERR = 1 + 1e-7
+
+
+def _binom_test_lower_outer(count: int, nobs: int, alpha: float, limit: float):
+    """
+    Smallest proportion below limit that the two-sided binomtest accepts
+
+    Used by proportion_confint to continue the search for a limit of the
+    "binom_test" interval outwards. The p-value of nobs - count at 1 - p is
+    the p-value of count at p, so that this also gives the upper limit.
+
+    Parameters
+    ----------
+    count : int
+        Number of successes, at least 1.
+    nobs : int
+        Number of trials.
+    alpha : float
+        Significance level.
+    limit : float
+        A lower limit found by root finding, a proportion where the p-value
+        crosses alpha.
+
+    Returns
+    -------
+    float or None
+        The smallest proportion with a p-value above alpha, if it is below
+        `limit`, otherwise None.
+
+    Notes
+    -----
+    The two-sided p-value adds the probabilities of the outcomes that are not
+    more likely than `count`. Below count / nobs, the outcome i < count is one
+    of them from the proportion p_i on, where its probability is
+    _BINOMTEST_RELERR times that of count. Between p_(i-1) and p_i, the p-value
+    is P(K <= i - 1) + P(K >= count), which first decreases and then increases
+    (the probability of the outcomes from i to count - 1 is unimodal in the
+    proportion), and it jumps up by P(K = i) at p_i. The p-value is not
+    monotone, and the set of accepted proportions can have gaps. The first
+    accepted proportion is either a p_i, or the root of the p-value in the
+    interval before the first p_i whose p-value is above alpha.
+    """
+    i = np.arange(count)
+    log_ratio = stats.binom.logpmf(i, nobs, 0.5) - stats.binom.logpmf(count, nobs, 0.5)
+    log_odds = (log_ratio - np.log(_BINOMTEST_RELERR)) / (count - i)
+    p_jump = 1 / (1 + np.exp(-log_odds))
+    # The root finding error of limit is far below this relative margin.
+    below = p_jump < limit * (1 - 1e-10)
+    i, p_jump = i[below], p_jump[below]
+    pval_jump = stats.binom.cdf(i, nobs, p_jump) + stats.binom.sf(
+        count - 1, nobs, p_jump
+    )
+    accepted = np.flatnonzero(pval_jump > alpha)
+    if accepted.size == 0:
+        return None
+    j = accepted[0]
+
+    def func(p):
+        # the p-value between p_(j-1) and p_j
+        return (
+            stats.binom.cdf(i[j] - 1, nobs, p)
+            + stats.binom.sf(count - 1, nobs, p)
+            - alpha
+        )
+
+    if func(p_jump[j]) <= 0:
+        return p_jump[j]
+    p_low = p_jump[j - 1] if j > 0 else 0.0
+    return optimize.brentq(
+        func, p_low, p_jump[j], xtol=FLOAT_INFO.tiny, rtol=4 * FLOAT_INFO.eps
+    )
+
+
+def _binom_test_rejected_above(func: Callable[[float], float], limit: float):
+    """
+    Step up from an upper limit to the first proportion that binomtest rejects
+
+    The limits of the "binom_test" interval are proportions where the test
+    rejects, func(limit) <= 0. At a limit from `_binom_test_lower_outer`,
+    rounding can leave the p-value of binomtest above alpha.
+    """
+    step = 4 * FLOAT_INFO.eps * (1 - limit)
+    val = limit
+    while func(val) > 0:
+        val = min(limit + step, 1.0)
+        step *= 2
+    return val
+
+
 def proportion_confint(
     count, nobs, alpha: float = 0.05, method="normal", alternative: str = "two-sided"
 ):
@@ -173,7 +264,15 @@ def proportion_confint(
     otherwise produce bounds slightly outside of it.
 
     Method "binom_test" directly inverts the binomial test in scipy.stats,
-    which has discrete steps.
+    which has discrete steps. The two-sided p-value is not monotone in the
+    proportion, so that the set of proportions that the test does not reject
+    can have gaps. The interval is the smallest interval that contains all of
+    them, as in the R package exactci.
+
+    .. versionchanged:: 0.16.0
+
+       Before, a limit could be the inner edge of such a gap, so that the
+       interval left out proportions that the test does not reject.
 
     TODO: binom_test intervals raise an exception in small samples if one
        interval bound is close to zero or one.
@@ -275,6 +374,14 @@ def proportion_confint(
                         power -= 1
                         new_ub = val + (upper_bnd - val) / 2**power
                     val, _ = _bisection_search_conservative(func, _q, new_ub)
+                # The set of accepted proportions can have gaps above
+                # c_work / n, on the side away from 0 (a scan of all
+                # nobs <= 120 found none below it). If proportions above val
+                # are accepted, continue outwards to the last of them. The
+                # p-value of n - c_work at 1 - p is the p-value of c_work at p.
+                outer = _binom_test_lower_outer(n - c_work, n, alpha, 1 - val)
+                if outer is not None:
+                    val = _binom_test_rejected_above(func, 1 - outer)
                 ci_upp.flat[index] = val
             if reverse:
                 temp = ci_upp.flat[index]
