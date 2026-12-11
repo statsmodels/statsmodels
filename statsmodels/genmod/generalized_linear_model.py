@@ -2741,7 +2741,12 @@ class GLMResults(base.LikelihoodModelResults):
         Parameters
         ----------
         crit : {"aic", "bic", "qaic"}
-            The information criterion.
+            The information criterion. Case-insensitive.
+
+            .. versionchanged:: 0.16.0
+
+               Any other value raises ``ValueError``. It returned None
+               before.
         scale : float, optional
             The scale parameter estimated using the parent model,
             used only for qaic.
@@ -2773,7 +2778,7 @@ class GLMResults(base.LikelihoodModelResults):
         .. [BurnhamAnderson2002] Burnham KP, Anderson KR (2002). Model Selection
            and Multimodel Inference; Springer New York.
         """
-        crit = crit.lower()
+        crit = string_like(crit, "crit", options=("aic", "bic", "qaic"))
         k_params = self.df_model + 1 + dk_params
 
         if crit == "aic":
@@ -2782,7 +2787,7 @@ class GLMResults(base.LikelihoodModelResults):
             nobs = self.df_model + self.df_resid + 1
             bic = -2 * self.llf + k_params * np.log(nobs)
             return bic
-        elif crit == "qaic":
+        else:  # crit == "qaic"
             f = self.model.family
             fl = (families.Poisson, families.NegativeBinomial, families.Binomial)
             if not isinstance(f, fl):
