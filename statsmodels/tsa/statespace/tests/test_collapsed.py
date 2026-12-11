@@ -739,7 +739,33 @@ def test_dfm_missing():
     assert_allclose(res.llf, res2.llf)
 
 
-COLLAPSED_RANK_MSG = "Collapsed filtering requires a design matrix of full column rank"
+@pytest.mark.parametrize("cov_type", ["opg", "oim", "approx"])
+def test_collapsed_dfm_cov_params(cov_type):
+    # The collapse does not change the loglikelihood, so neither may it change
+    # its derivatives. Under complex-step differentiation it lost those with
+    # respect to the loadings and the measurement variances, so that each of
+    # these covariance types was wrong (standard errors of the variances of
+    # 6.5e5 and 4.9e6 with "opg", NaN with "approx")
+    rng = np.random.default_rng(5)
+    factor = np.zeros(200)
+    for t in range(1, 200):
+        factor[t] = 0.7 * factor[t - 1] + rng.standard_normal()
+    endog = np.c_[
+        factor + 0.6 * rng.standard_normal(200),
+        0.5 * factor + 1.2 * rng.standard_normal(200),
+    ]
+    mod = dynamic_factor.DynamicFactor(endog, k_factors=1, factor_order=1)
+    # Near the maximum, where the "approx" covariance is positive definite
+    params = np.array([-1.1, -0.5, 0.2, 1.5, 0.7])
+    desired = mod.filter(params, cov_type=cov_type).bse
+
+    mod.ssm.filter_collapsed = True
+    res = mod.filter(params, cov_type=cov_type)
+    assert res.filter_results.filter_collapsed
+    assert_allclose(res.bse, desired, rtol=1e-6)
+
+
+COLLAPSED_RANK_MSG ="Collapsed filtering requires a design matrix of full column rank"
 
 
 def test_collapsed_dfm_lagged_factor_raises():

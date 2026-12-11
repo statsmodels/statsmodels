@@ -760,7 +760,13 @@ class CommonLevel(MLEModel):
 
 @pytest.mark.parametrize(
     "case",
-    ["univariate", "univariate-concentrated", "diffuse", "diffuse-concentrated"],
+    [
+        "univariate",
+        "univariate-concentrated",
+        "diffuse",
+        "diffuse-concentrated",
+        "collapsed",
+    ],
 )
 def test_complex_step_score_obs(case):
     # Complex-step derivatives do not depend on the step if every operation
@@ -770,7 +776,9 @@ def test_complex_step_score_obs(case):
     # with MSVC). Its rounding error in the imaginary part does not shrink
     # with the step, so the error of a score was about the rounding error of
     # the loglikelihood divided by the step: large for small parameters,
-    # whose steps are small
+    # whose steps are small. The collapse of the observation vector used
+    # Hermitian (conjugating) LAPACK routines, so that the derivatives with
+    # respect to the loading and the measurement variances were lost
     endog = np.random.default_rng(5732).standard_normal((40, 2)).cumsum(0)
     # A negative forecast error of the second series in the first period,
     # where it has no diffuse forecast error variance
@@ -782,6 +790,7 @@ def test_complex_step_score_obs(case):
         mod.ssm.initialize_known(np.zeros(1), np.eye(1))
     mod.ssm.filter_univariate = case.startswith("univariate")
     mod.ssm.filter_concentrated = case.endswith("concentrated")
+    mod.ssm.filter_collapsed = case == "collapsed"
     # No steady state: it would stop the recursions for the derivatives of
     # the covariance matrices when those for the real parts converge, which
     # happens earlier with smaller steps

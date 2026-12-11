@@ -941,6 +941,14 @@ class KalmanFilter(Representation):
         )
         kfilter = self._kalman_filters[prefix]
 
+        # Complex-step derivatives are the imaginary parts, so they are exact
+        # only if every step of the filter is analytic. The collapse of the
+        # observation vector uses Hermitian (conjugating) LAPACK routines, so
+        # filter without it, which gives the same loglikelihood
+        if complex_step:
+            kfilter.set_filter_method(
+                kfilter.filter_method & ~FILTER_COLLAPSED, False)
+
         # Initialize the state
         self._initialize_state(prefix=prefix, complex_step=complex_step)
 
