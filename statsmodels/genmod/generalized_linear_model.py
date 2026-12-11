@@ -1500,8 +1500,7 @@ class GLM(base.LikelihoodModel):
                For a Binomial model with a two-column (successes, failures)
                endog, `X2` uses Pearson's chi-square of the counts,
                ``pearson_chi2``. Before, it left out the number of trials,
-               so that the scale was too small by about the average number
-               of trials and the standard errors by its square root.
+               so that the scale and the standard errors were too small.
         cov_type : str, optional
             The type of parameter estimate covariance matrix to compute.
             "HC1", "HC2" and "HC3" are not implemented for GLM and fall back
