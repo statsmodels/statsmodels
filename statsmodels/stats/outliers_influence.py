@@ -1631,9 +1631,6 @@ class GLMInfluence(MLEInfluence):
     are used, although they should be supported by the code.
 
     Some GLM specific measures like d_deviance are still missing.
-
-    Computing an explicit leave-one-observation-out (LOOO) loop is included
-    but no influence measures are currently computed from it.
     """
 
     @cache_readonly
@@ -1732,81 +1729,3 @@ class GLMInfluence(MLEInfluence):
         # and not for a weighted response, i.e., not the self.exog, self.endog
         # this will be relevant for WLS comparing fitted endog versus wendog
         return self.d_linpred / self._get_prediction.linpred.se
-
-    @cache_readonly
-    def _res_looo(self):
-        """
-        collect required results from the LOOO loop
-
-        all results will be attached.
-        currently only 'params', 'mse_resid', 'det_cov_params' are stored
-
-        Reestimates the model with endog and exog dropping one observation
-        at a time
-
-        This uses a nobs loop, only attributes of the results instance are
-        stored.
-
-        Warning: This will need refactoring and API changes to be able to
-        add options.
-        """
-        from statsmodels.sandbox.tools.cross_val import LeaveOneOut
-
-        def get_det_cov_params(res):
-            return np.linalg.det(res.cov_params())
-
-        endog = self.results.model.endog
-        exog = self.results.model.exog
-
-        init_kwds = self.results.model._get_init_kwds()
-        # We need to drop obs also from extra arrays
-        freq_weights = init_kwds.pop("freq_weights")
-        var_weights = init_kwds.pop("var_weights")
-        offset = offset_ = init_kwds.pop("offset")
-        exposure = exposure_ = init_kwds.pop("exposure")
-        n_trials = init_kwds.pop("n_trials", None)
-        # family Binomial creates `n` i.e., `n_trials`
-        # we need to reset it
-        # TODO: figure out how to do this properly
-        if hasattr(init_kwds["family"], "initialize"):
-            # assume we have Binomial
-            is_binomial = True
-        else:
-            is_binomial = False
-
-        params = np.zeros(exog.shape, dtype=float)
-        scale = np.zeros(endog.shape, dtype=float)
-        det_cov_params = np.zeros(endog.shape, dtype=float)
-
-        cv_iter = LeaveOneOut(self.nobs)
-        for inidx, outidx in cv_iter:
-            if offset is not None:
-                offset_ = offset[inidx]
-            if exposure is not None:
-                exposure_ = exposure[inidx]
-            if n_trials is not None:
-                init_kwds["n_trials"] = n_trials[inidx]
-
-            mod_i = self.model_class(
-                endog[inidx],
-                exog[inidx],
-                offset=offset_,
-                exposure=exposure_,
-                freq_weights=freq_weights[inidx],
-                var_weights=var_weights[inidx],
-                **init_kwds,
-            )
-            if is_binomial:
-                mod_i.family.n = init_kwds["n_trials"]
-            res_i = mod_i.fit(start_params=self.results.params, method="newton")
-            params[outidx] = res_i.params.copy()
-            scale[outidx] = res_i.scale
-            det_cov_params[outidx] = get_det_cov_params(res_i)
-
-        return {
-            "params": params,
-            "scale": scale,
-            "mse_resid": scale,
-            # alias for now
-            "det_cov_params": det_cov_params,
-        }

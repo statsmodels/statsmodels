@@ -409,16 +409,30 @@ class InfluenceCompareExact:
 
 
 def _check_looo(self):
+    # The one step approximation of the parameter change against the GLM
+    # estimates without each observation
     infl = self.infl1
     # unwrap if needed
     results = getattr(infl.results, "_results", infl.results)
+    model = results.model
+    endog, exog = model.endog, model.exog
+    if isinstance(model.family, families.Binomial):
+        # successes and failures, endog of the model is the proportion
+        endog = np.column_stack([endog, 1 - endog]) * model.n_trials[:, None]
+    nobs = exog.shape[0]
+    params_looo = np.empty(exog.shape)
+    for i in range(nobs):
+        keep = np.arange(nobs) != i
+        family = model.family.__class__(link=model.family.link)
+        mod_i = GLM(endog[keep], exog[keep], family=family)
+        res_i = mod_i.fit(start_params=results.params, method="newton")
+        params_looo[i] = res_i.params
 
-    res_looo = infl._res_looo
     mask_infl = infl.cooks_distance[0] > 2 * infl.cooks_distance[0].std()
     mask_low = ~mask_infl
-    diff_params = results.params - res_looo["params"]
+    diff_params = results.params - params_looo
     assert_allclose(infl.d_params[mask_low], diff_params[mask_low], atol=0.05)
-    assert_allclose(infl.params_one[mask_low], res_looo["params"][mask_low], rtol=0.01)
+    assert_allclose(infl.params_one[mask_low], params_looo[mask_low], rtol=0.01)
 
 
 class TestInfluenceLogitGLMMLE(InfluenceCompareExact):
