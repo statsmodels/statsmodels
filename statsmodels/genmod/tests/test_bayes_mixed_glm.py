@@ -1296,6 +1296,31 @@ def test_scale_fe_integer_exog(method):
     assert_allclose(rslt_int.cov_params(), cov, rtol=1e-6, atol=atol)
 
 
+@pytest.mark.parametrize(
+    "method, kwargs, match",
+    [
+        ("fit_map", {"method": "no-such-method"}, "no-such-method"),
+        ("fit_vb", {"fit_method": "no-such-method"}, "no-such-method"),
+        ("fit_vb", {"mean": np.zeros(3)}, "mean has incorrect length"),
+    ],
+    ids=["fit_map-method", "fit_vb-method", "fit_vb-mean"],
+)
+def test_scale_fe_exog_restored_after_error(method, kwargs, match):
+    # A fit with scale_fe=True that raises, for example for a misspelled
+    # optimizer, leaves model.exog as it was, so that the next fit of the
+    # model is right
+    y, exog, exog_vc, ident, _, _ = _unscaled_poisson(True)
+    model = PoissonBayesMixedGLM(y, exog, exog_vc, ident, vcp_p=0.5)
+    with pytest.raises(ValueError, match=match):
+        getattr(model, method)(scale_fe=True, **kwargs)
+    assert_equal(model.exog, exog)
+
+    rslt = getattr(model, method)(scale_fe=True, rng=np.random.default_rng(10))
+    ref_model = PoissonBayesMixedGLM(y, exog, exog_vc, ident, vcp_p=0.5)
+    ref = getattr(ref_model, method)(scale_fe=True, rng=np.random.default_rng(10))
+    assert_allclose(rslt.params, ref.params, rtol=1e-10)
+
+
 @pytest.mark.parametrize("convert", [list, pd.Series, lambda x: x[:, None]])
 def test_fit_vb_start_array_like(convert):
     y, exog_fe, exog_vc, ident = gen_simple_poisson(10, 10, 1)
