@@ -2947,6 +2947,12 @@ class OrdinalGEE(GEE):
 
        A 1d ``time`` is accepted, as documented. It raised an
        ``IndexError``.
+
+    .. versionchanged:: 0.16.0
+
+       ``fit`` returns None with a ``ConvergenceWarning`` when the
+       parameters cannot be estimated, as ``NominalGEE.fit`` does. It
+       raised an ``AttributeError``.
 """,
         }
     )
@@ -3148,6 +3154,11 @@ class OrdinalGEE(GEE):
             cov_type=cov_type,
             use_t=use_t,
         )
+        if rslt is None:
+            warnings.warn(
+                "GEE updates did not converge", ConvergenceWarning, stacklevel=2
+            )
+            return None
 
         rslt = rslt._results  # use unwrapped instance
         res_kwds = {k: getattr(rslt, k) for k in rslt._props}

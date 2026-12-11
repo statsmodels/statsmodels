@@ -1632,6 +1632,27 @@ class TestGEE:
         expected = np.r_[lres.params, lres.params[1]]
         assert_allclose(rslt.params, expected, rtol=1e-7)
 
+    def test_ordinal_fit_fails(self):
+        # The constrained model is fit with the two columns of the reduced
+        # design. Expanding the estimates to the three columns of the full
+        # design solves again, that solver fails and GEE.fit returns None.
+        # OrdinalGEE.fit then returns None with a warning, as NominalGEE.fit
+        # does. It raised an AttributeError.
+        y, x, groups, _ = self._three_category_data()
+        constraint = (np.array([[0.0, 0.0, 1.0]]), np.zeros(1))
+        model = gee.OrdinalGEE(
+            y,
+            x[:, :1],
+            groups,
+            cov_struct=_WideDesignSolverFails(),
+            constraint=constraint,
+        )
+        with pytest.warns(ConvergenceWarning) as record:
+            assert model.fit() is None
+        messages = [str(w.message) for w in record]
+        assert "Unable to estimate constrained GEE parameters." in messages
+        assert messages[-1] == "GEE updates did not converge"
+
     @pytest.mark.parametrize("model_class", [gee.OrdinalGEE, gee.NominalGEE])
     def test_multicategory_weights(self, model_class):
         # Integer weights give the fit of the data with each observation
