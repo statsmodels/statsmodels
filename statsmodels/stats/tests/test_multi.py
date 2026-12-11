@@ -538,6 +538,45 @@ def test_fdr_twostage():
     assert_allclose(res3[1], res1[1])  # check default maxiter
 
 
+@pytest.mark.parametrize("maxiter", [-1, None, 2, 15])
+@pytest.mark.parametrize("method", ["bky", "bh"])
+def test_fdr_twostage_iterated(maxiter, method):
+    # Example from BKY: the iterated two-stage procedure rejects 9
+    # hypotheses, after 4 in the first and 8 in the second stage. The
+    # iteration stops when the number of rejections does not change, so
+    # maxiter >= 3, -1 and None (all len(pvals)) give the same result.
+    pvals = np.array([
+        0.0001, 0.0004, 0.0019, 0.0095, 0.0201, 0.0278, 0.0298, 0.0344, 0.0459,
+        0.3240, 0.4262, 0.5719, 0.6528, 0.7590, 1.000])
+    alpha = 0.05
+    reject, pvals_corr, m0, alpha_stages = fdrcorrection_twostage(
+        pvals, alpha=alpha, method=method, maxiter=maxiter
+    )
+    assert_equal(reject, np.arange(15) < 9)
+    assert m0 == 6
+    # alpha_star = alpha' * m / (m - r) with the rejections r of the stage
+    # before; maxiter=2 stops after the stage that gives r = 9
+    fact = 1 + alpha if method == "bky" else 1.0
+    alpha_prime = alpha / fact
+    n_stages = 3 if maxiter == 2 else 4
+    expected = alpha_prime * 15 / (15 - np.array([0, 4, 8, 9]))
+    assert_allclose(alpha_stages, expected[:n_stages], rtol=1e-12)
+    # the corrected p-values are the BH p-values scaled by the estimated
+    # fraction of true hypotheses of the last stage, m0 / m
+    m0_last = 15 - (8 if maxiter == 2 else 9)
+    bh = multipletests(pvals, method="fdr_bh")[1]
+    expected = np.minimum(bh * m0_last / 15 * fact, 1)
+    assert_allclose(pvals_corr, expected, rtol=1e-12)
+    res = multipletests(pvals, alpha=alpha, method=f"fdr_ts{method}", maxiter=maxiter)
+    assert_equal(res[0], reject)
+    assert_allclose(res[1], pvals_corr, rtol=1e-12)
+
+
+def test_fdr_twostage_iter_removed():
+    with pytest.raises(TypeError, match="iter keyword is not longer allowed"):
+        fdrcorrection_twostage(np.array([0.01, 0.2]), iter=True)
+
+
 def test_fdrcorrection_invalid_method_raises():
     pvals = np.array([0.01, 0.02, 0.3, 0.04, 0.5])
     with pytest.raises(ValueError, match="method"):
@@ -642,6 +681,21 @@ def test_local_fdr():
         assert_allclose(f1, fdr1, rtol=0.05, atol=0.1)
 
 
+def test_local_fdr_null_pdf():
+    grid = np.linspace(0.001, 0.999, 1000)
+    zs = np.concatenate((norm.ppf(grid), np.linspace(3, 4, 20)))
+    fdr = local_fdr(zs)
+    # the standard normal null density is the default
+    assert_allclose(local_fdr(zs, null_pdf=norm.pdf), fdr, rtol=1e-12)
+    # the fdr is proportional to the null density where it is not clipped
+    null_pdf = norm(loc=0.2, scale=1.1).pdf
+    fdr_shift = local_fdr(zs, null_pdf=null_pdf, null_proportion=0.5)
+    ratio = 0.5 * null_pdf(zs) / norm.pdf(zs)
+    keep = (fdr < 1) & (fdr * ratio < 1) & (fdr > 0)
+    assert keep.sum() > 200
+    assert_allclose(fdr_shift[keep], fdr[keep] * ratio[keep], rtol=1e-10)
+
+
 def test_null_distribution():
 
     # Create a mixed population of Z-scores: 1000 standard normal and
@@ -691,6 +745,23 @@ def test_null_constrained(estimate_mean, estimate_scale, estimate_prob):
                     norm.pdf(np.r_[-1, 0, 1], loc=emp_null.mean,
                              scale=emp_null.sd),
                     rtol=1e-13)
+
+
+def test_null_distribution_empty_null_region():
+    zs = np.array([1.5, 2.0, -3.0, 4.0])
+    with pytest.raises(RuntimeError, match="No Z-scores fall between"):
+        NullDistribution(zs)
+    with pytest.raises(RuntimeError, match="No Z-scores fall between"):
+        NullDistribution(zs, null_lb=-2.5, null_ub=1.0)
+
+
+def test_null_distribution_pdf_array_like():
+    zs = norm.ppf(np.linspace(0.001, 0.999, 500))
+    emp_null = NullDistribution(zs)
+    points = [-1.0, 0.0, 0.5]
+    expected = norm.pdf(points, loc=emp_null.mean, scale=emp_null.sd)
+    assert_allclose(emp_null.pdf(points), expected, rtol=1e-13)
+    assert_allclose(emp_null.pdf(0.5), expected[-1], rtol=1e-13)
 
 
 @pytest.mark.parametrize("method", sorted(multitest_methods_names))

@@ -487,6 +487,36 @@ def test_anova_lm_model_order_correct():
     assert not np.isnan(result["Pr(>F)"].iloc[-1])
 
 
+def test_anova_lm_compare_scale():
+    # R 4.6.2, kidney data with Duration and Weight as factors:
+    # m2 <- lm(log(Days + 1) ~ Duration + Weight, data = d)
+    # m3 <- lm(log(Days + 1) ~ Duration * Weight, data = d)
+    # anova(m2, m3, scale = 0.5)
+    m2 = ols("np.log(Days+1) ~ C(Duration) + C(Weight)", kidney_table).fit()
+    m3 = ols("np.log(Days+1) ~ C(Duration) * C(Weight)", kidney_table).fit()
+    table = anova_lm(m2, m3, scale=0.5)
+    np.testing.assert_allclose(
+        table["ssr"], [29.6248563709286, 28.9891979451953], rtol=1e-10
+    )
+    np.testing.assert_allclose(table.loc[1, "ss_diff"], 0.635658425733308, rtol=1e-10)
+    # F = ss_diff / df_diff / scale
+    np.testing.assert_allclose(table.loc[1, "F"], 0.635658425733308, rtol=1e-10)
+    np.testing.assert_allclose(table.loc[1, "Pr(>F)"], 5.33502666953672e-01, rtol=1e-10)
+    assert np.isnan(table.loc[0, "F"])
+    assert np.isnan(table.loc[0, "Pr(>F)"])
+
+
+def test_anova_lm_invalid_typ():
+    res = ols("np.log(Days+1) ~ C(Duration) + C(Weight)", kidney_table).fit()
+    for typ in (4, "IV"):
+        with pytest.raises(NotImplementedError, match="Type IV not yet implemented"):
+            anova_lm(res, typ=typ)
+    small = ols("np.log(Days+1) ~ C(Duration)", kidney_table).fit()
+    for typ in (2, "II", 3, "III"):
+        with pytest.raises(ValueError, match="Multiple models only supported for type I"):
+            anova_lm(small, res, typ=typ)
+
+
 ANOVA_TYPES = [
     (1, "I"),
     ("I", "I"),
