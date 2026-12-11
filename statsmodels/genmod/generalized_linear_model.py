@@ -49,6 +49,7 @@ from statsmodels.tools.sm_exceptions import (
     DomainWarning,
     HessianInversionWarning,
     PerfectSeparationWarning,
+    SpecificationWarning,
 )
 from statsmodels.tools.validation import float_like, is_float_like, string_like
 
@@ -2998,6 +2999,31 @@ class GLMResults(base.LikelihoodModelResults):
         self.model.df_resid = mod_df_resid
         return res
 
+    def _hat_weights(self, observed):
+        """
+        Weights of the Hessian used in the hat matrix and influence measures
+
+        The weights of the observed information are negative for observations
+        far from the mean with some non-canonical links, for example the log
+        link of the Gaussian family. The expected information is used then,
+        with a warning. Weights that are zero, for example those of the
+        observations with endog equal to 1 of a Binomial model with log
+        link, can be negative by rounding and are set to zero.
+        """
+        weights = self.model.hessian_factor(self.params, observed=observed)
+        eim = self.model.hessian_factor(self.params, observed=False)
+        if np.any(weights < -np.sqrt(np.finfo(float).eps) * eim):
+            warnings.warn(
+                "Some weights of the observed information are negative, which "
+                "the link function gives for observations far from the mean. "
+                "The expected information is used instead. Use observed=False "
+                "to avoid this warning.",
+                SpecificationWarning,
+                stacklevel=3,
+            )
+            return eim
+        return np.maximum(weights, 0)
+
     def get_hat_matrix_diag(self, observed=True):
         """
         Compute the diagonal of the hat matrix
@@ -3009,13 +3035,24 @@ class GLMResults(base.LikelihoodModelResults):
             computation. If false, then the expected hessian is used.
             In the case of a canonical link function both are the same.
 
+            .. versionchanged:: 0.16.0
+
+               Weights of the observed hessian that are zero up to rounding,
+               for example those of the observations with endog equal to 1
+               of a Binomial model with log link, are set to zero. If some
+               weights are negative, which some non-canonical links, for
+               example the log link of the Gaussian family, give for
+               observations far from the mean, the expected hessian is used
+               with a ``SpecificationWarning``. Before, the hat matrix was
+               nan or a ``LinAlgError`` was raised in both cases.
+
         Returns
         -------
         hat_matrix_diag : ndarray
             The diagonal of the hat matrix computed from the observed
             or expected hessian.
         """
-        weights = self.model.hessian_factor(self.params, observed=observed)
+        weights = self._hat_weights(observed)
         wexog = np.sqrt(weights)[:, None] * self.model.exog
 
         hd = (wexog * np.linalg.pinv(wexog).T).sum(1)
@@ -3032,6 +3069,13 @@ class GLMResults(base.LikelihoodModelResults):
             computation. If false, then the expected hessian is used.
             In the case of a canonical link function both are the same.
 
+            .. versionchanged:: 0.16.0
+
+               Weights of the observed hessian that are zero up to rounding
+               are set to zero, and if some weights are negative, the
+               expected hessian is used with a ``SpecificationWarning``, see
+               `get_hat_matrix_diag`.
+
         Returns
         -------
         infl : GLMInfluence instance
@@ -3044,13 +3088,16 @@ class GLMResults(base.LikelihoodModelResults):
         """
         from statsmodels.stats.outliers_influence import GLMInfluence
 
-        weights = self.model.hessian_factor(self.params, observed=observed)
+        weights = self._hat_weights(observed)
         weights_sqrt = np.sqrt(weights)
         wexog = weights_sqrt[:, None] * self.model.exog
         wendog = weights_sqrt * self.model.endog
 
-        # using get_hat_matrix_diag has duplicated computation
-        hat_matrix_diag = self.get_hat_matrix_diag(observed=observed)
+        # using get_hat_matrix_diag has duplicated computation, but it is
+        # overridden by GLMGamResults; it repeats the warning of _hat_weights
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SpecificationWarning)
+            hat_matrix_diag = self.get_hat_matrix_diag(observed=observed)
         infl = GLMInfluence(
             self,
             endog=wendog,
