@@ -1259,6 +1259,13 @@ class TestGEE:
             assert_allclose(res1.params, res.params, rtol=1e-7)
             assert_allclose(res1.bse, res.bse, rtol=1e-6)
 
+        # integer starting values are converted to float, also without a
+        # constraint; they raised a UFuncTypeError
+        res_u = model(constraint=None).fit(ctol=1e-10)
+        res1 = model(constraint=None).fit(start_params=[0, 0, 0, 0], ctol=1e-10)
+        # rtol: the fits solve the same equations to ctol=1e-10
+        assert_allclose(res1.params, res_u.params, rtol=1e-7)
+
     def test_linear(self):
         # library(gee)
 
