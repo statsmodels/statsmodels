@@ -8,6 +8,8 @@ License: BSD-3
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pytest
+from scipy import stats
 
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats._delta_method import NonlinearDeltaCov
@@ -18,9 +20,10 @@ class TestDeltacovOLS:
     @classmethod
     def setup_class(cls):
         nobs, k_vars = 100, 4
-        x = np.random.randn(nobs, k_vars)
+        rng = np.random.default_rng(150301)
+        x = rng.standard_normal((nobs, k_vars))
         x[:, 0] = 1
-        y = x[:, :-1].sum(1) + np.random.randn(nobs)
+        y = x[:, :-1].sum(1) + rng.standard_normal(nobs)
         cls.res = OLS(y, x).fit()
 
     def test_method(self):
@@ -121,6 +124,138 @@ class TestDeltacovOLS:
         stat0, pvalue0 = nl.wald_test(res.params)
         assert_allclose(stat0, 0, atol=1e-8)
         assert_allclose(pvalue0, 1, atol=1e-6)
+
+
+# Reference values from R 4.6.2, msm 1.8.2, which uses symbolic derivatives
+#   library(msm)
+#   mean <- c(1.5, 0.8, -0.4)
+#   cov <- matrix(c(0.04, 0.01, -0.005,
+#                   0.01, 0.09, 0.02,
+#                   -0.005, 0.02, 0.0625), 3, 3, byrow = TRUE)
+#   g <- list(~ x1 / x2, ~ exp(x3), ~ x1 * x2 * x3)
+#   deltamethod(g, mean, cov, ses = TRUE)
+#   deltamethod(g, mean, cov, ses = FALSE)
+DELTA_PARAMS = np.array([1.5, 0.8, -0.4])
+DELTA_COV_PARAMS = np.array(
+    [[0.04, 0.01, -0.005], [0.01, 0.09, 0.02], [-0.005, 0.02, 0.0625]]
+)
+DELTA_SE_R = np.array([0.705897312379782, 0.16758001150891, 0.324616697044376])
+DELTA_COV_R = np.array(
+    [
+        [0.498291015625, -0.0356107524456433, 0.0468125],
+        [-0.0356107524456433, 0.0280830602573264, 0.0433026749739023],
+        [0.0468125, 0.0433026749739023, 0.105376],
+    ]
+)
+
+
+def _delta_fun(params):
+    b1, b2, b3 = params
+    return np.array([b1 / b2, np.exp(b3), b1 * b2 * b3])
+
+
+def _delta_jac(params):
+    b1, b2, b3 = params
+    return np.array(
+        [
+            [1 / b2, -b1 / b2**2, 0],
+            [0, 0, np.exp(b3)],
+            [b2 * b3, b1 * b3, b1 * b2],
+        ]
+    )
+
+
+@pytest.mark.parametrize("deriv", [None, _delta_jac], ids=["numerical", "analytic"])
+def test_nonlinear_delta_cov_msm(deriv):
+    nl = NonlinearDeltaCov(_delta_fun, DELTA_PARAMS, DELTA_COV_PARAMS, deriv=deriv)
+    # complex step derivatives are exact up to rounding
+    assert_allclose(nl.grad(), _delta_jac(DELTA_PARAMS), rtol=1e-12, atol=1e-15)
+    assert_allclose(nl.cov(), DELTA_COV_R, rtol=1e-12)
+    assert_allclose(nl.var(), DELTA_SE_R**2, rtol=1e-12)
+    assert_allclose(nl.se_vectorized(), DELTA_SE_R, rtol=1e-12)
+    predicted = np.array([1.875, np.exp(-0.4), -0.48])
+    assert_allclose(nl.predicted(), predicted, rtol=1e-14)
+
+    q = stats.norm.isf(0.05)
+    expected = np.column_stack([predicted - q * DELTA_SE_R, predicted + q * DELTA_SE_R])
+    assert_allclose(nl.conf_int(alpha=0.1), expected, rtol=1e-12)
+    q = stats.t.isf(0.025, 7)
+    expected = np.column_stack([predicted - q * DELTA_SE_R, predicted + q * DELTA_SE_R])
+    assert_allclose(nl.conf_int(use_t=True, df=7), expected, rtol=1e-12)
+
+    # joint Wald test with the delta method covariance, chi2 with 3 df
+    value = np.array([2.0, 0.5, 0.0])
+    diff = predicted - value
+    statistic = diff @ np.linalg.solve(DELTA_COV_R, diff)
+    stat, pvalue = nl.wald_test(value)
+    assert_allclose(stat, statistic, rtol=1e-10)
+    assert_allclose(pvalue, stats.chi2.sf(statistic, 3), rtol=1e-10)
+
+
+def test_nonlinear_delta_cov_grad_at_params():
+    nl = NonlinearDeltaCov(_delta_fun, DELTA_PARAMS, DELTA_COV_PARAMS)
+    params = np.array([0.5, -1.2, 0.3])
+    assert_allclose(nl.grad(params), _delta_jac(params), rtol=1e-12, atol=1e-15)
+    nl = NonlinearDeltaCov(_delta_fun, DELTA_PARAMS, DELTA_COV_PARAMS, deriv=_delta_jac)
+    assert_allclose(nl.grad(params), _delta_jac(params), rtol=1e-15)
+
+
+def test_nonlinear_delta_cov_real_function():
+    # a function that does not accept complex values uses forward differences
+    def fun(params):
+        if np.iscomplexobj(params):
+            raise TypeError("complex values are not supported")
+        return _delta_fun(params)
+
+    nl = NonlinearDeltaCov(fun, DELTA_PARAMS, DELTA_COV_PARAMS)
+    # forward differences are accurate to about the square root of the
+    # machine precision, the tolerance only catches a wrong element or scale
+    assert_allclose(nl.grad(), _delta_jac(DELTA_PARAMS), rtol=1e-5)
+    assert_allclose(nl.se_vectorized(), DELTA_SE_R, rtol=1e-5)
+
+
+def test_nonlinear_delta_cov_conf_int_options():
+    nl = NonlinearDeltaCov(_delta_fun, DELTA_PARAMS, DELTA_COV_PARAMS)
+    with pytest.raises(ValueError, match="t distribution requires df"):
+        nl.conf_int(use_t=True)
+
+    # precomputed predicted values and standard errors are used as given
+    predicted = np.array([1.0, 2.0, 3.0])
+    se = np.array([0.1, 0.2, 0.3])
+    q = stats.t.isf(0.025, 12)
+    ci = nl.conf_int(use_t=True, df=12, predicted=predicted, se=se)
+    assert_allclose(ci, np.column_stack([predicted - q * se, predicted + q * se]))
+
+    # extra variance is added to the delta method variance, for example the
+    # variance of a new observation for a prediction interval
+    var_extra = [0.5, 1.0, 2.0]
+    se_total = np.sqrt(DELTA_SE_R**2 + var_extra)
+    predicted = _delta_fun(DELTA_PARAMS)
+    q = stats.norm.isf(0.025)
+    ci = nl.conf_int(var_extra=var_extra)
+    expected = np.column_stack([predicted - q * se_total, predicted + q * se_total])
+    assert_allclose(ci, expected, rtol=1e-12)
+
+
+def test_nonlinear_delta_cov_2d_function():
+    # A 2-D return, e.g. predictions for several observations (rows) and
+    # statistics (columns). var has the shape of predicted.
+    exog = np.array([[1.0, 0.5, 0.0], [1.0, -1.0, 2.0], [0.0, 1.0, 1.0]])
+
+    def fun(params):
+        linpred = exog @ params
+        return np.column_stack([np.exp(linpred), linpred])
+
+    nl = NonlinearDeltaCov(fun, DELTA_PARAMS, DELTA_COV_PARAMS)
+    linpred = exog @ DELTA_PARAMS
+    assert_allclose(nl.predicted(), fun(DELTA_PARAMS), rtol=1e-14)
+    var_linpred = np.einsum("ij,jk,ik->i", exog, DELTA_COV_PARAMS, exog)
+    expected = np.column_stack([np.exp(2 * linpred) * var_linpred, var_linpred])
+    assert_allclose(nl.var(), expected, rtol=1e-12)
+    assert_allclose(nl.se_vectorized(), np.sqrt(expected), rtol=1e-12)
+    # conf_int is only available for a 1-D return
+    with pytest.raises(RuntimeError, match="ci not 2 columns"):
+        nl.conf_int()
 
 
 def test_deltacov_margeff():
