@@ -3,6 +3,7 @@ Tests for Results.predict
 """
 
 from statsmodels.compat.pandas import testing as pdt
+from statsmodels.compat.pytest import pytest_warns
 
 from io import BytesIO
 
@@ -10,9 +11,11 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy import stats
 from scipy.special import expit
 
-from statsmodels.discrete.discrete_model import MNLogit, NegativeBinomial
+from statsmodels.discrete.discrete_model import MNLogit, NegativeBinomial, Poisson
+from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.miscmodels.ordinal_model import OrderedModel
 from statsmodels.regression.linear_model import OLS
@@ -124,6 +127,51 @@ def test_formula_series_after_remove_data(formula, nobs, persist):
     prediction = result.predict(values)
     pdt.assert_index_equal(prediction.index, values.index)
     assert_allclose(prediction, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize("model_class", [Poisson, NegativeBinomial, GLM])
+@pytest.mark.parametrize("formula", [False, True])
+def test_get_prediction_mean_after_remove_data(model_class, formula):
+    # get_prediction with which="mean" read the number of columns of the exog
+    # of the model, which remove_data deletes, and raised an AttributeError
+    rng = np.random.default_rng(20261208)
+    data = pd.DataFrame({"x": rng.standard_normal(100)})
+    mu = np.exp(0.3 + 0.4 * data["x"])
+    data["y"] = rng.negative_binomial(2, 2 / (2 + mu))
+    new = pd.DataFrame({"x": [-0.5, 0.2, 1.3]}, index=[9, 4, 2])
+    kwds = {"family": families.Poisson()} if model_class is GLM else {}
+    if formula:
+        model = model_class.from_formula("y ~ x", data, **kwds)
+        exog = new
+    else:
+        exog_fit = data.assign(const=1.0)[["const", "x"]]
+        model = model_class(data["y"], exog_fit, **kwds)
+        exog = new.assign(const=1.0)[["const", "x"]]
+    result = model.fit() if model_class is GLM else model.fit(disp=0)
+    result.remove_data()
+    assert result.model.exog is None
+
+    # NegativeBinomial has no link, and the endpoint transformation of its
+    # mean warns that it uses the log link
+    warn = UserWarning if model_class is NegativeBinomial else None
+    with pytest_warns(warn):
+        frame = result.get_prediction(exog, which="mean").summary_frame()
+
+    # delta method with the parameters of exog, without alpha of
+    # NegativeBinomial, and the endpoint confidence interval
+    exog_new = np.column_stack([np.ones(3), new["x"]])
+    params = np.asarray(result.params)[:2]
+    cov = np.asarray(result.cov_params())[:2, :2]
+    linpred = exog_new @ params
+    se_linpred = np.sqrt(np.sum(exog_new @ cov * exog_new, axis=1))
+    q = stats.norm.ppf(0.975)
+    pdt.assert_index_equal(frame.index, new.index)
+    assert_allclose(frame["predicted"], np.exp(linpred), rtol=1e-12)
+    assert_allclose(frame["se"], np.exp(linpred) * se_linpred, rtol=1e-10)
+    lower = np.exp(linpred - q * se_linpred)
+    upper = np.exp(linpred + q * se_linpred)
+    assert_allclose(frame["ci_lower"], lower, rtol=1e-10)
+    assert_allclose(frame["ci_upper"], upper, rtol=1e-10)
 
 
 class CheckPredictReturns:

@@ -34,17 +34,14 @@ def GPA(A, ff=None, vgQ=None, T=None, max_tries=501,
 
     For orthogonal rotation methods :math:`L=AT`, where :math:`T` is an
     orthogonal matrix. For oblique rotation matrices :math:`L=A(T^*)^{-1}`,
-    where :math:`T` is a normal matrix, i.e., :math:`TT^*=T^*T`. Oblique
-    rotations relax the orthogonality constraint in order to gain simplicity
-    in the interpretation.
+    where the columns of :math:`T` have unit length, i.e., the diagonal of
+    :math:`T^*T` is one. Oblique rotations relax the orthogonality
+    constraint in order to gain simplicity in the interpretation.
 
     Parameters
     ----------
     A : ndarray
         non rotated factors
-    T : ndarray, optional
-        initial guess of rotation matrix. The default is the identity
-        matrix.
     ff : callable, optional
         criterion :math:`\phi` to optimize. Should have A, T, L as keyword
         arguments
@@ -52,15 +49,19 @@ def GPA(A, ff=None, vgQ=None, T=None, max_tries=501,
         provided.
     vgQ : callable, optional
         criterion :math:`\phi` to optimize and its derivative. Should have
-         A, T, L as keyword arguments and mapping to a tuple containing a
-        float and vector. Can be omitted if ff is provided.
+        A, T, L as keyword arguments and map to a tuple containing the value
+        of the criterion (a float) and its gradient with respect to L (an
+        ndarray). Can be omitted if ff is provided.
+    T : ndarray, optional
+        initial guess of rotation matrix. The default is the identity
+        matrix.
     max_tries : int, optional
-        maximum number of iterations
-    rotation_method : {'orthogonal', 'oblique'}, optional
-        should be one of {orthogonal, oblique}
+        maximum number of iterations. The default is 501.
+    rotation_method : {"orthogonal", "oblique"}, optional
+        Orthogonal or oblique rotation.
     tol : float, optional
-        stop criterion, algorithm stops if Frobenius norm of gradient is
-        smaller then tol
+        stop criterion, algorithm stops if the Frobenius norm of the
+        projected gradient is smaller than tol. The default is 1e-5.
 
     Returns
     -------
@@ -72,9 +73,11 @@ def GPA(A, ff=None, vgQ=None, T=None, max_tries=501,
     Th : ndarray
         rotation matrix satisfying :math:`Lh = A(Th^*)^{-1}` (or
         :math:`Lh = A Th` for orthogonal rotations)
-    table : list
-        table with values of the objective function, gradient norm and
-        step size for each iteration, used for monitoring convergence
+    table : list of list
+        table with one row per iteration: the iteration number, the value
+        of the objective function, the base-10 logarithm of the norm of the
+        projected gradient and the step size, used for monitoring
+        convergence
     """
     # pre processing
     rotation_method = string_like(
@@ -199,9 +202,9 @@ def rotateA(A, T, rotation_method="orthogonal"):
 
     For orthogonal rotation methods :math:`L=AT`, where :math:`T` is an
     orthogonal matrix. For oblique rotation matrices :math:`L=A(T^*)^{-1}`,
-    where :math:`T` is a normal matrix, i.e., :math:`TT^*=T^*T`. Oblique
-    rotations relax the orthogonality constraint in order to gain simplicity
-    in the interpretation.
+    where the columns of :math:`T` have unit length, i.e., the diagonal of
+    :math:`T^*T` is one. Oblique rotations relax the orthogonality
+    constraint in order to gain simplicity in the interpretation.
 
     Parameters
     ----------
@@ -209,8 +212,8 @@ def rotateA(A, T, rotation_method="orthogonal"):
         non rotated factors
     T : ndarray
         rotation matrix
-    rotation_method : {'orthogonal', 'oblique'}, optional
-        should be one of {orthogonal, oblique}
+    rotation_method : {"orthogonal", "oblique"}, optional
+        Orthogonal or oblique rotation.
 
     Returns
     -------
@@ -244,7 +247,7 @@ def oblimin_objective(L=None, A=None, T=None, gamma=0,
     :math:`k\times k`
     matrix with zeros on the diagonal and ones elsewhere, :math:`C` is a
     :math:`p\times p` matrix with elements equal to :math:`1/p`,
-    :math:`(X,Y)=\operatorname{Tr}(X^*Y)` is the Frobenius norm and
+    :math:`(X,Y)=\operatorname{Tr}(X^*Y)` is the Frobenius inner product and
     :math:`\circ`
     is the element-wise product or Hadamard product.
 
@@ -267,7 +270,7 @@ def oblimin_objective(L=None, A=None, T=None, gamma=0,
     .. math::
         L =  A(T^*)^{-1},
 
-    where :math:`T` is a normal matrix.
+    where the columns of :math:`T` have unit length.
 
     The oblimin family is parametrized by the parameter :math:`\gamma`. For
     orthogonal rotations:
@@ -275,7 +278,8 @@ def oblimin_objective(L=None, A=None, T=None, gamma=0,
     * :math:`\gamma=0` corresponds to quartimax,
     * :math:`\gamma=\frac{1}{2}` corresponds to biquartimax,
     * :math:`\gamma=1` corresponds to varimax,
-    * :math:`\gamma=\frac{1}{p}` corresponds to equamax.
+    * :math:`\gamma=\frac{k}{2}` corresponds to equamax.
+
     For oblique rotations:
 
     * :math:`\gamma=0` corresponds to quartimin,
@@ -291,8 +295,8 @@ def oblimin_objective(L=None, A=None, T=None, gamma=0,
         rotation matrix
     gamma : float, optional
         a parameter. The default is 0.
-    rotation_method : {'orthogonal', 'oblique'}, optional
-        should be one of {orthogonal, oblique}
+    rotation_method : {"orthogonal", "oblique"}, optional
+        Orthogonal or oblique rotation.
     return_gradient : bool, optional
         toggles return of gradient
 
@@ -335,7 +339,7 @@ def orthomax_objective(L=None, A=None, T=None, gamma=0, return_gradient=True):
     where :math:`0\leq\gamma\leq1`, :math:`L` is a :math:`p\times k` matrix,
     :math:`C` is a  :math:`p\times p` matrix with elements equal to
     :math:`1/p`,
-    :math:`(X,Y)=\operatorname{Tr}(X^*Y)` is the Frobenius norm and
+    :math:`(X,Y)=\operatorname{Tr}(X^*Y)` is the Frobenius inner product and
     :math:`\circ` is the element-wise product or Hadamard product.
 
     Either :math:`L` should be provided or :math:`A` and :math:`T` should be
@@ -353,7 +357,8 @@ def orthomax_objective(L=None, A=None, T=None, gamma=0, return_gradient=True):
     * :math:`\gamma=0` corresponds to quartimax,
     * :math:`\gamma=\frac{1}{2}` corresponds to biquartimax,
     * :math:`\gamma=1` corresponds to varimax,
-    * :math:`\gamma=\frac{1}{p}` corresponds to equamax.
+    * :math:`\gamma=\frac{k}{2}` corresponds to equamax, outside of the range
+      of :math:`\gamma` for :math:`k>2` (see CF_objective).
 
     Parameters
     ----------
@@ -405,21 +410,21 @@ def CF_objective(L=None, A=None, T=None, kappa=0,
 
     .. math::
         \phi(L) =\frac{1-\kappa}{4} (L\circ L,(L\circ L)N)
-                  -\frac{1}{4}(L\circ L,M(L\circ L)),
+                  +\frac{\kappa}{4}(L\circ L,M(L\circ L)),
 
     where :math:`0\leq\kappa\leq1`, :math:`L` is a :math:`p\times k` matrix,
     :math:`N` is :math:`k\times k` matrix with zeros on the diagonal and ones
     elsewhere,
     :math:`M` is :math:`p\times p` matrix with zeros on the diagonal and ones
     elsewhere
-    :math:`(X,Y)=\operatorname{Tr}(X^*Y)` is the Frobenius norm and
+    :math:`(X,Y)=\operatorname{Tr}(X^*Y)` is the Frobenius inner product and
     :math:`\circ` is the element-wise product or Hadamard product.
 
     The gradient is given by
 
     .. math::
        d\phi(L) = (1-\kappa) L\circ\left[(L\circ L)N\right]
-                   -\kappa L\circ \left[M(L\circ L)\right].
+                   +\kappa L\circ \left[M(L\circ L)\right].
 
     Either :math:`L` should be provided or :math:`A` and :math:`T` should be
     provided.
@@ -435,13 +440,14 @@ def CF_objective(L=None, A=None, T=None, kappa=0,
     .. math::
         L =  A(T^*)^{-1},
 
-    where :math:`T` is a normal matrix.
+    where the columns of :math:`T` have unit length.
 
     For orthogonal rotations the oblimin (and orthomax) family of rotations is
     equivalent to the Crawford-Ferguson family. To be more precise:
 
     * :math:`\kappa=0` corresponds to quartimax,
-    * :math:`\kappa=\frac{1}{p}` corresponds to variamx,
+    * :math:`\kappa=\frac{1}{p}` corresponds to varimax,
+    * :math:`\kappa=\frac{k}{2p}` corresponds to equamax,
     * :math:`\kappa=\frac{k-1}{p+k-2}` corresponds to parsimax,
     * :math:`\kappa=1` corresponds to factor parsimony.
 
@@ -455,8 +461,8 @@ def CF_objective(L=None, A=None, T=None, kappa=0,
         rotation matrix
     kappa : float, optional
         a parameter, between 0 and 1. The default is 0.
-    rotation_method : {'orthogonal', 'oblique'}, optional
-        should be one of {orthogonal, oblique}
+    rotation_method : {"orthogonal", "oblique"}, optional
+        Orthogonal or oblique rotation.
     return_gradient : bool, optional
         toggles return of gradient
 
@@ -499,12 +505,12 @@ def vgQ_target(H, L=None, A=None, T=None, rotation_method="orthogonal"):
     towards a target matrix, i.e., we minimize:
 
     .. math::
-        \phi(L) =\frac{1}{2}\|L-H\|^2
+        \phi(L) =\|L-H\|^2
 
     and the gradient is given by
 
     .. math::
-        d\phi(L)=L-H.
+        d\phi(L)=2(L-H).
 
     Either :math:`L` should be provided or :math:`A` and :math:`T` should be
     provided.
@@ -520,11 +526,11 @@ def vgQ_target(H, L=None, A=None, T=None, rotation_method="orthogonal"):
     .. math::
         L =  A(T^*)^{-1},
 
-    where :math:`T` is a normal matrix.
+    where the columns of :math:`T` have unit length.
 
     Parameters
     ----------
-    H : ndarray
+    H : array_like
         target matrix
     L : ndarray, optional
         rotated factors, i.e., :math:`L=A(T^*)^{-1}=AT`
@@ -532,8 +538,8 @@ def vgQ_target(H, L=None, A=None, T=None, rotation_method="orthogonal"):
         non rotated factors
     T : ndarray, optional
         rotation matrix
-    rotation_method : {'orthogonal', 'oblique'}, optional
-        should be one of {orthogonal, oblique}
+    rotation_method : {"orthogonal", "oblique"}, optional
+        Orthogonal or oblique rotation.
 
     Returns
     -------
@@ -557,7 +563,7 @@ def ff_target(H, L=None, A=None, T=None, rotation_method="orthogonal"):
     towards a target matrix, i.e., we minimize:
 
     .. math::
-        \phi(L) =\frac{1}{2}\|L-H\|^2.
+        \phi(L) =\|L-H\|^2.
 
     Either :math:`L` should be provided or :math:`A` and :math:`T` should be
     provided. For orthogonal rotations :math:`L` satisfies
@@ -571,11 +577,11 @@ def ff_target(H, L=None, A=None, T=None, rotation_method="orthogonal"):
     .. math::
         L =  A(T^*)^{-1},
 
-    where :math:`T` is a normal matrix.
+    where the columns of :math:`T` have unit length.
 
     Parameters
     ----------
-    H : ndarray
+    H : array_like
         target matrix
     L : ndarray, optional
         rotated factors, i.e., :math:`L=A(T^*)^{-1}=AT`
@@ -583,8 +589,8 @@ def ff_target(H, L=None, A=None, T=None, rotation_method="orthogonal"):
         non rotated factors
     T : ndarray, optional
         rotation matrix
-    rotation_method : {'orthogonal', 'oblique'}, optional
-        should be one of {orthogonal, oblique}
+    rotation_method : {"orthogonal", "oblique"}, optional
+        Orthogonal or oblique rotation.
 
     Returns
     -------
@@ -604,14 +610,14 @@ def vgQ_partial_target(H, W=None, L=None, A=None, T=None):
     target matrix, i.e., we minimize:
 
     .. math::
-        \phi(L) =\frac{1}{2}\|W\circ(L-H)\|^2,
+        \phi(L) =\|W\circ(L-H)\|^2,
 
     where :math:`\circ` is the element-wise product or Hadamard product and
     :math:`W` is a matrix whose entries can only be one or zero. The gradient
     is given by
 
     .. math::
-        d\phi(L)=W\circ(L-H).
+        d\phi(L)=2W\circ(L-H).
 
     Either :math:`L` should be provided or :math:`A` and :math:`T` should be
     provided.
@@ -625,7 +631,7 @@ def vgQ_partial_target(H, W=None, L=None, A=None, T=None):
 
     Parameters
     ----------
-    H : ndarray
+    H : array_like
         target matrix
     W : ndarray, optional
         matrix with weights, entries can either be one or zero. The
@@ -661,7 +667,7 @@ def ff_partial_target(H, W=None, L=None, A=None, T=None):
     target matrix, i.e., we minimize:
 
     .. math::
-        \phi(L) =\frac{1}{2}\|W\circ(L-H)\|^2,
+        \phi(L) =\|W\circ(L-H)\|^2,
 
     where :math:`\circ` is the element-wise product or Hadamard product and
     :math:`W` is a matrix whose entries can only be one or zero. Either
@@ -676,7 +682,7 @@ def ff_partial_target(H, W=None, L=None, A=None, T=None):
 
     Parameters
     ----------
-    H : ndarray
+    H : array_like
         target matrix
     W : ndarray, optional
         matrix with weights, entries can either be one or zero. The

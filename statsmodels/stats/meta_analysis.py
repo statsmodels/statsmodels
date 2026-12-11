@@ -698,6 +698,12 @@ def combine_effects(
         below 1 and ``i2`` was negative (or ``-inf`` if ``q`` is zero) if ``q``
         is smaller than ``k - 1``.
 
+    .. versionchanged:: 0.16.0
+
+        Cochran's Q and the DerSimonian and Laird estimate of ``tau2`` are
+        computed more accurately when effect estimates share a large common
+        offset.
+
     References
     ----------
     Borenstein, Michael. 2009. Introduction to Meta-Analysis.
@@ -743,8 +749,11 @@ def combine_effects(
 
     # random effects computation
 
-    q = (weights_fe * eff**2).sum(axis=0)
-    q -= (weights_fe * eff).sum() ** 2 / w_total_fe
+    # Recenter the residuals to correct rounding of the weighted mean at a
+    # large common offset without changing the reported mean.
+    residual = eff - mean_effect_fe
+    residual = residual - (weights_rel_fe * residual).sum()
+    q = (weights_fe * residual**2).sum(axis=0)
     df = k - 1
     method = string_like(
         method_re, "method_re", options=("iterated", "pm", "chi2", "dl"), lower=True

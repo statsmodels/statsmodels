@@ -782,6 +782,39 @@ class TestDetrend:
         with pytest.raises(NotImplementedError):
             tools.detrend(np.ones((3, 3, 3)))
 
+    @staticmethod
+    def _polyfit_resid(data, order):
+        # Residuals of a polynomial trend fitted to each column by polyfit
+        t = np.arange(data.shape[0], dtype=float)
+        coefs = np.polynomial.polynomial.polyfit(t, data, order)
+        return data - np.polynomial.polynomial.polyval(t, coefs).T
+
+    @pytest.mark.parametrize("order", [0, 1, 2])
+    @pytest.mark.parametrize("axis", [0, 1, -1, -2])
+    def test_detrend_axis(self, axis, order):
+        # axis=-1 used to detrend along axis 0
+        data = np.random.default_rng(7024).standard_normal((12, 5))
+        data += np.arange(12.0)[:, None] ** 2 / 10
+        if axis % 2 == 0:
+            expected = self._polyfit_resid(data, order)
+        else:
+            expected = self._polyfit_resid(data.T, order).T
+        res = tools.detrend(data, order=order, axis=axis)
+        # the residuals are O(1), atol guards elements near zero
+        assert_allclose(res, expected, rtol=1e-8, atol=1e-10)
+
+    @pytest.mark.parametrize(
+        "shape, axis", [((12, 5), 2), ((12, 5), -3), ((12,), 1), ((12,), -2)]
+    )
+    def test_detrend_axis_out_of_range_warns(self, shape, axis):
+        # an axis out of range used to be used as axis 0 silently
+        data = np.random.default_rng(7025).standard_normal(shape)
+        expected = self._polyfit_resid(data.reshape(12, -1), 1).reshape(shape)
+        with pytest.warns(FutureWarning, match="out of bounds"):
+            res = tools.detrend(data, order=1, axis=axis)
+        # the residuals are O(1), atol guards elements near zero
+        assert_allclose(res, expected, rtol=1e-8, atol=1e-10)
+
 
 def _vec_ref(a):
     # The columns of a, stacked on top of one another

@@ -1,0 +1,3 @@
+- ``GLMGam.fit_constrained`` and ``LogitGam.fit_constrained`` now explicitly
+  raise ``NotImplementedError`` because constrained fitting is unsupported.
+  :issue:`6219`, :pr:`11378`
