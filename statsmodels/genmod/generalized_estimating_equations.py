@@ -491,21 +491,24 @@ _gee_results_doc = """
 
     cov_params_default : ndarray
         default covariance of the parameter estimates. Is chosen among one
-        of the following three based on `cov_type`
+        of the following six based on `cov_type`
     cov_robust : ndarray
         covariance of the parameter estimates that is robust
     cov_naive : ndarray
         covariance of the parameter estimates that is not robust to
         correlation or variance misspecification
-    cov_robust_bc : ndarray
+    cov_robust_bc : ndarray or None
         covariance of the parameter estimates that is robust and bias
-        reduced
-    cov_robust_kc : ndarray
-        Kauermann-Carroll robust covariance of the parameter estimates
-    cov_robust_fg : ndarray
-        Fay-Graubard robust covariance of the parameter estimates
-    cov_robust_mbn : ndarray
-        Morel-Bokossa-Neerchal robust covariance of the parameter estimates
+        reduced. None unless `cov_type` is "bias_reduced".
+    cov_robust_kc : ndarray or None
+        Kauermann-Carroll robust covariance of the parameter estimates.
+        None unless `cov_type` is "kauermann_carroll".
+    cov_robust_fg : ndarray or None
+        Fay-Graubard robust covariance of the parameter estimates. None
+        unless `cov_type` is "fay_graubard".
+    cov_robust_mbn : ndarray or None
+        Morel-Bokossa-Neerchal robust covariance of the parameter
+        estimates. None unless `cov_type` is "morel_bokossa_neerchal".
     converged : bool
         indicator for convergence of the optimization.
         True if the norm of the score is smaller than a threshold
@@ -516,8 +519,12 @@ _gee_results_doc = """
     fit_history : dict
         Contains information about the iterations.
     fittedvalues : ndarray
-        Linear predicted values for the fitted model.
-        dot(exog, params)
+        The fitted mean of `endog`, the inverse of the link function at
+        the linear predictor, dot(exog, params) plus the offset and the
+        log of the exposure.  For OrdinalGEE and NominalGEE, `endog` and
+        `exog` are those of the model, with one row per observation and
+        value of the response except the largest, and the fitted values
+        are the probabilities of the binary indicators in `endog`.
     model : class instance
         Pointer to GEE model instance that called `fit`.
     normalized_cov_params : ndarray

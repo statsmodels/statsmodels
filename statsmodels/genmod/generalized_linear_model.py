@@ -980,16 +980,16 @@ class GLM(base.LikelihoodModel):
         projecting out `exog`. The rank is the number of singular values
         larger than 1e-7 of the matrix of the residuals of this projection,
         with each column divided by the norm of the corresponding column of
-        `exog_extra`. For a single column this is the tolerance of R's
-        ``lm``: the column is redundant if the norm of its residual is less
-        than 1e-7 times its norm. For several columns this is not the
-        sequential rule of ``lm``, so a column can be dropped here that
-        ``lm`` keeps and the other way round. R's ``glm``, and so
-        ``anova(..., test="Rao")``, uses the tighter tolerance
-        ``min(1e-7, epsilon / 1000)``, which is 1e-11 with the default
-        ``epsilon``. It keeps columns that are linearly dependent on other
-        columns up to noise of relative size 1e-9 or 1e-8, which are dropped
-        here.
+        `exog_extra`. For a single column, the column is redundant if the
+        norm of its residual is less than 1e-7 times its norm. For several
+        columns this is not the sequential rule of a pivoted QR
+        decomposition with the same tolerance, which drops a column if the
+        norm of its residual after projecting out `exog` and the columns
+        kept before it is less than 1e-7 times its norm, so a column can be
+        dropped here that the sequential rule keeps and the other way round.
+        A tighter tolerance, such as 1e-11, keeps columns that are linearly
+        dependent on other columns up to noise of relative size 1e-9 or
+        1e-8, which are dropped here.
 
         If `exog_extra` has redundant columns, it is replaced by an
         orthonormal basis of its columns after projecting out `exog`. The
@@ -1017,7 +1017,7 @@ class GLM(base.LikelihoodModel):
         if exog_extra is None:
             if k_constraints is None:
                 raise ValueError(
-                    "if exog_extra is None, then k_constraintsneeds to be given"
+                    "if exog_extra is None, then k_constraints needs to be given"
                 )
 
             score = self.score(params_constrained)
@@ -2025,33 +2025,33 @@ class GLM(base.LikelihoodModel):
            penalty and cannot be reproduced.
 
         Every element of ``params`` is penalized, including the coefficient
-        of the constant, and the columns of ``exog`` are used as they are. R's
-        ``glmnet`` does not penalize the intercept and standardizes the
-        columns by default (``standardize=TRUE``). With a vector ``alpha``
-        the fit has the estimates of ``glmnet``, where ``alpha`` is its
-        ``lambda`` and ``L1_wt`` is its ``alpha``:
+        of the constant, and the columns of ``exog`` are used as they are.
+        Elastic net fits often leave the intercept unpenalized and
+        standardize the columns. A vector ``alpha`` gives the estimates of
+        such a fit, with the same penalty weight ``alpha`` and share
+        ``L1_wt`` of the L1 penalty:
 
-        * To leave the constant unpenalized, as ``glmnet`` with
-          ``intercept=TRUE`` and ``standardize=FALSE`` does, give it the
-          penalty weight 0. If the constant is the first of the ``k`` columns
-          of ``exog``, use ``alpha * np.r_[0.0, np.ones(k - 1)]``.
-        * To standardize the columns, as ``standardize=TRUE`` does, let
-          ``sd`` be the standard deviations of the columns other than the
-          constant, with the divisor ``n`` (and the ``freq_weights`` as
-          weights, if the model has them). Use the weights
-          ``alpha * np.r_[0.0, sd**2]`` for the ridge penalty (``L1_wt=0``)
-          and ``alpha * np.r_[0.0, sd]`` for the lasso (``L1_wt=1``). For
-          other values of ``L1_wt``, divide the columns of ``exog`` by
-          ``sd``, fit with the weights ``alpha * np.r_[0.0, np.ones(k - 1)]``
-          and divide the estimated coefficients other than the constant by
-          ``sd``.
+        * To leave the constant unpenalized, give it the penalty weight 0.
+          If the constant is the first of the ``k`` columns of ``exog``, use
+          ``alpha * np.r_[0.0, np.ones(k - 1)]``.
+        * To standardize the columns, let ``sd`` be the standard deviations
+          of the columns other than the constant, with the divisor ``n``
+          (and the ``freq_weights`` as weights, if the model has them). Use
+          the weights ``alpha * np.r_[0.0, sd**2]`` for the ridge penalty
+          (``L1_wt=0``) and ``alpha * np.r_[0.0, sd]`` for the lasso
+          (``L1_wt=1``). For other values of ``L1_wt``, divide the columns
+          of ``exog`` by ``sd``, fit with the weights
+          ``alpha * np.r_[0.0, np.ones(k - 1)]`` and divide the estimated
+          coefficients other than the constant by ``sd``.
 
-        The estimates agree with those of ``glmnet`` up to the convergence
-        tolerances of the two algorithms. In R, use a family object such as
-        ``gaussian()``: the default ``family="gaussian"`` standardizes ``y``
-        and so divides the weight of the L2 penalty,
-        ``(1 - L1_wt) * alpha``, by the standard deviation of ``y`` (with the
-        divisor ``n``).
+        The estimates agree with those of such a fit up to the convergence
+        tolerances of the two algorithms. Fits of the Gaussian family that
+        also standardize the response, fitting ``endog / sd_y`` with the
+        penalty weight ``alpha / sd_y`` and multiplying the coefficients by
+        ``sd_y``, where ``sd_y`` is the standard deviation of ``endog``
+        computed as ``sd`` above, divide the weight of the L2 penalty,
+        ``(1 - L1_wt) * alpha``, by ``sd_y`` and leave that of the L1
+        penalty unchanged.
 
         Post-estimation results are based on the same data used to
         select variables, hence may be subject to overfitting biases.
@@ -2312,9 +2312,6 @@ class GLM(base.LikelihoodModel):
         """
         return self._var_weights_name
 
-
-get_prediction_doc = Docstring(pred.get_prediction_glm.__doc__)
-get_prediction_doc.remove_parameters("pred_kwds")
 
 # GLMResults.score_test has no r_matrix and scale arguments. The docstring
 # starts on the line of the quotes, so it must be dedented before parsing
@@ -2816,7 +2813,6 @@ class GLMResults(base.LikelihoodModelResults):
             return -2 * llf / scale + 2 * k_params
 
     # now explicit docs, old and new behavior, copied from generic classes
-    # @Appender(str(get_prediction_doc))
     def get_prediction(
         self,
         exog=None,
