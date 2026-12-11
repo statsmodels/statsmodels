@@ -279,6 +279,7 @@ def _exact_terms(linpred, exog, ndeath, order):
         cov -= np.outer(m, m)
     return logden, m + ndeath * xc, cov
 
+
 class PHSurvivalTime:
 
     def __init__(
@@ -567,10 +568,10 @@ class PHReg(model.LikelihoodModel):
     the recursion of Gail, Lubin and Rubinstein (1981), whose cost is
     proportional to d * (n - d + 1). As in R, case weights other than one,
     the score and Schoenfeld residuals, and the robust covariance of
-    ``fit(groups=...)`` are not available with ``ties="exact"``, and the
-    baseline cumulative hazard, the predicted survival and cumulative hazard
-    functions, and the martingale residuals use the Breslow estimate of the
-    baseline hazard.
+    ``fit(groups=...)`` are not available with ``ties="exact"``, and neither
+    is ``fit_regularized``. The baseline cumulative hazard, the predicted
+    survival and cumulative hazard functions, and the martingale residuals use
+    the Breslow estimate of the baseline hazard.
 
     The inclusive entry boundary differs from the ``(start, stop]``
     convention used by R's ``survival::Surv`` counting-process response.
@@ -895,6 +896,11 @@ class PHReg(model.LikelihoodModel):
         """
 
         from statsmodels.base.elastic_net import fit_elasticnet
+
+        if self.ties == "exact":
+            raise NotImplementedError(
+                "fit_regularized is not available with ties='exact'"
+            )
 
         method = string_like(method, "method", options=("elastic_net",), lower=False)
 
@@ -2344,8 +2350,9 @@ class PHRegResults(base.LikelihoodModelResults):
         Efron approximation for ties of the model. The residuals of a stratum
         add up to 0 at the estimated parameters. With ``ties="exact"``, the
         cumulative hazard uses the Breslow approximation, as in R, and the
-        sums are only close to 0. Observations that are not used, for example
-        observations in a stratum without events, have NaN residuals. With
+        residuals of a stratum add up to 0 as well. Observations that are not
+        used, for example observations in a stratum without events, have NaN
+        residuals. With
         case weights, the cumulative hazard uses the weighted risk sets, the
         residuals are not multiplied by the case weights, and their sum
         weighted by the case weights is 0.

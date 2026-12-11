@@ -1335,3 +1335,27 @@ def test_exact_not_implemented():
     base_b = mod_b.baseline_cumulative_hazard(res.params)[0]
     for a, b in zip(base, base_b, strict=True):
         assert_allclose(a, b, rtol=1e-14)
+
+
+def test_exact_fit_regularized_not_implemented():
+    # fit_regularized maximizes the Breslow likelihood, not the exact one
+    d = exact_results.data
+    exog = np.column_stack([d["x"], d["z"]])
+    mod = PHReg(d["time"], exog, d["status"], ties="exact")
+    with pytest.raises(NotImplementedError, match="fit_regularized"):
+        mod.fit_regularized(alpha=0.0)
+
+
+@pytest.mark.parametrize("name", list(exact_results.results))
+def test_exact_martingale_residuals_sum(name):
+    # With ties="exact" the cumulative hazard is the Breslow estimate, so the
+    # martingale residuals of a stratum add up to 0, also away from the fit.
+    case = exact_results.results[name]
+    mod = _exact_model(case)
+    strata = exact_results.data["g"] if case["strata"] else np.zeros(40)
+    res = mod.fit(disp=0)
+    for params in (res.params, np.zeros(2), res.params + [0.7, -0.4]):
+        resid = mod._martingale_residuals(params)
+        for g in np.unique(strata):
+            assert_allclose(np.nansum(resid[strata == g]), 0, atol=1e-10)
+    assert_allclose(res.martingale_residuals, mod._martingale_residuals(res.params))
