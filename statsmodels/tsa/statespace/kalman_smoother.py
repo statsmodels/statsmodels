@@ -647,6 +647,13 @@ class SmootherResults(FilterResults):
         4.5) at each time period, shaped `(k_endog, nobs)`.
     smoothed_state : ndarray
         The smoothed state at each time period.
+
+        .. versionchanged:: 0.16.0
+
+           In the periods of an exact diffuse initialization, the smoothed
+           state, its covariance matrix and its autocovariance no longer
+           depend on earlier smoothing runs of the same model. After a run
+           with NaN values in the state space matrices, they were NaN.
     smoothed_state_cov : ndarray
         The smoothed state covariance matrices at each time period.
     smoothed_state_autocov : ndarray
