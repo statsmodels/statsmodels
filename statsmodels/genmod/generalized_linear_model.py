@@ -1934,10 +1934,22 @@ class GLM(base.LikelihoodModel):
             estimate.
         start_params : array_like, optional
             Starting values for `params`.
+
+            .. versionchanged:: 0.16.0
+
+               With ``method="elastic_net"`` and ``L1_wt`` greater than 0, a
+               list or tuple is accepted and integer values are converted to
+               float. Before, a list or tuple raised, and integer starting
+               values truncated the estimates to integers.
         refit : bool, optional
             If True, the model is refit using only the variables that
             have non-zero coefficients in the regularized fit.  The
             refitted model is not regularized.  The default is False.
+
+            .. versionchanged:: 0.16.0
+
+               The refit results use the names of pandas data, as those of
+               ``fit`` do. Before, they were not wrapped.
         opt_method : str, optional
             The method used for numerical optimization.
         **kwargs

@@ -4,7 +4,7 @@ from statsmodels.base.l1_slsqp import fit_l1_slsqp
 from statsmodels.base.model import Results
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 """
 Elastic net regularization.
@@ -272,7 +272,13 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
         Must be between 0 and 1 (inclusive).  If 0, the fit is
         a ridge fit, if 1 it is a lasso fit.
     start_params : array_like, optional
-        Starting values for `params`.
+        Starting values for `params`, one for each column of ``exog``.
+
+        .. versionchanged:: 0.16.0
+
+           A list or tuple is accepted, and integer values are converted to
+           float. Before, a list or tuple raised, and integer starting values
+           truncated the estimates of the coordinate descent to integers.
     cnvrg_tol : scalar, optional
         If `params` changes by less than this amount (in sup-norm)
         in one iteration cycle, the algorithm terminates with
@@ -284,6 +290,12 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
         If True, the model is refit using only the variables that have
         non-zero coefficients in the regularized fit.  The refitted
         model is not regularized.
+
+        .. versionchanged:: 0.16.0
+
+           If the model's ``fit`` returns a results wrapper, the refit
+           results are wrapped in the same class, so that they use the
+           names of pandas data. Before, they were not wrapped.
     check_step : bool, optional
         If True, confirm that the first step is an improvement and search
         further if it is not.
@@ -379,6 +391,9 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     """
 
     k_exog = model.exog.shape[1]
+    start_params = array_like(
+        start_params, "start_params", optional=True, ndim=1, shape=(k_exog,)
+    )
 
     loglike_kwds = {} if loglike_kwds is None else loglike_kwds
     score_kwds = {} if score_kwds is None else score_kwds
@@ -429,8 +444,11 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
         model1 = model.__class__(model.endog, model.exog[:, 0], **init_args)
         rslt = model1.fit(maxiter=0)
 
-    # fit may return a results or a results wrapper
+    # fit may return a results or a results wrapper; the refit results
+    # get the same wrapper, which uses the names of the model's data
+    wrapper = None
     if issubclass(rslt.__class__, wrap.ResultsWrapper):
+        wrapper = rslt.__class__
         klass = rslt._results.__class__
     else:
         klass = rslt.__class__
@@ -460,6 +478,8 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     # Restore df in model class, see issue #1723 for discussion.
     model.df_model, model.df_resid = p, q
 
+    if wrapper is not None:
+        refit = wrapper(refit)
     return refit
 
 
