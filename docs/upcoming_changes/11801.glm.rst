@@ -1,0 +1,3 @@
+- A ``GEE``, ``OrdinalGEE`` or ``NominalGEE`` with a linear ``constraint`` can
+  be fit again, for example with another ``cov_type``, and gives the results
+  of a new model. The second fit raised "shapes ... not aligned". :pr:`11801`
