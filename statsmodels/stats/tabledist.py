@@ -185,6 +185,7 @@ class TableDist:
             underlying distribution is for a statistical test. A float for a
             scalar x, otherwise an array with the shape of x.
         """
+        x = np.asarray(x)
         critv = self._critvals(n)
         alpha = self.alpha
 

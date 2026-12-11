@@ -203,6 +203,16 @@ def test_tabledist_prob_array(tail):
     assert_allclose(res, [[lf.prob(v, 5) for v in row] for row in x], rtol=1e-14)
 
 
+@pytest.mark.parametrize("form", [list, tuple])
+def test_tabledist_prob_sequence(form):
+    # x is array_like, but lists and tuples raised AttributeError (no shape)
+    lf = _dw_table()
+    x = form([0.1, 0.289, 0.331, 0.37, 0.439, 0.5])
+    res = lf.prob(x, 5)
+    assert isinstance(res, np.ndarray)
+    assert_allclose(res, [0.2, 0.2, 0.075, 0.03, 0.001, 0.001], rtol=1e-12)
+
+
 def test_tabledist_cdf_equals_one_minus_sf():
     sf = _dw_table("sf")
     cdf = _dw_table("cdf")
