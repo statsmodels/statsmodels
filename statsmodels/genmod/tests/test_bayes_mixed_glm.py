@@ -1286,7 +1286,14 @@ def test_scale_fe_integer_exog(method):
     model = PoissonBayesMixedGLM(y, exog_float, exog_vc, ident, vcp_p=0.5)
     rslt = getattr(model, method)(scale_fe=True, rng=np.random.default_rng(3))
     assert_allclose(rslt_int.params, rslt.params, rtol=1e-8)
-    assert_allclose(rslt_int.cov_params(), rslt.cov_params(), rtol=1e-8)
+    # The column means and standard deviations are computed from the integer
+    # array, and on some platforms (macOS arm64) they round differently. The
+    # covariance of fit_map is the inverse of a finite-difference Hessian,
+    # which changes by up to about 1e-7 of its largest entry with rounding
+    # differences, more in relative terms for the small entries.
+    cov = rslt.cov_params()
+    atol = 1e-6 * np.abs(cov).max()
+    assert_allclose(rslt_int.cov_params(), cov, rtol=1e-6, atol=atol)
 
 
 @pytest.mark.parametrize("convert", [list, pd.Series, lambda x: x[:, None]])
