@@ -23,7 +23,11 @@ from statsmodels.iolib.summary import Summary
 from statsmodels.multivariate.pca import PCA
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools import add_constant
-from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    EstimationWarning,
+    HessianInversionWarning,
+)
 from statsmodels.tsa.statespace import (
     dynamic_factor,
     dynamic_factor_mq,
@@ -3682,10 +3686,14 @@ def test_filter_low_memory():
     mod = dynamic_factor_mq.DynamicFactorMQ(endog, idiosyncratic_ar1=False)
     params = mod.start_params
     res = mod.filter(params, low_memory=True)
-    # MLEModel.filter
-    desired = super(dynamic_factor_mq.DynamicFactorMQ, mod).filter(
-        params, low_memory=True
-    )
+    # MLEModel.filter, whose default covariance matrix with low memory is
+    # cov_type="approx", not positive semidefinite at the start parameters
+    with pytest.warns(
+        HessianInversionWarning, match="Covariance matrix is not positive"
+    ):
+        desired = super(dynamic_factor_mq.DynamicFactorMQ, mod).filter(
+            params, low_memory=True
+        )
     res_full = mod.filter(params)
 
     conserve_memory = res.filter_results.conserve_memory
