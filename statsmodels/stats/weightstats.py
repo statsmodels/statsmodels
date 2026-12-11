@@ -116,6 +116,11 @@ class DescrStatsW:
 
     """
 
+    # defaults for objects that were not created by __init__, for example
+    # unpickled from an earlier version or from a subclass without super()
+    _data_name = None
+    _data_columns = None
+
     def __init__(self, data, weights=None, ddof=0):
 
         self.data = np.asarray(data)
