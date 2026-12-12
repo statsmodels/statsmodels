@@ -36,13 +36,15 @@ def lowess(
     endog : array_like
         The 1-D y-values of the observed points.
     exog : array_like
-        The 1-D x-values of the observed points.
+        The 1-D x-values of the observed points. With a single observation,
+        the fit is its `endog` at every point.
 
         .. versionchanged:: 0.16.0
 
            A ValueError is raised if no observation is left to fit, also
            after dropping missing values. An empty fit was returned with
-           warnings before.
+           warnings before. With a single observation, the fit at `xvals`
+           was nan, and warnings were raised.
     frac : float, optional
         Between 0 and 1. The fraction of the data used
         when estimating each y-value. Each local regression uses the
@@ -255,7 +257,13 @@ def lowess(
             xvalues = np.array(xvalues[sort_index])
     y = np.ascontiguousarray(y)
     x = np.ascontiguousarray(x)
-    if not given_xvals:
+    if x.shape[0] == 1 or xvalues.shape[0] == 0:
+        # A single observation is the fit at every point; _lowess would
+        # divide by a radius of 0. Without points to fit (xvals empty, or
+        # only nan and inf with "drop"), the fit is empty; _lowess would read
+        # and write past the end of its arrays.
+        res = np.column_stack([xvalues, np.full(xvalues.shape[0], y[0])])
+    elif not given_xvals:
         # Run LOWESS on the data points
 
         res, _ = _lowess(
