@@ -157,28 +157,6 @@ class TestBiweight(CheckKernelMixin):
     low_rtol = 0.3
 
 
-def test_tricube():
-    # > library(kedd)
-    # > xx = c(-1., -0.75, -0.5, -0.25, 0., 0.25, 0.5, 0.75, 1.)
-    # > res = kernel.fun(x = xx, kernel="tricube",deriv.order=0)
-    # > res$kx
-
-    res_kx = [
-        0.0000000000000000,
-        0.1669853116259163,
-        0.5789448302469136,
-        0.8243179321289062,
-        0.8641975308641975,
-        0.8243179321289062,
-        0.5789448302469136,
-        0.1669853116259163,
-        0.0000000000000000,
-    ]
-    xx = np.linspace(-1, 1, 9)
-    kx = kernels.Tricube()(xx)
-    assert_allclose(kx, res_kx, rtol=1e-10)
-
-
 def test_tricube_function_zero_outside_support():
     # GH#10541 nonparametric.kernels.tricube returned its peak value 70 / 81
     #  for |u| > 1 instead of 0; inside the support it matches the R values
