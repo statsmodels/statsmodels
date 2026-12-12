@@ -219,7 +219,12 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
 
         # Calculate residual weights
         if not given_xvals:
-            resid_weights = calculate_residual_weights(y, y_fit)
+            new_resid_weights = calculate_residual_weights(y, y_fit)
+            if new_resid_weights is None:
+                # The fit is exact for at least half of the points: stop,
+                # and keep the weights of this fit
+                break
+            resid_weights = new_resid_weights
 
     return np.array([xvals, y_fit]).T, resid_weights
 
@@ -560,26 +565,34 @@ cpdef np.ndarray calculate_residual_weights(const double[::1] y, const double[::
 
     Returns
     -------
-    resid_weights: 1-D numpy array
+    resid_weights: 1-D numpy array or None
         The vector of residual weights, to be used in the
-        next iteration of regressions.
+        next iteration of regressions. None if 6 times the median
+        absolute residual is less than 1e-7 times the mean absolute
+        residual, so that the scale of the residuals is effectively
+        zero and the iterations should stop.
     """
     cdef:
         Py_ssize_t j
         np.npy_intp n = y.size
         np.ndarray std_resid = np.empty(n)
-        double median, scale
+        double median, scale, sum_resid = 0.0
         double* std_resid_data = <double *>np.PyArray_DATA(std_resid)
 
     for j in range(n):
         std_resid_data[j] = fabs(y[j] - y_fit[j])
+        sum_resid += std_resid_data[j]
 
     median = <double>np.median(std_resid)
-    if median == 0:
+    scale = 6.0 * median
+    if scale < 1e-7 * sum_resid / n:
+        # A median of rounding errors would give most points weight 0
+        return None
+    if scale == 0:
+        # All residuals are zero
         for j in range(n):
-            std_resid_data[j] = <double>(std_resid_data[j] > 0)
+            std_resid_data[j] = 0.0
     else:
-        scale = 6.0 * median
         for j in range(n):
             std_resid_data[j] /= scale
 

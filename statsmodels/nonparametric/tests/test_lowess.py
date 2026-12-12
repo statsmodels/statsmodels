@@ -146,6 +146,64 @@ def test_lowess_line(frac, it):
     assert_allclose(res, np.column_stack([x, y]), rtol=1e-10)
 
 
+@pytest.mark.parametrize("it", [1, 2, 3, 4])
+def test_lowess_iterations_stop(it):
+    # see 2108: the first fit is exact for more than half of the points, so
+    # the median absolute residual is a rounding error, and the iterations
+    # stop after the first one
+    x = np.arange(20.0)
+    y = np.r_[np.zeros(10), np.ones(10)]
+    res = lowess(y, x, it=it)
+    # stats::lowess(x, y, f=2/3, iter=it, delta=0) in R, the same for it=1..4
+    expected = [0, 0, 0, 0, 0, 0, 0, 0.03796574399349, 0.2951120937554,
+                0.4498274925365, 0.5501725074635, 0.7048879062446,
+                0.9620342560065, 1, 1, 1, 1, 1, 1, 1]  # fmt: skip
+    # atol: rounding errors of the fits at 0
+    assert_allclose(res[:, 1], expected, rtol=1e-11, atol=1e-14)
+    # symmetric about 0.5, as the data
+    assert_allclose(res[::-1, 1], 1 - res[:, 1], rtol=1e-11, atol=1e-14)
+    # xvals use the weights of the last iteration that was run
+    res_xvals = lowess(y, x, it=it, xvals=x)
+    assert_allclose(res_xvals, expected, rtol=1e-11, atol=1e-14)
+
+
+@pytest.mark.parametrize("scale", [1e-8, 1.0, 1e8])
+@pytest.mark.parametrize("it", [1, 2, 3])
+def test_lowess_iterations_scale(it, scale):
+    # The robustness iterations do not depend on the scale of endog, also
+    # when it is small
+    x = np.arange(25.0)
+    y = (x - 12.0) ** 2 / 36.0 + ((7.0 * x) % 11.0 - 5.0) / 10.0
+    y[[4, 15]] += [4.0, -3.0]
+    res = lowess(scale * y, x, frac=0.4, it=it)
+    # stats::lowess(x, 1e-8 * y, f=0.4, iter=it, delta=0) in R, in units
+    # of 1e-8
+    expected = {
+        1: [3.694172386345, 3.285212173467, 2.873375902133, 2.459056470465,
+            2.044687422395, 1.61314423882, 1.208937032574, 0.8225730947912,
+            0.5234683974976, 0.2989877605435, 0.1371712973271,
+            0.06325978278536, 0.05473269273882, 0.1027731105486,
+            0.2308701581089, 0.4041939909878, 0.5838207527749,
+            0.7937980868184, 1.058432674577, 1.408962548662, 1.812667259238,
+            2.285504810166, 2.760273933834, 3.239969463451, 3.729612504916],
+        2: [3.688635594849, 3.263748275076, 2.83802359462, 2.412454228046,
+            1.988766184533, 1.559299271363, 1.158183133066, 0.7929369935045,
+            0.5163170747143, 0.3044364061511, 0.151199902976,
+            0.08868641630063, 0.08964284008749, 0.1434197381813,
+            0.2766119618321, 0.4507942011348, 0.6301181867654,
+            0.8392604433738, 1.088848672798, 1.426175957886, 1.825085465391,
+            2.294439316785, 2.764476303431, 3.239748814673, 3.725402345798],
+        3: [3.687764169835, 3.261013302202, 2.833633091932, 2.406671070628,
+            1.98175261797, 1.552314767567, 1.151385738559, 0.7883125741776,
+            0.514197589513, 0.3038825788615, 0.1522901946639,
+            0.09175121337921, 0.09379718691948, 0.1483503324473,
+            0.2822429420231, 0.4564803490767, 0.6356651025494,
+            0.8446215531121, 1.092654432877, 1.428359008896, 1.826421599474,
+            2.295204425054, 2.764691639746, 3.23944653884, 3.72463278359],
+    }  # fmt: skip
+    assert_allclose(res[:, 1], scale * np.array(expected[it]), rtol=1e-11)
+
+
 @pytest.mark.parametrize("delta", [0.3, 1.5, 100.0])
 def test_lowess_delta_interpolates(noisy_data, delta):
     # The local regressions skip points within delta of the last fitted
@@ -357,6 +415,10 @@ class TestLowess:
         expected_lowess = np.array([test_data["x"], test_data["out"]]).T
         actual_lowess = lowess(test_data["y"], test_data["x"])
         assert_almost_equal(expected_lowess, actual_lowess, 7)
+        # All residuals are 0, and all points keep robustness weight 1
+        xvals = np.array([2.5, 10.0, 17.25])
+        actual_xvals = lowess(test_data["y"], test_data["x"], xvals=xvals)
+        assert_equal(actual_xvals, np.zeros(3))
 
     def test_range(self):
         test_data = {
@@ -596,12 +658,17 @@ class TestLowess:
             lowess(y, x, xvals=np.array([[5], [10]]))
 
 
-def test_returns_inputs():
-    # see 1960
+def test_step_no_nan():
+    # see 1960 and 2108
     y = [0] * 10 + [1] * 10
     x = np.arange(20)
     result = lowess(y, x, frac=0.4)
-    assert_almost_equal(result, np.column_stack((x, y)))
+    # stats::lowess(x, y, f=0.4, iter=3, delta=0) in R
+    expected = [0, 0, 0, 0, 0, 0, 0, 0.04169739935593, 0.1862639696537,
+                0.3921019183784, 0.6078980816216, 0.8137360303463,
+                0.9583026006441, 1, 1, 1, 1, 1, 1, 1]  # fmt: skip
+    # atol: rounding errors of the fits at 0
+    assert_allclose(result, np.column_stack((x, expected)), rtol=1e-11, atol=1e-14)
 
 
 def test_xvals_dtype():
