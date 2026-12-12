@@ -103,7 +103,17 @@ def lowess(
     are less problematic. The weights downgrade the influence of
     points with large residuals. In the extreme case, points whose
     residuals are larger than 6 times the median absolute residual
-    are given weight 0.
+    are given weight 0. The iterations stop early if 6 times the median
+    absolute residual is less than 1e-7 times the mean absolute residual,
+    that is, if the fit is exact up to rounding for at least half of the
+    points.
+
+    .. versionchanged:: 0.16.0
+
+       The iterations stop early when the median absolute residual is
+       effectively zero. Before, all points with a residual larger than
+       rounding error got weight 0 then, and further iterations moved the
+       fit away from the data.
 
     `delta` can be used to save computations. For each `x_i`, regressions
     are skipped for points closer than `delta`. The next regression is
