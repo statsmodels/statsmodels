@@ -4311,6 +4311,62 @@ def test_mlogit_t_test():
     assert_allclose(wt.statistic, 5.68660562, rtol=1e-8)
 
 
+def _mnlogit_coercion_data(nobs=80, seed=3482):
+    rng = np.random.default_rng(seed)
+    exog = sm.add_constant(rng.standard_normal((nobs, 2)))
+    endog = rng.integers(0, 3, nobs)
+    return endog, exog
+
+
+def test_mnlogit_array_like_inputs():
+    from statsmodels.tools.numdiff import approx_fprime_cs
+
+    endog, exog = _mnlogit_coercion_data()
+    model = MNLogit(endog, exog)
+    params = np.array([0.2, -0.3, 0.5, 0.1, 0.4, -0.2])
+    params_2d = params.reshape(3, 2, order="F")
+    # lists, and the (K, J - 1) shape of the params of the results
+    for method in ["score", "score_obs", "hessian"]:
+        func = getattr(model, method)
+        expected = func(params)
+        assert_allclose(func(params.tolist()), expected, rtol=1e-12)
+        assert_allclose(func(params_2d), expected, rtol=1e-12)
+    # complex parameters keep their imaginary part
+    assert_allclose(
+        model.hessian(params), approx_fprime_cs(params, model.score), rtol=1e-8
+    )
+
+    pred = model.predict(params_2d, exog=exog[:4])
+    assert_allclose(
+        model.predict(params_2d.tolist(), exog=exog[:4].tolist()), pred, rtol=1e-12
+    )
+    assert_allclose(
+        model.predict(params_2d, exog=exog[1].tolist()), pred[[1]], rtol=1e-12
+    )
+    assert_allclose(
+        model.predict(params_2d, exog=pd.DataFrame(exog[:4])), pred, rtol=1e-12
+    )
+    # complex exog is used by the complex step derivatives
+    pred_cs = model.predict(params_2d, exog=exog[:4] + 1e-20j)
+    assert np.iscomplexobj(pred_cs)
+    assert_allclose(pred_cs.real, pred, rtol=1e-12)
+    assert np.all(pred_cs.imag != 0)
+
+
+def test_mnlogit_start_params_shape():
+    # the params of a results instance have the shape (K, J - 1) and the
+    # flattened params are in column major order
+    endog, exog = _mnlogit_coercion_data()
+    model = MNLogit(endog, exog)
+    res = model.fit(disp=0, tol=1e-12)
+    res_2d = model.fit(start_params=res.params, disp=0)
+    res_flat = model.fit(start_params=np.asarray(res.params).ravel(order="F"), disp=0)
+    assert_allclose(res_2d.params, res.params, rtol=1e-5)
+    assert_allclose(res_flat.params, res_2d.params, rtol=1e-10)
+    # started at the optimum
+    assert res_2d.mle_retvals["iterations"] <= 2
+
+
 def test_mnlogit_resid_response():
     # GH7096, resid_response raised ValueError because the base class
     # subtracted the nobs x J predicted probabilities from the 1-dim endog

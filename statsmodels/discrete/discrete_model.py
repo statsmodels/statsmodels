@@ -57,7 +57,7 @@ from statsmodels.tools.sm_exceptions import (
     PerfectSeparationWarning,
     SpecificationWarning,
 )
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 try:
     import cvxopt  # noqa:F401
@@ -883,6 +883,7 @@ class MultinomialModel(BinaryModel):
         """
         if exog is None:  # do here to accommodate user-given exog
             exog = self.exog
+        exog = array_like(exog, "exog", dtype=None, maxdim=2)
         if exog.ndim == 1:
             exog = exog[None]
 
@@ -905,7 +906,8 @@ class MultinomialModel(BinaryModel):
         if start_params is None:
             start_params = np.zeros(self.K * (self.J - 1))
         else:
-            start_params = np.asarray(start_params)
+            start_params = array_like(start_params, "start_params", maxdim=2)
+            start_params = start_params.reshape(-1, order="F")
 
         if callback is None:
             # placeholder until check_perfect_pred
@@ -3541,6 +3543,7 @@ class MNLogit(MultinomialModel):
         In the multinomial model the score matrix is K x J-1 but is returned
         as a flattened array to work with the solvers.
         """
+        params = array_like(params, "params", dtype=None, maxdim=2)
         params = params.reshape(self.K, -1, order="F")
         firstterm = self.wendog[:, 1:] - self.cdf(np.dot(self.exog, params))[:, 1:]
         # NOTE: might need to switch terms if params is reshaped
@@ -3585,6 +3588,7 @@ class MNLogit(MultinomialModel):
         as a flattened array. The Jacobian has the observations in rows and
         the flattened array of derivatives in columns.
         """
+        params = array_like(params, "params", dtype=None, maxdim=2)
         params = params.reshape(self.K, -1, order="F")
         firstterm = self.wendog[:, 1:] - self.cdf(np.dot(self.exog, params))[:, 1:]
         # NOTE: might need to switch terms if params is reshaped
@@ -3621,6 +3625,7 @@ class MNLogit(MultinomialModel):
         This implementation does not take advantage of the symmetry of
         the Hessian and could probably be refactored for speed.
         """
+        params = array_like(params, "params", dtype=None, maxdim=2)
         params = params.reshape(self.K, -1, order="F")
         X = self.exog
         pr = self.cdf(np.dot(X, params))
