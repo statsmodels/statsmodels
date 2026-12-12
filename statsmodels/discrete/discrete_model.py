@@ -1168,14 +1168,15 @@ class CountModel(DiscreteModel):
             equal to 1. If offset is not provided and exog
             is None, uses the model's offset if present.  If not, uses
             0 as the default value.
-        which : {'mean', 'linear', 'var', 'prob'}, optional
+        which : {'mean', 'linear'}, optional
             Statistic to predict. Default is 'mean'.
 
             - 'mean' returns the conditional expectation of endog E(y | x),
               i.e., exp of linear predictor.
             - 'linear' returns the linear predictor of the mean function.
-            - 'var' variance of endog implied by the likelihood model
-            - 'prob' predicted probabilities for counts.
+
+            The subclasses that have a distribution support 'var' and
+            'prob', any other value raises a ValueError.
 
         Notes
         -----
@@ -5956,12 +5957,11 @@ class PoissonResults(CountResults):
 
         Pearson residuals are defined to be
 
-        .. math:: r_j = \\frac{(y - M_jp_j)}{\\sqrt{M_jp_j(1-p_j)}}
+        .. math:: r_i = \\frac{y_i - \\mu_i}{\\sqrt{\\mu_i}}
 
-        where :math:`p_j=cdf(X\\beta)` and :math:`M_j` is the total number of
-        observations sharing the covariate pattern :math:`j`.
-
-        For now :math:`M_j` is always set to 1.
+        where :math:`\\mu_i = \\exp(x_i^\\prime \\beta)` is the fitted mean,
+        including the offset and exposure of the model, which is also the
+        variance of the Poisson distribution.
         """
         # Pearson residuals
         p = self.predict()  # fittedvalues is still linear
