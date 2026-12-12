@@ -33,8 +33,7 @@ def _combine_bins(edge_index, x):
          index for a bin. The largest index in a bin is the next
          ``edge_index - 1``.
     x : array_like
-        1-d or 2-d array for which columns are combined. If x is
-        1-dimensional, then it will be treated as a 2-d row vector.
+        2-d array for which columns are combined.
 
     Returns
     -------
@@ -45,8 +44,8 @@ def _combine_bins(edge_index, x):
 
     Examples
     --------
-    >>> dia._combine_bins([0,1,5], np.arange(4))
-    (array([0, 6]), array([1, 4]))
+    >>> dia._combine_bins([0,1,5], np.arange(4)[None, :])
+    (array([[0, 6]]), array([1, 4]))
 
     This aggregates to two bins with the sum of 1 and 4 elements.
     >>> np.arange(4)[0].sum()
@@ -57,15 +56,10 @@ def _combine_bins(edge_index, x):
     If the rightmost index is smaller than len(x)+1, then the remaining
     columns will not be included.
 
-    >>> dia._combine_bins([0,1,3], np.arange(4))
-    (array([0, 3]), array([1, 2]))
+    >>> dia._combine_bins([0,1,3], np.arange(4)[None, :])
+    (array([[0, 3]]), array([1, 2]))
     """
     x = np.asarray(x)
-    if x.ndim == 1:
-        is_1d = True
-        x = x[None, :]
-    else:
-        is_1d = False
     xli = []
     kli = []
     for bin_idx in range(len(edge_index) - 1):
@@ -74,8 +68,6 @@ def _combine_bins(edge_index, x):
         kli.append(j - i)
 
     x_new = np.column_stack(xli)
-    if is_1d:
-        x_new = x_new.squeeze()
     return x_new, np.asarray(kli)
 
 
