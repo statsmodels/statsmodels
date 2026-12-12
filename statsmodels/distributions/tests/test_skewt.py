@@ -114,6 +114,9 @@ def test_fit():
 def test_invalid_parameters(df, alpha):
     # df must be positive and alpha a number
     assert np.isnan(SKEWT.pdf(0.5, df, alpha))
+    assert np.isnan(SKEWT.support(df, alpha)).all()
+    with pytest.raises(ValueError, match="Domain error"):
+        SKEWT.rvs(df, alpha, random_state=np.random.default_rng(0))
 
 
 def test_instance():
@@ -239,6 +242,7 @@ def test_acskewt_frozen():
     assert frozen.dist.shapes == "df, alpha"
     # the frozen copy keeps the keywords of the instance
     assert ACSkewT_gen(name="acskewt")(df, alpha).dist.name == "acskewt"
+    assert ACSkewT_gen(xtol=1e-6)(df, alpha).dist.xtol == 1e-6
     # loc + scale * Z with Z skew t
     x = np.array([-1.0, 0.5, 2.0, 4.0])
     z = (x - loc) / scale
@@ -323,15 +327,21 @@ def test_acskewt_stats_symmetric(df):
     "df, finite",
     [
         (0.8, [False, False, False, False]),
+        (1.0, [False, False, False, False]),
         (1.5, [True, False, False, False]),
+        (2.0, [True, False, False, False]),
         (2.5, [True, True, False, False]),
+        (3.0, [True, True, False, False]),
         (3.5, [True, True, True, False]),
+        (4.0, [True, True, True, False]),
     ],
 )
 def test_acskewt_stats_heavy_tails(df, finite):
     # The moments of order k exist for df > k only: the mean is undefined for
     # df <= 1, the variance infinite for df <= 2, the skewness undefined for
     # df <= 3 and the kurtosis infinite for 2 < df <= 4
+    # numpy division, which gives inf at an integer df instead of raising
+    df = np.float64(df)
     alpha = 2.0
     delta = alpha / np.sqrt(1 + alpha**2)
     log_ratio = special.gammaln((df - 1) / 2) - special.gammaln(df / 2)
