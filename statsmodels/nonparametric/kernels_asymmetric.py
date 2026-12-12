@@ -540,56 +540,6 @@ kernel_cdf_gamma.__doc__ = f"""\
     """
 
 
-def _kernel_pdf_gamma(x, sample, bw):
-    """Gamma kernel for pdf, without boundary corrected part
-
-    drops `+ 1` in shape parameter
-
-    It should be possible to use this if probability in
-    neighborhood of zero boundary is small.
-
-    Parameters
-    ----------
-    x : float or array_like
-        Points for which density is evaluated. ``x`` can be scalar or 1-dim.
-    sample : array_like
-        1-d sample from which kernel estimate is computed.
-    bw : float
-        Bandwidth parameter, there is currently no default value for it.
-
-    Returns
-    -------
-    pdf : float or ndarray
-        Estimate of pdf at points x.
-    """
-    return stats.gamma.pdf(sample, x / bw, scale=bw)
-
-
-def _kernel_cdf_gamma(x, sample, bw):
-    """Gamma kernel for cdf, without boundary corrected part
-
-    drops `+ 1` in shape parameter
-
-    It should be possible to use this if probability in
-    neighborhood of zero boundary is small.
-
-    Parameters
-    ----------
-    x : float or array_like
-        Points for which density is evaluated. ``x`` can be scalar or 1-dim.
-    sample : array_like
-        1-d sample from which kernel estimate is computed.
-    bw : float
-        Bandwidth parameter, there is currently no default value for it.
-
-    Returns
-    -------
-    cdf : float or ndarray
-        Estimate of cdf at points x.
-    """
-    return stats.gamma.sf(sample, x / bw, scale=bw)
-
-
 def kernel_pdf_gamma2(x, sample, bw):
     # Gamma kernel for density, pdf, estimation with boundary correction
     if np.size(x) == 1:
