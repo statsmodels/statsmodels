@@ -3227,6 +3227,30 @@ def test_mnlogit_factor_categorical():
     assert_allclose(res.params, res_cat.params)
 
 
+@pytest.mark.parametrize("use_t", [False, True])
+def test_mnlogit_summary2_equations(use_t):
+    # The table of each equation was labeled with the position of the equation,
+    # y = 0 and y = 1, and not with its category. The first equation is that of
+    # the category after the reference category. The columns of the statistic
+    # and the p-value always were those of the t distribution.
+    rng = np.random.default_rng(5)
+    nobs = 90
+    exog = sm.add_constant(rng.standard_normal((nobs, 2)))
+    endog = np.array(["red", "green", "blue"])[rng.integers(0, 3, nobs)]
+    res = MNLogit(endog, exog).fit(disp=0, use_t=use_t)
+    # the categories are sorted, the reference category is blue
+    assert res.model.names == {0: "blue", 1: "green", 2: "red"}
+
+    tables = res.summary2().tables[1:]
+    assert len(tables) == 2
+    stat, pvalue = ("t", "P>|t|") if use_t else ("z", "P>|z|")
+    for i, (table, label) in enumerate(zip(tables, ["y=green", "y=red"], strict=True)):
+        assert list(table.columns[:5]) == [label, "Coef.", "Std.Err.", stat, pvalue]
+        assert_allclose(table["Coef."], np.asarray(res.params)[:, i], rtol=1e-12)
+        assert_allclose(table["Std.Err."], np.asarray(res.bse)[:, i], rtol=1e-12)
+        assert_allclose(table[pvalue], np.asarray(res.pvalues)[:, i], rtol=1e-12)
+
+
 def test_formula_missing_exposure():
     # see 2083
     rs = np.random.RandomState(473989724)
