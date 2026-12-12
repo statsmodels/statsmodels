@@ -318,10 +318,10 @@ class TestTotalRunsProb:
 
 
 def test_runsprob_pdf_matches_reference_values():
-    # reference values ported from this module's own inert (not run as a
-    # doctest) triple-quoted example block; loose tolerance since these
-    # are sums of many comb()-based terms and differ slightly at the 1e-6
-    # level from the scipy version originally used to compute them
+    # reference values from an example that was kept, unused, in the source
+    # of the module; loose tolerance since these are sums of many
+    # comb()-based terms and differ slightly at the 1e-6 level from the
+    # scipy version originally used to compute them
     vals = [
         np.sum([RunsProb().pdf(xi, k, 16, 10 / 16.0) for xi in range(16)])
         for k in range(3)
