@@ -425,6 +425,87 @@ def test_lasso_poisson():
     assert_allclose(result2.params, result3.params)
 
 
+def _refit_data(count):
+    """32 groups of 3 to 8 rows, the first covariate has an effect, the second not"""
+    rng = np.random.default_rng(2024)
+    sizes = np.tile([3, 4, 5, 8], 8)
+    groups = np.repeat(np.arange(len(sizes)), sizes)
+    exog = rng.normal(size=(len(groups), 2))
+    eta = 1.2 * exog[:, 0] + rng.normal(size=len(sizes))[groups]
+    if count:
+        endog = rng.poisson(np.exp(eta))
+    else:
+        endog = rng.binomial(1, 1 / (1 + np.exp(-eta)))
+    # every group has within-group variation, or a positive total
+    for first, size in zip(np.cumsum(sizes) - sizes, sizes, strict=True):
+        rows = slice(first, first + size)
+        if endog[rows].min() == endog[rows].max():
+            endog[first] = 1 + endog[first] if count else 1 - endog[first]
+    return endog, exog, groups
+
+
+@pytest.mark.parametrize("use_pandas", [False, True], ids=["numpy", "pandas"])
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_fit_regularized_refit(model_class, use_pandas):
+    # The refit is the unpenalized fit of the variables that were selected
+    endog, exog, groups = _refit_data(model_class is ConditionalPoisson)
+    reduced = model_class(endog, exog[:, :1], groups=groups).fit()
+    if use_pandas:
+        exog = pd.DataFrame(exog, columns=["x1", "x2"])
+    model = model_class(endog, exog, groups=groups)
+
+    result = model.fit_regularized(alpha=0.1, refit=True)
+
+    assert isinstance(result, type(reduced))
+    assert result.nobs == model.nobs
+    assert result.n_groups == 32
+    # the second coefficient was set to zero by the penalty
+    assert_allclose(result.params, [reduced.params[0], 0], rtol=1e-8)
+    assert_allclose(result.bse, [reduced.bse[0], 0], rtol=1e-8)
+    assert_allclose(result.cov_params(), np.diag([reduced.bse[0] ** 2, 0]), rtol=1e-8)
+    if use_pandas:
+        assert list(result.params.index) == ["x1", "x2"]
+    # the degrees of freedom of the model are restored
+    assert model.df_model == 2
+    assert model.df_resid == model.nobs - 2
+
+
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_fit_regularized_refit_all_selected(model_class):
+    # with a small penalty, the refit is the fit of the model
+    endog, exog, groups = _refit_data(model_class is ConditionalPoisson)
+    model = model_class(endog, exog, groups=groups)
+    expected = model.fit()
+
+    result = model.fit_regularized(alpha=1e-4, refit=True)
+
+    assert_allclose(result.params, expected.params, rtol=1e-8)
+    assert_allclose(result.bse, expected.bse, rtol=1e-8)
+    assert_allclose(result.llf, expected.llf, rtol=1e-10)
+    # the summary of the refit has the sizes of the groups
+    top = {row[2].strip(): row[3] for row in result.summary().tables[0].data}
+    assert top["Min group size:"] == "3"
+    assert top["Max group size:"] == "8"
+    assert top["Mean group size:"] == "5.0"
+    assert int(top["No. groups:"]) == 32
+
+
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_fit_regularized_refit_none_selected(model_class):
+    from statsmodels.tools.sm_exceptions import ConvergenceWarning
+
+    endog, exog, groups = _refit_data(model_class is ConditionalPoisson)
+    model = model_class(endog, exog, groups=groups)
+
+    # the refit of a model without variables does not iterate
+    with pytest.warns(ConvergenceWarning):
+        result = model.fit_regularized(alpha=10, refit=True)
+
+    assert_allclose(result.params, [0, 0])
+    assert_allclose(result.bse, [0, 0])
+    assert result.nobs == model.nobs
+
+
 def test_fit_regularized_invalid_method():
     rs = np.random.RandomState(3423948)
     n = 200

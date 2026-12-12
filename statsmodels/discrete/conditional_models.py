@@ -120,6 +120,10 @@ class _ConditionalModel(base.LikelihoodModel):
         # Number of groups
         self._n_groups = len(self._endog_grp)
 
+        # Used by the elastic net when it refits a model
+        self.df_model = self.k_params
+        self.df_resid = self.nobs - self.df_model
+
         # These are the sufficient statistics
         self._xy = []
         self._n1 = []
@@ -235,13 +239,6 @@ class _ConditionalModel(base.LikelihoodModel):
         crslt.mle_retvals = rslt.mle_retvals
         crslt.mle_settings = rslt.mle_settings
         crslt.method = method
-        crslt.nobs = self.nobs
-        crslt.n_groups = self._n_groups
-        crslt._group_stats = [
-            f"{min(self._groupsize):d}",
-            f"{max(self._groupsize):d}",
-            f"{np.mean(self._groupsize):.1f}",
-        ]
         rslt = ConditionalResultsWrapper(crslt)
         return rslt
 
@@ -600,6 +597,13 @@ class ConditionalResults(base.LikelihoodModelResults):
         super().__init__(
             model, params, normalized_cov_params=normalized_cov_params, scale=scale
         )
+        self.nobs = model.nobs
+        self.n_groups = model._n_groups
+        self._group_stats = [
+            f"{min(model._groupsize):d}",
+            f"{max(model._groupsize):d}",
+            f"{np.mean(model._groupsize):.1f}",
+        ]
 
     def summary(self, yname=None, xname=None, title=None, alpha=0.05):
         """
