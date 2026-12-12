@@ -448,6 +448,9 @@ class KernelReg(GenericKDE):
         solution.  For a singular design, it depends on the units of the
         variables.  After statsmodels 0.18 is released, it will be the solution
         of `_local_linear_ridge`, and a FutureWarning is issued if it differs.
+        If ``M`` is badly conditioned but the design is not singular, the
+        coefficients are ``D solve(D M D, D V)``, as the pseudo-inverse of
+        ``M`` discards the directions of its smallest singular values.
         """
         if M[0, 0] == 0:
             # the estimate is not defined, as the local constant 0 / 0
@@ -470,7 +473,7 @@ class KernelReg(GenericKDE):
                 scaled = M / (scale * scale.T)
                 singular_values = np.linalg.svd(scaled, compute_uv=False)
                 if singular_values[-1] > bound * singular_values[0]:
-                    return coef
+                    return np.linalg.solve(scaled, V / scale) / scale
         future = self._local_linear_ridge(M, V, nobs)
         if not np.allclose(future, coef, rtol=1e-8, atol=1e-8 * np.abs(coef).max()):
             # called by the estimators, which fit and cv_loo call
@@ -863,7 +866,10 @@ class KernelReg(GenericKDE):
 
            With ``reg_type="ll"``, the mean and the marginal effects at a
            point without an observation with a nonzero kernel weight are nan
-           instead of 0.
+           instead of 0.  The estimates at a point whose local design is badly
+           conditioned, for example because a variable is measured in units
+           of 1e-9, solve the rescaled equations.  The minimum norm least
+           squares solution discarded directions of the design.
 
         .. versionchanged:: 0.16.0
 

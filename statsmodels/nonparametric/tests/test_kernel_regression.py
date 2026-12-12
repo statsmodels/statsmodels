@@ -1834,6 +1834,24 @@ def test_kernelreg_local_linear_negative_weights():
     npt.assert_allclose(coef[:, 0], np.linalg.solve(M, V), rtol=1e-10)
 
 
+@pytest.mark.filterwarnings("error:The local linear estimate:FutureWarning")
+def test_kernelreg_ll_units_of_variable():
+    # x in units of 1e-9: the condition number of the local design is above
+    # 1e18, and its pseudo-inverse discarded the direction of the constant, so
+    # that the mean was 0.  The estimates do not depend on the units.
+    rng = np.random.default_rng(19)
+    x = rng.uniform(0, 1, (60, 1))
+    y = np.sin(3 * x[:, 0]) + 0.1 * rng.standard_normal(60)
+    points = np.array([[0.25], [0.5]])
+    model = KernelReg(y, 1e9 * x, "c", reg_type="ll", bw=[0.2e9], rng=0)
+    mean, mfx = model.fit(1e9 * points)
+    for i, point in enumerate(points):
+        weights = _product_weights(x, point, "c", [0.2])
+        expected_mean, expected_mfx = _local_linear(y, x, point, weights)
+        npt.assert_allclose(mean[i], expected_mean, rtol=1e-8)
+        npt.assert_allclose(1e9 * mfx[i], expected_mfx, rtol=1e-6)
+
+
 def _cluster_and_pair():
     # 60 observations in the unit square and two observations far from them,
     # whose local linear fits without the other one are not determined
