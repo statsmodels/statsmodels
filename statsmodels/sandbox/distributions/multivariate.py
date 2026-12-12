@@ -2,10 +2,12 @@
 
 Probability of a multivariate t distribution
 
-Now also mvstnormcdf has tests against R mvtnorm
+.. deprecated:: 0.16.0
 
-Still need non-central t, extra options, and convenience function for
-location, scale version.
+   Everything in this module is deprecated and will be removed after
+   statsmodels 0.18 is released. Use ``scipy.stats.multivariate_t`` for the
+   multivariate t distribution and ``scipy.stats.chi2`` and
+   ``scipy.stats.chi`` for the chi-square and chi distributions.
 
 Author: Josef Perktold
 License: BSD (3-clause)
@@ -17,6 +19,8 @@ Genz and Bretz for formula
 
 from statsmodels.compat.pandas import deprecate_kwarg
 
+import warnings
+
 import numpy as np
 from numpy import exp as np_exp, log as np_log
 from scipy import integrate, special
@@ -25,11 +29,37 @@ from scipy.stats import chi
 
 from statsmodels.tools.rng_qrng import check_random_state
 
-from .extras import mvstdnormcdf
+# mvstdnormcdf was importable from this module
+from .extras import _mvstdnormcdf, mvstdnormcdf  # noqa: F401
+
+
+def _deprecated(name, replacement=None, stacklevel=3):
+    # stacklevel 3: the caller of the deprecated function (4 when decorated)
+    if replacement is None:
+        msg = (
+            f"statsmodels.sandbox.distributions.multivariate.{name} is not used "
+            "by statsmodels and is deprecated. It will be removed after "
+            "statsmodels 0.18 is released."
+        )
+    else:
+        msg = (
+            f"statsmodels.sandbox.distributions.multivariate.{name} is "
+            "deprecated and will be removed after statsmodels 0.18 is "
+            f"released. Use {replacement} instead."
+        )
+    warnings.warn(msg, FutureWarning, stacklevel=stacklevel)
 
 
 def chi2_pdf(x, df):
-    """pdf of chi-square distribution"""
+    """pdf of chi-square distribution
+
+    .. deprecated:: 0.16.0
+
+       ``chi2_pdf`` is deprecated and will be removed after statsmodels 0.18
+       is released. Use ``scipy.stats.chi2.pdf`` instead. It is known to
+       return a complex number or nan instead of 0 for negative x.
+    """
+    _deprecated("chi2_pdf", "scipy.stats.chi2.pdf")
     # from scipy.stats.distributions
     Px = x ** (df / 2.0 - 1) * np.exp(-x / 2.0)
     Px /= special.gamma(df / 2.0) * 2 ** (df / 2.0)
@@ -37,6 +67,15 @@ def chi2_pdf(x, df):
 
 
 def chi_pdf(x, df):
+    """pdf of chi distribution
+
+    .. deprecated:: 0.16.0
+
+       ``chi_pdf`` is deprecated and will be removed after statsmodels 0.18
+       is released. Use ``scipy.stats.chi.pdf`` instead. It is known to
+       return nan instead of the density for x <= 0.
+    """
+    _deprecated("chi_pdf", "scipy.stats.chi.pdf")
     tmp = (
         (df - 1.0) * np_log(x)
         + (-x * x * 0.5)
@@ -44,10 +83,22 @@ def chi_pdf(x, df):
         - sps_gammaln(df * 0.5)
     )
     return np_exp(tmp)
-    # return x**(df-1.)*np_exp(-x*x*0.5)/(2.0)**(df*0.5-1)/sps_gamma(df*0.5)
 
 
 def chi_logpdf(x, df):
+    """logpdf of chi distribution
+
+    .. deprecated:: 0.16.0
+
+       ``chi_logpdf`` is deprecated and will be removed after statsmodels
+       0.18 is released. Use ``scipy.stats.chi.logpdf`` instead. It is known
+       to return nan instead of the log density for x <= 0.
+    """
+    _deprecated("chi_logpdf", "scipy.stats.chi.logpdf")
+    return _chi_logpdf(x, df)
+
+
+def _chi_logpdf(x, df):
     tmp = (
         (df - 1.0) * np_log(x)
         + (-x * x * 0.5)
@@ -58,20 +109,44 @@ def chi_logpdf(x, df):
 
 
 def funbgh(s, a, b, R, df):
+    """integrand of the chi mixture for the multivariate t probability
+
+    .. deprecated:: 0.16.0
+
+       ``funbgh`` is not used by statsmodels and is deprecated. It will be
+       removed after statsmodels 0.18 is released. It is known to scale the
+       limits by ``sqrt(df + 0.5)`` instead of ``sqrt(df)`` and to raise
+       ImportError with SciPy >= 1.16.
+    """
+    _deprecated("funbgh")
     sqrt_df = np.sqrt(df + 0.5)
-    ret = chi_logpdf(s, df)
+    ret = _chi_logpdf(s, df)
     ret += np_log(
-        mvstdnormcdf(s * a / sqrt_df, s * b / sqrt_df, R, maxpts=1000000, abseps=1e-6)
+        _mvstdnormcdf(
+            s * a / sqrt_df, s * b / sqrt_df, R, maxpts=1000000, abseps=1e-6
+        )
     )
     ret = np_exp(ret)
     return ret
 
 
 def funbgh2(s, a, b, R, df):
+    """integrand of the chi mixture for the multivariate t probability
+
+    .. deprecated:: 0.16.0
+
+       ``funbgh2`` is not used by statsmodels and is deprecated. It will be
+       removed after statsmodels 0.18 is released. It is known to raise
+       ImportError with SciPy >= 1.16.
+    """
+    _deprecated("funbgh2")
+    return _funbgh2(s, a, b, R, df)
+
+
+def _funbgh2(s, a, b, R, df):
     n = len(a)
     sqrt_df = np.sqrt(df)
-    # np.power(s, df-1) * np_exp(-s*s*0.5)
-    return np_exp((df - 1) * np_log(s) - s * s * 0.5) * mvstdnormcdf(
+    return np_exp((df - 1) * np_log(s) - s * s * 0.5) * _mvstdnormcdf(
         s * a / sqrt_df,
         s * b / sqrt_df,
         R[np.tril_indices(n, -1)],
@@ -81,6 +156,18 @@ def funbgh2(s, a, b, R, df):
 
 
 def bghfactor(df):
+    """normalizing constant of the chi density
+
+    .. deprecated:: 0.16.0
+
+       ``bghfactor`` is not used by statsmodels and is deprecated. It will be
+       removed after statsmodels 0.18 is released.
+    """
+    _deprecated("bghfactor")
+    return _bghfactor(df)
+
+
+def _bghfactor(df):
     return np.power(2.0, 1 - df * 0.5) / sps_gamma(df * 0.5)
 
 
@@ -89,6 +176,13 @@ def mvstdtprob(a, b, R, df, ieps=1e-5, quadkwds=None):
     Probability of rectangular area of standard t distribution
 
     assumes mean is zero and R is correlation matrix
+
+    .. deprecated:: 0.16.0
+
+       ``mvstdtprob`` is deprecated and will be removed after statsmodels
+       0.18 is released. Use ``scipy.stats.multivariate_t.cdf`` with
+       ``lower_limit`` and a positive definite shape matrix instead. It is
+       known to raise ImportError with SciPy >= 1.16.
 
     Parameters
     ----------
@@ -112,12 +206,20 @@ def mvstdtprob(a, b, R, df, ieps=1e-5, quadkwds=None):
     between the underlying multivariate normal probability calculations
     and the integration.
     """
+    _deprecated(
+        "mvstdtprob",
+        "scipy.stats.multivariate_t.cdf with a positive definite shape matrix",
+    )
+    return _mvstdtprob(a, b, R, df, ieps=ieps, quadkwds=quadkwds)
+
+
+def _mvstdtprob(a, b, R, df, ieps=1e-5, quadkwds=None):
     kwds = dict(args=(a, b, R, df), epsabs=1e-4, epsrel=1e-2, limit=150)
     if quadkwds is not None:
         kwds.update(quadkwds)
     lower, upper = chi.ppf([ieps, 1 - ieps], df)
-    res, err = integrate.quad(funbgh2, lower, upper, **kwds)
-    prob = res * bghfactor(df)
+    res, err = integrate.quad(_funbgh2, lower, upper, **kwds)
+    prob = res * _bghfactor(df)
     return prob
 
 
@@ -126,6 +228,12 @@ def mvstdtprob(a, b, R, df, ieps=1e-5, quadkwds=None):
 @deprecate_kwarg("random_state", "rng")
 def multivariate_t_rvs(m, S, df=np.inf, n=1, rng=None):
     """generate random variables of multivariate t distribution
+
+    .. deprecated:: 0.16.0
+
+       ``multivariate_t_rvs`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Use ``scipy.stats.multivariate_t.rvs``
+       instead.
 
     Parameters
     ----------
@@ -157,6 +265,11 @@ def multivariate_t_rvs(m, S, df=np.inf, n=1, rng=None):
 
 
     """
+    _deprecated("multivariate_t_rvs", "scipy.stats.multivariate_t.rvs", stacklevel=4)
+    return _multivariate_t_rvs(m, S, df=df, n=n, rng=rng)
+
+
+def _multivariate_t_rvs(m, S, df=np.inf, n=1, rng=None):
     rng = check_random_state(rng)
     m = np.asarray(m)
     d = len(m)
