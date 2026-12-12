@@ -7,6 +7,7 @@ License: BSD-3
 """
 
 from io import StringIO
+import re
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -343,6 +344,39 @@ class TestPoissonConstrained2c(CheckPoissonConstrainedMixin):
         cls.res1m = mod.fit_constrained(
             constr, method="bfgs", disp=0, start_params=cls.res1[0]
         )
+
+
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0", "cluster"])
+def test_poisson_fit_constrained_cov_type_attributes(cov_type):
+    # The results of fit_constrained have the cov_type of the fit, the
+    # summary and cov_kwds were those of a nonrobust covariance
+    rng = np.random.default_rng(20261212)
+    nobs = 100
+    x = rng.normal(size=(nobs, 2))
+    exog = add_constant(x)
+    endog = rng.poisson(np.exp(0.2 + 0.3 * x[:, 0] + 0.3 * x[:, 1]))
+    groups = np.repeat(np.arange(20), 5)
+    kwds = {}
+    if cov_type == "cluster":
+        kwds["cov_kwds"] = {"groups": groups}
+
+    mod = Poisson(endog, exog)
+    res = mod.fit_constrained("x1 = x2", cov_type=cov_type, disp=0, **kwds)
+    res_r = res.results_constrained
+    assert res.cov_type == cov_type
+    assert res.cov_kwds["description"] == res_r.cov_kwds["description"]
+    assert re.search(rf"Covariance Type:\s+{cov_type}\b", str(res.summary()))
+    if cov_type == "cluster":
+        assert_equal(res.cov_kwds["groups"], groups)
+    else:
+        assert "groups" not in res.cov_kwds
+    # the constrained parameters have the same standard error
+    assert_allclose(res.bse[1], res.bse[2], rtol=1e-12)
+    # the reported covariance is the one of the cov_type
+    res_nr = mod.fit_constrained("x1 = x2", disp=0)
+    assert_allclose(res.params, res_nr.params, rtol=1e-8)
+    if cov_type != "nonrobust":
+        assert np.abs(res.bse / res_nr.bse - 1).max() > 0.01
 
 
 class TestGLMPoissonConstrained1a(CheckPoissonConstrainedMixin):

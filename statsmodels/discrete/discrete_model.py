@@ -1635,6 +1635,8 @@ class Poisson(CountModel):
         res.mle_retvals["converged"] = res_constr.mle_retvals["converged"]
         res._results.params = params
         res._results.cov_params_default = cov
+        res._results.cov_type = res_constr.cov_type
+        res._results.cov_kwds = res_constr.cov_kwds
         cov_type = fit_kwds.get("cov_type", "nonrobust")
         if cov_type != "nonrobust":
             res._results.normalized_cov_params = cov  # assume scale=1
