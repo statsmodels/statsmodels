@@ -4999,6 +4999,14 @@ def test_summary_yname_list_mnlogit():
     assert headers == [f"resp={i}" for i in range(1, 7)]
 
 
+def test_summary_yname_list_ignored_single_equation():
+    # yname_list is only used by the equations of MNLogit
+    res = _fit_simulated("logit")
+    text = str(res.summary(yname="resp", yname_list=["a", "b"]))
+    assert text == str(res.summary(yname="resp"))
+    assert "resp" in text
+
+
 @pytest.mark.parametrize("kind", ["logit", "poisson"])
 def test_get_influence(kind):
     # the leverage of a canonical link GLM is w_i x_i' (X' W X)^{-1} x_i with
