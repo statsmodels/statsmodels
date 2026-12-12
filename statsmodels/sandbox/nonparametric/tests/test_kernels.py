@@ -15,12 +15,15 @@ import scipy.integrate
 
 from statsmodels.sandbox.nonparametric.kernels import (
     Biweight,
+    Cosine,
     Cosine2,
     CustomKernel,
     Epanechnikov,
     Gaussian,
     NdKernel,
     Triangular,
+    Tricube,
+    Triweight,
     Uniform,
 )
 
@@ -55,7 +58,16 @@ def test_weight_is_normconst_times_shape():
 # _kernel_var, and norm=1.0 rather than relying on the lazy properties.
 # It's excluded from the numerical cross-check below and given its own
 # closed-form check instead.
-_QUAD_COMPATIBLE_KERNELS = [Gaussian, Epanechnikov, Triangular, Biweight]
+_QUAD_COMPATIBLE_KERNELS = [
+    Gaussian,
+    Epanechnikov,
+    Triangular,
+    Biweight,
+    Triweight,
+    Cosine,
+    Cosine2,
+    Tricube,
+]
 
 
 @pytest.mark.parametrize("Kernel", _QUAD_COMPATIBLE_KERNELS)
@@ -91,6 +103,16 @@ def test_uniform_hardcoded_constants_match_closed_form():
     k = Uniform()
     assert_allclose(k.L2Norm, 0.5)
     assert_allclose(k.kernel_var, 1.0 / 3)
+
+
+def test_norm_const_finite_domain():
+    # the shape 1 - x**2 on [-1, 1] integrates to 4 / 3; normalized it is the
+    # Epanechnikov kernel, with roughness 3 / 5 and variance 1 / 5
+    k = CustomKernel(lambda x: 1 - x * x, domain=[-1.0, 1.0])
+    assert_allclose(k.norm_const, 0.75, rtol=1e-12)
+    assert_allclose(k.weight(0.5), 0.75 * 0.75, rtol=1e-12)
+    assert_allclose(k.L2Norm, 0.6, rtol=1e-12)
+    assert_allclose(k.kernel_var, 0.2, rtol=1e-12)
 
 
 @pytest.mark.xfail(
@@ -231,6 +253,70 @@ class TestSmoothPlainFloatVsNumpyScalar:
         k.smooth(self.xs, self.ys, 0.0)  # plain Python float
 
 
+class TestSmoothVar:
+    @classmethod
+    def setup_class(cls):
+        rng = np.random.default_rng(305)
+        cls.xs = np.linspace(-1, 1, 25)
+        cls.ys = cls.xs**2 + rng.normal(scale=0.1, size=25)
+        # numpy scalars, see TestSmoothPlainFloatVsNumpyScalar
+        cls.xg = np.linspace(-0.8, 0.8, 5)
+
+    def test_gaussian_closed_form(self):
+        # kernel weighted mean of the squared residuals of the kernel
+        # regression at the observations
+        k = Gaussian(h=0.3)
+
+        def kern(x):
+            return np.exp(-0.5 * ((self.xs - x) / 0.3) ** 2)
+
+        fitted = np.array([kern(xi) @ self.ys / kern(xi).sum() for xi in self.xs])
+        resid2 = (self.ys - fitted) ** 2
+        for x in self.xg:
+            expected = kern(x) @ resid2 / kern(x).sum()
+            assert_allclose(k.smoothvar(self.xs, self.ys, x), expected, rtol=1e-12)
+            assert_allclose(
+                k.smooth(self.xs, self.ys, x),
+                kern(x) @ self.ys / kern(x).sum(),
+                rtol=1e-12,
+            )
+
+    def test_biweight_generic(self):
+        # the Biweight methods agree with the generic ones of CustomKernel
+        k = Biweight(h=0.4)
+        for x in self.xg:
+            assert_allclose(
+                k.smooth(self.xs, self.ys, x),
+                CustomKernel.smooth(k, self.xs, self.ys, x),
+                rtol=1e-12,
+            )
+            assert_allclose(
+                k.smoothvar(self.xs, self.ys, x),
+                CustomKernel.smoothvar(k, self.xs, self.ys, x),
+                rtol=1e-12,
+            )
+
+    def test_biweight_smoothconf_(self):
+        k = Biweight(h=0.4)
+        for x in self.xg:
+            lower, yhat, upper = k.smoothconf_(self.xs, self.ys, x)
+            assert_allclose(yhat, k.smooth(self.xs, self.ys, x), rtol=1e-12)
+            u = (self.xs - x) / 0.4
+            w = np.sum(np.where(np.abs(u) <= 1, (1 - u**2) ** 2, 0))
+            sd = np.sqrt(k.smoothvar(self.xs, self.ys, x))
+            err = sd * k.L2Norm / np.sqrt(0.9375 * w * 0.4)
+            assert_allclose([lower, upper], [yhat - err, yhat + err], rtol=1e-12)
+
+    @pytest.mark.parametrize("kernel", [Epanechnikov, Biweight])
+    def test_no_observation_in_domain(self, kernel):
+        # nan if no observation is within one bandwidth of the point
+        k = kernel(h=0.2)
+        assert np.isnan(k.smooth(self.xs, self.ys, 5.0))
+        assert np.isnan(k.smoothvar(self.xs, self.ys, 5.0))
+        conf = k.smoothconf_ if kernel is Biweight else k.smoothconf
+        assert np.all(np.isnan(conf(self.xs, self.ys, 5.0)))
+
+
 @pytest.mark.filterwarnings(
     "ignore:the matrix subclass:PendingDeprecationWarning"
 )
@@ -244,6 +330,18 @@ class TestNdKernel:
         ndk = NdKernel(2)
         assert isinstance(ndk._kernels, Gaussian)
         assert_allclose(np.asarray(ndk.H), np.eye(2))
+
+    def test_bandwidth_matrix(self):
+        # with H = c**2 * I the kernel is evaluated at the distances divided
+        # by c
+        rng = np.random.default_rng(57)
+        xs = rng.normal(size=(30, 2))
+        x = np.array([0.3, -0.2])
+        h = np.matrix(np.eye(2) * 4.0)
+        ndk = NdKernel(2, kernels=Gaussian(), H=h)
+        assert ndk.H is h
+        expected = NdKernel(2).density(xs / 2, x / 2)
+        assert_allclose(ndk.density(xs, x), expected, rtol=1e-13)
 
     def test_h_property_getter_setter(self):
         ndk = NdKernel(2)

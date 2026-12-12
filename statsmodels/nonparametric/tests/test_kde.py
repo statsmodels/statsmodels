@@ -85,6 +85,11 @@ class TestKDEExceptions:
         with pytest.raises(NotImplementedError):
             self.kde.fit(kernel="epa", gridsize=50, fft=True, bw="silverman")
 
+    @pytest.mark.parametrize("fft", [True, False])
+    def test_unknown_bandwidth_exception(self, fft):
+        with pytest.raises(ValueError, match="Bandwidth bogus not understood"):
+            self.kde.fit(bw="bogus", fft=fft)
+
 
 class CheckKDE:
     decimal_density = 7
@@ -194,6 +199,76 @@ class TestKDEBiweight(CheckKDE):
         return KDE(Xi).fit(kernel="biw", fft=False, bw="silverman")
 
 
+# Kernel density estimates at the grid points of
+# KDE(KEDD_X).fit(kernel=..., bw=0.6, fft=False, gridsize=9), from kedd 2.0.1
+# in R 4.6.2:
+#   library(kedd)
+#   h <- 0.6
+#   grid <- seq(min(x) - 3 * h, max(x) + 3 * h, length.out = 9)
+#   dkde(x = grid, data = x, h = h, kernel = kernel)@y
+# for kernel = "gaussian", "epanechnikov", "uniform", "triangular", "biweight",
+# "triweight", "cosine" and "tricube". kedd scales its kernels as here: the
+# bandwidth is the standard deviation of the gaussian kernel and the
+# half-width of the support of the others. kedd has no Cosine2 kernel.
+KEDD_X = np.array(
+    [-2.31, -1.87, -1.62, -1.45, -1.12, -0.98, 0.41, 0.77, 0.93, 1.08, 1.26]
+    + [1.44, 1.71, 1.95, 2.38]
+)
+KEDD_DENSITY = {
+    "gau": [
+        0.000544821499258477,
+        0.0294548850995535,
+        0.168016654464896,
+        0.170733485125641,
+        0.112175229971864,
+        0.274169443860458,
+        0.179817836585924,
+        0.0296872755038832,
+        0.000547783948635208,
+    ],
+    "epa": [0, 0, 0.189403935185185, 0.200016276041667, 0.05078125]
+    + [0.351300274884259, 0.190493344907407, 0, 0],
+    "uni": [0, 0, 0.222222222222222, 0.166666666666667, 0.0555555555555556]
+    + [0.277777777777778, 0.166666666666667, 0, 0],
+    "tri": [0, 0, 0.176851851851852, 0.224305555555555, 0.0416666666666667]
+    + [0.36875, 0.180092592592593, 0, 0],
+    "biw": [0, 0, 0.182081604883014, 0.220294980467102, 0.0386810302734375]
+    + [0.380238208356708, 0.18872638225163, 0, 0],
+    "triw": [0, 0, 0.172729575722467, 0.239265914147667, 0.027499794960022]
+    + [0.392899825538293, 0.180335798027363, 0, 0],
+    "cos": [0, 0, 0.187976685390595, 0.20387368693686, 0.0484826489613209]
+    + [0.356605965558538, 0.1900649952566, 0, 0],
+    "tric": [0, 0, 0.189392413504402, 0.208708629035425, 0.0414661318063736]
+    + [0.383118770937979, 0.196645063086546, 0, 0],
+}
+
+
+@pytest.mark.parametrize("kernel", list(KEDD_DENSITY))
+def test_density_kedd(kernel):
+    expected = KEDD_DENSITY[kernel]
+    kde = KDE(KEDD_X).fit(kernel=kernel, bw=0.6, fft=False, gridsize=9)
+    grid = np.linspace(KEDD_X.min() - 1.8, KEDD_X.max() + 1.8, 9)
+    npt.assert_allclose(kde.support, grid, rtol=1e-13)
+    # the bounded kernels are exactly zero at the ends of the grid
+    npt.assert_allclose(kde.density, expected, rtol=1e-10)
+    npt.assert_allclose(kde.evaluate(grid), expected, rtol=1e-10)
+    # kdensity takes a column as well
+    res = kdensity(KEDD_X[:, None], kernel=kernel, bw=0.6, gridsize=9)
+    npt.assert_allclose(res.grid, grid, rtol=1e-13)
+    npt.assert_allclose(res.density, expected, rtol=1e-10)
+
+
+def test_density_cos2_closed_form():
+    # Cosine2 is the kernel 1 + cos(2 * pi * u) on [-1/2, 1/2]
+    kde = KDE(KEDD_X).fit(kernel="cos2", bw=0.6, fft=False, gridsize=9)
+    u = (kde.support[:, None] - KEDD_X[None, :]) / 0.6
+    kern = np.where(np.abs(u) <= 0.5, 1 + np.cos(2 * np.pi * u), 0.0)
+    expected = kern.sum(1) / (len(KEDD_X) * 0.6)
+    # the density at the two ends of the grid is zero
+    npt.assert_allclose(kde.density, expected, rtol=1e-12)
+    npt.assert_allclose(kde.evaluate(kde.support), expected, rtol=1e-12)
+
+
 # FIXME: enable/xfail/skip or delete
 # NOTE: This is a knownfailure due to a definitional difference of Cosine kernel
 # class TestKDECosine(CheckKDE):
@@ -213,7 +288,7 @@ class TestKdeWeights(CheckKDE):
         cls.res1 = cls.result_factory()
         fname = Path(curdir).joinpath("results", "results_kde_weights.csv")
         cls.res_density = pd.read_csv(fname, skiprows=1, header=None).values.squeeze()
-        cls.res_density2 = np.genfromtxt(Path(fname).open("rb"), skip_header=1)
+        cls.res_density2 = np.genfromtxt(fname, skip_header=1)
 
     @classmethod
     def result_factory(cls):
@@ -367,6 +442,53 @@ class _TestKDEWPar(CheckKDEWeights):
     res_kernel_name = "x_par_wd"
 
 
+ALL_KERNELS = ["gau", "epa", "uni", "tri", "biw", "triw", "cos", "cos2", "tric"]
+
+
+@pytest.mark.parametrize("kernel", ALL_KERNELS)
+def test_weights_expanded_sample(kernel):
+    # integer weights give the estimate of the sample that repeats each
+    # observation as often as its weight
+    weights = np.array([1, 3, 2, 1, 4, 1, 2, 2, 1, 3, 1, 1, 2, 5, 1])
+    expanded = np.repeat(KEDD_X, weights.astype(np.intp))
+    pts = np.linspace(-3.0, 3.0, 13)
+    for weights_type in (list, pd.Series):
+        kde = KDE(KEDD_X).fit(
+            kernel=kernel,
+            bw=0.6,
+            fft=False,
+            gridsize=40,
+            weights=weights_type(weights),
+        )
+        res = KDE(expanded).fit(kernel=kernel, bw=0.6, fft=False, gridsize=40)
+        npt.assert_allclose(kde.support, res.support, rtol=1e-13)
+        npt.assert_allclose(kde.density, res.density, rtol=1e-12)
+        npt.assert_allclose(kde.evaluate(pts), res.evaluate(pts), rtol=1e-12)
+        npt.assert_allclose(kde.kernel.weights, weights / weights.sum(), rtol=1e-13)
+
+
+@pytest.mark.parametrize("kernel", ["gau", "epa"])
+def test_kdensity_clip_weights(kernel):
+    # clip drops the observations outside the open interval, also those at
+    # its bounds, and their weights
+    weights = np.linspace(1.0, 3.0, 15)
+    clip = (-1.12, 1.95)
+    keep = (KEDD_X > clip[0]) & (KEDD_X < clip[1])
+    assert keep.sum() == 8
+    res = kdensity(
+        KEDD_X, kernel=kernel, bw=0.6, weights=weights, clip=clip, gridsize=9
+    )
+    x, w = KEDD_X[keep], weights[keep] / weights[keep].sum()
+    grid = np.linspace(x.min() - 1.8, x.max() + 1.8, 9)
+    npt.assert_allclose(res.grid, grid, rtol=1e-13)
+    u = (grid[:, None] - x[None, :]) / 0.6
+    if kernel == "gau":
+        kern = stats.norm.pdf(u)
+    else:
+        kern = np.where(np.abs(u) <= 1, 0.75 * (1 - u**2), 0.0)
+    npt.assert_allclose(res.density, kern @ w / 0.6, rtol=1e-12)
+
+
 class TestKdeRefit:
     rs = np.random.RandomState(12345)
     data1 = rs.randn(100) * 100
@@ -457,6 +579,36 @@ def test_fit_self():
     assert isinstance(kde.fit(), KDE)
 
 
+@pytest.mark.parametrize(
+    "endog",
+    [
+        list(KEDD_X),
+        tuple(KEDD_X),
+        KEDD_X[:, None],
+        pd.Series(KEDD_X, index=pd.date_range("2000-01-01", periods=15)),
+        pd.DataFrame({"x": KEDD_X}),
+    ],
+    ids=["list", "tuple", "column", "series", "dataframe"],
+)
+@pytest.mark.parametrize("fft", [True, False])
+def test_endog_types(endog, fft):
+    expected = KDE(KEDD_X).fit(bw=0.6, fft=fft)
+    kde = KDE(endog).fit(bw=0.6, fft=fft)
+    assert isinstance(kde.endog, np.ndarray)
+    assert kde.endog.shape == (15,)
+    npt.assert_allclose(kde.support, expected.support, rtol=1e-13)
+    npt.assert_allclose(kde.density, expected.density, rtol=1e-13)
+
+
+def test_endog_integer():
+    # integer data are converted to float
+    x = np.array([3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5])
+    kde = KDE(x).fit(bw=1.5, fft=False, gridsize=7)
+    assert kde.endog.dtype == np.float64
+    expected = stats.norm.pdf((kde.support[:, None] - x) / 1.5).mean(1) / 1.5
+    npt.assert_allclose(kde.density, expected, rtol=1e-13)
+
+
 class TestKDECustomBandwidth:
     decimal_density = 7
 
@@ -495,6 +647,66 @@ class TestKDECustomBandwidth:
 
         npt.assert_almost_equal(s1, kde.support, self.decimal_density)
         npt.assert_almost_equal(d1, kde.density, self.decimal_density)
+
+
+# bw.nrd0(KEDD_X) in R 4.6.2. It is Silverman's rule here, because the
+# standard deviation of KEDD_X is smaller than both IQR / 1.34 (R) and
+# IQR / 1.349 (statsmodels).
+KEDD_BW_NRD0 = 0.81812054151717739
+
+
+@pytest.mark.parametrize("fft", [True, False])
+def test_bw_adjust_cut_gridsize(fft):
+    kde = KDE(KEDD_X).fit(bw="Silverman", adjust=2, cut=1.5, fft=fft)
+    assert kde.bw_method == "Silverman"
+    bw = 2 * KEDD_BW_NRD0
+    npt.assert_allclose(kde.bw, bw, rtol=1e-13)
+    npt.assert_allclose(kde.kernel.h, kde.bw, rtol=1e-15)
+    ends = [KEDD_X.min() - 1.5 * bw, KEDD_X.max() + 1.5 * bw]
+    npt.assert_allclose(kde.support[[0, -1]], ends, rtol=1e-13)
+    # default gridsize: max(nobs, 512) rounded up to a power of 2 with FFT,
+    # max(nobs, 50) without
+    assert len(kde.support) == (512 if fft else 50)
+    delta = (ends[1] - ends[0]) / (len(kde.support) - 1)
+    npt.assert_allclose(np.diff(kde.support), delta, rtol=1e-10)
+    kde = KDE(Xi).fit(bw=0.3, fft=fft, gridsize=100)
+    assert len(kde.support) == (128 if fft else 100)
+    kde = KDE(np.r_[Xi, Xi, Xi]).fit(bw=0.3, fft=fft)
+    assert len(kde.support) == (1024 if fft else 600)
+
+
+@pytest.mark.parametrize("kernel", ["gau", "epa"])
+def test_bw_callable(kernel):
+    # the callable is given the data without the clipped observations and
+    # the kernel instance
+    seen = []
+
+    def bw_func(x, kern):
+        seen.append((x, kern))
+        return 0.6
+
+    clip = (-2.0, 2.0)
+    kde = KDE(KEDD_X).fit(kernel=kernel, bw=bw_func, clip=clip, fft=kernel == "gau")
+    keep = (KEDD_X > clip[0]) & (KEDD_X < clip[1])
+    ((x, kern),) = seen
+    npt.assert_allclose(np.sort(np.ravel(x)), KEDD_X[keep], rtol=1e-13)
+    assert isinstance(kern, type(kde.kernel))
+    assert kde.bw_method == "user-given"
+    npt.assert_allclose(kde.bw, 0.6, rtol=1e-15)
+    # the estimate is that of the kept observations
+    expected = KDE(KEDD_X[keep]).fit(kernel=kernel, bw=0.6, fft=kernel == "gau")
+    npt.assert_allclose(kde.support, expected.support, rtol=1e-13)
+    npt.assert_allclose(kde.density, expected.density, rtol=1e-13)
+
+
+@pytest.mark.parametrize("kernel", ALL_KERNELS)
+def test_bw_normal_reference_kernel(kernel):
+    # the normal reference bandwidth uses the constant of the kernel
+    kde = KDE(KEDD_X).fit(kernel=kernel, fft=False)
+    kern = kde.kernel
+    const = 2 * (np.sqrt(np.pi) * kern.L2Norm / (12 * kern.kernel_var**2)) ** 0.2
+    npt.assert_allclose(kde.bw, const * KEDD_BW_NRD0 / 0.9, rtol=1e-13)
+    assert kde.bw_method == "normal_reference"
 
 
 @pytest.mark.parametrize("kernel", ["epa", "tri", "uni", "cos", "biw", "triw"])
@@ -656,6 +868,29 @@ def test_cdf_entropy_bounded_kernels(kernel, location, weighted):
     npt.assert_allclose(entropy, expected, rtol=1e-3)
 
 
+@pytest.mark.parametrize(
+    "fft, weighted", [(True, False), (False, False), (False, True)]
+)
+def test_cdf_sf_cumhazard_gaussian(fft, weighted):
+    # closed form: the cdf of the gaussian kernel estimate is the (weighted)
+    # mean of the normal cdfs centred at the observations, also with fft
+    rng = np.random.default_rng(3400)
+    weights = rng.uniform(0.5, 2.0, size=15) if weighted else None
+    kde = KDE(KEDD_X).fit(bw=0.6, fft=fft, weights=weights, gridsize=64)
+    w = np.full(15, 1 / 15) if weights is None else weights / weights.sum()
+    z = (kde.support[:, None] - KEDD_X[None, :]) / 0.6
+    cdf = stats.norm.cdf(z) @ w
+    sf = stats.norm.sf(z) @ w
+    # quad integrates the density between grid points to an absolute error
+    # below 1.5e-8 (its default epsabs); the cdf is a cumulative sum of them
+    npt.assert_allclose(kde.cdf, cdf, rtol=1e-7, atol=1e-8)
+    npt.assert_allclose(kde.sf, sf, rtol=1e-7, atol=1e-8)
+    # the cumulative hazard is -log(sf), so the absolute error of sf, divided
+    # by sf, is the absolute error of the cumulative hazard
+    npt.assert_allclose(kde.cumhazard, -np.log(sf), rtol=1e-7, atol=1e-8 / sf.min())
+    npt.assert_allclose(kde.cumhazard, -np.log(kde.sf), rtol=1e-13)
+
+
 def test_kdensityfft_big_endian_input():
     # https://github.com/statsmodels/statsmodels/issues/10770
     x = np.array([-1.5, -0.5, 0.0, 0.5, 1.5], dtype=">f8")
@@ -725,6 +960,19 @@ def test_kdensityfft_dtype(dtype):
     npt.assert_allclose(density, expected[0], rtol=1e-12)
     npt.assert_allclose(grid, expected[1], rtol=1e-12)
     assert bw == expected[2]
+
+
+@pytest.mark.parametrize("gridsize", [20, 32, 33, 100.0])
+def test_kdensityfft_gridsize(gridsize):
+    # the gridsize is rounded up to the next power of 2
+    m = int(2 ** np.ceil(np.log2(gridsize)))
+    res = kdensityfft(KEDD_X, bw=0.6, gridsize=gridsize, cut=2)
+    expected = kdensityfft(KEDD_X, bw=0.6, gridsize=m, cut=2)
+    grid = np.linspace(KEDD_X.min() - 1.2, KEDD_X.max() + 1.2, m)
+    npt.assert_allclose(res.grid, grid, rtol=1e-13)
+    npt.assert_allclose(expected.grid, grid, rtol=1e-13)
+    npt.assert_allclose(res.density, expected.density, rtol=1e-13)
+    npt.assert_allclose(res.bw, 0.6, rtol=1e-15)
 
 
 @pytest.mark.filterwarnings("ignore:the matrix subclass:PendingDeprecationWarning")

@@ -2,7 +2,37 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pytest
 
-from statsmodels.nonparametric.kdetools import kdesum
+from statsmodels.nonparametric.kdetools import counts, forrt, kdesum, revrt
+
+
+@pytest.mark.parametrize("m", [None, 8, 16])
+def test_forrt_revrt(m):
+    # forrt is the discrete Fourier transform of x, zero padded to the even
+    # length m, divided by m: the real parts of the coefficients 0, ..., m / 2
+    # followed by the imaginary parts of the coefficients 1, ..., m / 2 - 1
+    x = np.array([0.5, -1.0, 2.0, 3.5, 0.25, -0.75])
+    n = len(x) if m is None else m
+    padded = np.r_[x, np.zeros(n - len(x))]
+    j = np.arange(n)
+    coef = np.exp(-2j * np.pi * np.outer(j, j) / n) @ padded / n
+    expected = np.r_[coef[: n // 2 + 1].real, coef[1 : n // 2].imag]
+    res = forrt(x, m)
+    # the values are of order 1, atol guards those near zero
+    assert_allclose(res, expected, rtol=1e-12, atol=1e-15)
+    # revrt inverts forrt; atol for the zero padding, recovered up to rounding
+    assert_allclose(revrt(res, m), padded, rtol=1e-12, atol=1e-15)
+
+
+def test_counts():
+    # the number of observations below v[0] and in each [v[k - 1], v[k])
+    x = np.array([-2.5, -1.0, -0.2, 0.0, 0.3, 0.3, 1.7, 2.9, -3.1])
+    v = np.array([-2.0, -1.0, 0.0, 1.0, 3.0])
+    expected = [np.sum(x < v[0])] + [
+        np.sum((x >= v[k - 1]) & (x < v[k])) for k in range(1, len(v))
+    ]
+    assert expected == [2, 0, 2, 3, 2]
+    assert_allclose(counts(x, v), expected)
+    assert_allclose(counts(list(x), list(v)), expected)
 
 
 def _pairwise_sum(x, axis):
