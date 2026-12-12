@@ -45,6 +45,7 @@ from statsmodels.discrete.discrete_model import (
     MNLogit,
     NegativeBinomial,
     NegativeBinomialP,
+    OrderedResults,
     Poisson,
     Probit,
 )
@@ -3248,6 +3249,18 @@ def test_formula_missing_exposure():
     df.loc[3, "Bar"] = 4  # nan not relevant for ValueError for shape mismatch
     with pytest.raises(ValueError):
         sm.Poisson(df.Foo, df[["constant", "Bar"]], exposure=exposure)
+
+
+def test_discrete_ordered_results_deprecated():
+    # No model returns this class, the OrderedModel has its own results
+    rng = np.random.default_rng(8251)
+    exog = sm.add_constant(rng.standard_normal((50, 2)))
+    endog = (exog[:, 1] + rng.standard_normal(50) > 0).astype(int)
+    model = Logit(endog, exog)
+    res = model.fit(disp=0)
+    with pytest.warns(FutureWarning, match="OrderedResults"):
+        ordered = OrderedResults(model, res._results)
+    assert_allclose(ordered.params, res.params, rtol=1e-12)
 
 
 def test_predict_with_exposure():
