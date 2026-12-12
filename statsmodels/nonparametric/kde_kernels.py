@@ -24,20 +24,16 @@ and the constants that the bandwidth selectors use.
 ==========  ==============  ===============
 
 `CustomKernel`, the base class of these kernels, builds a kernel from a
-kernel function. The kernels were in statsmodels.sandbox.nonparametric.kernels
-before statsmodels 0.16.0.
+kernel function.
 """
-
-from statsmodels.compat.python import lzip
 
 # pylint: disable-msg=C0103
 # pylint: disable-msg=W0142
 # pylint: disable-msg=E1101
 # pylint: disable-msg=E0611
-import warnings
 
 import numpy as np
-from numpy import divide, exp, inf, multiply, square, subtract
+from numpy import inf
 import scipy.integrate
 from scipy.special import factorial
 
@@ -53,108 +49,6 @@ __all__ = [
     "Triweight",
     "Uniform",
 ]
-
-
-def _warn_deprecated(name):
-    """Warn that name is not used by statsmodels, at the caller's caller"""
-    warnings.warn(
-        f"{__name__}.{name} is not used by statsmodels and is deprecated. It "
-        "will be removed in statsmodels 0.18.0.",
-        FutureWarning,
-        stacklevel=3,
-    )
-
-
-class _NdKernel:
-    """Generic N-dimensional kernel
-
-    Private. Served, with a deprecation warning, as
-    statsmodels.sandbox.nonparametric.kernels.NdKernel, which is not used by
-    statsmodels and will be removed in statsmodels 0.18.0. It
-    is known to divide the weighted density by the number of observations
-    twice.
-
-    Can be constructed from either
-    a) a list of n kernels which will be treated as
-    independent marginals on a gaussian copula (specified by H)
-    or b) a single univariate kernel which will be applied radially to the
-    mahalanobis distance defined by H.
-
-    In the case of the Gaussian these are both equivalent, and the second construction
-    is preferred.
-
-    Parameters
-    ----------
-    n : int
-        The number of series for kernel estimates
-    kernels : list
-        kernels
-    H : ndarray, optional
-        Kernel bandwidth matrix. If None, defaults to the (n, n) identity
-        matrix.
-    """
-
-    def __init__(self, n, kernels=None, H=None):
-        if kernels is None:
-            kernels = Gaussian()
-
-        self._kernels = kernels
-        self.weights = None
-
-        if H is None:
-            H = np.matrix(np.identity(n))
-
-        self._H = H
-        self._Hrootinv = np.linalg.cholesky(H.I)
-
-    def getH(self):
-        """Getter for kernel bandwidth, H"""
-        return self._H
-
-    def setH(self, value):
-        """Setter for kernel bandwidth, H"""
-        self._H = value
-
-    H = property(getH, setH, doc="Kernel bandwidth matrix")
-
-    def density(self, xs, x):
-
-        len(xs)
-        # xs = self.in_domain( xs, xs, x )[0]
-
-        if len(xs) > 0:  # Need to do product of marginal distributions
-            # w = np.sum([self(self._Hrootinv * (xx-x).T ) for xx in xs])/n
-            # vectorized does not work:
-            if self.weights is not None:
-                w = np.mean(self((xs - x) * self._Hrootinv).T * self.weights) / sum(
-                    self.weights
-                )
-            else:
-                w = np.mean(self((xs - x) * self._Hrootinv))  # transposed
-            # w = np.mean([self(xd) for xd in ((xs-x) * self._Hrootinv)] ) # transposed
-            return w
-        else:
-            return np.nan
-
-    def _kernweight(self, x):
-        """returns the kernel weight for the independent multivariate kernel"""
-        if isinstance(self._kernels, CustomKernel):
-            # Radial case
-            # d = x.T * x
-            # x is matrix, 2d, element wise sqrt looks wrong
-            # d = np.sqrt( x.T * x )
-            x = np.asarray(x)
-            # d = np.sqrt( (x * x).sum(-1) )
-            d = (x * x).sum(-1)
-            return self._kernels(np.asarray(d))
-
-    def __call__(self, x):
-        """
-        This simply returns the value of the kernel function at x
-
-        Does the same as weight if the function is normalised
-        """
-        return self._kernweight(x)
 
 
 class CustomKernel:
@@ -230,40 +124,6 @@ class CustomKernel:
 
     h = property(geth, seth, doc="Kernel Bandwidth")
 
-    def in_domain(self, xs, ys, x):
-        """
-        Returns the filtered (xs, ys) based on the Kernel domain centred on x
-
-        .. deprecated:: 0.16.0
-
-           statsmodels.nonparametric.kde_kernels.CustomKernel.in_domain is
-           not used by statsmodels and is deprecated. It will be removed in
-           statsmodels 0.18.0. It is known to return tuples, not
-           arrays, for a kernel with a bounded support.
-        """
-        _warn_deprecated("CustomKernel.in_domain")
-        return self._in_domain(xs, ys, x)
-
-    def _in_domain(self, xs, ys, x):
-        # Disable black-list functions: filter used for speed instead of
-        # list-comprehension
-        # pylint: disable-msg=W0141
-        def isInDomain(xy):
-            """Used for filter to check if point is in the domain"""
-            u = (xy[0] - x) / self.h
-            return np.all((u >= self.domain[0]) & (u <= self.domain[1]))
-
-        if self.domain is None:
-            return (xs, ys)
-        else:
-            filtered = filter(isInDomain, lzip(xs, ys))
-            filtered = list(filtered)
-            if len(filtered) > 0:
-                xs, ys = lzip(*filtered)
-                return (xs, ys)
-            else:
-                return ([], [])
-
     def density(self, xs, x):
         """
         Kernel density estimate at x from the observations xs
@@ -300,8 +160,7 @@ class CustomKernel:
             # Only evaluate the shape function for scaled distances inside
             # the domain, where it is defined; contributions outside the
             # support are zero. Filtering data points once for all
-            # evaluation points (as in_domain does) is only valid for a
-            # single scalar x.
+            # evaluation points is only valid for a single scalar x.
             kernel_vals = np.zeros_like(u)
             in_support = (u >= self.domain[0]) & (u <= self.domain[1])
             if np.any(in_support):
@@ -382,101 +241,6 @@ class CustomKernel:
         half_width = crit * np.sqrt(self.density_var(density, nobs))
         conf_int = np.column_stack((density - half_width, density + half_width))
         return conf_int
-
-    def smooth(self, xs, ys, x):
-        """Returns the kernel smoothing estimate for point x based on x-values
-        xs and y-values ys.
-        Not expected to be called by the user.
-
-        .. deprecated:: 0.16.0
-
-           statsmodels.nonparametric.kde_kernels.CustomKernel.smooth is
-           not used by statsmodels and is deprecated. It will be removed in
-           statsmodels 0.18.0. It is known to raise a TypeError for
-           the kernels with a bounded support other than Biweight if x is a
-           Python float.
-        """
-        _warn_deprecated("CustomKernel.smooth")
-        return self._smooth(xs, ys, x)
-
-    def _smooth(self, xs, ys, x):
-        xs, ys = self._in_domain(xs, ys, x)
-
-        if len(xs) > 0:
-            w = np.sum(self((xs - x) / self.h))
-            # TODO: change the below to broadcasting when shape is sorted
-            v = np.sum([yy * self((xx - x) / self.h) for xx, yy in zip(xs, ys, strict=True)])
-            return v / w
-        else:
-            return np.nan
-
-    def smoothvar(self, xs, ys, x):
-        """Returns the kernel smoothing estimate of the variance at point x.
-
-        .. deprecated:: 0.16.0
-
-           statsmodels.nonparametric.kde_kernels.CustomKernel.smoothvar is
-           not used by statsmodels and is deprecated. It will be removed in
-           statsmodels 0.18.0. It is known to raise a TypeError for
-           the kernels with a bounded support other than Biweight if x is a
-           Python float.
-        """
-        _warn_deprecated("CustomKernel.smoothvar")
-        return self._smoothvar(xs, ys, x)
-
-    def _smoothvar(self, xs, ys, x):
-        xs, ys = self._in_domain(xs, ys, x)
-
-        if len(xs) > 0:
-            fittedvals = np.array([self._smooth(xs, ys, xx) for xx in xs])
-            sqresid = square(subtract(ys, fittedvals))
-            w = np.sum(self((xs - x) / self.h))
-            v = np.sum([rr * self((xx - x) / self.h) for xx, rr in zip(xs, sqresid, strict=True)])
-            return v / w
-        else:
-            return np.nan
-
-    def smoothconf(self, xs, ys, x, alpha=0.05):
-        """Returns the kernel smoothing estimate with confidence 1sigma bounds
-
-        .. deprecated:: 0.16.0
-
-           statsmodels.nonparametric.kde_kernels.CustomKernel.smoothconf is
-           not used by statsmodels and is deprecated. It will be removed in
-           statsmodels 0.18.0. It is known to give a 1 - alpha
-           band that is too wide by the factor 1 / sqrt(h) for a bandwidth h
-           other than 1, and to raise a TypeError for the kernels with a
-           bounded support other than Biweight if x is a Python float.
-
-        References
-        ----------
-        Pointwise Kernel Confidence Bounds,
-        http://fedc.wiwi.hu-berlin.de/xplore/ebooks/html/anr/anrhtmlframe62.html
-        """
-        _warn_deprecated("CustomKernel.smoothconf")
-        return self._smoothconf(xs, ys, x, alpha=alpha)
-
-    def _smoothconf(self, xs, ys, x, alpha=0.05):
-        xs, ys = self._in_domain(xs, ys, x)
-
-        if len(xs) > 0:
-            fittedvals = np.array([self._smooth(xs, ys, xx) for xx in xs])
-            # fittedvals = self.smooth(xs, ys, x) # x or xs in Haerdle
-            sqresid = square(subtract(ys, fittedvals))
-            w = np.sum(self((xs - x) / self.h))
-            # var = sqresid.sum() / (len(sqresid) - 0)  # nonlocal var ? JP just trying
-            v = np.sum([rr * self((xx - x) / self.h) for xx, rr in zip(xs, sqresid, strict=True)])
-            var = v / w
-            sd = np.sqrt(var)
-            K = self.L2Norm
-            yhat = self._smooth(xs, ys, x)
-            from scipy import stats
-
-            crit = stats.norm.isf(alpha / 2)
-            err = crit * sd * np.sqrt(K) / np.sqrt(w * self.h * self.norm_const)
-            return (yhat - err, yhat, yhat + err)
-        else:
-            return (np.nan, np.nan, np.nan)
 
     @property
     def L2Norm(self):
@@ -732,76 +496,6 @@ class Biweight(CustomKernel):
         self._kernel_var = 1.0 / 7
         self._order = 2
 
-    def _smooth(self, xs, ys, x):
-        """Returns the kernel smoothing estimate for point x based on x-values
-        xs and y-values ys.
-        Not expected to be called by the user.
-
-        Special implementation optimized for Biweight.
-        """
-        xs, ys = self._in_domain(xs, ys, x)
-
-        if len(xs) > 0:
-            w = np.sum(square(subtract(1, square(divide(subtract(xs, x), self.h)))))
-            v = np.sum(
-                multiply(
-                    ys, square(subtract(1, square(divide(subtract(xs, x), self.h))))
-                )
-            )
-            return v / w
-        else:
-            return np.nan
-
-    def _smoothvar(self, xs, ys, x):
-        """
-        Returns the kernel smoothing estimate of the variance at point x.
-        """
-        xs, ys = self._in_domain(xs, ys, x)
-
-        if len(xs) > 0:
-            fittedvals = np.array([self._smooth(xs, ys, xx) for xx in xs])
-            rs = square(subtract(ys, fittedvals))
-            w = np.sum(square(subtract(1.0, square(divide(subtract(xs, x), self.h)))))
-            v = np.sum(
-                multiply(
-                    rs, square(subtract(1, square(divide(subtract(xs, x), self.h))))
-                )
-            )
-            return v / w
-        else:
-            return np.nan
-
-    def smoothconf_(self, xs, ys, x):
-        """Returns the kernel smoothing estimate with confidence 1sigma bounds
-
-        .. deprecated:: 0.16.0
-
-           statsmodels.nonparametric.kde_kernels.Biweight.smoothconf_ is
-           not used by statsmodels and is deprecated. It will be removed in
-           statsmodels 0.18.0. It is known to give bounds that
-           differ from the 1 sigma bounds by the factor sqrt(L2Norm / h).
-        """
-        _warn_deprecated("Biweight.smoothconf_")
-        xs, ys = self._in_domain(xs, ys, x)
-
-        if len(xs) > 0:
-            fittedvals = np.array([self._smooth(xs, ys, xx) for xx in xs])
-            rs = square(subtract(ys, fittedvals))
-            w = np.sum(square(subtract(1.0, square(divide(subtract(xs, x), self.h)))))
-            v = np.sum(
-                multiply(
-                    rs, square(subtract(1, square(divide(subtract(xs, x), self.h))))
-                )
-            )
-            var = v / w
-            sd = np.sqrt(var)
-            K = self.L2Norm
-            yhat = self._smooth(xs, ys, x)
-            err = sd * K / np.sqrt(0.9375 * w * self.h)
-            return (yhat - err, yhat, yhat + err)
-        else:
-            return (np.nan, np.nan, np.nan)
-
 
 class Triweight(CustomKernel):
     """
@@ -851,19 +545,6 @@ class Gaussian(CustomKernel):
         self._L2Norm = 1.0 / (2.0 * np.sqrt(np.pi))
         self._kernel_var = 1.0
         self._order = 2
-
-    def _smooth(self, xs, ys, x):
-        """Returns the kernel smoothing estimate for point x based on x-values
-        xs and y-values ys.
-        Not expected to be called by the user.
-
-        Special implementation optimized for Gaussian.
-        """
-        w = np.sum(exp(multiply(square(divide(subtract(xs, x), self.h)), -0.5)))
-        v = np.sum(
-            multiply(ys, exp(multiply(square(divide(subtract(xs, x), self.h)), -0.5)))
-        )
-        return v / w
 
 
 class Cosine(CustomKernel):

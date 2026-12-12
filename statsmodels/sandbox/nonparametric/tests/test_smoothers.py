@@ -10,15 +10,22 @@ from numpy.polynomial import Polynomial
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
 
-from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.nonparametric.kernel_regression import KernelReg
 from statsmodels.regression.linear_model import OLS, WLS
-from statsmodels.sandbox.nonparametric import smoothers
+from statsmodels.sandbox.nonparametric import kernels, smoothers
 
-pytestmark = pytest.mark.filterwarnings(
-    r"ignore:statsmodels\.sandbox\.nonparametric\.smoothers\."
-    "(KernelSmoother|PolySmoother) is deprecated:FutureWarning"
-)
+pytestmark = [
+    pytest.mark.filterwarnings(
+        r"ignore:statsmodels\.sandbox\.nonparametric\.smoothers\."
+        "(KernelSmoother|PolySmoother) is deprecated:FutureWarning"
+    ),
+    # KernelSmoother uses the kernels at their old location, which have the
+    # smoothing methods
+    pytest.mark.filterwarnings(
+        r"ignore:statsmodels\.sandbox\.nonparametric\.kernels\.\w+ has moved "
+        "to:FutureWarning"
+    ),
+]
 
 
 def test_kernelsmoother_deprecated():

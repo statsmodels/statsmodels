@@ -34,7 +34,7 @@ pytestmark = [
         "(has moved to|is not used by):FutureWarning"
     ),
     pytest.mark.filterwarnings(
-        r"ignore:statsmodels\.nonparametric\.kde_kernels\.(CustomKernel\."
+        r"ignore:statsmodels\.sandbox\.nonparametric\.kernels\.(CustomKernel\."
         r"(in_domain|smooth|smoothvar|smoothconf)|Biweight\.smoothconf_) is not "
         "used by statsmodels:FutureWarning"
     ),
@@ -76,7 +76,13 @@ def test_moved(name):
     )
     with pytest.warns(FutureWarning, match=re.escape(match)) as record:
         obj = getattr(kernels, name)
-    assert obj is getattr(kde_kernels, name)
+    # a subclass of the new class, in the hierarchy of the old module, that
+    # keeps the deprecated smoothing methods
+    new = getattr(kde_kernels, name)
+    assert issubclass(obj, new)
+    assert issubclass(obj, kernels._CustomKernel)
+    assert hasattr(obj, "smooth")
+    assert not hasattr(new, "smooth")
     # the warning points at the line that uses the old name
     assert len(record) == 1
     assert record[0].filename == __file__
@@ -90,7 +96,7 @@ def test_deprecated():
     )
     with pytest.warns(FutureWarning, match=re.escape(match)) as record:
         obj = kernels.NdKernel
-    assert obj is kde_kernels._NdKernel
+    assert obj is kernels._NdKernel
     assert len(record) == 1
     assert record[0].filename == __file__
 
@@ -115,12 +121,13 @@ def test_unknown_name():
 @pytest.mark.parametrize("kernel", [None, "Gaussian", "Epanechnikov", "Biweight"])
 def test_kernelsmoother_warns_once(kernel):
     # A KernelSmoother warns about itself when it is created, and its
-    # methods do not warn about the kernels they use
+    # methods do not warn about the kernels they use (at their old location,
+    # where they have the smoothing methods)
     rng = np.random.default_rng(1618)
     x = np.linspace(-2, 2, 50)
     y = x**2 + rng.normal(scale=0.2, size=50)
     xg = np.array([-1.0, 0.0, 1.0])
-    kern = None if kernel is None else getattr(kde_kernels, kernel)(h=0.5)
+    kern = None if kernel is None else getattr(kernels, kernel)(h=0.5)
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always")
         ks = KernelSmoother(x, y, Kernel=kern)
@@ -378,7 +385,8 @@ class TestNdKernel:
 
 
 DEPRECATED = (
-    r"statsmodels\.nonparametric\.kde_kernels\.{} is not used by statsmodels"
+    r"statsmodels\.sandbox\.nonparametric\.kernels\.{} is not used by "
+    "statsmodels"
 )
 
 

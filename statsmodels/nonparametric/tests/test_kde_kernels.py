@@ -1,9 +1,5 @@
 """
 Tests corresponding to statsmodels.nonparametric.kde_kernels
-
-The tests of the deprecated NdKernel and of the deprecated smoothing methods
-(in_domain, smooth, smoothvar, smoothconf and Biweight.smoothconf_) are in
-statsmodels/sandbox/nonparametric/tests/test_kernels.py.
 """
 
 import numpy as np

@@ -2182,9 +2182,7 @@ smd
 smf
 smirnov
 smoketests
-smoothconf
 smoothers
-smoothvar
 smpickle
 snell
 snr
