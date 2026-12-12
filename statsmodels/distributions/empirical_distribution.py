@@ -175,8 +175,9 @@ class ECDFDiscrete(StepFunction):
         mass point distribution with freq_weights as counts for x values.
         The x values can be arbitrary sortable values and need not be integers.
     freq_weights : array_like, optional
-        Weights of the observations.  sum(freq_weights) is interpreted as nobs
-        for confint.
+        Weights of the observations.  Weights must be non-negative and their
+        sum must be positive.  sum(freq_weights) is interpreted as nobs for
+        confint.
         If freq_weights is None, then the frequency counts for unique values
         will be computed from the data x.
     side : {'left', 'right'}, optional
@@ -216,13 +217,36 @@ class ECDFDiscrete(StepFunction):
         else:
             x = np.asarray(x)
         assert len(freq_weights) == len(x)
-        w = np.asarray(freq_weights)
-        sw = np.sum(w)
+        w = np.asarray(freq_weights, dtype=float)
+        with np.errstate(over="ignore", invalid="ignore"):
+            sw = np.sum(w)
         assert sw > 0
         ax = x.argsort()
         x = x[ax]
-        y = np.cumsum(w[ax])
-        y = y / sw
+        # Normalize so that finite large weights cannot overflow.  The ratio
+        # cumsum(w)/sum(w) is invariant under positive rescaling.  Use a power
+        # of two as the scale: division by a power of two is exact in binary
+        # floating point, whereas dividing by max|w| rounds the weights and
+        # can move the endpoint away from one (even above one).
+        scale = np.max(np.abs(w))
+        if np.isfinite(scale) and scale > 0:
+            # frexp gives a mantissa in [0.5, 1) and an exponent, so this is
+            # the largest power of two not exceeding scale.
+            scale = np.ldexp(1.0, np.frexp(scale)[1] - 1)
+            w = w[ax] / scale
+        else:
+            # Non-finite (or all-zero) weights keep the historical behaviour:
+            # no rescaling is applied, so positive-infinite weights still
+            # produce the old NaN output.
+            w = w[ax]
+        # Use one consistent cumulative total for both numerator and
+        # denominator. np.cumsum adds sequentially while np.sum may use a
+        # different summation order, so dividing by np.sum(w) can leave the
+        # last cumulative probability one ulp above one. Dividing every
+        # entry by the final cumulative sum makes the endpoint exactly one
+        # and keeps the CDF monotone for nonnegative weights.
+        cumulative = np.cumsum(w)
+        y = cumulative / cumulative[-1]
         super().__init__(x, y, side=side, sorted=True)
 
 
