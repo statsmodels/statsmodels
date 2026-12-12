@@ -1,5 +1,6 @@
 from pathlib import Path
 import pickle
+import warnings
 
 import numpy as np
 import numpy.testing as npt
@@ -13,6 +14,12 @@ from statsmodels.nonparametric.kernel_regression import KernelReg
 from statsmodels.tools.testing import warns_or_none
 
 nparam = sm.nonparametric
+
+# The start of the bandwidth searches of 'cv_ls' and 'aic' changes after
+# statsmodels 0.18 is released, see test_kernelreg_search_start_warns
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:The bandwidth search of bw=:FutureWarning"
+)
 
 
 class KernelRegressionTestBase:
@@ -1478,6 +1485,80 @@ def test_kernelreg_normal_reference_bw_of_tailed_variable():
         npt.assert_allclose(model.bw, [h, 0.0], rtol=1e-12)
     model = KernelReg(y, x, "c", bw="normal_reference", rng=0)
     npt.assert_allclose(model.bw, h, rtol=1e-12)
+
+
+def _tailed_and_discrete(nobs):
+    # a continuous variable with heavy tails, whose IQR / 1.349 is smaller
+    # than its standard deviation, and a discrete variable
+    rng = np.random.default_rng(20261212)
+    x = rng.standard_t(2, nobs)
+    xd = rng.integers(0, 3, nobs)
+    y = np.sin(x) + (xd == 1) + 0.3 * rng.standard_normal(nobs)
+    q25, q75 = np.percentile(x, [25, 75])
+    assert (q75 - q25) / 1.349 < 0.9 * np.std(x)
+    return y, np.column_stack((x, xd))
+
+
+# aic_hurvich constructs models without rng
+@pytest.mark.filterwarnings("ignore:After 0.18 or January 2028:FutureWarning")
+@pytest.mark.parametrize("bw", ["cv_ls", "aic"])
+@pytest.mark.parametrize("var_type", ["c", "cu"])
+def test_kernelreg_search_start_warns(bw, var_type):
+    # The searches start at 1.06 * std * nobs ** (-1 / (4 + k_vars)), which
+    # differs from the rule of thumb of the continuous variable, with the
+    # interquartile range and with q = 1 continuous variable
+    y, exog = _tailed_and_discrete(40)
+    exog = exog[:, : len(var_type)]
+    match = f"The bandwidth search of bw='{bw}' starts at"
+    with pytest.warns(FutureWarning, match=match) as record:
+        KernelReg(y, exog, var_type, reg_type="lc", bw=bw, rng=0)
+    ours = [w for w in record if "bandwidth search" in str(w.message)]
+    assert len(ours) == 1
+    assert ours[0].filename == __file__
+
+
+def test_kernelreg_search_start_does_not_warn():
+    # For evenly spaced values, the standard deviation is smaller than
+    # IQR / 1.349, and with one variable q = k_vars.  The rule of thumb
+    # itself does not search.  The module ignores the warning, so that it is
+    # recorded here.
+    x = np.linspace(-2.0, 2.0, 40)
+    y = np.sin(x) + 0.3 * np.random.default_rng(5).standard_normal(40)
+    y2, exog = _tailed_and_discrete(40)
+    defaults = nparam.EstimatorSettings(
+        efficient=True, randomize=False, n_sub=20, n_jobs=1
+    )
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        KernelReg(y, x, "c", reg_type="lc", bw="cv_ls", rng=0)
+        KernelReg(y2, exog, "cu", bw="normal_reference", defaults=defaults, rng=0)
+    assert not [w for w in record if "bandwidth search" in str(w.message)]
+
+
+def test_kernelreg_search_start_warns_once_efficient():
+    # The models of the sub-samples do not warn, the model warns once for the
+    # full sample
+    y, exog = _tailed_and_discrete(80)
+    defaults = nparam.EstimatorSettings(
+        efficient=True, randomize=False, n_sub=40, n_jobs=1
+    )
+    match = "The bandwidth search of bw='cv_ls' starts at"
+    with pytest.warns(FutureWarning, match=match) as record:
+        KernelReg(y, exog, "cu", reg_type="lc", bw="cv_ls", defaults=defaults, rng=0)
+    ours = [w for w in record if "bandwidth search" in str(w.message)]
+    assert len(ours) == 1
+    assert ours[0].filename == __file__
+
+
+def test_censored_reg_search_start_warns():
+    y, exog = _tailed_and_discrete(40)
+    y = np.minimum(y, 1.0)
+    match = "The bandwidth search of bw='cv_ls' starts at"
+    with pytest.warns(FutureWarning, match=match) as record:
+        nparam.KernelCensoredReg(y, exog, "cu", "ll", bw="cv_ls", censor_val=1.0, rng=0)
+    ours = [w for w in record if "bandwidth search" in str(w.message)]
+    assert len(ours) == 1
+    assert ours[0].filename == __file__
 
 
 @pytest.mark.parametrize("scale", [1, 1000])
