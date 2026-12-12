@@ -1712,7 +1712,12 @@ class HurdleCountModel(CountModel):
                 params_main, exog, np.exp(exposure), offset, which="prob",
                 y_values=y_values)
             probs_main *= prob_main[:, None]
-            probs_main[:, 0] = prob_zero
+            if y_values is None:
+                counts = np.arange(0, np.max(self.endog) + 1)
+            else:
+                counts = np.ravel(y_values)
+            # the probability of zero is not from the truncated model
+            probs_main[:, counts == 0] = prob_zero[:, None]
             return probs_main
         else:
             raise ValueError(f"which = {which} is not available")

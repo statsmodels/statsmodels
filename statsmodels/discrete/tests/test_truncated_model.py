@@ -1019,6 +1019,33 @@ class TestHurdleL1Compatibility(CheckL1Compatability):
 
 
 @pytest.mark.parametrize(
+    "y_values", [np.arange(1, 6), [3, 0, 1], [2], [0], np.arange(6)]
+)
+def test_hurdle_predict_prob_y_values(y_values):
+    from scipy import stats
+
+    # The probability of zero was always put in the first column, also if
+    # the first element of y_values is not zero or zero is not in y_values.
+    endog, exog = _simulate_negbin_counts()
+    endog = endog.copy()
+    endog[::4] = 0
+    model = HurdleCountModel(endog, exog)
+    params = np.array([0.1, 0.2, -0.1, 0.5, 0.2, -0.1])
+    rows = slice(0, 6)
+    # closed form, zero part is a censored Poisson, count part a zero
+    # truncated Poisson
+    prob_zero = np.exp(-np.exp(exog[rows] @ params[:3]))
+    mu = np.exp(exog[rows] @ params[3:])[:, None]
+    counts = np.arange(12)
+    pmf = stats.poisson.pmf(counts, mu) / (1 - np.exp(-mu))
+    expected = (1 - prob_zero)[:, None] * pmf
+    expected[:, 0] = prob_zero
+
+    pred = model.predict(params, exog=exog[rows], which="prob", y_values=y_values)
+    assert_allclose(pred, expected[:, y_values], rtol=1e-10, atol=1e-14)
+
+
+@pytest.mark.parametrize(
     "dist,zerodist", [
         ("poisson", "poisson"),
         ("negbin", "poisson"),
