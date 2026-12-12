@@ -9,6 +9,7 @@ import pytest
 from scipy import integrate, stats
 
 from statsmodels.nonparametric import kde
+from statsmodels.nonparametric.bandwidths import select_bandwidth
 from statsmodels.nonparametric.kde import KDEUnivariate, _kernel_cdf, kernel_switch
 
 KERNELS = tuple(kernel_switch)
@@ -146,7 +147,9 @@ def test_cdf_in_unit_interval_and_cumhazard(kernel, weighted):
     rng = np.random.default_rng(3400)
     x = rng.standard_normal(300)
     weights = rng.uniform(0.5, 2.0, 300) if weighted else None
-    model = KDEUnivariate(x).fit(kernel=kernel, weights=weights, fft=False)
+    # the bandwidth of the rule without the weights, passed explicitly
+    bw = select_bandwidth(x, "normal_reference", kernel_switch[kernel]())
+    model = KDEUnivariate(x).fit(kernel=kernel, bw=bw, weights=weights, fft=False)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         cdf, sf, cumhazard = model.cdf, model.sf, model.cumhazard
@@ -399,8 +402,9 @@ def test_aggregation_matches_sum_over_observations(repeated_prefix, weighted):
     else:
         data = rng.integers(0, 20, 1256) / 4.0
     weights = rng.uniform(0.5, 2.0, data.size) if weighted else None
+    bw = select_bandwidth(data, "normal_reference", kernel_switch["epa"]())
     model = KDEUnivariate(data).fit(
-        kernel="epa", weights=weights, fft=False, gridsize=40
+        kernel="epa", bw=bw, weights=weights, fft=False, gridsize=40
     )
     values, _ = model._cdf_sample
     assert values.size == (data.size if repeated_prefix else 20)
