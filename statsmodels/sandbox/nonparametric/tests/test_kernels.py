@@ -47,12 +47,9 @@ def test_moved(name):
     from statsmodels.sandbox.nonparametric import kernels
 
     match = (
-        f"statsmodels.sandbox.nonparametric.kernels.{name} has been moved to the "
-        "private module statsmodels.nonparametric._kde_kernels. The sandbox "
-        "location is deprecated and will be removed after statsmodels 0.18 is "
-        "released. Use the kernel argument of "
-        "statsmodels.nonparametric.kde.KDEUnivariate.fit to select a kernel "
-        "instead."
+        f"statsmodels.sandbox.nonparametric.kernels.{name} has moved to "
+        f"statsmodels.nonparametric.kde_kernels.{name}. The old location is "
+        "deprecated and will be removed in statsmodels 0.18.0."
     )
     with pytest.warns(FutureWarning, match=re.escape(match)) as record:
         obj = getattr(kernels, name)
@@ -78,7 +75,9 @@ def test_deprecated():
 
 
 def test_from_import_warns():
-    with pytest.warns(FutureWarning, match="moved to the private module"):
+    with pytest.warns(
+        FutureWarning, match=r"has moved to statsmodels\.nonparametric\.kde_kernels"
+    ):
         from statsmodels.sandbox.nonparametric.kernels import Epanechnikov
     xs = np.array([-0.5, 0.0, 0.2, 0.7])
     assert_allclose(
