@@ -67,18 +67,23 @@ def _compute_min_std_IQR(data):
     return dispersion
 
 
-DISCRETE_NORMAL_REFERENCE_MSG = (
-    "The normal reference bandwidth of a discrete variable applies the rule "
-    "of thumb for continuous variables to the numeric codes of its levels. "
-    "After statsmodels 0.18 is released, it will be 0, so that the "
-    "probabilities of the levels are estimated by their relative "
-    "frequencies. Pass bw explicitly to silence this warning: the bw "
-    "attribute of this model to keep the current bandwidths, or with 0 for "
-    "the discrete variables to use the future ones now."
+NORMAL_REFERENCE_MSG = (
+    "The normal reference bandwidths of this model will change after "
+    "statsmodels 0.18 is released. The bandwidth of a continuous variable "
+    "will be 1.06 * min(std, IQR / 1.349) * nobs ** (-1 / (4 + q)), where "
+    "std and IQR are its standard deviation and interquartile range and q "
+    "is the number of continuous variables, instead of "
+    "1.06 * std * nobs ** (-1 / (4 + k_vars)). The bandwidth of a discrete "
+    "variable will be 0, so that the probabilities of its levels are "
+    "estimated by their relative frequencies, instead of the rule of thumb "
+    "for continuous variables applied to the numeric codes of its levels. "
+    "Pass bw explicitly to silence this warning: the bw attribute of this "
+    "model to keep the current bandwidths, or the future ones to use them "
+    "now."
 )
 
 
-def _ignore_discrete_normal_reference_warning(func):
+def _ignore_normal_reference_warning(func):
     # The models of the sub-samples of the efficient bandwidth estimation use
     # the bandwidth method of the full model, which warns once itself
     @functools.wraps(func)
@@ -86,7 +91,7 @@ def _ignore_discrete_normal_reference_warning(func):
         with warnings.catch_warnings():
             warnings.filterwarnings(
                 "ignore",
-                message="The normal reference bandwidth of a discrete variable",
+                message="The normal reference bandwidths of this model",
                 category=FutureWarning,
             )
             return func(*args, **kwargs)
@@ -94,7 +99,7 @@ def _ignore_discrete_normal_reference_warning(func):
     return wrapper
 
 
-@_ignore_discrete_normal_reference_warning
+@_ignore_normal_reference_warning
 def _compute_subset(
     class_type,
     data,
@@ -486,18 +491,68 @@ class GenericKDE:
         bw = 1.06 * X * self.nobs ** (-1.0 / (4 + self.data.shape[1]))
         return self._set_bw_bounds(bw)
 
-    def _warn_discrete_normal_reference(self):
+    def _future_normal_reference(self):
         """
-        Warn if the normal reference bandwidths include discrete variables
+        The normal reference bandwidths after statsmodels 0.18 is released
+
+        Returns
+        -------
+        ndarray
+            The bandwidths of the normal reference rule of thumb of the
+            continuous variables, and 0 for the discrete variables.
+
+        Notes
+        -----
+        The bandwidth of a continuous variable is
+
+        ``h = 1.06 * min(s, IQR / 1.349) * n ** (-1 / (4 + q))``
+
+        where ``s`` and ``IQR`` are the standard deviation and the
+        interquartile range of the variable, ``n`` is the number of
+        observations and ``q`` is the number of continuous variables.  The
+        efficient bandwidth estimation rescales the bandwidths of the
+        sub-samples with the same scale and rate, so that the normal
+        reference bandwidths of the sub-samples are rescaled to the normal
+        reference bandwidths of the full sample.
+        """
+        ix_cont, _, _ = _get_type_pos(self.data_type)
+        bw = np.zeros(self.data.shape[1])
+        n_cont = np.count_nonzero(ix_cont)
+        if n_cont > 0:
+            dispersion = _compute_min_std_IQR(self.data[:, ix_cont])
+            bw[ix_cont] = 1.06 * dispersion * self.nobs ** (-1.0 / (4 + n_cont))
+        return bw
+
+    def _normal_reference_changes(self):
+        """
+        Whether the normal reference bandwidths change after 0.18
+
+        Returns
+        -------
+        bool
+            True if the bandwidths are normal reference bandwidths that
+            differ from :meth:`_future_normal_reference`.
+        """
+        if self._bw_method != "normal_reference":
+            return False
+        # The bandwidth of a discrete variable is positive now and 0 in the
+        # future.  The future efficient bandwidths equal the future
+        # bandwidths of the full sample, except with return_only_bw, whose
+        # bandwidths of the sub-samples differ from them, so that it warns.
+        future = self._future_normal_reference()
+        return not np.allclose(self.bw, future, rtol=1e-10, atol=0)
+
+    def _warn_normal_reference(self):
+        """
+        Warn if the normal reference bandwidths change after 0.18
 
         Called by the ``__init__`` methods of the density estimators after
         the bandwidth is computed.  The cross-validation methods start at the
         normal reference bandwidths and do not warn.
         """
-        _, ix_ord, ix_unord = _get_type_pos(self.data_type)
-        if self._bw_method == "normal_reference" and np.any(ix_ord | ix_unord):
+        if self._normal_reference_changes():
             # the __init__ methods are wrapped by deprecate_kwarg
-            warnings.warn(DISCRETE_NORMAL_REFERENCE_MSG, FutureWarning, stacklevel=4)
+            warnings.warn(NORMAL_REFERENCE_MSG, FutureWarning, stacklevel=4)
 
     def _get_bw_bounds(self):
         """

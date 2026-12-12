@@ -125,14 +125,23 @@ class KDEMultivariate(GenericKDE):
 
         .. deprecated:: 0.16.0
 
-            The normal reference bandwidth of a discrete variable applies
-            the rule of thumb for continuous variables to the numeric
-            codes of its levels.  After statsmodels 0.18 is released, it
-            will be 0, so that the probabilities of the levels are
-            estimated by their relative frequencies, and a FutureWarning
-            is issued until then.  Pass `bw` explicitly to keep the
-            current bandwidths, or with 0 for the discrete variables to
-            use the future ones now.
+            The normal reference bandwidths change after statsmodels 0.18
+            is released, and a FutureWarning is issued until then if the
+            bandwidths of the model change.  The bandwidth of a continuous
+            variable becomes
+
+            .. math:: 1.06 \\min(s, IQR / 1.349) n^{-1/(4+q)}
+
+            instead of :math:`1.06 s n^{-1/(4+k)}`, where :math:`s` and
+            :math:`IQR` are the standard deviation and the interquartile
+            range of the variable, :math:`n` is the number of
+            observations, :math:`q` is the number of continuous variables
+            and :math:`k` is the number of variables.  The bandwidth of a
+            discrete variable becomes 0, so that the probabilities of its
+            levels are estimated by their relative frequencies, instead of
+            the rule of thumb for continuous variables applied to the
+            numeric codes of its levels.  Pass `bw` explicitly to keep the
+            current bandwidths, or with the future ones to use them now.
 
     defaults : EstimatorSettings, optional
         The default values for (efficient) bandwidth estimation.
@@ -206,7 +215,7 @@ class KDEMultivariate(GenericKDE):
             self.bw = self._compute_bw(bw)
         else:
             self.bw = self._compute_efficient(bw)
-        self._warn_discrete_normal_reference()
+        self._warn_normal_reference()
 
     def __repr__(self):
         """Provide something sane to print"""
@@ -511,14 +520,24 @@ class KDEMultivariateConditional(GenericKDE):
 
         .. deprecated:: 0.16.0
 
-            The normal reference bandwidth of a discrete variable applies
-            the rule of thumb for continuous variables to the numeric
-            codes of its levels.  After statsmodels 0.18 is released, it
-            will be 0, so that the probabilities of the levels are
-            estimated by their relative frequencies, and a FutureWarning
-            is issued until then.  Pass `bw` explicitly to keep the
-            current bandwidths, or with 0 for the discrete variables to
-            use the future ones now.
+            The normal reference bandwidths change after statsmodels 0.18
+            is released, and a FutureWarning is issued until then if the
+            bandwidths of the model change.  The bandwidth of a continuous
+            variable becomes
+
+            .. math:: 1.06 \\min(s, IQR / 1.349) n^{-1/(4+q)}
+
+            instead of :math:`1.06 s n^{-1/(4+k)}`, where :math:`s` and
+            :math:`IQR` are the standard deviation and the interquartile
+            range of the variable, :math:`n` is the number of
+            observations, :math:`q` is the number of continuous variables,
+            dependent and independent, and :math:`k` is the number of
+            variables.  The bandwidth of a discrete variable becomes 0, so
+            that the probabilities of its levels are estimated by their
+            relative frequencies, instead of the rule of thumb for
+            continuous variables applied to the numeric codes of its
+            levels.  Pass `bw` explicitly to keep the current bandwidths,
+            or with the future ones to use them now.
 
     defaults : EstimatorSettings, optional
         The default values for the efficient bandwidth estimation
@@ -594,7 +613,7 @@ class KDEMultivariateConditional(GenericKDE):
             self.bw = self._compute_bw(bw)
         else:
             self.bw = self._compute_efficient(bw)
-        self._warn_discrete_normal_reference()
+        self._warn_normal_reference()
 
     def __repr__(self):
         """Provide something sane to print"""
