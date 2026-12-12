@@ -9,7 +9,7 @@ License: BSD-3
 import warnings
 
 import numpy as np
-from numpy.testing import assert_allclose, assert_array_less
+from numpy.testing import assert_allclose, assert_array_less, assert_equal
 import pandas as pd
 import pytest
 from scipy import integrate, special, stats
@@ -484,6 +484,45 @@ def test_kernel_density_mass(kernel, bw):
     )[0]
     # quad's default relative tolerance is 1.5e-8
     assert_allclose(result, mass, rtol=1e-7)
+
+
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+@pytest.mark.parametrize("kernel", ["bs", "invgamma", "invgauss", "lognorm", "weibull"])
+def test_kernel_limit_at_zero(kind, kernel):
+    # At x = 0 the scale or the mean of these kernels is 0, and the kernel
+    # values were nan. As x decreases to 0 the kernel distribution converges
+    # to a point mass at 0: its density at the sample points converges to 0,
+    # and the probability that it exceeds a sample point to 1 for sample
+    # points that are at most 0 and to 0 for positive sample points.
+    bw = 0.1
+    sample = np.array([0.0, 0.3, 1.1, 2.9, -0.5])
+    limit = np.zeros(5) if kind == "pdf" else np.array([1.0, 0, 0, 0, 1])
+    kernel_func = getattr(kern, f"kernel_{kind}_{kernel}")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert_equal(kernel_func(0.0, sample, bw), limit)
+        assert_equal(kernel_func(0, sample, bw), limit)
+        x = np.array([[0.0], [0.5], [2.0]])
+        values = kernel_func(x, sample, bw)
+    assert_equal(values[0], limit)
+    for xi, row in zip(x[1:, 0], values[1:], strict=True):
+        assert_allclose(row, kernel_func(xi, sample, bw), rtol=1e-15)
+    # the kernel values converge to the limit: for this sample they differ
+    # from it by less than 1e-17 at x = 1e-3
+    assert_allclose(kernel_func(1e-3, sample, bw), limit, rtol=0, atol=1e-17)
+
+    # estimates, with one call and in the batch loop
+    sample = _asym_data(kernel, 50)
+    x = np.array([0.0, 0.5, 2.0])
+    for batch_size in (10, 0.05):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = _asym_estimate(kind, x, sample, bw, kernel, batch_size=batch_size)
+            scalar = _asym_estimate(kind, 0.0, sample, bw, kernel)
+        assert_equal(result[0], 0.0)
+        assert_equal(scalar, 0.0)
+        expected = [kernel_func(xi, sample, bw).mean() for xi in x[1:]]
+        assert_allclose(result[1:], expected, rtol=1e-12)
 
 
 @pytest.mark.parametrize("kind", ["pdf", "cdf"])

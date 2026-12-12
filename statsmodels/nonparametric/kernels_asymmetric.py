@@ -124,10 +124,16 @@ def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
     Notes
     -----
     The kernels "beta" and "beta2" are for data in the unit interval and
-    ``x`` in [0, 1]. The other kernels are for positive data and ``x > 0``;
-    "gamma" and "gamma2" also allow ``x = 0``, and "recipinvgauss" requires
-    ``x > bw``. At other points the returned values are not estimates, most
-    kernels return nan there.
+    ``x`` in [0, 1]. The other kernels are for positive data and ``x >= 0``.
+    At ``x = 0`` the kernels "bs", "invgamma", "invgauss", "lognorm" and
+    "weibull" are degenerate, and their values are the limits as ``x``
+    decreases to 0. "recipinvgauss" requires ``x > bw``. At other points the
+    returned values are not estimates, most kernels return nan there.
+
+    .. versionchanged:: 0.16.0
+
+       The estimates at ``x = 0`` with the kernels "bs", "invgamma",
+       "invgauss", "lognorm" and "weibull" were nan.
     """
 
     if callable(kernel_type):
@@ -225,10 +231,16 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
     converges to the indicator that the sample point is less than ``x``.
 
     The kernels "beta" and "beta2" are for data in the unit interval and
-    ``x`` in [0, 1]. The other kernels are for positive data and ``x > 0``;
-    "gamma" and "gamma2" also allow ``x = 0``, and "recipinvgauss" requires
-    ``x > bw``. At other points the returned values are not estimates, most
-    kernels return nan there.
+    ``x`` in [0, 1]. The other kernels are for positive data and ``x >= 0``.
+    At ``x = 0`` the kernels "bs", "invgamma", "invgauss", "lognorm" and
+    "weibull" are degenerate, and their values are the limits as ``x``
+    decreases to 0. "recipinvgauss" requires ``x > bw``. At other points the
+    returned values are not estimates, most kernels return nan there.
+
+    .. versionchanged:: 0.16.0
+
+       The estimates at ``x = 0`` with the kernels "bs", "invgamma",
+       "invgauss", "lognorm" and "weibull" were nan.
 
     References
     ----------
@@ -685,9 +697,89 @@ kernel_cdf_gamma2.__doc__ = f"""\
     """
 
 
+def _split_at_zero(x):
+    """Prepare the evaluation points x = 0 of the degenerate R+ kernels.
+
+    At x = 0 the scale or the mean of the Birnbaum-Saunders, inverse gamma,
+    inverse Gaussian, lognormal and Weibull kernels is 0. The points equal to
+    0 are replaced by 1, so that the kernel can be computed without dividing
+    by 0, and :func:`_limit_at_zero` replaces the kernel values there by
+    their limit.
+
+    Parameters
+    ----------
+    x : float or ndarray
+        Evaluation points.
+
+    Returns
+    -------
+    at_zero : bool or ndarray
+        Mask of the points equal to 0.
+    x : float or ndarray
+        `x`, with the points equal to 0 replaced by 1 if there are any.
+    """
+    at_zero = np.asarray(x) == 0
+    if np.any(at_zero):
+        x = np.where(at_zero, 1.0, x)
+    return at_zero, x
+
+
+def _limit_at_zero(values, at_zero, sample, kind):
+    """Replace kernel values at x = 0 by their limit as x decreases to 0.
+
+    As x decreases to 0 the kernel distribution converges to a point mass at
+    0. Its density at the sample points converges to 0. The probability that
+    the kernel variable exceeds a sample point converges to 1 for sample
+    points that are at most 0 and to 0 for positive sample points.
+
+    Parameters
+    ----------
+    values : ndarray
+        Kernel values, with the sample points along the last axis.
+    at_zero : bool or ndarray
+        Mask of the evaluation points equal to 0, from :func:`_split_at_zero`.
+    sample : array_like
+        Sample points.
+    kind : {"pdf", "cdf"}
+        Kernel for density or for cdf estimation.
+
+    Returns
+    -------
+    ndarray
+        `values` with the limits at the points ``x = 0``.
+    """
+    if not np.any(at_zero):
+        return values
+    if kind == "pdf":
+        limit = 0.0
+    else:
+        limit = np.asarray(sample) <= 0
+    return np.where(at_zero, limit, values)
+
+
+_doc_pdf_at_zero = """\
+    At ``x = 0`` the kernel values are 0, their limit as ``x`` decreases to
+    0.
+
+    .. versionchanged:: 0.16.0
+
+       The kernel values at ``x = 0`` were nan."""
+
+_doc_cdf_at_zero = """\
+    At ``x = 0`` the kernel values are their limit as ``x`` decreases to 0,
+    which is 1 for sample points that are at most 0 and 0 for positive
+    sample points.
+
+    .. versionchanged:: 0.16.0
+
+       The kernel values at ``x = 0`` were nan."""
+
+
 def kernel_pdf_invgamma(x, sample, bw):
     # Inverse gamma kernel for density, pdf, estimation
-    return stats.invgamma.pdf(sample, 1 / bw + 1, scale=x / bw)
+    at_zero, x = _split_at_zero(x)
+    pdf = stats.invgamma.pdf(sample, 1 / bw + 1, scale=x / bw)
+    return _limit_at_zero(pdf, at_zero, sample, "pdf")
 
 
 kernel_pdf_invgamma.__doc__ = f"""\
@@ -697,6 +789,8 @@ kernel_pdf_invgamma.__doc__ = f"""\
 
     The kernel is the density of the inverse gamma distribution with shape
     ``1 / bw + 1`` and scale ``x / bw``, whose mean is ``x``, for ``x > 0``.
+
+{_doc_pdf_at_zero}
 
     {doc_params}
 
@@ -710,7 +804,9 @@ kernel_pdf_invgamma.__doc__ = f"""\
 
 def kernel_cdf_invgamma(x, sample, bw):
     # Inverse gamma kernel for cumulative distribution, cdf, estimation
-    return stats.invgamma.sf(sample, 1 / bw + 1, scale=x / bw)
+    at_zero, x = _split_at_zero(x)
+    cdf = stats.invgamma.sf(sample, 1 / bw + 1, scale=x / bw)
+    return _limit_at_zero(cdf, at_zero, sample, "cdf")
 
 
 kernel_cdf_invgamma.__doc__ = f"""\
@@ -719,6 +815,8 @@ kernel_cdf_invgamma.__doc__ = f"""\
     The kernel of Micheaux and Ouimet (2020) is the survival function of the
     inverse gamma distribution with shape ``1 / bw + 1`` and scale
     ``x / bw``, whose mean is ``x``, for ``x > 0``.
+
+{_doc_cdf_at_zero}
 
     {doc_params}
 
@@ -732,9 +830,11 @@ kernel_cdf_invgamma.__doc__ = f"""\
 
 def kernel_pdf_invgauss(x, sample, bw):
     # Inverse gaussian kernel for density, pdf, estimation
+    at_zero, x = _split_at_zero(x)
     m = x
     lam = 1 / bw
-    return stats.invgauss.pdf(sample, m / lam, scale=lam)
+    pdf = stats.invgauss.pdf(sample, m / lam, scale=lam)
+    return _limit_at_zero(pdf, at_zero, sample, "pdf")
 
 
 kernel_pdf_invgauss.__doc__ = f"""\
@@ -742,6 +842,8 @@ kernel_pdf_invgauss.__doc__ = f"""\
 
     The kernel of Scaillet (2004) is the density of the inverse Gaussian
     distribution with mean ``x`` and shape ``1 / bw``, for ``x > 0``.
+
+{_doc_pdf_at_zero}
 
     {doc_params}
 
@@ -783,9 +885,11 @@ def kernel_pdf_invgauss_(x, sample, bw):
 
 def kernel_cdf_invgauss(x, sample, bw):
     # Inverse gaussian kernel for cumulative distribution, cdf, estimation
+    at_zero, x = _split_at_zero(x)
     m = x
     lam = 1 / bw
-    return stats.invgauss.sf(sample, m / lam, scale=lam)
+    cdf = stats.invgauss.sf(sample, m / lam, scale=lam)
+    return _limit_at_zero(cdf, at_zero, sample, "cdf")
 
 
 kernel_cdf_invgauss.__doc__ = f"""\
@@ -793,6 +897,8 @@ kernel_cdf_invgauss.__doc__ = f"""\
 
     The kernel is the survival function of the inverse Gaussian distribution
     with mean ``x`` and shape ``1 / bw``, for ``x > 0``.
+
+{_doc_cdf_at_zero}
 
     {doc_params}
 
@@ -893,7 +999,9 @@ kernel_cdf_recipinvgauss.__doc__ = f"""\
 
 def kernel_pdf_bs(x, sample, bw):
     # Birnbaum Saunders (normal) kernel for density, pdf, estimation
-    return stats.fatiguelife.pdf(sample, bw, scale=x)
+    at_zero, x = _split_at_zero(x)
+    pdf = stats.fatiguelife.pdf(sample, bw, scale=x)
+    return _limit_at_zero(pdf, at_zero, sample, "pdf")
 
 
 kernel_pdf_bs.__doc__ = f"""\
@@ -903,6 +1011,8 @@ kernel_pdf_bs.__doc__ = f"""\
     shape ``bw`` and scale ``x``, the median of the distribution, for
     ``x > 0``. Jin and Kawczak (2003) use the shape ``sqrt(b)``, so their
     bandwidth ``b`` corresponds to ``bw**2``.
+
+{_doc_pdf_at_zero}
 
     {doc_params}
 
@@ -916,7 +1026,9 @@ kernel_pdf_bs.__doc__ = f"""\
 
 def kernel_cdf_bs(x, sample, bw):
     # Birnbaum Saunders (normal) kernel for cdf estimation
-    return stats.fatiguelife.sf(sample, bw, scale=x)
+    at_zero, x = _split_at_zero(x)
+    cdf = stats.fatiguelife.sf(sample, bw, scale=x)
+    return _limit_at_zero(cdf, at_zero, sample, "cdf")
 
 
 kernel_cdf_bs.__doc__ = f"""\
@@ -925,6 +1037,8 @@ kernel_cdf_bs.__doc__ = f"""\
     The kernel of Mombeni et al. (2019) is the survival function of the
     Birnbaum-Saunders distribution with shape ``bw`` and scale ``x``, the
     median of the distribution, for ``x > 0``.
+
+{_doc_cdf_at_zero}
 
     {doc_params}
 
@@ -949,7 +1063,9 @@ def kernel_pdf_lognorm(x, sample, bw):
     #    variance of normal pdf
     # bw = np.exp(bw_**2 / 4) - 1  # this is inverse transformation
     bw_ = np.sqrt(4 * np.log(1 + bw))
-    return stats.lognorm.pdf(sample, bw_, scale=x)
+    at_zero, x = _split_at_zero(x)
+    pdf = stats.lognorm.pdf(sample, bw_, scale=x)
+    return _limit_at_zero(pdf, at_zero, sample, "pdf")
 
 
 kernel_pdf_lognorm.__doc__ = f"""\
@@ -958,6 +1074,8 @@ kernel_pdf_lognorm.__doc__ = f"""\
     The kernel of Jin and Kawczak (2003) is the density of the lognormal
     distribution whose logarithm has mean ``log(x)`` and variance
     ``4 * log(1 + bw)``, for ``x > 0``.
+
+{_doc_pdf_at_zero}
 
     {doc_params}
 
@@ -983,7 +1101,9 @@ def kernel_cdf_lognorm(x, sample, bw):
     #    variance of normal pdf
     # bw = np.exp(bw_**2 / 4) - 1  # this is inverse transformation
     bw_ = np.sqrt(4 * np.log(1 + bw))
-    return stats.lognorm.sf(sample, bw_, scale=x)
+    at_zero, x = _split_at_zero(x)
+    cdf = stats.lognorm.sf(sample, bw_, scale=x)
+    return _limit_at_zero(cdf, at_zero, sample, "cdf")
 
 
 kernel_cdf_lognorm.__doc__ = f"""\
@@ -992,6 +1112,8 @@ kernel_cdf_lognorm.__doc__ = f"""\
     The kernel is the survival function of the lognormal distribution whose
     logarithm has mean ``log(x)`` and variance ``4 * log(1 + bw)``, for
     ``x > 0``.
+
+{_doc_cdf_at_zero}
 
     {doc_params}
 
@@ -1041,7 +1163,9 @@ def kernel_pdf_weibull(x, sample, bw):
 
     # need shape-scale parameterization for scipy
     # references use m, lambda parameterization
-    return stats.weibull_min.pdf(sample, 1 / bw, scale=x / special.gamma(1 + bw))
+    at_zero, x = _split_at_zero(x)
+    pdf = stats.weibull_min.pdf(sample, 1 / bw, scale=x / special.gamma(1 + bw))
+    return _limit_at_zero(pdf, at_zero, sample, "pdf")
 
 
 kernel_pdf_weibull.__doc__ = f"""\
@@ -1052,6 +1176,8 @@ kernel_pdf_weibull.__doc__ = f"""\
     The kernel is the density of the Weibull distribution with shape
     ``1 / bw`` and scale ``x / Gamma(1 + bw)``, whose mean is ``x``, for
     ``x > 0``.
+
+{_doc_pdf_at_zero}
 
     {doc_params}
 
@@ -1068,7 +1194,9 @@ def kernel_cdf_weibull(x, sample, bw):
 
     # need shape-scale parameterization for scipy
     # references use m, lambda parameterization
-    return stats.weibull_min.sf(sample, 1 / bw, scale=x / special.gamma(1 + bw))
+    at_zero, x = _split_at_zero(x)
+    cdf = stats.weibull_min.sf(sample, 1 / bw, scale=x / special.gamma(1 + bw))
+    return _limit_at_zero(cdf, at_zero, sample, "cdf")
 
 
 kernel_cdf_weibull.__doc__ = f"""\
@@ -1077,6 +1205,8 @@ kernel_cdf_weibull.__doc__ = f"""\
     The kernel of Mombeni et al. (2019) is the survival function of the
     Weibull distribution with shape ``1 / bw`` and scale
     ``x / Gamma(1 + bw)``, whose mean is ``x``, for ``x > 0``.
+
+{_doc_cdf_at_zero}
 
     {doc_params}
 
