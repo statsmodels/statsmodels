@@ -25,11 +25,13 @@ instrumental variables models (``IV2SLS``, ``IVGMM`` and ``IVGMMCUE``).
 
 .. deprecated:: 0.16.0
 
-   The classes in ``statsmodels.sandbox.regression.gmm`` moved to
-   :mod:`statsmodels.base.gmm` and :mod:`statsmodels.regression.gmm`, and
-   ``IV2SLS``, ``IVRegressionResults``, ``LinearIVGMM`` and ``spec_hausman``
-   are deprecated. The sandbox names will be removed after statsmodels 0.18
-   is released.
+   ``GMM`` and ``GMMResults`` have moved from
+   ``statsmodels.sandbox.regression.gmm`` to :mod:`statsmodels.base.gmm`, and
+   ``IVGMM``, ``IVGMMResults`` and ``NonlinearIVGMM`` to
+   :mod:`statsmodels.regression.gmm`. The old location is deprecated and will
+   be removed in statsmodels 0.18.0. ``IV2SLS``, ``IVRegressionResults``,
+   ``LinearIVGMM`` and ``spec_hausman`` are deprecated and will be removed
+   after statsmodels 0.18 is released.
 
 
 Module Reference
