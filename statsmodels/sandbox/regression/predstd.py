@@ -6,15 +6,36 @@ prediction standard errors and confidence intervals
 A: josef pktd
 """
 
+import warnings
+
 import numpy as np
 from scipy import stats
+
+
+def _warn_deprecated(name, replacement):
+    warnings.warn(
+        f"statsmodels.sandbox.regression.predstd.{name} is deprecated and will "
+        f"be removed after statsmodels 0.18 is released. Use {replacement} "
+        "instead.",
+        FutureWarning,
+        stacklevel=3,
+    )
 
 
 def atleast_2dcol(x):
     """convert array_like to 2d from 1d or 0d
 
+    .. deprecated:: 0.16.0
+
+       ``atleast_2dcol`` is deprecated and will be removed after statsmodels
+       0.18 is released. Use
+       ``statsmodels.tools.validation.array_like(x, "x", ndim=2)`` instead.
+
     not tested because not used
     """
+    _warn_deprecated(
+        "atleast_2dcol", 'statsmodels.tools.validation.array_like(x, "x", ndim=2)'
+    )
     x = np.asarray(x)
     if x.ndim == 1:
         x = x[:, None]
@@ -27,6 +48,17 @@ def atleast_2dcol(x):
 
 def wls_prediction_std(res, exog=None, weights=None, alpha=0.05):
     """calculate standard deviation and confidence interval for prediction
+
+    .. deprecated:: 0.16.0
+
+       ``wls_prediction_std`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Use
+       ``res.get_prediction(exog, weights=weights)``, its ``se_obs`` and the
+       columns ``obs_ci_lower`` and ``obs_ci_upper`` of its
+       ``summary_frame(alpha=alpha)`` instead. Unlike ``get_prediction``,
+       ``wls_prediction_std`` always uses the t distribution with
+       ``res.df_resid`` degrees of freedom for the interval, also when
+       ``res.use_t`` is False.
 
     applies to WLS and OLS, not to general GLS,
     that is independently but not identically distributed observations
@@ -68,6 +100,11 @@ def wls_prediction_std(res, exog=None, weights=None, alpha=0.05):
     Greene p.111 for OLS, extended to WLS by analogy
 
     """
+    _warn_deprecated(
+        "wls_prediction_std",
+        "res.get_prediction(exog, weights=weights), its se_obs and the columns "
+        "obs_ci_lower and obs_ci_upper of its summary_frame(alpha=alpha)",
+    )
     # work around current bug:
     #    fit does not attach results to model, predict broken
     # res.model.results
