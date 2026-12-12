@@ -14,9 +14,9 @@ from scipy import stats
 from statsmodels.datasets import macrodata
 from statsmodels.stats.runs import (
     Runs,
-    RunsProb,
-    TotalRunsProb,
-    median_test_ksample,
+    _median_test_ksample,
+    _RunsProb,
+    _TotalRunsProb,
     runstest_1samp,
     runstest_2samp,
 )
@@ -605,21 +605,24 @@ def test_runstest_2samp_array_like_inputs(kind):
     )
 
 
+# The private objects below are deprecated as
+# statsmodels.sandbox.stats.runs.TotalRunsProb, RunsProb and
+# median_test_ksample; the warnings are tested in
+# statsmodels/sandbox/stats/tests/test_runs.py.
+
+
 class TestTotalRunsProb:
     def test_pdf_sums_to_one_over_full_support(self):
-        with pytest.warns(FutureWarning, match="TotalRunsProb is not used"):
-            trp = TotalRunsProb(7, 9)
+        trp = _TotalRunsProb(7, 9)
         support = np.arange(2, trp.n + 1)
         assert_allclose(trp.pdf(support).sum(), 1.0, atol=1e-10)
 
     def test_cdf_at_max_is_one(self):
-        with pytest.warns(FutureWarning, match="TotalRunsProb is not used"):
-            trp = TotalRunsProb(7, 9)
+        trp = _TotalRunsProb(7, 9)
         assert_allclose(trp.cdf(trp.n), 1.0, atol=1e-10)
 
     def test_cdf_matches_cumulative_pdf(self):
-        with pytest.warns(FutureWarning, match="TotalRunsProb is not used"):
-            trp = TotalRunsProb(7, 9)
+        trp = _TotalRunsProb(7, 9)
         r = 11
         support = np.arange(2, r + 1)
         assert_allclose(trp.cdf(r), trp.pdf(support).sum(), atol=1e-10)
@@ -630,11 +633,10 @@ def test_runsprob_pdf_matches_reference_values():
     # of the module; loose tolerance since these are sums of many
     # comb()-based terms and differ slightly at the 1e-6 level from the
     # scipy version originally used to compute them
-    with pytest.warns(FutureWarning, match="RunsProb is not used"):
-        vals = [
-            np.sum([RunsProb().pdf(xi, k, 16, 10 / 16.0) for xi in range(16)])
-            for k in range(3)
-        ]
+    vals = [
+        np.sum([_RunsProb().pdf(xi, k, 16, 10 / 16.0) for xi in range(16)])
+        for k in range(3)
+    ]
     expected = [0.99999332193894064, 0.99999999999999367, 1.0]
     assert_allclose(vals, expected, atol=1e-4)
 
@@ -644,8 +646,7 @@ class TestMedianTestKsample:
         rs = np.random.RandomState(0)
         x = rs.randn(60)
         groups = rs.randint(0, 3, 60)
-        with pytest.warns(FutureWarning, match="median_test_ksample is deprecated"):
-            (stat, _), _, _ = median_test_ksample(x, groups)
+        (stat, _), _, _ = _median_test_ksample(x, groups)
         xli = [x[groups == g] for g in np.unique(groups)]
         expected_stat, _, _, _ = stats.median_test(*xli)
         assert_allclose(stat, expected_stat)
@@ -671,8 +672,7 @@ class TestMedianTestKsample:
         rs = np.random.RandomState(0)
         x = rs.randn(60)
         groups = rs.randint(0, 3, 60)
-        with pytest.warns(FutureWarning, match="median_test_ksample is deprecated"):
-            (_, pval), _, _ = median_test_ksample(x, groups)
+        (_, pval), _, _ = _median_test_ksample(x, groups)
         xli = [x[groups == g] for g in np.unique(groups)]
         _, expected_pval, _, _ = stats.median_test(*xli)
         assert_allclose(pval, expected_pval)
@@ -683,37 +683,9 @@ class TestMedianTestKsample:
         x = rs.randn(60)
         groups = rs.randint(0, 3, 60)
         ngroups = len(np.unique(groups))
-        with pytest.warns(FutureWarning, match="median_test_ksample is deprecated"):
-            (stat, _), table, expected = median_test_ksample(x, groups)
+        (stat, _), table, expected = _median_test_ksample(x, groups)
         corrected = stats.chisquare(table.ravel(), expected.ravel(), ddof=ngroups)
         xli = [x[groups == g] for g in np.unique(groups)]
         expected_stat, expected_pval, _, _ = stats.median_test(*xli)
         assert_allclose(corrected.statistic, expected_stat)
         assert_allclose(corrected.pvalue, expected_pval)
-
-
-@pytest.mark.parametrize(
-    "name, call, text",
-    [
-        (
-            "TotalRunsProb",
-            lambda: TotalRunsProb(4, 5),
-            "is not used by statsmodels and is deprecated",
-        ),
-        ("RunsProb", RunsProb, "is not used by statsmodels and is deprecated"),
-        (
-            "median_test_ksample",
-            lambda: median_test_ksample(np.arange(30.0), np.repeat([0, 1, 2], 10)),
-            "Use scipy.stats.median_test(..., correction=False) instead.",
-        ),
-    ],
-)
-def test_deprecated(name, call, text):
-    match = f"statsmodels.sandbox.stats.runs.{name} is"
-    with pytest.warns(FutureWarning, match=match) as record:
-        call()
-    message = str(record[0].message)
-    assert text in message
-    assert "removed after statsmodels 0.18 is released" in message
-    # the warning points at the line that uses the deprecated name
-    assert record[0].filename == __file__
