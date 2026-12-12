@@ -19,7 +19,7 @@ def _deprecated(name, replacement):
     # stacklevel 3: the caller of the deprecated class
     warnings.warn(
         f"statsmodels.sandbox.nonparametric.smoothers.{name} is deprecated and "
-        "will be removed after statsmodels 0.18 is released. Use "
+        "will be removed in statsmodels 0.18.0. Use "
         f"{replacement} instead.",
         FutureWarning,
         stacklevel=3,
@@ -32,8 +32,8 @@ class KernelSmoother:
 
     .. deprecated:: 0.16.0
 
-       ``KernelSmoother`` is deprecated and will be removed after
-       statsmodels 0.18 is released. Use
+       ``KernelSmoother`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
        :class:`statsmodels.nonparametric.kernel_regression.KernelReg` with
        ``reg_type="lc"`` instead. It is known to raise a TypeError with the
        Epanechnikov and Uniform kernels.
@@ -120,8 +120,8 @@ class PolySmoother:
 
     .. deprecated:: 0.16.0
 
-       ``PolySmoother`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use :meth:`numpy.polynomial.Polynomial.fit`
+       ``PolySmoother`` is deprecated and will be removed in statsmodels
+       0.18.0. Use :meth:`numpy.polynomial.Polynomial.fit`
        instead. Its ``predict`` method is known to return wrong values when
        it is given ``order + 1`` points.
     """
