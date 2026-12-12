@@ -161,9 +161,6 @@ class TransfClayton(Transforms):
     """Transformation (generator) function of the Clayton copula.
     """
 
-    def _checkargs(self, theta):
-        return theta > 0
-
     def evaluate(self, t, theta):
         """Evaluate the Clayton copula generator function.
 
@@ -237,9 +234,6 @@ class TransfGumbel(Transforms):
 
     Requires theta >= 1.
     """
-
-    def _checkargs(self, theta):
-        return theta >= 1
 
     def evaluate(self, t, theta):
         """Evaluate the Gumbel copula generator function.
@@ -379,77 +373,3 @@ class TransfIndep(Transforms):
 
     def deriv4_inverse(self, phi, *args):
         return np.exp(-phi)
-
-
-class _TransfPower(Transforms):
-    """generic multivariate Archimedean copula with additional power transforms
-
-    Nelson p.144, equ. 4.5.2
-
-    experimental, not yet tested and used
-
-    Parameters
-    ----------
-    transform : instance of transformation class
-        The base transformation (generator) function to which the power
-        transform is applied.
-    """
-
-    def __init__(self, transform):
-        self.transform = transform
-
-    def evaluate(self, t, alpha, beta, *tr_args):
-        """Evaluate the power-transformed generator function.
-
-        Parameters
-        ----------
-        t : array_like
-            Value(s) in [0, 1] at which the generator function is
-            evaluated.
-        alpha : float
-            Power parameter applied to `t` before evaluating the base
-            transform.
-        beta : float
-            Power parameter applied to the output of the base transform.
-        *tr_args
-            Additional arguments passed to the base transform's
-            ``evaluate`` method.
-
-        Returns
-        -------
-        ndarray
-            Value(s) of the power-transformed generator function at `t`.
-        """
-        t = np.asarray(t)
-
-        phi = np.power(self.transform.evaluate(np.power(t, alpha), *tr_args),
-                       beta)
-        return phi
-
-    def inverse(self, phi, alpha, beta, *tr_args):
-        """Evaluate the inverse of the power-transformed generator function.
-
-        Parameters
-        ----------
-        phi : array_like
-            Value(s) at which the inverse generator function is evaluated.
-        alpha : float
-            Power parameter applied to the output of the base transform.
-        beta : float
-            Power parameter applied to `phi` before evaluating the base
-            transform.
-        *tr_args
-            Additional arguments passed to the base transform's
-            ``evaluate`` method.
-
-        Returns
-        -------
-        ndarray
-            Value(s) of the inverse power-transformed generator function at
-            `phi`.
-        """
-        phi = np.asarray(phi)
-        transf = self.transform
-        phi_inv = np.power(transf.evaluate(np.power(phi, 1. / beta), *tr_args),
-                           1. / alpha)
-        return phi_inv
