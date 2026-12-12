@@ -443,10 +443,7 @@ class DiscreteModel(base.LikelihoodModel):
         # appropriate times
         alpha = np.array(alpha)
         assert alpha.min() >= 0
-        try:
-            kwargs["alpha"] = alpha
-        except TypeError:
-            kwargs = dict(alpha=alpha)
+        kwargs["alpha"] = alpha
         kwargs["alpha_rescaled"] = kwargs["alpha"] / float(self.endog.shape[0])
         kwargs["trim_mode"] = trim_mode
         kwargs["size_trim_tol"] = size_trim_tol
@@ -458,7 +455,7 @@ class DiscreteModel(base.LikelihoodModel):
         if maxiter == "defined_by_method":
             if method == "l1":
                 maxiter = 1000
-            elif method == "l1_cvxopt_cp":
+            else:  # "l1_cvxopt_cp", the method was validated
                 maxiter = 70
 
         # Parameters to pass to super(...).fit()
@@ -2682,13 +2679,9 @@ def _log_1pexp(w):
 
     The real-valued case uses logaddexp, the complex-valued case
     (complex-step differentiation) uses a piecewise log1p form; both
-    are stable for arbitrarily large ``|Re(w)|``.  Integer and boolean
-    inputs are promoted to float64 since logaddexp does not accept
-    them on all numpy builds.
+    are stable for arbitrarily large ``|Re(w)|``.
     """
     w = np.asarray(w)
-    if w.dtype.kind in "biu":
-        w = w.astype(np.float64)
     if not np.iscomplexobj(w):
         return np.logaddexp(0.0, w)
     out = np.empty(w.shape, dtype=np.complex128)
