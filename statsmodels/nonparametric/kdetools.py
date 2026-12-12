@@ -1,4 +1,6 @@
 # ### Convenience Functions to be moved to kerneltools ####
+import warnings
+
 import numpy as np
 
 from statsmodels.tools.validation import array_like
@@ -13,13 +15,20 @@ def forrt(X, m=None):
     X : ndarray
         The array to transform.
     m : int, optional
-        The length used for the FFT. If None, ``len(X)`` is used.
+        The length used for the FFT, an even number. `X` is zero padded to
+        this length. If None, ``len(X)`` is used.
 
     Returns
     -------
     ndarray
-        The real and imaginary parts of the RFFT, concatenated in the
-        Munro (1976) FORTT order.
+        The real parts 0, ..., m/2 and the imaginary parts 1, ..., m/2 - 1 of
+        the RFFT divided by m, concatenated in the Munro (1976) FORTT order.
+        The array has length m.
+
+    Notes
+    -----
+    For an odd length the last imaginary part is dropped, and `revrt` does
+    not invert the result.
     """
     if m is None:
         m = len(X)
@@ -36,12 +45,12 @@ def revrt(X, m=None):
     X : ndarray
         The array, in the Munro (1976) FORTT order, to invert.
     m : int, optional
-        The length used for the inverse FFT. If None, ``len(X)`` is used.
+        The length of `X`, an even number. If None, ``len(X)`` is used.
 
     Returns
     -------
     ndarray
-        The inverse real FFT of `X`.
+        The inverse real FFT of `X` multiplied by m, of length m.
     """
     if m is None:
         m = len(X)
@@ -85,6 +94,12 @@ def counts(x, v):
     """
     Counts the number of elements of x that fall within the grid points v
 
+    .. deprecated:: 0.16.0
+
+       counts is not used in statsmodels and will be removed after
+       statsmodels 0.18 is released. Use
+       ``np.bincount(np.digitize(x, v), minlength=len(v))``.
+
     Parameters
     ----------
     x : array_like
@@ -101,6 +116,13 @@ def counts(x, v):
     -----
     Using np.digitize and np.bincount
     """
+    warnings.warn(
+        "counts is not used in statsmodels and is deprecated. It will be "
+        "removed after statsmodels 0.18 is released. Use "
+        "np.bincount(np.digitize(x, v), minlength=len(v)).",
+        FutureWarning,
+        stacklevel=2,
+    )
     idx = np.digitize(x, v)
     return np.bincount(idx, minlength=len(v))
 
@@ -108,6 +130,13 @@ def counts(x, v):
 def kdesum(x, axis=0):
     """
     Computes the sum of pairwise differences of x along the given axis
+
+    .. deprecated:: 0.16.0
+
+       kdesum is not used in statsmodels and will be removed after
+       statsmodels 0.18 is released. Use
+       ``x.shape[axis] * x - x.sum(axis=axis, keepdims=True)``, or
+       ``x.size * x - x.sum()`` for ``axis=None``.
 
     Parameters
     ----------
@@ -131,6 +160,13 @@ def kdesum(x, axis=0):
        columns of the differences between rows, an array of shape
        ``(nobs, nobs)``, and ``axis=None`` one sum per row.
     """
+    warnings.warn(
+        "kdesum is not used in statsmodels and is deprecated. It will be "
+        "removed after statsmodels 0.18 is released. Use "
+        "x.shape[axis] * x - x.sum(axis=axis, keepdims=True).",
+        FutureWarning,
+        stacklevel=2,
+    )
     x = array_like(x, "x", dtype=None)
     if axis is None:
         return x.size * x - x.sum()

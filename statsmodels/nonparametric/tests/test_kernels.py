@@ -10,8 +10,22 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_array_less
 import pandas as pd
 import pytest
+from scipy import integrate, stats
 
-from statsmodels.nonparametric.kernels import tricube
+from statsmodels.nonparametric.kernels import (
+    aitchison_aitken,
+    aitchison_aitken_cdf,
+    aitchison_aitken_convolution,
+    aitchison_aitken_reg,
+    gaussian,
+    gaussian_cdf,
+    gaussian_convolution,
+    tricube,
+    wang_ryzin,
+    wang_ryzin_cdf,
+    wang_ryzin_convolution,
+    wang_ryzin_reg,
+)
 from statsmodels.sandbox.nonparametric import kernels
 
 curdir = Path(__file__).resolve().parent
@@ -151,6 +165,84 @@ class TestBiweight(CheckKernelMixin):
     kern = kernels.Biweight()
     se_n_diff = 9
     low_rtol = 0.3
+
+
+def test_discrete_regression_kernels():
+    # The kernels of KernelCensoredReg (Li and Racine): a weight of 1 for the
+    # same value, h for another unordered value and h ** |Xi - x| for an
+    # ordered one
+    Xi = np.array([0.0, 1.0, 2.0, 1.0, 4.0])
+    expected = [0.3, 1, 0.3, 1, 0.3]
+    assert_allclose(aitchison_aitken_reg(0.3, Xi, 1.0), expected, rtol=1e-12)
+    assert_allclose(wang_ryzin_reg(0.3, Xi, 1.0), [0.3, 1, 0.3, 1, 0.027], rtol=1e-12)
+    # with h = 1 the variable has no effect, with h = 0 only the same value
+    # has weight
+    assert_allclose(aitchison_aitken_reg(1.0, Xi, 1.0), np.ones(5), rtol=1e-12)
+    assert_allclose(wang_ryzin_reg(1.0, Xi, 1.0), np.ones(5), rtol=1e-12)
+    assert_allclose(aitchison_aitken_reg(0.0, Xi, 1.0), [0, 1, 0, 1, 0], rtol=1e-12)
+    assert_allclose(wang_ryzin_reg(0.0, Xi, 1.0), [0, 1, 0, 1, 0], rtol=1e-12)
+
+
+@pytest.mark.parametrize("h", [0.1, 0.5, 0.75])
+def test_discrete_kernels_are_probabilities(h):
+    # Aitchison-Aitken: 1 - h for the same level and h / (c - 1) for each of
+    # the c - 1 other levels.  Wang-Ryzin: 1 - h for the same value and
+    # (1 - h) / 2 * h ** |Xi - x| otherwise, a probability on the integers.
+    levels = np.arange(4.0)
+    Xi = np.array([0.0, 1.0, 3.0])
+    aa = np.array([aitchison_aitken(h, Xi, x, num_levels=4) for x in levels])
+    assert_allclose(aa.sum(axis=0), np.ones(3), rtol=1e-12)
+    assert_allclose(aa[1], [h / 3, 1 - h, h / 3], rtol=1e-12)
+    # the number of levels is the number of distinct values of Xi if not given
+    assert_allclose(aitchison_aitken(h, Xi, 1.0), [h / 2, 1 - h, h / 2], rtol=1e-12)
+    # the omitted tail of the support has probability below h ** 200
+    support = np.arange(-200.0, 204.0)
+    wr = np.array([wang_ryzin(h, Xi, x) for x in support])
+    assert_allclose(wr.sum(axis=0), np.ones(3), rtol=1e-12)
+    expected = [(1 - h) * h / 2, 1 - h, (1 - h) * h**2 / 2]
+    assert_allclose(wang_ryzin(h, Xi, 1.0), expected, rtol=1e-12)
+    # the cdf kernels sum the kernels over the distinct values of Xi up to x_u
+    assert_allclose(
+        aitchison_aitken_cdf(h, Xi, 1),
+        aitchison_aitken(h, Xi, 0.0) + aitchison_aitken(h, Xi, 1.0),
+        rtol=1e-12,
+    )
+    assert_allclose(
+        wang_ryzin_cdf(h, Xi, 1.0),
+        wang_ryzin(h, Xi, 0.0) + wang_ryzin(h, Xi, 1.0),
+        rtol=1e-12,
+    )
+    # the convolution kernels sum the products over the distinct values of Xi
+    Xj = np.array(1.0)
+    expected = sum(
+        aitchison_aitken(h, Xi, x, num_levels=3) * aitchison_aitken(h, Xj, x, 3)
+        for x in np.unique(Xi)
+    )
+    assert_allclose(aitchison_aitken_convolution(h, Xi, Xj), expected, rtol=1e-12)
+    expected = sum(wang_ryzin(h, Xi, x) * wang_ryzin(h, Xj, x) for x in np.unique(Xi))
+    assert_allclose(wang_ryzin_convolution(h, Xi, Xj), expected, rtol=1e-12)
+
+
+def test_gaussian_kernels():
+    # gaussian is the standard normal density of (Xi - x) / h, without the
+    # factor 1 / h, gaussian_convolution the convolution of two of them and
+    # gaussian_cdf h times the normal cdf of (x - Xi) / h
+    h = 0.7
+    Xi = np.array([-1.0, 0.2, 0.5, 2.0])
+    x = 0.4
+    assert_allclose(gaussian(h, Xi, x), stats.norm.pdf((Xi - x) / h), rtol=1e-12)
+    conv = [
+        integrate.quad(
+            lambda t, xi=xi: gaussian(h, xi, t) * gaussian(h, x, t) / h,
+            -np.inf,
+            np.inf,
+        )[0]
+        for xi in Xi
+    ]
+    assert_allclose(gaussian_convolution(h, Xi, x), conv, rtol=1e-8)
+    assert_allclose(
+        gaussian_cdf(h, Xi, x) / h, stats.norm.cdf((x - Xi) / h), rtol=1e-12
+    )
 
 
 def test_tricube():
