@@ -287,6 +287,41 @@ class TestLowess:
         expected = np.column_stack([x, np.full(nobs, y.mean())])
         assert_allclose(res, expected, rtol=1e-12)
 
+    def test_ties_zero_robustness_weights(self):
+        # The observations at 1 alternate between 100 and -100, so their
+        # first fit is 0 and all of them get robustness weight 0. The next
+        # fit at 1 has no observation with positive weight: it is the endog
+        # of one of them in the data and nan at a point of xvals.
+        rng = np.random.default_rng(1215)
+        x = np.repeat([0.0, 1.0, 2.0], [20, 10, 20])
+        y = x + 0.1 * rng.standard_normal(50)
+        y[20:30] = np.tile([100.0, -100.0], 5)
+        groups = [x == value for value in (0.0, 1.0, 2.0)]
+        fitted = np.empty(50)
+        for group in groups:
+            fitted[group] = y[group].mean()
+        resid = np.abs(y - fitted)
+        scaled = np.minimum(resid / (6 * np.median(resid)), 1.0)
+        robust_weights = (1 - scaled**2) ** 2
+        assert_equal(robust_weights[groups[1]], np.zeros(10))
+        expected = {}
+        for value in (0.0, 2.0):
+            group = x == value
+            weights = robust_weights[group]
+            expected[value] = weights @ y[group] / weights.sum()
+        perm = rng.permutation(50)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            res = lowess(y[perm], x[perm], frac=0.1, it=1, return_sorted=False)
+            res_xvals = lowess(y, x, frac=0.1, it=1, xvals=np.array([0.0, 1.0, 2.0]))
+        res_at_one = res[x[perm] == 1.0]
+        assert np.all(np.isin(res_at_one, [100.0, -100.0]))
+        assert_equal(res_at_one, np.full(10, res_at_one[0]))
+        assert_equal(res_xvals[1], np.nan)
+        for value in (0.0, 2.0):
+            assert_allclose(res[x[perm] == value], expected[value], rtol=1e-12)
+        assert_allclose(res_xvals[[0, 2]], [expected[0.0], expected[2.0]], rtol=1e-12)
+
     def test_spike(self):
         # see 7700
         # Create a curve that is easy to fit at first but gets
