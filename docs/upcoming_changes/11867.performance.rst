@@ -1,0 +1,6 @@
+- Cross-validation of the bandwidths of
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariate` with only
+  unordered variables works on the distinct rows of the data and their counts,
+  which is much faster when there are few distinct rows, and the ``cdf`` and
+  ``sf`` of :class:`~statsmodels.nonparametric.kde.KDEUnivariate` take
+  milliseconds instead of seconds. :pr:`11867`
