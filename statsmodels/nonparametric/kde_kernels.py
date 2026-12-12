@@ -1,20 +1,31 @@
 """
-This models contains the Kernels for Kernel smoothing.
+Kernels of the univariate kernel density estimator
 
-Private module. The kernel classes are the kernels of KDEUnivariate and of
-the bandwidth selectors. statsmodels.sandbox.nonparametric.kernels serves
-their names, with a deprecation warning, until it is removed after
-statsmodels 0.18 is released.
+The classes in this module are the kernels of
+:class:`statsmodels.nonparametric.kde.KDEUnivariate`. ``KDEUnivariate.fit``
+selects one with its ``kernel`` argument and stores the instance, with the
+bandwidth and the weights of the fit, as ``KDEUnivariate.kernel``. Besides
+the kernel function, a kernel provides the density estimate at given points,
+the approximate pointwise variance and confidence interval of the estimate,
+and the constants that the bandwidth selectors use.
 
-Hopefully in the future they may be reused/extended for other kernel based
-method
+==========  ==============  ===============
+``kernel``  Class           Support
+==========  ==============  ===============
+``"biw"``   `Biweight`      [-1, 1]
+``"cos"``   `Cosine`        [-1, 1]
+``"cos2"``  `Cosine2`       [-1/2, 1/2]
+``"epa"``   `Epanechnikov`  [-1, 1]
+``"gau"``   `Gaussian`      the real line
+``"tri"``   `Triangular`    [-1, 1]
+``"tric"``  `Tricube`       [-1, 1]
+``"triw"``  `Triweight`     [-1, 1]
+``"uni"``   `Uniform`       [-1, 1]
+==========  ==============  ===============
 
-References
-----------
-
-Pointwise Kernel Confidence Bounds
-(smoothconf)
-http://fedc.wiwi.hu-berlin.de/xplore/ebooks/html/anr/anrhtmlframe62.html
+`CustomKernel`, the base class of these kernels, builds a kernel from a
+kernel function. The kernels were in statsmodels.sandbox.nonparametric.kernels
+before statsmodels 0.16.0.
 """
 
 from statsmodels.compat.python import lzip
@@ -436,6 +447,11 @@ class CustomKernel:
            band that is too wide by the factor 1 / sqrt(h) for a bandwidth h
            other than 1, and to raise a TypeError for the kernels with a
            bounded support other than Biweight if x is a Python float.
+
+        References
+        ----------
+        Pointwise Kernel Confidence Bounds,
+        http://fedc.wiwi.hu-berlin.de/xplore/ebooks/html/anr/anrhtmlframe62.html
         """
         _warn_deprecated("CustomKernel.smoothconf")
         return self._smoothconf(xs, ys, x, alpha=alpha)
@@ -881,7 +897,7 @@ class Cosine2(CustomKernel):
 
     K(u) = 1 + cos(2 * pi * u) between -0.5 and 0.5
 
-    Note: this  is the same Cosine kernel that Stata uses
+    This is the cosine kernel of Stata.
 
     Parameters
     ----------
@@ -907,6 +923,11 @@ class Tricube(CustomKernel):
     Tricube Kernel
 
     K(u) = 0.864197530864 * (1 - abs(x)**3)**3 between -1.0 and 1.0
+
+    Parameters
+    ----------
+    h : float, optional
+        The bandwidth. The default is 1.
     """
 
     def __init__(self, h=1.0):

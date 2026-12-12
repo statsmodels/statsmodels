@@ -77,7 +77,7 @@ class KDEUnivariate:
     bw_method : str
         The name of the bandwidth rule, or "user-given" for a bandwidth given
         as a number or callable. Set by `fit`.
-    kernel : CustomKernel
+    kernel : statsmodels.nonparametric.kde_kernels.CustomKernel
         The kernel instance of the class that ``kernel`` selects in `fit`,
         with bandwidth `bw` and the normalized weights, if any. Set by `fit`.
 
