@@ -269,6 +269,7 @@ Non-Parametric Tests
    median_test_ksample
    runstest_1samp
    runstest_2samp
+   Runs
 
 .. currentmodule:: statsmodels.stats.descriptivestats
 

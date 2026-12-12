@@ -25,39 +25,81 @@ import pandas as pd
 from scipy import stats
 from scipy.special import comb
 
-from statsmodels.tools.validation import array_like, bool_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    string_like,
+)
 
 
 class Runs:
-    """class for runs in a binary sequence
+    """
+    Runs in a binary sequence and the runs test for randomness
 
+    A run is a maximal sequence of equal values, for example ``[0, 0, 1, 0]``
+    has the three runs ``[0, 0]``, ``[1]`` and ``[0]``.
 
     Parameters
     ----------
-    x : array_like, 1d
-        data array,
+    x : array_like
+        1-dimensional sequence of the values 0 and 1 (or False and True).
 
+    Attributes
+    ----------
+    x : ndarray
+        The sequence, as a float array.
+    runstart : ndarray
+        The index of the first element of each run, followed by ``len(x)``.
+    runs : ndarray
+        The length of each run, in the order of the runs.
+    runs_sign : ndarray
+        The value (0 or 1) of each run.
+    runs_pos : ndarray
+        The lengths of the runs of ones.
+    runs_neg : ndarray
+        The lengths of the runs of zeros.
+    runs_freqs : ndarray
+        The number of runs of each length: ``runs_freqs[k]`` is the number of
+        runs of length k.
+    n_runs : int
+        The number of runs.
+    n_pos : int
+        The number of ones.
+    npo : int
+        The number of ones, set by :meth:`runs_test`.
+    nne : int
+        The number of zeros, set by :meth:`runs_test`.
+
+    See Also
+    --------
+    runstest_1samp
+        Runs test of the values above and below a cutoff.
+    runstest_2samp
+        Wald-Wolfowitz runs test for two samples.
 
     Notes
     -----
-    This was written as a more general class for runs. This has some redundant
-    calculations when only the runs_test is used.
+    This is the classical definition of runs. Other definitions, not used
+    here, count overlapping runs, or start counting a new run after a run of
+    a fixed length.
 
-    TODO: make it lazy
+    .. versionchanged:: 0.16.0
 
-    The runs test could be generalized to more than 1d if there is a use case
-    for it.
-
-    This should be extended once I figure out what the distribution of runs
-    of any length k is.
-
-    The exact distribution for the runs test is also available but not yet
-    verified.
+       ``x`` can be any array_like, for example a list, a pandas Series or a
+       one-column DataFrame; a list used to raise a ``TypeError``. An empty
+       ``x`` and an ``x`` with values other than 0 and 1 (including NaN)
+       raise a ``ValueError``; they used to give a meaningless result.
 
     """
 
     def __init__(self, x):
-        self.x = np.asarray(x)
+        x = array_like(x, "x", ndim=1)
+        if x.shape[0] == 0:
+            raise ValueError("x must not be empty")
+        if not ((x == 0) | (x == 1)).all():
+            raise ValueError("x must contain only the values 0 and 1")
+        self.x = x
 
         self.runstart = runstart = np.nonzero(np.diff(np.r_[[-np.inf], x, [np.inf]]))[0]
         self.runs = runs = np.diff(runstart)
@@ -69,20 +111,62 @@ class Runs:
         self.n_pos = (x == 1).sum()
 
     def runs_test(self, correction=True):
-        """basic version of runs test
+        """
+        Runs test for randomness of the sequence
+
+        Tests the null hypothesis that, given the number of zeros and ones,
+        every ordering of the sequence is equally likely, against too few or
+        too many runs (two-sided).
 
         Parameters
         ----------
-        correction : bool
-            Following the SAS manual, for samplesize below 50, the test
-            statistic is corrected by 0.5. This can be turned off with
-            correction=False, and was included to match R, tseries, which
-            does not use any correction.
+        correction : bool, optional
+            If True (default) and the sequence has fewer than 50 elements,
+            the continuity correction moves the difference between the
+            number of runs and its mean 0.5 towards zero, or to zero if it
+            is at most 0.5 in absolute value. If False, no correction is
+            used.
 
-        pvalue based on normal distribution, with integer correction
-        if a single run is detected, pvalue is based on the Binomial distribition
+            .. versionchanged:: 0.16.0
+
+               A difference smaller than 0.5 in absolute value gives a test
+               statistic of 0 and a p-value of 1. 0.5 used to be added to
+               it, which gave a nonzero statistic and a p-value below 1.
+
+        Returns
+        -------
+        z_stat : float
+            The test statistic, asymptotically standard normal under the null
+            hypothesis.
+        pvalue : float
+            The two-sided p-value from the standard normal distribution.
+
+        Notes
+        -----
+        With :math:`n_0` zeros, :math:`n_1` ones and :math:`n = n_0 + n_1`,
+        the number of runs :math:`R` has under the null hypothesis the mean
+        and variance
+
+        .. math::
+
+           \\mu = 1 + \\frac{2 n_0 n_1}{n}, \\qquad
+           \\sigma^2 = \\frac{2 n_0 n_1 (2 n_0 n_1 - n)}{n^2 (n - 1)},
+
+        and the test statistic is :math:`z = (R - \\mu) / \\sigma`, with the
+        continuity correction applied to :math:`R - \\mu` if it is used.
+
+        If the sequence is a single run (all values are equal), the variance
+        is zero. The p-value is then twice the probability ``0.5 ** (n - 1)``
+        that n independent fair Bernoulli trials form a single run, and z is
+        the standard normal quantile of half of the p-value.
+
+        .. versionchanged:: 0.16.0
+
+           A ``correction`` that is not a bool (or the integer 0 or 1) is
+           deprecated.
 
         """
+        correction = bool_like(correction, "correction")
         self.npo = npo = (self.runs_pos).sum()
         self.nne = nne = (self.runs_neg).sum()
 
@@ -101,7 +185,7 @@ class Runs:
             z = rdemean
         elif rdemean > 0.5:
             z = rdemean - 0.5
-        elif rdemean < 0.5:
+        elif rdemean < -0.5:
             z = rdemean + 0.5
         else:
             z = 0.0
@@ -112,32 +196,66 @@ class Runs:
 
 
 def runstest_1samp(x, cutoff="mean", correction=True):
-    """use runs test on binary discretized data above/below cutoff
+    """
+    Runs test for randomness of the values above and below a cutoff
 
     Parameters
     ----------
     x : array_like
-        data, numeric
-    cutoff : {'mean', 'median'} or number
-        This specifies the cutoff to split the data into large and small
-        values.
-    correction : bool
-        Following the SAS manual, for samplesize below 50, the test
-        statistic is corrected by 0.5. This can be turned off with
-        correction=False, and was included to match R, tseries, which
-        does not use any correction.
+        1-dimensional numeric data. Must not contain NaN.
+    cutoff : {"mean", "median"} or float, optional
+        The cutoff that splits the data into large and small values: the mean
+        (default) or the median of x, or a number.
+    correction : bool, optional
+        If True (default) and x has fewer than 50 elements, the continuity
+        correction moves the difference between the number of runs and its
+        mean 0.5 towards zero, or to zero if it is at most 0.5 in absolute
+        value. If False, no correction is used.
+
+        .. versionchanged:: 0.16.0
+
+           A difference smaller than 0.5 in absolute value gives a test
+           statistic of 0 and a p-value of 1. 0.5 used to be added to it,
+           which gave a nonzero statistic and a p-value below 1.
 
     Returns
     -------
     z_stat : float
-        test statistic, asymptotically normally distributed
-    p-value : float
-        p-value, reject the null hypothesis if it is below an type 1 error
-        level, alpha .
+        The test statistic, asymptotically standard normal under the null
+        hypothesis.
+    pvalue : float
+        The two-sided p-value from the standard normal distribution.
+
+    See Also
+    --------
+    Runs
+        Runs in a binary sequence and the runs test.
+    runstest_2samp
+        Wald-Wolfowitz runs test for two samples.
+
+    Notes
+    -----
+    The values at or above the cutoff are coded as 1 and the values below it
+    as 0, and :meth:`Runs.runs_test` tests the null hypothesis that every
+    ordering of this binary sequence is equally likely. Too few runs
+    indicate positive dependence (for example, a trend or positive
+    autocorrelation), too many runs negative dependence.
+
+    .. versionchanged:: 0.16.0
+
+       The arguments are validated. ``x`` can be a one-column DataFrame or
+       an array of shape (n, 1). An empty ``x`` and NaN in ``x`` raise a
+       ``ValueError`` instead of returning a meaningless result, and a bool
+       ``cutoff`` raises a ``TypeError``. A ``correction`` that is not a
+       bool (or the integer 0 or 1) is deprecated.
 
     """
 
     x = array_like(x, "x")
+    if x.shape[0] == 0:
+        raise ValueError("x must not be empty")
+    if np.isnan(x).any():
+        raise ValueError("x must not contain missing values (NaN)")
     if isinstance(cutoff, str):
         cutoff = string_like(cutoff, "cutoff", options=("mean", "median"), lower=False)
     if cutoff == "mean":
@@ -145,30 +263,29 @@ def runstest_1samp(x, cutoff="mean", correction=True):
     elif cutoff == "median":
         cutoff = np.median(x)
     else:
-        cutoff = float(cutoff)
+        cutoff = float_like(cutoff, "cutoff")
     xindicator = (x >= cutoff).astype(int)
     return Runs(xindicator).runs_test(correction=correction)
 
 
 def runstest_2samp(x, y=None, groups=None, correction=True):
-    """Wald-Wolfowitz runstest for two samples
+    """
+    Wald-Wolfowitz runs test for two samples
 
     This tests whether two samples come from the same distribution.
 
     Parameters
     ----------
     x : array_like
-        1-dimensional data, numeric, contains either one group, if y is also
-        given, or both groups, if additionally a group indicator is provided.
+        1-dimensional numeric data: the first sample if y is given, otherwise
+        the observations of both samples, with their group labels in groups.
         Must not contain NaN.
     y : array_like, optional
-        1-dimensional data, numeric. Must not contain NaN.
+        1-dimensional numeric data, the second sample. Must not contain NaN.
     groups : array_like, optional
-        group labels or indicator the data for both groups is given in a
-        single 1-dimensional array, x. If group labels are not [0,1], then
-        the unique values found in groups are used as the two group labels.
-        It must have the same length as x and must not contain missing
-        values. It is not used if y is given.
+        The group label of each observation in x, if the data of both samples
+        are in x. It must have exactly two distinct values, the same length as
+        x and no missing values. It is not used if y is given.
 
         .. versionchanged:: 0.16.0
 
@@ -176,49 +293,51 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
            strings. Labels other than 0 and 1 used to give a wrong result
            or raise an error.
     correction : bool, optional
-        Following the SAS manual, for samplesize below 50, the test
-        statistic is corrected by 0.5. This can be turned off with
-        correction=False, and was included to match R, tseries, which
-        does not use any correction.
+        If True (default) and there are fewer than 50 observations in the two
+        samples together, the continuity correction moves the difference
+        between the number of runs and its mean 0.5 towards zero, or to zero
+        if it is at most 0.5 in absolute value. If False, no correction is
+        used.
+
+        .. versionchanged:: 0.16.0
+
+           A difference smaller than 0.5 in absolute value gives a test
+           statistic of 0 and a p-value of 1. 0.5 used to be added to it,
+           which gave a nonzero statistic and a p-value below 1.
 
     Returns
     -------
     z_stat : float
-        test statistic, asymptotically normally distributed
-    p-value : float
-        p-value, reject the null hypothesis if it is below an type 1 error
-        level, alpha .
+        The test statistic, asymptotically standard normal under the null
+        hypothesis.
+    pvalue : float
+        The two-sided p-value from the standard normal distribution.
 
+    See Also
+    --------
+    runstest_1samp
+        Runs test of the values above and below a cutoff.
+    Runs
+        Runs in a binary sequence and the runs test.
 
     Notes
     -----
-    Wald-Wolfowitz runs test.
+    The observations of the two samples are sorted together, and
+    :meth:`Runs.runs_test` is applied to the sequence of their group labels.
+    Too few runs indicate that the distributions differ, for example in
+    location or in scale. The test is two-sided.
 
-    If there are ties, then the test statistic and p-value that is
-    reported, is based on the higher p-value between sorting all tied
-    observations of the same group
+    The test is intended for continuous distributions. If there are ties,
+    the test is computed twice, once with the tied observations of the
+    first group sorted after those of the second group and once the other
+    way round, and the result with the larger p-value is reported. Both
+    orderings keep the tied observations of each group together, so the
+    number of runs is close to the smallest number that the ties allow.
 
-
-    This test is intended for continuous distributions
-    SAS has treatment for ties, but not clear, and sounds more complicated
-    (minimum and maximum possible runs prevent use of argsort)
-    (maybe it's not so difficult, idea: add small positive noise to first
-    one, run test, then to the other, run test, take max(?) p-value - DONE
-    This gives not the minimum and maximum of the number of runs, but should
-    be close. Not true, this is close to minimum but far away from maximum.
-    maximum number of runs would use alternating groups in the ties.)
-    Maybe adding random noise would be the better approach.
-
-    SAS has exact distribution for sample size <=30, does not look standard
-    but should be easy to add.
-
-    currently two-sided test only
-
-    This has not been verified against a reference implementation. In a short
-    Monte Carlo simulation where both samples are normally distribute, the test
-    seems to be correctly sized for larger number of observations (30 or
-    larger), but conservative (i.e., reject less often than nominal) with a
-    sample size of 10 in each group.
+    In a short Monte Carlo simulation with normally distributed samples,
+    the test was correctly sized with 30 or more observations in each
+    group, and conservative (it rejected less often than the nominal level)
+    with 10 observations in each group.
 
     .. versionchanged:: 0.16.0
 
@@ -226,13 +345,6 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
        length as ``x``, NaN in ``x``, ``y`` or ``groups`` and an empty ``y``
        now raise a ``ValueError`` instead of returning a meaningless result
        or raising an unrelated error. Integer data with ties is accepted.
-
-    See Also
-    --------
-    runs_test_1samp
-    Runs
-    RunsProb
-
     """
     x = array_like(x, "x", ndim=1)
     correction = bool_like(correction, "correction")
