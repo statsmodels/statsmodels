@@ -173,6 +173,12 @@ class KernelReg(GenericKDE):
         ``levels`` is the number of distinct values of the variable, and the
         bandwidth of an ordered variable is less than 1.
 
+        The rule of thumb of 'normal_reference' is
+        ``1.06 * min(s, IQR / 1.349) * nobs ** (-1 / (4 + q))`` for a
+        continuous variable, where ``s`` and ``IQR`` are its standard deviation
+        and interquartile range and ``q`` is the number of continuous
+        variables.
+
         .. versionchanged:: 0.16.0
 
             The bandwidths of discrete variables that are selected by
@@ -300,10 +306,7 @@ class KernelReg(GenericKDE):
             X = np.std(self.exog, axis=0)
             h0 = 1.06 * X * self.nobs ** (-1.0 / (4 + self.k_vars))
             if bw == "normal_reference":
-                # the rule of thumb is only defined for continuous variables,
-                # the discrete variables are not smoothed
-                ix_cont, _, _ = _get_type_pos(self.var_type)
-                return np.where(ix_cont, h0, 0.0)
+                return self._normal_reference()
             # Workaround to avoid instance methods in __dict__
             if bw == "cv_ls":
                 # the vectorized criterion of the local constant estimator
@@ -1127,6 +1130,28 @@ class KernelReg(GenericKDE):
         """
         data = data[:, 1:]
         return _compute_min_std_IQR(data)
+
+    def _normal_reference(self):
+        """
+        The normal reference rule of thumb bandwidths
+
+        Returns
+        -------
+        ndarray
+            The bandwidths ``1.06 * min(s, IQR / 1.349) * n ** (-1 / (4 + q))``
+            of the continuous variables, where ``s`` and ``IQR`` are the
+            standard deviation and the interquartile range of the variable,
+            ``n`` is the number of observations and ``q`` is the number of
+            continuous variables, and 0, no smoothing, for the discrete
+            variables.
+        """
+        ix_cont, _, _ = _get_type_pos(self.var_type)
+        bw = np.zeros(self.k_vars)
+        n_cont = np.count_nonzero(ix_cont)
+        if n_cont > 0:
+            dispersion = _compute_min_std_IQR(self.exog[:, ix_cont])
+            bw[ix_cont] = 1.06 * dispersion * self.nobs ** (-1.0 / (4 + n_cont))
+        return bw
 
 
 class KernelCensoredReg(KernelReg):

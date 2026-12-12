@@ -1431,8 +1431,9 @@ def test_kernelreg_r_squared(reg_type, var_type, r2):
 @pytest.mark.filterwarnings("ignore::FutureWarning")
 def test_kernelreg_normal_reference_bw():
     # 'normal_reference' is the rule of thumb bandwidth of the continuous
-    # variables, the same expression that supplies the starting values of
-    # 'cv_ls' and 'aic'
+    # variables, 1.06 * min(std, IQR / 1.349) * nobs ** (-1 / (4 + q)) with
+    # the number q of continuous variables.  For evenly spaced values, the
+    # standard deviation, 0.29 times the range, is the smaller.
     y = np.linspace(-1.0, 1.0, 200)
     x = np.linspace(-2.0, 2.0, 200)[:, None]
     model = KernelReg(y, x, "c", bw="normal_reference", rng=12345)
@@ -1448,7 +1449,7 @@ def test_kernelreg_normal_reference_bw():
     y2 = y + 0.5 * (x2[:, 1] == 1)
     for var_type in ("cu", "co"):
         model2 = KernelReg(y2, x2, var_type, bw="normal_reference", rng=12345)
-        h = 1.06 * np.std(x2[:, 0], axis=0) * 200 ** (-1.0 / (4 + 2))
+        h = 1.06 * np.std(x2[:, 0], axis=0) * 200 ** (-1.0 / (4 + 1))
         npt.assert_allclose(model2.bw, [h, 0.0], rtol=1e-12)
         # the local linear fit of the observations at the same level
         points = np.array([[-1.0, 0.0], [0.5, 1.0], [1.5, 2.0]])
@@ -1462,6 +1463,21 @@ def test_kernelreg_normal_reference_bw():
                 design.T @ (weights[:, None] * design), design.T @ (weights * y2[level])
             )
             npt.assert_allclose(mean_i, params[0], rtol=1e-10)
+
+
+def test_kernelreg_normal_reference_bw_of_tailed_variable():
+    # The quartiles of the continuous variable are -1 and 1 for any
+    # interpolation between order statistics, so that IQR / 1.349 = 2 / 1.349,
+    # which is smaller than its standard deviation, 2.5
+    x = np.r_[[-12.0] * 6, [-1.0] * 94, [0.0] * 100, [1.0] * 94, [12.0] * 6]
+    exog = np.column_stack((x, np.arange(300) % 3))
+    y = np.sin(x / 4) + (exog[:, 1] == 1) + 0.1 * np.cos(np.arange(300))
+    h = 1.06 * 2 / 1.349 * 300 ** (-1.0 / (4 + 1))
+    for var_type in ("cu", "co"):
+        model = KernelReg(y, exog, var_type, bw="normal_reference", rng=0)
+        npt.assert_allclose(model.bw, [h, 0.0], rtol=1e-12)
+    model = KernelReg(y, x, "c", bw="normal_reference", rng=0)
+    npt.assert_allclose(model.bw, h, rtol=1e-12)
 
 
 @pytest.mark.parametrize("scale", [1, 1000])
