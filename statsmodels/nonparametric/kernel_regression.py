@@ -575,6 +575,13 @@ class KernelReg(GenericKDE):
             continuous variables are tested jointly.  Continuous and discrete
             variables cannot be tested together, and a discrete variable is
             tested on its own.
+
+            .. deprecated:: 0.16.0
+
+                Several discrete variables warn and will raise a ValueError
+                after statsmodels 0.18 is released.  Test one discrete
+                variable at a time.
+
         nboot : int, optional
             Number of bootstrap samples used to determine the distribution
             of the test statistic in a finite sample. Default is 50.
@@ -605,6 +612,16 @@ class KernelReg(GenericKDE):
         """
         var_pos = np.asarray(var_pos)
         ix_cont, ix_ord, ix_unord = _get_type_pos(self.var_type)
+        if not np.any(ix_cont[var_pos]) and var_pos.size > 1:
+            # TestRegCoefD sets all tested variables to the same level, which
+            # is not a joint test of several discrete variables
+            warnings.warn(
+                "Testing several discrete variables together is deprecated "
+                "and will raise a ValueError after statsmodels 0.18 is "
+                "released.  Test one discrete variable at a time.",
+                FutureWarning,
+                stacklevel=2,
+            )
         if np.any(ix_cont[var_pos]):
             if np.any(ix_ord[var_pos]) or np.any(ix_unord[var_pos]):
                 raise ValueError("Discrete variable in hypothesis. Must be continuous")
