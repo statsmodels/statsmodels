@@ -559,16 +559,124 @@ def test_fast_linbin_boundary_observations():
     )
 
 
+def _fft_error_bound(support, bw):
+    # kdensityfft bins the data linearly on max(gridsize, 512) points that
+    # extend 4 bandwidths past both ends of the support, and interpolates
+    # the density linearly onto the support. Each step errs by at most
+    # delta**2 / 8 * max|f''| <= delta**2 / 8 * phi(0) / bw**3 for the
+    # gaussian kernel, where delta is the spacing of the binning grid.
+    nbin = max(len(support), 512)
+    delta = (support[-1] - support[0] + 8 * bw) / (nbin - 1)
+    return 2 * delta**2 / 8 * stats.norm.pdf(0) / bw**3
+
+
 def test_kde_fft_cut_zero():
-    # GH 9556: with cut=0 the largest observation sits exactly on the last
+    # GH 9556: with cut=0 the largest observation sat exactly on the last
     # grid point; the FFT path wrote past the end of the bin counts and
-    # dropped the smallest observation, so the density integrated to 5/6.
-    x = [24.0, 43.0, 27.0, 15.0, 37.0, 8.82]
+    # dropped the smallest observation. With cut=0 the grid covers only the
+    # range of the data, so the density integrates to the kernel mass of the
+    # observations inside that range, not to 1.
+    x = np.array([24.0, 43.0, 27.0, 15.0, 37.0, 8.82])
     kde = KDE(x)
     kde.fit(fft=True, cut=0)
     density, support = kde.density, kde.support
-    integral = np.sum(0.5 * (density[1:] + density[:-1]) * np.diff(support))
-    npt.assert_allclose(integral, 1.0, atol=0.01)
+    npt.assert_allclose(support[[0, -1]], [x.min(), x.max()], rtol=1e-13)
+    atol = _fft_error_bound(support, kde.bw)
+    npt.assert_allclose(density, kde.evaluate(support), rtol=0, atol=atol)
+    z = (x[:, None] - x) / kde.bw
+    mass = np.mean(stats.norm.cdf(z.max(0)) - stats.norm.cdf(z.min(0)))
+    # rtol for the trapezoidal rule, atol for the integral of the FFT error
+    npt.assert_allclose(
+        np.trapezoid(density, support),
+        mass,
+        rtol=1e-5,
+        atol=atol * (support[-1] - support[0]),
+    )
+
+
+@pytest.mark.parametrize("gridsize", [64, 512, 4096])
+@pytest.mark.parametrize("cut", [3, 1, 0])
+def test_kdensityfft_direct_sum(cut, gridsize):
+    # GH 2152: the FFT density differed from the kernel density estimate by
+    # more than the binning error. It used the range of the grid as the
+    # period of the transform, which made the bandwidth too large by
+    # gridsize / (gridsize - 1), and it added the kernel mass past one end of
+    # the grid at the other end, a large error for cut=1 and cut=0.
+    rng = np.random.default_rng(2152)
+    x = np.r_[rng.standard_normal(150), 4 + 0.5 * rng.standard_normal(50)]
+    bw = 0.6
+    kde = KDE(x).fit(bw=bw, gridsize=gridsize, cut=cut)
+    support = kde.support
+    assert len(support) == gridsize
+    ends = [x.min() - cut * bw, x.max() + cut * bw]
+    npt.assert_allclose(support[[0, -1]], ends, rtol=1e-13)
+    exact = stats.norm.pdf((support[:, None] - x) / bw).mean(1) / bw
+    npt.assert_allclose(kde.evaluate(support), exact, rtol=1e-13)
+    atol = _fft_error_bound(support, bw)
+    npt.assert_allclose(kde.density, exact, rtol=0, atol=atol)
+
+
+def test_kdensityfft_nonnegative():
+    # Between two clusters 100 bandwidths apart the density underflows to 0,
+    # and the FFT leaves rounding errors of either sign there
+    x = np.array([0.0, 0.5, 1.0, 100.0, 100.5, 101.0])
+    res = kdensityfft(x, bw=0.5, gridsize=512)
+    assert res.density.min() >= 0
+    exact = stats.norm.pdf((res.grid[:, None] - x) / 0.5).mean(1) / 0.5
+    atol = _fft_error_bound(res.grid, 0.5)
+    npt.assert_allclose(res.density, exact, rtol=0, atol=atol)
+
+
+# density(R_DENSITY_X, bw = 0.5, kernel = "gaussian", n = gridsize,
+# cut = cut)$y in R 4.6.2, which bins and interpolates the same way. R's bw
+# is the standard deviation of the kernel, which for the gaussian kernel is
+# the bw of kdensityfft, and R's grid runs from min - cut * bw to
+# max + cut * bw like kdensityfft's for a gridsize that is a power of 2.
+# For gridsize 1024 the values are at the 0-based indices 0, 128, ..., 896,
+# 1023.
+R_DENSITY_X = np.array([-1.73, -1.21, -0.86, -0.52, -0.31, -0.07, 0.14, 0.38])
+R_DENSITY_X = np.r_[R_DENSITY_X, [0.55, 0.92, 1.37, 2.08, 2.64, 3.15, 3.71]]
+R_DENSITY = {
+    (3, 16): np.array(
+        """
+        0.00060867171520544475 0.010034159572708997 0.053763716208466192
+        0.12327940626154353 0.18971869046913697 0.25194177116272942
+        0.2718311341824986 0.21888915366605513 0.14509117440440752
+        0.11090941422915804 0.11677516176130556 0.12174925423283571
+        0.10193990097121859 0.05028255289518304 0.0098070897891023197
+        0.00060380272662537431
+        """.split(),
+        dtype=float,
+    ),
+    (0, 16): np.array(
+        """
+        0.099931449412915804 0.14419344903725537 0.18673192722700099
+        0.22896835269884233 0.26287814068880738 0.27331684681524249
+        0.25111872143793829 0.20497619879595647 0.15639004912207091
+        0.12249597795096311 0.110255794171614 0.11397698344593325
+        0.12064634213313467 0.12152356302758147 0.11180774691644604
+        0.087245343798425523
+        """.split(),
+        dtype=float,
+    ),
+    (1, 1024): np.array(
+        """
+        0.040342196817099003 0.1374585471835964 0.23157219209462299
+        0.27030897647492047 0.1792492735228142 0.11149769876659661
+        0.12041600177598358 0.10867726386775764 0.038276241614887838
+        """.split(),
+        dtype=float,
+    ),
+}
+
+
+@pytest.mark.parametrize("cut, gridsize", list(R_DENSITY))
+def test_kdensityfft_r_density(cut, gridsize):
+    res = kdensityfft(R_DENSITY_X, bw=0.5, gridsize=gridsize, cut=cut)
+    ends = [R_DENSITY_X.min() - cut * 0.5, R_DENSITY_X.max() + cut * 0.5]
+    npt.assert_allclose(res.grid[[0, -1]], ends, rtol=1e-13)
+    idx = np.arange(gridsize) if gridsize == 16 else np.r_[0:1024:128, 1023]
+    npt.assert_allclose(res.density[idx], R_DENSITY[cut, gridsize], rtol=1e-12)
 
 
 def test_fit_self():
