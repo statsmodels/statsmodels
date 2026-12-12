@@ -85,11 +85,11 @@ class KDEMultivariate(GenericKDE):
 
     Parameters
     ----------
-    data : list of ndarrays or 2-D ndarray
+    data : array_like
         The training data for the Kernel Density Estimation, used to determine
-        the bandwidth(s).  If a 2-D array, should be of shape
-        (num_observations, num_variables).  If a list, each list element is a
-        separate observation.
+        the bandwidth(s).  A 2-D array of shape (nobs, k_vars), or a sequence
+        of k_vars 1-D arrays, one for each variable.  The data of a single
+        variable can be 1-D.
     var_type : str
         The type of the variables:
 
@@ -121,7 +121,7 @@ class KDEMultivariate(GenericKDE):
             of the kernels, so that the density estimate was not a
             probability mass function.
 
-    defaults : EstimatorSettings instance, optional
+    defaults : EstimatorSettings, optional
         The default values for (efficient) bandwidth estimation.
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, the legacy global (singleton) ``RandomState``
@@ -142,8 +142,16 @@ class KDEMultivariate(GenericKDE):
 
     Attributes
     ----------
-    bw : array_like
-        The bandwidth parameters.
+    bw : ndarray
+        The bandwidth parameters, one for each variable.
+    data : ndarray
+        The training data, of shape (nobs, k_vars).
+    nobs : int
+        The number of observations.
+    k_vars : int
+        The number of variables.
+    var_type : str
+        The type of the variables.
 
     See Also
     --------
@@ -151,18 +159,19 @@ class KDEMultivariate(GenericKDE):
 
     Examples
     --------
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> nobs = 300
-    >>> np.random.seed(1234)  # Seed random generator
-    >>> c1 = np.random.normal(size=(nobs,1))
-    >>> c2 = np.random.normal(2, 1, size=(nobs,1))
+    >>> rng = np.random.default_rng(1234)
+    >>> c1 = rng.normal(size=nobs)
+    >>> c2 = rng.normal(2, 1, size=nobs)
 
     Estimate a bivariate distribution and display the bandwidth found:
 
-    >>> dens_u = sm.nonparametric.KDEMultivariate(data=[c1,c2],
-    ...     var_type='cc', bw='normal_reference')
+    >>> dens_u = sm.nonparametric.KDEMultivariate(data=[c1, c2],
+    ...     var_type='cc', bw='normal_reference', rng=rng)
     >>> dens_u.bw
-    array([ 0.39967419,  0.38423292])
+    array([0.42146699, 0.41994233])
     """
 
     @deprecate_kwarg("seed", "rng")
@@ -196,9 +205,11 @@ class KDEMultivariate(GenericKDE):
 
     def loo_likelihood(self, bw, func=lambda x: x):
         r"""
-        Returns the leave-one-out likelihood function
+        Returns the negative leave-one-out likelihood function
 
-        The leave-one-out likelihood function for the unconditional KDE.
+        The negative leave-one-out likelihood function for the unconditional
+        KDE.  With ``func=np.log`` it is the criterion that the cross
+        validation ``bw="cv_ml"`` minimizes.
 
         Parameters
         ----------
@@ -211,7 +222,9 @@ class KDEMultivariate(GenericKDE):
         Returns
         -------
         L : float
-            The value of the leave-one-out function for the data.
+            The value of the leave-one-out function for the data,
+            :math:`-\sum_{i=1}^{n} func((n-1) f_{-i}(X_{i}))`.  The
+            leave-one-out density is not divided by :math:`n - 1`.
 
         Notes
         -----
@@ -430,19 +443,21 @@ class KDEMultivariateConditional(GenericKDE):
     Conditional multivariate kernel density estimator
 
     Calculates ``P(Y_1,Y_2,...Y_n | X_1,X_2...X_m) =
-    P(X_1, X_2,...X_n, Y_1, Y_2,..., Y_m)/P(X_1, X_2,..., X_m)``.
+    P(X_1, X_2,...X_m, Y_1, Y_2,..., Y_n)/P(X_1, X_2,..., X_m)``.
     The conditional density is by definition the ratio of the two densities,
     see [1]_.
 
     Parameters
     ----------
-    endog : list of ndarrays or 2-D ndarray
+    endog : array_like
         The training data for the dependent variables, used to determine
-        the bandwidth(s).  If a 2-D array, should be of shape
-        (num_observations, num_variables).  If a list, each list element is a
-        separate observation.
-    exog : list of ndarrays or 2-D ndarray
-        The training data for the independent variable; same shape as `endog`.
+        the bandwidth(s).  A 2-D array of shape (nobs, k_dep), or a sequence
+        of k_dep 1-D arrays, one for each variable.  The data of a single
+        variable can be 1-D.
+    exog : array_like
+        The training data for the independent variables, a 2-D array of shape
+        (nobs, k_indep) or a sequence of k_indep 1-D arrays, like `endog`.
+        `indep_type` has a type specifier for each of the k_indep variables.
     dep_type : str
         The type of the dependent variables:
 
@@ -476,7 +491,7 @@ class KDEMultivariateConditional(GenericKDE):
             of the kernels, so that the density estimate was not a
             probability mass function.
 
-    defaults : EstimatorSettings instance, optional
+    defaults : EstimatorSettings, optional
         The default values for the efficient bandwidth estimation
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, the legacy global (singleton) ``RandomState``
@@ -496,8 +511,14 @@ class KDEMultivariateConditional(GenericKDE):
 
     Attributes
     ----------
-    bw : array_like
-        The bandwidth parameters
+    bw : ndarray
+        The bandwidth parameters, those of the dependent variables first.
+    endog : ndarray
+        The dependent variables, of shape (nobs, k_dep).
+    exog : ndarray
+        The independent variables, of shape (nobs, k_indep).
+    nobs : int
+        The number of observations.
 
     See Also
     --------
@@ -509,15 +530,18 @@ class KDEMultivariateConditional(GenericKDE):
 
     Examples
     --------
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> nobs = 300
-    >>> c1 = np.random.normal(size=(nobs,1))
-    >>> c2 = np.random.normal(2,1,size=(nobs,1))
+    >>> rng = np.random.default_rng(1234)
+    >>> c1 = rng.normal(size=nobs)
+    >>> c2 = rng.normal(2, 1, size=nobs)
 
     >>> dens_c = sm.nonparametric.KDEMultivariateConditional(endog=[c1],
-    ...     exog=[c2], dep_type='c', indep_type='c', bw='normal_reference')
+    ...     exog=[c2], dep_type='c', indep_type='c', bw='normal_reference',
+    ...     rng=rng)
     >>> dens_c.bw   # show computed bandwidth
-    array([ 0.41223484,  0.40976931])
+    array([0.42146699, 0.41994233])
     """
 
     @deprecate_kwarg("seed", "rng")
@@ -554,11 +578,12 @@ class KDEMultivariateConditional(GenericKDE):
         return rpr
 
     def loo_likelihood(self, bw, func=lambda x: x):
-        """
-        Returns the leave-one-out conditional likelihood of the data
+        r"""
+        Returns the negative leave-one-out conditional likelihood of the data
 
         If `func` is not equal to the default, what's calculated is a function
-        of the leave-one-out conditional likelihood.
+        of the leave-one-out conditional likelihood.  With ``func=np.log`` it
+        is the criterion that the cross validation ``bw="cv_ml"`` minimizes.
 
         Parameters
         ----------
@@ -571,7 +596,8 @@ class KDEMultivariateConditional(GenericKDE):
         Returns
         -------
         L : float
-            The value of the leave-one-out function for the data.
+            The value of the leave-one-out function for the data,
+            :math:`-\sum_{i=1}^{n} func(f_{-i}(Y_{i} | X_{i}))`.
 
         Notes
         -----
@@ -610,7 +636,8 @@ class KDEMultivariateConditional(GenericKDE):
             Evaluation data for the dependent variables.  If unspecified, the
             training data is used.
         exog_predict : array_like, optional
-            Evaluation data for the independent variables.
+            Evaluation data for the independent variables.  If unspecified,
+            the training data is used.
 
         Returns
         -------

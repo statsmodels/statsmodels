@@ -666,35 +666,43 @@ class EstimatorSettings:
         the scaling factor of each subsample.  This is useful for large
         samples (nobs >> 300) and/or multiple variables (k_vars > 3).
         If False (default), all data is used at the same time.
+
+        The scaling factor of a sub-sample is its bandwidth divided by
+        ``s * n_sub ** (-1 / (4 + q))`` for a continuous variable, with ``s``
+        the minimum of the standard deviation and the interquartile range
+        divided by 1.349 and ``q`` the number of continuous variables, and
+        divided by ``n_sub ** (-2 / (4 + q))`` for a discrete variable.  The
+        bandwidth of the full sample is the median or mean of the scaling
+        factors times the same expression for the full sample.
     randomize : bool, optional
-        If True, the bandwidth estimation is to be performed by
-        taking `n_res` random resamples (with replacement) of size `n_sub` from
-        the full sample.  If set to False (default), the estimation is
-        performed by slicing the full sample in sub-samples of size `n_sub` so
-        that all samples are used once.
+        If True, the bandwidth estimation is to be performed by taking
+        `n_res` random sub-samples of size `n_sub` from the full sample, each
+        drawn without replacement.  If set to False (default), the estimation
+        is performed by slicing the full sample in sub-samples of size `n_sub`
+        so that all samples are used once.
+    n_res : int, optional
+        The number of random sub-samples used to estimate the bandwidth.
+        Only has an effect if ``randomize == True``.  Default value is 25.
     n_sub : int, optional
         Size of the sub-samples.  Default is 50.
-    n_res : int, optional
-        The number of random re-samples used to estimate the bandwidth.
-        Only has an effect if ``randomize == True``.  Default value is 25.
     return_median : bool, optional
         If True (default), the estimator uses the median of all scaling factors
         for each sub-sample to estimate the bandwidth of the full sample.
         If False, the estimator uses the mean.
     return_only_bw : bool, optional
-        If True, the estimator is to use the bandwidth and not the
-        scaling factor.  This is *not* theoretically justified.
-        Should be used only for experimenting.
+        If True, the bandwidth is the median of the bandwidths of the
+        sub-samples, which is not scaled to the full sample.  This is *not*
+        theoretically justified.  Should be used only for experimenting.
     n_jobs : int, optional
         The number of jobs to use for parallel estimation with
-        ``joblib.Parallel``.  Default is -1, meaning ``n_cores - 1``, with
-        ``n_cores`` the number of available CPU cores.
+        ``joblib.Parallel``.  Default is -1, meaning all available CPU cores.
+        Without joblib the sub-samples are estimated one after the other.
         See the `joblib documentation
         <https://joblib.readthedocs.io/en/latest/generated/joblib.Parallel.html>`_ for more details.
 
     Examples
     --------
-    >>> settings = EstimatorSettings(randomize=True, n_jobs=3)
+    >>> settings = EstimatorSettings(efficient=True, randomize=True, n_jobs=3)
     >>> k_dens = KDEMultivariate(data, var_type, defaults=settings)
     """
 

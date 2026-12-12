@@ -1,4 +1,6 @@
 # ### Convenience Functions to be moved to kerneltools ####
+import warnings
+
 import numpy as np
 
 from statsmodels.tools.validation import array_like
@@ -92,6 +94,12 @@ def counts(x, v):
     """
     Counts the number of elements of x that fall within the grid points v
 
+    .. deprecated:: 0.16.0
+
+       counts is not used in statsmodels and will be removed after
+       statsmodels 0.18 is released. Use
+       ``np.bincount(np.digitize(x, v), minlength=len(v))``.
+
     Parameters
     ----------
     x : array_like
@@ -108,6 +116,13 @@ def counts(x, v):
     -----
     Using np.digitize and np.bincount
     """
+    warnings.warn(
+        "counts is not used in statsmodels and is deprecated. It will be "
+        "removed after statsmodels 0.18 is released. Use "
+        "np.bincount(np.digitize(x, v), minlength=len(v)).",
+        FutureWarning,
+        stacklevel=2,
+    )
     idx = np.digitize(x, v)
     return np.bincount(idx, minlength=len(v))
 
@@ -115,6 +130,13 @@ def counts(x, v):
 def kdesum(x, axis=0):
     """
     Computes the sum of pairwise differences of x along the given axis
+
+    .. deprecated:: 0.16.0
+
+       kdesum is not used in statsmodels and will be removed after
+       statsmodels 0.18 is released. Use
+       ``x.shape[axis] * x - x.sum(axis=axis, keepdims=True)``, or
+       ``x.size * x - x.sum()`` for ``axis=None``.
 
     Parameters
     ----------
@@ -138,6 +160,13 @@ def kdesum(x, axis=0):
        columns of the differences between rows, an array of shape
        ``(nobs, nobs)``, and ``axis=None`` one sum per row.
     """
+    warnings.warn(
+        "kdesum is not used in statsmodels and is deprecated. It will be "
+        "removed after statsmodels 0.18 is released. Use "
+        "x.shape[axis] * x - x.sum(axis=axis, keepdims=True).",
+        FutureWarning,
+        stacklevel=2,
+    )
     x = array_like(x, "x", dtype=None)
     if axis is None:
         return x.size * x - x.sum()
