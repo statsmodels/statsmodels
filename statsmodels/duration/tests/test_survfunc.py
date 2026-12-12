@@ -4,6 +4,7 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
+from scipy.stats import chi2
 
 from statsmodels.duration.survfunc import (
     CumIncidenceRight,
@@ -818,6 +819,253 @@ def test_survdiff_entry_3():
     z, p = survdiff(ti, st, gr, entry=entry)
     assert_allclose(z, 6.75082959)
     assert_allclose(p, 0.00937041)
+
+
+@pytest.mark.parametrize("as_list", [False, True])
+def test_survdiff_strata_entry_reported_repro(as_list):
+    # Maintainer-reported R reference (review 7290813429); R was NOT run
+    # locally. R ``coxph`` with exact ties gives chisq = 0.72 = 18/25 and
+    # p = 0.396143909152074 for this example, matching to 1e-15. Stylized
+    # call (the exact call text was not supplied):
+    #   coxph(Surv(entry, time, status) ~ group + strata(strata), ties="exact")
+    time = np.array([2, 4, 3, 5, 3, 5, 4, 6])
+    status = np.ones(8, dtype=int)
+    group = np.array([0, 0, 1, 1] * 2)
+    strata = np.repeat([0, 1], 4)
+    entry = np.array([0, 1, 1, 2, 0, 2, 1, 3])
+    if as_list:
+        time, status, group, strata, entry = map(
+            list, (time, status, group, strata, entry)
+        )
+
+    oe, variance, _, _ = _direct_survdiff_oracle(
+        time, status, group, strata=strata, entry=entry
+    )
+    _assert_survdiff_oracle(oe, [-1.0])
+    _assert_survdiff_oracle(variance, [[25 / 18]])
+    stat, pvalue = survdiff(time, status, group, strata=strata, entry=entry)
+    _assert_survdiff_oracle(stat, 18 / 25)
+    _assert_survdiff_oracle(pvalue, 0.396143909152074)
+
+
+@pytest.fixture
+def survdiff_strata_entry_data():
+    time = np.array([1.0, 2.0, 3.0, 1.0, 3.0, 1.0, 2.0, 3.0, 4.0])
+    status = np.array([1, 1, 1, 0, 0, 1, 1, 1, 0])
+    group = np.array([0, 0, 0, 1, 1, 1, 1, 0, 1])
+    strata = np.array([0, 0, 0, 0, 0, 1, 1, 1, 1])
+    entry = np.array([0.0, 1.5, 0.0, 0.0, 1.5, 0.0, 0.0, 0.0, 1.0])
+    return time, status, group, strata, entry
+
+
+def _direct_survdiff_oracle(
+    time, status, group, strata=None, entry=None, weight_type=None
+):
+    """Compute O-E and covariance directly, without survdiff or _survdiff."""
+    if weight_type not in (None, "gb", "tw"):
+        raise ValueError("oracle supports None, 'gb' and 'tw'")
+    time = np.asarray(time)
+    status = np.asarray(status)
+    group = np.asarray(group)
+    entry = None if entry is None else np.asarray(entry)
+    if strata is None:
+        strata = np.zeros(len(time), dtype=int)
+    else:
+        strata = np.asarray(strata)
+
+    groups = np.unique(group)
+    dfs = len(groups) - 1
+    oe_total = np.zeros(dfs)
+    var_total = np.zeros((dfs, dfs))
+    for stratum in np.unique(strata):
+        in_stratum = strata == stratum
+        event_times = np.unique(time[in_stratum & (status != 0)])
+        for event_time in event_times:
+            if entry is None:
+                at_risk = in_stratum & (time >= event_time)
+            else:
+                at_risk = (
+                    in_stratum & (entry < event_time) & (time >= event_time)
+                )
+            events = in_stratum & (time == event_time)
+            n_by_group = np.array(
+                [np.sum(at_risk & (group == g)) for g in groups]
+            )
+            d_by_group = np.array(
+                [np.sum(status[events & (group == g)]) for g in groups]
+            )
+            n_risk = n_by_group.sum()
+            n_events = d_by_group.sum()
+            if n_risk <= 1:
+                continue
+
+            proportions = n_by_group[1:] / n_risk
+            oe = d_by_group[1:] - n_events * proportions
+            factor = n_events * (n_risk - n_events) / (n_risk - 1)
+            covariance = factor * (
+                np.diag(proportions) - np.outer(proportions, proportions)
+            )
+            if weight_type == "gb":
+                weight = n_risk
+            elif weight_type == "tw":
+                weight = np.sqrt(n_risk)
+            else:
+                weight = 1.0
+            oe_total += weight * oe
+            var_total += weight**2 * covariance
+
+    chisq = float(oe_total @ np.linalg.solve(var_total, oe_total))
+    pvalue = float(chi2.sf(chisq, dfs))
+    return oe_total, var_total, chisq, pvalue
+
+
+def _assert_survdiff_oracle(actual, expected):
+    # Zero absolute tolerance keeps rational references strict; the relative
+    # tolerance allows for floating-point summation order.
+    assert_allclose(actual, expected, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("weight_type", [None, "gb", "tw"])
+@pytest.mark.parametrize("as_list", [False, True])
+def test_survdiff_strata_entry_weights(
+    survdiff_strata_entry_data, weight_type, as_list
+):
+    time, status, group, strata, entry = survdiff_strata_entry_data
+    if as_list:
+        time, status, group, strata, entry = map(
+            list, (time, status, group, strata, entry)
+        )
+    _, _, expected_stat, expected_pvalue = _direct_survdiff_oracle(
+        time, status, group, strata=strata, entry=entry,
+        weight_type=weight_type,
+    )
+
+    stat, pvalue = survdiff(
+        time, status, group, strata=strata, entry=entry,
+        weight_type=weight_type,
+    )
+    assert np.isfinite(stat)
+    _assert_survdiff_oracle(stat, expected_stat)
+    _assert_survdiff_oracle(pvalue, expected_pvalue)
+
+
+@pytest.mark.parametrize("weight_type", [None, "gb", "tw"])
+def test_survdiff_strata_no_entry_control(
+    survdiff_strata_entry_data, weight_type
+):
+    time, status, group, strata, _ = survdiff_strata_entry_data
+    _, _, expected_stat, expected_pvalue = _direct_survdiff_oracle(
+        time, status, group, strata=strata, weight_type=weight_type
+    )
+    stat, pvalue = survdiff(
+        time, status, group, strata=strata, weight_type=weight_type
+    )
+    _assert_survdiff_oracle(stat, expected_stat)
+    _assert_survdiff_oracle(pvalue, expected_pvalue)
+
+
+@pytest.mark.parametrize("weight_type", [None, "gb", "tw"])
+def test_survdiff_no_strata_entry_control(
+    survdiff_strata_entry_data, weight_type
+):
+    time, status, group, _, entry = survdiff_strata_entry_data
+    _, _, expected_stat, expected_pvalue = _direct_survdiff_oracle(
+        time, status, group, entry=entry, weight_type=weight_type
+    )
+    stat, pvalue = survdiff(
+        time, status, group, entry=entry, weight_type=weight_type
+    )
+    _assert_survdiff_oracle(stat, expected_stat)
+    _assert_survdiff_oracle(pvalue, expected_pvalue)
+
+
+@pytest.mark.parametrize("stratified", [False, True])
+def test_survdiff_entry_input_containers(stratified):
+    # ``entry`` is converted to an array once, alongside time/status/group,
+    # so plain lists work with and without strata. Before that move the
+    # unstratified list case raised TypeError at ``entry[ii]``.
+    time = np.array([2, 4, 3, 5, 3, 5, 4, 6])
+    status = np.ones(8, dtype=int)
+    group = np.array([0, 0, 1, 1] * 2)
+    strata = np.repeat([0, 1], 4)
+    entry = np.array([0, 1, 1, 2, 0, 2, 1, 3])
+    kw = {"strata": strata} if stratified else {}
+    kw_list = {"strata": strata.tolist()} if stratified else {}
+
+    expected = survdiff(time, status, group, entry=entry, **kw)
+    as_list = survdiff(
+        time.tolist(), status.tolist(), group.tolist(),
+        entry=entry.tolist(), **kw_list,
+    )
+    _assert_survdiff_oracle(as_list, expected)
+    _, _, oracle_stat, oracle_p = _direct_survdiff_oracle(
+        time, status, group, strata=strata if stratified else None, entry=entry
+    )
+    _assert_survdiff_oracle(expected[0], oracle_stat)
+    _assert_survdiff_oracle(expected[1], oracle_p)
+
+    # ``entry=None`` remains a distinct, legal control.
+    no_entry = survdiff(time, status, group, entry=None, **kw)
+    assert not np.isclose(no_entry[0], expected[0])
+
+
+@pytest.mark.parametrize("weight_type", [None, "gb", "tw"])
+def test_survdiff_strata_entry_censoring_and_ties(weight_type):
+    # Event/censor ties occur at 2 and 3.  Entries equal to an event time
+    # (2 and 4) must be excluded from that event's risk set.  The statistic
+    # is nonzero (1 for weight_type=None) so the test checks more than
+    # "nothing raises".
+    time = np.array([1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0])
+    status = np.array([0, 0, 0, 1, 0, 1, 1, 1])
+    group = np.array([0, 0, 0, 0, 0, 1, 1, 1])
+    strata = np.array([0, 0, 0, 0, 1, 1, 1, 1])
+    entry = np.array([0.0, 0.0, 2.0, 2.0, 0.0, 0.0, 4.0, 4.0])
+    _, _, expected_stat, expected_pvalue = _direct_survdiff_oracle(
+        time, status, group, strata=strata, entry=entry,
+        weight_type=weight_type,
+    )
+    assert expected_stat != 0
+
+    stat, pvalue = survdiff(
+        time, status, group, strata=strata, entry=entry,
+        weight_type=weight_type,
+    )
+    _assert_survdiff_oracle(stat, expected_stat)
+    _assert_survdiff_oracle(pvalue, expected_pvalue)
+
+    # Delayed entry must actually change the risk sets: dropping it gives a
+    # different statistic for the default logrank weights.
+    if weight_type is None:
+        _, _, no_entry_stat, _ = _direct_survdiff_oracle(
+            time, status, group, strata=strata, entry=None
+        )
+        _assert_survdiff_oracle(stat, 1.0)
+        assert not np.isclose(stat, no_entry_stat)
+
+
+@pytest.mark.parametrize("as_list", [False, True])
+def test_survdiff_strata_entry_reorder(survdiff_strata_entry_data, as_list):
+    time, status, group, strata, entry = survdiff_strata_entry_data
+    orders = [
+        np.arange(len(time))[::-1],
+        np.array([0, 3, 6, 1, 4, 7, 2, 5, 8]),
+    ]
+    # Reverse the sorted order of both stratum and group labels.  Changing
+    # the reference group changes the sign of O-E, but not the statistic.
+    group = np.array([11, -5])[group]
+    strata = np.array(["z", "a"])[strata]
+    for order in orders:
+        data = [value[order] for value in (time, status, group, strata, entry)]
+        if as_list:
+            data = [value.tolist() for value in data]
+        t, s, g, h, e = data
+        _, _, expected_stat, expected_pvalue = _direct_survdiff_oracle(
+            t, s, g, strata=h, entry=e
+        )
+        stat, pvalue = survdiff(t, s, g, strata=h, entry=e)
+        _assert_survdiff_oracle(stat, 18 / 25)
+        _assert_survdiff_oracle(stat, expected_stat)
+        _assert_survdiff_oracle(pvalue, expected_pvalue)
 
 
 def test_incidence2():
