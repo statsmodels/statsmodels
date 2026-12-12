@@ -573,6 +573,110 @@ def test_skip_hessian():
     assert isinstance(result_hess.normalized_cov_params, np.ndarray)
 
 
+def _data_with_missing(count):
+    """12 groups of 6 rows, with missing values in rows 3, 17 and 40"""
+    rng = np.random.default_rng(5)
+    n_groups, size = 12, 6
+    groups = np.repeat(np.arange(n_groups), size)
+    exog = rng.normal(size=(len(groups), 2))
+    offset = rng.normal(scale=0.5, size=len(groups))
+    eta = exog @ [0.6, -0.4] + offset + rng.normal(size=n_groups)[groups]
+    if count:
+        endog = rng.poisson(np.exp(eta)).astype(float)
+        endog[1::size] = np.maximum(endog[1::size], 1)
+    else:
+        endog = rng.binomial(1, 1 / (1 + np.exp(-eta))).astype(float)
+        endog[::size] = 0
+        endog[1::size] = 1
+    endog[40] = np.nan
+    exog[3, 0] = np.nan
+    exog[17, 1] = np.nan
+    return endog, exog, groups, offset
+
+
+@pytest.mark.parametrize("use_pandas", [False, True], ids=["numpy", "pandas"])
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_missing_drop(model_class, use_pandas):
+    # The rows with missing values in endog, exog or offset are dropped
+    endog, exog, groups, offset = _data_with_missing(model_class is ConditionalPoisson)
+    offset[8] = np.nan
+    keep = ~(np.isnan(endog) | np.isnan(exog).any(1) | np.isnan(offset))
+    assert keep.sum() == len(endog) - 4
+    expected = model_class(
+        endog[keep], exog[keep], groups=groups[keep], offset=offset[keep]
+    )
+
+    if use_pandas:
+        endog = pd.Series(endog, name="y")
+        exog = pd.DataFrame(exog, columns=["x1", "x2"])
+        groups = pd.Series(groups)
+        offset = pd.Series(offset)
+    model = model_class(endog, exog, groups=groups, offset=offset, missing="drop")
+
+    assert model.nobs == expected.nobs
+    assert model.nobs == keep.sum()
+    for params in [np.zeros(2), np.array([0.3, -0.2])]:
+        assert_allclose(model.loglike(params), expected.loglike(params), rtol=1e-12)
+        assert_allclose(model.score(params), expected.score(params), rtol=1e-12)
+    result = model.fit(method="newton")
+    result_expected = expected.fit(method="newton")
+    assert_allclose(result.params, result_expected.params, rtol=1e-10)
+    assert_allclose(result.bse, result_expected.bse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_formula_missing(model_class):
+    # from_formula drops the rows with missing values by default; the groups
+    # of these rows are dropped as well
+    endog, exog, groups, offset = _data_with_missing(model_class is ConditionalPoisson)
+    data = pd.DataFrame(
+        {"y": endog, "x1": exog[:, 0], "x2": exog[:, 1], "g": groups, "off": offset}
+    )
+    complete = data.dropna()
+    assert len(complete) == len(data) - 3
+    formula = "y ~ 0 + x1 + x2"
+    expected = model_class.from_formula(
+        formula, complete, groups="g", offset=complete["off"]
+    )
+
+    for groups_arg in ["g", data["g"].to_numpy()]:
+        model = model_class.from_formula(
+            formula, data, groups=groups_arg, offset=data["off"]
+        )
+        assert model.nobs == expected.nobs
+        params = np.array([0.3, -0.2])
+        assert_allclose(model.loglike(params), expected.loglike(params), rtol=1e-12)
+        result = model.fit(method="newton")
+        result_expected = expected.fit(method="newton")
+        assert_allclose(result.params, result_expected.params, rtol=1e-10)
+        assert_allclose(result.bse, result_expected.bse, rtol=1e-10)
+
+
+def test_missing_groups_length():
+    # groups must have one value per row, also when the missing values are
+    # dropped. With a formula, the length is that of the data.
+    endog, exog, groups, _ = _data_with_missing(False)
+    with pytest.raises(ValueError, match="same dimensions"):
+        ConditionalLogit(endog, exog, groups=groups[:-1], missing="drop")
+
+    data = pd.DataFrame({"y": endog, "x1": exog[:, 0], "x2": exog[:, 1]})
+    with pytest.raises(ValueError, match="mismatch"):
+        ConditionalLogit.from_formula("y ~ 0 + x1 + x2", data, groups=groups[:-1])
+
+
+def test_conditional_mnlogit_missing_drop():
+    endog, exog, groups, _ = _data_with_missing(False)
+    # endog must be integer, it has no missing values
+    endog = np.nan_to_num(endog).astype(int)
+    keep = ~np.isnan(exog).any(1)
+    expected = ConditionalMNLogit(endog[keep], exog[keep], groups=groups[keep])
+    model = ConditionalMNLogit(endog, exog, groups=groups, missing="drop")
+
+    params = np.array([0.4, -0.3])
+    assert_allclose(model.loglike(params), expected.loglike(params), rtol=1e-12)
+    assert_allclose(model.score(params), expected.score(params), rtol=1e-12)
+
+
 def _fit_conditional_logit_for_summary():
     y = np.r_[0, 1, 0, 1, 0, 1, 0, 1, 1, 1]
     g = np.r_[0, 0, 0, 1, 1, 1, 2, 2, 2, 2]
