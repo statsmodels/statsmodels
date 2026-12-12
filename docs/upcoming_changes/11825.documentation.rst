@@ -1,0 +1,10 @@
+- The docstrings of the asymmetric kernel functions in
+  ``statsmodels.nonparametric.kernels_asymmetric`` state which distribution
+  each kernel is, with its parameters as functions of ``x`` and ``bw``, and
+  for which ``x`` it is defined. The reciprocal inverse Gaussian kernel is
+  defined for ``x > bw`` only and returns nan below.
+  :func:`~statsmodels.nonparametric.kernels_asymmetric.pdf_kernel_asym` and
+  :func:`~statsmodels.nonparametric.kernels_asymmetric.cdf_kernel_asym` say
+  that the weights are used as given, without normalizing them, how a callable
+  ``kernel_type`` is called, and that the cdf estimate is the mean of the
+  kernel survival function at the sample points. :pr:`11825`
