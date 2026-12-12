@@ -806,6 +806,11 @@ class GMM(Model):
             raise ValueError("optimizer method not available")
 
         # TODO: add other optimization options and results
+        if optim_method == "fmin_l_bfgs_b":
+            # fmin_l_bfgs_b returns (x, f, info), and SciPy 1.18 removed its
+            # `disp` option (deprecated since SciPy 1.16)
+            kwds = {key: val for key, val in optim_args.items() if key != "disp"}
+            return optimizer(self.gmmobjective, start, args=(weights,), **kwds)[0]
         return optimizer(self.gmmobjective, start, args=(weights,), **optim_args)
 
     def fitgmm_cu(self, start, optim_method="bfgs", optim_args=None):
