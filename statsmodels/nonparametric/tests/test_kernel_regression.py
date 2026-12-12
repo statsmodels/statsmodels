@@ -2735,12 +2735,16 @@ def test_kernelreg_sig_test_discrete_bootstrap(effect):
 
 
 def _km_weights(endog, censor_val):
-    # the jumps of the Kaplan-Meier estimate of the distribution of the
-    # sorted endog, zero at the observations censored at censor_val
-    uncensored = (endog != censor_val).astype(float)
+    # the jumps of the Kaplan-Meier estimate of the distribution of endog at
+    # the sorted endog, zero at the observations censored at censor_val, in
+    # the order of endog
+    order = np.argsort(endog)
+    uncensored = (endog[order] != censor_val).astype(float)
     at_risk = endog.shape[0] - np.arange(endog.shape[0])
     survival = np.cumprod(1 - uncensored / at_risk)
-    return -np.diff(survival, prepend=1.0)
+    weights = np.empty(endog.shape[0])
+    weights[order] = -np.diff(survival, prepend=1.0)
+    return weights
 
 
 def _randomly_censored(nobs, effect, discrete, rng, prob=0.6):
@@ -2779,7 +2783,7 @@ def test_censored_reg_sig_test_continuous(cols, prob):
     rng = np.random.default_rng(20261231)
     y, exog = _randomly_censored(nobs, 0.5, False, rng, prob)
     model = nparam.KernelCensoredReg(y, exog, "cc", "ll", bw=bw, censor_val=0.8, rng=0)
-    # the model sorts the observations by y
+    # the observations in the order of the model
     y, exog = model.endog[:, 0], model.exog
     weights = _km_weights(y, 0.8)
     npt.assert_allclose(model.W_in[:, 0], weights, rtol=1e-12)
@@ -2890,7 +2894,7 @@ def test_censored_reg_sig_test_discrete():
 def test_censored_reg_sig_test_without_censoring(censor_val, discrete):
     # Without censored observations the censoring weights are equal, and the
     # test is the test of KernelReg on the observations in the order of the
-    # model, which sorts them by endog if censor_val is not None
+    # model
     rng = np.random.default_rng(20261233)
     y, exog = _randomly_censored(30, 0.5, discrete, rng)
     y = np.where(y == 0.8, 0.9, y)
