@@ -122,8 +122,8 @@ UNUSED = {
     "set_remove_subs",
 }
 TABLE = ["qcrit", "ccols", "crows", "cv005", "cv001"]
-# deprecated functions and classes that the shim imports from _multicomp
-SHIM_IMPORTED = sorted(
+# deprecated functions and classes, defined in the sandbox module
+SANDBOX_DEFINED = sorted(
     name for name in DEPRECATED_CALLS if name not in TABLE and "." not in name
 )
 
@@ -161,7 +161,8 @@ def test_deprecated(name):
 def test_deprecated_table(name):
     with pytest.warns(FutureWarning, match=name):
         value = getattr(mc, name)
-    assert value is _multicomp._DEPRECATED_TABLE[name]
+    assert value is mc._DEPRECATED_TABLE[name]
+    assert not hasattr(_multicomp, f"_{name}")
 
 
 @pytest.mark.parametrize("name", ["res", "c", "Tukeythreegene2", "not_a_name"])
@@ -264,14 +265,15 @@ def test_moved_import():
     assert MultiComparison is multicomp.MultiComparison
 
 
-@pytest.mark.parametrize("name", SHIM_IMPORTED)
+@pytest.mark.parametrize("name", SANDBOX_DEFINED)
 def test_shim_same_object(name):
     # the deprecated functions and classes warn when they are used, not on
     # access
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         obj = getattr(mc, name)
-    assert obj is getattr(_multicomp, name)
+    assert obj.__module__ == mc.__name__
+    assert not hasattr(_multicomp, name)
 
 
 def test_import_does_not_warn():
