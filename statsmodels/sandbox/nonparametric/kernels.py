@@ -10,7 +10,7 @@ statsmodels 0.18 is released.
 
 import warnings
 
-from statsmodels.nonparametric import _kde_kernels as _kernels
+from statsmodels.nonparametric import kde_kernels as _kernels
 
 _MOVED = (
     "Biweight",

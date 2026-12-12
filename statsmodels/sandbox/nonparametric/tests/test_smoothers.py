@@ -10,7 +10,7 @@ from numpy.polynomial import Polynomial
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
 
-from statsmodels.nonparametric import _kde_kernels as kernels
+from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.nonparametric.kernel_regression import KernelReg
 from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.sandbox.nonparametric import smoothers

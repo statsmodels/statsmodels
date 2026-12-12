@@ -3,7 +3,7 @@ Module of kernels that are able to handle continuous as well as categorical
 variables (both ordered and unordered)
 
 This is a slight deviation from the current approach in
-statsmodels.nonparametric._kde_kernels where each kernel is a class
+statsmodels.nonparametric.kde_kernels where each kernel is a class
 object.
 
 Having kernel functions rather than classes makes extension to a multivariate

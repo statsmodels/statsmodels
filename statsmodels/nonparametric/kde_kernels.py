@@ -225,7 +225,7 @@ class CustomKernel:
 
         .. deprecated:: 0.16.0
 
-           statsmodels.nonparametric._kde_kernels.CustomKernel.in_domain is
+           statsmodels.nonparametric.kde_kernels.CustomKernel.in_domain is
            not used by statsmodels and is deprecated. It will be removed after
            statsmodels 0.18 is released. It is known to return tuples, not
            arrays, for a kernel with a bounded support.
@@ -379,7 +379,7 @@ class CustomKernel:
 
         .. deprecated:: 0.16.0
 
-           statsmodels.nonparametric._kde_kernels.CustomKernel.smooth is
+           statsmodels.nonparametric.kde_kernels.CustomKernel.smooth is
            not used by statsmodels and is deprecated. It will be removed after
            statsmodels 0.18 is released. It is known to raise a TypeError for
            the kernels with a bounded support other than Biweight if x is a
@@ -404,7 +404,7 @@ class CustomKernel:
 
         .. deprecated:: 0.16.0
 
-           statsmodels.nonparametric._kde_kernels.CustomKernel.smoothvar is
+           statsmodels.nonparametric.kde_kernels.CustomKernel.smoothvar is
            not used by statsmodels and is deprecated. It will be removed after
            statsmodels 0.18 is released. It is known to raise a TypeError for
            the kernels with a bounded support other than Biweight if x is a
@@ -430,7 +430,7 @@ class CustomKernel:
 
         .. deprecated:: 0.16.0
 
-           statsmodels.nonparametric._kde_kernels.CustomKernel.smoothconf is
+           statsmodels.nonparametric.kde_kernels.CustomKernel.smoothconf is
            not used by statsmodels and is deprecated. It will be removed after
            statsmodels 0.18 is released. It is known to give a 1 - alpha
            band that is too wide by the factor 1 / sqrt(h) for a bandwidth h
@@ -760,7 +760,7 @@ class Biweight(CustomKernel):
 
         .. deprecated:: 0.16.0
 
-           statsmodels.nonparametric._kde_kernels.Biweight.smoothconf_ is
+           statsmodels.nonparametric.kde_kernels.Biweight.smoothconf_ is
            not used by statsmodels and is deprecated. It will be removed after
            statsmodels 0.18 is released. It is known to give bounds that
            differ from the 1 sigma bounds by the factor sqrt(L2Norm / h).

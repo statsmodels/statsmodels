@@ -11,7 +11,7 @@ import pytest
 from scipy import stats
 
 from statsmodels.distributions.mixture_rvs import mixture_rvs
-from statsmodels.nonparametric import _kde_kernels as kernels
+from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.nonparametric.bandwidths import (
     _select_sigma,
     bw_normal_reference,

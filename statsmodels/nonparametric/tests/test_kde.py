@@ -10,7 +10,7 @@ from scipy import integrate, stats
 from scipy.integrate import IntegrationWarning
 
 from statsmodels.distributions.mixture_rvs import mixture_rvs
-from statsmodels.nonparametric import _kde_kernels as kernels, bandwidths
+from statsmodels.nonparametric import bandwidths, kde_kernels as kernels
 from statsmodels.nonparametric.kde import (
     KDEResult,
     KDEUnivariate as KDE,

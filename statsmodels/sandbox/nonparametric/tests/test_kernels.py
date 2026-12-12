@@ -1,7 +1,7 @@
 """
 Tests of the deprecated module statsmodels.sandbox.nonparametric.kernels
 
-The code and its tests are in statsmodels.nonparametric._kde_kernels.
+The code and its tests are in statsmodels.nonparametric.kde_kernels.
 """
 
 import importlib
@@ -12,7 +12,7 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pytest
 
-from statsmodels.nonparametric import _kde_kernels
+from statsmodels.nonparametric import kde_kernels
 from statsmodels.sandbox.nonparametric.smoothers import KernelSmoother
 
 MOVED = [
@@ -30,7 +30,7 @@ MOVED = [
 
 
 def test_moved_names_are_the_public_names():
-    assert sorted(_kde_kernels.__all__) == MOVED
+    assert sorted(kde_kernels.__all__) == MOVED
 
 
 def test_import_does_not_warn():
@@ -56,7 +56,7 @@ def test_moved(name):
     )
     with pytest.warns(FutureWarning, match=re.escape(match)) as record:
         obj = getattr(kernels, name)
-    assert obj is getattr(_kde_kernels, name)
+    assert obj is getattr(kde_kernels, name)
     # the warning points at the line that uses the old name
     assert len(record) == 1
     assert record[0].filename == __file__
@@ -72,7 +72,7 @@ def test_deprecated():
     )
     with pytest.warns(FutureWarning, match=re.escape(match)) as record:
         obj = kernels.NdKernel
-    assert obj is _kde_kernels._NdKernel
+    assert obj is kde_kernels._NdKernel
     assert len(record) == 1
     assert record[0].filename == __file__
 
@@ -83,7 +83,7 @@ def test_from_import_warns():
     xs = np.array([-0.5, 0.0, 0.2, 0.7])
     assert_allclose(
         Epanechnikov(h=0.5).density(xs, 0.1),
-        _kde_kernels.Epanechnikov(h=0.5).density(xs, 0.1),
+        kde_kernels.Epanechnikov(h=0.5).density(xs, 0.1),
     )
 
 
@@ -102,7 +102,7 @@ def test_kernelsmoother_warns_once(kernel):
     x = np.linspace(-2, 2, 50)
     y = x**2 + rng.normal(scale=0.2, size=50)
     xg = np.array([-1.0, 0.0, 1.0])
-    kern = None if kernel is None else getattr(_kde_kernels, kernel)(h=0.5)
+    kern = None if kernel is None else getattr(kde_kernels, kernel)(h=0.5)
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always")
         ks = KernelSmoother(x, y, Kernel=kern)

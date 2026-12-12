@@ -22,7 +22,7 @@ import warnings
 import numpy as np
 from scipy import integrate
 
-from statsmodels.nonparametric import _kde_kernels as kernels
+from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.validation import array_like, bool_like, float_like
 

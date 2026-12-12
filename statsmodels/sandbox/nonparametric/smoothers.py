@@ -12,7 +12,7 @@ import warnings
 
 import numpy as np
 
-from statsmodels.nonparametric import _kde_kernels as kernels
+from statsmodels.nonparametric import kde_kernels as kernels
 
 
 def _deprecated(name, replacement):
