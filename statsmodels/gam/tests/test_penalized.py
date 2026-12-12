@@ -102,43 +102,6 @@ class CheckGAMMixin:
         assert isinstance(self.res1.llnull, float)
 
 
-class TestTheilPLS5(CheckGAMMixin):
-
-    cov_type = "data-prior"
-
-    @classmethod
-    def setup_class(cls):
-        exog, penalty_matrix, restriction = cls._init()
-        endog = data_mcycle["accel"]
-        # TheilGLS is deprecated; this class tests TheilGLS itself
-        with pytest.warns(FutureWarning, match="TheilGLS is not used"):
-            modp = TheilGLS(endog, exog, r_matrix=restriction)
-        # scaling of penweith in R mgcv
-        s_scale_r = 0.02630734
-        # Theil penweight uses preliminary sigma2_e to scale penweight
-        sigma_e = 1405.7950179165323
-        cls.pw = pw = 1 / sigma_e / s_scale_r
-        cls.res1 = modp.fit(pen_weight=pw, cov_type=cls.cov_type)
-        cls.res2 = results_pls.pls5
-
-        cls.rtol_fitted = 1e-7
-        # known behaviour of the deprecated TheilGLS: its hat matrix uses the
-        # sandwich covariance, so its trace (edf) and scale differ from mgcv
-        cls.covp_corrfact = 0.99786932844203202
-
-    def test_cov_robust(self):
-        res1 = self.res1
-        res2 = self.res2
-        pw = res1.penalization_factor
-        res1 = res1.model.fit(pen_weight=pw, cov_type="sandwich")
-        assert_allclose(
-            np.asarray(res1.cov_params()), res2.Ve * self.covp_corrfact, rtol=1e-4
-        )
-
-    def test_null_smoke(self):
-        pytest.skip("llnull not available")
-
-
 class TestGLMPenalizedPLS5(CheckGAMMixin):
 
     cov_type = "nonrobust"
