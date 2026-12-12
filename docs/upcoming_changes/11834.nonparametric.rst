@@ -1,0 +1,8 @@
+- :meth:`~statsmodels.nonparametric.kernel_regression.KernelReg.r_squared` of
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` and
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg`
+  centered the fitted values at their own mean instead of at the mean of
+  ``endog``, as the formula of the reference does. The two means differ for
+  the local constant and local linear estimators, so the R-squared changes
+  slightly, for example from 0.83839 to 0.83677 for a local constant fit of 7
+  observations. :pr:`11834`
