@@ -2734,6 +2734,216 @@ def test_kernelreg_sig_test_discrete_bootstrap(effect):
     assert (expected_sig == "Not Significant") == (effect == 0)
 
 
+def _km_weights(endog, censor_val):
+    # the jumps of the Kaplan-Meier estimate of the distribution of the
+    # sorted endog, zero at the observations censored at censor_val
+    uncensored = (endog != censor_val).astype(float)
+    at_risk = endog.shape[0] - np.arange(endog.shape[0])
+    survival = np.cumprod(1 - uncensored / at_risk)
+    return -np.diff(survival, prepend=1.0)
+
+
+def _randomly_censored(nobs, effect, discrete, rng, prob=0.6):
+    # y* = x0 + effect * x1 + e is censored at 0.8 with probability prob if it
+    # is larger, so that the weights of the censored observations go to the
+    # uncensored observations above 0.8.  With prob=1, the censored
+    # observations are the largest, and the weights sum to less than one.
+    second = rng.integers(0, 3, nobs) if discrete else rng.standard_normal(nobs)
+    exog = np.column_stack([rng.standard_normal(nobs), second])
+    y_star = exog[:, 0] + effect * exog[:, 1] + 0.3 * rng.standard_normal(nobs)
+    censored = (y_star > 0.8) & (rng.random(nobs) < prob)
+    return np.where(censored, 0.8, y_star), exog
+
+
+def _censored_fit(endog, exog, weights, var_type, bw, data_predict):
+    # the local linear fit with the product kernel times the censoring weights,
+    # without the columns of exog that are constant
+    cols = np.ptp(exog, axis=0) > 0
+    fits = []
+    for point in data_predict:
+        kernel = weights * _product_weights(exog, point, var_type, bw)
+        fits.append(_local_linear(endog, exog[:, cols], point[cols], kernel))
+    return np.array([fit[0] for fit in fits]), np.array([fit[1] for fit in fits])
+
+
+@pytest.mark.parametrize("cols, prob", [([1], 0.6), ([0, 1], 0.6), ([1], 1.0)])
+def test_censored_reg_sig_test_continuous(cols, prob):
+    # The statistic is the mean of the squared marginal effects of the
+    # censored fit, the local linear fit with the censoring weights.  The
+    # bootstrap samples are the censored fit with the tested variables at
+    # their means plus its residuals, recentered with the censoring weights,
+    # times the wild bootstrap weights of TestRegCoefD, and their statistic
+    # uses the same weights.  The test used the fit of KernelReg, and
+    # sig_test raised an AttributeError, the model had no rng attribute.
+    nobs, nboot, bw = 30, 5, np.array([0.7, 0.9])
+    rng = np.random.default_rng(20261231)
+    y, exog = _randomly_censored(nobs, 0.5, False, rng, prob)
+    model = nparam.KernelCensoredReg(y, exog, "cc", "ll", bw=bw, censor_val=0.8, rng=0)
+    # the model sorts the observations by y
+    y, exog = model.endog[:, 0], model.exog
+    weights = _km_weights(y, 0.8)
+    npt.assert_allclose(model.W_in[:, 0], weights, rtol=1e-12)
+    positive = weights[weights > 0]
+    assert positive.size < nobs
+    if prob < 1:
+        assert np.ptp(positive) > 0.2 / nobs
+    else:
+        npt.assert_allclose(positive, 1 / nobs, rtol=1e-12)
+
+    def stat(endog, exog, weights):
+        mfx = _censored_fit(endog, exog, weights, "cc", bw, exog)[1]
+        return (mfx[:, cols] ** 2).mean(0).sum()
+
+    test = kernel_regression.TestRegCoefC(model, cols, nboot=nboot, rng=1234)
+    npt.assert_allclose(test.test_stat, stat(y, exog, weights), rtol=1e-8)
+
+    restricted = exog.copy()
+    restricted[:, cols] = exog[:, cols].mean(0)
+    mean = _censored_fit(y, restricted, weights, "cc", bw, restricted)[0]
+    resid = y - mean
+    resid -= np.sum(weights * resid) / np.sum(weights)
+    generator = np.random.default_rng(1234)
+    sqrt5 = np.sqrt(5)
+    dist = []
+    for _ in range(nboot):
+        low = generator.uniform(0, 1, size=(nobs, 1))[:, 0] < (1 + sqrt5) / (2 * sqrt5)
+        mult = np.where(low, (1 - sqrt5) / 2, (1 + sqrt5) / 2)
+        dist.append(stat(mean + mult * resid, exog, weights))
+    npt.assert_allclose(test.t_dist, dist, rtol=1e-8)
+    assert test.sig == _significance(test.test_stat, dist)
+    assert model.sig_test(cols, nboot=nboot) == (
+        kernel_regression.TestRegCoefC(model, cols, nboot=nboot, rng=0).sig
+    )
+
+    # the nested resamples of the pivotal statistic keep the weights of the
+    # observations
+    test = kernel_regression.TestRegCoefC(
+        model, cols, nboot=2, nested_res=4, pivot=True, rng=4321
+    )
+    generator = np.random.default_rng(4321)
+    nested = []
+    for _ in range(4):
+        index = generator.integers(0, nobs, size=(nobs, 1))[:, 0]
+        nested.append(stat(y[index], exog[index], weights[index]))
+    expected = stat(y, exog, weights) / np.std(nested)
+    npt.assert_allclose(test.test_stat, expected, rtol=1e-8)
+
+
+def test_censored_reg_sig_test_discrete():
+    # The statistic compares the censored fits at the levels of the tested
+    # variable.  The bootstrap samples are the mean of these fits plus its
+    # residuals, recentered with the censoring weights, times the wild
+    # bootstrap weights, and their statistic uses the censoring weights.  The
+    # statistic used the fit of KernelReg and the mean the censored fit.  The
+    # bootstrap distribution t_dist was not stored.
+    nobs, nboot, bw = 40, 9, np.array([0.6, 0.3])
+    rng = np.random.default_rng(20261232)
+    y, exog = _randomly_censored(nobs, 0.5, True, rng)
+    model = nparam.KernelCensoredReg(
+        y,
+        exog,
+        "cu",
+        "ll",
+        bw=bw,
+        ukertype="aitchisonaitken",
+        censor_val=0.8,
+        rng=5678,
+    )
+    y, exog = model.endog[:, 0], model.exog
+    weights = _km_weights(y, 0.8)
+    assert np.ptp(weights[weights > 0]) > 0.2 / nobs
+    levels = [0.0, 1.0, 2.0]
+
+    def fits(endog):
+        out = []
+        for level in levels:
+            data_predict = exog.copy()
+            data_predict[:, 1] = level
+            out.append(_censored_fit(endog, exog, weights, "cu", bw, data_predict)[0])
+        return out
+
+    def stat(endog):
+        level_fits = fits(endog)
+        return sum((fit - level_fits[0]) ** 2 for fit in level_fits[1:]).mean()
+
+    test = kernel_regression.TestRegCoefD(model, [1], nboot=nboot, rng=5678)
+    npt.assert_allclose(test.test_stat, stat(y), rtol=1e-8)
+
+    mean = sum(fits(y)) / len(levels)
+    resid = y - mean
+    resid -= np.sum(weights * resid) / np.sum(weights)
+    generator = np.random.default_rng(5678)
+    sqrt5 = np.sqrt(5)
+    dist = []
+    for _ in range(nboot):
+        low = generator.uniform(0, 1, size=(nobs, 1))[:, 0] < (1 + sqrt5) / (2 * sqrt5)
+        mult = np.where(low, (1 - sqrt5) / 2, (1 + sqrt5) / 2)
+        dist.append(stat(mean + mult * resid))
+    npt.assert_allclose(test.t_dist, dist, rtol=1e-8)
+    assert test.sig == _significance(test.test_stat, dist)
+    assert model.sig_test([1], nboot=nboot) == test.sig
+
+
+@pytest.mark.parametrize("censor_val", [None, 5.0])
+@pytest.mark.parametrize("discrete", [False, True])
+def test_censored_reg_sig_test_without_censoring(censor_val, discrete):
+    # Without censored observations the censoring weights are equal, and the
+    # test is the test of KernelReg on the observations in the order of the
+    # model, which sorts them by endog if censor_val is not None
+    rng = np.random.default_rng(20261233)
+    y, exog = _randomly_censored(30, 0.5, discrete, rng)
+    y = np.where(y == 0.8, 0.9, y)
+    assert y.max() < 5
+    var_type = "cu" if discrete else "cc"
+    bw = [0.7, 0.3 if discrete else 0.9]
+    kernels = {"ukertype": "aitchisonaitken", "okertype": "wangryzin"}
+    model = nparam.KernelCensoredReg(
+        y, exog, var_type, "ll", bw=bw, censor_val=censor_val, rng=99, **kernels
+    )
+    expected = KernelReg(
+        model.endog, model.exog, var_type, reg_type="ll", bw=bw, rng=99, **kernels
+    )
+    if discrete:
+        tests = [
+            kernel_regression.TestRegCoefD(m, [1], nboot=5, rng=7)
+            for m in (model, expected)
+        ]
+    else:
+        tests = [
+            kernel_regression.TestRegCoefC(
+                m, [0, 1], nboot=5, nested_res=3, pivot=True, rng=7
+            )
+            for m in (model, expected)
+        ]
+        npt.assert_allclose(tests[0].t_dist, tests[1].t_dist, rtol=1e-10)
+    npt.assert_allclose(tests[0].test_stat, tests[1].test_stat, rtol=1e-10)
+    assert tests[0].sig == tests[1].sig
+    assert model.sig_test([1], nboot=5) == expected.sig_test([1], nboot=5)
+
+
+@pytest.mark.parametrize("discrete", [False, True])
+def test_censored_reg_sig_test_size(discrete):
+    # A small Monte Carlo under the null hypothesis: x1 does not affect y*,
+    # which is censored at random.  With 9 bootstrap samples, the test at the
+    # 10% level rejects with probability about 0.13 if the bootstrap
+    # distribution is exact, the statistic is above a quantile between the
+    # two largest of the 9 bootstrap statistics.  The test is somewhat
+    # oversized with random censoring: 320 samples with these settings gave
+    # 0.14 (continuous) and 0.18 (discrete).  15 or more rejections in 40
+    # samples have probability below 0.005 at 0.18.
+    rng = np.random.default_rng(20261234)
+    var_type = "cu" if discrete else "cc"
+    bw = [1.0, 0.3 if discrete else 1.0]
+    rejections = 0
+    for _ in range(40):
+        y, exog = _randomly_censored(30, 0.0, discrete, rng)
+        model = nparam.KernelCensoredReg(
+            y, exog, var_type, "ll", bw=bw, censor_val=0.8, rng=rng
+        )
+        rejections += model.sig_test([1], nboot=9) != "Not Significant"
+    assert 1 <= rejections <= 14
+
+
 def test_kernelreg_lc_mfx_other_kernel():
     # the derivatives of the continuous kernels are only available for the
     # Gaussian and tricube kernels, the marginal effects are nan for others
