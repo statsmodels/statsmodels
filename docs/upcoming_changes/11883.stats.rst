@@ -1,0 +1,3 @@
+- ``Runs`` accepts any array_like ``x``, as documented: a list, a tuple, a
+  Series with a DatetimeIndex, a one-column DataFrame or an (n, 1) array
+  raised ``TypeError``, ``KeyError`` or ``ValueError``. :pr:`11883`
