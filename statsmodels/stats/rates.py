@@ -346,6 +346,11 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        `alpha`. Scalar inputs retain scalar results; pandas inputs no longer
        preserve Series indexes or alignment.
 
+    .. versionchanged:: 0.16.0
+       The "sqrt" interval clips the lower limit at 0 before squaring. For
+       ``count = 0``, and for small counts with small ``alpha``, the lower
+       limit was positive and with ``count = 0`` the interval had width 0.
+
     Todo:
 
     - missing dispersion,
@@ -422,11 +427,16 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
         )
 
     elif method == "sqrt":
-        # drop, wrong n
+        # invert the sqrt test: |sqrt(count) - sqrt(n * rate)| <= crit / 2
+        # sqrt(n * rate) cannot be negative, so the lower limit is clipped
+        # at 0 before squaring (needed when sqrt(count) < crit / 2).
         crit = stats.norm.isf(alpha)
-        center = rate + crit**2 / (4 * n)
-        whalf = crit * np.sqrt(rate / n)
-        ci = (center - whalf, center + whalf)
+        center = np.sqrt(count)
+        whalf = crit / 2
+        ci = (
+            np.maximum(center - whalf, 0) ** 2 / n,
+            (center + whalf) ** 2 / n,
+        )
 
     elif method == "sqrt-cent":
         crit = stats.norm.isf(alpha)
