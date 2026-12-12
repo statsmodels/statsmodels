@@ -4346,6 +4346,8 @@ def test_mnlogit_array_like_inputs():
     assert_allclose(
         model.predict(params_2d, exog=pd.DataFrame(exog[:4])), pred, rtol=1e-12
     )
+    # the flattened params of the model, in column major order
+    assert_allclose(model.predict(params, exog=exog[:4]), pred, rtol=1e-12)
     # complex exog is used by the complex step derivatives
     pred_cs = model.predict(params_2d, exog=exog[:4] + 1e-20j)
     assert np.iscomplexobj(pred_cs)
@@ -4365,6 +4367,48 @@ def test_mnlogit_start_params_shape():
     assert_allclose(res_flat.params, res_2d.params, rtol=1e-10)
     # started at the optimum
     assert res_2d.mle_retvals["iterations"] <= 2
+
+
+def test_mnlogit_derivatives_for_margins():
+    from statsmodels.tools.numdiff import approx_fprime
+
+    endog, exog = _mnlogit_coercion_data()
+    model = MNLogit(endog, exog)
+    params = np.array([0.2, -0.3, 0.5, 0.1, 0.4, -0.2])
+    params_2d = params.reshape(3, 2, order="F")
+
+    # the derivative of the probabilities of each observation with respect to
+    # the flattened params, with respect to the columns of the exog
+    d_params = model._derivative_predict(params)
+    assert d_params.shape == (exog.shape[0], 3, 6)
+    for i in [0, 7]:
+        numerical = approx_fprime(
+            params,
+            lambda p, i=i: model.predict(p, exog=exog[[i]])[0],
+            centered=True,
+        )
+        # the central difference has an error of order step**2, about 1e-10
+        assert_allclose(d_params[i], numerical, rtol=1e-6, atol=1e-8)
+    # the shape of the params of the results gives the same
+    assert_allclose(model._derivative_predict(params_2d), d_params, rtol=1e-14)
+    assert_allclose(
+        model._derivative_predict(params, exog=exog), d_params, rtol=1e-14
+    )
+
+    d_exog = model._derivative_exog(params)
+    assert_allclose(model._derivative_exog(params, exog=exog), d_exog, rtol=1e-14)
+    assert_allclose(model._derivative_exog(params_2d), d_exog, rtol=1e-14)
+    # the derivative of each probability with respect to each column of exog,
+    # in row major order of the (J, K) array
+    assert d_exog.shape == (exog.shape[0], 9)
+    for i in [0, 7]:
+        numerical = approx_fprime(
+            exog[i],
+            lambda x: model.predict(params_2d, exog=x[None])[0],
+            centered=True,
+        )
+        # the central difference has an error of order step**2, about 1e-10
+        assert_allclose(d_exog[i].reshape(3, 3), numerical, rtol=1e-6, atol=1e-8)
 
 
 def test_mnlogit_resid_response():

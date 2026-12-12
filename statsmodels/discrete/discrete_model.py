@@ -886,6 +886,9 @@ class MultinomialModel(BinaryModel):
         exog = array_like(exog, "exog", dtype=None, maxdim=2)
         if exog.ndim == 1:
             exog = exog[None]
+        params = array_like(params, "params", dtype=None, maxdim=2)
+        if params.ndim == 1:  # the flattened params of the model
+            params = params.reshape(self.K, -1, order="F")
 
         pred = super().predict(params, exog, which=which)
         if which == "linear":
