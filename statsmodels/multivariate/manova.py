@@ -131,6 +131,18 @@ class MANOVA(Model):
         most applications with categorical variables, the ``from_formula``
         interface should be preferred when specifying a model since it
         provides knowledge about the model when specifying the hypotheses.
+
+        With the formula interface, the default hypotheses test, for each
+        term, that the coefficients of the columns of that term are zero.
+        When the model has an interaction, the test of a main effect
+        therefore depends on the coding of the categorical variables. With
+        the default treatment coding, the test of ``A`` in ``A * B`` is a
+        test of the effect of ``A`` at the reference level of ``B``. Sum or
+        Helmert coding, for example ``C(A, Sum) * C(B, Sum)``, gives the
+        type III tests of R's ``car::Anova(..., type=3)`` with ``contr.sum``
+        contrasts. For balanced data these equal the sequential tests of R's
+        ``summary(manova(...))``. The test of the interaction does not
+        depend on the coding.
         """
         if hypotheses is None:
             if (
