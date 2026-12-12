@@ -1232,6 +1232,30 @@ class TestIV2SLSSt1(CheckIV2SLS):
                         assert_allclose(res.params, res2.params)
 
 
+@pytest.mark.parametrize("missing", ["none", "drop"])
+def test_ivgmm_pandas(missing):
+    # pandas input gives the same results as ndarray input, without warnings
+    xnames = [f"x{i}" for i in range(exog.shape[1])]
+    znames = [f"z{i}" for i in range(instrument.shape[1])]
+    kwds = dict(maxiter=2, optim_args={"gtol": 1e-8, "disp": 0})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        mod = gmm.IVGMM(
+            pd.Series(endog, name="y"),
+            pd.DataFrame(exog, columns=xnames),
+            pd.DataFrame(instrument, columns=znames),
+            missing=missing,
+        )
+        res_pd = mod.fit(**kwds)
+    res = gmm.IVGMM(endog, exog, instrument).fit(**kwds)
+    assert isinstance(res_pd.model.instrument, np.ndarray)
+    assert_allclose(res_pd.params, res.params, rtol=1e-10)
+    assert_allclose(res_pd.bse, res.bse, rtol=1e-10)
+    assert_allclose(res_pd.jval, res.jval, rtol=1e-10)
+    assert_equal(res_pd.model.exog_names, xnames)
+    assert "x11" in res_pd.summary().as_text()
+
+
 def test_noconstant():
     exog = exog_st[:, :-1]  # with const removed at end
 
