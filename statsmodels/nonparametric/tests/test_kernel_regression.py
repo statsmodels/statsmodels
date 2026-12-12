@@ -848,6 +848,28 @@ def test_kernelreg_endog_exog_forms(form):
     npt.assert_allclose(mean, expected[0][3:4], rtol=1e-12)
 
 
+def test_kernelreg_data_predict_rows_are_points():
+    # GH 608: a 2-D data_predict has one row per point and one column per
+    # variable, also with as many points as variables.  One with one row per
+    # variable was transposed for other numbers of points, and raises now.
+    rng = np.random.default_rng(608)
+    exog = rng.standard_normal((50, 2))
+    endog = np.sin(exog[:, 0]) + exog[:, 1] + 0.2 * rng.standard_normal(50)
+    bw = np.array([0.5, 0.4])
+    model = KernelReg(endog, exog, "cc", reg_type="lc", bw=bw, rng=0)
+    points = rng.standard_normal((2, 2))
+    # the local constant mean is the kernel weighted mean of endog
+    weights = stats.norm.pdf((points[:, None, :] - exog) / bw).prod(-1)
+    expected = (weights * endog).sum(1) / weights.sum(1)
+    npt.assert_allclose(model.fit(points)[0], expected, rtol=1e-12)
+    censored = nparam.KernelCensoredReg(
+        endog, exog, "cc", reg_type="ll", bw=bw, censor_val=10.0, rng=0
+    )
+    for fitted in (model, censored):
+        with pytest.raises(ValueError, match="data_predict must have one row per"):
+            fitted.fit(rng.standard_normal((2, 3)))
+
+
 @pytest.mark.parametrize("efficient", [False, True])
 def test_2d_bw_raises(efficient):
     # GH4747 the bandwidth is limited to a 1-D array

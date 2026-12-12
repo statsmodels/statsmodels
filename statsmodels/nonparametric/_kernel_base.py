@@ -818,6 +818,43 @@ def _adjust_shape(dat, k_vars):
     return dat
 
 
+def _adjust_points(points, k_vars, name):
+    """
+    Returns evaluation points as an array of shape (n_points, k_vars)
+
+    Parameters
+    ----------
+    points : array_like
+        The points.  A 2-D array has one row per point and one column per
+        variable.  A 1-D array is a single point if ``k_vars > 1``, and has
+        one point per element if ``k_vars == 1``, as a scalar has one point.
+    k_vars : int
+        The number of variables.
+    name : str
+        The name of the argument, used in the error message.
+
+    Returns
+    -------
+    ndarray
+        The points, of shape (n_points, k_vars).
+
+    Notes
+    -----
+    Unlike :func:`_adjust_shape` for the data of the variables, a 2-D array
+    with ``k_vars`` rows is not transposed, so that the orientation of the
+    points does not depend on their number.
+    """
+    points = np.atleast_1d(np.asarray(points))
+    if points.ndim > 2:
+        points = np.squeeze(points)
+    if points.ndim == 2 and points.shape[1] != k_vars:
+        raise ValueError(
+            f"{name} must have one row per point and one column per variable, "
+            f"{k_vars} columns, but has shape {points.shape}"
+        )
+    return _adjust_shape(points, k_vars)
+
+
 def gpke(
     bw,
     data,

@@ -1568,6 +1568,76 @@ def test_kdemultivariate_univariate_data_forms(form):
     assert_allclose(dens.pdf([0.1, 1.0]), expected.pdf([0.1, 1.0]), rtol=1e-15)
 
 
+def _product_gaussian(points, data, bw):
+    # the product Gaussian kernels of the points (rows) and the observations
+    # (columns), and the products of the Gaussian kernel cdfs
+    u = (points[:, None, :] - data[None, :, :]) / bw
+    return (stats.norm.pdf(u) / bw).prod(-1), stats.norm.cdf(u).prod(-1)
+
+
+@pytest.mark.parametrize("n_points", [2, 3])
+def test_kdemultivariate_data_predict_rows_are_points(n_points):
+    # GH 608: a 2-D data_predict has one row per point and one column per
+    # variable.  One with one row per variable was transposed, except with as
+    # many points as variables, so that its orientation depended on the
+    # number of points.  It raises now.
+    rng = np.random.default_rng(608)
+    data = rng.standard_normal((50, 2))
+    bw = np.array([0.5, 0.4])
+    dens = KDEMultivariate(data, "cc", bw=bw, rng=0)
+    points = rng.standard_normal((n_points, 2))
+    kern, kern_cdf = _product_gaussian(points, data, bw)
+    assert_allclose(dens.pdf(points), kern.mean(1), rtol=1e-12)
+    assert_allclose(dens.cdf(points), kern_cdf.mean(1), rtol=1e-12)
+    # one row per variable, with three points or one point
+    for shape in [(2, 3), (2, 1)]:
+        for method in (dens.pdf, dens.cdf):
+            with pytest.raises(ValueError, match="data_predict must have one row"):
+                method(rng.standard_normal(shape))
+
+
+def test_kdemultivariate_data_predict_of_single_variable():
+    # The points of a single variable are a scalar, 1-D, or a column.  A
+    # scalar raised an IndexError, and a row was transposed.
+    rng = np.random.default_rng(608)
+    data = rng.standard_normal(50)
+    dens = KDEMultivariate(data, "c", bw=[0.5], rng=0)
+    points = np.array([-0.3, 0.2, 1.1])
+    kern, kern_cdf = _product_gaussian(points[:, None], data[:, None], 0.5)
+    assert_allclose(dens.pdf(points), kern.mean(1), rtol=1e-12)
+    assert_allclose(dens.pdf(points[:, None]), kern.mean(1), rtol=1e-12)
+    assert_allclose(dens.pdf(points[0]), kern.mean(1)[0], rtol=1e-12)
+    assert_allclose(dens.cdf(points[0]), kern_cdf.mean(1)[0], rtol=1e-12)
+    with pytest.raises(ValueError, match="data_predict must have one row per"):
+        dens.pdf(points[None, :])
+
+
+@pytest.mark.parametrize("method", ["pdf", "cdf"])
+def test_conditional_predict_rows_are_points(method):
+    # GH 608: endog_predict and exog_predict have one row per point, also
+    # with as many points as variables.  The conditional density is the
+    # ratio of the joint and the marginal density, and the conditional cdf
+    # the kernel weighted mean of the kernel cdf of the dependent variable.
+    rng = np.random.default_rng(608)
+    endog = rng.standard_normal((50, 1))
+    exog = rng.standard_normal((50, 2))
+    bw = np.array([0.6, 0.5, 0.4])
+    dens = nparam.KDEMultivariateConditional(endog, exog, "c", "cc", bw=bw, rng=0)
+    y = np.array([[0.2], [-0.4]])
+    x = rng.standard_normal((2, 2))
+    kern_y, cdf_y = _product_gaussian(y, endog, bw[:1])
+    kern_x, _ = _product_gaussian(x, exog, bw[1:])
+    numerator = kern_y if method == "pdf" else cdf_y
+    expected = (numerator * kern_x).sum(1) / kern_x.sum(1)
+    estimate = getattr(dens, method)
+    assert_allclose(estimate(y, x), expected, rtol=1e-12)
+    assert_allclose(estimate(y[:, 0], x), expected, rtol=1e-12)
+    with pytest.raises(ValueError, match="exog_predict must have one row per"):
+        estimate(np.zeros(3), rng.standard_normal((2, 3)))
+    with pytest.raises(ValueError, match="endog_predict must have one row per"):
+        estimate(np.zeros((1, 3)), rng.standard_normal((3, 2)))
+
+
 def test_kdemultivariate_nobs_not_larger_than_k_vars_raises():
     with pytest.raises(ValueError, match="number of observations must be larger"):
         KDEMultivariate([[0.1, 0.4], [0.2, 0.3]], "cc", bw=[0.5, 0.5], rng=0)

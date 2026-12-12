@@ -43,6 +43,7 @@ from ._kernel_base import (
     EstimatorSettings,
     GenericKDE,
     LeaveOneOut,
+    _adjust_points,
     _adjust_shape,
     _compute_min_std_IQR,
     _get_type_pos,
@@ -520,7 +521,14 @@ class KernelReg(GenericKDE):
         data_predict : array_like, optional
             Points at which to return the mean and marginal effects, one row
             per point and one column per variable.  A single point can be
-            1-D.  If not given, ``data_predict == exog``.
+            1-D, and so can the points of a single variable.  If not given,
+            ``data_predict == exog``.
+
+            .. versionchanged:: 0.16.0
+
+                A 2-D array with one row per variable and a different
+                number of columns raises.  It was read with one column per
+                point, unlike one with as many points as variables.
 
         Returns
         -------
@@ -549,7 +557,7 @@ class KernelReg(GenericKDE):
         if data_predict is None:
             data_predict = self.exog
         else:
-            data_predict = _adjust_shape(data_predict, self.k_vars)
+            data_predict = _adjust_points(data_predict, self.k_vars, "data_predict")
 
         N_data_predict = np.shape(data_predict)[0]
         mean = np.empty((N_data_predict,))
@@ -953,8 +961,16 @@ class KernelCensoredReg(KernelReg):
         Parameters
         ----------
         data_predict : array_like, optional
-            Points at which to return the mean and marginal effects.  If not
-            given, ``data_predict == exog``.
+            Points at which to return the mean and marginal effects, one row
+            per point and one column per variable.  A single point can be
+            1-D, and so can the points of a single variable.  If not given,
+            ``data_predict == exog``.
+
+            .. versionchanged:: 0.16.0
+
+                A 2-D array with one row per variable and a different
+                number of columns raises.  It was read with one column per
+                point, unlike one with as many points as variables.
 
         Returns
         -------
@@ -967,7 +983,7 @@ class KernelCensoredReg(KernelReg):
         if data_predict is None:
             data_predict = self.exog
         else:
-            data_predict = _adjust_shape(data_predict, self.k_vars)
+            data_predict = _adjust_points(data_predict, self.k_vars, "data_predict")
 
         N_data_predict = np.shape(data_predict)[0]
         mean = np.empty((N_data_predict,))

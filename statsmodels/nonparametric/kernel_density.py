@@ -38,6 +38,7 @@ from ._kernel_base import (
     EstimatorSettings,
     GenericKDE,
     LeaveOneOut,
+    _adjust_points,
     _adjust_shape,
     gpke,
     initialize_generator,
@@ -256,7 +257,15 @@ class KDEMultivariate(GenericKDE):
         Parameters
         ----------
         data_predict : array_like, optional
-            Points to evaluate at.  If unspecified, the training data is used.
+            Points to evaluate at, one row per point and one column per
+            variable.  A single point can be 1-D, and so can the points of a
+            single variable.  If unspecified, the training data is used.
+
+            .. versionchanged:: 0.16.0
+
+                A 2-D array with one row per variable and a different
+                number of columns raises.  It was read with one column per
+                point, unlike one with as many points as variables.
 
         Returns
         -------
@@ -274,7 +283,7 @@ class KDEMultivariate(GenericKDE):
         if data_predict is None:
             data_predict = self.data
         else:
-            data_predict = _adjust_shape(data_predict, self.k_vars)
+            data_predict = _adjust_points(data_predict, self.k_vars, "data_predict")
 
         pdf_est = []
         for i in range(np.shape(data_predict)[0]):
@@ -298,7 +307,15 @@ class KDEMultivariate(GenericKDE):
         Parameters
         ----------
         data_predict : array_like, optional
-            Points to evaluate at.  If unspecified, the training data is used.
+            Points to evaluate at, one row per point and one column per
+            variable.  A single point can be 1-D, and so can the points of a
+            single variable.  If unspecified, the training data is used.
+
+            .. versionchanged:: 0.16.0
+
+                A 2-D array with one row per variable and a different
+                number of columns raises.  It was read with one column per
+                point, unlike one with as many points as variables.
 
         Returns
         -------
@@ -325,7 +342,7 @@ class KDEMultivariate(GenericKDE):
         if data_predict is None:
             data_predict = self.data
         else:
-            data_predict = _adjust_shape(data_predict, self.k_vars)
+            data_predict = _adjust_points(data_predict, self.k_vars, "data_predict")
 
         cdf_est = []
         for i in range(np.shape(data_predict)[0]):
@@ -633,11 +650,20 @@ class KDEMultivariateConditional(GenericKDE):
         Parameters
         ----------
         endog_predict : array_like, optional
-            Evaluation data for the dependent variables.  If unspecified, the
-            training data is used.
+            Evaluation data for the dependent variables, one row per point and
+            one column per variable.  A single point can be 1-D, and so can
+            the points of a single variable.  If unspecified, the training
+            data is used.
         exog_predict : array_like, optional
-            Evaluation data for the independent variables.  If unspecified,
-            the training data is used.
+            Evaluation data for the independent variables, with the same
+            shape rules as `endog_predict`.  If unspecified, the training
+            data is used.
+
+            .. versionchanged:: 0.16.0
+
+                A 2-D array with one row per variable and a different
+                number of columns raises.  It was read with one column per
+                point, unlike one with as many points as variables.
 
         Returns
         -------
@@ -660,11 +686,11 @@ class KDEMultivariateConditional(GenericKDE):
         if endog_predict is None:
             endog_predict = self.endog
         else:
-            endog_predict = _adjust_shape(endog_predict, self.k_dep)
+            endog_predict = _adjust_points(endog_predict, self.k_dep, "endog_predict")
         if exog_predict is None:
             exog_predict = self.exog
         else:
-            exog_predict = _adjust_shape(exog_predict, self.k_indep)
+            exog_predict = _adjust_points(exog_predict, self.k_indep, "exog_predict")
 
         pdf_est = []
         data_predict = np.column_stack((endog_predict, exog_predict))
@@ -692,11 +718,20 @@ class KDEMultivariateConditional(GenericKDE):
         Parameters
         ----------
         endog_predict : array_like, optional
-            The evaluation dependent variables at which the cdf is estimated.
-            If not specified the training dependent variables are used.
+            The evaluation dependent variables at which the cdf is estimated,
+            one row per point and one column per variable.  A single point
+            can be 1-D, and so can the points of a single variable.  If not
+            specified the training dependent variables are used.
         exog_predict : array_like, optional
-            The evaluation independent variables at which the cdf is estimated.
-            If not specified the training independent variables are used.
+            The evaluation independent variables at which the cdf is
+            estimated, with the same shape rules as `endog_predict`.  If not
+            specified the training independent variables are used.
+
+            .. versionchanged:: 0.16.0
+
+                A 2-D array with one row per variable and a different
+                number of columns raises.  It was read with one column per
+                point, unlike one with as many points as variables.
 
         Returns
         -------
@@ -729,11 +764,11 @@ class KDEMultivariateConditional(GenericKDE):
         if endog_predict is None:
             endog_predict = self.endog
         else:
-            endog_predict = _adjust_shape(endog_predict, self.k_dep)
+            endog_predict = _adjust_points(endog_predict, self.k_dep, "endog_predict")
         if exog_predict is None:
             exog_predict = self.exog
         else:
-            exog_predict = _adjust_shape(exog_predict, self.k_indep)
+            exog_predict = _adjust_points(exog_predict, self.k_indep, "exog_predict")
 
         N_data_predict = np.shape(exog_predict)[0]
         cdf_est = np.empty(N_data_predict)
