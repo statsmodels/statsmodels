@@ -824,6 +824,31 @@ def test_2d_bw_raises(efficient):
         )
 
 
+@pytest.mark.parametrize("bw", [[0.5], "cv_ls"])
+def test_censored_reg_one_regressor(bw):
+    # KernelCensoredReg failed with a single regressor, sorting the
+    # observations made exog 1-D.  With the censoring value at the top, the
+    # fit is the local linear fit of the uncensored observations.
+    rng = np.random.default_rng(20261221)
+    x = rng.standard_normal(40)
+    y = np.minimum(1 + x + 0.3 * rng.standard_normal(40), 1.5)
+    keep = y < 1.5
+    model = nparam.KernelCensoredReg(y, x, "c", "ll", bw=bw, censor_val=1.5, rng=0)
+    assert model.bw.shape == (1,)
+    assert model.bw[0] > 0
+    data_predict = np.linspace(-1.5, 1.5, 7)
+    mean, mfx = model.fit(data_predict)
+    assert mfx.shape == (7, 1)
+    for point, mean_i, mfx_i in zip(data_predict, mean, mfx[:, 0], strict=True):
+        weights = np.exp(-0.5 * ((x[keep] - point) / model.bw[0]) ** 2)
+        design = np.column_stack([np.ones(keep.sum()), x[keep] - point])
+        params = np.linalg.solve(
+            design.T @ (weights[:, None] * design), design.T @ (weights * y[keep])
+        )
+        npt.assert_allclose([mean_i, mfx_i], params, rtol=1e-10)
+    assert model.fit()[0].shape == (40,)
+
+
 def test_invalid_kernel():
     x = np.arange(400)
     y = x**2
