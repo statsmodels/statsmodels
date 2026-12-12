@@ -204,7 +204,7 @@ def test_chisquare_prob(results, probs, bin_edges=None):
     Notes
     -----
 
-    Status : experimental, no verified unit tests, needs to be generalized
+    Status : experimental, needs to be generalized
     currently only OPG version with auxiliary regression is implemented
 
     Assumes counts are np.arange(probs.shape[1]), i.e., consecutive
@@ -331,8 +331,9 @@ def test_poisson_dispersion(results, method="all"):
     results : Poisson results instance
         This can be a results instance for either a discrete Poisson or a GLM
         with family Poisson.
-    method : str, optional
-        Not used yet. Currently results for all methods are returned.
+    method : {"all"}, optional
+        Only "all" is available, and the results of all tests are returned.
+        Any other value raises a ``ValueError``.
 
     Returns
     -------
@@ -576,7 +577,7 @@ def test_poisson_zeroinflation_jh(results_poisson, exog_infl=None):
     """
     Score test for zero inflation or deflation in Poisson.
 
-    This implements Jansakul and Hinde 2009 score test
+    This implements Jansakul and Hinde 2002 score test
     for excess zeros against a zero modified Poisson
     alternative. They use a linear link function for the
     inflation model to allow for zero deflation.
@@ -588,8 +589,9 @@ def test_poisson_zeroinflation_jh(results_poisson, exog_infl=None):
         model.
     exog_infl : ndarray, optional
         Explanatory variables for the zero-inflated or zero-modified
-        alternative. If exog_infl is None, then the inflation
-        probability is assumed to be constant.
+        alternative, a 2-dimensional array with observations in rows. If
+        exog_infl is None, then the inflation probability is assumed to be
+        constant.
 
     Returns
     -------
@@ -608,7 +610,7 @@ def test_poisson_zeroinflation_jh(results_poisson, exog_infl=None):
     Therefore, rejection in this test does not imply that
     zero-inflated Poisson is the appropriate model.
 
-    Status: experimental, no verified unit tests,
+    Status: experimental.
 
     TODO: If the zero modification probability is assumed
     to be constant under the alternative, then we only have
