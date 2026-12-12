@@ -129,6 +129,11 @@ def test_kernel_cdf_against_high_precision_integrals(kernel):
     kern = kernel_switch[kernel]()
     assert_allclose(_kernel_cdf(kern, z), in_tails, rtol=2e-15)
     assert_allclose(_kernel_cdf(kern, -z), in_tails[::-1], rtol=2e-15)
+    # the two halves meet at 0 without a step down, although the tail of
+    # the cosine kernel at 0, sin(pi / 4)**2, rounds to 0.5 + 2**-53
+    center = _kernel_cdf(kern, np.array([-1e-300, 0.0, 1e-300]))
+    assert np.all(np.diff(center) >= 0)
+    assert center[1] <= 0.5
 
 
 @pytest.mark.parametrize("kernel", KERNELS)
@@ -156,6 +161,20 @@ def test_cdf_in_unit_interval_and_cumhazard(kernel, weighted):
     assert np.all(np.isinf(cumhazard[past]))
     assert np.all(np.isfinite(cumhazard[~past]))
     assert_allclose(np.exp(-cumhazard), sf, rtol=1e-14)
+
+
+@pytest.mark.parametrize("kernel", KERNELS)
+def test_weighted_probabilities_not_above_one(kernel):
+    # The weights normalized by 0.3 + 0.3 + 0.3 + 0.1 = 1 - 2**-53 sum to
+    # 1 + 2**-52, so the sums of the weighted probabilities exceed 1 by a
+    # rounding error at the ends of the support. cut=10 so that the
+    # Gaussian kernel is also 1 there in double precision.
+    model = KDEUnivariate([0.0, 1.0, 2.0, 3.0]).fit(
+        kernel=kernel, weights=[0.3, 0.3, 0.3, 0.1], bw=0.5, cut=10, fft=False
+    )
+    assert model.cdf.max() <= 1
+    assert model.sf.max() <= 1
+    assert_allclose([model.cdf[-1], model.sf[0]], 1.0, rtol=1e-15)
 
 
 def test_gaussian_upper_tail_and_shifted_grid():
@@ -238,6 +257,35 @@ def test_repeated_sample_matches_explicit_three_component_mixture(kernel, weight
     assert_allclose(actual.sf, reference.sf, rtol=3e-15, atol=0)
 
 
+@pytest.mark.parametrize("repeated_prefix", [False, True])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_aggregation_matches_sum_over_observations(repeated_prefix, weighted):
+    # Exactly repeated values are combined when the first values and values
+    # spread over the sample are mostly repeats. A sample that only starts
+    # with repeats is not combined. Either way the probabilities are the
+    # weighted sums of the integrated kernels over the observations.
+    rng = np.random.default_rng(10740)
+    if repeated_prefix:
+        data = np.r_[np.zeros(256), rng.standard_normal(1000)]
+    else:
+        data = rng.integers(0, 20, 1256) / 4.0
+    weights = rng.uniform(0.5, 2.0, data.size) if weighted else None
+    model = KDEUnivariate(data).fit(
+        kernel="epa", weights=weights, fft=False, gridsize=40
+    )
+    values, _ = model._cdf_sample
+    assert values.size == (data.size if repeated_prefix else 20)
+    mass = np.full(data.size, 1.0 / data.size)
+    if weighted:
+        mass = weights / weights.sum()
+    z = (model.support[:, None] - data) / model.bw
+    kern = kernel_switch["epa"]()
+    # atol for the cancellation in the sums of the probabilities close to 0
+    # and 1, where single terms are of order 1
+    assert_allclose(model.cdf, _kernel_cdf(kern, z) @ mass, rtol=1e-13, atol=1e-15)
+    assert_allclose(model.sf, _kernel_cdf(kern, -z) @ mass, rtol=1e-13, atol=1e-15)
+
+
 def test_aggregated_weights_preserve_small_tail_mass():
     model = KDEUnivariate(np.zeros(100000)).fit(
         weights=np.ones(100000), bw=1.0, fft=False, gridsize=3, cut=12
@@ -258,3 +306,22 @@ def test_custom_kernel_fallback():
     z = (model.support[:, None] - data) / model.bw
     assert_allclose(model.cdf, stats.norm.cdf(z).mean(axis=1), rtol=2e-12, atol=2e-14)
     assert_allclose(model.sf, stats.norm.sf(z).mean(axis=1), rtol=2e-12, atol=2e-14)
+
+
+def test_custom_bounded_kernel_fallback():
+    # Kernels without a closed-form cdf integrate the density numerically
+    # from the lowest point with a positive density
+    from statsmodels.sandbox.nonparametric.kernels import Epanechnikov
+
+    class EpanechnikovSubclass(Epanechnikov):
+        pass
+
+    data = np.array([-1.0, 0.0, 2.0])
+    model = KDEUnivariate(data).fit(kernel="epa", fft=False, bw=0.5, gridsize=8)
+    model.kernel = EpanechnikovSubclass(h=model.bw)
+    z = (model.support[:, None] - data) / model.bw
+    expected = _kernel_cdf(kernel_switch["epa"](), z).mean(axis=1)
+    # rtol for the error of the numerical integration
+    assert_allclose(model.cdf, expected, rtol=1e-7)
+    # sf is 1 - cdf here, atol for its rounding error where the cdf is 1
+    assert_allclose(model.sf, 1 - expected, rtol=1e-7, atol=1e-15)
