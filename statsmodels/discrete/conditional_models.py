@@ -648,7 +648,8 @@ class ConditionalResults(base.LikelihoodModelResults):
         ]
 
         if title is None:
-            title = "Conditional Logit Model Regression Results"
+            kind = "Poisson" if isinstance(self.model, ConditionalPoisson) else "Logit"
+            title = f"Conditional {kind} Model Regression Results"
 
         # create summary tables
         from statsmodels.iolib.summary import Summary
