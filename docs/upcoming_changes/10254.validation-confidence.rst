@@ -1,0 +1,6 @@
+- ``StratifiedTable.logodds_pooled_confint``,
+  ``StratifiedTable.oddsratio_pooled_confint`` and
+  ``StratifiedTable.summary`` now require ``alpha`` to satisfy
+  ``0 < alpha < 1``. Numeric values equal to 0 or 1, or outside this
+  interval, raise ``ValueError``. Previously, these values could produce
+  unbounded, degenerate or reversed confidence intervals. :pr:`10254`
