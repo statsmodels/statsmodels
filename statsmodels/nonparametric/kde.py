@@ -60,7 +60,26 @@ class KDEUnivariate:
     Parameters
     ----------
     endog : array_like
-        The variable for which the density estimate is desired.
+        The variable for which the density estimate is desired, a 1-d array
+        or a single column. It is converted to float.
+
+    Attributes
+    ----------
+    endog : ndarray
+        The data, a 1-d float array.
+    density : ndarray
+        The estimated density at the points of `support`. Set by `fit`.
+    support : ndarray
+        The equally spaced grid points at which the density is estimated.
+        Set by `fit`.
+    bw : float
+        The bandwidth, including the factor `adjust`. Set by `fit`.
+    bw_method : str
+        The name of the bandwidth rule, or "user-given" for a bandwidth given
+        as a number or callable. Set by `fit`.
+    kernel : CustomKernel
+        The kernel instance, from ``statsmodels.sandbox.nonparametric.kernels``,
+        with bandwidth `bw` and the normalized weights, if any. Set by `fit`.
 
     Notes
     -----
@@ -81,12 +100,13 @@ class KDEUnivariate:
 
     Examples
     --------
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> import matplotlib.pyplot as plt
 
     >>> nobs = 300
-    >>> np.random.seed(1234)  # Seed random generator
-    >>> dens = sm.nonparametric.KDEUnivariate(np.random.normal(size=nobs))
+    >>> rng = np.random.default_rng(1234)
+    >>> dens = sm.nonparametric.KDEUnivariate(rng.normal(size=nobs))
     >>> dens.fit()
     >>> plt.plot(dens.cdf)
     >>> plt.show()
@@ -115,10 +135,12 @@ class KDEUnivariate:
             The Kernel to be used. Choices are:
 
             - "biw" for biweight
-            - "cos" for cosine
+            - "cos" for cosine, pi / 4 * cos(pi * u / 2) on [-1, 1]
+            - "cos2" for cosine, 1 + cos(2 * pi * u) on [-1/2, 1/2]
             - "epa" for Epanechnikov
             - "gau" for Gaussian.
             - "tri" for triangular
+            - "tric" for tricube
             - "triw" for triweight
             - "uni" for uniform
 
@@ -126,9 +148,9 @@ class KDEUnivariate:
             The bandwidth to use. Choices are:
 
             - "scott" - 1.059 * A * nobs ** (-1/5.), where A is
-              `min(std(x),IQR/1.34)`
+              `min(std(x, ddof=1), IQR/1.349)`, or the std if the IQR is 0
             - "silverman" - .9 * A * nobs ** (-1/5.), where A is
-              `min(std(x),IQR/1.34)`
+              `min(std(x, ddof=1), IQR/1.349)`, or the std if the IQR is 0
             - "normal_reference" - C * A * nobs ** (-1/5.), where C is
               calculated from the kernel. Equivalent (up to 2 dp) to the
               "scott" bandwidth for gaussian kernels. See bandwidths.py
@@ -148,7 +170,9 @@ class KDEUnivariate:
         weights : array_like, optional
             Optional weights. Only used if `fft` is False.
         gridsize : int, optional
-            If gridsize is None, max(len(x), 50) is used.
+            The number of grid points. If None, max(nobs, 512) is used with
+            FFT and max(nobs, 50) without. With FFT, the number is rounded up
+            to the next power of 2.
         adjust : float, optional
             An adjustment factor for the bw. Bandwidth becomes bw * adjust.
         cut : float, optional
@@ -253,6 +277,8 @@ class KDEUnivariate:
         """
         Returns the cumulative hazard function evaluated at the support
 
+        The cumulative hazard is ``-log(sf)``.
+
         Note: Will not work if fit has not been called.
         """
         _checkisfit(self)
@@ -300,9 +326,11 @@ class KDEUnivariate:
         """
         Inverse Cumulative Distribution (Quantile) Function
 
-        Note: Will not work if fit has not been called. Uses the same
-        plotting positions as `scipy.stats.mstats.mquantiles`
-        (alphap=0.4, betap=0.4).
+        Note: Will not work if fit has not been called. Returns the sample
+        quantiles of `endog` at the probabilities
+        ``np.linspace(0, 1, len(density))``, with the same plotting positions
+        as `scipy.stats.mstats.mquantiles` (alphap=0.4, betap=0.4). These are
+        not the quantiles of the estimated density.
         """
         _checkisfit(self)
         gridsize = len(self.density)
@@ -320,8 +348,9 @@ class KDEUnivariate:
 
         Returns
         -------
-        float or ndarray
-            The estimated density at `point`.
+        ndarray
+            The estimated density at each point, a 1-d array also for a
+            single point.
         """
         _checkisfit(self)
         return self.kernel.density(self.endog, point)
@@ -367,23 +396,28 @@ def kdensity(
     Parameters
     ----------
     x : array_like
-        The variable for which the density estimate is desired.
+        The variable for which the density estimate is desired, a 1-d array
+        or a single column.
     kernel : str, optional
-        The Kernel to be used. Choices are
+        The Kernel to be used. Choices are:
+
         - "biw" for biweight
-        - "cos" for cosine
+        - "cos" for cosine, pi / 4 * cos(pi * u / 2) on [-1, 1]
+        - "cos2" for cosine, 1 + cos(2 * pi * u) on [-1/2, 1/2]
         - "epa" for Epanechnikov
         - "gau" for Gaussian.
         - "tri" for triangular
+        - "tric" for tricube
         - "triw" for triweight
         - "uni" for uniform
+
     bw : str, float, or callable, optional
         The bandwidth to use. Choices are:
 
         - "scott" - 1.059 * A * nobs ** (-1/5.), where A is
-          `min(std(x),IQR/1.34)`
+          `min(std(x, ddof=1), IQR/1.349)`, or the std if the IQR is 0
         - "silverman" - .9 * A * nobs ** (-1/5.), where A is
-          `min(std(x),IQR/1.34)`
+          `min(std(x, ddof=1), IQR/1.349)`, or the std if the IQR is 0
         - "normal_reference" - C * A * nobs ** (-1/5.), where C is
           calculated from the kernel. Equivalent (up to 2 dp) to the
           "scott" bandwidth for gaussian kernels. See bandwidths.py
@@ -403,12 +437,13 @@ def kdensity(
     adjust : float, optional
         An adjustment factor for the bw. Bandwidth becomes bw * adjust.
     clip : tuple of float, optional
-        Observations in x that are outside of the range given by clip are
-        dropped. The number of observations in x is then shortened.
+        Observations in x that are outside of the open interval given by clip
+        are dropped. The number of observations in x is then shortened.
     cut : float, optional
         Defines the length of the grid past the lowest and highest values of x
         so that the kernel goes to zero. The end points are
-        -/+ cut*bw*{min(x) or max(x)}
+        ``min(x) - cut * bw`` and ``max(x) + cut * bw``, where bw includes
+        the factor `adjust`.
     retgrid : bool, optional
         Whether or not to return the grid over which the density is estimated.
     result_object : bool, optional
@@ -556,7 +591,8 @@ def kdensityfft(
     Parameters
     ----------
     x : array_like
-        The variable for which the density estimate is desired.
+        The variable for which the density estimate is desired, a 1-d array
+        or a single column.
     kernel : str, optional
         ONLY GAUSSIAN IS CURRENTLY IMPLEMENTED.
         "bi" for biweight
@@ -571,9 +607,9 @@ def kdensityfft(
         The bandwidth to use. Choices are:
 
         - "scott" - 1.059 * A * nobs ** (-1/5.), where A is
-          `min(std(x),IQR/1.34)`
+          `min(std(x, ddof=1), IQR/1.349)`, or the std if the IQR is 0
         - "silverman" - .9 * A * nobs ** (-1/5.), where A is
-          `min(std(x),IQR/1.34)`
+          `min(std(x, ddof=1), IQR/1.349)`, or the std if the IQR is 0
         - "normal_reference" - C * A * nobs ** (-1/5.), where C is
           calculated from the kernel. Equivalent (up to 2 dp) to the
           "scott" bandwidth for gaussian kernels. See bandwidths.py
@@ -590,17 +626,18 @@ def kdensityfft(
         Optional weights. If the x value is clipped, then this weight is
         also dropped.
     gridsize : int, optional
-        If gridsize is None, min(len(x), 512) is used. Note that the provided
+        If gridsize is None, max(len(x), 512) is used. Note that the provided
         number is rounded up to the next highest power of 2.
     adjust : float, optional
         An adjustment factor for the bw. Bandwidth becomes bw * adjust.
     clip : tuple of float, optional
-        Observations in x that are outside of the range given by clip are
-        dropped. The number of observations in x is then shortened.
+        Observations in x that are outside of the open interval given by clip
+        are dropped. The number of observations in x is then shortened.
     cut : float, optional
         Defines the length of the grid past the lowest and highest values of x
         so that the kernel goes to zero. The end points are
-        -/+ cut*bw*{x.min() or x.max()}
+        ``min(x) - cut * bw`` and ``max(x) + cut * bw``, where bw includes
+        the factor `adjust`.
     retgrid : bool, optional
         Whether or not to return the grid over which the density is estimated.
     result_object : bool, optional

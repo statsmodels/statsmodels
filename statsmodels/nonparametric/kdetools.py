@@ -13,13 +13,20 @@ def forrt(X, m=None):
     X : ndarray
         The array to transform.
     m : int, optional
-        The length used for the FFT. If None, ``len(X)`` is used.
+        The length used for the FFT, an even number. `X` is zero padded to
+        this length. If None, ``len(X)`` is used.
 
     Returns
     -------
     ndarray
-        The real and imaginary parts of the RFFT, concatenated in the
-        Munro (1976) FORTT order.
+        The real parts 0, ..., m/2 and the imaginary parts 1, ..., m/2 - 1 of
+        the RFFT divided by m, concatenated in the Munro (1976) FORTT order.
+        The array has length m.
+
+    Notes
+    -----
+    For an odd length the last imaginary part is dropped, and `revrt` does
+    not invert the result.
     """
     if m is None:
         m = len(X)
@@ -36,12 +43,12 @@ def revrt(X, m=None):
     X : ndarray
         The array, in the Munro (1976) FORTT order, to invert.
     m : int, optional
-        The length used for the inverse FFT. If None, ``len(X)`` is used.
+        The length of `X`, an even number. If None, ``len(X)`` is used.
 
     Returns
     -------
     ndarray
-        The inverse real FFT of `X`.
+        The inverse real FFT of `X` multiplied by m, of length m.
     """
     if m is None:
         m = len(X)
