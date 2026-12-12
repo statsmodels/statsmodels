@@ -26,11 +26,6 @@ with warnings.catch_warnings():
     )
 
 MOVED = ["Runs", "runstest_1samp", "runstest_2samp"]
-DEPRECATED = {
-    "TotalRunsProb": runs._TotalRunsProb,
-    "RunsProb": runs._RunsProb,
-    "median_test_ksample": runs._median_test_ksample,
-}
 
 
 def test_moved_names_are_the_public_names():
@@ -83,7 +78,12 @@ def test_deprecated(name, text):
     match = f"statsmodels.sandbox.stats.runs.{name} is"
     with pytest.warns(FutureWarning, match=match) as record:
         obj = getattr(sandbox_runs, name)
-    assert obj is DEPRECATED[name]
+    # the deprecated code is kept here, under its own name, and is not in
+    # statsmodels.stats.runs
+    assert obj.__module__ == "statsmodels.sandbox.stats.runs"
+    assert obj.__name__ == name
+    assert not hasattr(runs, name)
+    assert not hasattr(runs, f"_{name}")
     message = str(record[0].message)
     assert text in message
     assert "removed in statsmodels 0.18.0" in message
