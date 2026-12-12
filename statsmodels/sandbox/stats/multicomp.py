@@ -1759,7 +1759,7 @@ def simultaneous_ci(q_crit, var, groupnobs, pairindices=None):
     if ng > 2:
         w = ((ng - 1.0) * sum2 - sum1) / ((ng - 1.0) * (ng - 2.0))
     else:
-        w = sum1 * np.ones((2, 1)) / 2.0
+        w = sum1 * np.ones(2) / 2.0
 
     return (q_crit / np.sqrt(2)) * w
 
