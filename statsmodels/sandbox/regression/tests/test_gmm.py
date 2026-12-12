@@ -241,6 +241,29 @@ def test_iv2sls_summary_after_remove_data():
     assert isinstance(res.summary(), Summary)
 
 
+@pytest.mark.parametrize("missing", ["drop", "none"])
+def test_ivgmm_missing(missing):
+    # with missing="drop", the results are those on the complete rows
+    endog_nan = endog.copy()
+    endog_nan[3] = np.nan
+    keep = np.arange(endog.shape[0]) != 3
+    kwds = dict(maxiter=2, optim_args={"gtol": 1e-10, "disp": 0})
+    if missing == "drop":
+        res = gmm.IVGMM(endog_nan, exog, instrument, missing="drop").fit(**kwds)
+    else:
+        # list input
+        res = gmm.IVGMM(
+            endog[keep].tolist(), exog[keep], instrument[keep], missing="none"
+        ).fit(**kwds)
+    res_complete = gmm.IVGMM(endog[keep], exog[keep], instrument[keep]).fit(**kwds)
+    assert_equal(res.nobs, keep.sum())
+    assert_equal(res.model.nobs, keep.sum())
+    assert_allclose(res.params, res_complete.params, rtol=1e-10)
+    assert_allclose(res.bse, res_complete.bse, rtol=1e-10)
+    text = res.summary().as_text()
+    assert_equal(text.split("No. Observations:")[1].split()[0], str(keep.sum()))
+
+
 def test_ivgmm_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
     nobs, k_instr = instrument.shape
