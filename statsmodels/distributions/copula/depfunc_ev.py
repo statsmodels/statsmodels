@@ -300,13 +300,32 @@ class AsymBiLogistic(PickandDependence):
         # if not np.all(_check_args(beta, delta)):
         #    raise ValueError('invalid args')
 
+        def _term1(w):
+            return (1 - beta) * np.power(w, -beta) * (1-t)
+
+        def _term2(w):
+            return (1 - delta) * np.power(1-w, -delta) * t
+
         def _integrant(w):
-            term1 = (1 - beta) * np.power(w, -beta) * (1-t)
-            term2 = (1 - delta) * np.power(1-w, -delta) * t
-            return np.maximum(term1, term2)
+            return np.maximum(_term1(w), _term2(w))
+
+        def _diff(w):
+            return _term1(w) - _term2(w)
 
         from scipy.integrate import quad
-        transf = quad(_integrant, 0, 1)[0]
+        from scipy.optimize import brentq
+
+        # The two terms are monotonic in opposite directions and cross at
+        # most once. The integrand has a kink at the crossing that the
+        # adaptive quadrature misses if it is close to a boundary, where the
+        # terms are singular. Integrate each side of the kink separately.
+        lower, upper = 1e-300, 1 - 1e-16
+        if _diff(lower) * _diff(upper) < 0:
+            w_cross = brentq(_diff, lower, upper, xtol=1e-14)
+            transf = (quad(_integrant, 0, w_cross)[0] +
+                      quad(_integrant, w_cross, 1)[0])
+        else:
+            transf = quad(_integrant, 0, 1)[0]
         return transf
 
 

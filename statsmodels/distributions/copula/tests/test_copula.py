@@ -48,7 +48,9 @@ uniform = stats.uniform
 
 
 ev_list = [
-    [trev.transform_bilogistic, 0.5, 0.9, (0.25, 0.05), 0.5],
+    # bilogistic: reference value from an independent computation of the
+    # dependence function by root finding, see test_bilogistic_quad
+    [trev.transform_bilogistic, 0.5, 0.9, (0.25, 0.05), 0.4999772416110633],
     [trev.transform_tawn, 0.5, 0.9, (0.5, 0.5, 0.5), 0.4724570876035117],
     # note evd has asymmetry reversed, interchange variables
     [trev.transform_tawn2, 0.5, 0.9, (0.25, 0.05), 0.464357480263932],
@@ -328,6 +330,39 @@ def test_ev_dep(case):
     t = np.array([0.25, 0.5, 0.75])
     df = ev_tr(t, *args)
     assert_allclose(df, res2, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "args", [(0.25, 0.05), (0.5, 0.25), (0.25, 0.5), (0.3, 0.7), (0.9, 0.9), (-0.5, -2.0)]
+)
+@pytest.mark.parametrize("t", [0.01, 0.1, 0.15, 0.5, 0.9, 0.99])
+def test_bilogistic_quad(args, t):
+    # The integrand of the bilogistic dependence function is the maximum of
+    # two terms that cross once. Compare with the integral computed from
+    # the root w* of the crossing, where each side has a closed form.
+    # The result must not warn: the test fails on IntegrationWarning
+    from scipy.optimize import brentq
+
+    beta, delta = args
+
+    def diff(w):
+        return (1 - beta) * (1 - t) * w**-beta - (1 - delta) * t * (1 - w) ** -delta
+
+    # no crossing if a term is larger everywhere
+    lo, hi = 1e-300, 1 - 1e-16
+    if diff(lo) * diff(hi) > 0:
+        expected = (1 - t) if diff(lo) > 0 else t
+    else:
+        ws = brentq(diff, lo, hi, xtol=1e-300, rtol=1e-15, maxiter=1000)
+        if beta > 0:
+            expected = (1 - t) * ws ** (1 - beta) + t * (1 - ws) ** (1 - delta)
+        else:
+            expected = t * (1 - (1 - ws) ** (1 - delta)) + (1 - t) * (
+                1 - ws ** (1 - beta)
+            )
+    # tolerance of the quadrature for an integrand that is singular at the
+    # boundary
+    assert_allclose(trev.transform_bilogistic(t, *args), expected, rtol=1e-8)
 
 
 @pytest.mark.parametrize("case", cop_list + copk_list)
