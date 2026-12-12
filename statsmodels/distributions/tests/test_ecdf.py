@@ -194,7 +194,7 @@ class TestDistributions:
         npt.assert_allclose(ecdf(grid), expected, rtol=1e-12)
 
         # integer counts are the same as repeating the observations
-        counts = rng.integers(1, 5, size=support.shape[0])
+        counts = rng.integers(1, 5, size=support.shape[0], dtype=np.intp)
         data = np.repeat(support, counts)
         e_counts = ECDFDiscrete(support, freq_weights=counts, side=side)
         e_data = ECDFDiscrete(data, side=side)
