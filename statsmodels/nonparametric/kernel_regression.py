@@ -1188,6 +1188,12 @@ class KernelCensoredReg(KernelReg):
         Type of regression estimator.  Only the local linear estimator "ll"
         is implemented.
 
+        .. deprecated:: 0.16.0
+
+            ``reg_type="lc"`` is accepted, but `fit`, `r_squared` and the
+            "cv_ls" bandwidth raise a TypeError with it.  It will raise a
+            ValueError after statsmodels 0.18 is released.
+
     bw : str or array_like, optional
         Either a user-specified bandwidth or
         the method for bandwidth selection.
@@ -1271,6 +1277,15 @@ class KernelCensoredReg(KernelReg):
         self.reg_type = string_like(
             reg_type, "reg_type", options=("ll", "lc"), lower=False
         )
+        if self.reg_type == "lc":
+            # __init__ is wrapped by deprecate_kwarg
+            warnings.warn(
+                'reg_type="lc" is deprecated and will raise a ValueError after '
+                "statsmodels 0.18 is released.  Only the local linear "
+                'estimator, reg_type="ll", is implemented.',
+                FutureWarning,
+                stacklevel=3,
+            )
         self.ckertype = ckertype
         self.okertype = okertype
         self.ukertype = ukertype

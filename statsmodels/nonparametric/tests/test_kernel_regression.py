@@ -1402,6 +1402,31 @@ def test_kernelreg_invalid_var_type_raises(var_type):
         nparam.KernelCensoredReg(y, x, var_type, "ll", bw=[0.5, 0.5], rng=0)
 
 
+def test_censored_reg_local_constant_deprecated():
+    # Only the local linear estimator takes the censoring weights: with
+    # reg_type="lc", fit, r_squared and the cv_ls bandwidth raise a TypeError
+    y = np.minimum(np.linspace(-1.0, 1.0, 30), 0.5)
+    x = np.column_stack([np.linspace(-2.0, 2.0, 30), np.cos(np.arange(30))])
+    match = 'reg_type="lc" is deprecated and will raise a ValueError'
+    with pytest.warns(FutureWarning, match=match) as record:
+        model = nparam.KernelCensoredReg(
+            y, x, "cc", "lc", bw=[0.5, 0.5], censor_val=0.5, rng=0
+        )
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert model.reg_type == "lc"
+
+
+@pytest.mark.filterwarnings("error::FutureWarning")
+def test_censored_reg_local_linear_does_not_warn():
+    y = np.minimum(np.linspace(-1.0, 1.0, 30), 0.5)
+    x = np.column_stack([np.linspace(-2.0, 2.0, 30), np.cos(np.arange(30))])
+    model = nparam.KernelCensoredReg(
+        y, x, "cc", "ll", bw=[0.5, 0.5], censor_val=0.5, rng=0
+    )
+    assert model.reg_type == "ll"
+
+
 @pytest.mark.filterwarnings("ignore::FutureWarning")
 def test_kernelreg_zero_bw_for_discrete_variable():
     # zero is a valid bandwidth for a discrete variable, the kernel is an

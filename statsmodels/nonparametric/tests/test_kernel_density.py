@@ -2095,7 +2095,7 @@ def _randomized():
                 np.arange(20.0) ** 2,
                 np.arange(20.0),
                 "c",
-                "lc",
+                "ll",
                 bw="normal_reference",
                 defaults=_randomized(),
             ),
@@ -2164,7 +2164,7 @@ def test_rng_warning_points_at_caller(construct):
         ),
         pytest.param(
             lambda: nparam.KernelCensoredReg(
-                np.arange(20.0) ** 2, np.arange(20.0), "c", "lc", bw=[0.5]
+                np.arange(20.0) ** 2, np.arange(20.0), "c", "ll", bw=[0.5]
             ),
             id="censored",
         ),
