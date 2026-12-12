@@ -898,7 +898,13 @@ def test_clip_methods(kernel, fft, weighted):
     npt.assert_allclose(res.density, expected.density, rtol=1e-13)
     points = np.linspace(-3, 3, 13)
     npt.assert_allclose(res.evaluate(points), expected.evaluate(points), rtol=1e-12)
-    npt.assert_allclose(res.icdf, expected.icdf, rtol=1e-13)
+    with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+        res_icdf = res.icdf
+    with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+        expected_icdf = expected.icdf
+    npt.assert_allclose(res_icdf, expected_icdf, rtol=1e-13)
+    prob = np.linspace(0, 1, 11)
+    npt.assert_allclose(res.ppf(prob), expected.ppf(prob), rtol=1e-12)
     # rtol for the adaptive quadrature in cdf and entropy; atol for sf, which
     # is close to 0 at the end of the grid
     npt.assert_allclose(res.cdf, expected.cdf, rtol=1e-10)
