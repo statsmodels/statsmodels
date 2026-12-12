@@ -371,15 +371,48 @@ def test_approx_copula_pdf_gaussian(use_pdf):
             sl = tuple(slice(c, c + k_bins) for c in corner)
             expected += (-1) ** (3 - sum(corner)) * cdf[sl]
         expected /= expected.sum()
-        # the random number generator is passed on to the cdf of the copula
+        # The cdf of the copula is a quasi-Monte Carlo integral of the
+        # multivariate normal with the default absolute error 1e-5. It is
+        # only seeded if scipy accepts an rng (scipy >= 1.16), before that
+        # two evaluations differ by that order. A cell probability sums 8 cdf
+        # values and each of the two evaluations has an error of up to 1e-5
+        # in each, so the tolerance is 2 * 8 * 1e-5.
+        atol = 2 * 8 * 1e-5
         res = dt.approx_copula_pdf(cop, k_bins=k_bins, rng=rng_seed)
-        assert_allclose(res, expected, rtol=1e-10)
+        assert_allclose(res, expected, rtol=0, atol=atol)
         res2 = dt.approx_copula_pdf(
             cop, k_bins=k_bins, rng=np.random.default_rng(rng_seed)
         )
-        assert_allclose(res2, expected, rtol=1e-10)
+        assert_allclose(res2, expected, rtol=0, atol=atol)
     assert res.shape == (k_bins,) * 3
     assert_allclose(res.sum(), 1.0, rtol=1e-12)
+
+
+class _RngRecorder:
+    """Copula with independent margins, records the rng that cdf gets"""
+
+    k_dim = 2
+
+    def __init__(self):
+        self.rng = None
+
+    def cdf(self, u, rng=None):
+        self.rng = rng
+        return np.prod(u, axis=-1)
+
+
+def test_approx_copula_pdf_rng():
+    # The random number generator is passed on to the cdf of the copula,
+    # a Generator is passed on as it is and an int is made a Generator.
+    # This does not depend on the scipy version.
+    cop = _RngRecorder()
+    gen = np.random.default_rng(3322)
+    dt.approx_copula_pdf(cop, k_bins=3, rng=gen)
+    assert cop.rng is gen
+    dt.approx_copula_pdf(cop, k_bins=3, rng=3322)
+    assert isinstance(cop.rng, np.random.Generator)
+    # int and the Generator with the same seed give the same stream
+    assert_allclose(cop.rng.uniform(), np.random.default_rng(3322).uniform())
 
 
 def test_grid_class():
