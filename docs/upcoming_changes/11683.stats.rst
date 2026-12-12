@@ -1,0 +1,3 @@
+- ``DescrStatsW.quantile`` now uses a scale-aware tolerance when identifying
+  exact cumulative-weight hits, preventing false midpoint averaging for small
+  or narrowly gapped positive weights. :pr:`11683`

@@ -407,17 +407,32 @@ class DescrStatsW:
 
         rslt = values[ii]
 
-        # Exact hits
-        jj = np.flatnonzero(np.abs(targets - cweights[ii]) < 1e-10)
-        jj = jj[ii[jj] < len(cweights) - 1]
+        # Exact hits. Compare neighboring cumulative boundaries because a
+        # target rounded slightly above a boundary selects the next index.
+        # The tolerance scales with the weights and accumulation length.
+        tol = 4 * np.finfo(float).eps * len(cweights) * totwt
+        upper_dist = np.abs(targets - cweights[ii])
+        lower_dist = np.full_like(targets, np.inf, dtype=float)
+        lower = ii > 0
+        lower_dist[lower] = np.abs(targets[lower] - cweights[ii[lower] - 1])
+
+        hit_upper = upper_dist <= tol
+        hit_lower = (lower_dist < upper_dist) & (lower_dist <= tol)
+        hit = hit_upper | hit_lower
+        hit_index = np.where(hit_lower, ii - 1, ii)
+        jj = np.flatnonzero(hit & (hit_index < len(cweights) - 1))
+        hit_index = hit_index[jj]
         if jj.size and values.dtype.kind in "iu":
             # Sum as Python integers before rounding the midpoint to float.
             dtype = np.result_type(values.dtype, np.float64)
             rslt = rslt.astype(dtype)
-            sums = values[ii[jj]].astype(object) + values[ii[jj] + 1].astype(object)
+            sums = (
+                values[hit_index].astype(object)
+                + values[hit_index + 1].astype(object)
+            )
             midpoint = sums / 2
         else:
-            midpoint = (values[ii[jj]] + values[ii[jj] + 1]) / 2
+            midpoint = (values[hit_index] + values[hit_index + 1]) / 2
         rslt[jj] = midpoint
 
         return rslt
