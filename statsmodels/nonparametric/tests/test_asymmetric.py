@@ -716,6 +716,100 @@ def test_batch_loop_invalid_batch_size(kind):
         )
 
 
+@pytest.mark.parametrize("bw", [0, 0.0, -0.1, float("nan"), -np.inf])
+@pytest.mark.parametrize("kernel", sorted(_REF_KERNELS))
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_invalid_bw(kind, kernel, bw):
+    # bw <= 0 or nan gave nan estimates or raised ZeroDivisionError
+    sample = _asym_data(kernel, 20)
+    x = np.array([0.3, 0.6])
+    with pytest.raises(ValueError, match="bw must be positive"):
+        _asym_estimate(kind, x, sample, bw, kernel)
+    with pytest.raises(ValueError, match="bw must be positive"):
+        _asym_estimate(kind, 0.3, sample, bw, kernel)
+    # also in the batch loop and in the kernel functions
+    with pytest.raises(ValueError, match="bw must be positive"):
+        _asym_estimate(kind, x, sample, bw, kernel, batch_size=0.001)
+    kernel_func = getattr(kern, f"kernel_dict_{kind}")[kernel]
+    with pytest.raises(ValueError, match="bw must be positive"):
+        kernel_func(0.3, sample, bw)
+
+
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_callable_kernel_bw_validated(kind):
+    # a callable kernel receives bw as a float and is not called for bw <= 0
+    sample = _asym_data("gamma", 20)
+    received = []
+
+    def kernel(x, sample, bw):
+        received.append(bw)
+        return np.ones_like(np.asarray(sample) * x)
+
+    _asym_estimate(kind, 0.3, sample, np.float32(0.25), kernel)
+    assert received == [0.25]
+    assert type(received[0]) is float
+    with pytest.raises(ValueError, match="bw must be positive"):
+        _asym_estimate(kind, 0.3, sample, 0.0, kernel)
+    assert len(received) == 1
+
+
+@pytest.mark.parametrize("bw", [None, "0.1", np.array([0.1, 0.2])])
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_bw_not_a_number(kind, bw):
+    sample = _asym_data("gamma", 20)
+    with pytest.raises(TypeError, match="bw"):
+        _asym_estimate(kind, 0.3, sample, bw, "gamma")
+    kernel_func = getattr(kern, f"kernel_{kind}_gamma")
+    with pytest.raises(TypeError, match="bw"):
+        kernel_func(0.3, sample, bw)
+
+
+@pytest.mark.parametrize("bw", [True, np.bool_(True)])
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_bw_bool_deprecated(kind, bw):
+    # a bool bw ran as 1.0 before 0.16.0; it warns until it raises a TypeError
+    sample = _asym_data("gamma", 20)
+    x = np.array([0.3, 0.6])
+    expected = _asym_estimate(kind, x, sample, 1.0, "gamma")
+    with pytest.warns(FutureWarning, match="bool as bw") as record:
+        result = _asym_estimate(kind, x, sample, bw, "gamma")
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert_allclose(result, expected, rtol=1e-15)
+    kernel_func = getattr(kern, f"kernel_{kind}_gamma")
+    with pytest.warns(FutureWarning, match="bool as bw") as record:
+        result = kernel_func(x[:, None], sample, bw)
+    assert record[0].filename == __file__
+    assert_allclose(result, kernel_func(x[:, None], sample, 1.0), rtol=1e-15)
+    with pytest.warns(FutureWarning, match="bool as bw"):
+        with pytest.raises(ValueError, match="bw must be positive"):
+            _asym_estimate(kind, x, sample, False, "gamma")
+
+
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_bw_number_types(kind):
+    # int and numpy scalar bandwidths give the same estimate as a float
+    sample = _asym_data("gamma", 20)
+    x = np.array([0.3, 0.6])
+    expected = _asym_estimate(kind, x, sample, 1.0, "gamma")
+    for bw in (1, np.int64(1), np.float32(1.0), np.float64(1.0)):
+        result = _asym_estimate(kind, x, sample, bw, "gamma")
+        assert_allclose(result, expected, rtol=1e-15)
+
+
+@pytest.mark.parametrize("kernel_type", ["Beta", "normal", "", None, 1, ["beta"]])
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_unknown_kernel_type(kind, kernel_type):
+    # an unknown name raised a bare KeyError
+    sample = _asym_data("beta", 20)
+    with pytest.raises(ValueError, match="kernel_type must be") as excinfo:
+        _asym_estimate(kind, 0.3, sample, 0.1, kernel_type)
+    message = str(excinfo.value)
+    for name in _REF_KERNELS:
+        assert f'"{name}"' in message
+    assert f"Got {kernel_type!r}." in message
+
+
 @pytest.mark.parametrize("kind", ["pdf", "cdf"])
 def test_batch_loop_non_integer_batch_size(kind):
     # numeric values that are not Python ints were accepted before and must
