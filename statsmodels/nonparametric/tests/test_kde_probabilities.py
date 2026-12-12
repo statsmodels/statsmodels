@@ -9,13 +9,7 @@ import pytest
 from scipy import integrate, optimize, stats
 
 from statsmodels.nonparametric import kde
-from statsmodels.nonparametric.kde import (
-    _GAUSSIAN_D7,
-    _KERNEL_SLOPE,
-    KDEUnivariate,
-    _kernel_cdf,
-    kernel_switch,
-)
+from statsmodels.nonparametric.kde import KDEUnivariate, _kernel_cdf, kernel_switch
 
 KERNELS = tuple(kernel_switch)
 
@@ -366,30 +360,6 @@ def test_cumulative_mass(weighted):
     expected = [math.fsum(mass[:k]) for k in range(2001)]
     # atol: the cumulative mass is 0 at first
     assert_allclose(cumulative, expected, rtol=4 * np.finfo(float).eps, atol=0)
-
-
-def test_gaussian_seventh_derivative():
-    # The bound of the seventh derivative of the normal density in the error
-    # bound of the interpolation is its largest absolute value, rounded up
-    z = np.linspace(0, 1, 1_000_001)
-    he7 = z**7 - 21 * z**5 + 105 * z**3 - 105 * z
-    largest = np.abs(he7 * stats.norm.pdf(z)).max()
-    assert largest <= _GAUSSIAN_D7 <= 1.001 * largest
-
-
-@pytest.mark.parametrize("name", KERNELS)
-def test_kernel_slope(name):
-    # The bound of the slope of each kernel in the error bound of a Newton
-    # step is its largest absolute value, rounded up
-    kern = kernel_switch[name]()
-    if name == "uni":
-        # exact: the density of the uniform kernel jumps
-        np.testing.assert_equal(_KERNEL_SLOPE[type(kern)], np.inf)
-        return
-    half = 8.0 if kern.domain is None else kern.domain[1]
-    grid = np.linspace(-half, half, 2_000_001)
-    slope = np.abs(np.diff(kern(grid)) / np.diff(grid)).max()
-    assert slope <= _KERNEL_SLOPE[type(kern)] <= 1.001 * slope
 
 
 @pytest.mark.parametrize(

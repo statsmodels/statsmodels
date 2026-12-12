@@ -12,6 +12,8 @@ from scipy.integrate import IntegrationWarning
 from statsmodels.distributions.mixture_rvs import mixture_rvs
 from statsmodels.nonparametric import bandwidths, kde_kernels as kernels
 from statsmodels.nonparametric.kde import (
+    _GAUSSIAN_D7,
+    _KERNEL_SLOPE,
     KDEResult,
     KDEUnivariate as KDE,
     kdensity,
@@ -821,6 +823,35 @@ def test_bw_normal_reference_kernel(kernel):
     const = 2 * (np.sqrt(np.pi) * kern.L2Norm / (12 * kern.kernel_var**2)) ** 0.2
     npt.assert_allclose(kde.bw, const * KEDD_BW_NRD0 / 0.9, rtol=1e-13)
     assert kde.bw_method == "normal_reference"
+
+
+def test_gaussian_seventh_derivative():
+    # The bound of the seventh derivative of the normal density in the error
+    # bound of the interpolation in ppf is its largest absolute value,
+    # rounded up
+    z = np.linspace(0, 1, 1_000_001)
+    he7 = z**7 - 21 * z**5 + 105 * z**3 - 105 * z
+    largest = np.abs(he7 * stats.norm.pdf(z)).max()
+    assert largest <= _GAUSSIAN_D7 <= 1.001 * largest
+
+
+@pytest.mark.parametrize(
+    "kernel, slope",
+    list(_KERNEL_SLOPE.items()),
+    ids=[kernel.__name__ for kernel in _KERNEL_SLOPE],
+)
+def test_kernel_slope(kernel, slope):
+    # The bound of the slope of each kernel in the error bound of a Newton
+    # step in ppf is its largest absolute value, rounded up
+    kern = kernel()
+    if kernel is kernels.Uniform:
+        # exact: the density of the uniform kernel jumps
+        npt.assert_equal(slope, np.inf)
+        return
+    half = 8.0 if kern.domain is None else kern.domain[1]
+    grid = np.linspace(-half, half, 2_000_001)
+    largest = np.abs(np.diff(kern(grid)) / np.diff(grid)).max()
+    assert largest <= slope <= 1.001 * largest
 
 
 @pytest.mark.parametrize("kernel", ["epa", "tri", "uni", "cos", "biw", "triw"])
