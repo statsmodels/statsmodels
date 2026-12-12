@@ -3094,6 +3094,41 @@ def test_predict_new_exog_ignores_model_exposure(model_class, kwds):
     )
 
 
+@pytest.mark.parametrize(
+    "model_class, kwds",
+    [
+        (Poisson, {}),
+        (NegativeBinomial, {}),
+        (NegativeBinomial, {"loglike_method": "geometric"}),
+        (NegativeBinomialP, {"p": 2}),
+        (GeneralizedPoisson, {"p": 1}),
+    ],
+    ids=["poisson", "nb2", "geometric", "nbp2", "gp1"],
+)
+@pytest.mark.parametrize("which", ["mean", "linear", "var", "prob"])
+@pytest.mark.parametrize("kind", ["1d", "list", "nested list"])
+def test_predict_exog_one_row(model_class, kwds, which, kind):
+    # a 1-dim exog is one row of the design matrix, exog is array_like
+    rng = np.random.default_rng(34567)
+    nobs = 30
+    exog = sm.add_constant(rng.normal(size=(nobs, 2)))
+    endog = rng.poisson(np.exp(exog @ [0.5, 0.3, -0.2]))
+    mod = model_class(endog, exog, **kwds)
+    params = np.array([0.4, 0.2, -0.1, 0.3])[: 3 + mod.k_extra]
+    row = exog[4]
+    exog_in = {"1d": row, "list": row.tolist(), "nested list": [row.tolist()]}[kind]
+    pred = mod.predict(params, exog=exog_in, which=which, y_values=np.arange(8))
+    expected = mod.predict(params, exog=row[None, :], which=which, y_values=np.arange(8))
+    assert pred.shape[0] == 1
+    assert_allclose(pred, expected, rtol=1e-13)
+    if which == "mean":
+        assert_allclose(pred, np.exp(row @ params[:3])[None], rtol=1e-13)
+    if which == "linear":
+        assert_allclose(pred, (row @ params[:3])[None], rtol=1e-13)
+    distr = mod.get_distribution(params, exog=exog_in)
+    assert_allclose(np.squeeze(distr.mean()), np.exp(row @ params[:3]), rtol=1e-12)
+
+
 def test_poisson_newton():
     # GH: 24, Newton does not work well sometimes
     nobs = 10000
