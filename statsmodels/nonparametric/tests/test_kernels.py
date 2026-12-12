@@ -246,13 +246,15 @@ def test_gaussian_kernels():
 
 
 def test_d_gaussian_is_derivative_of_gaussian():
-    # d_gaussian returned twice the derivative of gaussian with respect to x
+    # d_gaussian returned twice the derivative of gaussian with respect to x.
+    # It is deprecated, it is not used by any estimator.
     from statsmodels.nonparametric.kernels import d_gaussian
 
     h = 0.7
     Xi = np.array([-1.0, 0.2, 0.5, 2.0])
     x = 0.4
-    deriv = d_gaussian(h, Xi, x)
+    with pytest.warns(FutureWarning, match="d_gaussian is deprecated"):
+        deriv = d_gaussian(h, Xi, x)
     # d/dx phi((Xi - x) / h) = (Xi - x) / h**2 * phi((Xi - x) / h)
     expected = (Xi - x) / h**2 * stats.norm.pdf((Xi - x) / h)
     assert_allclose(deriv, expected, rtol=1e-12)

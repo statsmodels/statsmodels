@@ -16,6 +16,8 @@ factor ``1 / h``, the estimators divide by the product of the bandwidths of
 the continuous variables.
 """
 
+import warnings
+
 import numpy as np
 from scipy.special import erf
 
@@ -336,6 +338,11 @@ def d_gaussian(h, Xi, x):
 
     The derivative of `gaussian` is ``(Xi - x) / h**2 * gaussian(h, Xi, x)``.
 
+    .. deprecated:: 0.16.0
+
+        ``d_gaussian`` is not used by any estimator and will be removed
+        after statsmodels 0.18 is released.
+
     Parameters
     ----------
     h : float
@@ -351,6 +358,12 @@ def d_gaussian(h, Xi, x):
         The value of the derivative of the Gaussian kernel at each
         training point.
     """
+    warnings.warn(
+        "d_gaussian is deprecated and will be removed after statsmodels 0.18 "
+        "is released.",
+        FutureWarning,
+        stacklevel=2,
+    )
     return (Xi - x) * gaussian(h, Xi, x) / h**2
 
 
