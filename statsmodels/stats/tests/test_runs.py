@@ -12,14 +12,7 @@ import pytest
 from scipy import stats
 
 from statsmodels.datasets import macrodata
-from statsmodels.stats.runs import (
-    Runs,
-    _median_test_ksample,
-    _RunsProb,
-    _TotalRunsProb,
-    runstest_1samp,
-    runstest_2samp,
-)
+from statsmodels.stats.runs import Runs, runstest_1samp, runstest_2samp
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 
 

@@ -1,7 +1,9 @@
 """
 Tests of the deprecated module statsmodels.sandbox.stats.runs
 
-The code and its tests are in statsmodels.stats.runs.
+The moved code and its tests are in statsmodels.stats.runs. The deprecated
+helpers TotalRunsProb, RunsProb and median_test_ksample are tested here, through
+their deprecated names, so that their tests go with the sandbox.
 """
 
 import importlib
@@ -11,8 +13,17 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
+from scipy import stats
 
 from statsmodels.stats import runs
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", FutureWarning)
+    from statsmodels.sandbox.stats.runs import (
+        RunsProb,
+        TotalRunsProb,
+        median_test_ksample,
+    )
 
 MOVED = ["Runs", "runstest_1samp", "runstest_2samp"]
 DEPRECATED = {
@@ -95,16 +106,16 @@ def test_unknown_name():
 
 class TestTotalRunsProb:
     def test_pdf_sums_to_one_over_full_support(self):
-        trp = _TotalRunsProb(7, 9)
+        trp = TotalRunsProb(7, 9)
         support = np.arange(2, trp.n + 1)
         assert_allclose(trp.pdf(support).sum(), 1.0, atol=1e-10)
 
     def test_cdf_at_max_is_one(self):
-        trp = _TotalRunsProb(7, 9)
+        trp = TotalRunsProb(7, 9)
         assert_allclose(trp.cdf(trp.n), 1.0, atol=1e-10)
 
     def test_cdf_matches_cumulative_pdf(self):
-        trp = _TotalRunsProb(7, 9)
+        trp = TotalRunsProb(7, 9)
         r = 11
         support = np.arange(2, r + 1)
         assert_allclose(trp.cdf(r), trp.pdf(support).sum(), atol=1e-10)
@@ -116,7 +127,7 @@ def test_runsprob_pdf_matches_reference_values():
     # comb()-based terms and differ slightly at the 1e-6 level from the
     # scipy version originally used to compute them
     vals = [
-        np.sum([_RunsProb().pdf(xi, k, 16, 10 / 16.0) for xi in range(16)])
+        np.sum([RunsProb().pdf(xi, k, 16, 10 / 16.0) for xi in range(16)])
         for k in range(3)
     ]
     expected = [0.99999332193894064, 0.99999999999999367, 1.0]
@@ -128,7 +139,7 @@ class TestMedianTestKsample:
         rs = np.random.RandomState(0)
         x = rs.randn(60)
         groups = rs.randint(0, 3, 60)
-        (stat, _), _, _ = _median_test_ksample(x, groups)
+        (stat, _), _, _ = median_test_ksample(x, groups)
         xli = [x[groups == g] for g in np.unique(groups)]
         expected_stat, _, _, _ = stats.median_test(*xli)
         assert_allclose(stat, expected_stat)
@@ -154,7 +165,7 @@ class TestMedianTestKsample:
         rs = np.random.RandomState(0)
         x = rs.randn(60)
         groups = rs.randint(0, 3, 60)
-        (_, pval), _, _ = _median_test_ksample(x, groups)
+        (_, pval), _, _ = median_test_ksample(x, groups)
         xli = [x[groups == g] for g in np.unique(groups)]
         _, expected_pval, _, _ = stats.median_test(*xli)
         assert_allclose(pval, expected_pval)
@@ -165,7 +176,7 @@ class TestMedianTestKsample:
         x = rs.randn(60)
         groups = rs.randint(0, 3, 60)
         ngroups = len(np.unique(groups))
-        (stat, _), table, expected = _median_test_ksample(x, groups)
+        (stat, _), table, expected = median_test_ksample(x, groups)
         corrected = stats.chisquare(table.ravel(), expected.ravel(), ddof=ngroups)
         xli = [x[groups == g] for g in np.unique(groups)]
         expected_stat, expected_pval, _, _ = stats.median_test(*xli)
