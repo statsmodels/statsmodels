@@ -213,7 +213,7 @@ def _check_message(record, module, name, replacement):
     message = str(record[0].message)
     prefix = f"{module.__name__}.{name} is "
     assert message.startswith(prefix)
-    assert "after statsmodels 0.18 is released" in message
+    assert "in statsmodels 0.18.0" in message
     if replacement is None:
         assert "is not used by statsmodels and is deprecated" in message
     else:
@@ -287,20 +287,19 @@ def test_private_instances_do_not_warn():
 def _check_moved(record):
     assert len(record) == 1
     assert str(record[0].message) == (
-        "statsmodels.sandbox.distributions.extras.ACSkewT_gen has been moved "
-        "to statsmodels.distributions.skewt. The sandbox location is "
-        "deprecated and will be removed after statsmodels 0.18 is released. "
-        "Use statsmodels.distributions.skewt.ACSkewT_gen instead."
+        "statsmodels.sandbox.distributions.extras.ACSkewT_gen has moved to "
+        "statsmodels.distributions.skewt.ACSkewT_gen. The old location is "
+        "deprecated and will be removed in statsmodels 0.18.0."
     )
     assert record[0].filename == __file__
 
 
 def test_moved():
-    with pytest.warns(FutureWarning, match=r"\.ACSkewT_gen has been moved") as rec:
+    with pytest.warns(FutureWarning, match=r"\.ACSkewT_gen has moved to ") as rec:
         cls = extras.ACSkewT_gen
     _check_moved(rec)
     assert cls is skewt.ACSkewT_gen
-    with pytest.warns(FutureWarning, match=r"\.ACSkewT_gen has been moved") as rec:
+    with pytest.warns(FutureWarning, match=r"\.ACSkewT_gen has moved to ") as rec:
         from statsmodels.sandbox.distributions.extras import ACSkewT_gen
     _check_moved(rec)
     assert ACSkewT_gen is skewt.ACSkewT_gen

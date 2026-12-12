@@ -4,8 +4,8 @@ Probability of a multivariate t distribution
 
 .. deprecated:: 0.16.0
 
-   Everything in this module is deprecated and will be removed after
-   statsmodels 0.18 is released. Use ``scipy.stats.multivariate_t`` for the
+   Everything in this module is deprecated and will be removed in
+   statsmodels 0.18.0. Use ``scipy.stats.multivariate_t`` for the
    multivariate t distribution and ``scipy.stats.chi2`` and
    ``scipy.stats.chi`` for the chi-square and chi distributions.
 
@@ -38,14 +38,14 @@ def _deprecated(name, replacement=None, stacklevel=3):
     if replacement is None:
         msg = (
             f"statsmodels.sandbox.distributions.multivariate.{name} is not used "
-            "by statsmodels and is deprecated. It will be removed after "
-            "statsmodels 0.18 is released."
+            "by statsmodels and is deprecated. It will be removed in "
+            "statsmodels 0.18.0."
         )
     else:
         msg = (
             f"statsmodels.sandbox.distributions.multivariate.{name} is "
-            "deprecated and will be removed after statsmodels 0.18 is "
-            f"released. Use {replacement} instead."
+            "deprecated and will be removed in statsmodels 0.18.0. "
+            f"Use {replacement} instead."
         )
     warnings.warn(msg, FutureWarning, stacklevel=stacklevel)
 
@@ -55,8 +55,8 @@ def chi2_pdf(x, df):
 
     .. deprecated:: 0.16.0
 
-       ``chi2_pdf`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use ``scipy.stats.chi2.pdf`` instead. It is known to
+       ``chi2_pdf`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``scipy.stats.chi2.pdf`` instead. It is known to
        return a complex number or nan instead of 0 for negative x.
     """
     _deprecated("chi2_pdf", "scipy.stats.chi2.pdf")
@@ -71,8 +71,8 @@ def chi_pdf(x, df):
 
     .. deprecated:: 0.16.0
 
-       ``chi_pdf`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use ``scipy.stats.chi.pdf`` instead. It is known to
+       ``chi_pdf`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``scipy.stats.chi.pdf`` instead. It is known to
        return nan instead of the density for x <= 0.
     """
     _deprecated("chi_pdf", "scipy.stats.chi.pdf")
@@ -90,8 +90,8 @@ def chi_logpdf(x, df):
 
     .. deprecated:: 0.16.0
 
-       ``chi_logpdf`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``scipy.stats.chi.logpdf`` instead. It is known
+       ``chi_logpdf`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``scipy.stats.chi.logpdf`` instead. It is known
        to return nan instead of the log density for x <= 0.
     """
     _deprecated("chi_logpdf", "scipy.stats.chi.logpdf")
@@ -114,7 +114,7 @@ def funbgh(s, a, b, R, df):
     .. deprecated:: 0.16.0
 
        ``funbgh`` is not used by statsmodels and is deprecated. It will be
-       removed after statsmodels 0.18 is released. It is known to scale the
+       removed in statsmodels 0.18.0. It is known to scale the
        limits by ``sqrt(df + 0.5)`` instead of ``sqrt(df)`` and to raise
        ImportError with SciPy >= 1.16.
     """
@@ -136,7 +136,7 @@ def funbgh2(s, a, b, R, df):
     .. deprecated:: 0.16.0
 
        ``funbgh2`` is not used by statsmodels and is deprecated. It will be
-       removed after statsmodels 0.18 is released. It is known to raise
+       removed in statsmodels 0.18.0. It is known to raise
        ImportError with SciPy >= 1.16.
     """
     _deprecated("funbgh2")
@@ -161,7 +161,7 @@ def bghfactor(df):
     .. deprecated:: 0.16.0
 
        ``bghfactor`` is not used by statsmodels and is deprecated. It will be
-       removed after statsmodels 0.18 is released.
+       removed in statsmodels 0.18.0.
     """
     _deprecated("bghfactor")
     return _bghfactor(df)
@@ -179,8 +179,8 @@ def mvstdtprob(a, b, R, df, ieps=1e-5, quadkwds=None):
 
     .. deprecated:: 0.16.0
 
-       ``mvstdtprob`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``scipy.stats.multivariate_t.cdf`` with
+       ``mvstdtprob`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``scipy.stats.multivariate_t.cdf`` with
        ``lower_limit`` and a positive definite shape matrix instead. It is
        known to raise ImportError with SciPy >= 1.16.
 
@@ -231,8 +231,8 @@ def multivariate_t_rvs(m, S, df=np.inf, n=1, rng=None):
 
     .. deprecated:: 0.16.0
 
-       ``multivariate_t_rvs`` is deprecated and will be removed after
-       statsmodels 0.18 is released. Use ``scipy.stats.multivariate_t.rvs``
+       ``multivariate_t_rvs`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use ``scipy.stats.multivariate_t.rvs``
        instead.
 
     Parameters
