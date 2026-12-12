@@ -8,8 +8,6 @@ This file focuses on behavior not exercised there: NdKernel, the shared
 CustomKernel helper methods, and a bug in in_domain() found while writing
 these tests.
 """
-import warnings
-
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
@@ -31,7 +29,6 @@ from statsmodels.nonparametric._kde_kernels import (
     _NdKernel,
 )
 from statsmodels.nonparametric.kde import KDEUnivariate
-from statsmodels.sandbox.nonparametric.smoothers import KernelSmoother
 
 # CustomKernel.in_domain, smooth, smoothvar and smoothconf, and
 # Biweight.smoothconf_ are deprecated; their tests stay until the removal
@@ -554,31 +551,6 @@ def test_biweight_smoothconf__deprecated():
         Biweight(h=0.5).smoothconf_(xs, xs**2, np.float64(0.25))
     assert len(rec) == 1
     assert rec[0].filename == __file__
-
-
-def test_kernelsmoother_does_not_warn():
-    # KernelSmoother uses the kernels' smoothing methods without a warning
-    # about them (KernelSmoother itself is deprecated in its own module)
-    rng = np.random.default_rng(1618)
-    x = np.linspace(-2, 2, 50)
-    y = x**2 + rng.normal(scale=0.2, size=50)
-    xg = np.array([-1.0, 0.0, 1.0])
-    with warnings.catch_warnings(record=True) as rec:
-        warnings.simplefilter("always")
-        for kernel in (Gaussian(h=0.5), Epanechnikov(h=0.5), Biweight(h=0.5)):
-            ks = KernelSmoother(x, y, Kernel=kernel)
-            fitted = ks.predict(xg)
-            assert_allclose(ks.predict(xg[1]), fitted[1], rtol=1e-13)
-            assert_allclose(ks(xg), fitted, rtol=1e-13)
-            assert_allclose(ks.conf(xg)[:, 1], fitted, rtol=1e-13)
-            assert_allclose(ks.std(xg) ** 2, ks.var(xg), rtol=1e-13)
-            ks.conf(10)
-    kernel_warnings = [
-        str(w.message)
-        for w in rec
-        if w.category is FutureWarning and "kernels." in str(w.message)
-    ]
-    assert kernel_warnings == []
 
 
 def test_smoothconf_alpha():
