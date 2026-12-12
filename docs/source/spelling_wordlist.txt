@@ -2040,6 +2040,7 @@ quant
 quantile
 quantiles
 quantreg
+quartic
 quartiles
 quartimax
 quartimin
@@ -2190,7 +2191,9 @@ smd
 smf
 smirnov
 smoketests
+smoothconf
 smoothers
+smoothvar
 smpickle
 snell
 snr
@@ -2471,6 +2474,7 @@ xopt
 xpoints
 xranks
 xrr
+xs
 xtol
 xtscc
 xvals

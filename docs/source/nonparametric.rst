@@ -27,6 +27,10 @@ Univariate estimation (as provided by `KDEUnivariate`) uses FFT transforms,
 which makes it quite fast.  Therefore it should be preferred for *continuous,
 univariate* data if speed is important.  It supports using different kernels;
 bandwidth estimation is done only by a rule of thumb (Scott or Silverman).
+The kernels are the classes in :mod:`statsmodels.nonparametric.kde_kernels`.
+`KDEUnivariate.fit` selects one with its ``kernel`` argument, and the fitted
+kernel, ``KDEUnivariate.kernel``, gives the pointwise variance and confidence
+interval of the density estimate.
 
 Multivariate estimation (as provided by `KDEMultivariate`) uses product
 kernels.   It supports least squares and maximum likelihood cross-validation
@@ -100,6 +104,26 @@ The public functions and classes are
    :toctree: generated/
 
    KDEUnivariate
+
+kernels of the univariate kernel density estimator
+
+.. module:: statsmodels.nonparametric.kde_kernels
+   :synopsis: Kernels of the univariate kernel density estimator
+
+.. currentmodule:: statsmodels.nonparametric.kde_kernels
+.. autosummary::
+   :toctree: generated/
+
+   Biweight
+   Cosine
+   Cosine2
+   CustomKernel
+   Epanechnikov
+   Gaussian
+   Triangular
+   Tricube
+   Triweight
+   Uniform
 
 .. currentmodule:: statsmodels.nonparametric.kernel_density
 .. autosummary::
