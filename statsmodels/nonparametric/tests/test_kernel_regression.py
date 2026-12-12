@@ -858,11 +858,7 @@ def test_aic_hurvich_matches_hand_computed_trace():
     model = nparam.KernelReg(
         endog=[Y], exog=[X], reg_type="lc", var_type="c", bw=[h], rng=0
     )
-    # aic_hurvich internally builds a fresh KernelReg without forwarding
-    # `rng`, which triggers the same singleton-RandomState deprecation
-    # warning as passing bw="aic" (see test_continuous_lc_aic above).
-    with pytest.warns(FutureWarning, match="After 0.18"):
-        aic = model.aic_hurvich(model.bw)
+    aic = model.aic_hurvich(model.bw)
 
     # ground truth for the fitted values / residual variance: the model's
     # own, separately-tested fit() method
@@ -886,6 +882,74 @@ def test_aic_hurvich_matches_hand_computed_trace():
     aic_expected = np.log(sigma) + frac
 
     npt.assert_allclose(aic, aic_expected, rtol=1e-8)
+
+
+def _aic_reference_data():
+    i = np.arange(1, 41)
+    x1 = 2 * np.sin(1.7 * i)
+    x2 = np.cos(0.9 * i)
+    u = (5 * i) % 3
+    y = np.sin(2 * x1) + 0.4 * x2 + 0.3 * (u == 1) + 0.3 * np.cos(2.3 * i)
+    return y, np.column_stack([x1, x2, u]).astype(float)
+
+
+@pytest.mark.parametrize(
+    "reg_type, var_type, cols, bw, aic",
+    [
+        # np 0.70.5, with the hat matrix of the estimator
+        # i <- 1:40; x1 <- 2 * sin(1.7 * i); x2 <- cos(0.9 * i)
+        # u <- (5 * i) %% 3
+        # y <- sin(2 * x1) + 0.4 * x2 + 0.3 * (u == 1) + 0.3 * cos(2.3 * i)
+        # bw <- npregbw(xdat = X, ydat = y, bws = bws,
+        #               bandwidth.compute = FALSE, regtype = reg_type)
+        # H <- npreghat(bws = bw, txdat = X); trH <- sum(diag(H))
+        # log(mean((y - H %*% y)^2)) + (1 + trH / n) / (1 - (trH + 2) / n)
+        ("ll", "c", [0], [0.3], -0.541575364938),
+        ("lc", "c", [0], [0.3], -0.371247173466),
+        ("ll", "cc", [0, 1], [0.6, 0.5], -0.350768054885),
+        ("lc", "cc", [0, 1], [0.6, 0.5], -0.047728357035),
+        ("lc", "cu", [0, 2], [0.6, 0.3], 0.065946305781),
+    ],
+)
+def test_aic_hurvich_np(reg_type, var_type, cols, bw, aic):
+    # The criterion used the trace of the local constant hat matrix also for
+    # the local linear estimator.
+    y, exog = _aic_reference_data()
+    model = KernelReg(y, exog[:, cols], var_type, reg_type=reg_type, bw=bw, rng=0)
+    npt.assert_allclose(model.aic_hurvich(model.bw), aic, rtol=1e-9)
+
+
+def test_aic_hurvich_ll_tricube():
+    # The criterion uses the kernel of the model; it used the default kernel
+    # for the fitted values.
+    y, exog = _aic_reference_data()
+    x = exog[:, 0]
+    bw = 0.9
+    model = KernelReg(y, x, "c", reg_type="ll", bw=[bw], ckertype="tricube", rng=0)
+    nobs = len(y)
+    hat = np.empty((nobs, nobs))
+    for i in range(nobs):
+        u = np.abs(x - x[i]) / bw
+        weights = np.where(u < 1, 70 / 81 * (1 - u**3) ** 3, 0)
+        design = np.column_stack([np.ones(nobs), x - x[i]])
+        hat[i] = np.linalg.solve(design.T @ (weights[:, None] * design), design.T)[0]
+        hat[i] *= weights
+    trace = np.trace(hat)
+    sigma = np.mean((y - hat @ y) ** 2)
+    expected = np.log(sigma) + (1 + trace / nobs) / (1 - (trace + 2) / nobs)
+    npt.assert_allclose(model.aic_hurvich(model.bw), expected, rtol=1e-10)
+
+
+def test_kernelreg_aic_bw_ll():
+    # np 0.70.5: the criterion of test_aic_hurvich_np on a grid of step
+    # 0.0005 is smallest at 0.3265.  The tolerance allows for the step and
+    # the tolerance of the search.  The search previously warned that rng
+    # was not given, although it was.
+    y, exog = _aic_reference_data()
+    model = KernelReg(y, exog[:, 0], "c", reg_type="ll", bw="aic", rng=0)
+    npt.assert_allclose(model.bw, [0.3265], rtol=2e-3)
+
+
 @pytest.mark.filterwarnings("ignore::FutureWarning")
 def test_kernelreg_invalid_bw_raises():
     # an unknown string method previously silently fell back to 'aic',

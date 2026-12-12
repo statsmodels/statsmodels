@@ -381,7 +381,7 @@ class KernelReg(GenericKDE):
         return G, B_x
 
     def aic_hurvich(self, bw, func=None):
-        """
+        r"""
         Computes the AIC Hurvich criteria for the estimation of the bandwidth
 
         Parameters
@@ -396,42 +396,62 @@ class KernelReg(GenericKDE):
         aic : ndarray
             The value of the AIC Hurvich criterion.
 
+        Notes
+        -----
+        The criterion is
+
+        .. math:: \log(\hat{\sigma}^{2}) + \frac{1 + tr(H) / n}
+            {1 - (tr(H) + 2) / n},
+
+        where :math:`H` is the hat matrix of the estimator, which maps `endog`
+        to the fitted values, and :math:`\hat{\sigma}^{2}` the mean of the
+        squared residuals.  The estimator, local constant or local linear,
+        and the kernels are those of the model.
+
+        .. versionchanged:: 0.16.0
+
+           The hat matrix and the fitted values are those of the estimator
+           and the kernels of the model.  The hat matrix was the one of the
+           local constant estimator, also for the local linear estimator, and
+           the fitted values used the default kernels.
+
         References
         ----------
         See ch.2 in [1] and p.35 in [2].
         """
-        H = np.empty((self.nobs, self.nobs))
-        for j in range(self.nobs):
-            H[:, j] = gpke(
-                bw,
-                data=self.exog,
-                data_predict=self.exog[j, :],
-                ckertype=self.ckertype,
-                ukertype=self.ukertype,
-                okertype=self.okertype,
-                var_type=self.var_type,
-                tosum=False,
-            )
-
-        denom = H.sum(axis=1)
-        H = H / denom
-        gx = KernelReg(
-            endog=self.endog,
-            exog=self.exog,
-            var_type=self.var_type,
-            reg_type=self.reg_type,
-            bw=bw,
-            defaults=EstimatorSettings(efficient=False),
-        ).fit()[0]
-        gx = np.reshape(gx, (self.nobs, 1))
-        sigma = ((self.endog - gx) ** 2).sum(axis=0) / float(self.nobs)
-
-        frac = (1 + np.trace(H) / float(self.nobs)) / (
-            1 - (np.trace(H) + 2) / float(self.nobs)
-        )
-        # siga = np.dot(self.endog.T, (I - H).T)
-        # sigb = np.dot((I - H), self.endog)
-        # sigma = np.dot(siga, sigb) / float(self.nobs)
+        # the estimators of KernelReg, KernelCensoredReg does not take the
+        # censoring into account in the criterion
+        est = {
+            "lc": KernelReg._est_loc_constant,
+            "ll": KernelReg._est_loc_linear,
+        }[self.reg_type]
+        fitted = np.empty(self.nobs)
+        trace = 0.0
+        unit = np.zeros((self.nobs, 1))
+        for i in range(self.nobs):
+            point = self.exog[i, :]
+            fitted[i] = est(self, bw, self.endog, self.exog, point)[0].item()
+            if self.reg_type == "lc":
+                # the weight of observation i in the Nadaraya-Watson mean
+                ker = gpke(
+                    bw,
+                    data=self.exog,
+                    data_predict=point,
+                    var_type=self.var_type,
+                    ckertype=self.ckertype,
+                    ukertype=self.ukertype,
+                    okertype=self.okertype,
+                    tosum=False,
+                )
+                trace += ker[i] / ker.sum()
+            else:
+                # the estimator is linear in endog, the fit of the unit
+                # vector is the diagonal element of the hat matrix
+                unit[i] = 1.0
+                trace += est(self, bw, unit, self.exog, point)[0].item()
+                unit[i] = 0.0
+        sigma = np.mean((self.endog[:, 0] - fitted) ** 2, keepdims=True)
+        frac = (1 + trace / self.nobs) / (1 - (trace + 2) / self.nobs)
         aic = np.log(sigma) + frac
         return aic
 
