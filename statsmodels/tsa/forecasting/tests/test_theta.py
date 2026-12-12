@@ -323,6 +323,21 @@ def test_forecast_closed_form_short_series():
     assert_allclose(res.forecast(6, theta=3.0), expected, rtol=1e-9)
 
 
+@pytest.mark.parametrize("value", [7.0, -3.0, 250.0])
+def test_constant_series_has_no_drift(value):
+    # A constant series has an OLS slope of 0. add_trend skipped the constant
+    # column for constant data, so the trend was regressed on the data itself
+    # and b0 was nonzero (7 / 6 for a series of 7s). R's forecast::thetaf
+    # returns the constant, e.g. thetaf(ts(rep(7, 48), frequency = 1), h = 6)
+    y = np.full(48, value)
+    with warnings.catch_warnings():
+        # The SES has no variance to estimate in a constant series
+        warnings.simplefilter("ignore")
+        res = ThetaModel(y, deseasonalize=False).fit()
+    assert_allclose(res.params["b0"], 0.0, atol=1e-10)
+    assert_allclose(res.forecast(6), np.full(6, value), rtol=1e-10)
+
+
 @pytest.mark.parametrize("method", ["additive", "add", "multiplicative", "mul"])
 def test_forecast_deseasonalized_closed_form(seasonal_y, method):
     full = "additive" if method.startswith("add") else "multiplicative"

@@ -277,7 +277,7 @@ class ThetaModel:
             sigma2 = params[-1]
             one_step = res.forecast(1) - b0
         else:
-            ct = add_trend(y, "ct", prepend=True)[:, :2]
+            ct = add_trend(y, "ct", prepend=True, has_constant="add")[:, :2]
             ct[:, 1] -= 1
             _, b0 = np.linalg.lstsq(ct, y, rcond=None)[0]
             res = ExponentialSmoothing(
