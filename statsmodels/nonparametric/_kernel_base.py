@@ -423,6 +423,25 @@ class GenericKDE:
         self.return_only_bw = defaults.return_only_bw
         self.n_jobs = defaults.n_jobs
 
+    def _uses_generator(self, bw):
+        """
+        Whether the bandwidth selection draws random sub-samples
+
+        Parameters
+        ----------
+        bw : array_like, str or None
+            The bandwidth argument of the estimator.
+
+        Returns
+        -------
+        bool
+            True if the efficient estimation with ``randomize`` selects
+            the bandwidth, the only use of the random number generator
+            in the estimators.  A user-specified bandwidth is not
+            selected.
+        """
+        return self.efficient and self.randomize and (bw is None or isinstance(bw, str))
+
     def _normal_reference(self):
         """
         Returns Scott's normal reference rule of thumb bandwidth parameter
@@ -895,6 +914,8 @@ def gpke(
 
 def initialize_generator(
     entropy: int | np.random.RandomState | np.random.Generator | None,
+    warn: bool = True,
+    stacklevel: int = 4,
 ) -> np.random.Generator | np.random.RandomState:
     """
     Handle seed transformation to a NumPy random generator object
@@ -917,21 +938,29 @@ def initialize_generator(
             using None will initialize a new numpy.random.default_rng using
             system entropy.
 
+    warn : bool, optional
+        Whether to warn if `entropy` is None.  A caller that does not use
+        the generator passes False, because the change of the default
+        does not change its results.
+    stacklevel : int, optional
+        The stack level of the warning.  The default 4 is the caller of
+        an ``__init__`` method that is wrapped by ``deprecate_kwarg``.
+
     Returns
     -------
     generator : numpy.random.Generator or numpy.random.RandomState
         The object that is used for random number generation.
     """
     if entropy is None:
-        import warnings
+        if warn:
+            import warnings
 
-        warnings.warn(
-            "After 0.18 or January 2028, whichever comes first, the "
-            "default behavior will switch to using an entropy initialized "
-            "numpy.random.Generator.",
-            FutureWarning,
-            # the callers' __init__ methods are wrapped by deprecate_kwarg
-            stacklevel=4,
-        )
+            warnings.warn(
+                "After 0.18 or January 2028, whichever comes first, the "
+                "default behavior will switch to using an entropy initialized "
+                "numpy.random.Generator.",
+                FutureWarning,
+                stacklevel=stacklevel,
+            )
         return np.random.mtrand._rand
     return check_random_state(entropy)
