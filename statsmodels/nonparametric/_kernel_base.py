@@ -901,10 +901,11 @@ def pairwise_product_kernel(
     okertype="wangryzin",
     ukertype="aitchisonaitken",
 ):
-    r"""
-    Returns the pairwise product kernel function for each pair of data points
-    in `data` as a 2-D array. Summing row-wise or col-wise gives the `gpke`
-    evaluated at each data point in `data`.
+    """
+    Returns the product kernel at every pair of observations
+
+    Summing row-wise or col-wise gives the `gpke` evaluated at each data
+    point in `data`.
 
     Parameters
     ----------
@@ -919,22 +920,21 @@ def pairwise_product_kernel(
             - u: unordered (discrete)
             - o: ordered (discrete)
 
-    ckertype : TYPE, optional
+    ckertype : str, optional
         The kernel used for the continuous variables. The default is
-        'gaussian'.
-    okertype : TYPE, optional
+        "gaussian".
+    okertype : str, optional
         The kernel used for the ordered discrete variables. The default is
-        'wangryzin'.
-    ukertype : TYPE, optional
+        "wangryzin".
+    ukertype : str, optional
         The kernel used for the unordered discrete variables. The default is
-        'aitchisonaitken'.
+        "aitchisonaitken".
 
     Returns
     -------
     K : 2-D ndarray, shape (nobs, nobs)
-        A 2-D array.where the (i, j) component is K(x_i, x_j) where K
-        is the product kernel function.
-
+        The array whose (i, j) element is K(x_i, x_j), where K is the
+        product kernel of `gpke`.
     """
     nobs, k_vars = np.shape(data)
     # full vectorization only for continuous gaussian kernel

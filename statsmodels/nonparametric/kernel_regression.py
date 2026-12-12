@@ -249,7 +249,8 @@ class KernelReg(GenericKDE):
                 return h0[ix_cont]
             # Workaround to avoid instance methods in __dict__
             if bw == "cv_ls":
-                res = self.cv_loo_fast if self.reg_type == "lc" else self.cv_loo
+                # the vectorized criterion of the local constant estimator
+                res = self._cv_loo_lc if self.reg_type == "lc" else self.cv_loo
             else:  # bw == 'aic'
                 res = self.aic_hurvich
             func = self.est[self.reg_type]
@@ -484,23 +485,29 @@ class KernelReg(GenericKDE):
         # Note: There might be a way to vectorize this. See p.72 in [1]
         return L / self.nobs
 
-    def cv_loo_fast(self, bw, func=None):
-        r"""
-        The cross-validation function with leave-one-out estimator. Vectorized
-        version of `cv_loo` function for local constant estimator.
+    def _cv_loo_lc(self, bw, func=None):
+        """
+        The leave-one-out criterion of the local constant estimator
 
         Parameters
         ----------
         bw : array_like
             Vector of bandwidth values.
-        func : callable function
-            Unused for this function.
+        func : callable, optional
+            Not used.  The bandwidth search passes the estimator to every
+            criterion.
 
         Returns
         -------
         L : float
-            The value of the CV function.
+            The value of the criterion of `cv_loo` for the local constant
+            estimator.
 
+        Notes
+        -----
+        The leave-one-out estimates are the products of the matrix of the
+        kernel weights of every pair of observations, with a zero diagonal,
+        and `endog`, divided by the row sums of the matrix.
         """
         endog = self.endog
         exog = self.exog
