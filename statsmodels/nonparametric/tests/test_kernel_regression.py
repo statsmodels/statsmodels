@@ -1687,6 +1687,50 @@ def test_kernelreg_ll_tricube():
         npt.assert_allclose(mfx[i], expected_mfx, rtol=1e-8)
 
 
+def _hours_with_gap():
+    # hours of the day without an observation between 9 and 11
+    rng = np.random.default_rng(12)
+    x = np.r_[rng.uniform(0, 9, 30), rng.uniform(11, 24, 40)]
+    y = np.sin(x / 4) + 0.1 * rng.standard_normal(x.size)
+    return y, x
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("scale", [1.0, 60.0])
+def test_kernelreg_ll_without_neighbour_is_nan(scale):
+    # No observation is within the tricube bandwidth of 9.6 and 10.0, so that
+    # the local linear estimate is not defined.  It was 0, the local constant
+    # estimate is nan.  scale=60 measures the hours in minutes.
+    y, x = _hours_with_gap()
+    x = scale * x[:, None]
+    bw = [scale]
+    data_predict = scale * np.array([[8.5], [9.6], [10.0], [12.0]])
+    model = KernelReg(y, x, "c", reg_type="ll", bw=bw, ckertype="tricube", rng=0)
+    mean, mfx = model.fit(data_predict)
+    assert np.isnan(mean[1:3]).all()
+    assert np.isnan(mfx[1:3]).all()
+    for i in (0, 3):
+        weights = _product_weights(x, data_predict[i], "c", bw, ckertype="tricube")
+        expected_mean, expected_mfx = _local_linear(y, x, data_predict[i], weights)
+        npt.assert_allclose(mean[i], expected_mean, rtol=1e-10)
+        npt.assert_allclose(mfx[i], expected_mfx, rtol=1e-8)
+
+
+def test_censored_reg_ll_without_neighbour_is_nan():
+    # As KernelReg: nan at a point without an observation within the bandwidth
+    rng = np.random.default_rng(17)
+    exog = rng.uniform(0, 1, (40, 2))
+    y = np.minimum(exog.sum(1) + 0.1 * rng.standard_normal(40), 1.5)
+    model = nparam.KernelCensoredReg(
+        y, exog, "cc", "ll", bw=[0.4, 0.4], ckertype="tricube", censor_val=1.5, rng=0
+    )
+    mean, mfx = model.fit(np.array([[3.0, 3.0], [0.5, 0.5]]))
+    assert np.isnan(mean[0])
+    assert np.isnan(mfx[0]).all()
+    assert np.isfinite(mean[1])
+    assert np.isfinite(mfx[1]).all()
+
+
 def _nadaraya_watson(endog, exog, var_type, bw, point, ckertype):
     # local constant estimate with the Gaussian or tricube kernel for
     # continuous variables and the default kernels of KernelReg, Wang-Ryzin

@@ -324,7 +324,7 @@ class KernelReg(GenericKDE):
         V[0, 0] = ker_endog.sum()
         V[1:, 0] = ((exog - data_predict) * ker_endog).sum(axis=0)
 
-        mean_mfx = np.dot(np.linalg.pinv(M), V)
+        mean_mfx = self._local_linear_coef(M, V)
         mean = mean_mfx[0]
         mfx = mean_mfx[1:, :]
         return mean, mfx
@@ -395,6 +395,29 @@ class KernelReg(GenericKDE):
             d_ker /= np.prod(bw[ix_cont])
             B_x[ix_cont] = (d_ker * (endog - G)).sum(axis=0) / G_denom
         return G, B_x
+
+    def _local_linear_coef(self, M, V):
+        """
+        Solve the normal equations of the local linear estimator
+
+        Parameters
+        ----------
+        M : ndarray
+            The weighted cross products ``Z' K Z`` of the local design, whose
+            rows are ``(1, x_i - x)``, with the kernel weights in ``K``.
+        V : ndarray
+            The weighted cross products ``Z' K y``, a column.
+
+        Returns
+        -------
+        ndarray
+            The estimate at ``x`` and the slopes, a column.  nan if the sum
+            of the kernel weights is 0.
+        """
+        if M[0, 0] == 0:
+            # the estimate is not defined, as the local constant 0 / 0
+            return np.full(V.shape, np.nan)
+        return np.dot(np.linalg.pinv(M), V)
 
     def aic_hurvich(self, bw, func=None):
         """
@@ -672,6 +695,16 @@ class KernelReg(GenericKDE):
 
         Notes
         -----
+        With ``reg_type="ll"``, the mean and the marginal effects are nan at a
+        point at which no observation has a nonzero kernel weight, as with
+        ``reg_type="lc"``.
+
+        .. versionchanged:: 0.16.0
+
+           With ``reg_type="ll"``, the mean and the marginal effects at a
+           point without an observation with a nonzero kernel weight are nan
+           instead of 0.
+
         .. versionchanged:: 0.16.0
 
            With ``reg_type="lc"``, the marginal effects are the partial
@@ -1032,7 +1065,7 @@ class KernelCensoredReg(KernelReg):
         V[0, 0] = ker_endog.sum()
         V[1:, 0] = ((exog - data_predict) * ker_endog).sum(axis=0)
 
-        mean_mfx = np.dot(np.linalg.pinv(M), V)
+        mean_mfx = self._local_linear_coef(M, V)
         mean = mean_mfx[0]
         mfx = mean_mfx[1:, :]
         return mean, mfx
