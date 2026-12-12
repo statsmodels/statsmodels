@@ -16,6 +16,7 @@ from statsmodels.nonparametric.kde import (
     KDEUnivariate as KDE,
     kdensity,
     kdensityfft,
+    kernel_switch,
 )
 from statsmodels.nonparametric.linbin import fast_linbin
 from statsmodels.sandbox.nonparametric import kernels
@@ -949,6 +950,41 @@ def test_kde_univariate_negative_bw_raises():
         KDE(x).fit(bw=0)
     dens = KDE(x).fit(bw=0.3).evaluate([0.0])
     assert dens[0] > 0
+
+
+@pytest.mark.parametrize(
+    "kernel", ["biw", "cos", "cos2", "epa", "tri", "tric", "triw", "uni"]
+)
+def test_kdensityfft_kernel_deprecated(kernel):
+    # The kernel only selects the bandwidth; the density stays gaussian
+    kern = kernel_switch[kernel]()
+    bw = bandwidths.select_bandwidth(Xi, "normal_reference", kern)
+    expected = kdensityfft(Xi, bw=bw)
+    with pytest.warns(FutureWarning, match="only implements the Gaussian"):
+        res = kdensityfft(Xi, kernel=kernel)
+    npt.assert_allclose(res.bw, bw, rtol=1e-15)
+    npt.assert_allclose(res.grid, expected.grid, rtol=1e-15)
+    npt.assert_allclose(res.density, expected.density, rtol=1e-15)
+
+
+@pytest.mark.parametrize("weights", [np.ones(len(Xi)), np.linspace(1, 2, 3)])
+def test_kdensityfft_weights_deprecated(weights):
+    # weights are ignored, also when their length does not match x
+    expected = kdensityfft(Xi)
+    with pytest.warns(FutureWarning, match="does not implement weights"):
+        res = kdensityfft(Xi, weights=weights)
+    npt.assert_allclose(res.bw, expected.bw, rtol=1e-15)
+    npt.assert_allclose(res.density, expected.density, rtol=1e-15)
+
+
+def test_kdensityfft_kernel_validation():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        kdensityfft(Xi, kernel="gau")
+    with pytest.raises(TypeError, match="kernel must be a str"):
+        kdensityfft(Xi, kernel=None)
+    with pytest.raises(KeyError):
+        kdensityfft(Xi, kernel="GAU")
 
 
 @pytest.mark.parametrize("dtype", [np.int64, np.float32, ">f8", "<f8"])

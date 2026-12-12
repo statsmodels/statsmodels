@@ -24,7 +24,12 @@ from scipy import integrate
 
 from statsmodels.sandbox.nonparametric import kernels
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import array_like, bool_like, float_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    string_like,
+)
 
 from . import bandwidths
 from .kdetools import forrt, revrt, silverman_transform
@@ -594,15 +599,16 @@ def kdensityfft(
         The variable for which the density estimate is desired, a 1-d array
         or a single column.
     kernel : str, optional
-        ONLY GAUSSIAN IS CURRENTLY IMPLEMENTED.
-        "bi" for biweight
-        "cos" for cosine
-        "epa" for Epanechnikov, default
-        "epa2" for alternative Epanechnikov
-        "gau" for Gaussian.
-        "par" for Parzen
-        "rect" for rectangular
-        "tri" for triangular
+        The kernel. Only the Gaussian kernel, "gau" (the default), is
+        implemented.
+
+        .. deprecated:: 0.16.0
+
+           The other kernels, "biw", "cos", "cos2", "epa", "tri", "tric",
+           "triw" and "uni", are only used to select the bandwidth, and the
+           density is the Gaussian kernel density estimate with that
+           bandwidth. They emit a FutureWarning and will raise
+           NotImplementedError after statsmodels 0.18 is released.
     bw : str, float, or callable, optional
         The bandwidth to use. Choices are:
 
@@ -622,9 +628,13 @@ def kdensityfft(
           * kern - the kernel instance used
 
     weights : array_like, optional
-        WEIGHTS ARE NOT CURRENTLY IMPLEMENTED.
-        Optional weights. If the x value is clipped, then this weight is
-        also dropped.
+        Not implemented. Must be None.
+
+        .. deprecated:: 0.16.0
+
+           Weights are ignored, and the density is the unweighted estimate.
+           Passing weights emits a FutureWarning and will raise
+           NotImplementedError after statsmodels 0.18 is released.
     gridsize : int, optional
         If gridsize is None, max(len(x), 512) is used. Note that the provided
         number is rounded up to the next highest power of 2.
@@ -704,7 +714,27 @@ def kdensityfft(
     x = x[np.logical_and(x > clip[0], x < clip[1])]
 
     # Get kernel object corresponding to selection
+    kernel = string_like(kernel, "kernel", lower=False)
     kern = kernel_switch[kernel]()
+    if kernel != "gau":
+        warnings.warn(
+            f"kdensityfft only implements the Gaussian kernel. kernel="
+            f"{kernel!r} is only used to select the bandwidth, and the "
+            "density is the Gaussian kernel density estimate. Other kernels "
+            "will raise NotImplementedError after statsmodels 0.18 is "
+            'released. Use kernel="gau", or KDEUnivariate with fft=False.',
+            FutureWarning,
+            stacklevel=2,
+        )
+    if weights is not None:
+        warnings.warn(
+            "kdensityfft does not implement weights, and the weights are "
+            "ignored. Passing weights will raise NotImplementedError after "
+            "statsmodels 0.18 is released. Use KDEUnivariate with "
+            "fft=False for a weighted estimate.",
+            FutureWarning,
+            stacklevel=2,
+        )
 
     if callable(bw):
         bw = float(bw(x, kern))
