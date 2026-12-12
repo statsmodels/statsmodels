@@ -1,5 +1,7 @@
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pytest
@@ -313,8 +315,7 @@ class CheckDiscretized:
         nobs = 2000
         rs = np.random.RandomState(987146)
         # scipy method, so use random_state until they implement SPEC-007
-        with pytest.warns(FutureWarning):
-            xx = dp.rvs(*paramd, size=nobs, random_state=rs)
+        xx = dp.rvs(*paramd, size=nobs, random_state=rs)
         # check that we go a non-trivial rvs
         assert len(xx) == nobs
         assert xx.var() > 0.001
@@ -346,8 +347,7 @@ class CheckDiscretized:
         # Todo results method
         dfr = mod.get_distr(res.params)
         nobs_rvs = 500
-        with pytest.warns(FutureWarning):
-            rvs = dfr.rvs(size=nobs_rvs, random_state=rs)
+        rvs = dfr.rvs(size=nobs_rvs, random_state=rs)
         # TypeError: Cannot cast array data from dtype('int64') to
         # dtype('int32') according to the rule 'safe'.
         # To fix this, change the dtype of rvs to int32 so that it
@@ -496,8 +496,7 @@ def test_discretized_count_rvs_rng_types(rng):
     # were not handled consistently with the rest of statsmodels.
     #
     # SciPy's public rv_frozen.rvs() only recognizes ``random_state``
-    # (it calls the private ``_rvs`` hook that way), so exercising this
-    # through the public API always goes through the deprecated name.
+    # (it calls the private ``_rvs`` hook that way).
     # For rng=None, SciPy's own dispatcher resolves the value to its
     # process-global singleton RandomState *before* our ``_rvs`` ever
     # sees it, so that specific case is exempted from the
@@ -505,18 +504,35 @@ def test_discretized_count_rvs_rng_types(rng):
     # -- this is inherent SciPy behavior, not something check_random_state
     # can intercept from inside ``_rvs``.
     dp = DiscretizedCount(stats.gamma)(3.5, 0.4)
-    with pytest.warns(FutureWarning, match="random_state"):
-        rvs = dp.rvs(size=50, random_state=rng)
+    rvs = dp.rvs(size=50, random_state=rng)
     assert rvs.shape == (50,)
     assert np.all(rvs >= 0)
 
 
+# without random_state scipy uses its global RandomState
+@pytest.mark.singleton_randomstate
+def test_discretized_count_rvs_no_warning():
+    # rvs used to warn that ``random_state`` is deprecated although scipy
+    # only accepts that name and the caller did not pass it
+    dp = DiscretizedCount(stats.gamma)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        rvs = dp.rvs(3.5, 0.4, size=5)
+        assert rvs.shape == (5,)
+        rv = dp(3.5, 0.4).rvs()
+        assert rv >= 0
+        rvs = dp(3.5, 0.4).rvs(size=(2, 3), random_state=np.random.default_rng(1))
+        assert rvs.shape == (2, 3)
+    # a scalar variate is the integer part of a gamma variate
+    rv = dp.rvs(3.5, 0.4, random_state=np.random.default_rng(5))
+    x = stats.gamma.rvs(3.5, scale=0.4, random_state=np.random.default_rng(5))
+    assert_equal(rv, np.floor(x))
+
+
 def test_discretized_count_rvs_reproducible():
     dp = DiscretizedCount(stats.gamma)(3.5, 0.4)
-    with pytest.warns(FutureWarning, match="random_state"):
-        rvs1 = dp.rvs(size=50, random_state=0)
-    with pytest.warns(FutureWarning, match="random_state"):
-        rvs2 = dp.rvs(size=50, random_state=0)
+    rvs1 = dp.rvs(size=50, random_state=0)
+    rvs2 = dp.rvs(size=50, random_state=0)
     assert_allclose(rvs1, rvs2)
 
 
