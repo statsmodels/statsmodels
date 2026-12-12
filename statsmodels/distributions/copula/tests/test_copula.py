@@ -1055,6 +1055,124 @@ def test_tau_simulated(copula):
     assert_allclose(tau_sim, tau_exact, atol=0.05)
 
 
+@pytest.mark.parametrize("copula", [GaussianCopula(), StudentTCopula(df=4)])
+def test_elliptical_tau_array_like_corr(copula):
+    # corr is documented as float, list and pandas Series are also accepted
+    import pandas as pd
+
+    corr = [0.3, -0.6, 0.0]
+    # Kendall's tau of an elliptical copula, 2 / pi * arcsin(corr)
+    expected = 2 * np.arcsin(corr) / np.pi
+    assert_allclose(copula.tau(0.3), expected[0], rtol=1e-14)
+    assert_allclose(copula.tau(corr), expected, rtol=1e-14)
+    assert_allclose(copula.tau(np.array(corr)), expected, rtol=1e-14)
+    assert_allclose(copula.tau(pd.Series(corr)), expected, rtol=1e-14)
+    # 2 by 2 correlation matrix as list
+    assert_allclose(copula.tau([[1, 0.3], [0.3, 1]]), expected[0], rtol=1e-14)
+    # corr of the instance
+    assert_allclose(StudentTCopula(corr=-0.6, df=4).tau(), expected[1], rtol=1e-14)
+
+
+@pytest.mark.parametrize("copula", [GaussianCopula(), StudentTCopula(df=4)])
+def test_elliptical_corr_from_tau_array_like(copula):
+    tau = [0.2, -0.5, 0.0]
+    # sin(tau * pi / 2), the inverse of Kendall's tau of an elliptical copula
+    expected = np.sin(np.array(tau) * np.pi / 2)
+    assert_allclose(copula.corr_from_tau(0.2), expected[0], rtol=1e-14)
+    assert_allclose(copula.corr_from_tau(tau), expected, rtol=1e-14)
+    assert_allclose(copula.corr_from_tau(np.array(tau)), expected, rtol=1e-14)
+    # round trip
+    assert_allclose(copula.tau(copula.corr_from_tau(tau)), tau, rtol=1e-12, atol=1e-15)
+
+
+# corr, df, lambda; R: lambda(tCopula(corr, df = df))
+dependence_tail_t_ref = [
+    (0.5, 4, 0.2531699951003227),
+    (-0.3, 3, 0.05268471457492039),
+    (0.8, 10, 0.2925184553957731),
+]
+
+
+@pytest.mark.parametrize("corr, df, expected", dependence_tail_t_ref)
+def test_student_t_dependence_tail_array_like_corr(corr, df, expected):
+    # the corr argument is documented as float, a list is also accepted
+    copula = StudentTCopula(corr=0.1, df=df)
+    lower, upper = copula.dependence_tail(corr)
+    assert_allclose(lower, expected, rtol=1e-12)
+    assert_allclose(upper, expected, rtol=1e-12)
+    lower, upper = copula.dependence_tail([corr, corr])
+    assert_allclose(lower, [expected, expected], rtol=1e-12)
+    assert_allclose(upper, [expected, expected], rtol=1e-12)
+    lower, upper = copula.dependence_tail([[1, corr], [corr, 1]])
+    assert_allclose(lower, expected, rtol=1e-12)
+
+
+def test_independence_copula_cdf_array_like():
+    import pandas as pd
+
+    copula = IndependenceCopula()
+    u = [[0.2, 0.5], [0.9, 0.1], [0.3, 0.3]]
+    expected = [0.1, 0.09, 0.09]
+    assert_allclose(copula.cdf(u), expected, rtol=1e-14)
+    assert_allclose(copula.cdf(np.array(u)), expected, rtol=1e-14)
+    assert_allclose(copula.cdf(pd.DataFrame(u)), expected, rtol=1e-14)
+    assert_allclose(copula.cdf([0.2, 0.5]), 0.1, rtol=1e-14)
+
+    copula = IndependenceCopula(k_dim=3)
+    assert_allclose(copula.cdf([[0.2, 0.5, 0.5]]), [0.05], rtol=1e-14)
+    assert_allclose(copula.cdf(pd.DataFrame([[0.2, 0.5, 0.5]])), [0.05], rtol=1e-14)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("kind", ["list", "dataframe"])
+def test_plot_scatter_array_like_sample(kind, close_figures):
+    import pandas as pd
+
+    sample = [[0.1, 0.2], [0.4, 0.9], [0.8, 0.5]]
+    given = pd.DataFrame(sample) if kind == "dataframe" else sample
+    fig, out = ClaytonCopula(2).plot_scatter(sample=given)
+    assert isinstance(out, np.ndarray)
+    assert_allclose(out, sample, rtol=1e-14)
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert_allclose(np.asarray(offsets), sample, rtol=1e-14)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_scatter_sample_columns(close_figures):
+    # a sample with more than two columns plots the first two columns
+    sample = [[0.1, 0.2, 0.3], [0.4, 0.9, 0.5]]
+    fig, out = ClaytonCopula(2).plot_scatter(sample=sample)
+    assert_allclose(out, sample, rtol=1e-14)
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert_allclose(np.asarray(offsets), [[0.1, 0.2], [0.4, 0.9]], rtol=1e-14)
+    # fewer than two columns
+    with pytest.raises(ValueError, match="at least two columns"):
+        ClaytonCopula(2).plot_scatter(sample=[[0.1], [0.2]])
+    with pytest.raises(ValueError, match="at least two columns"):
+        ClaytonCopula(2).plot_scatter(sample=[0.1, 0.2, 0.3])
+
+
+def test_frank_ppfcond_2g1_array_like_q():
+    # R: cCopula(cbind(c(0.3, 0.6, 0.9), c(0.2, 0.7, 0.4)),
+    #            copula = frankCopula(2), indices = 2)
+    cdfc = [0.2527279078545598, 0.6710008892645624, 0.2247433134128149]
+    u1 = np.array([[0.3], [0.6], [0.9]])
+    copula = FrankCopula(theta=2)
+    expected = [0.2, 0.7, 0.4]
+    # q as list, as array, and the shape of u1 with the last dimension 1
+    ppf_list = copula.ppfcond_2g1([[c] for c in cdfc], u1)
+    ppf_arr = copula.ppfcond_2g1(np.array(cdfc)[:, None], u1)
+    assert ppf_arr.shape == (3, 1)
+    assert_allclose(ppf_arr[:, 0], expected, rtol=1e-11)
+    assert_allclose(ppf_list[:, 0], expected, rtol=1e-11)
+    # scalar q, one observation
+    assert_allclose(
+        copula.ppfcond_2g1(cdfc[0], [0.3]), 0.2, rtol=1e-11
+    )
+
+
 def test_gaussian_copula_dependence_tail():
     # Gaussian copula has zero tail dependence by construction,
     # Joe (2014) p. 182.

@@ -14,6 +14,7 @@ from scipy import stats
 
 from statsmodels.distributions.copula.copulas import Copula
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.validation import array_like
 
 
 class EllipticalCopula(Copula):
@@ -157,6 +158,7 @@ class EllipticalCopula(Copula):
         """
         if corr is None:
             corr = self.corr
+        corr = array_like(corr, "corr", mindim=0)
         if corr.shape == (2, 2):
             corr = corr[0, 1]
         rho = 2 * np.arcsin(corr) / np.pi
@@ -176,6 +178,7 @@ class EllipticalCopula(Copula):
             Pearson correlation coefficient for given tau in elliptical
             copula. This can be used as parameter for an elliptical copula.
         """
+        tau = array_like(tau, "tau", mindim=0)
         corr = np.sin(tau * np.pi / 2)
         return corr
 
@@ -424,6 +427,7 @@ class StudentTCopula(EllipticalCopula):
         """
         if corr is None:
             corr = self.corr
+        corr = array_like(corr, "corr", mindim=0)
         if corr.shape == (2, 2):
             corr = corr[0, 1]
 

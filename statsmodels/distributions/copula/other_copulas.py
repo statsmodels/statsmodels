@@ -13,6 +13,7 @@ from scipy import stats
 
 from statsmodels.distributions.copula.copulas import Copula
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.validation import array_like
 
 
 class IndependenceCopula(Copula):
@@ -120,6 +121,7 @@ class IndependenceCopula(Copula):
             Copula cdf evaluated at points ``u``, i.e., the product of the
             components of ``u``.
         """
+        u = array_like(u, "u", mindim=1)
         return np.prod(u, axis=-1)
 
     def tau(self):
