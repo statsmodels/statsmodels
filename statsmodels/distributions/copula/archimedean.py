@@ -296,6 +296,10 @@ class ClaytonCopula(ArchimedeanCopula):
         Dimension, number of components in the multivariate random
         variable.
 
+    Notes
+    -----
+    The method ``rvs`` requires ``theta > 0``.
+
     """
 
     def __init__(self, theta=None, k_dim=2):
@@ -327,7 +331,7 @@ class ClaytonCopula(ArchimedeanCopula):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -467,7 +471,7 @@ class FrankCopula(ArchimedeanCopula):
     .. math::
 
         C_\theta(\mathbf{u}) = -\frac{1}{\theta} \log \left[ 1-
-        \frac{ \prod_j (1-\exp(- \theta u_j)) }{ (1 - \exp(-\theta)-1)^{d -
+        \frac{ \prod_j (1-\exp(- \theta u_j)) }{ (1 - \exp(-\theta))^{d -
         1} } \right]
 
     with :math:`\theta\in \mathbb{R}\backslash\{0\}, \mathbf{u} \in [0, 1]^d`.
@@ -480,6 +484,10 @@ class FrankCopula(ArchimedeanCopula):
     k_dim : int, optional
         Dimension, number of components in the multivariate random
         variable.
+
+    Notes
+    -----
+    The method ``rvs`` requires ``theta > 0``.
 
     """
 
@@ -512,7 +520,7 @@ class FrankCopula(ArchimedeanCopula):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -667,7 +675,8 @@ class FrankCopula(ArchimedeanCopula):
             conditional ppf (quantile) is computed.
         u1 : array_like
             Values of the first component on which the second component is
-            conditioned.
+            conditioned. The last dimension must have length 1, i.e. ``u1``
+            is a column.
         args : tuple, optional
             Copula parameters. If empty, then the copula parameters will be
             taken from the ``args`` attribute created when initializing the
@@ -763,6 +772,8 @@ class GumbelCopula(ArchimedeanCopula):
     theta : float, optional
         Parameter of the copula, must be > 1. If not provided, then the
         copula parameter must be provided as ``args`` when calling methods.
+        The Gumbel copula with ``theta = 1`` is the independence copula,
+        use :class:`IndependenceCopula` for it.
     k_dim : int, optional
         Dimension, number of components in the multivariate random
         variable.
@@ -798,7 +809,7 @@ class GumbelCopula(ArchimedeanCopula):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
