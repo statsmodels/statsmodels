@@ -251,7 +251,7 @@ def test_fit_fmin_l_bfgs_b(maxiter, disp):
 
 
 @pytest.mark.parametrize(
-    "optim_method", ["bfgs", "nm", "ncg", "cg", "fmin_l_bfgs_b", "powell", "slsqp"]
+    "optim_method", ["bfgs", "nm", "cg", "fmin_l_bfgs_b", "powell", "slsqp"]
 )
 def test_fit_optimizers_converge(optim_method):
     # well-scaled model: every optimizer converges with its default tolerances
@@ -269,6 +269,38 @@ def test_fit_optimizers_converge(optim_method):
             optim_args={"disp": 0},
         )
     # Nelder-Mead's default tolerances resolve params to about 5e-5
+    assert_allclose(res.params, _params_2sls(y, x, z), rtol=1e-3)
+
+
+def test_fit_ncg_near_optimum():
+    # ncg computes Hessian-vector products as differences of the numerical
+    # gradient. Near the optimum they are dominated by rounding, so how ncg
+    # stops depends on the platform: rounding-level changes of the data give
+    # the flag 3 (its inner conjugate gradient loop did not converge), the
+    # flag 2, a gradient above 1e-5, or no warning. The estimate is within
+    # 2e-4 of the optimum in all these cases.
+    y, x, z = _simulated_iv()
+    w0inv = z.T @ z / z.shape[0]
+    mod = gmm.IVGMM(y, x, z)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        res = mod.fit(
+            np.zeros(3),
+            maxiter=0,
+            inv_weights=w0inv,
+            optim_method="ncg",
+            optim_args={"disp": 0},
+        )
+    stops = (
+        "returned the flag 2.",
+        "returned the flag 3.",
+        "gradient of the objective",
+    )
+    for warn in record:
+        message = str(warn.message)
+        assert issubclass(warn.category, ConvergenceWarning)
+        assert "optim_method='ncg' did not converge" in message
+        assert any(stop in message for stop in stops)
     assert_allclose(res.params, _params_2sls(y, x, z), rtol=1e-3)
 
 
