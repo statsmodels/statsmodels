@@ -1,0 +1,11 @@
+- The local linear estimator, ``reg_type="ll"``, of
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` and
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg` is
+  linear in the continuous variables only, and the discrete variables enter
+  the kernel weights. It was linear in all variables including the numeric
+  codes of the discrete variables, so the fit changed when the levels of an
+  unordered variable were relabeled. The fit, the bandwidths selected by
+  ``bw="cv_ls"`` and the marginal effects of models with discrete variables
+  change, and the marginal effects of the discrete variables are nan, as with
+  the local constant estimator. Models with only continuous variables do not
+  change. :pr:`11850`

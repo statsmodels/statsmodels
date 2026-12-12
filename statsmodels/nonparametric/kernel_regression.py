@@ -275,12 +275,14 @@ class KernelReg(GenericKDE):
         mean : ndarray
             The value of the conditional mean at `data_predict`.
         mfx : ndarray
-            The marginal effects.
+            The marginal effects, nan for the discrete variables.
 
         Notes
         -----
         See p. 81 in [1] and p.38 in [2] for the formulas.
         Unlike other methods, this one requires that `data_predict` be 1D.
+        The estimator is linear in the continuous variables, the discrete
+        variables only enter the kernel weights, see p. 492 in [7].
         """
         nobs, k_vars = exog.shape
         ker = gpke(
@@ -295,30 +297,30 @@ class KernelReg(GenericKDE):
         ) / float(nobs)
         # Create the matrix on p.492 in [7], after the multiplication w/ K_h,ij
         # See also p. 38 in [2]
-        # ix_cont = np.arange(self.k_vars)  # Use all vars instead of continuous only
-        # Note: because ix_cont was defined here such that it selected all
-        # columns, I removed the indexing with it from exog/data_predict.
+        ix_cont, _, _ = _get_type_pos(self.var_type)
+        k_cont = ix_cont.sum()
+        dx = exog[:, ix_cont] - data_predict[ix_cont]
 
         # Convert ker to a 2-D array to make matrix operations below work
         ker = ker[:, np.newaxis]
 
-        M12 = exog - data_predict
-        M22 = np.dot(M12.T, M12 * ker)
-        M12 = (M12 * ker).sum(axis=0)
-        M = np.empty((k_vars + 1, k_vars + 1))
+        M22 = np.dot(dx.T, dx * ker)
+        M12 = (dx * ker).sum(axis=0)
+        M = np.empty((k_cont + 1, k_cont + 1))
         M[0, 0] = ker.sum()
         M[0, 1:] = M12
         M[1:, 0] = M12
         M[1:, 1:] = M22
 
         ker_endog = ker * endog
-        V = np.empty((k_vars + 1, 1))
+        V = np.empty((k_cont + 1, 1))
         V[0, 0] = ker_endog.sum()
-        V[1:, 0] = ((exog - data_predict) * ker_endog).sum(axis=0)
+        V[1:, 0] = (dx * ker_endog).sum(axis=0)
 
         mean_mfx = np.dot(np.linalg.pinv(M), V)
         mean = mean_mfx[0]
-        mfx = mean_mfx[1:, :]
+        mfx = np.full((k_vars, 1), np.nan)
+        mfx[ix_cont] = mean_mfx[1:, :]
         return mean, mfx
 
     def _est_loc_constant(self, bw, endog, exog, data_predict):
@@ -531,8 +533,9 @@ class KernelReg(GenericKDE):
             The marginal effects, i.e., the partial derivatives of the mean,
             with shape ``(n_points, k_vars)``.
             With ``reg_type="lc"``, the marginal effects of the discrete
-            variables are nan, and all marginal effects are nan if
-            `ckertype` is not "gaussian" or "tricube".
+            variables are nan, as they are with ``reg_type="ll"``, and all
+            marginal effects are nan if `ckertype` is not "gaussian" or
+            "tricube".
 
         Notes
         -----
@@ -544,6 +547,15 @@ class KernelReg(GenericKDE):
            `ckertype`, were ``2 / nobs`` times the derivative with a single
            variable, and all columns had the same value with several
            variables.
+
+        .. versionchanged:: 0.16.0
+
+           With ``reg_type="ll"``, the estimator is linear in the continuous
+           variables only, and the discrete variables only enter the kernel
+           weights, so that the marginal effects of the discrete variables
+           are nan as with ``reg_type="lc"``.  Before, the estimator was also
+           linear in the codes of the discrete variables, so that the fit
+           changed when the levels of an unordered variable were relabeled.
         """
         func = self.est[self.reg_type]
         if data_predict is None:
@@ -858,7 +870,7 @@ class KernelCensoredReg(KernelReg):
         mean : ndarray
             The value of the conditional mean at data_predict
         mfx : ndarray
-            The marginal effects.
+            The marginal effects, nan for the discrete variables.
 
         Notes
         -----
@@ -878,27 +890,30 @@ class KernelCensoredReg(KernelReg):
         )
         # Create the matrix on p.492 in [7], after the multiplication w/ K_h,ij
         # See also p. 38 in [2]
+        ix_cont, _, _ = _get_type_pos(self.var_type)
+        k_cont = ix_cont.sum()
+        dx = exog[:, ix_cont] - data_predict[ix_cont]
 
         # Convert ker to a 2-D array to make matrix operations below work
         ker = W * ker[:, np.newaxis]
 
-        M12 = exog - data_predict
-        M22 = np.dot(M12.T, M12 * ker)
-        M12 = (M12 * ker).sum(axis=0)
-        M = np.empty((k_vars + 1, k_vars + 1))
+        M22 = np.dot(dx.T, dx * ker)
+        M12 = (dx * ker).sum(axis=0)
+        M = np.empty((k_cont + 1, k_cont + 1))
         M[0, 0] = ker.sum()
         M[0, 1:] = M12
         M[1:, 0] = M12
         M[1:, 1:] = M22
 
         ker_endog = ker * endog
-        V = np.empty((k_vars + 1, 1))
+        V = np.empty((k_cont + 1, 1))
         V[0, 0] = ker_endog.sum()
-        V[1:, 0] = ((exog - data_predict) * ker_endog).sum(axis=0)
+        V[1:, 0] = (dx * ker_endog).sum(axis=0)
 
         mean_mfx = np.dot(np.linalg.pinv(M), V)
         mean = mean_mfx[0]
-        mfx = mean_mfx[1:, :]
+        mfx = np.full((k_vars, 1), np.nan)
+        mfx[ix_cont] = mean_mfx[1:, :]
         return mean, mfx
 
     def cv_loo(self, bw, func):
