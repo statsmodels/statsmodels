@@ -35,7 +35,9 @@ OPTIM_ARGS = {
 }
 # starting at 2SLS, the optimizers resolve the parameters to about 2e-8 with
 # these options; ncg differences the numerical gradient for its Hessian,
-# which limits its precision to about 1e-3
+# which limits its precision to about 1e-3. The first, 2SLS step of fit then
+# starts at its optimum, so that only the CUE step works to these tolerances
+# (they are below what the rounding of the 2SLS objective resolves)
 RTOL = {"bfgs": 1e-7, "nm": 1e-7, "ncg": 1e-3, "cg": 1e-7}
 
 
@@ -117,12 +119,16 @@ def test_cue_iid_is_liml(optim_method):
 
 @pytest.mark.parametrize("weights_method", ["cov", "iid"])
 def test_cue_results_at_estimate(weights_method):
-    # weight matrix, J statistic and standard errors are those at the estimate
+    # weight matrix, J statistic and standard errors are those at the estimate;
+    # they are compared at the estimate, so the default tolerance suffices.
+    # (Started at zero with gtol=1e-10, the first, 2SLS step asks for a
+    # gradient below what the rounding of the objective resolves, and BFGS
+    # stops with a precision-loss flag on some platforms.)
     mod = gmm.IVGMM(ENDOG, EXOG, INSTRUMENT)
     res = mod.fit(
-        np.zeros(3),
+        params_2sls(),
         maxiter="cue",
-        optim_args={"disp": 0, "gtol": 1e-10},
+        optim_args={"disp": 0},
         weights_method=weights_method,
         wargs={"centered": False},
     )
