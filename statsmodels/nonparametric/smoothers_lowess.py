@@ -39,7 +39,8 @@ def lowess(
         The 1-D x-values of the observed points.
     frac : float, optional
         Between 0 and 1. The fraction of the data used
-        when estimating each y-value.
+        when estimating each y-value. Each local regression uses the
+        ``int(frac * N)`` points closest to it, but at least two.
     it : int, optional
         The number of residual-based reweightings
         to perform.
@@ -54,15 +55,16 @@ def lowess(
         calculating lowess. If True, then it is assumed that the data is
         already sorted by exog. If xvals is specified, then it too must be
         sorted if is_sorted is True.
-    missing : str, optional
-        Available options are 'none', 'drop', and 'raise'. If 'none', no nan
-        checking is done. If 'drop', any observations with nans are dropped.
-        If 'raise', an error is raised. Default is 'drop'.
+    missing : {"none", "drop", "raise"}, optional
+        If "none", no nan checking is done. If "drop" (default), any
+        observations with nan or inf in endog or exog are dropped. If "raise",
+        an error is raised.
     return_sorted : bool, optional
         If True (default), then the returned array is sorted by exog and has
         missing (nan or infinite) observations removed.
         If False, then the returned array is in the same length and the same
-        sequence of observations as the input array.
+        sequence of observations as the input array, with nan for the
+        observations that were dropped.
 
     Returns
     -------
@@ -87,11 +89,13 @@ def lowess(
     estimating the `smooth` y_i by taking the frac*N closest points
     to (x_i,y_i) based on their x values and estimating y_i
     using a weighted linear regression. The weight for (x_j,y_j)
-    is tricube function applied to abs(x_i-x_j).
+    is the tricube function ``(1 - d**3)**3`` of ``d = abs(x_i - x_j) / h``,
+    where h is the largest distance between x_i and these points.
 
-    If it > 1, then further weighted local linear regressions
-    are performed, where the weights are the same as above
-    times the _lowess_bisquare function of the residuals. Each iteration
+    If it > 0, then `it` further weighted local linear regressions
+    are performed, where the weights are the same as above times the
+    bisquare function ``(1 - u**2)**2`` of the residuals r of the previous
+    fit, ``u = min(abs(r) / (6 * median(abs(r))), 1)``. Each iteration
     takes approximately the same amount of time as the original fit,
     so these iterations are expensive. They are most useful when
     the noise has extremely heavy tails, such as Cauchy noise.
@@ -111,8 +115,11 @@ def lowess(
     for large data (N > 5000). A good choice is ``delta = 0.01 * range(exog)``.
 
     If `xvals` is provided, the regression is then computed at those points
-    and the fit values are returned. Otherwise, the regression is run
-    at points of `exog`.
+    and the fit values are returned, with the robustness weights of the `it`
+    iterations at the points of `exog`. Otherwise, the regression is run
+    at points of `exog`. If too few of the observations near a point have
+    positive weight for the local linear regression, the fit is nan at a
+    point of `xvals` and the observed `endog` at a point of `exog`.
 
     Some experimentation is likely required to find a good
     choice of `frac` and `it` for a particular dataset.
