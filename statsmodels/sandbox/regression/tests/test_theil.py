@@ -13,6 +13,8 @@ from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
+from statsmodels.gam.tests.results import results_pls
+from statsmodels.gam.tests.test_penalized import CheckGAMMixin, data_mcycle
 from statsmodels.regression.linear_model import GLS, OLS
 from statsmodels.sandbox.regression import penalized
 from statsmodels.sandbox.regression.penalized import (

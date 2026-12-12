@@ -25,7 +25,6 @@ from statsmodels.gam.generalized_additive_model import (
 from statsmodels.gam.smooth_basis import BSplines, CyclicCubicSplines
 from statsmodels.genmod.families import family
 from statsmodels.genmod.generalized_linear_model import GLM
-from statsmodels.sandbox.regression.penalized import TheilGLS
 from statsmodels.tools.linalg import matrix_sqrt, transf_constraints
 
 from .results import results_mpg_bs, results_mpg_bs_poisson, results_pls
