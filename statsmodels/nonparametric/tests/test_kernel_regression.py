@@ -980,6 +980,56 @@ def test_kernelreg_aic_bw_of_unordered_variable_in_range():
     assert 0 < model.bw[0] <= 2 / 3
 
 
+# the search of cv_ls visits bandwidths for which the local constant
+# leave-one-out fit of an observation has no weight
+@pytest.mark.filterwarnings("ignore:invalid value encountered in divide")
+@pytest.mark.parametrize(
+    "reg_type, var_type, kernels",
+    [
+        ("ll", "c", {"ckertype": "tricube"}),
+        ("lc", "cu", {"ukertype": "aitchison_aitken_reg"}),
+        ("lc", "co", {"okertype": "wangryzin_reg"}),
+    ],
+)
+def test_kernelreg_efficient_bw_uses_model_kernels(reg_type, var_type, kernels):
+    # The bandwidths of the sub-samples were selected with the default
+    # kernels instead of the kernels of the model.
+    rng = np.random.default_rng(20261225)
+    nobs = 150
+    exog = np.column_stack([rng.standard_normal(nobs), rng.integers(0, 3, nobs)])
+    exog = exog[:, : len(var_type)]
+    endog = np.sin(2 * exog[:, 0]) + 0.3 * rng.standard_normal(nobs)
+    if len(var_type) == 2:
+        endog += 0.5 * (exog[:, 1] == 1)
+    settings = nparam.EstimatorSettings(
+        efficient=True, n_sub=50, randomize=False, return_only_bw=True, n_jobs=1
+    )
+    model = KernelReg(
+        endog,
+        exog,
+        var_type,
+        reg_type=reg_type,
+        bw="cv_ls",
+        defaults=settings,
+        rng=0,
+        **kernels,
+    )
+    # with return_only_bw, the median of the bandwidths of the blocks
+    bw_sub = [
+        KernelReg(
+            endog[start : start + 50],
+            exog[start : start + 50],
+            var_type,
+            reg_type=reg_type,
+            bw="cv_ls",
+            rng=0,
+            **kernels,
+        ).bw
+        for start in (0, 50, 100)
+    ]
+    npt.assert_allclose(model.bw, np.median(bw_sub, axis=0), rtol=1e-12)
+
+
 @pytest.mark.filterwarnings("ignore:invalid value encountered in divide")
 def test_kernelreg_efficient_cv_ls_bw_of_unordered_variable_in_range():
     # The efficient estimation scales the bandwidths of sub samples up to the
