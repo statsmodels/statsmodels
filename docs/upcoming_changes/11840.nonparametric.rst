@@ -1,0 +1,8 @@
+- With ``EstimatorSettings(efficient=True)``,
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` and
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg`
+  select the bandwidth of the sub-samples with the kernels of the model,
+  ``ckertype``, ``okertype`` and ``ukertype``. They used the default kernels,
+  so the efficient bandwidth of a model with another kernel, for example the
+  tricube kernel, was that of the Gaussian kernel. Models with the default
+  kernels do not change. :pr:`11840`

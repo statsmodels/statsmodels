@@ -133,6 +133,12 @@ class KernelReg(GenericKDE):
             'cv_ls' or 'aic' are bounded.  They were not bounded before and
             could be arbitrarily large.
 
+        .. versionchanged:: 0.16.0
+
+            The efficient estimation selects the bandwidths of the
+            sub-samples with the kernels of the model.  It used the default
+            kernels before.
+
     ckertype : str, optional
         The kernel used for the continuous variables, "gaussian" (default)
         or "tricube".
@@ -628,7 +634,14 @@ class KernelReg(GenericKDE):
     def _get_class_vars_type(self):
         """Helper method to be able to pass needed vars to _compute_subset"""
         class_type = "KernelReg"
-        class_vars = (self.var_type, self.k_vars, self.reg_type)
+        class_vars = (
+            self.var_type,
+            self.k_vars,
+            self.reg_type,
+            self.ckertype,
+            self.okertype,
+            self.ukertype,
+        )
         return class_type, class_vars
 
     def _compute_dispersion(self, data):

@@ -169,7 +169,7 @@ def _compute_subset(
     elif class_type == "KernelReg":
         from .kernel_regression import KernelReg
 
-        var_type, k_vars, reg_type = class_vars
+        var_type, k_vars, reg_type, ckertype, okertype, ukertype = class_vars
         endog = _adjust_shape(sub_data[:, 0], 1)
         exog = _adjust_shape(sub_data[:, 1:], k_vars)
         sub_model = KernelReg(
@@ -178,6 +178,9 @@ def _compute_subset(
             reg_type=reg_type,
             var_type=var_type,
             bw=bw,
+            ckertype=ckertype,
+            okertype=okertype,
+            ukertype=ukertype,
             defaults=EstimatorSettings(efficient=False),
             rng=generator,
         )
