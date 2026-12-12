@@ -1,0 +1,7 @@
+- :func:`~statsmodels.nonparametric.smoothers_lowess.lowess` raises a
+  ``ValueError`` for a negative ``it``, for empty ``endog`` and ``exog``, and
+  when no observation is left after ``missing="drop"`` drops nan and inf. It
+  returned uninitialised values, an empty fit or nan with ``RuntimeWarning``.
+  With ``xvals``, ``missing="drop"`` and ``is_sorted=True``, the fit at a nan
+  or inf in ``xvals`` is nan in place; these points were left out, so the
+  result was shorter than ``xvals``. :pr:`11865`

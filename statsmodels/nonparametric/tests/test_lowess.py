@@ -213,6 +213,17 @@ def test_lowess_xvals_drop_missing(noisy_data):
     assert_allclose(res[[0, 2]], expected, rtol=1e-10)
 
 
+def test_lowess_xvals_drop_missing_sorted(noisy_data):
+    # Also with is_sorted=True, the fit at non-finite xvals is nan in place;
+    # these points were left out and the result was shorter than xvals
+    x, y = noisy_data
+    xvals = np.array([-np.inf, 2.0, np.nan, 5.0, 8.0, np.inf])
+    res = lowess(y, x, frac=0.25, it=1, xvals=xvals, is_sorted=True)
+    assert_equal(np.isnan(res), ~np.isfinite(xvals))
+    expected = _direct_lowess(x, y, xvals[[1, 3, 4]], 10, 1)
+    assert_allclose(res[[1, 3, 4]], expected, rtol=1e-10)
+
+
 @pytest.mark.parametrize("missing", ["none", "drop", "raise"])
 def test_lowess_missing_finite_data(noisy_data, missing):
     # Without nan or inf all three options fit the same data
@@ -321,8 +332,17 @@ def test_lowess_old_input_errors(endog, exog, msg):
         ({"frac": 1.5}, "`frac` must be in the range"),
         ({"missing": "nan"}, "missing"),
         ({"xvals": np.array([1.0, 2.0]), "delta": 0.5}, "non-zero 'delta' and 'xvals'"),
+        ({"it": -1}, "it must be non-negative, got -1"),
+        ({"it": -2, "xvals": np.array([1.0, 2.0])}, "it must be non-negative"),
     ],
-    ids=["frac-negative", "frac-above-one", "missing", "delta-and-xvals"],
+    ids=[
+        "frac-negative",
+        "frac-above-one",
+        "missing",
+        "delta-and-xvals",
+        "it-negative",
+        "it-negative-xvals",
+    ],
 )
 def test_lowess_invalid_options(kwargs, msg):
     x = np.arange(20.0)
@@ -334,6 +354,23 @@ def test_lowess_length_mismatch():
     x = np.arange(20.0)
     with pytest.raises(ValueError, match="exog and endog must have same length"):
         lowess(np.sin(x[:-1]), x)
+
+
+@pytest.mark.parametrize("xvals", [None, np.array([1.0, 2.0])])
+@pytest.mark.parametrize("missing", ["none", "drop", "raise"])
+def test_lowess_empty(xvals, missing):
+    # An empty fit was returned with warnings
+    with pytest.raises(ValueError, match="endog and exog are empty"):
+        lowess(np.empty(0), np.empty(0), xvals=xvals, missing=missing)
+
+
+@pytest.mark.parametrize("xvals", [None, np.array([1.0, 2.0])])
+@pytest.mark.parametrize("return_sorted", [True, False])
+def test_lowess_all_dropped(xvals, return_sorted):
+    x = np.array([1.0, np.nan, 3.0])
+    y = np.array([np.inf, 2.0, np.nan])
+    with pytest.raises(ValueError, match="no observations are left"):
+        lowess(y, x, xvals=xvals, return_sorted=return_sorted)
 
 
 class TestLowess:

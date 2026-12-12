@@ -37,13 +37,24 @@ def lowess(
         The 1-D y-values of the observed points.
     exog : array_like
         The 1-D x-values of the observed points.
+
+        .. versionchanged:: 0.16.0
+
+           A ValueError is raised if no observation is left to fit, also
+           after dropping missing values. An empty fit was returned with
+           warnings before.
     frac : float, optional
         Between 0 and 1. The fraction of the data used
         when estimating each y-value. Each local regression uses the
         ``int(frac * N)`` points closest to it, but at least two.
     it : int, optional
         The number of residual-based reweightings
-        to perform.
+        to perform, at least 0.
+
+        .. versionchanged:: 0.16.0
+
+           A negative `it` raises a ValueError. The fit was uninitialised
+           memory before, or the fit with ``it=0`` if `xvals` was given.
     delta : float, optional
         Distance within which to use linear-interpolation
         instead of weighted regression.
@@ -58,7 +69,13 @@ def lowess(
     missing : {"none", "drop", "raise"}, optional
         If "none", no nan checking is done. If "drop" (default), any
         observations with nan or inf in endog or exog are dropped. If "raise",
-        an error is raised.
+        an error is raised. With "drop", the fit at a nan or inf in `xvals`
+        is nan.
+
+        .. versionchanged:: 0.16.0
+
+           With ``is_sorted=True``, the fits at a nan or inf in `xvals` were
+           left out, and the result was shorter than `xvals`.
     return_sorted : bool, optional
         If True (default), then the returned array is sorted by exog and has
         missing (nan or infinite) observations removed.
@@ -170,6 +187,8 @@ def lowess(
 
     if endog.shape[0] != exog.shape[0]:
         raise ValueError("exog and endog must have same length")
+    if it < 0:
+        raise ValueError(f"it must be non-negative, got {it}")
     if missing in ["drop", "raise"]:
         mask_valid = np.isfinite(exog) & np.isfinite(endog)
         all_valid = np.all(mask_valid)
@@ -193,6 +212,10 @@ def lowess(
         sort_index = np.argsort(x)
         x = np.array(x[sort_index])
         y = np.array(y[sort_index])
+    if x.shape[0] == 0:
+        if endog.shape[0] == 0:
+            raise ValueError("endog and exog are empty")
+        raise ValueError("no observations are left after dropping nan and inf")
     if not given_xvals:
         # If given no explicit x values, we use the x-values in the exog array
 
@@ -230,8 +253,6 @@ def lowess(
         if not is_sorted:
             sort_index = np.argsort(xvalues)
             xvalues = np.array(xvalues[sort_index])
-        else:
-            xvals_all_valid = True
     y = np.ascontiguousarray(y)
     x = np.ascontiguousarray(x)
     if not given_xvals:
