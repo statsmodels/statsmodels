@@ -46,9 +46,10 @@ The table shows where the parts of the sandbox went.
        :mod:`scipy.stats` and for
        :class:`statsmodels.distributions.edgeworth.ExpandedNormal`.
    * - ``sandbox.nonparametric.kernels``
-     - The kernels of :class:`statsmodels.nonparametric.kde.KDEUnivariate`
-       are selected with its ``kernel`` argument. ``NdKernel`` and the
-       smoothing methods of the kernels are deprecated.
+     - The kernel classes moved to :mod:`statsmodels.nonparametric.kde_kernels`;
+       :class:`statsmodels.nonparametric.kde.KDEUnivariate` selects them with
+       its ``kernel`` argument. ``NdKernel`` and the smoothing methods of the
+       kernels are deprecated.
    * - ``sandbox.nonparametric.smoothers``
      - Deprecated. Use :class:`statsmodels.nonparametric.kernel_regression.KernelReg`
        with ``reg_type="lc"`` and :meth:`numpy.polynomial.Polynomial.fit`.
