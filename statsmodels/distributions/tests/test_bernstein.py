@@ -379,6 +379,51 @@ def test_bernstein_from_data_k_bins(k_bins):
     assert_allclose(bpd.cdf_grid, expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "k_bins",
+    [[3], (3,), np.array([3]), 3.0, np.float64(3), np.int32(3)],
+    ids=["list", "tuple", "array", "float", "np_float64", "np_int32"],
+)
+def test_bernstein_from_data_k_bins_forms(k_bins):
+    # a scalar or a sequence with one element is used for all variables,
+    # 4 observations in [0, 1/3), [1/3, 2/3), [2/3, 1]: 1, 2 and 1
+    data = np.array([0.25, 0.4, 0.5, 0.8])
+    bpd = BernsteinDistribution.from_data(data, k_bins)
+    assert_allclose(bpd.cdf_grid, [0, 0.25, 0.75, 1.0], rtol=1e-14)
+    # the same bins in two variables, counts in the cells (0, 0), (1, 1),
+    # (1, 0) and (2, 2)
+    data2 = np.column_stack((data, data[[0, 1, 2, 3]] * [1, 1, 0.5, 1]))
+    bpd = BernsteinDistribution.from_data(data2, k_bins)
+    counts = np.zeros((3, 3))
+    counts[0, 0] = counts[1, 1] = counts[1, 0] = counts[2, 2] = 1
+    cdf_grid = np.zeros((4, 4))
+    cdf_grid[1:, 1:] = counts.cumsum(0).cumsum(1) / 4
+    assert_allclose(bpd.cdf_grid, cdf_grid, rtol=1e-14)
+
+
+def test_bernstein_from_data_input():
+    # integer data and DataFrame, data are converted to float, 0 is in the
+    # first bin and 1 in the last one
+    expected = [0, 0.5, 1.0]
+    bpd = BernsteinDistribution.from_data([0, 1, 0, 1], 2)
+    assert_allclose(bpd.cdf_grid, expected, rtol=1e-14)
+    bpd = BernsteinDistribution.from_data(pd.Series([0, 1, 0, 1]), 2)
+    assert_allclose(bpd.cdf_grid, expected, rtol=1e-14)
+    frame = pd.DataFrame({"a": [0.1, 0.9], "b": [0.1, 0.4]})
+    bpd = BernsteinDistribution.from_data(frame, [2, 2])
+    # cells (0, 0) and (1, 0)
+    assert_allclose(bpd.cdf_grid, [[0, 0, 0], [0, 0.5, 0.5], [0, 1.0, 1.0]], rtol=1e-14)
+
+    with pytest.raises(ValueError, match="data must have ndim"):
+        BernsteinDistribution.from_data(np.full((3, 2, 2), 0.5), 2)
+    with pytest.raises(ValueError, match="k_bins needs to have 1 or 2"):
+        BernsteinDistribution.from_data(np.full((3, 2), 0.5), [2, 3, 4])
+    with pytest.raises(TypeError, match="k_bins"):
+        BernsteinDistribution.from_data([0.5, 0.2], 2.5)
+    with pytest.raises(TypeError, match="k_bins"):
+        BernsteinDistribution.from_data([0.5, 0.2], "2")
+
+
 def test_bernstein_from_data_3d():
     # cdf on the grid is the fraction of observations below the grid point,
     # except that the upper end 1 includes the observations on it

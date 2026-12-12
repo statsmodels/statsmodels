@@ -21,6 +21,7 @@ from statsmodels.distributions.tools import (
 )
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.validation import array_like, int_like, is_int_like
 
 
 class BernsteinDistribution:
@@ -67,10 +68,11 @@ class BernsteinDistribution:
         data : array_like
             Data with observation in rows and random variables in columns.
             Data can be 1-dimensional in the univariate case.
-        k_bins : int or list of int
+        k_bins : int or sequence of int
             Number of bins to be used in numpy histogramdd for each
-            component. If k_bins is a scalar int, then the number of bins
-            of each component will be equal to it.
+            component. If k_bins is a scalar int or a sequence with one
+            element, then the number of bins of each component will be equal
+            to it. Otherwise it needs one element for each component.
 
         Returns
         -------
@@ -80,7 +82,9 @@ class BernsteinDistribution:
         Raises
         ------
         ValueError
-            If any value of `data` is outside of the unit interval.
+            If any value of `data` is outside of the unit interval, or if
+            `k_bins` is a sequence with a number of elements that is neither
+            one nor the number of columns of `data`.
 
         Notes
         -----
@@ -88,7 +92,10 @@ class BernsteinDistribution:
 
            ``from_data`` raised an ``AssertionError`` for many numbers of
            bins, for example ``k_bins=5`` or ``6``, because of rounding errors
-           in the bin edges.
+           in the bin edges. A sequence of one element for `k_bins` raised a
+           ``TypeError`` and is now used for all components. `data` and
+           `k_bins` are validated, a float `k_bins` with an integer value
+           such as 5.0 is accepted.
 
         The bins of each variable are the ``k_bins`` intervals of equal
         width of [0, 1], the last one is closed. The cdf grid has
@@ -98,7 +105,7 @@ class BernsteinDistribution:
         its last grid point 1, where it holds for all observations, so
         that the cdf is one at the upper corner of the unit hypercube.
         """
-        data = np.asarray(data)
+        data = array_like(data, "data", maxdim=2)
         if np.any(data < 0) or np.any(data > 1):
             raise ValueError("data needs to be in [0, 1]")
 
@@ -106,8 +113,18 @@ class BernsteinDistribution:
             data = data[:, None]
 
         k_dim = data.shape[1]
-        if np.size(k_bins) == 1:
-            k_bins = [k_bins] * k_dim
+        if is_int_like(k_bins):
+            k_bins = [int_like(k_bins, "k_bins")] * k_dim
+        else:
+            k_bins = array_like(k_bins, "k_bins", dtype=None, ndim=1)
+            k_bins = [int_like(ki, "k_bins") for ki in k_bins]
+            if len(k_bins) == 1:
+                k_bins = k_bins * k_dim
+            elif len(k_bins) != k_dim:
+                raise ValueError(
+                    f"k_bins needs to have 1 or {k_dim} elements, one for each "
+                    f"column of data, but has {len(k_bins)}"
+                )
         # The edges are -1 / ni, 0, 1 / ni, ..., 1. The first bin is empty
         # and the cdf is 0 at the first grid point. The edges are computed
         # as integer multiples of 1 / ni so that the second one is exactly 0.
