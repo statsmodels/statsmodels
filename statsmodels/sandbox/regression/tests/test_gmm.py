@@ -1212,26 +1212,23 @@ def test_calc_weightmatrix_invalid_method_raises():
         mod.calc_weightmatrix(moms, weights_method="bogus")
 
 
-@pytest.mark.xfail(
-    reason=(
-        "BUG: calc_weightmatrix's 'flatkernel' branch accumulates only "
-        "`moms_[i:].T @ moms_[:-i] / (nobs - i)` for each lag, without "
-        "adding its transpose. The 'hac' branch (via "
-        "sandwich_covariance.S_hac_simple) computes the same kind of sum "
-        "but correctly adds `s + s.T` per lag, which is why the comment "
-        "in the source says 'can use HAC with flatkernel' -- flatkernel "
-        "is a stale, broken trial version producing a non-symmetric "
-        "weight matrix, which is invalid as a GMM weighting matrix."
-    ),
-    raises=AssertionError,
-    strict=True,
-)
-def test_calc_weightmatrix_flatkernel_should_be_symmetric():
-    mod, res = _linear_ivgmm_fit()
-    moms = mod.momcond(res.params)
+@pytest.mark.parametrize("centered", [True, False])
+def test_calc_weightmatrix_flatkernel(centered):
+    # truncated kernel: the sum of the autocovariances of the moment
+    # conditions up to maxlag, each lag with its transpose
+    mod = gmm.IVGMM(endog, exog, instrument)
+    moms = mod.momcond(OLS(endog, exog).fit().params)
+    nobs = moms.shape[0]
+    wargs = {"maxlag": 2, "centered": centered}
+    w = mod.calc_weightmatrix(moms, weights_method="flatkernel", wargs=wargs)
 
-    w = mod.calc_weightmatrix(moms, weights_method="flatkernel", wargs={"maxlag": 2})
-    assert_allclose(w, w.T)
+    moms_ = moms - moms.mean(0) if centered else moms
+    expected = moms_.T @ moms_ / nobs
+    for lag in (1, 2):
+        cov_lag = sum(np.outer(moms_[t], moms_[t - lag]) for t in range(lag, nobs))
+        expected += (cov_lag + cov_lag.T) / (nobs - lag)
+    assert_allclose(w, expected, rtol=1e-10)
+    assert_allclose(w, w.T, rtol=1e-13)
 
 
 def test_fittedvalues():
