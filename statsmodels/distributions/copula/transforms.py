@@ -151,6 +151,30 @@ class TransfFrank(Transforms):
         return d4
 
     def is_completly_monotonic(self, theta):
+        """Check if the Frank generator is completely monotonic.
+
+        .. deprecated:: 0.16.0
+           `is_completly_monotonic` is not used by statsmodels and will be
+           removed in a future release.
+
+        Parameters
+        ----------
+        theta : float
+            Copula dependence parameter.
+
+        Returns
+        -------
+        bool
+            Whether the generator is completely monotonic for `theta`, which
+            is required for Archimedean copulas with more than two
+            variables.
+        """
+        warnings.warn(
+            "is_completly_monotonic is deprecated and will be removed in a "
+            "future release.",
+            FutureWarning,
+            stacklevel=2,
+        )
         # range of theta for which it is copula for d>2 (more than 2 rvs)
         return theta > 0 & theta < 1
 
@@ -226,6 +250,30 @@ class TransfClayton(Transforms):
         return d4
 
     def is_completly_monotonic(self, theta):
+        """Check if the Clayton generator is completely monotonic.
+
+        .. deprecated:: 0.16.0
+           `is_completly_monotonic` is not used by statsmodels and will be
+           removed in a future release.
+
+        Parameters
+        ----------
+        theta : float
+            Copula dependence parameter.
+
+        Returns
+        -------
+        bool
+            Whether the generator is completely monotonic for `theta`, which
+            is required for Archimedean copulas with more than two
+            variables.
+        """
+        warnings.warn(
+            "is_completly_monotonic is deprecated and will be removed in a "
+            "future release.",
+            FutureWarning,
+            stacklevel=2,
+        )
         return theta > 0
 
 
@@ -310,6 +358,30 @@ class TransfGumbel(Transforms):
         return d4
 
     def is_completly_monotonic(self, theta):
+        """Check if the Gumbel generator is completely monotonic.
+
+        .. deprecated:: 0.16.0
+           `is_completly_monotonic` is not used by statsmodels and will be
+           removed in a future release.
+
+        Parameters
+        ----------
+        theta : float
+            Copula dependence parameter.
+
+        Returns
+        -------
+        bool
+            Whether the generator is completely monotonic for `theta`, which
+            is required for Archimedean copulas with more than two
+            variables.
+        """
+        warnings.warn(
+            "is_completly_monotonic is deprecated and will be removed in a "
+            "future release.",
+            FutureWarning,
+            stacklevel=2,
+        )
         return theta > 1
 
 
