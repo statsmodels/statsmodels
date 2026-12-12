@@ -341,7 +341,8 @@ class GenericZeroInflated(CountModel):
                 / np.exp(llf[zero_idx])
             ).T
             dldw[nonzero_idx, :] = -(self.exog_infl[nonzero_idx].T * w[nonzero_idx]).T
-        elif self.inflation == "probit":
+        else:
+            # probit, other values of inflation are rejected in __init__
             return approx_fprime(params, self.loglikeobs)
         return np.hstack((dldw, dldp))
 
