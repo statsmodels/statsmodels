@@ -264,8 +264,6 @@ Non-Parametric Tests
 .. autosummary::
    :toctree: generated/
 
-   mcnemar
-   symmetry_bowker
    median_test_ksample
    runstest_1samp
    runstest_2samp
