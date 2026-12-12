@@ -734,11 +734,12 @@ def test_poisson_diagnostic_dispersion(zi_poisson):
     assert_allclose(out.pvalue, expected.pvalue, rtol=1e-12)
 
 
+@pytest.mark.parametrize("unwrapped", [False, True], ids=["wrapper", "results"])
 @pytest.mark.parametrize("use_endog", [True, False])
 @pytest.mark.parametrize("include_score", [False, True])
 @pytest.mark.parametrize("test_vars", ["constant", "regressor"])
 def test_dispersion_generic_closed_form(
-    zi_poisson, test_vars, include_score, use_endog
+    zi_poisson, test_vars, include_score, use_endog, unwrapped
 ):
     # Variable addition test of the variance function, used in the GLM tests
     # of the dispersion. The auxiliary regression is solved with lstsq, and
@@ -767,8 +768,9 @@ def test_dispersion_generic_closed_form(
         # nobs times the uncentered R-squared
         statistic = nobs * (1 - resid @ resid / (y_aux @ y_aux))
 
+    res_in = res._results if unwrapped else res
     stat, pvalue = dia._test_poisson_dispersion_generic(
-        res, ex, include_score=include_score, use_endog=use_endog
+        res_in, ex, include_score=include_score, use_endog=use_endog
     )
     assert_allclose(stat, statistic, rtol=1e-7)
     assert_allclose(pvalue, stats.chi2.sf(statistic, k_test), rtol=1e-6)
