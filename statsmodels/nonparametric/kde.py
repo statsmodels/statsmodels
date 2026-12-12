@@ -198,6 +198,17 @@ class KDEUnivariate:
     implementation.  It should be preferred for univariate, continuous data.
     `KDEMultivariate` also supports mixed data.
 
+    .. deprecated:: 0.16.0
+
+       The bandwidth rules "scott", "silverman" and "normal_reference" of
+       `fit` do not use `weights`. After statsmodels 0.18 is released, they
+       will use the weighted standard deviation and interquartile range and
+       the effective number of observations ``sum(weights)**2 /
+       sum(weights**2)``, which gives the same bandwidth for equal weights.
+       :func:`~statsmodels.nonparametric.bandwidths.select_bandwidth` with
+       `weights` computes the weighted bandwidth now. Pass the bandwidth to
+       silence the FutureWarning.
+
     See Also
     --------
     KDEMultivariate : Multivariate Kernel Density Estimator.
@@ -317,19 +328,6 @@ class KDEUnivariate:
         -------
         KDEUnivariate
             The instance that was fit.
-
-        Notes
-        -----
-        .. deprecated:: 0.16.0
-
-           The bandwidth rules "scott", "silverman" and "normal_reference"
-           do not use `weights`. After statsmodels 0.18 is released, they
-           will use the weighted standard deviation and interquartile range
-           and the effective number of observations ``sum(weights)**2 /
-           sum(weights**2)``, which gives the same bandwidth for equal
-           weights. :func:`~statsmodels.nonparametric.bandwidths.select_bandwidth`
-           with `weights` computes the weighted bandwidth now. Pass the
-           bandwidth to silence the FutureWarning.
         """
         if isinstance(bw, str):
             self.bw_method = bw
