@@ -940,6 +940,25 @@ def test_aic_hurvich_ll_tricube():
     npt.assert_allclose(model.aic_hurvich(model.bw), expected, rtol=1e-10)
 
 
+def test_aic_hurvich_func_deprecated():
+    # func is not used by the criterion
+    y, exog = _aic_reference_data()
+    model = KernelReg(y, exog[:, 0], "c", reg_type="ll", bw=[0.3], rng=0)
+    expected = model.aic_hurvich(model.bw)
+    with pytest.warns(FutureWarning, match="func is not used") as record:
+        aic = model.aic_hurvich(model.bw, model.est["ll"])
+    assert record[0].filename == __file__
+    npt.assert_allclose(aic, expected, rtol=1e-15)
+
+
+@pytest.mark.filterwarnings("error::FutureWarning")
+@pytest.mark.parametrize("reg_type", ["lc", "ll"])
+def test_kernelreg_aic_bw_does_not_pass_func(reg_type):
+    # the bandwidth search called the criterion with the estimator as func
+    y, exog = _aic_reference_data()
+    KernelReg(y[:30], exog[:30, 0], "c", reg_type=reg_type, bw="aic", rng=0)
+
+
 def test_kernelreg_aic_bw_ll():
     # np 0.70.5: the criterion of test_aic_hurvich_np on a grid of step
     # 0.0005 is smallest at 0.3265.  The tolerance allows for the step and

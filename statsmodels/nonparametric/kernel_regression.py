@@ -243,8 +243,9 @@ class KernelReg(GenericKDE):
                 res = self.cv_loo
             else:  # bw == 'aic'
                 res = self.aic_hurvich
-            func = self.est[self.reg_type]
-            return self._minimize_bw(res, h0, args=(func,))
+            # only cv_loo takes the estimator
+            args = (self.est[self.reg_type],) if bw == "cv_ls" else ()
+            return self._minimize_bw(res, h0, args=args)
 
 
     def _est_loc_linear(self, bw, endog, exog, data_predict):
@@ -389,7 +390,12 @@ class KernelReg(GenericKDE):
         bw : array_like
             Vector of bandwidth value(s) at which to evaluate the criterion.
         func : callable, optional
-            Unused here, needed in signature because it's used in `cv_loo`.
+            Not used.
+
+            .. deprecated:: 0.16.0
+
+               `func` is not used and will be removed after statsmodels 0.18
+               is released.
 
         Returns
         -------
@@ -419,6 +425,13 @@ class KernelReg(GenericKDE):
         ----------
         See ch.2 in [1] and p.35 in [2].
         """
+        if func is not None:
+            warnings.warn(
+                "func is not used and will be removed after statsmodels 0.18 "
+                "is released.",
+                FutureWarning,
+                stacklevel=2,
+            )
         # the estimators of KernelReg, KernelCensoredReg does not take the
         # censoring into account in the criterion
         est = {
