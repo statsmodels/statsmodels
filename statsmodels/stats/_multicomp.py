@@ -1200,10 +1200,12 @@ class MultiComparison:
 
 
         """
-        _warn_deprecated(
-            "MultiComparison.getranks",
-            "scipy.stats.rankdata",
-            module="statsmodels.stats.multicomp",
+        warnings.warn(
+            "statsmodels.stats.multicomp.MultiComparison.getranks is deprecated "
+            "and will be removed in statsmodels 0.18.0. Use scipy.stats.rankdata "
+            "instead.",
+            FutureWarning,
+            stacklevel=2,
         )
         self._getranks()
 
@@ -1232,10 +1234,12 @@ class MultiComparison:
         not yet use a multiple comparison correction.
 
         """
-        _warn_deprecated(
-            "MultiComparison.kruskal",
-            "MultiComparison.allpairtest with scipy.stats.mannwhitneyu",
-            module="statsmodels.stats.multicomp",
+        warnings.warn(
+            "statsmodels.stats.multicomp.MultiComparison.kruskal is deprecated "
+            "and will be removed in statsmodels 0.18.0. Use "
+            "MultiComparison.allpairtest with scipy.stats.mannwhitneyu instead.",
+            FutureWarning,
+            stacklevel=2,
         )
         self._getranks()
         tot = self.nobs
