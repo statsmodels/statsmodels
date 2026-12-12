@@ -1,3 +1,20 @@
+"""
+Tests of the studentized maximum modulus distribution of
+statsmodels.stats._dunnett_t3
+
+Dunnett's T3 test itself is tested through MultiComparison.dunnett_t3 in
+test_multicomp.py.
+"""
+
+import warnings
+
+import numpy as np
+from numpy.testing import assert_allclose, assert_equal
+import pytest
+from scipy import stats
+
+from statsmodels.stats._dunnett_t3 import _smm_ppf, _smm_sf
+
 # R 4.5.3, studentized maximum modulus survival function by integration
 # psmm_sf <- function(q, k, df) {
 #   tail <- function(s) -expm1(k * log1p(-2 * pnorm(q * s, lower.tail = FALSE)))

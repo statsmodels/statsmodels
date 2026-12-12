@@ -21,13 +21,10 @@ import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
-from packaging import version
 import pandas as pd
 import pytest
-import scipy
 from scipy.stats.distributions import norm
 
-from statsmodels.stats.multicomp import tukeyhsd
 from statsmodels.stats.multitest import (
     NullDistribution,
     fdrcorrection,

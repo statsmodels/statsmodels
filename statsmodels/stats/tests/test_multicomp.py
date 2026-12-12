@@ -1,4 +1,10 @@
 """
+Tests of statsmodels.stats.multicomp
+
+MultiComparison (Tukey HSD, Games-Howell, Dunnett's T3, allpairtest),
+TukeyHSDResults, tukeyhsd and pairwise_tukeyhsd. The deprecated names of
+statsmodels.sandbox.stats.multicomp are tested in
+statsmodels/sandbox/stats/tests/test_multicomp.py.
 
 Created on Wed Mar 28 15:34:18 2012
 
@@ -7,6 +13,7 @@ Author: Josef Perktold
 
 from statsmodels.compat.python import asbytes
 
+import inspect
 from io import BytesIO
 import warnings
 
@@ -23,8 +30,14 @@ from scipy import stats
 
 from statsmodels.stats._dunnett_t3 import _smm_ppf, _smm_sf
 from statsmodels.stats.libqsturng import qsturng
-from statsmodels.stats.multicomp import MultiComparison, pairwise_tukeyhsd, tukeyhsd
+from statsmodels.stats.multicomp import (
+    MultiComparison,
+    TukeyHSDResults,
+    pairwise_tukeyhsd,
+    tukeyhsd,
+)
 from statsmodels.stats.weightstats import CompareMeans
+from statsmodels.tools.sm_exceptions import ValueWarning
 
 ss = """\
   43.9  1   1
@@ -931,27 +944,6 @@ def test_halfwidths_two_groups(use_var, close_figures):
         assert_allclose(width, 2 * halfwidth, rtol=1e-10)
 
 
-"""
-Tests of MultiComparison, TukeyHSDResults and tukeyhsd in stats.multicomp
-"""
-import inspect
-import warnings
-
-import numpy as np
-from numpy.testing import assert_allclose, assert_equal
-import pandas as pd
-import pytest
-from scipy import stats
-
-from statsmodels.stats.multicomp import (
-    MultiComparison,
-    TukeyHSDResults,
-    pairwise_tukeyhsd,
-    tukeyhsd,
-)
-from statsmodels.tools.sm_exceptions import ValueWarning
-
-
 def test_public_names():
     # the promoted names are public in statsmodels.stats.multicomp and
     # tukeyhsd in statsmodels.stats.api, no warning
@@ -1525,10 +1517,4 @@ def test_tukeyhsd():
 
     # check p-values (divergence of high values is expected)
     small_pvals_idx = [2, 5, 7, 9]
-
-    # Remove this check when minimum SciPy version is 1.7+ (gh-8035)
-    scipy_version = (version.parse(scipy.version.version) >=
-                     version.parse("1.7.0"))
-    rtol = 1e-5 if scipy_version else 1e-2
-    assert_allclose(myres[8][small_pvals_idx], res[small_pvals_idx, 3],
-                    rtol=rtol)
+    assert_allclose(myres[8][small_pvals_idx], res[small_pvals_idx, 3], rtol=1e-5)
