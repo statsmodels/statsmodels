@@ -20,11 +20,14 @@ TODO
 """
 
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from scipy import stats
 from scipy.special import comb
 
+from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 from statsmodels.tools.validation import (
     array_like,
     bool_like,
@@ -313,6 +316,12 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
     pvalue : float
         The two-sided p-value from the standard normal distribution.
 
+    Warns
+    -----
+    HypothesisTestWarning
+        If the observations have ties. See the Notes for how they are
+        handled.
+
     See Also
     --------
     runstest_1samp
@@ -333,6 +342,11 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
     way round, and the result with the larger p-value is reported. Both
     orderings keep the tied observations of each group together, so the
     number of runs is close to the smallest number that the ties allow.
+
+    .. versionchanged:: 0.16.0
+
+       Ties issue a ``HypothesisTestWarning``. They used to print
+       "ties detected".
 
     In a short Monte Carlo simulation with normally distributed samples,
     the test was correctly sized with 30 or more observations in each
@@ -381,7 +395,12 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
     x_sorted = x[xargsort]
     x_diff = np.diff(x_sorted)  # used for detecting and handling ties
     if x_diff.min() == 0:
-        print("ties detected")  # replace with warning
+        warnings.warn(
+            "ties detected. The test statistic and p-value are those of the "
+            "ordering of the tied observations with the larger p-value.",
+            HypothesisTestWarning,
+            stacklevel=2,
+        )
         x_mindiff = x_diff[x_diff > 0].min()
         eps = x_mindiff / 2.0
         xx = x.copy()  # do not change original, just in case
