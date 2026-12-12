@@ -803,7 +803,7 @@ def test_evaluate_bounded_kernels(kernel, weighted):
 
 
 def test_kernel_density_list_weights():
-    # weights set directly on a sandbox kernel can be a list
+    # weights set directly on a KDE kernel can be a list
     x = np.array([-0.3, 0.1, 0.8])
     pts = np.array([-5.0, 0.0, 0.5])
     weights = [0.2, 0.3, 0.5]

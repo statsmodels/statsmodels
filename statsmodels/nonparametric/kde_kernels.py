@@ -24,8 +24,7 @@ and the constants that the bandwidth selectors use.
 ==========  ==============  ===============
 
 `CustomKernel`, the base class of these kernels, builds a kernel from a
-kernel function. The kernels were in statsmodels.sandbox.nonparametric.kernels
-before statsmodels 0.16.0.
+kernel function.
 """
 
 # pylint: disable-msg=C0103
@@ -161,8 +160,7 @@ class CustomKernel:
             # Only evaluate the shape function for scaled distances inside
             # the domain, where it is defined; contributions outside the
             # support are zero. Filtering data points once for all
-            # evaluation points (as in_domain does) is only valid for a
-            # single scalar x.
+            # evaluation points is only valid for a single scalar x.
             kernel_vals = np.zeros_like(u)
             in_support = (u >= self.domain[0]) & (u <= self.domain[1])
             if np.any(in_support):
