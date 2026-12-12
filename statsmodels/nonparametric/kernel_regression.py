@@ -1211,6 +1211,17 @@ class TestRegCoefD(TestRegCoefC):
     Significance test for the categorical variables in a nonparametric
     regression
 
+    The test statistic is the mean over the observations of the sum over the
+    levels of the tested variable of the squared difference between the fits
+    at the level and at the first level.
+
+    .. versionchanged:: 0.16.0
+
+       The fits are compared with the fit at the first level of the tested
+       variable.  They were compared with the fit at the value 0, which gave
+       a different statistic and significance level if the levels did not
+       start at 0.
+
     Parameters
     ----------
     model : Instance of KernelReg class
@@ -1287,7 +1298,7 @@ class TestRegCoefD(TestRegCoefC):
             rng=self._generator,
         )
         X1 = copy.deepcopy(X)
-        X1[:, self.test_vars] = 0
+        X1[:, self.test_vars] = dom_x[0]
 
         m0 = model.fit(data_predict=X1)[0]
         m0 = np.reshape(m0, (n, 1))
