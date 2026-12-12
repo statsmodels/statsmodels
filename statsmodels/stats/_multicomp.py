@@ -65,30 +65,18 @@ from statsmodels.compat.python import lrange, lzip
 
 import copy
 import math
-from typing import NamedTuple
 import warnings
 
 import numpy as np
 import pandas as pd
 from scipy import interpolate, stats
+from scipy.stats import studentized_range
 
 from statsmodels.graphics import utils
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats._dunnett_t3 import _dunnett_t3
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tools.validation import float_like, string_like
-
-try:
-    # Studentized Range in SciPy 1.7+
-    from scipy.stats import studentized_range
-except ImportError:
-    from statsmodels.stats.libqsturng import psturng, qsturng
-
-    class StudentizedRangeTuple(NamedTuple):
-        ppf: float
-        sf: float
-
-    studentized_range = StudentizedRangeTuple(ppf=qsturng, sf=psturng)
 
 
 def _warn_deprecated(name, replacement=None, module=None):
@@ -155,13 +143,6 @@ _DEPRECATED_TABLE = {
 }
 
 
-def __getattr__(name):
-    if name in _DEPRECATED_TABLE:
-        _warn_deprecated(name, _STUDENTIZED_RANGE_PPF)
-        return _DEPRECATED_TABLE[name]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 def _get_tukeyQcrit(k, df, alpha=0.05):
     """interpolated critical values of the table, see get_tukeyQcrit"""
     if alpha == 0.05:
@@ -206,6 +187,12 @@ def get_tukeyQcrit2(k, df, alpha=0.05):
     """
     return critical values for Tukey's HSD (Q)
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.get_tukeyQcrit2 is deprecated and
+       will be removed after statsmodels 0.18 is released. Use
+       scipy.stats.studentized_range.ppf(1 - alpha, k, df) instead.
+
     Parameters
     ----------
     k : int in {2, ..., 10}
@@ -219,12 +206,19 @@ def get_tukeyQcrit2(k, df, alpha=0.05):
 
     not enough error checking for limitations
     """
+    _warn_deprecated("get_tukeyQcrit2", f"{_STUDENTIZED_RANGE_PPF}(1 - alpha, k, df)")
     return studentized_range.ppf(1 - alpha, k, df)
 
 
 def get_tukey_pvalue(k, df, q):
     """
     return adjusted p-values for Tukey's HSD
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.get_tukey_pvalue is deprecated and
+       will be removed after statsmodels 0.18 is released. Use
+       scipy.stats.studentized_range.sf(q, k, df) instead.
 
     Parameters
     ----------
@@ -236,6 +230,7 @@ def get_tukey_pvalue(k, df, q):
         quantile value of Studentized Range
 
     """
+    _warn_deprecated("get_tukey_pvalue", "scipy.stats.studentized_range.sf(q, k, df)")
     return studentized_range.sf(q, k, df)
 
 
@@ -917,7 +912,7 @@ class TukeyHSDResults:
             if use_attr and self._qcrit_hsd is not None:
                 q_crit = self._qcrit_hsd
             else:  # compute it
-                q_crit = get_tukeyQcrit2(n_means, self.df_total_hsd, alpha=alpha)
+                q_crit = studentized_range.ppf(1 - alpha, n_means, self.df_total_hsd)
             if use_attr:
                 self._qcrit_hsd = q_crit
         else:
@@ -1700,6 +1695,35 @@ def varcorrection_unbalanced(nobs_all, srange=False):
 def varcorrection_pairs_unbalanced(nobs_all, srange=False):
     """correction factor for variance with unequal sample sizes for all pairs
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.varcorrection_pairs_unbalanced is
+       deprecated and will be removed after statsmodels 0.18 is released. Use
+       1 / nobs_all[:, None] + 1 / nobs_all instead.
+
+    Parameters
+    ----------
+    nobs_all : array_like
+        The number of observations for each sample
+    srange : bool
+        if true, then the correction is divided by 2 for the variance of
+        the studentized range statistic
+
+    Returns
+    -------
+    correction : ndarray
+        Correction factor for variance, square with one row and column for
+        each sample.
+    """
+    _warn_deprecated(
+        "varcorrection_pairs_unbalanced", "1 / nobs_all[:, None] + 1 / nobs_all"
+    )
+    return _varcorrection_pairs_unbalanced(nobs_all, srange=srange)
+
+
+def _varcorrection_pairs_unbalanced(nobs_all, srange=False):
+    """correction factor for variance with unequal sample sizes for all pairs
+
     this is just a harmonic mean
 
     Parameters
@@ -1802,6 +1826,41 @@ def varcorrection_unequal(var_all, nobs_all, df_all):
 
 
 def varcorrection_pairs_unequal(var_all, nobs_all, df_all):
+    """return joint variance from samples with unequal variances and unequal
+    sample sizes for all pairs
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.multicomp.varcorrection_pairs_unequal is
+       deprecated and will be removed after statsmodels 0.18 is released. Use
+       statsmodels.stats.weightstats.CompareMeans.ttest_ind with
+       usevar="unequal" instead.
+
+    Parameters
+    ----------
+    var_all : array_like
+        The variance for each sample
+    nobs_all : array_like
+        The number of observations for each sample
+    df_all : array_like
+        degrees of freedom for each sample
+
+    Returns
+    -------
+    varjoint : ndarray
+        joint variance, square with one row and column for each sample.
+    dfjoint : ndarray
+        joint Satterthwait's degrees of freedom, square with one row and
+        column for each sample.
+    """
+    _warn_deprecated(
+        "varcorrection_pairs_unequal",
+        'statsmodels.stats.weightstats.CompareMeans.ttest_ind with usevar="unequal"',
+    )
+    return _varcorrection_pairs_unequal(var_all, nobs_all, df_all)
+
+
+def _varcorrection_pairs_unequal(var_all, nobs_all, df_all):
     """return joint variance from samples with unequal variances and unequal
     sample sizes for all pairs
 
@@ -1951,9 +2010,9 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
 
     elif np.size(var_all) == 1:
         # unequal sample sizes and homogenous variance
-        var_pairs = var_all * varcorrection_pairs_unbalanced(nobs_all, srange=True)
+        var_pairs = var_all * _varcorrection_pairs_unbalanced(nobs_all, srange=True)
     elif np.size(var_all) > 1:
-        var_pairs, df_pairs_ = varcorrection_pairs_unequal(var_all, nobs_all, df)
+        var_pairs, df_pairs_ = _varcorrection_pairs_unequal(var_all, nobs_all, df)
         var_pairs /= 2.0
         # check division by two for studentized range
 
@@ -1976,9 +2035,9 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
     # df_total_ = np.maximum(df_total, 5)  # TODO: smallest df in table
 
     if q_crit is None:
-        q_crit = get_tukeyQcrit2(n_means, df_total, alpha=alpha)
+        q_crit = studentized_range.ppf(1 - alpha, n_means, df_total)
 
-    pvalues = get_tukey_pvalue(n_means, df_total, st_range)
+    pvalues = studentized_range.sf(st_range, n_means, df_total)
     # we need pvalues to be atleast_1d for iteration. see #6132
     pvalues = np.atleast_1d(pvalues)
 
@@ -2136,9 +2195,9 @@ def _distance_st_range(mean_all, nobs_all, var_all, df=None, triu=False):
 
     elif np.size(var_all) == 1:
         # unequal sample sizes and homogenous variance
-        var_pairs = var_all * varcorrection_pairs_unbalanced(nobs_all, srange=True)
+        var_pairs = var_all * _varcorrection_pairs_unbalanced(nobs_all, srange=True)
     elif np.size(var_all) > 1:
-        var_pairs, df_sum = varcorrection_pairs_unequal(var_all, nobs_all, df)
+        var_pairs, df_sum = _varcorrection_pairs_unequal(var_all, nobs_all, df)
         var_pairs /= 2.0
         # check division by two for studentized range
     else:
