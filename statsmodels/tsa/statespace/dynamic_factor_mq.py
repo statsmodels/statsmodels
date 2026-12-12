@@ -1609,6 +1609,14 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         k_endog_monthly : int
             The number of monthly variables (which are ordered first) in the
             returned `endog` dataset.
+
+        Notes
+        -----
+        .. versionchanged:: 0.15.1
+
+           When monthly and quarterly data are combined, intervening months
+           are included with missing values, so partial quarters do not need to
+           be padded by the caller.
         """
         # Create combined dataset
         if endog_quarterly is not None:
@@ -1666,6 +1674,13 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             quarterly_resamp.index = quarterly_resamp.index.to_period()
 
             endog = pd.concat([endog_monthly, quarterly_resamp], axis=1)
+            # Include months between the monthly observations and quarter-end
+            # observations, so callers do not need to pad partial quarters.
+            monthly_index = pd.period_range(
+                endog.index.min(), endog.index.max(), freq="M",
+                name=endog.index.name,
+            )
+            endog = endog.reindex(monthly_index)
 
             # Make sure we didn't accidentally get duplicate column names
             column_counts = endog.columns.value_counts()
@@ -4408,6 +4423,11 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
         the last element of `endog`. For any other kind of dataset, see the
         `apply` method.
 
+        When `endog_quarterly` is given and the monthly update is shorter than
+        the quarterly update, the intervening months are padded with missing
+        values. An empty monthly update with a new quarter still raises an
+        error.
+
         This method will apply filtering to all of the original data as well
         as to the new data. To apply filtering only to the new data (which
         can be much faster if the original dataset is large), see the `extend`
@@ -4474,6 +4494,11 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
         The `endog` argument to this method should consist of new observations
         that occurred directly after the last element of the model's original
         `endog` array. For any other kind of dataset, see the `apply` method.
+
+        When `endog_quarterly` is given and the monthly update is shorter than
+        the quarterly update, the intervening months are padded with missing
+        values. An empty monthly update with a new quarter still raises an
+        error.
 
         This method will apply filtering only to the new data provided by the
         `endog` argument, which can be much faster than re-filtering the entire
