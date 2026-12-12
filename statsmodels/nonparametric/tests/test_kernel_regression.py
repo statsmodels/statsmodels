@@ -1039,6 +1039,44 @@ def test_kernelreg_zero_bw_for_discrete_variable():
     assert np.isfinite(mean).all()
 
 
+@pytest.mark.parametrize(
+    "reg_type, var_type, r2",
+    [
+        # np 0.70.5, with the data of the test computed in R
+        # i <- 1:30; x1 <- 2 * sin(1.3 * i); x2 <- cos(0.7 * i)
+        # o <- i %% 3; u <- (7 * i) %% 4
+        # y <- sin(x1) + 0.5 * x2 + 0.4 * o - 0.3 * (u == 2) + 0.2 * sin(2.9 * i)
+        # X <- data.frame(x1, x2, o = ordered(o), u = factor(u))
+        # npreg(npregbw(xdat = X[, 1:k], ydat = y,
+        #               bws = c(0.6, 0.5, 0.3, 0.4)[1:k],
+        #               bandwidth.compute = FALSE, regtype = reg_type,
+        #               ckertype = "gaussian", okertype = "wangvanryzin",
+        #               ukertype = "aitchisonaitken"))$R2
+        ("lc", "cc", 0.9054443409),
+        ("ll", "cc", 0.9422738702),
+        ("lc", "ccou", 0.9939692994),
+    ],
+)
+def test_kernelreg_r_squared(reg_type, var_type, r2):
+    # The R-squared measures the deviations from the mean of endog.  It used
+    # the mean of the fitted values, which differs from the mean of endog.
+    i = np.arange(1, 31)
+    x1 = 2 * np.sin(1.3 * i)
+    x2 = np.cos(0.7 * i)
+    y = np.sin(x1) + 0.5 * x2 + 0.4 * (i % 3) - 0.3 * ((7 * i) % 4 == 2)
+    y += 0.2 * np.sin(2.9 * i)
+    exog = np.column_stack([x1, x2, i % 3, (7 * i) % 4]).astype(float)
+    k_vars = len(var_type)
+    bw = [0.6, 0.5, 0.3, 0.4][:k_vars]
+    model = KernelReg(y, exog[:, :k_vars], var_type, reg_type=reg_type, bw=bw, rng=0)
+    fitted = model.fit()[0]
+    assert abs(fitted.mean() - y.mean()) > 1e-3
+    dev, dev_fitted = y - y.mean(), fitted - y.mean()
+    expected = (dev @ dev_fitted) ** 2 / ((dev @ dev) * (dev_fitted @ dev_fitted))
+    npt.assert_allclose(model.r_squared(), expected, rtol=1e-12)
+    npt.assert_allclose(model.r_squared(), r2, rtol=1e-8)
+
+
 @pytest.mark.filterwarnings("ignore::FutureWarning")
 def test_kernelreg_normal_reference_bw():
     # 'normal_reference' is the rule of thumb bandwidth of the continuous

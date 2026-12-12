@@ -502,11 +502,16 @@ class KernelReg(GenericKDE):
             (Y_{i}-\bar{y})^{2}\sum_{i=1}^{n}(\hat{Y_{i}}-\bar{y})^{2}},
 
         where :math:`\hat{Y_{i}}` is the mean calculated in `fit` at the exog
-        points.
+        points and :math:`\bar{y}` is the mean of `endog`.
+
+        .. versionchanged:: 0.16.0
+
+           :math:`\bar{y}` is the mean of `endog`.  It was the mean of the
+           fitted values before.
         """
         Y = np.squeeze(self.endog)
         Yhat = self.fit()[0]
-        Y_bar = np.mean(Yhat)
+        Y_bar = np.mean(Y)
         R2_numer = (((Y - Y_bar) * (Yhat - Y_bar)).sum()) ** 2
         R2_denom = ((Y - Y_bar) ** 2).sum(axis=0) * ((Yhat - Y_bar) ** 2).sum(axis=0)
         return R2_numer / R2_denom
