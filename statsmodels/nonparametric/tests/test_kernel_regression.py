@@ -2,6 +2,7 @@ from pathlib import Path
 
 import numpy as np
 import numpy.testing as npt
+import pandas as pd
 import pytest
 from scipy import stats
 
@@ -808,6 +809,45 @@ def test_scalar_bw_dimension_mismatch():
         nparam.KernelReg(y, [x, x], "cc", bw=0.5, rng=12345)
 
 
+@pytest.mark.parametrize(
+    "form", ["list", "tuple", "series", "dataframe", "column", "transposed"]
+)
+def test_kernelreg_endog_exog_forms(form):
+    # endog and exog are array_like: lists, pandas objects, a column for a
+    # single variable and one row per variable give the fit of the arrays
+    rng = np.random.default_rng(20261212)
+    x = rng.standard_normal((40, 2))
+    y = np.sin(x[:, 0]) + x[:, 1] + 0.2 * rng.standard_normal(40)
+    if form == "list":
+        endog, exog = list(y), [list(x[:, 0]), list(x[:, 1])]
+    elif form == "tuple":
+        endog, exog = tuple(y), tuple(map(tuple, x))
+    elif form == "series":
+        index = pd.date_range("2000-01-01", periods=40, freq="D")
+        endog, exog = pd.Series(y, index=index), pd.DataFrame(x, index=index)
+    elif form == "dataframe":
+        endog, exog = pd.DataFrame({"y": y}), pd.DataFrame(x, columns=["a", "b"])
+    elif form == "column":
+        endog, exog = y[:, None], x
+    else:
+        endog, exog = y[None, :], x.T
+    bw = [0.6, 0.8]
+    for reg_type in ("ll", "lc"):
+        model = KernelReg(endog, exog, "cc", reg_type=reg_type, bw=bw, rng=0)
+        expected = KernelReg(y, x, "cc", reg_type=reg_type, bw=bw, rng=0).fit()
+        mean, mfx = model.fit()
+        assert mean.shape == (40,)
+        assert mfx.shape == (40, 2)
+        npt.assert_allclose(mean, expected[0], rtol=1e-12)
+        npt.assert_allclose(mfx, expected[1], rtol=1e-12)
+    # data_predict is array_like too, a single point is a 1-D sequence
+    mean, mfx = model.fit(pd.DataFrame(x[:3]))
+    npt.assert_allclose(mean, expected[0][:3], rtol=1e-12)
+    mean, mfx = model.fit(list(x[3]))
+    assert mfx.shape == (1, 2)
+    npt.assert_allclose(mean, expected[0][3:4], rtol=1e-12)
+
+
 @pytest.mark.parametrize("efficient", [False, True])
 def test_2d_bw_raises(efficient):
     # GH4747 the bandwidth is limited to a 1-D array
@@ -843,6 +883,89 @@ def test_invalid_kernel():
             censor_val=0,
             ckertype="silverman",
         )
+
+
+def _product_weights(exog, point, var_type, bw, ckertype="gaussian"):
+    # product kernel weights of the observations at point, with the default
+    # kernels of KernelReg for the discrete variables, without the constants
+    # of the continuous kernels, which cancel in the estimators
+    weights = np.ones(exog.shape[0])
+    for j, vtype in enumerate(var_type):
+        diff = exog[:, j] - point[j]
+        if vtype == "c" and ckertype == "gaussian":
+            weights *= np.exp(-0.5 * (diff / bw[j]) ** 2)
+        elif vtype == "c":
+            weights *= np.clip(1 - np.abs(diff / bw[j]) ** 3, 0, None) ** 3
+        elif vtype == "o":
+            weights *= np.where(
+                diff == 0, 1 - bw[j], 0.5 * (1 - bw[j]) * bw[j] ** np.abs(diff)
+            )
+        else:
+            n_levels = len(np.unique(exog[:, j]))
+            weights *= np.where(diff == 0, 1 - bw[j], bw[j] / (n_levels - 1))
+    return weights
+
+
+def _local_linear(endog, exog, point, weights):
+    # weighted least squares of endog on a constant and exog - point, the
+    # intercept is the local linear mean and the slopes are the marginal effects
+    design = np.column_stack([np.ones(exog.shape[0]), exog - point])
+    wdesign = design * weights[:, None]
+    params = np.linalg.solve(design.T @ wdesign, wdesign.T @ endog)
+    return params[0], params[1:]
+
+
+def test_censored_reg_without_censoring_is_kernelreg():
+    # censor_val=None gives every observation the same weight, the estimator
+    # is the local linear estimator of KernelReg
+    rng = np.random.default_rng(20261213)
+    x = rng.standard_normal((50, 2))
+    y = x[:, 0] - 0.5 * x[:, 1] ** 2 + 0.3 * rng.standard_normal(50)
+    bw = [0.7, 0.9]
+    model = nparam.KernelCensoredReg(y, x, "cc", "ll", bw=bw, censor_val=None, rng=0)
+    expected = KernelReg(y, x, "cc", reg_type="ll", bw=bw, rng=0)
+    for data_predict in (None, x[:7] + 0.1):
+        mean, mfx = model.fit(data_predict)
+        expected_mean, expected_mfx = expected.fit(data_predict)
+        npt.assert_allclose(mean, expected_mean, rtol=1e-10)
+        npt.assert_allclose(mfx, expected_mfx, rtol=1e-10)
+
+
+def test_censored_reg_is_local_linear_of_uncensored():
+    # y = min(y*, L) is censored from above at L.  The observations are
+    # weighted with the jumps of the Kaplan-Meier estimate of the distribution
+    # of y, which are 1/n for the uncensored observations and 0 for those
+    # censored at the largest value L, so that the fit and the leave-one-out
+    # criterion are those of the local linear estimator on the uncensored
+    # observations.
+    rng = np.random.default_rng(20261214)
+    nobs = 40
+    exog = rng.standard_normal((nobs, 2))
+    y_star = exog[:, 0] + 0.5 * exog[:, 1] + 0.3 * rng.standard_normal(nobs)
+    censor_val = 0.8
+    y = np.minimum(y_star, censor_val)
+    keep = y < censor_val
+    assert 5 < (~keep).sum() < 15
+    bw = np.array([0.7, 0.9])
+    model = nparam.KernelCensoredReg(
+        y, exog, "cc", "ll", bw=bw, censor_val=censor_val, rng=0
+    )
+
+    data_predict = exog[:8] + 0.05
+    mean, mfx = model.fit(data_predict)
+    for i, point in enumerate(data_predict):
+        weights = _product_weights(exog[keep], point, "cc", bw)
+        expected_mean, expected_mfx = _local_linear(y[keep], exog[keep], point, weights)
+        npt.assert_allclose(mean[i], expected_mean, rtol=1e-10)
+        npt.assert_allclose(mfx[i], expected_mfx, rtol=1e-8)
+
+    loo = np.empty(nobs)
+    for i in range(nobs):
+        others = keep & (np.arange(nobs) != i)
+        weights = _product_weights(exog[others], exog[i], "cc", bw)
+        loo[i] = _local_linear(y[others], exog[others], exog[i], weights)[0]
+    cv = model.cv_loo(bw, model.est["ll"])
+    npt.assert_allclose(cv, np.mean((y - loo) ** 2), rtol=1e-10)
 
 
 def test_aic_hurvich_matches_hand_computed_trace():
@@ -956,6 +1079,33 @@ def test_kernelreg_cv_ls_bw_of_unordered_variable_in_range(scale):
     assert np.isfinite(mean).all()
 
 
+@pytest.mark.parametrize(
+    "reg_type, var_type", [("lc", "cc"), ("lc", "co"), ("ll", "cc")]
+)
+def test_kernelreg_cv_loo(reg_type, var_type):
+    # The least-squares cross-validation criterion minimized by bw="cv_ls" is
+    # the mean squared error of the leave-one-out estimates, computed directly
+    # as Nadaraya-Watson means and local linear weighted least squares fits
+    rng = np.random.default_rng(20261215)
+    nobs = 15
+    exog = np.column_stack([rng.standard_normal(nobs), rng.integers(0, 3, nobs)])
+    if var_type == "cc":
+        exog[:, 1] = rng.standard_normal(nobs)
+    endog = np.sin(exog[:, 0]) + 0.3 * exog[:, 1] + 0.2 * rng.standard_normal(nobs)
+    bw = np.array([0.6, 0.4])
+    model = KernelReg(endog, exog, var_type, reg_type=reg_type, bw=bw, rng=0)
+    loo = np.empty(nobs)
+    for i in range(nobs):
+        others = np.arange(nobs) != i
+        weights = _product_weights(exog[others], exog[i], var_type, bw)
+        if reg_type == "lc":
+            loo[i] = weights @ endog[others] / weights.sum()
+        else:
+            loo[i] = _local_linear(endog[others], exog[others], exog[i], weights)[0]
+    cv = model.cv_loo(bw, model.est[reg_type])
+    npt.assert_allclose(cv, np.mean((endog - loo) ** 2), rtol=1e-10)
+
+
 def test_kernelreg_cv_ls_bw_of_ordered_variable_below_one():
     # The Wang-Ryzin kernel is zero for bw = 1.  A local linear fit of codes
     # on a large scale ended with an unbounded bandwidth and failed with a
@@ -1001,6 +1151,81 @@ def test_kernelreg_efficient_cv_ls_bw_of_unordered_variable_in_range():
     assert 0 < model.bw[1] <= 2 / 3
 
 
+def _plotting_position_quantile(x, prob):
+    # quantile with the plotting positions (k - 0.4) / (n + 0.2), the default
+    # of scipy.stats.mstats.mquantiles (alphap = betap = 0.4)
+    x = np.sort(np.asarray(x, dtype=float), axis=0)
+    n = x.shape[0]
+    aleph = n * prob + 0.4 + 0.2 * prob
+    k = int(np.floor(np.clip(aleph, 1, n - 1)))
+    gamma = np.clip(aleph - k, 0, 1)
+    return (1 - gamma) * x[k - 1] + gamma * x[k]
+
+
+def _dispersion(x):
+    # the minimum of the standard deviation and the interquartile range / 1.349
+    iqr = _plotting_position_quantile(x, 0.75) - _plotting_position_quantile(x, 0.25)
+    return np.minimum(np.std(x, axis=0), iqr / 1.349)
+
+
+@pytest.mark.parametrize(
+    "nobs, randomize, return_median, return_only_bw",
+    [
+        (150, False, True, False),
+        (150, False, False, False),
+        (120, True, True, False),
+        (170, False, True, True),
+    ],
+)
+def test_kernelreg_efficient_normal_reference(
+    nobs, randomize, return_median, return_only_bw
+):
+    # The efficient bandwidth scales the bandwidths of sub-samples of size
+    # n_sub to the full sample: bw = c * dispersion * nobs ** (-1 / (4 + k)),
+    # c the median or mean over the sub-samples of
+    # bw_sub / (dispersion_sub * n_sub ** (-1 / (4 + k))).  With the normal
+    # reference rule, bw_sub = 1.06 * std_sub * n_sub ** (-1 / (4 + k)) and c
+    # is 1.06 times the median or mean of std_sub / dispersion_sub.  The
+    # sub-samples are consecutive blocks, the last one shorter, or n_res
+    # random permutations.  return_only_bw=True gives the median of bw_sub.
+    rng = np.random.default_rng(20261216)
+    exog = np.column_stack([rng.standard_normal(nobs), rng.exponential(size=nobs)])
+    endog = exog[:, 0] + np.log1p(exog[:, 1]) + 0.3 * rng.standard_normal(nobs)
+    n_sub, n_res = 50, 4
+    settings = nparam.EstimatorSettings(
+        efficient=True,
+        randomize=randomize,
+        n_sub=n_sub,
+        n_res=n_res,
+        return_median=return_median,
+        return_only_bw=return_only_bw,
+        n_jobs=1,
+    )
+    model = KernelReg(
+        endog, exog, "cc", bw="normal_reference", defaults=settings, rng=12345
+    )
+
+    if randomize:
+        generator = np.random.default_rng(12345)
+        data = np.column_stack([endog, exog])
+        subsamples = []
+        for _ in range(n_res):
+            generator.shuffle(data)
+            subsamples.append(data[:n_sub, 1:].copy())
+    else:
+        subsamples = [exog[i : i + n_sub] for i in range(0, nobs, n_sub)]
+    bw_sub = np.array(
+        [1.06 * np.std(sub, axis=0) * len(sub) ** (-1 / 6) for sub in subsamples]
+    )
+    if return_only_bw:
+        expected = np.median(bw_sub, axis=0)
+    else:
+        ratios = np.array([np.std(sub, 0) / _dispersion(sub) for sub in subsamples])
+        center = np.median if return_median else np.mean
+        expected = 1.06 * center(ratios, axis=0) * _dispersion(exog) * nobs ** (-1 / 6)
+    npt.assert_allclose(model.bw, expected, rtol=1e-10)
+
+
 @pytest.mark.parametrize(
     "okertype, ukertype, upper",
     [
@@ -1025,6 +1250,245 @@ def test_kernelreg_bw_bounds_of_discrete_kernels(okertype, ukertype, upper):
     lower, bound = model._get_bw_bounds()
     npt.assert_allclose(lower, 1e-10)
     npt.assert_allclose(bound, upper)
+
+
+def _np_reference_data():
+    # data that R computes from the same expressions, for the reference
+    # values of the np package (version 0.70.5) below
+    # i <- 1:30; x1 <- 2 * sin(1.3 * i); x2 <- cos(0.7 * i)
+    # o <- i %% 3; u <- (7 * i) %% 4
+    # y <- sin(x1) + 0.5 * x2 + 0.4 * o - 0.3 * (u == 2) + 0.2 * sin(2.9 * i)
+    # X <- data.frame(x1, x2, o = ordered(o), u = factor(u))
+    i = np.arange(1, 31)
+    x1 = 2 * np.sin(1.3 * i)
+    x2 = np.cos(0.7 * i)
+    o = i % 3
+    u = (7 * i) % 4
+    y = np.sin(x1) + 0.5 * x2 + 0.4 * o - 0.3 * (u == 2) + 0.2 * np.sin(2.9 * i)
+    return y, np.column_stack([x1, x2, o, u]).astype(float)
+
+
+NP_LC_MIXED = {
+    # bw <- npregbw(xdat = X, ydat = y, bws = c(0.6, 0.5, 0.3, 0.4),
+    #               bandwidth.compute = FALSE, regtype = "lc",
+    #               ckertype = "gaussian", okertype = okertype,
+    #               ukertype = ukertype)
+    # fit <- npreg(bws = bw, gradients = TRUE)
+    # fitted(fit)[1:6]; gradients(fit)[1:6, 1:2]
+    # the same at exdat = data.frame(x1 = c(-0.5, 1.2), x2 = c(0.3, -0.4),
+    #   o = ordered(c(1, 2), levels = 0:2), u = factor(c(3, 0), levels = 0:3))
+    # The regression kernels of statsmodels are the "liracine" kernels of np
+    ("wangryzin", "aitchisonaitken"): {  # "wangvanryzin", "aitchisonaitken"
+        "mean": [
+            1.635255747,
+            1.507565963,
+            -1.040928315,
+            -1.148077915,
+            0.9195230635,
+            0.2537698793,
+        ],
+        "grad1": [
+            0.07342510668,
+            0.2371280674,
+            0.1067740321,
+            0.0421066411,
+            0.09382981797,
+            -0.06819318096,
+        ],
+        "grad2": [
+            0.1564384294,
+            0.1952090663,
+            0.06632224564,
+            0.02834881181,
+            0.05025591714,
+            0.07076053467,
+        ],
+        "new_mean": [0.4117465797, 1.732723917],
+        "new_grad": [[0.9967582079, -0.05473373047], [0.4187865485, 0.3925096614]],
+    },
+    ("wangryzin_reg", "aitchison_aitken_reg"): {  # "liracine", "liracine"
+        "mean": [
+            1.630787685,
+            1.498140982,
+            -1.005223805,
+            -1.095552818,
+            0.8714891517,
+            0.3290435719,
+        ],
+        "grad1": [
+            0.08726516844,
+            0.3005386216,
+            0.1646748692,
+            0.05549525622,
+            0.2249823119,
+            -0.102680347,
+        ],
+        "grad2": [
+            0.1559749104,
+            0.1743235958,
+            0.09204614703,
+            0.02925698583,
+            0.07128311798,
+            0.1962863651,
+        ],
+        "new_mean": [0.3836638383, 1.558919841],
+        "new_grad": [[0.9683331227, 0.01698046991], [0.4399043706, 0.5357050573]],
+    },
+}
+
+
+@pytest.mark.parametrize("okertype, ukertype", list(NP_LC_MIXED))
+def test_kernelreg_lc_mixed_np(okertype, ukertype):
+    # local constant estimate and its derivatives with continuous, ordered and
+    # unordered variables at fixed bandwidths, compared with the np package
+    expected = NP_LC_MIXED[okertype, ukertype]
+    y, exog = _np_reference_data()
+    model = KernelReg(
+        y,
+        exog,
+        "ccou",
+        reg_type="lc",
+        bw=[0.6, 0.5, 0.3, 0.4],
+        okertype=okertype,
+        ukertype=ukertype,
+        rng=0,
+    )
+    mean, mfx = model.fit()
+    npt.assert_allclose(mean[:6], expected["mean"], rtol=1e-8)
+    npt.assert_allclose(mfx[:6, 0], expected["grad1"], rtol=1e-8)
+    npt.assert_allclose(mfx[:6, 1], expected["grad2"], rtol=1e-8)
+    assert np.isnan(mfx[:, 2:]).all()
+
+    mean, mfx = model.fit([[-0.5, 0.3, 1, 3], [1.2, -0.4, 2, 0]])
+    npt.assert_allclose(mean, expected["new_mean"], rtol=1e-8)
+    npt.assert_allclose(mfx[:, :2], expected["new_grad"], rtol=1e-8)
+
+
+NP_CONTINUOUS = {
+    # bw <- npregbw(xdat = X[, 1:2], ydat = y, bws = c(0.6, 0.5),
+    #               bandwidth.compute = FALSE, regtype = reg_type,
+    #               ckertype = "gaussian")
+    # fit <- npreg(bws = bw, gradients = TRUE)
+    # fitted(fit)[1:6]; gradients(fit)[1:6, ]
+    # npsigtest(bws = bw, pivot = FALSE, boot.num = 9)$In
+    "lc": {
+        "mean": [
+            1.660568487,
+            1.306537564,
+            -0.9004527029,
+            -0.9688682481,
+            0.3917227013,
+            0.8042760489,
+        ],
+        "grad1": [
+            0.07372990647,
+            0.3265311016,
+            0.2331824772,
+            0.02498502196,
+            0.7147260254,
+            -0.1123637125,
+        ],
+        "grad2": [
+            0.1855491745,
+            0.5108264113,
+            0.2118332998,
+            -0.0002340695396,
+            0.0480628564,
+            0.8839181652,
+        ],
+        "In": [0.2009060599, 0.2142386413],
+    },
+    "ll": {
+        "mean": [
+            1.88500381,
+            1.24962828,
+            -0.8322596783,
+            -0.9740968336,
+            0.4881809355,
+            0.3477636141,
+        ],
+        "grad1": [
+            0.2870843724,
+            0.3954611502,
+            0.2700852049,
+            0.07352148588,
+            0.7117819671,
+            -0.2988074472,
+        ],
+        "grad2": [
+            0.4454272286,
+            0.8462898511,
+            0.3139368899,
+            -0.05838754649,
+            -0.1938084915,
+            1.7720061,
+        ],
+        "In": [0.1980307462, 0.6649355584],
+    },
+}
+
+
+@pytest.mark.parametrize("reg_type", ["lc", "ll"])
+def test_kernelreg_continuous_np(reg_type):
+    # mean and marginal effects with continuous variables at fixed bandwidths,
+    # and the statistic of the significance test of each variable, the mean of
+    # the squared marginal effects, compared with the np package
+    expected = NP_CONTINUOUS[reg_type]
+    y, exog = _np_reference_data()
+    model = KernelReg(y, exog[:, :2], "cc", reg_type=reg_type, bw=[0.6, 0.5], rng=0)
+    mean, mfx = model.fit()
+    npt.assert_allclose(mean[:6], expected["mean"], rtol=1e-8)
+    npt.assert_allclose(mfx[:6, 0], expected["grad1"], rtol=1e-8)
+    npt.assert_allclose(mfx[:6, 1], expected["grad2"], rtol=1e-8)
+    for j in range(2):
+        test = kernel_regression.TestRegCoefC(model, [j], nboot=1, rng=0)
+        npt.assert_allclose(test.test_stat, expected["In"][j], rtol=1e-8)
+
+
+def test_kernelreg_flat_kernels():
+    # With a huge bandwidth the Gaussian weights differ from 1 by at most
+    # 1e-11, so that the local linear estimator is the OLS fit.  With the
+    # upper bound 1 of the bandwidths of the regression kernels of the
+    # discrete variables all weights are 1 and the local constant estimator
+    # is the mean.
+    y, exog = _np_reference_data()
+    ols = sm.OLS(y, sm.add_constant(exog[:, :2])).fit()
+    data_predict = np.vstack([exog[:5], [[0.2, -0.3, 1.5, 2.5]]])
+    model = KernelReg(y, exog[:, :2], "cc", reg_type="ll", bw=[1e6, 1e6], rng=0)
+    mean, mfx = model.fit(data_predict[:, :2])
+    expected = ols.predict(sm.add_constant(data_predict[:, :2]))
+    npt.assert_allclose(mean, expected, rtol=1e-8)
+    npt.assert_allclose(mfx, np.tile(ols.params[1:], (6, 1)), rtol=1e-7)
+
+    model = KernelReg(
+        y,
+        exog,
+        "ccou",
+        reg_type="lc",
+        bw=[1e6, 1e6, 1.0, 1.0],
+        okertype="wangryzin_reg",
+        ukertype="aitchison_aitken_reg",
+        rng=0,
+    )
+    npt.assert_allclose(model.fit(data_predict)[0], y.mean(), rtol=1e-10)
+
+
+def test_kernelreg_ll_tricube():
+    # local linear estimator with the tricube kernel, a weighted least squares
+    # fit with the product tricube weights, which are 0 outside the bandwidth
+    y, exog = _np_reference_data()
+    exog = exog[:, :2]
+    bw = np.array([1.5, 1.2])
+    model = KernelReg(y, exog, "cc", reg_type="ll", bw=bw, ckertype="tricube", rng=0)
+    data_predict = exog[:6].copy()
+    data_predict[:, 0] += 0.1
+    mean, mfx = model.fit(data_predict)
+    for i, point in enumerate(data_predict):
+        weights = _product_weights(exog, point, "cc", bw, ckertype="tricube")
+        assert 0 < (weights == 0).sum() < 25
+        expected_mean, expected_mfx = _local_linear(y, exog, point, weights)
+        npt.assert_allclose(mean[i], expected_mean, rtol=1e-10)
+        npt.assert_allclose(mfx[i], expected_mfx, rtol=1e-8)
 
 
 def _nadaraya_watson(endog, exog, var_type, bw, point, ckertype):
@@ -1119,6 +1583,133 @@ def test_kernelreg_lc_sig_test_statistic():
         for j in range(2)
     ]
     assert stat[0] > 10 * stat[1]
+
+
+def _significance(stat, dist):
+    # the significance levels of sig_test from the bootstrap distribution
+    sig = "Not Significant"
+    for prob, level in ((0.9, "*"), (0.95, "**"), (0.99, "***")):
+        if stat > _plotting_position_quantile(dist, prob):
+            sig = level
+    return sig
+
+
+def test_kernelreg_sig_test_mixed_variables_raises():
+    rng = np.random.default_rng(20261217)
+    exog = np.column_stack([rng.standard_normal(30), rng.integers(0, 3, 30)])
+    model = KernelReg(exog.sum(1), exog, "co", bw=[0.5, 0.3], rng=0)
+    with pytest.raises(ValueError, match="Discrete variable in hypothesis"):
+        model.sig_test([0, 1], nboot=2)
+
+
+def _mfx_stat(endog, exog, reg_type, bw, cols):
+    # sum over the tested variables of the mean squared marginal effect
+    model = KernelReg(endog, exog, "cc", reg_type=reg_type, bw=bw, rng=0)
+    return (model.fit()[1][:, cols] ** 2).mean(0).sum()
+
+
+@pytest.mark.parametrize("reg_type", ["lc", "ll"])
+def test_kernelreg_sig_test_continuous_bootstrap(reg_type):
+    # TestRegCoefC computes the bootstrap distribution of the statistic from
+    # the restricted mean, the fit with the tested variables at their means,
+    # plus residuals that are recentered and resampled with replacement
+    rng = np.random.default_rng(20261218)
+    nobs, nboot = 30, 6
+    exog = rng.standard_normal((nobs, 2))
+    endog = np.sin(exog[:, 0]) + 0.1 * exog[:, 1] + 0.3 * rng.standard_normal(nobs)
+    bw = [0.7, 0.8]
+    model = KernelReg(endog, exog, "cc", reg_type=reg_type, bw=bw, rng=0)
+    test = kernel_regression.TestRegCoefC(model, [1], nboot=nboot, rng=1234)
+    npt.assert_allclose(test.test_stat, _mfx_stat(endog, exog, reg_type, bw, [1]))
+
+    restricted = exog.copy()
+    restricted[:, 1] = exog[:, 1].mean()
+    mean = KernelReg(endog, restricted, "cc", reg_type=reg_type, bw=bw, rng=0).fit()[0]
+    resid = endog - mean
+    resid -= resid.mean()
+    generator = np.random.default_rng(1234)
+    dist = []
+    for _ in range(nboot):
+        index = generator.integers(0, nobs, size=(nobs, 1))[:, 0]
+        dist.append(_mfx_stat(mean + resid[index], exog, reg_type, bw, [1]))
+    npt.assert_allclose(test.t_dist, dist, rtol=1e-10)
+    assert test.sig == _significance(test.test_stat, dist)
+
+
+def test_kernelreg_sig_test_pivot():
+    # The pivotal statistic divides the statistic by its standard deviation
+    # over nested_res resamples of the observations with replacement, which
+    # are the first draws of the generator.  sig_test uses the rng of the model.
+    rng = np.random.default_rng(20261219)
+    nobs, nres = 25, 5
+    exog = rng.standard_normal((nobs, 2))
+    endog = np.sin(exog[:, 0]) + 0.3 * rng.standard_normal(nobs)
+    bw = [0.7, 0.8]
+    model = KernelReg(endog, exog, "cc", reg_type="lc", bw=bw, rng=4321)
+    test = kernel_regression.TestRegCoefC(
+        model, [0, 1], nboot=3, nested_res=nres, pivot=True, rng=4321
+    )
+    generator = np.random.default_rng(4321)
+    nested = []
+    for _ in range(nres):
+        index = generator.integers(0, nobs, size=(nobs, 1))[:, 0]
+        nested.append(_mfx_stat(endog[index], exog[index], "lc", bw, [0, 1]))
+    stat = _mfx_stat(endog, exog, "lc", bw, [0, 1])
+    npt.assert_allclose(test.test_stat, stat / np.std(nested), rtol=1e-10)
+    assert test.t_dist.shape == (3,)
+    assert test.sig == _significance(test.test_stat, test.t_dist)
+    sig = model.sig_test([0, 1], nboot=3, nested_res=nres, pivot=True)
+    assert sig == test.sig
+
+
+def _level_stat(endog, exog, bw, col, levels):
+    # mean over the observations of the sum over the levels of the squared
+    # differences between the fits at the level and at the first level
+    model = KernelReg(endog, exog, "cu", reg_type="lc", bw=bw, rng=0)
+    fits = []
+    for level in levels:
+        data_predict = exog.copy()
+        data_predict[:, col] = level
+        fits.append(model.fit(data_predict)[0])
+    return sum((fit - fits[0]) ** 2 for fit in fits[1:]).mean()
+
+
+@pytest.mark.parametrize("effect", [0.0, 1.0])
+def test_kernelreg_sig_test_discrete_bootstrap(effect):
+    # TestRegCoefD compares the fits at the levels of the tested variable with
+    # the fit at its first level.  The bootstrap samples are the mean over the
+    # levels plus the recentered residuals times a two-point wild bootstrap
+    # weight, (1 - sqrt(5)) / 2 with probability (1 + sqrt(5)) / (2 sqrt(5))
+    # and (1 + sqrt(5)) / 2 otherwise.
+    rng = np.random.default_rng(20261220)
+    nobs, nboot = 40, 9
+    exog = np.column_stack([rng.standard_normal(nobs), rng.integers(0, 3, nobs)])
+    endog = np.sin(exog[:, 0]) + effect * (exog[:, 1] == 1)
+    endog += 0.3 * rng.standard_normal(nobs)
+    bw = [0.6, 0.3]
+    levels = [0.0, 1.0, 2.0]
+    model = KernelReg(endog, exog, "cu", reg_type="lc", bw=bw, rng=0)
+    test = kernel_regression.TestRegCoefD(model, [1], nboot=nboot, rng=5678)
+    expected = _level_stat(endog, exog, bw, 1, levels)
+    npt.assert_allclose(test.test_stat, expected, rtol=1e-10)
+
+    mean = 0
+    for level in levels:
+        data_predict = exog.copy()
+        data_predict[:, 1] = level
+        mean += model.fit(data_predict)[0] / len(levels)
+    resid = endog - mean
+    resid -= resid.mean()
+    generator = np.random.default_rng(5678)
+    sqrt5 = np.sqrt(5)
+    dist = []
+    for _ in range(nboot):
+        low = generator.uniform(0, 1, size=(nobs, 1))[:, 0] < (1 + sqrt5) / (2 * sqrt5)
+        mult = np.where(low, (1 - sqrt5) / 2, (1 + sqrt5) / 2)
+        dist.append(_level_stat(mean + mult * resid, exog, bw, 1, levels))
+    expected_sig = _significance(test.test_stat, dist)
+    assert test.sig == expected_sig
+    assert (expected_sig == "Not Significant") == (effect == 0)
 
 
 def test_kernelreg_lc_mfx_other_kernel():
