@@ -206,11 +206,6 @@ def rvs_kernel(sample, size, bw=1, k_func=None, return_extras=False, rng=None):
         return krvs
 
 
-def _kernel_rvs_beta(x, bw, rng=None):
-    # Beta kernel for density, pdf, estimation
-    return stats.beta.rvs(x / bw + 1, (1 - x) / bw + 1, size=x.shape, random_state=rng)
-
-
 def _kernel_rvs_beta1(x, bw, rng=None):
     # Beta kernel for density, pdf, estimation
     # Kiriliouk, Segers, Tsukuhara 2020 arxiv, using bandwith 1/nobs sample
