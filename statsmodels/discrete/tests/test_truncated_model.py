@@ -608,6 +608,101 @@ class TestHurdleNegbinSimulated(CheckHurdlePredict):
         )
 
 
+@pytest.mark.parametrize(
+    "dist, zerodist, extra",
+    [
+        ("poisson", "poisson", ([], [])),
+        ("negbin", "poisson", ([], ["alpha"])),
+        ("poisson", "negbin", (["alpha"], [])),
+    ],
+)
+@pytest.mark.parametrize("fit_method", ["fit", "fit_regularized"])
+def test_hurdle_exog_names_dataframe(dist, zerodist, extra, fit_method):
+    # The parameters are named by the columns of a pandas exog, with the
+    # prefix zm_ for the zero model. For an ndarray they are const, x1, x2.
+    # The numbers do not depend on the names.
+    endog = DATA["docvis"]
+    exog = DATA[["const", "aget", "totchr"]]
+    names = ["zm_const", "zm_aget", "zm_totchr"]
+    names += ["zm_" + name for name in extra[0]]
+    names += ["const", "aget", "totchr"] + extra[1]
+    names_arr = ["zm_const", "zm_x1", "zm_x2"]
+    names_arr += ["zm_" + name for name in extra[0]]
+    names_arr += ["const", "x1", "x2"] + extra[1]
+
+    # alpha of the zero model is barely identified, fewer iterations
+    maxiter = 10 if zerodist == "negbin" else 300
+    if fit_method == "fit":
+        kwds = {"method": "newton", "maxiter": maxiter, "disp": 0}
+    else:
+        kwds = {"alpha": 0.5, "disp": 0}
+    if zerodist == "negbin":
+        ctx = warns_or_none(
+            ConvergenceWarning,
+            match="Maximum Likelihood optim|" + QC_MATCH,
+        )
+    elif fit_method == "fit_regularized":
+        ctx = warns_or_none(ConvergenceWarning, match=QC_MATCH)
+    else:
+        ctx = contextlib.nullcontext()
+
+    mod = HurdleCountModel(endog, exog, dist=dist, zerodist=zerodist)
+    mod_arr = HurdleCountModel(
+        endog.to_numpy(), exog.to_numpy(), dist=dist, zerodist=zerodist
+    )
+    with ctx:
+        res = getattr(mod, fit_method)(**kwds)
+        res_arr = getattr(mod_arr, fit_method)(**kwds)
+
+    assert res.model.exog_names == names
+    assert res.params.index.tolist() == names
+    assert res.bse.index.tolist() == names
+    assert res.tvalues.index.tolist() == names
+    assert res.cov_params().index.tolist() == names
+    assert res_arr.model.exog_names == names_arr
+    # the labels of the summary are the names
+    labels = [row[0].strip() for row in res.summary().tables[1].data[1:]]
+    assert labels == names
+
+    assert_allclose(res.params.to_numpy(), res_arr.params, rtol=1e-10)
+    assert_allclose(res.bse.to_numpy(), res_arr.bse, rtol=1e-10)
+    assert_allclose(res.llf, res_arr.llf, rtol=1e-12)
+
+
+def test_hurdle_exog_names_predict_refit():
+    # predict with a DataFrame exog, the same model fit twice and the
+    # model from a formula, which has the names of its design matrix
+    endog = DATA["docvis"]
+    exog = DATA[["const", "aget", "totchr"]]
+    names = ["zm_const", "zm_aget", "zm_totchr", "const", "aget", "totchr"]
+    mod = HurdleCountModel(endog, exog)
+    res = mod.fit(method="newton", maxiter=300, disp=0)
+    res2 = mod.fit(method="newton", maxiter=300, disp=0)
+    assert res2.params.index.tolist() == names
+    assert_allclose(res2.params, res.params, rtol=1e-12)
+
+    res_arr = HurdleCountModel(endog.to_numpy(), exog.to_numpy()).fit(
+        method="newton", maxiter=300, disp=0
+    )
+    exog_new = exog.iloc[:5]
+    for which in ["mean", "mean-main", "prob-zero", "linear"]:
+        pred = res.predict(exog_new, which=which)
+        pred_arr = res_arr.predict(exog_new.to_numpy(), which=which)
+        assert_allclose(pred, pred_arr, rtol=1e-10)
+        assert pred.index.equals(exog_new.index)
+
+    mod_f = HurdleCountModel.from_formula("docvis ~ aget + totchr", DATA)
+    res_f = mod_f.fit(method="newton", maxiter=300, disp=0)
+    names_f = ["zm_Intercept", "zm_aget", "zm_totchr"]
+    names_f += ["Intercept", "aget", "totchr"]
+    assert res_f.params.index.tolist() == names_f
+    assert_allclose(res_f.params.to_numpy(), res.params.to_numpy(), rtol=1e-8)
+    # the design matrix of the formula can differ from exog by rounding,
+    # which the numerical hessian (approx_hess) of both parts amplifies to
+    # about 3e-7 in bse with some numpy versions
+    assert_allclose(res_f.bse.to_numpy(), res.bse.to_numpy(), rtol=1e-5)
+
+
 def _fit_truncated_lf_poisson_for_summary():
     data = datasets.randhie.load()
     exog = add_constant(np.asarray(data.exog)[:, :4], prepend=False)
