@@ -1218,6 +1218,35 @@ def test_kernelreg_vectorized_lc_cv_loo(var_type, kernels):
     npt.assert_allclose(model._cv_loo_lc(bw), expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "var_type, kernels",
+    [
+        ("cc", {}),
+        ("cc", {"ckertype": "tricube"}),
+        ("cou", {}),
+        (
+            "cou",
+            {
+                "ckertype": "tricube",
+                "okertype": "wangryzin_reg",
+                "ukertype": "aitchison_aitken_reg",
+            },
+        ),
+        ("ou", {}),
+    ],
+)
+def test_pairwise_product_kernel(var_type, kernels):
+    # column i of the pairwise kernel is the product kernel at observation i
+    from statsmodels.nonparametric._kernel_base import gpke, pairwise_product_kernel
+
+    _, exog = _loo_data(var_type, nobs=20)
+    bw = [{"c": 0.9, "o": 0.4, "u": 0.3}[vtype] for vtype in var_type]
+    pairwise = pairwise_product_kernel(bw, exog, var_type, **kernels)
+    for i in range(exog.shape[0]):
+        expected = gpke(np.array(bw), exog, exog[i], var_type, tosum=False, **kernels)
+        npt.assert_allclose(pairwise[:, i], expected, rtol=1e-13)
+
+
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 @pytest.mark.parametrize(
     "var_type, kernels",

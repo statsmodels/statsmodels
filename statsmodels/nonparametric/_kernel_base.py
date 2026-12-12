@@ -936,6 +936,7 @@ def pairwise_product_kernel(
         The array whose (i, j) element is K(x_i, x_j), where K is the
         product kernel of `gpke`.
     """
+    bw = np.asarray(bw, dtype=float)
     nobs, k_vars = np.shape(data)
     # full vectorization only for continuous gaussian kernel
     if (ckertype == "gaussian") and (set(var_type) == set("c")):
@@ -949,20 +950,17 @@ def pairwise_product_kernel(
         K = np.exp(-0.5 * D) * (1.0 / np.sqrt(2 * np.pi)) ** k_vars
         K = K / np.prod(bw)
     else:
-        K = np.empty((nobs, nobs))
-        for ii in range(nobs):
-            ker_ii = gpke(
-                bw,
-                data=data,
-                data_predict=data[ii, :],
-                var_type=var_type,
-                ckertype=ckertype,
-                ukertype=ukertype,
-                okertype=okertype,
-                tosum=False,
-            )
-
-            K[:, ii] = ker_ii
+        # the kernels are evaluated elementwise at all pairs, observation j
+        # of Xi and observation i of x at position j * nobs + i, so that
+        # column i is the gpke at data[i]
+        kertypes = dict(c=ckertype, o=okertype, u=ukertype)
+        K = np.ones(nobs * nobs)
+        for ii, vtype in enumerate(var_type):
+            func = kernel_func[kertypes[vtype]]
+            column = data[:, ii]
+            K *= func(bw[ii], np.repeat(column, nobs), np.tile(column, nobs))
+        iscontinuous = np.array([c == "c" for c in var_type])
+        K = K.reshape(nobs, nobs) / np.prod(bw[iscontinuous])
 
     return K
 
