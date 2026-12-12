@@ -13,6 +13,30 @@ import numpy as np
 from statsmodels.tools.validation import array_like
 
 
+def _as_float_array(x):
+    """
+    Convert an array to float64 when it is integer or boolean
+
+    The difference between two narrow integer arrays, or its square, overflows
+    in the integer dtype. Computing in floating point avoids the overflow. A
+    floating point input keeps its dtype.
+
+    Parameters
+    ----------
+    x : array_like
+        The array to convert.
+
+    Returns
+    -------
+    ndarray
+        `x` as an array, with integer and boolean input converted to float64.
+    """
+    x = np.asanyarray(x)
+    if x.dtype.kind in "biu":
+        x = x.astype(np.float64)
+    return x
+
+
 def _nan_reduction_result(arr, axis):
     """
     Explicit nan with the shape a reduction of `arr` over `axis` would give
@@ -64,9 +88,14 @@ def mse(x1, x2, axis=0):
     desired result or not depends on the array subclass, for example
     numpy matrices will silently produce an incorrect result.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = _as_float_array(x1)
+    x2 = _as_float_array(x2)
     return np.mean((x1 - x2) ** 2, axis=axis)
 
 
@@ -94,9 +123,14 @@ def rmse(x1, x2, axis=0):
     desired result or not depends on the array subclass, for example
     numpy matrices will silently produce an incorrect result.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = _as_float_array(x1)
+    x2 = _as_float_array(x2)
     return np.sqrt(mse(x1, x2, axis=axis))
 
 
@@ -120,9 +154,14 @@ def rmspe(y, y_hat, axis=0, zeros=np.nan):
     rmspe : ndarray or float
        Root Mean Squared Percentage Error along given axis.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    y_hat = np.asarray(y_hat)
-    y = np.asarray(y)
+    y_hat = _as_float_array(y_hat)
+    y = _as_float_array(y)
     error = y - y_hat
     loc = y != 0
     loc = loc.ravel()
@@ -156,9 +195,14 @@ def maxabs(x1, x2, axis=0):
     This uses ``numpy.asanyarray`` to convert the input. Whether this is the
     desired result or not depends on the array subclass.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = _as_float_array(x1)
+    x2 = _as_float_array(x2)
     absdiff = np.abs(x1 - x2)
     if absdiff.size == 0:
         # np.max has no identity element for an empty input
@@ -189,9 +233,14 @@ def meanabs(x1, x2, axis=0):
     This uses ``numpy.asanyarray`` to convert the input. Whether this is the
     desired result or not depends on the array subclass.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = _as_float_array(x1)
+    x2 = _as_float_array(x2)
     return np.mean(np.abs(x1 - x2), axis=axis)
 
 
@@ -218,9 +267,14 @@ def medianabs(x1, x2, axis=0):
     This uses ``numpy.asanyarray`` to convert the input. Whether this is the
     desired result or not depends on the array subclass.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = _as_float_array(x1)
+    x2 = _as_float_array(x2)
     return np.median(np.abs(x1 - x2), axis=axis)
 
 
@@ -247,9 +301,14 @@ def bias(x1, x2, axis=0):
     This uses ``numpy.asanyarray`` to convert the input. Whether this is the
     desired result or not depends on the array subclass.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = _as_float_array(x1)
+    x2 = _as_float_array(x2)
     return np.mean(x1 - x2, axis=axis)
 
 
@@ -276,9 +335,14 @@ def medianbias(x1, x2, axis=0):
     This uses ``numpy.asanyarray`` to convert the input. Whether this is the
     desired result or not depends on the array subclass.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = _as_float_array(x1)
+    x2 = _as_float_array(x2)
     return np.median(x1 - x2, axis=axis)
 
 
@@ -307,9 +371,14 @@ def vare(x1, x2, ddof=0, axis=0):
     This uses ``numpy.asanyarray`` to convert the input. Whether this is the
     desired result or not depends on the array subclass.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = _as_float_array(x1)
+    x2 = _as_float_array(x2)
     return np.var(x1 - x2, ddof=ddof, axis=axis)
 
 
@@ -338,9 +407,14 @@ def stde(x1, x2, ddof=0, axis=0):
     This uses ``numpy.asanyarray`` to convert the input. Whether this is the
     desired result or not depends on the array subclass.
 
+    .. versionchanged:: 0.16.0
+
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
-    x1 = np.asanyarray(x1)
-    x2 = np.asanyarray(x2)
+    x1 = _as_float_array(x1)
+    x2 = _as_float_array(x2)
     return np.std(x1 - x2, ddof=ddof, axis=axis)
 
 
@@ -386,9 +460,14 @@ def iqr(x1, x2, axis=0):
        an error (scalar, and different shapes with ``axis=None``).
        Singleton dimensions that are not reduced are preserved.
 
+       Integer and boolean inputs are now converted to float64, so results for
+       narrow integer types such as int16 and uint8 are no longer wrong.
+
     """
     x1 = array_like(x1, "x1", dtype=None, mindim=None)
     x2 = array_like(x2, "x2", dtype=None, mindim=None)
+    x1 = _as_float_array(x1)
+    x2 = _as_float_array(x2)
     xdiff = x1 - x2
     if axis is None:
         xdiff = xdiff.ravel()
