@@ -6,6 +6,8 @@ from scipy import special
 from scipy.special import factorial
 from scipy.stats import rv_continuous
 
+from statsmodels.tools.validation import array_like
+
 # TODO:
 # * actually solve (31) of Blinnikov & Moessner
 # * numerical stability: multiply factorials in logspace?
@@ -158,7 +160,8 @@ class ExpandedNormal(rv_continuous):
     """
 
     def __init__(self, cum, name="Edgeworth expanded normal", **kwds):
-        if len(cum) < 2:
+        cum = array_like(cum, "cum", ndim=1)
+        if cum.shape[0] < 2:
             raise ValueError("At least two cumulants are needed.")
         self._coef, self._mu, self._sigma = self._compute_coefs_pdf(cum)
         self._herm_pdf = HermiteE(self._coef)
