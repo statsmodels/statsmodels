@@ -1019,6 +1019,18 @@ def test_confint_poisson_2indep_score_log_small_counts(
     assert upp99 >= upp
 
 
+def test_confint_poisson_2indep_score_log_length1():
+    # a length-1 array or Series is valid input; the scalar conversion in
+    # the score-log branch used to raise a TypeError on it
+    ci_scalar = confint_poisson_2indep(3, 1.0, 4, 1.0, method="score-log")
+    assert 0 <= ci_scalar[0] < 0.75 < ci_scalar[1]
+    for count1, count2 in [
+        (np.array([3.0]), np.array([4.0])),
+        (pd.Series([3.0]), pd.Series([4.0])),
+    ]:
+        ci = confint_poisson_2indep(count1, 1.0, count2, 1.0, method="score-log")
+        assert_allclose(ci, ci_scalar, rtol=1e-12)
+
 def test_confint_poisson_2indep_score_log_values():
     # counts 3 and 4 with equal exposure: the score-log test does not reject
     # any ratio below the estimate at alpha = 0.05, pvalue >= 0.1207

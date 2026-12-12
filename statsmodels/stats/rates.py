@@ -1924,8 +1924,13 @@ def confint_poisson_2indep(
             ci = (center * np.exp(-crit * std), center * np.exp(crit * std))
 
         elif method == "score-log":
-            if y1 > 0 and y2 > 0:
-                ci = _confint_score_log_ratio(y1, n1, y2, n2, alpha)
+            # squeeze and convert here so that a length-1 array or Series,
+            # which is valid input, does not hit the scalar conversion
+            # inside _confint_score_log_ratio
+            y1s, n1s = float(np.squeeze(y1)), float(np.squeeze(n1))
+            y2s, n2s = float(np.squeeze(y2)), float(np.squeeze(n2))
+            if y1s > 0 and y2s > 0:
+                ci = _confint_score_log_ratio(y1s, n1s, y2s, n2s, alpha)
             else:
                 # log(y1 / y2) is not finite, the score-log test rejects
                 # every ratio and there is no interval to invert.
