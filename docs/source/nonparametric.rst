@@ -139,8 +139,8 @@ valued random variables avoid problems at the boundary of the support of the
 distribution.
 
 Statsmodels has preliminary support for estimating density and cumulative
-distribution function using kernels for the unit interval, ``beta`` or the
-positive real line, all other kernels.
+distribution function using kernels for the unit interval, ``beta`` and
+``beta2``, or the positive real line, all other kernels.
 
 Several of the kernels for the positive real line assume that the density at
 the zero boundary is zero. The gamma kernel also allows the case of positive
