@@ -194,6 +194,123 @@ def test_weighted_probabilities_reach_one():
     np.testing.assert_equal([model.cdf[0], model.sf[-1]], [0.0, 0.0])
 
 
+@pytest.mark.parametrize("kernel", KERNELS)
+@pytest.mark.parametrize("weighted", [False, True])
+def test_ppf_inverts_cdf(kernel, weighted):
+    rng = np.random.default_rng(11867)
+    x = np.r_[rng.standard_normal(150), 6.0 + rng.standard_normal(50)]
+    weights = rng.uniform(0.5, 2.0, x.size) if weighted else None
+    model = KDEUnivariate(x).fit(
+        kernel=kernel, bw=0.4, weights=weights, fft=False, gridsize=64
+    )
+    prob = np.r_[1e-12, 1e-6, np.sort(rng.uniform(size=40)), 1 - 1e-6, 1 - 1e-12]
+    quantiles = model.ppf(prob)
+    assert np.all(np.diff(quantiles) > 0)
+    mass = np.full(x.size, 1 / x.size) if weights is None else weights / weights.sum()
+    # _kernel_cdf is checked against the integrals of the kernels above
+    z = (quantiles[:, None] - x) / model.bw
+    cdf = _kernel_cdf(kernel_switch[kernel](), z) @ mass
+    # atol: brentq stops within 1e-12 bandwidths of the root, where the
+    # density is at most of the order of 1 / bw
+    assert_allclose(cdf, prob, rtol=0, atol=1e-10)
+
+
+@pytest.mark.parametrize("kernel", ["gau", "uni", "tri"])
+def test_ppf_one_observation(kernel):
+    # The estimate from one observation is the kernel, with closed-form
+    # quantiles
+    model = KDEUnivariate([2.0]).fit(kernel=kernel, bw=0.5, fft=False, gridsize=9)
+    prob = np.array([1e-10, 0.01, 0.3, 0.5, 0.8, 0.9999])
+    if kernel == "gau":
+        z = stats.norm.ppf(prob)
+    elif kernel == "uni":
+        z = 2 * prob - 1
+    else:
+        z = np.where(prob <= 0.5, np.sqrt(2 * prob) - 1, 1 - np.sqrt(2 * (1 - prob)))
+    # atol: brentq stops within 1e-12 bandwidths of the root
+    assert_allclose(model.ppf(prob), 2.0 + 0.5 * z, rtol=0, atol=2e-12)
+
+
+@pytest.mark.parametrize("kernel", KERNELS)
+@pytest.mark.parametrize("weighted", [False, True])
+def test_ppf_ends_of_the_support(kernel, weighted):
+    x = np.array([-3.0, -1.0, 0.0, 0.5, 2.0, 4.0])
+    # zero weights on the extreme observations, which then do not bound the
+    # support
+    weights = np.array([0.0, 1.0, 2.0, 1.0, 1.0, 0.0]) if weighted else None
+    model = KDEUnivariate(x).fit(
+        kernel=kernel, bw=0.5, weights=weights, fft=False, gridsize=33
+    )
+    ends = model.ppf([0.0, 1.0])
+    kern = kernel_switch[kernel]()
+    if kern.domain is None:
+        np.testing.assert_equal(ends, [-np.inf, np.inf])
+    else:
+        low, high = (-1.0, 2.0) if weighted else (-3.0, 4.0)
+        expected = [low + 0.5 * kern.domain[0], high + 0.5 * kern.domain[1]]
+        assert_allclose(ends, expected, rtol=1e-15)
+        mass = np.full(6, 1 / 6) if weights is None else weights / weights.sum()
+        cdf = _kernel_cdf(kern, (ends[:, None] - x) / 0.5) @ mass
+        # atol for the rounding error of the sum of the masses
+        assert_allclose(cdf, [0.0, 1.0], rtol=0, atol=1e-15)
+    # the quantiles are in the support, also within the tolerance of brentq
+    # of the ends
+    near = model.ppf([1e-14, 1 - 1e-14])
+    assert ends[0] <= near[0] < near[1] <= ends[1]
+    inside = model.ppf([1e-6, 1 - 1e-6])
+    assert ends[0] < inside[0] < inside[1] < ends[1]
+    # the shape of q
+    assert np.ndim(model.ppf(0.5)) == 0
+    assert model.ppf(np.full((2, 3), 0.5)).shape == (2, 3)
+
+
+def test_ppf_constant_cdf_between_groups():
+    # The cdf is 1/2 between the supports of the kernels of the two groups
+    x = np.array([0.0, 0.0, 0.0, 10.0, 10.0, 10.0])
+    model = KDEUnivariate(x).fit(kernel="epa", bw=1.0, fft=False, gridsize=11)
+    median = model.ppf(0.5)
+    # Within 1e-8 of the interval, the cdf differs from 1/2 by less than
+    # 3 / 8 * 1e-16, the integral of the kernel beyond 1 - 1e-8, so that
+    # it is 1/2 in double precision
+    assert 1.0 - 1e-7 <= median <= 9.0 + 1e-7
+    z = (median - x) / model.bw
+    assert_allclose(_kernel_cdf(kernel_switch["epa"](), z).mean(), 0.5, rtol=1e-15)
+    # atol: brentq stops within 1e-12 bandwidths of the root
+    assert_allclose(model.ppf([0.25, 0.75]), [0.0, 10.0], rtol=0, atol=1e-12)
+
+
+def test_ppf_grid_cdf_selects_bracket():
+    # The cdf on the grid only selects a bracket. A grid cdf that differs
+    # from the closed form, here at every point, widens the bracket.
+    x = np.array([-1.0, 0.0, 0.3, 2.0])
+    prob = np.array([1e-9, 0.2, 0.5, 0.9, 1 - 1e-9])
+    expected = KDEUnivariate(x).fit(kernel="epa", bw=0.5, fft=False).ppf(prob)
+    for grid_cdf in [np.zeros(128), np.ones(128)]:
+        model = KDEUnivariate(x).fit(kernel="epa", bw=0.5, fft=False, gridsize=128)
+        model._cache["cdf"] = grid_cdf
+        # atol: brentq stops within 1e-12 bandwidths of the root, which
+        # depends on the bracket
+        assert_allclose(model.ppf(prob), expected, rtol=0, atol=1e-12)
+
+
+def test_ppf_invalid():
+    from statsmodels.sandbox.nonparametric.kernels import Epanechnikov
+
+    class EpanechnikovSubclass(Epanechnikov):
+        pass
+
+    model = KDEUnivariate(np.array([-1.0, 0.0, 2.0]))
+    with pytest.raises(ValueError, match="Call fit"):
+        model.ppf(0.5)
+    model.fit(kernel="epa", bw=0.5, fft=False, gridsize=8)
+    for q in [-0.1, 1.1, np.nan]:
+        with pytest.raises(ValueError, match="q must be between 0 and 1"):
+            model.ppf([0.5, q])
+    model.kernel = EpanechnikovSubclass(h=model.bw)
+    with pytest.raises(NotImplementedError, match="built-in kernels"):
+        model.ppf(0.5)
+
+
 def test_gaussian_upper_tail_and_shifted_grid():
     # Closed-form single-component normal probabilities at >8 sigma.
     for location in [0.0, 1e6]:

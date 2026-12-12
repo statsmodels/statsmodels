@@ -20,7 +20,7 @@ from typing import NamedTuple
 import warnings
 
 import numpy as np
-from scipy import integrate, special
+from scipy import integrate, optimize, special
 
 from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.tools._decorators import cache_readonly
@@ -602,13 +602,112 @@ class KDEUnivariate:
         quantiles of `endog` at the probabilities
         ``np.linspace(0, 1, len(density))``, with the same plotting positions
         as `scipy.stats.mstats.mquantiles` (alphap=0.4, betap=0.4). These are
-        not the quantiles of the estimated density.
+        not the quantiles of the estimated density, which `ppf` returns.
         """
         _checkisfit(self)
         gridsize = len(self.density)
 
         endog = self.endog[self._in_clip]
         return _mquantiles(endog, np.linspace(0, 1, gridsize))
+
+    def ppf(self, q):
+        """
+        The quantile function, the inverse of the cdf of the estimate
+
+        Parameters
+        ----------
+        q : array_like
+            The probabilities, between 0 and 1.
+
+        Returns
+        -------
+        {float, ndarray}
+            The quantiles, with the shape of `q`.
+
+        Notes
+        -----
+        Will not work if fit has not been called. Requires one of the
+        built-in kernels.
+
+        The quantile of a probability q strictly between 0 and 1 is a root of
+        cdf(x) = q, where the cdf is the weighted sum of the integrated
+        kernels, as in `cdf`. Brent's method finds it between the two points
+        of `support` whose cdf values enclose q, or between a point of
+        `support` and a point beyond the support of the estimate. Where the
+        cdf is q on an interval, between groups of observations that are
+        further apart than the support of the kernel, the quantile is a
+        point of that interval. As for the continuous distributions in
+        `scipy.stats`, the quantiles of 0 and 1 are the ends of the support
+        of the estimate: the lowest and the highest observation with a
+        positive weight, minus and plus the bandwidth times the half width
+        of the kernel, or -inf and inf for the Gaussian kernel.
+
+        Unlike `icdf`, the quantiles depend on the kernel, the bandwidth
+        and the weights.
+
+        .. versionadded:: 0.16.0
+        """
+        _checkisfit(self)
+        q = array_like(q, "q", mindim=0)
+        if not np.all((q >= 0) & (q <= 1)):
+            raise ValueError("q must be between 0 and 1")
+        kern = self.kernel
+        if _kernel_cdf(kern, np.empty(0)) is None:
+            raise NotImplementedError("ppf requires one of the built-in kernels")
+        endog, mass = self._cdf_sample
+        if mass is None:
+            mass = np.full(len(endog), 1.0 / len(endog))
+        positive = endog[mass > 0]
+        if kern.domain is None:
+            lower, upper = -np.inf, np.inf
+            # the integrated Gaussian kernel is 0 and 1 in double precision
+            beyond = 40.0 * kern.h
+            below, above = positive.min() - beyond, positive.max() + beyond
+        else:
+            lower = positive.min() + kern.domain[0] * kern.h
+            upper = positive.max() + kern.domain[1] * kern.h
+            # a bandwidth further, so that rounding cannot put an observation
+            # within the support of the kernel
+            below, above = lower - kern.h, upper + kern.h
+
+        def cdf_at(x):
+            return _kernel_cdf(kern, (x - endog) / kern.h) @ mass
+
+        def excess(x, target):
+            return cdf_at(x) - target
+
+        # the cdf beyond the support, so that a q close to 1 has a root when
+        # the masses sum to slightly less than 1
+        total = cdf_at(above)
+        support = self.support
+        grid_cdf = self.cdf
+
+        quantiles = np.empty(q.shape)
+        flat = quantiles.reshape(-1)
+        for i, prob in enumerate(q.reshape(-1)):
+            if prob == 0:
+                flat[i] = lower
+                continue
+            if prob == 1:
+                flat[i] = upper
+                continue
+            target = prob * total
+            # the first point of support with a cdf of at least prob
+            j = np.searchsorted(grid_cdf, prob)
+            left = support[j - 1] if j > 0 else below
+            right = support[j] if j < len(support) else above
+            # the cdf on the grid is clipped and summed in blocks, so that it
+            # can differ from cdf_at by a rounding error
+            if cdf_at(left) >= target:
+                left = below
+            if cdf_at(right) < target:
+                right = above
+            flat[i] = optimize.brentq(
+                excess, left, right, args=(target,), xtol=1e-12 * kern.h
+            )
+        # brentq can stop within its tolerance outside the support
+        quantiles = np.clip(quantiles, lower, upper)
+        return quantiles if quantiles.ndim else quantiles[()]
 
     def evaluate(self, point):
         """
