@@ -1085,6 +1085,18 @@ def test_kernelreg_ll_discrete_variables_np(kernels, expected):
     )
     npt.assert_allclose(model_relabel.fit()[0], mean, rtol=1e-10)
 
+    # the same estimator in KernelCensoredReg without censoring
+    censored_kernels = {"okertype": "wangryzin", "ukertype": "aitchisonaitken"}
+    censored_kernels.update(kernels)
+    for data in (exog, exog_relabel):
+        censored = nparam.KernelCensoredReg(
+            y, data, "ccou", "ll", bw=bw, censor_val=None, rng=0, **censored_kernels
+        )
+        censored_mean, censored_mfx = censored.fit(data[:6])
+        npt.assert_allclose(censored_mean, expected["mean"], rtol=1e-8)
+        npt.assert_allclose(censored_mfx[:, 0], expected["grad1"], rtol=1e-8)
+        assert np.isnan(censored_mfx[:, 2:]).all()
+
 
 @pytest.mark.filterwarnings("ignore::FutureWarning")
 def test_kernelreg_aic_bw_of_unordered_variable_in_range():
