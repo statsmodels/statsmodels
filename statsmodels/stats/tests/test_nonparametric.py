@@ -20,11 +20,6 @@ import pandas as pd
 import pytest
 from scipy import stats
 
-from statsmodels.sandbox.stats.runs import (
-    Runs,
-    runstest_1samp,
-    runstest_2samp,
-)
 from statsmodels.stats.contingency_tables import (
     SquareTable,
     cochrans_q,
@@ -41,6 +36,7 @@ from statsmodels.stats.nonparametric import (
     rankdata_2samp,
     samplesize_rank_compare_onetail,
 )
+from statsmodels.stats.runs import Runs, runstest_1samp, runstest_2samp
 from statsmodels.tools.testing import Holder
 
 

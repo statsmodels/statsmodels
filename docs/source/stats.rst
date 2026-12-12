@@ -256,15 +256,14 @@ some tests for goodness of fit for univariate distributions
 Non-Parametric Tests
 --------------------
 
-.. module:: statsmodels.sandbox.stats.runs
-   :synopsis: Experimental statistical methods and tests to analyze runs
+.. module:: statsmodels.stats.runs
+   :synopsis: Runs tests for randomness and for two samples
 
-.. currentmodule:: statsmodels.sandbox.stats.runs
+.. currentmodule:: statsmodels.stats.runs
 
 .. autosummary::
    :toctree: generated/
 
-   median_test_ksample
    runstest_1samp
    runstest_2samp
    Runs

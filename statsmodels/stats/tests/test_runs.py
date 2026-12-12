@@ -1,5 +1,5 @@
 """
-Tests corresponding to sandbox.stats.runs
+Tests of statsmodels.stats.runs
 """
 
 import itertools
@@ -12,7 +12,7 @@ import pytest
 from scipy import stats
 
 from statsmodels.datasets import macrodata
-from statsmodels.sandbox.stats.runs import (
+from statsmodels.stats.runs import (
     Runs,
     RunsProb,
     TotalRunsProb,
