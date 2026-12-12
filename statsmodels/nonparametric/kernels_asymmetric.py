@@ -127,13 +127,15 @@ def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
     ``x`` in [0, 1]. The other kernels are for positive data and ``x >= 0``.
     At ``x = 0`` the kernels "bs", "invgamma", "invgauss", "lognorm" and
     "weibull" are degenerate, and their values are the limits as ``x``
-    decreases to 0. "recipinvgauss" requires ``x > bw``. At other points the
-    returned values are not estimates, most kernels return nan there.
+    decreases to 0. For ``x < bw`` the "recipinvgauss" kernel of Scaillet
+    (2004) has total mass less than one. At other points the returned values
+    are not estimates, most kernels return nan there.
 
     .. versionchanged:: 0.16.0
 
        The estimates at ``x = 0`` with the kernels "bs", "invgamma",
-       "invgauss", "lognorm" and "weibull" were nan.
+       "invgauss", "lognorm" and "weibull", and at ``0 <= x <= bw`` with
+       "recipinvgauss", were nan.
     """
 
     if callable(kernel_type):
@@ -234,13 +236,15 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
     ``x`` in [0, 1]. The other kernels are for positive data and ``x >= 0``.
     At ``x = 0`` the kernels "bs", "invgamma", "invgauss", "lognorm" and
     "weibull" are degenerate, and their values are the limits as ``x``
-    decreases to 0. "recipinvgauss" requires ``x > bw``. At other points the
-    returned values are not estimates, most kernels return nan there.
+    decreases to 0. For ``x < bw`` the "recipinvgauss" kernel of Scaillet
+    (2004) has total mass less than one. At other points the returned values
+    are not estimates, most kernels return nan there.
 
     .. versionchanged:: 0.16.0
 
        The estimates at ``x = 0`` with the kernels "bs", "invgamma",
-       "invgauss", "lognorm" and "weibull" were nan.
+       "invgauss", "lognorm" and "weibull", and at ``0 <= x <= bw`` with
+       "recipinvgauss", were nan.
 
     References
     ----------
@@ -775,6 +779,63 @@ _doc_cdf_at_zero = """\
        The kernel values at ``x = 0`` were nan."""
 
 
+def _recipinvgauss_kernel(x, sample, bw, method):
+    """Reciprocal inverse Gaussian kernel of Scaillet (2004).
+
+    Scaillet's kernel at the sample point ``u > 0`` is, with ``c = x - bw``,
+
+        (2 pi bw u)**(-1/2) * exp(-c / (2 bw) * (u / c - 2 + c / u))
+        = (2 pi bw u)**(-1/2) * exp(-(u - c)**2 / (2 bw u)).
+
+    For x > bw this is the density of the reciprocal inverse Gaussian
+    distribution with m = 1 / c and lambda = 1 / bw. For x < bw,
+    (u - c)**2 = (u - |c|)**2 + 4 u |c| shows that it is exp(-2 |c| / bw)
+    times that density with |c| in place of c, a kernel with total mass
+    less than one. For x = bw it is the density of bw times a chi-square
+    variable with one degree of freedom, the limit from both sides. Points
+    x < 0 are outside the support, the kernel values there are nan.
+
+    Parameters
+    ----------
+    x : float or ndarray
+        Evaluation points.
+    sample : array_like
+        Sample points.
+    bw : float
+        Bandwidth.
+    method : {"pdf", "sf"}
+        "pdf" for the kernel density, "sf" for its integral above the sample
+        points.
+
+    Returns
+    -------
+    ndarray
+        Kernel values, with the sample points along the last axis.
+    """
+    c = x - bw
+    below = np.asarray(c) < 0
+    at_bw = np.asarray(c) == 0
+    if np.any(below) or np.any(at_bw):
+        # |c|, with c = 0 replaced by 1 so that nothing is divided by 0
+        c = np.where(at_bw, 1.0, np.abs(c))
+    # need shape-scale parameterization for scipy
+    # references use m, lambda parameterization
+    m = 1 / c
+    lam = 1 / bw
+    values = getattr(stats.recipinvgauss, method)(sample, m / lam, scale=1 / lam)
+    if np.any(below):
+        # total mass of the kernel for x < bw
+        mass = np.exp(-2 * c / bw)
+        values = np.where(below, mass * values, values)
+    if np.any(at_bw):
+        chi2 = getattr(stats.chi2, method)(sample, 1, scale=bw)
+        values = np.where(at_bw, chi2, values)
+    outside = np.asarray(x) < 0
+    if np.any(outside):
+        values = np.where(outside, np.nan, values)
+    return values
+
+
 def kernel_pdf_invgamma(x, sample, bw):
     # Inverse gamma kernel for density, pdf, estimation
     at_zero, x = _split_at_zero(x)
@@ -913,21 +974,31 @@ kernel_cdf_invgauss.__doc__ = f"""\
 
 def kernel_pdf_recipinvgauss(x, sample, bw):
     # Reciprocal inverse gaussian kernel for density, pdf, estimation
-
-    # need shape-scale parameterization for scipy
-    # references use m, lambda parameterization
-    m = 1 / (x - bw)
-    lam = 1 / bw
-    return stats.recipinvgauss.pdf(sample, m / lam, scale=1 / lam)
+    return _recipinvgauss_kernel(x, sample, bw, "pdf")
 
 
 kernel_pdf_recipinvgauss.__doc__ = f"""\
     Reciprocal inverse gaussian kernel for density, pdf, estimation
 
-    The kernel of Scaillet (2004) is the density of the reciprocal inverse
-    Gaussian distribution, the distribution of ``1 / Y`` for ``Y`` inverse
-    Gaussian with mean ``1 / (x - bw)`` and shape ``1 / bw``. It is defined
-    for ``x > bw``, the kernel values are nan for ``x < bw``.
+    The kernel of Scaillet (2004) at a sample point ``u > 0`` is::
+
+        (2 * pi * bw * u)**(-1/2)
+        * exp(-(x - bw) / (2 * bw) * (u / (x - bw) - 2 + (x - bw) / u))
+
+    For ``x > bw`` it is the density of the reciprocal inverse Gaussian
+    distribution, the distribution of ``1 / Y`` for ``Y`` inverse Gaussian
+    with mean ``1 / (x - bw)`` and shape ``1 / bw``. For ``0 <= x < bw`` it
+    is ``exp(-2 * (bw - x) / bw)`` times that density with ``bw - x`` in
+    place of ``x - bw``, so its total mass is less than one. At ``x = bw``,
+    where the exponent is ``-u / (2 * bw)``, it is the density of ``bw``
+    times a chi-square variable with one degree of freedom. The kernel
+    values are nan for ``x < 0``.
+
+    .. versionchanged:: 0.16.0
+
+       The kernel values for ``0 <= x <= bw`` are those of Scaillet's
+       kernel. They were nan, and a float ``x`` equal to ``bw`` raised a
+       ZeroDivisionError.
 
     {doc_params}
 
@@ -971,20 +1042,23 @@ def kernel_pdf_recipinvgauss_(x, sample, bw):
 
 def kernel_cdf_recipinvgauss(x, sample, bw):
     # Reciprocal inverse gaussian kernel for cdf estimation
-
-    # need shape-scale parameterization for scipy
-    # references use m, lambda parameterization
-    m = 1 / (x - bw)
-    lam = 1 / bw
-    return stats.recipinvgauss.sf(sample, m / lam, scale=1 / lam)
+    return _recipinvgauss_kernel(x, sample, bw, "sf")
 
 
 kernel_cdf_recipinvgauss.__doc__ = f"""\
     Reciprocal inverse gaussian kernel for cdf estimation
 
-    The kernel is the survival function of the reciprocal inverse Gaussian
-    distribution of :func:`kernel_pdf_recipinvgauss`. It is defined for
-    ``x > bw``, the kernel values are nan for ``x < bw``.
+    The kernel is the integral of the kernel of
+    :func:`kernel_pdf_recipinvgauss` above the sample point, for ``x > bw``
+    the survival function of the reciprocal inverse Gaussian distribution.
+    For ``0 <= x < bw`` the kernel has total mass ``exp(-2 * (bw - x) / bw)``,
+    less than one. The kernel values are nan for ``x < 0``.
+
+    .. versionchanged:: 0.16.0
+
+       The kernel values for ``0 <= x <= bw`` are those of Scaillet's
+       kernel. They were nan, and a float ``x`` equal to ``bw`` raised a
+       ZeroDivisionError.
 
     {doc_params}
 

@@ -458,7 +458,7 @@ def test_kernel_density_mass(kernel, bw):
     #   Gamma(1 + b) * Gamma(1 - b) for S with shape 1 / b and scale 1
     # - reciprocal inverse Gaussian: as a function of x the kernel is the
     #   normal density with mean t + b and variance b t, so its mass on
-    #   x > b, where it is defined, is Phi(sqrt(t / b)).
+    #   x >= 0 is Phi((t + b) / sqrt(b t)).
     # The estimate with the inverse Gaussian kernel is not integrable: for
     # large x the kernel tends to a Levy density in t, which is positive.
     rng = np.random.default_rng(1212)
@@ -467,7 +467,7 @@ def test_kernel_density_mass(kernel, bw):
         lower, upper = 0, 1
     else:
         sample = rng.gamma(20.0, scale=0.2, size=50)
-        lower, upper = (bw if kernel == "recipinvgauss" else 0), np.inf
+        lower, upper = 0, np.inf
     mass = {
         "beta": 1 + bw,
         "beta2": 1 - bw,
@@ -476,7 +476,7 @@ def test_kernel_density_mass(kernel, bw):
         "gamma2": 1,
         "invgamma": 1 + bw,
         "lognorm": (1 + bw) ** 2,
-        "recipinvgauss": special.ndtr(np.sqrt(sample / bw)).mean(),
+        "recipinvgauss": special.ndtr((sample + bw) / np.sqrt(bw * sample)).mean(),
         "weibull": special.gamma(1 + bw) * special.gamma(1 - bw),
     }[kernel]
     result = integrate.quad(
@@ -523,6 +523,77 @@ def test_kernel_limit_at_zero(kind, kernel):
         assert_equal(scalar, 0.0)
         expected = [kernel_func(xi, sample, bw).mean() for xi in x[1:]]
         assert_allclose(result[1:], expected, rtol=1e-12)
+
+
+def _scaillet_rig(u, x, b):
+    # reciprocal inverse Gaussian kernel of Scaillet (2004) at the sample
+    # point u, as written there; for x = b the exponent is -u / (2 b)
+    c = x - b
+    if c == 0:
+        exponent = -u / (2 * b)
+    else:
+        exponent = -c / (2 * b) * (u / c - 2 + c / u)
+    return np.exp(exponent) / np.sqrt(2 * np.pi * b * u)
+
+
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_recipinvgauss_kernel_below_bw(kind):
+    # Scaillet's formula defines the kernel for 0 <= x <= b as well, where the
+    # values were nan, and a float x = b raised ZeroDivisionError. For x < b
+    # the kernel has total mass exp(-2 (b - x) / b) < 1. The kernel values
+    # are compared with a direct evaluation of the formula, the cdf kernel
+    # with its integral above the sample point.
+    bw = 0.1
+    sample = np.array([0.02, 0.1, 0.3, 1.1, 2.9])
+    x = np.array([0.0, 0.03, 0.07, 0.1, 0.2, 1.0])
+    if kind == "pdf":
+        expected = np.array([[_scaillet_rig(u, xi, bw) for u in sample] for xi in x])
+        # as a function of x the kernel is the normal density with mean u + b
+        # and variance b u
+        normal = stats.norm.pdf(x[:, None], sample + bw, np.sqrt(bw * sample))
+        assert_allclose(expected, normal, rtol=1e-12)
+        rtol = 1e-12
+    else:
+        expected = np.array(
+            [
+                [
+                    integrate.quad(
+                        _scaillet_rig, u, np.inf, args=(xi, bw), epsabs=0, epsrel=1e-11
+                    )[0]
+                    for u in sample
+                ]
+                for xi in x
+            ]
+        )
+        # quad with relative tolerance 1e-11
+        rtol = 1e-9
+    kernel_func = getattr(kern, f"kernel_{kind}_recipinvgauss")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = kernel_func(x[:, None], sample, bw)
+        scalar = [kernel_func(xi, sample, bw) for xi in x]
+    assert_allclose(result, expected, rtol=rtol)
+    assert_allclose(scalar, expected, rtol=rtol)
+
+    # total mass of the kernel, the cdf kernel at the sample point 0
+    mass = kern.kernel_cdf_recipinvgauss(x[:, None], np.array([0.0]), bw)[:, 0]
+    assert_allclose(mass, np.exp(-2 * np.maximum(bw - x, 0) / bw), rtol=1e-14)
+    # outside the support
+    assert np.isnan(kernel_func(-0.05, sample, bw)).all()
+    assert np.isnan(kernel_func(np.array([[-0.05], [0.5]]), sample, bw)[0]).all()
+
+    # estimates, with one call and in the batch loop
+    sample = _asym_data("recipinvgauss", 50)
+    if kind == "pdf":
+        normal = stats.norm.pdf(x[:, None], sample + bw, np.sqrt(bw * sample))
+        expected = normal.mean(1)
+    else:
+        expected = [kernel_func(xi, sample, bw).mean() for xi in x]
+    for batch_size in (10, 0.05):
+        result = _asym_estimate(
+            kind, x, sample, bw, "recipinvgauss", batch_size=batch_size
+        )
+        assert_allclose(result, expected, rtol=1e-12)
 
 
 @pytest.mark.parametrize("kind", ["pdf", "cdf"])
