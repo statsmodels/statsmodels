@@ -437,6 +437,27 @@ def test_frank_generator_theta(theta):
     assert_allclose(cop.pdf(u, args=(theta,)), pdf, rtol=1e-10)
 
 
+@pytest.mark.parametrize("theta", [-2.0, -0.5, 3.0])
+def test_frank_trivariate_pdf(theta):
+    # the pdf of the trivariate Frank copula uses the generic Archimedean
+    # formula with the generator and its inverse derivatives, it was nan for
+    # negative theta. Compare with the third mixed difference of the cdf,
+    # central differences with step h have an error of order h**2.
+    cop = FrankCopula(theta=theta, k_dim=3)
+    u = np.array([0.3, 0.6, 0.5])
+    h = 1e-3
+    mixed = 0.0
+    for s0 in (1, -1):
+        for s1 in (1, -1):
+            for s2 in (1, -1):
+                point = u + h * np.array([s0, s1, s2])
+                mixed += s0 * s1 * s2 * cop.cdf(point[None, :])[0]
+    mixed /= (2 * h) ** 3
+    pdf = cop.pdf(u[None, :])
+    assert_allclose(pdf, mixed, rtol=1e-5)
+    assert_allclose(cop.logpdf(u[None, :]), np.log(mixed), rtol=1e-4)
+
+
 @pytest.mark.parametrize("case", cop_list + copk_list)
 def test_copulas_distr(case):
     # check ev copulas, cdf and transform against R `copula` package
