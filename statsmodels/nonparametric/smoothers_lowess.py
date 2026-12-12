@@ -129,17 +129,19 @@ def lowess(
     iterations at the points of `exog`. Otherwise, the regression is run
     at points of `exog`. If none of the observations near a point has
     positive weight, the fit is nan at a point of `xvals` and the observed
-    `endog` at a point of `exog`. If those with positive weight all have
-    the same x value, for example if only one has, the slope of the local
-    linear regression is not defined and the fit is their weighted mean of
-    `endog`.
+    `endog` at a point of `exog`. If the weighted standard deviation of
+    their x values is at most 0.001 times the range of `exog`, for example
+    if only one has positive weight, the slope of the local linear
+    regression is not defined or not well determined, and the fit is the
+    weighted mean of their `endog`.
 
     .. versionchanged:: 0.16.0
 
        With a single observation of positive weight, the fit was nan at a
        point of `xvals` and the observed `endog` at a point of `exog`. With
        several at the same x value, the fit at a point of `xvals` could be
-       far from their `endog`.
+       far from their `endog`. With x values that are close but not the
+       same, the fit was the local linear regression.
 
     Some experimentation is likely required to find a good
     choice of `frac` and `it` for a particular dataset.

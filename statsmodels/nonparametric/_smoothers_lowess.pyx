@@ -14,7 +14,7 @@ Scatterplots". Journal of the American Statistical Association 74 (368): 829-836
 cimport cython
 import numpy as np
 cimport numpy as np
-from libc.math cimport NAN, fabs, fmax
+from libc.math cimport NAN, fabs, fmax, sqrt
 
 DTYPE = np.double
 ctypedef np.double_t DTYPE_t
@@ -145,7 +145,7 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
         np.ndarray[DTYPE_t, ndim = 1] x, y
         np.ndarray[DTYPE_t, ndim = 1] y_fit
         np.ndarray[DTYPE_t, ndim = 1] weights
-        DTYPE_t xval, radius
+        DTYPE_t xval, radius, x_range
 
     y = endog   # now just alias
     x = exog
@@ -156,6 +156,8 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
 
     n = np.PyArray_DIMS(x)[0]
     out_n = np.PyArray_DIMS(xvals)[0]
+    # x is sorted
+    x_range = x[n - 1] - x[0] if n > 0 else 0.0
 
     # The number of neighbors in each regression.
     # round up if close to integer
@@ -203,7 +205,7 @@ def lowess(np.ndarray[DTYPE_t, ndim = 1] endog,
 
             # If ok, run the regression
             calculate_y_fit(x, y, i, xval, y_fit, weights, left_end, right_end,
-                            reg_ok, fill_with_nans=given_xvals)
+                            reg_ok, x_range, fill_with_nans=given_xvals)
 
             # If we skipped some points (because of how delta was set), go back
             # and fit them by linear interpolation.
@@ -354,8 +356,8 @@ cdef bint calculate_weights(np.ndarray[DTYPE_t, ndim = 1] x,
 
     if num_nonzero_weights == 0:
         # No point has a positive weight (see 1960). One is enough (see
-        # 7337): if all points with positive weight have the same x-value,
-        # calculate_y_fit uses their weighted mean.
+        # 7337): if the x-values of the points with positive weight are
+        # (nearly) the same, calculate_y_fit uses their weighted mean.
         return 0  # False
     for j in range(left_end, right_end):
         weights[j] /= sum_weights
@@ -372,6 +374,7 @@ cdef void calculate_y_fit(np.ndarray[DTYPE_t, ndim = 1] x,
                           Py_ssize_t left_end,
                           Py_ssize_t right_end,
                           bint reg_ok,
+                          double x_range,
                           bint fill_with_nans = 0):
     """
     Calculate smoothed/fitted y-value by weighted regression.
@@ -401,6 +404,8 @@ cdef void calculate_y_fit(np.ndarray[DTYPE_t, ndim = 1] x,
         If True, at least some points have positive weight, and the
         regression will be run. If False, the regression is skipped
         and y_fit[i] is set to equal y[i].
+    x_range : float
+        The range of the input x-values, max(x) - min(x).
     fill_with_nans: bool
         If True, values with no valid regression will be filled with NaN
         Otherwise, we use the original value in `y` of that point.
@@ -417,14 +422,14 @@ cdef void calculate_y_fit(np.ndarray[DTYPE_t, ndim = 1] x,
     for j s.t. x[j] is in the neighborhood of xval. p_i_j is a function of
     the weights, xval, and its neighbors.
 
-    If all points with positive weight have the same x-value, for example
-    if only one point has a positive weight, the slope of the regression is
-    not defined and y_fit[i] is the weighted mean of their y-values.
+    If the weighted standard deviation of the x-values in the neighborhood
+    is at most 0.001 * x_range, for example if only one point has a positive
+    weight, the slope of the regression is not defined or not well
+    determined, and y_fit[i] is the weighted mean of the y-values.
     """
 
     cdef:
        double sum_weighted_x = 0, weighted_sqdev_x = 0, p_i_j
-       Py_ssize_t first, last
 
     if not reg_ok:
         if fill_with_nans:
@@ -435,26 +440,18 @@ cdef void calculate_y_fit(np.ndarray[DTYPE_t, ndim = 1] x,
             # only possible when not using xvals distinct from x
             y_fit[i] = y[i]
     else:
-        # The first and the last point with positive weight; reg_ok means
-        # there is one, and x is sorted
-        first = left_end
-        while weights[first] <= 0:
-            first += 1
-        last = right_end - 1
-        while weights[last] <= 0:
-            last -= 1
-        if x[first] == x[last]:
-            # The weighted mean, exactly: the formula below would divide
-            # rounding errors of sum_weighted_x by 1e-12
-            for j in range(first, last + 1):
-                y_fit[i] += weights[j] * y[j]
-            return
         for j in range(left_end, right_end):
             sum_weighted_x += weights[j] * x[j]
         for j in range(left_end, right_end):
             weighted_sqdev_x += weights[j] * (x[j] - sum_weighted_x) ** 2
-        # force this to always be a positive value
-        weighted_sqdev_x = fmax(weighted_sqdev_x, 1e-12)
+        if sqrt(weighted_sqdev_x) <= 0.001 * x_range:
+            # The x-values with positive weight are (nearly) the same, and
+            # the fit is their weighted mean. An absolute floor of
+            # weighted_sqdev_x took a slope from rounding errors or from a
+            # pair of nearly tied x-values.
+            for j in range(left_end, right_end):
+                y_fit[i] += weights[j] * y[j]
+            return
         for j in range(left_end, right_end):
             p_i_j = weights[j] * (1.0 + (xval - sum_weighted_x) *
                              (x[j] - sum_weighted_x) / weighted_sqdev_x)
