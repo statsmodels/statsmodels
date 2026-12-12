@@ -123,8 +123,15 @@ class Runs:
         correction : bool, optional
             If True (default) and the sequence has fewer than 50 elements,
             the continuity correction moves the difference between the
-            number of runs and its mean 0.5 towards zero. If False, no
-            correction is used.
+            number of runs and its mean 0.5 towards zero, or to zero if it
+            is at most 0.5 in absolute value. If False, no correction is
+            used.
+
+            .. versionchanged:: 0.16.0
+
+               A difference smaller than 0.5 in absolute value gives a test
+               statistic of 0 and a p-value of 1. 0.5 used to be added to
+               it, which gave a nonzero statistic and a p-value below 1.
 
         Returns
         -------
@@ -178,7 +185,7 @@ class Runs:
             z = rdemean
         elif rdemean > 0.5:
             z = rdemean - 0.5
-        elif rdemean < 0.5:
+        elif rdemean < -0.5:
             z = rdemean + 0.5
         else:
             z = 0.0
@@ -202,7 +209,14 @@ def runstest_1samp(x, cutoff="mean", correction=True):
     correction : bool, optional
         If True (default) and x has fewer than 50 elements, the continuity
         correction moves the difference between the number of runs and its
-        mean 0.5 towards zero. If False, no correction is used.
+        mean 0.5 towards zero, or to zero if it is at most 0.5 in absolute
+        value. If False, no correction is used.
+
+        .. versionchanged:: 0.16.0
+
+           A difference smaller than 0.5 in absolute value gives a test
+           statistic of 0 and a p-value of 1. 0.5 used to be added to it,
+           which gave a nonzero statistic and a p-value below 1.
 
     Returns
     -------
@@ -281,8 +295,15 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
     correction : bool, optional
         If True (default) and there are fewer than 50 observations in the two
         samples together, the continuity correction moves the difference
-        between the number of runs and its mean 0.5 towards zero. If False,
-        no correction is used.
+        between the number of runs and its mean 0.5 towards zero, or to zero
+        if it is at most 0.5 in absolute value. If False, no correction is
+        used.
+
+        .. versionchanged:: 0.16.0
+
+           A difference smaller than 0.5 in absolute value gives a test
+           statistic of 0 and a p-value of 1. 0.5 used to be added to it,
+           which gave a nonzero statistic and a p-value below 1.
 
     Returns
     -------
