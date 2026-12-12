@@ -206,31 +206,46 @@ def test_iv2sls_r():
     assert not hasattr(mod, "_results")
 
 
+def _simulated_iv(seed=0, nobs=500):
+    # well-scaled linear IV model: one endogenous regressor, two excluded
+    # instruments
+    rng = np.random.default_rng(seed)
+    z = rng.standard_normal((nobs, 3))
+    common = rng.standard_normal(nobs)
+    x1 = z[:, 0] + z[:, 1] + common + rng.standard_normal(nobs)
+    e = common + rng.standard_normal(nobs)
+    exog_sim = np.column_stack((np.ones(nobs), x1, z[:, 2]))
+    instrument_sim = np.column_stack((np.ones(nobs), z))
+    endog_sim = exog_sim @ np.array([1.0, 0.5, -0.5]) + e
+    return endog_sim, exog_sim, instrument_sim
+
+
+def _params_2sls(y, x, z):
+    xhat = z @ np.linalg.lstsq(z, x, rcond=None)[0]
+    return np.linalg.lstsq(xhat, y, rcond=None)[0]
+
+
 @pytest.mark.parametrize("maxiter", [0, 1])
 @pytest.mark.parametrize("disp", [None, 0])
 def test_fit_fmin_l_bfgs_b(maxiter, disp):
-    # one step with the 2SLS weight matrix: closed form is 2SLS
-    xhat = instrument @ np.linalg.lstsq(instrument, exog, rcond=None)[0]
-    params_2sls = np.linalg.lstsq(xhat, endog, rcond=None)[0]
-    start = OLS(endog, exog).fit().params
-    w0inv = instrument.T @ instrument / instrument.shape[0]
-    optim_args = {"pgtol": 1e-10, "factr": 10.0}
+    y, x, z = _simulated_iv()
+    w0inv = z.T @ z / z.shape[0]
+    optim_args = {"pgtol": 1e-8}
     if disp is not None:
         # without disp, fit adds disp=1, which L-BFGS-B does not accept
         optim_args["disp"] = disp
 
-    mod = gmm.IVGMM(endog, exog, instrument)
+    mod = gmm.IVGMM(y, x, z)
     res = mod.fit(
-        start,
+        np.zeros(3),
         maxiter=maxiter,
         inv_weights=w0inv,
         optim_method="fmin_l_bfgs_b",
         optim_args=optim_args,
     )
-    # L-BFGS-B resolves the flat direction of this badly scaled objective
-    # only to about 1e-4 (relative), even with tight tolerances
-    assert_allclose(res.params, params_2sls, rtol=1e-3)
-    assert res.params.shape == (exog.shape[1],)
+    # one step with the 2SLS weight matrix is 2SLS
+    assert_allclose(res.params, _params_2sls(y, x, z), rtol=1e-6)
+    assert res.params.shape == (3,)
 
 
 def test_ivgmm0_r():
