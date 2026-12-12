@@ -424,8 +424,30 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
         return Runs(xindicator).runs_test(correction=correction)
 
 
+def _warn_deprecated(name, replacement=None):
+    """Warn that name is deprecated, at the line that calls the caller"""
+    if replacement is None:
+        msg = (
+            f"statsmodels.sandbox.stats.runs.{name} is not used by statsmodels "
+            "and is deprecated. It will be removed in statsmodels 0.18.0."
+        )
+    else:
+        msg = (
+            f"statsmodels.sandbox.stats.runs.{name} is deprecated and will be "
+            f"removed in statsmodels 0.18.0. Use {replacement} "
+            "instead."
+        )
+    warnings.warn(msg, FutureWarning, stacklevel=3)
+
+
 class TotalRunsProb:
     """class for the probability distribution of total runs
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.runs.TotalRunsProb is not used by
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     This is the exact probability distribution for the (Wald-Wolfowitz)
     runs test. The random variable is the total number of runs if the
@@ -450,6 +472,7 @@ class TotalRunsProb:
     """
 
     def __init__(self, n0, n1):
+        _warn_deprecated(type(self).__name__)
         self.n0 = n0
         self.n1 = n1
         self.n = n = n0 + n1
@@ -490,6 +513,12 @@ class TotalRunsProb:
 class RunsProb:
     """distribution of success runs of length k or more (classical definition)
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.runs.RunsProb is not used by statsmodels
+       and is deprecated. It will be removed in statsmodels 0.18.0.
+       Its method ``pdf_nb`` is a stub that returns None.
+
     The underlying process is assumed to be a sequence of Bernoulli trials
     of a given length n.
 
@@ -505,6 +534,9 @@ class RunsProb:
 
 
     """
+
+    def __init__(self):
+        _warn_deprecated(type(self).__name__)
 
     def pdf(self, x, k, n, p):
         """distribution of success runs of length k or more
@@ -550,24 +582,16 @@ class RunsProb:
         # y = np.arange(m-1, n-mk+1
 
 
-"""
->>> [np.sum([RunsProb().pdf(xi, k, 16, 10/16.) for xi in range(0,16)]) for k in range(16)]
-[0.99999332193894064, 0.99999999999999367, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
->>> [(np.arange(0,16) * [RunsProb().pdf(xi, k, 16, 10/16.) for xi in range(0,16)]).sum() for k in range(16)]
-[6.9998931510341809, 4.1406249999999929, 2.4414062500000075, 1.4343261718749996, 0.83923339843749856, 0.48875808715820324, 0.28312206268310569, 0.1629814505577086, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
->>> np.array([(np.arange(0,16) * [RunsProb().pdf(xi, k, 16, 10/16.) for xi in range(0,16)]).sum() for k in range(16)])/11
-array([ 0.63635392,  0.37642045,  0.22194602,  0.13039329,  0.07629395,
-        0.04443255,  0.02573837,  0.0148165 ,  0.        ,  0.        ,
-        0.        ,  0.        ,  0.        ,  0.        ,  0.        ,  0.        ])
->>> np.diff([(np.arange(0,16) * [RunsProb().pdf(xi, k, 16, 10/16.) for xi in range(0,16)]).sum() for k in range(16)][::-1])
-array([ 0.        ,  0.        ,  0.        ,  0.        ,  0.        ,
-        0.        ,  0.        ,  0.16298145,  0.12014061,  0.20563602,
-        0.35047531,  0.59509277,  1.00708008,  1.69921875,  2.85926815])
-"""
-
-
 def median_test_ksample(x, groups):
     """chisquare test for equality of median/location
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.runs.median_test_ksample is deprecated and
+       will be removed in statsmodels 0.18.0. Use
+       scipy.stats.median_test(..., correction=False) instead. It is known
+       to compute the p-value with the wrong degrees of freedom, 2k - 2
+       instead of k - 1 for k groups; the statistic is correct.
 
     This tests whether all groups have the same fraction of observations
     above the median.
@@ -589,6 +613,9 @@ def median_test_ksample(x, groups):
        currently some test output, table and expected
 
     """
+    _warn_deprecated(
+        "median_test_ksample", "scipy.stats.median_test(..., correction=False)"
+    )
     x = np.asarray(x)
     gruni = np.unique(groups)
     xli = [x[groups == group] for group in gruni]
