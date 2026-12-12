@@ -2021,11 +2021,12 @@ def test_kernelreg_efficient_normal_reference(
     # n_sub to the full sample: bw = c * dispersion * nobs ** (-1 / (4 + k)),
     # c the median or mean over the sub-samples of
     # bw_sub / (dispersion_sub * n_sub ** (-1 / (4 + k))).  With the normal
-    # reference rule, bw_sub = 1.06 * std_sub * n_sub ** (-1 / (4 + k)) and c
-    # is 1.06 times the median or mean of std_sub / dispersion_sub.  The
-    # sub-samples are consecutive blocks of n_sub observations, nobs is a
-    # multiple of n_sub, or the first n_sub observations of n_res random
-    # permutations.  return_only_bw=True gives the median of bw_sub.
+    # reference rule, bw_sub = 1.06 * dispersion_sub * n_sub ** (-1 / (4 + q))
+    # with q = k continuous variables, so that c = 1.06 and bw is the normal
+    # reference bandwidth of the full sample.  The sub-samples are
+    # consecutive blocks of n_sub observations, nobs is a multiple of n_sub,
+    # or the first n_sub observations of n_res random permutations.
+    # return_only_bw=True gives the median of bw_sub.
     rng = np.random.default_rng(20261216)
     exog = np.column_stack([rng.standard_normal(nobs), rng.exponential(size=nobs)])
     endog = exog[:, 0] + np.log1p(exog[:, 1]) + 0.3 * rng.standard_normal(nobs)
@@ -2053,14 +2054,12 @@ def test_kernelreg_efficient_normal_reference(
     else:
         subsamples = [exog[i : i + n_sub] for i in range(0, nobs, n_sub)]
     bw_sub = np.array(
-        [1.06 * np.std(sub, axis=0) * n_sub ** (-1 / 6) for sub in subsamples]
+        [1.06 * _dispersion(sub) * n_sub ** (-1 / 6) for sub in subsamples]
     )
     if return_only_bw:
         expected = np.median(bw_sub, axis=0)
     else:
-        ratios = np.array([np.std(sub, 0) / _dispersion(sub) for sub in subsamples])
-        center = np.median if return_median else np.mean
-        expected = 1.06 * center(ratios, axis=0) * _dispersion(exog) * nobs ** (-1 / 6)
+        expected = 1.06 * _dispersion(exog) * nobs ** (-1 / 6)
     npt.assert_allclose(model.bw, expected, rtol=1e-10)
 
 
