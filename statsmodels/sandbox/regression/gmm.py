@@ -1027,6 +1027,16 @@ class GMM(Model):
 
         Notes
         -----
+        With ``centered=True`` in ``wargs``, the default, each moment
+        condition is centered on its own mean before the weight matrix is
+        computed.
+
+        .. versionchanged:: 0.16.0
+
+           Each moment condition is centered on its own mean. Before, the
+           mean of all moment conditions together was subtracted, so that
+           the default weight matrix, the parameter estimates after the
+           first step and the standard errors were wrong.
 
         currently a constant cutoff window is used
         TODO: implement long-run cov estimators, kernel-based
@@ -1048,7 +1058,7 @@ class GMM(Model):
             # caller does not want centered moment conditions
             moms_ = moms
         else:
-            moms_ = moms - moms.mean()
+            moms_ = moms - moms.mean(axis=0)
 
         # TODO: store this outside to avoid doing this inside optimization loop
         # TODO: subclasses need to be able to add weights_methods, and remove
