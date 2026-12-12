@@ -333,6 +333,8 @@ class DiscretizedCount(rv_discrete):
     def _updated_ctor_param(self):
         dic = super()._updated_ctor_param()
         dic["distr"] = self.distr
+        dic["d_offset"] = self.d_offset
+        dic["add_scale"] = self.add_scale
         return dic
 
     def _unpack_args(self, args):

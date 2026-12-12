@@ -422,6 +422,38 @@ class TestDiscretizedNoScale:
         assert mod.df_resid == len(y) - 1
 
 
+class TestDiscretizedFrozen:
+    # A frozen distribution is made with a copy of the distribution that is
+    # created from its constructor arguments.
+
+    def test_d_offset(self):
+        dist = DiscretizedCount(stats.expon, d_offset=0.5)
+        frozen = dist(2.0)
+        k = np.arange(10)
+        assert_allclose(frozen.pmf(k), dist.pmf(k, 2.0), rtol=1e-12)
+        assert_allclose(frozen.cdf(k), dist.cdf(k, 2.0), rtol=1e-12)
+        q = np.array([0.1, 0.5, 0.9])
+        assert_equal(frozen.ppf(q), np.floor(-2.0 * np.log1p(-q) + 0.5))
+
+    def test_add_scale(self):
+        dist = DiscretizedCount(stats.gamma, add_scale=False)
+        frozen = dist(2.5)
+        k = np.arange(10)
+        cdf = stats.gamma.cdf(np.arange(11), 2.5)
+        assert_allclose(frozen.pmf(k), np.diff(cdf), rtol=1e-10)
+        assert_allclose(frozen.cdf(k), cdf[1:], rtol=1e-10)
+
+    def test_model_get_distr(self):
+        y = np.repeat(np.arange(5), [46, 76, 24, 9, 1])
+        mod = DiscretizedModel(y, distr=DiscretizedCount(stats.expon, d_offset=0.5))
+        frozen = mod.get_distr([1.5])
+        # the same distribution as the one that is not frozen
+        pmf = mod.predict([1.5], which="probs", k_max=7)
+        assert_allclose(frozen.pmf(np.arange(7)), pmf, rtol=1e-12)
+        q = np.array([0.1, 0.5, 0.9])
+        assert_equal(frozen.ppf(q), np.floor(-1.5 * np.log1p(-q) + 0.5))
+
+
 class TestDiscretizedExponential(CheckDiscretized):
 
     @classmethod
