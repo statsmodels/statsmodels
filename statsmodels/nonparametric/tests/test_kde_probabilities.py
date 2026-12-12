@@ -355,7 +355,7 @@ def test_cumulative_mass(weighted):
     rng = np.random.default_rng(1315)
     x = rng.standard_normal(2000)
     weights = rng.uniform(0.0, 2.0, 2000) if weighted else None
-    model = KDEUnivariate(x).fit(kernel="epa", weights=weights, fft=False)
+    model = KDEUnivariate(x).fit(kernel="epa", bw=0.3, weights=weights, fft=False)
     endog, mass, cumulative = model._sorted_cdf_sample
     expected = [math.fsum(mass[:k]) for k in range(2001)]
     # atol: the cumulative mass is 0 at first
