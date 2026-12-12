@@ -614,8 +614,8 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
         # when mean of base model is mu
         alpha = params[-1]
         p = self.model_main.parameterization
-        prob_zero = (1 + alpha * mu**(p-1))**(- 1 / alpha)
-        w = 1 - prob_zero  # prob of no truncation, 1 - P(y=0)
+        # prob of no truncation, 1 - P(y=0)
+        w = self.model_main._prob_nonzero(mu, params)
         m = mu / w
         vm = mu * (1 + alpha * mu**(p-1))  # variance of NBP
         # uncentered 2nd moment is vm + mu**2
