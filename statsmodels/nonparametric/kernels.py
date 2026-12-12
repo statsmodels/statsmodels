@@ -9,7 +9,11 @@ object.
 Having kernel functions rather than classes makes extension to a multivariate
 kernel density estimation much easier.
 
-NOTE: As it is, this module does not interact with the existing API
+The functions are the kernels of the product kernel estimators
+`KDEMultivariate`, `KDEMultivariateConditional`, `KernelReg` and
+`KernelCensoredReg`.  The kernels of continuous variables do not include the
+factor ``1 / h``, the estimators divide by the product of the bandwidths of
+the continuous variables.
 """
 
 import numpy as np
@@ -28,8 +32,8 @@ def aitchison_aitken(h, Xi, x, num_levels=None):
     ----------
     h : float
         The bandwidth used to estimate the value of the kernel function.
-    Xi : float or ndarray of int
-        The value(s) of the training set; may be a scalar or a 1-D array.
+    Xi : ndarray
+        The value(s) of the training set, a 1-D array or a NumPy scalar.
     x : float
         The value at which the kernel density is being estimated.
     num_levels : int, optional
@@ -46,7 +50,7 @@ def aitchison_aitken(h, Xi, x, num_levels=None):
     -----
     See p.18 of [2]_ for details.  The value of the kernel L if :math:`X_{i}=x`
     is :math:`1-\lambda`, otherwise it is :math:`\frac{\lambda}{c-1}`.
-    Here :math:`c` is the number of levels plus one of the RV.
+    Here :math:`c` is the number of levels of the RV, `num_levels`.
 
     References
     ----------
@@ -73,8 +77,8 @@ def wang_ryzin(h, Xi, x):
     ----------
     h : float
         The bandwidth used to estimate the value of the kernel function.
-    Xi : float or ndarray of int
-        The value(s) of the training set; may be a scalar or a 1-D array.
+    Xi : ndarray
+        The value(s) of the training set, a 1-D array or a NumPy scalar.
     x : float
         The value at which the kernel density is being estimated.
 
@@ -121,7 +125,8 @@ def gaussian(h, Xi, x):
     Returns
     -------
     kernel_value : ndarray
-        The value of the kernel function at each point in `Xi`.
+        The value of the kernel function at each point in `Xi`, the standard
+        normal density of ``(Xi - x) / h``.
     """
     return (1.0 / np.sqrt(2 * np.pi)) * np.exp(-((Xi - x) ** 2) / (h**2 * 2.0))
 
@@ -179,7 +184,9 @@ def gaussian_convolution(h, Xi, x):
     Returns
     -------
     kernel_value : ndarray
-        The value of the kernel function at each point in `Xi`.
+        The value of the kernel function at each point in `Xi`, the density
+        of the normal distribution with variance 2 at ``(Xi - x) / h``, which
+        is the convolution of two Gaussian kernels.
     """
     return (1.0 / np.sqrt(4 * np.pi)) * np.exp(-((Xi - x) ** 2) / (h**2 * 4.0))
 
@@ -261,7 +268,9 @@ def gaussian_cdf(h, Xi, x):
     Returns
     -------
     ndarray
-        The value of the kernel cdf at each training point.
+        The value of the kernel cdf at each training point, ``h`` times the
+        standard normal cdf of ``(x - Xi) / h``.  The estimators divide by the
+        bandwidths as for the density.
     """
     return 0.5 * h * (1 + erf((x - Xi) / (h * np.sqrt(2))))
 
