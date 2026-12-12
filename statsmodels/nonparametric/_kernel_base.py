@@ -922,7 +922,8 @@ def initialize_generator(
             "default behavior will switch to using an entropy initialized "
             "numpy.random.Generator.",
             FutureWarning,
-            stacklevel=3,
+            # the callers' __init__ methods are wrapped by deprecate_kwarg
+            stacklevel=4,
         )
         return np.random.mtrand._rand
     return check_random_state(entropy)

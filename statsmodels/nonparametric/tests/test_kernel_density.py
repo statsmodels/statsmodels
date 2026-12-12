@@ -1133,3 +1133,51 @@ def test_kdemultivariate_invalid_bw_raises():
         KDEMultivariate(data, var_type="cc", bw="bogus")
     dens = KDEMultivariate(data, var_type="cc", bw=[0.5, 0.5]).pdf([0, 0])
     assert dens > 0
+
+
+def _kernel_reg(**kwargs):
+    x = np.linspace(-2.0, 2.0, 20)
+    return nparam.KernelReg(x**2, x, "c", reg_type="lc", bw=[0.5], **kwargs)
+
+
+def _test_reg_coef_c():
+    # imported here, so that pytest does not collect it as a test class
+    from statsmodels.nonparametric.kernel_regression import TestRegCoefC
+
+    return TestRegCoefC(_kernel_reg(rng=0), [0], nboot=2)
+
+
+@pytest.mark.parametrize(
+    "construct",
+    [
+        pytest.param(lambda: KDEMultivariate(np.arange(10.0), "c", bw=[0.5]), id="kde"),
+        pytest.param(
+            lambda: nparam.KDEMultivariateConditional(
+                np.arange(10.0), np.arange(10.0) ** 2, "c", "c", bw=[0.5, 0.5]
+            ),
+            id="conditional",
+        ),
+        pytest.param(_kernel_reg, id="kernelreg"),
+        pytest.param(
+            lambda: nparam.KernelCensoredReg(
+                np.arange(10.0), np.arange(10.0) ** 2, "c", "lc", bw=[0.5]
+            ),
+            id="censored",
+        ),
+        pytest.param(
+            _test_reg_coef_c,
+            id="testregcoefc",
+            marks=pytest.mark.singleton_randomstate,
+        ),
+    ],
+)
+def test_rng_warning_points_at_caller(construct):
+    # The constructors are wrapped by deprecate_kwarg, so that the warning
+    # without rng pointed at the wrapper in pandas instead of the caller
+    with pytest.warns(FutureWarning, match="After 0.18 or January 2028") as rec:
+        construct()
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+    # the line that constructs the estimator, not the call of construct
+    lines = [line for _, _, line in construct.__code__.co_lines() if line]
+    assert min(lines) <= rec[0].lineno <= max(lines)
