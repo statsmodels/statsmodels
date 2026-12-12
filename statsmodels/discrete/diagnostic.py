@@ -18,7 +18,6 @@ from statsmodels.discrete._diagnostics_count import (
     test_poisson_zeroinflation_jh,
     test_poisson_zeros,
 )
-from statsmodels.stats.diagnostic_gen import test_chisquare_binning
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.sm_exceptions import ModelWarning
 
@@ -240,96 +239,4 @@ class PoissonDiagnostic(CountDiagnostic):
                     exog_infl = exog_infl[:, None]
                 res = test_poisson_zeroinflation_jh(self.results, exog_infl=exog_infl)
 
-        return res
-
-    def _chisquare_binned(
-        self,
-        sort_var=None,
-        bins=10,
-        k_max=None,
-        df=None,
-        sort_method="quicksort",
-        frac_upp=0.1,
-        alpha_nc=0.05,
-    ):
-        """
-        Hosmer-Lemeshow style test for count data
-
-        Note, this does not take into account that parameters are estimated.
-        The distribution of the test statistic is only an approximation.
-
-        This corresponds to the Hosmer-Lemeshow type test for an ordinal
-        response variable. The outcome space y = k is partitioned into bins
-        and treated as ordinal variable.
-        The observations are split into approximately equal sized groups
-        of observations sorted according to ``sort_var``.
-
-        Parameters
-        ----------
-        sort_var : array_like, optional
-            1-dimensional array used for sorting observations into bins.
-            If None, the linear predictor, ``results.predict(which="lin")``,
-            is used.
-        bins : int, optional
-            Number of bins used for the Hosmer-Lemeshow type grouping.
-        k_max : int, optional
-            Largest count included before the upper tail is truncated into
-            a single bin. If None, it is chosen so that approximately
-            `frac_upp` of the observations fall in the truncated upper bin.
-        df : int, optional
-            Degrees of freedom of the chi-square distribution used for the
-            test. If None, it is computed from the number of bins and
-            counts.
-        sort_method : str, optional
-            Sorting method used by :func:`numpy.argsort` when binning by
-            `sort_var`.
-        frac_upp : float, optional
-            Fraction of observations used to determine the truncation point
-            of the upper tail when `k_max` is None.
-        alpha_nc : float, optional
-            Significance level used in the computation of the noncentrality
-            parameter confidence interval.
-
-        Returns
-        -------
-        ChisquareBinningResult
-            See
-            :class:`~statsmodels.stats.diagnostic_gen.ChisquareBinningResult`
-            for a description of the attributes.
-        """
-
-        if sort_var is None:
-            sort_var = self.results.predict(which="lin")
-
-        endog = self.results.model.endog
-        # not sure yet how this is supposed to work
-        # max_count = endog.max * 2
-        # no option for max count in predict
-        # counts = (endog == np.arange(max_count)).astype(int)
-        expected = self.results.predict(which="prob")
-        counts = (endog[:, None] == np.arange(expected.shape[1])).astype(int)
-
-        # truncate upper tail
-        if k_max is None:
-            nobs = len(endog)
-            icumcounts_sum = nobs - counts.sum(0).cumsum(0)
-            k_max = np.argmax(icumcounts_sum < nobs * frac_upp) - 1
-        expected = expected[:, :k_max]
-        counts = counts[:, :k_max]
-        # we should correct for or include truncated upper bin
-        # inplace modification, we cannot reuse expected and counts anymore
-        expected[:, -1] += 1 - expected.sum(1)
-        counts[:, -1] += 1 - counts.sum(1)
-
-        # TODO: what's the correct df, same as for multinomial/ordered ?
-        res = test_chisquare_binning(
-            counts,
-            expected,
-            sort_var=sort_var,
-            bins=bins,
-            df=df,
-            ordered=True,
-            sort_method=sort_method,
-            alpha_nc=alpha_nc,
-        )
         return res
