@@ -522,8 +522,9 @@ class KernelReg(GenericKDE):
         mfx : ndarray
             The marginal effects, i.e., the partial derivatives of the mean.
             With ``reg_type="lc"``, the marginal effects of the discrete
-            variables are nan, and all marginal effects are nan if
-            `ckertype` is not "gaussian" or "tricube".
+            variables are nan, as they are with ``reg_type="ll"``, and all
+            marginal effects are nan if `ckertype` is not "gaussian" or
+            "tricube".
 
         Notes
         -----
