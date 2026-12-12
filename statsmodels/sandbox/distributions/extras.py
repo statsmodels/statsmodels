@@ -1284,10 +1284,9 @@ def __getattr__(name):
     if name in _MOVED:
         obj = getattr(_skewt, name)
         msg = (
-            f"statsmodels.sandbox.distributions.extras.{name} has been moved to "
-            "statsmodels.distributions.skewt. The sandbox location is deprecated "
-            "and will be removed after statsmodels 0.18 is released. Use "
-            f"statsmodels.distributions.skewt.{name} instead."
+            f"statsmodels.sandbox.distributions.extras.{name} has moved to "
+            f"statsmodels.distributions.skewt.{name}. The old location is "
+            "deprecated and will be removed in statsmodels 0.18.0."
         )
     elif name in _DEPRECATED:
         obj, replacement = _DEPRECATED[name]
