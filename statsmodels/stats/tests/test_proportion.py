@@ -276,6 +276,21 @@ def test_multinomial_proportions_errors():
             (multinomial_proportions_confint([5] * 50, method=method))
 
 
+def test_confint_multinomial_proportions_tiny_alpha():
+    # gh-11772: chi2.ppf(1 - alpha / k, 1) is inf when alpha / k underflows
+    # the resolution of 1 - alpha / k, which made every bound nan.
+    counts = [50, 60, 700]
+    for alpha in [1e-18, 1e-16, 0.05]:
+        cis = multinomial_proportions_confint(counts, alpha=alpha, method="goodman")
+        assert np.isfinite(cis).all(), f"non-finite bound for alpha={alpha}"
+        assert (cis[:, 0] <= cis[:, 1]).all()
+    # A smaller alpha gives a wider interval, and the narrower one is nested.
+    tight = multinomial_proportions_confint(counts, alpha=1e-18, method="goodman")
+    loose = multinomial_proportions_confint(counts, alpha=0.05, method="goodman")
+    assert (tight[:, 0] <= loose[:, 0]).all()
+    assert (tight[:, 1] >= loose[:, 1]).all()
+
+
 def test_confint_multinomial_proportions_zeros():
     # test when a count is zero or close to zero
     # values from R MultinomialCI
