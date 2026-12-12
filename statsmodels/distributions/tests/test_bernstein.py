@@ -363,6 +363,22 @@ def test_bernstein_from_data_hand_2d(k_bins):
     assert_allclose(bpd.prob_grid, counts / 6, rtol=1e-12)
 
 
+@pytest.mark.parametrize("k_bins", [5, 6, 9, 11, 13, 18, 30])
+def test_bernstein_from_data_k_bins(k_bins):
+    # For these numbers of bins, the second edge of
+    # np.linspace(-1 / k_bins, 1, k_bins + 2) is not exactly 0 and from_data
+    # raised an AssertionError.
+    rng = np.random.default_rng(4113)
+    data = np.concatenate([[0.0, 1.0], rng.uniform(size=198)])
+    bpd = BernsteinDistribution.from_data(data, k_bins)
+    # fraction of observations below the grid points, the last bin is closed
+    grid = np.arange(k_bins + 1) / k_bins
+    expected = np.array([np.mean(data < g) for g in grid])
+    expected[-1] = 1.0
+    assert bpd.cdf_grid.shape == (k_bins + 1,)
+    assert_allclose(bpd.cdf_grid, expected, rtol=1e-12)
+
+
 def test_bernstein_from_data_3d():
     # cdf on the grid is the fraction of observations below the grid point,
     # except that the upper end 1 includes the observations on it

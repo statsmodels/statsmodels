@@ -84,6 +84,12 @@ class BernsteinDistribution:
 
         Notes
         -----
+        .. versionchanged:: 0.16.0
+
+           ``from_data`` raised an ``AssertionError`` for many numbers of
+           bins, for example ``k_bins=5`` or ``6``, because of rounding errors
+           in the bin edges.
+
         The bins of each variable are the ``k_bins`` intervals of equal
         width of [0, 1], the last one is closed. The cdf grid has
         ``k_bins + 1`` points j / k_bins, j = 0, ..., k_bins. Its value is
@@ -102,11 +108,12 @@ class BernsteinDistribution:
         k_dim = data.shape[1]
         if np.size(k_bins) == 1:
             k_bins = [k_bins] * k_dim
-        bins = [np.linspace(-1 / ni, 1, ni + 2) for ni in k_bins]
-        c, e = np.histogramdd(data, bins=bins, density=False)
+        # The edges are -1 / ni, 0, 1 / ni, ..., 1. The first bin is empty
+        # and the cdf is 0 at the first grid point. The edges are computed
+        # as integer multiples of 1 / ni so that the second one is exactly 0.
+        bins = [(np.arange(ni + 2) - 1) / ni for ni in k_bins]
+        c, _ = np.histogramdd(data, bins=bins, density=False)
         # TODO: check when we have zero observations, which bin?
-        # check bins start at 0 exept leading bin
-        assert all(ei[1] == 0 for ei in e)
         c /= len(data)
 
         cdf_grid = prob2cdf_grid(c)
