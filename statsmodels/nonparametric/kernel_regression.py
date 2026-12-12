@@ -91,17 +91,18 @@ class KernelReg(GenericKDE):
     Calculates the conditional mean ``E[y|X]`` where ``y = g(X) + e``.
     Note that the "local constant" type of regression provided here is also
     known as Nadaraya-Watson kernel regression; "local linear" is an extension
-    of that which suffers less from bias issues at the edge of the support. Note
-    that specifying a custom kernel works only with "local linear" kernel
-    regression. For example, a custom ``tricube`` kernel yields LOESS regression.
+    of that which suffers less from bias issues at the edge of the support.
+    With the ``tricube`` kernel, local linear regression is a fixed bandwidth
+    version of LOESS regression.
 
     Parameters
     ----------
     endog : array_like
-        This is the dependent variable.
+        The dependent variable, 1-D or a single column.
     exog : array_like
-        The training data for the independent variable(s)
-        Each element in the list is a separate variable
+        The independent variables, 2-D with one column per variable, or a
+        sequence with one 1-D array per variable.  A single variable can be
+        1-D.
     var_type : str
         The type of the variables, one character per variable:
 
@@ -109,9 +110,9 @@ class KernelReg(GenericKDE):
             - u: unordered (discrete)
             - o: ordered (discrete)
 
-    reg_type : {'lc', 'll'}, optional
-        Type of regression estimator. 'lc' means local constant and
-        'll' local Linear estimator.  Default is 'll'
+    reg_type : {"ll", "lc"}, optional
+        Type of regression estimator. "lc" means local constant and
+        "ll" local linear estimator.  Default is "ll".
     bw : str or array_like, optional
         Either a user-specified bandwidth or the method for bandwidth
         selection. If a string, valid values are 'cv_ls' (least-squares
@@ -133,13 +134,19 @@ class KernelReg(GenericKDE):
             could be arbitrarily large.
 
     ckertype : str, optional
-        The kernel used for the continuous variables.
+        The kernel used for the continuous variables, "gaussian" (default)
+        or "tricube".
     okertype : str, optional
-        The kernel used for the ordered discrete variables.
+        The kernel used for the ordered discrete variables, "wangryzin"
+        (default), the Wang-Ryzin kernel, or "wangryzin_reg", which is
+        ``bw ** abs(x - x_i)``.
     ukertype : str, optional
-        The kernel used for the unordered discrete variables.
-    defaults : EstimatorSettings instance, optional
-        The default values for the efficient bandwidth estimation.
+        The kernel used for the unordered discrete variables,
+        "aitchisonaitken" (default), the Aitchison-Aitken kernel, or
+        "aitchison_aitken_reg", which is 1 if ``x == x_i`` and `bw` otherwise.
+    defaults : EstimatorSettings, optional
+        The settings of the efficient bandwidth estimation.  The default does
+        not use the efficient estimation.
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, the legacy global (singleton) ``RandomState``
         provided by ``numpy.random`` is used; this behavior is
@@ -148,7 +155,8 @@ class KernelReg(GenericKDE):
         release. If `rng` is an int or array of ints, a new
         ``Generator`` is created, seeded with `rng`. If `rng` is
         already a ``Generator`` or ``RandomState`` instance, that
-        instance is used.
+        instance is used.  It is used by the efficient bandwidth estimation
+        with ``randomize=True`` and by `sig_test`.
 
         .. deprecated:: 0.15.0
 
@@ -510,15 +518,18 @@ class KernelReg(GenericKDE):
         Parameters
         ----------
         data_predict : array_like, optional
-            Points at which to return the mean and marginal effects.  If not
-            given, ``data_predict == exog``.
+            Points at which to return the mean and marginal effects, one row
+            per point and one column per variable.  A single point can be
+            1-D.  If not given, ``data_predict == exog``.
 
         Returns
         -------
         mean : ndarray
-            The regression result for the mean (i.e., the actual curve).
+            The regression result for the mean (i.e., the actual curve), one
+            value per point.
         mfx : ndarray
-            The marginal effects, i.e., the partial derivatives of the mean.
+            The marginal effects, i.e., the partial derivatives of the mean,
+            with shape ``(n_points, k_vars)``.
             With ``reg_type="lc"``, the marginal effects of the discrete
             variables are nan, and all marginal effects are nan if
             `ckertype` is not "gaussian" or "tricube".
@@ -560,7 +571,10 @@ class KernelReg(GenericKDE):
         Parameters
         ----------
         var_pos : array_like of int
-            The position of the variable in exog to be tested.
+            The positions of the variables in exog to be tested.  Several
+            continuous variables are tested jointly.  Continuous and discrete
+            variables cannot be tested together, and a discrete variable is
+            tested on its own.
         nboot : int, optional
             Number of bootstrap samples used to determine the distribution
             of the test statistic in a finite sample. Default is 50.
@@ -571,16 +585,23 @@ class KernelReg(GenericKDE):
             Pivot the test statistic by dividing by its standard error.
             Significantly increases computational time, but pivot
             statistics have more desirable properties. Default is False.
+            Only used for continuous variables.
 
         Returns
         -------
         sig : str
             The level of significance:
 
-                - `*` : at 90% confidence level
-                - `**` : at 95% confidence level
-                - `***` : at 99% confidence level
+                - "*" : at 90% confidence level
+                - "**" : at 95% confidence level
+                - "***" : at 99% confidence level
                 - "Not Significant" : if not significant
+
+        Notes
+        -----
+        The tests are ``TestRegCoefC`` for continuous variables and
+        ``TestRegCoefD`` for a discrete variable.  The bootstrap samples are
+        drawn with the `rng` of the model.
         """
         var_pos = np.asarray(var_pos)
         ix_cont, ix_ord, ix_unord = _get_type_pos(self.var_type)
@@ -643,17 +664,17 @@ class KernelCensoredReg(KernelReg):
     Nonparametric censored regression
 
     Calculates the conditional mean ``E[y|X]`` where ``y = g(X) + e``,
-    where y is left-censored.  Left censored variable Y is defined as
+    where y is censored.  The censored variable Y is defined as
     ``Y = min {Y', L}`` where ``L`` is the value at which ``Y`` is censored
     and ``Y'`` is the true value of the variable.
 
     Parameters
     ----------
     endog : array_like
-        This is the dependent variable.
+        The dependent variable, 1-D or a single column.
     exog : array_like
-        The training data for the independent variable(s)
-        Each element in the list is a separate variable
+        The independent variables, 2-D with one column per variable, or a
+        sequence with one 1-D array per variable.
     var_type : str
         The type of the variables, one character per variable:
 
@@ -661,29 +682,36 @@ class KernelCensoredReg(KernelReg):
             - u: Unordered (Discrete)
             - o: Ordered (Discrete)
 
-    reg_type : str
-        Type of regression estimator
-
-            - lc: Local Constant Estimator
-            - ll: Local Linear Estimator
+    reg_type : {"ll"}
+        Type of regression estimator.  Only the local linear estimator "ll"
+        is implemented.
 
     bw : str or array_like, optional
         Either a user-specified bandwidth or
         the method for bandwidth selection.
 
             - cv_ls: cross-validation least squares
-            - aic: AIC Hurvich Estimator
+            - aic: AIC Hurvich Estimator, which does not take the censoring
+              into account
+            - normal_reference: normal reference rule of thumb
 
     ckertype : str, optional
-        The kernel used for the continuous variables.
-    okertype : str, optional
-        The kernel used for the ordered discrete variables.
+        The kernel used for the continuous variables, "gaussian" (default)
+        or "tricube".
     ukertype : str, optional
-        The kernel used for the unordered discrete variables.
+        The kernel used for the unordered discrete variables,
+        "aitchison_aitken_reg" (default) or "aitchisonaitken".  See
+        `KernelReg`.
+    okertype : str, optional
+        The kernel used for the ordered discrete variables, "wangryzin_reg"
+        (default) or "wangryzin".  See `KernelReg`.
     censor_val : float, optional
         Value at which the dependent variable is censored. Default is 0.
-    defaults : EstimatorSettings instance, optional
-        The default values for the efficient bandwidth estimation
+        If None, no observation is censored.
+    defaults : EstimatorSettings, optional
+        The settings of the efficient bandwidth estimation, which does not
+        take the censoring into account.  The default does not use the
+        efficient estimation.
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, the legacy global (singleton) ``RandomState``
         provided by ``numpy.random`` is used; this behavior is
@@ -704,6 +732,13 @@ class KernelCensoredReg(KernelReg):
     ----------
     bw : ndarray
         The bandwidth parameters
+
+    Notes
+    -----
+    The observations are weighted with the jumps of the Kaplan-Meier estimate
+    of the distribution of `endog`, see pp. 341-344 in [1].  With a single
+    censoring value at the largest observed value, these weights are the same
+    for every uncensored observation and zero for the censored observations.
     """
 
     @deprecate_kwarg("seed", "rng")
@@ -759,7 +794,20 @@ class KernelCensoredReg(KernelReg):
             self.bw = self._compute_efficient(bw)
 
     def censored(self, censor_val):
-        # see pp. 341-344 in [1]
+        """
+        Sorts the observations and computes the weights for the censoring
+
+        Parameters
+        ----------
+        censor_val : float
+            Value at which the dependent variable is censored.
+
+        Notes
+        -----
+        The observations are sorted by `endog`, and the weights ``W_in`` are
+        the jumps of the Kaplan-Meier estimate of the distribution of
+        `endog`, see pp. 341-344 in [1].  Called by ``__init__``.
+        """
         self.d = (self.endog != censor_val) * 1.0
         ix = np.argsort(np.squeeze(self.endog))
         self.sortix = ix
@@ -986,16 +1034,28 @@ class TestRegCoefC:
     ----------
     sig : str
         The significance level of the variable(s) tested
-        "Not Significant": Not significant at the 90% confidence level
-                            Fails to reject the null
-        "*": Significant at the 90% confidence level
-        "**": Significant at the 95% confidence level
-        "***": Significant at the 99% confidence level
+
+            - "Not Significant": Not significant at the 90% confidence level,
+              fails to reject the null
+            - "*": Significant at the 90% confidence level
+            - "**": Significant at the 95% confidence level
+            - "***": Significant at the 99% confidence level
+
+    test_stat : float
+        The test statistic, the sum over the tested variables of the mean of
+        the squared marginal effects, divided by its standard error if
+        `pivot` is True.
+    t_dist : ndarray
+        The bootstrap distribution of the test statistic.
 
     Notes
     -----
     This class allows testing of joint hypothesis as long as all variables
     are continuous.
+
+    The bootstrap samples are the fit with the tested variables at their
+    means plus the recentered residuals of this fit, resampled with
+    replacement.
 
     References
     ----------
@@ -1168,6 +1228,10 @@ class TestRegCoefD(TestRegCoefC):
     nboot : int, optional
         Number of bootstrap samples used to determine the distribution
         of the test statistic in a finite sample. Default is 400
+    nested_res : int, optional
+        Not used by the test of a discrete variable.
+    pivot : bool, optional
+        Not used by the test of a discrete variable.
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, the legacy global (singleton) ``RandomState``
         provided by ``numpy.random`` is used; this behavior is
@@ -1188,16 +1252,24 @@ class TestRegCoefD(TestRegCoefC):
     ----------
     sig : str
         The significance level of the variable(s) tested
-        "Not Significant": Not significant at the 90% confidence level
-                            Fails to reject the null
-        "*": Significant at the 90% confidence level
-        "**": Significant at the 95% confidence level
-        "***": Significant at the 99% confidence level
+
+            - "Not Significant": Not significant at the 90% confidence level,
+              fails to reject the null
+            - "*": Significant at the 90% confidence level
+            - "**": Significant at the 95% confidence level
+            - "***": Significant at the 99% confidence level
+
+    test_stat : ndarray
+        The test statistic, with shape (1,).
 
     Notes
     -----
     This class currently does not allow joint hypothesis.
-    Only one variable can be tested at a time
+    Only one variable can be tested at a time.
+
+    The bootstrap samples are the mean of the fits at the levels of the
+    tested variable plus the recentered residuals times a two-point wild
+    bootstrap weight.
 
     References
     ----------
