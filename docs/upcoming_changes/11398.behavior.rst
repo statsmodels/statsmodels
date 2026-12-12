@@ -1,0 +1,1 @@
+- ``durbin_watson`` no longer overflows for integer residuals and returns the correct statistic for valid integer input. :pr:`11398`
