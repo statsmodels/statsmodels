@@ -2342,7 +2342,9 @@ def multicontrast_pvalues(tstat, tcorr, df=None, dist="t", alternative="two-side
 
 def _multicontrast_pvalues(tstat, tcorr, df=None, dist="t", alternative="two-sided"):
     """multicontrast_pvalues without the deprecation warning"""
-    from statsmodels.sandbox.distributions.multivariate import mvstdtprob
+    from statsmodels.sandbox.distributions.multivariate import (
+        _mvstdtprob as mvstdtprob,
+    )
 
     if (df is None) and (dist == "t"):
         raise ValueError("df has to be specified for the t-distribution")
