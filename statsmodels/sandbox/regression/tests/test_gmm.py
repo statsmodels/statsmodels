@@ -19,7 +19,6 @@ from scipy import stats
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
 from statsmodels.sandbox.regression import gmm
-import statsmodels.stats.sandwich_covariance as smcov
 from statsmodels.tools.tools import add_constant
 
 
@@ -1196,10 +1195,12 @@ def test_calc_weightmatrix_hac(kernel):
         mod.calc_weightmatrix(moms, weights_method="hac")
 
     wargs = {"maxlag": 2, "centered": False}
+    # a kernel is a function of maxlag that returns the weights of lags 0 to
+    # maxlag
     if kernel == "bartlett":
-        wargs["kernel"] = smcov.weights_bartlett
+        wargs["kernel"] = lambda nlags: 1 - np.arange(nlags + 1) / (nlags + 1)
     elif kernel == "uniform":
-        wargs["kernel"] = smcov.weights_uniform
+        wargs["kernel"] = lambda nlags: np.ones(nlags + 1)
     wargs_orig = wargs.copy()
     w = mod.calc_weightmatrix(moms, weights_method="hac", wargs=wargs)
     assert_equal(wargs, wargs_orig)
