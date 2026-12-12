@@ -759,6 +759,41 @@ def test_evaluate_outside_support(kernel):
     npt.assert_allclose(vals, loop_vals)
 
 
+@pytest.mark.parametrize(
+    "kernel, fft, weighted",
+    [("gau", True, False), ("gau", False, True), ("epa", False, False)]
+    + [("epa", False, True)],
+)
+def test_clip_methods(kernel, fft, weighted):
+    # the methods used all observations and weights, also those that clip
+    # dropped from the density, so evaluate did not match the density. A fit
+    # with clip is the fit of the observations inside clip.
+    rng = np.random.default_rng(7195)
+    x = rng.standard_normal(40)
+    weights = rng.uniform(1, 2, 40) if weighted else None
+    # the bounds are observations, which clip drops
+    clip = (np.sort(x)[5], np.sort(x)[-8])
+    keep = (x > clip[0]) & (x < clip[1])
+    assert keep.sum() == 26
+    kwargs = {"kernel": kernel, "bw": 0.4, "fft": fft, "gridsize": 64}
+    res = KDE(x).fit(weights=weights, clip=clip, **kwargs)
+    kept_weights = None if weights is None else weights[keep]
+    expected = KDE(x[keep]).fit(weights=kept_weights, **kwargs)
+    npt.assert_allclose(res.endog, x, rtol=1e-13)
+    npt.assert_allclose(res.support, expected.support, rtol=1e-13)
+    npt.assert_allclose(res.density, expected.density, rtol=1e-13)
+    points = np.linspace(-3, 3, 13)
+    npt.assert_allclose(res.evaluate(points), expected.evaluate(points), rtol=1e-12)
+    npt.assert_allclose(res.icdf, expected.icdf, rtol=1e-13)
+    # rtol for the adaptive quadrature in cdf and entropy; atol for sf, which
+    # is close to 0 at the end of the grid
+    npt.assert_allclose(res.cdf, expected.cdf, rtol=1e-10)
+    npt.assert_allclose(res.sf, expected.sf, rtol=1e-10, atol=1e-12)
+    if kernel == "gau":
+        # the entropy of a bounded kernel hits the subdivision limit of quad
+        npt.assert_allclose(res.entropy, expected.entropy, rtol=1e-10)
+
+
 BOUNDED_KERNELS = ["epa", "tri", "uni", "biw", "triw", "tric", "cos", "cos2"]
 
 
@@ -814,6 +849,36 @@ def test_kernel_density_list_weights():
     kern.weights = weights
     npt.assert_allclose(kern.density(x, pts), expected)
     npt.assert_allclose(kern.density(x, 0.5), expected[2:])
+
+
+@pytest.mark.parametrize("shape", ["column", "DataFrame"])
+def test_weights_single_column(shape):
+    # weights in one column gave a (gridsize, 1) density, and evaluate
+    # returned an (nobs, npoints) array of wrong values
+    rng = np.random.default_rng(11)
+    x = rng.standard_normal(30)
+    w = rng.uniform(1, 2, 30)
+    wcol = w[:, None] if shape == "column" else pd.DataFrame({"w": w})
+    points = np.linspace(-2, 2, 5)
+    expected = KDE(x).fit(weights=w, fft=False, bw=0.5, gridsize=20)
+    res = KDE(x).fit(weights=wcol, fft=False, bw=0.5, gridsize=20)
+    assert res.density.shape == (20,)
+    npt.assert_allclose(res.density, expected.density, rtol=1e-13)
+    npt.assert_allclose(res.evaluate(points), expected.evaluate(points), rtol=1e-13)
+    npt.assert_allclose(res.cdf, expected.cdf, rtol=1e-13)
+    density, grid, _ = kdensity(x, weights=wcol, bw=0.5, gridsize=20)
+    assert density.shape == (20,)
+    npt.assert_allclose(density, expected.density, rtol=1e-13)
+    npt.assert_allclose(grid, expected.support, rtol=1e-13)
+
+
+def test_weights_two_columns():
+    x = np.random.default_rng(11).standard_normal(30)
+    w = np.ones((30, 2))
+    with pytest.raises(ValueError, match="weights"):
+        KDE(x).fit(weights=w, fft=False)
+    with pytest.raises(ValueError, match="weights"):
+        kdensity(x, weights=w)
 
 
 @pytest.mark.parametrize("weighted", [False, True])

@@ -168,7 +168,14 @@ class KDEUnivariate:
             is implemented. If FFT is False, then a 'nobs' x 'gridsize'
             intermediate array is created.
         weights : array_like, optional
-            Optional weights. Only used if `fft` is False.
+            Optional weights, a 1-d array or a single column. Only used if
+            `fft` is False.
+
+            .. versionchanged:: 0.16.0
+
+               Weights in a single column are flattened; they gave a 2-d
+               density and wrong values from `evaluate`. Weights with more
+               than one column raise ``ValueError``.
         gridsize : int, optional
             The number of grid points. If None, max(nobs, 512) is used with
             FFT and max(nobs, 50) without. With FFT, the number is rounded up
@@ -180,9 +187,15 @@ class KDEUnivariate:
             of x so that the kernel goes to zero. The end points are
             ``min(x) - cut * adjust * bw`` and ``max(x) + cut * adjust * bw``.
         clip : tuple of float, optional
-            Observations in `endog` that are outside of the range given by
-            clip are dropped. The number of observations in the `endog`
-            array used in the fit is then shortened.
+            Observations in `endog` that are outside of the open interval
+            given by clip are dropped from the estimate, also from the
+            results of `evaluate`, `cdf`, `sf`, `cumhazard`, `icdf` and
+            `entropy`. `endog` itself is not changed.
+
+            .. versionchanged:: 0.16.0
+
+               `evaluate`, `cdf`, `sf`, `cumhazard`, `icdf` and `entropy`
+               used all observations and weights, also those outside clip.
 
         Returns
         -------
@@ -197,6 +210,8 @@ class KDEUnivariate:
                 bw = float_like(bw, "bw")
                 if not bw > 0:
                     raise ValueError(f"bw must be positive, got {bw}")
+        weights = array_like(weights, "weights", ndim=1, optional=True)
+        clip = array_like(clip, "clip", shape=(2,))
 
         endog = self.endog
 
@@ -236,8 +251,10 @@ class KDEUnivariate:
         self.kernel = kernel_switch[kernel](h=bw)  # we instantiate twice,
         # should this passed to funcs?
         # put here to ensure empty cache after re-fit with new options
-        if weights is not None:
-            weights = np.asarray(weights)
+        # the observations outside clip get weight zero in the methods
+        self._in_clip = (endog > clip[0]) & (endog < clip[1])
+        if weights is not None or not self._in_clip.all():
+            weights = self._in_clip if weights is None else weights * self._in_clip
             weights = weights / weights.sum()
         self.kernel.weights = weights
         self._cache = {}
@@ -335,7 +352,8 @@ class KDEUnivariate:
         _checkisfit(self)
         gridsize = len(self.density)
 
-        return _mquantiles(self.endog, np.linspace(0, 1, gridsize))
+        endog = self.endog[self._in_clip]
+        return _mquantiles(endog, np.linspace(0, 1, gridsize))
 
     def evaluate(self, point):
         """
@@ -430,8 +448,13 @@ def kdensity(
           * kern - the kernel instance used
 
     weights : array_like, optional
-        Optional weights. If the x value is clipped, then this weight is
-        also dropped.
+        Optional weights, a 1-d array or a single column. If the x value is
+        clipped, then this weight is also dropped.
+
+        .. versionchanged:: 0.16.0
+
+           Weights in a single column are flattened; they gave a 2-d
+           density. Weights with more than one column raise ``ValueError``.
     gridsize : int, optional
         If gridsize is None, max(len(x), 50) is used.
     adjust : float, optional
@@ -504,8 +527,7 @@ def kdensity(
         weights = np.ones(nobs)
         q = nobs
     else:
-        # ensure weights is a numpy array
-        weights = np.asarray(weights)
+        weights = array_like(weights, "weights", ndim=1)
 
         if len(weights) != len(clip_x):
             msg = "The length of the weights must be the same as the given x."
