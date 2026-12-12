@@ -535,6 +535,37 @@ class TestKDEMultivariate(KDETestBase):
             dens = nparam.KDEMultivariate(data=[Y, C1], var_type="cc", bw="cv_ml")
         npt.assert_allclose(dens.bw, dens_efficient.bw, atol=0.1, rtol=0.2)
 
+    @pytest.mark.joblib
+    @pytest.mark.parametrize("nobs", [200, 80_000])
+    def test_efficient_randomize_does_not_depend_on_n_jobs(self, nobs):
+        # joblib passed a copy of the generator to each job in another
+        # process, so that all random sub-samples were the same, and data
+        # larger than 1 MB as a read-only array that could not be shuffled
+        x = np.random.default_rng(3145).normal(size=(nobs, 2))
+        bws = []
+        for n_jobs in [1, 2]:
+            settings = nparam.EstimatorSettings(
+                efficient=True,
+                randomize=True,
+                n_res=5,
+                n_sub=40,
+                return_only_bw=True,
+                n_jobs=n_jobs,
+            )
+            dens = nparam.KDEMultivariate(
+                x, "cc", bw="normal_reference", defaults=settings, rng=603
+            )
+            bws.append(dens.bw)
+        assert_allclose(bws[1], bws[0], rtol=1e-12)
+        # with n_jobs=1 the sub-samples are drawn one after the other
+        gen = np.random.default_rng(603)
+        data = x.copy()
+        sub_bw = []
+        for _ in range(5):
+            gen.shuffle(data)
+            sub_bw.append(1.06 * np.std(data[:40], axis=0) * 40 ** (-1 / 6))
+        assert_allclose(bws[0], np.median(sub_bw, axis=0), rtol=1e-12)
+
     def test_efficient_user_specified_bw(self):
         nobs = 400
         rs = np.random.RandomState(12345)
