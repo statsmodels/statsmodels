@@ -405,6 +405,45 @@ def test_pickand_deriv_args():
     assert_allclose(QuadraticNoArgs().deriv(t), t - 0.5, rtol=1e-14)
 
 
+@pytest.mark.parametrize(
+    "ev_tr, args",
+    [
+        (trev.transform_tawn, (0.5, 0.75, 0.25)),
+        (trev.transform_joe, (0.5, 0.75, 4.0)),
+        (trev.transform_tawn2, (0.5, 0.25)),
+        (trev.transform_hr, (0.5,)),
+        (trev.transform_tev, (0.8, 4)),
+    ],
+)
+@pytest.mark.parametrize("method", ["evaluate", "deriv", "deriv2"])
+def test_ev_depfunc_array_like(ev_tr, args, method):
+    # t is documented as array_like: lists and tuples give the same result as
+    # arrays, and the shape of an (n, 1) array is kept
+    func = getattr(ev_tr, method)
+    t = np.array([0.1, 0.35, 0.8])
+    expected = func(t, *args)
+    assert_allclose(func(list(t), *args), expected, rtol=1e-13)
+    assert_allclose(func(tuple(t), *args), expected, rtol=1e-13)
+    res = func(t[:, None].tolist(), *args)
+    assert res.shape == (3, 1)
+    assert_allclose(res[:, 0], expected, rtol=1e-13)
+    # python float, the result is a scalar
+    assert np.shape(func(0.35, *args)) == ()
+    assert_allclose(func(0.35, *args), expected[1], rtol=1e-13)
+
+
+def test_clayton_inverse_array_like():
+    # phi is documented as array_like
+    tr = tra.TransfClayton()
+    phi = np.array([0.1, 1.0, 3.0])
+    expected = (1 + phi) ** (-1 / 2.0)
+    assert_allclose(tr.inverse(phi, 2.0), expected, rtol=1e-14)
+    assert_allclose(tr.inverse(list(phi), 2.0), expected, rtol=1e-14)
+    assert_allclose(tr.inverse(tuple(phi), 2.0), expected, rtol=1e-14)
+    assert np.shape(tr.inverse(1.0, 2.0)) == ()
+    assert_allclose(tr.inverse(1.0, 2.0), expected[1], rtol=1e-14)
+
+
 @pytest.mark.parametrize("case", ev_dep_list)
 def test_ev_dep(case):
     ev_tr, v1, v2, args, res1, res2 = case

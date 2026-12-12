@@ -16,7 +16,7 @@ from statsmodels.tools.numdiff import (
     _approx_fprime_scalar,
     approx_hess,
 )
-from statsmodels.tools.validation import is_int_like
+from statsmodels.tools.validation import array_like, is_int_like
 
 
 class PickandDependence:
@@ -109,6 +109,7 @@ class AsymLogistic(PickandDependence):
         ndarray or float
             Value(s) of the Pickands dependence function at `t`.
         """
+        t = array_like(t, "t", dtype=None, mindim=0)
 
         # if not np.all(_check_args(a1, a2, theta)):
         #    raise ValueError('invalid args')
@@ -120,6 +121,7 @@ class AsymLogistic(PickandDependence):
         return transf
 
     def deriv(self, t, a1, a2, theta):
+        t = array_like(t, "t", dtype=None, mindim=0)
         b = theta
 
         d1 = ((a1 * (a1 * t)**(1/b - 1) - a2 * (a2 * (1 - t))**(1/b - 1)) *
@@ -127,6 +129,7 @@ class AsymLogistic(PickandDependence):
         return d1
 
     def deriv2(self, t, a1, a2, theta):
+        t = array_like(t, "t", dtype=None, mindim=0)
         b = theta
         d2 = ((1 - b) * (a1 * t)**(1/b) * (a2 * (1 - t))**(1/b) *
               ((a1 * t)**(1/b) + (a2 * (1 - t))**(1/b))**(b - 2)
@@ -174,6 +177,7 @@ class AsymNegLogistic(PickandDependence):
         ndarray or float
             Value(s) of the Pickands dependence function at `t`.
         """
+        t = array_like(t, "t", dtype=None, mindim=0)
         # if not np.all(self._check_args(a1, a2, theta)):
         #     raise ValueError('invalid args')
 
@@ -183,6 +187,7 @@ class AsymNegLogistic(PickandDependence):
         return transf
 
     def deriv(self, t, a1, a2, theta):
+        t = array_like(t, "t", dtype=None, mindim=0)
         a1, a2 = a2, a1
         m1 = -1 / theta
         m2 = m1 - 1
@@ -195,6 +200,7 @@ class AsymNegLogistic(PickandDependence):
         return d1
 
     def deriv2(self, t, a1, a2, theta):
+        t = array_like(t, "t", dtype=None, mindim=0)
         b = theta
         a1, a2 = a2, a1
         a1tp = (a1 * (1 - t))**(1/b)
@@ -250,14 +256,17 @@ class AsymMixed(PickandDependence):
         ndarray or float
             Value(s) of the Pickands dependence function at `t`.
         """
+        t = array_like(t, "t", dtype=None, mindim=0)
         transf = 1 - (theta + k) * t + theta * t*t + k * t**3
         return transf
 
     def deriv(self, t, theta, k):
+        t = array_like(t, "t", dtype=None, mindim=0)
         d_dt = - (theta + k) + 2 * theta * t + 3 * k * t**2
         return d_dt
 
     def deriv2(self, t, theta, k):
+        t = array_like(t, "t", dtype=None, mindim=0)
         d2_dt2 = 2 * theta + 6 * k * t
         return d2_dt2
 
@@ -349,6 +358,7 @@ class HR(PickandDependence):
         ndarray or float
             Value(s) of the Pickands dependence function at `t`.
         """
+        t = array_like(t, "t", dtype=None, mindim=0)
         # if not np.all(self._check_args(lamda)):
         #    raise ValueError('invalid args')
 
@@ -369,6 +379,7 @@ class HR(PickandDependence):
         else:
             raise ValueError("order should be 1, 2, or (1,2)")
 
+        t = array_like(t, "t", dtype=None, mindim=0)
         dn = 1 / np.sqrt(2 * np.pi)
         a = lamda
         g = np.log((1. - t) / t) * 0.5 / a
@@ -451,6 +462,7 @@ class TEV(PickandDependence):
         ndarray or float
             Value(s) of the Pickands dependence function at `t`.
         """
+        t = array_like(t, "t", dtype=None, mindim=0)
         x = df  # alias, Genest and Segers use chi, copual package uses df
         # if not np.all(self, _check_args(rho, x)):
         #    raise ValueError('invalid args')

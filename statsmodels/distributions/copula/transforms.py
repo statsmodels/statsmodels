@@ -12,6 +12,8 @@ import warnings
 import numpy as np
 from scipy.special import expm1, gamma
 
+from statsmodels.tools.validation import array_like
+
 
 class Transforms:
     """Base class for transformation (generator) functions of Archimedean
@@ -195,6 +197,7 @@ class TransfClayton(Transforms):
         ndarray
             Value(s) of the inverse generator function at `phi`.
         """
+        phi = array_like(phi, "phi", dtype=None, mindim=0)
         return np.power(1 + phi, -1/theta)
 
     def deriv(self, t, theta):
