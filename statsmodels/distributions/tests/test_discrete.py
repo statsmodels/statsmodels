@@ -432,6 +432,63 @@ class TestDiscretizedBurr12(CheckDiscretized):
         cls.start_params = (0.5, 1, 0.5)
 
 
+class TestDiscretizedOffset:
+    # y = floor(x + d_offset) for a continuous x, so that
+    # P(y = k) = F(k + 1 - d_offset) - F(k - d_offset), with F(x) = 0 for x < 0
+
+    @pytest.mark.parametrize("d_offset", [0.25, 0.5, 1.0])
+    def test_expon(self, d_offset):
+        scale = 2.0
+        dist = DiscretizedCount(stats.expon, d_offset=d_offset)
+        k = np.arange(80)
+        cdf = stats.expon.cdf(k + 1 - d_offset, scale=scale)
+        pmf = np.diff(stats.expon.cdf(np.arange(81) - d_offset, scale=scale))
+        assert_allclose(pmf.sum(), 1, rtol=1e-12)
+        assert_allclose(dist.pmf(k, scale), pmf, rtol=1e-10, atol=1e-16)
+        assert_allclose(dist.cdf(k, scale), cdf, rtol=1e-10)
+        assert_allclose(dist.sf(k, scale), 1 - cdf, rtol=1e-8, atol=1e-14)
+        # for d_offset=1 the pmf at zero is zero
+        assert_allclose(dist.logpmf(k[1:30], scale), np.log(pmf[1:30]), rtol=1e-10)
+        # the quantile function inverts the cdf, just below and above its values
+        ks = np.flatnonzero((pmf > 1e-6) & (1 - cdf > 1e-6))[:8]
+        assert_equal(dist.ppf(cdf[ks] - 1e-8, scale), ks)
+        assert_equal(dist.ppf(cdf[ks] + 1e-8, scale), ks + 1)
+        sf = 1 - cdf
+        assert_equal(dist.isf(sf[ks] + 1e-8, scale), ks)
+        assert_equal(dist.isf(sf[ks] - 1e-8, scale), ks + 1)
+        # moments by summation
+        mean = (k * pmf).sum()
+        var = ((k - mean) ** 2 * pmf).sum()
+        assert_allclose(dist.mean(scale), mean, rtol=1e-8)
+        assert_allclose(dist.var(scale), var, rtol=1e-8)
+
+    @pytest.mark.parametrize("d_offset", [0.3, 0.7])
+    def test_gamma(self, d_offset):
+        args = (2.5, 1.2)
+        dist = DiscretizedCount(stats.gamma, d_offset=d_offset)
+        k = np.arange(100)
+        cdf = stats.gamma.cdf(k + 1 - d_offset, args[0], scale=args[1])
+        pmf = np.diff(stats.gamma.cdf(np.arange(101) - d_offset, args[0], scale=args[1]))
+        assert_allclose(dist.pmf(k, *args), pmf, rtol=1e-10, atol=1e-16)
+        assert_allclose(dist.cdf(k, *args), cdf, rtol=1e-10)
+        assert_allclose(np.cumsum(dist.pmf(k, *args)), cdf, rtol=1e-10)
+
+    # rvs warns about ``random_state`` also if it is not passed
+    @pytest.mark.filterwarnings(
+        "ignore:the 'random_state' keyword is deprecated:FutureWarning"
+    )
+    @pytest.mark.parametrize("d_offset", [0.25, 0.5])
+    def test_rvs_frequencies(self, d_offset):
+        # the frequencies of rvs agree with the pmf. The standard deviation
+        # of a frequency in 40000 draws is at most sqrt(0.25 / 40000) =
+        # 0.0025: allow five standard deviations.
+        scale, n = 2.0, 40000
+        dist = DiscretizedCount(stats.expon, d_offset=d_offset)
+        rvs = dist.rvs(scale, size=n, random_state=np.random.default_rng(321))
+        freq = np.bincount(rvs.astype(int), minlength=12)[:12] / n
+        assert_allclose(freq, dist.pmf(np.arange(12), scale), atol=5 * np.sqrt(0.25 / n))
+
+
 class TestDiscretizedGammaEx:
     # strike outbreaks example from Ch... 2012
 
