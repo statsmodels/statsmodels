@@ -34,8 +34,8 @@ import numpy as np
 import pandas as pd
 from scipy.linalg import block_diag
 
+from statsmodels.base.gmm import GMM
 from statsmodels.regression.linear_model import WLS
-from statsmodels.sandbox.regression.gmm import GMM
 from statsmodels.stats.contrast import ContrastResults
 from statsmodels.tools.docstring import indent
 from statsmodels.tools.validation import array_like

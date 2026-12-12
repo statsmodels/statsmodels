@@ -13,8 +13,8 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.regression import gmm
 from statsmodels.regression.linear_model import OLS
-from statsmodels.sandbox.regression import gmm
 
 
 def get_data():

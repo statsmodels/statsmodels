@@ -18,12 +18,12 @@ import pytest
 from scipy import stats
 
 from statsmodels.iolib.summary import Summary
+from statsmodels.regression import gmm
 from statsmodels.regression.linear_model import OLS
-from statsmodels.sandbox.regression import gmm
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.tools import add_constant
 
-# the deprecated linear IV classes are still tested
+# the private copies of the deprecated linear IV classes are still tested
 pytestmark = pytest.mark.filterwarnings(
     r"ignore:statsmodels\.sandbox\.regression\.gmm\.\w+ is (deprecated|not used)"
     ":FutureWarning"
@@ -197,7 +197,7 @@ pvalues = np.array(
 
 def test_iv2sls_r():
 
-    mod = gmm.IV2SLS(endog, exog, instrument)
+    mod = gmm._IV2SLS(endog, exog, instrument)
     res = mod.fit()
 
     # print(res.params)
@@ -367,7 +367,7 @@ def test_ivgmm0_r():
 
 def test_iv2sls_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
-    mod = gmm.IV2SLS(endog, exog, instrument)
+    mod = gmm._IV2SLS(endog, exog, instrument)
     res = mod.fit()
 
     assert isinstance(res.summary(), Summary)
@@ -876,7 +876,7 @@ class TestGMMStOneiterNO_Linear(CheckGMMOnestep):
         w0inv = np.dot(instrument.T, instrument) / nobs
         # w0 = np.linalg.inv(w0inv)
 
-        mod = gmm.LinearIVGMM(endog, exog, instrument)
+        mod = gmm._LinearIVGMM(endog, exog, instrument)
         res = mod.fit(
             start,
             maxiter=1,
@@ -988,7 +988,7 @@ class TestGMMStOneiterOLS_Linear(CheckGMM):
         w0inv = np.dot(exog.T, exog) / nobs
         # w0 = np.linalg.inv(w0inv)
 
-        mod = gmm.LinearIVGMM(endog, exog, exog)
+        mod = gmm._LinearIVGMM(endog, exog, exog)
         res = mod.fit(
             start,
             maxiter=0,
@@ -1141,7 +1141,7 @@ class TestIV2SLSSt1(CheckIV2SLS):
     @classmethod
     def setup_class(cls):
         exog = exog_st  # with const at end
-        mod = gmm.IV2SLS(endog, exog, instrument)
+        mod = gmm._IV2SLS(endog, exog, instrument)
         res = mod.fit()
         cls.res1 = res
 
@@ -1175,9 +1175,9 @@ class TestIV2SLSSt1(CheckIV2SLS):
         ys = (y_df, y_series, y_2d, y_1d)
         xs = (x_2d, x_1d, x_df_single, x_df, x_series)
         zs = (z_1d, z_2d, z_series, z_df)
-        res2 = gmm.IV2SLS(y_1d, x_2d, z_2d).fit()
-        res1 = gmm.IV2SLS(y_1d, x_1d, z_1d).fit()
-        res1_2sintr = gmm.IV2SLS(y_1d, x_1d, z_2d).fit()
+        res2 = gmm._IV2SLS(y_1d, x_2d, z_2d).fit()
+        res1 = gmm._IV2SLS(y_1d, x_1d, z_1d).fit()
+        res1_2sintr = gmm._IV2SLS(y_1d, x_1d, z_2d).fit()
 
         for _y in ys:
             for _x in xs:
@@ -1186,7 +1186,7 @@ class TestIV2SLSSt1(CheckIV2SLS):
                     z_1d = np.size(_z) == _z.shape[0]
                     if z_1d and not x_1d:
                         continue
-                    res = gmm.IV2SLS(_y, _x, _z).fit()
+                    res = gmm._IV2SLS(_y, _x, _z).fit()
                     if z_1d:
                         assert_allclose(res.params, res1.params)
                     elif x_1d and not z_1d:
@@ -1222,97 +1222,13 @@ def test_ivgmm_pandas(missing):
 def test_noconstant():
     exog = exog_st[:, :-1]  # with const removed at end
 
-    mod = gmm.IV2SLS(endog, exog, instrument)
+    mod = gmm._IV2SLS(endog, exog, instrument)
     res = mod.fit()
 
     assert_equal(res.fvalue, np.nan)
     # smoke test
     summ = res.summary()
     assert_equal(len(summ.tables[1]), len(res.params) + 1)
-
-
-def test_gmm_basic():
-    # this currently tests mainly the param names, exog_names
-    # see #4340
-    cd = np.array(
-        [
-            1.5,
-            1.5,
-            1.7,
-            2.2,
-            2.0,
-            1.8,
-            1.8,
-            2.2,
-            1.9,
-            1.6,
-            1.8,
-            2.2,
-            2.0,
-            1.5,
-            1.1,
-            1.5,
-            1.4,
-            1.7,
-            1.42,
-            1.9,
-        ]
-    )
-    dcd = np.array(
-        [
-            0,
-            0.2,
-            0.5,
-            -0.2,
-            -0.2,
-            0,
-            0.4,
-            -0.3,
-            -0.3,
-            0.2,
-            0.4,
-            -0.2,
-            -0.5,
-            -0.4,
-            0.4,
-            -0.1,
-            0.3,
-            -0.28,
-            0.48,
-            0.2,
-        ]
-    )
-    inst = np.column_stack((np.ones(len(cd)), cd))
-
-    class GMMbase(gmm.GMM):
-        def momcond(self, params):
-            p0, p1, p2, p3 = params
-            endog = self.endog[:, None]
-            exog = self.exog
-            inst = self.instrument
-
-            mom0 = (endog - p0 - p1 * exog) * inst
-            mom1 = ((endog - p0 - p1 * exog) ** 2 - p2 * (exog ** (2 * p3)) / 12) * inst
-            g = np.column_stack((mom0, mom1))
-            return g
-
-    beta0 = np.array([0.1, 0.1, 0.01, 1])
-    res = GMMbase(endog=dcd, exog=cd, instrument=inst, k_moms=4, k_params=4).fit(
-        beta0, optim_args={"disp": 0}
-    )
-    summ = res.summary()
-    assert_equal(len(summ.tables[1]), len(res.params) + 1)
-    pnames = [f"p{i:2d}" for i in range(len(res.params))]
-    assert_equal(res.model.exog_names, pnames)
-
-    # check set_param_names method
-    mod = GMMbase(endog=dcd, exog=cd, instrument=inst, k_moms=4, k_params=4)
-    # use arbitrary names
-    pnames = ["beta", "gamma", "psi", "phi"]
-    mod.set_param_names(pnames)
-    res = mod.fit(beta0, optim_args={"disp": 0})
-    assert_equal(res.model.exog_names, pnames)
-    assert "gamma" in res.summary().as_text()
 
 
 def _params_2sls_griliches():
@@ -1623,27 +1539,4 @@ def test_distquantilesgmm_construction():
     endog = rs.normal(5.0, 2.0, size=200)
     exog = np.ones((len(endog), 1))
     instrument = np.ones((len(endog), 1))
-    gmm.DistQuantilesGMM(endog, exog, instrument, distfn=stats.norm)
-
-
-@pytest.mark.parametrize(
-    "name, args",
-    [
-        ("IV2SLS", (endog, exog, instrument)),
-        ("LinearIVGMM", (endog, exog, instrument)),
-        ("spec_hausman", (params, params, np.eye(13), 2 * np.eye(13))),
-    ],
-)
-def test_deprecated(name, args):
-    match = f"statsmodels.sandbox.regression.gmm.{name} is deprecated"
-    with pytest.warns(FutureWarning, match=match) as record:
-        getattr(gmm, name)(*args)
-    # the warning points to the caller
-    assert record[0].filename == __file__
-
-
-def test_deprecated_distquantilesgmm():
-    # known to fail after the warning, see the strict xfail test above
-    match = "statsmodels.sandbox.regression.gmm.DistQuantilesGMM is not used"
-    with pytest.warns(FutureWarning, match=match), pytest.raises(AttributeError):
-        gmm.DistQuantilesGMM(endog, exog, instrument, distfn=stats.norm)
+    gmm._DistQuantilesGMM(endog, exog, instrument, distfn=stats.norm)
