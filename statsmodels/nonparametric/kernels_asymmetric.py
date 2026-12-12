@@ -42,6 +42,8 @@ License: BSD-3
 
 """
 
+import warnings
+
 import numpy as np
 from scipy import special, stats
 
@@ -255,6 +257,16 @@ def _check_batch_size(batch_size):
             f"elements in an intermediate array. Got batch_size={batch_size}."
         )
     return max_elements
+
+
+def _warn_deprecated_kernel(name, replacement):
+    """Warn that an unused explicit-formula kernel function is deprecated."""
+    warnings.warn(
+        f"{name} is not used. It is deprecated and will be removed after "
+        f"statsmodels 0.18 is released. Use {replacement} instead.",
+        FutureWarning,
+        stacklevel=3,
+    )
 
 
 def _kernel_asym_batch(kfunc, x, sample, bw, weights, max_elements):
@@ -722,12 +734,20 @@ kernel_pdf_invgauss.__doc__ = f"""\
 def kernel_pdf_invgauss_(x, sample, bw):
     """Inverse gaussian kernel density, explicit formula
 
+    .. deprecated:: 0.16.0
+
+       ``kernel_pdf_invgauss_`` is not used. It is deprecated and will be
+       removed after statsmodels 0.18 is released. Use
+       ``pdf_kernel_asym(x, sample, bw, "invgauss")``, which gives the same
+       estimate.
+
     Scaillet 2004
 
     Parameters
     ----------
-    x : float or array_like
-        Points for which density is evaluated. ``x`` can be scalar or 1-dim.
+    x : float or ndarray
+        Points for which density is evaluated. ``x`` is a scalar or an array
+        of shape (m, 1) for m points.
     sample : array_like
         1-d sample from which kernel estimate is computed.
     bw : float
@@ -738,6 +758,9 @@ def kernel_pdf_invgauss_(x, sample, bw):
     pdf : float or ndarray
         Estimate of pdf at points x, averaged over `sample`.
     """
+    _warn_deprecated_kernel(
+        "kernel_pdf_invgauss_", 'pdf_kernel_asym(x, sample, bw, "invgauss")'
+    )
     pdf = (
         1
         / np.sqrt(2 * np.pi * bw * sample**3)
@@ -794,12 +817,19 @@ kernel_pdf_recipinvgauss.__doc__ = f"""\
 def kernel_pdf_recipinvgauss_(x, sample, bw):
     """Reciprocal inverse gaussian kernel density, explicit formula
 
+    .. deprecated:: 0.16.0
+
+       ``kernel_pdf_recipinvgauss_`` is not used. It is deprecated and will
+       be removed after statsmodels 0.18 is released. Use
+       :func:`kernel_pdf_recipinvgauss`, which computes the same kernel.
+
     Scaillet 2004
 
     Parameters
     ----------
-    x : float or array_like
-        Points for which density is evaluated. ``x`` can be scalar or 1-dim.
+    x : float or ndarray
+        Points for which density is evaluated. ``x`` is a scalar or an array
+        of shape (m, 1) for m points.
     sample : array_like
         1-d sample from which kernel estimate is computed.
     bw : float
@@ -819,7 +849,7 @@ def kernel_pdf_recipinvgauss_(x, sample, bw):
        (x - bw) / sample)`` as in Scaillet (2004). Misplaced parentheses
        made it ``-sample / (2 * bw) - 2 + (x - bw) / sample``.
     """
-
+    _warn_deprecated_kernel("kernel_pdf_recipinvgauss_", "kernel_pdf_recipinvgauss")
     c = x - bw
     pdf = (
         1
@@ -955,12 +985,20 @@ kernel_cdf_lognorm.__doc__ = f"""\
 def kernel_pdf_lognorm_(x, sample, bw):
     """Log-normal kernel for density, pdf, estimation, explicit formula
 
+    .. deprecated:: 0.16.0
+
+       ``kernel_pdf_lognorm_`` is not used. It is deprecated and will be
+       removed after statsmodels 0.18 is released. Use
+       ``pdf_kernel_asym(x, sample, bw, "lognorm")``, which gives the same
+       estimate.
+
     Jin, Kawczak 2003
 
     Parameters
     ----------
-    x : float or array_like
-        Points for which density is evaluated. ``x`` can be scalar or 1-dim.
+    x : float or ndarray
+        Points for which density is evaluated. ``x`` is a scalar or an array
+        of shape (m, 1) for m points.
     sample : array_like
         1-d sample from which kernel estimate is computed.
     bw : float
@@ -971,6 +1009,9 @@ def kernel_pdf_lognorm_(x, sample, bw):
     pdf : float or ndarray
         Estimate of pdf at points x, averaged over `sample`.
     """
+    _warn_deprecated_kernel(
+        "kernel_pdf_lognorm_", 'pdf_kernel_asym(x, sample, bw, "lognorm")'
+    )
     term = 8 * np.log(1 + bw)  # this is 2 * variance in normal pdf
     pdf = (
         1
