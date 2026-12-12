@@ -330,10 +330,16 @@ cdef bint calculate_weights(np.ndarray[DTYPE_t, ndim = 1] x,
 
     cdef:
         np.ndarray[DTYPE_t, ndim = 1] x_j = x[left_end:right_end]
-        np.ndarray[DTYPE_t, ndim = 1] dist_i_j = np.abs(x_j - xval) / radius
+        np.ndarray[DTYPE_t, ndim = 1] dist_i_j
         bint reg_ok = 1  # True
         double sum_weights
         int num_nonzero_weights = 0
+
+    if radius == 0.0:
+        # All neighbors are tied with xval
+        return calculate_tied_weights(x, weights, resid_weights, xval,
+                                      left_end, right_end)
+    dist_i_j = np.abs(x_j - xval) / radius
 
     # Assign the distance measure to the weights, then apply the tricube
     # function to change in-place.
@@ -423,6 +429,11 @@ cdef void calculate_y_fit(np.ndarray[DTYPE_t, ndim = 1] x,
             # Fill a bad regression with the original value
             # only possible when not using xvals distinct from x
             y_fit[i] = y[i]
+    elif x[left_end] == xval and x[right_end - 1] == xval:
+        # All neighbors are tied with xval: the weighted mean of every point
+        # at xval, with the weights of calculate_tied_weights
+        for j in range(left_end, tied_right_end(x, xval, right_end)):
+            y_fit[i] += weights[j] * y[j]
     else:
         for j in range(left_end, right_end):
             sum_weighted_x += weights[j] * x[j]
@@ -434,6 +445,94 @@ cdef void calculate_y_fit(np.ndarray[DTYPE_t, ndim = 1] x,
             p_i_j = weights[j] * (1.0 + (xval - sum_weighted_x) *
                              (x[j] - sum_weighted_x) / weighted_sqdev_x)
             y_fit[i] += p_i_j * y[j]
+
+
+cdef Py_ssize_t tied_right_end(const double[::1] x,
+                               double xval,
+                               Py_ssize_t right_end):
+    """
+    Extend a neighborhood of points tied with xval to every point at xval.
+
+    update_neighborhood stops shifting the neighborhood as soon as its
+    left-most point is at xval, so a neighborhood of points tied with xval
+    starts at the first point at xval and only needs to be extended to the
+    right.
+
+    Parameters
+    ----------
+    x : 1-D numpy array
+        The sorted input x-values.
+    xval : float
+        The x-value of the point currently being fit.
+    right_end : indexing integer
+        The index of the right-most point in the neighborhood
+        of xval. Non-inclusive, s.t. the neighborhood is
+        x[left_end] <= x < x[right_end].
+
+    Returns
+    -------
+    right_end : indexing integer
+        One more than the index of the last point at xval.
+    """
+    cdef Py_ssize_t n = x.shape[0]
+
+    while right_end < n and x[right_end] == xval:
+        right_end += 1
+    return right_end
+
+
+cdef bint calculate_tied_weights(np.ndarray[DTYPE_t, ndim = 1] x,
+                                 np.ndarray[DTYPE_t, ndim = 1] weights,
+                                 np.ndarray[DTYPE_t, ndim = 1] resid_weights,
+                                 DTYPE_t xval,
+                                 Py_ssize_t left_end,
+                                 Py_ssize_t right_end):
+    """
+    Calculate weights when all neighbors are tied with xval
+
+    The neighborhood has radius zero, so the distance weights are not
+    defined, and the local linear fit reduces to a weighted mean of the
+    points at xval. Every point at xval gets its residual weight, also the
+    points to the right of the neighborhood, so that the fit does not depend
+    on the order of tied points.
+
+    Parameters
+    ----------
+    x : 1-D numpy array
+        The sorted input x-values.
+    weights : 1-D numpy array
+        The vector of regression weights.
+    resid_weights : 1-D numpy array
+        The vector of residual weights from the last iteration.
+    xval : float
+        The x-value of the point currently being fit.
+    left_end : indexing integer
+        The index of the left-most point in the neighborhood of xval.
+    right_end : indexing integer
+        The index of the right-most point in the neighborhood
+        of xval. Non-inclusive, s.t. the neighborhood is
+        x[left_end] <= x < x[right_end].
+
+    Returns
+    -------
+    reg_ok : bool
+        If True, some points at xval have positive weight. Also, changes
+        elements of weights in-place, so that the weights sum to one.
+    """
+    cdef:
+        Py_ssize_t j
+        double sum_weights = 0.0
+
+    right_end = tied_right_end(x, xval, right_end)
+    for j in range(left_end, right_end):
+        weights[j] = resid_weights[j]
+        sum_weights += weights[j]
+    if sum_weights <= 0.0:
+        return 0  # False
+    for j in range(left_end, right_end):
+        weights[j] /= sum_weights
+    return 1  # True
+
 
 cdef void interpolate_skipped_fits(const double[::1] xvals,
                                    double[::1] y_fit,
