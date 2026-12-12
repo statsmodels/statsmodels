@@ -33,7 +33,7 @@ Moving Window Statistics
 .. deprecated:: 0.16.0
 
    The moving window statistics in ``statsmodels.sandbox.tsa.movstat`` are
-   deprecated and will be removed after statsmodels 0.18 is released.
+   deprecated and will be removed in statsmodels 0.18.0.
 
 Most moving window statistics, like rolling mean, moments (up to 4th order), min,
 max, mean, and variance, are covered by the functions for `Moving (rolling)

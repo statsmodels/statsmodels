@@ -52,7 +52,7 @@ def _deprecated(name, replacement):
     # stacklevel 3: the caller of the deprecated function
     warnings.warn(
         f"statsmodels.sandbox.tsa.movstat.{name} is deprecated and will be "
-        f"removed after statsmodels 0.18 is released. Use {replacement} "
+        f"removed in statsmodels 0.18.0. Use {replacement} "
         "instead.",
         FutureWarning,
         stacklevel=3,
@@ -65,8 +65,8 @@ def expandarr(x, k):
 
     .. deprecated:: 0.16.0
 
-       ``expandarr`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use :func:`numpy.pad` with ``mode="edge"``
+       ``expandarr`` is deprecated and will be removed in statsmodels
+       0.18.0. Use :func:`numpy.pad` with ``mode="edge"``
        instead.
 
     Parameters
@@ -98,8 +98,8 @@ def movorder(x, order="med", windsize=3, lag="lagged"):
 
     .. deprecated:: 0.16.0
 
-       ``movorder`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use :func:`scipy.ndimage.rank_filter` or
+       ``movorder`` is deprecated and will be removed in statsmodels
+       0.18.0. Use :func:`scipy.ndimage.rank_filter` or
        :func:`scipy.ndimage.median_filter` with ``mode="nearest"``
        instead. It is known to raise a TypeError for the string orders
        "med", "min" and "max".
@@ -160,8 +160,8 @@ def movmean(x, windowsize=3, lag="lagged"):
 
     .. deprecated:: 0.16.0
 
-       ``movmean`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use :func:`scipy.ndimage.uniform_filter1d` with
+       ``movmean`` is deprecated and will be removed in statsmodels
+       0.18.0. Use :func:`scipy.ndimage.uniform_filter1d` with
        ``mode="nearest"`` or ``pandas.Series.rolling(windowsize).mean()``
        instead. It is known to return a result whose length differs from
        that of ``x`` for ``lag="leading"`` unless ``windowsize`` is 3 (with
@@ -202,8 +202,8 @@ def movvar(x, windowsize=3, lag="lagged"):
 
     .. deprecated:: 0.16.0
 
-       ``movvar`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use ``pandas.Series.rolling(windowsize).var(ddof=0)``
+       ``movvar`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``pandas.Series.rolling(windowsize).var(ddof=0)``
        instead. It is known to return a result whose length differs from
        that of ``x`` for ``lag="leading"`` unless ``windowsize`` is 3 (with
        wrong values from ``windowsize=5`` on), and for ``lag="centered"``
@@ -238,8 +238,8 @@ def movmoment(x, k, windowsize=3, lag="lagged"):
 
     .. deprecated:: 0.16.0
 
-       ``movmoment`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use :func:`scipy.ndimage.uniform_filter1d` of
+       ``movmoment`` is deprecated and will be removed in statsmodels
+       0.18.0. Use :func:`scipy.ndimage.uniform_filter1d` of
        ``x**k`` with ``mode="nearest"`` instead. It is known to return a
        result whose length differs from that of ``x`` for
        ``lag="leading"`` unless ``windowsize`` is 3 (with wrong values from
