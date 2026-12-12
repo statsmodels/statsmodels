@@ -6,6 +6,7 @@ Author: Josef Perktold
 
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 
 # load data into module namespace
@@ -140,6 +141,84 @@ class TestNegBinPMargin(CheckMarginMixin):
         cls.res1 = res_stata.results_negbin_margins_cont
         cls.rtol_fac = 5e1
         # negbin has lower agreement with Stata in this case
+
+
+def _logit_for_atexog():
+    rng = np.random.default_rng(20261213)
+    nobs = 400
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    prob = 1 / (1 + np.exp(-(exog @ [0.2, 0.9, -0.6])))
+    return Logit(rng.binomial(1, prob), exog).fit(disp=0)
+
+
+def _logit_margeff_at_point(res, point):
+    # closed form marginal effects and delta method standard errors of a
+    # logit model at a single point: p (1 - p) b_k and its derivative
+    params = np.asarray(res.params)
+    point = np.asarray(point, dtype=float)
+    prob = 1 / (1 + np.exp(-point @ params))
+    dens = prob * (1 - prob)
+    effects = dens * params
+    jac = dens * (1 - 2 * prob) * np.outer(params, point) + dens * np.eye(3)
+    cov = jac @ np.asarray(res.cov_params()) @ jac.T
+    return effects[1:], np.sqrt(np.diag(cov))[1:]
+
+
+@pytest.mark.parametrize("at", ["overall", "mean", "median"])
+@pytest.mark.parametrize(
+    "make_atexog",
+    [
+        list,
+        tuple,
+        lambda point: [list(point)],
+        np.array,
+        lambda point: np.array([point]),
+        pd.Series,
+        lambda point: pd.DataFrame([point]),
+    ],
+    ids=["list", "tuple", "list2d", "array1d", "array2d", "series", "dataframe"],
+)
+def test_get_margeff_atexog_array_like(make_atexog, at):
+    # one observation in atexog: the marginal effects at this point
+    res = _logit_for_atexog()
+    point = [1.0, 0.5, -1.0]
+    marge = res.get_margeff(at=at, atexog=make_atexog(point))
+    effects, se = _logit_margeff_at_point(res, point)
+    assert_allclose(marge.margeff, effects, rtol=1e-10)
+    assert_allclose(marge.margeff_se, se, rtol=1e-6)
+
+
+def test_get_margeff_atexog_array_like_observations():
+    # several observations in atexog, lists and frames are like arrays
+    res = _logit_for_atexog()
+    points = np.array([[1.0, 0.5, -1.0], [1.0, -0.3, 0.8], [1.0, 1.2, 0.1]])
+    expected = res.get_margeff(atexog=points)
+    individual = [_logit_margeff_at_point(res, point)[0] for point in points]
+    assert_allclose(expected.margeff, np.mean(individual, axis=0), rtol=1e-10)
+    for atexog in [points.tolist(), pd.DataFrame(points)]:
+        marge = res.get_margeff(atexog=atexog)
+        assert_allclose(marge.margeff, expected.margeff, rtol=1e-12)
+        assert_allclose(marge.margeff_se, expected.margeff_se, rtol=1e-12)
+
+
+@pytest.mark.parametrize("atexog", [[1.0, 0.5], np.ones((4, 2)), pd.DataFrame([[1, 2]])])
+def test_get_margeff_atexog_wrong_number_of_variables(atexog):
+    res = _logit_for_atexog()
+    with pytest.raises(ValueError, match="atexog"):
+        res.get_margeff(atexog=atexog)
+
+
+def test_get_margeff_zero_atexog_dict():
+    # the variables in atexog are not zero with at="zero"
+    res = _logit_for_atexog()
+    marge = res.get_margeff(at="zero", atexog={1: 0.5})
+    effects, se = _logit_margeff_at_point(res, [1.0, 0.5, 0.0])
+    assert_allclose(marge.margeff, effects, rtol=1e-10)
+    assert_allclose(marge.margeff_se, se, rtol=1e-6)
+    marge = res.get_margeff(at="zero", atexog={1: 0.5, 2: -2.0})
+    effects, se = _logit_margeff_at_point(res, [1.0, 0.5, -2.0])
+    assert_allclose(marge.margeff, effects, rtol=1e-10)
+    assert_allclose(marge.margeff_se, se, rtol=1e-6)
 
 
 def test_discrete_margins_summary_single_equation():
