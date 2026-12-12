@@ -2915,3 +2915,66 @@ def test_confint_poisson_2indep_sqrtcc_array_like():
             counts[0], 10, counts[1], 10, method="sqrtcc", compare="ratio", alpha=alpha
         )
         assert_allclose(np.column_stack(ci), expected, rtol=1e-12)
+
+
+def _wilson_ratio_ci(count1, exposure1, count2, exposure2, alpha):
+    # The score statistic for the ratio, (y1 - y2 * r * n1 / n2) /
+    # sqrt((y1 + y2) * r * n1 / n2), is the Wilson score statistic of the
+    # conditional binomial y1 | y1 + y2 with p = r n1 / (r n1 + n2). The
+    # interval for the ratio is the Wilson interval of scipy mapped back to r.
+    res = stats.binomtest(count1, count1 + count2)
+    ci = res.proportion_ci(confidence_level=1 - alpha, method="wilson")
+    d = exposure2 / exposure1
+    upp = np.inf if ci.high == 1 else ci.high / (1 - ci.high) * d
+    return ci.low / (1 - ci.low) * d, upp
+
+
+@pytest.mark.parametrize("alpha", [0.01, 0.05, 0.1])
+@pytest.mark.parametrize(
+    "count1, exposure1, count2, exposure2",
+    [(7, 10, 12, 20), (41, 2969, 15, 1106), (1, 50, 3, 80)],
+)
+def test_confint_poisson_2indep_score_ratio_wilson(
+    count1, exposure1, count2, exposure2, alpha
+):
+    ci = confint_poisson_2indep(
+        count1, exposure1, count2, exposure2, method="score", compare="ratio",
+        alpha=alpha,
+    )
+    expected = _wilson_ratio_ci(count1, exposure1, count2, exposure2, alpha)
+    assert_allclose(ci, expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("alpha", [0.01, 0.05, 0.1])
+@pytest.mark.parametrize(
+    "count1, exposure1, count2, exposure2",
+    [(0, 10, 5, 20), (0, 100, 3, 100), (0, 50, 1, 80),
+     (5, 10, 0, 20), (3, 100, 0, 100), (1, 50, 0, 80)],
+)
+def test_confint_poisson_2indep_score_ratio_zero_count(
+    count1, exposure1, count2, exposure2, alpha
+):
+    # With count1 = 0 the score statistic is -sqrt(count2 * r * n1 / n2), so
+    # the p-value is 1 at r = 0 and the lower limit is 0. With count2 = 0 it
+    # is sqrt(count1 * n2 / (r * n1)), the p-value goes to 1 as r grows and
+    # the upper limit is inf. The other limit has a closed form.
+    ci = confint_poisson_2indep(
+        count1, exposure1, count2, exposure2, method="score", compare="ratio",
+        alpha=alpha,
+    )
+    crit2 = stats.norm.isf(alpha / 2) ** 2
+    if count1 == 0:
+        expected = (0, crit2 / count2 * exposure2 / exposure1)
+    else:
+        expected = (count1 / crit2 * exposure2 / exposure1, np.inf)
+    assert_allclose(ci, expected, rtol=1e-6)
+    # the finite limit also agrees with the Wilson interval of scipy
+    i = 1 if count1 == 0 else 0
+    wilson = _wilson_ratio_ci(count1, exposure1, count2, exposure2, alpha)
+    assert_allclose(ci[i], wilson[i], rtol=1e-6)
+
+
+def test_confint_poisson_2indep_score_ratio_both_zero():
+    # no events in either sample, the data say nothing about the ratio
+    ci = confint_poisson_2indep(0, 10, 0, 20, method="score", compare="ratio")
+    assert_equal(ci, (0, np.inf))
