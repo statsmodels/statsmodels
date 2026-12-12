@@ -4756,10 +4756,10 @@ class OLSResults(RegressionResults):
             The significance level.  Default is 0.05.
         upper_bound : float, optional
             The maximum value the upper limit can be.  Default is the
-            99.9% confidence value under OLS assumptions.
+            upper limit of the 99% confidence interval under OLS assumptions.
         lower_bound : float, optional
-            The minimum value the lower limit can be.  Default is the 99.9%
-            confidence value under OLS assumptions.
+            The minimum value the lower limit can be.  Default is the lower
+            limit of the 99% confidence interval under OLS assumptions.
         method : {'nm', 'powell'}, optional
             Can either be 'nm' for Nelder-Mead or 'powell' for Powell.  The
             optimization method that optimizes over nuisance parameters.

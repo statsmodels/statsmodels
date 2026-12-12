@@ -369,15 +369,17 @@ class DiscreteModel(base.LikelihoodModel):
         trim_mode : {'auto', 'size', 'off'}, optional
             If not 'off', trim (set to zero) parameters that would have been
             zero if the solver reached the theoretical minimum.
-            If 'auto', trim params using the Theory above.
+            If 'auto', trim params using the optimality conditions in the
+            Notes: a parameter is set to zero when condition (ii) holds.
             If 'size', trim params if they have very small absolute value.
         size_trim_tol : float, optional
             Tolerance used when trim_mode == 'size'.
         auto_trim_tol : float, optional
             Tolerance used when trim_mode == 'auto'.
         qc_tol : float, optional
-            Print warning and do not allow auto trim when (ii) (above) is
-            violated by this much.
+            Issue a ConvergenceWarning and do not allow auto trim when the
+            bound on the derivative in (ii) (see Notes) is violated by this
+            much.
         qc_verbose : bool, optional
             If true, print out a full QC report upon failure.
         **kwargs
