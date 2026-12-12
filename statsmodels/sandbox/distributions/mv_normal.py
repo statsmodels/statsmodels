@@ -1,162 +1,60 @@
 """Multivariate Normal and t distributions
 
+.. deprecated:: 0.16.0
 
+   Everything in this module is deprecated and will be removed after
+   statsmodels 0.18 is released. Use ``scipy.stats.multivariate_normal`` and
+   ``scipy.stats.multivariate_t`` instead.
 
 Created on Sat May 28 15:38:23 2011
 
 @author: Josef Perktold
-
-TODO:
-* renaming,
-    - after adding t distribution, cov does not make sense for Sigma    DONE
-    - should mean also be renamed to mu, if there will be distributions
-      with mean != mu
-* not sure about corner cases
-    - behavior with (almost) singular sigma or transforms
-    - df <= 2, is everything correct if variance is not finite or defined ?
-* check to return possibly univariate distribution for marginals or conditional
-    distributions, does univariate special case work? seems ok for conditional
-* are all the extra transformation methods useful outside of testing ?
-  - looks like I have some mixup in definitions of standardize, normalize
-* new methods marginal, conditional, ... just added, typos ?
-  - largely tested for MVNormal, not yet for MVT   DONE
-* conditional: reusing, vectorizing, should we reuse a projection matrix or
-  allow for a vectorized, conditional_mean similar to OLS.predict
-* add additional things similar to LikelihoodModelResults? quadratic forms,
-  F distribution, and others ???
-* add Delta method for nonlinear functions here, current function is hidden
-  somewhere in miscmodels
-* raise ValueErrors for wrong input shapes, currently only partially checked
-
-* quantile method (ppf for equal bounds for multiple testing) is missing
-  http://svitsrv25.epfl.ch/R-doc/library/mvtnorm/html/qmvt.html seems to use
-  just a root finder for inversion of cdf
-
-* normalize has ambiguous definition, and mixing it up in different versions
-  std from sigma or std from cov ?
-  I would like to get what I need for mvt-cdf, or not
-  univariate standard t distribution has scale=1 but std>1
-  FIXED: add std_sigma, and normalize uses std_sigma
-
-* more work: bivariate distributions,
-  inherit from multivariate but overwrite some methods for better efficiency,
-  e.g., cdf and expect
-
-I kept the original MVNormal0 class as reference, can be deleted
-
-
-See Also
---------
-sandbox/examples/ex_mvelliptical.py
-
-Examples
---------
-
-Note, several parts of these examples are random and the numbers will not be
-(exactly) the same.
-
->>> import numpy as np
->>> import statsmodels.sandbox.distributions.mv_normal as mvd
->>>
->>> from numpy.testing import assert_array_almost_equal
->>>
->>> cov3 = np.array([[ 1.  ,  0.5 ,  0.75],
-...                    [ 0.5 ,  1.5 ,  0.6 ],
-...                    [ 0.75,  0.6 ,  2.  ]])
-
->>> mu = np.array([-1, 0.0, 2.0])
-
-multivariate normal distribution
---------------------------------
-
->>> mvn3 = mvd.MVNormal(mu, cov3)
->>> mvn3.rvs(size=3)
-array([[-0.08559948, -1.0319881 ,  1.76073533],
-       [ 0.30079522,  0.55859618,  4.16538667],
-       [-1.36540091, -1.50152847,  3.87571161]])
-
->>> mvn3.std
-array([ 1.        ,  1.22474487,  1.41421356])
->>> a = [0.0, 1.0, 1.5]
->>> mvn3.pdf(a)
-0.013867410439318712
->>> mvn3.cdf(a)
-0.31163181123730122
-
-Monte Carlo integration
-
->>> mvn3.expect_mc(lambda x: (x<a).all(-1), size=100000)
-0.30958999999999998
->>> mvn3.expect_mc(lambda x: (x<a).all(-1), size=1000000)
-0.31197399999999997
-
-multivariate t distribution
----------------------------
-
->>> mvt3 = mvd.MVT(mu, cov3, 4)
->>> mvt3.rvs(size=4)
-array([[-0.94185437,  0.3933273 ,  2.40005487],
-       [ 0.07563648,  0.06655433,  7.90752238],
-       [ 1.06596474,  0.32701158,  2.03482886],
-       [ 3.80529746,  7.0192967 ,  8.41899229]])
-
->>> mvt3.pdf(a)
-0.010402959362646937
->>> mvt3.cdf(a)
-0.30269483623249821
->>> mvt3.expect_mc(lambda x: (x<a).all(-1), size=1000000)
-0.30271199999999998
-
->>> mvt3.cov
-array([[ 2. ,  1. ,  1.5],
-       [ 1. ,  3. ,  1.2],
-       [ 1.5,  1.2,  4. ]])
->>> mvt3.corr
-array([[ 1.        ,  0.40824829,  0.53033009],
-       [ 0.40824829,  1.        ,  0.34641016],
-       [ 0.53033009,  0.34641016,  1.        ]])
-
-get normalized distribution
-
->>> mvt3n = mvt3.normalized()
->>> mvt3n.sigma
-array([[ 1.        ,  0.40824829,  0.53033009],
-       [ 0.40824829,  1.        ,  0.34641016],
-       [ 0.53033009,  0.34641016,  1.        ]])
->>> mvt3n.cov
-array([[ 2.        ,  0.81649658,  1.06066017],
-       [ 0.81649658,  2.        ,  0.69282032],
-       [ 1.06066017,  0.69282032,  2.        ]])
-
-What's currently there?
-
->>> [i for i in dir(mvn3) if not i[0]=='_']
-['affine_transformed', 'cdf', 'cholsigmainv', 'conditional', 'corr', 'cov',
-'expect_mc', 'extra_args', 'logdetsigma', 'logpdf', 'marginal', 'mean',
-'normalize', 'normalized', 'normalized2', 'nvars', 'pdf', 'rvs', 'sigma',
-'sigmainv', 'standardize', 'standardized', 'std', 'std_sigma', 'whiten']
-
->>> [i for i in dir(mvt3) if not i[0]=='_']
-['affine_transformed', 'cdf', 'cholsigmainv', 'corr', 'cov', 'df', 'expect_mc',
-'extra_args', 'logdetsigma', 'logpdf', 'marginal', 'mean', 'normalize',
-'normalized', 'normalized2', 'nvars', 'pdf', 'rvs', 'sigma', 'sigmainv',
-'standardize', 'standardized', 'std', 'std_sigma', 'whiten']
-
 """
 
 from statsmodels.compat.pandas import deprecate_kwarg
 
+import warnings
+
 import numpy as np
 from scipy import special
 
-from statsmodels.sandbox.distributions.multivariate import mvstdtprob
+# mvstdtprob and mvnormcdf were importable from this module
+from statsmodels.sandbox.distributions.multivariate import (  # noqa: F401
+    _mvstdtprob,
+    mvstdtprob,
+)
 from statsmodels.tools.rng_qrng import check_random_state
 
-from .extras import mvnormcdf
+from .extras import _mvnormcdf, mvnormcdf  # noqa: F401
+
+
+def _deprecated(name, replacement=None):
+    # stacklevel 3: the caller of the deprecated function or class
+    if replacement is None:
+        msg = (
+            f"statsmodels.sandbox.distributions.mv_normal.{name} is not used by "
+            "statsmodels and is deprecated. It will be removed after "
+            "statsmodels 0.18 is released."
+        )
+    else:
+        msg = (
+            f"statsmodels.sandbox.distributions.mv_normal.{name} is deprecated "
+            "and will be removed after statsmodels 0.18 is released. Use "
+            f"{replacement} instead."
+        )
+    warnings.warn(msg, FutureWarning, stacklevel=3)
+
+
+_MVN = "scipy.stats.multivariate_normal"
 
 
 def expect_mc(dist, func=lambda x: 1, size=50000):
     """calculate expected value of function by Monte Carlo integration
+
+    .. deprecated:: 0.16.0
+
+       ``expect_mc`` is not used by statsmodels and is deprecated. It will be
+       removed after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -201,7 +99,11 @@ def expect_mc(dist, func=lambda x: 1, size=50000):
 
 
     """
+    _deprecated("expect_mc")
+    return _expect_mc(dist, func=func, size=size)
 
+
+def _expect_mc(dist, func=lambda x: 1, size=50000):
     def fun(x):
         return func(x)  # * dist.pdf(x)
 
@@ -219,6 +121,13 @@ def expect_mc_bounds(
     overfact=1.2,
 ):
     """calculate expected value of function by Monte Carlo integration
+
+    .. deprecated:: 0.16.0
+
+       ``expect_mc_bounds`` is not used by statsmodels and is deprecated. It
+       will be removed after statsmodels 0.18 is released. It is known to
+       give a wrong unconditional expectation, because it counts more draws
+       than it makes, and to print at every iteration.
 
     Parameters
     ----------
@@ -275,6 +184,7 @@ def expect_mc_bounds(
 
 
     """
+    _deprecated("expect_mc_bounds")
     # call rvs once to find length of random vector
     rvsdim = dist.rvs(size=1).shape[-1]
     if lower is None:
@@ -298,7 +208,6 @@ def expect_mc_bounds(
         total += int(size * overfact)
 
         rvsok = rvs[((rvs >= lower) & (rvs <= upper)).all(-1)]
-        # if rvsok.ndim == 1: # possible shape problems if only 1 random vector
         rvsok = np.atleast_2d(rvsok)
         used += rvsok.shape[0]
 
@@ -323,7 +232,18 @@ def bivariate_normal(x, mu, cov):
     See `bivariate normal
     <http://mathworld.wolfram.com/BivariateNormalDistribution.html>`_
     at mathworld.
+
+    .. deprecated:: 0.16.0
+
+       ``bivariate_normal`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Use
+       ``scipy.stats.multivariate_normal.pdf`` instead.
     """
+    _deprecated("bivariate_normal", "scipy.stats.multivariate_normal.pdf")
+    return _bivariate_normal(x, mu, cov)
+
+
+def _bivariate_normal(x, mu, cov):
     X, Y = np.transpose(x)
     mux, muy = mu
     sigmax, sigmaxy, tmp, sigmay = np.ravel(cov)
@@ -342,11 +262,23 @@ def bivariate_normal(x, mu, cov):
 
 
 class BivariateNormal:
+    """
+    Bivariate normal distribution
+
+    .. deprecated:: 0.16.0
+
+       ``BivariateNormal`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Use ``scipy.stats.multivariate_normal``
+       instead. Its ``cdf``, ``expect`` and ``kl`` methods are known to
+       raise TypeError with NumPy >= 2.5 and to integrate with the two
+       variables swapped.
+    """
 
     # TODO: make integration limits more flexible
     #      or normalize before integration
 
     def __init__(self, mean, cov):
+        _deprecated(type(self).__name__, _MVN)
         self.mean = mean
         self.cov = cov
         self.sigmax, self.sigmaxy, tmp, self.sigmay = np.ravel(cov)
@@ -356,7 +288,7 @@ class BivariateNormal:
         return np.random.multivariate_normal(self.mean, self.cov, size=size)
 
     def pdf(self, x):
-        return bivariate_normal(x, self.mean, self.cov)
+        return _bivariate_normal(x, self.mean, self.cov)
 
     def logpdf(self, x):
         # TODO: replace this
@@ -406,6 +338,12 @@ class MVElliptical:
     contains common initialization, and some common methods
     subclass needs to implement at least rvs and logpdf methods
 
+    .. deprecated:: 0.16.0
+
+       ``MVElliptical`` is not used by statsmodels and is deprecated. It will
+       be removed after statsmodels 0.18 is released. Its ``standardized``
+       and ``normalized2`` methods are known to return a distribution with a
+       wrong mean.
     """
 
     # getting common things between normal and t distribution
@@ -427,13 +365,16 @@ class MVElliptical:
             currently not used
 
         """
+        # The methods that return a new distribution pass _warn=False
+        if kwds.pop("_warn", True):
+            name = type(self).__name__
+            _deprecated(name, {"MVNormal": _MVN}.get(name))
 
         self.extra_args = []
         self.mean = np.asarray(mean)
         self.sigma = sigma = np.asarray(sigma)
         sigma = np.squeeze(sigma)
         self.nvars = nvars = len(mean)
-        # self.covchol = np.linalg.cholesky(sigma)
 
         # in the following sigma is original, self.sigma is full matrix
         if sigma.shape == ():
@@ -635,7 +576,7 @@ class MVElliptical:
             mean_new = self.mean / self.std_sigma
         sigma_new = self.corr
         args = [getattr(self, ea) for ea in self.extra_args]
-        return self.__class__(mean_new, sigma_new, *args)
+        return self.__class__(mean_new, sigma_new, *args, _warn=False)
 
     def normalized2(self, demeaned=True):
         """return a normalized distribution where sigma=corr
@@ -649,8 +590,6 @@ class MVElliptical:
         else:
             shift = self.mean * (1.0 / self.std_sigma - 1.0)
         return self.affine_transformed(shift, np.diag(1.0 / self.std_sigma))
-        # the following "standardizes" cov instead
-        # return self.affine_transformed(shift, self.cholsigmainv)
 
     @property
     def std(self):
@@ -667,7 +606,7 @@ class MVElliptical:
         """correlation matrix"""
         return self.cov / np.outer(self.std, self.std)
 
-    expect_mc = expect_mc
+    expect_mc = _expect_mc
 
     def marginal(self, indices):
         """return marginal distribution for variables given by indices
@@ -691,7 +630,7 @@ class MVElliptical:
         mean_new = self.mean[indices]
         sigma_new = self.sigma[indices[:, None], indices]
         args = [getattr(self, ea) for ea in self.extra_args]
-        return self.__class__(mean_new, sigma_new, *args)
+        return self.__class__(mean_new, sigma_new, *args, _warn=False)
 
 
 # parts taken from linear_model, but heavy adjustments
@@ -704,9 +643,14 @@ class MVNormal0:
     uses Cholesky decomposition of covariance matrix for the transformation
     of the data
 
+    .. deprecated:: 0.16.0
+
+       ``MVNormal0`` is deprecated and will be removed after statsmodels 0.18
+       is released. Use ``scipy.stats.multivariate_normal`` instead.
     """
 
     def __init__(self, mean, cov):
+        _deprecated(type(self).__name__, _MVN)
         self.mean = mean
         self.cov = cov = np.asarray(cov)
         cov = np.squeeze(cov)
@@ -758,7 +702,6 @@ class MVNormal0:
         """
         x = np.asarray(x)
         if np.any(self.cov):
-            # return np.dot(self.cholcovinv, x)
             return np.dot(x, self.cholcovinv.T)
         else:
             return x
@@ -832,7 +775,7 @@ class MVNormal0:
         llf *= 0.5
         return llf
 
-    expect_mc = expect_mc
+    expect_mc = _expect_mc
 
 
 class MVNormal(MVElliptical):
@@ -841,6 +784,13 @@ class MVNormal(MVElliptical):
     uses Cholesky decomposition of covariance matrix for the transformation
     of the data
 
+    .. deprecated:: 0.16.0
+
+       ``MVNormal`` is deprecated and will be removed after statsmodels 0.18
+       is released. Use ``scipy.stats.multivariate_normal`` instead. Its
+       ``cdf`` method is known to raise ImportError with SciPy >= 1.16, and
+       its ``standardized`` and ``normalized2`` methods to return a
+       distribution with a wrong mean.
     """
 
     __name__ = "Multivariate Normal Distribution"
@@ -926,9 +876,7 @@ class MVNormal(MVElliptical):
             probability density value of each random vector
 
         """
-        # lower = -np.inf * np.ones_like(x)
-        # return mvstdnormcdf(lower, self.standardize(x), self.corr, **kwds)
-        return mvnormcdf(x, self.mean, self.cov, **kwds)
+        return _mvnormcdf(x, self.mean, self.cov, **kwds)
 
     @property
     def cov(self):
@@ -972,7 +920,7 @@ class MVNormal(MVElliptical):
         B = scale_matrix  # tmp variable
         mean_new = np.dot(B, self.mean) + shift
         sigma_new = np.dot(np.dot(B, self.sigma), B.T)
-        return MVNormal(mean_new, sigma_new)
+        return MVNormal(mean_new, sigma_new, _warn=False)
 
     def conditional(self, indices, values):
         r"""return conditional distribution
@@ -1016,24 +964,25 @@ class MVNormal(MVElliptical):
             sigmakg, np.linalg.solve(sigmagg, values - self.mean[given])
         )
 
-        #        # or
-        #        sig = np.linalg.solve(sigmagg, sigmagk).T
-        #        mean_new = self.mean[keep] + np.dot(sigmakg, values-self.mean[given])
-        #        sigma_new = sigmakk - np.dot(sigmakg, sig)
-        return MVNormal(mean_new, sigma_new)
-
-
-# redefine some shortcuts
-np_log = np.log
-np_pi = np.pi
-sps_gamln = special.gammaln
+        return MVNormal(mean_new, sigma_new, _warn=False)
 
 
 class MVT(MVElliptical):
+    """Class for Multivariate Student T Distribution
+
+    .. deprecated:: 0.16.0
+
+       ``MVT`` is deprecated and will be removed after statsmodels 0.18 is
+       released. Use ``scipy.stats.multivariate_t`` instead. Its ``cdf``
+       method is known to raise ImportError with SciPy >= 1.16, its
+       ``standardized`` and ``normalized2`` methods to return a distribution
+       with a wrong mean, and ``affine_transformed`` to check the rank of
+       the scale matrix only when it is not square.
+    """
 
     __name__ = "Multivariate Student T Distribution"
 
-    def __init__(self, mean, sigma, df):
+    def __init__(self, mean, sigma, df, **kwds):
         """initialize instance
 
         Parameters
@@ -1048,7 +997,10 @@ class MVT(MVElliptical):
             degrees of freedom of the multivariate t distribution
 
         """
-        super().__init__(mean, sigma)
+        # The methods that return a new distribution pass _warn=False
+        if kwds.pop("_warn", True):
+            _deprecated(type(self).__name__, "scipy.stats.multivariate_t")
+        super().__init__(mean, sigma, _warn=False)
         self.extra_args = ["df"]  # overwrites extra_args of super
         self.df = df
 
@@ -1088,9 +1040,9 @@ class MVT(MVElliptical):
 
 
         """
-        from .multivariate import multivariate_t_rvs
+        from .multivariate import _multivariate_t_rvs
 
-        return multivariate_t_rvs(self.mean, self.sigma, df=self.df, n=size, rng=rng)
+        return _multivariate_t_rvs(self.mean, self.sigma, df=self.df, n=size, rng=rng)
 
     def logpdf(self, x):
         """logarithm of probability density function
@@ -1115,11 +1067,11 @@ class MVT(MVElliptical):
 
         x_whitened = self.whiten(x - self.mean)  # should be float
 
-        llf = -nvars * np_log(df * np_pi)
+        llf = -nvars * np.log(df * np.pi)
         llf -= self.logdetsigma
-        llf -= (df + nvars) * np_log(1 + np.sum(x_whitened**2, -1) / df)
+        llf -= (df + nvars) * np.log(1 + np.sum(x_whitened**2, -1) / df)
         llf *= 0.5
-        llf += sps_gamln((df + nvars) / 2.0) - sps_gamln(df / 2.0)
+        llf += special.gammaln((df + nvars) / 2.0) - special.gammaln(df / 2.0)
 
         return llf
 
@@ -1141,11 +1093,8 @@ class MVT(MVElliptical):
 
         """
         lower = -np.inf * np.ones_like(x)
-        # std_sigma = np.sqrt(np.diag(self.sigma))
         upper = (x - self.mean) / self.std_sigma
-        return mvstdtprob(lower, upper, self.corr, self.df, **kwds)
-        # mvstdtcdf does not exist yet
-        # return mvstdtcdf(lower, x, self.corr, df, **kwds)
+        return _mvstdtprob(lower, upper, self.corr, self.df, **kwds)
 
     @property
     def cov(self):
@@ -1205,10 +1154,22 @@ class MVT(MVElliptical):
 
         mean_new = np.dot(B, self.mean) + shift
         sigma_new = np.dot(np.dot(B, self.sigma), B.T)
-        return MVT(mean_new, sigma_new, self.df)
+        return MVT(mean_new, sigma_new, self.df, _warn=False)
 
 
 def quad2d(func=lambda x: 1, lower=(-10, -10), upper=(10, 10)):
+    """
+    Integrate a function of a 2-d array over a rectangle
+
+    .. deprecated:: 0.16.0
+
+       ``quad2d`` is deprecated and will be removed after statsmodels 0.18 is
+       released. Use ``scipy.integrate.dblquad`` instead. It is known to
+       integrate over the limits of the second variable for the first one
+       and the other way around.
+    """
+    _deprecated("quad2d", "scipy.integrate.dblquad")
+
     def fun(x, y):
         x = np.column_stack((x, y))
         return func(x)

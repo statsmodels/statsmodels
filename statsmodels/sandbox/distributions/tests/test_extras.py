@@ -16,23 +16,31 @@ from statsmodels.sandbox.distributions.extras import (
     ExpTransf_gen,
     LogTransf_gen,
     NormExpan_gen,
-    absnormalg,
+    _absnormalg as absnormalg,
+    _invdnormalg as invdnormalg,
+    _loggammaexpg as loggammaexpg,
+    _lognormalg as lognormalg,
+    _negsquarenormalg as negsquarenormalg,
+    _skewnorm as skewnorm,
+    _skewnorm2 as skewnorm2,
+    _squarenormalg as squarenormalg,
+    _squaretg as squaretg,
     get_u_argskwargs,
-    invdnormalg,
-    loggammaexpg,
-    lognormalg,
     mvnormcdf,
     mvstdnormcdf,
-    negsquarenormalg,
     pdf_moments,
     pdf_moments_st,
     pdf_mvsk,
-    skewnorm,
-    skewnorm2,
-    squarenormalg,
-    squaretg,
 )
 from statsmodels.stats.moment_helpers import mvsk2mc
+
+# The distribution instances are imported under their private names: the
+# module serves the public names with a FutureWarning, which the tests of
+# the deprecated names check
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.distributions\.extras\.\w+ is "
+    "(deprecated|not used by statsmodels):FutureWarning"
+)
 
 
 def test_skewnorm():
