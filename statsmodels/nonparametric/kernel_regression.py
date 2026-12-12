@@ -117,7 +117,8 @@ class KernelReg(GenericKDE):
         Either a user-specified bandwidth or the method for bandwidth
         selection. If a string, valid values are 'cv_ls' (least-squares
         cross-validation), 'aic' (AIC Hurvich bandwidth estimation) and
-        'normal_reference' (normal reference rule of thumb). Default is
+        'normal_reference' (normal reference rule of thumb, with bandwidth 0,
+        no smoothing, for the discrete variables). Default is
         'cv_ls'. User specified bandwidth must have as many entries as the
         number of variables and must be non-negative, zero is allowed for
         discrete variables.  The bandwidths that are selected by 'cv_ls' or
@@ -242,10 +243,9 @@ class KernelReg(GenericKDE):
             h0 = 1.06 * X * self.nobs ** (-1.0 / (4 + self.k_vars))
             if bw == "normal_reference":
                 # the rule of thumb is only defined for continuous variables,
-                # the bandwidths of the discrete ones are not used by the
-                # kernels and stay at the starting value
+                # the discrete variables are not smoothed
                 ix_cont, _, _ = _get_type_pos(self.var_type)
-                return h0[ix_cont]
+                return np.where(ix_cont, h0, 0.0)
             # Workaround to avoid instance methods in __dict__
             if bw == "cv_ls":
                 res = self.cv_loo

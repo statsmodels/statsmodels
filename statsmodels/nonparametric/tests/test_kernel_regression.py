@@ -1052,15 +1052,27 @@ def test_kernelreg_normal_reference_bw():
     mean, mfx = model.fit()
     assert np.isfinite(mean).all()
 
-    # the discrete variable is not scaled and its bandwidth stays a starting
-    # value of the numerical selection methods, no bandwidth is returned in
-    # its place
+    # The discrete variables are not smoothed, their bandwidth is 0 as in the
+    # normal reference rule of the np package.  No bandwidth was returned for
+    # them, and fit failed.
     x2 = np.column_stack((x[:, 0], np.arange(200) % 3))
-    model2 = KernelReg(y, x2, "cu", bw="normal_reference", rng=12345)
-    assert model2.bw.shape == (1,)
-    npt.assert_allclose(
-        model2.bw, 1.06 * np.std(x2[:, 0], axis=0) * 200 ** (-1.0 / (4 + 2)), rtol=1e-12
-    )
+    y2 = y + 0.5 * (x2[:, 1] == 1)
+    for var_type in ("cu", "co"):
+        model2 = KernelReg(y2, x2, var_type, bw="normal_reference", rng=12345)
+        h = 1.06 * np.std(x2[:, 0], axis=0) * 200 ** (-1.0 / (4 + 2))
+        npt.assert_allclose(model2.bw, [h, 0.0], rtol=1e-12)
+        # the local linear fit of the observations at the same level
+        points = np.array([[-1.0, 0.0], [0.5, 1.0], [1.5, 2.0]])
+        mean2 = model2.fit(points)[0]
+        for point, mean_i in zip(points, mean2, strict=True):
+            level = x2[:, 1] == point[1]
+            xc = x2[level, 0] - point[0]
+            weights = np.exp(-0.5 * (xc / h) ** 2)
+            design = np.column_stack([np.ones(level.sum()), xc])
+            params = np.linalg.solve(
+                design.T @ (weights[:, None] * design), design.T @ (weights * y2[level])
+            )
+            npt.assert_allclose(mean_i, params[0], rtol=1e-10)
 
 
 @pytest.mark.parametrize("scale", [1, 1000])
