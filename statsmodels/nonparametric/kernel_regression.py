@@ -211,7 +211,7 @@ class KernelReg(GenericKDE):
         self._set_defaults(defaults)
         self.seed = rng
         self.rng = rng
-        self._generator = initialize_generator(rng)
+        self._generator = initialize_generator(rng, warn=self._uses_generator(bw))
         if not isinstance(bw, str):
             bw = array_like(bw, "bw", ndim=1)
             if len(bw) != self.k_vars:
@@ -604,14 +604,19 @@ class KernelReg(GenericKDE):
         drawn with the `rng` of the model.
         """
         var_pos = np.asarray(var_pos)
+        rng = self.rng
+        if rng is None:
+            # the bootstrap of the test uses the generator: warn here, so
+            # that the warning points at the caller of sig_test
+            rng = initialize_generator(None, stacklevel=3)
         ix_cont, ix_ord, ix_unord = _get_type_pos(self.var_type)
         if np.any(ix_cont[var_pos]):
             if np.any(ix_ord[var_pos]) or np.any(ix_unord[var_pos]):
                 raise ValueError("Discrete variable in hypothesis. Must be continuous")
 
-            Sig = TestRegCoefC(self, var_pos, nboot, nested_res, pivot, rng=self.rng)
+            Sig = TestRegCoefC(self, var_pos, nboot, nested_res, pivot, rng=rng)
         else:
-            Sig = TestRegCoefD(self, var_pos, nboot, rng=self.rng)
+            Sig = TestRegCoefD(self, var_pos, nboot, rng=rng)
 
         return Sig.sig
 
@@ -779,9 +784,9 @@ class KernelCensoredReg(KernelReg):
         self.data = np.column_stack((self.endog, self.exog))
         self.nobs = np.shape(self.exog)[0]
         self.est = dict(lc=self._est_loc_constant, ll=self._est_loc_linear)
-        self._generator = initialize_generator(rng)
         defaults = EstimatorSettings() if defaults is None else defaults
         self._set_defaults(defaults)
+        self._generator = initialize_generator(rng, warn=self._uses_generator(bw))
         self.censor_val = censor_val
         if self.censor_val is not None:
             self.censored(censor_val)

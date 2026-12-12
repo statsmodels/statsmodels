@@ -188,7 +188,7 @@ class KDEMultivariate(GenericKDE):
             )
         defaults = EstimatorSettings() if defaults is None else defaults
         self._set_defaults(defaults)
-        self._generator = initialize_generator(rng)
+        self._generator = initialize_generator(rng, warn=self._uses_generator(bw))
         if not self.efficient:
             self.bw = self._compute_bw(bw)
         else:
@@ -558,9 +558,9 @@ class KDEMultivariateConditional(GenericKDE):
         self.nobs, self.k_dep = np.shape(self.endog)
         self.data = np.column_stack((self.endog, self.exog))
         self.k_vars = np.shape(self.data)[1]
-        self._generator = initialize_generator(rng)
         defaults = EstimatorSettings() if defaults is None else defaults
         self._set_defaults(defaults)
+        self._generator = initialize_generator(rng, warn=self._uses_generator(bw))
         if not self.efficient:
             self.bw = self._compute_bw(bw)
         else:
