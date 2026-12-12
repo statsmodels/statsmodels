@@ -2,6 +2,8 @@
 Tests corresponding to sandbox.stats.runs
 """
 
+import itertools
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_array_equal
 import pandas as pd
@@ -19,6 +21,9 @@ from statsmodels.sandbox.stats.runs import (
 
 
 def test_mean_cutoff():
+    # the expected values here and in the next two tests agree to 1e-15 with
+    # DescTools::RunsTest(as.integer(x >= cutoff), exact=FALSE, correct=FALSE)
+    # in R
     x = [1] * 5 + [2] * 6 + [3] * 8
     cutoff = "mean"
     expected = (-4.007095978613213, 6.146988816717466e-05)
@@ -184,6 +189,118 @@ def test_runstest_1samp_invalid(kwargs, exc, match):
     args.update(kwargs)
     with pytest.raises(exc, match=match):
         runstest_1samp(**args)
+
+
+def test_runs_attributes():
+    x = np.array([0, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0, 1, 1])
+    # runs counted with itertools.groupby, independently of Runs
+    groups = [(key, len(list(grp))) for key, grp in itertools.groupby(x)]
+    lengths = np.array([length for _, length in groups])
+    signs = np.array([key for key, _ in groups])
+    res = Runs(x)
+    assert res.n_runs == len(groups)
+    assert res.n_pos == 6
+    assert_array_equal(res.runs, lengths)
+    assert_array_equal(res.runs_sign, signs)
+    assert_array_equal(res.runs_pos, lengths[signs == 1])
+    assert_array_equal(res.runs_neg, lengths[signs == 0])
+    assert_array_equal(res.runstart, np.r_[0, np.cumsum(lengths)])
+    assert_array_equal(res.runs_freqs, [0, 2, 2, 1, 1])
+    assert_array_equal(res.x, x)
+    res.runs_test()
+    assert res.npo == 6
+    assert res.nne == 7
+
+
+@pytest.mark.parametrize("n0, n1", [(1, 4), (2, 3), (4, 4), (3, 7), (6, 5)])
+def test_runs_test_exact_moments(n0, n1):
+    # Under the null hypothesis all arrangements of n0 zeros and n1 ones are
+    # equally likely. The mean and standard deviation of the number of runs
+    # over all arrangements standardize the statistic without correction.
+    n = n0 + n1
+    seqs = []
+    for ones in itertools.combinations(range(n), n1):
+        seq = np.zeros(n)
+        seq[list(ones)] = 1
+        seqs.append(seq)
+    n_runs = np.array([1 + np.sum(seq[1:] != seq[:-1]) for seq in seqs])
+    mean = n_runs.mean()
+    std = n_runs.std()
+    res = np.array([Runs(seq).runs_test(correction=False) for seq in seqs])
+    # z * std + mean recovers the number of runs of each arrangement
+    assert_allclose(res[:, 0] * std + mean, n_runs, rtol=1e-12)
+    assert_allclose(res[:, 1], 2 * stats.norm.cdf(-np.abs(res[:, 0])), rtol=1e-12)
+
+
+# DescTools::RunsTest(x, exact=FALSE, correct=...) in R 4.6.2, DescTools
+# 0.99.60; the uncorrected values agree with tseries::runs.test
+_SEQ_FEW = [0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0]
+_SEQ_MANY = [0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 1]
+_SEQ_REF = [
+    # R - mu = -5.9
+    (_SEQ_FEW, True, (-2.5075982592157908, 0.012155478020652335)),
+    (_SEQ_FEW, False, (-2.7397832832172533, 0.0061479707870939751)),
+    # R - mu = 7
+    (_SEQ_MANY, True, (2.9865438962862147, 0.0028215032814356)),
+    (_SEQ_MANY, False, (3.2162780421543853, 0.0012986494615703226)),
+    # R - mu = 2.5
+    (_X01, True, _X01_CORRECTED),
+    (_X01, False, (1.386750490563073, 0.16551785869746993)),
+]
+
+
+@pytest.mark.parametrize("x, correction, expected", _SEQ_REF)
+def test_runs_test_reference(x, correction, expected):
+    assert_allclose(Runs(x).runs_test(correction=correction), expected, rtol=1e-12)
+    res = runstest_1samp(x, cutoff=0.5, correction=correction)
+    assert_allclose(res, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("correction", [True, False])
+def test_runs_test_no_correction_from_50_observations(correction):
+    # 60 observations: the continuity correction is not used even if
+    # correction is True. DescTools::RunsTest(x, exact=FALSE, correct=FALSE);
+    # with correct=TRUE DescTools gives z = -0.31570981143850846.
+    x = np.r_[
+        np.tile([0, 0, 0, 1, 1, 1, 1, 0, 0, 1], 3),
+        np.tile([1, 0, 1, 1, 0, 0, 0, 1, 0, 0], 3),
+    ]
+    expected = (-0.44725556620455376, 0.65469054530909687)
+    res = Runs(x).runs_test(correction=correction)
+    assert_allclose(res, expected, rtol=1e-12)
+
+
+# Two samples without ties. DescTools::RunsTest(x, y, exact=FALSE), which
+# always uses the continuity correction, and DescTools::RunsTest(labels,
+# exact=FALSE, correct=FALSE) on the group labels sorted by value.
+_TWO_SAMPLES = {
+    "overlap": (
+        [31.8, 32.8, 39.2, 36, 30, 34.5, 37.4],
+        [35.5, 27.6, 21.3, 24.8, 36.7, 30 + 1e-6],
+        # R - mu = 0.538
+        (0.022428065200812749, 0.98210649318649201),
+        (0.31399291281137953, 0.75352642152124649),
+    ),
+    "separated": (
+        [0.12, -0.53, 0.88, -1.21, 0.35, -0.07, 0.64, -0.92, 1.05, -0.31],
+        [2.91, 3.42, 2.18, 3.77, 2.66, 3.05, 1.89, 3.58, 2.47, 3.21],
+        # R - mu = -9
+        (-3.905480479758896, 9.4038349588794121e-05),
+        (-4.1352146256270661, 3.5462304914688415e-05),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_TWO_SAMPLES))
+@pytest.mark.parametrize("correction", [True, False])
+def test_runstest_2samp_reference(case, correction):
+    x, y, corrected, uncorrected = _TWO_SAMPLES[case]
+    expected = corrected if correction else uncorrected
+    res = runstest_2samp(x, y, correction=correction)
+    assert_allclose(res, expected, rtol=1e-12)
+    groups = np.repeat([0, 1], [len(x), len(y)])
+    res = runstest_2samp(np.r_[x, y], groups=groups, correction=correction)
+    assert_allclose(res, expected, rtol=1e-12)
 
 
 def test_runstest_2samp_no_ties():
