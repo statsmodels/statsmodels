@@ -82,7 +82,11 @@ def test_deprecated_names(name, private):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         obj = getattr(sandbox_gmm, name)
-    assert obj is getattr(regression_gmm, private)
+    # the deprecated code is in the sandbox module, removed with it; the
+    # promoted module has no private copy
+    assert obj.__module__ == sandbox_gmm.__name__
+    assert obj.__name__ == name
+    assert not hasattr(regression_gmm, private)
 
 
 @pytest.mark.parametrize("name", ["IV2SLS", "LinearIVGMM"])
