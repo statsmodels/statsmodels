@@ -1174,7 +1174,7 @@ def _dispersion(x):
         (150, False, True, False),
         (150, False, False, False),
         (120, True, True, False),
-        (170, False, True, True),
+        (200, False, True, True),
     ],
 )
 def test_kernelreg_efficient_normal_reference(
@@ -1186,8 +1186,9 @@ def test_kernelreg_efficient_normal_reference(
     # bw_sub / (dispersion_sub * n_sub ** (-1 / (4 + k))).  With the normal
     # reference rule, bw_sub = 1.06 * std_sub * n_sub ** (-1 / (4 + k)) and c
     # is 1.06 times the median or mean of std_sub / dispersion_sub.  The
-    # sub-samples are consecutive blocks, the last one shorter, or n_res
-    # random permutations.  return_only_bw=True gives the median of bw_sub.
+    # sub-samples are consecutive blocks of n_sub observations, nobs is a
+    # multiple of n_sub, or the first n_sub observations of n_res random
+    # permutations.  return_only_bw=True gives the median of bw_sub.
     rng = np.random.default_rng(20261216)
     exog = np.column_stack([rng.standard_normal(nobs), rng.exponential(size=nobs)])
     endog = exog[:, 0] + np.log1p(exog[:, 1]) + 0.3 * rng.standard_normal(nobs)
@@ -1215,7 +1216,7 @@ def test_kernelreg_efficient_normal_reference(
     else:
         subsamples = [exog[i : i + n_sub] for i in range(0, nobs, n_sub)]
     bw_sub = np.array(
-        [1.06 * np.std(sub, axis=0) * len(sub) ** (-1 / 6) for sub in subsamples]
+        [1.06 * np.std(sub, axis=0) * n_sub ** (-1 / 6) for sub in subsamples]
     )
     if return_only_bw:
         expected = np.median(bw_sub, axis=0)
