@@ -604,6 +604,36 @@ def test_kernel_density_list_weights():
     npt.assert_allclose(kern.density(x, 0.5), expected[2:])
 
 
+@pytest.mark.parametrize("shape", ["column", "DataFrame"])
+def test_weights_single_column(shape):
+    # weights in one column gave a (gridsize, 1) density, and evaluate
+    # returned an (nobs, npoints) array of wrong values
+    rng = np.random.default_rng(11)
+    x = rng.standard_normal(30)
+    w = rng.uniform(1, 2, 30)
+    wcol = w[:, None] if shape == "column" else pd.DataFrame({"w": w})
+    points = np.linspace(-2, 2, 5)
+    expected = KDE(x).fit(weights=w, fft=False, bw=0.5, gridsize=20)
+    res = KDE(x).fit(weights=wcol, fft=False, bw=0.5, gridsize=20)
+    assert res.density.shape == (20,)
+    npt.assert_allclose(res.density, expected.density, rtol=1e-13)
+    npt.assert_allclose(res.evaluate(points), expected.evaluate(points), rtol=1e-13)
+    npt.assert_allclose(res.cdf, expected.cdf, rtol=1e-13)
+    density, grid, _ = kdensity(x, weights=wcol, bw=0.5, gridsize=20)
+    assert density.shape == (20,)
+    npt.assert_allclose(density, expected.density, rtol=1e-13)
+    npt.assert_allclose(grid, expected.support, rtol=1e-13)
+
+
+def test_weights_two_columns():
+    x = np.random.default_rng(11).standard_normal(30)
+    w = np.ones((30, 2))
+    with pytest.raises(ValueError, match="weights"):
+        KDE(x).fit(weights=w, fft=False)
+    with pytest.raises(ValueError, match="weights"):
+        kdensity(x, weights=w)
+
+
 @pytest.mark.parametrize("weighted", [False, True])
 @pytest.mark.parametrize("location", [0.0, 100.0])
 @pytest.mark.parametrize("kernel", BOUNDED_KERNELS)
