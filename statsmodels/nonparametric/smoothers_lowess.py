@@ -7,11 +7,34 @@ Author : Josef Perktold
 
 """
 
+import warnings
+
 import numpy as np
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    int_like,
+    is_bool_like,
+    string_like,
+)
 
 from ._smoothers_lowess import lowess as _lowess
+
+
+def _number(value, name, validator):
+    # A bool ran as 0 or 1 before frac, it and delta were validated
+    if is_bool_like(value, strict=True):
+        warnings.warn(
+            f"{name} must be a number, got {value!r}, which is converted to "
+            f"{int(value)} for now. A bool {name} will raise a TypeError "
+            "after statsmodels 0.18 is released.",
+            FutureWarning,
+            stacklevel=3,
+        )
+        value = int(value)
+    return validator(value, name)
 
 
 def lowess(
@@ -49,6 +72,11 @@ def lowess(
     xvals : array_like, optional
         Values of the exogenous variable at which to evaluate the regression.
         If supplied, cannot use delta.
+
+        .. versionchanged:: 0.16.0
+
+           With ``missing="raise"``, an error is raised only if xvals
+           contains nan or inf. It was raised for any xvals before.
     is_sorted : bool, optional
         If False (default), then the data will be sorted by exog before
         calculating lowess. If True, then it is assumed that the data is
@@ -117,6 +145,12 @@ def lowess(
     Some experimentation is likely required to find a good
     choice of `frac` and `it` for a particular dataset.
 
+    .. deprecated:: 0.16.0
+
+       A bool `frac`, `it` or `delta` emits a ``FutureWarning`` and is used
+       as 0 or 1 as before. It will raise a ``TypeError`` after statsmodels
+       0.18 is released.
+
     References
     ----------
     Cleveland, W.S. (1979) "Robust Locally Weighted Regression
@@ -153,6 +187,14 @@ def lowess(
     exog = array_like(exog, "exog", mindim=0, shape=(None,))
     # xvals is converted to float before it is passed to _lowess
     xvals = array_like(xvals, "xvals", mindim=0, shape=(None,), optional=True)
+    frac = _number(frac, "frac", float_like)
+    it = _number(it, "it", int_like)
+    delta = _number(delta, "delta", float_like)
+    is_sorted = bool_like(is_sorted, "is_sorted")
+    missing = string_like(
+        missing, "missing", options=("none", "drop", "raise"), lower=False
+    )
+    return_sorted = bool_like(return_sorted, "return_sorted")
 
     # Whether xvals argument was provided
 
@@ -174,12 +216,10 @@ def lowess(
             y = endog[mask_valid]
         else:
             raise ValueError("nan or inf found in data")
-    elif missing == "none":
+    else:
         y = endog
         x = exog
         all_valid = True  # we assume it's true if missing='none'
-    else:
-        raise ValueError("missing can only be 'none', 'drop' or 'raise'")
     if not is_sorted:
         # Sort both inputs according to the ascending order of x values
 
@@ -199,13 +239,8 @@ def lowess(
         if delta != 0.0:
             raise ValueError("Cannot have non-zero 'delta' and 'xvals' values")
             # TODO: allow this again
-        mask_valid = np.isfinite(xvals)
-        if missing == "raise":
-            raise ValueError("NaN values in xvals with missing='raise'")
-        elif missing == "drop":
-            xvals_mask_valid = mask_valid
         xvalues = xvals
-        xvals_all_valid = True if missing == "none" else np.all(mask_valid)
+        xvals_all_valid = True
         # With explicit xvals, we ignore 'return_sorted' and always
         # use the order provided
 
