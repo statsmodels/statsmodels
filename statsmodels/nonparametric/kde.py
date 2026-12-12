@@ -22,6 +22,7 @@ import warnings
 import numpy as np
 from scipy import integrate, special
 
+from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.validation import (
@@ -316,6 +317,19 @@ class KDEUnivariate:
         -------
         KDEUnivariate
             The instance that was fit.
+
+        Notes
+        -----
+        .. deprecated:: 0.16.0
+
+           The bandwidth rules "scott", "silverman" and "normal_reference"
+           do not use `weights`. After statsmodels 0.18 is released, they
+           will use the weighted standard deviation and interquartile range
+           and the effective number of observations ``sum(weights)**2 /
+           sum(weights**2)``, which gives the same bandwidth for equal
+           weights. :func:`~statsmodels.nonparametric.bandwidths.select_bandwidth`
+           with `weights` computes the weighted bandwidth now. Pass the
+           bandwidth to silence the FutureWarning.
         """
         if isinstance(bw, str):
             self.bw_method = bw
@@ -650,6 +664,21 @@ class KDEResult(NamedTuple):
     bw: float
 
 
+def _warn_unweighted_bandwidth(bw):
+    warnings.warn(
+        f"The bandwidth rule {bw!r} ignores the weights. After statsmodels "
+        "0.18 is released, it will use the weighted standard deviation and "
+        "interquartile range and the effective number of observations "
+        "sum(weights)**2 / sum(weights**2). Pass the bandwidth to silence "
+        "this warning: select_bandwidth(x, rule, kernel, weights=weights) "
+        "from statsmodels.nonparametric.bandwidths gives the weighted "
+        "bandwidth, and select_bandwidth(x, rule, kernel) the current one, "
+        "with x and weights inside clip and an instance of the kernel.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+
+
 def kdensity(
     x,
     kernel="gau",
@@ -764,6 +793,17 @@ def kdensity(
     -----
     Creates an intermediate (`gridsize` x `nobs`) array. Use FFT for a more
     computationally efficient version.
+
+    .. deprecated:: 0.16.0
+
+       The bandwidth rules "scott", "silverman" and "normal_reference" do
+       not use `weights`. After statsmodels 0.18 is released, they will use
+       the weighted standard deviation and interquartile range and the
+       effective number of observations ``sum(weights)**2 /
+       sum(weights**2)``, which gives the same bandwidth for equal weights.
+       :func:`~statsmodels.nonparametric.bandwidths.select_bandwidth` with
+       `weights` computes the weighted bandwidth now. Pass the bandwidth to
+       silence the FutureWarning.
     """
     result_object = bool_like(result_object, "result_object", optional=True)
     x = np.asarray(x)
@@ -797,6 +837,8 @@ def kdensity(
         bw = float(bw(x, kern))
         # user passed a callable custom bandwidth function
     elif isinstance(bw, str):
+        if weights.size and np.any(weights != weights[0]):
+            _warn_unweighted_bandwidth(bw)
         bw = bandwidths.select_bandwidth(x, bw, kern)
         # will cross-val fit this pattern?
     else:

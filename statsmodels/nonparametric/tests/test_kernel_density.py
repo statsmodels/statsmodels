@@ -283,7 +283,9 @@ class TestKDEUnivariate(KDETestBase):
 
         kde = nparam.KDEUnivariate(self.noise)
         weights = self.weights_orig.copy()
-        kde.fit(weights=weights, fft=False, bw="scott")
+        # the reference values use the bandwidth rule without the weights
+        with pytest.warns(FutureWarning, match="rule 'scott' ignores the weights"):
+            kde.fit(weights=weights, fft=False, bw="scott")
         npt.assert_allclose(weights, self.weights_orig)
 
         grid = kde.support

@@ -293,9 +293,11 @@ class TestKdeWeights(CheckKDE):
     @classmethod
     def result_factory(cls):
         weights = np.linspace(1, 100, 200)
-        return KDE(Xi).fit(
-            kernel="gau", gridsize=50, weights=weights, fft=False, bw="silverman"
-        )
+        # the reference values use the bandwidth rule without the weights
+        with pytest.warns(FutureWarning, match="rule 'silverman' ignores the"):
+            return KDE(Xi).fit(
+                kernel="gau", gridsize=50, weights=weights, fft=False, bw="silverman"
+            )
 
     def test_evaluate(self):
         # kde_vals = self.res1.evaluate(self.res1.support)
@@ -332,10 +334,12 @@ class CheckKDEWeights:
     @classmethod
     def result_factory(cls):
         weights = KDEWResults["weights"]
-        # default kernel was scott when reference values computed
-        return KDE(cls.x).fit(
-            kernel=cls.kernel_name, weights=weights, fft=False, bw="scott"
-        )
+        # default kernel was scott when reference values computed, with the
+        # bandwidth rule without the weights
+        with pytest.warns(FutureWarning, match="rule 'scott' ignores the weights"):
+            return KDE(cls.x).fit(
+                kernel=cls.kernel_name, weights=weights, fft=False, bw="scott"
+            )
 
     decimal_density = 7
 
@@ -487,6 +491,46 @@ def test_kdensity_clip_weights(kernel):
     else:
         kern = np.where(np.abs(u) <= 1, 0.75 * (1 - u**2), 0.0)
     npt.assert_allclose(res.density, kern @ w / 0.6, rtol=1e-12)
+
+
+@pytest.mark.parametrize("rule", ["scott", "silverman", "normal_reference"])
+def test_bandwidth_rule_with_weights_warns(rule):
+    # The bandwidth rules ignore the weights. After statsmodels 0.18 they
+    # will use the weighted spread and the effective number of observations.
+    rng = np.random.default_rng(10744)
+    x = rng.standard_normal(60)
+    weights = rng.uniform(0.5, 2.0, size=60)
+    kern = kernels.Epanechnikov()
+    current = bandwidths.select_bandwidth(x, rule, kern)
+    match = f"rule '{rule}' ignores the weights"
+    with pytest.warns(FutureWarning, match=match) as record:
+        model = KDE(x).fit(kernel="epa", bw=rule, fft=False, weights=weights)
+    # the warning points at the caller of fit
+    assert record[0].filename == __file__
+    npt.assert_allclose(model.bw, current, rtol=1e-15)
+    with pytest.warns(FutureWarning, match=match) as record:
+        res = kdensity(x, kernel="epa", bw=rule, weights=weights)
+    assert record[0].filename == __file__
+    npt.assert_allclose(res.bw, current, rtol=1e-15)
+
+    weighted = bandwidths.select_bandwidth(x, rule, kern, weights=weights)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        # the weighted bandwidth passed explicitly
+        model = KDE(x).fit(kernel="epa", bw=weighted, fft=False, weights=weights)
+        npt.assert_allclose(model.bw, weighted, rtol=1e-15)
+        # equal weights give the same bandwidth as no weights
+        for value in [1.0, 3.7]:
+            model = KDE(x).fit(
+                kernel="epa", bw=rule, fft=False, weights=np.full(60, value)
+            )
+            npt.assert_allclose(model.bw, current, rtol=1e-15)
+        # the weights of the observations outside clip do not count
+        weights = np.ones(60)
+        weights[np.argmax(x)] = 5.0
+        KDE(x).fit(
+            kernel="epa", bw=rule, fft=False, weights=weights, clip=(-10, x.max())
+        )
 
 
 class TestKdeRefit:
@@ -912,7 +956,8 @@ def test_evaluate_bounded_kernels(kernel, weighted):
     rng = np.random.default_rng(9876)
     x = rng.normal(size=50)
     weights = rng.uniform(0.5, 2.0, size=50) if weighted else None
-    dens = KDE(x).fit(kernel=kernel, bw="silverman", fft=False, weights=weights)
+    bw = bandwidths.bw_silverman(x)
+    dens = KDE(x).fit(kernel=kernel, bw=bw, fft=False, weights=weights)
     h = dens.kernel.h
     lo, hi = dens.kernel.domain
 
@@ -1000,9 +1045,8 @@ def test_cdf_entropy_bounded_kernels(kernel, location, weighted):
     x = rng.normal(size=nobs) + location
     weights = rng.uniform(0.5, 2.0, size=nobs) if weighted else None
     w = np.full(nobs, 1 / nobs) if weights is None else weights / weights.sum()
-    dens = KDE(x).fit(
-        kernel=kernel, bw="silverman", fft=False, weights=weights, gridsize=64
-    )
+    bw = bandwidths.bw_silverman(x)
+    dens = KDE(x).fit(kernel=kernel, bw=bw, fft=False, weights=weights, gridsize=64)
     kern = dens.kernel
     h = kern.h
     lo, hi = kern.domain
