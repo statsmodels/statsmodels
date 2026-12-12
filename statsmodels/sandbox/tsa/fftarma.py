@@ -46,8 +46,8 @@ class ArmaFft(ArmaProcess):
 
     .. deprecated:: 0.16.0
 
-       ``ArmaFft`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use :class:`statsmodels.tsa.arima_process.ArmaProcess`
+       ``ArmaFft`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use :class:`statsmodels.tsa.arima_process.ArmaProcess`
        (``periodogram`` with ``normalization="2pi"`` for the spectral
        density, ``acovf`` for the autocovariances) or
        :func:`scipy.signal.lfilter` instead. Its ``spdshift`` method is
@@ -80,8 +80,8 @@ class ArmaFft(ArmaProcess):
     def __init__(self, ar, ma, n):
         warnings.warn(
             f"statsmodels.sandbox.tsa.fftarma.{type(self).__name__} is "
-            "deprecated and will be removed after statsmodels 0.18 is "
-            "released. Use statsmodels.tsa.arima_process.ArmaProcess "
+            "deprecated and will be removed in statsmodels 0.18.0. "
+            "Use statsmodels.tsa.arima_process.ArmaProcess "
             '(periodogram with normalization="2pi", acovf) or '
             "scipy.signal.lfilter instead.",
             FutureWarning,
@@ -420,8 +420,8 @@ def spdar1(ar, w):
 
     .. deprecated:: 0.16.0
 
-       ``spdar1`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use
+       ``spdar1`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use
        :func:`statsmodels.tsa.arima_process.arma_periodogram` with
        ``normalization="2pi"`` instead. It is known to use only the first
        lag coefficient when ``ar`` is a lag polynomial with more than one
@@ -442,7 +442,7 @@ def spdar1(ar, w):
     """
     warnings.warn(
         "statsmodels.sandbox.tsa.fftarma.spdar1 is deprecated and will be "
-        "removed after statsmodels 0.18 is released. Use "
+        "removed in statsmodels 0.18.0. Use "
         "statsmodels.tsa.arima_process.arma_periodogram with "
         'normalization="2pi" instead.',
         FutureWarning,
