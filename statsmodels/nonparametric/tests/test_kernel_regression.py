@@ -679,18 +679,24 @@ class TestKernelReg(KernelRegressionTestBase):
         # R's np package has no tricube kernel, so these are statsmodels
         # results. Updated in GH#10541, when the kernel stopped returning its
         # peak value outside [-1, 1]; the means agree with a direct local
-        # linear WLS fit with product tricube weights at this bandwidth
+        # linear WLS fit with product tricube weights at this bandwidth.
+        # Updated when the criterion stopped using 0 for a leave-one-out
+        # estimate without observations: the normal reference start has
+        # such estimates, and the search starts from twice that bandwidth.
+        # The criterion, computed directly, is 1.250 at this bandwidth and
+        # was 28.86 at the previous one, [1.095908, 1.112216], at which a
+        # leave-one-out fit has a single observation.
         # Bandwidth
         sm_bw = model.bw
-        res_bw = [1.095908, 1.112216]
+        res_bw = [4.235864, 4.377665]
         # Conditional Mean
         sm_mean, sm_mfx = model.fit()
         sm_mean = sm_mean[0:5]
         sm_mfx = sm_mfx[0:5]
-        res_mean = [31.237709, 37.283983, 43.742738, 40.854785, 36.581391]
+        res_mean = [31.193033, 37.320563, 44.404082, 40.755243, 36.210945]
         # R-Squared
         sm_R2 = model.r_squared()
-        res_R2 = 0.949078
+        res_R2 = 0.933500
 
         npt.assert_allclose(sm_bw, res_bw, atol=1e-2)
         npt.assert_allclose(sm_mean, res_mean, atol=1e-2)
@@ -710,15 +716,15 @@ class TestKernelReg(KernelRegressionTestBase):
         # statsmodels results, see test_user_specified_kernel (GH#10541)
         # Bandwidth
         sm_bw = model.bw
-        res_bw = [1.095908, 1.112216]
+        res_bw = [4.235864, 4.377665]
         # Conditional Mean
         sm_mean, sm_mfx = model.fit()
         sm_mean = sm_mean[0:5]
         sm_mfx = sm_mfx[0:5]
-        res_mean = [28.982763, 29.242381, 30.927732, 31.341278, 31.237709]
+        res_mean = [28.569317, 29.523178, 31.840140, 31.938275, 31.193033]
         # R-Squared
         sm_R2 = model.r_squared()
-        res_R2 = 0.949078
+        res_R2 = 0.933500
 
         npt.assert_allclose(sm_bw, res_bw, atol=1e-2)
         npt.assert_allclose(sm_mean, res_mean, atol=1e-2)
@@ -1160,6 +1166,24 @@ def test_kernelreg_cv_ls_bw_without_neighbour():
     assert model.bw[0] >= gap
     npt.assert_allclose(model.bw, gap, rtol=1e-3)
     assert model.cv_loo(model.bw, model.est["ll"]) < np.finfo(np.float64).max
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("reg_type", ["lc", "ll"])
+def test_kernelreg_cv_ls_bw_start_without_neighbour(reg_type):
+    # The first observation has no other observation within the tricube
+    # kernel at the normal reference start, 0.316, so the search ended there.
+    # The local constant search took 1000 evaluations of a nan criterion.
+    # The search starts from twice the normal reference bandwidth.
+    rng = np.random.default_rng(1)
+    x = np.r_[-1.3, rng.uniform(-1.0, 1.0, 29)]
+    y = np.sin(6 * x) + 0.1 * rng.standard_normal(30)
+    gap = np.min(np.abs(x[1:] - x[0]))
+    model = KernelReg(
+        y, x, "c", reg_type=reg_type, bw="cv_ls", ckertype="tricube", rng=0
+    )
+    assert model.bw[0] >= gap
+    assert model.cv_loo(model.bw, model.est[reg_type]) < 1
 
 
 def _loo_data(var_type, nobs=25):

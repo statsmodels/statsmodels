@@ -256,6 +256,7 @@ class KernelReg(GenericKDE):
             if bw == "cv_ls":
                 # the vectorized criterion of the local constant estimator
                 res = self._cv_loo_lc if self.reg_type == "lc" else self.cv_loo
+                h0 = self._cv_ls_start(res, h0)
             else:  # bw == 'aic'
                 res = self.aic_hurvich
             func = self.est[self.reg_type]
@@ -483,7 +484,10 @@ class KernelReg(GenericKDE):
         product kernel of every other observation is zero there, which
         happens with the tricube kernel when there is no other observation
         within the bandwidth.  The criterion is then the largest float, which
-        keeps the bandwidth search away from these bandwidths.
+        keeps the bandwidth search away from these bandwidths.  If it is the
+        largest float at the start of the search of ``bw="cv_ls"``, the
+        bandwidths of the continuous variables of the start are doubled until
+        every leave-one-out estimate is defined.
 
         .. versionchanged:: 0.16.0
 
@@ -503,6 +507,41 @@ class KernelReg(GenericKDE):
 
         # Note: There might be a way to vectorize this. See p.72 in [1]
         return L / self.nobs
+
+    def _cv_ls_start(self, criterion, h0):
+        """
+        Widen the start of the search until the leave-one-out estimates exist
+
+        Parameters
+        ----------
+        criterion : callable
+            The leave-one-out criterion, called as ``criterion(bw, func)``.
+        h0 : ndarray
+            The start of the bandwidth search.
+
+        Returns
+        -------
+        ndarray
+            `h0` with the bandwidths of the continuous variables doubled until
+            the criterion is not the penalty for an undefined leave-one-out
+            estimate, at most 10 times.
+
+        Notes
+        -----
+        The search does not leave a start at which the criterion is the
+        penalty, because the criterion is the same at the nearby bandwidths.
+        The normal reference start is too small for the tricube kernel, whose
+        support is the bandwidth.
+        """
+        ix_cont, _, _ = _get_type_pos(self.var_type)
+        func = self.est[self.reg_type]
+        # the search starts inside the bounds
+        h0 = np.clip(h0, *self._get_bw_bounds())
+        for _ in range(10):
+            if criterion(h0, func) < self._cv_penalty:
+                break
+            h0 = np.where(ix_cont, 2 * h0, h0)
+        return h0
 
     def _empty_loo_neighbourhood(self, bw, weights=None):
         """
