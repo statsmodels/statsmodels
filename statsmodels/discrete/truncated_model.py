@@ -1043,7 +1043,7 @@ class _RCensored(_RCensoredGeneric):
 
     def __init__(self, endog, exog, model=Poisson,
                  distribution=truncatedpoisson, offset=None,
-                 exposure=None, missing="none", **kwargs):
+                 exposure=None, missing="none", model_kwds=None, **kwargs):
         super().__init__(
             endog,
             exog,
@@ -1052,7 +1052,8 @@ class _RCensored(_RCensoredGeneric):
             missing=missing,
             **kwargs
             )
-        self.model_main = model(np.zeros_like(self.endog), self.exog)
+        model_kwds = {} if model_kwds is None else model_kwds
+        self.model_main = model(np.zeros_like(self.endog), self.exog, **model_kwds)
         self.model_dist = distribution
         # fix k_extra and exog_names
         self.k_extra = k_extra = self.model_main.k_extra
@@ -1172,7 +1173,8 @@ class HurdleCountModel(CountModel):
             self.model1 = _RCensored(self.endog, self.exog, model=Poisson)
         elif zerodist == "negbin":
             self.model1 = _RCensored(self.endog, self.exog,
-                                     model=NegativeBinomialP)
+                                     model=NegativeBinomialP,
+                                     model_kwds={"p": pzero})
             self.k_extra1 += 1
 
         if dist == "poisson":

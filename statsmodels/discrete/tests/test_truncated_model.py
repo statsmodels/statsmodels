@@ -750,6 +750,41 @@ def test_hurdle_negbin_p1_score_numerical():
     assert_allclose(model.score(params), numerical_score, rtol=1e-6)
 
 
+@pytest.mark.parametrize("pzero", [1, 2])
+def test_hurdle_pzero(pzero):
+    from scipy import stats
+
+    # pzero, the power of the variance of a negative binomial zero model, was
+    # ignored and the zero model was always NB-2
+    endog, exog = _simulate_negbin_counts()
+    endog = endog.copy()
+    endog[::4] = 0
+    model = HurdleCountModel(endog, exog, zerodist="negbin", pzero=pzero)
+    params_zero = np.array([0.3, 0.2, -0.1])
+    alpha_zero = 0.8
+    params_count = np.array([0.5, 0.2, -0.1])
+    params = np.r_[params_zero, alpha_zero, params_count]
+
+    # probability of a zero count of NB-P with variance mu + alpha * mu**p
+    mu_zero = np.exp(exog @ params_zero)
+    size = mu_zero ** (2 - pzero) / alpha_zero
+    prob_zero = (size / (size + mu_zero)) ** size
+    # Poisson count model truncated at zero
+    mu = np.exp(exog @ params_count)
+    nonzero = endog > 0
+    llf_zero = np.log(prob_zero[~nonzero]).sum() + np.log1p(-prob_zero[nonzero]).sum()
+    llf_count = (
+        stats.poisson.logpmf(endog[nonzero], mu[nonzero])
+        - np.log(-np.expm1(-mu[nonzero]))
+    ).sum()
+    assert_allclose(model.loglike(params), llf_zero + llf_count, rtol=1e-10)
+
+    score = model.score(params)
+    assert_allclose(
+        score, approx_fprime(params, model.loglike, centered=True), rtol=1e-5, atol=1e-5
+    )
+
+
 def test_truncated_genpoisson_default_fit():
     # default p=2, fit stopped early because the score was incorrect
     endog, exog = _simulate_negbin_counts()
