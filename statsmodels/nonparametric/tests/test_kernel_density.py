@@ -1575,12 +1575,29 @@ def test_kdemultivariate_nobs_not_larger_than_k_vars_raises():
 
 @pytest.mark.parametrize("kernel", ["biw", "cos", "epa", "gau", "tri", "triw", "uni"])
 def test_all_kernels(kernel):
+    # The test fitted the Gaussian kernel for every parameter.  The density
+    # is the mean of K((x - x_i) / h) / h with the textbook kernels.
+    shapes = {
+        "biw": lambda u: 15 / 16 * (1 - u**2) ** 2,
+        "cos": lambda u: np.pi / 4 * np.cos(np.pi * u / 2),
+        "epa": lambda u: 3 / 4 * (1 - u**2),
+        "tri": lambda u: 1 - np.abs(u),
+        "triw": lambda u: 35 / 32 * (1 - u**2) ** 3,
+        "uni": lambda u: np.full_like(u, 1 / 2),
+    }
     rs = np.random.RandomState(32989053)
     data = rs.normal(size=200)
     x_grid = np.linspace(min(data), max(data), 200)
     density = sm.nonparametric.KDEUnivariate(data)
-    density.fit(kernel="gau", fft=False)
-    assert isinstance(density.evaluate(x_grid), np.ndarray)
+    density.fit(kernel=kernel, bw=0.5, fft=False)
+    values = density.evaluate(x_grid)
+    assert isinstance(values, np.ndarray)
+    u = (x_grid[:, None] - data[None, :]) / 0.5
+    if kernel == "gau":
+        k = np.exp(-(u**2) / 2) / np.sqrt(2 * np.pi)
+    else:
+        k = np.where(np.abs(u) <= 1, shapes[kernel](u), 0.0)
+    assert_allclose(values, k.mean(axis=1) / 0.5, rtol=1e-12)
 
 
 @pytest.mark.filterwarnings("ignore::FutureWarning")
