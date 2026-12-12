@@ -524,7 +524,8 @@ class GMM(Model):
         #         self.endog = endog
         #         self.exog = exog
         #         self.instrument = instrument
-        self.nobs = endog.shape[0]
+        # number of observations after missing value handling
+        self.nobs = self.endog.shape[0]
         if k_moms is not None:
             self.nmoms = k_moms
         elif instrument is not None:
@@ -545,7 +546,7 @@ class GMM(Model):
     def _check_inputs(self, instrument, endog):
         if instrument is not None:
             offset = np.asarray(instrument)
-            if offset.shape[0] != endog.shape[0]:
+            if offset.shape[0] != len(endog):
                 raise ValueError("instrument is not the same length as endog")
         return instrument
 
