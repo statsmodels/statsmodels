@@ -224,7 +224,13 @@ class KernelReg(GenericKDE):
                 raise ValueError(
                     "bw must have the same dimension as the number of variables."
                 )
-        self.bw = self._select_bw(bw)
+        with warnings.catch_warnings():
+            self._ignore_search_warnings()
+            if not self.efficient:
+                self.bw = self._compute_reg_bw(bw)
+            else:
+                self.bw = self._compute_efficient(bw)
+        self._warn_selected_bw()
 
     def _compute_reg_bw(self, bw):
         if not isinstance(bw, str):
@@ -519,61 +525,55 @@ class KernelReg(GenericKDE):
         rhs[0] += ridge * V[0] / M[0, 0]
         return np.dot(np.linalg.pinv(M + ridge * np.eye(M.shape[0])), rhs)
 
-    def _select_bw(self, bw):
+    @staticmethod
+    def _ignore_search_warnings():
         """
-        Compute the bandwidth from `bw`, a method or the bandwidths
+        Ignore the FutureWarnings of singular local linear designs
 
-        Parameters
-        ----------
-        bw : str or ndarray
-            The bandwidth selection method or the bandwidths.
+        Called inside ``warnings.catch_warnings`` around the bandwidth
+        selection, whose searches try bandwidths at which local linear
+        estimates change after statsmodels 0.18 is released without changing
+        the selected bandwidth.  The efficient estimation selects the
+        bandwidths of sub-samples, whose models warn for their selected
+        bandwidths.
+        """
+        warnings.filterwarnings(
+            "ignore",
+            message="The local linear estimate at a point|The bandwidth selected",
+            category=FutureWarning,
+        )
 
-        Returns
-        -------
-        ndarray
-            The bandwidths.
+    def _warn_selected_bw(self):
+        """
+        Warn if the selected bandwidth can change after statsmodels 0.18
 
         Notes
         -----
-        The searches of "cv_ls" and "aic" try bandwidths at which local linear
-        estimates change after statsmodels 0.18 is released without changing
-        the selected bandwidth, so that they do not warn.  Instead, the
-        criterion at the selected bandwidth is evaluated once more, and a
-        FutureWarning is issued if a local linear estimate of it changes.  The
+        The criterion of "cv_ls" or "aic" at the selected bandwidth is
+        evaluated once more, and a FutureWarning is issued if a local linear
+        estimate of it changes after statsmodels 0.18 is released.  The
         efficient estimation is not checked, as this evaluation uses all
         observations.
         """
-        with warnings.catch_warnings():
-            # the estimates of the search and the bandwidths of the blocks of
-            # the efficient estimation
-            warnings.filterwarnings(
-                "ignore",
-                message="The local linear estimate at a point|The bandwidth selected",
-                category=FutureWarning,
-            )
-            if not self.efficient:
-                bw = self._compute_reg_bw(bw)
-            else:
-                bw = self._compute_efficient(bw)
         if (
-            self.reg_type == "ll"
-            and self._bw_method in ("cv_ls", "aic")
-            and not self.efficient
+            self.reg_type != "ll"
+            or self._bw_method not in ("cv_ls", "aic")
+            or self.efficient
         ):
-            with warnings.catch_warnings(record=True) as record:
-                warnings.simplefilter("always")
-                if self._bw_method == "cv_ls":
-                    self.cv_loo(bw, self.est["ll"])
-                else:
-                    self.aic_hurvich(bw)
-            if any(str(w.message) == self._singular_ll_msg for w in record):
-                # called by __init__, which is wrapped by deprecate_kwarg
-                warnings.warn(
-                    self._singular_bw_msg.format(self._bw_method),
-                    FutureWarning,
-                    stacklevel=4,
-                )
-        return bw
+            return
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            if self._bw_method == "cv_ls":
+                self.cv_loo(self.bw, self.est["ll"])
+            else:
+                self.aic_hurvich(self.bw)
+        if any(str(w.message) == self._singular_ll_msg for w in record):
+            # called by __init__, which is wrapped by deprecate_kwarg
+            warnings.warn(
+                self._singular_bw_msg.format(self._bw_method),
+                FutureWarning,
+                stacklevel=4,
+            )
 
     def aic_hurvich(self, bw, func=None):
         """
@@ -1123,7 +1123,13 @@ class KernelCensoredReg(KernelReg):
         else:
             self.W_in = np.ones((self.nobs, 1))
 
-        self.bw = self._select_bw(bw)
+        with warnings.catch_warnings():
+            self._ignore_search_warnings()
+            if not self.efficient:
+                self.bw = self._compute_reg_bw(bw)
+            else:
+                self.bw = self._compute_efficient(bw)
+        self._warn_selected_bw()
 
     def censored(self, censor_val):
         """

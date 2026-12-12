@@ -1879,10 +1879,12 @@ def test_kernelreg_ll_selected_bw_warns(bw):
 @pytest.mark.filterwarnings("error:The bandwidth selected by:FutureWarning")
 def test_kernelreg_ll_selected_bw_does_not_warn():
     # The Gaussian weights of the observations in the unit square do not
-    # underflow.  The efficient estimation selects the bandwidths on blocks
-    # of the sample and is not checked.
+    # underflow.  The local constant estimates do not change.  The efficient
+    # estimation selects the bandwidths on blocks of the sample and is not
+    # checked.
     y, exog = _cluster_and_pair()
     KernelReg(y[:60], exog[:60], "cc", reg_type="ll", bw="cv_ls", rng=0)
+    KernelReg(y, exog, "cc", reg_type="lc", bw="cv_ls", ckertype="tricube", rng=0)
     defaults = nparam.EstimatorSettings(
         efficient=True, randomize=False, n_sub=62, n_jobs=1
     )
