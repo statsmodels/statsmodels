@@ -352,9 +352,10 @@ cdef bint calculate_weights(np.ndarray[DTYPE_t, ndim = 1] x,
     for j in range(left_end, right_end):
         num_nonzero_weights += weights[j] > 1e-12
 
-    if num_nonzero_weights < 2:
-        # Need at least 2 non-zero weights to get an okay regression fit
-        # see 1960
+    if num_nonzero_weights == 0:
+        # No point has a positive weight (see 1960). One is enough (see
+        # 7337): if all points with positive weight have the same x-value,
+        # calculate_y_fit uses their weighted mean.
         return 0  # False
     for j in range(left_end, right_end):
         weights[j] /= sum_weights
@@ -415,10 +416,15 @@ cdef void calculate_y_fit(np.ndarray[DTYPE_t, ndim = 1] x,
     vector" p_i_j is calculated, and y_fit[i] = sum(p_i_j * y[j]) = y_fit[i]
     for j s.t. x[j] is in the neighborhood of xval. p_i_j is a function of
     the weights, xval, and its neighbors.
+
+    If all points with positive weight have the same x-value, for example
+    if only one point has a positive weight, the slope of the regression is
+    not defined and y_fit[i] is the weighted mean of their y-values.
     """
 
     cdef:
        double sum_weighted_x = 0, weighted_sqdev_x = 0, p_i_j
+       Py_ssize_t first, last
 
     if not reg_ok:
         if fill_with_nans:
@@ -429,6 +435,20 @@ cdef void calculate_y_fit(np.ndarray[DTYPE_t, ndim = 1] x,
             # only possible when not using xvals distinct from x
             y_fit[i] = y[i]
     else:
+        # The first and the last point with positive weight; reg_ok means
+        # there is one, and x is sorted
+        first = left_end
+        while weights[first] <= 0:
+            first += 1
+        last = right_end - 1
+        while weights[last] <= 0:
+            last -= 1
+        if x[first] == x[last]:
+            # The weighted mean, exactly: the formula below would divide
+            # rounding errors of sum_weighted_x by 1e-12
+            for j in range(first, last + 1):
+                y_fit[i] += weights[j] * y[j]
+            return
         for j in range(left_end, right_end):
             sum_weighted_x += weights[j] * x[j]
         for j in range(left_end, right_end):
