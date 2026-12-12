@@ -19,6 +19,36 @@ from statsmodels.distributions.discrete import (
 from statsmodels.tools.tools import Bunch
 
 
+@pytest.mark.parametrize(
+    "dist, args, lower",
+    [
+        (genpoisson_p, (20.0, 0.3, 1.0), 0),
+        (genpoisson_p, (50.0, 0.3, 2.0), 0),
+        (zigenpoisson, (50.0, 0.3, 1.0, 0.2), 0),
+        (truncatedpoisson, (20.0, 15), 16),
+        (truncatedpoisson, (50.0, 0), 1),
+        (truncatednegbin, (50.0, 0.5, 2.0, 0), 1),
+    ],
+    ids=["gp1", "gp2", "zigp", "truncpoisson15", "truncpoisson0", "truncnegbin"],
+)
+def test_ppf_rvs_large_mean(dist, args, lower):
+    # The ppf of scipy's rv_discrete raised "RuntimeError: updating stopped,
+    # endless loop" for about 1% of the probabilities if the mean is large
+    # (for example for q = 0.1827 with truncatedpoisson and mu=20).
+    k = np.arange(lower, 6000)
+    cdf = np.cumsum(dist.pmf(k, *args))
+    q = np.random.default_rng(0).uniform(size=400)
+    q = np.concatenate([q, [0.18271237892656245, 0.18294332467571872]])
+    assert_equal(dist.ppf(q, *args), lower + np.searchsorted(cdf, q, side="left"))
+    assert_equal(dist.isf(q, *args), lower + np.searchsorted(cdf, 1 - q, side="left"))
+
+    # rvs inverts the cdf at uniform draws
+    size = 300
+    u = np.random.default_rng(1).uniform(size=size)
+    rvs = dist.rvs(*args, size=size, random_state=np.random.default_rng(1))
+    assert_equal(rvs, lower + np.searchsorted(cdf, u, side="left"))
+
+
 class TestGenpoisson_p:
     # Test Generalized Poisson Distribution
 
