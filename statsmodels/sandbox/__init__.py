@@ -2,8 +2,8 @@
 Deprecated sandbox
 
 The tested parts of the sandbox moved into statsmodels. Everything else in
-statsmodels.sandbox is deprecated and will be removed after statsmodels 0.18
-is released. See the sandbox page of the documentation for where each part
+statsmodels.sandbox is deprecated and will be removed in statsmodels 0.18.0.
+See the sandbox page of the documentation for where each part
 went.
 """
 

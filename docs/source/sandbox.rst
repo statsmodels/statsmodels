@@ -8,7 +8,7 @@ Sandbox
 
    The sandbox is being retired. Its tested and documented parts have moved
    into statsmodels, and everything else in ``statsmodels.sandbox`` is
-   deprecated and will be removed after statsmodels 0.18 is released. Every
+   deprecated and will be removed in statsmodels 0.18.0. Every
    deprecated name raises a ``FutureWarning`` that names its replacement.
 
 The table shows where the parts of the sandbox went.
