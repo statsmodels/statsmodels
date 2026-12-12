@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.datasets import macrodata
 from statsmodels.sandbox.stats.runs import (
     Runs,
     RunsProb,
@@ -59,6 +60,71 @@ def test_single_run():
     expected = (-2.8856349, 0.0039062)
     results = runstest_1samp(x)
     assert_almost_equal(expected, results)
+
+
+# |R - mu| < 0.5: with the continuity correction z is 0 and the p-value 1.
+# DescTools::RunsTest(x, exact=FALSE, correct=TRUE) in R gives z = 0, p = 1
+# for both sequences, and correct=FALSE the uncorrected values below.
+@pytest.mark.parametrize(
+    "x, uncorrected",
+    [
+        # R - mu = 6 - 5.8 = 0.2
+        ([0, 0, 1, 0, 1, 1, 0, 1, 1, 1], (0.14048787173725422, 0.88827453440913118)),
+        # R - mu = 7 - 7.4615 = -0.4615
+        (
+            [0, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0],
+            (-0.26913678240975403, 0.78782442606844583),
+        ),
+    ],
+)
+def test_runs_test_correction_small_difference(x, uncorrected):
+    assert_allclose(Runs(x).runs_test(correction=False), uncorrected, rtol=1e-12)
+    # z is 0 by the rule, not by rounding
+    assert_allclose(Runs(x).runs_test(), (0.0, 1.0), rtol=1e-12, atol=0)
+    assert_allclose(runstest_1samp(x, cutoff=0.5), (0.0, 1.0), rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("n0, n1", [(2, 3), (4, 4), (3, 7), (6, 5), (5, 7)])
+def test_runs_test_correction_all_arrangements(n0, n1):
+    # the corrected z of every possible number of runs, against the rule
+    # z = sign(d) * max(|d| - 0.5, 0) / sigma with d = R - mu
+    n = n0 + n1
+    mu = 1 + 2 * n0 * n1 / n
+    sigma = np.sqrt(2 * n0 * n1 * (2 * n0 * n1 - n) / (n**2 * (n - 1)))
+    for ones in itertools.combinations(range(n), n1):
+        seq = np.zeros(n)
+        seq[list(ones)] = 1
+        d = 1 + np.sum(seq[1:] != seq[:-1]) - mu
+        expected = np.sign(d) * max(abs(d) - 0.5, 0) / sigma
+        z, p = Runs(seq).runs_test()
+        # atol: expected is 0 for |d| <= 0.5, where rounding in mu matters
+        assert_allclose(z, expected, rtol=1e-12, atol=1e-15)
+        assert_allclose(p, 2 * stats.norm.sf(abs(expected)), rtol=1e-12)
+
+
+def test_runstest_1samp_correction_small_difference():
+    # quarterly growth of real GDP, 1959Q2 to 1965Q1: 13 runs above and below
+    # the median, equal to the mean number of runs. The uncorrected statistic
+    # is 0; the correction must not move it away from 0. DescTools::RunsTest
+    # in R gives z = 0, p = 1 with and without the correction.
+    data = macrodata.load_pandas().data
+    growth = np.diff(np.log(data["realgdp"].to_numpy()))[:24]
+    for correction in (True, False):
+        res = runstest_1samp(growth, cutoff="median", correction=correction)
+        assert_allclose(res, (0.0, 1.0), rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("correction", [True, False])
+def test_runstest_2samp_correction_small_difference(correction):
+    # sorted labels 0,1,1,1,0,1,1,1,0,0,0,1,0: R - mu = 7 - 7.4615 = -0.4615.
+    # DescTools::RunsTest(x, y, exact=FALSE) in R gives z = 0, p = 1, and
+    # DescTools::RunsTest(labels, exact=FALSE, correct=FALSE) the uncorrected
+    # values.
+    x = [21.3, 30.1, 35.5, 36.0, 36.7, 39.2]
+    y = [24.8, 27.6, 30.0, 31.8, 32.8, 34.5, 37.4]
+    expected = (0.0, 1.0) if correction else (-0.26913678240975403, 0.7878244260684458)
+    res = runstest_2samp(x, y, correction=correction)
+    assert_allclose(res, expected, rtol=1e-12, atol=0)
 
 
 class TestRunsClass:
