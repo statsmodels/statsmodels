@@ -112,7 +112,9 @@ class KDEMultivariate(GenericKDE):
         defined.  The bandwidth of an unordered variable is at most
         ``(levels - 1) / levels``, where ``levels`` is the number of distinct
         values of the variable, and the bandwidth of an ordered variable is
-        less than 1.  A user-specified bandwidth is used as given.
+        less than 1.  A user-specified bandwidth is used as given.  It
+        must be positive, and can be 0 for a discrete variable, whose
+        kernel is then 1 at the observed level and 0 at the others.
 
         .. versionchanged:: 0.16.0
 
@@ -120,6 +122,17 @@ class KDEMultivariate(GenericKDE):
             the methods are bounded.  They can have been outside the range
             of the kernels, so that the density estimate was not a
             probability mass function.
+
+        .. deprecated:: 0.16.0
+
+            The normal reference bandwidth of a discrete variable applies
+            the rule of thumb for continuous variables to the numeric
+            codes of its levels.  After statsmodels 0.18 is released, it
+            will be 0, so that the probabilities of the levels are
+            estimated by their relative frequencies, and a FutureWarning
+            is issued until then.  Pass `bw` explicitly to keep the
+            current bandwidths, or with 0 for the discrete variables to
+            use the future ones now.
 
     defaults : EstimatorSettings, optional
         The default values for (efficient) bandwidth estimation.
@@ -193,6 +206,7 @@ class KDEMultivariate(GenericKDE):
             self.bw = self._compute_bw(bw)
         else:
             self.bw = self._compute_efficient(bw)
+        self._warn_discrete_normal_reference()
 
     def __repr__(self):
         """Provide something sane to print"""
@@ -482,7 +496,11 @@ class KDEMultivariateConditional(GenericKDE):
         defined.  The bandwidth of an unordered variable is at most
         ``(levels - 1) / levels``, where ``levels`` is the number of distinct
         values of the variable, and the bandwidth of an ordered variable is
-        less than 1.  A user-specified bandwidth is used as given.
+        less than 1.  A user-specified bandwidth is used as given.  It
+        must be positive, and can be 0 for a discrete variable, whose
+        kernel is then 1 at the observed level and 0 at the others.  The
+        conditional density is then nan at a level of a discrete
+        independent variable that is not in the data.
 
         .. versionchanged:: 0.16.0
 
@@ -490,6 +508,17 @@ class KDEMultivariateConditional(GenericKDE):
             the methods are bounded.  They can have been outside the range
             of the kernels, so that the density estimate was not a
             probability mass function.
+
+        .. deprecated:: 0.16.0
+
+            The normal reference bandwidth of a discrete variable applies
+            the rule of thumb for continuous variables to the numeric
+            codes of its levels.  After statsmodels 0.18 is released, it
+            will be 0, so that the probabilities of the levels are
+            estimated by their relative frequencies, and a FutureWarning
+            is issued until then.  Pass `bw` explicitly to keep the
+            current bandwidths, or with 0 for the discrete variables to
+            use the future ones now.
 
     defaults : EstimatorSettings, optional
         The default values for the efficient bandwidth estimation
@@ -565,6 +594,7 @@ class KDEMultivariateConditional(GenericKDE):
             self.bw = self._compute_bw(bw)
         else:
             self.bw = self._compute_efficient(bw)
+        self._warn_discrete_normal_reference()
 
     def __repr__(self):
         """Provide something sane to print"""

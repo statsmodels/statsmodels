@@ -8,6 +8,8 @@ from __future__ import annotations
 from statsmodels.compat.scipy import _mquantiles
 
 import copy
+import functools
+import warnings
 
 import numpy as np
 from scipy import optimize
@@ -65,6 +67,34 @@ def _compute_min_std_IQR(data):
     return dispersion
 
 
+DISCRETE_NORMAL_REFERENCE_MSG = (
+    "The normal reference bandwidth of a discrete variable applies the rule "
+    "of thumb for continuous variables to the numeric codes of its levels. "
+    "After statsmodels 0.18 is released, it will be 0, so that the "
+    "probabilities of the levels are estimated by their relative "
+    "frequencies. Pass bw explicitly to silence this warning: the bw "
+    "attribute of this model to keep the current bandwidths, or with 0 for "
+    "the discrete variables to use the future ones now."
+)
+
+
+def _ignore_discrete_normal_reference_warning(func):
+    # The models of the sub-samples of the efficient bandwidth estimation use
+    # the bandwidth method of the full model, which warns once itself
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message="The normal reference bandwidth of a discrete variable",
+                category=FutureWarning,
+            )
+            return func(*args, **kwargs)
+
+    return wrapper
+
+
+@_ignore_discrete_normal_reference_warning
 def _compute_subset(
     class_type,
     data,
@@ -231,8 +261,11 @@ class GenericKDE:
         if not isinstance(bw, str):
             self._bw_method = "user-specified"
             res = array_like(bw, "bw", ndim=1)
-            if np.any(res <= 0):
-                raise ValueError("bw must be positive")
+            # the kernel of a discrete variable with a zero bandwidth is the
+            # indicator of the level
+            ix_cont, _, _ = _get_type_pos(self.data_type)
+            if np.any(res < 0) or np.any(res[ix_cont] == 0):
+                raise ValueError("bw must be positive, or 0 for discrete variables")
         else:
             # The user specified a bandwidth selection method
             if bw not in ("normal_reference", "cv_ml", "cv_ls"):
@@ -452,6 +485,19 @@ class GenericKDE:
         X = np.std(self.data, axis=0)
         bw = 1.06 * X * self.nobs ** (-1.0 / (4 + self.data.shape[1]))
         return self._set_bw_bounds(bw)
+
+    def _warn_discrete_normal_reference(self):
+        """
+        Warn if the normal reference bandwidths include discrete variables
+
+        Called by the ``__init__`` methods of the density estimators after
+        the bandwidth is computed.  The cross-validation methods start at the
+        normal reference bandwidths and do not warn.
+        """
+        _, ix_ord, ix_unord = _get_type_pos(self.data_type)
+        if self._bw_method == "normal_reference" and np.any(ix_ord | ix_unord):
+            # the __init__ methods are wrapped by deprecate_kwarg
+            warnings.warn(DISCRETE_NORMAL_REFERENCE_MSG, FutureWarning, stacklevel=4)
 
     def _get_bw_bounds(self):
         """

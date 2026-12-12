@@ -1,3 +1,6 @@
+from contextlib import nullcontext
+import warnings
+
 import numpy as np
 import numpy.testing as npt
 from numpy.testing import assert_allclose, assert_equal
@@ -10,6 +13,10 @@ from statsmodels.nonparametric._kernel_base import gpke
 from statsmodels.nonparametric.kernel_density import KDEMultivariate
 
 nparam = sm.nonparametric
+
+# GH 3790: the FutureWarning of the normal reference bandwidths of discrete
+# variables
+DISCRETE_NR = "normal reference bandwidth of a discrete variable"
 
 
 class KDETestBase:
@@ -575,8 +582,10 @@ class TestKDEMultivariate(KDETestBase):
         assert np.all(np.std(cont, axis=0) < iqr / 1.349)
         data = np.tile(block, (5, 1))
         settings = nparam.EstimatorSettings(efficient=True, n_sub=n_sub, n_jobs=1)
-        dens = KDEMultivariate(data, var_type, bw=bw, defaults=settings, rng=0)
-        bw_block = KDEMultivariate(block, var_type, bw=bw, rng=0).bw
+        warns = bw == "normal_reference" and var_type == "co"
+        with pytest.warns(FutureWarning, match=DISCRETE_NR) if warns else nullcontext():
+            dens = KDEMultivariate(data, var_type, bw=bw, defaults=settings, rng=0)
+            bw_block = KDEMultivariate(block, var_type, bw=bw, rng=0).bw
         q = var_type.count("c")
         rate = np.array([-1.0 if t == "c" else -2.0 for t in var_type]) / (4 + q)
         assert_allclose(dens.bw, bw_block * (data.shape[0] / n_sub) ** rate, rtol=1e-12)
@@ -943,18 +952,20 @@ class TestKDEMultivariateConditional(KDETestBase):
             (rng.permutation(np.linspace(-1.0, 1.0, n_sub)), np.arange(n_sub) % 4)
         )
         settings = nparam.EstimatorSettings(efficient=True, n_sub=n_sub, n_jobs=1)
-        dens = nparam.KDEMultivariateConditional(
-            endog=np.tile(endog, 5),
-            exog=np.tile(exog, (5, 1)),
-            dep_type="c",
-            indep_type="co",
-            bw=bw,
-            defaults=settings,
-            rng=0,
-        )
-        dens_block = nparam.KDEMultivariateConditional(
-            endog=endog, exog=exog, dep_type="c", indep_type="co", bw=bw, rng=0
-        )
+        warns = bw == "normal_reference"
+        with pytest.warns(FutureWarning, match=DISCRETE_NR) if warns else nullcontext():
+            dens = nparam.KDEMultivariateConditional(
+                endog=np.tile(endog, 5),
+                exog=np.tile(exog, (5, 1)),
+                dep_type="c",
+                indep_type="co",
+                bw=bw,
+                defaults=settings,
+                rng=0,
+            )
+            dens_block = nparam.KDEMultivariateConditional(
+                endog=endog, exog=exog, dep_type="c", indep_type="co", bw=bw, rng=0
+            )
         expected = dens_block.bw * 5.0 ** (np.array([-1.0, -1.0, -2.0]) / 6)
         assert_allclose(dens.bw, expected, rtol=1e-12)
 
@@ -1040,7 +1051,8 @@ def test_normal_reference_bw_of_unordered_variable_in_range():
     # less weight on the observed levels than on the unobserved ones, which
     # made the density negative for codes on a large scale.
     codes = 1000 * np.array([0, 0, 0, 0, 1])
-    dens = nparam.KDEMultivariate(data=codes, var_type="u", rng=0)
+    with pytest.warns(FutureWarning, match=DISCRETE_NR):
+        dens = nparam.KDEMultivariate(data=codes, var_type="u", rng=0)
     # two levels, so the largest valid bandwidth is 1 / 2
     npt.assert_allclose(dens.bw, [0.5])
     pdf = dens.pdf([0, 1000])
@@ -1051,7 +1063,8 @@ def test_normal_reference_bw_of_unordered_variable_in_range():
     npt.assert_allclose(pdf.sum(), 1.0)
 
     # codes that give a bandwidth inside the valid range are unchanged
-    dens_small = nparam.KDEMultivariate(data=[0, 0, 0, 0, 1], var_type="u", rng=0)
+    with pytest.warns(FutureWarning, match=DISCRETE_NR):
+        dens_small = nparam.KDEMultivariate(data=[0, 0, 0, 0, 1], var_type="u", rng=0)
     npt.assert_allclose(dens_small.bw, [0.30730658])
     npt.assert_allclose(dens_small.pdf([0, 1]), [0.61561605, 0.38438395], rtol=1e-6)
 
@@ -1061,9 +1074,10 @@ def test_normal_reference_bw_of_unordered_variable_mixed_data():
     # bandwidth is still the normal reference rule of thumb.
     codes = 1000 * np.array([0, 0, 0, 0, 1])
     cont = np.array([0.1, 0.2, 0.3, 0.4, 0.5])
-    dens = nparam.KDEMultivariate(
-        data=np.column_stack((codes, cont)), var_type="uc", rng=0
-    )
+    with pytest.warns(FutureWarning, match=DISCRETE_NR):
+        dens = nparam.KDEMultivariate(
+            data=np.column_stack((codes, cont)), var_type="uc", rng=0
+        )
     npt.assert_allclose(dens.bw[0], 0.5)
     npt.assert_allclose(dens.bw[1], 1.06 * np.std(cont) * 5 ** (-1.0 / (4 + 2)))
     pdf = dens.pdf([[0, 0.1], [1000, 0.5]])
@@ -1075,14 +1089,15 @@ def test_normal_reference_bw_of_unordered_dependent_variable():
     # KDEMultivariateConditional selects its bandwidths with the same rule
     codes = 1000 * np.array([0, 0, 0, 0, 1])
     cont = np.array([0.1, 0.2, 0.3, 0.4, 0.5])
-    dens = nparam.KDEMultivariateConditional(
-        endog=codes,
-        exog=cont,
-        dep_type="u",
-        indep_type="c",
-        bw="normal_reference",
-        rng=0,
-    )
+    with pytest.warns(FutureWarning, match=DISCRETE_NR):
+        dens = nparam.KDEMultivariateConditional(
+            endog=codes,
+            exog=cont,
+            dep_type="u",
+            indep_type="c",
+            bw="normal_reference",
+            rng=0,
+        )
     npt.assert_allclose(dens.bw[0], 0.5)
     pdf = dens.pdf(endog_predict=[0, 1000], exog_predict=[0.1, 0.5])
     assert np.all(np.isfinite(pdf))
@@ -1096,11 +1111,95 @@ def test_normal_reference_bw_of_ordered_variable_below_one(scale):
     # is 1.3 for these codes and larger for the scaled codes, so the bandwidth
     # has to be bounded strictly below 1.
     codes = np.repeat(np.arange(11), 10) * scale
-    dens = KDEMultivariate(data=codes, var_type="o", rng=0)
+    with pytest.warns(FutureWarning, match=DISCRETE_NR):
+        dens = KDEMultivariate(data=codes, var_type="o", rng=0)
     assert 0 < dens.bw[0] < 1
     pdf = dens.pdf(np.unique(codes))
     assert np.all(np.isfinite(pdf))
     assert np.all(pdf > 0)
+
+
+def _efficient_kde_of_mixed_data():
+    rng = np.random.default_rng(3790)
+    data = np.column_stack((rng.standard_normal(100), rng.integers(0, 3, 100)))
+    settings = nparam.EstimatorSettings(efficient=True, n_sub=25, n_jobs=1)
+    return KDEMultivariate(data, "cu", defaults=settings, rng=0)
+
+
+@pytest.mark.parametrize(
+    "construct",
+    [
+        pytest.param(lambda: KDEMultivariate([0, 0, 0, 0, 1], "u", rng=0), id="kde"),
+        pytest.param(
+            lambda: nparam.KDEMultivariateConditional(
+                np.arange(6.0), [0, 0, 0, 1, 1, 1], "c", "o", "normal_reference", rng=0
+            ),
+            id="conditional",
+        ),
+        pytest.param(_efficient_kde_of_mixed_data, id="efficient"),
+    ],
+)
+def test_normal_reference_bw_of_discrete_variable_warns(construct):
+    # GH 3790: the rule of thumb applied to the numeric codes of a discrete
+    # variable is kept until statsmodels 0.18, with a warning that points at
+    # the line that constructs the estimator.  The models of the sub-samples
+    # of the efficient estimation do not warn again.
+    with pytest.warns(FutureWarning, match=DISCRETE_NR) as rec:
+        construct()
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+    lines = [line for _, _, line in construct.__code__.co_lines() if line]
+    assert min(lines) <= rec[0].lineno <= max(lines)
+
+
+@pytest.mark.parametrize(
+    "var_type, bw",
+    [("c", "normal_reference"), ("uc", "cv_ml"), ("oc", "cv_ls"), ("uc", [0.3, 0.5])],
+)
+def test_discrete_normal_reference_warning_only_for_normal_reference(var_type, bw):
+    # The cross-validation starts at the normal reference bandwidths, but its
+    # result does not change
+    rng = np.random.default_rng(3790)
+    data = np.column_stack((rng.integers(0, 3, 30), rng.standard_normal(30)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        KDEMultivariate(data[:, -len(var_type) :], var_type, bw=bw, rng=0)
+
+
+@pytest.mark.parametrize("var_type", ["u", "o"])
+def test_zero_bw_of_discrete_variable_gives_relative_frequencies(var_type):
+    # With bw 0 the kernel of a discrete variable is 1 at the observed level
+    # and 0 at the others, the normal reference bandwidth after statsmodels
+    # 0.18 (GH 3790)
+    codes = np.array([0, 0, 0, 1, 2, 2, 5, 5, 5, 5])
+    dens = KDEMultivariate(codes, var_type, bw=[0.0], rng=0)
+    levels = [0, 1, 2, 3, 5]
+    assert_allclose(dens.pdf(levels), [0.3, 0.1, 0.2, 0.0, 0.4], rtol=1e-12)
+    if var_type == "o":
+        assert_allclose(dens.cdf(levels), [0.3, 0.4, 0.6, 0.6, 1.0], rtol=1e-12)
+
+    # the bandwidth of a continuous variable must be positive
+    with pytest.raises(ValueError, match="bw must be positive"):
+        KDEMultivariate(codes, "c", bw=[0.0], rng=0)
+    with pytest.raises(ValueError, match="bw must be positive"):
+        KDEMultivariate(codes, var_type, bw=[-0.1], rng=0)
+
+
+def test_zero_bw_of_discrete_exog_gives_density_of_group():
+    # The conditional density given a level of an unordered exog with bw 0 is
+    # the Gaussian kernel density of the observations at that level
+    rng = np.random.default_rng(3790)
+    endog = rng.standard_normal(12)
+    exog = np.repeat([0, 1, 2], 4)
+    dens = nparam.KDEMultivariateConditional(
+        endog, exog, "c", "u", bw=[0.4, 0.0], rng=0
+    )
+    y = np.array([-0.5, 0.0, 0.7])
+    for level in range(3):
+        group = endog[exog == level]
+        expected = stats.norm.pdf((y[:, None] - group) / 0.4).mean(1) / 0.4
+        pdf = dens.pdf(endog_predict=y, exog_predict=np.full(3, level))
+        assert_allclose(pdf, expected, rtol=1e-12)
 
 
 @pytest.mark.parametrize("bw", ["cv_ml", "cv_ls"])
@@ -1164,12 +1263,13 @@ def test_efficient_normal_reference_bw_of_discrete_variable_in_range(var_type, u
     # outside of the range of the kernel if they are not bounded.
     rng = np.random.default_rng(3790)
     data = np.column_stack((rng.standard_normal(300), 1000 * rng.integers(0, 4, 300)))
-    dens = KDEMultivariate(
-        data=data,
-        var_type="c" + var_type,
-        defaults=nparam.EstimatorSettings(efficient=True, n_sub=50, n_jobs=1),
-        rng=0,
-    )
+    with pytest.warns(FutureWarning, match=DISCRETE_NR):
+        dens = KDEMultivariate(
+            data=data,
+            var_type="c" + var_type,
+            defaults=nparam.EstimatorSettings(efficient=True, n_sub=50, n_jobs=1),
+            rng=0,
+        )
     assert 0 < dens.bw[1] <= upper
     if var_type == "o":
         assert dens.bw[1] < 1
@@ -1212,7 +1312,9 @@ def test_bw_of_single_level_unordered_variable(bw):
     # bandwidth is bounded by 1 only
     rng = np.random.default_rng(3790)
     data = np.column_stack((np.zeros(30), rng.standard_normal(30)))
-    dens = KDEMultivariate(data=data, var_type="uc", bw=bw, rng=0)
+    warns = bw == "normal_reference"
+    with pytest.warns(FutureWarning, match=DISCRETE_NR) if warns else nullcontext():
+        dens = KDEMultivariate(data=data, var_type="uc", bw=bw, rng=0)
     assert np.all(np.isfinite(dens.bw))
     assert 0 <= dens.bw[0] <= 1
 
