@@ -1,13 +1,11 @@
 """
 Tests corresponding to statsmodels.nonparametric.kde_kernels
 
-Note: correctness of smooth()/smoothconf() against reference (Stata)
-values is already covered, for Gaussian/Epanechnikov/Uniform/Triangular/
-Biweight/Cosine/Tricube, by statsmodels.nonparametric.tests.test_kernels.
-This file focuses on behavior not exercised there: NdKernel, the shared
-CustomKernel helper methods, and a bug in in_domain() found while writing
-these tests.
+The tests of the deprecated NdKernel and of the deprecated smoothing methods
+(in_domain, smooth, smoothvar, smoothconf and Biweight.smoothconf_) are in
+statsmodels/sandbox/nonparametric/tests/test_kernels.py.
 """
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
@@ -27,7 +25,6 @@ from statsmodels.nonparametric.kde_kernels import (
     Tricube,
     Triweight,
     Uniform,
-    _NdKernel,
 )
 
 
@@ -294,5 +291,5 @@ def test_tricube():
         0.0000000000000000,
     ]
     xx = np.linspace(-1, 1, 9)
-    kx = kernels.Tricube()(xx)
+    kx = Tricube()(xx)
     assert_allclose(kx, res_kx, rtol=1e-10)

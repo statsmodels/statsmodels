@@ -1,27 +1,44 @@
 """
-Tests of the deprecated module statsmodels.sandbox.nonparametric.kernels
+Tests of the deprecated parts of the kernels of the univariate KDE
 
-The code and its tests are in statsmodels.nonparametric.kde_kernels.
+The kernel classes moved from statsmodels.sandbox.nonparametric.kernels to
+statsmodels.nonparametric.kde_kernels, and their tests are in
+statsmodels/nonparametric/tests/test_kde_kernels.py. This module tests the
+deprecated aliases at the old location, and the deprecated NdKernel and
+smoothing methods (in_domain, smooth, smoothvar, smoothconf and
+Biweight.smoothconf_) through the old location. It is removed with the
+sandbox in statsmodels 0.18.0.
 """
 
 import importlib
+from pathlib import Path
 import re
 import warnings
 
 import numpy as np
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_array_less
+import pandas as pd
 import pytest
 
 from statsmodels.nonparametric import kde_kernels
+from statsmodels.sandbox.nonparametric import kernels
 from statsmodels.sandbox.nonparametric.smoothers import KernelSmoother
 
-# CustomKernel.in_domain, smooth, smoothvar and smoothconf, and
-# Biweight.smoothconf_ are deprecated; their tests stay until the removal
-pytestmark = pytest.mark.filterwarnings(
-    r"ignore:statsmodels\.nonparametric\.kde_kernels\.(CustomKernel\."
-    r"(in_domain|smooth|smoothvar|smoothconf)|Biweight\.smoothconf_) is not "
-    "used by statsmodels:FutureWarning"
-)
+# The tests of the deprecated API use the kernels at their old location and
+# the deprecated NdKernel, CustomKernel.in_domain, smooth, smoothvar and
+# smoothconf, and Biweight.smoothconf_; the tests of the aliases and of the
+# deprecations assert the warnings that these filters ignore
+pytestmark = [
+    pytest.mark.filterwarnings(
+        r"ignore:statsmodels\.sandbox\.nonparametric\.kernels\.\w+ "
+        "(has moved to|is not used by):FutureWarning"
+    ),
+    pytest.mark.filterwarnings(
+        r"ignore:statsmodels\.nonparametric\.kde_kernels\.(CustomKernel\."
+        r"(in_domain|smooth|smoothvar|smoothconf)|Biweight\.smoothconf_) is not "
+        "used by statsmodels:FutureWarning"
+    ),
+]
 
 MOVED = [
     "Biweight",
@@ -52,8 +69,6 @@ def test_import_does_not_warn():
 
 @pytest.mark.parametrize("name", MOVED)
 def test_moved(name):
-    from statsmodels.sandbox.nonparametric import kernels
-
     match = (
         f"statsmodels.sandbox.nonparametric.kernels.{name} has moved to "
         f"statsmodels.nonparametric.kde_kernels.{name}. The old location is "
@@ -68,8 +83,6 @@ def test_moved(name):
 
 
 def test_deprecated():
-    from statsmodels.sandbox.nonparametric import kernels
-
     match = (
         "statsmodels.sandbox.nonparametric.kernels.NdKernel is not used by "
         "statsmodels and is deprecated. It will be removed after statsmodels "
@@ -95,8 +108,6 @@ def test_from_import_warns():
 
 
 def test_unknown_name():
-    from statsmodels.sandbox.nonparametric import kernels
-
     with pytest.raises(AttributeError, match="has no attribute 'Gaussian2'"):
         kernels.Gaussian2  # noqa: B018
 
@@ -129,7 +140,7 @@ def test_kernelsmoother_warns_once(kernel):
 
 class TestInDomain:
     def test_no_domain_returns_input_unchanged(self):
-        k = Gaussian()  # domain is None
+        k = kernels.Gaussian()  # domain is None
         xs = np.array([1.0, 2.0, 3.0])
         ys = np.array([4.0, 5.0, 6.0])
         xs2, ys2 = k.in_domain(xs, ys, 0.0)
@@ -137,14 +148,14 @@ class TestInDomain:
         assert ys2 is ys
 
     def test_filters_points_outside_domain(self):
-        k = Epanechnikov()  # domain [-1, 1]
+        k = kernels.Epanechnikov()  # domain [-1, 1]
         xs = np.array([-5.0, -0.5, 0.0, 0.5, 5.0])
         ys = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
         xs2, ys2 = k.in_domain(xs, ys, 0.0)
         assert_allclose(sorted(xs2), [-0.5, 0.0, 0.5])
 
     def test_empty_result_when_nothing_in_domain(self):
-        k = Epanechnikov()
+        k = kernels.Epanechnikov()
         xs = np.array([-5.0, 5.0])
         ys = np.array([1.0, 2.0])
         xs2, ys2 = k.in_domain(xs, ys, 0.0)
@@ -164,7 +175,7 @@ class TestInDomain:
         strict=True,
     )
     def test_filtered_result_should_be_ndarray_not_tuple(self):
-        k = Epanechnikov()
+        k = kernels.Epanechnikov()
         xs = np.array([-0.5, 0.0, 0.5])
         ys = np.array([1.0, 2.0, 3.0])
         xs2, ys2 = k.in_domain(xs, ys, 0.0)
@@ -187,7 +198,7 @@ class TestSmoothPlainFloatVsNumpyScalar:
         cls.ys = cls.xs**2 + rs.normal(scale=0.05, size=20)
 
     def test_smooth_with_numpy_scalar_query_point_works(self):
-        k = Epanechnikov()
+        k = kernels.Epanechnikov()
         xg = np.linspace(-0.5, 0.5, 3)  # numpy.float64 elements
         result = np.array([k.smooth(self.xs, self.ys, xx) for xx in xg])
         assert np.all(np.isfinite(result))
@@ -209,7 +220,7 @@ class TestSmoothPlainFloatVsNumpyScalar:
         strict=True,
     )
     def test_smooth_with_plain_float_query_point_raises(self):
-        k = Epanechnikov()
+        k = kernels.Epanechnikov()
         k.smooth(self.xs, self.ys, 0.0)  # plain Python float
 
 
@@ -225,7 +236,7 @@ class TestSmoothVar:
     def test_gaussian_closed_form(self):
         # kernel weighted mean of the squared residuals of the kernel
         # regression at the observations
-        k = Gaussian(h=0.3)
+        k = kernels.Gaussian(h=0.3)
 
         def kern(x):
             return np.exp(-0.5 * ((self.xs - x) / 0.3) ** 2)
@@ -243,8 +254,8 @@ class TestSmoothVar:
 
     def test_biweight_generic(self):
         # the Biweight methods agree with the generic ones of CustomKernel
-        k = Biweight(h=0.4)
-        generic = CustomKernel(
+        k = kernels.Biweight(h=0.4)
+        generic = kernels.CustomKernel(
             lambda u: 15 / 16 * (1 - u**2) ** 2, h=0.4, domain=[-1.0, 1.0], norm=1.0
         )
         for x in self.xg:
@@ -260,7 +271,7 @@ class TestSmoothVar:
             )
 
     def test_biweight_smoothconf_(self):
-        k = Biweight(h=0.4)
+        k = kernels.Biweight(h=0.4)
         for x in self.xg:
             lower, yhat, upper = k.smoothconf_(self.xs, self.ys, x)
             assert_allclose(yhat, k.smooth(self.xs, self.ys, x), rtol=1e-12)
@@ -270,13 +281,13 @@ class TestSmoothVar:
             err = sd * k.L2Norm / np.sqrt(0.9375 * w * 0.4)
             assert_allclose([lower, upper], [yhat - err, yhat + err], rtol=1e-12)
 
-    @pytest.mark.parametrize("kernel", [Epanechnikov, Biweight])
+    @pytest.mark.parametrize("kernel", ["Epanechnikov", "Biweight"])
     def test_no_observation_in_domain(self, kernel):
         # nan if no observation is within one bandwidth of the point
-        k = kernel(h=0.2)
+        k = getattr(kernels, kernel)(h=0.2)
         assert np.isnan(k.smooth(self.xs, self.ys, 5.0))
         assert np.isnan(k.smoothvar(self.xs, self.ys, 5.0))
-        conf = k.smoothconf_ if kernel is Biweight else k.smoothconf
+        conf = k.smoothconf_ if kernel == "Biweight" else k.smoothconf
         assert np.all(np.isnan(conf(self.xs, self.ys, 5.0)))
 
 
@@ -290,8 +301,8 @@ class TestNdKernel:
     # usage inside the sandbox code, silenced here so it doesn't fail the
     # suite under warnings-as-errors.
     def test_default_construction_uses_gaussian_and_identity_h(self):
-        ndk = _NdKernel(2)
-        assert isinstance(ndk._kernels, Gaussian)
+        ndk = kernels.NdKernel(2)
+        assert isinstance(ndk._kernels, kernels.Gaussian)
         assert_allclose(np.asarray(ndk.H), np.eye(2))
 
     def test_bandwidth_matrix(self):
@@ -301,27 +312,27 @@ class TestNdKernel:
         xs = rng.normal(size=(30, 2))
         x = np.array([0.3, -0.2])
         h = np.matrix(np.eye(2) * 4.0)
-        ndk = _NdKernel(2, kernels=Gaussian(), H=h)
+        ndk = kernels.NdKernel(2, kernels=kernels.Gaussian(), H=h)
         assert ndk.H is h
-        expected = _NdKernel(2).density(xs / 2, x / 2)
+        expected = kernels.NdKernel(2).density(xs / 2, x / 2)
         assert_allclose(ndk.density(xs, x), expected, rtol=1e-13)
 
     def test_h_property_getter_setter(self):
-        ndk = _NdKernel(2)
+        ndk = kernels.NdKernel(2)
         new_h = np.matrix(np.eye(2) * 2)
         ndk.H = new_h
         assert ndk.H is new_h
 
     def test_density_is_finite_and_matches_call(self):
         rs = np.random.RandomState(0)
-        ndk = _NdKernel(2)
+        ndk = kernels.NdKernel(2)
         xs = rs.normal(size=(30, 2))
         x = np.array([0.0, 0.0])
         result = ndk.density(xs, x)
         assert np.isfinite(result)
 
     def test_density_returns_nan_for_empty_input(self):
-        ndk = _NdKernel(2)
+        ndk = kernels.NdKernel(2)
         result = ndk.density(np.empty((0, 2)), np.array([0.0, 0.0]))
         assert np.isnan(result)
 
@@ -341,7 +352,7 @@ class TestNdKernel:
     )
     def test_density_with_weights(self):
         rs = np.random.RandomState(0)
-        ndk = _NdKernel(2)
+        ndk = kernels.NdKernel(2)
         xs = rs.normal(size=(30, 2))
         x = np.array([0.0, 0.0])
         ndk.weights = np.ones(30)
@@ -354,7 +365,7 @@ class TestNdKernel:
     def test_density_with_weights_matches_correct_weighted_mean_formula(self):
         # demonstrates the fix: sum(...) / sum(weights), not mean(...) / sum(weights)
         rs = np.random.RandomState(0)
-        ndk = _NdKernel(2)
+        ndk = kernels.NdKernel(2)
         xs = rs.normal(size=(30, 2))
         x = np.array([0.0, 0.0])
         weights = np.ones(30)
@@ -372,12 +383,12 @@ DEPRECATED = (
 
 
 @pytest.mark.parametrize("method", ["in_domain", "smooth", "smoothvar", "smoothconf"])
-@pytest.mark.parametrize("kernel", [Gaussian, Epanechnikov, Biweight])
+@pytest.mark.parametrize("kernel", ["Gaussian", "Epanechnikov", "Biweight"])
 def test_deprecated_methods(kernel, method):
     # the generic methods and those that Gaussian and Biweight override
     xs = np.linspace(-1, 1, 11)
     ys = xs**2
-    k = kernel(h=0.5)
+    k = getattr(kernels, kernel)(h=0.5)
     match = DEPRECATED.format(rf"CustomKernel\.{method}")
     with pytest.warns(FutureWarning, match=match) as rec:
         getattr(k, method)(xs, ys, np.float64(0.25))
@@ -388,10 +399,11 @@ def test_deprecated_methods(kernel, method):
 
 def test_biweight_smoothconf__deprecated():
     xs = np.linspace(-1, 1, 11)
+    k = kernels.Biweight(h=0.5)
     with pytest.warns(
         FutureWarning, match=DEPRECATED.format(r"Biweight\.smoothconf_")
     ) as rec:
-        Biweight(h=0.5).smoothconf_(xs, xs**2, np.float64(0.25))
+        k.smoothconf_(xs, xs**2, np.float64(0.25))
     assert len(rec) == 1
     assert rec[0].filename == __file__
 
@@ -402,7 +414,7 @@ def test_smoothconf_alpha():
     # for the default alpha = 0.05
     xs = np.linspace(-1, 1, 25)
     ys = xs**2 + np.random.default_rng(5).normal(scale=0.1, size=25)
-    k = Gaussian(h=0.3)
+    k = kernels.Gaussian(h=0.3)
     lower, yhat, upper = k.smoothconf(xs, ys, np.float64(0.2))
     res = k.smoothconf(xs, ys, np.float64(0.2), alpha=0.1)
     ratio = 1.6448536269514722 / 1.959963984540054
@@ -415,7 +427,7 @@ def test_smoothconf_alpha():
 
 
 curdir = Path(__file__).resolve().parent
-fname = "results/results_kernel_regression.csv"
+fname = "results_kernel_regression.csv"
 results = pd.read_csv(Path(curdir).joinpath(fname))
 
 y = results["accident"].to_numpy(copy=True)
@@ -441,16 +453,17 @@ xg = np.linspace(x.min(), x.max(), 40)  # grid points default in Stata
 # kern = kernels.Biweight()
 
 
-# smoothconf is deprecated; these checks stay until it is removed
-@pytest.mark.filterwarnings(
-    r"ignore:.*CustomKernel\.smoothconf is not used by statsmodels:FutureWarning"
-)
 class CheckKernelMixin:
 
     se_rtol = 0.7
     upp_rtol = 0.1
     low_rtol = 0.2
     low_atol = 0.3
+
+    @property
+    def kern(self):
+        # the kernel class at its old location, looked up when a test runs
+        return getattr(kernels, self.kernel)()
 
     def test_smoothconf(self):
         kern_name = self.kern_name
@@ -514,17 +527,17 @@ class CheckKernelMixin:
 
 class TestEpan(CheckKernelMixin):
     kern_name = "epan2"
-    kern = kernels.Epanechnikov()
+    kernel = "Epanechnikov"
 
 
 class TestGau(CheckKernelMixin):
     kern_name = "gau"
-    kern = kernels.Gaussian()
+    kernel = "Gaussian"
 
 
 class TestUniform(CheckKernelMixin):
     kern_name = "rec"
-    kern = kernels.Uniform()
+    kernel = "Uniform"
     se_rtol = 0.8
     se_n_diff = 8
     upp_rtol = 0.4
@@ -534,7 +547,7 @@ class TestUniform(CheckKernelMixin):
 
 class TestTriangular(CheckKernelMixin):
     kern_name = "tri"
-    kern = kernels.Triangular()
+    kernel = "Triangular"
     se_n_diff = 10
     upp_rtol = 0.15
     low_rtol = 0.3
@@ -543,7 +556,7 @@ class TestTriangular(CheckKernelMixin):
 class TestCosine(CheckKernelMixin):
     # Stata results for Cosine look strange, has nans
     kern_name = "cos"
-    kern = kernels.Cosine2()
+    kernel = "Cosine2"
 
     @pytest.mark.xfail(reason="NaN mismatch", raises=AssertionError, strict=True)
     def test_smoothconf(self):
@@ -552,6 +565,6 @@ class TestCosine(CheckKernelMixin):
 
 class TestBiweight(CheckKernelMixin):
     kern_name = "bi"
-    kern = kernels.Biweight()
+    kernel = "Biweight"
     se_n_diff = 9
     low_rtol = 0.3

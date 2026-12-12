@@ -4,12 +4,9 @@ Created on Sat Dec 14 17:23:25 2013
 
 Author: Josef Perktold
 """
-from pathlib import Path
 
 import numpy as np
-from numpy.testing import assert_allclose, assert_array_less
-import pandas as pd
-import pytest
+from numpy.testing import assert_allclose
 
 from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.nonparametric.kernels import tricube
@@ -18,7 +15,7 @@ from statsmodels.nonparametric.kernels import tricube
 def test_tricube_function_zero_outside_support():
     # GH#10541 nonparametric.kernels.tricube returned its peak value 70 / 81
     #  for |u| > 1 instead of 0; inside the support it matches the R values
-    #  in test_tricube
+    #  in test_kde_kernels.py::test_tricube
     inside = np.linspace(-1, 1, 9)
     assert_allclose(tricube(1.0, inside, 0.0), kernels.Tricube()(inside), rtol=1e-10)
 
