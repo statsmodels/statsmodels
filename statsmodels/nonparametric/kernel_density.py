@@ -464,6 +464,10 @@ class KDEMultivariateConditional(GenericKDE):
 
         If None (default), normal_reference is used.
 
+        .. versionchanged:: 0.16.0
+
+            `bw` is optional, as in `KDEMultivariate`.
+
         The bandwidths that are selected by one of the methods are kept in
         the range for which the kernels of the discrete variables are
         defined.  The bandwidth of an unordered variable is at most
@@ -477,10 +481,6 @@ class KDEMultivariateConditional(GenericKDE):
             the methods are bounded.  They can have been outside the range
             of the kernels, so that the density estimate was not a
             probability mass function.
-
-        .. versionchanged:: 0.16.0
-
-            `bw` is optional, as in `KDEMultivariate`.
 
     defaults : EstimatorSettings instance, optional
         The default values for the efficient bandwidth estimation
