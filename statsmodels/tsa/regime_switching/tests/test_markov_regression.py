@@ -3395,6 +3395,43 @@ class TestAreturnsConstL1Variance(MarkovRegression):
         bse = self.result.cov_params_approx.diagonal() ** 0.5
         assert_allclose(bse[:-2], self.true["bse_oim"][:-2], atol=1e-7)
 
+    @staticmethod
+    def model_fractions(scale):
+        # The returns times scale (1e-2 for fractions instead of percent): the
+        # constants scale with the data and the variances with its square, the
+        # other parameters do not
+        endog = scale * np.asarray(areturns)
+        mod = markov_regression.MarkovRegression(
+            endog[1:], k_regimes=2, exog=endog[:-1], switching_variance=True
+        )
+        return mod, np.r_[1, 1, scale, scale, 1, 1, scale**2, scale**2]
+
+    @pytest.mark.parametrize("scale", [1e-2, 1e-3])
+    def test_bse_fractions(self, scale):
+        # The variances, below 1e-4, are far below the 0.1 that the steps of
+        # the Hessian were once at least relative to
+        mod, d = self.model_fractions(scale)
+        res = mod.smooth(self.true["params"] * d)
+        bse = res.cov_params_approx.diagonal() ** 0.5 / d
+        assert_allclose(bse[:-2], self.true["bse_oim"][:-2], atol=1e-7)
+
+    @pytest.mark.parametrize("transformed", [True, False])
+    def test_hessian_fractions(self, transformed):
+        mod, d = self.model_fractions(1e-3)
+        params = self.true["params"]
+        if not transformed:
+            # The unconstrained variances are standard deviations
+            params = self.model.untransform_params(params)
+            d[-2:] = 1e-3
+        hessian = self.model.hessian(params, transformed=transformed)
+        actual = mod.hessian(params * d, transformed=transformed) * np.outer(d, d)
+        # Relative to the diagonal, so that near-zero elements are compared on
+        # the scale of their row and column
+        sd = np.sqrt(np.abs(np.diag(hessian)))
+        assert_allclose(
+            actual / np.outer(sd, sd), hessian / np.outer(sd, sd), rtol=1e-8, atol=1e-8
+        )
+
 
 class TestMumpspcNoconstL1Variance(MarkovRegression):
     # Results from Stata, see http://www.stata.com/manuals14/tsmswitch.pdf
