@@ -3035,6 +3035,65 @@ def test_poisson_predict():
     assert_almost_equal(2 * pred1, pred3)
 
 
+@pytest.mark.parametrize(
+    "model_class, kwds",
+    [
+        (Poisson, {}),
+        (NegativeBinomial, {}),
+        (NegativeBinomialP, {"p": 2}),
+        (NegativeBinomialP, {"p": 1}),
+        (GeneralizedPoisson, {"p": 1}),
+        (GeneralizedPoisson, {"p": 2}),
+    ],
+    ids=["poisson", "nb2", "nbp2", "nbp1", "gp1", "gp2"],
+)
+def test_predict_new_exog_ignores_model_exposure(model_class, kwds):
+    # The exposure and offset of the model are those of the observations of
+    # the data, predictions for new exog use exposure one and offset zero
+    # unless they are given. GeneralizedPoisson and NegativeBinomialP used
+    # the exposure and offset of the model, without a warning if the new exog
+    # has the same number of rows as the model.
+    rng = np.random.default_rng(87654)
+    nobs = 100
+    x = rng.normal(size=(nobs, 2))
+    exog = sm.add_constant(x)
+    exposure = rng.uniform(0.5, 3, size=nobs)
+    offset = rng.normal(scale=0.3, size=nobs)
+    mu = exposure * np.exp(offset + 0.5 + 0.3 * x[:, 0] - 0.2 * x[:, 1])
+    endog = rng.negative_binomial(2, 2 / (2 + mu))
+    mod = model_class(endog, exog, exposure=exposure, offset=offset, **kwds)
+    res = mod.fit(disp=0)
+
+    exog_new = exog.copy()
+    exog_new[:, 1] += 1
+    linpred = exog_new @ res.params[:3]
+    assert_allclose(mod.predict(res.params, exog=exog_new), np.exp(linpred))
+    assert_allclose(
+        mod.predict(res.params, exog=exog_new, which="linear"), linpred, rtol=1e-13
+    )
+    assert_allclose(res.predict(exog=exog_new), np.exp(linpred), rtol=1e-13)
+    assert_allclose(
+        np.squeeze(mod.get_distribution(res.params, exog=exog_new).mean()),
+        np.exp(linpred),
+        rtol=1e-12,
+    )
+    # exposure and offset are used if they are given, one at a time
+    assert_allclose(
+        mod.predict(res.params, exog=exog_new, exposure=exposure),
+        np.exp(linpred) * exposure,
+        rtol=1e-13,
+    )
+    assert_allclose(
+        mod.predict(res.params, exog=exog_new, offset=offset),
+        np.exp(linpred + offset),
+        rtol=1e-13,
+    )
+    # in-sample prediction uses the exposure and offset of the model
+    assert_allclose(
+        res.predict(), np.exp(exog @ res.params[:3] + np.log(exposure) + offset)
+    )
+
+
 def test_poisson_newton():
     # GH: 24, Newton does not work well sometimes
     nobs = 10000
