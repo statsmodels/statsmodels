@@ -282,7 +282,11 @@ class KDEMultivariate(GenericKDE):
                 weights = counts.copy()
                 weights[i] -= 1
                 kernel = gpke(
-                    bw, values, point, self.var_type, tosum=False,
+                    bw,
+                    values,
+                    point,
+                    self.var_type,
+                    tosum=False,
                     num_levels=self._num_levels,
                 )
                 likelihood += counts[i] * np.log(weights @ kernel)
@@ -460,15 +464,23 @@ class KDEMultivariate(GenericKDE):
             leave_one_out = 0.0
             for i, point in enumerate(values):
                 convolution = gpke(
-                    bw, values, point, self.var_type,
-                    ukertype="aitchisonaitken_convolution", tosum=False,
+                    bw,
+                    values,
+                    point,
+                    self.var_type,
+                    ukertype="aitchisonaitken_convolution",
+                    tosum=False,
                     num_levels=self._num_levels,
                 )
                 integrated += counts[i] * (counts @ convolution)
                 weights = counts.copy()
                 weights[i] -= 1
                 kernel = gpke(
-                    bw, values, point, self.var_type, tosum=False,
+                    bw,
+                    values,
+                    point,
+                    self.var_type,
+                    tosum=False,
                     num_levels=self._num_levels,
                 )
                 # Remove one observation from its multiplicity before summing.

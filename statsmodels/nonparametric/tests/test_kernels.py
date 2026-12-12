@@ -302,12 +302,8 @@ def test_aitchison_aitken_zero_bandwidth_single_level(num_levels):
     # sub-sample; evaluating it must not divide by levels - 1.
     data = np.array([0, 0, 0, 0])
     with np.errstate(divide="raise", invalid="raise"):
-        assert_array_equal(
-            aitchison_aitken(0.0, data, 0, num_levels), np.ones(4)
-        )
-        assert_array_equal(
-            aitchison_aitken(0.0, data, 1, num_levels), np.zeros(4)
-        )
+        assert_array_equal(aitchison_aitken(0.0, data, 0, num_levels), np.ones(4))
+        assert_array_equal(aitchison_aitken(0.0, data, 1, num_levels), np.zeros(4))
 
 
 def test_aitchison_aitken_zero_bandwidth_reported_categories():

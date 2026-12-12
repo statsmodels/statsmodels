@@ -1606,7 +1606,8 @@ def test_unordered_cv_recounts_changed_observations():
     # Group multiplicities must not remain cached from the preceding call.
     model.data[0, 0] = 1
     assert_allclose(
-        model.loo_likelihood(bw, np.log), -3 * np.log(2) - 2 * np.log(1.4),
+        model.loo_likelihood(bw, np.log),
+        -3 * np.log(2) - 2 * np.log(1.4),
         rtol=1e-14,
     )
     assert_allclose(model.imse(bw), -0.3728, rtol=1e-14)
@@ -1626,6 +1627,7 @@ def test_unordered_cv_unaggregated_inputs(data):
         expected_ls = -0.5552
     assert_allclose(model.loo_likelihood(bw, np.log), expected_log, rtol=1e-14)
     assert_allclose(model.imse(bw), expected_ls, rtol=1e-14)
+
 
 @pytest.mark.parametrize("var_type", ["u", "uu"])
 def test_unordered_cv_groups_match_observation_order(var_type, monkeypatch):
@@ -1653,7 +1655,6 @@ def test_unordered_cv_bw_with_single_observation_level_matches_np(bw, np_bw):
     dens = KDEMultivariate(u, "u", bw=bw, rng=0)
     # rtol for the tolerance xtol=1e-3 of the optimizer
     assert_allclose(dens.bw, np_bw, rtol=3e-3)
-
 
 
 def _draw_mixed(rng, var_type, nobs):
