@@ -25,7 +25,12 @@ import pandas as pd
 from scipy import stats
 from scipy.special import comb
 
-from statsmodels.tools.validation import array_like, bool_like, string_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    string_like,
+)
 
 
 class Runs:
@@ -54,10 +59,22 @@ class Runs:
     The exact distribution for the runs test is also available but not yet
     verified.
 
+    .. versionchanged:: 0.16.0
+
+       ``x`` can be any array_like, for example a list, a pandas Series or a
+       one-column DataFrame; a list used to raise a ``TypeError``. An empty
+       ``x`` and an ``x`` with values other than 0 and 1 (including NaN)
+       raise a ``ValueError``; they used to give a meaningless result.
+
     """
 
     def __init__(self, x):
-        self.x = np.asarray(x)
+        x = array_like(x, "x", ndim=1)
+        if x.shape[0] == 0:
+            raise ValueError("x must not be empty")
+        if not ((x == 0) | (x == 1)).all():
+            raise ValueError("x must contain only the values 0 and 1")
+        self.x = x
 
         self.runstart = runstart = np.nonzero(np.diff(np.r_[[-np.inf], x, [np.inf]]))[0]
         self.runs = runs = np.diff(runstart)
@@ -82,7 +99,13 @@ class Runs:
         pvalue based on normal distribution, with integer correction
         if a single run is detected, pvalue is based on the Binomial distribition
 
+        .. versionchanged:: 0.16.0
+
+           A ``correction`` that is not a bool (or the integer 0 or 1) is
+           deprecated.
+
         """
+        correction = bool_like(correction, "correction")
         self.npo = npo = (self.runs_pos).sum()
         self.nne = nne = (self.runs_neg).sum()
 
@@ -135,9 +158,24 @@ def runstest_1samp(x, cutoff="mean", correction=True):
         p-value, reject the null hypothesis if it is below an type 1 error
         level, alpha .
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The arguments are validated. ``x`` can be a one-column DataFrame or
+       an array of shape (n, 1). An empty ``x`` and NaN in ``x`` raise a
+       ``ValueError`` instead of returning a meaningless result, and a bool
+       ``cutoff`` raises a ``TypeError``. A ``correction`` that is not a
+       bool (or the integer 0 or 1) is deprecated.
+
     """
 
-    x = array_like(x, "x")
+    x = array_like(x, "x", ndim=1)
+    correction = bool_like(correction, "correction")
+    if x.shape[0] == 0:
+        raise ValueError("x must not be empty")
+    if np.isnan(x).any():
+        raise ValueError("x must not contain missing values (NaN)")
     if isinstance(cutoff, str):
         cutoff = string_like(cutoff, "cutoff", options=("mean", "median"), lower=False)
     if cutoff == "mean":
@@ -145,7 +183,7 @@ def runstest_1samp(x, cutoff="mean", correction=True):
     elif cutoff == "median":
         cutoff = np.median(x)
     else:
-        cutoff = float(cutoff)
+        cutoff = float_like(cutoff, "cutoff")
     xindicator = (x >= cutoff).astype(int)
     return Runs(xindicator).runs_test(correction=correction)
 

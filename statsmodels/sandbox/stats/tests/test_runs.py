@@ -77,6 +77,115 @@ class TestRunsClass:
         assert_allclose((z, p), (z2, p2))
 
 
+_X01 = np.array([1, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1])
+# DescTools::RunsTest(x, exact=FALSE, correct=TRUE) in R 4.6.2, DescTools
+# 0.99.60; R - mu = 2.5 > 0.5, so the continuity correction applies
+_X01_CORRECTED = (1.1094003924504583, 0.26725749315438785)
+
+
+@pytest.mark.parametrize(
+    "kind", ["list", "tuple", "bool", "series", "frame_column", "column"]
+)
+def test_runs_array_like(kind):
+    index = pd.date_range("2000-01-01", periods=_X01.shape[0], freq="D")
+    x = {
+        "list": _X01.tolist(),
+        "tuple": tuple(_X01.tolist()),
+        "bool": _X01.astype(bool),
+        "series": pd.Series(_X01, index=index),
+        "frame_column": pd.DataFrame({"a": _X01}, index=index),
+        "column": _X01[:, None],
+    }[kind]
+    res = Runs(x)
+    assert res.n_runs == 11
+    assert_allclose(res.runs_test(), _X01_CORRECTED, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "x, match",
+    [
+        ([], "x must not be empty"),
+        (2 * _X01 - 1, "only the values 0 and 1"),
+        (_X01 + 1, "only the values 0 and 1"),
+        (np.r_[_X01, 2], "only the values 0 and 1"),
+        (np.r_[_X01, np.nan], "only the values 0 and 1"),
+        (np.column_stack([_X01, _X01]), "x is required to have ndim 1"),
+    ],
+)
+def test_runs_invalid(x, match):
+    with pytest.raises(ValueError, match=match):
+        Runs(x)
+
+
+@pytest.mark.parametrize("correction", ["no", None, 2.0])
+def test_runs_test_correction_not_bool_warns(correction):
+    expected = Runs(_X01).runs_test(correction=bool(correction))
+    with pytest.warns(FutureWarning, match="correction"):
+        res = Runs(_X01).runs_test(correction=correction)
+    assert_allclose(res, expected, rtol=1e-12)
+    with pytest.warns(FutureWarning, match="correction"):
+        res = runstest_1samp(_X01, cutoff=0.5, correction=correction)
+    assert_allclose(res, expected, rtol=1e-12)
+
+
+# An autocorrelated series; DescTools::RunsTest(as.integer(y >= c),
+# exact=FALSE, correct=...) in R with c = mean(y), median(y) and 0
+_Y1 = np.array(
+    [-0.65, -0.57, 1.32, 1.45, -0.77, -0.47, -0.90, -0.39, -1.84, -0.86, -0.28, 1.41]
+    + [1.16, 1.21, -0.77, 1.79, -0.84, 0.60, 0.03, -0.86, -1.17, -1.38, -0.45, -0.38]
+)
+_Y1_REF = {
+    ("mean", True): (-1.0233007361239039, 0.30616567581517862),
+    ("mean", False): (-1.2594470598448049, 0.20786890065200181),
+    ("median", True): (-0.20871177748418049, 0.83467324551459332),
+    ("median", False): (-0.41742355496836098, 0.67636862872446146),
+    (0, True): (-1.0233007361239039, 0.30616567581517862),
+    (0, False): (-1.2594470598448049, 0.20786890065200181),
+}
+
+
+@pytest.mark.parametrize("cutoff, correction", list(_Y1_REF))
+def test_runstest_1samp_reference(cutoff, correction):
+    res = runstest_1samp(_Y1, cutoff=cutoff, correction=correction)
+    assert_allclose(res, _Y1_REF[cutoff, correction], rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "kind", ["ndarray", "list", "series", "frame_column", "column"]
+)
+def test_runstest_1samp_array_like(kind):
+    index = pd.date_range("2000-01-01", periods=_Y1.shape[0], freq="MS")
+    x = {
+        "ndarray": _Y1,
+        "list": _Y1.tolist(),
+        "series": pd.Series(_Y1, index=index),
+        "frame_column": pd.DataFrame({"y": _Y1}, index=index),
+        "column": _Y1[:, None],
+    }[kind]
+    assert_allclose(runstest_1samp(x), _Y1_REF["mean", True], rtol=1e-10)
+    for cutoff in (0, 0.0, np.float64(0.0), np.array(0.0)):
+        assert_allclose(runstest_1samp(x, cutoff=cutoff), _Y1_REF[0, True], rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "kwargs, exc, match",
+    [
+        ({"x": []}, ValueError, "x must not be empty"),
+        ({"x": np.r_[_Y1, np.nan]}, ValueError, "x must not contain missing"),
+        ({"x": np.column_stack([_Y1, _Y1])}, ValueError, "ndim 1"),
+        ({"cutoff": True}, TypeError, "cutoff must be float_like"),
+        ({"cutoff": None}, TypeError, "cutoff must be float_like"),
+        ({"cutoff": "mode"}, ValueError, "cutoff must be one of"),
+        ({"correction": np.array([True, False])}, TypeError, "correction"),
+    ],
+)
+def test_runstest_1samp_invalid(kwargs, exc, match):
+    args = {"x": _Y1}
+    args.update(kwargs)
+    with pytest.raises(exc, match=match):
+        runstest_1samp(**args)
+
+
 def test_runstest_2samp_no_ties():
     rs = np.random.RandomState(0)
     x = rs.normal(size=20)
