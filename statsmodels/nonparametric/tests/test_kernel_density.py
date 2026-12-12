@@ -510,6 +510,41 @@ class TestKDEMultivariate(KDETestBase):
             sub_bw.append(1.06 * np.std(data[:40], axis=0) * 40 ** (-1 / 6))
         assert_allclose(bws[0], np.median(sub_bw, axis=0), rtol=1e-12)
 
+    @pytest.mark.parametrize(
+        "nobs, randomize", [(1001, False), (1010, False), (30, False), (30, True)]
+    )
+    def test_efficient_sub_samples_not_of_size_n_sub(self, nobs, randomize):
+        # If n_sub does not divide nobs, a last block had nobs % n_sub
+        # observations, possibly fewer than the variables, and the scale
+        # factor of a sub-sample assumed n_sub observations, also if
+        # nobs < n_sub.  If the standard deviation is the smaller dispersion
+        # measure in all sub-samples, the scale factor of the normal
+        # reference bandwidth is 1.06, so that the efficient bandwidth is
+        # the normal reference bandwidth of the full sample.
+        rng = np.random.default_rng(3790)
+        sizes = [b.size for b in np.array_split(np.arange(nobs), max(nobs // 50, 1))]
+        x = np.concatenate([rng.permutation(np.linspace(0, 1, n)) for n in sizes])
+        for block in np.array_split(x, len(sizes)) + [x]:
+            iqr = np.subtract(*np.percentile(block, [75, 25]))
+            assert np.std(block) < 0.9 * iqr / 1.349
+        settings = nparam.EstimatorSettings(
+            efficient=True,
+            randomize=randomize,
+            n_res=3,
+            n_sub=50,
+            return_median=False,
+            n_jobs=1,
+        )
+        dens = KDEMultivariate(x, "c", bw="normal_reference", defaults=settings, rng=0)
+        assert_allclose(dens.bw, 1.06 * np.std(x) * nobs ** (-1 / 5), rtol=1e-12)
+        # the blocks are nobs // n_sub blocks of consecutive observations, the
+        # random sub-samples of 50 observations are all of them if nobs = 30
+        settings.return_only_bw = True
+        dens = KDEMultivariate(x, "c", bw="normal_reference", defaults=settings, rng=0)
+        blocks = np.array_split(x, len(sizes))
+        sub_bw = [1.06 * np.std(b) * b.size ** (-1 / 5) for b in blocks]
+        assert_allclose(dens.bw, np.median(sub_bw), rtol=1e-12)
+
     def test_efficient_user_specified_bw(self):
         nobs = 400
         rs = np.random.RandomState(12345)

@@ -74,7 +74,6 @@ def _compute_subset(
     n_cvars,
     ix_ord,
     ix_unord,
-    n_sub,
     class_vars,
     generator,
 ):
@@ -108,8 +107,6 @@ def _compute_subset(
     ix_unord : ndarray
         Boolean index array indicating which variables are unordered
         discrete.
-    n_sub : int
-        The size of the sub-sample.
     class_vars : tuple
         Additional variables required to instantiate `class_type`.
     generator : numpy.random.Generator or numpy.random.RandomState
@@ -179,10 +176,13 @@ def _compute_subset(
         sub_data = sub_data[:, 1:]
 
     dispersion = _compute_min_std_IQR(sub_data)
+    # the size of the sub-sample, which differs from n_sub if n_sub does
+    # not divide nobs or nobs < n_sub
+    n_obs_sub = sub_data.shape[0]
 
-    fct = dispersion * n_sub ** (-1.0 / (n_cvars + co))
-    fct[ix_unord] = n_sub ** (-2.0 / (n_cvars + do))
-    fct[ix_ord] = n_sub ** (-2.0 / (n_cvars + do))
+    fct = dispersion * n_obs_sub ** (-1.0 / (n_cvars + co))
+    fct[ix_unord] = n_obs_sub ** (-2.0 / (n_cvars + do))
+    fct[ix_ord] = n_obs_sub ** (-2.0 / (n_cvars + do))
     sample_scale_sub = sub_model.bw / fct  # TODO: check if correct
     bw_sub = sub_model.bw
     return sample_scale_sub, bw_sub
@@ -283,8 +283,10 @@ class GenericKDE:
         Computes the bandwidth by estimating the scaling factor (c)
 
         Uses n_res resamples of size ``n_sub`` (in `randomize` case), or by
-        dividing ``nobs`` into as many ``n_sub`` blocks as needed (if
-        `randomize` is False).
+        dividing ``nobs`` into ``nobs // n_sub`` blocks of consecutive
+        observations (if `randomize` is False).  If ``n_sub`` does not divide
+        ``nobs``, the remaining observations are spread over the blocks, so
+        that some blocks are larger than ``n_sub``.
 
         Parameters
         ----------
@@ -330,10 +332,9 @@ class GenericKDE:
                 self._generator.shuffle(data)
                 sub_samples.append(data[:n_sub, :].copy())
         else:
-            bounds = [(i * n_sub, (i + 1) * n_sub) for i in range(nobs // n_sub)]
-            if nobs % n_sub > 0:
-                bounds.append((nobs - nobs % n_sub, nobs))
-            sub_samples = [data[lower:upper, :] for lower, upper in bounds]
+            # spread the remainder nobs % n_sub over the blocks, a separate
+            # last block can have fewer observations than variables
+            sub_samples = np.array_split(data, max(nobs // n_sub, 1))
 
         n_blocks = len(sub_samples)
         sample_scale = np.empty((n_blocks, self.k_vars))
@@ -352,7 +353,6 @@ class GenericKDE:
                     n_cvars,
                     ix_ord,
                     ix_unord,
-                    n_sub,
                     class_vars,
                     self._generator,
                 )
@@ -371,7 +371,6 @@ class GenericKDE:
                         n_cvars,
                         ix_ord,
                         ix_unord,
-                        n_sub,
                         class_vars,
                         self._generator,
                     )
