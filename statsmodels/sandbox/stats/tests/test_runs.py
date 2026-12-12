@@ -19,6 +19,7 @@ from statsmodels.sandbox.stats.runs import (
     runstest_1samp,
     runstest_2samp,
 )
+from statsmodels.tools.sm_exceptions import HypothesisTestWarning
 
 
 def test_mean_cutoff():
@@ -395,9 +396,9 @@ def test_runstest_2samp_ties_non_binary_labels():
     x = np.array([1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 5.0])
     g01 = np.array([0, 1, 0, 1, 0, 1, 0, 1])
     for labels in (g01, np.where(g01 == 0, 10, 20), [0, 1, 0, 1, 0, 1, 0, 1]):
-        assert_allclose(
-            runstest_2samp(x, groups=labels, correction=False), _EXPECTED_LABEL_CASE
-        )
+        with pytest.warns(HypothesisTestWarning, match="ties detected"):
+            res = runstest_2samp(x, groups=labels, correction=False)
+        assert_allclose(res, _EXPECTED_LABEL_CASE)
 
 
 def test_runstest_2samp_requires_y_or_groups():
@@ -417,11 +418,17 @@ def test_runstest_2samp_with_ties(capsys):
     # the max-p-value result of the two perturbations)
     x = np.array([1, 2, 2, 3, 3, 4], dtype=float)
     y = np.array([2, 3, 3, 4, 5, 5], dtype=float)
-    z, p = runstest_2samp(x, y)
-    assert np.isfinite(z)
-    assert 0 <= p <= 1
-    captured = capsys.readouterr()
-    assert "ties detected" in captured.out
+    with pytest.warns(HypothesisTestWarning, match="ties detected") as record:
+        z, p = runstest_2samp(x, y)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    assert capsys.readouterr().out == ""
+    # The tied observations of x sorted after those of y give the labels
+    # 0,1,0,0,1,1,0,0,1,0,1,1 (8 runs), sorted before them
+    # 0,0,0,1,0,0,1,1,0,1,1,1 (6 runs); the mean is 7, so both have the same
+    # p-value. DescTools::RunsTest(labels, exact=FALSE) in R gives
+    # z = 0.30276503540974914 and -0.30276503540974914, p = 0.762068931198003.
+    assert_allclose([abs(z), p], [0.30276503540974914, 0.762068931198003], rtol=1e-12)
 
 
 def test_runstest_2samp_with_ties_integer_input():
@@ -429,8 +436,10 @@ def test_runstest_2samp_with_ties_integer_input():
     # to a copy of x, must give the result of the same data as floats
     x = np.array([1, 2, 2, 3, 3, 4])
     y = np.array([2, 3, 3, 4, 5, 5])
-    res = runstest_2samp(x, y)
-    res_float = runstest_2samp(x.astype(float), y.astype(float))
+    with pytest.warns(HypothesisTestWarning, match="ties detected"):
+        res = runstest_2samp(x, y)
+    with pytest.warns(HypothesisTestWarning, match="ties detected"):
+        res_float = runstest_2samp(x.astype(float), y.astype(float))
     assert_allclose(res, res_float, rtol=1e-12)
 
 
