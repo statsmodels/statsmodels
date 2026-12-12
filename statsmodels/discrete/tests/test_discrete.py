@@ -3016,6 +3016,7 @@ def test_mnlogit_endog_input_forms(to_endog):
     assert_equal(res.model.endog, endog)
     assert_equal(res.model.wendog, np.eye(3)[endog])
     assert res.model.names == {0: "0", 1: "1", 2: "2"}
+    assert res.model.endog_names == "y"
     assert_allclose(res.params, expected.params, rtol=1e-8)
     assert_allclose(res.bse, expected.bse, rtol=1e-6)
     assert_allclose(res.llf, expected.llf, rtol=1e-10)
