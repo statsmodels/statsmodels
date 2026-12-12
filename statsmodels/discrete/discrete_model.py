@@ -2133,10 +2133,8 @@ class GeneralizedPoisson(CountModel):
 
         return np.array(params)
 
-    def _estimate_dispersion(self, mu, resid, df_resid=None):
+    def _estimate_dispersion(self, mu, resid, df_resid):
         q = self.parameterization
-        if df_resid is None:
-            df_resid = resid.shape[0]
         a = ((np.abs(resid) / np.sqrt(mu) - 1) * mu ** (-q)).sum() / df_resid
         return a
 
@@ -2611,8 +2609,7 @@ class GeneralizedPoisson(CountModel):
         from statsmodels.tools.numdiff import _approx_fprime_cs_scalar
 
         def f(y):
-            if y.ndim == 2 and y.shape[1] == 1:
-                y = y[:, 0]
+            y = y[:, 0]
             sf = self.score_factor(params, endog=y)
             return np.column_stack(sf)
 
@@ -3977,7 +3974,7 @@ class NegativeBinomial(CountModel):
                 / (alpha**2 * (alpha + 1))
             ).sum()
 
-        elif Q == 0:  # nb2
+        else:  # Q == 0, nb2
             dgpart = digamma(y + a1) - digamma(a1)
             dparams = exog * a1 * (y - mu) / (mu + a1)
             da1 = -(alpha**-2)
@@ -4185,7 +4182,7 @@ class NegativeBinomial(CountModel):
             else:
                 if self.loglike_method == "nb2":
                     p = 2
-                elif self.loglike_method == "nb1":
+                else:  # nb1
                     p = 1
                 alpha = params[-1]
                 var_ = mu * (1 + alpha * mu ** (p - 1))
@@ -4205,9 +4202,7 @@ class NegativeBinomial(CountModel):
         params.append(a)
         return np.array(params)
 
-    def _estimate_dispersion(self, mu, resid, df_resid=None):
-        if df_resid is None:
-            df_resid = resid.shape[0]
+    def _estimate_dispersion(self, mu, resid, df_resid):
         if self.loglike_method == "nb2":
             # params.append(np.linalg.pinv(mu[:,None]).dot(resid**2 / mu - 1))
             a = ((resid**2 / mu - 1) / mu).sum() / df_resid
@@ -4395,7 +4390,7 @@ class NegativeBinomial(CountModel):
         else:
             if self.loglike_method == "nb2":
                 p = 2
-            elif self.loglike_method == "nb1":
+            else:  # nb1
                 p = 1
 
             alpha = params[-1]
@@ -4862,10 +4857,8 @@ class NegativeBinomialP(CountModel):
 
         return np.array(params)
 
-    def _estimate_dispersion(self, mu, resid, df_resid=None):
+    def _estimate_dispersion(self, mu, resid, df_resid):
         q = self.parameterization - 1
-        if df_resid is None:
-            df_resid = resid.shape[0]
         a = ((resid**2 / mu - 1) * mu ** (-q)).sum() / df_resid
         return a
 
@@ -5106,8 +5099,7 @@ class NegativeBinomialP(CountModel):
         from statsmodels.tools.numdiff import _approx_fprime_cs_scalar
 
         def f(y):
-            if y.ndim == 2 and y.shape[1] == 1:
-                y = y[:, 0]
+            y = y[:, 0]
             sf = self.score_factor(params, endog=y)
             return np.column_stack(sf)
 
