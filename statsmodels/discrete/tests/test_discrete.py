@@ -5310,6 +5310,32 @@ def test_mnlogit_multinom_reference():
     assert_allclose(res.aic, 116.151633073, rtol=1e-10)
 
 
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+def test_binary_derivatives_for_margins(model_class):
+    # The derivatives of the predicted probability that the marginal effects use,
+    # without exog the exog of the model is used
+    from scipy import stats
+
+    endog, exog = _mnlogit_array_data()
+    model = model_class((endog > 0).astype(int), exog)
+    params = np.array([0.2, -0.3, 0.5])
+    dist = stats.logistic if model_class is Logit else stats.norm
+    pdf = dist.pdf(exog @ params)[:, None]
+
+    d_params = model._derivative_predict(params)
+    assert_allclose(d_params, pdf * exog, rtol=1e-12)
+    assert_allclose(model._derivative_predict(params, exog=exog), d_params, rtol=1e-14)
+    d_exog = model._derivative_exog(params)
+    assert_allclose(d_exog, pdf * params, rtol=1e-12)
+    assert_allclose(model._derivative_exog(params, exog=exog), d_exog, rtol=1e-14)
+    # an offset shifts the linear predictor
+    offset = np.linspace(-0.5, 0.5, exog.shape[0])
+    pdf_off = dist.pdf(exog @ params + offset)[:, None]
+    assert_allclose(
+        model._derivative_predict(params, offset=offset), pdf_off * exog, rtol=1e-12
+    )
+
+
 def test_logit_loglikeobs_extreme_linpred():
     # gh-3923: log(cdf(z)) overflowed in exp for large |z|, producing -inf
     # loglikeobs values and RuntimeWarnings.  The logaddexp-based
