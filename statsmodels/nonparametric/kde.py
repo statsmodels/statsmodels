@@ -168,7 +168,14 @@ class KDEUnivariate:
             is implemented. If FFT is False, then a 'nobs' x 'gridsize'
             intermediate array is created.
         weights : array_like, optional
-            Optional weights. Only used if `fft` is False.
+            Optional weights, a 1-d array or a single column. Only used if
+            `fft` is False.
+
+            .. versionchanged:: 0.16.0
+
+               Weights in a single column are flattened; they gave a 2-d
+               density and wrong values from `evaluate`. Weights with more
+               than one column raise ``ValueError``.
         gridsize : int, optional
             The number of grid points. If None, max(nobs, 512) is used with
             FFT and max(nobs, 50) without. With FFT, the number is rounded up
@@ -197,6 +204,7 @@ class KDEUnivariate:
                 bw = float_like(bw, "bw")
                 if not bw > 0:
                     raise ValueError(f"bw must be positive, got {bw}")
+        weights = array_like(weights, "weights", ndim=1, optional=True)
 
         endog = self.endog
 
@@ -430,8 +438,13 @@ def kdensity(
           * kern - the kernel instance used
 
     weights : array_like, optional
-        Optional weights. If the x value is clipped, then this weight is
-        also dropped.
+        Optional weights, a 1-d array or a single column. If the x value is
+        clipped, then this weight is also dropped.
+
+        .. versionchanged:: 0.16.0
+
+           Weights in a single column are flattened; they gave a 2-d
+           density. Weights with more than one column raise ``ValueError``.
     gridsize : int, optional
         If gridsize is None, max(len(x), 50) is used.
     adjust : float, optional
@@ -504,8 +517,7 @@ def kdensity(
         weights = np.ones(nobs)
         q = nobs
     else:
-        # ensure weights is a numpy array
-        weights = np.asarray(weights)
+        weights = array_like(weights, "weights", ndim=1)
 
         if len(weights) != len(clip_x):
             msg = "The length of the weights must be the same as the given x."
