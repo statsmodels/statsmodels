@@ -1048,7 +1048,8 @@ class HurdleCountModel(CountModel):
 
         if dist == "poisson":
             self.model2 = TruncatedLFPoisson(self.endog, self.exog)
-        elif dist == "negbin":
+        else:
+            # negbin, other values of dist are rejected above
             self.model2 = TruncatedLFNegativeBinomialP(self.endog, self.exog,
                                                        p=p)
             self.k_extra2 += 1
