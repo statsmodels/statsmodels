@@ -7,8 +7,8 @@ classes are in `statsmodels.base.gmm`.
 
 The private classes and functions, `_IV2SLS`, `_IVRegressionResults`,
 `_LinearIVGMM`, `_spec_hausman` and `_DistQuantilesGMM`, serve the deprecated
-names of `statsmodels.sandbox.regression.gmm` until they are removed after
-statsmodels 0.18.
+names of `statsmodels.sandbox.regression.gmm` until they are removed in
+statsmodels 0.18.0.
 
 Author: josef-pktd
 License: BSD (3-clause)
@@ -40,12 +40,12 @@ def _warn_deprecated(name, replacement=None):
     if replacement is None:
         msg = (
             f"{prefix} is not used by statsmodels and is deprecated. It will "
-            "be removed after statsmodels 0.18 is released."
+            "be removed in statsmodels 0.18.0."
         )
     else:
         msg = (
-            f"{prefix} is deprecated and will be removed after statsmodels "
-            f"0.18 is released. Use {replacement} instead."
+            f"{prefix} is deprecated and will be removed in statsmodels "
+            f"0.18.0. Use {replacement} instead."
         )
     # stacklevel 3: the caller of the deprecated function or class
     warnings.warn(msg, FutureWarning, stacklevel=3)
@@ -79,7 +79,7 @@ class _IV2SLS(LikelihoodModel):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.regression.gmm.IV2SLS is deprecated and will be
-       removed after statsmodels 0.18 is released. Use linearmodels.iv.IV2SLS
+       removed in statsmodels 0.18.0. Use linearmodels.iv.IV2SLS
        instead. It is known to fail for the heteroscedasticity robust
        standard errors (``HC0_se``, ``get_robustcov_results``), and without
        an instrument.
@@ -192,7 +192,7 @@ class _IVRegressionResults(RegressionResults):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.regression.gmm.IVRegressionResults is deprecated
-       with `IV2SLS` and will be removed after statsmodels 0.18 is released.
+       with `IV2SLS` and will be removed in statsmodels 0.18.0.
        Use linearmodels.iv.IV2SLS instead.
 
     See Also
@@ -480,7 +480,7 @@ class _LinearIVGMM(IVGMM):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.regression.gmm.LinearIVGMM is deprecated and will
-       be removed after statsmodels 0.18 is released. Use
+       be removed in statsmodels 0.18.0. Use
        linearmodels.iv.IVGMM instead. Its `score` method is known to fail.
     """
 
@@ -717,7 +717,7 @@ def _spec_hausman(params_e, params_i, cov_params_e, cov_params_i, dof=None):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.regression.gmm.spec_hausman is deprecated and will
-       be removed after statsmodels 0.18 is released. Use the wu_hausman or
+       be removed in statsmodels 0.18.0. Use the wu_hausman or
        durbin method of linearmodels.iv results instead.
     """
     _warn_deprecated(
@@ -749,8 +749,8 @@ class _DistQuantilesGMM(GMM):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.regression.gmm.DistQuantilesGMM is not used by
-       statsmodels and is deprecated. It will be removed after statsmodels
-       0.18 is released. It is known to fail: it cannot be constructed.
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0. It is known to fail: it cannot be constructed.
     """
 
     def __init__(self, endog, exog, instrument, **kwds):

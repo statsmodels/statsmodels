@@ -8,7 +8,7 @@ statsmodels 0.18.0.
 
 The other names of this module, IV2SLS, IVRegressionResults, LinearIVGMM,
 spec_hausman, DistQuantilesGMM, maxabs and results_class_dict, are deprecated
-and will be removed after statsmodels 0.18 is released.
+and will be removed in statsmodels 0.18.0.
 """
 
 import warnings
@@ -39,12 +39,12 @@ def maxabs(x):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.regression.gmm.maxabs is deprecated and will be
-       removed after statsmodels 0.18 is released. Use
+       removed in statsmodels 0.18.0. Use
        numpy.max(numpy.abs(x)) instead.
     """
     warnings.warn(
         "statsmodels.sandbox.regression.gmm.maxabs is deprecated and will be "
-        "removed after statsmodels 0.18 is released. Use "
+        "removed in statsmodels 0.18.0. Use "
         "numpy.max(numpy.abs(x)) instead.",
         FutureWarning,
         stacklevel=2,
@@ -66,8 +66,8 @@ def __getattr__(name):
     if name == "results_class_dict":
         warnings.warn(
             "statsmodels.sandbox.regression.gmm.results_class_dict is not used "
-            "by statsmodels and is deprecated. It will be removed after "
-            "statsmodels 0.18 is released.",
+            "by statsmodels and is deprecated. It will be removed in "
+            "statsmodels 0.18.0.",
             FutureWarning,
             stacklevel=2,
         )

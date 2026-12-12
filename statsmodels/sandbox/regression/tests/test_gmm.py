@@ -2,7 +2,7 @@
 Tests of the deprecated linear IV classes in statsmodels.sandbox.regression.gmm
 
 IV2SLS (with IVRegressionResults), LinearIVGMM and DistQuantilesGMM are
-deprecated and will be removed after statsmodels 0.18 is released, together
+deprecated and will be removed in statsmodels 0.18.0, together
 with these tests. The tests use the deprecated names.
 """
 
