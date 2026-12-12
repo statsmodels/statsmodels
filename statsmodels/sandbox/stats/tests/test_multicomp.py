@@ -4,6 +4,7 @@ Tests corresponding to sandbox.stats.multicomp
 from statsmodels.compat.scipy import SP_LT_2, SP_LT_116
 
 import inspect
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
@@ -11,6 +12,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.sandbox.stats import multicomp as mc
 from statsmodels.sandbox.stats.multicomp import (
     MultiComparison,
     get_tukeyQcrit,
@@ -19,6 +21,7 @@ from statsmodels.sandbox.stats.multicomp import (
     tukeyhsd,
 )
 from statsmodels.stats.multicomp import pairwise_tukeyhsd
+from statsmodels.stats.multitest import fdrcorrection
 from statsmodels.tools.sm_exceptions import ValueWarning
 
 
@@ -26,7 +29,8 @@ from statsmodels.tools.sm_exceptions import ValueWarning
 def test_tukey_pvalues():
     # TODO: testcase with 3 is not good because all pairs
     #  has also 3*(3-1)/2=3 elements
-    res = tukey_pvalues(3.649, 3, 16)
+    with pytest.warns(FutureWarning, match="tukey_pvalues"):
+        res = tukey_pvalues(3.649, 3, 16)
     assert_almost_equal(0.05, res[0], 3)
     assert_almost_equal(0.05 * np.ones(3), res[1], 3)
 
@@ -34,13 +38,16 @@ def test_tukey_pvalues():
 def test_get_tukeyqcrit_matches_published_table():
     # reference values from the standard Tukey HSD critical value table
     # (k=8 treatments, df=8 error degrees of freedom)
-    assert_almost_equal(get_tukeyQcrit(8, 8, alpha=0.05), 5.60, decimal=2)
-    assert_almost_equal(get_tukeyQcrit(8, 8, alpha=0.01), 7.47, decimal=2)
+    with pytest.warns(FutureWarning, match="get_tukeyQcrit"):
+        assert_almost_equal(get_tukeyQcrit(8, 8, alpha=0.05), 5.60, decimal=2)
+    with pytest.warns(FutureWarning, match="get_tukeyQcrit"):
+        assert_almost_equal(get_tukeyQcrit(8, 8, alpha=0.01), 7.47, decimal=2)
 
 
 def test_get_tukeyqcrit_invalid_alpha_raises():
-    with pytest.raises(ValueError, match="only implemented"):
-        get_tukeyQcrit(8, 8, alpha=0.1)
+    with pytest.warns(FutureWarning, match="get_tukeyQcrit"):
+        with pytest.raises(ValueError, match="only implemented"):
+            get_tukeyQcrit(8, 8, alpha=0.1)
 
 
 def test_tiecorrect_matches_scipy():
@@ -50,7 +57,142 @@ def test_tiecorrect_matches_scipy():
     else:
         # Saved from SciPy's stats.tiecorrect before deprecation
         expected_result = 0.9761904761904762
-    assert_almost_equal(tiecorrect(xranks), expected_result, decimal=8)
+    with pytest.warns(FutureWarning, match="tiecorrect"):
+        assert_almost_equal(tiecorrect(xranks), expected_result, decimal=8)
+
+
+# Calls of the deprecated names, each warns once at the line of the call
+X2 = np.column_stack([[2.5, 1.0, 7.0, 4.0, 3.5, 9.0], [0, 0, 0, 1, 1, 1]])
+DEPRECATED_CALLS = {
+    "qcrit": lambda: mc.qcrit,
+    "ccols": lambda: mc.ccols,
+    "crows": lambda: mc.crows,
+    "cv005": lambda: mc.cv005,
+    "cv001": lambda: mc.cv001,
+    "get_tukeyQcrit": lambda: mc.get_tukeyQcrit(3, 20),
+    "Tukeythreegene": lambda: mc.Tukeythreegene([1.0, 2, 3], [2.0, 3, 4], [5.0, 6, 8]),
+    "catstack": lambda: mc.catstack([[1.0, 2], [3.0]]),
+    "maxzero": lambda: mc.maxzero([-1.0, 1, -1, 1]),
+    "maxzerodown": lambda: mc.maxzerodown([1.0, -1, 1, -1]),
+    "rejectionline": lambda: mc.rejectionline(5),
+    "fdrcorrection_bak": lambda: mc.fdrcorrection_bak([0.01, 0.2, 0.03]),
+    "mcfdr": lambda: mc.mcfdr(nrepl=1, nobs=5, ntests=3, ntrue=2),
+    "randmvn": lambda: mc.randmvn(0.5, size=(3, 2)),
+    "tiecorrect": lambda: mc.tiecorrect([1.0, 2.5, 2.5, 4]),
+    "GroupsStats": lambda: mc.GroupsStats(X2),
+    "MultiComparison.getranks": lambda: mc.MultiComparison(*X2.T).getranks(),
+    "MultiComparison.kruskal": lambda: mc.MultiComparison(*X2.T).kruskal(),
+    "rankdata": lambda: mc.rankdata(X2),
+    "compare_ordered": lambda: mc.compare_ordered([1.0, 2, 3], 0.05),
+    "varcorrection_unbalanced": lambda: mc.varcorrection_unbalanced([5, 8]),
+    "varcorrection_unequal": lambda: mc.varcorrection_unequal([1, 2], [5, 8], [4, 7]),
+    "simultaneous_ci": lambda: mc.simultaneous_ci(3.5, 1.0, np.array([5, 6, 7])),
+    "distance_st_range": lambda: mc.distance_st_range([1.0, 2, 3], 5, 1.0),
+    "contrast_allpairs": lambda: mc.contrast_allpairs(3),
+    "contrast_all_one": lambda: mc.contrast_all_one(3),
+    "contrast_diff_mean": lambda: mc.contrast_diff_mean(3),
+    "tukey_pvalues": lambda: mc.tukey_pvalues(3.649, 3, None),
+    "multicontrast_pvalues": lambda: mc.multicontrast_pvalues([1.0, 2.0], np.eye(2)),
+    "StepDown": lambda: mc.StepDown([1.0, 2, 3], 5, 1.0, df=12).run(0.05),
+    "homogeneous_subsets": lambda: mc.homogeneous_subsets([0.0, 2, 2.5, 3], 2),
+    "set_partition": lambda: mc.set_partition([(0, 1), (1, 2, 3)]),
+    "set_remove_subs": lambda: mc.set_remove_subs([(0, 1), (0,)]),
+}
+# without df, the multivariate t p-values raise before the integration
+RAISES = {"tukey_pvalues": ValueError, "multicontrast_pvalues": ValueError}
+UNUSED = {
+    "mcfdr",
+    "compare_ordered",
+    "distance_st_range",
+    "contrast_allpairs",
+    "contrast_all_one",
+    "contrast_diff_mean",
+    "tukey_pvalues",
+    "multicontrast_pvalues",
+    "StepDown",
+    "homogeneous_subsets",
+    "set_partition",
+    "set_remove_subs",
+}
+
+
+def _call_deprecated(name):
+    # mcfdr and randmvn draw from the global numpy random state
+    state = np.random.get_state()
+    try:
+        if name in RAISES:
+            with pytest.raises(RAISES[name]):
+                DEPRECATED_CALLS[name]()
+        else:
+            DEPRECATED_CALLS[name]()
+    finally:
+        np.random.set_state(state)
+
+
+@pytest.mark.parametrize("name", sorted(DEPRECATED_CALLS))
+def test_deprecated(name):
+    module = "statsmodels.sandbox.stats.multicomp"
+    if name.startswith("MultiComparison."):
+        module = "statsmodels.stats.multicomp"
+    if name in UNUSED:
+        match = rf"^{module}\.{name} is not used by statsmodels and is deprecated"
+    else:
+        match = rf"^{module}\.{name} is deprecated and will be removed after "
+        match += r"statsmodels 0\.18 is released\. Use .+ instead\.$"
+    with pytest.warns(FutureWarning, match=match) as record:
+        _call_deprecated(name)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+
+
+@pytest.mark.parametrize("name", ["qcrit", "ccols", "crows", "cv005", "cv001"])
+def test_deprecated_table(name):
+    with pytest.warns(FutureWarning, match=name):
+        value = getattr(mc, name)
+    assert value is mc._DEPRECATED_TABLE[name]
+
+
+@pytest.mark.parametrize("name", ["res", "c", "Tukeythreegene2", "not_a_name"])
+def test_removed(name):
+    with pytest.raises(AttributeError, match=name):
+        getattr(mc, name)
+
+
+def test_groupsstats_private_no_warning():
+    # the promoted code uses the private copy, the results are the same
+    with pytest.warns(FutureWarning, match="GroupsStats"):
+        gs = mc.GroupsStats(X2, useranks=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        gs2 = mc._GroupsStats(X2, useranks=True)
+    assert_allclose(gs.xx, stats.rankdata(X2[:, 0]), rtol=1e-15)
+    assert_allclose(gs2.xx, gs.xx, rtol=1e-15)
+    # mean ranks of the groups, ranks 2, 1, 5 and 4, 3, 6
+    assert_allclose(gs2.groupmean, [8 / 3, 13 / 3], rtol=1e-15)
+
+
+@pytest.mark.filterwarnings(
+    "ignore:statsmodels.sandbox.stats.multicomp.*deprecated:FutureWarning"
+)
+def test_deprecated_values():
+    # the deprecated names return what the private functions return
+    assert_equal(mc.contrast_allpairs(3), [[1, -1, 0], [1, 0, -1], [0, 1, -1]])
+    pvals = np.array([0.01, 0.2, 0.03, 0.04])
+    assert_equal(mc.fdrcorrection_bak(pvals), fdrcorrection(pvals)[0])
+    means = np.array([1.0, 2, 4])
+    st_range = mc.distance_st_range(means, 5, 1.0)[0]
+    assert_allclose(st_range, np.abs(means - means[:, None]) / np.sqrt(0.2), rtol=1e-13)
+    nobs = np.array([5, 6, 7])
+    assert_allclose(
+        mc.simultaneous_ci(3.5, 1.0, nobs),
+        mc._simultaneous_ci(3.5, 1.0, nobs),
+        rtol=1e-15,
+    )
+    state = np.random.get_state()
+    try:
+        assert mc.randmvn(0.5, size=(3, 2)).shape == (3, 2)
+    finally:
+        np.random.set_state(state)
 
 
 def test_tukeyhsd_alpha_range():

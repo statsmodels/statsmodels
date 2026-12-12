@@ -613,6 +613,32 @@ def _get_pairs_labels(k_level, level_names):
     return labels
 
 
+def _contrast_allpairs(nm):
+    """
+    Contrast matrix for all pairs of nm levels
+
+    Parameters
+    ----------
+    nm : int
+        Number of levels or categories.
+
+    Returns
+    -------
+    ndarray
+        Contrast matrix with shape (nm * (nm - 1) / 2, nm). The row of the
+        pair (i, j), i < j, in the order of ``numpy.triu_indices(nm, 1)``, is
+        1 at i and -1 at j.
+    """
+    contr = []
+    for i in range(nm):
+        for j in range(i + 1, nm):
+            contr_row = np.zeros(nm)
+            contr_row[i] = 1
+            contr_row[j] = -1
+            contr.append(contr_row)
+    return np.array(contr)
+
+
 def t_test_multi(
     result, contrasts, method="hs", alpha=0.05, ci_method=None, contrast_names=None
 ):
@@ -806,9 +832,7 @@ def t_test_pairwise(
     k_params = len(result.params)
     labels = _get_pairs_labels(k_level, cat)
 
-    import statsmodels.sandbox.stats.multicomp as mc
-
-    c_all_pairs = -mc.contrast_allpairs(k_level)
+    c_all_pairs = -_contrast_allpairs(k_level)
     contrasts_sub = c_all_pairs.dot(cm)
     contrasts = _embed_constraints(contrasts_sub, k_params, idx_start)
     res_df = t_test_multi(
