@@ -249,7 +249,7 @@ class _ConditionalModel(base.LikelihoodModel):
         self, method="elastic_net", alpha=0.0, start_params=None, refit=False, **kwargs
     ):
         """
-        Return a regularized fit to a linear regression model.
+        Return a regularized fit to the conditional model.
 
         Parameters
         ----------
@@ -267,12 +267,22 @@ class _ConditionalModel(base.LikelihoodModel):
             have non-zero coefficients in the regularized fit.  The
             refitted model is not regularized.
         **kwargs
-            Additional keyword argument that are used when fitting the model.
+            Additional keyword arguments for the elastic net fit, see
+            `statsmodels.base.elastic_net.fit_elasticnet`. The defaults
+            of these are ``maxiter=50``, ``L1_wt=1`` (the lasso),
+            ``cnvrg_tol=1e-10`` and ``zero_tol=1e-10``.
 
         Returns
         -------
-        Results
-            A results instance.
+        RegularizedResultsWrapper or ConditionalResultsWrapper
+            The results of the regularized fit. If `refit` is True, the
+            results of the refitted model, as returned by `fit`.
+
+        Notes
+        -----
+        The penalized objective function uses the number of observations
+        of the groups that contribute to the conditional likelihood,
+        ``nobs``, see `statsmodels.base.elastic_net.fit_elasticnet`.
         """
 
         from statsmodels.base.elastic_net import fit_elasticnet
@@ -334,6 +344,9 @@ class ConditionalLogit(_ConditionalModel):
         in this array.
     groups : array_like
         Codes defining the groups. This is a required keyword parameter.
+    offset : array_like, optional
+        A keyword parameter. The offset is added to the linear predictor,
+        one value per observation.
     missing : {'none', 'drop', 'raise'}, optional
         If 'none', no nan checking is done. If 'drop', any observations
         with nans are dropped. If 'raise', an error is raised.
@@ -500,6 +513,9 @@ class ConditionalPoisson(_ConditionalModel):
         The covariates
     groups : array_like
         Codes defining the groups. This is a required keyword parameter.
+    offset : array_like, optional
+        A keyword parameter. The offset is added to the linear predictor,
+        one value per observation.
     missing : {'none', 'drop', 'raise'}, optional
         If 'none', no nan checking is done. If 'drop', any observations
         with nans are dropped. If 'raise', an error is raised.
@@ -595,6 +611,36 @@ class ConditionalPoisson(_ConditionalModel):
 
 
 class ConditionalResults(base.LikelihoodModelResults):
+    """
+    Results of a conditional logit or conditional Poisson model.
+
+    Parameters
+    ----------
+    model : ConditionalLogit or ConditionalPoisson
+        The model instance used to estimate the parameters.
+    params : ndarray
+        The estimated parameters.
+    normalized_cov_params : ndarray or None
+        The covariance matrix of the estimated parameters, None if it was
+        not computed.
+    scale : float
+        The scale of the covariance matrix, 1 for conditional models.
+
+    Attributes
+    ----------
+    nobs : int
+        The number of observations in the groups that contribute to the
+        conditional likelihood.
+    n_groups : int
+        The number of groups that contribute to the conditional likelihood.
+    method : str
+        The name of the optimizer.
+    mle_retvals : dict
+        The values returned by the optimizer.
+    mle_settings : dict
+        The settings of the optimizer.
+    """
+
     def __init__(self, model, params, normalized_cov_params, scale):
 
         super().__init__(
@@ -743,7 +789,7 @@ class ConditionalMNLogit(_ConditionalModel):
         start_params : array_like, optional
             Initial guess of the solution for the loglikelihood
             maximization.  If None, random values are drawn using
-            `generator`.
+            `rng`.
         method : str, optional
             The `method` determines which solver from `scipy.optimize`
             is used, see `LikelihoodModel.fit` for more information.
