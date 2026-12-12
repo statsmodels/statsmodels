@@ -194,19 +194,8 @@ class truncatedpoisson_gen(rv_discrete):
         return truncation + 1, self.b
 
     def _logpmf(self, x, mu, truncation):
-        pmf = 0
-        for i in range(int(np.max(truncation)) + 1):
-            pmf += poisson.pmf(i, mu)
-
-        # Skip pmf = 1 to avoid warnings
-        log_1_m_pmf = np.full_like(pmf, -np.inf)
-        loc = pmf > 1
-        log_1_m_pmf[loc] = np.nan
-        loc = pmf < 1
-        log_1_m_pmf[loc] = np.log(1 - pmf[loc])
-        logpmf_ = poisson.logpmf(x, mu) - log_1_m_pmf
-        # logpmf_[x < truncation + 1] = - np.inf
-        return logpmf_
+        # the probability of the observable region is P(X > truncation)
+        return poisson.logpmf(x, mu) - poisson.logsf(truncation, mu)
 
     def _pmf(self, x, mu, truncation):
         return np.exp(self._logpmf(x, mu, truncation))
@@ -228,19 +217,8 @@ class truncatednegbin_gen(rv_discrete):
 
     def _logpmf(self, x, mu, alpha, p, truncation):
         size, prob = self.convert_params(mu, alpha, p)
-        pmf = 0
-        for i in range(int(np.max(truncation)) + 1):
-            pmf += nbinom.pmf(i, size, prob)
-
-        # Skip pmf = 1 to avoid warnings
-        log_1_m_pmf = np.full_like(pmf, -np.inf)
-        loc = pmf > 1
-        log_1_m_pmf[loc] = np.nan
-        loc = pmf < 1
-        log_1_m_pmf[loc] = np.log(1 - pmf[loc])
-        logpmf_ = nbinom.logpmf(x, size, prob) - log_1_m_pmf
-        # logpmf_[x < truncation + 1] = - np.inf
-        return logpmf_
+        # the probability of the observable region is P(X > truncation)
+        return nbinom.logpmf(x, size, prob) - nbinom.logsf(truncation, size, prob)
 
     def _pmf(self, x, mu, alpha, p, truncation):
         return np.exp(self._logpmf(x, mu, alpha, p, truncation))
