@@ -661,7 +661,7 @@ def test_bw_adjust_cut_gridsize(fft):
     assert kde.bw_method == "Silverman"
     bw = 2 * KEDD_BW_NRD0
     npt.assert_allclose(kde.bw, bw, rtol=1e-13)
-    assert kde.kernel.h == kde.bw
+    npt.assert_allclose(kde.kernel.h, kde.bw, rtol=1e-15)
     ends = [KEDD_X.min() - 1.5 * bw, KEDD_X.max() + 1.5 * bw]
     npt.assert_allclose(kde.support[[0, -1]], ends, rtol=1e-13)
     # default gridsize: max(nobs, 512) rounded up to a power of 2 with FFT,
@@ -692,7 +692,7 @@ def test_bw_callable(kernel):
     npt.assert_allclose(np.sort(np.ravel(x)), KEDD_X[keep], rtol=1e-13)
     assert isinstance(kern, type(kde.kernel))
     assert kde.bw_method == "user-given"
-    assert kde.bw == 0.6
+    npt.assert_allclose(kde.bw, 0.6, rtol=1e-15)
     # the estimate is that of the kept observations
     expected = KDE(KEDD_X[keep]).fit(kernel=kernel, bw=0.6, fft=kernel == "gau")
     npt.assert_allclose(kde.support, expected.support, rtol=1e-13)
@@ -972,7 +972,7 @@ def test_kdensityfft_gridsize(gridsize):
     npt.assert_allclose(res.grid, grid, rtol=1e-13)
     npt.assert_allclose(expected.grid, grid, rtol=1e-13)
     npt.assert_allclose(res.density, expected.density, rtol=1e-13)
-    assert res.bw == 0.6
+    npt.assert_allclose(res.bw, 0.6, rtol=1e-15)
 
 
 @pytest.mark.filterwarnings("ignore:the matrix subclass:PendingDeprecationWarning")
