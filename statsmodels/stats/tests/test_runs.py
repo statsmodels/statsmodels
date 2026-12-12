@@ -611,6 +611,88 @@ def test_runstest_2samp_array_like_inputs(kind):
 # statsmodels/sandbox/stats/tests/test_runs.py.
 
 
+def test_runstest():
+    # comparison numbers from R, tseries, runs.test
+    # currently only 2-sided used
+    x = np.array([1, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1])
+
+    z_twosided = 1.386750
+    pvalue_twosided = 0.1655179
+
+    # print Runs(x).runs_test(correction=False)
+    assert_almost_equal(
+        np.array(Runs(x).runs_test(correction=False)),
+        [z_twosided, pvalue_twosided],
+        decimal=6,
+    )
+
+    # compare with runstest_1samp which should have same indicator
+    assert_almost_equal(
+        runstest_1samp(x, correction=False), [z_twosided, pvalue_twosided], decimal=6
+    )
+    rs = np.random.RandomState(89038274)
+    x2 = x - 0.5 + rs.uniform(-0.1, 0.1, size=len(x))
+    assert_almost_equal(
+        runstest_1samp(x2, cutoff=0, correction=False),
+        [z_twosided, pvalue_twosided],
+        decimal=6,
+    )
+
+    assert_almost_equal(
+        runstest_1samp(x2, cutoff="mean", correction=False),
+        [z_twosided, pvalue_twosided],
+        decimal=6,
+    )
+    assert_almost_equal(
+        runstest_1samp(x2, cutoff=x2.mean(), correction=False),
+        [z_twosided, pvalue_twosided],
+        decimal=6,
+    )
+
+    # check median
+    assert_almost_equal(
+        runstest_1samp(x2, cutoff="median", correction=False),
+        runstest_1samp(x2, cutoff=np.median(x2), correction=False),
+        decimal=6,
+    )
+
+
+def test_runstest_2sample():
+    # regression test, checked with MonteCarlo and looks reasonable
+
+    x = [31.8, 32.8, 39.2, 36, 30, 34.5, 37.4]
+    y = [35.5, 27.6, 21.3, 24.8, 36.7, 30]
+    y[-1] += 1e-6  # avoid tie that creates warning
+
+    res = runstest_2samp(x, y)
+    # R - mu = 8 - 7.4615 = 0.538; DescTools::RunsTest(x, y, exact=FALSE) in R
+    # gives (0.022428065200812749, 0.98210649318649201)
+    res1 = (0.022428065200812752, 0.98210649318649212)
+    assert_allclose(res, res1, rtol=1e-6)
+
+    # check as stacked array
+    res2 = runstest_2samp(x, y)
+    assert_allclose(res2, res, rtol=1e-6)
+
+    xy = np.concatenate((x, y))
+    # The pooled sample has R - mu = 7 - 7.4615 = -0.4615 runs above and below
+    # its mean, so the continuity correction gives z = 0 and p = 1, as does
+    # DescTools::RunsTest(as.integer(xy >= mean(xy)), exact=FALSE) in R.
+    # Before 0.16.0 the correction added 0.5 to R - mu and this returned
+    # (0.0224, 0.982), the two-sample value above.
+    res_1s = runstest_1samp(xy)
+    assert_allclose(res_1s, (0.0, 1.0), rtol=1e-12, atol=0)
+    # DescTools::RunsTest(as.integer(xy >= mean(xy)), exact=FALSE,
+    # correct=FALSE)
+    res_1s_uncorrected = runstest_1samp(xy, correction=False)
+    assert_allclose(
+        res_1s_uncorrected, (-0.26913678240975403, 0.78782442606844583), rtol=1e-12
+    )
+    # check cutoff
+    res2_1s = runstest_1samp(xy, xy.mean())
+    assert_allclose(res2_1s, res_1s, rtol=1e-6)
+
+
 class TestTotalRunsProb:
     def test_pdf_sums_to_one_over_full_support(self):
         trp = _TotalRunsProb(7, 9)
