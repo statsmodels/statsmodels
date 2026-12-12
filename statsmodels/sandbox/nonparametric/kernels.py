@@ -40,8 +40,8 @@ def __getattr__(name):
         obj = _DEPRECATED[name]
         msg = (
             f"statsmodels.sandbox.nonparametric.kernels.{name} is not used by "
-            "statsmodels and is deprecated. It will be removed after "
-            "statsmodels 0.18 is released."
+            "statsmodels and is deprecated. It will be removed in "
+            "statsmodels 0.18.0."
         )
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

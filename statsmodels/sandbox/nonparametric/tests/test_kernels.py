@@ -85,8 +85,8 @@ def test_moved(name):
 def test_deprecated():
     match = (
         "statsmodels.sandbox.nonparametric.kernels.NdKernel is not used by "
-        "statsmodels and is deprecated. It will be removed after statsmodels "
-        "0.18 is released."
+        "statsmodels and is deprecated. It will be removed in statsmodels "
+        "0.18.0."
     )
     with pytest.warns(FutureWarning, match=re.escape(match)) as record:
         obj = kernels.NdKernel
