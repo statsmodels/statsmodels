@@ -344,14 +344,12 @@ correction based on fdr in `fdrcorrection` and based on local fdr in
 `local_fdr_correction`.
 `tukeyhsd` performs simultaneous testing for the comparison of (independent) means.
 These three functions are verified.
-GroupsStats and MultiComparison are convenience classes to multiple comparisons similar
-to one way ANOVA, but still in development.
+MultiComparison is a convenience class for multiple comparisons similar to one way
+ANOVA: Tukey HSD and Games-Howell in `MultiComparison.tukeyhsd` and
+`pairwise_tukeyhsd`, with the results in `TukeyHSDResults`, and pairwise tests with
+a p-value correction in `MultiComparison.allpairtest`.
 `MultiComparison.dunnett_t3` performs Dunnett's T3 test for the pairwise comparison of
 means when the variances differ across groups.
-
-.. module:: statsmodels.sandbox.stats.multicomp
-   :synopsis: Experimental methods for controlling size while performing multiple comparisons
-
 
 .. currentmodule:: statsmodels.stats.multitest
 
@@ -363,16 +361,6 @@ means when the variances differ across groups.
    local_fdr_correction
    LocalFDRCorrectionResult
 
-.. currentmodule:: statsmodels.sandbox.stats.multicomp
-
-.. autosummary::
-   :toctree: generated/
-
-   GroupsStats
-   MultiComparison
-   TukeyHSDResults
-   tukeyhsd
-
 .. module:: statsmodels.stats.multicomp
    :synopsis: Methods for controlling size while performing multiple comparisons
 
@@ -381,7 +369,10 @@ means when the variances differ across groups.
 .. autosummary::
    :toctree: generated/
 
+   MultiComparison
+   TukeyHSDResults
    pairwise_tukeyhsd
+   tukeyhsd
 
 .. module:: statsmodels.stats.multitest
    :synopsis: Multiple testing p-value and FDR adjustments
@@ -410,35 +401,6 @@ means when the variances differ across groups.
    RegModelEffects
 
 The following functions are not (yet) public
-
-.. currentmodule:: statsmodels.sandbox.stats.multicomp
-
-.. autosummary::
-   :toctree: generated/
-
-   varcorrection_pairs_unbalanced
-   varcorrection_pairs_unequal
-   varcorrection_unbalanced
-   varcorrection_unequal
-
-   StepDown
-   catstack
-   ccols
-   compare_ordered
-   distance_st_range
-   get_tukeyQcrit
-   homogeneous_subsets
-   maxzero
-   maxzerodown
-   mcfdr
-   qcrit
-   randmvn
-   rankdata
-   rejectionline
-   set_partition
-   set_remove_subs
-   tiecorrect
-
 
 .. currentmodule:: statsmodels.stats.multitest
 
