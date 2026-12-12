@@ -931,6 +931,27 @@ def test_censored_reg_without_censoring_is_kernelreg():
         npt.assert_allclose(mfx, expected_mfx, rtol=1e-10)
 
 
+def test_censored_reg_cv_loo_without_neighbour():
+    # The other observations within the tricube kernel of the first one are
+    # censored at the largest value, and their weight is zero.  The leave-one-
+    # out estimate of the first observation is not defined, it was 0.
+    x = np.r_[-3.0, -2.9, -2.8, np.linspace(0.0, 1.0, 11)]
+    y = np.r_[-0.5, 0.8, 0.8, 0.5 * np.linspace(0.0, 1.0, 11)]
+    # a constant second regressor, a single one failed (#11835)
+    exog = np.column_stack([x, np.zeros_like(x)])
+    bw = np.array([0.5, 1.0])
+    model = nparam.KernelCensoredReg(
+        y, exog, "cc", "ll", bw=bw, ckertype="tricube", censor_val=0.8, rng=0
+    )
+    assert model.cv_loo(bw, model.est["ll"]) == np.finfo(np.float64).max
+    # every leave-one-out estimate is defined if the censored observations
+    # are not censored
+    model = nparam.KernelCensoredReg(
+        y, exog, "cc", "ll", bw=bw, ckertype="tricube", censor_val=None, rng=0
+    )
+    assert model.cv_loo(bw, model.est["ll"]) < 1
+
+
 def test_censored_reg_is_local_linear_of_uncensored():
     # y = min(y*, L) is censored from above at L.  The observations are
     # weighted with the jumps of the Kaplan-Meier estimate of the distribution
@@ -1104,6 +1125,41 @@ def test_kernelreg_cv_loo(reg_type, var_type):
             loo[i] = _local_linear(endog[others], exog[others], exog[i], weights)[0]
     cv = model.cv_loo(bw, model.est[reg_type])
     npt.assert_allclose(cv, np.mean((endog - loo) ** 2), rtol=1e-10)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("reg_type", ["lc", "ll"])
+@pytest.mark.parametrize("ckertype, width", [("tricube", 0.5), ("gaussian", 0.002)])
+def test_kernelreg_cv_loo_without_neighbour(reg_type, ckertype, width):
+    # The first observation has no other observation within the support of
+    # the tricube kernel, and the Gaussian kernel underflows to zero at the
+    # other observations.  Its leave-one-out estimate is not defined: the
+    # local constant criterion was nan, with a warning, and the local linear
+    # estimate was 0.  The criterion is the largest float, as in np 0.70.5.
+    x = np.r_[-3.0, np.linspace(0.0, 1.0, 11)]
+    y = np.sin(x)
+    bw = np.array([width])
+    model = KernelReg(y, x, "c", reg_type=reg_type, bw=bw, ckertype=ckertype, rng=0)
+    largest = np.finfo(np.float64).max
+    assert model.cv_loo(bw, model.est[reg_type]) == largest
+    assert model._cv_loo_lc(bw) == largest
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_kernelreg_cv_ls_bw_without_neighbour():
+    # The first observation has no other observation within the tricube
+    # kernel for bandwidths below gap.  The local linear criterion used 0 as
+    # its leave-one-out estimate, and the search ended at 0.19.  The
+    # criterion is the largest float at these bandwidths, and the smallest
+    # criterion on a grid above gap is at gap.
+    rng = np.random.default_rng(34)
+    x = np.r_[-1.3, rng.uniform(-1.0, 1.0, 29)]
+    y = np.sin(6 * x) + 0.1 * rng.standard_normal(30)
+    gap = np.min(np.abs(x[1:] - x[0]))
+    model = KernelReg(y, x, "c", reg_type="ll", bw="cv_ls", ckertype="tricube", rng=0)
+    assert model.bw[0] >= gap
+    npt.assert_allclose(model.bw, gap, rtol=1e-3)
+    assert model.cv_loo(model.bw, model.est["ll"]) < np.finfo(np.float64).max
 
 
 def test_kernelreg_cv_ls_bw_of_ordered_variable_below_one():

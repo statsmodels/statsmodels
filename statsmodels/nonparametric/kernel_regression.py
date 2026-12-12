@@ -171,6 +171,11 @@ class KernelReg(GenericKDE):
         The bandwidth parameters.
     """
 
+    # The leave-one-out criterion at a bandwidth for which an estimate has no
+    # observation with a positive weight.  The largest float keeps the
+    # bandwidth search away from these bandwidths.
+    _cv_penalty = np.finfo(np.float64).max
+
     @deprecate_kwarg("seed", "rng")
     def __init__(
         self,
@@ -473,7 +478,21 @@ class KernelReg(GenericKDE):
 
         where :math:`g_{-i}(X_{i})` is the leave-one-out estimator of g(X)
         and :math:`h` is the vector of bandwidths
+
+        The leave-one-out estimate at an observation is not defined if the
+        product kernel of every other observation is zero there, which
+        happens with the tricube kernel when there is no other observation
+        within the bandwidth.  The criterion is then the largest float, which
+        keeps the bandwidth search away from these bandwidths.
+
+        .. versionchanged:: 0.16.0
+
+           The criterion is the largest float if a leave-one-out estimate is
+           not defined.  It was nan for the local constant estimator, and the
+           local linear estimate was 0.
         """
+        if self._empty_loo_neighbourhood(bw):
+            return self._cv_penalty
         LOO_X = LeaveOneOut(self.exog)
         LOO_Y = LeaveOneOut(self.endog).__iter__()
         L = 0
@@ -484,6 +503,38 @@ class KernelReg(GenericKDE):
 
         # Note: There might be a way to vectorize this. See p.72 in [1]
         return L / self.nobs
+
+    def _empty_loo_neighbourhood(self, bw, weights=None):
+        """
+        Whether a leave-one-out estimate has no observation with a weight
+
+        Parameters
+        ----------
+        bw : array_like
+            Vector of bandwidth values.
+        weights : ndarray, optional
+            The weights of the observations in the estimator, a column.  The
+            default gives every observation the same weight.
+
+        Returns
+        -------
+        bool
+            True if, at some observation, the product kernel times the weight
+            is zero for every other observation.
+        """
+        kernel = pairwise_product_kernel(
+            bw,
+            data=self.exog,
+            var_type=self.var_type,
+            ckertype=self.ckertype,
+            ukertype=self.ukertype,
+            okertype=self.okertype,
+        )
+        np.fill_diagonal(kernel, 0)
+        if weights is not None:
+            # the kernel is symmetric, column j is the observation j
+            kernel = kernel * weights.T
+        return bool(np.any(kernel.sum(axis=1) == 0))
 
     def _cv_loo_lc(self, bw, func=None):
         """
@@ -521,6 +572,9 @@ class KernelReg(GenericKDE):
         )
         Kzerodiag = K - np.diag(np.diag(K))
         k = np.sum(Kzerodiag, axis=1)
+        if np.any(k == 0):
+            # a leave-one-out estimate is not defined, see cv_loo
+            return self._cv_penalty
         Y = endog.flatten()
         G = np.dot(Kzerodiag, Y) / k
         L = np.mean((G - Y) ** 2)
@@ -975,7 +1029,18 @@ class KernelCensoredReg(KernelReg):
 
         where :math:`g_{-i}(X_{i})` is the leave-one-out estimator of g(X)
         and :math:`h` is the vector of bandwidths
+
+        The criterion is the largest float if a leave-one-out estimate is not
+        defined, see `KernelReg.cv_loo`.  An observation with a zero weight,
+        a censored observation at the largest value, does not count.
+
+        .. versionchanged:: 0.16.0
+
+           The criterion is the largest float if a leave-one-out estimate is
+           not defined.  The estimate was 0.
         """
+        if self._empty_loo_neighbourhood(bw, self.W_in):
+            return self._cv_penalty
         LOO_X = LeaveOneOut(self.exog)
         LOO_Y = LeaveOneOut(self.endog).__iter__()
         LOO_W = LeaveOneOut(self.W_in).__iter__()
