@@ -84,6 +84,40 @@ def _d_ckernel(ckertype, h, Xi, x):
     return (70.0 / 81) * 9 * u**2 * np.sign(u) * (1 - abs_u**3) ** 2 / h
 
 
+_KERNELS = {
+    "ckertype": ("continuous", ("gaussian", "tricube")),
+    "okertype": ("ordered", ("wangryzin", "wangryzin_reg")),
+    "ukertype": ("unordered", ("aitchisonaitken", "aitchison_aitken_reg")),
+}
+
+
+def _check_kernels(**kertypes):
+    """
+    Raise for an unknown kernel and warn for a kernel of another variable type
+
+    Parameters
+    ----------
+    **kertypes : str
+        The kernels, keyed by "ckertype", "okertype" and "ukertype".
+    """
+    if not all(kertype in kernel_func for kertype in kertypes.values()):
+        raise ValueError(
+            "user specified kernel must be a supported "
+            "kernel from statsmodels.nonparametric.kernels."
+        )
+    for name, kertype in kertypes.items():
+        kind, valid = _KERNELS[name]
+        if kertype not in valid:
+            warnings.warn(
+                f"{name}={kertype!r} is not a kernel for {kind} variables and "
+                "will raise a ValueError after statsmodels 0.18 is released. "
+                f"Use {valid[0]!r} or {valid[1]!r}.",
+                FutureWarning,
+                # the __init__ methods are wrapped by deprecate_kwarg
+                stacklevel=4,
+            )
+
+
 class KernelReg(GenericKDE):
     """
     Nonparametric kernel regression class
@@ -144,6 +178,13 @@ class KernelReg(GenericKDE):
         The kernel used for the unordered discrete variables,
         "aitchisonaitken" (default), the Aitchison-Aitken kernel, or
         "aitchison_aitken_reg", which is 1 if ``x == x_i`` and `bw` otherwise.
+
+        .. deprecated:: 0.16.0
+
+            A kernel that is not one of the kernels above for its variable
+            type, for example ``ckertype="wangryzin"``, warns and will raise a
+            ValueError after statsmodels 0.18 is released.
+
     defaults : EstimatorSettings, optional
         The settings of the efficient bandwidth estimation.  The default does
         not use the efficient estimation.
@@ -191,15 +232,7 @@ class KernelReg(GenericKDE):
         self.ckertype = ckertype
         self.okertype = okertype
         self.ukertype = ukertype
-        if not (
-            self.ckertype in kernel_func
-            and self.ukertype in kernel_func
-            and self.okertype in kernel_func
-        ):
-            raise ValueError(
-                "user specified kernel must be a supported "
-                "kernel from statsmodels.nonparametric.kernels."
-            )
+        _check_kernels(ckertype=ckertype, okertype=okertype, ukertype=ukertype)
 
         self.k_vars = len(self.var_type)
         self.endog = _adjust_shape(endog, 1)
@@ -705,6 +738,13 @@ class KernelCensoredReg(KernelReg):
     okertype : str, optional
         The kernel used for the ordered discrete variables, "wangryzin_reg"
         (default) or "wangryzin".  See `KernelReg`.
+
+        .. deprecated:: 0.16.0
+
+            A kernel that is not one of the kernels above for its variable
+            type, for example ``ckertype="wangryzin"``, warns and will raise a
+            ValueError after statsmodels 0.18 is released.
+
     censor_val : float, optional
         Value at which the dependent variable is censored. Default is 0.
         If None, no observation is censored.
@@ -763,15 +803,7 @@ class KernelCensoredReg(KernelReg):
         self.ckertype = ckertype
         self.okertype = okertype
         self.ukertype = ukertype
-        if not (
-            self.ckertype in kernel_func
-            and self.ukertype in kernel_func
-            and self.okertype in kernel_func
-        ):
-            raise ValueError(
-                "user specified kernel must be a supported "
-                "kernel from statsmodels.nonparametric.kernels."
-            )
+        _check_kernels(ckertype=ckertype, okertype=okertype, ukertype=ukertype)
 
         self.k_vars = len(self.var_type)
         self.endog = _adjust_shape(endog, 1)
