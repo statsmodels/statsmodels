@@ -509,6 +509,12 @@ class TestGMMStTwostep(CheckGMM):
         cov = gwg_inv @ grad.T @ w0 @ s @ w0 @ grad @ gwg_inv / nobs
         bse = res1.get_bse(weights=w0, has_optimal_weights=False)
         assert_allclose(bse, np.sqrt(np.diag(cov)), rtol=1e-6)
+        # another weights method: homoskedastic covariance of the moments
+        resid = endog - exog_st @ res1.params
+        s_iid = instrument.T @ instrument / nobs * (resid @ resid) / nobs
+        cov = np.linalg.inv(grad.T @ np.linalg.solve(s_iid, grad)) / nobs
+        bse = res1.get_bse(weights_method="iid", wargs={"centered": False})
+        assert_allclose(bse, np.sqrt(np.diag(cov)), rtol=1e-6)
 
 
 class TestGMMStTwostepNO(CheckGMM):
