@@ -37,7 +37,7 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation import array_like, string_like
 
 from ._kernel_base import (
     EstimatorSettings,
@@ -55,6 +55,28 @@ from ._kernel_base import (
 )
 
 __all__ = ["KernelCensoredReg", "KernelReg"]
+
+
+def _check_var_type(var_type):
+    """
+    Raise if `var_type` has a character that is not a variable type
+
+    Parameters
+    ----------
+    var_type : str
+        The type of the variables, one character per variable.
+
+    Returns
+    -------
+    str
+        `var_type` unchanged.
+    """
+    if not set(var_type) <= set("cou"):
+        raise ValueError(
+            "var_type must contain only 'c' (continuous), 'o' (ordered) and "
+            f"'u' (unordered), got {var_type!r}"
+        )
+    return var_type
 
 
 def _d_ckernel(ckertype, h, Xi, x):
@@ -249,9 +271,11 @@ class KernelReg(GenericKDE):
         *,
         rng=None,
     ):
-        self.var_type = var_type
+        self.var_type = _check_var_type(var_type)
         self.data_type = var_type
-        self.reg_type = reg_type
+        self.reg_type = string_like(
+            reg_type, "reg_type", options=("ll", "lc"), lower=False
+        )
         self.ckertype = ckertype
         self.okertype = okertype
         self.ukertype = ukertype
@@ -1242,9 +1266,10 @@ class KernelCensoredReg(KernelReg):
         *,
         rng=None,
     ):
-        self.var_type = var_type
+        self.var_type = _check_var_type(var_type)
         self.data_type = var_type
-        self.reg_type = reg_type
+        # only the local linear estimator is implemented
+        self.reg_type = string_like(reg_type, "reg_type", options=("ll",), lower=False)
         self.ckertype = ckertype
         self.okertype = okertype
         self.ukertype = ukertype
