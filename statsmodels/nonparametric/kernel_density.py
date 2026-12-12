@@ -38,8 +38,8 @@ from ._kernel_base import (
     EstimatorSettings,
     GenericKDE,
     LeaveOneOut,
+    _adjust_data,
     _adjust_points,
-    _adjust_shape,
     gpke,
     initialize_generator,
     kernel_func,
@@ -88,9 +88,16 @@ class KDEMultivariate(GenericKDE):
     ----------
     data : array_like
         The training data for the Kernel Density Estimation, used to determine
-        the bandwidth(s).  A 2-D array of shape (nobs, k_vars), or a sequence
-        of k_vars 1-D arrays, one for each variable.  The data of a single
-        variable can be 1-D.
+        the bandwidth(s).  A 2-D array of shape (nobs, k_vars).  The data of
+        a single variable can be 1-D.
+
+        .. deprecated:: 0.16.0
+
+            A 2-D array with one row per variable, such as a sequence of
+            the variables, is read with one column per observation, and a
+            FutureWarning is issued.  After statsmodels 0.18 is released, a
+            2-D array is always read with one row per observation.  Use
+            ``np.column_stack`` to combine the variables.
     var_type : str
         The type of the variables:
 
@@ -169,7 +176,7 @@ class KDEMultivariate(GenericKDE):
 
     Estimate a bivariate distribution and display the bandwidth found:
 
-    >>> dens_u = sm.nonparametric.KDEMultivariate(data=[c1, c2],
+    >>> dens_u = sm.nonparametric.KDEMultivariate(data=np.column_stack([c1, c2]),
     ...     var_type='cc', bw='normal_reference', rng=rng)
     >>> dens_u.bw
     array([0.42146699, 0.41994233])
@@ -179,7 +186,7 @@ class KDEMultivariate(GenericKDE):
     def __init__(self, data, var_type, bw=None, defaults=None, *, rng=None):
         self.var_type = var_type
         self.k_vars = len(self.var_type)
-        self.data = _adjust_shape(data, self.k_vars)
+        self.data = _adjust_data(data, self.k_vars, "data")
         self.data_type = var_type
         self.nobs, self.k_vars = np.shape(self.data)
         if self.nobs <= self.k_vars:
@@ -468,12 +475,19 @@ class KDEMultivariateConditional(GenericKDE):
     ----------
     endog : array_like
         The training data for the dependent variables, used to determine
-        the bandwidth(s).  A 2-D array of shape (nobs, k_dep), or a sequence
-        of k_dep 1-D arrays, one for each variable.  The data of a single
-        variable can be 1-D.
+        the bandwidth(s).  A 2-D array of shape (nobs, k_dep).  The data of
+        a single variable can be 1-D.
+
+        .. deprecated:: 0.16.0
+
+            A 2-D array with one row per variable, such as a sequence of
+            the variables, is read with one column per observation, and a
+            FutureWarning is issued.  After statsmodels 0.18 is released, a
+            2-D array is always read with one row per observation.  Use
+            ``np.column_stack`` to combine the variables.
     exog : array_like
         The training data for the independent variables, a 2-D array of shape
-        (nobs, k_indep) or a sequence of k_indep 1-D arrays, like `endog`.
+        (nobs, k_indep), like `endog`.
         `indep_type` has a type specifier for each of the k_indep variables.
     dep_type : str
         The type of the dependent variables:
@@ -554,8 +568,8 @@ class KDEMultivariateConditional(GenericKDE):
     >>> c1 = rng.normal(size=nobs)
     >>> c2 = rng.normal(2, 1, size=nobs)
 
-    >>> dens_c = sm.nonparametric.KDEMultivariateConditional(endog=[c1],
-    ...     exog=[c2], dep_type='c', indep_type='c', bw='normal_reference',
+    >>> dens_c = sm.nonparametric.KDEMultivariateConditional(endog=c1,
+    ...     exog=c2, dep_type='c', indep_type='c', bw='normal_reference',
     ...     rng=rng)
     >>> dens_c.bw   # show computed bandwidth
     array([0.42146699, 0.41994233])
@@ -570,8 +584,8 @@ class KDEMultivariateConditional(GenericKDE):
         self.data_type = dep_type + indep_type
         self.k_dep = len(self.dep_type)
         self.k_indep = len(self.indep_type)
-        self.endog = _adjust_shape(endog, self.k_dep)
-        self.exog = _adjust_shape(exog, self.k_indep)
+        self.endog = _adjust_data(endog, self.k_dep, "endog")
+        self.exog = _adjust_data(exog, self.k_indep, "exog")
         self.nobs, self.k_dep = np.shape(self.endog)
         self.data = np.column_stack((self.endog, self.exog))
         self.k_vars = np.shape(self.data)[1]

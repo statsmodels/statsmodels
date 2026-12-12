@@ -316,6 +316,9 @@ class TestKDEUnivariate(KDETestBase):
         assert_allclose(kde.bw, kde_double.bw)
 
 
+# the tests of the class pass the variables as a list, read with one
+# column per observation until the deprecation ends
+@pytest.mark.filterwarnings("ignore:(data|endog|exog) of shape:FutureWarning")
 class TestKDEMultivariate(KDETestBase):
     @pytest.mark.slow
     def test_pdf_mixeddata_CV_LS(self):
@@ -693,6 +696,7 @@ class TestKDEMultivariate(KDETestBase):
             )
 
 
+@pytest.mark.filterwarnings("ignore:(data|endog|exog) of shape:FutureWarning")
 class TestKDEMultivariateConditional(KDETestBase):
     @pytest.mark.slow
     def test_mixeddata_CV_LS(self):
@@ -1231,7 +1235,7 @@ def test_conditional_imse_matches_hand_computed_cv():
 
     bw = np.array([0.7, 0.9])  # [h_y, h_x]
     dens = nparam.KDEMultivariateConditional(
-        endog=[Y], exog=[X], dep_type="c", indep_type="c", bw=bw, rng=0
+        endog=Y, exog=X, dep_type="c", indep_type="c", bw=bw, rng=0
     )
     cv = dens.imse(dens.bw)
 
@@ -1528,13 +1532,16 @@ def test_kdemultivariate_pmf_sums_to_one(var_type, bw):
         assert_allclose(pmf, (1 - bw * 4 / 3) * freq + bw / 3, rtol=1e-12)
 
 
+@pytest.mark.filterwarnings("error:(data|endog|exog) of shape:FutureWarning")
 @pytest.mark.parametrize(
     "form",
-    ["ndarray", "transposed", "list of columns", "list of rows", "dataframe"],
+    ["ndarray", "transposed", "3-D", "list of columns", "list of rows", "dataframe"],
 )
 def test_kdemultivariate_data_forms(form):
     # data is a 2-D array of shape (nobs, k_vars), a sequence of the
-    # variables or of the observations, or a DataFrame
+    # observations, or a DataFrame.  GH 608: one with one row per variable,
+    # also a sequence of the variables, is deprecated, and is read with one
+    # column per observation until then
     rng = np.random.default_rng(608)
     c = rng.standard_normal(30)
     o = rng.integers(0, 3, 30)
@@ -1542,15 +1549,80 @@ def test_kdemultivariate_data_forms(form):
     forms = {
         "ndarray": data,
         "transposed": data.T,
+        "3-D": data.T[None],
         "list of columns": [c, o],
         "list of rows": data.tolist(),
         "dataframe": pd.DataFrame({"c": c, "o": o}),
     }
     expected = KDEMultivariate(data, "co", bw=[0.5, 0.2], rng=0)
-    dens = KDEMultivariate(forms[form], "co", bw=[0.5, 0.2], rng=0)
+    if form in ("transposed", "3-D", "list of columns"):
+        match = r"data of shape \(2, 30\) is read as 30 observations of 2"
+        with pytest.warns(FutureWarning, match=match):
+            dens = KDEMultivariate(forms[form], "co", bw=[0.5, 0.2], rng=0)
+    else:
+        dens = KDEMultivariate(forms[form], "co", bw=[0.5, 0.2], rng=0)
     assert_allclose(dens.data, data, rtol=1e-15)
     assert_allclose(dens.pdf(), expected.pdf(), rtol=1e-15)
     assert_allclose(dens.cdf(data[:3]), expected.cdf(data[:3]), rtol=1e-15)
+
+
+@pytest.mark.filterwarnings("error:(data|endog|exog) of shape:FutureWarning")
+def test_training_data_with_other_columns_raises():
+    # GH 608: 2-D training data has one column per variable.  Other columns
+    # raised the error of a failed reshape.
+    data = np.random.default_rng(6082).standard_normal((30, 3))
+    match = r"data must have one row per observation and one column per variable, "
+    with pytest.raises(ValueError, match=match + r"2 columns, but has shape \(30, 3\)"):
+        KDEMultivariate(data, "cc", bw=[0.5, 0.5], rng=0)
+    with pytest.raises(ValueError, match=match + r"3 columns, but has shape \(30, 2\)"):
+        KDEMultivariate(data[:, :2], "ccc", bw=[0.5, 0.5, 0.5], rng=0)
+    with pytest.raises(ValueError, match=r"exog must .* has shape \(3, 30\)"):
+        sm.nonparametric.KDEMultivariateConditional(
+            data[:, 0], data.T, "c", "cc", bw=[0.5, 0.5, 0.5], rng=0
+        )
+    with pytest.raises(ValueError, match=r"endog must .* 1 column, but has shape"):
+        sm.nonparametric.KDEMultivariateConditional(
+            data[:, :2], data[:, 2], "c", "c", bw=[0.5, 0.5], rng=0
+        )
+
+
+@pytest.mark.filterwarnings("error:(data|endog|exog) of shape:FutureWarning")
+@pytest.mark.parametrize(
+    "form", ["ndarray", "1-D", "dataframe", "list of rows", "transposed", "list"]
+)
+def test_conditional_data_forms(form):
+    # GH 608: endog and exog have one row per observation.  One with one row
+    # per variable, also a sequence of the variables, is deprecated, and is
+    # read with one column per observation until then
+    rng = np.random.default_rng(6080)
+    endog = rng.standard_normal(30)
+    exog = np.column_stack((rng.standard_normal(30), rng.integers(0, 3, 30)))
+    forms = {
+        "ndarray": (endog[:, None], exog, []),
+        "1-D": (endog, exog, []),
+        "dataframe": (pd.Series(endog), pd.DataFrame(exog), []),
+        "list of rows": (endog.tolist(), exog.tolist(), []),
+        "transposed": (endog[None, :], exog.T, ["endog", "exog"]),
+        "list": ([endog], [exog[:, 0], exog[:, 1]], ["endog", "exog"]),
+    }
+    endog_form, exog_form, warned = forms[form]
+    kwargs = dict(dep_type="c", indep_type="co", bw=[0.5, 0.6, 0.2], rng=0)
+    expected = sm.nonparametric.KDEMultivariateConditional(endog, exog, **kwargs)
+    if warned:
+        with pytest.warns(FutureWarning, match="(endog|exog) of shape") as record:
+            dens = sm.nonparametric.KDEMultivariateConditional(
+                endog_form, exog_form, **kwargs
+            )
+        assert sorted(str(w.message).split()[0] for w in record) == warned
+        assert all(w.filename == __file__ for w in record)
+    else:
+        dens = sm.nonparametric.KDEMultivariateConditional(
+            endog_form, exog_form, **kwargs
+        )
+    assert_allclose(dens.endog, endog[:, None], rtol=1e-15)
+    assert_allclose(dens.exog, exog, rtol=1e-15)
+    assert_allclose(dens.pdf(), expected.pdf(), rtol=1e-15)
+    assert_allclose(dens.cdf(), expected.cdf(), rtol=1e-15)
 
 
 @pytest.mark.parametrize("form", ["1-D", "column", "list", "series"])

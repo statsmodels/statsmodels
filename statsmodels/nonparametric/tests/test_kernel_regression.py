@@ -259,6 +259,9 @@ class KernelRegressionTestBase:
             data_file.writerow(list(data[i, :]))
 
 
+# the tests of the class pass the variables as a list, read with one
+# column per observation until the deprecation ends
+@pytest.mark.filterwarnings("ignore:(data|endog|exog) of shape:FutureWarning")
 class TestKernelReg(KernelRegressionTestBase):
     def test_ordered_lc_cvls(self):
         with pytest.warns(FutureWarning, match="After 0.18"):
@@ -807,20 +810,27 @@ def test_scalar_bw_dimension_mismatch():
     x = np.arange(50.0)
     y = x**2
     with pytest.raises(ValueError, match="same dimension"):
-        nparam.KernelReg(y, [x, x], "cc", bw=0.5, rng=12345)
+        nparam.KernelReg(y, np.column_stack([x, x]), "cc", bw=0.5, rng=12345)
 
 
+@pytest.mark.filterwarnings("error:(data|endog|exog) of shape:FutureWarning")
 @pytest.mark.parametrize(
-    "form", ["list", "tuple", "series", "dataframe", "column", "transposed"]
+    "form",
+    ["list", "tuple", "series", "dataframe", "column", "list of columns", "transposed"],
 )
 def test_kernelreg_endog_exog_forms(form):
-    # endog and exog are array_like: lists, pandas objects, a column for a
-    # single variable and one row per variable give the fit of the arrays
+    # endog and exog are array_like: lists, pandas objects and a column for a
+    # single variable give the fit of the arrays.  GH 608: one row per
+    # variable, also a sequence of the variables, is deprecated, and is read
+    # with one column per observation until then
     rng = np.random.default_rng(20261212)
     x = rng.standard_normal((40, 2))
     y = np.sin(x[:, 0]) + x[:, 1] + 0.2 * rng.standard_normal(40)
+    warned = []
     if form == "list":
-        endog, exog = list(y), [list(x[:, 0]), list(x[:, 1])]
+        endog, exog = list(y), x.tolist()
+    elif form == "list of columns":
+        endog, exog, warned = list(y), [list(x[:, 0]), list(x[:, 1])], ["exog"]
     elif form == "tuple":
         endog, exog = tuple(y), tuple(map(tuple, x))
     elif form == "series":
@@ -831,10 +841,16 @@ def test_kernelreg_endog_exog_forms(form):
     elif form == "column":
         endog, exog = y[:, None], x
     else:
-        endog, exog = y[None, :], x.T
+        endog, exog, warned = y[None, :], x.T, ["endog", "exog"]
     bw = [0.6, 0.8]
     for reg_type in ("ll", "lc"):
-        model = KernelReg(endog, exog, "cc", reg_type=reg_type, bw=bw, rng=0)
+        if warned:
+            with pytest.warns(FutureWarning, match="(endog|exog) of shape") as rec:
+                model = KernelReg(endog, exog, "cc", reg_type=reg_type, bw=bw, rng=0)
+            assert sorted(str(w.message).split()[0] for w in rec) == warned
+            assert all(w.filename == __file__ for w in rec)
+        else:
+            model = KernelReg(endog, exog, "cc", reg_type=reg_type, bw=bw, rng=0)
         expected = KernelReg(y, x, "cc", reg_type=reg_type, bw=bw, rng=0).fit()
         mean, mfx = model.fit()
         assert mean.shape == (40,)
@@ -895,7 +911,7 @@ def test_2d_bw_raises(efficient):
     with pytest.raises(ValueError, match="ndim"):
         nparam.KernelReg(
             y,
-            [x],
+            x,
             "c",
             bw=np.full((2, 2), 0.5),
             defaults=nparam.EstimatorSettings(efficient=efficient),
@@ -1018,7 +1034,7 @@ def test_aic_hurvich_matches_hand_computed_trace():
 
     h = 0.6
     model = nparam.KernelReg(
-        endog=[Y], exog=[X], reg_type="lc", var_type="c", bw=[h], rng=0
+        endog=Y, exog=X, reg_type="lc", var_type="c", bw=[h], rng=0
     )
     # aic_hurvich internally builds a fresh KernelReg without forwarding
     # `rng`, which triggers the same singleton-RandomState deprecation

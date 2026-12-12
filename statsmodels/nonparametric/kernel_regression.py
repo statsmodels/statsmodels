@@ -43,6 +43,7 @@ from ._kernel_base import (
     EstimatorSettings,
     GenericKDE,
     LeaveOneOut,
+    _adjust_data,
     _adjust_points,
     _adjust_shape,
     _compute_min_std_IQR,
@@ -101,9 +102,17 @@ class KernelReg(GenericKDE):
     endog : array_like
         The dependent variable, 1-D or a single column.
     exog : array_like
-        The independent variables, 2-D with one column per variable, or a
-        sequence with one 1-D array per variable.  A single variable can be
-        1-D.
+        The independent variables, 2-D with one column per variable.  A
+        single variable can be 1-D.
+
+        .. deprecated:: 0.16.0
+
+            A 2-D `exog` with one row per variable, such as a sequence of
+            the variables, and a 2-D `endog` with one row are read with one
+            column per observation, and a FutureWarning is issued.  After
+            statsmodels 0.18 is released, a 2-D array is always read with
+            one row per observation.  Use ``np.column_stack`` to combine the
+            variables.
     var_type : str
         The type of the variables, one character per variable:
 
@@ -203,8 +212,8 @@ class KernelReg(GenericKDE):
             )
 
         self.k_vars = len(self.var_type)
-        self.endog = _adjust_shape(endog, 1)
-        self.exog = _adjust_shape(exog, self.k_vars)
+        self.endog = _adjust_data(endog, 1, "endog")
+        self.exog = _adjust_data(exog, self.k_vars, "exog")
         self.data = np.column_stack((self.endog, self.exog))
         self.nobs = np.shape(self.exog)[0]
         self.est = dict(lc=self._est_loc_constant, ll=self._est_loc_linear)
@@ -681,8 +690,16 @@ class KernelCensoredReg(KernelReg):
     endog : array_like
         The dependent variable, 1-D or a single column.
     exog : array_like
-        The independent variables, 2-D with one column per variable, or a
-        sequence with one 1-D array per variable.
+        The independent variables, 2-D with one column per variable.
+
+        .. deprecated:: 0.16.0
+
+            A 2-D `exog` with one row per variable, such as a sequence of
+            the variables, and a 2-D `endog` with one row are read with one
+            column per observation, and a FutureWarning is issued.  After
+            statsmodels 0.18 is released, a 2-D array is always read with
+            one row per observation.  Use ``np.column_stack`` to combine the
+            variables.
     var_type : str
         The type of the variables, one character per variable:
 
@@ -782,8 +799,8 @@ class KernelCensoredReg(KernelReg):
             )
 
         self.k_vars = len(self.var_type)
-        self.endog = _adjust_shape(endog, 1)
-        self.exog = _adjust_shape(exog, self.k_vars)
+        self.endog = _adjust_data(endog, 1, "endog")
+        self.exog = _adjust_data(exog, self.k_vars, "exog")
         self.data = np.column_stack((self.endog, self.exog))
         self.nobs = np.shape(self.exog)[0]
         self.est = dict(lc=self._est_loc_constant, ll=self._est_loc_linear)

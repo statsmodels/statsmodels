@@ -855,6 +855,67 @@ def _adjust_points(points, k_vars, name):
     return _adjust_shape(points, k_vars)
 
 
+def _adjust_data(data, k_vars, name):
+    """
+    Returns the data of the variables as an array of shape (nobs, k_vars)
+
+    Parameters
+    ----------
+    data : array_like
+        The data.  A 2-D array has one row per observation and one column
+        per variable.  1-D data is one observation if ``k_vars > 1``, and has
+        one observation per element if ``k_vars == 1``.
+    k_vars : int
+        The number of variables.
+    name : str
+        The name of the argument, used in the warning.
+
+    Returns
+    -------
+    ndarray
+        The data, of shape (nobs, k_vars).
+
+    Raises
+    ------
+    ValueError
+        If `data` is 2-D with neither ``k_vars`` columns nor ``k_vars`` rows.
+
+    Notes
+    -----
+    A 2-D array with ``k_vars`` rows and another number of columns, such as a
+    sequence of the variables, is still read with one column per observation
+    as :func:`_adjust_shape` reads it, with a FutureWarning.  After
+    statsmodels 0.18 is released, it will be read with one row per
+    observation.  The constructors that call this function are wrapped by
+    ``deprecate_kwarg``, so that the warning points at their caller.
+    """
+    arr = np.asarray(data)
+    if arr.ndim > 2:
+        arr = np.squeeze(arr)
+    if arr.ndim == 2 and arr.shape[1] != k_vars:
+        if arr.shape[0] != k_vars:
+            columns = "column" if k_vars == 1 else "columns"
+            raise ValueError(
+                f"{name} must have one row per observation and one column per "
+                f"variable, {k_vars} {columns}, but has shape {arr.shape}"
+            )
+        import warnings
+
+        nobs = arr.shape[1]
+        variables = "variable" if k_vars == 1 else "variables"
+        warnings.warn(
+            f"{name} of shape {arr.shape} is read as {nobs} observations of "
+            f"{k_vars} {variables}, one column per observation. After "
+            f"statsmodels 0.18 is released, 2-D {name} will be read with one "
+            "row per observation and one column per variable. Pass an array "
+            f"of shape ({nobs}, {k_vars}), for example np.column_stack of the "
+            "variables, to keep the current result and silence this warning.",
+            FutureWarning,
+            stacklevel=4,
+        )
+    return _adjust_shape(arr, k_vars)
+
+
 def gpke(
     bw,
     data,
