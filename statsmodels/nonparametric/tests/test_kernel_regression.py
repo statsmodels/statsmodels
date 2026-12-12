@@ -2831,35 +2831,36 @@ def test_censored_reg_sig_test_continuous(cols, prob):
 
 def test_censored_reg_sig_test_discrete():
     # The statistic compares the censored fits at the levels of the tested
-    # variable.  The bootstrap samples are the mean of these fits plus its
-    # residuals, recentered with the censoring weights, times the wild
-    # bootstrap weights, and their statistic uses the censoring weights.  The
-    # statistic used the fit of KernelReg and the mean the censored fit.  The
-    # bootstrap distribution t_dist was not stored.
-    nobs, nboot, bw = 40, 9, np.array([0.6, 0.3])
+    # variable.  With the largest values censored, the censored fit is the
+    # local linear fit of KernelReg on the uncensored observations.  The
+    # bootstrap samples are the mean of these fits plus its residuals,
+    # recentered with the censoring weights, so over the uncensored
+    # observations, times the wild bootstrap weights.  The statistic used the
+    # fit of KernelReg on all observations and the mean the censored fit.
+    # The bootstrap distribution t_dist was not stored.
+    nobs, nboot, bw = 40, 9, [0.6, 0.3]
     rng = np.random.default_rng(20261232)
-    y, exog = _randomly_censored(nobs, 0.5, True, rng)
+    y, exog = _randomly_censored(nobs, 0.5, True, rng, prob=1.0)
+    kernels = {"ukertype": "aitchisonaitken", "okertype": "wangryzin"}
     model = nparam.KernelCensoredReg(
-        y,
-        exog,
-        "cu",
-        "ll",
-        bw=bw,
-        ukertype="aitchisonaitken",
-        censor_val=0.8,
-        rng=5678,
+        y, exog, "cu", "ll", bw=bw, censor_val=0.8, rng=5678, **kernels
     )
     y, exog = model.endog[:, 0], model.exog
-    weights = _km_weights(y, 0.8)
-    assert np.ptp(weights[weights > 0]) > 0.2 / nobs
+    keep = y < 0.8
+    assert 5 < (~keep).sum() < 15
     levels = [0.0, 1.0, 2.0]
+    # the kernel of the tested variable counts the levels of the observations
+    npt.assert_equal(np.unique(exog[keep, 1]), levels)
 
     def fits(endog):
+        uncensored = KernelReg(
+            endog[keep], exog[keep], "cu", reg_type="ll", bw=bw, rng=0, **kernels
+        )
         out = []
         for level in levels:
             data_predict = exog.copy()
             data_predict[:, 1] = level
-            out.append(_censored_fit(endog, exog, weights, "cu", bw, data_predict)[0])
+            out.append(uncensored.fit(data_predict)[0])
         return out
 
     def stat(endog):
@@ -2871,7 +2872,7 @@ def test_censored_reg_sig_test_discrete():
 
     mean = sum(fits(y)) / len(levels)
     resid = y - mean
-    resid -= np.sum(weights * resid) / np.sum(weights)
+    resid -= resid[keep].mean()
     generator = np.random.default_rng(5678)
     sqrt5 = np.sqrt(5)
     dist = []
