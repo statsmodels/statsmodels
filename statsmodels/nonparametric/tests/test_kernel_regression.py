@@ -714,7 +714,9 @@ class TestKernelReg(KernelRegressionTestBase):
         sm_bw = model.bw
         res_bw = [4.235864, 4.377665]
         # Conditional Mean
-        sm_mean, sm_mfx = model.fit()
+        # at the observations sorted by y: fit() returned the means in this
+        # order before it kept the order of the observations
+        sm_mean, sm_mfx = model.fit(model.exog[np.argsort(model.endog[:, 0])])
         sm_mean = sm_mean[0:5]
         sm_mfx = sm_mfx[0:5]
         res_mean = [28.569317, 29.523178, 31.840140, 31.938275, 31.193033]
@@ -1291,6 +1293,17 @@ def test_censored_reg_in_order_of_observations():
     )
     npt.assert_allclose(permuted.fit()[0], mean[perm], rtol=1e-10)
     npt.assert_allclose(permuted.r_squared(), model.r_squared(), rtol=1e-10)
+
+    # without censored observations, the weights are equal and the fit is the
+    # fit of KernelReg
+    assert y_star.max() < 5
+    uncensored = nparam.KernelCensoredReg(
+        y_star, exog, "cc", "ll", bw=bw, censor_val=5.0, rng=0
+    )
+    expected = KernelReg(y_star, exog, "cc", reg_type="ll", bw=bw, rng=0)
+    npt.assert_allclose(uncensored.fit()[0], expected.fit()[0], rtol=1e-10)
+    npt.assert_allclose(uncensored.fit()[1], expected.fit()[1], rtol=1e-8)
+    npt.assert_allclose(uncensored.r_squared(), expected.r_squared(), rtol=1e-10)
 
 
 def test_aic_hurvich_matches_hand_computed_trace():
