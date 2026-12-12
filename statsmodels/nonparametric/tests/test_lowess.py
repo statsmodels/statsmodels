@@ -295,6 +295,83 @@ def test_lowess_old_frac_one(noisy_data):
     assert_allclose(res, expected, rtol=1e-10, atol=1e-10)
 
 
+@pytest.mark.parametrize("it", [0, 1])
+@pytest.mark.parametrize("frac", [0.0, 0.04], ids=["k=0", "k=1"])
+def test_lowess_old_two_points(noisy_data, frac, it):
+    # Fewer than two neighbours raised; two are used, as in lowess. The
+    # farther one lies at the radius and has weight 0, so the fit is endog.
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    x, y = noisy_data
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(y, x, frac=frac, it=it)
+    assert_equal(res, np.column_stack([x, y]))
+    assert_allclose(res, lowess(y, x, frac=frac, it=it), rtol=1e-15)
+
+
+@pytest.mark.parametrize("it", [1, 2])
+@pytest.mark.parametrize("frac", [0.1, 0.125], ids=["k=4", "k=5"])
+def test_lowess_old_small_window(noisy_data, frac, it):
+    # Near the outliers, fewer than two of the closest points have positive
+    # robustness weight, and the fit is endog, as in lowess
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    x, y = noisy_data
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(y, x, frac=frac, it=it)
+    # atol: some fits are close to zero, y is of order 1
+    expected = lowess(y, x, frac=frac, it=it)
+    assert_allclose(res, expected, rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.parametrize("it", [1, 3])
+def test_lowess_old_exact_fit(it):
+    # With three neighbours, the other two of an inner point lie at the
+    # radius, and the fit is exact. The residual scale is zero up to
+    # rounding, and the iterations stop, as in lowess.
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    rng = np.random.default_rng(2026)
+    x = np.linspace(0, 10, 21)
+    y = np.sin(x) + 0.1 * rng.standard_normal(21)
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(y, x, frac=3.5 / 21, it=it)
+    # atol: the fits at the ends are lines through two points
+    assert_allclose(res, np.column_stack([x, y]), rtol=1e-12, atol=1e-14)
+
+
+@pytest.mark.parametrize("it", [1, 2, 4])
+def test_lowess_old_iterations_stop(it):
+    # see 2108: the first fit is exact for more than half of the points, so
+    # the median absolute residual is a rounding error, and the iterations
+    # stop after the first one
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    x = np.arange(20.0)
+    y = np.r_[np.zeros(10), np.ones(10)]
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(y, x, it=it)
+    # stats::lowess(x, y, f=2/3, iter=it, delta=0) in R, the same for it=1..4
+    expected = [0, 0, 0, 0, 0, 0, 0, 0.03796574399349, 0.2951120937554,
+                0.4498274925365, 0.5501725074635, 0.7048879062446,
+                0.9620342560065, 1, 1, 1, 1, 1, 1, 1]  # fmt: skip
+    # atol: rounding errors of the fits at 0
+    assert_allclose(res[:, 1], expected, rtol=1e-11, atol=1e-14)
+
+
+def test_lowess_old_scale(noisy_data):
+    # The robustness iterations do not depend on the scale of endog, also
+    # when it is small
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    x, y = noisy_data
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(1e-8 * y, x, frac=0.25, it=2)
+    # atol: some fits are close to zero, y is of order 1e-8
+    expected = 1e-8 * _direct_lowess(x, y, x, 10, 2)
+    assert_allclose(res[:, 1], expected, rtol=1e-10, atol=1e-18)
+
+
 @pytest.mark.parametrize(
     "endog, exog, msg",
     [
