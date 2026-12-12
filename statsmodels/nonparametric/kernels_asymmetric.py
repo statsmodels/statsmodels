@@ -58,6 +58,13 @@ Parameters
         1-d sample from which the kernel estimate is computed.
     bw : float
         Bandwidth parameter, there is currently no default value for it.
+        ``bw`` has to be positive.
+
+        .. versionchanged:: 0.16.0
+
+           A ``bw`` that is not positive or is nan raises a ValueError.
+           Previously the kernel values were nan or a ZeroDivisionError was
+           raised.
 
     Returns
     -------
@@ -77,6 +84,7 @@ def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
         1-d sample from which kernel estimate is computed.
     bw : float
         Bandwidth parameter, there is currently no default value for it.
+        ``bw`` has to be positive.
     kernel_type : str or callable
         Kernel name or kernel function.
         Currently supported kernel names are "beta", "beta2", "gamma",
@@ -117,9 +125,18 @@ def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
     Raises
     ------
     TypeError
-        If ``batch_size`` is not a number, for example None, a str or a bool.
+        If ``batch_size`` or ``bw`` is not a number, for example None, a str
+        or a bool.
     ValueError
-        If ``batch_size * 1000`` is smaller than 1 or is nan.
+        If ``batch_size * 1000`` is smaller than 1 or is nan, if ``bw`` is not
+        positive or is nan, or if ``kernel_type`` is neither a callable nor
+        one of the kernel names.
+
+        .. versionchanged:: 0.16.0
+
+           A ``bw`` that is not positive or is nan and an unknown kernel name
+           raise a ValueError. Previously the estimate was nan, or a
+           ZeroDivisionError or a KeyError was raised.
 
     Notes
     -----
@@ -130,10 +147,8 @@ def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
     kernels return nan there.
     """
 
-    if callable(kernel_type):
-        kfunc = kernel_type
-    else:
-        kfunc = kernel_dict_pdf[kernel_type]
+    kfunc = _get_kernel(kernel_type, kernel_dict_pdf)
+    bw = _check_bw(bw)
 
     max_elements = _check_batch_size(batch_size)
 
@@ -171,6 +186,7 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
         1-d sample from which kernel estimate is computed.
     bw : float
         Bandwidth parameter, there is currently no default value for it.
+        ``bw`` has to be positive.
     kernel_type : str or callable
         Kernel name or kernel function.
         Currently supported kernel names are "beta", "beta2", "gamma",
@@ -211,9 +227,18 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
     Raises
     ------
     TypeError
-        If ``batch_size`` is not a number, for example None, a str or a bool.
+        If ``batch_size`` or ``bw`` is not a number, for example None, a str
+        or a bool.
     ValueError
-        If ``batch_size * 1000`` is smaller than 1 or is nan.
+        If ``batch_size * 1000`` is smaller than 1 or is nan, if ``bw`` is not
+        positive or is nan, or if ``kernel_type`` is neither a callable nor
+        one of the kernel names.
+
+        .. versionchanged:: 0.16.0
+
+           A ``bw`` that is not positive or is nan and an unknown kernel name
+           raise a ValueError. Previously the estimate was nan, or a
+           ZeroDivisionError or a KeyError was raised.
 
     Notes
     -----
@@ -241,10 +266,8 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
        Functions,” November. https://arxiv.org/abs/2011.14893v1.
     """
 
-    if callable(kernel_type):
-        kfunc = kernel_type
-    else:
-        kfunc = kernel_dict_cdf[kernel_type]
+    kfunc = _get_kernel(kernel_type, kernel_dict_cdf)
+    bw = _check_bw(bw)
 
     max_elements = _check_batch_size(batch_size)
 
@@ -269,6 +292,63 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
         )
 
     return cdf
+
+
+def _get_kernel(kernel_type, kernel_dict):
+    """Return the kernel function for a kernel name or a callable.
+
+    Parameters
+    ----------
+    kernel_type : str or callable
+        Kernel name, a key of `kernel_dict`, or kernel function.
+    kernel_dict : dict
+        Kernel functions by name, ``kernel_dict_pdf`` or ``kernel_dict_cdf``.
+
+    Returns
+    -------
+    callable
+        The kernel function.
+
+    Raises
+    ------
+    ValueError
+        If `kernel_type` is neither a callable nor a key of `kernel_dict`.
+    """
+    if callable(kernel_type):
+        return kernel_type
+    if isinstance(kernel_type, str) and kernel_type in kernel_dict:
+        return kernel_dict[kernel_type]
+    names = ", ".join(f'"{name}"' for name in kernel_dict)
+    raise ValueError(
+        f"kernel_type must be a callable or one of {names}. Got {kernel_type!r}."
+    )
+
+
+def _check_bw(bw):
+    """Return the bandwidth as a float.
+
+    Parameters
+    ----------
+    bw : float
+        Bandwidth.
+
+    Returns
+    -------
+    float
+        `bw` as a float.
+
+    Raises
+    ------
+    TypeError
+        If `bw` is not float_like, for example None, a str or a bool.
+    ValueError
+        If `bw` is not positive or is nan.
+    """
+    bw = float_like(bw, "bw")
+    # written so that nan fails the check
+    if not bw > 0:
+        raise ValueError(f"bw must be positive. Got bw={bw}.")
+    return bw
 
 
 def _check_batch_size(batch_size):
@@ -385,6 +465,7 @@ def _beta_pdf(sample, a, b):
 
 
 def kernel_pdf_beta(x, sample, bw):
+    bw = _check_bw(bw)
     # Beta kernel for density, pdf, estimation
     return _beta_pdf(sample, x / bw + 1, (1 - x) / bw + 1)
 
@@ -411,6 +492,7 @@ kernel_pdf_beta.__doc__ = f"""\
 
 
 def kernel_cdf_beta(x, sample, bw):
+    bw = _check_bw(bw)
     # Beta kernel for cumulative distribution, cdf, estimation
     return stats.beta.sf(sample, x / bw + 1, (1 - x) / bw + 1)
 
@@ -437,6 +519,7 @@ kernel_cdf_beta.__doc__ = f"""\
 
 
 def kernel_pdf_beta2(x, sample, bw):
+    bw = _check_bw(bw)
     # Beta kernel for density, pdf, estimation with boundary corrections
 
     # a = 2 * bw**2 + 2.5 -
@@ -503,6 +586,7 @@ kernel_pdf_beta2.__doc__ = f"""\
 
 
 def kernel_cdf_beta2(x, sample, bw):
+    bw = _check_bw(bw)
     # Beta kernel for cdf estimation with boundary correction
 
     # a = 2 * bw**2 + 2.5 -
@@ -560,6 +644,7 @@ kernel_cdf_beta2.__doc__ = f"""\
 
 
 def kernel_pdf_gamma(x, sample, bw):
+    bw = _check_bw(bw)
     # Gamma kernel for density, pdf, estimation
     pdfi = stats.gamma.pdf(sample, x / bw + 1, scale=bw)
     return pdfi
@@ -587,6 +672,7 @@ kernel_pdf_gamma.__doc__ = f"""\
 
 
 def kernel_cdf_gamma(x, sample, bw):
+    bw = _check_bw(bw)
     # Gamma kernel for cumulative distribution, cdf, estimation
     # The cdf estimate is the mean of the probability that a variable with the
     # kernel distribution at x exceeds the sample points, see cdf_kernel_asym.
@@ -616,6 +702,7 @@ kernel_cdf_gamma.__doc__ = f"""\
 
 
 def kernel_pdf_gamma2(x, sample, bw):
+    bw = _check_bw(bw)
     # Gamma kernel for density, pdf, estimation with boundary correction
     if np.size(x) == 1:
         # without vectorizing, easier to read
@@ -651,6 +738,7 @@ kernel_pdf_gamma2.__doc__ = f"""\
 
 
 def kernel_cdf_gamma2(x, sample, bw):
+    bw = _check_bw(bw)
     # Gamma kernel for cdf estimation with boundary correction
     if np.size(x) == 1:
         # without vectorizing
@@ -686,6 +774,7 @@ kernel_cdf_gamma2.__doc__ = f"""\
 
 
 def kernel_pdf_invgamma(x, sample, bw):
+    bw = _check_bw(bw)
     # Inverse gamma kernel for density, pdf, estimation
     return stats.invgamma.pdf(sample, 1 / bw + 1, scale=x / bw)
 
@@ -709,6 +798,7 @@ kernel_pdf_invgamma.__doc__ = f"""\
 
 
 def kernel_cdf_invgamma(x, sample, bw):
+    bw = _check_bw(bw)
     # Inverse gamma kernel for cumulative distribution, cdf, estimation
     return stats.invgamma.sf(sample, 1 / bw + 1, scale=x / bw)
 
@@ -731,6 +821,7 @@ kernel_cdf_invgamma.__doc__ = f"""\
 
 
 def kernel_pdf_invgauss(x, sample, bw):
+    bw = _check_bw(bw)
     # Inverse gaussian kernel for density, pdf, estimation
     m = x
     lam = 1 / bw
@@ -782,6 +873,7 @@ def kernel_pdf_invgauss_(x, sample, bw):
 
 
 def kernel_cdf_invgauss(x, sample, bw):
+    bw = _check_bw(bw)
     # Inverse gaussian kernel for cumulative distribution, cdf, estimation
     m = x
     lam = 1 / bw
@@ -806,6 +898,7 @@ kernel_cdf_invgauss.__doc__ = f"""\
 
 
 def kernel_pdf_recipinvgauss(x, sample, bw):
+    bw = _check_bw(bw)
     # Reciprocal inverse gaussian kernel for density, pdf, estimation
 
     # need shape-scale parameterization for scipy
@@ -864,6 +957,7 @@ def kernel_pdf_recipinvgauss_(x, sample, bw):
 
 
 def kernel_cdf_recipinvgauss(x, sample, bw):
+    bw = _check_bw(bw)
     # Reciprocal inverse gaussian kernel for cdf estimation
 
     # need shape-scale parameterization for scipy
@@ -892,6 +986,7 @@ kernel_cdf_recipinvgauss.__doc__ = f"""\
 
 
 def kernel_pdf_bs(x, sample, bw):
+    bw = _check_bw(bw)
     # Birnbaum Saunders (normal) kernel for density, pdf, estimation
     return stats.fatiguelife.pdf(sample, bw, scale=x)
 
@@ -915,6 +1010,7 @@ kernel_pdf_bs.__doc__ = f"""\
 
 
 def kernel_cdf_bs(x, sample, bw):
+    bw = _check_bw(bw)
     # Birnbaum Saunders (normal) kernel for cdf estimation
     return stats.fatiguelife.sf(sample, bw, scale=x)
 
@@ -940,6 +1036,7 @@ kernel_cdf_bs.__doc__ = f"""\
 
 
 def kernel_pdf_lognorm(x, sample, bw):
+    bw = _check_bw(bw)
     # Log-normal kernel for density, pdf, estimation
 
     # need shape-scale parameterization for scipy
@@ -974,6 +1071,7 @@ kernel_pdf_lognorm.__doc__ = f"""\
 
 
 def kernel_cdf_lognorm(x, sample, bw):
+    bw = _check_bw(bw)
     # Log-normal kernel for cumulative distribution, cdf, estimation
 
     # need shape-scale parameterization for scipy
@@ -1037,6 +1135,7 @@ def kernel_pdf_lognorm_(x, sample, bw):
 
 
 def kernel_pdf_weibull(x, sample, bw):
+    bw = _check_bw(bw)
     # Weibull kernel for density, pdf, estimation
 
     # need shape-scale parameterization for scipy
@@ -1064,6 +1163,7 @@ kernel_pdf_weibull.__doc__ = f"""\
 
 
 def kernel_cdf_weibull(x, sample, bw):
+    bw = _check_bw(bw)
     # Weibull kernel for cumulative distribution, cdf, estimation
 
     # need shape-scale parameterization for scipy
