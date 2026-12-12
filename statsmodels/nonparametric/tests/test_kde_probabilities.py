@@ -6,7 +6,7 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
-from scipy import integrate, stats
+from scipy import integrate, optimize, stats
 
 from statsmodels.nonparametric import kde
 from statsmodels.nonparametric.kde import KDEUnivariate, _kernel_cdf, kernel_switch
@@ -260,8 +260,27 @@ def test_ppf_ends_of_the_support(kernel, weighted):
     inside = model.ppf([1e-6, 1 - 1e-6])
     assert ends[0] < inside[0] < inside[1] < ends[1]
     # the shape of q
-    assert np.ndim(model.ppf(0.5)) == 0
+    assert isinstance(model.ppf(0.5), float)
     assert model.ppf(np.full((2, 3), 0.5)).shape == (2, 3)
+
+
+@pytest.mark.parametrize("kernel", KERNELS)
+def test_ppf_extreme_probabilities(kernel):
+    # Far from 0, x - bw rounds to a point inside the kernel of x, where the
+    # cdf is positive (5.8e-11 for the uniform kernel). cut=0.5 starts the
+    # grid inside the support, so that no grid point is below the quantiles
+    # of the smallest probabilities.
+    x = 1e6 + np.array([0.1, 2.1])
+    model = KDEUnivariate(x).fit(kernel=kernel, bw=0.1, fft=False, gridsize=16, cut=0.5)
+    prob = np.array([0.0, 5e-324, 1e-12, 0.5, 1 - 1e-12, 1.0])
+    quantiles = model.ppf(prob)
+    assert np.all(np.diff(quantiles) >= 0)
+    assert np.all(np.isfinite(quantiles[1:-1]))
+    z = (quantiles[2:5, None] - x) / model.bw
+    cdf = _kernel_cdf(kernel_switch[kernel](), z).mean(axis=1)
+    # atol: as in test_ppf_inverts_cdf, and the cdf at the rounded end of
+    # the support
+    assert_allclose(cdf, prob[2:5], rtol=0, atol=1e-10)
 
 
 def test_ppf_constant_cdf_between_groups():
@@ -283,14 +302,52 @@ def test_ppf_grid_cdf_selects_bracket():
     # The cdf on the grid only selects a bracket. A grid cdf that differs
     # from the closed form, here at every point, widens the bracket.
     x = np.array([-1.0, 0.0, 0.3, 2.0])
-    prob = np.array([1e-9, 0.2, 0.5, 0.9, 1 - 1e-9])
+    prob = np.array([1e-6, 0.2, 0.5, 0.9, 1 - 1e-6])
     expected = KDEUnivariate(x).fit(kernel="epa", bw=0.5, fft=False).ppf(prob)
     for grid_cdf in [np.zeros(128), np.ones(128)]:
         model = KDEUnivariate(x).fit(kernel="epa", bw=0.5, fft=False, gridsize=128)
         model._cache["cdf"] = grid_cdf
-        # atol: brentq stops within 1e-12 bandwidths of the root, which
-        # depends on the bracket
-        assert_allclose(model.ppf(prob), expected, rtol=0, atol=1e-12)
+        # atol: the roots from two brackets, each within the xtol of brentq
+        # (5e-13 here) plus the rounding error of the cdf over a density
+        # above 1e-3
+        assert_allclose(model.ppf(prob), expected, rtol=0, atol=2e-12)
+
+
+def test_ppf_brackets_from_grid(monkeypatch):
+    # Probabilities in the range of the grid cdf are bracketed by adjacent
+    # grid points, so that brentq starts from an interval of one grid step
+    brackets = []
+    brentq = optimize.brentq
+
+    def recording_brentq(f, a, b, **kwargs):
+        brackets.append((a, b))
+        return brentq(f, a, b, **kwargs)
+
+    monkeypatch.setattr(optimize, "brentq", recording_brentq)
+    rng = np.random.default_rng(2152)
+    x = rng.standard_normal(50)
+    model = KDEUnivariate(x).fit(kernel="epa", bw=0.5, fft=False, gridsize=64)
+    prob = rng.uniform(0.01, 0.99, 20)
+    model.ppf(prob)
+    support, cdf = model.support, model.cdf
+    for p, (a, b) in zip(prob, brackets, strict=True):
+        i = np.searchsorted(support, a)
+        np.testing.assert_equal([support[i], support[i + 1]], [a, b])
+        assert cdf[i] < p <= cdf[i + 1]
+
+
+def test_ppf_relative_to_total_mass():
+    # The normalized weights can sum to slightly less than 1, so that
+    # cdf = q has no root for a q close to 1. The quantiles solve
+    # cdf = q times the total mass. Halving the masses shows it.
+    x = np.array([-1.0, 0.0, 0.3, 2.0])
+    prob = np.array([0.2, 0.5, 0.9, 1 - 1e-6])
+    model = KDEUnivariate(x).fit(kernel="epa", bw=0.5, fft=False)
+    expected = model.ppf(prob)
+    model = KDEUnivariate(x).fit(kernel="epa", bw=0.5, fft=False)
+    model._cache["_cdf_sample"] = (x, np.full(4, 0.125))
+    # atol: the xtol of brentq, 5e-13 here, for each of the two roots
+    assert_allclose(model.ppf(prob), expected, rtol=0, atol=1e-12)
 
 
 def test_ppf_invalid():

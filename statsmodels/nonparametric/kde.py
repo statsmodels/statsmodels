@@ -712,10 +712,11 @@ class KDEUnivariate:
             target = prob * total
             # the first point of support with a cdf of at least prob
             j = np.searchsorted(grid_cdf, prob)
-            left = support[j - 1] if j > 0 else below
-            right = support[j] if j < len(support) else above
-            # the cdf on the grid is clipped and summed in blocks, so that it
-            # can differ from cdf_at by a rounding error
+            left = support[max(j - 1, 0)]
+            right = support[min(j, len(support) - 1)]
+            # prob can be outside the range of the grid cdf, which is also
+            # clipped and summed in blocks, so that it can differ from
+            # cdf_at by a rounding error
             if cdf_at(left) >= target:
                 left = below
             if cdf_at(right) < target:
@@ -723,9 +724,9 @@ class KDEUnivariate:
             flat[i] = optimize.brentq(
                 excess, left, right, args=(target,), xtol=1e-12 * kern.h
             )
-        # brentq can stop within its tolerance outside the support
-        quantiles = np.clip(quantiles, lower, upper)
-        return quantiles if quantiles.ndim else quantiles[()]
+        # brentq can stop within its tolerance outside the support. clip
+        # returns a scalar for a 0-d q.
+        return np.clip(quantiles, lower, upper)
 
     def evaluate(self, point):
         """
