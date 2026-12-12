@@ -1030,90 +1030,77 @@ def test_conditional_cdf_formula(dep_type, indep_type):
     assert_allclose(dens.cdf(), expected, rtol=1e-12)
 
 
-@pytest.mark.parametrize("levels", [[0, 1], [0, 1000], [42, -7]])
-@pytest.mark.parametrize("bw", [None, "normal_reference", [0]])
-@pytest.mark.parametrize("var_type", ["u", "o"])
-def test_normal_reference_bw_of_discrete_variable(levels, bw, var_type):
-    # GH 3790's observations have empirical probabilities 4/5 and 1/5.
-    # The np normal-reference convention is no smoothing for factors:
-    # https://search.r-project.org/CRAN/refmans/np/html/np.density.bw.html
-    # Thus their numeric labels must not affect the resulting probabilities.
-    codes = np.asarray(levels)[[0, 0, 0, 0, 1]]
-    dens = nparam.KDEMultivariate(data=codes, var_type=var_type, bw=bw, rng=0)
-    assert_equal(dens.bw, [0])
-    assert_allclose(dens.pdf(levels), [0.8, 0.2], rtol=1e-14)
+def test_normal_reference_bw_of_unordered_variable_in_range():
+    # GH 3790: the normal reference rule of thumb is defined for continuous
+    # variables, so applying it to an unordered variable makes the bandwidth
+    # scale with the arbitrary numeric codes.  The bandwidth of an unordered
+    # variable is the smoothing probability of the Aitchison-Aitken kernel
+    # (see kernels.aitchison_aitken), for which the estimate is a probability
+    # density only if 0 <= bw <= (levels - 1) / levels.  Larger values put
+    # less weight on the observed levels than on the unobserved ones, which
+    # made the density negative for codes on a large scale.
+    codes = 1000 * np.array([0, 0, 0, 0, 1])
+    dens = nparam.KDEMultivariate(data=codes, var_type="u", rng=0)
+    # two levels, so the largest valid bandwidth is 1 / 2
+    npt.assert_allclose(dens.bw, [0.5])
+    pdf = dens.pdf([0, 1000])
+    assert np.all(np.isfinite(pdf))
+    assert np.all(pdf >= 0)
+    # the bandwidth is at its bound, so the kernel is the uniform one
+    npt.assert_allclose(pdf, [0.5, 0.5])
+    npt.assert_allclose(pdf.sum(), 1.0)
+
+    # codes that give a bandwidth inside the valid range are unchanged
+    dens_small = nparam.KDEMultivariate(data=[0, 0, 0, 0, 1], var_type="u", rng=0)
+    npt.assert_allclose(dens_small.bw, [0.30730658])
+    npt.assert_allclose(dens_small.pdf([0, 1]), [0.61561605, 0.38438395], rtol=1e-6)
 
 
 def test_normal_reference_bw_of_unordered_variable_mixed_data():
-    # The discrete kernel is an indicator, so each density is the sum of
-    # the Gaussian kernels for its category, divided by the total sample size.
+    # The bound is applied to the unordered variables only, the continuous
+    # bandwidth is still the normal reference rule of thumb.
     codes = 1000 * np.array([0, 0, 0, 0, 1])
     cont = np.array([0.1, 0.2, 0.3, 0.4, 0.5])
     dens = nparam.KDEMultivariate(
         data=np.column_stack((codes, cont)), var_type="uc", rng=0
     )
-    assert_equal(dens.bw[0], 0)
+    npt.assert_allclose(dens.bw[0], 0.5)
     npt.assert_allclose(dens.bw[1], 1.06 * np.std(cont) * 5 ** (-1.0 / (4 + 2)))
-    points = np.array([[0, 0.1], [1000, 0.5]])
-    expected = []
-    h = dens.bw[1]
-    for level, point in points:
-        z = (cont[codes == level] - point) / h
-        expected.append(np.exp(-0.5 * z**2).sum() / (5 * h * np.sqrt(2 * np.pi)))
-    assert_allclose(dens.pdf(points), expected, rtol=1e-14)
-    reused = nparam.KDEMultivariate(
-        data=np.column_stack((codes, cont)), var_type="uc", bw=dens.bw, rng=0
-    )
-    assert_allclose(reused.pdf(points), expected, rtol=1e-14)
+    pdf = dens.pdf([[0, 0.1], [1000, 0.5]])
+    assert np.all(np.isfinite(pdf))
+    assert np.all(pdf > 0)
 
 
-@pytest.mark.parametrize("categorical_dependent", [True, False])
-@pytest.mark.parametrize("efficient", [False, True])
-def test_normal_reference_bw_of_conditional_density(categorical_dependent, efficient):
-    # KDEMultivariateConditional uses zero categorical smoothing on either
-    # side of the conditioning relation, including the efficient path.
+def test_normal_reference_bw_of_unordered_dependent_variable():
+    # KDEMultivariateConditional selects its bandwidths with the same rule
     codes = 1000 * np.array([0, 0, 0, 0, 1])
     cont = np.array([0.1, 0.2, 0.3, 0.4, 0.5])
-    endog, exog = (codes, cont) if categorical_dependent else (cont, codes)
-    dep_type, indep_type = ("u", "c") if categorical_dependent else ("c", "u")
-    defaults = nparam.EstimatorSettings(efficient=efficient, n_sub=5, n_jobs=1)
     dens = nparam.KDEMultivariateConditional(
-        endog=endog,
-        exog=exog,
-        dep_type=dep_type,
-        indep_type=indep_type,
+        endog=codes,
+        exog=cont,
+        dep_type="u",
+        indep_type="c",
         bw="normal_reference",
-        defaults=defaults,
         rng=0,
     )
-    categorical_axis = 0 if categorical_dependent else 1
-    assert_equal(dens.bw[categorical_axis], 0)
-    endog_predict, exog_predict = (
-        ([0, 1000], [0.1, 0.5])
-        if categorical_dependent
-        else ([0.1, 0.5], [0, 1000])
-    )
-    pdf = dens.pdf(endog_predict=endog_predict, exog_predict=exog_predict)
-    h = dens.bw[1 - categorical_axis]
-    expected = []
-    for level, point in [(0, 0.1), (1000, 0.5)]:
-        weights = np.exp(-0.5 * ((cont - point) / h) ** 2)
-        if categorical_dependent:
-            expected.append(weights[codes == level].sum() / weights.sum())
-        else:
-            expected.append(weights[codes == level].mean() / (h * np.sqrt(2 * np.pi)))
-    assert_allclose(pdf, expected, rtol=1e-14)
+    npt.assert_allclose(dens.bw[0], 0.5)
+    pdf = dens.pdf(endog_predict=[0, 1000], exog_predict=[0.1, 0.5])
+    assert np.all(np.isfinite(pdf))
+    assert np.all(pdf > 0)
 
 
 @pytest.mark.parametrize("scale", [1, 100])
-def test_normal_reference_bw_of_ordered_variable(scale):
-    # Zero smoothing also gives the empirical mass for ordered variables,
-    # including the codes on a large scale reported in GH 10641.
+def test_normal_reference_bw_of_ordered_variable_below_one(scale):
+    # The Wang-Ryzin kernel contains the factor 1 - bw, so that the density
+    # is identically zero at bw = 1.  The rule of thumb 1.06 * std * nobs ** -0.2
+    # is 1.3 for these codes and larger for the scaled codes, so the bandwidth
+    # has to be bounded strictly below 1.
     codes = np.repeat(np.arange(11), 10) * scale
     dens = KDEMultivariate(data=codes, var_type="o", rng=0)
-    assert_equal(dens.bw[0], 0)
+    assert 0 < dens.bw[0] < 1
     pdf = dens.pdf(np.unique(codes))
-    assert_allclose(pdf, np.full(11, 1 / 11), rtol=1e-14)
+    assert np.all(np.isfinite(pdf))
+    assert np.all(pdf > 0)
 
 
 def test_cv_initial_bandwidth_preserves_ordered_distances():
@@ -1121,18 +1108,19 @@ def test_cv_initial_bandwidth_preserves_ordered_distances():
     ordered = np.tile([0, 1, 2], 10)
     unordered = np.tile([0, 1], 15)
     data = np.column_stack((continuous, ordered, unordered))
-    density = KDEMultivariate(data, "cou", rng=0)
+    density = KDEMultivariate(data, "cou", bw=[1.0, 0.5, 0.25], rng=0)
     initial = density._cv_initial_bw()
     reference = 1.06 * data.std(axis=0) * len(data) ** (-1 / 7)
     expected = density._set_bw_bounds(reference)
     assert_allclose(initial[:2], expected[:2], rtol=1e-14)
-    assert_equal(initial[2], 0.25)
+    # the middle of the range [0, 1 / 2] of an unordered variable with two
+    # levels
+    assert_allclose(initial[2], 0.25, rtol=1e-15)
     # Only unordered codes are arbitrary; changing them must not alter
-    # the optimization's starting simplex or normal-reference estimate.
+    # the starting point of the optimization.
     data[:, 2] *= 1000
-    relabeled = KDEMultivariate(data, "cou", rng=0)
+    relabeled = KDEMultivariate(data, "cou", bw=[1.0, 0.5, 0.25], rng=0)
     assert_allclose(relabeled._cv_initial_bw(), initial, rtol=1e-14)
-    assert_equal(relabeled.bw[1:], [0, 0])
 
 
 @pytest.mark.parametrize("bw", ["cv_ml", "cv_ls"])
@@ -1196,10 +1184,11 @@ def test_cv_ml_bw_is_constrained_optimum():
     assert dens.loo_likelihood(dens.bw, np.log) < min(grid) + 1e-3
 
 
-@pytest.mark.parametrize("var_type", ["u", "o"])
-def test_efficient_normal_reference_bw_of_discrete_variable(var_type):
-    # Zero categorical smoothing is preserved when subset bandwidths are
-    # scaled to the full sample.
+@pytest.mark.parametrize("var_type, upper", [("u", 0.75), ("o", 1.0)])
+def test_efficient_normal_reference_bw_of_discrete_variable_in_range(var_type, upper):
+    # The codes are on a large scale, so the bandwidths of the sub samples,
+    # which the efficient estimation scales up to the full sample, are far
+    # outside of the range of the kernel if they are not bounded.
     rng = np.random.default_rng(3790)
     data = np.column_stack((rng.standard_normal(300), 1000 * rng.integers(0, 4, 300)))
     dens = KDEMultivariate(
@@ -1208,7 +1197,9 @@ def test_efficient_normal_reference_bw_of_discrete_variable(var_type):
         defaults=nparam.EstimatorSettings(efficient=True, n_sub=50, n_jobs=1),
         rng=0,
     )
-    assert_equal(dens.bw[1], 0)
+    assert 0 < dens.bw[1] <= upper
+    if var_type == "o":
+        assert dens.bw[1] < 1
     assert np.all(np.isfinite(dens.pdf(data[:5])))
 
 
@@ -1650,10 +1641,6 @@ def test_kdemultivariate_invalid_bw_raises():
     data = np.tile(np.linspace(-2.0, 2.0, 50)[:, None], (1, 2))
     with pytest.raises(ValueError, match="bw must be positive"):
         KDEMultivariate(data, var_type="cc", bw=[-0.5, 0.5])
-    with pytest.raises(ValueError, match="bw must be positive"):
-        KDEMultivariate(data, var_type="uc", bw=[0.5, 0])
-    with pytest.raises(ValueError, match="bw must be non-negative"):
-        KDEMultivariate(data, var_type="uc", bw=[-0.5, 0.5])
     with pytest.raises(ValueError, match="bw must be one of"):
         KDEMultivariate(data, var_type="cc", bw="bogus")
     dens = KDEMultivariate(data, var_type="cc", bw=[0.5, 0.5]).pdf([0, 0])

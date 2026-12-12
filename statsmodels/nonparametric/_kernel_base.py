@@ -231,11 +231,8 @@ class GenericKDE:
         if not isinstance(bw, str):
             self._bw_method = "user-specified"
             res = array_like(bw, "bw", ndim=1)
-            ix_cont, _, _ = _get_type_pos(self.data_type)
-            if np.any(res[ix_cont] <= 0):
-                raise ValueError("bw must be positive for continuous variables")
-            if np.any(res[~ix_cont] < 0):
-                raise ValueError("bw must be non-negative for discrete variables")
+            if np.any(res <= 0):
+                raise ValueError("bw must be positive")
         else:
             # The user specified a bandwidth selection method
             if bw not in ("normal_reference", "cv_ml", "cv_ls"):
@@ -427,7 +424,7 @@ class GenericKDE:
         self.n_jobs = defaults.n_jobs
 
     def _normal_reference(self):
-        r"""
+        """
         Returns Scott's normal reference rule of thumb bandwidth parameter
 
         Returns
@@ -440,41 +437,20 @@ class GenericKDE:
         See p.13 in [2] for an example and discussion.  The formula for the
         bandwidth is
 
-        .. math:: h_j = 1.06\sigma_j n^{-1/(4+q)}
+        .. math:: h = 1.06n^{-1/(4+q)}
 
         where ``n`` is the number of observations and ``q`` is the number of
-        variables, and :math:`\sigma_j` is the standard deviation of a
-        continuous variable.
+        variables.
 
-        The rule of thumb is defined for continuous variables. Discrete
-        variables have bandwidth zero, so their kernels only put weight on
-        matching categories. This is the normal-reference convention of R's
-        ``np`` package and makes the estimate independent of the numeric
-        codes assigned to categories.
+        The rule of thumb is defined for continuous variables, so the
+        bandwidths of the discrete variables are passed through
+        :meth:`_set_bw_bounds` to keep them inside the range in which the
+        discrete kernels are defined.  Otherwise the bandwidth of a discrete
+        variable scales with its arbitrary numeric codes and the density
+        estimate is no longer valid.
         """
-        ix_cont, _, _ = _get_type_pos(self.data_type)
-        bw = np.zeros(self.k_vars)
-        continuous = self.data if ix_cont.all() else self.data[:, ix_cont]
-        X = np.std(continuous, axis=0)
-        bw[ix_cont] = 1.06 * X * self.nobs ** (-1.0 / (4 + self.k_vars))
-        return bw
-
-    def _cv_initial_bw(self):
-        """Return a starting bandwidth for cross-validation optimization."""
-        bw = self._normal_reference()
-        _, ix_ord, ix_unord = _get_type_pos(self.data_type)
-        _, upper = self._get_bw_bounds()
-        # Ordered kernels use numeric distances between levels. Preserve
-        # their established starting simplex independently of the zero
-        # discrete bandwidth convention for normal-reference estimation.
-        bw[ix_ord] = (
-            1.06 * np.std(self.data[:, ix_ord], axis=0)
-            * self.nobs ** (-1.0 / (4 + self.k_vars))
-        )
-        # Starting at zero would collapse the Nelder-Mead simplex after it
-        # is clipped to the positive lower bound. Start unordered bandwidths
-        # in the interior without using their arbitrary category codes.
-        bw[ix_unord] = upper[ix_unord] / 2
+        X = np.std(self.data, axis=0)
+        bw = 1.06 * X * self.nobs ** (-1.0 / (4 + self.data.shape[1]))
         return self._set_bw_bounds(bw)
 
     def _get_bw_bounds(self):
@@ -603,6 +579,20 @@ class GenericKDE:
             options={"xatol": xtol, "maxiter": 1e3, "maxfev": 1e3},
         )
         return reflect(res.x)
+
+    def _cv_initial_bw(self):
+        """
+        The starting bandwidths of the cross-validation
+
+        The normal reference bandwidths, except for the unordered variables,
+        whose normal reference bandwidths depend on the numeric codes of the
+        levels. They start in the middle of their range instead.
+        """
+        bw = self._normal_reference()
+        _, _, ix_unord = _get_type_pos(self.data_type)
+        _, upper = self._get_bw_bounds()
+        bw[ix_unord] = upper[ix_unord] / 2
+        return self._set_bw_bounds(bw)
 
     def _cv_ml(self):
         r"""
