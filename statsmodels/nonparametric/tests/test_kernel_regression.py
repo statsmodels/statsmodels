@@ -1104,6 +1104,35 @@ def test_kernelreg_lc_mfx(var_type, ckertype, bw, col, point):
     npt.assert_allclose(mfx[0, col], (upper - lower) / (2 * step), rtol=1e-6)
 
 
+@pytest.mark.parametrize("var_type", ["cu", "co"])
+def test_kernelreg_sig_test_discrete_levels_from_one(var_type):
+    # The statistic of the test of a discrete variable compares the fits at
+    # its levels with the fit at the first level.  It compared them with the
+    # fit at the value 0, so that the statistic changed when the levels were
+    # coded from 1 instead of 0, although the fits are the same.
+    rng = np.random.default_rng(20261222)
+    nobs = 50
+    xc = rng.standard_normal(nobs)
+    z = rng.integers(0, 3, nobs)
+    y = np.sin(xc) + 0.8 * (z == 0) + 0.3 * rng.standard_normal(nobs)
+    stat, sig = [], []
+    for first in (0, 1):
+        exog = np.column_stack([xc, z + first])
+        model = KernelReg(y, exog, var_type, reg_type="lc", bw=[0.5, 0.3], rng=0)
+        fits = []
+        for level in first + np.arange(3):
+            data_predict = exog.copy()
+            data_predict[:, 1] = level
+            fits.append(model.fit(data_predict)[0])
+        expected = np.mean((fits[1] - fits[0]) ** 2 + (fits[2] - fits[0]) ** 2)
+        test = kernel_regression.TestRegCoefD(model, [1], nboot=9, rng=0)
+        npt.assert_allclose(test.test_stat, expected, rtol=1e-10)
+        stat.append(test.test_stat)
+        sig.append(model.sig_test([1], nboot=9))
+    npt.assert_allclose(stat[1], stat[0], rtol=1e-10)
+    assert sig[1] == sig[0]
+
+
 def test_kernelreg_lc_sig_test_statistic():
     # sig_test uses the marginal effects through the test statistic, the
     # mean of the squared marginal effects of the tested variables. They were
