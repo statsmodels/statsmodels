@@ -45,9 +45,20 @@ def _local_linear_fit(x, y, x0, k, robust_weights):
     # Weighted least squares line evaluated at x0. The weights are the
     # tricube of the distance to x0 in units of the k-th smallest distance
     # (so only the k nearest points count), times the robustness weights.
+    # Without a positive weight the fit is nan. If the weighted standard
+    # deviation of x is at most 0.001 times the range of x, the fit is the
+    # weighted mean of y, as in R's lowess.
     dist = np.abs(x - x0)
     radius = np.sort(dist)[k - 1]
-    root_w = np.sqrt(_tricube(dist / radius) * robust_weights)
+    weights = _tricube(dist / radius) * robust_weights
+    # as in lowess, weights of at most 1e-12 do not count for this
+    if not np.any(weights > 1e-12):
+        return np.nan
+    weights = weights / np.sum(weights)
+    mean_x = np.sum(weights * x)
+    if np.sqrt(np.sum(weights * (x - mean_x) ** 2)) <= 0.001 * np.ptp(x):
+        return np.sum(weights * y)
+    root_w = np.sqrt(weights)
     design = np.column_stack([np.ones_like(x), x - x0])
     params = np.linalg.lstsq(design * root_w[:, None], y * root_w, rcond=None)[0]
     return params[0]
@@ -56,10 +67,12 @@ def _local_linear_fit(x, y, x0, k, robust_weights):
 def _direct_lowess(x, y, xvals, k, it):
     # lowess computed directly: `it` robustness iterations at the data, each
     # with bisquare weights of the residuals in units of 6 times their median
-    # absolute value, then the fit at xvals with the last robustness weights
+    # absolute value, then the fit at xvals with the last robustness weights.
+    # At the data, a fit without positive weights is the observed y.
     robust_weights = np.ones_like(y)
     for _ in range(it):
         fitted = np.array([_local_linear_fit(x, y, x0, k, robust_weights) for x0 in x])
+        fitted = np.where(np.isnan(fitted), y, fitted)
         resid = np.abs(y - fitted)
         robust_weights = _bisquare(resid / (6 * np.median(resid)))
     return np.array([_local_linear_fit(x, y, x0, k, robust_weights) for x0 in xvals])
@@ -90,16 +103,55 @@ def test_lowess_direct(noisy_data, k, it):
     assert_allclose(res[:, 1], expected, rtol=1e-10, atol=1e-10)
 
 
-@pytest.mark.parametrize("it", [0, 2])
-@pytest.mark.parametrize("frac", [0.0, 0.05, 0.075], ids=["frac=0", "k=2", "k=3"])
-def test_lowess_window_of_two_or_three_points(noisy_data, frac, it):
-    # At least two neighbours are used, and the farthest of at most three has
-    # weight zero, so each local regression uses at most two points, one of
-    # them the point itself: lowess interpolates the data
+@pytest.mark.parametrize(
+    "frac, it",
+    [(0.0, 0), (0.0, 2), (0.05, 0), (0.05, 2)],
+    ids=["frac=0-0", "frac=0-2", "k=2-0", "k=2-2"],
+)
+def test_lowess_window_of_two_points(noisy_data, frac, it):
+    # At least two neighbours are used, and the farther one has weight zero,
+    # so each local regression uses only the point itself: lowess returns
+    # the data. For three points, see test_lowess_close_pair.
     x, y = noisy_data
     res = lowess(y, x, frac=frac, it=it, is_sorted=True)
-    # atol: the fits combine y values of order 1
-    assert_allclose(res[:, 1], y, rtol=1e-12, atol=1e-14)
+    assert_equal(res[:, 1], y)
+
+
+@pytest.mark.parametrize("shift", [0.0, 1000.0])
+@pytest.mark.parametrize("it", [0, 2])
+def test_lowess_close_pair(it, shift):
+    # Of the 3 nearest points of each x, the farthest has weight 0, and the
+    # fit is the line through the other two, which interpolates the data.
+    # At 4 and 4.004, the weighted standard deviation of x is about 0.002,
+    # at most 0.001 times the range of x, and the fit is the weighted mean
+    # of endog instead, as in R. The iterations stop, as the median absolute
+    # residual is a rounding error. A shift of x does not change the fit.
+    x = np.array([0.0, 1.0, 2.0, 3.0, 4.0, 4.004, 5.5, 6.5, 7.5, 8.5]) + shift
+    y = np.array([0.3, -0.2, 0.5, 0.1, 1.0, -1.0, 0.4, 0.0, 0.7, -0.3])
+    res = lowess(y, x, frac=3 / 10, it=it)
+    # the third nearest point of 4 and of 4.004 is 3
+    weight_4 = _tricube((x[5] - x[4]) / (x[4] - x[3]))
+    weight_4004 = _tricube((x[5] - x[4]) / (x[5] - x[3]))
+    pair_means = [
+        (1.0 - weight_4) / (1.0 + weight_4),
+        (weight_4004 - 1.0) / (1.0 + weight_4004),
+    ]
+    # atol: the fits at the pair are differences of y values of order 1
+    assert_allclose(res[[4, 5], 1], pair_means, rtol=1e-12, atol=1e-15)
+    # atol: one y is 0, and x of order 1000 loses 3 digits
+    others = np.delete(res[:, 1], [4, 5])
+    assert_allclose(others, np.delete(y, [4, 5]), rtol=1e-12, atol=1e-12)
+    # stats::lowess(x, y, f=3/10, iter=it, delta=0) in R, for iter 0 and 2
+    # and both shifts
+    expected = [0.3, -0.2, 0.5, 0.1, 9.600000305809e-08, -9.485715801727e-08,
+                0.4, 0.0, 0.7, -0.3]  # fmt: skip
+    assert_allclose(res[:, 1], expected, rtol=1e-11, atol=1e-12)
+    # At 4.001, the nearest are 4 and 4.004, and the third, 3, lies at the
+    # radius: the weighted mean, where the line gave 0.5
+    xval = 4.001 + shift
+    res = lowess(y, x, frac=3 / 10, it=it, xvals=np.array([xval]))
+    weights = _tricube(np.abs(x[[4, 5]] - xval) / (xval - x[3]))
+    assert_allclose(res, [np.sum(weights * [1.0, -1.0]) / np.sum(weights)], atol=1e-15)
 
 
 def test_lowess_xvals_window_of_three_points():
@@ -136,6 +188,71 @@ def test_lowess_xvals_no_positive_weight():
 
 
 @pytest.mark.parametrize("it", [0, 3])
+@pytest.mark.parametrize("frac", [0.2, 0.3, 0.4, 0.5, 0.6])
+def test_lowess_xvals_outside_range(frac, it):
+    # see 7337: a line, fit inside and outside the range of the data. With
+    # frac=0.2, the nearer of the 2 nearest points is the only one with
+    # positive weight and the fit is its endog; with 3 or more, the fit is
+    # the line. A single positive weight gave nan.
+    x = np.arange(5.0, 15.0)
+    xvals = np.arange(0.0, 20.0)
+    res = lowess(x, x, frac=frac, it=it, xvals=xvals)
+    expected = np.clip(xvals, 5.0, 14.0) if frac == 0.2 else xvals
+    # atol: one fit is 0
+    assert_allclose(res, expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("k, it", [(2, 0), (3, 0), (4, 0), (4, 2), (6, 2)])
+def test_lowess_xvals_small_window_direct(noisy_data, k, it):
+    # xvals inside, between and outside the data, where none, one or more of
+    # the k nearest points have positive weight. With k <= 3 lowess
+    # interpolates the data, the residuals are rounding errors, and the
+    # robustness weights are not checked.
+    x, y = noisy_data
+    xvals = np.r_[np.linspace(-2.0, 12.0, 141), x, (x[:-1] + x[1:]) / 2]
+    res = lowess(y, x, frac=k / x.shape[0], it=it, xvals=xvals)
+    expected = _direct_lowess(x, y, xvals, k, it)
+    assert_equal(np.isnan(res), np.isnan(expected))
+    # atol: some fits are close to zero, y is of order 1
+    assert_allclose(res, expected, rtol=1e-10, atol=1e-10)
+
+
+def test_lowess_one_positive_weight():
+    # Outliers at both ends and two adjacent ones in the middle. After one
+    # robustness iteration, they and their nearest neighbours have weight 0.
+    # Of the 4 nearest points of x = 0, 1, 8, 11, 18 and 19 only one has
+    # a positive weight, and the fit is its endog; it was the observed
+    # endog. At 9 and 10 none has, and the fit is the observed endog.
+    x = np.arange(20.0)
+    y = 0.1 * np.sin(x)
+    y[[0, 19, 9, 10]] += [5.0, -4.0, 3.0, -3.0]
+    res = lowess(y, x, frac=4 / 20, it=1)
+    assert_equal(res[[0, 1, 8, 11, 18, 19], 1], y[[2, 2, 7, 12, 17, 17]])
+    assert_equal(res[[9, 10], 1], y[[9, 10]])
+    # stats::lowess(x, y, f=4/20, iter=1, delta=0) in R
+    expected = [0.09092974268257, 0.09092974268257, 0.09092974268257,
+                0.01046328409228, -0.05570988895764, -0.07025969367821,
+                -0.02070173621193, 0.06569865987188, 0.06569865987188,
+                3.041211848524, -3.054402111089, -0.05365729180004,
+                -0.05365729180004, 0.03109050943519, 0.0725199060823,
+                0.04796412453479, -0.02132927662207, -0.09613974918796,
+                -0.09613974918796, -0.09613974918796]  # fmt: skip
+    assert_allclose(res[:, 1], expected, rtol=1e-11)
+
+
+@pytest.mark.parametrize("shift", [0.0, 1e3, 1e6])
+def test_lowess_xvals_positive_weights_at_one_x(shift):
+    # Of the 4 nearest points of 8 and of 12, the three tied at 10 have
+    # positive weight and the fourth lies at the radius. The line is not
+    # defined and the fit is the mean of their endog. It divided rounding
+    # errors by 1e-12: with x shifted by 1e6, the fit at 8 was -464.
+    x = np.array([0.0, 5.0, 10.0, 10.0, 10.0, 15.0, 20.0]) + shift
+    y = np.array([0.0, 0.5, 1.0, 2.0, 3.0, 1.5, 2.0])
+    res = lowess(y, x, frac=4 / 7, it=0, xvals=np.array([8.0, 12.0]) + shift)
+    assert_allclose(res, [2.0, 2.0], rtol=1e-14)
+
+
+@pytest.mark.parametrize("it", [0, 3])
 @pytest.mark.parametrize("frac", [0.15, 0.5, 1.0])
 def test_lowess_line(frac, it):
     # A local linear fit reproduces a line, also in the robustness
@@ -144,6 +261,64 @@ def test_lowess_line(frac, it):
     y = 2 + 3 * x
     res = lowess(y, x, frac=frac, it=it)
     assert_allclose(res, np.column_stack([x, y]), rtol=1e-10)
+
+
+@pytest.mark.parametrize("it", [1, 2, 3, 4])
+def test_lowess_iterations_stop(it):
+    # see 2108: the first fit is exact for more than half of the points, so
+    # the median absolute residual is a rounding error, and the iterations
+    # stop after the first one
+    x = np.arange(20.0)
+    y = np.r_[np.zeros(10), np.ones(10)]
+    res = lowess(y, x, it=it)
+    # stats::lowess(x, y, f=2/3, iter=it, delta=0) in R, the same for it=1..4
+    expected = [0, 0, 0, 0, 0, 0, 0, 0.03796574399349, 0.2951120937554,
+                0.4498274925365, 0.5501725074635, 0.7048879062446,
+                0.9620342560065, 1, 1, 1, 1, 1, 1, 1]  # fmt: skip
+    # atol: rounding errors of the fits at 0
+    assert_allclose(res[:, 1], expected, rtol=1e-11, atol=1e-14)
+    # symmetric about 0.5, as the data
+    assert_allclose(res[::-1, 1], 1 - res[:, 1], rtol=1e-11, atol=1e-14)
+    # xvals use the weights of the last iteration that was run
+    res_xvals = lowess(y, x, it=it, xvals=x)
+    assert_allclose(res_xvals, expected, rtol=1e-11, atol=1e-14)
+
+
+@pytest.mark.parametrize("scale", [1e-8, 1.0, 1e8])
+@pytest.mark.parametrize("it", [1, 2, 3])
+def test_lowess_iterations_scale(it, scale):
+    # The robustness iterations do not depend on the scale of endog, also
+    # when it is small
+    x = np.arange(25.0)
+    y = (x - 12.0) ** 2 / 36.0 + ((7.0 * x) % 11.0 - 5.0) / 10.0
+    y[[4, 15]] += [4.0, -3.0]
+    res = lowess(scale * y, x, frac=0.4, it=it)
+    # stats::lowess(x, 1e-8 * y, f=0.4, iter=it, delta=0) in R, in units
+    # of 1e-8
+    expected = {
+        1: [3.694172386345, 3.285212173467, 2.873375902133, 2.459056470465,
+            2.044687422395, 1.61314423882, 1.208937032574, 0.8225730947912,
+            0.5234683974976, 0.2989877605435, 0.1371712973271,
+            0.06325978278536, 0.05473269273882, 0.1027731105486,
+            0.2308701581089, 0.4041939909878, 0.5838207527749,
+            0.7937980868184, 1.058432674577, 1.408962548662, 1.812667259238,
+            2.285504810166, 2.760273933834, 3.239969463451, 3.729612504916],
+        2: [3.688635594849, 3.263748275076, 2.83802359462, 2.412454228046,
+            1.988766184533, 1.559299271363, 1.158183133066, 0.7929369935045,
+            0.5163170747143, 0.3044364061511, 0.151199902976,
+            0.08868641630063, 0.08964284008749, 0.1434197381813,
+            0.2766119618321, 0.4507942011348, 0.6301181867654,
+            0.8392604433738, 1.088848672798, 1.426175957886, 1.825085465391,
+            2.294439316785, 2.764476303431, 3.239748814673, 3.725402345798],
+        3: [3.687764169835, 3.261013302202, 2.833633091932, 2.406671070628,
+            1.98175261797, 1.552314767567, 1.151385738559, 0.7883125741776,
+            0.514197589513, 0.3038825788615, 0.1522901946639,
+            0.09175121337921, 0.09379718691948, 0.1483503324473,
+            0.2822429420231, 0.4564803490767, 0.6356651025494,
+            0.8446215531121, 1.092654432877, 1.428359008896, 1.826421599474,
+            2.295204425054, 2.764691639746, 3.23944653884, 3.72463278359],
+    }  # fmt: skip
+    assert_allclose(res[:, 1], scale * np.array(expected[it]), rtol=1e-11)
 
 
 @pytest.mark.parametrize("delta", [0.3, 1.5, 100.0])
@@ -295,6 +470,115 @@ def test_lowess_old_frac_one(noisy_data):
     assert_allclose(res, expected, rtol=1e-10, atol=1e-10)
 
 
+@pytest.mark.parametrize("it", [0, 1])
+@pytest.mark.parametrize("frac", [0.0, 0.04], ids=["k=0", "k=1"])
+def test_lowess_old_two_points(noisy_data, frac, it):
+    # Fewer than two neighbours raised; two are used, as in lowess. The
+    # farther one lies at the radius and has weight 0, so the fit is endog.
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    x, y = noisy_data
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(y, x, frac=frac, it=it)
+    assert_equal(res, np.column_stack([x, y]))
+    assert_allclose(res, lowess(y, x, frac=frac, it=it), rtol=1e-15)
+
+
+@pytest.mark.parametrize("it", [1, 2])
+@pytest.mark.parametrize("frac", [0.1, 0.125], ids=["k=4", "k=5"])
+def test_lowess_old_small_window(noisy_data, frac, it):
+    # Near the outliers, at most one of the closest points has positive
+    # robustness weight. The fit is its endog, or the observed endog if
+    # none has, as in lowess.
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    x, y = noisy_data
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(y, x, frac=frac, it=it)
+    # atol: some fits are close to zero, y is of order 1
+    expected = lowess(y, x, frac=frac, it=it)
+    assert_allclose(res, expected, rtol=1e-10, atol=1e-10)
+
+
+def test_lowess_old_one_positive_weight():
+    # As in lowess (test_lowess_one_positive_weight): where only one of the
+    # 4 closest points has positive robustness weight, the fit is its endog
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    x = np.arange(20.0)
+    y = 0.1 * np.sin(x)
+    y[[0, 19, 9, 10]] += [5.0, -4.0, 3.0, -3.0]
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(y, x, frac=4 / 20, it=1)
+    assert_equal(res[[0, 1, 8, 11, 18, 19], 1], y[[2, 2, 7, 12, 17, 17]])
+    assert_allclose(res, lowess(y, x, frac=4 / 20, it=1), rtol=1e-12)
+
+
+def test_lowess_old_close_pair():
+    # As in lowess (test_lowess_close_pair): at 4 and 4.004, the weighted
+    # standard deviation of x is at most 0.001 times the range of x, and
+    # the fit is the weighted mean of endog
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    x = np.array([0.0, 1.0, 2.0, 3.0, 4.0, 4.004, 5.5, 6.5, 7.5, 8.5])
+    y = np.array([0.3, -0.2, 0.5, 0.1, 1.0, -1.0, 0.4, 0.0, 0.7, -0.3])
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(y, x, frac=3 / 10, it=0)
+    # stats::lowess(x, y, f=3/10, iter=0, delta=0) in R
+    expected = [0.3, -0.2, 0.5, 0.1, 9.600000305809e-08, -9.485715801727e-08,
+                0.4, 0.0, 0.7, -0.3]  # fmt: skip
+    # atol: the fits at the pair are differences of y values of order 1
+    assert_allclose(res[:, 1], expected, rtol=1e-11, atol=1e-15)
+
+
+@pytest.mark.parametrize("it", [1, 3])
+def test_lowess_old_exact_fit(it):
+    # With three neighbours, the other two of an inner point lie at the
+    # radius, and the fit is exact. The residual scale is zero up to
+    # rounding, and the iterations stop, as in lowess.
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    rng = np.random.default_rng(2026)
+    x = np.linspace(0, 10, 21)
+    y = np.sin(x) + 0.1 * rng.standard_normal(21)
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(y, x, frac=3.5 / 21, it=it)
+    # atol: the fits at the ends are lines through two points
+    assert_allclose(res, np.column_stack([x, y]), rtol=1e-12, atol=1e-14)
+
+
+@pytest.mark.parametrize("it", [1, 2, 4])
+def test_lowess_old_iterations_stop(it):
+    # see 2108: the first fit is exact for more than half of the points, so
+    # the median absolute residual is a rounding error, and the iterations
+    # stop after the first one
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    x = np.arange(20.0)
+    y = np.r_[np.zeros(10), np.ones(10)]
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(y, x, it=it)
+    # stats::lowess(x, y, f=2/3, iter=it, delta=0) in R, the same for it=1..4
+    expected = [0, 0, 0, 0, 0, 0, 0, 0.03796574399349, 0.2951120937554,
+                0.4498274925365, 0.5501725074635, 0.7048879062446,
+                0.9620342560065, 1, 1, 1, 1, 1, 1, 1]  # fmt: skip
+    # atol: rounding errors of the fits at 0
+    assert_allclose(res[:, 1], expected, rtol=1e-11, atol=1e-14)
+
+
+def test_lowess_old_scale(noisy_data):
+    # The robustness iterations do not depend on the scale of endog, also
+    # when it is small
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    x, y = noisy_data
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(1e-8 * y, x, frac=0.25, it=2)
+    # atol: some fits are close to zero, y is of order 1e-8
+    expected = 1e-8 * _direct_lowess(x, y, x, 10, 2)
+    assert_allclose(res[:, 1], expected, rtol=1e-10, atol=1e-18)
+
+
 @pytest.mark.parametrize(
     "endog, exog, msg",
     [
@@ -357,6 +641,10 @@ class TestLowess:
         expected_lowess = np.array([test_data["x"], test_data["out"]]).T
         actual_lowess = lowess(test_data["y"], test_data["x"])
         assert_almost_equal(expected_lowess, actual_lowess, 7)
+        # All residuals are 0, and all points keep robustness weight 1
+        xvals = np.array([2.5, 10.0, 17.25])
+        actual_xvals = lowess(test_data["y"], test_data["x"], xvals=xvals)
+        assert_equal(actual_xvals, np.zeros(3))
 
     def test_range(self):
         test_data = {
@@ -596,12 +884,17 @@ class TestLowess:
             lowess(y, x, xvals=np.array([[5], [10]]))
 
 
-def test_returns_inputs():
-    # see 1960
+def test_step_no_nan():
+    # see 1960 and 2108
     y = [0] * 10 + [1] * 10
     x = np.arange(20)
     result = lowess(y, x, frac=0.4)
-    assert_almost_equal(result, np.column_stack((x, y)))
+    # stats::lowess(x, y, f=0.4, iter=3, delta=0) in R
+    expected = [0, 0, 0, 0, 0, 0, 0, 0.04169739935593, 0.1862639696537,
+                0.3921019183784, 0.6078980816216, 0.8137360303463,
+                0.9583026006441, 1, 1, 1, 1, 1, 1, 1]  # fmt: skip
+    # atol: rounding errors of the fits at 0
+    assert_allclose(result, np.column_stack((x, expected)), rtol=1e-11, atol=1e-14)
 
 
 def test_xvals_dtype():

@@ -1,0 +1,7 @@
+- :func:`~statsmodels.nonparametric.smoothers_lowess.lowess` fits the weighted
+  mean of ``endog`` instead of a local line where the weighted standard
+  deviation of ``exog`` in the neighbourhood is at most 0.001 times the range
+  of ``exog``. A pair of close ``exog`` values gave a line through the two
+  points, and the absolute floor of 1e-12 on the weighted variance that this
+  replaces did not scale with ``exog``. The deprecated
+  ``smoothers_lowess_old.lowess`` uses the same rule. :pr:`11868`
