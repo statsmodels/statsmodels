@@ -297,7 +297,7 @@ def test_tricube_function_scalar_and_nan():
 
 @pytest.mark.parametrize("num_levels", [None, 1, 2])
 def test_aitchison_aitken_zero_bandwidth_single_level(num_levels):
-    # GH#3790: normal-reference bandwidths do not smooth categorical data.
+    # GH 3790: a zero bandwidth does not smooth categorical data.
     # The unsmoothed kernel is a unit point mass even in a single-level
     # sub-sample; evaluating it must not divide by levels - 1.
     data = np.array([0, 0, 0, 0])
@@ -326,6 +326,20 @@ def test_aitchison_aitken_single_level_positive_bandwidth(num_levels):
         assert_array_equal(aitchison_aitken(0.2, data, 1, num_levels), np.zeros(4))
         assert_array_equal(
             aitchison_aitken_convolution(0.2, data, data, num_levels), np.ones(4)
+        )
+
+
+def test_aitchison_aitken_convolution_closed_form():
+    # With all levels in Xi, the closed form for a given number of levels is
+    # the sum over the levels of the products of the kernels
+    rng = np.random.default_rng(10740)
+    xi = rng.permutation(np.r_[0:4, rng.integers(0, 4, 16)])
+    for level in range(4):
+        xj = np.full(xi.shape, level)
+        assert_allclose(
+            aitchison_aitken_convolution(0.3, xi, xj, num_levels=4),
+            aitchison_aitken_convolution(0.3, xi, xj),
+            rtol=1e-14,
         )
 
 

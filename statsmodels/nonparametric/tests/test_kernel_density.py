@@ -1153,6 +1153,21 @@ def test_cv_initial_bandwidth_preserves_ordered_distances():
     assert_allclose(relabeled._cv_initial_bw(), initial, rtol=1e-14)
 
 
+@pytest.mark.parametrize("bw", ["cv_ml", "cv_ls"])
+def test_cv_bw_invariant_to_unordered_labels(bw):
+    # GH 3790: the cross-validation started at the normal reference bandwidth
+    # of the numeric codes of an unordered variable, so that relabeling its
+    # levels changed the selected bandwidths
+    rng = np.random.default_rng(10740)
+    x = rng.integers(0, 4, 60)
+    cont = rng.standard_normal(60) + x
+    res = []
+    for labels in ([0, 1, 2, 3], [-7, 993, 8993, 24993]):
+        data = np.column_stack((cont, np.asarray(labels)[x]))
+        res.append(KDEMultivariate(data, "cu", bw=bw, rng=0).bw)
+    assert_allclose(res[1], res[0], rtol=1e-14)
+
+
 def test_cv_ml_bw_of_ordered_variable_matches_r():
     # The search started at the rule of thumb 1.31, outside of the kernel's
     # range, and ended in the bandwidth 1, where the density is zero and the
@@ -1611,6 +1626,34 @@ def test_unordered_cv_unaggregated_inputs(data):
         expected_ls = -0.5552
     assert_allclose(model.loo_likelihood(bw, np.log), expected_log, rtol=1e-14)
     assert_allclose(model.imse(bw), expected_ls, rtol=1e-14)
+
+@pytest.mark.parametrize("var_type", ["u", "uu"])
+def test_unordered_cv_groups_match_observation_order(var_type, monkeypatch):
+    # With only unordered variables, the criteria are sums over the distinct
+    # observations weighted by their counts, which must equal the sums over
+    # the observations
+    rng = np.random.default_rng(10740)
+    data = rng.integers(0, 3, size=(40, len(var_type)))
+    data[0] = 7  # a level with a single observation
+    bw = np.array([0.3, 0.4])[: len(var_type)]
+    model = KDEMultivariate(data, var_type, bw=bw, rng=0)
+    grouped = [model.loo_likelihood(bw, np.log), model.imse(bw)]
+    monkeypatch.setattr(model, "_unordered_groups", lambda: None)
+    by_observation = [model.loo_likelihood(bw, np.log), model.imse(bw)]
+    assert_allclose(grouped, by_observation, rtol=1e-13)
+
+
+@pytest.mark.parametrize("bw, np_bw", [("cv_ls", 0.1481481), ("cv_ml", 0.1224492)])
+def test_unordered_cv_bw_with_single_observation_level_matches_np(bw, np_bw):
+    # np::npudensbw(dat = data.frame(u = factor(u)), bwmethod = "cv.ls" or
+    # "cv.ml") in R 4.6.2. The leave-one-out sample without the observation
+    # of level 2 has two levels, but the kernel keeps the three levels of
+    # the data; with two levels cv_ls selected 0.234.
+    u = np.array([0] * 10 + [1] * 10 + [2])
+    dens = KDEMultivariate(u, "u", bw=bw, rng=0)
+    # rtol for the tolerance xtol=1e-3 of the optimizer
+    assert_allclose(dens.bw, np_bw, rtol=3e-3)
+
 
 
 def _draw_mixed(rng, var_type, nobs):
