@@ -31,8 +31,12 @@ def test_counts():
         np.sum((x >= v[k - 1]) & (x < v[k])) for k in range(1, len(v))
     ]
     assert expected == [2, 0, 2, 3, 2]
-    assert_allclose(counts(x, v), expected)
-    assert_allclose(counts(list(x), list(v)), expected)
+    with pytest.warns(FutureWarning, match="counts is not used"):
+        res = counts(x, v)
+    assert_allclose(res, expected)
+    with pytest.warns(FutureWarning, match="counts is not used"):
+        res = counts(list(x), list(v))
+    assert_allclose(res, expected)
 
 
 def _pairwise_sum(x, axis):
@@ -51,7 +55,8 @@ def test_kdesum_axis(axis):
     # an axis other than 0 used to sum the differences between the rows over
     # that axis, and axis=None returned one sum per row
     x = np.random.default_rng(11012).standard_normal((4, 5, 6))
-    res = kdesum(x, axis)
+    with pytest.warns(FutureWarning, match="kdesum is not used"):
+        res = kdesum(x, axis)
     assert res.shape == x.shape
     # the sums are O(1) to O(10), atol guards those near zero
     assert_allclose(res, _pairwise_sum(x, axis), rtol=1e-12, atol=1e-12)
@@ -60,12 +65,14 @@ def test_kdesum_axis(axis):
 def test_kdesum_1d_list():
     x = [0.5, -1.0, 2.0, 3.5]
     expected = [sum(xi - xj for xj in x) for xi in x]
-    assert_allclose(kdesum(x), expected, rtol=1e-12)
-    assert_allclose(kdesum(x, axis=-1), expected, rtol=1e-12)
-    assert_allclose(kdesum(x, axis=None), expected, rtol=1e-12)
+    for axis in [0, -1, None]:
+        with pytest.warns(FutureWarning, match="kdesum is not used"):
+            res = kdesum(x, axis=axis)
+        assert_allclose(res, expected, rtol=1e-12)
 
 
 @pytest.mark.parametrize("axis", [1, -2])
 def test_kdesum_axis_out_of_range(axis):
-    with pytest.raises(np.exceptions.AxisError):
-        kdesum(np.arange(4.0), axis)
+    with pytest.warns(FutureWarning, match="kdesum is not used"):
+        with pytest.raises(np.exceptions.AxisError):
+            kdesum(np.arange(4.0), axis)
