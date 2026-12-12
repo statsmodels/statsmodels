@@ -146,7 +146,7 @@ Distribution Extras
 
    The skew normal distribution, the Gram-Charlier expansion and the
    multivariate normal cdf in ``statsmodels.sandbox.distributions.extras``
-   are deprecated and will be removed after statsmodels 0.18 is released.
+   are deprecated and will be removed in statsmodels 0.18.0.
    Use :data:`scipy.stats.skewnorm`, the Edgeworth expansion
    :class:`statsmodels.distributions.edgeworth.ExpandedNormal` (which has
    the same four moments as the Gram-Charlier density) and
