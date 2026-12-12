@@ -484,6 +484,32 @@ class TestGMMStTwostep(CheckGMM):
 
         cls.res2 = results
 
+    def test_get_bse(self):
+        res1, res2 = self.res1, self.res2
+        # Stata's robust standard errors after twostep are the sandwich with
+        # the weight matrix of the second step
+        bse = res1.get_bse(has_optimal_weights=False)
+        assert_allclose(bse, res2.bse, rtol=1e-6)
+        assert_allclose(res1.get_bse(), res1.bse, rtol=1e-13)
+
+        # with use_weights=True, the inverse of the weight matrix of the
+        # second step is the covariance of the moment conditions
+        nobs = instrument.shape[0]
+        grad = -instrument.T @ exog_st / nobs
+        cov = np.linalg.inv(grad.T @ res1.weights @ grad) / nobs
+        bse_weights = np.sqrt(np.diag(cov))
+        assert_allclose(res1.get_bse(use_weights=True), bse_weights, rtol=1e-6)
+        bse = res1.get_bse(use_weights=True, has_optimal_weights=False)
+        assert_allclose(bse, bse_weights, rtol=1e-6)
+        # the weight matrix of the first step, the inverse of Z'Z / nobs
+        w0 = np.linalg.inv(instrument.T @ instrument / nobs)
+        mom = instrument * (endog - exog_st @ res1.params)[:, None]
+        s = mom.T @ mom / nobs
+        gwg_inv = np.linalg.inv(grad.T @ w0 @ grad)
+        cov = gwg_inv @ grad.T @ w0 @ s @ w0 @ grad @ gwg_inv / nobs
+        bse = res1.get_bse(weights=w0, has_optimal_weights=False)
+        assert_allclose(bse, np.sqrt(np.diag(cov)), rtol=1e-6)
+
 
 class TestGMMStTwostepNO(CheckGMM):
     # with Stata default `has_optimal_weights=False`
