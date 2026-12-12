@@ -206,6 +206,33 @@ def test_iv2sls_r():
     assert not hasattr(mod, "_results")
 
 
+@pytest.mark.parametrize("maxiter", [0, 1])
+@pytest.mark.parametrize("disp", [None, 0])
+def test_fit_fmin_l_bfgs_b(maxiter, disp):
+    # one step with the 2SLS weight matrix: closed form is 2SLS
+    xhat = instrument @ np.linalg.lstsq(instrument, exog, rcond=None)[0]
+    params_2sls = np.linalg.lstsq(xhat, endog, rcond=None)[0]
+    start = OLS(endog, exog).fit().params
+    w0inv = instrument.T @ instrument / instrument.shape[0]
+    optim_args = {"pgtol": 1e-10, "factr": 10.0}
+    if disp is not None:
+        # without disp, fit adds disp=1, which L-BFGS-B does not accept
+        optim_args["disp"] = disp
+
+    mod = gmm.IVGMM(endog, exog, instrument)
+    res = mod.fit(
+        start,
+        maxiter=maxiter,
+        inv_weights=w0inv,
+        optim_method="fmin_l_bfgs_b",
+        optim_args=optim_args,
+    )
+    # L-BFGS-B resolves the flat direction of this badly scaled objective
+    # only to about 1e-4 (relative), even with tight tolerances
+    assert_allclose(res.params, params_2sls, rtol=1e-3)
+    assert res.params.shape == (exog.shape[1],)
+
+
 def test_ivgmm0_r():
     n, k = exog.shape
     nobs, k_instr = instrument.shape
