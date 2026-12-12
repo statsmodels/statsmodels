@@ -4,6 +4,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pytest
 from scipy import stats
+from scipy.special import poch, stirling2
 from scipy.stats import nbinom, poisson
 
 from statsmodels.distributions.discrete import (
@@ -21,6 +22,20 @@ from statsmodels.tools.tools import Bunch
 
 class TestGenpoisson_p:
     # Test Generalized Poisson Distribution
+
+    def test_mean_var_scipy_methods(self):
+        # mean and var are implemented as stats, they accept lists and loc
+        # and are nan for arguments outside of the parameter space.
+        # The dispersion factor is (1 + alpha * mu**(p - 1))**2.
+        mean = genpoisson_p.mean([1.0, 2.0], 0.1, 2)
+        var = genpoisson_p.var([1.0, 2.0], 0.1, 2)
+        assert_allclose(mean, [1.0, 2.0], rtol=1e-12)
+        assert_allclose(var, [1.0 * 1.1**2, 2.0 * 1.2**2], rtol=1e-12)
+        assert_allclose(genpoisson_p.mean(3.0, 0.1, 1, loc=2), 5.0, rtol=1e-12)
+        assert_allclose(genpoisson_p(3.0, 0.1, 1, loc=2).var(), 3.0 * 1.1**2, rtol=1e-12)
+        assert np.isnan(genpoisson_p.mean(-1.0, 0.1, 2))
+        assert np.isnan(genpoisson_p.var(1.0, 0.1, -2))
+        assert np.isnan(genpoisson_p.var(1.0, np.nan, 2))
 
     def test_pmf_p1(self):
         poisson_pmf = poisson.pmf(1, 1)
@@ -120,6 +135,29 @@ class TestZIPoisson:
         assert_allclose(poisson_mean, zipoisson_mean, rtol=1e-10)
         assert_allclose(poisson_var, zipoisson_var, rtol=1e-10)
 
+    def test_mean_var_scipy_methods(self):
+        # mean and var are implemented as stats, they accept lists and loc
+        # and are nan for arguments outside of the parameter space.
+        # mean (1 - w) * mu, var (1 - w) * mu * (1 + w * mu)
+        mean = zipoisson.mean([1.0, 2.0], [0.1, 0.2])
+        var = zipoisson.var([1.0, 2.0], [0.1, 0.2])
+        assert_allclose(mean, [0.9, 1.6], rtol=1e-12)
+        assert_allclose(var, [0.9 * 1.1, 1.6 * 1.4], rtol=1e-12)
+        assert_allclose(zipoisson.mean(2.0, 0.3, loc=1), 1.4 + 1, rtol=1e-12)
+        assert_allclose(zipoisson(2.0, 0.3, loc=1).var(), 1.4 * 1.6, rtol=1e-12)
+        assert np.isnan(zipoisson.mean(2.0, 1.5))
+        assert np.isnan(zipoisson.var(2.0, 1.5))
+        assert np.isnan(zipoisson.mean(-2.0, 0.3))
+
+    @pytest.mark.parametrize("mu, w", [(2.5, 0.3), (200.0, 0.1)])
+    def test_raw_moments(self, mu, w):
+        # E[X**k] = sum_j S(k, j) E[(X)_j] with the Stirling numbers of the
+        # second kind and the factorial moments E[(X)_j] = mu**j of the
+        # Poisson distribution, times 1 - w
+        for k in range(1, 7):
+            raw = sum(stirling2(k, j, exact=True) * mu**j for j in range(1, k + 1))
+            assert_allclose(zipoisson.moment(k, mu, w), (1 - w) * raw, rtol=1e-10)
+
     def test_moments(self):
         poisson_m1, poisson_m2 = poisson.moment(1, 12), poisson.moment(2, 12)
         zip_m0 = zipoisson.moment(0, 12, 0)
@@ -131,6 +169,16 @@ class TestZIPoisson:
 
 
 class TestZIGeneralizedPoisson:
+    def test_mean_var_scipy_methods(self):
+        # mean (1 - w) * mu, var (1 - w) * mu * ((1 + alpha * mu**(p-1))**2 + w * mu)
+        mean = zigenpoisson.mean([1.0, 2.0], 0.1, 2, [0.1, 0.2])
+        var = zigenpoisson.var([1.0, 2.0], 0.1, 2, [0.1, 0.2])
+        assert_allclose(mean, [0.9, 1.6], rtol=1e-12)
+        assert_allclose(var, [0.9 * (1.1**2 + 0.1), 1.6 * (1.2**2 + 0.4)], rtol=1e-12)
+        assert_allclose(zigenpoisson.mean(2.0, 0.1, 1, 0.3, loc=1), 1.4 + 1, rtol=1e-12)
+        assert np.isnan(zigenpoisson.mean(2.0, 0.1, 1, 1.5))
+        assert np.isnan(zigenpoisson.var(-2.0, 0.1, 1, 0.5))
+
     def test_pmf_zero(self):
         gp_pmf = genpoisson_p.pmf(3, 2, 1, 1)
         zigp_pmf = zigenpoisson.pmf(3, 2, 1, 1, 0)
@@ -249,6 +297,41 @@ class TestZiNBP:
             zinb_var = zinegbin.var(m, 1, 1, 0)
             assert_allclose(nbinom_mean, zinb_mean, rtol=1e-10)
             assert_allclose(nbinom_var, zinb_var, rtol=1e-10)
+
+    def test_mean_var_scipy_methods(self):
+        # mean (1 - w) * mu, var (1 - w) * mu * (1 + alpha * mu**(p-1) + w * mu)
+        mean = zinegbin.mean([1.0, 2.0], 0.5, 2, [0.1, 0.2])
+        var = zinegbin.var([1.0, 2.0], 0.5, 2, [0.1, 0.2])
+        assert_allclose(mean, [0.9, 1.6], rtol=1e-12)
+        assert_allclose(var, [0.9 * (1 + 0.5 + 0.1), 1.6 * (1 + 1.0 + 0.4)], rtol=1e-12)
+        assert_allclose(zinegbin.mean(2.0, 0.5, 1, 0.3, loc=1), 1.4 + 1, rtol=1e-12)
+        assert np.isnan(zinegbin.mean(2.0, 0.5, 1, 1.5))
+        assert np.isnan(zinegbin.var(-2.0, 0.5, 1, 0.5))
+
+    @pytest.mark.parametrize(
+        "mu, alpha, p, w", [(3.0, 0.5, 2.0, 0.2), (50.0, 3.0, 2.0, 0.1), (20.0, 2.0, 1.0, 0.3)]
+    )
+    def test_raw_moments(self, mu, alpha, p, w):
+        # E[X**k] = sum_j S(k, j) E[(X)_j] with the Stirling numbers of the
+        # second kind and the factorial moments of the negative binomial
+        # distribution E[(X)_j] = n (n + 1) ... (n + j - 1) ((1 - prob) / prob)**j,
+        # times 1 - w. The sum of the pmf converges slowly for the second case.
+        n, prob = zinegbin.convert_params(mu, alpha, p)
+        raw = [
+            (1 - w) * sum(
+                stirling2(k, j, exact=True) * poch(n, j) * ((1 - prob) / prob) ** j
+                for j in range(1, k + 1)
+            )
+            for k in range(1, 5)
+        ]
+        for k in range(1, 5):
+            assert_allclose(zinegbin.moment(k, mu, alpha, p, w), raw[k - 1], rtol=1e-10)
+        # skewness and kurtosis from the central moments
+        m1, m2, m3, m4 = raw
+        var = m2 - m1**2
+        skew = (m3 - 3 * m1 * m2 + 2 * m1**3) / var**1.5
+        kurt = (m4 - 4 * m1 * m3 + 6 * m1**2 * m2 - 3 * m1**4) / var**2 - 3
+        assert_allclose(zinegbin.stats(mu, alpha, p, w, moments="mvsk"), [m1, var, skew, kurt], rtol=1e-9)
 
     def test_moments(self):
         n, p = zinegbin.convert_params(9, 1, 1)

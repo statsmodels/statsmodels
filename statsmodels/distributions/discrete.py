@@ -26,13 +26,9 @@ class genpoisson_p_gen(rv_discrete):
     def _pmf(self, x, mu, alpha, p):
         return np.exp(self._logpmf(x, mu, alpha, p))
 
-    def mean(self, mu, alpha, p):
-        return mu
-
-    def var(self, mu, alpha, p):
+    def _stats(self, mu, alpha, p):
         dispersion_factor = (1 + alpha * mu ** (p - 1)) ** 2
-        var = dispersion_factor * mu
-        return var
+        return mu, dispersion_factor * mu, None, None
 
 
 genpoisson_p = genpoisson_p_gen(name="genpoisson_p", longname="Generalized Poisson")
@@ -70,15 +66,12 @@ class zipoisson_gen(rv_discrete):
             return 0.0
         return x
 
-    def mean(self, mu, w):
-        return (1 - w) * mu
-
-    def var(self, mu, w):
+    def _stats(self, mu, w):
+        mean = (1 - w) * mu
         dispersion_factor = 1 + w * mu
-        var = dispersion_factor * self.mean(mu, w)
-        return var
+        return mean, dispersion_factor * mean, None, None
 
-    def _moment(self, n, mu, w):
+    def _munp(self, n, mu, w):
         return (1 - w) * poisson.moment(n, mu)
 
 
@@ -105,14 +98,10 @@ class zigeneralizedpoisson_gen(rv_discrete):
     def _pmf(self, x, mu, alpha, p, w):
         return np.exp(self._logpmf(x, mu, alpha, p, w))
 
-    def mean(self, mu, alpha, p, w):
-        return (1 - w) * mu
-
-    def var(self, mu, alpha, p, w):
-        p = p - 1
-        dispersion_factor = (1 + alpha * mu**p) ** 2 + w * mu
-        var = dispersion_factor * self.mean(mu, alpha, p, w)
-        return var
+    def _stats(self, mu, alpha, p, w):
+        mean = (1 - w) * mu
+        dispersion_factor = (1 + alpha * mu ** (p - 1)) ** 2 + w * mu
+        return mean, dispersion_factor * mean, None, None
 
 
 zigenpoisson = zigeneralizedpoisson_gen(
@@ -156,15 +145,12 @@ class zinegativebinomial_gen(rv_discrete):
             return 0.0
         return x
 
-    def mean(self, mu, alpha, p, w):
-        return (1 - w) * mu
-
-    def var(self, mu, alpha, p, w):
+    def _stats(self, mu, alpha, p, w):
+        mean = (1 - w) * mu
         dispersion_factor = 1 + alpha * mu ** (p - 1) + w * mu
-        var = dispersion_factor * self.mean(mu, alpha, p, w)
-        return var
+        return mean, dispersion_factor * mean, None, None
 
-    def _moment(self, n, mu, alpha, p, w):
+    def _munp(self, n, mu, alpha, p, w):
         s, p = self.convert_params(mu, alpha, p)
         return (1 - w) * nbinom.moment(n, s, p)
 
