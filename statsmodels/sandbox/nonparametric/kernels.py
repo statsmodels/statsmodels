@@ -30,7 +30,7 @@ def _warn_deprecated(name):
     """Warn that name is not used by statsmodels, at the caller's caller"""
     warnings.warn(
         f"{__name__}.{name} is not used by statsmodels and is deprecated. It "
-        "will be removed after statsmodels 0.18 is released.",
+        "will be removed in statsmodels 0.18.0.",
         FutureWarning,
         stacklevel=3,
     )
@@ -42,8 +42,8 @@ class NdKernel:
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.nonparametric.kernels.NdKernel is not used by
-       statsmodels and is deprecated. It will be removed after statsmodels
-       0.18 is released. It is known to divide the weighted density by the
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0. It is known to divide the weighted density by the
        number of observations twice.
 
     Can be constructed from either
@@ -195,8 +195,8 @@ class CustomKernel:
         .. deprecated:: 0.16.0
 
            statsmodels.sandbox.nonparametric.kernels.CustomKernel.in_domain is
-           not used by statsmodels and is deprecated. It will be removed after
-           statsmodels 0.18 is released. It is known to return tuples, not
+           not used by statsmodels and is deprecated. It will be removed in
+           statsmodels 0.18.0. It is known to return tuples, not
            arrays, for a kernel with a bounded support.
         """
         _warn_deprecated("CustomKernel.in_domain")
@@ -323,8 +323,8 @@ class CustomKernel:
         .. deprecated:: 0.16.0
 
            statsmodels.sandbox.nonparametric.kernels.CustomKernel.smooth is
-           not used by statsmodels and is deprecated. It will be removed after
-           statsmodels 0.18 is released. It is known to raise a TypeError for
+           not used by statsmodels and is deprecated. It will be removed in
+           statsmodels 0.18.0. It is known to raise a TypeError for
            the kernels with a bounded support other than Biweight if x is a
            Python float.
         """
@@ -348,8 +348,8 @@ class CustomKernel:
         .. deprecated:: 0.16.0
 
            statsmodels.sandbox.nonparametric.kernels.CustomKernel.smoothvar is
-           not used by statsmodels and is deprecated. It will be removed after
-           statsmodels 0.18 is released. It is known to raise a TypeError for
+           not used by statsmodels and is deprecated. It will be removed in
+           statsmodels 0.18.0. It is known to raise a TypeError for
            the kernels with a bounded support other than Biweight if x is a
            Python float.
         """
@@ -374,8 +374,8 @@ class CustomKernel:
         .. deprecated:: 0.16.0
 
            statsmodels.sandbox.nonparametric.kernels.CustomKernel.smoothconf is
-           not used by statsmodels and is deprecated. It will be removed after
-           statsmodels 0.18 is released. It is known to give a 1 - alpha
+           not used by statsmodels and is deprecated. It will be removed in
+           statsmodels 0.18.0. It is known to give a 1 - alpha
            band that is too wide by the factor 1 / sqrt(h) for a bandwidth h
            other than 1, and to raise a TypeError for the kernels with a
            bounded support other than Biweight if x is a Python float.
@@ -596,8 +596,8 @@ class Biweight(CustomKernel):
         .. deprecated:: 0.16.0
 
            statsmodels.sandbox.nonparametric.kernels.Biweight.smoothconf_ is
-           not used by statsmodels and is deprecated. It will be removed after
-           statsmodels 0.18 is released. It is known to give bounds that
+           not used by statsmodels and is deprecated. It will be removed in
+           statsmodels 0.18.0. It is known to give bounds that
            differ from the 1 sigma bounds by the factor sqrt(L2Norm / h).
         """
         _warn_deprecated("Biweight.smoothconf_")
