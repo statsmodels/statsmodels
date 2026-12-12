@@ -76,6 +76,22 @@ _OPTIM_FLAG_INDEX = {"nm": 4, "bfgs": 6, "ncg": 5, "cg": 4, "powell": 5, "slsqp"
 _OPTIM_GRADIENT_METHODS = ("ncg", "slsqp", "fmin_l_bfgs_b")
 
 
+def _warn_deprecated(name, replacement=None):
+    prefix = f"statsmodels.sandbox.regression.gmm.{name}"
+    if replacement is None:
+        msg = (
+            f"{prefix} is not used by statsmodels and is deprecated. It will "
+            "be removed after statsmodels 0.18 is released."
+        )
+    else:
+        msg = (
+            f"{prefix} is deprecated and will be removed after statsmodels "
+            f"0.18 is released. Use {replacement} instead."
+        )
+    # stacklevel 3: the caller of the deprecated function or class
+    warnings.warn(msg, FutureWarning, stacklevel=3)
+
+
 def maxabs(x):
     """just a shortcut to np.abs(x).max()"""
     return np.abs(x).max()
@@ -105,9 +121,18 @@ class IV2SLS(LikelihoodModel):
     Degrees of freedom in the calculation of the standard errors uses
     `df_resid = (nobs - k_vars)`.
     (This corresponds to the `small` option in Stata's ivreg2.)
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.regression.gmm.IV2SLS is deprecated and will be
+       removed after statsmodels 0.18 is released. Use linearmodels.iv.IV2SLS
+       instead. It is known to fail for the heteroscedasticity robust
+       standard errors (``HC0_se``, ``get_robustcov_results``), and without
+       an instrument.
     """
 
     def __init__(self, endog, exog, instrument=None):
+        _warn_deprecated(type(self).__name__, "linearmodels.iv.IV2SLS")
         self.instrument, self.instrument_names = _ensure_2d(instrument, True)
         super().__init__(endog, exog)
         # RegressionResults expects these on the model
@@ -209,6 +234,12 @@ class IVRegressionResults(RegressionResults):
     - outlier_test
     - el_test
     - conf_int_el
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.regression.gmm.IVRegressionResults is deprecated
+       with `IV2SLS` and will be removed after statsmodels 0.18 is released.
+       Use linearmodels.iv.IV2SLS instead.
 
     See Also
     --------
@@ -1750,7 +1781,19 @@ class LinearIVGMM(IVGMM):
         Instrumental variables, variables that are exogenous to the error
         in the linear model containing both included and excluded exogenous
         variables
+
+    Notes
+    -----
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.regression.gmm.LinearIVGMM is deprecated and will
+       be removed after statsmodels 0.18 is released. Use
+       linearmodels.iv.IVGMM instead. Its `score` method is known to fail.
     """
+
+    def __init__(self, *args, **kwds):
+        _warn_deprecated(type(self).__name__, "linearmodels.iv.IVGMM")
+        super().__init__(*args, **kwds)
 
     def fitgmm(self, start, weights=None, optim_method=None, **kwds):
         """estimate parameters using GMM for linear model
@@ -1978,8 +2021,15 @@ def spec_hausman(params_e, params_i, cov_params_e, cov_params_i, dof=None):
     ----------
     Greene section 5.5 p.82/83
 
+    .. deprecated:: 0.16.0
 
+       statsmodels.sandbox.regression.gmm.spec_hausman is deprecated and will
+       be removed after statsmodels 0.18 is released. Use the wu_hausman or
+       durbin method of linearmodels.iv results instead.
     """
+    _warn_deprecated(
+        "spec_hausman", "the wu_hausman or durbin method of linearmodels.iv results"
+    )
     params_diff = params_i - params_e
     cov_diff = cov_params_i - cov_params_e
     # TODO: the following is very inefficient, solves problem (svd) twice
@@ -2003,9 +2053,15 @@ class DistQuantilesGMM(GMM):
     Currently mainly to try out different requirements for GMM when we cannot
     calculate the optimal weighting matrix.
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.regression.gmm.DistQuantilesGMM is not used by
+       statsmodels and is deprecated. It will be removed after statsmodels
+       0.18 is released. It is known to fail: it cannot be constructed.
     """
 
     def __init__(self, endog, exog, instrument, **kwds):
+        _warn_deprecated(type(self).__name__)
         # TODO: something wrong with super
         super().__init__(endog, exog, instrument)
         # self.func = func

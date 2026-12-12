@@ -23,6 +23,12 @@ from statsmodels.sandbox.regression import gmm
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.tools import add_constant
 
+# the deprecated linear IV classes are still tested
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.regression\.gmm\.\w+ is (deprecated|not used)"
+    ":FutureWarning"
+)
+
 
 def get_griliches76_data():
     curdir = os.path.split(__file__)[0]
@@ -1484,8 +1490,8 @@ def _linear_ivgmm_fit():
     x = np.column_stack((np.ones(n), rs.normal(size=n)))
     beta = np.array([1.0, 2.0])
     y = x.dot(beta) + rs.normal(size=n)
-    mod = gmm.LinearIVGMM(y, x, x)
-    res = mod.fit()
+    mod = gmm.IVGMM(y, x, x)
+    res = mod.fit(maxiter=2, optim_args={"gtol": 1e-10, "disp": 0})
     return mod, res
 
 
@@ -1618,3 +1624,26 @@ def test_distquantilesgmm_construction():
     exog = np.ones((len(endog), 1))
     instrument = np.ones((len(endog), 1))
     gmm.DistQuantilesGMM(endog, exog, instrument, distfn=stats.norm)
+
+
+@pytest.mark.parametrize(
+    "name, args",
+    [
+        ("IV2SLS", (endog, exog, instrument)),
+        ("LinearIVGMM", (endog, exog, instrument)),
+        ("spec_hausman", (params, params, np.eye(13), 2 * np.eye(13))),
+    ],
+)
+def test_deprecated(name, args):
+    match = f"statsmodels.sandbox.regression.gmm.{name} is deprecated"
+    with pytest.warns(FutureWarning, match=match) as record:
+        getattr(gmm, name)(*args)
+    # the warning points to the caller
+    assert record[0].filename == __file__
+
+
+def test_deprecated_distquantilesgmm():
+    # known to fail after the warning, see the strict xfail test above
+    match = "statsmodels.sandbox.regression.gmm.DistQuantilesGMM is not used"
+    with pytest.warns(FutureWarning, match=match), pytest.raises(AttributeError):
+        gmm.DistQuantilesGMM(endog, exog, instrument, distfn=stats.norm)
