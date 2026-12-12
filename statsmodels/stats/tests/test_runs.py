@@ -598,12 +598,6 @@ def test_runstest_2samp_array_like_inputs(kind):
     )
 
 
-# The private objects below are deprecated as
-# statsmodels.sandbox.stats.runs.TotalRunsProb, RunsProb and
-# median_test_ksample; the warnings are tested in
-# statsmodels/sandbox/stats/tests/test_runs.py.
-
-
 def test_runstest():
     # comparison numbers from R, tseries, runs.test
     # currently only 2-sided used
