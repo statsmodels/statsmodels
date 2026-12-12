@@ -112,10 +112,47 @@ class NdKernel:
 
 class CustomKernel:
     """
-    Generic 1D Kernel object.
-    Can be constructed by selecting a standard named Kernel,
-    or providing a lambda expression and domain.
-    The domain allows some algorithms to run faster for finite domain kernels.
+    Generic univariate kernel of the univariate kernel density estimator
+
+    The kernels ``Uniform``, ``Triangular``, ``Epanechnikov``, ``Biweight``,
+    ``Triweight``, ``Gaussian``, ``Cosine``, ``Cosine2`` and ``Tricube`` are
+    subclasses. ``KDEUnivariate.fit`` selects one of them with its ``kernel``
+    argument and stores the instance, with the bandwidth of the fit, as
+    ``KDEUnivariate.kernel``.
+
+    Parameters
+    ----------
+    shape : callable
+        The kernel function of the scaled distance ``u = (x - x_i) / h``. It
+        takes an ndarray and returns an ndarray of the same shape. Its values
+        should not be negative.
+    h : float, optional
+        The bandwidth. The default is 1.
+    domain : list of float, optional
+        The support of the kernel, ``[lower, upper]``, in units of the scaled
+        distance. The kernel is zero outside of it. If None, the default,
+        the support is the real line.
+    norm : float, optional
+        The normalizing constant, the reciprocal of the integral of `shape`
+        over the support. If None, the default, it is computed by numerical
+        integration when it is first needed. Use 1.0 if `shape` integrates
+        to one.
+
+    Attributes
+    ----------
+    domain : list of float or None
+        The support of the kernel, as given.
+    weights : ndarray or None
+        The weights of the observations in `density`, which must sum to one,
+        or None for equal weights. ``KDEUnivariate.fit`` sets them to its
+        normalized weights.
+
+    Notes
+    -----
+    `L2Norm`, `kernel_var`, `normal_reference_constant` and `weight` use the
+    kernel scaled by `norm_const`. `__call__` and `density` use `shape` as
+    given, so `shape` must integrate to one for `density` to be a density
+    estimate. All kernels of ``KDEUnivariate`` are normalized.
     """
 
     # MC: Not sure how this will look in the end - or even still exist.
@@ -123,28 +160,6 @@ class CustomKernel:
     # from finite support.
 
     def __init__(self, shape, h=1.0, domain=None, norm=None):
-        """
-        shape should be a function taking and returning numeric type.
-
-        For sanity it should always return positive or zero but this is not
-        enforced in case you want to do weird things. Bear in mind that the
-        statistical tests etc. may not be valid for non-positive kernels.
-
-        The bandwidth of the kernel is supplied as h.
-
-        You may specify a domain as a list of 2 values [min, max], in which case
-        kernel will be treated as zero outside these values. This will speed up
-        calculation.
-
-        You may also specify the normalisation constant for the supplied Kernel.
-        If you do this number will be stored and used as the normalisation
-        without calculation.  It is recommended you do this if you know the
-        constant, to speed up calculation.  In particular if the shape function
-        provided is already normalised you should provide norm = 1.0.
-
-        Warning: I think several calculations assume that the kernel is
-        normalized. No tests for non-normalized kernel.
-        """
         self._normconst = norm  # a value or None, if None, then calculate
         self.domain = domain
         self.weights = None
@@ -193,14 +208,30 @@ class CustomKernel:
                 return ([], [])
 
     def density(self, xs, x):
-        """Returns the kernel density estimate for point x based on x-values
-        xs
+        """
+        Kernel density estimate at x from the observations xs
 
-        ``x`` may be a scalar or an array of evaluation points, and the
-        estimate is computed separately for each of them. For a kernel with
-        a finite domain, the estimate is zero - not nan - at any point that
-        has no observation inside the kernel's support, since the kernel
-        contributes zero there.
+        Parameters
+        ----------
+        xs : array_like
+            The observations, a 1-d array.
+        x : float or array_like
+            The point or 1-d array of points at which the density is
+            estimated.
+
+        Returns
+        -------
+        ndarray
+            The density estimate at each point of `x`, a 1-d array, also for
+            a scalar `x`. The observations are weighted with `weights` if it
+            is not None.
+
+        Notes
+        -----
+        The estimate is computed separately for each point of `x`. For a
+        kernel with a finite domain, the estimate is zero - not nan - at any
+        point that has no observation inside the kernel's support, since the
+        kernel contributes zero there.
         """
         xs = np.asarray(xs, dtype=float)
         n = len(xs)  # before domain filter?
@@ -224,58 +255,68 @@ class CustomKernel:
         return 1.0 / (self.h * n) * np.sum(kernel_vals, axis=0)
 
     def density_var(self, density, nobs):
-        """approximate pointwise variance for kernel density
-
-        not verified
+        """
+        Approximate pointwise variance of the kernel density estimate
 
         Parameters
         ----------
-        density : array_lie
-            pdf of the kernel density
-        nobs : int
-            number of observations used in the KDE estimation
+        density : array_like
+            The density estimate at the points of interest, for example
+            ``KDEUnivariate.density``.
+        nobs : float
+            The number of observations used in the estimate.
 
         Returns
         -------
-        kde_var : ndarray
-            estimated variance of the density estimate
+        ndarray or float
+            The estimated variance of the density estimate at each point, with
+            the shape of `density`.
 
         Notes
         -----
-        This uses the asymptotic normal approximation to the distribution of
-        the density estimate.
+        The variance is ``density * R(K) / (nobs * h)``, with the roughness
+        ``R(K) = L2Norm`` of the kernel and the bandwidth ``h``. This is the
+        leading term of the variance of the density estimate for a small
+        bandwidth, with the estimate in place of the true density. For a
+        weighted estimate, use the effective number of observations,
+        ``1 / sum(w ** 2)`` for the normalized weights w, as `nobs`.
         """
         return np.asarray(density) * self.L2Norm / self.h / nobs
 
     def density_confint(self, density, nobs, alpha=0.05):
-        """approximate pointwise confidence interval for kernel density
+        """
+        Approximate pointwise confidence interval of the kernel density
 
         The confidence interval is centered at the estimated density and
         ignores the bias of the density estimate.
 
-        not verified
-
         Parameters
         ----------
-        density : array_lie
-            pdf of the kernel density
-        nobs : int
-            number of observations used in the KDE estimation
-        alpha : float
-            confidence level for the confidence interval, the default
-            alpha=0.05 corresponds to a 95% confidence interval.
+        density : array_like
+            The density estimate at the points of interest, for example
+            ``KDEUnivariate.density``.
+        nobs : float
+            The number of observations used in the estimate.
+        alpha : float, optional
+            The significance level. The default, 0.05, gives a 95% confidence
+            interval.
 
         Returns
         -------
-        conf_int : ndarray
-            estimated confidence interval of the density estimate, lower bound
-            in first column and upper bound in second column
+        ndarray
+            The confidence interval at each point, an array with two columns,
+            the lower and the upper bound.
+
+        See Also
+        --------
+        density_var
+            The variance used for the interval.
 
         Notes
         -----
         This uses the asymptotic normal approximation to the distribution of
-        the density estimate. The lower bound can be negative for density
-        values close to zero.
+        the density estimate, with the variance of `density_var`. The lower
+        bound can be negative for density values close to zero.
         """
         from scipy import stats
 
@@ -338,7 +379,13 @@ class CustomKernel:
 
     @property
     def L2Norm(self):
-        """Returns the integral of the square of the kernal from -inf to inf"""
+        """
+        The roughness of the kernel, the integral of its square
+
+        It is the square of the L2 norm of the normalized kernel. It is
+        computed by numerical integration over the domain, unless the kernel
+        class sets it.
+        """
         if self._L2Norm is None:
 
             def L2Func(x):
@@ -355,7 +402,11 @@ class CustomKernel:
     @property
     def norm_const(self):
         """
-        Normalising constant for kernel (integral from -inf to inf)
+        The normalizing constant of the kernel
+
+        It is the reciprocal of the integral of the shape function over the
+        domain, computed by numerical integration unless it was given as
+        ``norm``.
         """
         if self._normconst is None:
             if self.domain is None:
@@ -369,7 +420,12 @@ class CustomKernel:
 
     @property
     def kernel_var(self):
-        """Returns the second moment of the kernel"""
+        """
+        The second moment of the normalized kernel
+
+        It is computed by numerical integration over the domain, unless the
+        kernel class sets it.
+        """
         if self._kernel_var is None:
 
             def func(x):
@@ -384,7 +440,25 @@ class CustomKernel:
         return self._kernel_var
 
     def moments(self, n):
+        """
+        Moment of the normalized kernel
 
+        Parameters
+        ----------
+        n : int
+            The order of the moment, 1 or 2.
+
+        Returns
+        -------
+        float
+            The moment. The first moment is 0, the kernel is assumed to be
+            symmetric. The second moment is `kernel_var`.
+
+        Raises
+        ------
+        NotImplementedError
+            If `n` is larger than 2.
+        """
         if n > 2:
             msg = "Only first and second moment currently implemented"
             raise NotImplementedError(msg)
@@ -398,15 +472,23 @@ class CustomKernel:
     @property
     def normal_reference_constant(self):
         """
-        Constant used for silverman normal reference asymtotic bandwidth
-        calculation.
+        Constant of the normal reference (rule of thumb) bandwidth
 
-        C  = 2((pi^(1/2)*(nu!)^3 R(k))/(2nu(2nu)!kap_nu(k)^2))^(1/(2nu+1))
-        nu = kernel order
-        kap_nu = nu'th moment of kernel
-        R = kernel roughness (square of L^2 norm)
+        The normal reference bandwidth is ``C * A * nobs ** (-1 / 5)`` for a
+        second order kernel, where A is the smaller of the standard deviation
+        and the normalized interquartile range of the data, and
 
-        Note: L2Norm property returns square of norm.
+        ``C = 2 * (pi ** (1 / 2) * (nu!) ** 3 * R(k)
+        / (2 * nu * (2 * nu)! * kappa_nu(k) ** 2)) ** (1 / (2 * nu + 1))``,
+
+        where nu = 2 is the order of the kernel, kappa_nu its nu-th moment and
+        R its roughness, `L2Norm`.
+
+        Raises
+        ------
+        NotImplementedError
+            If the kernel is not of second order. A ``CustomKernel``
+            constructed directly has no order.
         """
         nu = self._order
 
@@ -423,19 +505,53 @@ class CustomKernel:
         return self._normal_reference_constant
 
     def weight(self, x):
-        """This returns the normalised weight at distance x"""
+        """
+        Value of the normalized kernel
+
+        Parameters
+        ----------
+        x : ndarray
+            The scaled distances. Points outside of the domain are not set to
+            zero.
+
+        Returns
+        -------
+        ndarray
+            ``norm_const`` times the shape function at `x`.
+        """
         return self.norm_const * self._shape(x)
 
     def __call__(self, x):
         """
-        This simply returns the value of the kernel function at x
+        Value of the shape function of the kernel
 
-        Does the same as weight if the function is normalised
+        Parameters
+        ----------
+        x : ndarray
+            The scaled distances. Points outside of the domain are not set to
+            zero.
+
+        Returns
+        -------
+        ndarray
+            The shape function at `x`, the same as `weight` for a normalized
+            kernel.
         """
         return self._shape(x)
 
 
 class Uniform(CustomKernel):
+    """
+    Uniform kernel
+
+    K(u) = 1 / 2 between -1.0 and 1.0
+
+    Parameters
+    ----------
+    h : float, optional
+        The bandwidth. The default is 1.
+    """
+
     def __init__(self, h=1.0):
         CustomKernel.__init__(
             self,
@@ -450,6 +566,17 @@ class Uniform(CustomKernel):
 
 
 class Triangular(CustomKernel):
+    """
+    Triangular kernel
+
+    K(u) = 1 - abs(u) between -1.0 and 1.0
+
+    Parameters
+    ----------
+    h : float, optional
+        The bandwidth. The default is 1.
+    """
+
     def __init__(self, h=1.0):
         CustomKernel.__init__(
             self, shape=lambda x: 1 - abs(x), h=h, domain=[-1.0, 1.0], norm=1.0
@@ -460,6 +587,17 @@ class Triangular(CustomKernel):
 
 
 class Epanechnikov(CustomKernel):
+    """
+    Epanechnikov kernel
+
+    K(u) = 3 / 4 * (1 - u**2) between -1.0 and 1.0
+
+    Parameters
+    ----------
+    h : float, optional
+        The bandwidth. The default is 1.
+    """
+
     def __init__(self, h=1.0):
         CustomKernel.__init__(
             self, shape=lambda x: 0.75 * (1 - x * x), h=h, domain=[-1.0, 1.0], norm=1.0
@@ -470,6 +608,17 @@ class Epanechnikov(CustomKernel):
 
 
 class Biweight(CustomKernel):
+    """
+    Biweight (quartic) kernel
+
+    K(u) = 15 / 16 * (1 - u**2)**2 between -1.0 and 1.0
+
+    Parameters
+    ----------
+    h : float, optional
+        The bandwidth. The default is 1.
+    """
+
     def __init__(self, h=1.0):
         CustomKernel.__init__(
             self,
@@ -545,6 +694,17 @@ class Biweight(CustomKernel):
 
 
 class Triweight(CustomKernel):
+    """
+    Triweight kernel
+
+    K(u) = 35 / 32 * (1 - u**2)**3 between -1.0 and 1.0
+
+    Parameters
+    ----------
+    h : float, optional
+        The bandwidth. The default is 1.
+    """
+
     def __init__(self, h=1.0):
         CustomKernel.__init__(
             self,
@@ -563,6 +723,11 @@ class Gaussian(CustomKernel):
     Gaussian (Normal) Kernel
 
     K(u) = 1 / (sqrt(2*pi)) exp(-0.5 u**2)
+
+    Parameters
+    ----------
+    h : float, optional
+        The bandwidth. The default is 1.
     """
 
     def __init__(self, h=1.0):
@@ -596,6 +761,11 @@ class Cosine(CustomKernel):
     Cosine Kernel
 
     K(u) = pi/4 cos(0.5 * pi * u) between -1.0 and 1.0
+
+    Parameters
+    ----------
+    h : float, optional
+        The bandwidth. The default is 1.
     """
 
     def __init__(self, h=1.0):
@@ -618,6 +788,11 @@ class Cosine2(CustomKernel):
     K(u) = 1 + cos(2 * pi * u) between -0.5 and 0.5
 
     Note: this  is the same Cosine kernel that Stata uses
+
+    Parameters
+    ----------
+    h : float, optional
+        The bandwidth. The default is 1.
     """
 
     def __init__(self, h=1.0):
