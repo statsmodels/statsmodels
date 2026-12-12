@@ -767,6 +767,22 @@ def test_anova_lm_chisq_compare():
     )
 
 
+def test_anova_lm_chisq_scale():
+    # a <- anova(m0, m1, m2, m3, test = "Chisq", scale = 1.7)
+    # a[["Sum of Sq"]] / 1.7; a[["Pr(>Chi)"]]
+    table = anova_lm(*kidney_models(), test="Chisq", scale=1.7)
+    np.testing.assert_allclose(
+        table["Chisq"].values,
+        [np.nan, 1.376289901795394, 9.983112273796037, 0.373916721019593],
+        rtol=1e-8,
+    )
+    np.testing.assert_allclose(
+        table["Pr(>Chisq)"].values,
+        [np.nan, 0.240734124289468, 0.00679508218249545, 0.829478274718814],
+        rtol=1e-8,
+    )
+
+
 def test_anova_lm_chisq_typ1():
     # The sequential sums of squares are the reductions of the ssr of the
     # nested models, so the statistics are the same as in R's comparison
@@ -779,18 +795,21 @@ def test_anova_lm_chisq_typ1():
     )
 
 
+@pytest.mark.parametrize("test", ["Chisq", "Cp", None])
 @pytest.mark.parametrize("typ", [2, 3])
 @pytest.mark.parametrize("robust", [None, "hc3"])
-def test_anova_lm_chisq_typ23(typ, robust):
-    # The Wald chi-square statistic is df times the F statistic
+def test_anova_lm_typ23_test(typ, robust, test):
+    # The sums of squares are the same for every test, and the Wald
+    # chi-square statistic is df times the F statistic
     data = kidney_table.drop([0, 1, 2])
     res = ols("np.log(Days+1) ~ C(Duration, Sum)*C(Weight, Sum)", data).fit()
     table_f = anova_lm(res, typ=typ, robust=robust)
-    table = anova_lm(res, typ=typ, robust=robust, test="Chisq")
-    chisq = table_f["F"].values * table_f["df"].values
-    np.testing.assert_allclose(table["Chisq"].values, chisq, rtol=1e-12)
-    pvalue = stats.chi2.sf(chisq, table_f["df"].values)
-    np.testing.assert_allclose(table["PR(>Chisq)"].values, pvalue, rtol=1e-12)
-    assert np.isnan(table["Chisq"].iloc[-1])
+    table = anova_lm(res, typ=typ, robust=robust, test=test)
     np.testing.assert_allclose(table["sum_sq"], table_f["sum_sq"], rtol=1e-12)
     np.testing.assert_equal(table["df"].values, table_f["df"].values)
+    if test == "Chisq":
+        chisq = table_f["F"].values * table_f["df"].values
+        np.testing.assert_allclose(table["Chisq"].values, chisq, rtol=1e-12)
+        pvalue = stats.chi2.sf(chisq, table_f["df"].values)
+        np.testing.assert_allclose(table["PR(>Chisq)"].values, pvalue, rtol=1e-12)
+        assert np.isnan(table["Chisq"].iloc[-1])
