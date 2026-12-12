@@ -298,17 +298,15 @@ def mv_mixture_rvs(prob, size, dist, nvars, rng=None, **kwargs):
     multivariate normal distributions, and we want to sample from the
     first with probability .4 and the second with probability .6.
 
-    import statsmodels.sandbox.distributions.mv_normal as mvd
-
-    cov3 = np.array([[ 1.  ,  0.5 ,  0.75],
-                       [ 0.5 ,  1.5 ,  0.6 ],
-                       [ 0.75,  0.6 ,  2.  ]])
-
-    mu = np.array([-1, 0.0, 2.0])
-    mu2 = np.array([4, 2.0, 2.0])
-    mvn3 = mvd.MVNormal(mu, cov3)
-    mvn32 = mvd.MVNormal(mu2, cov3/2., 4)
-    rvs = mix.mv_mixture_rvs([0.4, 0.6], 2000, [mvn3, mvn32], 3)
+    >>> import numpy as np
+    >>> from scipy import stats
+    >>> from statsmodels.distributions.mixture_rvs import mv_mixture_rvs
+    >>> cov3 = np.array([[1.0, 0.5, 0.75], [0.5, 1.5, 0.6], [0.75, 0.6, 2.0]])
+    >>> mu = np.array([-1, 0.0, 2.0])
+    >>> mu2 = np.array([4, 2.0, 2.0])
+    >>> mvn3 = stats.multivariate_normal(mu, cov3)
+    >>> mvn32 = stats.multivariate_normal(mu2, cov3 / 2.0)
+    >>> rvs = mv_mixture_rvs([0.4, 0.6], 2000, [mvn3, mvn32], 3)
     """
     if len(prob) != len(dist):
         raise ValueError("You must provide as many probabilities as distributions")
