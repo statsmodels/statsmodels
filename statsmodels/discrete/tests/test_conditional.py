@@ -147,6 +147,37 @@ def test_conditional_fit_robust_cov_type(conditional_model, fit_kwargs):
     assert result.bse.shape == result.params.shape
 
 
+@pytest.mark.parametrize("use_t", [None, False, True])
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_conditional_fit_use_t(model_class, use_t):
+    # The results use the normal distribution. use_t=True does not change
+    # this, and is deprecated because it was ignored.
+    import warnings
+
+    from scipy.stats import norm
+
+    rng = np.random.default_rng(8849)
+    groups = np.repeat(np.arange(20), 3)
+    endog = np.tile([0, 1, 2], 20)
+    if model_class is ConditionalLogit:
+        endog = (endog == 1).astype(int)
+    exog = rng.normal(size=(len(endog), 2))
+    model = model_class(endog, exog, groups=groups)
+
+    if use_t:
+        with pytest.warns(FutureWarning, match="use_t=True"):
+            result = model.fit(use_t=use_t)
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = model.fit(use_t=use_t)
+
+    assert not result.use_t
+    z_values = result.params / result.bse
+    assert_allclose(result.tvalues, z_values)
+    assert_allclose(result.pvalues, 2 * norm.sf(np.abs(z_values)), rtol=1e-10)
+
+
 def test_logit_1d():
 
     y = np.r_[0, 1, 0, 1, 0, 1, 0, 1, 1, 1]
