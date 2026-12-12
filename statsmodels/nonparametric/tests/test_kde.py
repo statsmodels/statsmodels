@@ -519,12 +519,12 @@ def test_bandwidth_rule_with_weights_warns(rule):
         # the weighted bandwidth passed explicitly
         model = KDE(x).fit(kernel="epa", bw=weighted, fft=False, weights=weights)
         npt.assert_allclose(model.bw, weighted, rtol=1e-15)
-        # equal weights give the same bandwidth as no weights
+        # equal weights give exactly the bandwidth without weights
         for value in [1.0, 3.7]:
             model = KDE(x).fit(
                 kernel="epa", bw=rule, fft=False, weights=np.full(60, value)
             )
-            npt.assert_allclose(model.bw, current, rtol=1e-15)
+            npt.assert_equal(model.bw, current)
         # the weights of the observations outside clip do not count
         weights = np.ones(60)
         weights[np.argmax(x)] = 5.0

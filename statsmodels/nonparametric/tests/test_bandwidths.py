@@ -208,6 +208,15 @@ def test_weighted_select_sigma():
     assert_allclose(
         _weighted_select_sigma(x, weights), _select_sigma(x[keep]), rtol=1e-13
     )
+    # 20 of the total weight 23 on one value: the weighted IQR is 0 and the
+    # std is used, as without weights
+    x = np.array([4.6] * 10 + [5.67, 6.2, 7.43])
+    weights = np.array([2.0] * 10 + [1.0, 1.0, 1.0])
+    assert_allclose(
+        _weighted_select_sigma(x, weights),
+        np.sqrt(np.cov(x, aweights=weights)),
+        rtol=1e-13,
+    )
 
 
 @pytest.mark.parametrize("rule", ["scott", "silverman", "normal_reference"])
@@ -229,11 +238,15 @@ def test_select_bandwidth_weights(rule):
     assert_allclose(actual, expected, rtol=1e-13)
     # only the relative weights matter
     assert_allclose(select_bandwidth(x, rule, kern, weights=7 * weights), actual)
-    # equal weights give the bandwidth without weights
+    # equal weights give exactly the bandwidth without weights, since they
+    # use the rule without weights; the weighted formulas differ in the last
+    # digits
     unweighted = select_bandwidth(x, rule, kern)
     for value in [1.0, 3.7]:
         equal = np.full(70, value)
-        assert_allclose(select_bandwidth(x, rule, kern, weights=equal), unweighted)
+        np.testing.assert_equal(
+            select_bandwidth(x, rule, kern, weights=equal), unweighted
+        )
     # observations with weight zero have no effect
     weights = np.ones(70)
     weights[:10] = 0
