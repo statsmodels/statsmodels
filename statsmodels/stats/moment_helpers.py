@@ -53,8 +53,30 @@ def mc2mnc(mc):
     -------
     mnc : ndarray or list
         Non-central moments.
+
+    Notes
+    -----
+    Masked input is not covered by the integer-overflow handling; masked
+    elements retain their existing behavior.
+
+    .. versionchanged:: 0.16.0
+       Integer inputs are computed without fixed-width overflow. The input
+       dtype is preserved when all results are representable; otherwise exact
+       Python integers are returned in the existing container format.
     """
     x = _convert_to_multidim(mc)
+    # Fixed-width integer powers can wrap before apply_along_axis assembles
+    # the output. Compute with Python ints, then restore the dtype only if every
+    # final value is representable. In particular, never wrap a negative value
+    # into an unsigned dtype.
+    int_dtype = None
+    # Masked integer arrays must retain the existing masked-element semantics.
+    # Unmasked array-like inputs can be normalized without losing information.
+    has_mask = isinstance(x, np.ma.MaskedArray) and np.ma.getmaskarray(x).any()
+    x_array = None if has_mask else np.asarray(x)
+    if x_array is not None and np.issubdtype(x_array.dtype, np.integer):
+        int_dtype = x_array.dtype
+        x = x_array.astype(object)
 
     def _local_counts(mc):
         mean = mc[0]
@@ -66,9 +88,16 @@ def mc2mnc(mc):
             mnc.append(0)
             for k in range(n + 1):
                 mnc[n] += comb(n, k, exact=True) * mc[k] * mean ** (n - k)
-        return mnc[1:]
+        out = mnc[1:]
+        # Force an object buffer so a small first column cannot truncate a
+        # later column containing arbitrary-precision integers.
+        return np.array(out, dtype=object) if int_dtype is not None else out
 
     res = np.apply_along_axis(_local_counts, 0, x)
+    if int_dtype is not None:
+        limits = np.iinfo(int_dtype)
+        if all(limits.min <= int(value) <= limits.max for value in res.flat):
+            res = res.astype(int_dtype)
     # for backward compatibility convert 1-dim output to list/tuple
     return _convert_from_multidim(res)
 
@@ -204,10 +233,20 @@ def mc2cum(mc):
     -------
     kappa : ndarray or list
         Cumulants.
+
+    Notes
+    -----
+    Masked input is not covered by the integer-overflow handling; masked
+    elements retain their existing behavior.
     """
     first_step = mc2mnc(mc)
     if isinstance(first_step, np.ndarray):
         first_step = first_step.T
+    # mc2mnc returns arbitrary-precision Python ints for raw moments that do
+    # not fit in the input dtype. Passing them through mnc2cum as an ordinary
+    # array would cast them to float64 and lose the integer cancellation.
+    if any(type(v) is int for v in np.asarray(first_step, dtype=object).flat):
+        first_step = np.array(first_step, dtype=object)
     return mnc2cum(first_step)
     # return np.apply_along_axis(lambda x: mnc2cum(mc2mnc(x)), 0, mc)
 

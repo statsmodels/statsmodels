@@ -1,0 +1,5 @@
+- Fix ``mc2mnc`` so integer moments no longer wrap at the width of the
+  input dtype. Large integer inputs previously returned silently wrapped
+  values; exact Python integers are now returned when the result does not
+  fit the dtype. ``mc2cum`` keeps those exact values through the cumulant
+  conversion. Masked input is not covered by this fix. :pr:`11384`
