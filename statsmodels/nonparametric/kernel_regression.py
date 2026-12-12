@@ -1275,7 +1275,7 @@ class KernelCensoredReg(KernelReg):
 
     def censored(self, censor_val):
         """
-        Sorts the observations and computes the weights for the censoring
+        Computes the weights for the censoring
 
         Parameters
         ----------
@@ -1284,25 +1284,32 @@ class KernelCensoredReg(KernelReg):
 
         Notes
         -----
-        The observations are sorted by `endog`, and the weights ``W_in`` are
-        the jumps of the Kaplan-Meier estimate of the distribution of
-        `endog`, see pp. 341-344 in [1].  Called by ``__init__``.
+        The weights ``W_in`` are the jumps of the Kaplan-Meier estimate of
+        the distribution of `endog`, see pp. 341-344 in [1], computed with the
+        observations sorted by `endog`.  `endog`, `exog` and ``W_in`` are in
+        the order of the observations.  Called by ``__init__``.
+
+        .. versionchanged:: 0.16.0
+
+           `endog`, `exog` and ``W_in`` are in the order of the observations.
+           They were sorted by `endog`, and `fit` returned the mean and the
+           marginal effects at `exog` in this order.
         """
-        self.d = (self.endog != censor_val) * 1.0
+        self.d = (self.endog[:, 0] != censor_val) * 1.0
         ix = np.argsort(np.squeeze(self.endog))
         self.sortix = ix
         self.sortix_rev = np.zeros(ix.shape, int)
         self.sortix_rev[ix] = np.arange(len(ix))
-        self.endog = np.squeeze(self.endog[ix])
-        self.endog = _adjust_shape(self.endog, 1)
-        self.exog = self.exog[ix]
-        self.d = np.squeeze(self.d[ix])
-        self.W_in = np.empty((self.nobs, 1))
+        d = self.d[ix]
+        W_in = np.empty((self.nobs, 1))
         for i in range(1, self.nobs + 1):
             P = 1
             for j in range(1, i):
-                P *= ((self.nobs - j) / (float(self.nobs) - j + 1)) ** self.d[j - 1]
-            self.W_in[i - 1, 0] = P * self.d[i - 1] / (float(self.nobs) - i + 1)
+                P *= ((self.nobs - j) / (float(self.nobs) - j + 1)) ** d[j - 1]
+            W_in[i - 1, 0] = P * d[i - 1] / (float(self.nobs) - i + 1)
+        # the weights of the sorted observations in the order of the
+        # observations
+        self.W_in = W_in[self.sortix_rev]
 
     def __repr__(self):
         """Provide something sane to print"""
@@ -1464,6 +1471,14 @@ class KernelCensoredReg(KernelReg):
             The regression result for the mean (i.e., the actual curve).
         mfx : ndarray
             The marginal effects, i.e., the partial derivatives of the mean.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Without `data_predict`, the mean and the marginal effects are in the
+           order of the observations.  They were in the order of the sorted
+           `endog`.
         """
         func = self.est[self.reg_type]
         if data_predict is None:

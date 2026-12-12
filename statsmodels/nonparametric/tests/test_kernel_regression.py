@@ -463,7 +463,8 @@ class TestKernelReg(KernelRegressionTestBase):
             censor_val=0,
         )
         sm_mean, sm_mfx = model.fit()
-        npt.assert_allclose(sm_mfx[0, :], [1.2, -0.9], rtol=2e-1)
+        # the marginal effects at the smallest Y, far from the censoring
+        npt.assert_allclose(sm_mfx[np.argmin(Y), :], [1.2, -0.9], rtol=2e-1)
 
     @pytest.mark.slow
     def test_continuous_lc_aic(self):
@@ -1234,6 +1235,62 @@ def test_censored_reg_is_local_linear_of_uncensored():
         loo[i] = _local_linear(y[others], exog[others], exog[i], weights)[0]
     cv = model.cv_loo(bw, model.est["ll"])
     npt.assert_allclose(cv, np.mean((y - loo) ** 2), rtol=1e-10)
+
+
+def test_censored_reg_in_order_of_observations():
+    # The censoring weights are the jumps of the Kaplan-Meier estimate at the
+    # sorted y, but endog, exog, the weights and the fit at exog are in the
+    # order of the observations.  The model sorted endog and exog by y, and
+    # fit() returned the mean and the marginal effects in that order.  Some
+    # observations above the censoring value are not censored, so that the
+    # weights of the uncensored observations differ.
+    rng = np.random.default_rng(20261248)
+    nobs = 30
+    exog = rng.standard_normal((nobs, 2))
+    y_star = exog[:, 0] + 0.5 * exog[:, 1] + 0.3 * rng.standard_normal(nobs)
+    censor_val = 0.5
+    y = np.where((y_star > censor_val) & (rng.random(nobs) < 0.6), censor_val, y_star)
+    bw = np.array([0.7, 0.9])
+    model = nparam.KernelCensoredReg(
+        y, exog, "cc", "ll", bw=bw, censor_val=censor_val, rng=0
+    )
+    npt.assert_equal(model.endog[:, 0], y)
+    npt.assert_equal(model.exog, exog)
+
+    order = np.argsort(y)
+    uncensored = (y[order] != censor_val).astype(float)
+    survival = np.cumprod(1 - uncensored / (nobs - np.arange(nobs)))
+    weights = np.empty(nobs)
+    weights[order] = -np.diff(survival, prepend=1.0)
+    assert 3 < (weights == 0).sum() < 15
+    assert np.ptp(weights[weights > 0]) > 0.5 / nobs
+    npt.assert_allclose(model.W_in[:, 0], weights, rtol=1e-12)
+
+    mean, mfx = model.fit()
+    for i in range(nobs):
+        kernel = weights * _product_weights(exog, exog[i], "cc", bw)
+        expected_mean, expected_mfx = _local_linear(y, exog, exog[i], kernel)
+        npt.assert_allclose(mean[i], expected_mean, rtol=1e-10)
+        npt.assert_allclose(mfx[i], expected_mfx, rtol=1e-8)
+    npt.assert_equal(model.fit(exog), (mean, mfx))
+
+    # the leave-one-out estimates keep the weights of the other observations
+    loo = np.empty(nobs)
+    for i in range(nobs):
+        others = np.arange(nobs) != i
+        kernel = weights[others] * _product_weights(exog[others], exog[i], "cc", bw)
+        loo[i] = _local_linear(y[others], exog[others], exog[i], kernel)[0]
+    cv = model.cv_loo(bw, model.est["ll"])
+    npt.assert_allclose(cv, np.mean((y - loo) ** 2), rtol=1e-10)
+
+    # r_squared compares each observation with its fit, so that it does not
+    # depend on the order of the observations
+    perm = rng.permutation(nobs)
+    permuted = nparam.KernelCensoredReg(
+        y[perm], exog[perm], "cc", "ll", bw=bw, censor_val=censor_val, rng=0
+    )
+    npt.assert_allclose(permuted.fit()[0], mean[perm], rtol=1e-10)
+    npt.assert_allclose(permuted.r_squared(), model.r_squared(), rtol=1e-10)
 
 
 def test_aic_hurvich_matches_hand_computed_trace():
