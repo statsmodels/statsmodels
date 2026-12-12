@@ -411,6 +411,32 @@ def test_frank_generator_deriv(theta):
     assert np.all(tr.deriv2(t, theta) > 0)
 
 
+@pytest.mark.parametrize("theta", [-8.0, -2.0, -0.5, 0.5, 2.0])
+def test_frank_generator_theta(theta):
+    # generator and inverse for positive and negative theta, and the
+    # ArchimedeanCopula that uses them against the closed form of the Frank
+    # copula, pdf of the Frank copula
+    # (theta (1 - e) exp(-theta (u + v))) / ((1 - e) - (1 - exp(-theta u))
+    #                                         (1 - exp(-theta v)))**2
+    # with e = exp(-theta)
+    tr = tra.TransfFrank()
+    t = np.array([0.05, 0.3, 0.7, 0.95])
+    phi = -np.log((np.exp(-theta * t) - 1) / (np.exp(-theta) - 1))
+    assert_allclose(tr.evaluate(t, theta), phi, rtol=1e-12)
+    assert_allclose(tr.inverse(phi, theta), t, rtol=1e-12)
+
+    u = np.array([[0.3, 0.6], [0.8, 0.2], [0.5, 0.5]])
+    e = np.exp(-theta)
+    cdf = -np.log(
+        1 + (np.exp(-theta * u[:, 0]) - 1) * (np.exp(-theta * u[:, 1]) - 1) / (e - 1)
+    ) / theta
+    den = (1 - e) - (1 - np.exp(-theta * u[:, 0])) * (1 - np.exp(-theta * u[:, 1]))
+    pdf = theta * (1 - e) * np.exp(-theta * u.sum(1)) / den**2
+    cop = ArchimedeanCopula(tr)
+    assert_allclose(cop.cdf(u, args=(theta,)), cdf, rtol=1e-12)
+    assert_allclose(cop.pdf(u, args=(theta,)), pdf, rtol=1e-10)
+
+
 @pytest.mark.parametrize("case", cop_list + copk_list)
 def test_copulas_distr(case):
     # check ev copulas, cdf and transform against R `copula` package
