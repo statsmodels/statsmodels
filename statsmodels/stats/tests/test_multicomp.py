@@ -2,9 +2,7 @@
 Tests of statsmodels.stats.multicomp
 
 MultiComparison (Tukey HSD, Games-Howell, Dunnett's T3, allpairtest),
-TukeyHSDResults, tukeyhsd and pairwise_tukeyhsd. The deprecated names of
-statsmodels.sandbox.stats.multicomp are tested in
-statsmodels/sandbox/stats/tests/test_multicomp.py.
+TukeyHSDResults, tukeyhsd and pairwise_tukeyhsd.
 
 Created on Wed Mar 28 15:34:18 2012
 
