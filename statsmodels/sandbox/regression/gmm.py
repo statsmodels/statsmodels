@@ -458,29 +458,34 @@ class GMM(Model):
 
     Parameters
     ----------
-    endog : ndarray
+    endog : array_like
         endogenous variable, see notes
-    exog : ndarray
+    exog : array_like or None
         array of exogenous variables, see notes
-    instrument : ndarray
+    instrument : array_like or None
         array of instruments, see notes
-    nmoms : None or int
-        number of moment conditions, if None then it is set equal to the
-        number of columns of instruments. Mainly needed to determine the shape
-        or size of start parameters and starting weighting matrix.
-    kwds : anything
-        this is mainly if additional variables need to be stored for the
-        calculations of the moment conditions
+    k_moms : int, optional
+        number of moment conditions. If None, then it is set equal to the
+        number of columns of instruments. Needed to determine the shape of
+        the starting weighting matrix.
+    k_params : int, optional
+        number of parameters. If None, then it is set equal to the number of
+        columns of exog.
+    missing : str, optional
+        Missing value handling of endog, exog and instrument: "none" (the
+        default), "drop" or "raise".
+    **kwds
+        additional variables that are attached to the model, e.g. to be
+        used in the moment conditions
 
     Attributes
     ----------
-    results : instance of GMMResults
-        currently just a storage class for params and cov_params without its
-        own methods
-    bse : property
-        return bse
-
-
+    results : GMMResults
+        The results of the last call to `fit`.
+    nmoms : int
+        The number of moment conditions.
+    k_params : int
+        The number of parameters.
 
     Notes
     -----
@@ -490,16 +495,10 @@ class GMM(Model):
     Which of this are required and how they are used depends on the moment
     conditions of the subclass.
 
-    Warning:
-
-    Options for various methods have not been fully implemented and
-    are still missing in several methods.
-
-
-    TODO:
-    currently onestep (maxiter=0) still produces an updated estimate of bse
-    and cov_params.
-
+    The default covariance of the parameter estimates assumes optimal
+    weights, also after one step (``maxiter=0``); see the
+    `has_optimal_weights` option of `fit` and `GMMResults.calc_cov_params`
+    for alternatives.
     """
 
     results_class = "GMMResults"
@@ -636,40 +635,45 @@ class GMM(Model):
             given then the method `start_weights` is used which depends on
             the subclass, for IV subclasses `inv_weights = z'z` where `z` are
             the instruments, otherwise an identity matrix is used.
-        weights_method : str, defines method for robust
-            Options here are similar to :mod:`statsmodels.stats.robust_covariance`
-            default is heteroscedasticity consistent, HC0
+        weights_method : {"cov", "hac", "iid", "flatkernel"}, optional
+            The estimator of the covariance of the moment conditions, used
+            for the weight matrix of the next step and for the covariance of
+            the parameter estimates:
 
-            currently available methods are
+            - "cov" (the default): heteroscedasticity robust, the covariance
+              of the moment conditions (HC0), optionally with a degrees of
+              freedom correction
+            - "hac": heteroscedasticity and autocorrelation robust (HAC),
+              requires `maxlag` in `wargs`
+            - "iid": homoscedastic, for moment conditions ``z * u`` where the
+              error ``u`` is independent of the instruments ``z``, IV models
+              only
+            - "flatkernel": HAC with the truncated (flat) kernel, requires
+              `maxlag` in `wargs`
 
-            - `cov` : HC0, optionally with degrees of freedom correction
-            - `hac` :
-            - `iid` : untested, only for Z*u case, IV cases with u as error indep of Z
-            - `ac` : not available yet
-            - `cluster` : not connected yet
-            - others from robust_covariance
+        wargs : dict, optional
+            options of `weights_method`
 
-        wargs : tuple or dict,
-            required and optional arguments for weights_method
+            - "centered" : bool, whether the moment conditions are centered
+              on their means, all weights methods. Default is True.
+            - "ddof" : int or "k_params", degrees of freedom correction,
+              "cov" and "iid" only. The divisor is ``nobs - ddof``.
+            - "maxlag" : int, number of lags, "hac" and "flatkernel" only
+            - "kernel" : callable, the kernel of "hac", a function of
+              `maxlag` that returns the weights of lags 0 to `maxlag`. The
+              default is the Bartlett kernel,
+              `statsmodels.stats.sandwich_covariance.weights_bartlett`.
 
-            - `centered` : bool,
-              indicates whether moments are centered for the calculation of the weights
-              and covariance matrix, applies to all weight_methods
-            - `ddof` : int
-              degrees of freedom correction, applies currently only to `cov`
-            - `maxlag` : int
-              number of lags to include in HAC calculation , applies only to `hac`
-            - others not yet, e.g., groups for cluster robust
-
-        has_optimal_weights: If true, then the calculation of the covariance
-              matrix assumes that we have optimal GMM with :math:`W = S^{-1}`.
-              Default is True.
-              TODO: do we want to have a different default after `onestep`?
-        optim_method : str, default is 'bfgs'
-            numerical optimization method. Currently not all optimizers that
-            are available in LikelihoodModels are connected.
-        optim_args : dict
-            keyword arguments for the numerical optimizer.
+        has_optimal_weights : bool, optional
+            If True (the default), then the calculation of the covariance
+            matrix assumes that we have optimal GMM with :math:`W = S^{-1}`.
+            If False, the sandwich covariance with the weight matrix of the
+            last step is used.
+        optim_method : str, optional
+            numerical optimizer, see `fitgmm`. The default is "bfgs".
+        optim_args : dict, optional
+            keyword arguments for the numerical optimizer. ``disp`` is 1 if
+            it is not given.
 
         Returns
         -------
@@ -678,12 +682,10 @@ class GMM(Model):
 
         Notes
         -----
-
-        Warning: One-step estimation, `maxiter` either 0 or 1, still has
-        problems (at least compared to Stata's gmm).
-        By default it uses a heteroscedasticity robust covariance matrix, but
-        uses the assumption that the weight matrix is optimal.
-        See options for cov_params in the results instance.
+        By default the covariance of the parameter estimates is
+        heteroscedasticity robust and assumes that the weight matrix is
+        optimal, also after one step. Stata's default after one step is the
+        sandwich covariance, ``has_optimal_weights=False``.
 
         The same options as for weight matrix also apply to the calculation of
         the estimate of the covariance matrix of the parameter estimates.
@@ -985,13 +987,11 @@ class GMM(Model):
         ----------
         params : ndarray
             parameter values at which objective is evaluated
-        weights_method : str, defines method for robust
-            Options here are similar to :mod:`statsmodels.stats.robust_covariance`
-            default is heteroscedasticity consistent, HC0. See
-            `calc_weightmatrix` for details.
-        wargs : tuple or dict
-            required and optional arguments for weights_method, see
-            `calc_weightmatrix` for details.
+        weights_method : str, optional
+            The method for the weight matrix, see `fit` for the options. The
+            default is "cov".
+        wargs : dict, optional
+            options of `weights_method`, see `fit`.
 
         Returns
         -------
@@ -1027,20 +1027,19 @@ class GMM(Model):
             starting value for parameters
         maxiter : int
             maximum number of iterations
-        start_invweights : array (nmoms, nmoms)
-            initial inverse weighting matrix; if None, then the identity
-            matrix is used
-        weights_method : {'cov', ...}
-            method to use to estimate the optimal weighting matrix,
-            see calc_weightmatrix for details
-        wargs : tuple or dict
-            required and optional arguments for weights_method, see
-            calc_weightmatrix for details
-        optim_method : str, default is 'bfgs'
+        start_invweights : array (nmoms, nmoms), optional
+            initial inverse weighting matrix; if None, then
+            ``start_weights(inv=True)`` is used, the identity matrix in
+            `GMM`, ``instrument.T @ instrument / nobs`` in the IV classes.
+        weights_method : str, optional
+            method to use to estimate the optimal weighting matrix, see
+            `fit` for the options. The default is "cov".
+        wargs : dict, optional
+            options of `weights_method`, see `fit`.
+        optim_method : str, optional
             numerical optimization method used in `fitgmm` for each
-            iteration. Currently not all optimizers that are available in
-            LikelihoodModels are connected.
-        optim_args : dict
+            iteration. The default is "bfgs".
+        optim_args : dict, optional
             keyword arguments for the numerical optimizer.
 
         Returns
@@ -1048,15 +1047,10 @@ class GMM(Model):
         params : ndarray
             estimated parameters
         weights : ndarray
-            optimal weighting matrix calculated with final parameter
-            estimates
-
-        Notes
-        -----
-
-
-
-
+            the weighting matrix of the last iteration, with which `params`
+            were estimated: the inverse of `start_invweights` after one
+            iteration, otherwise the inverse of the covariance of the moment
+            conditions at the estimate of the previous iteration.
         """
         self.history = []
         momcond = self.momcond
@@ -1103,14 +1097,13 @@ class GMM(Model):
         moms : ndarray
             moment conditions (nobs x nmoms) for all observations evaluated at
             a parameter value
-        weights_method : str 'cov'
-            If method='cov' is cov then the matrix is calculated as simple
-            covariance of the moment conditions.
-            see fit method for available options for the weight and covariance
-            matrix
-        wargs : tuple or dict
-            parameters that are required by some kernel methods to
-            estimate the long-run covariance. Not used yet.
+        weights_method : str, optional
+            The estimator of the covariance of the moment conditions, see
+            `fit` for the options. The default, "cov", is the covariance of
+            the moment conditions.
+        wargs : dict, optional
+            options of `weights_method`, see `fit`: "centered", "ddof",
+            "maxlag" and "kernel".
         params : ndarray, optional
             parameter values at which the moment conditions were evaluated.
             Required for `weights_method='iid'` where the error term needs
@@ -1259,9 +1252,12 @@ class GMM(Model):
             is true, then the centered finite difference calculation is
             used. Otherwise the one-sided forward differences are used.
 
-        TODO: looks like not used yet
-              missing argument `weights`
-
+        Returns
+        -------
+        ndarray
+            The derivative of the mean of the moment conditions with respect
+            to the parameters, (k_moms, k_params). It is used for the
+            covariance of the parameter estimates.
         """
 
         momcond = self.momcond_mean
@@ -1333,7 +1329,25 @@ class GMM(Model):
 
 # TODO: wrong superclass, I want tvalues, ... right now
 class GMMResults(LikelihoodModelResults):
-    """just a storage class right now"""
+    """
+    Results of GMM estimation
+
+    Attributes
+    ----------
+    params : ndarray
+        The parameter estimates.
+    weights : ndarray
+        The weight matrix of the last estimation step.
+    wargs : dict
+        The options of the weight matrix used in `fit`.
+    options_other : dict
+        Other options used in `fit`: "weights_method",
+        "has_optimal_weights" and "optim_method".
+    q : float
+        The GMM objective function at the estimate.
+    jval : float
+        Hansen's J statistic, ``nobs * q``.
+    """
 
     use_t = False
 
@@ -1356,7 +1370,7 @@ class GMMResults(LikelihoodModelResults):
 
     @cache_readonly
     def jval(self):
-        """nobs_moms attached by momcond_mean"""
+        """Hansen's J statistic, nobs times the objective function"""
         return self.q * self.model.nobs_moms
 
     def _cov_params(self, **kwds):
@@ -1506,8 +1520,18 @@ class GMMResults(LikelihoodModelResults):
     def jtest(self):
         """overidentification test
 
-        I guess this is missing a division by nobs,
-        what's the normalization in jval ?
+        Hansen's J test that the moment conditions hold, with the weight
+        matrix of the estimate.
+
+        Returns
+        -------
+        jstat : float
+            The J statistic, `jval`.
+        pvalue : float
+            The p-value of the chi-square distribution with ``df`` degrees of
+            freedom.
+        df : int
+            The number of moment conditions minus the number of parameters.
         """
 
         jstat = self.jval
@@ -1521,14 +1545,26 @@ class GMMResults(LikelihoodModelResults):
         This assumes that some moment restrictions have been dropped in one
         of the GMM estimates relative to the other.
 
-        Not tested yet
-
         We are comparing two separately estimated models, that use different
         weighting matrices. It is not guaranteed that the resulting
         difference is positive.
 
-        TODO: Check in which cases Stata programs use the same weigths
+        Parameters
+        ----------
+        other : GMMResults
+            The results of the model with a subset (or superset) of the
+            moment conditions of this model.
 
+        Returns
+        -------
+        jdiff : float
+            The difference of the J statistics of the larger and the smaller
+            model.
+        pvalue : float
+            The p-value of the chi-square distribution with ``df`` degrees of
+            freedom.
+        df : int
+            The difference of the number of moment conditions.
         """
         jstat1 = self.jval
         k_moms1 = self.model.nmoms
@@ -1623,6 +1659,28 @@ class IVGMM(GMM):
     A linear function for the conditional mean is defined as default but the
     methods should be overwritten by subclasses, currently `LinearIVGMM` and
     `NonlinearIVGMM` are implemented as subclasses.
+
+    The moment conditions are ``E[z * (y - x b)] = 0``.
+
+    Parameters
+    ----------
+    endog : array_like
+        dependent endogenous variable, ``y``
+    exog : array_like
+        explanatory, right hand side variables, ``x``, including explanatory
+        variables that are endogenous.
+    instrument : array_like
+        Instrumental variables, ``z``, both included and excluded exogenous
+        variables
+    k_moms : int, optional
+        number of moment conditions, the number of columns of `instrument`
+        by default.
+    k_params : int, optional
+        number of parameters, the number of columns of `exog` by default.
+    missing : str, optional
+        Missing value handling: "none" (the default), "drop" or "raise".
+    **kwds
+        additional variables that are attached to the model
 
     See Also
     --------
@@ -1790,7 +1848,7 @@ class NonlinearIVGMM(IVGMM):
     exog : array_like
         explanatory, right hand side variables, including explanatory variables
         that are endogenous.
-    instruments : array_like
+    instrument : array_like
         Instrumental variables, variables that are exogenous to the error
         in the linear model containing both included and excluded exogenous
         variables
@@ -1798,6 +1856,8 @@ class NonlinearIVGMM(IVGMM):
         function for the mean or conditional expectation of the endogenous
         variable. The function will be called with parameters and the array of
         explanatory, right hand side variables, `func(params, exog)`
+    **kwds
+        `k_moms`, `k_params`, `missing` and additional variables, see `GMM`.
 
     Notes
     -----
