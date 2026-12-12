@@ -76,6 +76,246 @@ def noisy_data():
     return x, y
 
 
+@pytest.mark.parametrize("it", [0, 1, 3])
+@pytest.mark.parametrize("k", [6, 10, 40], ids=["k=6", "k=10", "frac=1"])
+def test_lowess_direct(noisy_data, k, it):
+    # frac * nobs = k nearest neighbours; k=40 is all of the data
+    x, y = noisy_data
+    rng = np.random.default_rng(4)
+    perm = rng.permutation(x.shape[0])
+    res = lowess(y[perm], x[perm], frac=k / x.shape[0], it=it)
+    assert_allclose(res[:, 0], x, rtol=1e-15)
+    # atol: some fits are close to zero, y is of order 1
+    expected = _direct_lowess(x, y, x, k, it)
+    assert_allclose(res[:, 1], expected, rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.parametrize("it", [0, 2])
+@pytest.mark.parametrize("frac", [0.0, 0.05, 0.075], ids=["frac=0", "k=2", "k=3"])
+def test_lowess_window_of_two_or_three_points(noisy_data, frac, it):
+    # At least two neighbours are used, and the farthest of at most three has
+    # weight zero, so each local regression uses at most two points, one of
+    # them the point itself: lowess interpolates the data
+    x, y = noisy_data
+    res = lowess(y, x, frac=frac, it=it, is_sorted=True)
+    # atol: the fits combine y values of order 1
+    assert_allclose(res[:, 1], y, rtol=1e-12, atol=1e-14)
+
+
+def test_lowess_xvals_window_of_three_points():
+    # A third of the way between equally spaced points, the two nearest
+    # neighbours bracket xval and the third has weight zero: the fit is the
+    # linear interpolation of the data
+    rng = np.random.default_rng(1212)
+    x = np.arange(20.0)
+    y = rng.standard_normal(20)
+    xvals = x[:-1] + 1 / 3
+    res = lowess(y, x, frac=3 / 20, it=0, xvals=xvals)
+    # atol: the fits combine y values of order 1
+    assert_allclose(res, np.interp(xvals, x, y), rtol=1e-10, atol=1e-14)
+
+
+@pytest.mark.parametrize("it", [0, 3])
+@pytest.mark.parametrize("frac", [0.15, 0.5, 1.0])
+def test_lowess_line(frac, it):
+    # A local linear fit reproduces a line, also in the robustness
+    # iterations, where the residual scale is zero up to rounding
+    x = np.linspace(0, 10, 21)
+    y = 2 + 3 * x
+    res = lowess(y, x, frac=frac, it=it)
+    assert_allclose(res, np.column_stack([x, y]), rtol=1e-10)
+
+
+@pytest.mark.parametrize("delta", [0.3, 1.5, 100.0])
+def test_lowess_delta_interpolates(noisy_data, delta):
+    # The local regressions skip points within delta of the last fitted
+    # point and interpolate linearly between the fits on either side
+    x, y = noisy_data
+    n = x.shape[0]
+    exact = _direct_lowess(x, y, x, 10, 0)
+    res = lowess(y, x, frac=10 / n, it=0, delta=delta)
+    fit = res[:, 1]
+    # atol: some fits are close to zero, y is of order 1
+    fitted = np.flatnonzero(np.isclose(fit, exact, rtol=1e-10, atol=1e-10))
+    assert fitted[0] == 0
+    assert fitted[-1] == n - 1
+    assert fitted.shape[0] < n
+    interpolated = np.interp(x, x[fitted], exact[fitted])
+    assert_allclose(fit, interpolated, rtol=1e-10, atol=1e-10)
+    # Points are skipped only within delta of the last fitted point, and the
+    # next fitted point is the farthest one within delta (with an extra fit
+    # allowed before the last point)
+    for left, right in pairwise(fitted):
+        if right > left + 1:
+            assert x[right] - x[left] <= delta
+        if right + 1 < n - 1:
+            assert x[right + 1] - x[left] > delta
+
+
+@pytest.mark.parametrize("it", [0, 2])
+@pytest.mark.parametrize(
+    "where, is_sorted",
+    [
+        ("inside", False),
+        ("inside", True),
+        ("ends", True),
+        ("outside", False),
+        ("outside", True),
+        ("unsorted", False),
+    ],
+)
+def test_lowess_xvals_direct(noisy_data, where, is_sorted, it):
+    x, y = noisy_data
+    xvals = {
+        "inside": np.linspace(1.0, 9.0, 7),
+        "ends": x[[0, -1]],
+        "outside": np.array([x[0] - 1.0, x[-1] + 1.5]),
+        "unsorted": np.array([7.3, 0.4, 9.9, 2.2, 5.0]),
+    }[where]
+    if not is_sorted:
+        rng = np.random.default_rng(6)
+        perm = rng.permutation(x.shape[0])
+        x, y = x[perm], y[perm]
+    res = lowess(y, x, frac=0.25, it=it, xvals=xvals, is_sorted=is_sorted)
+    # The fit at xvals uses the robustness weights of `it` iterations at the
+    # data, so it equals the fit at the data where xvals are data points
+    # atol: some fits are close to zero, y is of order 1
+    assert_allclose(res, _direct_lowess(x, y, xvals, 10, it), rtol=1e-10, atol=1e-10)
+
+
+def test_lowess_xvals_drop_missing(noisy_data):
+    # Non-finite xvals give nan with missing="drop", in the order of xvals
+    x, y = noisy_data
+    xvals = np.array([8.0, np.nan, 2.0, np.inf])
+    res = lowess(y, x, frac=0.25, it=1, xvals=xvals)
+    expected = _direct_lowess(x, y, xvals[[0, 2]], 10, 1)
+    assert_equal(np.isnan(res), [False, True, False, True])
+    assert_allclose(res[[0, 2]], expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("missing", ["none", "drop", "raise"])
+def test_lowess_missing_finite_data(noisy_data, missing):
+    # Without nan or inf all three options fit the same data
+    x, y = noisy_data
+    res = lowess(y, x, frac=0.25, it=1, missing=missing)
+    # atol: some fits are close to zero, y is of order 1
+    expected = _direct_lowess(x, y, x, 10, 1)
+    assert_allclose(res[:, 1], expected, rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.parametrize("return_sorted", [True, False])
+def test_lowess_drop_missing(noisy_data, return_sorted):
+    # missing="drop" fits the finite observations; return_sorted=False keeps
+    # the order and length of the input with nan for the dropped ones
+    x, y = noisy_data
+    rng = np.random.default_rng(5)
+    perm = rng.permutation(x.shape[0])
+    x, y = x[perm], y[perm]
+    x[3] = np.nan
+    y[[10, 20]] = [np.nan, np.inf]
+    valid = np.isfinite(x) & np.isfinite(y)
+    # 37 observations are left, frac gives 10 neighbours
+    expected = _direct_lowess(x[valid], y[valid], x[valid], 10, 1)
+    res = lowess(y, x, frac=10 / 37, it=1, return_sorted=return_sorted)
+    # atol: some fits are close to zero, y is of order 1
+    if return_sorted:
+        order = np.argsort(x[valid])
+        assert res.shape == (37, 2)
+        assert_allclose(res[:, 0], x[valid][order], rtol=1e-15)
+        assert_allclose(res[:, 1], expected[order], rtol=1e-10, atol=1e-10)
+    else:
+        assert res.shape == (40,)
+        assert_equal(np.isnan(res), ~valid)
+        assert_allclose(res[valid], expected, rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.parametrize("delta", [0.0, 0.5])
+@pytest.mark.parametrize("it", [0, 2])
+def test_lowess_ties(it, delta):
+    # Every x value three times, in random order. Each window of 12 points
+    # spans several x values, the fits at tied x are equal and equal the
+    # direct ones. A delta below the spacing of the x values only copies the
+    # fit to the ties.
+    rng = np.random.default_rng(31)
+    x = np.repeat(np.arange(15.0), 3)
+    y = np.sqrt(x) + 0.2 * rng.standard_normal(45)
+    perm = rng.permutation(45)
+    res = lowess(y[perm], x[perm], frac=12 / 45, it=it, delta=delta)
+    assert_allclose(res[:, 0], x, rtol=1e-15)
+    expected = _direct_lowess(x, y, x, 12, it)
+    assert_allclose(res[:, 1], expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("frac", [0.15, 0.5])
+@pytest.mark.parametrize("it", [0, 2])
+def test_lowess_old_direct(noisy_data, frac, it):
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    x, y = noisy_data
+    rng = np.random.default_rng(7)
+    perm = rng.permutation(x.shape[0])
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(y[perm], x[perm], frac=frac, it=it)
+    k = int(frac * x.shape[0])
+    assert_allclose(res[:, 0], x, rtol=1e-15)
+    # atol: some fits are close to zero, y is of order 1
+    expected = _direct_lowess(x, y, x, k, it)
+    assert_allclose(res[:, 1], expected, rtol=1e-10, atol=1e-10)
+
+
+def test_lowess_old_frac_one(noisy_data):
+    # All points are neighbours, as in lowess
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    x, y = noisy_data
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(y, x, frac=1.0, it=1)
+    # atol: some fits are close to zero, y is of order 1
+    expected = lowess(y, x, frac=1.0, it=1)
+    assert_allclose(res, expected, rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "endog, exog, msg",
+    [
+        (np.ones(10), np.ones((10, 1)), "exog must be a vector"),
+        (np.ones((10, 1)), np.ones(10), "endog must be a vector"),
+        (np.ones(9), np.arange(10.0), "exog and endog must have same length"),
+    ],
+    ids=["exog-2d", "endog-2d", "length"],
+)
+def test_lowess_old_input_errors(endog, exog, msg):
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    with (
+        pytest.raises(ValueError, match=msg),
+        pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"),
+    ):
+        lowess_old(endog, exog)
+
+
+@pytest.mark.parametrize(
+    "kwargs, msg",
+    [
+        ({"frac": -0.1}, "`frac` must be in the range"),
+        ({"frac": 1.5}, "`frac` must be in the range"),
+        ({"missing": "nan"}, "missing"),
+        ({"xvals": np.array([1.0, 2.0]), "delta": 0.5}, "non-zero 'delta' and 'xvals'"),
+    ],
+    ids=["frac-negative", "frac-above-one", "missing", "delta-and-xvals"],
+)
+def test_lowess_invalid_options(kwargs, msg):
+    x = np.arange(20.0)
+    with pytest.raises(ValueError, match=msg):
+        lowess(np.sin(x), x, **kwargs)
+
+
+def test_lowess_length_mismatch():
+    x = np.arange(20.0)
+    with pytest.raises(ValueError, match="exog and endog must have same length"):
+        lowess(np.sin(x[:-1]), x)
+
+
 class TestLowess:
     def test_import(self):
         # this does not work
@@ -361,224 +601,6 @@ def test_lowess_array_like(convert):
     assert_allclose(res, np.column_stack([x, y]), rtol=1e-10)
 
 
-@pytest.mark.parametrize("it", [0, 1, 3])
-@pytest.mark.parametrize("k", [6, 10, 40], ids=["k=6", "k=10", "frac=1"])
-def test_lowess_direct(noisy_data, k, it):
-    # frac * nobs = k nearest neighbours; k=40 is all of the data
-    x, y = noisy_data
-    rng = np.random.default_rng(4)
-    perm = rng.permutation(x.shape[0])
-    res = lowess(y[perm], x[perm], frac=k / x.shape[0], it=it)
-    assert_allclose(res[:, 0], x, rtol=1e-15)
-    # atol: some fits are close to zero, y is of order 1
-    expected = _direct_lowess(x, y, x, k, it)
-    assert_allclose(res[:, 1], expected, rtol=1e-10, atol=1e-10)
-
-
-@pytest.mark.parametrize("it", [0, 2])
-@pytest.mark.parametrize("frac", [0.0, 0.05, 0.075], ids=["frac=0", "k=2", "k=3"])
-def test_lowess_window_of_two_or_three_points(noisy_data, frac, it):
-    # At least two neighbours are used, and the farthest of at most three has
-    # weight zero, so each local regression uses at most two points, one of
-    # them the point itself: lowess interpolates the data
-    x, y = noisy_data
-    res = lowess(y, x, frac=frac, it=it, is_sorted=True)
-    # atol: the fits combine y values of order 1
-    assert_allclose(res[:, 1], y, rtol=1e-12, atol=1e-14)
-
-
-def test_lowess_xvals_window_of_three_points():
-    # A third of the way between equally spaced points, the two nearest
-    # neighbours bracket xval and the third has weight zero: the fit is the
-    # linear interpolation of the data
-    rng = np.random.default_rng(1212)
-    x = np.arange(20.0)
-    y = rng.standard_normal(20)
-    xvals = x[:-1] + 1 / 3
-    res = lowess(y, x, frac=3 / 20, it=0, xvals=xvals)
-    # atol: the fits combine y values of order 1
-    assert_allclose(res, np.interp(xvals, x, y), rtol=1e-10, atol=1e-14)
-
-
-@pytest.mark.parametrize("it", [0, 3])
-@pytest.mark.parametrize("frac", [0.15, 0.5, 1.0])
-def test_lowess_line(frac, it):
-    # A local linear fit reproduces a line, also in the robustness
-    # iterations, where the residual scale is zero up to rounding
-    x = np.linspace(0, 10, 21)
-    y = 2 + 3 * x
-    res = lowess(y, x, frac=frac, it=it)
-    assert_allclose(res, np.column_stack([x, y]), rtol=1e-10)
-
-
-@pytest.mark.parametrize("delta", [0.3, 1.5, 100.0])
-def test_lowess_delta_interpolates(noisy_data, delta):
-    # The local regressions skip points within delta of the last fitted
-    # point and interpolate linearly between the fits on either side
-    x, y = noisy_data
-    n = x.shape[0]
-    exact = _direct_lowess(x, y, x, 10, 0)
-    res = lowess(y, x, frac=10 / n, it=0, delta=delta)
-    fit = res[:, 1]
-    # atol: some fits are close to zero, y is of order 1
-    fitted = np.flatnonzero(np.isclose(fit, exact, rtol=1e-10, atol=1e-10))
-    assert fitted[0] == 0
-    assert fitted[-1] == n - 1
-    assert fitted.shape[0] < n
-    interpolated = np.interp(x, x[fitted], exact[fitted])
-    assert_allclose(fit, interpolated, rtol=1e-10, atol=1e-10)
-    # Points are skipped only within delta of the last fitted point, and the
-    # next fitted point is the farthest one within delta (with an extra fit
-    # allowed before the last point)
-    for left, right in pairwise(fitted):
-        if right > left + 1:
-            assert x[right] - x[left] <= delta
-        if right + 1 < n - 1:
-            assert x[right + 1] - x[left] > delta
-
-
-@pytest.mark.parametrize("it", [0, 2])
-@pytest.mark.parametrize(
-    "where, is_sorted",
-    [
-        ("inside", False),
-        ("inside", True),
-        ("ends", True),
-        ("outside", False),
-        ("outside", True),
-        ("unsorted", False),
-    ],
-)
-def test_lowess_xvals_direct(noisy_data, where, is_sorted, it):
-    x, y = noisy_data
-    xvals = {
-        "inside": np.linspace(1.0, 9.0, 7),
-        "ends": x[[0, -1]],
-        "outside": np.array([x[0] - 1.0, x[-1] + 1.5]),
-        "unsorted": np.array([7.3, 0.4, 9.9, 2.2, 5.0]),
-    }[where]
-    if not is_sorted:
-        rng = np.random.default_rng(6)
-        perm = rng.permutation(x.shape[0])
-        x, y = x[perm], y[perm]
-    res = lowess(y, x, frac=0.25, it=it, xvals=xvals, is_sorted=is_sorted)
-    # The fit at xvals uses the robustness weights of `it` iterations at the
-    # data, so it equals the fit at the data where xvals are data points
-    # atol: some fits are close to zero, y is of order 1
-    assert_allclose(res, _direct_lowess(x, y, xvals, 10, it), rtol=1e-10, atol=1e-10)
-
-
-def test_lowess_xvals_drop_missing(noisy_data):
-    # Non-finite xvals give nan with missing="drop", in the order of xvals
-    x, y = noisy_data
-    xvals = np.array([8.0, np.nan, 2.0, np.inf])
-    res = lowess(y, x, frac=0.25, it=1, xvals=xvals)
-    expected = _direct_lowess(x, y, xvals[[0, 2]], 10, 1)
-    assert_equal(np.isnan(res), [False, True, False, True])
-    assert_allclose(res[[0, 2]], expected, rtol=1e-10)
-
-
-@pytest.mark.parametrize("missing", ["none", "drop", "raise"])
-def test_lowess_missing_finite_data(noisy_data, missing):
-    # Without nan or inf all three options fit the same data
-    x, y = noisy_data
-    res = lowess(y, x, frac=0.25, it=1, missing=missing)
-    # atol: some fits are close to zero, y is of order 1
-    expected = _direct_lowess(x, y, x, 10, 1)
-    assert_allclose(res[:, 1], expected, rtol=1e-10, atol=1e-10)
-
-
-@pytest.mark.parametrize("return_sorted", [True, False])
-def test_lowess_drop_missing(noisy_data, return_sorted):
-    # missing="drop" fits the finite observations; return_sorted=False keeps
-    # the order and length of the input with nan for the dropped ones
-    x, y = noisy_data
-    rng = np.random.default_rng(5)
-    perm = rng.permutation(x.shape[0])
-    x, y = x[perm], y[perm]
-    x[3] = np.nan
-    y[[10, 20]] = [np.nan, np.inf]
-    valid = np.isfinite(x) & np.isfinite(y)
-    # 37 observations are left, frac gives 10 neighbours
-    expected = _direct_lowess(x[valid], y[valid], x[valid], 10, 1)
-    res = lowess(y, x, frac=10 / 37, it=1, return_sorted=return_sorted)
-    # atol: some fits are close to zero, y is of order 1
-    if return_sorted:
-        order = np.argsort(x[valid])
-        assert res.shape == (37, 2)
-        assert_allclose(res[:, 0], x[valid][order], rtol=1e-15)
-        assert_allclose(res[:, 1], expected[order], rtol=1e-10, atol=1e-10)
-    else:
-        assert res.shape == (40,)
-        assert_equal(np.isnan(res), ~valid)
-        assert_allclose(res[valid], expected, rtol=1e-10, atol=1e-10)
-
-
-@pytest.mark.parametrize("delta", [0.0, 0.5])
-@pytest.mark.parametrize("it", [0, 2])
-def test_lowess_ties(it, delta):
-    # Every x value three times, in random order. Each window of 12 points
-    # spans several x values, the fits at tied x are equal and equal the
-    # direct ones. A delta below the spacing of the x values only copies the
-    # fit to the ties.
-    rng = np.random.default_rng(31)
-    x = np.repeat(np.arange(15.0), 3)
-    y = np.sqrt(x) + 0.2 * rng.standard_normal(45)
-    perm = rng.permutation(45)
-    res = lowess(y[perm], x[perm], frac=12 / 45, it=it, delta=delta)
-    assert_allclose(res[:, 0], x, rtol=1e-15)
-    expected = _direct_lowess(x, y, x, 12, it)
-    assert_allclose(res[:, 1], expected, rtol=1e-10)
-
-
-@pytest.mark.parametrize("frac", [0.15, 0.5])
-@pytest.mark.parametrize("it", [0, 2])
-def test_lowess_old_direct(noisy_data, frac, it):
-    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
-
-    x, y = noisy_data
-    rng = np.random.default_rng(7)
-    perm = rng.permutation(x.shape[0])
-    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
-        res = lowess_old(y[perm], x[perm], frac=frac, it=it)
-    k = int(frac * x.shape[0])
-    assert_allclose(res[:, 0], x, rtol=1e-15)
-    # atol: some fits are close to zero, y is of order 1
-    expected = _direct_lowess(x, y, x, k, it)
-    assert_allclose(res[:, 1], expected, rtol=1e-10, atol=1e-10)
-
-
-def test_lowess_old_frac_one(noisy_data):
-    # All points are neighbours, as in lowess
-    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
-
-    x, y = noisy_data
-    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
-        res = lowess_old(y, x, frac=1.0, it=1)
-    # atol: some fits are close to zero, y is of order 1
-    expected = lowess(y, x, frac=1.0, it=1)
-    assert_allclose(res, expected, rtol=1e-10, atol=1e-10)
-
-
-@pytest.mark.parametrize(
-    "endog, exog, msg",
-    [
-        (np.ones(10), np.ones((10, 1)), "exog must be a vector"),
-        (np.ones((10, 1)), np.ones(10), "endog must be a vector"),
-        (np.ones(9), np.arange(10.0), "exog and endog must have same length"),
-    ],
-    ids=["exog-2d", "endog-2d", "length"],
-)
-def test_lowess_old_input_errors(endog, exog, msg):
-    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
-
-    with (
-        pytest.raises(ValueError, match=msg),
-        pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"),
-    ):
-        lowess_old(endog, exog)
-
-
 @pytest.mark.parametrize(
     "endog, exog, name",
     [
@@ -605,28 +627,6 @@ def test_lowess_rejects_non_1d_xvals(xvals, ndim):
     msg = f"xvals must have 1 dimension, but has {ndim}"
     with pytest.raises(ValueError, match=msg):
         lowess(np.sin(x), x, xvals=xvals)
-
-
-@pytest.mark.parametrize(
-    "kwargs, msg",
-    [
-        ({"frac": -0.1}, "`frac` must be in the range"),
-        ({"frac": 1.5}, "`frac` must be in the range"),
-        ({"missing": "nan"}, "missing"),
-        ({"xvals": np.array([1.0, 2.0]), "delta": 0.5}, "non-zero 'delta' and 'xvals'"),
-    ],
-    ids=["frac-negative", "frac-above-one", "missing", "delta-and-xvals"],
-)
-def test_lowess_invalid_options(kwargs, msg):
-    x = np.arange(20.0)
-    with pytest.raises(ValueError, match=msg):
-        lowess(np.sin(x), x, **kwargs)
-
-
-def test_lowess_length_mismatch():
-    x = np.arange(20.0)
-    with pytest.raises(ValueError, match="exog and endog must have same length"):
-        lowess(np.sin(x[:-1]), x)
 
 
 @pytest.mark.parametrize("convert", [list, pd.Series, np.asarray, tuple])
