@@ -190,9 +190,44 @@ class ACSkewT_gen(distributions.rv_continuous):
         return z / np.sqrt(V / df)
 
     def _munp(self, n, df, alpha):
-        # use pdf integration with _mom0_sc if only _pdf is defined.
-        # default stats calculation uses ppf
-        return self._mom0_sc(n, df, alpha)
+        # Z = X / sqrt(V / df) with X skew normal(alpha) and V chi2(df)
+        # independent, so that E[Z**n] = E[X**n] * E[(df / V)**(n / 2)].
+        # X = delta * |U0| + sqrt(1 - delta**2) * U1 with U0, U1 independent
+        # standard normal, and E|U|**k = 2**(k / 2) * gamma((k + 1) / 2) /
+        # sqrt(pi), which is also E[U**k] for even k.
+        delta = alpha / np.sqrt(1 + alpha**2)
+        mom_x = 0.0
+        for j in range(n + 1):
+            k = n - j
+            if k % 2:
+                continue
+            mom_x = mom_x + (
+                special.comb(n, j)
+                * delta**j
+                * (1 - delta**2) ** (k / 2)
+                * 2 ** (n / 2)
+                * special.gamma((j + 1) / 2)
+                * special.gamma((k + 1) / 2)
+                / np.pi
+            )
+        # E[(df / V)**(n / 2)] = (df / 2)**(n / 2) * gamma((df - n) / 2)
+        # / gamma(df / 2), finite for df > n only
+        with np.errstate(divide="ignore", invalid="ignore"):
+            mom = mom_x * (df / 2) ** (n / 2) / special.poch((df - n) / 2, n / 2)
+        # The n-th moment is infinite for even n and undefined for odd n when
+        # df <= n, because both tails decay like |x|**(-df - 1)
+        return np.where(df > n, mom, np.nan if n % 2 else np.inf)
+
+    def _stats(self, df, alpha):
+        mu, mu2p, mu3p, mu4p = (self._munp(n, df, alpha) for n in range(1, 5))
+        with np.errstate(invalid="ignore"):
+            mu2 = mu2p - mu**2
+            g1 = (mu3p - 3 * mu * mu2 - mu**3) / mu2**1.5
+            mu4 = mu4p - 4 * mu * mu3p + 6 * mu**2 * mu2p - 3 * mu**4
+            g2 = mu4 / mu2**2 - 3
+        # For 2 < df <= 4 the fourth moment is infinite and the variance finite
+        g2 = np.where((df > 2) & (df <= 4), np.inf, g2)
+        return mu, mu2, g1, g2
 
     def _pdf(self, x, df, alpha):
         # 2*normpdf(x)*normcdf(alpha*x)

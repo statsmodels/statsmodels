@@ -9,7 +9,7 @@ from statsmodels.compat.scipy import SP_LT_116
 import numpy as np
 from numpy.testing import assert_, assert_allclose, assert_almost_equal
 import pytest
-from scipy import special, stats
+from scipy import integrate, special, stats
 
 from statsmodels.sandbox.distributions.extras import (
     ACSkewT_gen,
@@ -209,6 +209,107 @@ def test_acskewt_rvs():
     assert_allclose(draws.var(), var, rtol=0.1)
     again = dist.rvs(df, alpha, size=nobs, random_state=np.random.default_rng(0))
     assert_allclose(again, draws, rtol=1e-15)
+
+
+def _acskewt_raw_moment(order, df, alpha):
+    # moment by numerical integration of the pdf, split at 0 for accuracy
+    dist = ACSkewT_gen()
+
+    def func(x):
+        return x**order * dist.pdf(x, df, alpha)
+
+    kwds = {"epsabs": 0, "epsrel": 1e-11, "limit": 200}
+    lower = integrate.quad(func, -np.inf, 0, **kwds)[0]
+    return lower + integrate.quad(func, 0, np.inf, **kwds)[0]
+
+
+@pytest.mark.parametrize("df, alpha", [(10.0, 5.0), (6.5, -2.0), (30.0, 0.5)])
+def test_acskewt_stats(df, alpha):
+    # stats, mean, var and moment integrated the pdf with 1-element arrays
+    # for the shapes: TypeError with numpy 2.5, DeprecationWarning before
+    dist = ACSkewT_gen()
+    m1, m2, m3, m4, m5 = (_acskewt_raw_moment(k, df, alpha) for k in range(1, 6))
+    var = m2 - m1**2
+    skew = (m3 - 3 * m1 * var - m1**3) / var**1.5
+    kurt = (m4 - 4 * m1 * m3 + 6 * m1**2 * m2 - 3 * m1**4) / var**2 - 3
+    res = dist.stats(df, alpha, moments="mvsk")
+    assert_allclose(res, [m1, var, skew, kurt], rtol=1e-8)
+    # Mean and variance in closed form, Azzalini and Capitanio (2003)
+    delta = alpha / np.sqrt(1 + alpha**2)
+    log_ratio = special.gammaln((df - 1) / 2) - special.gammaln(df / 2)
+    mean = delta * np.sqrt(df / np.pi) * np.exp(log_ratio)
+    assert_allclose(dist.mean(df, alpha), mean, rtol=1e-10)
+    assert_allclose(dist.var(df, alpha), df / (df - 2) - mean**2, rtol=1e-10)
+    assert_allclose(dist.std(df, alpha), np.sqrt(var), rtol=1e-8)
+    assert_allclose(dist.moment(5, df, alpha), m5, rtol=1e-8)
+    # location and scale
+    res = dist.stats(df, alpha, loc=1.5, scale=2.0, moments="mvsk")
+    assert_allclose(res, [1.5 + 2 * m1, 4 * var, skew, kurt], rtol=1e-8)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("df", [1.0, 2.0, 3.0, 4.0, 4.5, 12.0])
+def test_acskewt_stats_symmetric(df):
+    # alpha = 0 is Student's t. With an integer df, where moments are not
+    # finite, the computation must not warn
+    res = ACSkewT_gen().stats(df, 0.0, moments="mvsk")
+    expected = list(stats.t.stats(df, moments="mvsk"))
+    if df <= 1:
+        # scipy reports an infinite mean, which is undefined here
+        expected[0] = np.nan
+    assert_allclose(res, expected, rtol=1e-13, atol=0)
+
+
+@pytest.mark.parametrize(
+    "df, finite",
+    [
+        (0.8, [False, False, False, False]),
+        (1.5, [True, False, False, False]),
+        (2.5, [True, True, False, False]),
+        (3.5, [True, True, True, False]),
+    ],
+)
+def test_acskewt_stats_heavy_tails(df, finite):
+    # The moments of order k exist for df > k only: the mean is undefined for
+    # df <= 1, the variance infinite for df <= 2, the skewness undefined for
+    # df <= 3 and the kurtosis infinite for 2 < df <= 4
+    alpha = 2.0
+    delta = alpha / np.sqrt(1 + alpha**2)
+    log_ratio = special.gammaln((df - 1) / 2) - special.gammaln(df / 2)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        # Raw moments of Azzalini and Capitanio (2003)
+        m1 = delta * np.sqrt(df / np.pi) * np.exp(log_ratio)
+        m2 = df / (df - 2)
+        m3 = m1 * (3 - delta**2) * df / (df - 3)
+        var = m2 - m1**2
+        skew = (m3 - 3 * m1 * var - m1**3) / var**1.5
+    not_finite = [np.nan, np.inf if df > 1 else np.nan, np.nan]
+    not_finite.append(np.inf if df > 2 else np.nan)
+    expected = np.where(finite, [m1, var, skew, np.nan], not_finite)
+    dist = ACSkewT_gen()
+    res = dist.stats(df, alpha, moments="mvsk")
+    assert_allclose(res, expected, rtol=1e-12)
+
+
+def test_acskewt_moment_heavy_tails():
+    # Raw moments of order above 4 for df <= order: infinite for even and
+    # undefined for odd order
+    dist = ACSkewT_gen()
+    assert np.isnan(dist.moment(5, 4.5, 2.0))
+    assert np.isposinf(dist.moment(6, 5.5, 2.0))
+
+
+def test_acskewt_fit():
+    # fit started from method of moments estimates of loc and scale through
+    # stats, which raised TypeError with numpy 2.5
+    dist = ACSkewT_gen()
+    params = (6.0, 3.0, 1.0, 2.0)
+    data = dist.rvs(*params, size=1000, random_state=np.random.default_rng(0))
+    res = dist.fit(data)
+    # The estimate is a better fit than the true parameters, and close to
+    # them for this sample size (6.24, 3.03, 0.99, 1.99)
+    assert dist.nnlf(res, data) <= dist.nnlf(params, data)
+    assert_allclose(res, params, rtol=0.25)
 
 
 def test_pdf_mvsk_matches_pdf_moments():
