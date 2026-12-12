@@ -24,21 +24,21 @@ from statsmodels.nonparametric._kde_kernels import (
     CustomKernel,
     Epanechnikov,
     Gaussian,
-    NdKernel,
     Triangular,
     Tricube,
     Triweight,
     Uniform,
+    _NdKernel,
 )
 from statsmodels.nonparametric.kde import KDEUnivariate
 from statsmodels.sandbox.nonparametric.smoothers import KernelSmoother
 
-# NdKernel, CustomKernel.in_domain, smooth, smoothvar and smoothconf, and
+# CustomKernel.in_domain, smooth, smoothvar and smoothconf, and
 # Biweight.smoothconf_ are deprecated; their tests stay until the removal
 pytestmark = pytest.mark.filterwarnings(
-    r"ignore:statsmodels\.nonparametric\._kde_kernels\.(NdKernel|"
-    r"CustomKernel\.(in_domain|smooth|smoothvar|smoothconf)|Biweight\."
-    "smoothconf_) is not used by statsmodels:FutureWarning"
+    r"ignore:statsmodels\.nonparametric\._kde_kernels\.(CustomKernel\."
+    r"(in_domain|smooth|smoothvar|smoothconf)|Biweight\.smoothconf_) is not "
+    "used by statsmodels:FutureWarning"
 )
 
 
@@ -444,7 +444,7 @@ class TestNdKernel:
     # usage inside the sandbox code, silenced here so it doesn't fail the
     # suite under warnings-as-errors.
     def test_default_construction_uses_gaussian_and_identity_h(self):
-        ndk = NdKernel(2)
+        ndk = _NdKernel(2)
         assert isinstance(ndk._kernels, Gaussian)
         assert_allclose(np.asarray(ndk.H), np.eye(2))
 
@@ -455,27 +455,27 @@ class TestNdKernel:
         xs = rng.normal(size=(30, 2))
         x = np.array([0.3, -0.2])
         h = np.matrix(np.eye(2) * 4.0)
-        ndk = NdKernel(2, kernels=Gaussian(), H=h)
+        ndk = _NdKernel(2, kernels=Gaussian(), H=h)
         assert ndk.H is h
-        expected = NdKernel(2).density(xs / 2, x / 2)
+        expected = _NdKernel(2).density(xs / 2, x / 2)
         assert_allclose(ndk.density(xs, x), expected, rtol=1e-13)
 
     def test_h_property_getter_setter(self):
-        ndk = NdKernel(2)
+        ndk = _NdKernel(2)
         new_h = np.matrix(np.eye(2) * 2)
         ndk.H = new_h
         assert ndk.H is new_h
 
     def test_density_is_finite_and_matches_call(self):
         rs = np.random.RandomState(0)
-        ndk = NdKernel(2)
+        ndk = _NdKernel(2)
         xs = rs.normal(size=(30, 2))
         x = np.array([0.0, 0.0])
         result = ndk.density(xs, x)
         assert np.isfinite(result)
 
     def test_density_returns_nan_for_empty_input(self):
-        ndk = NdKernel(2)
+        ndk = _NdKernel(2)
         result = ndk.density(np.empty((0, 2)), np.array([0.0, 0.0]))
         assert np.isnan(result)
 
@@ -495,7 +495,7 @@ class TestNdKernel:
     )
     def test_density_with_weights(self):
         rs = np.random.RandomState(0)
-        ndk = NdKernel(2)
+        ndk = _NdKernel(2)
         xs = rs.normal(size=(30, 2))
         x = np.array([0.0, 0.0])
         ndk.weights = np.ones(30)
@@ -508,7 +508,7 @@ class TestNdKernel:
     def test_density_with_weights_matches_correct_weighted_mean_formula(self):
         # demonstrates the fix: sum(...) / sum(weights), not mean(...) / sum(weights)
         rs = np.random.RandomState(0)
-        ndk = NdKernel(2)
+        ndk = _NdKernel(2)
         xs = rs.normal(size=(30, 2))
         x = np.array([0.0, 0.0])
         weights = np.ones(30)
@@ -554,15 +554,6 @@ def test_biweight_smoothconf__deprecated():
         Biweight(h=0.5).smoothconf_(xs, xs**2, np.float64(0.25))
     assert len(rec) == 1
     assert rec[0].filename == __file__
-
-
-@pytest.mark.filterwarnings("ignore:the matrix subclass:PendingDeprecationWarning")
-def test_ndkernel_deprecated():
-    with pytest.warns(FutureWarning, match=DEPRECATED.format("NdKernel")) as rec:
-        NdKernel(2)
-    future = [w for w in rec if w.category is FutureWarning]
-    assert len(future) == 1
-    assert future[0].filename == __file__
 
 
 def test_kernelsmoother_does_not_warn():
