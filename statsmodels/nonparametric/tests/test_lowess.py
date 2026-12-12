@@ -244,6 +244,51 @@ class TestLowess:
         assert_(np.all(result[:, 1] > np.min(y) - 0.1))
         assert_(np.all(result[:, 1] < np.max(y) + 0.1))
 
+    @pytest.mark.parametrize("it", [0, 2])
+    def test_xvals_missing_raise(self, it):
+        # missing="raise" with xvals raised for any xvals, also finite ones
+        rng = np.random.default_rng(1129)
+        x = np.sort(rng.uniform(0.0, 10.0, 50))
+        y = np.sin(x) + 0.2 * rng.standard_normal(50)
+        idx = np.array([40, 10, 25])
+        res = lowess(y, x, frac=0.4, it=it, xvals=x[idx], missing="raise")
+        # xvals at data points give the fit at the data
+        expected = lowess(y, x, frac=0.4, it=it)[idx, 1]
+        assert_allclose(res, expected, rtol=1e-13)
+        with pytest.raises(ValueError, match="nan or inf found in xvals"):
+            lowess(y, x, xvals=np.array([1.0, np.nan]), missing="raise")
+        with pytest.raises(ValueError, match="nan or inf found in data"):
+            lowess(np.r_[y[:-1], np.inf], x, xvals=x[idx], missing="raise")
+
+    @pytest.mark.parametrize(
+        "name, value",
+        [("frac", True), ("it", True), ("it", np.False_), ("delta", False)],
+    )
+    def test_bool_number_deprecated(self, name, value):
+        rng = np.random.default_rng(1130)
+        x = np.sort(rng.uniform(0.0, 10.0, 50))
+        y = np.sin(x) + 0.2 * rng.standard_cauchy(50)
+        with pytest.warns(FutureWarning, match=f"{name} must be a number"):
+            res = lowess(y, x, **{name: value})
+        # a bool is used as 0 or 1, as before
+        expected = lowess(y, x, **{name: int(value)})
+        assert_allclose(res, expected, rtol=1e-14)
+
+    @pytest.mark.parametrize(
+        "kwargs, error, msg",
+        [
+            ({"it": 2.5}, TypeError, "it must be integer_like"),
+            ({"frac": "0.5"}, TypeError, "frac must be float_like"),
+            ({"delta": None}, TypeError, "delta must be float_like"),
+            ({"missing": "Drop"}, ValueError, "missing must be one of"),
+            ({"missing": None}, TypeError, "missing must be a string"),
+        ],
+    )
+    def test_invalid_arguments(self, kwargs, error, msg):
+        x = np.arange(20.0)
+        with pytest.raises(error, match=msg):
+            lowess(np.sin(x), x, **kwargs)
+
     def test_exog_predict(self):
         rs = np.random.RandomState(8437971)
         rfile = Path(rpath).joinpath("test_lowess_simple.csv")
@@ -328,54 +373,6 @@ def test_lowess_array_like(convert):
 def test_lowess_rejects_non_1d(endog, exog, name):
     with pytest.raises(ValueError, match=f"{name} must have"):
         lowess(endog, exog)
-
-
-@pytest.mark.parametrize("it", [0, 2])
-def test_lowess_xvals_missing_raise(it):
-    # missing="raise" with xvals raised for any xvals, also finite ones
-    rng = np.random.default_rng(1129)
-    x = np.sort(rng.uniform(0.0, 10.0, 50))
-    y = np.sin(x) + 0.2 * rng.standard_normal(50)
-    idx = np.array([40, 10, 25])
-    res = lowess(y, x, frac=0.4, it=it, xvals=x[idx], missing="raise")
-    # xvals at data points give the fit at the data
-    expected = lowess(y, x, frac=0.4, it=it)[idx, 1]
-    assert_allclose(res, expected, rtol=1e-13)
-    with pytest.raises(ValueError, match="nan or inf found in xvals"):
-        lowess(y, x, xvals=np.array([1.0, np.nan]), missing="raise")
-    with pytest.raises(ValueError, match="nan or inf found in data"):
-        lowess(np.r_[y[:-1], np.inf], x, xvals=x[idx], missing="raise")
-
-
-@pytest.mark.parametrize(
-    "name, value",
-    [("frac", True), ("it", True), ("it", np.False_), ("delta", False)],
-)
-def test_lowess_bool_number_deprecated(name, value):
-    rng = np.random.default_rng(1130)
-    x = np.sort(rng.uniform(0.0, 10.0, 50))
-    y = np.sin(x) + 0.2 * rng.standard_cauchy(50)
-    with pytest.warns(FutureWarning, match=f"{name} must be a number"):
-        res = lowess(y, x, **{name: value})
-    # a bool is used as 0 or 1, as before
-    expected = lowess(y, x, **{name: int(value)})
-    assert_allclose(res, expected, rtol=1e-14)
-
-
-@pytest.mark.parametrize(
-    "kwargs, error, msg",
-    [
-        ({"it": 2.5}, TypeError, "it must be integer_like"),
-        ({"frac": "0.5"}, TypeError, "frac must be float_like"),
-        ({"delta": None}, TypeError, "delta must be float_like"),
-        ({"missing": "Drop"}, ValueError, "missing must be one of"),
-        ({"missing": None}, TypeError, "missing must be a string"),
-    ],
-)
-def test_lowess_invalid_arguments(kwargs, error, msg):
-    x = np.arange(20.0)
-    with pytest.raises(error, match=msg):
-        lowess(np.sin(x), x, **kwargs)
 
 
 @pytest.mark.parametrize(
