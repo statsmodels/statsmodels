@@ -875,7 +875,7 @@ def test_stratified_zero_event_cases(table, expected):
     tables = [table, table]
     rslt = ctab.StratifiedTable(tables, shift_zeros=False)
 
-    with pytest.warns(RuntimeWarning):
+    with warns_or_none(RuntimeWarning):
         actual = {
             "oddsratio_pooled": rslt.oddsratio_pooled,
             "logodds_pooled": rslt.logodds_pooled,

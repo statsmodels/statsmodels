@@ -36,7 +36,7 @@ from scipy import stats
 from statsmodels import iolib
 from statsmodels.tools import sm_exceptions
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import array_like, string_like, float_like
+from statsmodels.tools.validation import array_like, float_like, string_like
 
 
 def _make_df_square(table):
@@ -1363,6 +1363,13 @@ class StratifiedTable:
             The lower confidence limit.
         ucb : float
             The upper confidence limit.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           The `alpha` argument must satisfy ``0 < alpha < 1``. Values equal
+           to 0 or 1, as well as values outside this interval, now raise
+           ``ValueError``.
         """
 
         _ = string_like(method, "method", options=("normal",))
@@ -1400,6 +1407,13 @@ class StratifiedTable:
             The lower confidence limit.
         ucb : float
             The upper confidence limit.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           The `alpha` argument must satisfy ``0 < alpha < 1``. Values equal
+           to 0 or 1, as well as values outside this interval, now raise
+           ``ValueError``.
         """
 
         _ = string_like(method, "method", options=("normal",))
@@ -1699,7 +1713,9 @@ class StratifiedTable:
         -----
         .. versionchanged:: 0.16.0
            Added rows for the pooled risk ratio, pooled log risk ratio, and
-           pooled risk difference.
+           pooled risk difference. The `alpha` argument must satisfy
+           ``0 < alpha < 1``. Values equal to 0 or 1, as well as values
+           outside this interval, now raise ``ValueError``.
         """
 
         _ = string_like(method, "method", options=("normal",))
