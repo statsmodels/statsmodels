@@ -410,7 +410,19 @@ class TruncatedLFGeneric(CountModel):
             else:
                 counts = np.atleast_2d(np.arange(0, np.max(self.endog)+1))
             mu = np.exp(linpred)[:, None]
-            if self.k_extra == 0:
+            if self.model_dist is None:
+                # no distribution available, truncate the base distribution
+                trunc_counts = np.arange(self.truncation + 1)
+                probs_base = self.model_main.predict(
+                    params, exog=exog, exposure=np.exp(exposure),
+                    offset=offset, which="prob", y_values=counts.ravel())
+                prob_tregion = self.model_main.predict(
+                    params, exog=exog, exposure=np.exp(exposure),
+                    offset=offset, which="prob", y_values=trunc_counts
+                    ).sum(1)
+                probs = np.where(counts > self.truncation, probs_base, 0)
+                probs = probs / (1 - prob_tregion)[:, None]
+            elif self.k_extra == 0:
                 # poisson, no extra params
                 probs = self.model_dist.pmf(counts, mu, self.trunc)
             elif self.k_extra == 1:

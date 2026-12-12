@@ -650,6 +650,41 @@ def test_summary_after_remove_data(fit_func):
     assert isinstance(res.summary(), Summary)
 
 
+@pytest.mark.parametrize("truncation", [0, 2])
+@pytest.mark.parametrize("p", [1, 2])
+def test_truncated_gp_predict_prob(p, truncation):
+    from scipy import special
+
+    # predict(which="prob") raised an AttributeError because the model has no
+    # distribution
+    endog, exog = _simulate_negbin_counts()
+    endog = np.maximum(endog, truncation + 1)
+    model = TruncatedLFGeneralizedPoisson(endog, exog, truncation=truncation, p=p)
+    params = np.array([0.5, 0.2, -0.1, 0.2])
+    alpha = params[-1]
+    mu = np.exp(exog @ params[:3])[:, None]
+    y = np.arange(400)
+    # generalized Poisson, variance mu * (1 + alpha * mu**(p - 1))**2
+    a1 = 1 + alpha * mu ** (p - 1)
+    a2 = mu + (a1 - 1) * y
+    pmf = np.exp(
+        np.log(mu) + (y - 1) * np.log(a2) - y * np.log(a1)
+        - special.gammaln(y + 1) - a2 / a1
+    )
+    pmf_trunc = np.where(y > truncation, pmf, 0)
+    pmf_trunc = pmf_trunc / (1 - pmf[:, : truncation + 1].sum(1))[:, None]
+
+    probs = model.predict(params, which="prob", y_values=y)
+    assert_allclose(probs, pmf_trunc, rtol=1e-8, atol=1e-14)
+    assert_allclose(probs.sum(1), 1, rtol=1e-8)
+    # the same is used by mean and by a subset of counts
+    assert_allclose(
+        model.predict(params, which="mean"), probs @ y, rtol=1e-8
+    )
+    probs_sub = model.predict(params, exog=exog[:3], which="prob", y_values=[3, 0, 5])
+    assert_allclose(probs_sub, pmf_trunc[:3][:, [3, 0, 5]], rtol=1e-8, atol=1e-14)
+
+
 def test_truncated_poisson_dispersion_factor():
     rs = np.random.RandomState(462)
     n = 300
