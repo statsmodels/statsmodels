@@ -815,7 +815,7 @@ class KernelCensoredReg(KernelReg):
         self.sortix_rev[ix] = np.arange(len(ix))
         self.endog = np.squeeze(self.endog[ix])
         self.endog = _adjust_shape(self.endog, 1)
-        self.exog = np.squeeze(self.exog[ix])
+        self.exog = self.exog[ix]
         self.d = np.squeeze(self.d[ix])
         self.W_in = np.empty((self.nobs, 1))
         for i in range(1, self.nobs + 1):
