@@ -133,6 +133,23 @@ random samples from the mixture.
    mixture_rvs
    mv_mixture_rvs
 
+Skew t Distribution
+-------------------
+
+The skew t distribution of Azzalini and Capitanio, a continuous
+distribution in the pattern of the distributions in ``scipy.stats``.
+
+.. module:: statsmodels.distributions.skewt
+   :synopsis: Skew t distribution of Azzalini and Capitanio
+
+.. currentmodule:: statsmodels.distributions.skewt
+
+.. autosummary::
+   :toctree: generated/
+
+   ACSkewT_gen
+   acskewt
+
 Distribution Extras
 -------------------
 
@@ -152,7 +169,8 @@ Distribution Extras
    the same four moments as the Gram-Charlier density) and
    :meth:`scipy.stats.multivariate_normal.cdf` instead. The same holds for
    the instance ``skewnorm2`` and for the rest of
-   ``statsmodels.sandbox.distributions``.
+   ``statsmodels.sandbox.distributions``. ``ACSkewT_gen`` has moved to
+   :mod:`statsmodels.distributions.skewt`.
 
 *Skew Distributions*
 
@@ -161,7 +179,6 @@ Distribution Extras
 
    SkewNorm_gen
    SkewNorm2_gen
-   ACSkewT_gen
 
 *Distributions based on Gram-Charlier expansion*
 

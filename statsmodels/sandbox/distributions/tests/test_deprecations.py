@@ -12,6 +12,7 @@ from numpy.testing import assert_allclose
 import pytest
 from scipy import stats
 
+from statsmodels.distributions import skewt
 from statsmodels.sandbox.distributions import extras, multivariate, mv_normal
 
 MEAN = np.array([0.5, -1.0])
@@ -283,13 +284,34 @@ def test_private_instances_do_not_warn():
     assert_allclose(extras._invdnormalg.ppf(0.5), 0.1, rtol=1e-12)
 
 
-@pytest.mark.filterwarnings("error::FutureWarning")
-def test_acskewt_does_not_warn():
-    # ACSkewT_gen is not deprecated: it draws from scipy's skew normal
-    dist = extras.ACSkewT_gen()
-    draws = dist.rvs(5.0, 2.0, size=3, random_state=np.random.default_rng(0))
-    assert draws.shape == (3,)
-    assert dist.pdf(0.0, 5.0, 2.0) > 0
+def _check_moved(record):
+    assert len(record) == 1
+    assert str(record[0].message) == (
+        "statsmodels.sandbox.distributions.extras.ACSkewT_gen has been moved "
+        "to statsmodels.distributions.skewt. The sandbox location is "
+        "deprecated and will be removed after statsmodels 0.18 is released. "
+        "Use statsmodels.distributions.skewt.ACSkewT_gen instead."
+    )
+    assert record[0].filename == __file__
+
+
+def test_moved():
+    with pytest.warns(FutureWarning, match=r"\.ACSkewT_gen has been moved") as rec:
+        cls = extras.ACSkewT_gen
+    _check_moved(rec)
+    assert cls is skewt.ACSkewT_gen
+    with pytest.warns(FutureWarning, match=r"\.ACSkewT_gen has been moved") as rec:
+        from statsmodels.sandbox.distributions.extras import ACSkewT_gen
+    _check_moved(rec)
+    assert ACSkewT_gen is skewt.ACSkewT_gen
+    # The class itself does not warn: it draws from scipy's skew normal
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        dist = ACSkewT_gen()
+        draws = dist.rvs(5.0, 2.0, size=3, random_state=np.random.default_rng(0))
+        assert draws.shape == (3,)
+        expected = skewt.acskewt.pdf(0.0, 5.0, 2.0)
+        assert_allclose(dist(5.0, 2.0).pdf(0.0), expected, rtol=1e-13)
 
 
 def test_methods_do_not_warn_again():
