@@ -9,7 +9,13 @@ import pytest
 from scipy import integrate, optimize, stats
 
 from statsmodels.nonparametric import kde
-from statsmodels.nonparametric.kde import KDEUnivariate, _kernel_cdf, kernel_switch
+from statsmodels.nonparametric.kde import (
+    _GAUSSIAN_D7,
+    _KERNEL_SLOPE,
+    KDEUnivariate,
+    _kernel_cdf,
+    kernel_switch,
+)
 
 KERNELS = tuple(kernel_switch)
 
@@ -215,11 +221,14 @@ def test_ppf_inverts_cdf(kernel, weighted):
     assert_allclose(cdf, prob, rtol=0, atol=1e-10)
 
 
+@pytest.mark.parametrize("gridsize", [5, 9])
 @pytest.mark.parametrize("kernel", ["gau", "uni", "tri"])
-def test_ppf_one_observation(kernel):
+def test_ppf_one_observation(kernel, gridsize):
     # The estimate from one observation is the kernel, with closed-form
-    # quantiles
-    model = KDEUnivariate([2.0]).fit(kernel=kernel, bw=0.5, fft=False, gridsize=9)
+    # quantiles. The interpolation of the grid cdf needs 8 points.
+    model = KDEUnivariate([2.0]).fit(
+        kernel=kernel, bw=0.5, fft=False, gridsize=gridsize
+    )
     prob = np.array([1e-10, 0.01, 0.3, 0.5, 0.8, 0.9999])
     if kernel == "gau":
         z = stats.norm.ppf(prob)
@@ -313,27 +322,178 @@ def test_ppf_grid_cdf_selects_bracket():
         assert_allclose(model.ppf(prob), expected, rtol=0, atol=2e-12)
 
 
-def test_ppf_brackets_from_grid(monkeypatch):
-    # Probabilities in the range of the grid cdf are bracketed by adjacent
-    # grid points, so that brentq starts from an interval of one grid step
-    brackets = []
-    brentq = optimize.brentq
+@pytest.mark.parametrize("kernel", ["gau", "epa", "uni"])
+def test_cdf_and_density_at_points(kernel):
+    # The sums over the kernels that reach each point, in blocks of at most
+    # 2**18 kernel evaluations, against the sums over all observations
+    rng = np.random.default_rng(1313)
+    x = rng.standard_normal(3000)
+    weights = rng.uniform(0.0, 2.0, 3000)
+    model = KDEUnivariate(x).fit(kernel=kernel, bw=0.3, weights=weights, fft=False)
+    # points outside the reach of every kernel, at the ends of the data and
+    # between them
+    points = np.r_[-50.0, x.min(), np.linspace(-3, 3, 200), x.max(), 50.0]
+    cdf, density = model._cdf_and_density(points)
+    kern = kernel_switch[kernel]()
+    z = (points[:, None] - x) / 0.3
+    mass = weights / weights.sum()
+    # atol for the rounding error of the cumulative masses
+    assert_allclose(cdf, _kernel_cdf(kern, z) @ mass, rtol=1e-13, atol=1e-14)
+    inside = np.ones_like(z, dtype=bool) if kern.domain is None else np.abs(z) <= 1
+    expected = np.where(inside, kern(z), 0.0) @ mass / 0.3
+    assert_allclose(density, expected, rtol=1e-13, atol=1e-14)
 
-    def recording_brentq(f, a, b, **kwargs):
-        brackets.append((a, b))
-        return brentq(f, a, b, **kwargs)
 
-    monkeypatch.setattr(optimize, "brentq", recording_brentq)
-    rng = np.random.default_rng(2152)
-    x = rng.standard_normal(50)
-    model = KDEUnivariate(x).fit(kernel="epa", bw=0.5, fft=False, gridsize=64)
-    prob = rng.uniform(0.01, 0.99, 20)
-    model.ppf(prob)
-    support, cdf = model.support, model.cdf
-    for p, (a, b) in zip(prob, brackets, strict=True):
-        i = np.searchsorted(support, a)
-        np.testing.assert_equal([support[i], support[i + 1]], [a, b])
-        assert cdf[i] < p <= cdf[i + 1]
+def test_cdf_and_density_reach():
+    # The Gaussian kernel reaches 40 bandwidths, beyond which its cdf is 0 or
+    # 1 in double precision. At 37 bandwidths, the cdf and the density are
+    # still positive.
+    model = KDEUnivariate([0.0]).fit(bw=1.0, fft=False)
+    cdf, density = model._cdf_and_density(np.array([-37.0, 37.0]))
+    assert_allclose(cdf, stats.norm.cdf([-37.0, 37.0]), rtol=1e-13)
+    assert_allclose(density, stats.norm.pdf([-37.0, 37.0]), rtol=1e-13)
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_cumulative_mass(weighted):
+    # The cumulative masses are the correctly rounded partial sums, up to a
+    # rounding error, also where the errors of cumsum add up
+    rng = np.random.default_rng(1315)
+    x = rng.standard_normal(2000)
+    weights = rng.uniform(0.0, 2.0, 2000) if weighted else None
+    model = KDEUnivariate(x).fit(kernel="epa", weights=weights, fft=False)
+    endog, mass, cumulative = model._sorted_cdf_sample
+    expected = [math.fsum(mass[:k]) for k in range(2001)]
+    # atol: the cumulative mass is 0 at first
+    assert_allclose(cumulative, expected, rtol=4 * np.finfo(float).eps, atol=0)
+
+
+def test_gaussian_seventh_derivative():
+    # The bound of the seventh derivative of the normal density in the error
+    # bound of the interpolation is its largest absolute value, rounded up
+    z = np.linspace(0, 1, 1_000_001)
+    he7 = z**7 - 21 * z**5 + 105 * z**3 - 105 * z
+    largest = np.abs(he7 * stats.norm.pdf(z)).max()
+    assert largest <= _GAUSSIAN_D7 <= 1.001 * largest
+
+
+@pytest.mark.parametrize("name", KERNELS)
+def test_kernel_slope(name):
+    # The bound of the slope of each kernel in the error bound of a Newton
+    # step is its largest absolute value, rounded up
+    kern = kernel_switch[name]()
+    if name == "uni":
+        # exact: the density of the uniform kernel jumps
+        np.testing.assert_equal(_KERNEL_SLOPE[type(kern)], np.inf)
+        return
+    half = 8.0 if kern.domain is None else kern.domain[1]
+    grid = np.linspace(-half, half, 2_000_001)
+    slope = np.abs(np.diff(kern(grid)) / np.diff(grid)).max()
+    assert slope <= _KERNEL_SLOPE[type(kern)] <= 1.001 * slope
+
+
+@pytest.mark.parametrize(
+    "kernel, fft, low, high",
+    [("gau", True, 0, 0), ("epa", False, 400, 480), ("uni", False, 720, 1200)],
+)
+def test_ppf_evaluations(monkeypatch, kernel, fft, low, high):
+    # The interpolation of the Gaussian cdf on a fine grid needs no further
+    # evaluation of the cdf. Newton steps from the interpolation need about
+    # one evaluation per quantile for kernels with a continuous density, and
+    # two for the uniform kernel, whose density jumps. None needs brentq.
+    counts = {"points": 0}
+    evaluate = KDEUnivariate._cdf_and_density
+
+    def counting_evaluate(self, points):
+        counts["points"] += len(points)
+        return evaluate(self, points)
+
+    monkeypatch.setattr(KDEUnivariate, "_cdf_and_density", counting_evaluate)
+    # a call of brentq would raise a TypeError
+    monkeypatch.setattr(optimize, "brentq", None)
+    rng = np.random.default_rng(1314)
+    x = rng.standard_normal(2000)
+    prob = np.linspace(0.001, 0.999, 400)
+    model = KDEUnivariate(x).fit(kernel=kernel, fft=fft)
+    quantiles = model.ppf(prob)
+    assert low <= counts["points"] <= high
+    kern = kernel_switch[kernel]()
+    z = (quantiles[:, None] - x) / model.bw
+    cdf = _kernel_cdf(kern, z).mean(axis=1)
+    inside = np.ones_like(z, dtype=bool) if kern.domain is None else np.abs(z) <= 1
+    density = np.where(inside, kern(z), 0.0).mean(axis=1) / model.bw
+    # the tolerance of ppf, plus rounding errors of the sums
+    tolerance = 1e-12 * model.bw * density + 16 * np.finfo(float).eps
+    np.testing.assert_array_less(np.abs(cdf - prob), tolerance)
+
+
+@pytest.mark.parametrize("gridsize, evaluations", [(100, 1), (140, 0)])
+def test_ppf_gaussian_interpolation_bound(monkeypatch, gridsize, evaluations):
+    # The interpolation of degree 7 of the cdf of a Gaussian kernel is least
+    # accurate near 0.54 bandwidths, where the seventh derivative of the
+    # normal density is largest. With 100 points of support, the bound of
+    # its error, about 8 times the tolerance, is close to the error, so that
+    # the quantile needs a Newton step. With 140 points, about half the
+    # tolerance, the interpolation is the quantile.
+    counts = []
+    evaluate = KDEUnivariate._cdf_and_density
+
+    def counting_evaluate(self, points):
+        counts.append(len(points))
+        return evaluate(self, points)
+
+    monkeypatch.setattr(KDEUnivariate, "_cdf_and_density", counting_evaluate)
+    model = KDEUnivariate([0.0]).fit(bw=1.0, fft=False, gridsize=gridsize, cut=3)
+    support = model.support
+    i = np.searchsorted(support, 0.54) - 1
+    point = (support[i] + support[i + 1]) / 2
+    prob = stats.norm.cdf(point)
+    quantile = model.ppf(prob)
+    assert sum(counts) == evaluations
+    # atol: the tolerance of ppf, plus rounding errors of the cdf
+    tolerance = 1e-12 * stats.norm.pdf(point) + 16 * np.finfo(float).eps
+    assert_allclose(stats.norm.cdf(quantile), prob, rtol=0, atol=tolerance)
+
+
+@pytest.mark.parametrize("fft", [False, True])
+def test_ppf_interpolation_far_from_zero(fft):
+    # Near 1000, the difference of two points of support is the step of the
+    # grid only up to about 1e-13, 1e-11 steps. The interpolated quantiles
+    # are placed from the nearest points of support, so that this error does
+    # not add up over the grid.
+    model = KDEUnivariate([1000.0]).fit(bw=1.0, fft=fft, gridsize=512, cut=3)
+    z = np.linspace(-2, 2, 9)
+    quantiles = model.ppf(stats.norm.cdf(z))
+    # atol: the tolerance of ppf, 1e-12 bandwidths, plus the spacing of
+    # doubles near 1000, 1.1e-13
+    assert_allclose(quantiles - 1000, z, rtol=0, atol=2e-12)
+
+
+@pytest.mark.parametrize("gridsize", [9, 16])
+def test_ppf_newton_bound(gridsize):
+    # Near the ends of the Epanechnikov kernel, the slope of the density is
+    # close to its largest value, 1.5 / h**2, which bounds the error of the
+    # cdf after a Newton step. The quantiles of one observation are within
+    # the tolerance of ppf of the closed-form cdf.
+    bw = 0.01
+    model = KDEUnivariate([0.0]).fit(kernel="epa", bw=bw, fft=False, gridsize=gridsize)
+    tail = np.geomspace(1e-6, 0.5, 300)
+    prob = np.r_[tail, 1 - tail]
+    z = model.ppf(prob) / bw
+    cdf = 0.25 * (2 + 3 * z - z**3)
+    # the tolerance of ppf, plus rounding errors of the cdf
+    tolerance = 1e-12 * 0.75 * (1 - z**2) + 16 * np.finfo(float).eps
+    np.testing.assert_array_less(np.abs(cdf - prob), tolerance)
+
+
+def test_ppf_short_grid():
+    # With fewer than 8 points of support, there is no interpolation of
+    # degree 7, also where the grid is fine relative to the bandwidth
+    model = KDEUnivariate([0.0]).fit(bw=1.0, fft=False, gridsize=5, cut=0.01)
+    expected = np.linspace(-0.009, 0.009, 7)
+    quantiles = model.ppf(stats.norm.cdf(expected))
+    # atol: the tolerance of ppf, 1e-12 bandwidths, plus rounding errors
+    assert_allclose(quantiles, expected, rtol=0, atol=2e-12)
 
 
 def test_ppf_relative_to_total_mass():

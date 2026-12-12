@@ -149,6 +149,36 @@ def _checkisfit(self):
         raise ValueError("Call fit to fit the density first") from exc
 
 
+# The largest absolute seventh derivative of the standard normal density,
+# |He_7(z) phi(z)| at z = 0.539
+_GAUSSIAN_D7 = 14.18
+
+# The largest absolute slope of each kernel with bandwidth 1. The density of
+# the uniform kernel jumps.
+_KERNEL_SLOPE = {
+    kernels.Gaussian: 0.242,  # exp(-1 / 2) / sqrt(2 pi)
+    kernels.Uniform: np.inf,
+    kernels.Triangular: 1.0,
+    kernels.Epanechnikov: 1.5,
+    kernels.Biweight: 1.444,  # 15 / 4 * z * (1 - z**2) at z**2 = 1 / 3
+    kernels.Triweight: 1.879,  # 105 / 16 * z * (1 - z**2)**2 at z**2 = 1 / 5
+    kernels.Cosine: 1.234,  # pi**2 / 8
+    kernels.Cosine2: 6.284,  # 2 pi
+    kernels.Tricube: 1.737,  # 70 / 9 * u**2 * (1 - u**3)**2 at u**3 = 1 / 4
+}
+
+
+def _ppf_tolerance(scaled_density, target):
+    """
+    Tolerance of the cdf at a quantile.
+
+    The quantile is within 1e-12 bandwidths of the root, to first order, or
+    the cdf within 8 rounding errors of the target. scaled_density is the
+    density times the bandwidth.
+    """
+    return 1e-12 * scaled_density + 8 * np.finfo(float).eps * target
+
+
 # Kernel Density Estimator Class
 class KDEUnivariate:
     """
@@ -628,6 +658,132 @@ class KDEUnivariate:
         endog = self.endog[self._in_clip]
         return _mquantiles(endog, np.linspace(0, 1, gridsize))
 
+    @cache_readonly
+    def _sorted_cdf_sample(self):
+        """The sample in increasing order, its masses and their cumsum."""
+        endog, mass = self._cdf_sample
+        if mass is None:
+            mass = np.full(len(endog), 1.0 / len(endog))
+        order = np.argsort(endog, kind="stable")
+        endog, mass = endog[order], mass[order]
+        partial = np.cumsum(mass)
+        # The rounding errors of the additions in cumsum, exactly (TwoSum).
+        # Without them, the error of the cumulative mass grows with its
+        # index, to about 1e-13 for 2000 equal masses.
+        previous = np.r_[0.0, partial[:-1]]
+        added = partial - previous
+        error = (previous - (partial - added)) + (mass - added)
+        return endog, mass, np.r_[0.0, partial + np.cumsum(error)]
+
+    def _kernel_reach(self):
+        """Distance beyond which the kernel is 0 and its integral 0 or 1."""
+        kern = self.kernel
+        # the integrated Gaussian kernel is 0 and 1 in double precision
+        half_width = 40.0 if kern.domain is None else kern.domain[1]
+        return half_width * kern.h
+
+    def _cdf_and_density(self, points):
+        """
+        Evaluate the cdf and the density at points.
+
+        Only the kernels that reach a point are evaluated. The observations
+        below their reach add their mass to the cdf.
+        """
+        kern = self.kernel
+        endog, mass, cumulative = self._sorted_cdf_sample
+        reach = self._kernel_reach()
+        first = np.searchsorted(endog, points - reach, side="right")
+        count = np.searchsorted(endog, points + reach, side="left") - first
+        cdf = cumulative[first]
+        density = np.zeros(len(points))
+        # bound the number of kernel evaluations in a block
+        block = max(1, (1 << 18) // max(int(count.max()), 1))
+        for start in range(0, len(points), block):
+            counts = count[start : start + block]
+            reached = np.flatnonzero(counts)
+            if not reached.size:
+                continue
+            ends = np.cumsum(counts)
+            offset = np.repeat(ends - counts - first[start : start + block], counts)
+            index = np.arange(ends[-1]) - offset
+            z = (
+                np.repeat(points[start : start + block], counts) - endog[index]
+            ) / kern.h
+            weight = mass[index]
+            # the sums over the observations that reach each point
+            segments = (ends - counts)[reached]
+            cdf[start + reached] += np.add.reduceat(
+                _kernel_cdf(kern, z) * weight, segments
+            )
+            density[start + reached] = (
+                np.add.reduceat(kern(z) * weight, segments) / kern.h
+            )
+        return cdf, density
+
+    def _invert_grid_cdf(self, target, interval):
+        """
+        Invert an interpolation of the cdf on the grid.
+
+        Returns the roots of the polynomial of degree 7 through the cdf at 8
+        consecutive points of support, whether they are in the interval
+        ``support[interval], support[interval + 1]``, and whether they are
+        quantiles.
+
+        For the Gaussian kernel, the polynomial differs from the cdf by at
+        most ``|prod(u - k)| * (step / h)**8 / 8! * max|phi_7| * total``,
+        where u is the position in grid steps from the first of the points,
+        k = 0, ..., 7, h the bandwidth, total the mass of the observations
+        and max|phi_7| < 14.18 the largest absolute seventh derivative of the
+        standard normal density. A root is a quantile where this bound and
+        the residual are within the tolerance of ppf. The cdf of the other
+        kernels has kinks, so that the roots are only starting points.
+        """
+        support, grid_cdf = self.support, self.cdf
+        h = self.kernel.h
+        step = support[1] - support[0]
+        first = np.clip(interval - 3, 0, len(support) - 8)
+        values = grid_cdf[first[:, None] + np.arange(8)]
+        # forward differences of orders 0, ..., 7 at the first point
+        differences = [values[:, 0]]
+        for _ in range(7):
+            values = np.diff(values, axis=1)
+            differences.append(values[:, 0])
+
+        def polynomial(u):
+            value, slope = differences[0].copy(), np.zeros_like(u)
+            coef, dcoef = np.ones_like(u), np.zeros_like(u)
+            for k in range(1, 8):
+                dcoef = (dcoef * (u - k + 1) + coef) / k
+                coef = coef * (u - k + 1) / k
+                value += coef * differences[k]
+                slope += dcoef * differences[k]
+            return value, slope
+
+        low = (interval - first).astype(float)
+        cdf_low = grid_cdf[interval]
+        u = low + (target - cdf_low) / (grid_cdf[interval + 1] - cdf_low)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            for _ in range(5):
+                value, slope = polynomial(u)
+                u = u - (value - target) / slope
+            value, slope = polynomial(u)
+        within = (u >= low) & (u <= low + 1) & (slope > 0)
+        # from the nearest points of support, since the difference of two of
+        # them is the step only up to a rounding error of the points
+        roots = support[interval] + (u - low) * (
+            support[interval + 1] - support[interval]
+        )
+        if type(self.kernel) is not kernels.Gaussian:
+            return roots, within, np.zeros_like(within)
+        omega = np.prod(np.abs(u[:, None] - np.arange(8)), axis=1)
+        total = self._sorted_cdf_sample[2][-1]
+        bound = omega * (step / h) ** 8 / 40320.0 * _GAUSSIAN_D7 * total
+        # rounding in the differences of the cdf values
+        rounding = 8 * np.finfo(float).eps * grid_cdf[first + 7]
+        tolerance = _ppf_tolerance(h * slope / step, target)
+        error = bound + rounding + np.abs(value - target)
+        return roots, within, within & (error <= tolerance)
+
     def ppf(self, q):
         """
         The quantile function, the inverse of the cdf of the estimate
@@ -649,16 +805,29 @@ class KDEUnivariate:
 
         The quantile of a probability q strictly between 0 and 1 is a root of
         cdf(x) = q, where the cdf is the weighted sum of the integrated
-        kernels, as in `cdf`. Brent's method finds it between the two points
-        of `support` whose cdf values enclose q, or between a point of
-        `support` and a point beyond the support of the estimate. Where the
-        cdf is q on an interval, between groups of observations that are
-        further apart than the support of the kernel, the quantile is a
-        point of that interval. As for the continuous distributions in
-        `scipy.stats`, the quantiles of 0 and 1 are the ends of the support
-        of the estimate: the lowest and the highest observation with a
-        positive weight, minus and plus the bandwidth times the half width
-        of the kernel, or -inf and inf for the Gaussian kernel.
+        kernels, as in `cdf`. The root is within about 1e-12 bandwidths, or
+        the cdf at the root within a few rounding errors of q.
+
+        The search starts from the root of the polynomial of degree 7 that
+        interpolates `cdf` at 8 points of `support` around q, or from the
+        linear interpolation with fewer than 8 points. For the Gaussian
+        kernel, this root is the quantile where a bound of the error of the
+        interpolation is within the tolerance, as it is on the default grid.
+        Otherwise Newton steps on the cdf, with the density as the
+        derivative, refine the start. A step is the last where a bound of the
+        error of the cdf after it, from the largest slope of the kernel, is
+        within the tolerance. Where a Newton step leaves the interval of
+        `support` that encloses the root, where the density is 0, or where
+        three steps do not converge, Brent's method finds the root in that
+        interval. Where the cdf is q on an interval, between groups of
+        observations that are further apart than the support of the kernel,
+        the quantile is a point of that interval.
+
+        As for the continuous distributions in `scipy.stats`, the quantiles
+        of 0 and 1 are the ends of the support of the estimate: the lowest
+        and the highest observation with a positive weight, minus and plus
+        the bandwidth times the half width of the kernel, or -inf and inf
+        for the Gaussian kernel.
 
         Unlike `icdf`, the quantiles depend on the kernel, the bandwidth
         and the weights.
@@ -672,61 +841,91 @@ class KDEUnivariate:
         kern = self.kernel
         if _kernel_cdf(kern, np.empty(0)) is None:
             raise NotImplementedError("ppf requires one of the built-in kernels")
-        endog, mass = self._cdf_sample
-        if mass is None:
-            mass = np.full(len(endog), 1.0 / len(endog))
+        endog, mass, cumulative = self._sorted_cdf_sample
         positive = endog[mass > 0]
         if kern.domain is None:
             lower, upper = -np.inf, np.inf
-            # the integrated Gaussian kernel is 0 and 1 in double precision
-            beyond = 40.0 * kern.h
-            below, above = positive.min() - beyond, positive.max() + beyond
         else:
-            lower = positive.min() + kern.domain[0] * kern.h
-            upper = positive.max() + kern.domain[1] * kern.h
-            # a bandwidth further, so that rounding cannot put an observation
-            # within the support of the kernel
-            below, above = lower - kern.h, upper + kern.h
+            lower = positive[0] + kern.domain[0] * kern.h
+            upper = positive[-1] + kern.domain[1] * kern.h
+        prob = q.reshape(-1)
+        quantiles = np.where(prob == 0, lower, upper)
+        inner = np.flatnonzero((prob > 0) & (prob < 1))
+        if inner.size:
+            # relative to the total mass, which can differ from 1 by a
+            # rounding error, so that every probability below 1 has a root
+            target = prob[inner] * cumulative[-1]
+            quantiles[inner] = self._invert_cdf(target, positive[0], positive[-1])
+        # Newton steps and brentq can stop within their tolerance outside
+        # the support. clip returns a scalar for a 0-d q.
+        return np.clip(quantiles.reshape(q.shape), lower, upper)
 
-        def cdf_at(x):
-            return _kernel_cdf(kern, (x - endog) / kern.h) @ mass
+    def _invert_cdf(self, target, lowest, highest):
+        """Points where the cdf is target, between 0 and the total mass."""
+        h = self.kernel.h
+        support, grid_cdf = self.support, self.cdf
+        gridsize = len(support)
+        # a bandwidth beyond the reach of the kernels, so that rounding cannot
+        # put an observation within it
+        reach = self._kernel_reach()
+        below, above = lowest - reach - h, highest + reach + h
+        # the first point of support with a cdf of at least target
+        j = np.searchsorted(grid_cdf, target)
+        left = np.where(j > 0, support[np.maximum(j - 1, 0)], below)
+        right = np.where(j < gridsize, support[np.minimum(j, gridsize - 1)], above)
+        cdf_left = grid_cdf[np.maximum(j - 1, 0)]
+        cdf_right = grid_cdf[np.minimum(j, gridsize - 1)]
+        # inside the grid, cdf_left < target <= cdf_right
+        inside = (j > 0) & (j < gridsize)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            fraction = (target - cdf_left) / (cdf_right - cdf_left)
+        x = np.where(inside, left + fraction * (right - left), np.where(j, left, right))
 
-        def excess(x, target):
-            return cdf_at(x) - target
+        done = np.zeros(len(target), dtype=bool)
+        if gridsize >= 8:
+            idx = np.flatnonzero(inside)
+            roots, within, accept = self._invert_grid_cdf(target[idx], j[idx] - 1)
+            x[idx[within]] = roots[within]
+            done[idx[accept]] = True
 
-        # the cdf beyond the support, so that a q close to 1 has a root when
-        # the masses sum to slightly less than 1
-        total = cdf_at(above)
-        support = self.support
-        grid_cdf = self.cdf
+        # Newton steps that stay inside the interval that encloses the root.
+        # By Taylor's theorem, the cdf after a step of size d differs from
+        # the target by at most lipschitz * d**2 / 2, where lipschitz bounds
+        # the slope of the density.
+        total = self._sorted_cdf_sample[2][-1]
+        lipschitz = _KERNEL_SLOPE[type(self.kernel)] * total / h**2
+        todo = np.flatnonzero(~done)
+        for _ in range(3):
+            if not todo.size:
+                break
+            cdf, density = self._cdf_and_density(x[todo])
+            residual = cdf - target[todo]
+            tolerance = _ppf_tolerance(h * density, target[todo])
+            converged = np.abs(residual) <= tolerance
+            done[todo[converged]] = True
+            left[todo] = np.where(residual < 0, x[todo], left[todo])
+            right[todo] = np.where(residual > 0, x[todo], right[todo])
+            with np.errstate(divide="ignore", invalid="ignore"):
+                step = residual / density
+                settled = 0.5 * lipschitz * step**2 <= tolerance
+            newton = x[todo] - step
+            keep = ~converged & (newton > left[todo]) & (newton < right[todo])
+            x[todo[keep]] = newton[keep]
+            done[todo[keep & settled]] = True
+            todo = todo[keep & ~settled]
 
-        quantiles = np.empty(q.shape)
-        flat = quantiles.reshape(-1)
-        for i, prob in enumerate(q.reshape(-1)):
-            if prob == 0:
-                flat[i] = lower
-                continue
-            if prob == 1:
-                flat[i] = upper
-                continue
-            target = prob * total
-            # the first point of support with a cdf of at least prob
-            j = np.searchsorted(grid_cdf, prob)
-            left = support[max(j - 1, 0)]
-            right = support[min(j, len(support) - 1)]
-            # prob can be outside the range of the grid cdf, which is also
-            # clipped and summed in blocks, so that it can differ from
-            # cdf_at by a rounding error
-            if cdf_at(left) >= target:
-                left = below
-            if cdf_at(right) < target:
-                right = above
-            flat[i] = optimize.brentq(
-                excess, left, right, args=(target,), xtol=1e-12 * kern.h
-            )
-        # brentq can stop within its tolerance outside the support. clip
-        # returns a scalar for a 0-d q.
-        return np.clip(quantiles, lower, upper)
+        def excess(point, level):
+            return self._cdf_and_density(np.array([point]))[0][0] - level
+
+        for i in np.flatnonzero(~done):
+            a, b = left[i], right[i]
+            # the interval from the grid can miss the root by a rounding error
+            if excess(a, target[i]) >= 0:
+                a = below
+            if excess(b, target[i]) < 0:
+                b = above
+            x[i] = optimize.brentq(excess, a, b, args=(target[i],), xtol=1e-12 * h)
+        return x
 
     def evaluate(self, point):
         """
