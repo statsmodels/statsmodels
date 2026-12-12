@@ -42,12 +42,50 @@ update
 2009-09-06: cosmetic changes, rearrangements
 """
 
+import warnings
+
 import numpy as np
-from numpy.testing import assert_array_equal
 from scipy import signal
 
 
+def _deprecated(name, replacement):
+    # stacklevel 3: the caller of the deprecated function
+    warnings.warn(
+        f"statsmodels.sandbox.tsa.movstat.{name} is deprecated and will be "
+        f"removed after statsmodels 0.18 is released. Use {replacement} "
+        "instead.",
+        FutureWarning,
+        stacklevel=3,
+    )
+
+
 def expandarr(x, k):
+    """
+    Pad an array with its first and last value
+
+    .. deprecated:: 0.16.0
+
+       ``expandarr`` is deprecated and will be removed after statsmodels
+       0.18 is released. Use :func:`numpy.pad` with ``mode="edge"``
+       instead.
+
+    Parameters
+    ----------
+    x : array_like
+        1-d array, or 2-d array that is padded along the rows.
+    k : int
+        The number of values added at each end.
+
+    Returns
+    -------
+    ndarray
+        The padded array, with ``2 * k`` more rows than ``x``.
+    """
+    _deprecated("expandarr", 'numpy.pad with mode="edge"')
+    return _expandarr(x, k)
+
+
+def _expandarr(x, k):
     # make it work for 2D or nD with axis
     kadd = k
     if np.ndim(x) == 2:
@@ -57,6 +95,14 @@ def expandarr(x, k):
 
 def movorder(x, order="med", windsize=3, lag="lagged"):
     """moving order statistics
+
+    .. deprecated:: 0.16.0
+
+       ``movorder`` is deprecated and will be removed after statsmodels
+       0.18 is released. Use :func:`scipy.ndimage.rank_filter` or
+       :func:`scipy.ndimage.median_filter` with ``mode="nearest"``
+       instead. It is known to raise a TypeError for the string orders
+       "med", "min" and "max".
 
     Parameters
     ----------
@@ -75,6 +121,11 @@ def movorder(x, order="med", windsize=3, lag="lagged"):
 
 
     """
+    _deprecated(
+        "movorder",
+        "scipy.ndimage.rank_filter or scipy.ndimage.median_filter with "
+        'mode="nearest"',
+    )
 
     # if windsize is even should it raise ValueError
     if lag == "lagged":
@@ -97,72 +148,25 @@ def movorder(x, order="med", windsize=3, lag="lagged"):
         raise ValueError
 
     # return signal.order_filter(x,np.ones(windsize),ord)[:-lead]
-    xext = expandarr(x, windsize)
+    xext = _expandarr(x, windsize)
     # np.r_[np.ones(windsize)*x[0],x,np.ones(windsize)*x[-1]]
     return signal.order_filter(xext, np.ones(windsize), ord)[
         windsize - lead : -(windsize + lead)
     ]
 
 
-def check_movorder():
-    """graphical test for movorder"""
-    import matplotlib.pylab as plt
-
-    x = np.arange(1, 10)
-    xo = movorder(x, order="max")
-    assert_array_equal(xo, x)
-    x = np.arange(10, 1, -1)
-    xo = movorder(x, order="min")
-    assert_array_equal(xo, x)
-    assert_array_equal(movorder(x, order="min", lag="centered")[:-1], x[1:])
-
-    tt = np.linspace(0, 2 * np.pi, 15)
-    x = np.sin(tt) + 1
-    xo = movorder(x, order="max")
-    plt.figure()
-    plt.plot(tt, x, ".-", tt, xo, ".-")
-    plt.title("moving max lagged")
-    xo = movorder(x, order="max", lag="centered")
-    plt.figure()
-    plt.plot(tt, x, ".-", tt, xo, ".-")
-    plt.title("moving max centered")
-    xo = movorder(x, order="max", lag="leading")
-    plt.figure()
-    plt.plot(tt, x, ".-", tt, xo, ".-")
-    plt.title("moving max leading")
-
-
-# identity filter
-# >>> signal.order_filter(x,np.ones(1),0)
-# array([ 1.,  2.,  3.,  4.,  5.,  6.,  7.,  8.,  9.])
-# median filter
-# signal.medfilt(np.sin(x), kernel_size=3)
-# >>> plt.figure()
-# <matplotlib.figure.Figure object at 0x069BBB50>
-# >>> x=np.linspace(0,3,100);plt.plot(x,np.sin(x),x,signal.medfilt(np.sin(x), kernel_size=3))
-
-# remove old version
-# def movmeanvar(x, windowsize=3, valid='same'):
-#    '''
-#    this should also work along axis or at least for columns
-#    '''
-#    n = x.shape[0]
-#    x = expandarr(x, windowsize - 1)
-#    takeslice = slice(windowsize-1, n + windowsize-1)
-#    avgkern = (np.ones(windowsize)/float(windowsize))
-#    m = np.correlate(x, avgkern, 'same')# [takeslice]
-#    print(m.shape)
-#    print(x.shape)
-#    xm = x - m
-#    v = np.correlate(x*x, avgkern, 'same') - m**2
-#    v1 = np.correlate(xm*xm, avgkern, valid) # not correct for var of window
-# #>>> np.correlate(xm*xm,np.array([1,1,1])/3.0,'valid')-np.correlate(xm*xm,np.array([1,1,1])/3.0,'valid')**2
-#    return m[takeslice], v[takeslice], v1
-
-
 def movmean(x, windowsize=3, lag="lagged"):
     """moving window mean
 
+    .. deprecated:: 0.16.0
+
+       ``movmean`` is deprecated and will be removed after statsmodels
+       0.18 is released. Use :func:`scipy.ndimage.uniform_filter1d` with
+       ``mode="nearest"`` or ``pandas.Series.rolling(windowsize).mean()``
+       instead. It is known to return a result whose length differs from
+       that of ``x`` for ``lag="leading"`` unless ``windowsize`` is 3 (with
+       wrong values from ``windowsize=5`` on), and for ``lag="centered"``
+       with an even ``windowsize``.
 
     Parameters
     ----------
@@ -185,12 +189,27 @@ def movmean(x, windowsize=3, lag="lagged"):
 
 
     """
-    return movmoment(x, 1, windowsize=windowsize, lag=lag)
+    _deprecated(
+        "movmean",
+        'scipy.ndimage.uniform_filter1d with mode="nearest" or '
+        "pandas.Series.rolling(windowsize).mean()",
+    )
+    return _movmoment(x, 1, windowsize=windowsize, lag=lag)
 
 
 def movvar(x, windowsize=3, lag="lagged"):
     """moving window variance
 
+    .. deprecated:: 0.16.0
+
+       ``movvar`` is deprecated and will be removed after statsmodels 0.18
+       is released. Use ``pandas.Series.rolling(windowsize).var(ddof=0)``
+       instead. It is known to return a result whose length differs from
+       that of ``x`` for ``lag="leading"`` unless ``windowsize`` is 3 (with
+       wrong values from ``windowsize=5`` on), and for ``lag="centered"``
+       with an even ``windowsize``, and to return inaccurate or negative
+       variances when the mean of ``x`` is large relative to its
+       variation.
 
     Parameters
     ----------
@@ -208,14 +227,24 @@ def movvar(x, windowsize=3, lag="lagged"):
 
 
     """
-    m1 = movmoment(x, 1, windowsize=windowsize, lag=lag)
-    m2 = movmoment(x, 2, windowsize=windowsize, lag=lag)
+    _deprecated("movvar", "pandas.Series.rolling(windowsize).var(ddof=0)")
+    m1 = _movmoment(x, 1, windowsize=windowsize, lag=lag)
+    m2 = _movmoment(x, 2, windowsize=windowsize, lag=lag)
     return m2 - m1 * m1
 
 
 def movmoment(x, k, windowsize=3, lag="lagged"):
     """non-central moment
 
+    .. deprecated:: 0.16.0
+
+       ``movmoment`` is deprecated and will be removed after statsmodels
+       0.18 is released. Use :func:`scipy.ndimage.uniform_filter1d` of
+       ``x**k`` with ``mode="nearest"`` instead. It is known to return a
+       result whose length differs from that of ``x`` for
+       ``lag="leading"`` unless ``windowsize`` is 3 (with wrong values from
+       ``windowsize=5`` on), and for ``lag="centered"`` with an even
+       ``windowsize``.
 
     Parameters
     ----------
@@ -240,7 +269,13 @@ def movmoment(x, k, windowsize=3, lag="lagged"):
     column.
 
     """
+    _deprecated(
+        "movmoment", 'scipy.ndimage.uniform_filter1d of x**k with mode="nearest"'
+    )
+    return _movmoment(x, k, windowsize=windowsize, lag=lag)
 
+
+def _movmoment(x, k, windowsize=3, lag="lagged"):
     windsize = windowsize
     # if windsize is even should it raise ValueError
     if lag == "lagged":
@@ -264,7 +299,7 @@ def movmoment(x, k, windowsize=3, lag="lagged"):
         raise ValueError
 
     avgkern = np.ones(windowsize) / float(windowsize)
-    xext = expandarr(x, windsize - 1)
+    xext = _expandarr(x, windsize - 1)
     # Note: expandarr increases the array size by 2*(windsize-1)
 
     # sl = slice(2*(windsize-1)+1+lead or None, -(2*(windsize-1)+lead)+1 or None)
@@ -280,23 +315,5 @@ def movmoment(x, k, windowsize=3, lag="lagged"):
         # try first with 2d along columns, possibly ndim with axis
         return signal.correlate(xext**k, avgkern[:, None], "full")[sl, :]
 
-
-# x=0.5**np.arange(10);xm=x-x.mean();a=np.correlate(xm,[1],'full')
-# x=0.5**np.arange(3);np.correlate(x,x,'same')
-# >>> x=0.5**np.arange(10);xm=x-x.mean();a=np.correlate(xm,xo,'full')
-#
-# >>> xo=np.ones(10);d=np.correlate(xo,xo,'full')
-# >>> xo
-# xo=np.ones(10);d=np.correlate(xo,xo,'full')
-# >>> x=np.ones(10);xo=x-x.mean();a=np.correlate(xo,xo,'full')
-# >>> xo=np.ones(10);d=np.correlate(xo,xo,'full')
-# >>> d
-# array([  1.,   2.,   3.,   4.,   5.,   6.,   7.,   8.,   9.,  10.,   9.,
-#         8.,   7.,   6.,   5.,   4.,   3.,   2.,   1.])
-
-
-# def ccovf():
-#    pass
-#    # x=0.5**np.arange(10);xm=x-x.mean();a=np.correlate(xm,xo,'full')
 
 __all__ = ["movmean", "movmoment", "movorder", "movvar"]
