@@ -5816,11 +5816,11 @@ class CountResults(DiscreteResults):
         -------
         CountDiagnostic instance
             The instance has methods to perform specification and diagnostic
-            tesst and plots
+            test and plots
 
         See Also
         --------
-        statsmodels.statsmodels.discrete.diagnostic.CountDiagnostic
+        statsmodels.discrete.diagnostic.CountDiagnostic
         """
         from statsmodels.discrete.diagnostic import CountDiagnostic
 
@@ -5840,7 +5840,11 @@ class NegativeBinomialResults(CountResults):
 
     @cache_readonly
     def lnalpha_std_err(self):
-        """Natural log of standardized error"""
+        """
+        Standard error of the natural log of alpha
+
+        This is the delta method standard error, ``bse[-1] / params[-1]``.
+        """
         return self.bse[-1] / self.params[-1]
 
     @cache_readonly
@@ -5995,11 +5999,11 @@ class PoissonResults(CountResults):
         -------
         PoissonDiagnostic instance
             The instance has methods to perform specification and diagnostic
-            tesst and plots
+            test and plots
 
         See Also
         --------
-        statsmodels.statsmodels.discrete.diagnostic.PoissonDiagnostic
+        statsmodels.discrete.diagnostic.PoissonDiagnostic
         """
         from statsmodels.discrete.diagnostic import PoissonDiagnostic
 
