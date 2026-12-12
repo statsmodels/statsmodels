@@ -338,6 +338,50 @@ def test_batch_loop_support_endpoints(kind, kernel, bw, x):
 
 
 @pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_gamma2_boundary_region(kind):
+    # The modified gamma kernel of Chen (2000) is Gamma(rho(x), scale=bw) with
+    # rho(x) = x / bw for x >= 2 bw and rho(x) = (x / bw)**2 / 4 + 1 for
+    # x < 2 bw, continuous at x = 2 bw. The shape was (x / bw)**2 + 1 for
+    # x < 2 bw, 5 instead of 2 just below 2 bw.
+    rng = np.random.default_rng(1212)
+    sample = rng.gamma(2.0, scale=1.5, size=200)
+    bw = 0.1
+    x = np.array([0.0, 0.02, 0.05, 0.1, 0.15, 0.19, 0.2, 0.3, 1.0])
+    rho = np.where(x < 2 * bw, (x / bw) ** 2 / 4 + 1, x / bw)
+    distr = stats.gamma(rho[:, None], scale=bw)
+    expected = (distr.pdf if kind == "pdf" else distr.sf)(sample).mean(1)
+    result = _asym_estimate(kind, x, sample, bw, "gamma2")
+    assert_allclose(result, expected, rtol=1e-12)
+    result = [_asym_estimate(kind, xi, sample, bw, "gamma2") for xi in x]
+    assert_allclose(result, expected, rtol=1e-12)
+    # continuous at x = 2 * bw = 0.2
+    below = _asym_estimate(kind, 0.2 * (1 - 1e-9), sample, bw, "gamma2")
+    assert_allclose(below, expected[6], rtol=1e-6)
+
+    if kind == "pdf":
+        # R, Ake 1.0.2: Ake's gamma kernel at x' is Gamma(x' / h + 1, scale=h),
+        # the modified kernel at x for x' = x^2 / (4 h) if x < 2 h and
+        # x' = x - h otherwise:
+        #   sr <- c(0.3, 0.7, 1.1, 1.6, 2.2, 2.9, 3.5, 4.4, 5.8, 8.1)
+        #   x <- c(0, 0.05, 0.15, 0.5, 1, 2.5, 6)
+        #   xg <- ifelse(x >= 0.2, x - 0.1, x^2 / 0.4)
+        #   sapply(xg, function(x) mean(Ake::kef(x, sr, 0.1, "continuous", "GA")))
+        sample = np.array([0.3, 0.7, 1.1, 1.6, 2.2, 2.9, 3.5, 4.4, 5.8, 8.1])
+        x = np.array([0.0, 0.05, 0.15, 0.5, 1.0, 2.5, 6.0])
+        expected = [
+            0.050715764848585254,
+            0.056196956406876095,
+            0.10693144374696728,
+            0.26975630705802545,
+            0.23488008223575493,
+            0.15220526761237085,
+            0.058549110658724521,
+        ]
+        result = kern.pdf_kernel_asym(x, sample, 0.1, "gamma2")
+        assert_allclose(result, expected, rtol=1e-11)
+
+
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
 def test_batch_loop_invalid_batch_size(kind):
     sample = _asym_data("beta", 100)
     with pytest.raises(ValueError, match="batch_size"):
