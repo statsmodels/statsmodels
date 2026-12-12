@@ -5294,3 +5294,167 @@ def test_gee_fixed_scale_numeric_types(scale):
     assert_allclose(res.bse, expected.bse, rtol=1e-12)
     estimated = gee.GEE(endog, exog, groups).fit()
     assert abs(estimated.scale - 2.0) > 0.5
+
+
+def _nominal_multgee_model(offset=False):
+    # clustered data with a nominal response, see gee_nominal_multgee.R
+    data = pd.read_csv(Path(__file__).parent / "results" / "gee_nominal_multgee.csv")
+    exog = tools.add_constant(data[["x"]])
+    kwargs = {"offset": data["off"]} if offset else {}
+    return gee.NominalGEE(data["y"], exog, data["id"], time=data["time"], **kwargs)
+
+
+@pytest.mark.parametrize("fit", ["time.exch", "time.exch_offset", "RC", "RC_offset"])
+def test_nominal_predict_multgee(fit):
+    # The fitted probabilities of multgee::nomLORgee at its coefficients,
+    # with two working association structures, see gee_nominal_multgee.R.
+    # Both use the largest category as the reference and the same order of
+    # the coefficients.
+    path = Path(__file__).parent / "results"
+    coef = pd.read_csv(path / "gee_nominal_multgee_coef.csv", index_col="fit")
+    probs = pd.read_csv(path / "gee_nominal_multgee_probs.csv")
+    probs = probs.loc[probs["fit"] == fit, ["p1", "p2", "p3"]]
+    model = _nominal_multgee_model(offset=fit.endswith("_offset"))
+    # without exog, the offset of the model is used
+    pred = model.predict(coef.loc[fit].to_numpy())
+    # rtol: R writes 16 significant digits
+    assert_allclose(pred[: len(probs)], probs, rtol=1e-12)
+
+
+def test_nominal_predict():
+    model = _nominal_multgee_model(offset=True)
+    res = model.fit()
+    exog = np.asarray(model.exog_orig)
+    offset = np.asarray(model.offset_orig)
+    probs = res.predict()
+    assert probs.shape == (len(exog), len(model.endog_values))
+    assert_allclose(probs.sum(1), 1, rtol=1e-12)
+    # the expanded fitted values are the categories except the largest
+    assert_allclose(res.fittedvalues, probs[:, :-1].ravel(), rtol=1e-12)
+    assert_allclose(res.predict(exog, offset=offset), probs, rtol=1e-12)
+    # a scalar offset is used for all observations
+    assert_allclose(res.predict(offset=0.0), res.predict(exog), rtol=1e-12)
+
+    # with exog, the offset of the model is not used
+    lin_pred = res.predict(exog, which="linear")
+    params = np.reshape(res.params, (model.ncut, -1))
+    assert_allclose(lin_pred, exog @ params.T, rtol=1e-12)
+    probs_exog = res.predict(exog)
+    log_odds = np.log(probs_exog[:, :-1] / probs_exog[:, -1:])
+    assert_allclose(lin_pred, log_odds, rtol=1e-10)
+    assert_allclose(res.predict(which="linear"), lin_pred + offset[:, None], rtol=1e-12)
+
+    # the index of a DataFrame is kept
+    pred = res.predict(model.exog_orig.iloc[10:15])
+    assert isinstance(pred, pd.DataFrame)
+    pd.testing.assert_index_equal(pred.index, model.exog_orig.index[10:15])
+    assert_allclose(pred, probs_exog[10:15], rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kwargs, match",
+    [
+        ({"which": "var_unscaled"}, "which"),
+        ({"offset": np.zeros(3)}, "offset"),
+        ({"exog": np.ones((2, 3))}, "exog"),
+    ],
+)
+def test_nominal_predict_raises(kwargs, match):
+    model = _nominal_multgee_model()
+    kwargs = {"exog": np.ones((2, 2))} | kwargs
+    with pytest.raises(ValueError, match=match):
+        model.predict(np.zeros(4), **kwargs)
+
+
+def test_nominal_predict_missing_drop():
+    # predict without exog has one row per observation of the fit
+    rng = np.random.default_rng(20261212)
+    exog = tools.add_constant(rng.standard_normal((90, 2)))
+    exog[5, 1] = np.nan
+    endog = rng.integers(0, 3, size=90)
+    groups = np.repeat(np.arange(30), 3)
+    offset = np.linspace(-0.5, 0.5, 90)
+    model = gee.NominalGEE(endog, exog, groups, offset=offset, missing="drop")
+    res = model.fit()
+    keep = np.arange(90) != 5
+    probs = res.predict()
+    assert probs.shape == (89, 3)
+    assert_allclose(probs, res.predict(exog[keep], offset=offset[keep]), rtol=1e-12)
+    assert_allclose(res.fittedvalues, probs[:, :-1].ravel(), rtol=1e-12)
+
+
+@pytest.mark.parametrize("regularized", [False, True])
+@pytest.mark.parametrize("ncat", [2, 3])
+def test_nominal_get_prediction_expanded(ncat, regularized):
+    # mu and get_prediction are those of the expanded design, which predict
+    # does not return, also for fit_regularized, which returns GEEResults
+    rng = np.random.default_rng(20261215)
+    exog = tools.add_constant(rng.standard_normal((90, 2)))
+    endog = rng.integers(0, ncat, size=90)
+    groups = np.repeat(np.arange(30), 3)
+    model = gee.NominalGEE(endog, exog, groups)
+    res = model.fit_regularized(0.01) if regularized else model.fit()
+    lin_pred = model.exog @ res.params
+    mu = model.family.fitted(lin_pred)
+    assert_allclose(res.mu, mu, rtol=1e-12)
+    assert_allclose(res.resid_response, model.endog - mu, rtol=1e-12)
+    pred = res.get_prediction(which="linear")
+    se = np.sqrt(np.einsum("ij,jk,ik->i", model.exog, res.cov_params(), model.exog))
+    assert_allclose(pred.predicted, lin_pred, rtol=1e-12)
+    assert_allclose(pred.se, se, rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("engine", ["patsy", "formulaic"])
+def test_nominal_predict_formula(engine, monkeypatch):
+    # predict transforms a DataFrame with the formula of the model, also
+    # after the results are pickled
+    import pickle
+
+    from statsmodels.formula import options as formula_options
+
+    pytest.importorskip(engine)
+    monkeypatch.setattr(formula_options, "formula_engine", engine)
+    rng = np.random.default_rng(20261216)
+    n = 150
+    df = pd.DataFrame(
+        {
+            "x": rng.uniform(0.5, 3, n),
+            "z": rng.choice(["a", "b", "c"], n),
+            "g": np.repeat(np.arange(50), 3),
+            "y": rng.integers(0, 3, n),
+        }
+    )
+    df.loc[7, "x"] = np.nan
+    new = pd.DataFrame({"x": [1.0, 2.0, 2.5], "z": ["c", "a", "b"]}, index=[4, 2, 9])
+
+    def log(x):
+        # a function of the calling namespace
+        return np.log(x)
+
+    res = gee.NominalGEE.from_formula("y ~ log(x) + C(z)", "g", df).fit()
+    # Intercept, C(z)[T.b], C(z)[T.c] and log(x), in the order of both
+    # formula engines
+    exog = np.column_stack(
+        [np.ones(3), new["z"] == "b", new["z"] == "c", np.log(new["x"])]
+    )
+    expected = res.model.predict(res.params, exog)
+
+    pred = res.predict(new)
+    assert isinstance(pred, pd.DataFrame)
+    pd.testing.assert_index_equal(pred.index, new.index)
+    assert_allclose(pred, expected, rtol=1e-12)
+    assert_allclose(res.predict(df.drop(index=7)), res.predict(), rtol=1e-12)
+
+    res_pickled = pickle.loads(pickle.dumps(res))
+    assert_allclose(res_pickled.predict(new), expected, rtol=1e-12)
+    assert res.model.model_spec is not None
+    assert res_pickled.model.model_spec is not None
+
+
+def test_nominal_model_spec_no_formula():
+    # a model created from arrays has no formula specification
+    model = _nominal_multgee_model()
+    assert model.model_spec is None
+    res = model.fit()
+    assert_allclose(res.predict(model.exog_orig), res.predict(), rtol=1e-12)

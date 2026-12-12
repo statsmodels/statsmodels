@@ -40,8 +40,9 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from scipy import linalg, stats
+from scipy import linalg, special, stats
 
+from statsmodels.base.data import handle_data
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.discrete.discrete_margins import (
@@ -80,7 +81,12 @@ from statsmodels.tools.sm_exceptions import (
     SpecificationWarning,
     ValueWarning,
 )
-from statsmodels.tools.validation import array_like, bool_like, is_float_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    is_float_like,
+    string_like,
+)
 
 
 class ParameterConstraint:
@@ -2296,6 +2302,40 @@ class GEE(GLM):
         return ql, qic, qicu
 
 
+class _ExpandedMeanModel:
+    """
+    View of a GEE model whose predict is GLM.predict.
+
+    NominalGEE.predict returns the probabilities of all categories, with one
+    row per observation. The fitted values, the prediction results and the
+    marginal effects use the mean of the expanded design, with one indicator
+    row per observation and category except the largest, which GLM.predict
+    returns. For other GEE models the view behaves as the model.
+    """
+
+    def __init__(self, model):
+        self._model = model
+
+    def __getattr__(self, name):
+        return getattr(self._model, name)
+
+    def predict(self, params, exog=None, *args, **kwargs):
+        return GLM.predict(self._model, params, exog, *args, **kwargs)
+
+
+class _ExpandedMeanResults:
+    """
+    View of GEE results whose model is an _ExpandedMeanModel.
+    """
+
+    def __init__(self, results):
+        self._results = results
+        self.model = _ExpandedMeanModel(results.model)
+
+    def __getattr__(self, name):
+        return getattr(self._results, name)
+
+
 class GEEResults(GLMResults):
 
     __doc__ = (
@@ -2374,6 +2414,47 @@ class GEEResults(GLMResults):
                 cov = self.cov_robust_mbn
 
             self.cov_params_default = cov
+
+    @cached_data
+    def mu(self):
+        """
+        The fitted mean of ``model.endog``.
+
+        For ``NominalGEE`` these are the probabilities of the categories
+        except the largest one, with one value per observation and
+        category, in the order of the rows of ``model.endog``. ``predict``
+        returns the probabilities of all categories, with one row per
+        observation.
+        """
+        return GLM.predict(self.model, self.params)
+
+    def get_prediction(
+        self,
+        exog=None,
+        exposure=None,
+        offset=None,
+        transform=True,
+        which=None,
+        average=False,
+        agg_weights=None,
+        row_labels=None,
+    ):
+        # The predictions are those of the mean of the expanded design, as
+        # mu, also for NominalGEE, whose predict returns the probabilities
+        # of all categories
+        return GLMResults.get_prediction(
+            _ExpandedMeanResults(self),
+            exog=exog,
+            exposure=exposure,
+            offset=offset,
+            transform=transform,
+            which=which,
+            average=average,
+            agg_weights=agg_weights,
+            row_labels=row_labels,
+        )
+
+    get_prediction.__doc__ = GLMResults.get_prediction.__doc__
 
     @cache_readonly
     def resid(self):
@@ -3634,6 +3715,39 @@ class NominalGEE(GEE):
             update_dep=update_dep,
             weights=weights,
         )
+        if "model_spec" in kwargs:
+            # The data of the model are the expanded design. The data of the
+            # design used to create the model keep the formula, which
+            # transforms the exog of predict, and build it again when a
+            # pickle is loaded
+            self.data_orig = handle_data(
+                self.endog_orig,
+                self.exog_orig,
+                model_spec=kwargs["model_spec"],
+                formula=kwargs.get("formula"),
+            )
+
+    @classmethod
+    @Appender(GEE.from_formula.__doc__)
+    def from_formula(cls, *args, **kwargs):
+        advance_eval_env(kwargs)
+        model = super().from_formula(*args, **kwargs)
+        # The data frame builds the formula of the design again when a
+        # pickle is loaded
+        model.data_orig.frame = model.data.frame
+        return model
+
+    @property
+    def model_spec(self):
+        """
+        The formula specification of the design used to create the model.
+
+        .. versionadded:: 0.16.0
+
+        It is None if the model was not created from a formula.
+        """
+        data_orig = getattr(self, "data_orig", None)
+        return getattr(data_orig, "model_spec", None)
 
     def _starting_params(self):
         exposure = getattr(self, "exposure", None)
@@ -3754,6 +3868,89 @@ class NominalGEE(GEE):
             endog_out = pd.Series(endog_out, name=self.endog_orig.name)
 
         return endog_out, exog_out, groups_out, time_out, offset_out
+
+    def predict(self, params, exog=None, exposure=None, offset=None, which="mean"):
+        """
+        Return the predicted category probabilities or linear predictors.
+
+        .. versionchanged:: 0.16.0
+
+           ``exog`` has one row per observation, as the data used to
+           create the model, and the probabilities of all categories are
+           returned. ``predict`` was inherited from GLM. It needed the
+           design matrix with ``ncut`` indicator rows per observation, and
+           it returned the probabilities of the categories other than the
+           largest one, stacked into a 1d array.
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters of the model, as in the results, with one block
+            of ``k`` coefficients for each category except the largest.
+        exog : array_like, optional
+            The covariates, with one row per observation and the ``k``
+            columns of the data used to create the model. If None, the
+            observations used in the fit are used, without those dropped
+            as missing.
+        exposure : None
+            Not supported. Exposure can only be used with the log link
+            function, and a ``ValueError`` is raised if it is not None.
+        offset : array_like, optional
+            The offset, a scalar or one value per row of ``exog``. It is
+            added to the linear predictors of all categories except the
+            largest. If None and ``exog`` is None, the offset of the model
+            is used. If None and ``exog`` is given, no offset is used.
+        which : {"mean", "linear"}, optional
+            The statistic to predict. Default is "mean".
+
+            - "mean" returns the probabilities of the categories.
+            - "linear" returns the linear predictors of the categories
+              except the largest, the log odds of each category relative
+              to the largest one.
+
+        Returns
+        -------
+        ndarray
+            With ``which="mean"``, an array of shape ``(nobs, ncut + 1)``
+            whose columns are the categories in the order of
+            ``endog_values``, so that the largest category, the reference
+            category, is the last column. With ``which="linear"``, an
+            array of shape ``(nobs, ncut)``.
+        """
+        which = string_like(which, "which", options=("mean", "linear"), lower=False)
+        if exposure is not None:
+            raise ValueError("exposure can only be used with the log link function")
+
+        k_exog = np.shape(self.exog_orig)[1]
+        if exog is None:
+            # The observations of the fit, without those whose rows of the
+            # expanded design were dropped as missing
+            keep = np.ones(np.shape(self.exog_orig)[0], dtype=bool)
+            nan_idx = getattr(self.data, "missing_row_idx", None)
+            if nan_idx is not None:
+                keep[np.asarray(nan_idx, dtype=np.intp) // self.ncut] = False
+            exog = np.asarray(self.exog_orig)[keep]
+            if offset is None and self.offset_orig is not None:
+                offset = np.asarray(self.offset_orig)[keep]
+        exog = array_like(exog, "exog", ndim=2, shape=(None, k_exog))
+        params = array_like(params, "params", ndim=1, shape=(self.ncut * k_exog,))
+        if offset is not None and np.ndim(offset) == 0:
+            # A scalar offset is used for all observations, as in GLM.predict
+            offset = np.full(exog.shape[0], offset)
+        offset = array_like(
+            offset, "offset", ndim=1, shape=(exog.shape[0],), optional=True
+        )
+
+        lin_pred = np.dot(exog, params.reshape(self.ncut, k_exog).T)
+        if offset is not None:
+            lin_pred += offset[:, None]
+        if which == "linear":
+            return lin_pred
+
+        # The linear predictor of the largest category, the reference
+        # category, is 0
+        lin_pred = np.column_stack((lin_pred, np.zeros(exog.shape[0])))
+        return special.softmax(lin_pred, axis=1)
 
     def mean_deriv(self, exog, lin_pred):
         """
@@ -3882,6 +4079,15 @@ class NominalGEE(GEE):
         dmat -= expval[:, None] * (bmat * expval_mb) / denom[:, None] ** 2
 
         return dmat
+
+    def _derivative_exog(
+        self, params, exog, transform="dydx", dummy_idx=None, count_idx=None
+    ):
+        # The marginal effects are those of the mean of the expanded design,
+        # not of the probabilities that predict returns
+        return GEE._derivative_exog(
+            _ExpandedMeanModel(self), params, exog, transform, dummy_idx, count_idx
+        )
 
     def _derivative_predict(self, params, exog, transform="dydx"):
         # The derivative of the probabilities with respect to the parameters,
