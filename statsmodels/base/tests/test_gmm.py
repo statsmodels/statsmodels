@@ -1,12 +1,27 @@
 """
-Tests of the generic GMM class with user-defined moment conditions
+Tests of the generic GMM classes, GMM and GMMResults
+
+The first tests subclass GMM with user-defined moment conditions. The other
+tests use IVGMM, the linear instrumental variables model, as a vehicle for the
+generic estimation, optimizer, weight matrix and results methods.
 """
+
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pytest
+from scipy import stats
 
 from statsmodels.base import gmm
+from statsmodels.regression.gmm import IVGMM
+from statsmodels.regression.linear_model import OLS
+from statsmodels.regression.tests.results.griliches76 import get_griliches76_data
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
+
+# the Griliches (1976) wage data
+_GRILICHES = get_griliches76_data()
+endog, exog, instrument = (np.asarray(v, dtype=float) for v in _GRILICHES)
 
 
 class GMMMeanVar(gmm.GMM):
@@ -168,6 +183,13 @@ def _params_2sls(y, x, z):
     return np.linalg.lstsq(xhat, y, rcond=None)[0]
 
 
+def _params_2sls_griliches():
+    # two-stage least squares in closed form, the GMM estimate with weight
+    # matrix inv(Z'Z / nobs)
+    xhat = instrument @ np.linalg.lstsq(instrument, exog, rcond=None)[0]
+    return np.linalg.lstsq(xhat, endog, rcond=None)[0]
+
+
 @pytest.mark.parametrize("maxiter", [0, 1])
 @pytest.mark.parametrize("disp", [None, 0])
 def test_fit_fmin_l_bfgs_b(maxiter, disp):
@@ -178,7 +200,7 @@ def test_fit_fmin_l_bfgs_b(maxiter, disp):
         # without disp, fit adds disp=1, which L-BFGS-B does not accept
         optim_args["disp"] = disp
 
-    mod = gmm.IVGMM(y, x, z)
+    mod = IVGMM(y, x, z)
     res = mod.fit(
         np.zeros(3),
         maxiter=maxiter,
@@ -199,7 +221,7 @@ def test_fit_optimizers_converge(optim_method):
     # and no ConvergenceWarning
     y, x, z = _simulated_iv()
     w0inv = z.T @ z / z.shape[0]
-    mod = gmm.IVGMM(y, x, z)
+    mod = IVGMM(y, x, z)
     with warnings.catch_warnings():
         warnings.simplefilter("error", ConvergenceWarning)
         res = mod.fit(
@@ -222,7 +244,7 @@ def test_fit_ncg_near_optimum():
     # 2e-4 of the optimum in all these cases.
     y, x, z = _simulated_iv()
     w0inv = z.T @ z / z.shape[0]
-    mod = gmm.IVGMM(y, x, z)
+    mod = IVGMM(y, x, z)
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
         res = mod.fit(
@@ -262,7 +284,7 @@ def test_fit_not_converged_warns(optim_method, optim_args, match):
     # report success, Nelder-Mead stops at its iteration limit.
     start = OLS(endog, exog).fit().params
     w0inv = instrument.T @ instrument / instrument.shape[0]
-    mod = gmm.IVGMM(endog, exog, instrument)
+    mod = IVGMM(endog, exog, instrument)
     with pytest.warns(ConvergenceWarning, match=match):
         mod.fit(
             start,
@@ -289,7 +311,7 @@ def test_fit_iteration_limit_warns(optim_method, optim_args):
     # one iteration does not reach the optimum from zero start values
     y, x, z = _simulated_iv()
     w0inv = z.T @ z / z.shape[0]
-    mod = gmm.IVGMM(y, x, z)
+    mod = IVGMM(y, x, z)
     with pytest.warns(ConvergenceWarning, match="returned the flag"):
         mod.fit(
             np.zeros(3),
@@ -301,7 +323,7 @@ def test_fit_iteration_limit_warns(optim_method, optim_args):
 
 
 def test_set_param_names():
-    mod = gmm.IVGMM(endog, exog, instrument)
+    mod = IVGMM(endog, exog, instrument)
     names = [f"b{i}" for i in range(exog.shape[1])]
     with pytest.raises(ValueError, match="param_names has the wrong length"):
         mod.set_param_names(names[:-1])
@@ -321,7 +343,7 @@ def test_fit_onestep_start_weights(inv_weights):
     nobs = instrument.shape[0]
     if inv_weights == "zz":
         inv_weights = instrument.T @ instrument / nobs
-    mod = gmm.IVGMM(endog, exog, instrument)
+    mod = IVGMM(endog, exog, instrument)
     res = mod.fit(
         maxiter=0, inv_weights=inv_weights, optim_args={"gtol": 1e-8, "disp": 0}
     )
@@ -333,7 +355,7 @@ def test_fit_onestep_start_weights(inv_weights):
 
 def test_fitgmm_defaults():
     # the weight matrix is start_weights(inv=False), the optimizer bfgs
-    mod = gmm.IVGMM(endog, exog, instrument)
+    mod = IVGMM(endog, exog, instrument)
     start = OLS(endog, exog).fit().params
     params = mod.fitgmm(start, optim_args={"gtol": 1e-8, "disp": 0})
     assert_allclose(params, _params_2sls_griliches(), rtol=1e-5)
@@ -345,7 +367,7 @@ def test_fitgmm_defaults():
 @pytest.mark.parametrize("ddof", [None, "k_params", 3])
 def test_calc_weightmatrix_iid(centered, ddof):
     # homoskedastic: Z'Z / nobs times the variance of the error term
-    mod = gmm.IVGMM(endog, exog, instrument)
+    mod = IVGMM(endog, exog, instrument)
     params = _params_2sls_griliches()
     moms = mod.momcond(params)
     nobs, k_params = exog.shape
@@ -365,7 +387,7 @@ def test_calc_weightmatrix_iid(centered, ddof):
 
 
 def test_calc_weightmatrix_flatkernel_maxlag():
-    mod = gmm.IVGMM(endog, exog, instrument)
+    mod = IVGMM(endog, exog, instrument)
     moms = mod.momcond(_params_2sls_griliches())
     with pytest.raises(ValueError, match="flatkernel requires maxlag"):
         mod.calc_weightmatrix(moms, weights_method="flatkernel")
@@ -375,7 +397,7 @@ def test_calc_weightmatrix_flatkernel_maxlag():
 def test_gradient_momcond(centered):
     # moment conditions Z * (y - X b), the derivative of their mean is
     # -Z'X / nobs; centered refers to the finite differences
-    mod = gmm.IVGMM(endog, exog, instrument)
+    mod = IVGMM(endog, exog, instrument)
     grad = mod.gradient_momcond(_params_2sls_griliches(), centered=centered)
     expected = -instrument.T @ exog / instrument.shape[0]
     # atol: zero entries are computed with finite differences
@@ -390,9 +412,9 @@ class TestGMMResultsGriliches:
         kwds = dict(
             maxiter=2, optim_args={"gtol": 1e-8, "disp": 0}, wargs={"centered": False}
         )
-        cls.res = gmm.IVGMM(endog, exog, instrument).fit(**kwds)
+        cls.res = IVGMM(endog, exog, instrument).fit(**kwds)
         # drop one excluded instrument (mrt), still overidentified
-        cls.res_sub = gmm.IVGMM(endog, exog, instrument[:, :-1]).fit(**kwds)
+        cls.res_sub = IVGMM(endog, exog, instrument[:, :-1]).fit(**kwds)
 
     def test_jtest(self):
         res = self.res
@@ -440,7 +462,7 @@ def _linear_ivgmm_fit():
     x = np.column_stack((np.ones(n), rs.normal(size=n)))
     beta = np.array([1.0, 2.0])
     y = x.dot(beta) + rs.normal(size=n)
-    mod = gmm.IVGMM(y, x, x)
+    mod = IVGMM(y, x, x)
     res = mod.fit(maxiter=2, optim_args={"gtol": 1e-10, "disp": 0})
     return mod, res
 
@@ -466,7 +488,7 @@ def test_calc_weightmatrix_cov():
 def test_calc_weightmatrix_centered(wargs):
     # overidentified model: at the OLS estimate the moment conditions do not
     # have mean zero, so centering changes the weight matrix
-    mod = gmm.IVGMM(endog, exog, instrument)
+    mod = IVGMM(endog, exog, instrument)
     moms = mod.momcond(OLS(endog, exog).fit().params)
     nobs = moms.shape[0]
 
@@ -491,7 +513,7 @@ def test_calc_weightmatrix_hac_is_symmetric():
 
 @pytest.mark.parametrize("kernel", [None, "bartlett", "uniform"])
 def test_calc_weightmatrix_hac(kernel):
-    mod = gmm.IVGMM(endog, exog, instrument)
+    mod = IVGMM(endog, exog, instrument)
     moms = mod.momcond(OLS(endog, exog).fit().params)
     nobs = moms.shape[0]
     with pytest.raises(ValueError, match="hac requires maxlag"):
@@ -518,7 +540,7 @@ def test_calc_weightmatrix_hac(kernel):
 
 
 def test_fit_hac_requires_maxlag():
-    mod = gmm.IVGMM(endog, exog, instrument)
+    mod = IVGMM(endog, exog, instrument)
     with pytest.raises(ValueError, match="hac requires maxlag"):
         mod.fit(maxiter=2, weights_method="hac", optim_args={"disp": 0})
 
@@ -534,7 +556,7 @@ def test_calc_weightmatrix_invalid_method_raises():
 def test_calc_weightmatrix_flatkernel(centered):
     # truncated kernel: the sum of the autocovariances of the moment
     # conditions up to maxlag, each lag with its transpose
-    mod = gmm.IVGMM(endog, exog, instrument)
+    mod = IVGMM(endog, exog, instrument)
     moms = mod.momcond(OLS(endog, exog).fit().params)
     nobs = moms.shape[0]
     wargs = {"maxlag": 2, "centered": centered}

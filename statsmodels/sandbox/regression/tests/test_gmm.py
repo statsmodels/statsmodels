@@ -1,6 +1,41 @@
+"""
+Tests of the deprecated linear IV classes in statsmodels.sandbox.regression.gmm
+
+IV2SLS (with IVRegressionResults), LinearIVGMM and DistQuantilesGMM are
+deprecated and will be removed after statsmodels 0.18 is released, together
+with these tests. The tests use the deprecated names.
+"""
+
+import numpy as np
+from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
+import pytest
+from scipy import stats
+
+from statsmodels.iolib.summary import Summary
+from statsmodels.regression.gmm import IVGMM
+from statsmodels.regression.linear_model import OLS
+from statsmodels.regression.tests.test_gmm import (
+    CheckGMM,
+    CheckGMMOnestep,
+    bse,
+    endog,
+    exog,
+    exog_st,
+    instrument,
+    params,
+)
+from statsmodels.sandbox.regression import gmm
+
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.regression\.gmm\.\w+ is (deprecated|not used)"
+    ":FutureWarning"
+)
+
+
 def test_iv2sls_r():
 
-    mod = gmm._IV2SLS(endog, exog, instrument)
+    mod = gmm.IV2SLS(endog, exog, instrument)
     res = mod.fit()
 
     # print(res.params)
@@ -19,7 +54,7 @@ def test_iv2sls_r():
 
 def test_iv2sls_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
-    mod = gmm._IV2SLS(endog, exog, instrument)
+    mod = gmm.IV2SLS(endog, exog, instrument)
     res = mod.fit()
 
     assert isinstance(res.summary(), Summary)
@@ -41,7 +76,7 @@ class TestGMMStOneiterNO_Linear(CheckGMMOnestep):
         w0inv = np.dot(instrument.T, instrument) / nobs
         # w0 = np.linalg.inv(w0inv)
 
-        mod = gmm._LinearIVGMM(endog, exog, instrument)
+        mod = gmm.LinearIVGMM(endog, exog, instrument)
         res = mod.fit(
             start,
             maxiter=1,
@@ -53,7 +88,7 @@ class TestGMMStOneiterNO_Linear(CheckGMMOnestep):
         )
         cls.res1 = res
 
-        mod = gmm.IVGMM(endog, exog, instrument)
+        mod = IVGMM(endog, exog, instrument)
         res = mod.fit(
             start,
             maxiter=1,
@@ -65,7 +100,9 @@ class TestGMMStOneiterNO_Linear(CheckGMMOnestep):
         )
         cls.res3 = res
 
-        from .results_gmm_griliches import results_onestep as results
+        from statsmodels.regression.tests.results.results_gmm_griliches import (
+            results_onestep as results,
+        )
 
         cls.res2 = results
 
@@ -90,7 +127,7 @@ class TestGMMStOneiterOLS_Linear(CheckGMM):
         w0inv = np.dot(exog.T, exog) / nobs
         # w0 = np.linalg.inv(w0inv)
 
-        mod = gmm._LinearIVGMM(endog, exog, exog)
+        mod = gmm.LinearIVGMM(endog, exog, exog)
         res = mod.fit(
             start,
             maxiter=0,
@@ -183,11 +220,13 @@ class TestIV2SLSSt1(CheckIV2SLS):
     @classmethod
     def setup_class(cls):
         exog = exog_st  # with const at end
-        mod = gmm._IV2SLS(endog, exog, instrument)
+        mod = gmm.IV2SLS(endog, exog, instrument)
         res = mod.fit()
         cls.res1 = res
 
-        from .results_ivreg2_griliches import results_small as results
+        from statsmodels.regression.tests.results.results_ivreg2_griliches import (
+            results_small as results,
+        )
 
         cls.res2 = results
 
@@ -217,9 +256,9 @@ class TestIV2SLSSt1(CheckIV2SLS):
         ys = (y_df, y_series, y_2d, y_1d)
         xs = (x_2d, x_1d, x_df_single, x_df, x_series)
         zs = (z_1d, z_2d, z_series, z_df)
-        res2 = gmm._IV2SLS(y_1d, x_2d, z_2d).fit()
-        res1 = gmm._IV2SLS(y_1d, x_1d, z_1d).fit()
-        res1_2sintr = gmm._IV2SLS(y_1d, x_1d, z_2d).fit()
+        res2 = gmm.IV2SLS(y_1d, x_2d, z_2d).fit()
+        res1 = gmm.IV2SLS(y_1d, x_1d, z_1d).fit()
+        res1_2sintr = gmm.IV2SLS(y_1d, x_1d, z_2d).fit()
 
         for _y in ys:
             for _x in xs:
@@ -228,7 +267,7 @@ class TestIV2SLSSt1(CheckIV2SLS):
                     z_1d = np.size(_z) == _z.shape[0]
                     if z_1d and not x_1d:
                         continue
-                    res = gmm._IV2SLS(_y, _x, _z).fit()
+                    res = gmm.IV2SLS(_y, _x, _z).fit()
                     if z_1d:
                         assert_allclose(res.params, res1.params)
                     elif x_1d and not z_1d:
@@ -240,7 +279,7 @@ class TestIV2SLSSt1(CheckIV2SLS):
 def test_noconstant():
     exog = exog_st[:, :-1]  # with const removed at end
 
-    mod = gmm._IV2SLS(endog, exog, instrument)
+    mod = gmm.IV2SLS(endog, exog, instrument)
     res = mod.fit()
 
     assert_equal(res.fvalue, np.nan)
@@ -268,4 +307,4 @@ def test_distquantilesgmm_construction():
     endog = rs.normal(5.0, 2.0, size=200)
     exog = np.ones((len(endog), 1))
     instrument = np.ones((len(endog), 1))
-    gmm._DistQuantilesGMM(endog, exog, instrument, distfn=stats.norm)
+    gmm.DistQuantilesGMM(endog, exog, instrument, distfn=stats.norm)

@@ -19,14 +19,6 @@ from statsmodels.iolib.summary import Summary
 from statsmodels.regression import gmm
 from statsmodels.regression.linear_model import OLS
 from statsmodels.regression.tests.results.griliches76 import get_griliches76_data
-from statsmodels.tools.sm_exceptions import ConvergenceWarning
-
-# the private copies of the deprecated linear IV classes are still tested
-pytestmark = pytest.mark.filterwarnings(
-    r"ignore:statsmodels\.sandbox\.regression\.gmm\.\w+ is (deprecated|not used)"
-    ":FutureWarning"
-)
-
 
 # use module global to load only once
 yg_df, xg_df, zg_df = get_griliches76_data()
@@ -426,7 +418,7 @@ class TestGMMSt1(CheckGMM):
         )
         cls.res1 = res10
 
-        from .results_gmm_griliches_iter import results
+        from .results.results_gmm_griliches_iter import results
 
         cls.res2 = results
 
@@ -456,7 +448,7 @@ class TestGMMStTwostep(CheckGMM):
         )
         cls.res1 = res10
 
-        from .results_gmm_griliches import results_twostep as results
+        from .results.results_gmm_griliches import results_twostep as results
 
         cls.res2 = results
 
@@ -519,7 +511,7 @@ class TestGMMStTwostepNO(CheckGMM):
         )
         cls.res1 = res10
 
-        from .results_gmm_griliches import results_twostep as results
+        from .results.results_gmm_griliches import results_twostep as results
 
         cls.res2 = results
 
@@ -547,7 +539,7 @@ class TestGMMStOnestep(CheckGMMOnestep):
         )
         cls.res1 = res
 
-        from .results_gmm_griliches import results_onestep as results
+        from .results.results_gmm_griliches import results_onestep as results
 
         cls.res2 = results
 
@@ -578,7 +570,7 @@ class TestGMMStOnestepNO(CheckGMMOnestep):
         )
         cls.res1 = res
 
-        from .results_gmm_griliches import results_onestep as results
+        from .results.results_gmm_griliches import results_onestep as results
 
         cls.res2 = results
 
@@ -607,7 +599,7 @@ class TestGMMStOneiter(CheckGMMOnestep):
         )
         cls.res1 = res
 
-        from .results_gmm_griliches import results_onestep as results
+        from .results.results_gmm_griliches import results_onestep as results
 
         cls.res2 = results
 
@@ -638,7 +630,7 @@ class TestGMMStOneiterNO(CheckGMMOnestep):
         )
         cls.res1 = res
 
-        from .results_gmm_griliches import results_onestep as results
+        from .results.results_gmm_griliches import results_onestep as results
 
         cls.res2 = results
 
@@ -688,7 +680,7 @@ class TestGMMStOneiterNO_Nonlinear(CheckGMMOnestep):
         )
         cls.res3 = res
 
-        from .results_gmm_griliches import results_onestep as results
+        from .results.results_gmm_griliches import results_onestep as results
 
         cls.res2 = results
 
@@ -737,7 +729,7 @@ class TestGMMSt2:
         )
         cls.res1 = res
 
-        from .results_ivreg2_griliches import results_gmm2s_robust as results
+        from .results.results_ivreg2_griliches import results_gmm2s_robust as results
 
         cls.res2 = results
 
@@ -827,6 +819,17 @@ def test_ivgmm_results_resid():
     assert_allclose(mod.predict(res.params, exog=exog[:5]), exog[:5] @ res.params)
     assert_allclose(res.resid, resid, rtol=1e-12)
     assert_allclose(res.ssr, resid @ resid, rtol=1e-12)
+
+
+def _linear_ivgmm_fit():
+    rs = np.random.RandomState(0)
+    n = 100
+    x = np.column_stack((np.ones(n), rs.normal(size=n)))
+    beta = np.array([1.0, 2.0])
+    y = x.dot(beta) + rs.normal(size=n)
+    mod = gmm.IVGMM(y, x, x)
+    res = mod.fit(maxiter=2, optim_args={"gtol": 1e-10, "disp": 0})
+    return mod, res
 
 
 def test_fittedvalues():

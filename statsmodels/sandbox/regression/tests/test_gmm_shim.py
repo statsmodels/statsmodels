@@ -121,8 +121,8 @@ def test_deprecated_spec_hausman():
 
 
 def test_deprecated_distquantilesgmm():
-    # known to fail after the warning, the private class has a strict xfail
-    # test in statsmodels/regression/tests/test_gmm.py
+    # known to fail after the warning, test_gmm.py has a strict xfail test of
+    # the construction
     match = "statsmodels.sandbox.regression.gmm.DistQuantilesGMM is not used"
     endog, exog, instrument = _data()
     with pytest.warns(FutureWarning, match=match), pytest.raises(AttributeError):
