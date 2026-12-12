@@ -25,7 +25,6 @@ from statsmodels.gam.generalized_additive_model import (
 from statsmodels.gam.smooth_basis import BSplines, CyclicCubicSplines
 from statsmodels.genmod.families import family
 from statsmodels.genmod.generalized_linear_model import GLM
-from statsmodels.sandbox.regression.penalized import TheilGLS
 from statsmodels.tools.linalg import matrix_sqrt, transf_constraints
 
 from .results import results_mpg_bs, results_mpg_bs_poisson, results_pls
@@ -102,6 +101,41 @@ class CheckGAMMixin:
         assert isinstance(self.res1.llnull, float)
 
 
+class PenalizedLeastSquares:
+    """Closed form of the L2 penalized least squares estimate
+
+    The penalty weight is scaled by the OLS residual variance ``s2``::
+
+        A = X'X + pen_weight * s2 * R'R
+        params = A^{-1} X'y
+
+    The scale is ``ssr / (nobs - edf)``, where ``edf = trace(S S')`` for the
+    smoother ``S = X A^{-1} X'``. The covariance is ``scale * A^{-1}`` for
+    ``cov_type="data-prior"`` and the sandwich ``scale * A^{-1} X'X A^{-1}``
+    for ``cov_type="sandwich"``.
+    """
+
+    def __init__(self, endog, exog, restriction, pen_weight, cov_type):
+        endog = np.asarray(endog)
+        nobs, k_vars = exog.shape
+        xx = exog.T @ exog
+        resid_ols = endog - exog @ np.linalg.solve(xx, exog.T @ endog)
+        s2 = resid_ols @ resid_ols / (nobs - k_vars)
+        a_inv = np.linalg.inv(xx + pen_weight * s2 * restriction.T @ restriction)
+        self.params = a_inv @ (exog.T @ endog)
+        self.fittedvalues = exog @ self.params
+        resid = endog - self.fittedvalues
+        a_inv_xx = a_inv @ xx
+        # trace(S S') = trace(A^{-1} X'X A^{-1} X'X)
+        self.scale = resid @ resid / (nobs - np.trace(a_inv_xx @ a_inv_xx))
+        cov = {"data-prior": a_inv, "sandwich": a_inv_xx @ a_inv}[cov_type]
+        self._cov_params = self.scale * cov
+        self.bse = np.sqrt(np.diag(self._cov_params))
+
+    def cov_params(self):
+        return self._cov_params
+
+
 class TestTheilPLS5(CheckGAMMixin):
 
     cov_type = "data-prior"
@@ -110,27 +144,25 @@ class TestTheilPLS5(CheckGAMMixin):
     def setup_class(cls):
         exog, penalty_matrix, restriction = cls._init()
         endog = data_mcycle["accel"]
-        # TheilGLS is deprecated; this class tests TheilGLS itself
-        with pytest.warns(FutureWarning, match="TheilGLS is not used"):
-            modp = TheilGLS(endog, exog, r_matrix=restriction)
         # scaling of penweith in R mgcv
         s_scale_r = 0.02630734
-        # Theil penweight uses preliminary sigma2_e to scale penweight
+        # the penalty weight is scaled by the OLS residual variance sigma_e
         sigma_e = 1405.7950179165323
         cls.pw = pw = 1 / sigma_e / s_scale_r
-        cls.res1 = modp.fit(pen_weight=pw, cov_type=cls.cov_type)
+        cls.res1 = PenalizedLeastSquares(endog, exog, restriction, pw, cls.cov_type)
+        cls.res1_sandwich = PenalizedLeastSquares(
+            endog, exog, restriction, pw, "sandwich"
+        )
         cls.res2 = results_pls.pls5
 
         cls.rtol_fitted = 1e-7
-        # known behaviour of the deprecated TheilGLS: its hat matrix uses the
-        # sandwich covariance, so its trace (edf) and scale differ from mgcv
+        # the scale uses edf = trace(S S'), mgcv uses trace(S):
+        # covp_corrfact = (nobs - trace(S)) / (nobs - trace(S S'))
         cls.covp_corrfact = 0.99786932844203202
 
     def test_cov_robust(self):
-        res1 = self.res1
+        res1 = self.res1_sandwich
         res2 = self.res2
-        pw = res1.penalization_factor
-        res1 = res1.model.fit(pen_weight=pw, cov_type="sandwich")
         assert_allclose(
             np.asarray(res1.cov_params()), res2.Ve * self.covp_corrfact, rtol=1e-4
         )

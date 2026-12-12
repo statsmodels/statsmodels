@@ -10,15 +10,15 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pytest
+from scipy import stats
 
 from statsmodels.base._penalized import PenalizedMixin
 import statsmodels.base._penalties as smpen
 from statsmodels.discrete.discrete_model import Logit, Poisson, Probit
 from statsmodels.genmod.families import family
 from statsmodels.genmod.generalized_linear_model import GLM
-from statsmodels.sandbox.regression.penalized import TheilGLS
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tools.testing import warns_or_none
+from statsmodels.tools.testing import Holder, warns_or_none
 
 
 class PoissonPenalized(PenalizedMixin, Poisson):
@@ -789,6 +789,41 @@ class TestPenalizedGLMGaussianL2(CheckPenalizedGaussian):
         cls.rtol = 1e-5
 
 
+def _penalized_ls_sandwich(endog, exog, restriction, pen_weight):
+    """Closed form of the L2 penalized least squares estimate
+
+    The penalty weight is scaled by the OLS residual variance ``s2``::
+
+        A = X'X + pen_weight * s2 * R'R
+        params = A^{-1} X'y
+
+    The covariance is the sandwich ``scale * A^{-1} X'X A^{-1}`` with
+    ``scale = ssr / (nobs - edf)``, where ``edf = trace(S S')`` for the
+    smoother ``S = X A^{-1} X'``. p-values use the normal distribution.
+    """
+    nobs, k_vars = exog.shape
+    xx = exog.T @ exog
+    resid_ols = endog - exog @ np.linalg.solve(xx, exog.T @ endog)
+    s2 = resid_ols @ resid_ols / (nobs - k_vars)
+    a_inv = np.linalg.inv(xx + pen_weight * s2 * restriction.T @ restriction)
+    params = a_inv @ (exog.T @ endog)
+    fittedvalues = exog @ params
+    resid = endog - fittedvalues
+    a_inv_xx = a_inv @ xx
+    # trace(S S') = trace(A^{-1} X'X A^{-1} X'X)
+    scale = resid @ resid / (nobs - np.trace(a_inv_xx @ a_inv_xx))
+    bse = np.sqrt(scale * np.diag(a_inv_xx @ a_inv))
+    tvalues = params / bse
+    pvalues = 2 * stats.norm.sf(np.abs(tvalues))
+    return Holder(
+        params=params,
+        bse=bse,
+        tvalues=tvalues,
+        pvalues=pvalues,
+        fittedvalues=fittedvalues,
+    )
+
+
 class TestPenalizedGLMGaussianL2Theil(CheckPenalizedGaussian):
     # L2 penalty on redundant exog
 
@@ -800,12 +835,11 @@ class TestPenalizedGLMGaussianL2Theil(CheckPenalizedGaussian):
         k = x.shape[1]
         cov_type = "HC0"
         restriction = np.eye(k)[2:]
-        # TheilGLS is deprecated. It is the reference for GLMPenalized here,
-        # and this test needs another reference before TheilGLS is removed.
-        with pytest.warns(FutureWarning, match="TheilGLS is not used"):
-            modp = TheilGLS(y, x, r_matrix=restriction)
-        # the corresponding Theil penweight seems to be 2 * nobs / sigma2_e
-        cls.res2 = modp.fit(pen_weight=120.74564413221599 * 1000, use_t=False)
+        # pen_weight * s2 = 1000 = 2 * nobs, the same penalty as the default
+        # pen_weight = nobs of GLMPenalized
+        cls.res2 = _penalized_ls_sandwich(
+            y, x, restriction, pen_weight=120.74564413221599 * 1000
+        )
 
         pen = smpen.L2ConstraintsPenalty(restriction=restriction)
         mod = GLMPenalized(y, x, family=family.Gaussian(), penal=pen)
@@ -823,8 +857,8 @@ class TestPenalizedGLMGaussianL2Theil(CheckPenalizedGaussian):
 
     def test_params_table(self):
         # override inherited because match is not good except for params and predict
-        # The cov_type in GLMPenalized and in TheilGLS are not the same
-        # both use sandwiches but TheilGLS sandwich is not HC
+        # The cov_type in GLMPenalized and in the reference are not the same
+        # both use sandwiches but the reference sandwich is not HC
         # relative difference in bse up to 7%
         res1 = self.res1
         res2 = self.res2
@@ -841,7 +875,7 @@ class TestPenalizedGLMGaussianL2Theil(CheckPenalizedGaussian):
         assert_allclose(
             res1.pvalues[exog_index], res2.pvalues[exog_index], rtol=0.1, atol=5e-3
         )
-        assert_allclose(res1.predict(), res2.predict(), rtol=1e-5)
+        assert_allclose(res1.predict(), res2.fittedvalues, rtol=1e-5)
 
 
 def test_loglikeobs_sums_to_loglike():
