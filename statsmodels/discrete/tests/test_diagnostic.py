@@ -61,6 +61,34 @@ class TestCountDiagnostic:
 
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
+    @pytest.mark.parametrize("y_max", [None, 2])
+    def test_plot_probs_scale(self, close_figures, y_max):
+        # the plots show probabilities: the observed shares of the sample
+        # and the average predicted probabilities, as the titles say
+        from scipy import stats
+
+        mean = np.exp(self.exog @ self.res.params)
+        n_counts = self.endog.max() + 1 if y_max is None else y_max + 1
+        counts = np.arange(n_counts)
+        probs = stats.poisson.pmf(counts[None, :], mean[:, None]).mean(0)
+        freq = np.bincount(self.endog)[:n_counts] / self.nobs
+
+        fig = self.res.get_diagnostic(y_max=y_max).plot_probs()
+        fig.canvas.draw()
+        ax1, ax2, ax3 = fig.axes
+
+        assert_allclose(ax1.lines[0].get_ydata(), freq, rtol=1e-12)
+        assert_allclose(ax1.lines[1].get_ydata(), probs, rtol=1e-8)
+        assert_allclose(ax2.lines[0].get_ydata(), np.cumsum(freq), rtol=1e-12)
+        assert_allclose(ax2.lines[1].get_ydata(), np.cumsum(probs), rtol=1e-8)
+        # the PP-plot has the same scale as its reference line
+        pp_xy = ax3.lines[0].get_xydata()
+        assert_allclose(pp_xy, np.column_stack([np.cumsum(probs), np.cumsum(freq)]))
+        assert pp_xy.max() <= 1 + 1e-12
+        assert ax3.lines[1].get_xydata().max() < 1
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
     def test_probs(self, close_figures):
         nobs = self.nobs
         probs = self.res.predict_prob()

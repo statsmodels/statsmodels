@@ -134,12 +134,24 @@ class CountDiagnostic:
         Figure
             The figure contains 3 subplots with probabilities, cumulative
             probabilities and a PP-plot.
+
+        Notes
+        -----
+        The plots show the observed relative frequencies of the counts and
+        the predicted probabilities averaged over the observations.
+
+        .. versionchanged:: 0.16.0
+
+           Before, the observed numbers of counts and the predicted
+           probabilities summed over the observations were plotted. The
+           titles of the plots say probabilities, and the PP-plot compared
+           them to a reference line on the scale of probabilities.
         """
-        probs_predicted = self.probs_predicted.sum(0)
+        probs_predicted = self.probs_predicted.mean(0)
         k_probs = len(probs_predicted)
-        freq = np.bincount(self.results.model.endog.astype(int), minlength=k_probs)[
-            :k_probs
-        ]
+        endog = self.results.model.endog
+        counts = np.bincount(endog.astype(int), minlength=k_probs)[:k_probs]
+        freq = counts / len(endog)
         fig = plot_probs(freq, probs_predicted, label=label, upp_xlim=upp_xlim, fig=fig)
         return fig
 
