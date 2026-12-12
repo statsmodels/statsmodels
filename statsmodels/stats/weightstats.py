@@ -396,6 +396,7 @@ class DescrStatsW:
         df = pd.DataFrame(index=np.arange(len(self.weights)))
         df["weights"] = self.weights
         df["vec"] = vec
+        df = df[df["weights"] > 0]
         dfg = df.groupby("vec").agg("sum")
         weights = dfg.values[:, 0]
         values = np.asarray(dfg.index)
