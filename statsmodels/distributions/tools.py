@@ -493,7 +493,7 @@ def _eval_bernstein_dd(x, fvals):
     # we add terms for each x and expand dimension of poly base in each
     # iteration using broadcasting
 
-    poly_base = np.zeros(x.shape[0])
+    poly_base = np.zeros(xx.shape[0])
     for i in range(k_dim):
         ki = np.arange(k_terms[i]).astype(float)
         for _ in range(i + 1):
