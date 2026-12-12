@@ -1592,6 +1592,33 @@ def test_fit_accepts_start_params_split_across_components(dist, zerodist):
     assert_allclose(res_explicit.params, res_default.params, atol=1e-6, rtol=1e-6)
 
 
+def test_hurdle_fit_regularized_constant_only():
+    # a model with only a constant has a single parameter in the zero model, so
+    # that alpha of the zero model has size one
+    rng = np.random.default_rng(3)
+    nobs = 400
+    endog = rng.poisson(1.2, nobs)
+    endog[rng.random(nobs) < 0.2] = 0
+    exog = np.ones((nobs, 1))
+    model = HurdleCountModel(endog, exog)
+    res_mle = model.fit(disp=False)
+
+    for alpha in [0.1, 1.0]:
+        with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+            res = model.fit_regularized(
+                alpha=alpha, disp=False, maxiter=300, trim_mode="off"
+            )
+        # first order condition of the l1 penalized log-likelihood of each
+        # part of the model, score = alpha * sign(params)
+        score_zero = model.model1.score(res.params[:1])
+        score_main = model.model2.score(res.params[1:])
+        assert_allclose(
+            np.r_[score_zero, score_main], alpha * np.sign(res.params), rtol=1e-3
+        )
+        # the penalty shrinks the estimates towards zero
+        assert np.all(np.abs(res.params) < np.abs(res_mle.params))
+
+
 def test_fit_start_params_wrong_size_raises_clear_error():
     rng = np.random.default_rng(0)
     nobs = 200
