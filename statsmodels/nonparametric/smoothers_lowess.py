@@ -103,7 +103,17 @@ def lowess(
     are less problematic. The weights downgrade the influence of
     points with large residuals. In the extreme case, points whose
     residuals are larger than 6 times the median absolute residual
-    are given weight 0.
+    are given weight 0. The iterations stop early if 6 times the median
+    absolute residual is less than 1e-7 times the mean absolute residual,
+    that is, if the fit is exact up to rounding for at least half of the
+    points.
+
+    .. versionchanged:: 0.16.0
+
+       The iterations stop early when the median absolute residual is
+       effectively zero. Before, all points with a residual larger than
+       rounding error got weight 0 then, and further iterations moved the
+       fit away from the data.
 
     `delta` can be used to save computations. For each `x_i`, regressions
     are skipped for points closer than `delta`. The next regression is
@@ -117,9 +127,19 @@ def lowess(
     If `xvals` is provided, the regression is then computed at those points
     and the fit values are returned, with the robustness weights of the `it`
     iterations at the points of `exog`. Otherwise, the regression is run
-    at points of `exog`. If too few of the observations near a point have
-    positive weight for the local linear regression, the fit is nan at a
-    point of `xvals` and the observed `endog` at a point of `exog`.
+    at points of `exog`. If none of the observations near a point has
+    positive weight, the fit is nan at a point of `xvals` and the observed
+    `endog` at a point of `exog`. If those with positive weight all have
+    the same x value, for example if only one has, the slope of the local
+    linear regression is not defined and the fit is their weighted mean of
+    `endog`.
+
+    .. versionchanged:: 0.16.0
+
+       With a single observation of positive weight, the fit was nan at a
+       point of `xvals` and the observed `endog` at a point of `exog`. With
+       several at the same x value, the fit at a point of `xvals` could be
+       far from their `endog`.
 
     Some experimentation is likely required to find a good
     choice of `frac` and `it` for a particular dataset.
