@@ -1,5 +1,5 @@
 """
-Tests corresponding to sandbox.nonparametric.kernels
+Tests corresponding to statsmodels.nonparametric._kde_kernels
 
 Note: correctness of smooth()/smoothconf() against reference (Stata)
 values is already covered, for Gaussian/Epanechnikov/Uniform/Triangular/
@@ -17,8 +17,7 @@ import pytest
 import scipy.integrate
 import scipy.stats
 
-from statsmodels.nonparametric.kde import KDEUnivariate
-from statsmodels.sandbox.nonparametric.kernels import (
+from statsmodels.nonparametric._kde_kernels import (
     Biweight,
     Cosine,
     Cosine2,
@@ -31,12 +30,13 @@ from statsmodels.sandbox.nonparametric.kernels import (
     Triweight,
     Uniform,
 )
+from statsmodels.nonparametric.kde import KDEUnivariate
 from statsmodels.sandbox.nonparametric.smoothers import KernelSmoother
 
 # NdKernel, CustomKernel.in_domain, smooth, smoothvar and smoothconf, and
 # Biweight.smoothconf_ are deprecated; their tests stay until the removal
 pytestmark = pytest.mark.filterwarnings(
-    r"ignore:statsmodels\.sandbox\.nonparametric\.kernels\.(NdKernel|"
+    r"ignore:statsmodels\.nonparametric\._kde_kernels\.(NdKernel|"
     r"CustomKernel\.(in_domain|smooth|smoothvar|smoothconf)|Biweight\."
     "smoothconf_) is not used by statsmodels:FutureWarning"
 )
@@ -527,7 +527,7 @@ def test_cosine2_matches_stata_definition_at_zero():
 
 
 DEPRECATED = (
-    r"statsmodels\.sandbox\.nonparametric\.kernels\.{} is not used by statsmodels"
+    r"statsmodels\.nonparametric\._kde_kernels\.{} is not used by statsmodels"
 )
 
 

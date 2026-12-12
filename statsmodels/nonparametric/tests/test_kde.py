@@ -10,7 +10,7 @@ from scipy import integrate, stats
 from scipy.integrate import IntegrationWarning
 
 from statsmodels.distributions.mixture_rvs import mixture_rvs
-from statsmodels.nonparametric import bandwidths
+from statsmodels.nonparametric import _kde_kernels as kernels, bandwidths
 from statsmodels.nonparametric.kde import (
     KDEResult,
     KDEUnivariate as KDE,
@@ -18,7 +18,6 @@ from statsmodels.nonparametric.kde import (
     kdensityfft,
 )
 from statsmodels.nonparametric.linbin import fast_linbin
-from statsmodels.sandbox.nonparametric import kernels
 from statsmodels.tools.testing import warns_or_none
 
 # get results from Stata

@@ -11,8 +11,8 @@ from numpy.testing import assert_allclose, assert_array_less
 import pandas as pd
 import pytest
 
+from statsmodels.nonparametric import _kde_kernels as kernels
 from statsmodels.nonparametric.kernels import tricube
-from statsmodels.sandbox.nonparametric import kernels
 
 curdir = Path(__file__).resolve().parent
 fname = "results/results_kernel_regression.csv"

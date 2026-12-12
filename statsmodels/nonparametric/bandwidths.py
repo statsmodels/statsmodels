@@ -3,7 +3,7 @@ from statsmodels.compat.pandas import Substitution
 import numpy as np
 from scipy.stats import norm, scoreatpercentile
 
-from statsmodels.sandbox.nonparametric import kernels
+from statsmodels.nonparametric import _kde_kernels as kernels
 from statsmodels.tools.validation import float_like
 
 
