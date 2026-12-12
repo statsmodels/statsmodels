@@ -12,7 +12,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_array_less
 import pandas as pd
 import pytest
-from scipy import special, stats
+from scipy import integrate, special, stats
 
 import statsmodels.nonparametric.kernels_asymmetric as kern
 
@@ -164,6 +164,376 @@ class TestKernelsUnit(CheckKernels):
     @pytest.mark.parametrize("case", kernels_unit)
     def test_kernels_weights(self, case):
         super().test_kernels_weights(case)
+
+
+# Closed forms of the kernels, written from the formulas in the references
+# with numpy and scipy.special, independently of the scipy.stats
+# distributions that kernels_asymmetric uses. Each returns the kernel density
+# and the kernel survival function at the sample points t, for the
+# evaluation point x and the bandwidth b.
+
+
+def _rho_beta(z, b):
+    # boundary shape of the modified beta kernel of Chen (1999)
+    return 2 * b**2 + 2.5 - np.sqrt(4 * b**4 + 6 * b**2 + 2.25 - z**2 - z / b)
+
+
+def _beta_parts(p, q, t):
+    log_pdf = (p - 1) * np.log(t) + (q - 1) * np.log1p(-t) - special.betaln(p, q)
+    return np.exp(log_pdf), special.betaincc(p, q, t)
+
+
+def _gamma_parts(a, scale, t):
+    log_pdf = (a - 1) * np.log(t) - t / scale - a * np.log(scale) - special.gammaln(a)
+    return np.exp(log_pdf), special.gammaincc(a, t / scale)
+
+
+def _invgauss_cdf_sf(t, m, lam):
+    # cdf and sf of the inverse Gaussian distribution with mean m and shape lam
+    r = np.sqrt(lam / t)
+    second = np.exp(2 * lam / m + special.log_ndtr(-r * (t / m + 1)))
+    cdf = special.ndtr(r * (t / m - 1)) + second
+    sf = special.ndtr(-r * (t / m - 1)) - second
+    return cdf, sf
+
+
+def _ref_beta(x, t, b):
+    # Chen (1999): Beta(x / b + 1, (1 - x) / b + 1)
+    return _beta_parts(x / b + 1, (1 - x) / b + 1, t)
+
+
+def _ref_beta2(x, t, b):
+    # Chen (1999), modified kernel: Beta(x / b, (1 - x) / b) in the interior
+    if x < 2 * b:
+        return _beta_parts(_rho_beta(x, b), (1 - x) / b, t)
+    elif x > 1 - 2 * b:
+        return _beta_parts(x / b, _rho_beta(1 - x, b), t)
+    return _beta_parts(x / b, (1 - x) / b, t)
+
+
+def _ref_gamma(x, t, b):
+    # Chen (2000): Gamma(x / b + 1, scale=b)
+    return _gamma_parts(x / b + 1, b, t)
+
+
+def _ref_gamma2(x, t, b):
+    # Chen (2000), modified kernel, for x >= 2 b: Gamma(x / b, scale=b)
+    return _gamma_parts(x / b, b, t)
+
+
+def _ref_invgamma(x, t, b):
+    # Micheaux and Ouimet (2020): inverse gamma with shape 1 / b + 1 and
+    # scale x / b, whose mean is x
+    a, theta = 1 / b + 1, x / b
+    log_pdf = a * np.log(theta) - special.gammaln(a) - (a + 1) * np.log(t) - theta / t
+    return np.exp(log_pdf), special.gammainc(a, theta / t)
+
+
+def _ref_invgauss(x, t, b):
+    # Scaillet (2004): IG(x, 1 / b), mean x and shape 1 / b
+    pdf = np.exp(-(t / x - 2 + x / t) / (2 * b * x)) / np.sqrt(2 * np.pi * b * t**3)
+    return pdf, _invgauss_cdf_sf(t, x, 1 / b)[1]
+
+
+def _ref_recipinvgauss(x, t, b):
+    # Scaillet (2004): RIG(1 / (x - b), 1 / b), the distribution of 1 / Y for
+    # Y inverse Gaussian with mean 1 / (x - b) and shape 1 / b
+    c = x - b
+    pdf = np.exp(-c / (2 * b) * (t / c - 2 + c / t)) / np.sqrt(2 * np.pi * b * t)
+    return pdf, _invgauss_cdf_sf(1 / t, 1 / c, 1 / b)[0]
+
+
+def _ref_bs(x, t, b):
+    # Birnbaum-Saunders with shape b and scale x, as in Mombeni et al. (2019);
+    # Jin and Kawczak (2003) write the shape as the square root of their b
+    z = (np.sqrt(t / x) - np.sqrt(x / t)) / b
+    pdf = (
+        (np.sqrt(1 / (x * t)) + np.sqrt(x / t**3))
+        / (2 * b * np.sqrt(2 * np.pi))
+        * np.exp(-(z**2) / 2)
+    )
+    return pdf, special.ndtr(-z)
+
+
+def _ref_lognorm(x, t, b):
+    # Jin and Kawczak (2003): lognormal, log t has mean log x and variance
+    # 4 log(1 + b)
+    sigma = np.sqrt(4 * np.log1p(b))
+    z = (np.log(t) - np.log(x)) / sigma
+    return np.exp(-(z**2) / 2) / (t * sigma * np.sqrt(2 * np.pi)), special.ndtr(-z)
+
+
+def _ref_weibull(x, t, b):
+    # Mombeni et al. (2019): Weibull with shape 1 / b and scale
+    # x / Gamma(1 + b), whose mean is x
+    k, lam = 1 / b, x / special.gamma(1 + b)
+    u = (t / lam) ** k
+    return k / lam * (t / lam) ** (k - 1) * np.exp(-u), np.exp(-u)
+
+
+_REF_KERNELS = {
+    "beta": _ref_beta,
+    "beta2": _ref_beta2,
+    "bs": _ref_bs,
+    "gamma": _ref_gamma,
+    "gamma2": _ref_gamma2,
+    "invgamma": _ref_invgamma,
+    "invgauss": _ref_invgauss,
+    "lognorm": _ref_lognorm,
+    "recipinvgauss": _ref_recipinvgauss,
+    "weibull": _ref_weibull,
+}
+
+
+def test_kernel_names():
+    # the kernel names documented in pdf_kernel_asym and cdf_kernel_asym
+    assert sorted(kern.kernel_dict_pdf) == sorted(_REF_KERNELS)
+    assert sorted(kern.kernel_dict_cdf) == sorted(_REF_KERNELS)
+
+
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+@pytest.mark.parametrize("bw_size", ["small", "large"])
+@pytest.mark.parametrize("kernel", sorted(_REF_KERNELS))
+def test_kernel_closed_form(kind, kernel, bw_size):
+    # the pdf estimate is the mean of the kernel density at the sample points,
+    # the cdf estimate the mean of the kernel survival function
+    rng = np.random.default_rng(20261212)
+    if kernel.startswith("beta"):
+        sample = rng.beta(2, 5, size=50)
+        bw = {"small": 0.05, "large": 0.2}[bw_size]
+        # the endpoints, both boundary regions of beta2 and the interior
+        x = np.array([0.0, 0.03, 0.08, 0.3, 0.5, 0.75, 0.95, 1.0])
+    else:
+        sample = rng.gamma(2.0, scale=1.5, size=50)
+        bw = {"small": 0.1, "large": 0.4}[bw_size]
+        x = np.array([0.5, 1.0, 2.5, 6.0])
+        if kernel == "gamma":
+            # Chen's first gamma kernel is defined at and near 0
+            x = np.r_[0.0, 0.05, 0.15, x]
+        elif kernel == "gamma2":
+            # the region x >= 2 * bw of the modified gamma kernel
+            x = x[x >= 2 * bw]
+    column = 0 if kind == "pdf" else 1
+    ref = _REF_KERNELS[kernel]
+    expected = np.array([ref(xi, sample, bw)[column].mean() for xi in x])
+    result = _asym_estimate(kind, x, sample, bw, kernel)
+    assert result.dtype == np.float64
+    assert_allclose(result, expected, rtol=1e-11)
+    # scalar x, which the kernels with boundary regions handle separately
+    for xi, expected_i in zip(x, expected):
+        result = _asym_estimate(kind, xi, sample, bw, kernel)
+        assert np.ndim(result) == 0
+        assert_allclose(result, expected_i, rtol=1e-11)
+
+
+# Density estimates at x with the sample below, from R (Ake 1.0.2 and
+# bde 1.0.1.1), the kernel averaged over the sample:
+#   su <- c(0.05, 0.12, 0.2, 0.27, 0.33, 0.41, 0.5, 0.58, 0.71, 0.9)
+#   sr <- c(0.3, 0.7, 1.1, 1.6, 2.2, 2.9, 3.5, 4.4, 5.8, 8.1)
+# beta: bde::density(chen99Kernel(su, b = 0.05, dataPointsCache = x), x)
+#   (sapply(x, function(x) mean(Ake::kef(x, su, 0.05, "continuous", "BE")))
+#   agrees to 1e-14)
+# beta2: the same with chen99Kernel(..., modified = TRUE)
+# gamma: sapply(x, function(x) mean(Ake::kef(x, sr, 0.1, "continuous", "GA")))
+# gamma2, x >= 2 * 0.1: Ake's gamma kernel at x - 0.1 is Gamma(x / 0.1, 0.1)
+# lognorm: Ake's "LN" kernel is the lognormal with meanlog log(x') + h^2 and
+#   sdlog h; with h = sqrt(4 * log(1.1)) and x' = x * exp(-h^2) it is the
+#   lognormal kernel with bw = 0.1, meanlog log(x) and variance 4 * log(1.1)
+# recipinvgauss: Ake's "RIG" kernel has sqrt(x'^2 + x' h) where Scaillet's
+#   kernel has x - b; x' = (sqrt(b^2 + 4 * (x - b)^2) - b) / 2 and h = b = 0.1
+_R_SAMPLE_UNIT = np.array([0.05, 0.12, 0.2, 0.27, 0.33, 0.41, 0.5, 0.58, 0.71, 0.9])
+_R_SAMPLE_RPLUS = np.array([0.3, 0.7, 1.1, 1.6, 2.2, 2.9, 3.5, 4.4, 5.8, 8.1])
+_R_PDF_REFERENCE = {
+    "beta": (
+        0.05,
+        [0.0, 0.02, 0.1, 0.35, 0.6, 0.97, 1.0],
+        [
+            0.94454696812364136,
+            1.2113516203745665,
+            1.3976127092608919,
+            1.3258155940087979,
+            0.95033457849425318,
+            0.47320774880773325,
+            0.25757727828964833,
+        ],
+    ),
+    "beta2": (
+        0.05,
+        [0.0, 0.02, 0.1, 0.35, 0.6, 0.97, 1.0],
+        [
+            0.96595385194406735,
+            1.076029451312037,
+            1.3943431191322906,
+            1.3385327612462563,
+            0.92723697152657691,
+            0.36025996179583031,
+            0.27322320563014324,
+        ],
+    ),
+    "gamma": (
+        0.1,
+        [0.0, 0.05, 0.15, 0.5, 1.0, 2.5, 6.0],
+        [
+            0.050715764848585254,
+            0.10008970282522418,
+            0.2077767634351399,
+            0.25194606621236332,
+            0.22734081816458271,
+            0.15108575805233626,
+            0.056102819659892646,
+        ],
+    ),
+    "gamma2": (
+        0.1,
+        [0.5, 1.0, 2.5, 6.0],
+        [
+            0.26975630705802545,
+            0.23488008223575493,
+            0.15220526761237085,
+            0.058549110658724521,
+        ],
+    ),
+    "lognorm": (
+        0.1,
+        [0.05, 0.15, 0.5, 1.0, 2.5, 6.0],
+        [
+            0.0032061817767269673,
+            0.11915020820876222,
+            0.2675605217544651,
+            0.21999772279167765,
+            0.14864392706196314,
+            0.068400191980993244,
+        ],
+    ),
+    "recipinvgauss": (
+        0.1,
+        [0.15, 0.5, 1.0, 2.5, 6.0],
+        [
+            0.089508216809023586,
+            0.28838408055135545,
+            0.23764676693017117,
+            0.15197070405029384,
+            0.05885052119628871,
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("kernel", sorted(_R_PDF_REFERENCE))
+def test_kernel_pdf_r_reference(kernel):
+    bw, x, expected = _R_PDF_REFERENCE[kernel]
+    sample = _R_SAMPLE_UNIT if kernel.startswith("beta") else _R_SAMPLE_RPLUS
+    result = kern.pdf_kernel_asym(np.array(x), sample, bw, kernel)
+    assert_allclose(result, expected, rtol=1e-11)
+
+
+@pytest.mark.parametrize(
+    "kernel, bw",
+    [
+        ("beta", 0.01),
+        ("beta2", 0.01),
+        ("bs", 0.2),
+        ("gamma", 0.1),
+        ("gamma2", 0.1),
+        ("invgamma", 0.05),
+        ("lognorm", 0.05),
+        ("recipinvgauss", 0.1),
+        ("weibull", 0.1),
+    ],
+)
+def test_kernel_density_mass(kernel, bw):
+    # Asymmetric kernels integrate to 1 over the sample variable, the
+    # estimates integrate to 1 + O(bw) over x. The mass of each kernel over x
+    # at a sample point t, for t away from the boundary:
+    # - beta: (1 + b) times a continuous binomial mass, which is 1 up to
+    #   terms that are exponentially small in min(t, 1 - t) / b; beta2 in the
+    #   interior: 1 - b
+    # - gamma, gamma2: 1 up to terms of order exp(-t / b)
+    # - inverse gamma, shape a = 1 / b + 1 and scale x / b: b * a = 1 + b
+    # - lognormal: E[exp(Z)] = exp(s2 / 2) = (1 + b)^2 for Z ~ N(0, s2),
+    #   s2 = 4 * log(1 + b)
+    # - Birnbaum-Saunders, scale x: E[1 / S] = E[S] = 1 + b^2 / 2 for S with
+    #   shape b and scale 1
+    # - Weibull, scale x / Gamma(1 + b): Gamma(1 + b) * E[1 / S] =
+    #   Gamma(1 + b) * Gamma(1 - b) for S with shape 1 / b and scale 1
+    # - reciprocal inverse Gaussian: as a function of x the kernel is the
+    #   normal density with mean t + b and variance b t, so its mass on
+    #   x > b, where it is defined, is Phi(sqrt(t / b)).
+    # The estimate with the inverse Gaussian kernel is not integrable: for
+    # large x the kernel tends to a Levy density in t, which is positive.
+    rng = np.random.default_rng(1212)
+    if kernel.startswith("beta"):
+        sample = rng.beta(6, 6, size=50)
+        lower, upper = 0, 1
+    else:
+        sample = rng.gamma(20.0, scale=0.2, size=50)
+        lower, upper = (bw if kernel == "recipinvgauss" else 0), np.inf
+    mass = {
+        "beta": 1 + bw,
+        "beta2": 1 - bw,
+        "bs": 1 + bw**2 / 2,
+        "gamma": 1,
+        "gamma2": 1,
+        "invgamma": 1 + bw,
+        "lognorm": (1 + bw) ** 2,
+        "recipinvgauss": special.ndtr(np.sqrt(sample / bw)).mean(),
+        "weibull": special.gamma(1 + bw) * special.gamma(1 - bw),
+    }[kernel]
+    result = integrate.quad(
+        lambda x: kern.pdf_kernel_asym(x, sample, bw, kernel), lower, upper, limit=200
+    )[0]
+    # quad's default relative tolerance is 1.5e-8
+    assert_allclose(result, mass, rtol=1e-7)
+
+
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+@pytest.mark.parametrize("kernel", sorted(_REF_KERNELS))
+def test_kernel_frequency_weights(kind, kernel):
+    # Frequency weights divided by their sum give the estimate of the expanded
+    # sample. Weights are used as given, without normalizing them.
+    rng = np.random.default_rng(31)
+    freq = np.array([1, 3, 2, 1, 4, 2, 1, 1, 5, 2], dtype=np.intp)
+    if kernel.startswith("beta"):
+        sample, bw = rng.beta(2, 5, size=10), 0.05
+        x = np.array([0.0, 0.05, 0.3, 0.6, 0.97])
+    else:
+        sample, bw = rng.gamma(2.0, scale=1.5, size=10), 0.1
+        x = np.array([0.3, 1.0, 2.5, 6.0])
+    expected = _asym_estimate(kind, x, np.repeat(sample, freq), bw, kernel)
+    weights = list(freq / freq.sum())
+    result = _asym_estimate(kind, x, sample, bw, kernel, weights=weights)
+    assert_allclose(result, expected, rtol=1e-12)
+    result = _asym_estimate(kind, x, sample, bw, kernel, weights=freq)
+    assert_allclose(result, freq.sum() * expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+@pytest.mark.parametrize("kernel", ["beta2", "gamma"])
+def test_x_and_sample_containers(kind, kernel):
+    # x and sample are array_like; the estimate is a float64 array with one
+    # entry for each point in x
+    rng = np.random.default_rng(7)
+    if kernel == "beta2":
+        sample, bw = rng.beta(2, 5, size=40), 0.05
+        x = np.array([0.02, 0.5, 0.97])
+    else:
+        sample, bw = rng.gamma(2.0, scale=1.5, size=40), 0.1
+        x = np.array([0.1, 1.0, 4.0])
+    column = 0 if kind == "pdf" else 1
+    expected = [_REF_KERNELS[kernel](xi, sample, bw)[column].mean() for xi in x]
+    x_forms = (list(x), tuple(x), pd.Series(x, index=[4, 1, 9]))
+    sample_forms = (
+        list(sample),
+        tuple(sample),
+        pd.Series(sample, index=3 * np.arange(40)),
+    )
+    for x_form in x_forms:
+        for sample_form in sample_forms:
+            result = _asym_estimate(kind, x_form, sample_form, bw, kernel)
+            assert isinstance(result, np.ndarray)
+            assert result.dtype == np.float64
+            assert result.shape == (3,)
+            assert_allclose(result, expected, rtol=1e-11)
 
 
 def _asym_estimate(kind, x, sample, bw, kernel, **kwargs):
