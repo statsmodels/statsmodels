@@ -160,6 +160,31 @@ def test_discrete_margins_summary_single_equation():
         assert f"{se:.3f}" in text
 
 
+def test_margins_placeholders_deprecated():
+    # Margins and margeff are sketches that are not used by any model
+    with pytest.warns(FutureWarning, match="Margins is a sketch"):
+        # the sketch calls its own get_margeff and cannot be created
+        with pytest.raises(RecursionError):
+            discrete_margins.Margins(None, None, None)
+
+    class SubMargins(discrete_margins.Margins):
+        def get_margeff(self, *args, **kwargs):
+            self._reset()
+            self.margeff = args
+
+    with pytest.warns(FutureWarning, match="Margins is a sketch"):
+        marg = SubMargins(None, None, None, margeff_args=(1, 2))
+    assert marg.margeff == ((1, 2),)
+    with pytest.raises(NotImplementedError):
+        _ = marg.tvalues
+    with pytest.raises(NotImplementedError):
+        marg.summary_frame()
+
+    with pytest.warns(FutureWarning, match="margeff is a placeholder"):
+        with pytest.raises(NotImplementedError):
+            discrete_margins.margeff()
+
+
 def test_discrete_margins_summary_multi_equation():
     rs = np.random.RandomState(20260823)
     n = 300
