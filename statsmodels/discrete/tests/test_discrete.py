@@ -5025,14 +5025,21 @@ def test_get_influence(kind):
     assert_allclose(infl.cooks_distance[0], infl_glm.cooks_distance[0], rtol=1e-5)
 
 
-@pytest.mark.parametrize("kind", ["logit", "probit", "poisson"])
+@pytest.mark.parametrize("kind", ["logit", "probit", "poisson", "nb"])
 def test_fitted_values_and_residuals(kind):
     res = _fit_simulated(kind)
     exog = res.model.exog
     endog = np.asarray(res.model.endog)
-    linpred = exog @ np.asarray(res.params)
-    mean, _ = _mean_and_derivative(kind, linpred)
-    var = mean if kind == "poisson" else mean * (1 - mean)
+    params = np.asarray(res.params)
+    linpred = exog @ params[:3]
+    mean, _ = _mean_and_derivative("poisson" if kind == "nb" else kind, linpred)
+    if kind == "poisson":
+        var = mean
+    elif kind == "nb":
+        # NB2 variance, alpha is the last parameter
+        var = mean + params[-1] * mean**2
+    else:
+        var = mean * (1 - mean)
     assert_allclose(res.fittedvalues, linpred, rtol=1e-10)
     assert_allclose(res.resid_response, endog - mean, rtol=1e-10)
     assert_allclose(res.resid_pearson, (endog - mean) / np.sqrt(var), rtol=1e-8)
