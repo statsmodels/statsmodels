@@ -693,7 +693,9 @@ class BinaryModel(DiscreteModel):
 
     def fit_constrained(self, constraints, start_params=None, **fit_kwds):
 
-        res = fit_constrained_wrap(self, constraints, start_params=None, **fit_kwds)
+        res = fit_constrained_wrap(
+            self, constraints, start_params=start_params, **fit_kwds
+        )
         return res
 
     fit_constrained.__doc__ = fit_constrained_wrap.__doc__

@@ -3091,6 +3091,28 @@ def test_l1_regularized_respects_warning_filters():
         )
 
 
+@pytest.mark.parametrize("model", [Logit, Probit])
+def test_binary_fit_constrained_start_params(model):
+    # start_params was accepted and silently replaced by None
+    endog, exog, _ = _binary_offset_data()
+    mod = model(endog, exog)
+    start = np.array([0.4, 0.7, -0.3])
+
+    # without iterations the optimizer returns its start, which are the
+    # start_params of the model without the constrained column
+    res = mod.fit_constrained(
+        "x1 = 0", start_params=start, maxiter=0, warn_convergence=False, disp=0
+    )
+    assert_allclose(res.results_constrained.params, start[[0, 2]], rtol=1e-12)
+    assert_allclose(res.params, [0.4, 0.0, -0.3], rtol=1e-12)
+
+    # the estimate does not depend on the start
+    expected = mod.fit_constrained("x1 = 0", disp=0)
+    res = mod.fit_constrained("x1 = 0", start_params=start, disp=0)
+    assert_allclose(res.params, expected.params, rtol=1e-6)
+    assert_allclose(res.bse, expected.bse, rtol=1e-6)
+
+
 def test_issue_339():
     # make sure MNLogit summary works for J != K.
     data = load_anes96()
