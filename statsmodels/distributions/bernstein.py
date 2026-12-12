@@ -214,7 +214,13 @@ class BernsteinDistribution:
         -------
         ndarray
             Random samples from the Bernstein polynomial distribution, with
-            `nobs` rows and `k_dim` columns.
+            `nobs` rows and `k_dim` columns. The rows are in random order.
+
+            .. versionchanged:: 0.16.0
+
+               The rows were sorted by the grid cell that they were drawn
+               from. They are now in random order, so that the first rows
+               are a random sample of the distribution.
         """
         rng = check_random_state(rng)
         rvs_mnl = rng.multinomial(nobs, self.prob_grid.flatten())
@@ -239,7 +245,9 @@ class BernsteinDistribution:
                     )
                 rvs_m.append(np.column_stack(rvsi))
 
-        rvsm = np.concatenate(rvs_m)
+        # The draws were generated cell by cell, put the observations in
+        # random order. Rows are kept together.
+        rvsm = rng.permutation(np.concatenate(rvs_m))
         return rvsm
 
 
