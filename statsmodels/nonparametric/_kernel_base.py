@@ -965,4 +965,3 @@ def initialize_generator(
         )
         return np.random.mtrand._rand
     return check_random_state(entropy)
-

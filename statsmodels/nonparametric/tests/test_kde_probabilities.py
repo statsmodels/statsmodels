@@ -1,11 +1,13 @@
 """Independent mixture integrals for KDE probabilities."""
 
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pytest
 from scipy import integrate, stats
 
-from statsmodels.nonparametric.kde import KDEUnivariate, kernel_switch
+from statsmodels.nonparametric.kde import KDEUnivariate, _kernel_cdf, kernel_switch
 
 KERNELS = tuple(kernel_switch)
 
@@ -51,6 +53,109 @@ def test_probabilities_against_integrated_kernel(kernel, weighted):
     assert_allclose(model.sf, sf, rtol=2e-11, atol=2e-13)
     assert_allclose(model.cdf + model.sf, 1.0, rtol=0, atol=4e-15)
     assert np.all(np.diff(model.cdf) >= -4e-15)
+
+
+# The cdf of each kernel with bandwidth 1 at z = -1, -0.75, ..., 1 and at
+# z = -1 + 2**-20, -1 + 2**-10, 1 - 2**-10, 1 - 2**-20, all times the half
+# width of its support (0.5 for cos2, 1 for the others), integrated from the
+# lower end of the support with Rmpfr::integrateR at 256 bits (Romberg,
+# split at 0, rel.tol = 1e-40) in R 4.6.2
+KERNEL_CDF = {
+    "uni": """
+        0.0 0.125 0.25 0.375 0.5 0.625 0.75 0.875 1.0 4.76837158203125e-07
+        0.00048828125 0.99951171875 0.9999995231628418
+    """,
+    "tri": """
+        0.0 0.03125 0.125 0.28125 0.5 0.71875 0.875 0.96875 1.0
+        4.547473508864641e-13 4.76837158203125e-07 0.9999995231628418
+        0.9999999999995453
+    """,
+    "epa": """
+        0.0 0.04296875 0.15625 0.31640625 0.5 0.68359375 0.84375 0.95703125
+        1.0 6.821208094892617e-13 7.150229066610336e-07 0.9999992849770933
+        0.9999999999993179
+    """,
+    "biw": """
+        0.0 0.01605224609375 0.103515625 0.27520751953125 0.5
+        0.72479248046875 0.896484375 0.98394775390625 1.0
+        1.084201397003828e-18 1.1633007335198897e-09 0.9999999988366992 1.0
+    """,
+    "triw": """
+        0.0 0.0062389373779296875 0.070556640625 0.24302101135253906 0.5
+        0.7569789886474609 0.929443359375 0.9937610626220703 1.0
+        1.8094555192006947e-24 1.9871891403211197e-12 0.9999999999980128 1.0
+    """,
+    "cos": """
+        0.0 0.038060233744356624 0.14644660940672624 0.30865828381745514 0.5
+        0.6913417161825449 0.8535533905932737 0.9619397662556434 1.0
+        5.610220569614917e-13 5.882741490450354e-07 0.9999994117258509
+        0.999999999999439
+    """,
+    "cos2": """
+        0.0 0.012460460480361741 0.09084505690810467 0.26246046048036176 0.5
+        0.7375395395196382 0.9091549430918954 0.9875395395196382 1.0
+        7.13376435548585e-19 7.659817546189285e-10 0.9999999992340183 1.0
+    """,
+    "tric": """
+        0.0 0.012358100325972945 0.10560136959876543 0.28645992279052734 0.5
+        0.7135400772094727 0.8943986304012346 0.987641899674027 1.0
+        4.825209195851691e-24 5.292964746292868e-12 0.999999999994707 1.0
+    """,
+}
+
+
+def _kernel_cdf_reference(kernel):
+    values = np.array(KERNEL_CDF[kernel].split(), dtype=float)
+    return values[:9], values[9:]
+
+
+@pytest.mark.parametrize("kernel", list(KERNEL_CDF))
+def test_kernel_cdf_against_high_precision_integrals(kernel):
+    half = 0.5 if kernel == "cos2" else 1.0
+    on_grid, in_tails = _kernel_cdf_reference(kernel)
+    # one observation at 0 with bandwidth 1: the cdf of the estimate is the
+    # cdf of the kernel, on a grid from -half to half
+    model = KDEUnivariate([0.0]).fit(
+        kernel=kernel, bw=1.0, fft=False, gridsize=9, cut=half
+    )
+    # atol for the grid point at 0
+    assert_allclose(model.support, np.linspace(-half, half, 9), atol=1e-16)
+    assert_allclose(model.cdf, on_grid, rtol=2e-15)
+    # the kernels are symmetric, so sf(z) = cdf(-z)
+    assert_allclose(model.sf, on_grid[::-1], rtol=2e-15)
+    # close to the ends of the support only the tail is computed, not
+    # 1 minus the rest
+    z = half * np.array([-1 + 2.0**-20, -1 + 2.0**-10, 1 - 2.0**-10, 1 - 2.0**-20])
+    kern = kernel_switch[kernel]()
+    assert_allclose(_kernel_cdf(kern, z), in_tails, rtol=2e-15)
+    assert_allclose(_kernel_cdf(kern, -z), in_tails[::-1], rtol=2e-15)
+
+
+@pytest.mark.parametrize("kernel", KERNELS)
+@pytest.mark.parametrize("weighted", [False, True])
+def test_cdf_in_unit_interval_and_cumhazard(kernel, weighted):
+    # GH 3400: the numerical integration gave a cdf above 1 for the bounded
+    # kernels, so that cumhazard = -log(1 - cdf) was nan in the right tail
+    rng = np.random.default_rng(3400)
+    x = rng.standard_normal(300)
+    weights = rng.uniform(0.5, 2.0, 300) if weighted else None
+    model = KDEUnivariate(x).fit(kernel=kernel, weights=weights, fft=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cdf, sf, cumhazard = model.cdf, model.sf, model.cumhazard
+    assert cdf.min() >= 0
+    assert cdf.max() <= 1
+    assert np.all(np.diff(cdf) >= 0)
+    # atol for the rounding errors of the two sums
+    assert_allclose(cdf + sf, 1.0, rtol=0, atol=1e-15)
+    # sf is 0 and cumhazard inf past the support of the kernel of the largest
+    # observation
+    kern = kernel_switch[kernel]()
+    upper = np.inf if kern.domain is None else x.max() + kern.domain[1] * model.bw
+    past = model.support >= upper
+    assert np.all(np.isinf(cumhazard[past]))
+    assert np.all(np.isfinite(cumhazard[~past]))
+    assert_allclose(np.exp(-cumhazard), sf, rtol=1e-14)
 
 
 def test_gaussian_upper_tail_and_shifted_grid():

@@ -162,13 +162,18 @@ class KDEUnivariate:
     Notes
     -----
     If cdf, sf, cumhazard, or entropy are computed, they are computed based on
-    the definition of the fitted kernel rather than the FFT approximation,
-    even if the density is fit with FFT = True. The built-in kernels use
-    analytic integrals for cdf and sf, evaluated in bounded work blocks.
-    The sf is computed directly to preserve small upper-tail probabilities.
+    the definition of the kernel rather than the FFT approximation, even if
+    the density is fit with FFT = True. cdf and sf are the weighted sums of
+    the integrals of the kernels in closed form, and sf is not computed as
+    1 - cdf, so that small probabilities in the right tail are kept.
 
-    .. versionchanged:: 0.15.1
-       Analytic cdf and sf evaluation replaces quadrature for built-in kernels.
+    .. versionchanged:: 0.16.0
+
+       cdf and sf are computed from the integrals of the kernels in closed
+       form instead of by numerical integration of the density, which was
+       slow and gave a cdf above 1 for the bounded kernels, so that
+       cumhazard was nan in the right tail. cumhazard is inf where sf is 0,
+       past the support of the kernels.
 
     `KDEUnivariate` is much faster than `KDEMultivariate`, due to its FFT-based
     implementation.  It should be preferred for univariate, continuous data.
@@ -386,7 +391,8 @@ class KDEUnivariate:
             result[start:stop] = subtotal
         if weights is None:
             result /= nobs
-        return result
+        # the normalized weights can sum to 1 plus a rounding error
+        return np.clip(result, 0.0, 1.0)
 
     @cache_readonly
     def cdf(self):
@@ -425,12 +431,13 @@ class KDEUnivariate:
         """
         Returns the cumulative hazard function evaluated at the support
 
-        The cumulative hazard is ``-log(sf)``.
+        The cumulative hazard is ``-log(sf)``, inf where sf is 0.
 
         Note: Will not work if fit has not been called.
         """
         _checkisfit(self)
-        return -np.log(self.sf)
+        with np.errstate(divide="ignore"):
+            return -np.log(self.sf)
 
     @cache_readonly
     def sf(self):
