@@ -67,23 +67,20 @@ def _compute_min_std_IQR(data):
 
 def _compute_subset(
     class_type,
-    data,
+    sub_data,
     bw,
     co,
     do,
     n_cvars,
     ix_ord,
     ix_unord,
-    n_sub,
     class_vars,
-    randomize,
-    bound,
     generator,
 ):
     """
     Compute bw on subset of data
 
-    Called from ``GenericKDE._compute_efficient_*``.
+    Called from ``GenericKDE._compute_efficient``.
 
     Parameters
     ----------
@@ -91,8 +88,8 @@ def _compute_subset(
         The class name, one of {"KDEMultivariate", "KDEMultivariateConditional",
         "KernelReg"}, used to determine which class to instantiate on the
         subset of data.
-    data : ndarray
-        The full data array from which the subset is drawn.
+    sub_data : ndarray
+        The sub-sample of the data.
     bw : str
         The bandwidth selection method (e.g. "cv_ml", "cv_ls" or
         "normal_reference") used to fit the sub-sample model.
@@ -110,18 +107,10 @@ def _compute_subset(
     ix_unord : ndarray
         Boolean index array indicating which variables are unordered
         discrete.
-    n_sub : int
-        The size of the sub-sample.
     class_vars : tuple
         Additional variables required to instantiate `class_type`.
-    randomize : bool
-        If True, a random sub-sample of size `n_sub` is drawn from `data`.
-        If False, the sub-sample is sliced from `data` using `bound`.
-    bound : tuple of int
-        The (start, stop) indices used to slice `data` when `randomize`
-        is False.
     generator : numpy.random.Generator or numpy.random.RandomState
-        The random number generator used when `randomize` is True.
+        The random number generator passed to the sub-sample model.
 
     Returns
     -------
@@ -134,12 +123,6 @@ def _compute_subset(
     -----
     Needs to be outside the class in order for joblib to be able to pickle it.
     """
-    if randomize:
-        generator.shuffle(data)
-        sub_data = data[:n_sub, :]
-    else:
-        sub_data = data[bound[0] : bound[1], :]
-
     if class_type == "KDEMultivariate":
         from .kernel_density import KDEMultivariate
 
@@ -193,10 +176,13 @@ def _compute_subset(
         sub_data = sub_data[:, 1:]
 
     dispersion = _compute_min_std_IQR(sub_data)
+    # the size of the sub-sample, which differs from n_sub if n_sub does
+    # not divide nobs or nobs < n_sub
+    n_obs_sub = sub_data.shape[0]
 
-    fct = dispersion * n_sub ** (-1.0 / (n_cvars + co))
-    fct[ix_unord] = n_sub ** (-2.0 / (n_cvars + do))
-    fct[ix_ord] = n_sub ** (-2.0 / (n_cvars + do))
+    fct = dispersion * n_obs_sub ** (-1.0 / (n_cvars + co))
+    fct[ix_unord] = n_obs_sub ** (-2.0 / (n_cvars + do))
+    fct[ix_ord] = n_obs_sub ** (-2.0 / (n_cvars + do))
     sample_scale_sub = sub_model.bw / fct  # TODO: check if correct
     bw_sub = sub_model.bw
     return sample_scale_sub, bw_sub
@@ -297,8 +283,10 @@ class GenericKDE:
         Computes the bandwidth by estimating the scaling factor (c)
 
         Uses n_res resamples of size ``n_sub`` (in `randomize` case), or by
-        dividing ``nobs`` into as many ``n_sub`` blocks as needed (if
-        `randomize` is False).
+        dividing ``nobs`` into ``nobs // n_sub`` blocks of consecutive
+        observations (if `randomize` is False).  If ``n_sub`` does not divide
+        ``nobs``, the remaining observations are spread over the blocks, so
+        that some blocks are larger than ``n_sub``.
 
         Parameters
         ----------
@@ -333,16 +321,22 @@ class GenericKDE:
         do = 4  # 2*order of discrete kernel
         _, ix_ord, ix_unord = _get_type_pos(self.data_type)
 
-        # Define bounds for slicing the data
+        # Draw the sub-samples here and not in the jobs: joblib passes a
+        # copy of the generator to each job in another process, so that all
+        # random sub-samples would be the same, and can pass the data as a
+        # read-only array
         if self.randomize:
             # randomize chooses blocks of size n_sub, independent of nobs
-            bounds = [None] * self.n_res
+            sub_samples = []
+            for _ in range(self.n_res):
+                self._generator.shuffle(data)
+                sub_samples.append(data[:n_sub, :].copy())
         else:
-            bounds = [(i * n_sub, (i + 1) * n_sub) for i in range(nobs // n_sub)]
-            if nobs % n_sub > 0:
-                bounds.append((nobs - nobs % n_sub, nobs))
+            # spread the remainder nobs % n_sub over the blocks, a separate
+            # last block can have fewer observations than variables
+            sub_samples = np.array_split(data, max(nobs // n_sub, 1))
 
-        n_blocks = self.n_res if self.randomize else len(bounds)
+        n_blocks = len(sub_samples)
         sample_scale = np.empty((n_blocks, self.k_vars))
         only_bw = np.empty((n_blocks, self.k_vars))
 
@@ -352,38 +346,32 @@ class GenericKDE:
             res = joblib.Parallel(n_jobs=self.n_jobs)(
                 joblib.delayed(_compute_subset)(
                     class_type,
-                    data,
+                    sub_data,
                     bw,
                     co,
                     do,
                     n_cvars,
                     ix_ord,
                     ix_unord,
-                    n_sub,
                     class_vars,
-                    self.randomize,
-                    bounds[i],
                     self._generator,
                 )
-                for i in range(n_blocks)
+                for sub_data in sub_samples
             )
         else:
             res = []
-            for i in range(n_blocks):
+            for sub_data in sub_samples:
                 res.append(
                     _compute_subset(
                         class_type,
-                        data,
+                        sub_data,
                         bw,
                         co,
                         do,
                         n_cvars,
                         ix_ord,
                         ix_unord,
-                        n_sub,
                         class_vars,
-                        self.randomize,
-                        bounds[i],
                         self._generator,
                     )
                 )
