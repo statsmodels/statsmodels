@@ -1,0 +1,5 @@
+- :func:`~statsmodels.nonparametric.smoothers_lowess.lowess` of a single
+  observation returns its ``endog`` at the data and at every point of
+  ``xvals``, without warnings; the fit at ``xvals`` was nan. With empty
+  ``xvals``, or only nan and inf in ``xvals`` and ``missing="drop"``, the fit
+  no longer reads past the end of its arrays. :pr:`11869`
