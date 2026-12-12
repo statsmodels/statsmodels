@@ -463,7 +463,8 @@ def test_ndkernel_deprecated():
 
 
 def test_kernelsmoother_does_not_warn():
-    # KernelSmoother uses the kernels' smoothing methods without warning
+    # KernelSmoother uses the kernels' smoothing methods without a warning
+    # about them (KernelSmoother itself is deprecated in its own module)
     rng = np.random.default_rng(1618)
     x = np.linspace(-2, 2, 50)
     y = x**2 + rng.normal(scale=0.2, size=50)
@@ -478,7 +479,12 @@ def test_kernelsmoother_does_not_warn():
             assert_allclose(ks.conf(xg)[:, 1], fitted, rtol=1e-13)
             assert_allclose(ks.std(xg) ** 2, ks.var(xg), rtol=1e-13)
             ks.conf(10)
-    assert [str(w.message) for w in rec if w.category is FutureWarning] == []
+    kernel_warnings = [
+        str(w.message)
+        for w in rec
+        if w.category is FutureWarning and "kernels." in str(w.message)
+    ]
+    assert kernel_warnings == []
 
 
 def test_smoothconf_alpha():
