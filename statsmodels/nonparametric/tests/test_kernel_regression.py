@@ -956,6 +956,13 @@ def test_censored_reg_cv_loo_without_neighbour():
         y, exog, "cc", "ll", bw=bw, ckertype="tricube", censor_val=None, rng=0
     )
     assert model.cv_loo(bw, model.est["ll"]) < 1
+    # a censored observation with uncensored neighbours has an estimate
+    y = np.r_[-0.5, -0.4, -0.3, 0.5 * np.linspace(0.0, 1.0, 11)]
+    model = nparam.KernelCensoredReg(
+        y, exog, "cc", "ll", bw=bw, ckertype="tricube", censor_val=0.5, rng=0
+    )
+    assert model.W_in[-1, 0] == 0
+    assert model.cv_loo(bw, model.est["ll"]) < 1
 
 
 def test_censored_reg_is_local_linear_of_uncensored():
