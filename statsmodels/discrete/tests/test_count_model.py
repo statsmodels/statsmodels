@@ -275,6 +275,40 @@ class TestZeroInflatedModelPandas(CheckGeneric):
         assert_array_equal(model.exog_names, param_names)
 
 
+@pytest.mark.parametrize("model_class", [
+    sm.ZeroInflatedPoisson,
+    sm.ZeroInflatedGeneralizedPoisson,
+    sm.ZeroInflatedNegativeBinomialP,
+])
+@pytest.mark.parametrize("kind", ["1d", "list", "series", "frame"])
+def test_exog_infl_array_like(model_class, kind):
+    # exog_infl is array_like but a 1-dim array, a list or a Series raised
+    # an AttributeError or IndexError in the constructor
+    rng = np.random.default_rng(12345)
+    nobs = 300
+    x = rng.normal(size=nobs)
+    z = rng.normal(size=nobs)
+    exog = np.column_stack([np.ones(nobs), x])
+    endog = rng.poisson(np.exp(0.5 + 0.3 * x)) * (rng.random(nobs) > 0.3)
+    exog_infl = {
+        "1d": z,
+        "list": z.tolist(),
+        "series": pd.Series(z, name="zz"),
+        "frame": pd.DataFrame({"zz": z}),
+    }[kind]
+
+    model_ref = model_class(endog, exog, exog_infl=z[:, None])
+    model = model_class(endog, exog, exog_infl=exog_infl)
+    assert model.k_inflate == 1
+    assert model.exog_infl.shape == (nobs, 1)
+    assert model.k_extra == model_ref.k_extra
+    params = np.array([-0.5, 0.5, 0.3, 0.4])[: len(model_ref.exog_names)]
+    assert_allclose(model.loglike(params), model_ref.loglike(params), rtol=1e-12)
+    assert_allclose(model.score(params), model_ref.score(params), rtol=1e-10)
+    if kind in ("series", "frame"):
+        assert model.exog_names[0] == "inflate_zz"
+
+
 class TestZeroInflatedPoisson_predict:
     @classmethod
     def setup_class(cls):

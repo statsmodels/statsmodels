@@ -78,26 +78,25 @@ class GenericZeroInflated(CountModel):
         )
 
         if exog_infl is None:
-            self.k_inflate = 1
             self._no_exog_infl = True
-            self.exog_infl = np.ones((endog.size, self.k_inflate), dtype=np.float64)
+            self.exog_infl = np.ones((self.exog.shape[0], 1), dtype=np.float64)
         else:
-            self.exog_infl = exog_infl
-            self.k_inflate = exog_infl.shape[1]
             self._no_exog_infl = False
-        if len(exog.shape) == 1:
-            self.k_exog = 1
-        else:
-            self.k_exog = exog.shape[1]
+            self.exog_infl = exog_infl
+        self.k_exog = self.exog.shape[1]
         self.infl = inflation
         if inflation == "logit":
-            self.model_infl = Logit(np.zeros(self.exog_infl.shape[0]), self.exog_infl)
+            self.model_infl = Logit(np.zeros(len(self.exog_infl)), self.exog_infl)
             self._hessian_inflate = self._hessian_logit
         elif inflation == "probit":
-            self.model_infl = Probit(np.zeros(self.exog_infl.shape[0]), self.exog_infl)
+            self.model_infl = Probit(np.zeros(len(self.exog_infl)), self.exog_infl)
             self._hessian_inflate = self._hessian_probit
         else:
             raise ValueError(f"inflation == {inflation}, which is not handled")
+
+        # exog_infl is array_like, the model has converted it to a 2-dim array
+        self.exog_infl = self.model_infl.exog
+        self.k_inflate = self.exog_infl.shape[1]
 
         self.inflation = inflation
         self.k_extra = self.k_inflate
