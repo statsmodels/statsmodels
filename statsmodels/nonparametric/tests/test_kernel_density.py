@@ -1,7 +1,9 @@
 import numpy as np
 import numpy.testing as npt
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 import pytest
+from scipy import stats
 
 import statsmodels.api as sm
 from statsmodels.nonparametric._kernel_base import gpke
@@ -414,6 +416,60 @@ class TestKDEMultivariate(KDETestBase):
         R_result = [0.54700010, 0.65907039, 0.89676865, 0.74132941, 0.25291361]
         npt.assert_allclose(sm_result, R_result, atol=1e-3)
 
+    def test_pdf_mixeddata_fixed_bw(self):
+        # Reference values from np 0.70.5 (R 4.6.2) at the same bandwidths, so
+        # that no bandwidth selection is compared:
+        #   tdat <- data.frame(c = growth, o = ordered(year), u = factor(oecd))
+        #   bw <- npudensbw(dat = tdat, bws = c(0.01, 0.3, 0.2),
+        #                   bandwidth.compute = FALSE, ckertype = "gaussian",
+        #                   okertype = "wangvanryzin", ukertype = "aitchisonaitken")
+        #   npudens(bws = bw, tdat = tdat, edat = edat)$dens
+        # edat holds the first 5 observations and two new points.
+        data = np.column_stack((self.growth, self.Italy_year, self.oecd))
+        dens = nparam.KDEMultivariate(
+            data=data, var_type="cou", bw=[0.01, 0.3, 0.2], rng=0
+        )
+        points = np.vstack((data[:5], [[0.02, 1952, 1], [0.05, 1953, 0]]))
+        expected = [
+            3.425000257655817,
+            3.873393257835099,
+            2.567236354047440,
+            2.732820110594077,
+            3.084111067374826,
+            0.976838267035100,
+            0.491361017166831,
+        ]
+        assert_allclose(dens.pdf(points), expected, rtol=1e-12)
+        assert_allclose(dens.pdf()[:5], expected[:5], rtol=1e-12)
+
+    def test_cdf_fixed_bw(self):
+        # Reference values from np 0.70.5 (R 4.6.2) at the same bandwidths:
+        #   tdat <- data.frame(g = growth, gdp = gdp)
+        #   bw <- npudistbw(dat = tdat, bws = c(0.01, 1.0),
+        #                   bandwidth.compute = FALSE, ckertype = "gaussian")
+        #   npudist(bws = bw, tdat = tdat, edat = edat)$dist
+        # np's normal cdf agrees with pnorm to about 3e-11 relative, which
+        # limits rtol.
+        data = np.column_stack((self.growth, self.Italy_gdp))
+        dens = nparam.KDEMultivariate(data=data, var_type="cc", bw=[0.01, 1.0], rng=0)
+        points = np.vstack((data[:5], [[0.02, 6.0], [0.05, 9.0]]))
+        expected = [
+            0.160248418154972,
+            0.290206719816959,
+            0.555727830603711,
+            0.525525398018649,
+            0.224086910120769,
+            0.209567479741106,
+            0.691438140991598,
+        ]
+        assert_allclose(dens.cdf(points), expected, rtol=1e-9)
+        # the product kernel cdf of continuous variables is the mean of the
+        # products of the normal cdfs
+        z = (points[:, None, :] - data[None, :, :]) / np.array([0.01, 1.0])
+        assert_allclose(
+            dens.cdf(points), stats.norm.cdf(z).prod(axis=2).mean(axis=1), rtol=1e-12
+        )
+
     @pytest.mark.joblib
     @pytest.mark.slow
     def test_continuous_cvls_efficient(self):
@@ -496,6 +552,106 @@ class TestKDEMultivariate(KDETestBase):
                 ),
             )
         npt.assert_equal(dens.bw, bw_user)
+
+    @pytest.mark.parametrize("bw", ["normal_reference", "cv_ml"])
+    @pytest.mark.parametrize("var_type", ["cc", "co"])
+    def test_efficient_rescales_block_bandwidth(self, var_type, bw):
+        # The efficient bandwidth is the one of the sub-samples, rescaled from
+        # n_sub to nobs with the rate n ** (-1 / (4 + q)) of a continuous and
+        # n ** (-2 / (4 + q)) of a discrete variable, q the number of
+        # continuous variables.  The blocks of the tiled data are the same
+        # sample, so all blocks have the same scale factor, and the dispersion
+        # of a block and of the full data is the standard deviation.
+        rng = np.random.default_rng(5547)
+        n_sub = 40
+        cols = [rng.permutation(np.linspace(-1.0, 1.0, n_sub))]
+        if var_type == "cc":
+            cols.append(rng.permutation(np.linspace(0.0, 3.0, n_sub)))
+        else:
+            cols.append(np.arange(n_sub) % 4)
+        block = np.column_stack(cols)
+        cont = block[:, 0] if var_type == "co" else block
+        iqr = np.subtract(*np.percentile(cont, [75, 25], axis=0))
+        assert np.all(np.std(cont, axis=0) < iqr / 1.349)
+        data = np.tile(block, (5, 1))
+        settings = nparam.EstimatorSettings(efficient=True, n_sub=n_sub, n_jobs=1)
+        dens = KDEMultivariate(data, var_type, bw=bw, defaults=settings, rng=0)
+        bw_block = KDEMultivariate(block, var_type, bw=bw, rng=0).bw
+        q = var_type.count("c")
+        rate = np.array([-1.0 if t == "c" else -2.0 for t in var_type]) / (4 + q)
+        assert_allclose(dens.bw, bw_block * (data.shape[0] / n_sub) ** rate, rtol=1e-12)
+
+    @pytest.mark.parametrize("return_median", [True, False])
+    def test_efficient_aggregates_block_scale_factors(self, return_median):
+        # The scale factor of a block is its bandwidth divided by
+        # std * n_sub ** (-1 / 5), the efficient bandwidth is the median or
+        # the mean of the scale factors times std * nobs ** (-1 / 5).  The
+        # blocks have different shapes, so that their cv_ml scale factors
+        # differ, and in each block and in the full data the standard
+        # deviation is the smaller dispersion measure.
+        rng = np.random.default_rng(612)
+        grid = np.linspace(-1.0, 1.0, 30)
+        blocks = [
+            grid,
+            np.r_[np.linspace(-1.0, -0.5, 15), np.linspace(0.5, 1.0, 15)],
+            np.sign(grid) * np.sqrt(np.abs(grid)),
+        ]
+        blocks = [rng.permutation(b) for b in blocks]
+        x = np.concatenate(blocks)
+        for b in blocks + [x]:
+            iqr = np.subtract(*np.percentile(b, [75, 25]))
+            assert np.std(b) < 0.9 * iqr / 1.349
+        settings = nparam.EstimatorSettings(
+            efficient=True, n_sub=30, return_median=return_median, n_jobs=1
+        )
+        dens = KDEMultivariate(x, "c", bw="cv_ml", defaults=settings, rng=0)
+        scales = [
+            KDEMultivariate(b, "c", bw="cv_ml", rng=0).bw[0]
+            / (np.std(b) * 30 ** (-1 / 5))
+            for b in blocks
+        ]
+        assert np.ptp(scales) > 0.1
+        agg = np.median if return_median else np.mean
+        expected = agg(scales) * np.std(x) * 90 ** (-1 / 5)
+        assert_allclose(dens.bw, expected, rtol=1e-12)
+
+    def test_efficient_randomize_return_only_bw(self):
+        # With return_only_bw the bandwidth is the median of the bandwidths
+        # of the sub-samples.  With randomize the n_res sub-samples are the
+        # first n_sub rows of the data after each of n_res shuffles with the
+        # random generator.
+        x = np.random.default_rng(3145).standard_normal((120, 1))
+        settings = nparam.EstimatorSettings(
+            efficient=True,
+            randomize=True,
+            n_res=7,
+            n_sub=40,
+            return_only_bw=True,
+            n_jobs=1,
+        )
+        dens = KDEMultivariate(
+            x, "c", defaults=settings, rng=np.random.default_rng(603)
+        )
+        gen = np.random.default_rng(603)
+        data = x.copy()
+        bw_sub = []
+        for _ in range(7):
+            gen.shuffle(data)
+            bw_sub.append(1.06 * np.std(data[:40]) * 40 ** (-1 / 5))
+        assert_allclose(dens.bw, np.median(bw_sub), rtol=1e-12)
+        # the shuffles give different sub-samples
+        assert np.ptp(bw_sub) > 0.01
+
+    def test_efficient_return_only_bw_of_blocks(self):
+        # Without randomize the sub-samples are consecutive blocks of n_sub
+        # rows
+        x = np.random.default_rng(608).standard_normal(150)
+        settings = nparam.EstimatorSettings(
+            efficient=True, n_sub=50, return_only_bw=True, n_jobs=1
+        )
+        dens = KDEMultivariate(x, "c", defaults=settings, rng=0)
+        bw_blocks = 1.06 * x.reshape(3, 50).std(axis=1) * 50 ** (-1 / 5)
+        assert_allclose(dens.bw, np.median(bw_blocks), rtol=1e-12)
 
     @pytest.mark.parametrize("efficient", [False, True])
     def test_scalar_user_specified_bw(self, efficient):
@@ -658,6 +814,78 @@ class TestKDEMultivariateConditional(KDETestBase):
         R_result = [0.81304920, 0.95046942, 0.86878727, 0.71961748, 0.38685423]
         npt.assert_allclose(sm_result, R_result, atol=1e-3)
 
+    def test_pdf_two_exog_fixed_bw(self):
+        # GH 7074: several exog variables, one type character for each.
+        # Reference values from np 0.70.5 (R 4.6.2) at the same bandwidths:
+        #   bw <- npcdensbw(xdat = data.frame(g = growth, gdp = gdp),
+        #                   ydat = data.frame(y = ordered(year)),
+        #                   bws = c(0.3, 0.02, 1.5), bandwidth.compute = FALSE,
+        #                   cxkertype = "gaussian", oykertype = "wangvanryzin")
+        #   npcdens(bws = bw, txdat = ..., tydat = ..., exdat = ...,
+        #           eydat = ...)$condens
+        # The evaluation points are the first 5 observations and two new
+        # points.
+        exog = np.column_stack((self.growth, self.Italy_gdp))
+        endog = np.asarray(self.Italy_year)
+        bw = np.array([0.3, 0.02, 1.5])
+        dens = nparam.KDEMultivariateConditional(
+            endog=endog, exog=exog, dep_type="o", indep_type="cc", bw=bw, rng=0
+        )
+        endog_predict = np.r_[endog[:5], 1952, 1953]
+        exog_predict = np.vstack((exog[:5], [[0.02, 6.0], [0.05, 9.0]]))
+        expected = [
+            0.298756023613236,
+            0.354160029541875,
+            0.340931261789625,
+            0.375883627894978,
+            0.420114525208497,
+            0.330200408132098,
+            0.201652544498839,
+        ]
+        pdf = dens.pdf(endog_predict, exog_predict)
+        assert_allclose(pdf, expected, rtol=1e-12)
+        # the conditional density is the joint density divided by the
+        # marginal density of exog, at the same bandwidths
+        joint = KDEMultivariate(np.column_stack((endog, exog)), "occ", bw=bw, rng=0)
+        marginal = KDEMultivariate(exog, "cc", bw=bw[1:], rng=0)
+        expected = joint.pdf(np.column_stack((endog_predict, exog_predict)))
+        expected /= marginal.pdf(exog_predict)
+        assert_allclose(pdf, expected, rtol=1e-12)
+
+    def test_cdf_fixed_bw(self):
+        # Reference values from np 0.70.5 (R 4.6.2) at the same bandwidths:
+        #   bw <- npcdistbw(xdat = data.frame(o = ordered(year), g = growth),
+        #                   ydat = data.frame(y = gdp), bws = c(1.2, 0.25, 0.015),
+        #                   bandwidth.compute = FALSE, cxkertype = "gaussian",
+        #                   cykertype = "gaussian", oxkertype = "wangvanryzin")
+        #   npcdist(bws = bw, txdat = ..., tydat = ..., exdat = ...,
+        #           eydat = ...)$condist
+        # np's normal cdf agrees with pnorm to about 3e-11 relative, which
+        # limits rtol.
+        exog = np.column_stack((self.Italy_year, self.growth))
+        dens = nparam.KDEMultivariateConditional(
+            endog=self.Italy_gdp,
+            exog=exog,
+            dep_type="c",
+            indep_type="oc",
+            bw=[1.2, 0.25, 0.015],
+            rng=0,
+        )
+        endog_predict = np.r_[self.Italy_gdp[:5], 6.0, 9.0]
+        exog_predict = np.vstack((exog[:5], [[1952, 0.02], [1953, 0.05]]))
+        expected = [
+            0.828824240795444,
+            0.954835355927224,
+            0.904496282174666,
+            0.763659642630675,
+            0.411569023031103,
+            0.505833968370701,
+            0.720588291251830,
+        ]
+        cdf = dens.cdf(endog_predict, exog_predict)
+        assert_allclose(cdf, expected, rtol=1e-9)
+        assert_allclose(dens.cdf()[:5], expected[:5], rtol=1e-9)
+
     @pytest.mark.slow
     def test_mixeddata_cdf(self):
         with pytest.warns(FutureWarning, match="After 0.18"):
@@ -700,6 +928,35 @@ class TestKDEMultivariateConditional(KDETestBase):
         # bw = dens.bw
         bw_expected = np.array([0.73387, 0.43715])
         npt.assert_allclose(dens_efficient.bw, bw_expected, atol=0, rtol=1e-3)
+
+    @pytest.mark.parametrize("bw", ["normal_reference", "cv_ml"])
+    def test_efficient_rescales_block_bandwidth(self, bw):
+        # As for KDEMultivariate: all blocks of the tiled data are the same
+        # sample, so the efficient bandwidth is the bandwidth of a block
+        # rescaled from n_sub to nobs, with the rate n ** (-1 / (4 + q)) of
+        # the continuous and n ** (-2 / (4 + q)) of the ordered variable, q = 2
+        # the number of continuous variables
+        rng = np.random.default_rng(3933)
+        n_sub = 40
+        endog = rng.permutation(np.linspace(0.0, 2.0, n_sub))
+        exog = np.column_stack(
+            (rng.permutation(np.linspace(-1.0, 1.0, n_sub)), np.arange(n_sub) % 4)
+        )
+        settings = nparam.EstimatorSettings(efficient=True, n_sub=n_sub, n_jobs=1)
+        dens = nparam.KDEMultivariateConditional(
+            endog=np.tile(endog, 5),
+            exog=np.tile(exog, (5, 1)),
+            dep_type="c",
+            indep_type="co",
+            bw=bw,
+            defaults=settings,
+            rng=0,
+        )
+        dens_block = nparam.KDEMultivariateConditional(
+            endog=endog, exog=exog, dep_type="c", indep_type="co", bw=bw, rng=0
+        )
+        expected = dens_block.bw * 5.0 ** (np.array([-1.0, -1.0, -2.0]) / 6)
+        assert_allclose(dens.bw, expected, rtol=1e-12)
 
     def test_efficient_user_specified_bw(self):
         nobs = 400
@@ -1110,6 +1367,210 @@ def test_conditional_imse_brute_force(dep_type, indep_type):
     cv /= nobs
 
     assert_allclose(dens.imse(bw), cv, rtol=1e-10)
+
+
+def _draw_mixed(rng, var_type, nobs):
+    # one column per variable, every discrete level is observed at least twice
+    # so that the levels of a leave-one-out sample are the levels of the data
+    draws = {
+        "c": lambda: rng.normal(size=nobs),
+        "o": lambda: rng.permutation(np.arange(nobs) % 3),
+        "u": lambda: rng.permutation(np.arange(nobs) % 4),
+    }
+    return np.column_stack([draws[t]() for t in var_type]).astype(float)
+
+
+@pytest.mark.parametrize("var_type", ["c", "cc", "cou", "uo"])
+def test_imse_brute_force(var_type):
+    # KDEMultivariate.imse is the least squares cross-validation criterion
+    # n**-2 sum_i sum_j Kbar(X_i, X_j) - 2 / (n (n - 1)) sum_i sum_{j != i}
+    # K(X_i, X_j), Kbar the product convolution kernel, computed here with
+    # explicit loops over the pairs
+    rng = np.random.default_rng(3145)
+    nobs = 8
+    data = _draw_mixed(rng, var_type, nobs)
+    bw = np.array(
+        [0.4 + 0.2 * k if t == "c" else 0.15 + 0.1 * k for k, t in enumerate(var_type)]
+    )
+    dens = KDEMultivariate(data, var_type, bw=bw, rng=0)
+    levels = [np.unique(data[:, k]) for k in range(len(var_type))]
+    cont_bw = np.prod(bw[[t == "c" for t in var_type]])
+
+    def kernel(a, b, convolution=False):
+        value = 1.0
+        for k, t in enumerate(var_type):
+            value *= _elementary_kernel(t, bw[k], a[k], b[k], levels[k], convolution)
+        return value / cont_bw
+
+    conv = sum(kernel(data[i], data[j], True) for i in range(nobs) for j in range(nobs))
+    loo = sum(
+        kernel(data[i], data[j]) for i in range(nobs) for j in range(nobs) if i != j
+    )
+    expected = conv / nobs**2 - 2 * loo / (nobs * (nobs - 1))
+    assert_allclose(dens.imse(bw), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("func", [None, np.log])
+@pytest.mark.parametrize("var_type", ["c", "cou"])
+def test_loo_likelihood_brute_force(var_type, func):
+    # loo_likelihood returns the negative of sum_i func(f_i), where f_i is
+    # sum_{j != i} K_h(X_i, X_j) divided by the product of the continuous
+    # bandwidths, that is (n - 1) times the leave-one-out density at X_i.
+    # Cross-validation minimizes it.
+    rng = np.random.default_rng(3790)
+    nobs = 9
+    data = _draw_mixed(rng, var_type, nobs)
+    bw = np.array([0.5 if t == "c" else 0.3 for t in var_type])
+    dens = KDEMultivariate(data, var_type, bw=bw, rng=0)
+    levels = [np.unique(data[:, k]) for k in range(len(var_type))]
+    cont_bw = np.prod(bw[[t == "c" for t in var_type]])
+    f = np.array(
+        [
+            sum(
+                np.prod(
+                    [
+                        _elementary_kernel(t, bw[k], data[i, k], data[j, k], levels[k])
+                        for k, t in enumerate(var_type)
+                    ]
+                )
+                / cont_bw
+                for j in range(nobs)
+                if j != i
+            )
+            for i in range(nobs)
+        ]
+    )
+    transform = (lambda x: x) if func is None else func
+    expected = -np.sum(transform(f))
+    if func is None:
+        assert_allclose(dens.loo_likelihood(bw), expected, rtol=1e-12)
+    else:
+        assert_allclose(dens.loo_likelihood(bw, func), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("func", [None, np.log])
+@pytest.mark.parametrize("dep_type, indep_type", [("c", "c"), ("u", "co"), ("co", "c")])
+def test_conditional_loo_likelihood_brute_force(dep_type, indep_type, func):
+    # KDEMultivariateConditional.loo_likelihood returns the negative of
+    # sum_i func(f_{-i}(y_i | x_i)), the leave-one-out conditional density
+    # f_{-i}(y | x) = sum_{j != i} K(z_j, z) / sum_{j != i} K(x_j, x)
+    rng = np.random.default_rng(7074)
+    nobs = 9
+    var_type = dep_type + indep_type
+    k_dep = len(dep_type)
+    data = _draw_mixed(rng, var_type, nobs)
+    bw = np.array([0.5 if t == "c" else 0.3 for t in var_type])
+    dens = nparam.KDEMultivariateConditional(
+        endog=data[:, :k_dep],
+        exog=data[:, k_dep:],
+        dep_type=dep_type,
+        indep_type=indep_type,
+        bw=bw,
+        rng=0,
+    )
+    levels = [np.unique(data[:, k]) for k in range(len(var_type))]
+
+    def kernel(cols, a, b):
+        value = np.prod(
+            [
+                _elementary_kernel(var_type[k], bw[k], a[k], b[k], levels[k])
+                for k in cols
+            ]
+        )
+        return value / np.prod([bw[k] for k in cols if var_type[k] == "c"])
+
+    all_cols = range(len(var_type))
+    indep_cols = range(k_dep, len(var_type))
+    f = np.array(
+        [
+            sum(kernel(all_cols, data[j], data[i]) for j in range(nobs) if j != i)
+            / sum(kernel(indep_cols, data[j], data[i]) for j in range(nobs) if j != i)
+            for i in range(nobs)
+        ]
+    )
+    if func is None:
+        assert_allclose(dens.loo_likelihood(bw), -f.sum(), rtol=1e-12)
+    else:
+        assert_allclose(dens.loo_likelihood(bw, func), -np.log(f).sum(), rtol=1e-12)
+
+
+def test_kdemultivariate_continuous_equals_kdeunivariate():
+    # With one continuous variable the product kernel estimator is the
+    # Gaussian kernel density estimator of KDEUnivariate, evaluated directly
+    rng = np.random.default_rng(10641)
+    x = rng.standard_normal(40)
+    points = np.array([-2.0, -0.3, 0.0, 0.7, 2.5])
+    kde = nparam.KDEUnivariate(x)
+    kde.fit(kernel="gau", fft=False, bw=0.4)
+    dens = KDEMultivariate(x, "c", bw=[0.4], rng=0)
+    assert_allclose(dens.pdf(points), kde.evaluate(points), rtol=1e-12)
+    # the cdf is the mean of the normal cdfs
+    expected = stats.norm.cdf((points[:, None] - x) / 0.4).mean(axis=1)
+    assert_allclose(dens.cdf(points), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("var_type, bw", [("u", 0.3), ("u", 0.75), ("o", 0.4)])
+def test_kdemultivariate_pmf_sums_to_one(var_type, bw):
+    # The Aitchison-Aitken kernel distributes the probability bw evenly over
+    # the other levels, so that the probabilities of the levels sum to one.
+    # The Wang-Ryzin kernel has the integers as support.
+    rng = np.random.default_rng(3933)
+    x = rng.integers(0, 4, 50)
+    x[:4] = np.arange(4)
+    dens = KDEMultivariate(x, var_type, bw=[bw], rng=0)
+    support = np.arange(4) if var_type == "u" else np.arange(-60, 64)
+    pmf = dens.pdf(support)
+    assert_allclose(pmf.sum(), 1.0, rtol=1e-12)
+    if var_type == "u":
+        # the kernel mixes the relative frequencies with the uniform
+        # distribution on the levels
+        freq = np.bincount(x) / x.size
+        assert_allclose(pmf, (1 - bw * 4 / 3) * freq + bw / 3, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "form",
+    ["ndarray", "transposed", "list of columns", "list of rows", "dataframe"],
+)
+def test_kdemultivariate_data_forms(form):
+    # data is a 2-D array of shape (nobs, k_vars), a sequence of the
+    # variables or of the observations, or a DataFrame
+    rng = np.random.default_rng(608)
+    c = rng.standard_normal(30)
+    o = rng.integers(0, 3, 30)
+    data = np.column_stack((c, o))
+    forms = {
+        "ndarray": data,
+        "transposed": data.T,
+        "list of columns": [c, o],
+        "list of rows": data.tolist(),
+        "dataframe": pd.DataFrame({"c": c, "o": o}),
+    }
+    expected = KDEMultivariate(data, "co", bw=[0.5, 0.2], rng=0)
+    dens = KDEMultivariate(forms[form], "co", bw=[0.5, 0.2], rng=0)
+    assert_allclose(dens.data, data, rtol=1e-15)
+    assert_allclose(dens.pdf(), expected.pdf(), rtol=1e-15)
+    assert_allclose(dens.cdf(data[:3]), expected.cdf(data[:3]), rtol=1e-15)
+
+
+@pytest.mark.parametrize("form", ["1-D", "column", "list", "series"])
+def test_kdemultivariate_univariate_data_forms(form):
+    x = np.random.default_rng(612).standard_normal(30)
+    forms = {
+        "1-D": x,
+        "column": x[:, None],
+        "list": x.tolist(),
+        "series": pd.Series(x),
+    }
+    dens = KDEMultivariate(forms[form], "c", rng=0)
+    expected = KDEMultivariate(x, "c", rng=0)
+    assert_allclose(dens.bw, 1.06 * x.std() * 30 ** (-1 / 5), rtol=1e-12)
+    assert_allclose(dens.pdf([0.1, 1.0]), expected.pdf([0.1, 1.0]), rtol=1e-15)
+
+
+def test_kdemultivariate_nobs_not_larger_than_k_vars_raises():
+    with pytest.raises(ValueError, match="number of observations must be larger"):
+        KDEMultivariate([[0.1, 0.4], [0.2, 0.3]], "cc", bw=[0.5, 0.5], rng=0)
 
 
 @pytest.mark.parametrize("kernel", ["biw", "cos", "epa", "gau", "tri", "triw", "uni"])
