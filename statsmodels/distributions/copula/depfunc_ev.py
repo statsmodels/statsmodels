@@ -11,7 +11,11 @@ License: BSD-3
 import numpy as np
 from scipy import stats
 
-from statsmodels.tools.numdiff import _approx_fprime_cs_scalar, approx_hess
+from statsmodels.tools.numdiff import (
+    _approx_fprime_cs_scalar,
+    _approx_fprime_scalar,
+    approx_hess,
+)
 from statsmodels.tools.validation import is_int_like
 
 
@@ -50,19 +54,21 @@ class PickandDependence:
 
         implemented through numerical differentiation
         """
-        t = np.atleast_1d(t)
-        return _approx_fprime_cs_scalar(t, self.evaluate)
+        if not args:
+            t = np.atleast_1d(t)
+            return _approx_fprime_cs_scalar(t, self.evaluate)
+        # Complex step derivatives need an evaluate that accepts complex
+        # arguments, the t distribution of scipy (TEV) does not.
+        return _approx_fprime_scalar(t, self.evaluate, args=args, centered=True)
 
     def deriv2(self, t, *args):
         """Second derivative of the dependence function
 
         implemented through numerical differentiation
         """
-        if np.size(t) == 1:
-            d2 = approx_hess([t], self.evaluate, args=args)[0]
-        else:
-            d2 = np.array([approx_hess([ti], self.evaluate, args=args)[0, 0]
-                           for ti in t])
+        t = np.asarray(t)
+        d2 = np.array([approx_hess([ti], self.evaluate, args=args)[0, 0]
+                       for ti in t.ravel()]).reshape(t.shape)
         return d2
 
 
