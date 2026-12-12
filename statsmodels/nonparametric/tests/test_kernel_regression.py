@@ -383,7 +383,9 @@ class TestKernelReg(KernelRegressionTestBase):
         sm_mean, sm_mfx = model.fit()
         # TODO: add expected result
         sm_R2 = model.r_squared()  # noqa: F841
-        npt.assert_allclose(sm_mfx[0, :], [b1, b2, b3], rtol=2e-1)
+        npt.assert_allclose(sm_mfx[0, :2], [b1, b2], rtol=2e-1)
+        # the estimator is not linear in the discrete variable
+        assert np.isnan(sm_mfx[:, 2]).all()
 
     @pytest.mark.slow
     @pytest.mark.xfail(
@@ -967,6 +969,121 @@ def test_kernelreg_cv_ls_bw_of_ordered_variable_below_one():
     assert 0 < model.bw[0] < 1
     mean, mfx = model.fit()
     assert np.isfinite(mean).all()
+
+
+@pytest.mark.parametrize(
+    "kernels, expected",
+    [
+        # np 0.70.5, with okertype = "wangvanryzin" and
+        # ukertype = "aitchisonaitken", and with "liracine" for both
+        # i <- 1:30; x1 <- 2 * sin(1.3 * i); x2 <- cos(0.7 * i)
+        # o <- i %% 3; u <- (7 * i) %% 4
+        # y <- sin(x1) + 0.5 * x2 + 0.4 * o - 0.3 * (u == 2) + 0.2 * sin(2.9 * i)
+        # X <- data.frame(x1, x2, o = ordered(o), u = factor(u))
+        # bw <- npregbw(xdat = X, ydat = y, bws = c(0.6, 0.5, 0.3, 0.4),
+        #               bandwidth.compute = FALSE, regtype = "ll",
+        #               ckertype = "gaussian", okertype = ..., ukertype = ...)
+        # f <- npreg(bws = bw, gradients = TRUE)
+        # fitted(f)[1:6]; gradients(f)[1:6, 1:2]
+        # and the same with exdat at the two new points
+        (
+            {},
+            {
+                "mean": [
+                    1.771000586,
+                    1.383675954,
+                    -1.062036311,
+                    -1.162057776,
+                    0.9152093112,
+                    0.2200371736,
+                ],
+                "grad1": [
+                    0.4271241377,
+                    0.5988841371,
+                    0.4239655165,
+                    0.2233498053,
+                    0.6765594517,
+                    -0.5512449208,
+                ],
+                "grad2": [
+                    0.4160088638,
+                    0.388245094,
+                    0.2401155314,
+                    0.4583132541,
+                    0.2307379058,
+                    1.39336765,
+                ],
+                "new_mean": [0.2491803241, 1.365231467],
+                "new_grad1": [0.951447031, 0.5265021393],
+                "new_grad2": [0.3122878107, 0.6096809971],
+            },
+        ),
+        (
+            {"okertype": "wangryzin_reg", "ukertype": "aitchison_aitken_reg"},
+            {
+                "mean": [
+                    1.783936981,
+                    1.381879788,
+                    -1.022840319,
+                    -1.115080203,
+                    0.8794331489,
+                    0.2433391383,
+                ],
+                "grad1": [
+                    0.3671899418,
+                    0.5447009093,
+                    0.381578277,
+                    0.1835190147,
+                    0.7763002858,
+                    -0.4908989098,
+                ],
+                "grad2": [
+                    0.4004391852,
+                    0.3797203492,
+                    0.1911728961,
+                    0.3116430911,
+                    0.1487998656,
+                    1.55201469,
+                ],
+                "new_mean": [0.2218127083, 1.186974339],
+                "new_grad1": [0.9702546706, 0.3603124865],
+                "new_grad2": [0.4081031501, 0.7850438141],
+            },
+        ),
+    ],
+)
+def test_kernelreg_ll_discrete_variables_np(kernels, expected):
+    # The local linear estimator is linear in the continuous variables only.
+    # It was also linear in the codes of the discrete variables, so that the
+    # fit changed when the levels of an unordered variable were relabeled.
+    i = np.arange(1, 31)
+    x1 = 2 * np.sin(1.3 * i)
+    x2 = np.cos(0.7 * i)
+    o = i % 3
+    u = (7 * i) % 4
+    y = np.sin(x1) + 0.5 * x2 + 0.4 * o - 0.3 * (u == 2) + 0.2 * np.sin(2.9 * i)
+    exog = np.column_stack([x1, x2, o, u]).astype(float)
+    bw = [0.6, 0.5, 0.3, 0.4]
+    model = KernelReg(y, exog, "ccou", reg_type="ll", bw=bw, rng=0, **kernels)
+    mean, mfx = model.fit()
+    npt.assert_allclose(mean[:6], expected["mean"], rtol=1e-8)
+    npt.assert_allclose(mfx[:6, 0], expected["grad1"], rtol=1e-8)
+    npt.assert_allclose(mfx[:6, 1], expected["grad2"], rtol=1e-8)
+    assert np.isnan(mfx[:, 2:]).all()
+    new = np.array([[-0.5, 0.3, 1, 3], [1.2, -0.4, 2, 0]])
+    new_mean, new_mfx = model.fit(new)
+    npt.assert_allclose(new_mean, expected["new_mean"], rtol=1e-8)
+    npt.assert_allclose(new_mfx[:, 0], expected["new_grad1"], rtol=1e-8)
+    npt.assert_allclose(new_mfx[:, 1], expected["new_grad2"], rtol=1e-8)
+
+    # relabeling the levels of the unordered variable does not change the fit
+    relabel = np.array([7.0, -2.0, 30.0, 1.0])
+    exog_relabel = exog.copy()
+    exog_relabel[:, 3] = relabel[u]
+    model_relabel = KernelReg(
+        y, exog_relabel, "ccou", reg_type="ll", bw=bw, rng=0, **kernels
+    )
+    npt.assert_allclose(model_relabel.fit()[0], mean, rtol=1e-10)
 
 
 @pytest.mark.filterwarnings("ignore::FutureWarning")
