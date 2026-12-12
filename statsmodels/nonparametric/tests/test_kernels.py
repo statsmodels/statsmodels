@@ -41,6 +41,10 @@ xg = np.linspace(x.min(), x.max(), 40)  # grid points default in Stata
 # kern = kernels.Biweight()
 
 
+# smoothconf is deprecated; these checks stay until it is removed
+@pytest.mark.filterwarnings(
+    r"ignore:.*CustomKernel\.smoothconf is not used by statsmodels:FutureWarning"
+)
 class CheckKernelMixin:
 
     se_rtol = 0.7

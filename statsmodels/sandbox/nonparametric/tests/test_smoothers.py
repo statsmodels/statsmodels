@@ -205,7 +205,8 @@ class TestKernelSmoother:
 
     def test_predict_scalar_matches_kernel_smooth(self):
         result = self.ks.predict(0.5)
-        expected = self.ks.Kernel.smooth(self.x, self.y, 0.5)
+        with pytest.warns(FutureWarning, match=r"CustomKernel\.smooth is not used"):
+            expected = self.ks.Kernel.smooth(self.x, self.y, 0.5)
         assert_allclose(result, expected)
 
     def test_predict_array_matches_elementwise_scalar_predict(self):
