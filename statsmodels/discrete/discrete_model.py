@@ -3385,6 +3385,12 @@ class MNLogit(MultinomialModel):
     single categorical variable, for example, a str, bool or ``C(y)``. It is
     treated like the corresponding `endog`, so that the categories label the
     equations. A response with more than one variable raises a ``ValueError``.
+
+    .. deprecated:: 0.16.0
+
+       MNLogit has no offset, and an ``offset`` keyword argument is ignored.
+       Passing it warns, and it will raise a ``ValueError`` after
+       statsmodels 0.18 is released.
     """
 
     # The formula engine dummy-codes a categorical response into one column
@@ -3394,6 +3400,14 @@ class MNLogit(MultinomialModel):
     _formula_max_endog = None
 
     def __init__(self, endog, exog, check_rank=True, **kwargs):
+        if kwargs.get("offset") is not None:
+            warnings.warn(
+                "MNLogit does not use an offset and the offset is ignored. "
+                "Passing an offset is deprecated and will raise a ValueError "
+                "after statsmodels 0.18 is released.",
+                FutureWarning,
+                stacklevel=2,
+            )
         super().__init__(endog, exog, check_rank=check_rank, **kwargs)
 
         # Override cov_names since multivariate model
