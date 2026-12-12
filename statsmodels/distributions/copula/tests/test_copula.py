@@ -473,6 +473,22 @@ def test_gev_genextreme(case):
     assert_allclose(pdfd, res2, rtol=1e-13)
 
 
+@pytest.mark.parametrize("theta", [1.2, 1.5, 2.0, 2.5, 4.0])
+def test_gumbel_generator_deriv2(theta):
+    # second derivative of the generator (-log t)**theta of the Gumbel copula
+    # against the complex step derivative of the first derivative
+    # -theta * (-log t)**(theta - 1) / t
+    tr = tra.TransfGumbel()
+    t = np.array([0.05, 0.2, 0.5, 0.8, 0.95])
+    h = 1e-30
+    d1 = -theta * (-np.log(t + 1j * h)) ** (theta - 1) / (t + 1j * h)
+    d2_cs = np.imag(d1) / h
+    assert_allclose(tr.deriv(t, theta), np.real(d1), rtol=1e-12)
+    d2 = tr.deriv2(t, theta)
+    assert_allclose(d2, d2_cs, rtol=1e-10)
+    assert np.all(d2 > 0)
+
+
 class TestFrank:
     def test_basic(self):
         case = [tra.TransfFrank, 0.5, 0.9, (2,), 0.4710805107852225, 0.9257812360337806]

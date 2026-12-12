@@ -277,11 +277,8 @@ class TransfGumbel(Transforms):
         return - theta * (-np.log(t))**(theta - 1) / t
 
     def deriv2(self, t, theta):
-        tmp1 = np.log(t)
-        d2 = (theta*(-1)**(1 + theta) * tmp1**(theta-1) * (1 - theta) +
-              theta*(-1)**(1 + theta)*tmp1**theta)/(t**2*tmp1)
-        # d2 = (theta * tmp1**(-1 + theta) * (1 - theta) + theta * tmp1**theta
-        #       ) / (t**2 * tmp1)
+        tmp1 = -np.log(t)
+        d2 = theta * tmp1**(theta - 2) * (theta - 1 + tmp1) / t**2
 
         return d2
 
