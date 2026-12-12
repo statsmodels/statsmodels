@@ -753,7 +753,7 @@ def test_callable_kernel_bw_validated(kind):
     assert len(received) == 1
 
 
-@pytest.mark.parametrize("bw", [None, "0.1", True, np.array([0.1, 0.2])])
+@pytest.mark.parametrize("bw", [None, "0.1", np.array([0.1, 0.2])])
 @pytest.mark.parametrize("kind", ["pdf", "cdf"])
 def test_bw_not_a_number(kind, bw):
     sample = _asym_data("gamma", 20)
@@ -762,6 +762,28 @@ def test_bw_not_a_number(kind, bw):
     kernel_func = getattr(kern, f"kernel_{kind}_gamma")
     with pytest.raises(TypeError, match="bw"):
         kernel_func(0.3, sample, bw)
+
+
+@pytest.mark.parametrize("bw", [True, np.bool_(True)])
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_bw_bool_deprecated(kind, bw):
+    # a bool bw ran as 1.0 before 0.16.0; it warns until it raises a TypeError
+    sample = _asym_data("gamma", 20)
+    x = np.array([0.3, 0.6])
+    expected = _asym_estimate(kind, x, sample, 1.0, "gamma")
+    with pytest.warns(FutureWarning, match="bool as bw") as record:
+        result = _asym_estimate(kind, x, sample, bw, "gamma")
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert_allclose(result, expected, rtol=1e-15)
+    kernel_func = getattr(kern, f"kernel_{kind}_gamma")
+    with pytest.warns(FutureWarning, match="bool as bw") as record:
+        result = kernel_func(x[:, None], sample, bw)
+    assert record[0].filename == __file__
+    assert_allclose(result, kernel_func(x[:, None], sample, 1.0), rtol=1e-15)
+    with pytest.warns(FutureWarning, match="bool as bw"):
+        with pytest.raises(ValueError, match="bw must be positive"):
+            _asym_estimate(kind, x, sample, False, "gamma")
 
 
 @pytest.mark.parametrize("kind", ["pdf", "cdf"])

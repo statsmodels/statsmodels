@@ -42,6 +42,8 @@ License: BSD-3
 
 """
 
+import warnings
+
 import numpy as np
 from scipy import special, stats
 
@@ -125,8 +127,10 @@ def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
     Raises
     ------
     TypeError
-        If ``batch_size`` or ``bw`` is not a number, for example None, a str
-        or a bool.
+        If ``batch_size`` is not a number, for example None, a str or a
+        bool, or if ``bw`` is not a number, for example None or a str. A
+        bool ``bw`` is deprecated: it gives a FutureWarning and is used as a
+        float, and will raise a TypeError after statsmodels 0.18 is released.
     ValueError
         If ``batch_size * 1000`` is smaller than 1 or is nan, if ``bw`` is not
         positive or is nan, or if ``kernel_type`` is neither a callable nor
@@ -227,8 +231,10 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
     Raises
     ------
     TypeError
-        If ``batch_size`` or ``bw`` is not a number, for example None, a str
-        or a bool.
+        If ``batch_size`` is not a number, for example None, a str or a
+        bool, or if ``bw`` is not a number, for example None or a str. A
+        bool ``bw`` is deprecated: it gives a FutureWarning and is used as a
+        float, and will raise a TypeError after statsmodels 0.18 is released.
     ValueError
         If ``batch_size * 1000`` is smaller than 1 or is nan, if ``bw`` is not
         positive or is nan, or if ``kernel_type`` is neither a callable nor
@@ -340,10 +346,25 @@ def _check_bw(bw):
     Raises
     ------
     TypeError
-        If `bw` is not float_like, for example None, a str or a bool.
+        If `bw` is not float_like, for example None or a str.
     ValueError
         If `bw` is not positive or is nan.
+
+    Warns
+    -----
+    FutureWarning
+        If `bw` is a bool, which is used as a float. It will raise a
+        TypeError after statsmodels 0.18 is released.
     """
+    if isinstance(bw, (bool, np.bool_)):
+        warnings.warn(
+            f"Passing a bool as bw is deprecated, and bw={bw} is used as "
+            f"bw={float(bw)}. After statsmodels 0.18 is released, a bool will "
+            "raise a TypeError. Pass a positive float instead.",
+            FutureWarning,
+            stacklevel=3,
+        )
+        bw = float(bw)
     bw = float_like(bw, "bw")
     # written so that nan fails the check
     if not bw > 0:
