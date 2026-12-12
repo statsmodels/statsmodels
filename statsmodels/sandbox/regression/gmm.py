@@ -1,10 +1,14 @@
 """
 Deprecated location of the Generalized Method of Moments (GMM) classes
 
-GMM and GMMResults moved to statsmodels.base.gmm, IVGMM, IVGMMResults and
-NonlinearIVGMM to statsmodels.regression.gmm. The other names of this module
-are deprecated. The names here will be removed after statsmodels 0.18 is
-released.
+GMM and GMMResults have moved to statsmodels.base.gmm, and IVGMM, IVGMMResults
+and NonlinearIVGMM to statsmodels.regression.gmm. Importing these names from
+statsmodels.sandbox.regression.gmm is deprecated and stops working in
+statsmodels 0.18.0.
+
+The other names of this module, IV2SLS, IVRegressionResults, LinearIVGMM,
+spec_hausman, DistQuantilesGMM, maxabs and results_class_dict, are deprecated
+and will be removed after statsmodels 0.18 is released.
 """
 
 import warnings
@@ -52,9 +56,9 @@ def __getattr__(name):
     if name in _MOVED:
         new_path = _MOVED[name].__name__
         warnings.warn(
-            f"statsmodels.sandbox.regression.gmm.{name} moved to {new_path}. "
-            "The sandbox name is deprecated and will be removed after "
-            f"statsmodels 0.18 is released. Use {new_path}.{name} instead.",
+            f"statsmodels.sandbox.regression.gmm.{name} has moved to "
+            f"{new_path}.{name}. The old location is deprecated and will be "
+            "removed in statsmodels 0.18.0.",
             FutureWarning,
             stacklevel=2,
         )

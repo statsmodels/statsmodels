@@ -1,8 +1,9 @@
 """
-Tests of the deprecated names in statsmodels.sandbox.regression.gmm
+Tests of the moved and deprecated names in statsmodels.sandbox.regression.gmm
 """
 
 import importlib
+import re
 import warnings
 
 import numpy as np
@@ -43,10 +44,12 @@ def test_import_does_not_warn():
     ],
 )
 def test_moved(name, module):
-    match = (
-        f"statsmodels.sandbox.regression.gmm.{name} moved to {module.__name__}. "
+    message = (
+        f"statsmodels.sandbox.regression.gmm.{name} has moved to "
+        f"{module.__name__}.{name}. The old location is deprecated and will be "
+        "removed in statsmodels 0.18.0."
     )
-    with pytest.warns(FutureWarning, match=match) as record:
+    with pytest.warns(FutureWarning, match=f"^{re.escape(message)}$") as record:
         obj = getattr(sandbox_gmm, name)
     assert obj is getattr(module, name)
     # the warning points to the caller
@@ -54,7 +57,12 @@ def test_moved(name, module):
 
 
 def test_moved_from_import():
-    with pytest.warns(FutureWarning, match="gmm.IVGMM moved to"):
+    message = (
+        "statsmodels.sandbox.regression.gmm.IVGMM has moved to "
+        "statsmodels.regression.gmm.IVGMM. The old location is deprecated and "
+        "will be removed in statsmodels 0.18.0."
+    )
+    with pytest.warns(FutureWarning, match=f"^{re.escape(message)}$"):
         from statsmodels.sandbox.regression.gmm import IVGMM
     assert IVGMM is regression_gmm.IVGMM
 
