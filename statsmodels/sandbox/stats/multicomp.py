@@ -5,7 +5,7 @@ MultiComparison, TukeyHSDResults and tukeyhsd have moved to
 statsmodels.stats.multicomp. Importing them from
 statsmodels.sandbox.stats.multicomp is deprecated and stops working in
 statsmodels 0.18.0. The other names of this module are deprecated and will
-be removed after statsmodels 0.18 is released.
+be removed in statsmodels 0.18.0.
 """
 
 import warnings

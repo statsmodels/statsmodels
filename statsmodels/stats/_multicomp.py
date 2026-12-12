@@ -86,12 +86,12 @@ def _warn_deprecated(name, replacement=None, module=None):
     if replacement is None:
         msg = (
             f"{module}.{name} is not used by statsmodels and is deprecated. It "
-            "will be removed after statsmodels 0.18 is released."
+            "will be removed in statsmodels 0.18.0."
         )
     else:
         msg = (
-            f"{module}.{name} is deprecated and will be removed after "
-            f"statsmodels 0.18 is released. Use {replacement} instead."
+            f"{module}.{name} is deprecated and will be removed in "
+            f"statsmodels 0.18.0. Use {replacement} instead."
         )
     warnings.warn(msg, FutureWarning, stacklevel=3)
 
@@ -161,7 +161,7 @@ def get_tukeyQcrit(k, df, alpha=0.05):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.get_tukeyQcrit is deprecated and
-       will be removed after statsmodels 0.18 is released. Use
+       will be removed in statsmodels 0.18.0. Use
        scipy.stats.studentized_range.ppf(1 - alpha, k, df) instead. It is
        known to use the last column for k < 2 and to interpolate linearly
        between the 2 decimal values of a table.
@@ -190,7 +190,7 @@ def get_tukeyQcrit2(k, df, alpha=0.05):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.get_tukeyQcrit2 is deprecated and
-       will be removed after statsmodels 0.18 is released. Use
+       will be removed in statsmodels 0.18.0. Use
        scipy.stats.studentized_range.ppf(1 - alpha, k, df) instead.
 
     Parameters
@@ -217,7 +217,7 @@ def get_tukey_pvalue(k, df, q):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.get_tukey_pvalue is deprecated and
-       will be removed after statsmodels 0.18 is released. Use
+       will be removed in statsmodels 0.18.0. Use
        scipy.stats.studentized_range.sf(q, k, df) instead.
 
     Parameters
@@ -241,7 +241,7 @@ def Tukeythreegene(first, second, third):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.Tukeythreegene is deprecated and
-       will be removed after statsmodels 0.18 is released. Use
+       will be removed in statsmodels 0.18.0. Use
        statsmodels.stats.multicomp.pairwise_tukeyhsd instead. It is known to
        give wrong results: the mean squared error and the degrees of freedom
        are wrong and the labels of the decisions are swapped.
@@ -323,7 +323,7 @@ def catstack(args):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.catstack is deprecated and will be
-       removed after statsmodels 0.18 is released. Use numpy.concatenate and
+       removed in statsmodels 0.18.0. Use numpy.concatenate and
        numpy.repeat instead.
     """
     _warn_deprecated("catstack", "numpy.concatenate and numpy.repeat")
@@ -338,7 +338,7 @@ def maxzero(x):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.maxzero is deprecated and will be
-       removed after statsmodels 0.18 is released. Use numpy.nonzero instead.
+       removed in statsmodels 0.18.0. Use numpy.nonzero instead.
 
     Not used anymore
 
@@ -381,7 +381,7 @@ def maxzerodown(x):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.maxzerodown is deprecated and will
-       be removed after statsmodels 0.18 is released. Use numpy.nonzero
+       be removed in statsmodels 0.18.0. Use numpy.nonzero
        instead.
 
     Not used anymore
@@ -424,7 +424,7 @@ def rejectionline(n, alpha=0.5):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.rejectionline is deprecated and
-       will be removed after statsmodels 0.18 is released. Use
+       will be removed in statsmodels 0.18.0. Use
        statsmodels.stats.multitest.fdrcorrection instead.
 
     Not used anymore
@@ -447,7 +447,7 @@ def fdrcorrection_bak(pvals, alpha=0.05, method="indep"):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.fdrcorrection_bak is deprecated
-       and will be removed after statsmodels 0.18 is released. Use
+       and will be removed in statsmodels 0.18.0. Use
        statsmodels.stats.multitest.fdrcorrection instead. It is known to
        give wrong decisions with method="n", the sum of the correction
        misses its last term.
@@ -499,8 +499,7 @@ def mcfdr(nrepl=100, nobs=50, ntests=10, ntrue=6, mu=0.5, alpha=0.05, rho=0.0):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.mcfdr is not used by statsmodels
-       and is deprecated. It will be removed after statsmodels 0.18 is
-       released.
+       and is deprecated. It will be removed in statsmodels 0.18.0.
     """
     _warn_deprecated("mcfdr")
     from statsmodels.stats.multitest import fdrcorrection as fdrcorrection0
@@ -536,7 +535,7 @@ def randmvn(rho, size=(1, 2), standardize=False):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.randmvn is deprecated and will be
-       removed after statsmodels 0.18 is released. Use
+       removed in statsmodels 0.18.0. Use
        numpy.random.Generator.multivariate_normal instead.
 
     Parameters
@@ -596,7 +595,7 @@ def tiecorrect(xranks):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.tiecorrect is deprecated and will
-       be removed after statsmodels 0.18 is released. Use
+       be removed in statsmodels 0.18.0. Use
        scipy.stats.tiecorrect instead.
     """
     _warn_deprecated("tiecorrect", "scipy.stats.tiecorrect")
@@ -696,7 +695,7 @@ class GroupsStats(_GroupsStats):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.GroupsStats is deprecated and will
-       be removed after statsmodels 0.18 is released. Use
+       be removed in statsmodels 0.18.0. Use
        pandas.Series.groupby instead.
 
     Parameters
@@ -1192,7 +1191,7 @@ class MultiComparison:
         .. deprecated:: 0.16.0
 
            statsmodels.stats.multicomp.MultiComparison.getranks is deprecated
-           and will be removed after statsmodels 0.18 is released. Use
+           and will be removed in statsmodels 0.18.0. Use
            scipy.stats.rankdata instead. It is known to attach the mean rank
            of the group of each observation as rankdata, not its rank.
 
@@ -1224,7 +1223,7 @@ class MultiComparison:
         .. deprecated:: 0.16.0
 
            statsmodels.stats.multicomp.MultiComparison.kruskal is deprecated
-           and will be removed after statsmodels 0.18 is released. Use
+           and will be removed in statsmodels 0.18.0. Use
            MultiComparison.allpairtest with scipy.stats.mannwhitneyu instead.
            It is known to give wrong results: it returns the p-value of the
            first pair only and its tie correction uses the group mean ranks.
@@ -1593,7 +1592,7 @@ def rankdata(x):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.rankdata is deprecated and will be
-       removed after statsmodels 0.18 is released. Use scipy.stats.rankdata
+       removed in statsmodels 0.18.0. Use scipy.stats.rankdata
        instead.
 
     just a different implementation, I have not yet compared speed
@@ -1622,8 +1621,8 @@ def compare_ordered(vals, alpha):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.compare_ordered is not used by
-       statsmodels and is deprecated. It will be removed after statsmodels
-       0.18 is released.
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     vals : array_like
         means or rankmeans for independent groups
@@ -1650,7 +1649,7 @@ def varcorrection_unbalanced(nobs_all, srange=False):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.varcorrection_unbalanced is
-       deprecated and will be removed after statsmodels 0.18 is released. Use
+       deprecated and will be removed in statsmodels 0.18.0. Use
        numpy.sum(1 / nobs_all) instead.
 
     this is just a harmonic mean
@@ -1698,7 +1697,7 @@ def varcorrection_pairs_unbalanced(nobs_all, srange=False):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.varcorrection_pairs_unbalanced is
-       deprecated and will be removed after statsmodels 0.18 is released. Use
+       deprecated and will be removed in statsmodels 0.18.0. Use
        1 / nobs_all[:, None] + 1 / nobs_all instead.
 
     Parameters
@@ -1772,7 +1771,7 @@ def varcorrection_unequal(var_all, nobs_all, df_all):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.varcorrection_unequal is
-       deprecated and will be removed after statsmodels 0.18 is released. Use
+       deprecated and will be removed in statsmodels 0.18.0. Use
        statsmodels.stats.weightstats.CompareMeans.ttest_ind with
        usevar="unequal" instead. It is known to return wrong degrees of
        freedom.
@@ -1832,7 +1831,7 @@ def varcorrection_pairs_unequal(var_all, nobs_all, df_all):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.varcorrection_pairs_unequal is
-       deprecated and will be removed after statsmodels 0.18 is released. Use
+       deprecated and will be removed in statsmodels 0.18.0. Use
        statsmodels.stats.weightstats.CompareMeans.ttest_ind with
        usevar="unequal" instead.
 
@@ -2066,7 +2065,7 @@ def simultaneous_ci(q_crit, var, groupnobs, pairindices=None):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.simultaneous_ci is deprecated and
-       will be removed after statsmodels 0.18 is released. Use
+       will be removed in statsmodels 0.18.0. Use
        statsmodels.stats.multicomp.TukeyHSDResults.plot_simultaneous instead,
        it attaches the half widths as halfwidths.
 
@@ -2165,8 +2164,8 @@ def distance_st_range(mean_all, nobs_all, var_all, df=None, triu=False):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.distance_st_range is not used by
-       statsmodels and is deprecated. It will be removed after statsmodels
-       0.18 is released. It is known to fail with triu=True.
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0. It is known to fail with triu=True.
 
     CHANGED: meandiffs are with sign, studentized range uses abs
 
@@ -2224,8 +2223,8 @@ def contrast_allpairs(nm):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.contrast_allpairs is not used by
-       statsmodels and is deprecated. It will be removed after statsmodels
-       0.18 is released.
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     Parameters
     ----------
@@ -2259,8 +2258,8 @@ def contrast_all_one(nm):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.contrast_all_one is not used by
-       statsmodels and is deprecated. It will be removed after statsmodels
-       0.18 is released.
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     Parameters
     ----------
@@ -2283,8 +2282,8 @@ def contrast_diff_mean(nm):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.contrast_diff_mean is not used by
-       statsmodels and is deprecated. It will be removed after statsmodels
-       0.18 is released.
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     Parameters
     ----------
@@ -2306,8 +2305,8 @@ def tukey_pvalues(std_range, nm, df):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.tukey_pvalues is not used by
-       statsmodels and is deprecated. It will be removed after statsmodels
-       0.18 is released. It is known to fail with SciPy 1.16 or newer.
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0. It is known to fail with SciPy 1.16 or newer.
        scipy.stats.studentized_range.sf computes the p-value of the
        studentized range.
     """
@@ -2327,8 +2326,8 @@ def multicontrast_pvalues(tstat, tcorr, df=None, dist="t", alternative="two-side
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.multicontrast_pvalues is not used
-       by statsmodels and is deprecated. It will be removed after statsmodels
-       0.18 is released. It is known to fail with SciPy 1.16 or newer and to
+       by statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0. It is known to fail with SciPy 1.16 or newer and to
        return the global p-value for each contrast.
 
     currently only for t distribution, normal distribution not added yet
@@ -2364,8 +2363,8 @@ class StepDown:
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.StepDown is not used by
-       statsmodels and is deprecated. It will be removed after statsmodels
-       0.18 is released.
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     This is currently for simple tree subset descend, similar to homogeneous_subsets,
     but checks all leave-one-out subsets instead of assuming an ordered set.
@@ -2484,8 +2483,8 @@ def homogeneous_subsets(vals, dcrit):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.homogeneous_subsets is not used by
-       statsmodels and is deprecated. It will be removed after statsmodels
-       0.18 is released.
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     step down method as in Newman-Keuls and Ryan procedures. This is not a
     closed procedure since not all partitions are checked.
@@ -2564,8 +2563,8 @@ def set_partition(ssli):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.set_partition is not used by
-       statsmodels and is deprecated. It will be removed after statsmodels
-       0.18 is released.
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     this should be correctly called select largest disjoint sets.
     Begun and Gabriel 1981 do not seem to be bothered by sets of accepted
@@ -2606,8 +2605,8 @@ def set_remove_subs(ssli):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.set_remove_subs is not used by
-       statsmodels and is deprecated. It will be removed after statsmodels
-       0.18 is released.
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     Parameters
     ----------
