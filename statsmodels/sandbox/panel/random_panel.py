@@ -30,12 +30,12 @@ def _warn_deprecated(name, replacement=None, stacklevel=3):
     if replacement is None:
         msg = (
             f"{prefix} is not used by statsmodels and is deprecated. It will "
-            "be removed after statsmodels 0.18 is released."
+            "be removed in statsmodels 0.18.0."
         )
     else:
         msg = (
-            f"{prefix} is deprecated and will be removed after statsmodels "
-            f"0.18 is released. Use {replacement} instead."
+            f"{prefix} is deprecated and will be removed in statsmodels "
+            f"0.18.0. Use {replacement} instead."
         )
     warnings.warn(msg, FutureWarning, stacklevel=stacklevel)
 
@@ -46,7 +46,7 @@ class PanelSample:
     .. deprecated:: 0.16.0
 
        ``PanelSample`` is not used by statsmodels and is deprecated. It will
-       be removed after statsmodels 0.18 is released. It is known to create
+       be removed in statsmodels 0.18.0. It is known to create
        exog that vary within groups with ``within=False``, unless
        ``n_groups`` is a multiple of the number of observations per group.
 

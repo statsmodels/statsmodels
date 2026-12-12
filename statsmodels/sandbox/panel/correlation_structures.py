@@ -26,12 +26,12 @@ def _warn_deprecated(name, replacement=None, stacklevel=3):
     if replacement is None:
         msg = (
             f"{prefix} is not used by statsmodels and is deprecated. It will "
-            "be removed after statsmodels 0.18 is released."
+            "be removed in statsmodels 0.18.0."
         )
     else:
         msg = (
-            f"{prefix} is deprecated and will be removed after statsmodels "
-            f"0.18 is released. Use {replacement} instead."
+            f"{prefix} is deprecated and will be removed in statsmodels "
+            f"0.18.0. Use {replacement} instead."
         )
     warnings.warn(msg, FutureWarning, stacklevel=stacklevel)
 
@@ -41,8 +41,8 @@ def corr_equi(k_vars, rho):
 
     .. deprecated:: 0.16.0
 
-       ``corr_equi`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use ``(1 - rho) * np.eye(k_vars) + rho`` instead.
+       ``corr_equi`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``(1 - rho) * np.eye(k_vars) + rho`` instead.
 
     Parameters
     ----------
@@ -69,8 +69,8 @@ def corr_ar(k_vars, ar):
 
     .. deprecated:: 0.16.0
 
-       ``corr_ar`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use
+       ``corr_ar`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use
        ``scipy.linalg.toeplitz(statsmodels.tsa.arima_process.arma_acf(ar, [1],
        k_vars))`` instead. It is known to return the Toeplitz matrix of the
        lag polynomial, which is not the autocorrelation matrix of the AR
@@ -111,8 +111,8 @@ def corr_arma(k_vars, ar, ma):
 
     .. deprecated:: 0.16.0
 
-       ``corr_arma`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use
+       ``corr_arma`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use
        ``scipy.linalg.toeplitz(statsmodels.tsa.arima_process.arma_acf(ar, ma,
        k_vars))`` instead. It is known to return the Toeplitz matrix of the
        AR representation of the lag polynomials, which is not the
@@ -153,8 +153,8 @@ def corr2cov(corr, std):
 
     .. deprecated:: 0.16.0
 
-       ``corr2cov`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use ``statsmodels.stats.moment_helpers.corr2cov``
+       ``corr2cov`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``statsmodels.stats.moment_helpers.corr2cov``
        instead.
 
     Parameters
@@ -183,8 +183,8 @@ def whiten_ar(x, ar_coefs, order):
 
     .. deprecated:: 0.16.0
 
-       ``whiten_ar`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use
+       ``whiten_ar`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use
        ``scipy.signal.lfilter(np.r_[1, -ar_coefs], 1, x, axis=0)[order:]``
        instead.
 
@@ -233,8 +233,8 @@ def yule_walker_acov(acov, order=1, method="unbiased", df=None, inv=False):
 
     .. deprecated:: 0.16.0
 
-       ``yule_walker_acov`` is deprecated and will be removed after
-       statsmodels 0.18 is released. Use
+       ``yule_walker_acov`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
        ``statsmodels.tsa.stattools.levinson_durbin(acov, nlags=order,
        isacov=True)`` instead. It is known to give wrong estimates, because
        it passes the autocovariances to ``yule_walker`` as if they were
@@ -288,7 +288,7 @@ class ARCovariance:
     .. deprecated:: 0.16.0
 
        ``ARCovariance`` is not used by statsmodels and is deprecated. It will
-       be removed after statsmodels 0.18 is released. It is known to give
+       be removed in statsmodels 0.18.0. It is known to give
        the wrong sign in ``corr`` and wrong estimates in ``fit``, and
        ``whiten`` and ``cov`` raise AttributeError. For GEE, see
        ``statsmodels.genmod.cov_struct.Autoregressive``.

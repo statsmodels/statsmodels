@@ -34,12 +34,12 @@ def _warn_deprecated(name, replacement=None, stacklevel=3):
     if replacement is None:
         msg = (
             f"{prefix} is not used by statsmodels and is deprecated. It will "
-            "be removed after statsmodels 0.18 is released."
+            "be removed in statsmodels 0.18.0."
         )
     else:
         msg = (
-            f"{prefix} is deprecated and will be removed after statsmodels "
-            f"0.18 is released. Use {replacement} instead."
+            f"{prefix} is deprecated and will be removed in statsmodels "
+            f"0.18.0. Use {replacement} instead."
         )
     warnings.warn(msg, FutureWarning, stacklevel=stacklevel)
 
@@ -57,8 +57,8 @@ def sum_outer_product_loop(x, group_iter):
 
     .. deprecated:: 0.16.0
 
-       ``sum_outer_product_loop`` is deprecated and will be removed after
-       statsmodels 0.18 is released. Use ``u.T @ u`` with
+       ``sum_outer_product_loop`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use ``u.T @ u`` with
        ``u = x.reshape(n_groups, -1)`` for a balanced panel sorted by group
        instead.
 
@@ -93,7 +93,7 @@ def sum_outer_product_balanced(x, n_groups):
     .. deprecated:: 0.16.0
 
        ``sum_outer_product_balanced`` is deprecated and will be removed
-       after statsmodels 0.18 is released. Use ``u.T @ u`` with
+       in statsmodels 0.18.0. Use ``u.T @ u`` with
        ``u = x.reshape(n_groups, -1)`` instead.
 
     """
@@ -115,8 +115,8 @@ def whiten_individuals_loop(x, transform, group_iter):
 
     .. deprecated:: 0.16.0
 
-       ``whiten_individuals_loop`` is deprecated and will be removed after
-       statsmodels 0.18 is released. Use
+       ``whiten_individuals_loop`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
        ``np.kron(np.eye(n_groups), transform) @ x`` for a balanced panel
        sorted by group instead.
 
@@ -146,8 +146,8 @@ class ShortPanelGLS2:
 
     .. deprecated:: 0.16.0
 
-       ``ShortPanelGLS2`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``statsmodels.regression.linear_model.GLS``
+       ``ShortPanelGLS2`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``statsmodels.regression.linear_model.GLS``
        with ``sigma=np.kron(np.eye(n_groups), sigma_i)``, or
        ``statsmodels.genmod.generalized_estimating_equations.GEE`` with
        ``cov_struct=Unstructured()``, instead. It is known to raise for
@@ -197,8 +197,8 @@ class ShortPanelGLS(GLS):
 
     .. deprecated:: 0.16.0
 
-       ``ShortPanelGLS`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``statsmodels.regression.linear_model.GLS``
+       ``ShortPanelGLS`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``statsmodels.regression.linear_model.GLS``
        with ``sigma=np.kron(np.eye(n_groups), sigma_i)``, or
        ``statsmodels.genmod.generalized_estimating_equations.GEE`` with
        ``cov_struct=Unstructured()``, instead. It is known to raise for
