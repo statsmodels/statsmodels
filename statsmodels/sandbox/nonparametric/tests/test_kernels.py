@@ -479,3 +479,21 @@ def test_kernelsmoother_does_not_warn():
             assert_allclose(ks.std(xg) ** 2, ks.var(xg), rtol=1e-13)
             ks.conf(10)
     assert [str(w.message) for w in rec if w.category is FutureWarning] == []
+
+
+def test_smoothconf_alpha():
+    # the half width of the band is proportional to the normal quantile
+    # 1 - alpha / 2: 1.6448536269514722 for alpha = 0.1, 1.959963984540054
+    # for the default alpha = 0.05
+    xs = np.linspace(-1, 1, 25)
+    ys = xs**2 + np.random.default_rng(5).normal(scale=0.1, size=25)
+    k = Gaussian(h=0.3)
+    lower, yhat, upper = k.smoothconf(xs, ys, np.float64(0.2))
+    res = k.smoothconf(xs, ys, np.float64(0.2), alpha=0.1)
+    ratio = 1.6448536269514722 / 1.959963984540054
+    assert_allclose(res[1], yhat, rtol=1e-13)
+    assert_allclose(
+        [res[2] - yhat, yhat - res[0]],
+        [ratio * (upper - yhat), ratio * (yhat - lower)],
+        rtol=1e-12,
+    )
