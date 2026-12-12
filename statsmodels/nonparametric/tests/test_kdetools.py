@@ -22,13 +22,15 @@ def test_forrt_revrt(m):
     j = np.arange(n)
     coef = np.exp(-2j * np.pi * np.outer(j, j) / n) @ padded / n
     expected = np.r_[coef[: n // 2 + 1].real, coef[1 : n // 2].imag]
-    with pytest.warns(FutureWarning, match="forrt is not used"):
+    with pytest.warns(FutureWarning, match="forrt is not used") as rec:
         res = forrt(x, m)
+    assert rec[0].filename == __file__
     # the values are of order 1, atol guards those near zero
     assert_allclose(res, expected, rtol=1e-12, atol=1e-15)
     # revrt inverts forrt; atol for the zero padding, recovered up to rounding
-    with pytest.warns(FutureWarning, match="revrt is not used"):
+    with pytest.warns(FutureWarning, match="revrt is not used") as rec:
         inverse = revrt(res, m)
+    assert rec[0].filename == __file__
     assert_allclose(inverse, padded, rtol=1e-12, atol=1e-15)
     # the replacements named in the warnings; atol as above
     y = np.fft.rfft(x, n) / n
@@ -49,8 +51,9 @@ def test_silverman_transform(grid):
     gauss = np.exp(-((2 * np.pi * bw * j / grid_range) ** 2) / 2)
     fac = gauss / (1 - (np.pi * j / m) ** 2 / 3)
     expected = np.r_[fac, fac[1:-1]]
-    with pytest.warns(FutureWarning, match="silverman_transform is not used"):
+    with pytest.warns(FutureWarning, match="silverman_transform is not used") as rec:
         res = silverman_transform(bw, m, grid_range)
+    assert rec[0].filename == __file__
     assert res.shape == (m,)
     # the exponent is at most 237, so that nothing underflows
     assert_allclose(res, expected, rtol=1e-13)
