@@ -237,8 +237,7 @@ def runstest_1samp(x, cutoff="mean", correction=True):
 
     """
 
-    x = array_like(x, "x", ndim=1)
-    correction = bool_like(correction, "correction")
+    x = array_like(x, "x")
     if x.shape[0] == 0:
         raise ValueError("x must not be empty")
     if np.isnan(x).any():

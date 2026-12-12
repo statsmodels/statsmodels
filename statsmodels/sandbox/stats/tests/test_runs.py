@@ -3,6 +3,7 @@ Tests corresponding to sandbox.stats.runs
 """
 
 import itertools
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_array_equal
@@ -187,8 +188,11 @@ def test_runstest_1samp_array_like(kind):
 def test_runstest_1samp_invalid(kwargs, exc, match):
     args = {"x": _Y1}
     args.update(kwargs)
-    with pytest.raises(exc, match=match):
-        runstest_1samp(**args)
+    # the error comes before any computation that warns (mean of empty x)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(exc, match=match):
+            runstest_1samp(**args)
 
 
 def test_runs_attributes():
