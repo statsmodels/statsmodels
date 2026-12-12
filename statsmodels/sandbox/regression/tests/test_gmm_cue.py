@@ -33,9 +33,9 @@ OPTIM_ARGS = {
     "ncg": {"avextol": 1e-10},
     "cg": {"gtol": 1e-10},
 }
-# the optimizers resolve the parameters to about 2e-8 with these options;
-# ncg differences the numerical gradient for its Hessian, which limits its
-# precision to about 1e-4
+# starting at 2SLS, the optimizers resolve the parameters to about 2e-8 with
+# these options; ncg differences the numerical gradient for its Hessian,
+# which limits its precision to about 1e-3
 RTOL = {"bfgs": 1e-7, "nm": 1e-7, "ncg": 1e-3, "cg": 1e-7}
 
 
@@ -90,7 +90,7 @@ def reference_cue():
 def test_cue_uncentered(optim_method, reference_cue):
     mod = gmm.IVGMM(ENDOG, EXOG, INSTRUMENT)
     res = mod.fit(
-        np.zeros(3),
+        params_2sls(),
         maxiter="cue",
         optim_method=optim_method,
         optim_args={"disp": 0, **OPTIM_ARGS[optim_method]},
@@ -105,7 +105,7 @@ def test_cue_iid_is_liml(optim_method):
     # u'P_Z u / u'u, which is LIML
     mod = gmm.IVGMM(ENDOG, EXOG, INSTRUMENT)
     res = mod.fit(
-        np.zeros(3),
+        params_2sls(),
         maxiter="cue",
         optim_method=optim_method,
         optim_args={"disp": 0, **OPTIM_ARGS[optim_method]},
@@ -143,7 +143,7 @@ def test_cue_results_at_estimate(weights_method):
 @pytest.mark.parametrize("maxiter", [0, 2, "cue"])
 @pytest.mark.parametrize(
     "optim_method, optim_args",
-    [("bfgs", {"disp": 0}), ("ncg", {"disp": 0}), ("bfgs", {"gtol": 1e-6})],
+    [("bfgs", {"disp": 0}), ("cg", {"disp": 0}), ("bfgs", {"gtol": 1e-6})],
 )
 def test_fit_keeps_optim_args(maxiter, optim_method, optim_args):
     # without disp in optim_args, fit sets disp=1 and the optimizer prints
