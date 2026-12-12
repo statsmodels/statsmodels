@@ -2,8 +2,8 @@
 
 .. deprecated:: 0.16.0
 
-   Everything in this module is deprecated and will be removed after
-   statsmodels 0.18 is released. Use ``scipy.stats.multivariate_normal`` and
+   Everything in this module is deprecated and will be removed in
+   statsmodels 0.18.0. Use ``scipy.stats.multivariate_normal`` and
    ``scipy.stats.multivariate_t`` instead.
 
 Created on Sat May 28 15:38:23 2011
@@ -33,13 +33,13 @@ def _deprecated(name, replacement=None):
     if replacement is None:
         msg = (
             f"statsmodels.sandbox.distributions.mv_normal.{name} is not used by "
-            "statsmodels and is deprecated. It will be removed after "
-            "statsmodels 0.18 is released."
+            "statsmodels and is deprecated. It will be removed in "
+            "statsmodels 0.18.0."
         )
     else:
         msg = (
             f"statsmodels.sandbox.distributions.mv_normal.{name} is deprecated "
-            "and will be removed after statsmodels 0.18 is released. Use "
+            "and will be removed in statsmodels 0.18.0. Use "
             f"{replacement} instead."
         )
     warnings.warn(msg, FutureWarning, stacklevel=3)
@@ -54,7 +54,7 @@ def expect_mc(dist, func=lambda x: 1, size=50000):
     .. deprecated:: 0.16.0
 
        ``expect_mc`` is not used by statsmodels and is deprecated. It will be
-       removed after statsmodels 0.18 is released.
+       removed in statsmodels 0.18.0.
 
     Parameters
     ----------
@@ -125,7 +125,7 @@ def expect_mc_bounds(
     .. deprecated:: 0.16.0
 
        ``expect_mc_bounds`` is not used by statsmodels and is deprecated. It
-       will be removed after statsmodels 0.18 is released. It is known to
+       will be removed in statsmodels 0.18.0. It is known to
        give a wrong unconditional expectation, because it counts more draws
        than it makes, and to print at every iteration.
 
@@ -235,8 +235,8 @@ def bivariate_normal(x, mu, cov):
 
     .. deprecated:: 0.16.0
 
-       ``bivariate_normal`` is deprecated and will be removed after
-       statsmodels 0.18 is released. Use
+       ``bivariate_normal`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
        ``scipy.stats.multivariate_normal.pdf`` instead.
     """
     _deprecated("bivariate_normal", "scipy.stats.multivariate_normal.pdf")
@@ -267,8 +267,8 @@ class BivariateNormal:
 
     .. deprecated:: 0.16.0
 
-       ``BivariateNormal`` is deprecated and will be removed after
-       statsmodels 0.18 is released. Use ``scipy.stats.multivariate_normal``
+       ``BivariateNormal`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use ``scipy.stats.multivariate_normal``
        instead. Its ``cdf``, ``expect`` and ``kl`` methods are known to
        raise TypeError with NumPy >= 2.5 and to integrate with the two
        variables swapped.
@@ -341,7 +341,7 @@ class MVElliptical:
     .. deprecated:: 0.16.0
 
        ``MVElliptical`` is not used by statsmodels and is deprecated. It will
-       be removed after statsmodels 0.18 is released. Its ``standardized``
+       be removed in statsmodels 0.18.0. Its ``standardized``
        and ``normalized2`` methods are known to return a distribution with a
        wrong mean.
     """
@@ -645,8 +645,8 @@ class MVNormal0:
 
     .. deprecated:: 0.16.0
 
-       ``MVNormal0`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use ``scipy.stats.multivariate_normal`` instead.
+       ``MVNormal0`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``scipy.stats.multivariate_normal`` instead.
     """
 
     def __init__(self, mean, cov):
@@ -786,8 +786,8 @@ class MVNormal(MVElliptical):
 
     .. deprecated:: 0.16.0
 
-       ``MVNormal`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use ``scipy.stats.multivariate_normal`` instead. Its
+       ``MVNormal`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``scipy.stats.multivariate_normal`` instead. Its
        ``cdf`` method is known to raise ImportError with SciPy >= 1.16, and
        its ``standardized`` and ``normalized2`` methods to return a
        distribution with a wrong mean.
@@ -972,8 +972,8 @@ class MVT(MVElliptical):
 
     .. deprecated:: 0.16.0
 
-       ``MVT`` is deprecated and will be removed after statsmodels 0.18 is
-       released. Use ``scipy.stats.multivariate_t`` instead. Its ``cdf``
+       ``MVT`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``scipy.stats.multivariate_t`` instead. Its ``cdf``
        method is known to raise ImportError with SciPy >= 1.16, its
        ``standardized`` and ``normalized2`` methods to return a distribution
        with a wrong mean, and ``affine_transformed`` to check the rank of
@@ -1163,8 +1163,8 @@ def quad2d(func=lambda x: 1, lower=(-10, -10), upper=(10, 10)):
 
     .. deprecated:: 0.16.0
 
-       ``quad2d`` is deprecated and will be removed after statsmodels 0.18 is
-       released. Use ``scipy.integrate.dblquad`` instead. It is known to
+       ``quad2d`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``scipy.integrate.dblquad`` instead. It is known to
        integrate over the limits of the second variable for the first one
        and the other way around.
     """

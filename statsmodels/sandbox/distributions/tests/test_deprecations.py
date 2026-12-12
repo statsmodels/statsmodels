@@ -213,7 +213,7 @@ def _check_message(record, module, name, replacement):
     message = str(record[0].message)
     prefix = f"{module.__name__}.{name} is "
     assert message.startswith(prefix)
-    assert "after statsmodels 0.18 is released" in message
+    assert "in statsmodels 0.18.0" in message
     if replacement is None:
         assert "is not used by statsmodels and is deprecated" in message
     else:
