@@ -8,6 +8,7 @@ statsmodels/stats/tests/test_multicomp.py.
 from statsmodels.compat.scipy import SP_LT_2, SP_LT_116
 
 import importlib
+import re
 import warnings
 
 import numpy as np
@@ -245,12 +246,12 @@ def test_distance_st_range_unbalanced(var_all):
 
 @pytest.mark.parametrize("name", ["MultiComparison", "TukeyHSDResults", "tukeyhsd"])
 def test_moved(name):
-    match = (
-        rf"^statsmodels\.sandbox\.stats\.multicomp\.{name} moved to "
-        rf"statsmodels\.stats\.multicomp\. .+ Use statsmodels\.stats\.multicomp\.{name} "
-        r"instead\.$"
+    message = (
+        f"statsmodels.sandbox.stats.multicomp.{name} has moved to "
+        f"statsmodels.stats.multicomp.{name}. The old location is deprecated "
+        "and will be removed in statsmodels 0.18.0."
     )
-    with pytest.warns(FutureWarning, match=match) as record:
+    with pytest.warns(FutureWarning, match=f"^{re.escape(message)}$") as record:
         obj = getattr(mc, name)
     assert len(record) == 1
     assert record[0].filename == __file__
@@ -258,7 +259,7 @@ def test_moved(name):
 
 
 def test_moved_import():
-    with pytest.warns(FutureWarning, match="MultiComparison moved to"):
+    with pytest.warns(FutureWarning, match="MultiComparison has moved to"):
         from statsmodels.sandbox.stats.multicomp import MultiComparison
     assert MultiComparison is multicomp.MultiComparison
 

@@ -1,9 +1,11 @@
 """
 Deprecated location of the multiple comparison code
 
-MultiComparison, TukeyHSDResults and tukeyhsd moved to
-statsmodels.stats.multicomp. The other names of this module are deprecated
-and will be removed after statsmodels 0.18 is released.
+MultiComparison, TukeyHSDResults and tukeyhsd have moved to
+statsmodels.stats.multicomp. Importing them from
+statsmodels.sandbox.stats.multicomp is deprecated and stops working in
+statsmodels 0.18.0. The other names of this module are deprecated and will
+be removed in statsmodels 0.18.0.
 """
 
 import warnings
@@ -48,10 +50,9 @@ _MOVED = ("MultiComparison", "TukeyHSDResults", "tukeyhsd")
 def __getattr__(name):
     if name in _MOVED:
         warnings.warn(
-            f"statsmodels.sandbox.stats.multicomp.{name} moved to "
-            "statsmodels.stats.multicomp. The sandbox name is deprecated and "
-            "will be removed after statsmodels 0.18 is released. Use "
-            f"statsmodels.stats.multicomp.{name} instead.",
+            f"statsmodels.sandbox.stats.multicomp.{name} has moved to "
+            f"statsmodels.stats.multicomp.{name}. The old location is "
+            "deprecated and will be removed in statsmodels 0.18.0.",
             FutureWarning,
             stacklevel=2,
         )
