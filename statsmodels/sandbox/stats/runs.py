@@ -300,13 +300,12 @@ def _warn_deprecated(name, replacement=None):
     if replacement is None:
         msg = (
             f"statsmodels.sandbox.stats.runs.{name} is not used by statsmodels "
-            "and is deprecated. It will be removed after statsmodels 0.18 is "
-            "released."
+            "and is deprecated. It will be removed in statsmodels 0.18.0."
         )
     else:
         msg = (
             f"statsmodels.sandbox.stats.runs.{name} is deprecated and will be "
-            f"removed after statsmodels 0.18 is released. Use {replacement} "
+            f"removed in statsmodels 0.18.0. Use {replacement} "
             "instead."
         )
     warnings.warn(msg, FutureWarning, stacklevel=3)
@@ -318,8 +317,8 @@ class TotalRunsProb:
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.runs.TotalRunsProb is not used by
-       statsmodels and is deprecated. It will be removed after statsmodels
-       0.18 is released.
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     This is the exact probability distribution for the (Wald-Wolfowitz)
     runs test. The random variable is the total number of runs if the
@@ -388,8 +387,8 @@ class RunsProb:
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.runs.RunsProb is not used by statsmodels
-       and is deprecated. It will be removed after statsmodels 0.18 is
-       released. Its method ``pdf_nb`` is a stub that returns None.
+       and is deprecated. It will be removed in statsmodels 0.18.0.
+       Its method ``pdf_nb`` is a stub that returns None.
 
     The underlying process is assumed to be a sequence of Bernoulli trials
     of a given length n.
@@ -460,7 +459,7 @@ def median_test_ksample(x, groups):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.runs.median_test_ksample is deprecated and
-       will be removed after statsmodels 0.18 is released. Use
+       will be removed in statsmodels 0.18.0. Use
        scipy.stats.median_test(..., correction=False) instead. It is known
        to compute the p-value with the wrong degrees of freedom, 2k - 2
        instead of k - 1 for k groups; the statistic is correct.

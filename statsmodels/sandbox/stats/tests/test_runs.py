@@ -409,6 +409,6 @@ def test_deprecated(name, call, text):
         call()
     message = str(record[0].message)
     assert text in message
-    assert "removed after statsmodels 0.18 is released" in message
+    assert "removed in statsmodels 0.18.0" in message
     # the warning points at the line that uses the deprecated name
     assert record[0].filename == __file__
