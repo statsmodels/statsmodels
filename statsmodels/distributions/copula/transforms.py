@@ -116,12 +116,12 @@ class TransfFrank(Transforms):
     def deriv(self, t, theta):
         t = np.asarray(t)
         tmp = np.exp(-t*theta)
-        return -theta * tmp/(tmp - 1)
+        return theta * tmp/(tmp - 1)
 
     def deriv2(self, t, theta):
         t = np.asarray(t)
         tmp = np.exp(theta * t)
-        d2 = - theta**2 * tmp / (tmp - 1)**2
+        d2 = theta**2 * tmp / (tmp - 1)**2
         return d2
 
     def deriv2_inverse(self, phi, theta):

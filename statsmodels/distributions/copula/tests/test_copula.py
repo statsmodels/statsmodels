@@ -387,6 +387,30 @@ def test_ev_copula_distr(case):
         assert cdfd.shape == (3,)
 
 
+@pytest.mark.parametrize("theta", [-2.0, -0.5, 0.5, 2.0, 8.0])
+def test_frank_generator_deriv(theta):
+    # derivatives of the generator of the Frank copula against complex step
+    # derivatives of the closed form of the generator
+    # phi(t) = -log((exp(-theta t) - 1) / (exp(-theta) - 1))
+    tr = tra.TransfFrank()
+    t = np.array([0.05, 0.2, 0.5, 0.8, 0.95])
+    h = 1e-30
+
+    def phi(x):
+        return -np.log((np.exp(-theta * x) - 1) / (np.exp(-theta) - 1))
+
+    def d1(x):
+        return tr.deriv(x, theta)
+
+    d1_cs = np.imag(phi(t + 1j * h)) / h
+    d2_cs = np.imag(d1(t + 1j * h)) / h
+    assert_allclose(tr.deriv(t, theta), d1_cs, rtol=1e-10)
+    assert_allclose(tr.deriv2(t, theta), d2_cs, rtol=1e-10)
+    # the generator is decreasing and convex
+    assert np.all(tr.deriv(t, theta) < 0)
+    assert np.all(tr.deriv2(t, theta) > 0)
+
+
 @pytest.mark.parametrize("case", cop_list + copk_list)
 def test_copulas_distr(case):
     # check ev copulas, cdf and transform against R `copula` package
