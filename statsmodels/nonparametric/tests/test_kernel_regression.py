@@ -762,6 +762,64 @@ class TestKernelReg(KernelRegressionTestBase):
         npt.assert_equal(model.bw, bw_user)
 
 
+@pytest.mark.parametrize("reg_type", ["lc", "ll"])
+def test_sig_test_continuous_uses_model_kernel(reg_type):
+    # The significance tests refit the model with the default kernels instead
+    # of the kernels of the model.
+    rng = np.random.default_rng(20261223)
+    nobs = 40
+    exog = rng.standard_normal((nobs, 2))
+    endog = np.sin(exog[:, 0]) + 0.3 * rng.standard_normal(nobs)
+    bw = [1.2, 1.5]
+    model = KernelReg(
+        endog, exog, "cc", reg_type=reg_type, bw=bw, ckertype="tricube", rng=0
+    )
+    test = kernel_regression.TestRegCoefC(model, [1], nboot=3, rng=0)
+    npt.assert_allclose(test.test_stat, np.mean(model.fit()[1][:, 1] ** 2), rtol=1e-10)
+    # bootstrap samples around the fit with exog[:, 1] at its mean
+    restricted = exog.copy()
+    restricted[:, 1] = exog[:, 1].mean()
+    fitted = KernelReg(
+        endog, restricted, "cc", reg_type=reg_type, bw=bw, ckertype="tricube", rng=0
+    ).fit()[0]
+    resid = endog - fitted
+    resid -= resid.mean()
+    draws = np.random.default_rng(0)
+    t_dist = []
+    for _ in range(3):
+        endog_boot = fitted + resid[draws.integers(0, nobs, size=(nobs, 1))[:, 0]]
+        mfx = KernelReg(
+            endog_boot, exog, "cc", reg_type=reg_type, bw=bw, ckertype="tricube", rng=0
+        ).fit()[1]
+        t_dist.append(np.mean(mfx[:, 1] ** 2))
+    npt.assert_allclose(test.t_dist, t_dist, rtol=1e-10)
+
+
+def test_sig_test_discrete_uses_model_kernel():
+    rng = np.random.default_rng(20261224)
+    nobs = 40
+    exog = np.column_stack([rng.standard_normal(nobs), rng.integers(0, 3, nobs)])
+    endog = np.sin(exog[:, 0]) + 0.5 * (exog[:, 1] == 1)
+    endog += 0.3 * rng.standard_normal(nobs)
+    model = KernelReg(
+        endog,
+        exog,
+        "cu",
+        reg_type="lc",
+        bw=[0.5, 0.3],
+        ukertype="aitchison_aitken_reg",
+        rng=0,
+    )
+    fits = []
+    for level in range(3):
+        data_predict = exog.copy()
+        data_predict[:, 1] = level
+        fits.append(model.fit(data_predict)[0])
+    expected = np.mean((fits[1] - fits[0]) ** 2 + (fits[2] - fits[0]) ** 2)
+    test = kernel_regression.TestRegCoefD(model, [1], nboot=3, rng=0)
+    npt.assert_allclose(test.test_stat, expected, rtol=1e-10)
+
+
 def test_invalid_bw():
     # GH4873
     x = np.arange(400)
