@@ -1085,13 +1085,22 @@ class CompareMeans:
             assumed to be the same. If ``unequal``, then the variance of
             Welch ttest will be used, and the degrees of freedom are those
             of Satterthwaite if ``use_t`` is True.
-        value : float, optional
+        value : float or array_like, optional
             difference between the means under the Null hypothesis.
 
         Returns
         -------
         smry : SimpleTable
             Summary table of the hypothesis test results.
+
+        Notes
+        -----
+        The reported coefficient and confidence interval use the restriction
+        ``mean1 - mean2 - value``, which is zero under the null hypothesis.
+
+        .. versionchanged:: 0.15.1
+           The confidence interval now uses the same null-centered scale as
+           the reported coefficient.
         """
 
         d1 = self.d1
@@ -1114,7 +1123,7 @@ class CompareMeans:
         pvalue = np.atleast_1d(pvalue)
         lower = np.atleast_1d(lower)
         upper = np.atleast_1d(upper)
-        conf_int = np.column_stack((lower, upper))
+        conf_int = np.column_stack((lower - value, upper - value))
         params = np.atleast_1d(d1.mean - d2.mean - value)
 
         title = "Test for equality of means"
