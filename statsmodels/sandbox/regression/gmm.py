@@ -1038,6 +1038,12 @@ class GMM(Model):
            the default weight matrix, the parameter estimates after the
            first step and the standard errors were wrong.
 
+        .. versionchanged:: 0.16.0
+
+           ``weights_method="flatkernel"`` adds each lagged autocovariance
+           and its transpose. Before, the transpose was missing, and the
+           weight matrix was not symmetric.
+
         currently a constant cutoff window is used
         TODO: implement long-run cov estimators, kernel-based
 
@@ -1088,7 +1094,9 @@ class GMM(Model):
             h = np.ones(maxlag + 1)
             w = np.dot(moms_.T, moms_) / nobs
             for i in range(1, maxlag + 1):
-                w += h[i] * np.dot(moms_[i:].T, moms_[:-i]) / (nobs - i)
+                # autocovariance at lag i and its transpose
+                cov_lag = np.dot(moms_[i:].T, moms_[:-i]) / (nobs - i)
+                w += h[i] * (cov_lag + cov_lag.T)
 
         elif weights_method == "hac":
             maxlag = wargs["maxlag"]
