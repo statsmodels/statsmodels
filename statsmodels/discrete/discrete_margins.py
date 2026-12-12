@@ -95,7 +95,7 @@ def _isdummy(X):
     Parameters
     ----------
     X : array_like
-        A 1d or 2d array of numbers
+        A 2d array of numbers.
 
     Examples
     --------
@@ -106,14 +106,10 @@ def _isdummy(X):
     array([0, 3, 4])
     """
     X = np.asarray(X)
-    if X.ndim > 1:
-        ind = np.zeros(X.shape[1]).astype(bool)
     max = np.max(X, axis=0) == 1
     min = np.min(X, axis=0) == 0
     remainder = np.all(X % 1.0 == 0, axis=0)
     ind = min & max & remainder
-    if X.ndim == 1:
-        ind = np.asarray([ind])
     return np.where(ind)[0]
 
 
@@ -124,7 +120,7 @@ def _get_dummy_index(X, const_idx):
     Parameters
     ----------
     X : array_like
-        A 1d or 2d array of numbers.
+        A 2d array of numbers.
     const_idx : ndarray or None
         Unused. Present for a consistent signature with
         `_get_count_index`.
@@ -421,9 +417,7 @@ def _margeff_cov_params_dummy(model, cov_margins, params, exog, dummy_ind, metho
         exog1[:, i] = 1
         dfdb0 = model._derivative_predict(params, exog0, method)
         dfdb1 = model._derivative_predict(params, exog1, method)
-        dfdb = dfdb1 - dfdb0
-        if dfdb.ndim >= 2:  # for overall
-            dfdb = dfdb.mean(0)
+        dfdb = (dfdb1 - dfdb0).mean(0)
         if J > 1:
             K = dfdb.shape[1] // (J - 1)
             cov_margins[i::K, :] = dfdb
@@ -480,9 +474,7 @@ def _margeff_cov_params_count(model, cov_margins, params, exog, count_ind, metho
         dfdb0 = model._derivative_predict(params, exog0, method)
         exog0[:, i] += 2
         dfdb1 = model._derivative_predict(params, exog0, method)
-        dfdb = dfdb1 - dfdb0
-        if dfdb.ndim >= 2:  # for overall
-            dfdb = dfdb.mean(0) / 2
+        dfdb = (dfdb1 - dfdb0).mean(0) / 2
         if J > 1:
             K = dfdb.shape[1] // (J - 1)
             cov_margins[i::K, :] = dfdb
