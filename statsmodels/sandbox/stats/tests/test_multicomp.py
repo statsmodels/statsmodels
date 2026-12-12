@@ -137,8 +137,8 @@ def test_deprecated(name):
     if name in UNUSED:
         match = rf"^{module}\.{name} is not used by statsmodels and is deprecated"
     else:
-        match = rf"^{module}\.{name} is deprecated and will be removed after "
-        match += r"statsmodels 0\.18 is released\. Use .+ instead\.$"
+        match = rf"^{module}\.{name} is deprecated and will be removed in "
+        match += r"statsmodels 0\.18\.0\. Use .+ instead\.$"
     with pytest.warns(FutureWarning, match=match) as record:
         _call_deprecated(name)
     assert len(record) == 1
