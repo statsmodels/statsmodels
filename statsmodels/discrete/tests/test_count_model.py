@@ -1041,6 +1041,15 @@ def test_zi_predict_1d_exog_infl(model_class, p):
     assert_allclose(pred, expected, rtol=1e-12)
 
 
+def test_zi_predict_exog_without_exog_infl():
+    # exog_infl has to be provided with exog unless the inflation model only
+    # has a constant
+    model, params = _zi_model(sm.ZeroInflatedPoisson, None)
+    _, exog, _ = _zi_simulated()
+    with pytest.raises(ValueError):
+        model.predict(params, exog=exog[:5])
+
+
 @pytest.mark.parametrize("model_class, p", _ZI_MODELS)
 def test_zi_vanishing_inflation(model_class, p):
     # with an inflation probability that goes to zero the model is the model
