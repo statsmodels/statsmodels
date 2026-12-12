@@ -21,19 +21,59 @@ the only two group specific methods or get_within_cov and whiten
 
 """
 
+import warnings
+
 import numpy as np
 
 from statsmodels.regression.linear_model import GLS, OLS
 from statsmodels.tools.grouputils import GroupSorted
 
 
+def _warn_deprecated(name, replacement=None, stacklevel=3):
+    prefix = f"statsmodels.sandbox.panel.panel_short.{name}"
+    if replacement is None:
+        msg = (
+            f"{prefix} is not used by statsmodels and is deprecated. It will "
+            "be removed after statsmodels 0.18 is released."
+        )
+    else:
+        msg = (
+            f"{prefix} is deprecated and will be removed after statsmodels "
+            f"0.18 is released. Use {replacement} instead."
+        )
+    warnings.warn(msg, FutureWarning, stacklevel=stacklevel)
+
+
+_REPLACEMENT_SHORT_PANEL_GLS = (
+    "statsmodels.regression.linear_model.GLS with "
+    "sigma=np.kron(np.eye(n_groups), sigma_i), or "
+    "statsmodels.genmod.generalized_estimating_equations.GEE with "
+    "cov_struct=Unstructured(),"
+)
+
+
 def sum_outer_product_loop(x, group_iter):
     """sum outerproduct dot(x_i, x_i.T) over individuals
+
+    .. deprecated:: 0.16.0
+
+       ``sum_outer_product_loop`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Use ``u.T @ u`` with
+       ``u = x.reshape(n_groups, -1)`` for a balanced panel sorted by group
+       instead.
 
     loop version
 
     """
+    _warn_deprecated(
+        "sum_outer_product_loop",
+        "u.T @ u with u = x.reshape(n_groups, -1) for a balanced panel sorted "
+        "by group",
+    )
+    return _sum_outer_product_loop(x, group_iter)
 
+
+def _sum_outer_product_loop(x, group_iter):
     mom = 0
     for g in group_iter():
         x_g = x[g]
@@ -50,7 +90,16 @@ def sum_outer_product_balanced(x, n_groups):
 
     reshape-dot version, for x.ndim=1 only
 
+    .. deprecated:: 0.16.0
+
+       ``sum_outer_product_balanced`` is deprecated and will be removed
+       after statsmodels 0.18 is released. Use ``u.T @ u`` with
+       ``u = x.reshape(n_groups, -1)`` instead.
+
     """
+    _warn_deprecated(
+        "sum_outer_product_balanced", "u.T @ u with u = x.reshape(n_groups, -1)"
+    )
     xrs = x.reshape(-1, n_groups, order="F")
     return np.dot(xrs, xrs.T)  # should be (nobs_i, nobs_i)
 
@@ -64,9 +113,24 @@ def sum_outer_product_balanced(x, n_groups):
 def whiten_individuals_loop(x, transform, group_iter):
     """apply linear transform for each individual
 
+    .. deprecated:: 0.16.0
+
+       ``whiten_individuals_loop`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Use
+       ``np.kron(np.eye(n_groups), transform) @ x`` for a balanced panel
+       sorted by group instead.
+
     loop version
     """
+    _warn_deprecated(
+        "whiten_individuals_loop",
+        "np.kron(np.eye(n_groups), transform) @ x for a balanced panel sorted "
+        "by group",
+    )
+    return _whiten_individuals_loop(x, transform, group_iter)
 
+
+def _whiten_individuals_loop(x, transform, group_iter):
     # Note: figure out dimension of transformed variable
     # so we can pre-allocate
     x_new = []
@@ -80,6 +144,15 @@ def whiten_individuals_loop(x, transform, group_iter):
 class ShortPanelGLS2:
     """Short Panel with general intertemporal within correlation
 
+    .. deprecated:: 0.16.0
+
+       ``ShortPanelGLS2`` is deprecated and will be removed after statsmodels
+       0.18 is released. Use ``statsmodels.regression.linear_model.GLS``
+       with ``sigma=np.kron(np.eye(n_groups), sigma_i)``, or
+       ``statsmodels.genmod.generalized_estimating_equations.GEE`` with
+       ``cov_struct=Unstructured()``, instead. It is known to raise for
+       unbalanced panels and for groups that are not sorted.
+
     assumes data is stacked by individuals, panel is balanced and
     within correlation structure is identical across individuals.
 
@@ -87,6 +160,7 @@ class ShortPanelGLS2:
     """
 
     def __init__(self, endog, exog, group):
+        _warn_deprecated(type(self).__name__, _REPLACEMENT_SHORT_PANEL_GLS)
         self.endog = endog
         self.exog = exog
         self.group = GroupSorted(group)
@@ -99,12 +173,12 @@ class ShortPanelGLS2:
 
     def get_within_cov(self, resid):
         # central moment or not?
-        mom = sum_outer_product_loop(resid, self.group.group_iter)
+        mom = _sum_outer_product_loop(resid, self.group.group_iter)
         return mom / self.n_groups  # df correction ?
 
     def whiten_groups(self, x, cholsigmainv_i):
         # from scipy import sparse # use sparse
-        wx = whiten_individuals_loop(x, cholsigmainv_i, self.group.group_iter)
+        wx = _whiten_individuals_loop(x, cholsigmainv_i, self.group.group_iter)
         return wx
 
     def fit(self):
@@ -121,6 +195,15 @@ class ShortPanelGLS2:
 class ShortPanelGLS(GLS):
     """Short Panel with general intertemporal within correlation
 
+    .. deprecated:: 0.16.0
+
+       ``ShortPanelGLS`` is deprecated and will be removed after statsmodels
+       0.18 is released. Use ``statsmodels.regression.linear_model.GLS``
+       with ``sigma=np.kron(np.eye(n_groups), sigma_i)``, or
+       ``statsmodels.genmod.generalized_estimating_equations.GEE`` with
+       ``cov_struct=Unstructured()``, instead. It is known to raise for
+       unbalanced panels and for groups that are not sorted.
+
     assumes data is stacked by individuals, panel is balanced and
     within correlation structure is identical across individuals.
 
@@ -128,6 +211,7 @@ class ShortPanelGLS(GLS):
     """
 
     def __init__(self, endog, exog, group, sigma_i=None):
+        _warn_deprecated(type(self).__name__, _REPLACEMENT_SHORT_PANEL_GLS)
         self.group = GroupSorted(group)
         self.n_groups = self.group.n_groups
         # self.nobs_group =   # list for unbalanced?
@@ -145,12 +229,12 @@ class ShortPanelGLS(GLS):
 
     def get_within_cov(self, resid):
         # central moment or not?
-        mom = sum_outer_product_loop(resid, self.group.group_iter)
+        mom = _sum_outer_product_loop(resid, self.group.group_iter)
         return mom / self.n_groups  # df correction ?
 
     def whiten_groups(self, x, cholsigmainv_i):
         # from scipy import sparse # use sparse
-        wx = whiten_individuals_loop(x, cholsigmainv_i, self.group.group_iter)
+        wx = _whiten_individuals_loop(x, cholsigmainv_i, self.group.group_iter)
         return wx
 
     def _fit_ols(self):
@@ -170,7 +254,7 @@ class ShortPanelGLS(GLS):
 
     def whiten(self, x):
         # whiten x by groups, will be applied to endog and exog
-        wx = whiten_individuals_loop(x, self.cholsigmainv_i, self.group.group_iter)
+        wx = _whiten_individuals_loop(x, self.cholsigmainv_i, self.group.group_iter)
         return wx
 
     # copied from GLSHet and adjusted (boiler plate?)
