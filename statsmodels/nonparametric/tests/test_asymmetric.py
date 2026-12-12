@@ -295,6 +295,32 @@ def test_batch_loop_scipy_reference(kind):
     assert_allclose(result, values.mean(-1), rtol=1e-13)
 
 
+# R, Ake 1.0.2: Ake's "RIG" kernel has sqrt(x'^2 + x' h) where the reciprocal
+# inverse Gaussian kernel of Scaillet (2004) has x - b, so with
+# x' = (sqrt(b^2 + 4 * (x - b)^2) - b) / 2 and h = b = 0.1
+#   sr <- c(0.3, 0.7, 1.1, 1.6, 2.2, 2.9, 3.5, 4.4, 5.8, 8.1)
+#   sapply(x', function(x) mean(Ake::kef(x, sr, 0.1, "continuous", "RIG")))
+@pytest.mark.parametrize(
+    "x, expected",
+    [
+        (0.15, 0.089508216809023586),
+        (0.5, 0.28838408055135545),
+        (1.0, 0.23764676693017117),
+        (2.5, 0.15197070405029384),
+        (6.0, 0.05885052119628871),
+    ],
+)
+def test_kernel_pdf_recipinvgauss_explicit_formula(x, expected):
+    sample = np.array([0.3, 0.7, 1.1, 1.6, 2.2, 2.9, 3.5, 4.4, 5.8, 8.1])
+    bw = 0.1
+    result = kern.kernel_pdf_recipinvgauss_(x, sample, bw)
+    assert_allclose(result.mean(), expected, rtol=1e-11)
+    # the distribution of 1 / Y for Y inverse Gaussian with mean 1 / (x - bw)
+    # and shape 1 / bw
+    values = stats.recipinvgauss.pdf(sample, bw / (x - bw), scale=bw)
+    assert_allclose(result, values, rtol=1e-12)
+
+
 @pytest.mark.parametrize("kind", ["pdf", "cdf"])
 @pytest.mark.parametrize("nobs", [9999, 10000, 10001])
 def test_batch_loop_threshold(kind, nobs):

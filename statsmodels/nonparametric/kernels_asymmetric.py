@@ -810,12 +810,21 @@ def kernel_pdf_recipinvgauss_(x, sample, bw):
     pdf : float or ndarray
         Kernel component of the pdf estimate at points x, one value for
         each point in `sample`.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The exponent is ``-(x - bw) / (2 * bw) * (sample / (x - bw) - 2 +
+       (x - bw) / sample)`` as in Scaillet (2004). Misplaced parentheses
+       made it ``-sample / (2 * bw) - 2 + (x - bw) / sample``.
     """
 
+    c = x - bw
     pdf = (
         1
         / np.sqrt(2 * np.pi * bw * sample)
-        * np.exp(-(x - bw) / (2 * bw) * sample / (x - bw) - 2 + (x - bw) / sample)
+        * np.exp(-c / (2 * bw) * (sample / c - 2 + c / sample))
     )
     return pdf
 
