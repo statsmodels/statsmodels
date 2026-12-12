@@ -883,6 +883,151 @@ class TestClaytonCopula_3d(CheckRvsDim):
     dim = 3
 
 
+class TestClaytonCopulaNegativeTheta:
+    # Clayton copula with theta in (-1, 0), negative dependence, gh-7647.
+    # The cdf and pdf are zero where u**(-theta) + v**(-theta) < 1.
+    # Reference values from the R package ``copula`` 1.1.7 (R 4.6.2):
+    #   > library(copula); options(digits = 16)
+    #   > u <- cbind(c(0.1, 0.3, 0.6, 0.8, 0.05, 0.9),
+    #   +             c(0.1, 0.2, 0.7, 0.5, 0.95, 0.15))
+    #   > pCopula(u, claytonCopula(-0.5)); dCopula(u, claytonCopula(-0.5))
+    #   > pCopula(u, claytonCopula(-0.8)); dCopula(u, claytonCopula(-0.8))
+    u = np.array(
+        [
+            [0.1, 0.1],
+            [0.3, 0.2],
+            [0.6, 0.7],
+            [0.8, 0.5],
+            [0.05, 0.95],
+            [0.9, 0.15],
+        ]
+    )
+    ref = {
+        -0.5: (
+            [
+                0.0,
+                0.0,
+                0.3736347481304543,
+                0.3618431196944250,
+                0.0393174298923166,
+                0.1128836574924424,
+            ],
+            [
+                0.0,
+                0.0,
+                0.7715167498104596,
+                0.7905694150420948,
+                2.2941573387056176,
+                1.3608276348795434,
+            ],
+        ),
+        -0.8: (
+            [
+                0.0,
+                0.0,
+                0.33439209002700404,
+                0.32894130432627239,
+                0.02413165366238150,
+                0.08440175389942092,
+            ],
+            [
+                0.0,
+                0.0,
+                0.4590146429736535,
+                0.4681089571223476,
+                3.4366794303911181,
+                1.3156863199006139,
+            ],
+        ),
+    }
+
+    @pytest.mark.parametrize("theta", [-0.5, -0.8])
+    def test_r_reference(self, theta):
+        cdf, pdf = self.ref[theta]
+        copula = ClaytonCopula(theta=theta)
+        # no invalid value or overflow warnings in the region outside of
+        # the support, where the values are exactly zero. atol is not needed
+        # for the values inside of the support
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            assert_allclose(copula.cdf(self.u), cdf, rtol=1e-11, atol=1e-15)
+            assert_allclose(copula.pdf(self.u), pdf, rtol=1e-11, atol=1e-15)
+            logpdf = copula.logpdf(self.u)
+        # the log of zero is -inf
+        with np.errstate(divide="ignore"):
+            expected = np.log(pdf)
+        assert_allclose(logpdf, expected, rtol=1e-11)
+        assert np.isneginf(logpdf[:2]).all()
+
+        # single observation, outside and inside of the support
+        for i in (0, 2):
+            assert np.shape(copula.cdf(self.u[i])) == ()
+            assert_allclose(copula.cdf(self.u[i]), cdf[i], rtol=1e-11, atol=1e-15)
+            assert_allclose(copula.pdf(self.u[i]), pdf[i], rtol=1e-11, atol=1e-15)
+
+    @pytest.mark.parametrize("theta", [-0.5, -0.8])
+    def test_frechet_hoeffding_bounds(self, theta):
+        # W(u, v) = max(u + v - 1, 0) <= C(u, v) <= min(u, v) = M(u, v)
+        grid = np.linspace(0.05, 0.95, 10)
+        u = np.column_stack([g.ravel() for g in np.meshgrid(grid, grid)])
+        cdf = ClaytonCopula(theta=theta).cdf(u)
+        assert np.all(cdf >= np.maximum(u.sum(axis=1) - 1, 0) - 1e-12)
+        assert np.all(cdf <= u.min(axis=1) + 1e-12)
+
+    @pytest.mark.parametrize("theta", [-0.5, -0.8])
+    def test_pdf_is_mixed_partial_of_cdf(self, theta):
+        # inside of the support, the pdf is the mixed second derivative of
+        # the cdf. The central finite differences have an error of about 1e-7
+        copula = ClaytonCopula(theta=theta)
+        u = self.u[2:]
+        h = 1e-5
+        fd = (
+            copula.cdf(u + [h, h])
+            - copula.cdf(u + [h, -h])
+            - copula.cdf(u + [-h, h])
+            + copula.cdf(u + [-h, -h])
+        ) / (4 * h**2)
+        assert_allclose(copula.pdf(u), fd, rtol=1e-5)
+
+    def test_tau_and_zero_mass(self):
+        # R: tau(claytonCopula(-0.5)) is -1/3, and theta / (theta + 2)
+        copula = ClaytonCopula(theta=-0.5)
+        assert_allclose(copula.tau(), -1 / 3, rtol=1e-14)
+        # the cdf is zero on the region u**0.5 + v**0.5 < 1, which has
+        # probability mass zero, the pdf integrates to one over the rest.
+        # With u = s**2 and v = t**2 the integrand is 4 * s * t * pdf, the
+        # midpoint rule has an error of the order of 1 / n for the cells
+        # on the boundary of the support, 0.003 for n = 300
+        n = 300
+        grid = (np.arange(n) + 0.5) / n
+        ss, tt = np.meshgrid(grid, grid)
+        points = np.column_stack([ss.ravel() ** 2, tt.ravel() ** 2])
+        integrand = copula.pdf(points) * 4 * ss.ravel() * tt.ravel()
+        assert_allclose(integrand.mean(), 1.0, atol=5e-3)
+        # the cdf is zero where the pdf is zero
+        assert np.all(copula.cdf(points)[copula.pdf(points) == 0] == 0)
+
+    def test_positive_theta_unchanged(self):
+        # the values for positive theta, R: pCopula and dCopula with
+        # claytonCopula(2.5), first two points
+        copula = ClaytonCopula(theta=2.5)
+        assert_allclose(
+            copula.cdf(self.u[:2]),
+            [0.07583381260916790, 0.17764019188719296],
+            rtol=1e-12,
+        )
+        assert_allclose(
+            copula.pdf(self.u[:2]),
+            [6.656491636871463946, 2.078672496276522175],
+            rtol=1e-12,
+        )
+        assert_allclose(
+            copula.logpdf(self.u[:2]),
+            np.log([6.656491636871463946, 2.078672496276522175]),
+            rtol=1e-12,
+        )
+
+
 class TestFrankCopula(CheckModernCopula):
     copula = FrankCopula(theta=3)
     dim = 2

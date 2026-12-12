@@ -367,6 +367,13 @@ class ClaytonCopula(ArchimedeanCopula):
         -------
         ndarray
             Copula pdf evaluated at points ``u``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           The bivariate pdf is zero where the cdf is zero, which is the
+           case for negative ``theta``. Previously it returned incorrect
+           values or nan there.
         """
         u = self._handle_u(u)
         (th,) = self._handle_args(args)
@@ -374,7 +381,10 @@ class ClaytonCopula(ArchimedeanCopula):
             a = (th + 1) * np.prod(u, axis=-1) ** -(th + 1)
             b = np.sum(u**-th, axis=-1) - 1
             c = -(2 * th + 1) / th
-            return a * b**c
+            # for theta < 0 the support is the region where b > 0
+            inside = b > 0
+            pdf = np.where(inside, a * np.where(inside, b, 1.0) ** c, 0.0)
+            return pdf[()]
         else:
             return super().pdf(u, args)
 
@@ -395,9 +405,29 @@ class ClaytonCopula(ArchimedeanCopula):
         -------
         ndarray
             Copula log-pdf evaluated at points ``u``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           The bivariate log-pdf is ``-inf`` where the pdf is zero, which is
+           the case for negative ``theta``. Previously it returned
+           incorrect values or nan there.
         """
-        # we skip Archimedean logpdf, that uses numdiff
-        return super().logpdf(u, args=args)
+        u = self._handle_u(u)
+        (th,) = self._handle_args(args)
+        if u.shape[-1] == 2:
+            b = np.sum(u**-th, axis=-1) - 1
+            # for theta < 0 the support is the region where b > 0
+            inside = b > 0
+            logb = np.log(np.where(inside, b, 1.0))
+            logpdf = (
+                np.log(th + 1)
+                - (th + 1) * np.sum(np.log(u), axis=-1)
+                - (2 + 1 / th) * logb
+            )
+            return np.where(inside, logpdf, -np.inf)[()]
+        else:
+            return super().logpdf(u, args=args)
 
     def cdf(self, u, args=()):
         """Evaluate cdf of the Clayton copula.
@@ -416,11 +446,19 @@ class ClaytonCopula(ArchimedeanCopula):
         -------
         ndarray
             Copula cdf evaluated at points ``u``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+           The cdf is zero where ``sum(u**(-theta)) - d + 1`` is negative,
+           which is possible for negative ``theta``. Previously it returned
+           incorrect values or nan there.
         """
         u = self._handle_u(u)
         (th,) = self._handle_args(args)
         d = u.shape[-1]  # self.k_dim
-        return (np.sum(u ** (-th), axis=-1) - d + 1) ** (-1.0 / th)
+        base = np.sum(u ** (-th), axis=-1) - d + 1
+        return np.maximum(base, 0.0) ** (-1.0 / th)
 
     def tau(self, theta=None):
         """Kendall's tau as a function of the copula parameter theta.
