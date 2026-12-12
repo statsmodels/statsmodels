@@ -965,6 +965,22 @@ class TestClaytonCopulaNegativeTheta:
             assert_allclose(copula.cdf(self.u[i]), cdf[i], rtol=1e-11, atol=1e-15)
             assert_allclose(copula.pdf(self.u[i]), pdf[i], rtol=1e-11, atol=1e-15)
 
+    def test_logpdf_close_to_boundary_of_support(self):
+        # points just inside of the support have a positive and finite pdf,
+        # u**(-theta) + v**(-theta) - 1 is 1e-4 and 0 at the boundary
+        theta = -0.8
+        copula = ClaytonCopula(theta=theta)
+        u1 = np.array([0.3, 0.6])
+        u2 = (1 - u1 ** (-theta) + 1e-4) ** (-1 / theta)
+        u = np.column_stack([u1, u2])
+        pdf = copula.pdf(u)
+        assert np.all(pdf > 1)
+        assert_allclose(copula.logpdf(u), np.log(pdf), rtol=1e-12)
+        # outside, the pdf is exactly zero
+        u_out = np.column_stack([u1, 0.999 * u2])
+        assert_allclose(copula.pdf(u_out), 0.0)
+        assert np.isneginf(copula.logpdf(u_out)).all()
+
     @pytest.mark.parametrize("theta", [-0.5, -0.8])
     def test_frechet_hoeffding_bounds(self, theta):
         # W(u, v) = max(u + v - 1, 0) <= C(u, v) <= min(u, v) = M(u, v)
