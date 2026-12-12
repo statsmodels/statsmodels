@@ -320,7 +320,7 @@ def test_kernel_closed_form(kind, kernel, bw_size):
     assert result.dtype == np.float64
     assert_allclose(result, expected, rtol=1e-11)
     # scalar x, which the kernels with boundary regions handle separately
-    for xi, expected_i in zip(x, expected):
+    for xi, expected_i in zip(x, expected, strict=True):
         result = _asym_estimate(kind, xi, sample, bw, kernel)
         assert np.ndim(result) == 0
         assert_allclose(result, expected_i, rtol=1e-11)
