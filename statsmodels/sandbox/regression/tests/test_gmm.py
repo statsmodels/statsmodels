@@ -1176,6 +1176,25 @@ def test_calc_weightmatrix_cov():
     assert_allclose(w_kparams, np.dot(moms.T, moms) / (nobs - mod.k_params))
 
 
+@pytest.mark.parametrize(
+    "wargs", [(), {"centered": True}, {"centered": False}], ids=str
+)
+def test_calc_weightmatrix_centered(wargs):
+    # overidentified model: at the OLS estimate the moment conditions do not
+    # have mean zero, so centering changes the weight matrix
+    mod = gmm.IVGMM(endog, exog, instrument)
+    moms = mod.momcond(OLS(endog, exog).fit().params)
+    nobs = moms.shape[0]
+
+    w = mod.calc_weightmatrix(moms, weights_method="cov", wargs=wargs)
+    if wargs and not wargs["centered"]:
+        expected = moms.T @ moms / nobs
+    else:
+        # each moment condition is centered on its own mean
+        expected = np.cov(moms, rowvar=False, bias=True)
+    assert_allclose(w, expected, rtol=1e-10)
+
+
 def test_calc_weightmatrix_hac_is_symmetric():
     # hac uses sandwich_covariance.S_hac_simple, which explicitly
     # symmetrizes each lagged term (`s + s.T`), unlike "flatkernel" below.
