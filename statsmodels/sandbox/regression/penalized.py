@@ -49,12 +49,12 @@ def _warn_deprecated(name, replacement=None):
     if replacement is None:
         msg = (
             f"{prefix} is not used by statsmodels and is deprecated. It will "
-            "be removed after statsmodels 0.18 is released."
+            "be removed in statsmodels 0.18.0."
         )
     else:
         msg = (
-            f"{prefix} is deprecated and will be removed after statsmodels "
-            f"0.18 is released. Use {replacement} instead."
+            f"{prefix} is deprecated and will be removed in statsmodels "
+            f"0.18.0. Use {replacement} instead."
         )
     warnings.warn(msg, FutureWarning, stacklevel=3)
 
@@ -65,7 +65,7 @@ class TheilGLS(GLS):
     .. deprecated:: 0.16.0
 
        ``TheilGLS`` is not used by statsmodels and is deprecated. It will be
-       removed after statsmodels 0.18 is released. It is known to compute
+       removed in statsmodels 0.18.0. It is known to compute
        the hat matrix from the sandwich covariance instead of the inverse of
        the penalized cross-product matrix, so that ``df_model``,
        ``df_resid``, the scale, the default ``bse``, ``share_data``, ``gcv``,
@@ -346,7 +346,7 @@ class TheilRegressionResults(RegressionResults):
     .. deprecated:: 0.16.0
 
        ``TheilRegressionResults`` is not used by statsmodels and is
-       deprecated. It will be removed after statsmodels 0.18 is released.
+       deprecated. It will be removed in statsmodels 0.18.0.
        It is known to compute ``hatmatrix_diag`` from the sandwich
        covariance, see ``TheilGLS``.
     """
@@ -464,8 +464,8 @@ def coef_restriction_meandiff(n_coeffs, n_vars=None, position=0):
 
     .. deprecated:: 0.16.0
 
-       ``coef_restriction_meandiff`` is deprecated and will be removed after
-       statsmodels 0.18 is released. Use ``np.eye(n_coeffs) - 1.0 / n_coeffs``
+       ``coef_restriction_meandiff`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use ``np.eye(n_coeffs) - 1.0 / n_coeffs``
        instead.
     """
     _warn_deprecated("coef_restriction_meandiff", "np.eye(n_coeffs) - 1.0 / n_coeffs")
@@ -484,8 +484,8 @@ def coef_restriction_diffbase(n_coeffs, n_vars=None, position=0, base_idx=0):
 
     .. deprecated:: 0.16.0
 
-       ``coef_restriction_diffbase`` is deprecated and will be removed after
-       statsmodels 0.18 is released. Use
+       ``coef_restriction_diffbase`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
        ``np.delete(np.eye(n_coeffs)[base_idx] - np.eye(n_coeffs), base_idx,
        axis=0)`` instead.
     """
@@ -519,7 +519,7 @@ def next_odd(d):
     .. deprecated:: 0.16.0
 
        ``next_odd`` is not used by statsmodels and is deprecated. It will be
-       removed after statsmodels 0.18 is released.
+       removed in statsmodels 0.18.0.
     """
     _warn_deprecated("next_odd")
     return _next_odd(d)
@@ -531,8 +531,8 @@ def coef_restriction_diffseq(n_coeffs, degree=1, n_vars=None, position=0, base_i
 
     .. deprecated:: 0.16.0
 
-       ``coef_restriction_diffseq`` is deprecated and will be removed after
-       statsmodels 0.18 is released. Use
+       ``coef_restriction_diffseq`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
        ``np.diff(np.eye(n_coeffs), n=degree, axis=0)`` instead. It is known
        to fail for ``degree`` larger than 1, because it uses
        ``scipy.misc.central_diff_weights``, which SciPy removed.
