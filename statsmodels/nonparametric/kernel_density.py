@@ -454,13 +454,15 @@ class KDEMultivariateConditional(GenericKDE):
         example ``dep_type='ccuo'``.
     indep_type : str
         The type of the independent variables; specified like `dep_type`.
-    bw : array_like or str
+    bw : array_like or str, optional
         If an array, it is a fixed user-specified bandwidth.  If a string,
         should be one of:
 
             - normal_reference: normal reference rule of thumb (default)
             - cv_ml: cross validation maximum likelihood
             - cv_ls: cross validation least squares
+
+        If None (default), normal_reference is used.
 
         The bandwidths that are selected by one of the methods are kept in
         the range for which the kernels of the discrete variables are
@@ -475,6 +477,10 @@ class KDEMultivariateConditional(GenericKDE):
             the methods are bounded.  They can have been outside the range
             of the kernels, so that the density estimate was not a
             probability mass function.
+
+        .. versionchanged:: 0.16.0
+
+            `bw` is optional, as in `KDEMultivariate`.
 
     defaults : EstimatorSettings instance, optional
         The default values for the efficient bandwidth estimation
@@ -522,7 +528,7 @@ class KDEMultivariateConditional(GenericKDE):
 
     @deprecate_kwarg("seed", "rng")
     def __init__(
-        self, endog, exog, dep_type, indep_type, bw, defaults=None, *, rng=None
+        self, endog, exog, dep_type, indep_type, bw=None, defaults=None, *, rng=None
     ):
         self.dep_type = dep_type
         self.indep_type = indep_type

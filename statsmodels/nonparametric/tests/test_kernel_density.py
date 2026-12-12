@@ -718,6 +718,26 @@ class TestKDEMultivariateConditional(KDETestBase):
             )
         npt.assert_equal(dens.bw, bw_user)
 
+    @pytest.mark.parametrize("efficient", [False, True])
+    def test_bw_default_is_normal_reference(self, efficient):
+        # GH 3933: bw was documented as optional with the default
+        # normal_reference, but was a required argument
+        rng = np.random.default_rng(3933)
+        endog = rng.normal(size=100)
+        exog = rng.normal(size=(100, 2))
+        settings = nparam.EstimatorSettings(efficient=efficient, n_sub=50, n_jobs=1)
+        dens = nparam.KDEMultivariateConditional(
+            endog, exog, "c", "cc", defaults=settings, rng=0
+        )
+        expected = nparam.KDEMultivariateConditional(
+            endog, exog, "c", "cc", bw="normal_reference", defaults=settings, rng=0
+        )
+        assert_allclose(dens.bw, expected.bw, rtol=1e-12)
+        if not efficient:
+            data = np.column_stack([endog, exog])
+            nr_bw = 1.06 * np.std(data, axis=0) * 100 ** (-1 / 7)
+            assert_allclose(dens.bw, nr_bw, rtol=1e-12)
+
 
 @pytest.mark.parametrize(
     "dep_type, indep_type", [("c", "co"), ("c", "cu"), ("o", "c"), ("cu", "cou")]
