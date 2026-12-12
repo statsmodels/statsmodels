@@ -68,6 +68,13 @@ jobs:
           USE_CVXOPT: true
           coverage: true
           pip.pre: true
+        python_315_slow_x13:
+          # A slow only that also runs x13
+          PYTEST_PATTERN: '(slow) and not joblib'
+          python.version: '3.15'
+          python.architecture: 'x64'
+          coverage: true
+          test.x13: true
         python_315_no_formulaic:
           # Newest Python, runs the full test suite. Coverage is measured on
           # Python 3.14+ only, where it adds little to the run time.
