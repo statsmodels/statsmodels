@@ -5,6 +5,7 @@ The code and its tests are in statsmodels.stats.runs.
 """
 
 import importlib
+import re
 import warnings
 
 import numpy as np
@@ -38,13 +39,12 @@ def test_import_does_not_warn():
 def test_moved(name):
     from statsmodels.sandbox.stats import runs as sandbox_runs
 
-    match = (
-        f"statsmodels.sandbox.stats.runs.{name} has been moved to "
-        "statsmodels.stats.runs. The sandbox location is deprecated and will be "
-        "removed after statsmodels 0.18 is released. Use "
-        f"statsmodels.stats.runs.{name} instead."
+    message = (
+        f"statsmodels.sandbox.stats.runs.{name} has moved to "
+        f"statsmodels.stats.runs.{name}. The old location is deprecated and will "
+        "be removed in statsmodels 0.18.0."
     )
-    with pytest.warns(FutureWarning, match=match) as record:
+    with pytest.warns(FutureWarning, match=f"^{re.escape(message)}$") as record:
         obj = getattr(sandbox_runs, name)
     assert obj is getattr(runs, name)
     # the warning points at the line that uses the old name

@@ -2,9 +2,9 @@
 Deprecated location of the runs tests
 
 Runs, runstest_1samp and runstest_2samp have moved to statsmodels.stats.runs.
+Importing them from here is deprecated and stops working in statsmodels 0.18.0.
 TotalRunsProb, RunsProb and median_test_ksample are deprecated. All of these
-names warn when they are accessed here, and will be removed from this module
-after statsmodels 0.18 is released.
+names warn when they are accessed here.
 """
 
 import warnings
@@ -28,10 +28,9 @@ def __getattr__(name):
     if name in _MOVED:
         obj = getattr(_runs, name)
         msg = (
-            f"statsmodels.sandbox.stats.runs.{name} has been moved to "
-            f"statsmodels.stats.runs. The sandbox location is deprecated and "
-            f"will be removed after statsmodels 0.18 is released. Use "
-            f"statsmodels.stats.runs.{name} instead."
+            f"statsmodels.sandbox.stats.runs.{name} has moved to "
+            f"statsmodels.stats.runs.{name}. The old location is deprecated and "
+            "will be removed in statsmodels 0.18.0."
         )
     elif name in _DEPRECATED:
         obj, replacement = _DEPRECATED[name]
