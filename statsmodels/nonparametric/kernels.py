@@ -332,7 +332,9 @@ def wang_ryzin_cdf(h, Xi, x_u):
 
 def d_gaussian(h, Xi, x):
     """
-    Calculates the derivative of the Gaussian kernel
+    Calculates the derivative of the Gaussian kernel with respect to x
+
+    The derivative of `gaussian` is ``(Xi - x) / h**2 * gaussian(h, Xi, x)``.
 
     Parameters
     ----------
@@ -349,7 +351,7 @@ def d_gaussian(h, Xi, x):
         The value of the derivative of the Gaussian kernel at each
         training point.
     """
-    return 2 * (Xi - x) * gaussian(h, Xi, x) / h**2
+    return (Xi - x) * gaussian(h, Xi, x) / h**2
 
 
 def aitchison_aitken_reg(h, Xi, x):
