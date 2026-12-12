@@ -10,9 +10,12 @@ these tests.
 """
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 import scipy.integrate
+import scipy.stats
 
+from statsmodels.nonparametric.kde import KDEUnivariate
 from statsmodels.sandbox.nonparametric.kernels import (
     Biweight,
     Cosine,
@@ -165,6 +168,106 @@ def test_density_var_and_confint():
     half_width = crit * np.sqrt(var)
     assert_allclose(conf[:, 0], density - half_width)
     assert_allclose(conf[:, 1], density + half_width)
+
+
+# The kernels of KDEUnivariate.fit(kernel=...), written out from their
+# textbook definitions, with their support
+KDE_KERNELS = {
+    "gau": (lambda u: np.exp(-(u**2) / 2) / np.sqrt(2 * np.pi), (-np.inf, np.inf)),
+    "epa": (lambda u: 3 / 4 * (1 - u**2), (-1, 1)),
+    "uni": (lambda u: 1 / 2 + 0 * u, (-1, 1)),
+    "tri": (lambda u: 1 - np.abs(u), (-1, 1)),
+    "biw": (lambda u: 15 / 16 * (1 - u**2) ** 2, (-1, 1)),
+    "triw": (lambda u: 35 / 32 * (1 - u**2) ** 3, (-1, 1)),
+    "cos": (lambda u: np.pi / 4 * np.cos(np.pi * u / 2), (-1, 1)),
+    "cos2": (lambda u: 1 + np.cos(2 * np.pi * u), (-1 / 2, 1 / 2)),
+    "tric": (lambda u: 70 / 81 * (1 - np.abs(u) ** 3) ** 3, (-1, 1)),
+}
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("kernel", list(KDE_KERNELS))
+def test_density_var_exact_for_uniform_data(kernel, weighted):
+    # For observations from the uniform distribution on [-1, 1], f = 1 / 2,
+    # and a point x whose kernel window lies inside [-1, 1], the moments of
+    # a kernel term K_h(x - X) = K((x - X) / h) / h are exactly
+    # E[K_h] = f and E[K_h ** 2] = f * R(K) / h. The variance of the
+    # estimate sum(w_i * K_h(x - X_i)) with weights summing to one is
+    # sum(w_i ** 2) * (E[K_h ** 2] - E[K_h] ** 2), so f * R(K) / (nobs * h)
+    # with nobs = 1 / sum(w_i ** 2) is the exact variance plus f ** 2 / nobs.
+    h = 0.05
+    nobs = 50
+    weights = np.linspace(1, 3, nobs) if weighted else np.ones(nobs)
+    weights = weights / weights.sum()
+    rng = np.random.default_rng(1729)
+    endog = rng.uniform(-1, 1, size=nobs)
+    kde = KDEUnivariate(endog).fit(
+        kernel=kernel, bw=h, fft=False, weights=weights if weighted else None
+    )
+    kern = kde.kernel
+
+    func, (lower, upper) = KDE_KERNELS[kernel]
+    f = 1 / 2
+    x = 0.3
+    # moments of K_h(x - X), integrated over u = (x - t) / h; the window
+    # of the gaussian kernel is cut at -1 and 1, where it is below 1e-40
+    lower, upper = max(lower, (x - 1) / h), min(upper, (x + 1) / h)
+    mean = f * scipy.integrate.quad(func, lower, upper)[0]
+    second = f / h * scipy.integrate.quad(lambda u: func(u) ** 2, lower, upper)[0]
+    assert_allclose(mean, f, rtol=1e-10)
+    nobs_eff = 1 / np.sum(weights**2)
+    var_exact = (second - mean**2) / nobs_eff
+    assert_allclose(
+        kern.density_var(f, nobs_eff), var_exact + f**2 / nobs_eff, rtol=1e-8
+    )
+    # the same for several points and array_like density values
+    res = kern.density_var([f, f / 2], nobs_eff)
+    assert_allclose(res, [second / nobs_eff, second / (2 * nobs_eff)], rtol=1e-8)
+
+
+@pytest.mark.parametrize("alpha", [0.01, 0.05, 0.1])
+@pytest.mark.parametrize("kernel", ["gau", "epa", "cos2"])
+def test_density_confint_normal_interval(kernel, alpha):
+    # the interval is the normal interval with the variance
+    # density * R(K) / (nobs * h) around the density estimate
+    rng = np.random.default_rng(3141)
+    endog = rng.standard_normal(80)
+    kde = KDEUnivariate(endog).fit(kernel=kernel, bw=0.4, fft=False)
+    points = np.linspace(-1, 1, 7)
+    density = kde.evaluate(points)
+    func, (lower, upper) = KDE_KERNELS[kernel]
+    roughness = scipy.integrate.quad(lambda u: func(u) ** 2, lower, upper)[0]
+    scale = np.sqrt(density * roughness / (80 * 0.4))
+    expected = np.column_stack(
+        scipy.stats.norm.interval(1 - alpha, loc=density, scale=scale)
+    )
+    res = kde.kernel.density_confint(density, 80, alpha=alpha)
+    assert res.shape == (7, 2)
+    assert_allclose(res, expected, rtol=1e-10)
+    # the default is a 95% interval
+    if alpha == 0.05:
+        assert_allclose(kde.kernel.density_confint(density, 80), expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("kernel", list(KDE_KERNELS))
+def test_density_closed_form(kernel):
+    # the estimate at x is the mean of K((x - x_i) / h) / h, also for list
+    # and Series observations; a scalar x gives an array of one value
+    rng = np.random.default_rng(2718)
+    endog = rng.standard_normal(30)
+    h = 0.6
+    kern = KDEUnivariate(endog).fit(kernel=kernel, bw=h, fft=False).kernel
+    func, (lower, upper) = KDE_KERNELS[kernel]
+    points = np.array([-1.0, 0.0, 0.25, 1.5])
+    u = (endog[:, None] - points) / h
+    inside = (u >= lower) & (u <= upper)
+    expected = np.where(inside, func(np.where(inside, u, 0.0)), 0.0).mean(0) / h
+    for obs in (endog, list(endog), pd.Series(endog)):
+        assert_allclose(kern.density(obs, points), expected, rtol=1e-10)
+        assert_allclose(kern.density(obs, list(points)), expected, rtol=1e-10)
+    res = kern.density(endog, 0.25)
+    assert res.shape == (1,)
+    assert_allclose(res, expected[2:3], rtol=1e-10)
 
 
 class TestInDomain:
