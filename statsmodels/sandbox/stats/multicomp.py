@@ -622,6 +622,26 @@ class TukeyHSDResults:
     Can also compute and plot additional post-hoc evaluations using this
     results class.
 
+    Parameters
+    ----------
+    mc_object : MultiComparison
+        The instance that computes the results. Its data and groups are
+        attached to the results.
+    results_table : SimpleTable
+        The summary table.
+    q_crit : float or ndarray
+        The critical value or values.
+    reject, reject2 : ndarray, optional
+        The reject decisions.
+    meandiffs, std_pairs, confint, pvalues : ndarray, optional
+        The results of the pairwise comparisons.
+    df_total, variance : float or ndarray, optional
+        The degrees of freedom and the variance estimates.
+    alpha : float, optional
+        The significance level.
+    group_t, group_c : ndarray, optional
+        The group labels of the pairs.
+
     Attributes
     ----------
     reject : ndarray
@@ -632,7 +652,9 @@ class TukeyHSDResults:
     confint : ndarray
         Confidence intervals for the pairwise mean differences.
     std_pairs : ndarray
-        Standard deviations of the pairwise mean differences.
+        Standard errors of the pairwise mean differences. For Tukey HSD and
+        Games-Howell, these are divided by ``sqrt(2)``, the scale of the
+        studentized range.
     q_crit : float or ndarray
         Critical value or values at the specified significance level. This is
         the studentized range statistic for Tukey HSD and Games-Howell, and
@@ -665,6 +687,10 @@ class TukeyHSDResults:
     groupsunique : ndarray
         Unique group labels from the `MultiComparison` instance.
 
+    Notes
+    -----
+    The results are created by `MultiComparison.tukeyhsd`,
+    `MultiComparison.dunnett_t3` and `pairwise_tukeyhsd`.
     """
 
     def __init__(
@@ -716,7 +742,16 @@ class TukeyHSDResults:
         return str(self._results_table)
 
     def summary(self):
-        """Summary table that can be printed"""
+        """
+        Summary table that can be printed
+
+        Returns
+        -------
+        SimpleTable
+            The pairs, the mean differences, the adjusted p-values, the
+            confidence intervals and the reject decisions, rounded to four
+            decimals.
+        """
         return self._results_table
 
     def summary_frame(self):
@@ -793,15 +828,16 @@ class TukeyHSDResults:
 
         Parameters
         ----------
-        comparison_name : str, optional
-            if provided, plot_intervals will color code all groups that are
-            significantly different from the comparison_name red, and will
-            color code insignificant groups gray. Otherwise, all intervals will
-            just be plotted in black.
-        ax : matplotlib axis, optional
+        comparison_name : scalar, optional
+            A group label, one of `groupsunique`. If provided, plot_intervals
+            will color code all groups that are significantly different from
+            the comparison_name red, and will color code insignificant groups
+            gray. Otherwise, all intervals will just be plotted in black.
+        ax : matplotlib.axes.Axes, optional
             An axis handle on which to attach the plot.
-        figsize : tuple, optional
-            tuple for the size of the figure generated
+        figsize : tuple of float, optional
+            The size of the figure in inches, (10, 6) by default. If None,
+            the size of the figure is not changed.
         xlabel : str, optional
             Name to be displayed on x axis
         ylabel : str, optional
@@ -809,13 +845,15 @@ class TukeyHSDResults:
 
         Returns
         -------
-        Figure
+        matplotlib.figure.Figure
             handle to figure object containing interval plots
 
         Raises
         ------
         NotImplementedError
             If the results are from `MultiComparison.dunnett_t3`.
+        ValueError
+            If comparison_name is not a group label.
 
         Notes
         -----
@@ -846,20 +884,20 @@ class TukeyHSDResults:
 
         Examples
         --------
-        >>> from statsmodels.examples.try_tukey_hsd import cylinders, cyl_labels
+        >>> import numpy as np
         >>> from statsmodels.stats.multicomp import MultiComparison
-        >>> cardata = MultiComparison(cylinders, cyl_labels)
-        >>> results = cardata.tukeyhsd()
-        >>> results.plot_simultaneous()
-        <matplotlib.figure.Figure at 0x...>
+        >>> rng = np.random.default_rng(0)
+        >>> groups = np.repeat(["Germany", "Japan", "USA"], 20)
+        >>> mpg = rng.normal(np.repeat([27.0, 28.0, 20.0], 20), 4.0)
+        >>> results = MultiComparison(mpg, groups).tukeyhsd()
+        >>> fig = results.plot_simultaneous()
 
         This example shows an example plot comparing significant differences
         in group means. Significant differences at the alpha=0.05 level can be
         identified by intervals that do not overlap (i.e., USA vs Japan,
         USA vs Germany).
 
-        >>> results.plot_simultaneous(comparison_name="USA")
-        <matplotlib.figure.Figure at 0x...>
+        >>> fig = results.plot_simultaneous(comparison_name="USA")
 
         Optionally provide one of the group names to color code the plot to
         highlight group means different from comparison_name.
@@ -969,13 +1007,15 @@ class MultiComparison:
 
     Parameters
     ----------
-    data : ndarray
-        independent data samples
-    groups : ndarray
-        group labels corresponding to each data point
-    group_order : list[str], optional
+    data : array_like
+        independent data samples, 1-d
+    groups : array_like
+        group labels corresponding to each data point, 1-d with the same
+        length as data. The labels can be strings, bytes or numbers.
+    group_order : array_like, optional
         the desired order for the group mean results to be reported in. If
-        not specified, results are reported in increasing order.
+        not specified, results are reported in increasing order of the group
+        labels.
         If group_order does not contain all labels that are in groups, then
         only those observations are kept that have a label in group_order.
 
@@ -1085,25 +1125,41 @@ class MultiComparison:
 
         Parameters
         ----------
-        testfunc : function
-            A test function for two (independent) samples. It is assumed that
-            the return value on position pvalidx is the p-value.
-        alpha : float
-            familywise error rate
-        method : str
+        testfunc : callable
+            A test function for two (independent) samples, called as
+            ``testfunc(x1, x2)``. It is assumed that the return value on
+            position pvalidx is the p-value. Its name, ``testfunc.__name__``,
+            is used in the title of the summary table.
+        alpha : float, optional
+            familywise error rate. Default is 0.05.
+        method : str, optional
             This specifies the method for the p-value correction. Any method
-            of multipletests is possible.
-        pvalidx : int (default: 1)
-            position of the p-value in the return of testfunc
+            of multipletests is possible. Default is "bonf", Bonferroni.
+        pvalidx : int, optional
+            position of the p-value in the return of testfunc. Default is 1.
 
         Returns
         -------
-        sumtab : SimpleTable instance
-            summary table for printing
+        results_table : SimpleTable
+            summary table for printing, with the statistic, the p-value and
+            the corrected p-value of each pair, rounded to four decimals, and
+            the reject decision.
+        results : tuple
+            ``(res, reject, pvals_corrected, alphacSidak, alphacBonf)``.
+            ``res`` is an ndarray with the return values of testfunc, one row
+            per pair, the others are the returns of
+            `statsmodels.stats.multitest.multipletests`.
+        resarr : ndarray
+            Structured array with the fields "group1", "group2", "stat",
+            "pval", "pval_corr" and "reject", the rows of the summary table.
 
-        errors:  TODO: check if this is still wrong, I think it's fixed.
-        results from multipletests are in different order
-        pval_corrected can be larger than 1 ???
+        Notes
+        -----
+        The pairs are in the order of ``numpy.triu_indices(ngroups, 1)``,
+        group1 before group2 in the order of `groupsunique`.
+
+        The "stat" and "pval" columns of the table are the first two return
+        values of testfunc, also if pvalidx is not 1.
         """
 
         from statsmodels.stats.multitest import multipletests
@@ -1176,7 +1232,7 @@ class MultiComparison:
         ----------
         alpha : float, optional
             Value of FWER at which to calculate HSD.
-        use_var : {"unequal", "equal"}
+        use_var : {"unequal", "equal"}, optional
             If ``use_var`` is "equal", then the Tukey-hsd pvalues are returned.
             Tukey-hsd assumes that (within) variances are the same across groups.
             If ``use_var`` is "unequal", then the Games-Howell pvalues are
@@ -1487,22 +1543,21 @@ def varcorrection_pairs_unbalanced(nobs_all, srange=False):
     Returns
     -------
     correction : ndarray
-        Correction factor for variance.
+        Correction factor for variance, square with one row and column for
+        each sample.
 
 
     Notes
     -----
 
-    variance correction factor is
+    variance correction factor of the pair (i, j) is
 
-    1/k * sum_i 1/n_i
+    1/n_i + 1/n_j
 
-    where k is the number of samples and summation is over i=0,...,k-1.
-    If all n_i are the same, then the correction factor is 1.
-
-    This needs to be multiplies by the joint variance estimate, means square
-    error, MSE. To obtain the correction factor for the standard deviation,
-    square root needs to be taken.
+    This needs to be multiplied by the joint variance estimate, mean square
+    error, MSE, to obtain the variance of the difference of the two means.
+    To obtain the correction factor for the standard deviation, square root
+    needs to be taken.
 
     For the studentized range statistic, the resulting factor has to be
     divided by 2.
@@ -1569,8 +1624,6 @@ def varcorrection_pairs_unequal(var_all, nobs_all, df_all):
     """return joint variance from samples with unequal variances and unequal
     sample sizes for all pairs
 
-    something is wrong
-
     Parameters
     ----------
     var_all : array_like
@@ -1583,25 +1636,23 @@ def varcorrection_pairs_unequal(var_all, nobs_all, df_all):
     Returns
     -------
     varjoint : ndarray
-        joint variance.
+        joint variance, square with one row and column for each sample.
     dfjoint : ndarray
-        joint Satterthwait's degrees of freedom
+        joint Satterthwait's degrees of freedom, square with one row and
+        column for each sample.
 
 
     Notes
     -----
 
-    (copy, paste not correct)
-    variance is
+    The joint variance of the pair (i, j) is the variance of the difference
+    of the two means
 
-    1/k * sum_i 1/n_i
+    v_i / n_i + v_j / n_j
 
-    where k is the number of samples and summation is over i=0,...,k-1.
-    If all n_i are the same, then the correction factor is 1.
+    and the degrees of freedom are the Welch-Satterthwaite degrees of freedom
 
-    This needs to be multiplies by the joint variance estimate, means square
-    error, MSE. To obtain the correction factor for the standard deviation,
-    square root needs to be taken.
+    (v_i / n_i + v_j / n_j)**2 / ((v_i / n_i)**2 / df_i + (v_j / n_j)**2 / df_j)
 
     """
     # TODO: test and replace with broadcasting
@@ -1617,17 +1668,86 @@ def varcorrection_pairs_unequal(var_all, nobs_all, df_all):
 
 def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
     """
-    simultaneous Tukey HSD
+    Simultaneous Tukey HSD or Games-Howell comparisons from summary statistics
 
-    check: instead of sorting, I use absolute value of pairwise differences
-    in means. That's irrelevant for the test, but maybe reporting actual
-    differences would be better.
-    CHANGED: meandiffs are with sign, studentized range uses abs
+    Parameters
+    ----------
+    mean_all : array_like
+        The sample mean of each group, 1-d.
+    nobs_all : int or ndarray
+        The number of observations of each group, or a single number if all
+        groups have the same number of observations.
+    var_all : float or array_like
+        If a single number, the pooled within-group variance, for example the
+        mean squared error of a one-way ANOVA. The comparisons are then Tukey's
+        HSD, Tukey-Kramer for unequal group sizes. If 1-d with the variance of
+        each group, the comparisons are the Games-Howell comparisons for
+        unequal variances.
+    df : int or array_like, optional
+        The degrees of freedom of the variance of each group, ``nobs_all - 1``
+        by default. With a single variance, the degrees of freedom of the
+        studentized range are the sum over the groups, ``len(mean_all) * df``
+        if df is a single number. With group variances, they are the
+        Welch-Satterthwaite degrees of freedom of each pair.
+    alpha : float, optional
+        The family-wise error rate of the reject decisions and of the
+        simultaneous confidence intervals. Default is 0.05.
+    q_crit : float, optional
+        Critical value of the studentized range that is used instead of its
+        ``1 - alpha`` quantile.
 
-    q_crit added for testing
+    Returns
+    -------
+    pair_indices : tuple of ndarray
+        The indices ``(i, j)`` of the groups of each pair, from
+        ``numpy.triu_indices(len(mean_all), 1)``.
+    reject : ndarray
+        Boolean array, True if the difference of the pair is significant.
+    meandiffs : ndarray
+        The differences of the means, ``mean_all[j] - mean_all[i]``.
+    std_pairs : ndarray
+        The standard errors of the mean differences divided by ``sqrt(2)``,
+        the scale of the studentized range.
+    confint : ndarray
+        The simultaneous confidence intervals of the mean differences, with
+        the lower bounds in the first and the upper bounds in the second
+        column.
+    q_crit : float or ndarray
+        The critical value of the studentized range, one for each pair with
+        group variances.
+    df_total : float or ndarray
+        The degrees of freedom of the studentized range, one for each pair
+        with group variances.
+    reject2 : ndarray
+        Boolean array, True if the confidence interval does not contain zero.
+        This is the same as reject up to rounding.
+    pvalues : ndarray
+        The p-values, adjusted for the comparison of all pairs.
 
-    TODO: error in variance calculation when nobs_all is scalar, missing 1/n
+    See Also
+    --------
+    MultiComparison.tukeyhsd
+        Tukey HSD and Games-Howell comparisons of the groups of a sample.
+    pairwise_tukeyhsd
+        Tukey HSD and Games-Howell comparisons of the groups of a sample.
 
+    Notes
+    -----
+    The studentized range of a pair is the absolute mean difference divided
+    by `std_pairs`. With a single variance ``s2``, ``std_pairs`` is
+    ``sqrt(s2 / 2 * (1 / n_i + 1 / n_j))``. With group variances, it is
+    ``sqrt((s2_i / n_i + s2_j / n_j) / 2)``.
+
+    Examples
+    --------
+    Four groups of six observations each, with a mean squared error of 1.3.
+
+    >>> from statsmodels.stats.multicomp import tukeyhsd
+    >>> res = tukeyhsd([10.2, 11.0, 12.1, 10.5], 6, 1.3)
+    >>> res[1]
+    array([False,  True, False, False, False, False])
+    >>> res[8].round(4)
+    array([0.6247, 0.0418, 0.9677, 0.3642, 0.8715, 0.1033])
     """
     mean_all = np.asarray(mean_all)
     # check if or when other ones need to be arrays
@@ -1713,9 +1833,9 @@ def simultaneous_ci(q_crit, var, groupnobs, pairindices=None):
     ----------
     q_crit : float
         The Q critical value studentized range statistic from Tukey's HSD
-    var : float
-        The group variance
-    groupnobs : array_like object
+    var : float or ndarray
+        The pooled variance, or the variance of each group.
+    groupnobs : ndarray
         Number of observations contained in each group.
     pairindices : tuple of lists, optional
         Indices corresponding to the upper triangle of matrix. Computed
