@@ -115,6 +115,26 @@ def test_lowess_xvals_window_of_three_points():
     assert_allclose(res, np.interp(xvals, x, y), rtol=1e-10, atol=1e-14)
 
 
+def test_lowess_xvals_no_positive_weight():
+    # Two adjacent outliers of opposite sign get robustness weight 0, and
+    # the other two of the 4 nearest neighbours of 10.5 lie at the radius:
+    # no observation has positive weight at 10.5, and the fit there is nan
+    x = np.arange(20.0)
+    y = 0.01 * np.sin(x)
+    y[[10, 11]] = [100.0, -100.0]
+    k = 4
+    fitted = np.array([_local_linear_fit(x, y, x0, k, np.ones(20)) for x0 in x])
+    resid = np.abs(y - fitted)
+    robust_weights = _bisquare(resid / (6 * np.median(resid)))
+    dist = np.abs(x - 10.5)
+    weights = _tricube(dist / np.sort(dist)[k - 1]) * robust_weights
+    assert_equal(weights, np.zeros(20))
+    res = lowess(y, x, frac=k / 20, it=1, xvals=np.array([3.0, 10.5, 15.25]))
+    assert_equal(res[1], np.nan)
+    expected = _direct_lowess(x, y, np.array([3.0, 15.25]), k, 1)
+    assert_allclose(res[[0, 2]], expected, rtol=1e-10)
+
+
 @pytest.mark.parametrize("it", [0, 3])
 @pytest.mark.parametrize("frac", [0.15, 0.5, 1.0])
 def test_lowess_line(frac, it):
