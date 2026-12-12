@@ -63,7 +63,8 @@ class ExtremeValueCopula(Copula):
 
     See Also
     --------
-    dep_func_ev
+    statsmodels.distributions.copula.depfunc_ev
+        Pickands dependence functions.
 
     """
 
@@ -169,15 +170,45 @@ class ExtremeValueCopula(Copula):
         return np.log(self.pdf(u, args=args))
 
     def conditional_2g1(self, u, args=()):
-        """conditional distribution
+        """Conditional distribution of the second variable given the first.
 
-        not yet implemented
+        Not yet implemented.
 
-        C2|1(u2|u1) := ∂C(u1, u2) / ∂u1 = C(u1, u2) / u1 * (A(t) − t A'(t))
+        The conditional distribution is
 
-        where t = np.log(v)/np.log(u*v)
+        C2|1(u2|u1) := ∂C(u1, u2) / ∂u1
+                     = C(u1, u2) / u1 * (A(t) + (1 - t) A'(t))
+
+        where t = log(u1) / log(u1 u2) and A is the Pickands dependence
+        function.
+
+        Parameters
+        ----------
+        u : array_like
+            Values of the bivariate random variable.
+        args : tuple, optional
+            Required parameters for the copula.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
         """
         raise NotImplementedError
 
     def fit_corr_param(self, data):
+        """Estimate the copula parameters from data.
+
+        Not yet implemented.
+
+        Parameters
+        ----------
+        data : array_like
+            Observations of the bivariate random variable.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         raise NotImplementedError

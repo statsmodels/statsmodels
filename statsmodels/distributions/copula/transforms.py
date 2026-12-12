@@ -36,9 +36,9 @@ class Transforms:
         ----------
         phi : array_like
             Value(s) at which the derivative is evaluated.
-        args : tuple or float
-            Copula parameter(s), passed through to `inverse`, `deriv` and
-            `deriv2`.
+        args : float
+            Copula parameter, passed through as the second argument of
+            `inverse`, `deriv` and `deriv2`.
 
         Returns
         -------
@@ -198,29 +198,129 @@ class TransfClayton(Transforms):
         return np.power(1 + phi, -1/theta)
 
     def deriv(self, t, theta):
+        """First derivative of the Clayton generator function.
+
+        Parameters
+        ----------
+        t : array_like
+            Value(s) in (0, 1] at which the derivative is evaluated.
+        theta : float
+            Copula dependence parameter, restricted to > 0.
+
+        Returns
+        -------
+        ndarray
+            Value(s) of the derivative.
+        """
         return -theta * np.power(t, -theta-1)
 
     def deriv2(self, t, theta):
+        """Second derivative of the Clayton generator function.
+
+        Parameters
+        ----------
+        t : array_like
+            Value(s) in (0, 1] at which the derivative is evaluated.
+        theta : float
+            Copula dependence parameter, restricted to > 0.
+
+        Returns
+        -------
+        ndarray
+            Value(s) of the derivative.
+        """
         return theta * (theta + 1) * np.power(t, -theta-2)
 
     def deriv_inverse(self, phi, theta):
+        """First derivative of the inverse Clayton generator function.
+
+        Parameters
+        ----------
+        phi : array_like
+            Value(s) at which the derivative is evaluated.
+        theta : float
+            Copula dependence parameter, restricted to > 0.
+
+        Returns
+        -------
+        ndarray
+            Value(s) of the derivative.
+        """
         return -(1 + phi)**(-(theta + 1) / theta) / theta
 
     def deriv2_inverse(self, phi, theta):
+        """Second derivative of the inverse Clayton generator function.
+
+        Parameters
+        ----------
+        phi : array_like
+            Value(s) at which the derivative is evaluated.
+        theta : float
+            Copula dependence parameter, restricted to > 0.
+
+        Returns
+        -------
+        ndarray
+            Value(s) of the derivative.
+        """
         return ((theta + 1) * (1 + phi)**(-1 / theta - 2)) / theta**2
 
     def deriv3_inverse(self, phi, theta):
+        """Third derivative of the inverse Clayton generator function.
+
+        Parameters
+        ----------
+        phi : array_like
+            Value(s) at which the derivative is evaluated.
+        theta : float
+            Copula dependence parameter, restricted to > 0.
+
+        Returns
+        -------
+        ndarray
+            Value(s) of the derivative.
+        """
         th = theta  # shorthand
         d3 = -((1 + th) * (1 + 2 * th) / th**3 * (1 + phi)**(-1 / th - 3))
         return d3
 
     def deriv4_inverse(self, phi, theta):
+        """Fourth derivative of the inverse Clayton generator function.
+
+        Parameters
+        ----------
+        phi : array_like
+            Value(s) at which the derivative is evaluated.
+        theta : float
+            Copula dependence parameter, restricted to > 0.
+
+        Returns
+        -------
+        ndarray
+            Value(s) of the derivative.
+        """
         th = theta  # shorthand
         d4 = ((1 + th) * (1 + 2 * th) * (1 + 3 * th) / th**4
               ) * (1 + phi)**(-1 / th - 4)
         return d4
 
     def derivk_inverse(self, k, phi, theta):
+        """k-th derivative of the inverse Clayton generator function.
+
+        Parameters
+        ----------
+        k : int
+            Order of the derivative, k >= 0.
+        phi : array_like
+            Value(s) at which the derivative is evaluated.
+        theta : float
+            Copula dependence parameter, restricted to > 0.
+
+        Returns
+        -------
+        ndarray
+            Value(s) of the k-th derivative.
+        """
         thi = 1 / theta  # shorthand
         d4 = (-1)**k * gamma(k + thi) / gamma(thi) * (1 + phi)**(-(k + thi))
         return d4

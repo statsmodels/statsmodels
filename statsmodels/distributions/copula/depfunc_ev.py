@@ -314,12 +314,18 @@ transform_bilogistic = AsymBiLogistic()
 
 
 class HR(PickandDependence):
-    """model of Huesler Reiss 1989
+    """Model of Huesler Reiss 1989
 
-    special case:  a1=a2=1 : symmetric negative logistic of Galambos 1978
+    The dependence function is
+
+    A(t) = (1 - t) Phi(lamda + log((1 - t) / t) / (2 lamda)) +
+           t Phi(lamda - log((1 - t) / t) / (2 lamda))
+
+    where Phi is the standard normal cdf. The limit lamda -> 0 is complete
+    dependence and the limit lamda -> inf is independence.
 
     restrictions:
-     - lambda in (0,inf)
+     - lamda in (0,inf)
     """
     k_args = 1
 
