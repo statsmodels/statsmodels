@@ -117,7 +117,9 @@ def lowess(
     If `xvals` is provided, the regression is then computed at those points
     and the fit values are returned, with the robustness weights of the `it`
     iterations at the points of `exog`. Otherwise, the regression is run
-    at points of `exog`.
+    at points of `exog`. If too few of the observations near a point have
+    positive weight for the local linear regression, the fit is nan at a
+    point of `xvals` and the observed `endog` at a point of `exog`.
 
     Some experimentation is likely required to find a good
     choice of `frac` and `it` for a particular dataset.
