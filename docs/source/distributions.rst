@@ -1,7 +1,7 @@
-.. module:: statsmodels.sandbox.distributions
+.. module:: statsmodels.distributions
    :synopsis: Probability distributions
 
-.. currentmodule:: statsmodels.sandbox.distributions
+.. currentmodule:: statsmodels.distributions
 
 .. _distributions:
 

@@ -781,6 +781,7 @@ acf
 acorr
 acov
 acovf
+acskewt
 addgraphics
 additively
 adf

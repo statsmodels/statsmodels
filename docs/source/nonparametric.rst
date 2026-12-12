@@ -10,12 +10,6 @@ This section collects various methods in nonparametric statistics. This
 includes kernel density estimation for univariate and multivariate data,
 kernel regression and locally weighted scatterplot smoothing (lowess).
 
-sandbox.nonparametric contains additional functions that are work in progress
-or do not have unit tests yet. We are planning to include here nonparametric
-density estimators, especially based on kernel or orthogonal polynomials,
-smoothers, and tools for nonparametric models and methods in other parts of
-statsmodels.
-
 
 Kernel density estimation
 -------------------------
@@ -48,9 +42,6 @@ kernel approach as `KDEMultivariate`, and therefore has the same set of
 features (mixed data, cross-validated bandwidth estimation, kernels) as
 described above for `KDEMultivariate`.  Censored regression is provided by
 `KernelCensoredReg`.
-
-Note that code for semi-parametric partial linear models and single index
-models, based on `KernelReg`, can be found in the sandbox.
 
 
 References
@@ -182,7 +173,3 @@ The available kernel functions for pdf and cdf are
    kernel_cdf_lognorm
    kernel_cdf_recipinvgauss
    kernel_cdf_weibull
-
-
-The sandbox.nonparametric contains additional insufficiently tested classes
-for testing functional form and for semi-linear and single index models.
