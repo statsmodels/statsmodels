@@ -526,8 +526,8 @@ class GMM(Model):
 
         if k_params is not None:
             self.k_params = k_params
-        elif instrument is not None:
-            self.k_params = exog.shape[1]
+        elif self.exog is not None:
+            self.k_params = self.exog.shape[1]
         else:
             self.k_params = np.nan
 
@@ -544,6 +544,9 @@ class GMM(Model):
     def _fix_param_names(self, params, param_names=None):
         # TODO: this is a temporary fix, need
         xnames = self.data.xnames
+        if xnames is None:
+            # without exog, e.g. GMM(endog, None, None), use generic names
+            xnames = []
 
         if param_names is not None:
             if len(params) == len(param_names):
