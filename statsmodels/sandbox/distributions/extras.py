@@ -4,7 +4,7 @@ Skew normal, skew t, Gram-Charlier and transformed distributions
 .. deprecated:: 0.16.0
 
    Everything in this module except ``ACSkewT_gen`` is deprecated and will be
-   removed after statsmodels 0.18 is released. Use ``scipy.stats.skewnorm``
+   removed in statsmodels 0.18.0. Use ``scipy.stats.skewnorm``
    for the skew normal distribution,
    ``statsmodels.distributions.ExpandedNormal`` (the Edgeworth series) for the
    Gram-Charlier expansion, the distributions in ``scipy.stats`` for the
@@ -41,12 +41,12 @@ def _deprecation_message(name, replacement):
     if replacement is None:
         return (
             f"statsmodels.sandbox.distributions.extras.{name} is not used by "
-            "statsmodels and is deprecated. It will be removed after "
-            "statsmodels 0.18 is released."
+            "statsmodels and is deprecated. It will be removed in "
+            "statsmodels 0.18.0."
         )
     return (
         f"statsmodels.sandbox.distributions.extras.{name} is deprecated and "
-        "will be removed after statsmodels 0.18 is released. Use "
+        "will be removed in statsmodels 0.18.0. Use "
         f"{replacement} instead."
     )
 
@@ -108,8 +108,8 @@ class SkewNorm_gen(_SkewNorm_gen):
 
     .. deprecated:: 0.16.0
 
-       ``SkewNorm_gen`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``scipy.stats.skewnorm`` instead.
+       ``SkewNorm_gen`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``scipy.stats.skewnorm`` instead.
     """
 
     def __init__(self):
@@ -144,8 +144,8 @@ class SkewNorm2_gen(_SkewNorm2_gen):
 
     .. deprecated:: 0.16.0
 
-       ``SkewNorm2_gen`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``scipy.stats.skewnorm`` instead.
+       ``SkewNorm2_gen`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``scipy.stats.skewnorm`` instead.
     """
 
     def __init__(self, *args, **kwargs):
@@ -241,8 +241,8 @@ def pdf_moments_st(cnt):
 
     .. deprecated:: 0.16.0
 
-       ``pdf_moments_st`` is deprecated and will be removed after
-       statsmodels 0.18 is released. Use
+       ``pdf_moments_st`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
        ``statsmodels.distributions.ExpandedNormal`` (the Edgeworth series,
        which has the same four moments but a different density) instead. It
        is known to raise TypeError when more than two moments are given.
@@ -289,8 +289,8 @@ def pdf_mvsk(mvsk):
 
     .. deprecated:: 0.16.0
 
-       ``pdf_mvsk`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use ``statsmodels.distributions.ExpandedNormal`` (the
+       ``pdf_mvsk`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``statsmodels.distributions.ExpandedNormal`` (the
        Edgeworth series, which has the same four moments but a different
        density) instead.
 
@@ -365,8 +365,8 @@ def pdf_moments(cnt):
 
     .. deprecated:: 0.16.0
 
-       ``pdf_moments`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``statsmodels.distributions.ExpandedNormal``
+       ``pdf_moments`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``statsmodels.distributions.ExpandedNormal``
        (the Edgeworth series, which has the same four moments but a
        different density) instead.
 
@@ -424,8 +424,8 @@ class NormExpan_gen(distributions.rv_continuous):
 
     .. deprecated:: 0.16.0
 
-       ``NormExpan_gen`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``statsmodels.distributions.ExpandedNormal``
+       ``NormExpan_gen`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``statsmodels.distributions.ExpandedNormal``
        (the Edgeworth series, which has the same four moments but a
        different density) instead. It is known to raise TypeError when it
        is frozen.
@@ -480,7 +480,7 @@ def get_u_argskwargs(**kwargs):
     .. deprecated:: 0.16.0
 
        ``get_u_argskwargs`` is not used by statsmodels and is deprecated. It
-       will be removed after statsmodels 0.18 is released. It is known to
+       will be removed in statsmodels 0.18.0. It is known to
        return the value of ``u_args`` under the key ``"args"`` instead of as
        the first result.
     """
@@ -547,8 +547,8 @@ class Transf_gen(_Transf_gen):
 
     .. deprecated:: 0.16.0
 
-       ``Transf_gen`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use the distribution of the transformed variable in
+       ``Transf_gen`` is deprecated and will be removed in statsmodels
+       0.18.0. Use the distribution of the transformed variable in
        ``scipy.stats`` or, with SciPy >= 1.15, a transformation of
        ``scipy.stats.make_distribution`` instead. It is known to pass no
        shape parameters to the underlying distribution: they are taken as
@@ -567,7 +567,7 @@ def inverse(x):
     .. deprecated:: 0.16.0
 
        ``inverse`` is not used by statsmodels and is deprecated. It will be
-       removed after statsmodels 0.18 is released.
+       removed in statsmodels 0.18.0.
     """
     _deprecated("inverse")
     return np.divide(1.0, x)
@@ -583,7 +583,7 @@ def inversew(x):
     .. deprecated:: 0.16.0
 
        ``inversew`` is not used by statsmodels and is deprecated. It will be
-       removed after statsmodels 0.18 is released.
+       removed in statsmodels 0.18.0.
     """
     _deprecated("inversew")
     return _inversew(x)
@@ -600,7 +600,7 @@ def inversew_inv(x):
     .. deprecated:: 0.16.0
 
        ``inversew_inv`` is not used by statsmodels and is deprecated. It will
-       be removed after statsmodels 0.18 is released.
+       be removed in statsmodels 0.18.0.
     """
     _deprecated("inversew_inv")
     return _inversew_inv(x)
@@ -617,7 +617,7 @@ def identit(x):
     .. deprecated:: 0.16.0
 
        ``identit`` is not used by statsmodels and is deprecated. It will be
-       removed after statsmodels 0.18 is released.
+       removed in statsmodels 0.18.0.
     """
     _deprecated("identit")
     return x
@@ -656,8 +656,8 @@ class ExpTransf_gen(distributions.rv_continuous):
 
     .. deprecated:: 0.16.0
 
-       ``ExpTransf_gen`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``scipy.stats.lognorm`` for the exponential of a
+       ``ExpTransf_gen`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``scipy.stats.lognorm`` for the exponential of a
        normal variable or, with SciPy >= 1.15, ``scipy.stats.exp`` of
        ``scipy.stats.make_distribution`` instead. It is known to pass no
        shape parameters to the underlying distribution: they are taken as
@@ -698,8 +698,8 @@ class LogTransf_gen(distributions.rv_continuous):
 
     .. deprecated:: 0.16.0
 
-       ``LogTransf_gen`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``scipy.stats.loggamma`` for the logarithm of a
+       ``LogTransf_gen`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``scipy.stats.loggamma`` for the logarithm of a
        gamma variable or, with SciPy >= 1.15, ``scipy.stats.log`` of
        ``scipy.stats.make_distribution`` instead. It is known to have a
        default lower bound of 0, where the logarithm can be negative, and to
@@ -858,8 +858,8 @@ class TransfTwo_gen(_TransfTwo_gen):
 
     .. deprecated:: 0.16.0
 
-       ``TransfTwo_gen`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``scipy.stats.chi2``, ``scipy.stats.f``,
+       ``TransfTwo_gen`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``scipy.stats.chi2``, ``scipy.stats.f``,
        ``scipy.stats.halfnorm`` or ``scipy.stats.foldnorm`` or, with SciPy
        >= 1.15, the absolute value or a power of
        ``scipy.stats.make_distribution`` instead. It is known to raise
@@ -925,7 +925,7 @@ class SquareFunc(_SquareFunc):
     .. deprecated:: 0.16.0
 
        ``SquareFunc`` is not used by statsmodels and is deprecated. It will
-       be removed after statsmodels 0.18 is released.
+       be removed in statsmodels 0.18.0.
     """
 
     def __init__(self):
@@ -989,7 +989,7 @@ def negsquarefunc(x):
     .. deprecated:: 0.16.0
 
        ``negsquarefunc`` is not used by statsmodels and is deprecated. It
-       will be removed after statsmodels 0.18 is released.
+       will be removed in statsmodels 0.18.0.
     """
     _deprecated("negsquarefunc")
     return _negsquarefunc(x)
@@ -1038,7 +1038,7 @@ def inverseplus(x):
     .. deprecated:: 0.16.0
 
        ``inverseplus`` is not used by statsmodels and is deprecated. It will
-       be removed after statsmodels 0.18 is released.
+       be removed in statsmodels 0.18.0.
     """
     _deprecated("inverseplus")
     return _abs_inverseplus(x)
@@ -1051,7 +1051,7 @@ def inverseminus(x):
     .. deprecated:: 0.16.0
 
        ``inverseminus`` is not used by statsmodels and is deprecated. It will
-       be removed after statsmodels 0.18 is released.
+       be removed in statsmodels 0.18.0.
     """
     _deprecated("inverseminus")
     return _abs_inverseminus(x)
@@ -1064,7 +1064,7 @@ def derivplus(x):
     .. deprecated:: 0.16.0
 
        ``derivplus`` is not used by statsmodels and is deprecated. It will be
-       removed after statsmodels 0.18 is released.
+       removed in statsmodels 0.18.0.
     """
     _deprecated("derivplus")
     return _abs_derivplus(x)
@@ -1077,7 +1077,7 @@ def derivminus(x):
     .. deprecated:: 0.16.0
 
        ``derivminus`` is not used by statsmodels and is deprecated. It will be
-       removed after statsmodels 0.18 is released.
+       removed in statsmodels 0.18.0.
     """
     _deprecated("derivminus")
     return _abs_derivminus(x)
@@ -1090,7 +1090,7 @@ def absfunc(x):
     .. deprecated:: 0.16.0
 
        ``absfunc`` is not used by statsmodels and is deprecated. It will be
-       removed after statsmodels 0.18 is released.
+       removed in statsmodels 0.18.0.
     """
     _deprecated("absfunc")
     return np.abs(x)
@@ -1132,8 +1132,8 @@ def mvstdnormcdf(lower, upper, corrcoef, **kwds):
 
     .. deprecated:: 0.16.0
 
-       ``mvstdnormcdf`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``scipy.stats.multivariate_normal.cdf`` with
+       ``mvstdnormcdf`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``scipy.stats.multivariate_normal.cdf`` with
        ``lower_limit`` instead. It is known to raise ImportError with SciPy
        >= 1.16.
 
@@ -1244,8 +1244,8 @@ def mvnormcdf(upper, mu, cov, lower=None, **kwds):
 
     .. deprecated:: 0.16.0
 
-       ``mvnormcdf`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use ``scipy.stats.multivariate_normal.cdf`` with
+       ``mvnormcdf`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``scipy.stats.multivariate_normal.cdf`` with
        ``lower_limit`` instead. It is known to raise ImportError with SciPy
        >= 1.16.
 
