@@ -94,7 +94,7 @@ def cdf2prob_grid(cdf, prepend=0):
     Parameters
     ----------
     cdf : array_like
-        Grid of cumulative probabilities with same shape as probs.
+        Rectangular grid of cumulative probabilities.
     prepend : int, float, or None, optional
         Value to prepend to the difference along each axis before taking
         ``np.diff``. If None, then no value is prepended (i.e., the length
@@ -102,8 +102,9 @@ def cdf2prob_grid(cdf, prepend=0):
 
     Returns
     -------
-    probs : ndarray
-        Rectangular grid of cell probabilities.
+    ndarray
+        Rectangular grid of cell probabilities. It has the same shape as
+        `cdf` unless `prepend` is None.
 
     """
     if prepend is None:
@@ -133,7 +134,8 @@ def average_grid(values, coords=None, _method="slicing"):
     Returns
     -------
     ndarray
-        Grid with averaged cell values.
+        Grid with averaged cell values. It has one element less than
+        `values` along each axis.
     """
     _method = string_like(
         _method, "_method", options=("slicing", "convolve"), lower=False
@@ -174,7 +176,8 @@ def nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
     Parameters
     ----------
     mat : array_like
-        Matrix that will be converted to have uniform margins.
+        Array of positive floating point numbers that will be converted to
+        have uniform margins. It can have more than two dimensions.
     maxiter : int, optional
         Maximum number of iterations.
     tol : float, optional
@@ -184,7 +187,14 @@ def nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
     Returns
     -------
     ndarray
-        Nearest matrix with uniform margins.
+        Nearest matrix with uniform margins. The elements sum to one and the
+        sum over all other axes is 1 / n for an axis with n elements.
+
+    Warns
+    -----
+    ConvergenceWarning
+        If the margins are not uniform within `tol` after `maxiter`
+        iterations. The array of the last iteration is returned.
 
     Notes
     -----
@@ -258,25 +268,25 @@ def _rankdata_no_ties(x):
 def frequencies_fromdata(data, k_bins, use_ranks=True):
     """count of observations in bins (histogram)
 
-    currently only for bivariate data
-
     Parameters
     ----------
     data : array_like
-        Bivariate data with observations in rows and two columns. Binning is
-        in unit rectangle [0, 1]^2. If use_rank is False, then data should be
-        in unit interval.
+        Data with observations in rows and variables in columns. Binning is
+        in the unit hypercube [0, 1]^k_dim, where k_dim is the number of
+        columns. If use_ranks is False, then data should be in the unit
+        interval.
     k_bins : int
         Number of bins along each dimension in the histogram
     use_ranks : bool, optional
-        If use_rank is True, then data will be converted to ranks without
+        If use_ranks is True, then data will be converted to ranks without
         tie handling.
 
     Returns
     -------
-    bin counts : ndarray
+    ndarray
         Frequencies are the number of observations in a given bin.
-        Bin counts are a 2-dim array with k_bins rows and k_bins columns.
+        Bin counts are a k_dim-dimensional array with k_bins elements along
+        each axis.
 
     Notes
     -----
@@ -303,12 +313,14 @@ def approx_copula_pdf(copula, k_bins=10, force_uniform=True, use_pdf=False, rng=
     Parameters
     ----------
     copula : instance
-        Instance of a copula class. Only the ``pdf`` method is used.
+        Instance of a copula class. It needs the attribute ``k_dim`` and the
+        method ``cdf``, or the method ``pdf`` if `use_pdf` is true.
     k_bins : int, optional
         Number of bins along each dimension in the approximating histogram.
     force_uniform : bool, optional
+        Only used if `use_pdf` is true.
         If true, then the pdf grid will be adjusted to have uniform margins
-        using `nearest_matrix_margin`.
+        using `nearest_matrix_margins`.
         If false, then no adjustment is done and the margins may not be exactly
         uniform.
     use_pdf : bool, optional

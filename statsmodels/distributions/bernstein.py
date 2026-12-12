@@ -76,6 +76,21 @@ class BernsteinDistribution:
         -------
         BernsteinDistribution
             Instance of a Bernstein distribution.
+
+        Raises
+        ------
+        ValueError
+            If any value of `data` is outside of the unit interval.
+
+        Notes
+        -----
+        The bins of each variable are the ``k_bins`` intervals of equal
+        width of [0, 1], the last one is closed. The cdf grid has
+        ``k_bins + 1`` points j / k_bins, j = 0, ..., k_bins. Its value is
+        the fraction of observations that are strictly less than the grid
+        point in every variable. The condition is dropped for a variable at
+        its last grid point 1, where it holds for all observations, so
+        that the cdf is one at the upper corner of the unit hypercube.
         """
         data = np.asarray(data)
         if np.any(data < 0) or np.any(data > 1):
@@ -99,6 +114,11 @@ class BernsteinDistribution:
 
     @cache_readonly
     def prob_grid(self):
+        """Grid of cell probabilities, one less point than `cdf_grid`.
+
+        The probability of each cell of the grid, the differences of
+        `cdf_grid` over the cell in all dimensions.
+        """
         return cdf2prob_grid(self.cdf_grid, prepend=None)
 
     def cdf(self, x):
@@ -167,14 +187,20 @@ class BernsteinDistribution:
 
         Parameters
         ----------
-        idx : int or list of int
+        idx : int or sequence of int
             Index or indices of the component for which the marginal
             distribution is returned.
 
         Returns
         -------
         BernsteinDistribution
-            Instance for the marginal distribution.
+            Instance for the marginal distribution. If the distribution is
+            univariate, then the instance itself is returned.
+
+        Notes
+        -----
+        The components of the marginal distribution are in the order of the
+        components of the distribution, not in the order of `idx`.
         """
 
         # univariate
@@ -204,7 +230,7 @@ class BernsteinDistribution:
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -314,7 +340,7 @@ class BernsteinDistributionUV(BernsteinDistribution):
         Returns
         -------
         ndarray
-            Cdf values evaluated at `x`.
+            Cdf values evaluated at `x`, with the same shape as `x`.
         """
         cdf_ = _eval_bernstein_1d(x, self.cdf_grid, method=method)
         return cdf_
@@ -332,7 +358,7 @@ class BernsteinDistributionUV(BernsteinDistribution):
         Returns
         -------
         ndarray
-            Pdf values evaluated at `x`.
+            Pdf values evaluated at `x`, with the same shape as `x`.
         """
         # TODO: check usage of k_grid_product. Should this go into eval?
         pdf_ = self.k_grid_product * _eval_bernstein_1d(
