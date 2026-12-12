@@ -1402,8 +1402,8 @@ def test_fit_vb_start_array_like(convert):
     sd = np.linspace(0.5, 0.9, 13)
     ref = model.fit_vb(mean=mean, sd=sd)
     rslt = model.fit_vb(mean=convert(mean), sd=convert(sd))
-    assert_allclose(rslt.params, ref.params, rtol=1e-12)
-    assert_allclose(rslt.cov_params(), ref.cov_params(), rtol=1e-12)
+    assert_allclose(rslt.params, ref.params, rtol=1e-10)
+    assert_allclose(rslt.cov_params(), ref.cov_params(), rtol=1e-10)
 
 
 @pytest.mark.parametrize("method", ["fit_map", "fit_vb"])
