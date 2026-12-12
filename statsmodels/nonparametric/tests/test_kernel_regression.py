@@ -1,6 +1,5 @@
 from pathlib import Path
 import pickle
-import warnings
 
 import numpy as np
 import numpy.testing as npt
@@ -1517,22 +1516,20 @@ def test_kernelreg_search_start_warns(bw, var_type):
     assert ours[0].filename == __file__
 
 
-def test_kernelreg_search_start_does_not_warn():
+def test_kernelreg_search_start_does_not_warn(recwarn):
     # For evenly spaced values, the standard deviation is smaller than
     # IQR / 1.349, and with one variable q = k_vars.  The rule of thumb
-    # itself does not search.  The module ignores the warning, so that it is
-    # recorded here.
+    # itself does not search.  recwarn records the warning, which the
+    # module ignores.
     x = np.linspace(-2.0, 2.0, 40)
     y = np.sin(x) + 0.3 * np.random.default_rng(5).standard_normal(40)
     y2, exog = _tailed_and_discrete(40)
     defaults = nparam.EstimatorSettings(
         efficient=True, randomize=False, n_sub=20, n_jobs=1
     )
-    with warnings.catch_warnings(record=True) as record:
-        warnings.simplefilter("always")
-        KernelReg(y, x, "c", reg_type="lc", bw="cv_ls", rng=0)
-        KernelReg(y2, exog, "cu", bw="normal_reference", defaults=defaults, rng=0)
-    assert not [w for w in record if "bandwidth search" in str(w.message)]
+    KernelReg(y, x, "c", reg_type="lc", bw="cv_ls", rng=0)
+    KernelReg(y2, exog, "cu", bw="normal_reference", defaults=defaults, rng=0)
+    assert not [w for w in recwarn if "bandwidth search" in str(w.message)]
 
 
 def test_kernelreg_search_start_warns_once_efficient():
