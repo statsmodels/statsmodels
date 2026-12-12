@@ -967,9 +967,6 @@ def test_aic_hurvich_matches_hand_computed_trace():
     model = nparam.KernelReg(
         endog=[Y], exog=[X], reg_type="lc", var_type="c", bw=[h], rng=0
     )
-    # aic_hurvich internally builds a fresh KernelReg without forwarding
-    # `rng`, which triggers the same singleton-RandomState deprecation
-    # warning as passing bw="aic" (see test_continuous_lc_aic above).
     aic = model.aic_hurvich(model.bw)
 
     # ground truth for the fitted values / residual variance: the model's
