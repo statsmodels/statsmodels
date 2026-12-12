@@ -865,6 +865,53 @@ def test_kernelreg_endog_exog_forms(form):
     npt.assert_allclose(mean, expected[0][3:4], rtol=1e-12)
 
 
+@pytest.mark.filterwarnings("error:(data|endog|exog) of shape:FutureWarning")
+@pytest.mark.parametrize(
+    "form",
+    ["ndarray", "column", "pandas", "list of rows", "list of columns", "transposed"],
+)
+def test_censored_reg_endog_exog_forms(form):
+    # GH 608: the forms of endog and exog of KernelCensoredReg, which sorts
+    # the observations by endog.  The fitted and predicted means are 1-D.
+    rng = np.random.default_rng(6081)
+    x = rng.standard_normal((40, 2))
+    y = np.minimum(x[:, 0] + 0.5 * x[:, 1] + 0.3 * rng.standard_normal(40), 0.8)
+    assert 5 < (y == 0.8).sum() < 15
+    forms = {
+        "ndarray": (y, x, []),
+        "column": (y[:, None], x, []),
+        "pandas": (pd.Series(y), pd.DataFrame(x, columns=["a", "b"]), []),
+        "list of rows": (y.tolist(), x.tolist(), []),
+        "list of columns": (y, [x[:, 0], x[:, 1]], ["exog"]),
+        "transposed": (y[None, :], x.T, ["endog", "exog"]),
+    }
+    endog, exog, warned = forms[form]
+    kwargs = dict(reg_type="ll", bw=[0.6, 0.8], censor_val=0.8, rng=0)
+    expected = nparam.KernelCensoredReg(y, x, "cc", **kwargs)
+    if warned:
+        with pytest.warns(FutureWarning, match="(endog|exog) of shape") as record:
+            model = nparam.KernelCensoredReg(endog, exog, "cc", **kwargs)
+        assert sorted(str(w.message).split()[0] for w in record) == warned
+        assert all(w.filename == __file__ for w in record)
+    else:
+        model = nparam.KernelCensoredReg(endog, exog, "cc", **kwargs)
+    assert model.exog.shape == (40, 2)
+    mean, mfx = model.fit()
+    assert mean.shape == (40,)
+    assert mfx.shape == (40, 2)
+    expected_mean, expected_mfx = expected.fit()
+    npt.assert_allclose(mean, expected_mean, rtol=1e-12)
+    npt.assert_allclose(mfx, expected_mfx, rtol=1e-12)
+    mean, mfx = model.fit(x[:5])
+    assert mean.shape == (5,)
+    assert mfx.shape == (5, 2)
+    npt.assert_allclose(mean, expected.fit(x[:5])[0], rtol=1e-12)
+    mean, mfx = model.fit(x[7])
+    assert mean.shape == (1,)
+    assert mfx.shape == (1, 2)
+    npt.assert_allclose(mean, expected.fit(x[7:8])[0], rtol=1e-12)
+
+
 def test_kernelreg_data_predict_rows_are_points():
     # GH 608: a 2-D data_predict has one row per point and one column per
     # variable, also with as many points as variables.  One with one row per
@@ -887,15 +934,22 @@ def test_kernelreg_data_predict_rows_are_points():
             fitted.fit(rng.standard_normal((2, 3)))
 
 
-@pytest.mark.parametrize("reg_type", ["lc", "ll"])
+@pytest.mark.parametrize("reg_type", ["lc", "ll", "censored"])
 def test_kernelreg_pickle_round_trip(reg_type):
-    # GH 603: KernelReg pickles, and gives the same fit after unpickling
+    # GH 603: KernelReg and KernelCensoredReg pickle, and give the same fit
+    # after unpickling.  Their estimators are bound methods in a dict.
     rng = np.random.default_rng(603)
     exog = np.column_stack((rng.standard_normal(40), rng.integers(0, 3, 40)))
     endog = exog[:, 0] + 0.5 * exog[:, 1] + 0.3 * rng.standard_normal(40)
-    model = KernelReg(endog, exog, "co", reg_type=reg_type, bw="cv_ls", rng=0)
+    if reg_type == "censored":
+        endog = np.minimum(endog, 1.0)
+        model = nparam.KernelCensoredReg(
+            endog, exog, "co", "ll", bw="cv_ls", censor_val=1.0, rng=0
+        )
+    else:
+        model = KernelReg(endog, exog, "co", reg_type=reg_type, bw="cv_ls", rng=0)
     restored = pickle.loads(pickle.dumps(model))
-    assert type(restored) is KernelReg
+    assert type(restored) is type(model)
     npt.assert_allclose(restored.bw, model.bw, rtol=1e-15)
     points = [[0.1, 1], [-0.5, 2]]
     for value, expected in zip(restored.fit(points), model.fit(points), strict=True):
