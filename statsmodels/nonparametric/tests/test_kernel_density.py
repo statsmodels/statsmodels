@@ -1212,6 +1212,25 @@ def test_normal_reference_bw_of_ordered_variable(scale):
     assert_allclose(pdf, np.full(11, 1 / 11), rtol=1e-14)
 
 
+def test_cv_initial_bandwidth_preserves_ordered_distances():
+    continuous = np.linspace(-2, 2, 30)
+    ordered = np.tile([0, 1, 2], 10)
+    unordered = np.tile([0, 1], 15)
+    data = np.column_stack((continuous, ordered, unordered))
+    density = KDEMultivariate(data, "cou", rng=0)
+    initial = density._cv_initial_bw()
+    reference = 1.06 * data.std(axis=0) * len(data) ** (-1 / 7)
+    expected = density._set_bw_bounds(reference)
+    assert_allclose(initial[:2], expected[:2], rtol=1e-14)
+    assert_equal(initial[2], 0.25)
+    # Only unordered codes are arbitrary; changing them must not alter
+    # the optimization's starting simplex or normal-reference estimate.
+    data[:, 2] *= 1000
+    relabeled = KDEMultivariate(data, "cou", rng=0)
+    assert_allclose(relabeled._cv_initial_bw(), initial, rtol=1e-14)
+    assert_equal(relabeled.bw[1:], [0, 0])
+
+
 def _efficient_kde_of_mixed_data():
     rng = np.random.default_rng(3790)
     data = np.column_stack((rng.standard_normal(100), rng.integers(0, 3, 100)))
