@@ -50,9 +50,10 @@ from statsmodels.tools.validation import float_like
 doc_params = """\
 Parameters
     ----------
-    x : float or array_like
-        Points at which the kernel is evaluated. ``x`` can be scalar or
-        1-dim.
+    x : float or ndarray
+        Points at which the kernel is evaluated. ``x`` is a scalar or an
+        array that broadcasts against `sample`, for example an array of shape
+        (m, 1) for m points.
     sample : array_like
         1-d sample from which the kernel estimate is computed.
     bw : float
@@ -61,7 +62,8 @@ Parameters
     Returns
     -------
     ndarray
-        Kernel values evaluated at `x` for each point in `sample`."""
+        Kernel values at each point in `sample`, of shape (nobs,) for a scalar
+        ``x`` and of shape (m, nobs) for ``x`` of shape (m, 1)."""
 
 
 def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
@@ -79,11 +81,16 @@ def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
         Kernel name or kernel function.
         Currently supported kernel names are "beta", "beta2", "gamma",
         "gamma2", "bs", "invgamma", "invgauss", "lognorm", "recipinvgauss" and
-        "weibull".
+        "weibull", see :func:`kernel_pdf_beta` and the other ``kernel_pdf_*``
+        functions. A callable is called as ``kernel_type(x, sample, bw)``,
+        like these functions, and returns the kernel values with the sample
+        points along the last axis.
     weights : None or array_like, optional
-        If weights is not None, then kernel for sample points are weighted
-        by it. No weights corresponds to uniform weighting of each component
-        with 1 / nobs, where nobs is the size of `sample`.
+        Weights of the sample points. The estimate is the sum of the kernel
+        values at the sample points times the weights. The weights are not
+        normalized, so they have to sum to one for a density estimate. No
+        weights corresponds to uniform weighting of each component with
+        1 / nobs, where nobs is the size of `sample`.
     batch_size : float, optional
         If x is an 1-dim array, then points can be evaluated in vectorized
         form. To limit the amount of memory, a loop works in batches.
@@ -113,6 +120,14 @@ def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
         If ``batch_size`` is not a number, for example None, a str or a bool.
     ValueError
         If ``batch_size * 1000`` is smaller than 1 or is nan.
+
+    Notes
+    -----
+    The kernels "beta" and "beta2" are for data in the unit interval and
+    ``x`` in [0, 1]. The other kernels are for positive data and ``x > 0``;
+    "gamma" and "gamma2" also allow ``x = 0``, and "recipinvgauss" requires
+    ``x > bw``. At other points the returned values are not estimates, most
+    kernels return nan there.
     """
 
     if callable(kernel_type):
@@ -160,11 +175,16 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
         Kernel name or kernel function.
         Currently supported kernel names are "beta", "beta2", "gamma",
         "gamma2", "bs", "invgamma", "invgauss", "lognorm", "recipinvgauss" and
-        "weibull".
+        "weibull", see :func:`kernel_cdf_beta` and the other ``kernel_cdf_*``
+        functions. A callable is called as ``kernel_type(x, sample, bw)``,
+        like these functions, and returns the kernel values with the sample
+        points along the last axis.
     weights : None or array_like, optional
-        If weights is not None, then kernel for sample points are weighted
-        by it. No weights corresponds to uniform weighting of each component
-        with 1 / nobs, where nobs is the size of `sample`.
+        Weights of the sample points. The estimate is the sum of the kernel
+        values at the sample points times the weights. The weights are not
+        normalized, so they have to sum to one for a cdf estimate. No
+        weights corresponds to uniform weighting of each component with
+        1 / nobs, where nobs is the size of `sample`.
     batch_size : float, optional
         If x is an 1-dim array, then points can be evaluated in vectorized
         form. To limit the amount of memory, a loop works in batches.
@@ -194,6 +214,31 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
         If ``batch_size`` is not a number, for example None, a str or a bool.
     ValueError
         If ``batch_size * 1000`` is smaller than 1 or is nan.
+
+    Notes
+    -----
+    The kernel cdf estimate at ``x`` is the weighted mean over the sample of
+    the survival function of the kernel distribution at ``x``, that is of
+    the probability that a random variable with the kernel distribution
+    exceeds the sample point, as in [1]_ and [2]_. As ``bw`` decreases, the
+    kernel distribution concentrates at ``x`` and this probability
+    converges to the indicator that the sample point is less than ``x``.
+
+    The kernels "beta" and "beta2" are for data in the unit interval and
+    ``x`` in [0, 1]. The other kernels are for positive data and ``x > 0``;
+    "gamma" and "gamma2" also allow ``x = 0``, and "recipinvgauss" requires
+    ``x > bw``. At other points the returned values are not estimates, most
+    kernels return nan there.
+
+    References
+    ----------
+    .. [1] Mombeni, Habib Allah, B Masouri, and Mohammad Reza Akhoond. 2019.
+       “Asymmetric Kernels for Boundary Modification in Distribution Function
+       Estimation.” REVSTAT, 1-27.
+
+    .. [2] Micheaux, Pierre Lafaye de, and Frédéric Ouimet. 2020. “A Study of
+       Seven Asymmetric Kernels for the Estimation of Cumulative Distribution
+       Functions,” November. https://arxiv.org/abs/2011.14893v1.
     """
 
     if callable(kernel_type):
@@ -347,6 +392,10 @@ def kernel_pdf_beta(x, sample, bw):
 kernel_pdf_beta.__doc__ = f"""\
     Beta kernel for density, pdf, estimation
 
+    The kernel of Chen (1999) is the density of the beta distribution with
+    shape parameters ``x / bw + 1`` and ``(1 - x) / bw + 1``, for ``x`` in
+    the unit interval.
+
     {doc_params}
 
     References
@@ -368,6 +417,10 @@ def kernel_cdf_beta(x, sample, bw):
 
 kernel_cdf_beta.__doc__ = f"""\
     Beta kernel for cumulative distribution, cdf, estimation
+
+    The kernel is the survival function of the beta distribution with shape
+    parameters ``x / bw + 1`` and ``(1 - x) / bw + 1``, for ``x`` in the
+    unit interval.
 
     {doc_params}
 
@@ -423,6 +476,18 @@ def kernel_pdf_beta2(x, sample, bw):
 kernel_pdf_beta2.__doc__ = f"""\
     Beta kernel for density, pdf, estimation with boundary corrections
 
+    The modified kernel of Chen (1999) is the density of the beta
+    distribution with shape parameters ``x / bw`` and ``(1 - x) / bw`` for
+    ``2 * bw <= x <= 1 - 2 * bw``. For ``x < 2 * bw`` the first shape
+    parameter is ``rho(x)``, for ``x > 1 - 2 * bw`` the second one is
+    ``rho(1 - x)``, where::
+
+        rho(z) = 2 * bw**2 + 2.5
+                 - sqrt(4 * bw**4 + 6 * bw**2 + 2.25 - z**2 - z / bw)
+
+    ``x`` is in the unit interval, and ``bw`` is less than 1/4 so that the
+    two boundary regions do not overlap.
+
     {doc_params}
 
     References
@@ -477,6 +542,9 @@ def kernel_cdf_beta2(x, sample, bw):
 kernel_cdf_beta2.__doc__ = f"""\
     Beta kernel for cdf estimation with boundary correction
 
+    The kernel is the survival function of the beta distribution of the
+    modified kernel of Chen (1999), see :func:`kernel_pdf_beta2`.
+
     {doc_params}
 
     References
@@ -500,6 +568,9 @@ def kernel_pdf_gamma(x, sample, bw):
 kernel_pdf_gamma.__doc__ = f"""\
     Gamma kernel for density, pdf, estimation
 
+    The kernel of Chen (2000) is the density of the gamma distribution with
+    shape ``x / bw + 1`` and scale ``bw``, for ``x >= 0``.
+
     {doc_params}
 
     References
@@ -516,14 +587,18 @@ kernel_pdf_gamma.__doc__ = f"""\
 
 
 def kernel_cdf_gamma(x, sample, bw):
-    # Gamma kernel for density, pdf, estimation
-    # kernel cdf uses the survival function, but I don't know why.
+    # Gamma kernel for cumulative distribution, cdf, estimation
+    # The cdf estimate is the mean of the probability that a variable with the
+    # kernel distribution at x exceeds the sample points, see cdf_kernel_asym.
     cdfi = stats.gamma.sf(sample, x / bw + 1, scale=bw)
     return cdfi
 
 
 kernel_cdf_gamma.__doc__ = f"""\
     Gamma kernel for cumulative distribution, cdf, estimation
+
+    The kernel is the survival function of the gamma distribution with shape
+    ``x / bw + 1`` and scale ``bw``, for ``x >= 0``.
 
     {doc_params}
 
@@ -670,6 +745,9 @@ kernel_pdf_invgamma.__doc__ = f"""\
 
     Based on cdf kernel by Micheaux and Ouimet (2020)
 
+    The kernel is the density of the inverse gamma distribution with shape
+    ``1 / bw + 1`` and scale ``x / bw``, whose mean is ``x``, for ``x > 0``.
+
     {doc_params}
 
     References
@@ -687,6 +765,10 @@ def kernel_cdf_invgamma(x, sample, bw):
 
 kernel_cdf_invgamma.__doc__ = f"""\
     Inverse gamma kernel for cumulative distribution, cdf, estimation
+
+    The kernel of Micheaux and Ouimet (2020) is the survival function of the
+    inverse gamma distribution with shape ``1 / bw + 1`` and scale
+    ``x / bw``, whose mean is ``x``, for ``x > 0``.
 
     {doc_params}
 
@@ -707,6 +789,9 @@ def kernel_pdf_invgauss(x, sample, bw):
 
 kernel_pdf_invgauss.__doc__ = f"""\
     Inverse gaussian kernel for density, pdf, estimation
+
+    The kernel of Scaillet (2004) is the density of the inverse Gaussian
+    distribution with mean ``x`` and shape ``1 / bw``, for ``x > 0``.
 
     {doc_params}
 
@@ -756,6 +841,9 @@ def kernel_cdf_invgauss(x, sample, bw):
 kernel_cdf_invgauss.__doc__ = f"""\
     Inverse gaussian kernel for cumulative distribution, cdf, estimation
 
+    The kernel is the survival function of the inverse Gaussian distribution
+    with mean ``x`` and shape ``1 / bw``, for ``x > 0``.
+
     {doc_params}
 
     References
@@ -779,6 +867,11 @@ def kernel_pdf_recipinvgauss(x, sample, bw):
 
 kernel_pdf_recipinvgauss.__doc__ = f"""\
     Reciprocal inverse gaussian kernel for density, pdf, estimation
+
+    The kernel of Scaillet (2004) is the density of the reciprocal inverse
+    Gaussian distribution, the distribution of ``1 / Y`` for ``Y`` inverse
+    Gaussian with mean ``1 / (x - bw)`` and shape ``1 / bw``. It is defined
+    for ``x > bw``, the kernel values are nan for ``x < bw``.
 
     {doc_params}
 
@@ -833,6 +926,10 @@ def kernel_cdf_recipinvgauss(x, sample, bw):
 kernel_cdf_recipinvgauss.__doc__ = f"""\
     Reciprocal inverse gaussian kernel for cdf estimation
 
+    The kernel is the survival function of the reciprocal inverse Gaussian
+    distribution of :func:`kernel_pdf_recipinvgauss`. It is defined for
+    ``x > bw``, the kernel values are nan for ``x < bw``.
+
     {doc_params}
 
     References
@@ -852,6 +949,11 @@ def kernel_pdf_bs(x, sample, bw):
 kernel_pdf_bs.__doc__ = f"""\
     Birnbaum Saunders (normal) kernel for density, pdf, estimation
 
+    The kernel is the density of the Birnbaum-Saunders distribution with
+    shape ``bw`` and scale ``x``, the median of the distribution, for
+    ``x > 0``. Jin and Kawczak (2003) use the shape ``sqrt(b)``, so their
+    bandwidth ``b`` corresponds to ``bw**2``.
+
     {doc_params}
 
     References
@@ -869,6 +971,10 @@ def kernel_cdf_bs(x, sample, bw):
 
 kernel_cdf_bs.__doc__ = f"""\
     Birnbaum Saunders (normal) kernel for cdf estimation
+
+    The kernel of Mombeni et al. (2019) is the survival function of the
+    Birnbaum-Saunders distribution with shape ``bw`` and scale ``x``, the
+    median of the distribution, for ``x > 0``.
 
     {doc_params}
 
@@ -899,6 +1005,10 @@ def kernel_pdf_lognorm(x, sample, bw):
 kernel_pdf_lognorm.__doc__ = f"""\
     Log-normal kernel for density, pdf, estimation
 
+    The kernel of Jin and Kawczak (2003) is the density of the lognormal
+    distribution whose logarithm has mean ``log(x)`` and variance
+    ``4 * log(1 + bw)``, for ``x > 0``.
+
     {doc_params}
 
     Notes
@@ -928,6 +1038,10 @@ def kernel_cdf_lognorm(x, sample, bw):
 
 kernel_cdf_lognorm.__doc__ = f"""\
     Log-normal kernel for cumulative distribution, cdf, estimation
+
+    The kernel is the survival function of the lognormal distribution whose
+    logarithm has mean ``log(x)`` and variance ``4 * log(1 + bw)``, for
+    ``x > 0``.
 
     {doc_params}
 
@@ -985,6 +1099,10 @@ kernel_pdf_weibull.__doc__ = f"""\
 
     Based on cdf kernel by Mombeni et al. (2019)
 
+    The kernel is the density of the Weibull distribution with shape
+    ``1 / bw`` and scale ``x / Gamma(1 + bw)``, whose mean is ``x``, for
+    ``x > 0``.
+
     {doc_params}
 
     References
@@ -1005,6 +1123,10 @@ def kernel_cdf_weibull(x, sample, bw):
 
 kernel_cdf_weibull.__doc__ = f"""\
     Weibull kernel for cumulative distribution, cdf, estimation
+
+    The kernel of Mombeni et al. (2019) is the survival function of the
+    Weibull distribution with shape ``1 / bw`` and scale
+    ``x / Gamma(1 + bw)``, whose mean is ``x``, for ``x > 0``.
 
     {doc_params}
 
