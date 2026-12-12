@@ -1,5 +1,6 @@
 """Independent mixture integrals for KDE probabilities."""
 
+import math
 import warnings
 
 import numpy as np
@@ -7,6 +8,7 @@ from numpy.testing import assert_allclose
 import pytest
 from scipy import integrate, stats
 
+from statsmodels.nonparametric import kde
 from statsmodels.nonparametric.kde import KDEUnivariate, _kernel_cdf, kernel_switch
 
 KERNELS = tuple(kernel_switch)
@@ -177,6 +179,21 @@ def test_weighted_probabilities_not_above_one(kernel):
     assert_allclose([model.cdf[-1], model.sf[0]], 1.0, rtol=1e-15)
 
 
+def test_weighted_probabilities_reach_one():
+    # 49 equal weights, normalized, sum to 1 - 2**-53. The cdf and the sf are
+    # relative to the total mass, so that they are 1 beyond the reach of the
+    # observations.
+    data = np.linspace(-1.0, 1.0, 49)
+    model = KDEUnivariate(data).fit(
+        kernel="epa", bw=0.5, weights=np.ones(49), fft=False, gridsize=20, cut=2
+    )
+    assert math.fsum(model.kernel.weights) < 1
+    # exact: every observation is below or above the ends of the support by
+    # more than the half width of the kernel
+    np.testing.assert_equal([model.cdf[-1], model.sf[0]], [1.0, 1.0])
+    np.testing.assert_equal([model.cdf[0], model.sf[-1]], [0.0, 0.0])
+
+
 def test_gaussian_upper_tail_and_shifted_grid():
     # Closed-form single-component normal probabilities at >8 sigma.
     for location in [0.0, 1e6]:
@@ -226,6 +243,92 @@ def test_probability_blocks_cover_large_distinct_observation_axis():
     ]
     assert_allclose(model.cdf, expected, rtol=4e-14, atol=0)
     assert_allclose(model.sf, expected_sf, rtol=4e-14, atol=0)
+
+
+@pytest.mark.parametrize("kernel", ["gau", "epa", "uni", "cos2"])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_kernel_sums_against_full_sums(kernel, weighted):
+    # The sums over the observations within reach of blocks of points, in
+    # increasing order, against the sums over all observations, at points
+    # in any order, beyond the reach of every kernel and in blocks
+    rng = np.random.default_rng(10740)
+    x = rng.standard_normal(3000)
+    weights = rng.uniform(0.0, 2.0, 3000) if weighted else None
+    model = KDEUnivariate(x).fit(kernel=kernel, bw=0.3, weights=weights, fft=False)
+    points = rng.permutation(np.r_[-50.0, x[:50], np.linspace(-4, 4, 400), 50.0])
+    mass = model.kernel.weights if weighted else np.full(3000, 1 / 3000)
+    kern = kernel_switch[kernel]()
+    z = (points[:, None] - x) / 0.3
+    half_width = np.inf if kern.domain is None else kern.domain[1]
+    density = np.where(np.abs(z) < half_width, kern(z), 0.0) @ mass / 0.3
+    cdf, density_at = model._kernel_sums(points, density=True)
+    assert_allclose(cdf, _kernel_cdf(kern, z) @ mass, rtol=1e-13, atol=0)
+    assert_allclose(density_at, density, rtol=1e-13, atol=0)
+    sf = model._kernel_sums(points, survival=True)
+    assert_allclose(sf, _kernel_cdf(kern, -z) @ mass, rtol=1e-13, atol=0)
+
+
+def test_kernel_sums_gaussian_reach():
+    # The Gaussian kernel reaches 40 bandwidths, beyond which its cdf is 0 or
+    # 1 in double precision. At 37 bandwidths, the cdf, the sf and the
+    # density are still positive.
+    model = KDEUnivariate([0.0]).fit(bw=1.0, fft=False)
+    points = np.array([-37.0, 37.0])
+    cdf, density = model._kernel_sums(points, density=True)
+    assert_allclose(cdf, stats.norm.cdf(points), rtol=1e-13)
+    assert_allclose(model._kernel_sums(points, survival=True), stats.norm.sf(points))
+    assert_allclose(density, stats.norm.pdf(points), rtol=1e-13)
+    # exact: 0 and 1 beyond the reach, as for the sum over all observations
+    beyond = np.array([-40.5, 40.5])
+    np.testing.assert_equal(model._kernel_sums(beyond), [0.0, 1.0])
+    np.testing.assert_equal(model._kernel_sums(beyond, survival=True), [1.0, 0.0])
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_probability_sample_masses_below_and_above(weighted):
+    # The masses below and above each observation are the correctly rounded
+    # sums, up to a rounding error, also where the errors of cumsum add up
+    rng = np.random.default_rng(10741)
+    x = rng.standard_normal(2000)
+    weights = rng.uniform(0.0, 2.0, 2000) if weighted else None
+    model = KDEUnivariate(x).fit(kernel="epa", bw=0.3, weights=weights, fft=False)
+    endog, mass, below, above = model._probability_sample
+    assert np.all(np.diff(endog) >= 0)
+    expected = [math.fsum(mass[:k]) for k in range(2001)]
+    assert_allclose(below, expected, rtol=4 * np.finfo(float).eps, atol=0)
+    expected = [math.fsum(mass[k:]) for k in range(2001)]
+    assert_allclose(above, expected, rtol=4 * np.finfo(float).eps, atol=0)
+
+
+def test_compensated_cumsum():
+    # 2000 equal masses: cumsum is off by about 1e-13 at the end
+    values = np.full(2000, 1 / 2000)
+    expected = [math.fsum(values[:k]) for k in range(2001)]
+    assert_allclose(kde._compensated_cumsum(values), expected, rtol=2.3e-16, atol=0)
+    assert np.abs(np.cumsum(values) - expected[1:]).max() > 1e-14
+
+
+def test_kernel_sums_evaluate_observations_within_reach(monkeypatch):
+    # A bounded kernel is evaluated only for the observations within a
+    # bandwidth of a block of points of support, at most about 1.25 times as
+    # many as within a bandwidth of each point, not for every observation at
+    # every point
+    evaluated = []
+
+    def counting_kernel_cdf(kernel, z):
+        evaluated.append(np.size(z))
+        return _kernel_cdf(kernel, z)
+
+    monkeypatch.setattr(kde, "_kernel_cdf", counting_kernel_cdf)
+    rng = np.random.default_rng(10742)
+    x = rng.standard_normal(3000)
+    model = KDEUnivariate(x).fit(kernel="epa", bw=0.1, fft=False, gridsize=1000)
+    cdf = model.cdf
+    # exact: the support reaches 3 bandwidths beyond the data
+    np.testing.assert_equal(cdf[[0, -1]], [0.0, 1.0])
+    within = (np.abs(model.support[:, None] - x) < 0.1).sum()
+    assert within <= sum(evaluated) <= 1.5 * within
+    assert sum(evaluated) < 0.1 * 1000 * 3000
 
 
 def test_numeric_object_weights():

@@ -127,6 +127,20 @@ def _kernel_cdf(kernel, z):
     return np.where(z > 0, 1.0 - tail, tail)
 
 
+def _compensated_cumsum(values):
+    """
+    Cumulative sums of values from 0, to about one rounding error.
+
+    The rounding error of each addition in cumsum is found exactly (TwoSum)
+    and added back, since the error of cumsum grows with the index.
+    """
+    partial = np.cumsum(values)
+    previous = np.r_[0.0, partial[:-1]]
+    added = partial - previous
+    error = (previous - (partial - added)) + (values - added)
+    return np.r_[0.0, partial + np.cumsum(error)]
+
+
 def _checkisfit(self):
     try:
         _ = self.density
@@ -391,38 +405,108 @@ class KDEUnivariate:
         masses = np.add.reduceat(weights[order], starts)
         return sorted_endog[starts], masses
 
+    @cache_readonly
+    def _probability_sample(self):
+        """
+        The sample for probabilities, in increasing order.
+
+        Returns the observations, their masses (1 for each observation
+        without weights), and the sums of the masses below and above each
+        observation, so that ``below[-1]`` and ``above[0]`` are the total
+        mass.
+        """
+        endog, weights = self._cdf_sample
+        mass = np.ones(len(endog)) if weights is None else weights
+        order = np.argsort(endog, kind="stable")
+        endog, mass = endog[order], mass[order]
+        below = _compensated_cumsum(mass)
+        above = _compensated_cumsum(mass[::-1])[::-1]
+        return endog, mass, below, above
+
+    def _window_reach(self):
+        """Distance beyond which the kernel is 0 and its integral 0 or 1."""
+        kern = self.kernel
+        # the integrated Gaussian kernel is exactly 0 and 1 in double
+        # precision beyond about 37.7 standard deviations
+        half_width = 40.0 if kern.domain is None else kern.domain[1]
+        return half_width * kern.h
+
+    def _kernel_sums(self, points, survival=False, density=False):
+        """
+        The cdf, or the sf, and the density at points.
+
+        Only the observations within reach of a block of points are
+        evaluated. Below the reach, the integrated kernel of an observation
+        is exactly 1, so that its mass adds to the cdf, and above it to the
+        sf. Requires one of the built-in kernels.
+
+        Returns the cdf, or the sf if survival is True, and also the density
+        if density is True. They are relative to the total mass, so that the
+        cdf is exactly 1 above the reach of every observation, also where
+        normalized weights sum to 1 plus or minus a rounding error.
+        """
+        kern = self.kernel
+        endog, mass, below, above = self._probability_sample
+        weighted = self._cdf_sample[1] is not None
+        reach = self._window_reach()
+        half_width = np.inf if kern.domain is None else kern.domain[1]
+        points = np.asarray(points, dtype=float)
+        order = np.argsort(points, kind="stable")
+        sorted_points = points[order]
+        first = np.searchsorted(endog, sorted_points - reach, side="right")
+        stop = np.searchsorted(endog, sorted_points + reach, side="left")
+        sums = np.empty(len(points))
+        densities = np.empty(len(points))
+        # A block of points is evaluated at the observations within reach of
+        # any of them. Bound the evaluations in a block, and the observations
+        # beyond the reach of a point to about a quarter of those within it. A
+        # single point can itself have more observations than fit in a
+        # block.
+        max_elements = 1 << 18
+        start = 0
+        while start < len(points):
+            low = first[start]
+            own = stop[start] - low
+            most = max_elements // max(own, 1) + 1
+            widths = stop[start : start + most] - low
+            sizes = np.arange(1, len(widths) + 1) * widths
+            too_many = (sizes > max_elements) | (widths > own + own // 4 + 8)
+            end = start + max(1, np.searchsorted(too_many, True))
+            high = stop[end - 1]
+            block = sorted_points[start:end, None]
+            subtotal = np.zeros(end - start)
+            dsubtotal = np.zeros(end - start)
+            step = max(1, max_elements // (end - start))
+            for obs_start in range(low, high, step):
+                obs_stop = min(obs_start + step, high)
+                z = (block - endog[None, obs_start:obs_stop]) / kern.h
+                probabilities = _kernel_cdf(kern, -z if survival else z)
+                if weighted:
+                    probabilities *= mass[None, obs_start:obs_stop]
+                subtotal += probabilities.sum(axis=1)
+                if density:
+                    values = np.where(np.abs(z) < half_width, kern(z), 0.0)
+                    if weighted:
+                        values *= mass[None, obs_start:obs_stop]
+                    dsubtotal += values.sum(axis=1)
+            if survival:
+                sums[order[start:end]] = (above[high] + subtotal) / above[0]
+            else:
+                sums[order[start:end]] = (below[low] + subtotal) / below[-1]
+            densities[order[start:end]] = dsubtotal / (below[-1] * kern.h)
+            start = end
+        if density:
+            return sums, densities
+        return sums
+
     def _evaluate_cdf(self, survival=False):
         """Sum integrated kernels without a full data-by-support array."""
         kern = self.kernel
         if _kernel_cdf(kern, np.empty(0)) is None:
             return None
-        endog, weights = self._cdf_sample
-        nobs = len(endog)
-        result = np.zeros(len(self.support), dtype=float)
-
-        # Bound both dimensions: a single support point can itself have
-        # more observations than fit in a work block.
-        max_elements = 1 << 18
-        sample_block = min(nobs, max_elements)
-        point_block = max(1, max_elements // sample_block)
-        for start in range(0, len(self.support), point_block):
-            stop = min(start + point_block, len(self.support))
-            points = self.support[start:stop, None]
-            subtotal = np.zeros(stop - start, dtype=float)
-            for obs_start in range(0, nobs, sample_block):
-                obs_stop = min(obs_start + sample_block, nobs)
-                z = (points - endog[None, obs_start:obs_stop]) / kern.h
-                if survival:
-                    z = -z
-                probabilities = _kernel_cdf(kern, z)
-                if weights is not None:
-                    probabilities *= weights[None, obs_start:obs_stop]
-                subtotal += probabilities.sum(axis=1)
-            result[start:stop] = subtotal
-        if weights is None:
-            result /= nobs
-        # the normalized weights can sum to 1 plus a rounding error
-        return np.clip(result, 0.0, 1.0)
+        probabilities = self._kernel_sums(self.support, survival=survival)
+        # a sum of masses can exceed the total by a rounding error
+        return np.clip(probabilities, 0.0, 1.0)
 
     @cache_readonly
     def cdf(self):
