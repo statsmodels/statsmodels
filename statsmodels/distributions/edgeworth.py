@@ -57,6 +57,14 @@ def _faa_di_bruno_partitions(n):
 def cumulant_from_moments(momt, n):
     """Compute n-th cumulant given moments.
 
+    .. deprecated:: 0.16.0
+
+       ``cumulant_from_moments`` is not used by statsmodels and will be
+       removed after statsmodels 0.18 is released. Use
+       `statsmodels.stats.moment_helpers.mnc2cum` for raw moments or
+       `statsmodels.stats.moment_helpers.mc2cum` for central moments, which
+       also give cumulants of order higher than 4.
+
     Parameters
     ----------
     momt : sequence of float
@@ -73,6 +81,13 @@ def cumulant_from_moments(momt, n):
         n-th cumulant. If `momt` are central moments, the first cumulant is
         zero.
     """
+    warnings.warn(
+        "cumulant_from_moments is deprecated and will be removed after "
+        "statsmodels 0.18 is released. Use "
+        "statsmodels.stats.moment_helpers.mnc2cum or mc2cum instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
     if n < 1:
         raise ValueError(f"Expected a positive integer. Got {n} instead.")
     if len(momt) < n:

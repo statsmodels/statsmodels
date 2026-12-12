@@ -14,6 +14,7 @@ from statsmodels.distributions.edgeworth import (
     _faa_di_bruno_partitions,
     cumulant_from_moments,
 )
+from statsmodels.stats.moment_helpers import mc2cum, mnc2cum
 
 
 class TestFaaDiBruno:
@@ -80,6 +81,7 @@ def _edgeworth_pdf_reference(x, cum):
     return total * stats.norm.pdf(z) / sigma
 
 
+@pytest.mark.filterwarnings("ignore:cumulant_from_moments is deprecated:FutureWarning")
 class TestCumulants:
     def test_badvalues(self):
         with pytest.raises(ValueError):
@@ -124,6 +126,19 @@ class TestCumulants:
         for n in range(1, N + 1):
             kappa = cumulant_from_moments(momt, n)
             assert_allclose(kappa, _chi2_cumulant(n, df))
+
+    def test_deprecated(self):
+        # the replacements in moment_helpers give the same cumulants, also
+        # of the higher orders that cumulant_from_moments does not have
+        a, s = 2.5, 1.5
+        raw = [stats.gamma.moment(n, a, scale=s) for n in range(1, 6)]
+        with pytest.warns(FutureWarning, match="cumulant_from_moments is deprecated"):
+            kappa = [cumulant_from_moments(raw, n) for n in range(1, 5)]
+        expected = [a * factorial(n - 1) * s**n for n in range(1, 6)]
+        assert_allclose(kappa, expected[:4])
+        assert_allclose(mnc2cum(raw), expected)
+        central = [stats.gamma.moment(n, a, loc=-raw[0], scale=s) for n in range(1, 6)]
+        assert_allclose(mc2cum([raw[0], *central[1:]]), expected)
 
 
 class TestExpandedNormal:
