@@ -15,7 +15,7 @@ from scipy import stats
 def _warn_deprecated(name, replacement):
     warnings.warn(
         f"statsmodels.sandbox.regression.predstd.{name} is deprecated and will "
-        f"be removed after statsmodels 0.18 is released. Use {replacement} "
+        f"be removed in statsmodels 0.18.0. Use {replacement} "
         "instead.",
         FutureWarning,
         stacklevel=3,
@@ -27,8 +27,8 @@ def atleast_2dcol(x):
 
     .. deprecated:: 0.16.0
 
-       ``atleast_2dcol`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use
+       ``atleast_2dcol`` is deprecated and will be removed in statsmodels
+       0.18.0. Use
        ``statsmodels.tools.validation.array_like(x, "x", ndim=2)`` instead.
 
     not tested because not used
@@ -51,8 +51,8 @@ def wls_prediction_std(res, exog=None, weights=None, alpha=0.05):
 
     .. deprecated:: 0.16.0
 
-       ``wls_prediction_std`` is deprecated and will be removed after
-       statsmodels 0.18 is released. Use
+       ``wls_prediction_std`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
        ``res.get_prediction(exog, weights=weights)``, its ``se_obs`` and the
        columns ``obs_ci_lower`` and ``obs_ci_upper`` of its
        ``summary_frame(alpha=alpha)`` instead. Unlike ``get_prediction``,
