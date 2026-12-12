@@ -390,6 +390,38 @@ class TestDiscretizedGamma(CheckDiscretized):
         cls.start_params = (1, 0.5)
 
 
+class TestDiscretizedNoScale:
+    # add_scale=False: the scale of the continuous distribution is one and
+    # its shape parameters are the parameters of the discrete distribution
+
+    def test_gamma(self):
+        dist = DiscretizedCount(stats.gamma, add_scale=False)
+        assert dist.shapes == "a"
+        k = np.arange(15)
+        cdf = stats.gamma.cdf(np.arange(16), 2.5)
+        assert_allclose(dist.pmf(k, 2.5), np.diff(cdf), rtol=1e-10)
+        assert_allclose(dist.cdf(k, 2.5), cdf[1:], rtol=1e-10)
+        assert_allclose(dist.sf(k, 2.5), stats.gamma.sf(k + 1, 2.5), rtol=1e-10)
+        q = np.array([0.1, 0.5, 0.9])
+        assert_equal(dist.ppf(q, 2.5), np.searchsorted(cdf[1:], q))
+
+    def test_burr12(self):
+        # two shape parameters
+        dist = DiscretizedCount(stats.burr12, add_scale=False)
+        assert dist.shapes == "c, d"
+        k = np.arange(15)
+        cdf = stats.burr12.cdf(np.arange(16), 2.0, 1.5)
+        assert_allclose(dist.pmf(k, 2.0, 1.5), np.diff(cdf), rtol=1e-10)
+
+    def test_model(self):
+        y = np.repeat(np.arange(5), [46, 76, 24, 9, 1])
+        mod = DiscretizedModel(y, distr=DiscretizedCount(stats.gamma, add_scale=False))
+        cdf = stats.gamma.cdf(np.arange(6), 2.5)
+        expected = np.log(np.diff(cdf))[y].sum()
+        assert_allclose(mod.loglike([2.5]), expected, rtol=1e-10)
+        assert mod.df_resid == len(y) - 1
+
+
 class TestDiscretizedExponential(CheckDiscretized):
 
     @classmethod

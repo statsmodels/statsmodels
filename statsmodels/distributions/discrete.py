@@ -319,6 +319,8 @@ class DiscretizedCount(rv_discrete):
             if add_scale:
                 kwds.update({"shapes": distr.shapes + ", s"})
                 self.k_shapes += 1
+            else:
+                kwds.update({"shapes": distr.shapes})
         # no shape parameters in underlying distribution
         elif add_scale:
             kwds.update({"shapes": "s"})
