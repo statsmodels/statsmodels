@@ -800,7 +800,10 @@ class TestPenalizedGLMGaussianL2Theil(CheckPenalizedGaussian):
         k = x.shape[1]
         cov_type = "HC0"
         restriction = np.eye(k)[2:]
-        modp = TheilGLS(y, x, r_matrix=restriction)
+        # TheilGLS is deprecated. It is the reference for GLMPenalized here,
+        # and this test needs another reference before TheilGLS is removed.
+        with pytest.warns(FutureWarning, match="TheilGLS is not used"):
+            modp = TheilGLS(y, x, r_matrix=restriction)
         # the corresponding Theil penweight seems to be 2 * nobs / sigma2_e
         cls.res2 = modp.fit(pen_weight=120.74564413221599 * 1000, use_t=False)
 

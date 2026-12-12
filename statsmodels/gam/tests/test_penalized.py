@@ -110,7 +110,9 @@ class TestTheilPLS5(CheckGAMMixin):
     def setup_class(cls):
         exog, penalty_matrix, restriction = cls._init()
         endog = data_mcycle["accel"]
-        modp = TheilGLS(endog, exog, r_matrix=restriction)
+        # TheilGLS is deprecated; this class tests TheilGLS itself
+        with pytest.warns(FutureWarning, match="TheilGLS is not used"):
+            modp = TheilGLS(endog, exog, r_matrix=restriction)
         # scaling of penweith in R mgcv
         s_scale_r = 0.02630734
         # Theil penweight uses preliminary sigma2_e to scale penweight
@@ -120,6 +122,8 @@ class TestTheilPLS5(CheckGAMMixin):
         cls.res2 = results_pls.pls5
 
         cls.rtol_fitted = 1e-7
+        # known behaviour of the deprecated TheilGLS: its hat matrix uses the
+        # sandwich covariance, so its trace (edf) and scale differ from mgcv
         cls.covp_corrfact = 0.99786932844203202
 
     def test_cov_robust(self):
