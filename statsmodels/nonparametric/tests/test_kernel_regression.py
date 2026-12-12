@@ -1,4 +1,5 @@
 from pathlib import Path
+import pickle
 
 import numpy as np
 import numpy.testing as npt
@@ -868,6 +869,22 @@ def test_kernelreg_data_predict_rows_are_points():
     for fitted in (model, censored):
         with pytest.raises(ValueError, match="data_predict must have one row per"):
             fitted.fit(rng.standard_normal((2, 3)))
+
+
+@pytest.mark.parametrize("reg_type", ["lc", "ll"])
+def test_kernelreg_pickle_round_trip(reg_type):
+    # GH 603: KernelReg pickles, and gives the same fit after unpickling
+    rng = np.random.default_rng(603)
+    exog = np.column_stack((rng.standard_normal(40), rng.integers(0, 3, 40)))
+    endog = exog[:, 0] + 0.5 * exog[:, 1] + 0.3 * rng.standard_normal(40)
+    model = KernelReg(endog, exog, "co", reg_type=reg_type, bw="cv_ls", rng=0)
+    restored = pickle.loads(pickle.dumps(model))
+    assert type(restored) is KernelReg
+    npt.assert_allclose(restored.bw, model.bw, rtol=1e-15)
+    points = [[0.1, 1], [-0.5, 2]]
+    for value, expected in zip(restored.fit(points), model.fit(points), strict=True):
+        npt.assert_allclose(value, expected, rtol=1e-15)
+    npt.assert_allclose(restored.r_squared(), model.r_squared(), rtol=1e-15)
 
 
 @pytest.mark.parametrize("efficient", [False, True])

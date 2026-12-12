@@ -1638,6 +1638,35 @@ def test_conditional_predict_rows_are_points(method):
         estimate(np.zeros((1, 3)), rng.standard_normal((3, 2)))
 
 
+@pytest.mark.parametrize("model", ["kde", "conditional"])
+def test_pickle_round_trip(model):
+    # GH 603: the estimators pickle, and give the same estimates after
+    # unpickling
+    import pickle
+
+    rng = np.random.default_rng(603)
+    c = rng.standard_normal(40)
+    o = rng.integers(0, 3, 40)
+    if model == "kde":
+        dens = KDEMultivariate(np.column_stack((c, o)), "co", bw="cv_ml", rng=0)
+        points = [[0.1, 1], [-0.5, 2]]
+
+        def estimates(d):
+            return d.pdf(points), d.cdf(points), d.loo_likelihood(d.bw)
+
+    else:
+        dens = nparam.KDEMultivariateConditional(c, o, "c", "o", bw="cv_ml", rng=0)
+
+        def estimates(d):
+            return d.pdf([0.1, -0.5], [1, 2]), d.cdf([0.1, -0.5], [1, 2])
+
+    restored = pickle.loads(pickle.dumps(dens))
+    assert type(restored) is type(dens)
+    assert_allclose(restored.bw, dens.bw, rtol=1e-15)
+    for value, expected in zip(estimates(restored), estimates(dens), strict=True):
+        assert_allclose(value, expected, rtol=1e-15)
+
+
 def test_kdemultivariate_nobs_not_larger_than_k_vars_raises():
     with pytest.raises(ValueError, match="number of observations must be larger"):
         KDEMultivariate([[0.1, 0.4], [0.2, 0.3]], "cc", bw=[0.5, 0.5], rng=0)
