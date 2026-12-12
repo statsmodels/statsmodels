@@ -226,7 +226,7 @@ def test_density_var_exact_for_uniform_data(kernel, weighted):
 
 
 @pytest.mark.parametrize("alpha", [0.01, 0.05, 0.1])
-@pytest.mark.parametrize("kernel", ["gau", "epa", "cos2"])
+@pytest.mark.parametrize("kernel", list(KDE_KERNELS))
 def test_density_confint_normal_interval(kernel, alpha):
     # the interval is the normal interval with the variance
     # density * R(K) / (nobs * h) around the density estimate
