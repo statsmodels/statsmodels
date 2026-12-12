@@ -224,10 +224,7 @@ class KernelReg(GenericKDE):
                 raise ValueError(
                     "bw must have the same dimension as the number of variables."
                 )
-        if not self.efficient:
-            self.bw = self._compute_reg_bw(bw)
-        else:
-            self.bw = self._compute_efficient(bw)
+        self.bw = self._select_bw(bw)
 
     def _compute_reg_bw(self, bw):
         if not isinstance(bw, str):
@@ -324,7 +321,7 @@ class KernelReg(GenericKDE):
         V[0, 0] = ker_endog.sum()
         V[1:, 0] = ((exog - data_predict) * ker_endog).sum(axis=0)
 
-        mean_mfx = self._local_linear_coef(M, V)
+        mean_mfx = self._local_linear_coef(M, V, ker, nobs)
         mean = mean_mfx[0]
         mfx = mean_mfx[1:, :]
         return mean, mfx
@@ -396,7 +393,26 @@ class KernelReg(GenericKDE):
             B_x[ix_cont] = (d_ker * (endog - G)).sum(axis=0) / G_denom
         return G, B_x
 
-    def _local_linear_coef(self, M, V):
+    # the messages of the FutureWarnings of singular local linear designs
+    _singular_ll_msg = (
+        "The local linear estimate at a point whose observations with a "
+        "nonzero kernel weight do not determine a local linear fit, because "
+        "there are fewer of them than coefficients or they lie on a "
+        "hyperplane, is the minimum norm least squares solution, which "
+        "depends on the units of the variables.  After statsmodels 0.18 is "
+        "released, it will be a ridge solution that shrinks the estimate "
+        "towards the local constant estimate and the marginal effects "
+        "towards 0.  A larger bandwidth avoids such points."
+    )
+    _singular_bw_msg = (
+        "The bandwidth selected by bw={!r} can change after statsmodels 0.18 "
+        "is released, because local linear estimates of the criterion at the "
+        "selected bandwidth change, see the FutureWarning of fit.  Pass bw "
+        "explicitly to keep the current bandwidth, for example the bw "
+        "attribute of this model."
+    )
+
+    def _local_linear_coef(self, M, V, ker, nobs):
         """
         Solve the normal equations of the local linear estimator
 
@@ -407,17 +423,154 @@ class KernelReg(GenericKDE):
             rows are ``(1, x_i - x)``, with the kernel weights in ``K``.
         V : ndarray
             The weighted cross products ``Z' K y``, a column.
+        ker : ndarray
+            The kernel weights of the observations.
+        nobs : int
+            The number of observations.
 
         Returns
         -------
         ndarray
             The estimate at ``x`` and the slopes, a column.  nan if the sum
             of the kernel weights is 0.
+
+        Notes
+        -----
+        The local design is singular if fewer observations than coefficients
+        have a nonzero weight, or if the smallest singular value of ``D M D``,
+        with ``D`` the inverse square root of the absolute diagonal of ``M``,
+        is at most ``p * eps / (1 - p * eps)`` times the largest, with ``p``
+        coefficients.  With nonnegative weights, the condition number of
+        ``D M D`` is at most ``p`` times that of ``M`` (van der Sluis), so that
+        its singular values are only computed if ``M`` is badly conditioned.
+
+        The coefficients are ``pinv(M) @ V``, the minimum norm least squares
+        solution.  For a singular design, it depends on the units of the
+        variables.  After statsmodels 0.18 is released, it will be the solution
+        of `_local_linear_ridge`, and a FutureWarning is issued if it differs.
         """
         if M[0, 0] == 0:
             # the estimate is not defined, as the local constant 0 / 0
             return np.full(V.shape, np.nan)
-        return np.dot(np.linalg.pinv(M), V)
+        # np.linalg.pinv(M) @ V with the singular values of M
+        u, s, vt = np.linalg.svd(M, full_matrices=False)
+        large = s > 1e-15 * s[0]
+        s_inv = np.zeros_like(s)
+        s_inv[large] = 1 / s[large]
+        coef = np.dot(np.matmul(vt.T, s_inv[:, None] * u.T), V)
+        p = M.shape[0]
+        pu = p * np.finfo(np.float64).eps
+        bound = pu / (1 - pu)
+        if np.count_nonzero(ker) >= p:
+            if ker.min() >= 0 and s[-1] > p * bound * s[0]:
+                return coef
+            diag = np.abs(np.diag(M))
+            if np.all(diag > 0):
+                scale = np.sqrt(diag)[:, None]
+                scaled = M / (scale * scale.T)
+                singular_values = np.linalg.svd(scaled, compute_uv=False)
+                if singular_values[-1] > bound * singular_values[0]:
+                    return coef
+        future = self._local_linear_ridge(M, V, nobs)
+        if not np.allclose(future, coef, rtol=1e-8, atol=1e-8 * np.abs(coef).max()):
+            # called by the estimators, which fit and cv_loo call
+            warnings.warn(self._singular_ll_msg, FutureWarning, stacklevel=4)
+        return coef
+
+    @staticmethod
+    def _local_linear_ridge(M, V, nobs):
+        """
+        The ridge solution of a singular local linear design
+
+        Parameters
+        ----------
+        M : ndarray
+            The weighted cross products ``Z' K Z`` of the local design, whose
+            rows are ``(1, x_i - x)``, with the kernel weights in ``K``.
+        V : ndarray
+            The weighted cross products ``Z' K y``, a column.
+        nobs : int
+            The number of observations.
+
+        Returns
+        -------
+        ndarray
+            The estimate at ``x`` and the slopes, a column.
+
+        Notes
+        -----
+        The solution of ``(M + r I) b = V + r m e_1`` with
+        ``r = max(abs(diag(M))) / nobs`` and the local constant estimate
+        ``m = V[0] / M[0, 0]``.
+        It minimizes the weighted sum of squared residuals plus
+        ``r * ((b_0 - m) ** 2 + sum(b_j ** 2))``, so that it shrinks the
+        estimate towards the local constant estimate and the slopes towards 0.
+        For a singular design with a single variable, it is the local constant
+        estimate with slope 0.  With nonnegative kernel weights, ``M`` is
+        positive semidefinite and ``M + r I`` positive definite.  Its
+        pseudo-inverse is used, as negative weights, of an ordered variable
+        with a bandwidth above 1, can make it singular.
+        """
+        ridge = np.abs(np.diag(M)).max() / nobs
+        rhs = V.copy()
+        rhs[0] += ridge * V[0] / M[0, 0]
+        return np.dot(np.linalg.pinv(M + ridge * np.eye(M.shape[0])), rhs)
+
+    def _select_bw(self, bw):
+        """
+        Compute the bandwidth from `bw`, a method or the bandwidths
+
+        Parameters
+        ----------
+        bw : str or ndarray
+            The bandwidth selection method or the bandwidths.
+
+        Returns
+        -------
+        ndarray
+            The bandwidths.
+
+        Notes
+        -----
+        The searches of "cv_ls" and "aic" try bandwidths at which local linear
+        estimates change after statsmodels 0.18 is released without changing
+        the selected bandwidth, so that they do not warn.  Instead, the
+        criterion at the selected bandwidth is evaluated once more, and a
+        FutureWarning is issued if a local linear estimate of it changes.  The
+        efficient estimation is not checked, as this evaluation uses all
+        observations.
+        """
+        with warnings.catch_warnings():
+            # the estimates of the search and the bandwidths of the blocks of
+            # the efficient estimation
+            warnings.filterwarnings(
+                "ignore",
+                message="The local linear estimate at a point|The bandwidth selected",
+                category=FutureWarning,
+            )
+            if not self.efficient:
+                bw = self._compute_reg_bw(bw)
+            else:
+                bw = self._compute_efficient(bw)
+        if (
+            self.reg_type == "ll"
+            and self._bw_method in ("cv_ls", "aic")
+            and not self.efficient
+        ):
+            with warnings.catch_warnings(record=True) as record:
+                warnings.simplefilter("always")
+                if self._bw_method == "cv_ls":
+                    self.cv_loo(bw, self.est["ll"])
+                else:
+                    self.aic_hurvich(bw)
+            if any(str(w.message) == self._singular_ll_msg for w in record):
+                # called by __init__, which is wrapped by deprecate_kwarg
+                warnings.warn(
+                    self._singular_bw_msg.format(self._bw_method),
+                    FutureWarning,
+                    stacklevel=4,
+                )
+        return bw
 
     def aic_hurvich(self, bw, func=None):
         """
@@ -697,7 +850,14 @@ class KernelReg(GenericKDE):
         -----
         With ``reg_type="ll"``, the mean and the marginal effects are nan at a
         point at which no observation has a nonzero kernel weight, as with
-        ``reg_type="lc"``.
+        ``reg_type="lc"``.  At a point at which the observations with a
+        nonzero kernel weight do not determine the local linear fit, because
+        there are fewer of them than coefficients or they lie on a hyperplane,
+        the estimate is the minimum norm least squares solution, which depends
+        on the units of the variables.  It changes after statsmodels 0.18 is
+        released, to a ridge solution that shrinks the mean towards the local
+        constant estimate and the marginal effects towards 0, and a
+        FutureWarning is issued where it changes.
 
         .. versionchanged:: 0.16.0
 
@@ -957,10 +1117,7 @@ class KernelCensoredReg(KernelReg):
         else:
             self.W_in = np.ones((self.nobs, 1))
 
-        if not self.efficient:
-            self.bw = self._compute_reg_bw(bw)
-        else:
-            self.bw = self._compute_efficient(bw)
+        self.bw = self._select_bw(bw)
 
     def censored(self, censor_val):
         """
@@ -1065,7 +1222,7 @@ class KernelCensoredReg(KernelReg):
         V[0, 0] = ker_endog.sum()
         V[1:, 0] = ((exog - data_predict) * ker_endog).sum(axis=0)
 
-        mean_mfx = self._local_linear_coef(M, V)
+        mean_mfx = self._local_linear_coef(M, V, ker, nobs)
         mean = mean_mfx[0]
         mfx = mean_mfx[1:, :]
         return mean, mfx
