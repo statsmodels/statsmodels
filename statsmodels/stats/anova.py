@@ -33,8 +33,9 @@ def _fill_term_test(table, row, test, pr_test, f_test, df, scale):
     ----------
     table : DataFrame
         The Anova table, modified in place.
-    row : str
-        The row label of the term in `table`.
+    row : int
+        The row label of the term in `table`, whose index is still the
+        default RangeIndex.
     test : {"F", "Chisq", "Cp", None}
         Test statistic to provide. The statistic and p-value are only
         filled in for "F" and "Chisq".
@@ -461,7 +462,9 @@ def anova_lm(*args, **kwargs):
         Test statistics to provide. Default is "F". The "Chisq" statistic
         is the sum of squares divided by the scale, which is ``df`` times
         the F statistic, and its p-value is computed from the chi-square
-        distribution with ``df`` degrees of freedom.
+        distribution with ``df`` degrees of freedom. No statistic is
+        computed for "Cp" and None: the table still has a column for the
+        statistic and one for its p-value, and both hold 0.
 
         .. versionchanged:: 0.16.0
 
