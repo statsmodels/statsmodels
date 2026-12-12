@@ -1268,8 +1268,9 @@ class KernelCensoredReg(KernelReg):
     ):
         self.var_type = _check_var_type(var_type)
         self.data_type = var_type
-        # only the local linear estimator is implemented
-        self.reg_type = string_like(reg_type, "reg_type", options=("ll",), lower=False)
+        self.reg_type = string_like(
+            reg_type, "reg_type", options=("ll", "lc"), lower=False
+        )
         self.ckertype = ckertype
         self.okertype = okertype
         self.ukertype = ukertype

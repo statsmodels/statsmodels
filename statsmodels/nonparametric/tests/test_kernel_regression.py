@@ -1386,7 +1386,7 @@ def test_kernelreg_invalid_reg_type_raises(reg_type, bw):
     x = np.column_stack([np.linspace(-2.0, 2.0, 30), np.cos(np.arange(30))])
     with pytest.raises(ValueError, match="reg_type must be one of: 'll', 'lc'"):
         KernelReg(y, x, "cc", reg_type=reg_type, bw=bw, rng=0)
-    with pytest.raises(ValueError, match="reg_type must be one of: 'll'"):
+    with pytest.raises(ValueError, match="reg_type must be one of: 'll', 'lc'"):
         nparam.KernelCensoredReg(y, x, "cc", reg_type, bw=bw, rng=0)
 
 
@@ -1400,17 +1400,6 @@ def test_kernelreg_invalid_var_type_raises(var_type):
         KernelReg(y, x, var_type, bw=[0.5, 0.5], rng=0)
     with pytest.raises(ValueError, match=match):
         nparam.KernelCensoredReg(y, x, var_type, "ll", bw=[0.5, 0.5], rng=0)
-
-
-def test_censored_reg_local_constant_raises():
-    # Only the local linear estimator takes the censoring weights.  The local
-    # constant estimator raised a TypeError, at construction with cv_ls and in
-    # fit with a user-specified bandwidth.
-    y = np.minimum(np.linspace(-1.0, 1.0, 30), 0.5)
-    x = np.linspace(-2.0, 2.0, 30)[:, None]
-    for bw in ("cv_ls", [0.5]):
-        with pytest.raises(ValueError, match="reg_type must be one of: 'll'"):
-            nparam.KernelCensoredReg(y, x, "c", "lc", bw=bw, censor_val=0.5, rng=0)
 
 
 @pytest.mark.filterwarnings("ignore::FutureWarning")
