@@ -4566,6 +4566,38 @@ def test_summary_after_remove_data(fit_func):
     assert isinstance(res.summary(), Summary)
 
 
+@pytest.mark.parametrize(
+    "model_class, kwds",
+    [
+        (NegativeBinomial, {"loglike_method": "nb2"}),
+        (NegativeBinomial, {"loglike_method": "nb1"}),
+        (NegativeBinomialP, {"p": 2}),
+        (GeneralizedPoisson, {"p": 2}),
+    ],
+    ids=["nb2", "nb1", "nbp", "gpoisson"],
+)
+@pytest.mark.parametrize("constant", [True, False])
+def test_dispersion_models_aic_bic_without_constant(model_class, kwds, constant):
+    # the penalty is the number of parameters with and without a constant,
+    # the dispersion parameter is one of them
+    rng = np.random.default_rng(81)
+    nobs = 500
+    exog = rng.uniform(0.5, 2, size=(nobs, 2))
+    mean = np.exp(exog @ [0.4, 0.3])
+    endog = rng.negative_binomial(2, 2 / (2 + mean))
+    if constant:
+        exog = sm.add_constant(exog)
+    res = model_class(endog, exog, **kwds).fit(disp=0)
+    k_params = np.size(res.params)
+    assert k_params == exog.shape[1] + 1
+    aic = -2 * res.llf + 2 * k_params
+    bic = -2 * res.llf + np.log(nobs) * k_params
+    assert_allclose(res.aic, aic, rtol=1e-12)
+    assert_allclose(res.bic, bic, rtol=1e-12)
+    assert_allclose(res.info_criteria("aic"), aic, rtol=1e-12)
+    assert_allclose(res.info_criteria("bic"), bic, rtol=1e-12)
+
+
 def test_binary_results_info_criteria():
     # BinaryResults.info_criteria is exported but had no direct test
     # coverage. With dk_params=0 it must reproduce the aic/bic attributes

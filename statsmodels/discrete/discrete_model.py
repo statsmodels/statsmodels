@@ -5842,20 +5842,6 @@ class NegativeBinomialResults(CountResults):
         """Natural log of standardized error"""
         return self.bse[-1] / self.params[-1]
 
-    @cache_readonly
-    def aic(self):
-        # + 1 because we estimate alpha
-        k_extra = getattr(self.model, "k_extra", 0)
-        return -2 * (self.llf - (self.df_model + self.k_constant + k_extra))
-
-    @cache_readonly
-    def bic(self):
-        # + 1 because we estimate alpha
-        k_extra = getattr(self.model, "k_extra", 0)
-        return -2 * self.llf + np.log(self.nobs) * (
-            self.df_model + self.k_constant + k_extra
-        )
-
 
 class NegativeBinomialPResults(NegativeBinomialResults):
     __doc__ = _discrete_results_docs % {
