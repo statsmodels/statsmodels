@@ -194,3 +194,58 @@ class TestMixtureDistributions:
                 ]
             ),
         )
+
+    def test_mixture_rvs_int_rng(self):
+        # An integer rng seeds one generator, which draws the component of each
+        # observation and the observations: the same as rng=default_rng(seed).
+        # Components used to get a new generator with the same seed each,
+        # and so the same standard random numbers.
+        mix = MixtureDistribution()
+        prob = [0.5, 0.5]
+        dist = [stats.norm, stats.norm]
+        kwargs = (dict(loc=0, scale=1), dict(loc=100, scale=1))
+        for seed in [1234, [1, 2, 3]]:
+            res = mix.rvs(prob, 1000, dist, kwargs, rng=seed)
+            expected = mix.rvs(
+                prob, 1000, dist, kwargs, rng=np.random.default_rng(seed)
+            )
+            npt.assert_array_equal(res, expected)
+
+            # the draws of the two components are independent: the correlation
+            # of two samples of m = 500 has standard deviation 1/sqrt(m)
+            first = res[res < 50]
+            second = res[res > 50] - 100
+            nobs = min(first.shape[0], second.shape[0])
+            corr = np.corrcoef(first[:nobs], second[:nobs])[0, 1]
+            assert abs(corr) < 5 / np.sqrt(nobs)
+
+    def test_mixture_rvs_none_rng(self):
+        # rng=None creates a new Generator, it does not use the global
+        # RandomState
+        state = np.random.get_state()
+        mix = MixtureDistribution()
+        dist = [stats.norm, stats.norm]
+        kwargs = (dict(loc=0, scale=1), dict(loc=100, scale=1))
+        res = mix.rvs([0.5, 0.5], 100, dist, kwargs)
+        assert res.shape == (100,)
+        state_after = np.random.get_state()
+        assert state[0] == state_after[0]
+        npt.assert_array_equal(state[1], state_after[1])
+        assert state[2:] == state_after[2:]
+
+    def test_mv_mixture_rvs_int_rng(self):
+        # same as test_mixture_rvs_int_rng, for the multivariate mixture
+        mvn = stats.multivariate_normal(np.zeros(2), np.eye(2))
+        mvn2 = stats.multivariate_normal(np.array([100.0, 0.0]), np.eye(2))
+        for seed in [4321, [4, 5, 6]]:
+            res = mv_mixture_rvs([0.5, 0.5], 1000, [mvn, mvn2], 2, rng=seed)
+            expected = mv_mixture_rvs(
+                [0.5, 0.5], 1000, [mvn, mvn2], 2, rng=np.random.default_rng(seed)
+            )
+            npt.assert_array_equal(res, expected)
+
+            first = res[res[:, 0] < 50]
+            second = res[res[:, 0] > 50] - np.array([100.0, 0.0])
+            nobs = min(first.shape[0], second.shape[0])
+            corr = np.corrcoef(first[:nobs, 0], second[:nobs, 0])[0, 1]
+            assert abs(corr) < 5 / np.sqrt(nobs)
