@@ -1198,16 +1198,11 @@ class TestRegCoefC:
         return sig
 
     def _integers(self, low: int, upper: int, size: tuple[int, int]):
-        if self._generator is None:
-            return np.random.randint(low, upper, size=size)
-        elif isinstance(self._generator, np.random.RandomState):
+        if isinstance(self._generator, np.random.RandomState):
             return self._generator.randint(low, upper, size=size)
-        else:
-            return self._generator.integers(low, upper, size=size)
+        return self._generator.integers(low, upper, size=size)
 
     def _uniform(self, low: float, upper: float, size: tuple[int, int]):
-        if self._generator is None:
-            return np.random.uniform(low, upper, size=size)
         return self._generator.uniform(low, upper, size=size)
 
 
