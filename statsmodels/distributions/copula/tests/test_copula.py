@@ -23,7 +23,7 @@ from statsmodels.distributions.copula.archimedean import (
     GumbelCopula,
     _debyem1_expansion,
 )
-from statsmodels.distributions.copula.copulas import CopulaDistribution
+from statsmodels.distributions.copula.copulas import Copula, CopulaDistribution
 import statsmodels.distributions.copula.depfunc_ev as trev
 from statsmodels.distributions.copula.elliptical import (
     GaussianCopula,
@@ -432,6 +432,146 @@ def test_copulas_distr(case):
     assert cdfd.shape == (3,)
 
 
+class TestCopulaDistribution:
+    # the parameters of the copula and of the marginals in the method calls
+
+    y = np.array([[0.2, 0.3], [1.0, -0.5], [-0.4, 0.9]])
+
+    def test_gaussian_normal_is_multivariate_normal(self):
+        # a Gaussian copula with normal marginals is a multivariate normal
+        # distribution
+        corr = np.array([[1.0, 0.5], [0.5, 1.0]])
+        loc = np.array([1.0, -1.0])
+        scale = np.array([2.0, 0.5])
+        cov = corr * np.outer(scale, scale)
+        mvn = stats.multivariate_normal(loc, cov)
+
+        cd = CopulaDistribution(GaussianCopula(corr=0.5), [stats.norm, stats.norm])
+        marg_args = [(loc[0], scale[0]), (loc[1], scale[1])]
+        y = loc + scale * self.y
+
+        assert_allclose(cd.pdf(y, marg_args=marg_args), mvn.pdf(y), rtol=1e-10)
+        assert_allclose(cd.logpdf(y, marg_args=marg_args), mvn.logpdf(y), rtol=1e-10)
+        # numerical integration, absolute accuracy about 1e-5
+        z = (y - loc) / scale
+        cdf = [_bvn_cdf(zi[0], zi[1], 0.5) for zi in z]
+        assert_allclose(cd.cdf(y, marg_args=marg_args), cdf, atol=1e-4)
+
+        # a single observation and a list give the same result
+        assert np.shape(cd.pdf(y[0], marg_args=marg_args)) == ()
+        assert_allclose(
+            cd.pdf(y[0].tolist(), marg_args=marg_args), mvn.pdf(y[0]), rtol=1e-10
+        )
+        assert_allclose(
+            cd.logpdf(y[0], marg_args=marg_args), mvn.logpdf(y[0]), rtol=1e-10
+        )
+
+        # frozen marginals instead of marg_args
+        cdf = CopulaDistribution(
+            GaussianCopula(corr=0.5),
+            [stats.norm(loc[0], scale[0]), stats.norm(loc[1], scale[1])],
+        )
+        assert_allclose(cdf.pdf(y), mvn.pdf(y), rtol=1e-10)
+
+    def test_gaussian_normal_3d(self):
+        corr = np.array(corr3_ref)
+        mvn = stats.multivariate_normal(np.zeros(3), corr)
+        y = stats.norm.ppf(u3_ref)
+        cd = CopulaDistribution(
+            GaussianCopula(corr=corr, k_dim=3), [stats.norm] * 3
+        )
+        assert cd.k_vars == 3
+        assert_allclose(cd.pdf(y), mvn.pdf(y), rtol=1e-10)
+        # R: pCopula(u3, cp3), see above, numerical integration
+        assert_allclose(
+            cd.cdf(y), [0.2311845397860755, 0.1136474260790316], atol=1e-4
+        )
+
+    def test_pdf_cdf_of_product(self):
+        # pdf: copula density times the marginal densities, cdf: the copula
+        # evaluated at the marginal cdf
+        t5, expon = stats.t(5), stats.expon
+        y = np.array([[0.3, 0.5], [0.2, 1.0], [-1.0, 2.0]])
+        # copula parameter in the instance, overridden in the call
+        cd = CopulaDistribution(FrankCopula(), [stats.t, stats.expon], cop_args=(1.0,))
+        marg_args = [(5,), ()]
+        u = np.column_stack([t5.cdf(y[:, 0]), expon.cdf(y[:, 1])])
+        for theta, kwargs in [(1.0, {}), (3.0, {"cop_args": (3.0,)})]:
+            cop = FrankCopula(theta=theta)
+            expected_pdf = cop.pdf(u) * t5.pdf(y[:, 0]) * expon.pdf(y[:, 1])
+            assert_allclose(
+                cd.pdf(y, marg_args=marg_args, **kwargs), expected_pdf, rtol=1e-12
+            )
+            assert_allclose(
+                cd.logpdf(y, marg_args=marg_args, **kwargs),
+                np.log(expected_pdf),
+                rtol=1e-12,
+            )
+            assert_allclose(
+                cd.cdf(y, marg_args=marg_args, **kwargs), cop.cdf(u), rtol=1e-12
+            )
+
+    def test_independence_is_product(self):
+        cd = CopulaDistribution(IndependenceCopula(), [stats.norm, stats.expon])
+        y = np.array([[0.3, 0.5], [0.2, 1.0], [-1.0, 2.0]])
+        assert_allclose(
+            cd.cdf(y), stats.norm.cdf(y[:, 0]) * stats.expon.cdf(y[:, 1]), rtol=1e-12
+        )
+        assert_allclose(
+            cd.pdf(y), stats.norm.pdf(y[:, 0]) * stats.expon.pdf(y[:, 1]), rtol=1e-12
+        )
+
+    @pytest.mark.parametrize(
+        "copula",
+        [FrankCopula(theta=5), ClaytonCopula(theta=2), GumbelCopula(theta=2)],
+        ids=["frank", "clayton", "gumbel"],
+    )
+    def test_cdf_bounds(self, copula):
+        # Frechet-Hoeffding bounds for the joint cdf in terms of the
+        # marginal cdf
+        cd = CopulaDistribution(copula, [stats.norm, stats.expon])
+        y = np.array([[0.3, 0.5], [0.2, 1.0], [-1.0, 2.0], [1.0, 0.1]])
+        f1, f2 = stats.norm.cdf(y[:, 0]), stats.expon.cdf(y[:, 1])
+        cdf = cd.cdf(y)
+        assert np.all(cdf >= np.maximum(f1 + f2 - 1, 0) - 1e-12)
+        assert np.all(cdf <= np.minimum(f1, f2) + 1e-12)
+
+    def test_rvs_args(self):
+        # marginals are the ppf of the uniform sample of the copula
+        marginals = [stats.t, stats.expon]
+        cd = CopulaDistribution(FrankCopula(), marginals, cop_args=(1.0,))
+        nobs = 50
+        # copula args in the call take precedence over the instance
+        rvs = cd.rvs(
+            nobs, cop_args=(3.0,), marg_args=[(5,), ()], rng=np.random.default_rng(7)
+        )
+        u = FrankCopula(theta=3.0).rvs(nobs, rng=np.random.default_rng(7))
+        expected = np.column_stack([stats.t.ppf(u[:, 0], 5), stats.expon.ppf(u[:, 1])])
+        assert rvs.shape == (nobs, 2)
+        # the sample is shrunk towards 0.5 by 1e-10 to avoid infinite values
+        assert_allclose(rvs, expected, rtol=1e-7)
+
+        # instance parameters, no marginal parameters
+        cd = CopulaDistribution(FrankCopula(), [stats.norm, stats.expon], cop_args=(2.0,))
+        rvs = cd.rvs(nobs, rng=np.random.default_rng(7))
+        u = FrankCopula(theta=2.0).rvs(nobs, rng=np.random.default_rng(7))
+        expected = np.column_stack([stats.norm.ppf(u[:, 0]), stats.expon.ppf(u[:, 1])])
+        assert_allclose(rvs, expected, rtol=1e-7)
+
+    def test_rvs_normal_marg_args(self):
+        # independent normal variables with location and scale from marg_args
+        cd = CopulaDistribution(IndependenceCopula(), [stats.norm, stats.norm])
+        nobs = 2000
+        rvs = cd.rvs(nobs, marg_args=[(1.0, 2.0), (-1.0, 0.5)], rng=11)
+        # Kolmogorov-Smirnov test against the marginal distributions, the
+        # threshold is small to make false failures unlikely
+        assert stats.kstest(rvs[:, 0], stats.norm(1.0, 2.0).cdf).pvalue > 1e-4
+        assert stats.kstest(rvs[:, 1], stats.norm(-1.0, 0.5).cdf).pvalue > 1e-4
+        corr = np.corrcoef(rvs.T)[0, 1]
+        # standard error of the correlation is 1 / sqrt(nobs) = 0.022
+        assert abs(corr) < 0.1
+
+
 @pytest.mark.parametrize("case", cop_2d)
 @pytest.mark.parametrize("k_dim", [5, 6])
 def test_copulas_raise(case, k_dim):
@@ -564,6 +704,499 @@ class TestFrank:
         )
 
 
+# ---------------------------------------------------------------------
+# Archimedean copulas: reference values, bounds, derivatives, parameters
+# ---------------------------------------------------------------------
+
+# Reference values are from the R package ``copula`` 1.1.7 (R 4.6.2):
+#   > library(copula); options(digits = 16)
+#   > u <- cbind(c(0.1, 0.3, 0.6, 0.8, 0.05, 0.9),
+#   +             c(0.1, 0.2, 0.7, 0.5, 0.95, 0.15))
+#   > pCopula(u, claytonCopula(2.5)); dCopula(u, claytonCopula(2.5))
+# and the same two calls with frankCopula(5), frankCopula(-4) and
+# gumbelCopula(2.5).
+u_ref = np.array(
+    [
+        [0.1, 0.1],
+        [0.3, 0.2],
+        [0.6, 0.7],
+        [0.8, 0.5],
+        [0.05, 0.95],
+        [0.9, 0.15],
+    ]
+)
+
+clayton_ref = (
+    ClaytonCopula(theta=2.5),
+    [
+        0.07583381260916790,
+        0.17764019188719296,
+        0.52424451788865412,
+        0.47580102653342049,
+        0.04999847040882215,
+        0.14984272795790288,
+    ],
+    [
+        6.656491636871463946,
+        2.078672496276522175,
+        1.513208994220395232,
+        1.003252666774799184,
+        0.002340888457966526,
+        0.043824188251693083,
+    ],
+)
+frank_ref = (
+    FrankCopula(theta=5),
+    [
+        0.03388936368367891,
+        0.13640453097059643,
+        0.52558066525592373,
+        0.47549529126195944,
+        0.04989058185469514,
+        0.14901929173712286,
+    ],
+    [
+        2.59891044795845660,
+        1.61646872653364482,
+        1.45064069061968581,
+        0.87910720568537082,
+        0.05586062557381366,
+        0.11723105989918298,
+    ],
+)
+gumbel_ref = (
+    GumbelCopula(theta=2.5),
+    [
+        0.04791727245884245,
+        0.15187002687087919,
+        0.55674454406163099,
+        0.49205153148607711,
+        0.04999770167203361,
+        0.14991730307702419,
+    ],
+    [
+        3.115441655910335506,
+        1.831405298424326533,
+        1.827750105070258257,
+        0.653565160542749379,
+        0.003538898045387846,
+        0.026000057486627530,
+    ],
+)
+# negative dependence, Frank copula only (Clayton with negative theta is
+# checked in its own test)
+frank_neg_ref = (
+    FrankCopula(theta=-4),
+    [
+        0.001125726049217729,
+        0.012922751441683179,
+        0.339489270679064370,
+        0.334088614073764778,
+        0.041488852584260223,
+        0.108921924789362609,
+    ],
+    [
+        0.1646018090118727,
+        0.4972799142963956,
+        0.8948185152852669,
+        0.9343267106536899,
+        2.9237556965097764,
+        2.0821570708472645,
+    ],
+)
+arch_ref_pos = [
+    pytest.param(*clayton_ref, id="clayton"),
+    pytest.param(*frank_ref, id="frank"),
+    pytest.param(*gumbel_ref, id="gumbel"),
+]
+arch_ref_all = arch_ref_pos + [pytest.param(*frank_neg_ref, id="frank-neg")]
+
+
+@pytest.mark.parametrize("copula, cdf, pdf", arch_ref_all)
+def test_archimedean_cdf_pdf_r(copula, cdf, pdf):
+    assert_allclose(copula.cdf(u_ref), cdf, rtol=1e-11)
+    assert_allclose(copula.pdf(u_ref), pdf, rtol=1e-11)
+
+
+@pytest.mark.parametrize("copula, cdf, pdf", arch_ref_pos)
+def test_archimedean_logpdf_r(copula, cdf, pdf):
+    assert_allclose(copula.logpdf(u_ref), np.log(pdf), rtol=1e-11)
+
+
+@pytest.mark.parametrize("copula, cdf, pdf", arch_ref_all)
+def test_archimedean_input_shapes(copula, cdf, pdf):
+    # a single point gives a scalar, lists are accepted and the last axis
+    # is the dimension of the random vector
+    for method, expected in [(copula.cdf, cdf), (copula.pdf, pdf)]:
+        res = method(u_ref[2].tolist())
+        assert np.shape(res) == ()
+        assert_allclose(res, expected[2], rtol=1e-11)
+
+        res = method(u_ref.tolist())
+        assert res.shape == (6,)
+        assert_allclose(res, expected, rtol=1e-11)
+
+        res = method(u_ref.reshape(3, 2, 2))
+        assert res.shape == (3, 2)
+        assert_allclose(res.ravel(), expected, rtol=1e-11)
+
+
+_grid = np.linspace(0.05, 0.95, 10)
+u_grid = np.column_stack([g.ravel() for g in np.meshgrid(_grid, _grid)])
+
+
+@pytest.mark.parametrize(
+    "copula, atol",
+    [
+        (ClaytonCopula(theta=2.5), 1e-12),
+        (FrankCopula(theta=5), 1e-12),
+        (FrankCopula(theta=-4), 1e-12),
+        (GumbelCopula(theta=2.5), 1e-12),
+        (IndependenceCopula(), 1e-12),
+        # the cdf of the Gaussian copula is computed by numerical
+        # integration with an absolute accuracy of about 1e-5
+        (GaussianCopula(corr=0.6), 1e-4),
+        (GaussianCopula(corr=-0.6), 1e-4),
+    ],
+)
+def test_frechet_hoeffding_bounds(copula, atol):
+    # W(u, v) = max(u + v - 1, 0) <= C(u, v) <= min(u, v) = M(u, v)
+    cdf = copula.cdf(u_grid)
+    lower = np.maximum(u_grid.sum(axis=1) - 1, 0)
+    upper = u_grid.min(axis=1)
+    assert np.all(cdf >= lower - atol)
+    assert np.all(cdf <= upper + atol)
+
+
+@pytest.mark.parametrize(
+    "copula, bound, atol",
+    [
+        (GumbelCopula(theta=100), "upper", 5e-2),
+        (ClaytonCopula(theta=100), "upper", 5e-2),
+        (FrankCopula(theta=30), "upper", 5e-2),
+        (FrankCopula(theta=-30), "lower", 5e-2),
+    ],
+)
+def test_frechet_hoeffding_limits(copula, bound, atol):
+    # strong dependence approaches the Frechet-Hoeffding bounds, M for
+    # comonotonic and W for countermonotonic variables
+    if bound == "upper":
+        expected = u_grid.min(axis=1)
+    else:
+        expected = np.maximum(u_grid.sum(axis=1) - 1, 0)
+    assert_allclose(copula.cdf(u_grid), expected, atol=atol)
+
+
+@pytest.mark.parametrize(
+    "copula",
+    [ClaytonCopula(theta=1e-3), FrankCopula(theta=1e-3), GumbelCopula(theta=1.001)],
+    ids=["clayton", "frank", "gumbel"],
+)
+def test_archimedean_near_independence(copula):
+    # theta -> 0 (Gumbel: theta -> 1) is the independence copula, the cdf is
+    # the product and the pdf is one. The distance is of the order of
+    # theta - theta_0 = 1e-3, plus rounding error
+    assert_allclose(copula.cdf(u_grid), u_grid.prod(axis=1), atol=1e-3)
+    assert_allclose(copula.pdf(u_grid), 1, atol=2e-2)
+    indep = IndependenceCopula()
+    assert_allclose(indep.cdf(u_grid), u_grid.prod(axis=1), rtol=1e-14)
+
+
+def _mixed_partial(cdf, u, h):
+    # central finite difference of the d-th order mixed partial derivative
+    import itertools
+
+    k = u.shape[-1]
+    total = 0.0
+    for signs in itertools.product([-1.0, 1.0], repeat=k):
+        total = total + np.prod(signs) * cdf(u + h * np.array(signs))
+    return total / (2 * h) ** k
+
+
+@pytest.mark.parametrize(
+    "copula, u, h, rtol",
+    [
+        # With h = 1e-4 the truncation error is about 1e-8 relative and the
+        # rounding error about 1e-8 absolute, rtol allows for 1000 times that.
+        (ClaytonCopula(theta=2.5), u_ref[1:4], 1e-4, 1e-5),
+        (FrankCopula(theta=5), u_ref[1:4], 1e-4, 1e-5),
+        (FrankCopula(theta=-4), u_ref[1:4], 1e-4, 1e-5),
+        (GumbelCopula(theta=2.5), u_ref[1:4], 1e-4, 1e-5),
+        # third order differences with h = 1e-3: error about 1e-6 relative
+        (
+            ClaytonCopula(theta=2, k_dim=3),
+            np.array([[0.4, 0.5, 0.6], [0.3, 0.7, 0.5]]),
+            1e-3,
+            1e-4,
+        ),
+        (
+            FrankCopula(theta=3, k_dim=3),
+            np.array([[0.4, 0.5, 0.6], [0.3, 0.7, 0.5]]),
+            1e-3,
+            1e-4,
+        ),
+        (
+            GumbelCopula(theta=2, k_dim=3),
+            np.array([[0.4, 0.5, 0.6], [0.3, 0.7, 0.5]]),
+            1e-3,
+            1e-4,
+        ),
+    ],
+)
+def test_archimedean_pdf_is_mixed_partial_of_cdf(copula, u, h, rtol):
+    pdf = copula.pdf(u)
+    fd = np.array([_mixed_partial(copula.cdf, ui, h) for ui in u])
+    assert_allclose(pdf, fd, rtol=rtol)
+    if copula.theta > 0:
+        assert_allclose(copula.logpdf(u), np.log(fd), rtol=rtol, atol=1e-6)
+
+
+def _clayton_pdf(u, theta):
+    # closed form of the density of the d-dimensional Clayton copula,
+    # Joe (2014) p. 168
+    d = u.shape[-1]
+    coef = np.prod(1 + theta * np.arange(d))
+    s = np.sum(u ** (-theta), axis=-1) - d + 1
+    return coef * np.prod(u, axis=-1) ** (-(theta + 1)) * s ** (-(d + 1 / theta))
+
+
+@pytest.mark.parametrize("k_dim", [3, 5, 6])
+def test_clayton_pdf_higher_dim(k_dim):
+    # more than 4 dimensions uses the generic k-th derivative of the
+    # generator inverse
+    theta = 2.0
+    u = np.array(
+        [
+            [0.3, 0.5, 0.8, 0.6, 0.7, 0.4],
+            [0.9, 0.2, 0.4, 0.5, 0.8, 0.6],
+        ]
+    )[:, :k_dim]
+    cop = ClaytonCopula(theta=theta, k_dim=k_dim)
+    expected = _clayton_pdf(u, theta)
+    assert_allclose(cop.pdf(u), expected, rtol=1e-12)
+    assert_allclose(cop.logpdf(u), np.log(expected), rtol=1e-12)
+    # generic Archimedean class with the generator of the Clayton copula
+    generic = ArchimedeanCopula(tra.TransfClayton(), k_dim=k_dim)
+    assert_allclose(generic.logpdf(u, args=(theta,)), np.log(expected), rtol=1e-12)
+
+
+def test_archimedean_higher_dim_r():
+    # R: pCopula(u5, claytonCopula(2, dim = 5)), dCopula(u5, ...),
+    # pCopula(u5, frankCopula(2, dim = 5)), pCopula(u5, gumbelCopula(2, dim = 5))
+    u5 = np.array(
+        [[0.3, 0.5, 0.8, 0.6, 0.7], [0.9, 0.2, 0.4, 0.5, 0.8]],
+    )
+    clayton = ClaytonCopula(theta=2, k_dim=5)
+    assert_allclose(
+        clayton.cdf(u5), [0.2390989770840038, 0.1713800012132805], rtol=1e-12
+    )
+    assert_allclose(
+        clayton.pdf(u5), [1.077693090526568, 0.148188977865360], rtol=1e-12
+    )
+    assert_allclose(
+        FrankCopula(theta=2, k_dim=5).cdf(u5),
+        [0.12064909188260105, 0.07353579524137276],
+        rtol=1e-12,
+    )
+    assert_allclose(
+        GumbelCopula(theta=2, k_dim=5).cdf(u5),
+        [0.2146349587688386, 0.1363140975076300],
+        rtol=1e-12,
+    )
+    # R: pCopula(u3, claytonCopula(2, dim = 3)), dCopula(u3, ...)
+    u3 = np.array([[0.3, 0.5, 0.8], [0.9, 0.2, 0.4]])
+    clayton3 = ClaytonCopula(theta=2, k_dim=3)
+    assert_allclose(
+        clayton3.cdf(u3), [0.2610546885276563, 0.1811173178879334], rtol=1e-12
+    )
+    assert_allclose(
+        clayton3.pdf(u3), [0.7172457830722421, 0.2569292903149322], rtol=1e-12
+    )
+
+
+@pytest.mark.parametrize(
+    "cls, theta, tau, check_integral",
+    [
+        # R: tau(claytonCopula(2.5)), tau(claytonCopula(-0.5)),
+        # tau(frankCopula(5)), tau(frankCopula(-4)), tau(gumbelCopula(2.5))
+        (ClaytonCopula, 2.5, 0.5555555555555556, True),
+        (ClaytonCopula, -0.5, -0.3333333333333333, True),
+        # the derivative of the generator of Frank is not used for the check
+        (FrankCopula, 5, 0.4567009581601169, False),
+        (FrankCopula, -4, -0.3881480212979378, False),
+        (GumbelCopula, 2.5, 0.6, True),
+    ],
+)
+def test_archimedean_tau(cls, theta, tau, check_integral):
+    assert_allclose(cls(theta=theta).tau(), tau, rtol=1e-9)
+    # theta given as argument takes precedence, no stored theta needed
+    assert_allclose(cls().tau(theta), tau, rtol=1e-9)
+    assert_allclose(cls(theta=1.7 if theta > 0 else -0.1).tau(theta), tau, rtol=1e-9)
+    if check_integral:
+        # Genest and MacKay (1986): tau = 1 + 4 * int_0^1 phi(t) / phi'(t) dt
+        from scipy import integrate
+
+        tr = cls(theta=theta).transform
+        value = integrate.quad(
+            lambda t: tr.evaluate(t, theta) / tr.deriv(t, theta), 0, 1
+        )[0]
+        assert_allclose(1 + 4 * value, tau, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "cls, tau, theta, rtol",
+    [
+        # R: iTau(gumbelCopula(), 0.3), iTau(claytonCopula(), 0.3),
+        # iTau(claytonCopula(), -0.3), iTau(frankCopula(), 0.3),
+        # iTau(frankCopula(), -0.4)
+        (GumbelCopula, 0.3, 1.428571428571429, 1e-12),
+        (ClaytonCopula, 0.3, 0.8571428571428572, 1e-12),
+        (ClaytonCopula, -0.3, -0.4615384615384615, 1e-12),
+        # Frank is solved numerically, to about 1e-8 relative
+        (FrankCopula, 0.3, 2.917434445852802, 1e-7),
+        (FrankCopula, -0.4, -4.161064244869908, 1e-7),
+    ],
+)
+def test_archimedean_theta_from_tau(cls, tau, theta, rtol):
+    copula = cls()
+    assert_allclose(copula.theta_from_tau(tau), theta, rtol=rtol)
+    # round trip
+    assert_allclose(cls().tau(copula.theta_from_tau(tau)), tau, rtol=1e-7)
+
+
+@pytest.mark.parametrize(
+    "cls, theta",
+    [
+        (ClaytonCopula, -1),
+        (ClaytonCopula, -2.5),
+        (ClaytonCopula, 0),
+        (FrankCopula, 0),
+        (GumbelCopula, 1),
+        (GumbelCopula, 0.5),
+        (GumbelCopula, -2),
+    ],
+)
+def test_archimedean_invalid_theta(cls, theta):
+    with pytest.raises(ValueError, match="Theta must be"):
+        cls(theta=theta)
+
+
+@pytest.mark.parametrize(
+    "cls, theta",
+    [
+        (ClaytonCopula, -0.999),
+        (ClaytonCopula, 1e-4),
+        (FrankCopula, -30),
+        (FrankCopula, 1e-4),
+        (GumbelCopula, 1.0001),
+    ],
+)
+def test_archimedean_valid_theta(cls, theta):
+    copula = cls(theta=theta, k_dim=2)
+    assert copula.theta == theta
+    assert copula.args == (theta,)
+    assert copula.k_dim == 2
+    # without theta the parameter must be given in the method call
+    copula = cls()
+    assert copula.theta is None
+    assert copula.args == ()
+
+
+@pytest.mark.parametrize(
+    "copula, cdf, pdf",
+    [clayton_ref, frank_ref, gumbel_ref],
+    ids=["clayton", "frank", "gumbel"],
+)
+@pytest.mark.parametrize(
+    "form",
+    ["scalar", "tuple", "array", "list_empty", "none", "none_tuple", "empty_array"],
+)
+def test_archimedean_args_forms(copula, cdf, pdf, form):
+    # parameters in the method call, or, if empty, from the instance
+    theta = copula.theta
+    cls = type(copula)
+    if form in ("scalar", "tuple", "array"):
+        args = {"scalar": theta, "tuple": (theta,), "array": np.array([theta])}[form]
+        inst = cls()
+    else:
+        args = {
+            "list_empty": (),
+            "none": None,
+            "none_tuple": (None,),
+            "empty_array": np.array([]),
+        }[form]
+        inst = cls(theta=theta)
+    assert_allclose(inst.cdf(u_ref, args=args), cdf, rtol=1e-11)
+    assert_allclose(inst.pdf(u_ref, args=args), pdf, rtol=1e-11)
+    assert_allclose(inst.logpdf(u_ref, args=args), np.log(pdf), rtol=1e-11)
+
+
+@pytest.mark.parametrize(
+    "copula, cdf, pdf",
+    [clayton_ref, frank_ref, gumbel_ref],
+    ids=["clayton", "frank", "gumbel"],
+)
+def test_archimedean_args_override_instance(copula, cdf, pdf):
+    # args in the method call take precedence over theta of the instance
+    other = type(copula)(theta=copula.theta + 1.5)
+    assert_allclose(other.cdf(u_ref, args=(copula.theta,)), cdf, rtol=1e-11)
+    assert_allclose(other.pdf(u_ref, args=(copula.theta,)), pdf, rtol=1e-11)
+
+
+@pytest.mark.parametrize("method", ["cdf", "pdf", "logpdf"])
+@pytest.mark.parametrize("cls", [ClaytonCopula, FrankCopula, GumbelCopula])
+def test_archimedean_dimension_mismatch(cls, method):
+    # u with more columns than k_dim: works as in the matching dimension, but
+    # will raise in the future
+    u3 = np.array([[0.3, 0.5, 0.8], [0.9, 0.2, 0.4]])
+    expected = getattr(cls(theta=2, k_dim=3), method)(u3)
+    with pytest.warns(FutureWarning, match="different dimension than k_dim"):
+        res = getattr(cls(theta=2, k_dim=2), method)(u3)
+    assert_allclose(res, expected, rtol=1e-13)
+
+
+class TestFrankConditional:
+    # R: cCopula(cbind(c(0.3, 0.6, 0.9), c(0.2, 0.7, 0.4)),
+    #            copula = frankCopula(2), indices = 2)
+    u = np.array([[0.3, 0.2], [0.6, 0.7], [0.9, 0.4]])
+    ref = {
+        2: [0.2527279078545598, 0.6710008892645624, 0.2247433134128149],
+        -3: [0.09968132667590658, 0.78435137789287035, 0.67311310457871099],
+    }
+
+    @pytest.mark.parametrize("theta", [2, -3])
+    def test_cdfcond_ppfcond(self, theta):
+        cop = FrankCopula(theta=theta)
+        cdfc = cop.cdfcond_2g1(self.u)
+        assert_allclose(cdfc, self.ref[theta], rtol=1e-11)
+        # parameters as argument
+        assert_allclose(
+            FrankCopula().cdfcond_2g1(self.u, args=(theta,)), cdfc, rtol=1e-14
+        )
+
+        # the conditional cdf is the derivative of the cdf in the first
+        # argument
+        h = 1e-6
+        up = self.u + [h, 0]
+        um = self.u - [h, 0]
+        fd = (cop.cdf(up) - cop.cdf(um)) / (2 * h)
+        assert_allclose(cdfc, fd, rtol=1e-7)
+
+        # the ppf inverts the conditional cdf, first component as column
+        ppfc = cop.ppfcond_2g1(cdfc[:, None], self.u[:, :1])
+        assert ppfc.shape == (3, 1)
+        assert_allclose(ppfc[:, 0], self.u[:, 1], rtol=1e-11)
+        ppfc = FrankCopula().ppfcond_2g1(cdfc[:, None], self.u[:, :1], args=(theta,))
+        assert_allclose(ppfc[:, 0], self.u[:, 1], rtol=1e-11)
+
+    def test_not_bivariate(self):
+        cop = FrankCopula(theta=2, k_dim=3)
+        with pytest.raises(NotImplementedError, match="bivariate"):
+            cop.cdfcond_2g1([0.3, 0.4, 0.5])
+        with pytest.raises(NotImplementedError, match="bivariate"):
+            cop.ppfcond_2g1(0.5, [0.3, 0.4])
+
+
 # The reference results are coming from the R package Copula.
 # See ``copula_r_tests.rst`` for more details.
 
@@ -689,6 +1322,106 @@ class TestIndependenceCopula(CheckCopula):
     dim = 2
     pdf_u = np.ones(10)
     cdf_u = np.prod(CheckCopula.u, axis=1)
+
+
+@pytest.mark.parametrize("k_dim", [2, 3, 5])
+def test_independence_copula_dims(k_dim):
+    copula = IndependenceCopula(k_dim=k_dim)
+    assert copula.k_dim == k_dim
+    u = np.random.default_rng(0).uniform(size=(7, k_dim))
+    assert_allclose(copula.cdf(u), u.prod(axis=1), rtol=1e-14)
+    assert_allclose(copula.pdf(u), np.ones(7), rtol=1e-14)
+    assert_allclose(copula.logpdf(u), np.zeros(7), atol=1e-14)
+    # single point
+    assert np.shape(copula.pdf(u[0])) == ()
+    assert_allclose(copula.cdf(u[0].tolist()), u[0].prod(), rtol=1e-14)
+    assert copula.tau() == 0
+
+    rvs = copula.rvs(2000, rng=np.random.default_rng(3))
+    assert rvs.shape == (2000, k_dim)
+    # uniform margins, the threshold is small to make false failures unlikely
+    for i in range(k_dim):
+        assert stats.kstest(rvs[:, i], "uniform").pvalue > 1e-4
+    # independent: standard error of a correlation is 1 / sqrt(nobs) = 0.022
+    corr = np.corrcoef(rvs.T)
+    assert_allclose(corr - np.eye(k_dim), 0, atol=0.1)
+
+
+def test_independence_copula_args():
+    copula = IndependenceCopula()
+    # no parameters, only rvs checks the arguments
+    for args in [(), None]:
+        assert copula.rvs(3, args=args, rng=0).shape == (3, 2)
+    with pytest.raises(ValueError, match="does not use copula parameters"):
+        copula.rvs(3, args=(0.5,))
+
+
+def test_independence_copula_unavailable():
+    copula = IndependenceCopula()
+    with pytest.raises(NotImplementedError, match="constant"):
+        copula.plot_pdf()
+    # no parameter to estimate from tau
+    data = copula.rvs(100, rng=0)
+    with pytest.raises(NotImplementedError):
+        copula.fit_corr_param(data)
+
+
+def test_independence_copula_tau_simulated():
+    # the standard error of Kendall's tau is about 0.015 for 2000 observations
+    tau = IndependenceCopula().tau_simulated(nobs=2000, rng=np.random.default_rng(5))
+    assert_allclose(tau, 0, atol=0.06)
+
+
+class _ProductCopula(Copula):
+    # minimal subclass with only the abstract methods, independence
+    def pdf(self, u, args=()):
+        return np.ones(np.asarray(u).shape[:-1])
+
+    def cdf(self, u, args=()):
+        return np.prod(u, axis=-1)
+
+
+class _TauCopula(_ProductCopula):
+    # parameter is Kendall's tau
+    def _arg_from_tau(self, tau):
+        return tau
+
+
+def test_copula_base_class():
+    # abstract class
+    with pytest.raises(TypeError):
+        Copula()
+
+    copula = _ProductCopula()
+    assert copula.k_dim == 2
+    assert _ProductCopula(k_dim=4).k_dim == 4
+    u = np.array([[0.2, 0.3], [0.5, 0.9]])
+    # the default logpdf is the log of the pdf
+    assert_allclose(copula.logpdf(u), np.log(copula.pdf(u)), atol=1e-14)
+    # subclasses need to define rvs and the parameter from tau
+    with pytest.raises(NotImplementedError):
+        copula.rvs(3)
+    with pytest.raises(NotImplementedError):
+        copula.tau_simulated()
+    with pytest.raises(NotImplementedError):
+        copula.fit_corr_param(u)
+    with pytest.raises(ValueError, match="2-dimensional"):
+        _ProductCopula(k_dim=3).plot_scatter(sample=np.ones((3, 3)))
+
+
+@pytest.mark.parametrize("k_dim", [2, 3, 4])
+def test_copula_fit_corr_param_average_tau(k_dim):
+    # the parameter is estimated from the average of the pairwise Kendall's
+    # tau
+    corr = 0.5 * np.eye(k_dim) + 0.5
+    data = GaussianCopula(corr=corr, k_dim=k_dim).rvs(100, rng=np.random.default_rng(8))
+    taus = [
+        stats.kendalltau(data[:, i], data[:, j])[0]
+        for i in range(k_dim)
+        for j in range(i + 1, k_dim)
+    ]
+    res = _TauCopula(k_dim=k_dim).fit_corr_param(data)
+    assert_allclose(res, np.mean(taus), rtol=1e-12)
 
 
 class CheckRvsDim:
@@ -846,6 +1579,344 @@ class TestStudentTCopula3d(CheckRvsDim):
     )
     dim = 3
     use_pdf = True
+
+
+# ---------------------------------------------------------------------
+# Elliptical copulas: reference values, arguments, tau and tail dependence
+# ---------------------------------------------------------------------
+
+# Reference values from the R package ``copula`` 1.1.7 (R 4.6.2), at the
+# points u_ref (see above) and, for three dimensions, at
+# u3 = [[0.3, 0.5, 0.8], [0.9, 0.2, 0.4]]:
+#   > dCopula(u_ref, normalCopula(-0.6)); pCopula(u_ref, normalCopula(-0.6))
+#   > dCopula(u_ref, tCopula(-0.6, df = 5))
+#   > dCopula(u_ref, tCopula(0.5, df = 4)); dCopula(u_ref, tCopula(0, df = 4))
+#   > dCopula(u3, tCopula(c(0.8, 0.1, 0.3), dim = 3, dispstr = "un", df = 10))
+#   > cp3 <- normalCopula(c(0.8, 0.1, 0.3), dim = 3, dispstr = "un")
+#   > dCopula(u3, cp3); pCopula(u3, cp3)
+u3_ref = np.array([[0.3, 0.5, 0.8], [0.9, 0.2, 0.4]])
+corr3_ref = [[1.0, 0.8, 0.1], [0.8, 1.0, 0.3], [0.1, 0.3, 1.0]]
+
+student_pdf_ref = [
+    pytest.param(
+        None,
+        4,
+        [
+            1.109121472642680,
+            1.026214139448135,
+            1.083150143686889,
+            1.024087088390868,
+            1.436700972843466,
+            1.047486101579777,
+        ],
+        id="corr-none",
+    ),
+    pytest.param(
+        0.5,
+        4,
+        [
+            2.3236412022290844,
+            1.4249120300849680,
+            1.3151804033452881,
+            0.9917044038902756,
+            0.3410187826992220,
+            0.3770798043996171,
+        ],
+        id="corr-pos",
+    ),
+    pytest.param(
+        -0.6,
+        5,
+        [
+            0.2112017743083807,
+            0.5645827750164465,
+            0.9794917502440487,
+            0.9710248151937938,
+            4.2081430709032386,
+            2.2185030445897205,
+        ],
+        id="corr-neg",
+    ),
+]
+
+
+@pytest.mark.parametrize("corr, df, pdf", student_pdf_ref)
+def test_student_t_copula_pdf_r(corr, df, pdf):
+    copula = StudentTCopula(corr=corr, df=df)
+    if corr is None:
+        assert_allclose(copula.corr, np.eye(2))
+    assert_allclose(copula.pdf(u_ref), pdf, rtol=1e-10)
+    assert_allclose(copula.logpdf(u_ref), np.log(pdf), rtol=1e-9, atol=1e-12)
+
+
+def test_student_t_copula_pdf_3d_r():
+    copula = StudentTCopula(corr=corr3_ref, df=10, k_dim=3)
+    expected = [1.6271343880468447, 0.0325186579610488]
+    assert_allclose(copula.pdf(u3_ref), expected, rtol=1e-10)
+    # a single point gives a scalar
+    assert np.shape(copula.pdf(u3_ref[0])) == ()
+
+
+def test_gaussian_copula_negative_corr_r():
+    # negative correlation, see also gh-7647
+    copula = GaussianCopula(corr=-0.6)
+    pdf = [
+        0.1064140064244750,
+        0.6267683524046043,
+        1.0032022176537669,
+        1.0242153212941281,
+        3.4477517315559165,
+        2.0225038880214385,
+    ]
+    cdf = [
+        0.0002389755050728071,
+        0.0104793003507521396,
+        0.3400309967069680139,
+        0.3321124814903326783,
+        0.0344772995104953572,
+        0.0994393241006471251,
+    ]
+    assert_allclose(copula.pdf(u_ref), pdf, rtol=1e-10)
+    assert_allclose(copula.logpdf(u_ref), np.log(pdf), rtol=1e-10)
+    # the cdf is computed by numerical integration, absolute accuracy about
+    # 1e-5 in both packages
+    assert_allclose(copula.cdf(u_ref, rng=0), cdf, atol=1e-4)
+    assert_allclose(copula.tau(), 2 * np.arcsin(-0.6) / np.pi, rtol=1e-14)
+
+
+def test_gaussian_copula_3d_r():
+    copula = GaussianCopula(corr=corr3_ref, k_dim=3)
+    assert_allclose(copula.pdf(u3_ref), [1.58550040782467216, 0.01495922925761303])
+    # numerical integration, see above for atol
+    assert_allclose(
+        copula.cdf(u3_ref, rng=0), [0.2311845397860755, 0.1136474260790316], atol=1e-4
+    )
+
+
+def test_gaussian_copula_default_corr_is_independence():
+    # the default is the identity matrix
+    copula = GaussianCopula()
+    assert_allclose(copula.corr, np.eye(2))
+    assert_allclose(copula.pdf(u_ref), 1, rtol=1e-12)
+    # cdf: numerical integration, see above for atol
+    assert_allclose(copula.cdf(u_ref, rng=0), u_ref.prod(axis=1), atol=1e-4)
+
+    copula = GaussianCopula(k_dim=3)
+    assert_allclose(copula.corr, np.eye(3))
+    assert_allclose(copula.pdf(u3_ref), 1, rtol=1e-12)
+
+
+@pytest.mark.parametrize("corr", [0.3, [[1, 0.3], [0.3, 1]], np.array([[1, 0.3], [0.3, 1]])])
+@pytest.mark.parametrize("cls", [GaussianCopula, StudentTCopula])
+def test_elliptical_corr_forms(cls, corr):
+    kwargs = {"df": 4} if cls is StudentTCopula else {}
+    copula = cls(corr=corr, **kwargs)
+    assert isinstance(copula.corr, np.ndarray)
+    assert_allclose(copula.corr, [[1, 0.3], [0.3, 1]])
+    assert copula.k_dim == 2
+    # kendall's tau uses the off-diagonal element
+    assert_allclose(copula.tau(), 2 * np.arcsin(0.3) / np.pi, rtol=1e-14)
+
+
+def test_student_t_copula_attributes():
+    copula = StudentTCopula(corr=0.3, df=4)
+    assert copula.df == 4
+    assert copula.args[1] == 4
+    assert_allclose(copula.args[0], [[1, 0.3], [0.3, 1]])
+    copula = StudentTCopula(df=4, k_dim=3)
+    assert_allclose(copula.corr, np.eye(3))
+
+
+def test_gaussian_copula_allow_singular():
+    # perfectly correlated, the sample is on the diagonal
+    copula = GaussianCopula(corr=[[1.0, 1.0], [1.0, 1.0]], allow_singular=True)
+    rvs = copula.rvs(20, rng=np.random.default_rng(0))
+    assert rvs.shape == (20, 2)
+    assert_allclose(rvs[:, 0], rvs[:, 1], rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "copula",
+    [GaussianCopula(corr=0.5), StudentTCopula(corr=0.5, df=4)],
+    ids=["gaussian", "student_t"],
+)
+@pytest.mark.parametrize("method", ["pdf", "logpdf", "rvs"])
+def test_elliptical_args_not_allowed(copula, method):
+    # copula parameters are attributes, args are only accepted if empty
+    func = getattr(copula, method)
+    data = 5 if method == "rvs" else u_ref
+    expected = func(data, rng=0) if method == "rvs" else func(data)
+    # logpdf of the base class unpacks args
+    for args in [()] if method == "logpdf" else [(), None]:
+        if method == "rvs":
+            res = func(data, args=args, rng=0)
+        else:
+            res = func(data, args=args)
+        assert_allclose(res, expected, rtol=1e-14)
+    with pytest.raises(ValueError, match="copula parameters in attributes"):
+        func(data, args=(0.5,))
+
+
+def test_gaussian_copula_cdf_args_not_allowed():
+    copula = GaussianCopula(corr=0.5)
+    with pytest.raises(ValueError, match="copula parameters in attributes"):
+        copula.cdf(u_ref, args=(0.5,))
+
+
+def test_student_t_copula_cdf_not_implemented():
+    copula = StudentTCopula(corr=0.5, df=4)
+    with pytest.raises(NotImplementedError, match="closed form"):
+        copula.cdf(u_ref)
+
+
+def _bvn_cdf(x, y, rho):
+    # bivariate standard normal cdf by numerical integration of
+    # int_{-inf}^x phi(s) Phi((y - rho s) / sqrt(1 - rho^2)) ds
+    from scipy import integrate
+
+    sd = np.sqrt(1 - rho**2)
+    return integrate.quad(
+        lambda s: stats.norm.pdf(s) * stats.norm.cdf((y - rho * s) / sd),
+        -np.inf,
+        x,
+        epsabs=1e-12,
+        epsrel=1e-12,
+    )[0]
+
+
+def _gaussian_copula_cdf(u, rho):
+    x = stats.norm.ppf(u)
+    return np.array([_bvn_cdf(a, b, rho) for a, b in x])
+
+
+def test_elliptical_cdf_rng():
+    # the cdf is computed by numerical integration with an absolute
+    # accuracy of about 1e-5
+    copula = GaussianCopula(corr=0.5)
+    expected = _gaussian_copula_cdf(u_ref, 0.5)
+    res = copula.cdf(u_ref, rng=np.random.default_rng(0))
+    assert_allclose(res, expected, atol=1e-4)
+    # the deprecated keyword
+    with pytest.warns(FutureWarning, match="random_state"):
+        res2 = copula.cdf(u_ref, random_state=0)
+    assert_allclose(res2, expected, atol=1e-4)
+
+class _FrozenWithoutRng:
+    # frozen multivariate distribution, cdf without ``rng`` keyword
+    def __init__(self, frozen):
+        self._frozen = frozen
+
+    def cdf(self, x):
+        return self._frozen.cdf(x)
+
+
+class _GaussianNoRngCopula(GaussianCopula):
+    # user defined elliptical copula, the distribution of the multivariate
+    # normal does not accept ``rng`` (as in old versions of scipy)
+    def __init__(self, corr):
+        super().__init__(corr=corr)
+        self.distr_mv = _FrozenWithoutRng(self.distr_mv)
+
+
+def test_elliptical_cdf_distribution_without_rng():
+    corr = [[1.0, 0.5], [0.5, 1.0]]
+    expected = _gaussian_copula_cdf(u_ref, 0.5)
+    copula = _GaussianNoRngCopula(corr)
+    assert_allclose(copula.cdf(u_ref, rng=0), expected, atol=1e-4)
+    assert_allclose(copula.cdf(u_ref), expected, atol=1e-4)
+
+
+def test_elliptical_tau_explicit_corr():
+    # corr as argument instead of the attribute of the copula
+    copula = GaussianCopula(corr=0.1)
+    corr = np.array([[1.0, 0.3], [0.3, 1.0]])
+    expected = 2 * np.arcsin(0.3) / np.pi
+    assert_allclose(copula.tau(corr), expected, rtol=1e-14)
+    assert_allclose(copula.tau(corr=np.array(0.3)), expected, rtol=1e-14)
+    # R: tau(normalCopula(0.5)), tau(tCopula(0.5, df = 4))
+    assert_allclose(copula.tau(np.array(0.5)), 1 / 3, rtol=1e-14)
+    assert_allclose(StudentTCopula(corr=0.1, df=4).tau(np.array(0.5)), 1 / 3)
+    # elementwise for matrices that are not 2 by 2
+    corr3 = np.array(corr3_ref)
+    assert_allclose(copula.tau(corr3), 2 * np.arcsin(corr3) / np.pi, rtol=1e-14)
+    # and the inverse
+    assert_allclose(copula.corr_from_tau(expected), 0.3, rtol=1e-14)
+    assert_allclose(
+        copula.corr_from_tau(np.array([-0.5, 0.0, 1 / 3])),
+        np.sin(np.array([-0.5, 0.0, 1 / 3]) * np.pi / 2),
+        rtol=1e-14,
+    )
+
+
+@pytest.mark.parametrize(
+    "corr, df, expected",
+    [
+        # R: lambda(tCopula(0.5, df = 4)), lambda(tCopula(-0.3, df = 3)),
+        # lambda(tCopula(0.8, df = 10)); lower and upper are equal
+        (0.5, 4, 0.2531699951003227),
+        (-0.3, 3, 0.05268471457492039),
+        (0.8, 10, 0.2925184553957731),
+    ],
+)
+def test_student_t_dependence_tail_r(corr, df, expected):
+    # explicit corr, as 2 by 2 matrix and as scalar array, the copula has
+    # other values of corr
+    copula = StudentTCopula(corr=0.1, df=df)
+    for c in [np.array([[1.0, corr], [corr, 1.0]]), np.array(corr)]:
+        lower, upper = copula.dependence_tail(c)
+        assert_allclose(lower, expected, rtol=1e-12)
+        assert_allclose(upper, expected, rtol=1e-12)
+    # attribute
+    lower, upper = StudentTCopula(corr=corr, df=df).dependence_tail()
+    assert_allclose([lower, upper], expected, rtol=1e-12)
+    # array of correlations, one df
+    lower, upper = copula.dependence_tail(np.array([corr, corr]))
+    assert_allclose(lower, [expected, expected], rtol=1e-12)
+
+
+def test_gaussian_dependence_tail_r():
+    # R: lambda(normalCopula(0.5)) is c(lower = 0, upper = 0)
+    assert GaussianCopula(corr=0.5).dependence_tail() == (0, 0)
+
+
+def _kendall_tau_matrix(x):
+    k = x.shape[1]
+    tau = np.eye(k)
+    for i in range(k):
+        for j in range(i + 1, k):
+            tau[i, j] = tau[j, i] = stats.kendalltau(x[:, i], x[:, j])[0]
+    return tau
+
+
+@pytest.mark.parametrize(
+    "copula",
+    [GaussianCopula(corr=0.6), StudentTCopula(corr=0.6, df=4)],
+    ids=["gaussian", "student_t"],
+)
+def test_elliptical_fit_corr_param(copula):
+    # R: iTau(normalCopula(), tau) = sin(tau * pi / 2)
+    data = copula.rvs(200, rng=np.random.default_rng(12345))
+    tau = stats.kendalltau(data[:, 0], data[:, 1])[0]
+    assert_allclose(copula.fit_corr_param(data), np.sin(tau * np.pi / 2), rtol=1e-12)
+    # a pandas DataFrame
+    import pandas as pd
+
+    res = copula.fit_corr_param(pd.DataFrame(data))
+    assert_allclose(res, np.sin(tau * np.pi / 2), rtol=1e-12)
+
+
+@pytest.mark.parametrize("cls", [GaussianCopula, StudentTCopula])
+def test_elliptical_fit_corr_param_3d(cls):
+    kwargs = {"df": 5} if cls is StudentTCopula else {}
+    copula = cls(corr=corr3_ref, k_dim=3, **kwargs)
+    data = copula.rvs(300, rng=np.random.default_rng(54321))
+    tau = _kendall_tau_matrix(data)
+    res = copula.fit_corr_param(data)
+    assert res.shape == (3, 3)
+    assert_allclose(res, np.sin(tau * np.pi / 2), rtol=1e-12)
+    # unit diagonal, symmetric
+    assert_allclose(np.diag(res), 1, rtol=1e-12)
+    assert_allclose(res, res.T, rtol=1e-12)
 
 
 class TestClaytonCopula(CheckModernCopula):
@@ -1035,6 +2106,78 @@ def test_plot_pdf_grid_matches_pdf(close_figures):
     assert_allclose(clim, (expected_min, expected_max))
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_pdf_axes_and_ticks(close_figures):
+    import matplotlib.pyplot as plt
+
+    copula = FrankCopula(theta=2)
+    fig0, axes = plt.subplots(1, 2)
+    fig = copula.plot_pdf(ticks_nbr=5, ax=axes[1])
+    # the figure of the given axes is returned and used
+    assert fig is fig0
+    assert len(fig.axes) == 3
+    assert len(axes[0].collections) == 0
+    assert len(axes[1].collections) > 0
+    assert axes[1].get_xlabel() == "u"
+    assert axes[1].get_ylabel() == "v"
+    assert_allclose(axes[1].get_aspect(), 1.0)
+
+    # color bar ticks are equally spaced between the 5th and 95th percentile
+    # of the pdf on the grid used by plot_pdf
+    eps = 1e-4
+    grid = np.linspace(eps, 1 - eps, 100)
+    uu, vv = np.meshgrid(grid, grid)
+    points = np.column_stack([uu.ravel(), vv.ravel()])
+    pdf = FrankCopula(theta=2).pdf(points)
+    expected = np.linspace(np.percentile(pdf, 5), np.percentile(pdf, 95), 5)
+    cbar_ax = fig.axes[-1]
+    assert_allclose(cbar_ax.get_yticks(), expected, rtol=1e-10)
+    assert cbar_ax.get_ylabel() == "p"
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_pdf_higher_dim_plots_bivariate(close_figures):
+    # a copula with more than 2 dimensions plots the bivariate density with a
+    # warning, the Clayton copula of dimension 3 evaluates its bivariate
+    # density but warns that the dimension does not match k_dim
+    copula = ClaytonCopula(theta=2.0, k_dim=3)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        fig = copula.plot_pdf(ticks_nbr=4)
+    categories = {w.category: str(w.message) for w in record}
+    assert set(categories) == {RuntimeWarning, FutureWarning}
+    assert "Plotting 2-dimensional Copula" in categories[RuntimeWarning]
+    assert "different dimension than k_dim" in categories[FutureWarning]
+
+    eps = 1e-4
+    grid = np.linspace(eps, 1 - eps, 100)
+    uu, vv = np.meshgrid(grid, grid)
+    points = np.column_stack([uu.ravel(), vv.ravel()])
+    # R: dCopula(u, claytonCopula(2)) is the same bivariate density
+    pdf = ClaytonCopula(theta=2.0).pdf(points)
+    expected = np.linspace(np.percentile(pdf, 5), np.percentile(pdf, 95), 4)
+    assert_allclose(fig.axes[-1].get_yticks(), expected, rtol=1e-10)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_scatter_axes_and_rng(close_figures):
+    import matplotlib.pyplot as plt
+
+    copula = FrankCopula(theta=3)
+    fig0, axes = plt.subplots(1, 2)
+    fig, sample = copula.plot_scatter(nobs=60, rng=17, ax=axes[0])
+    assert fig is fig0
+    # the sample is the sample of rvs with the same seed
+    assert_allclose(sample, copula.rvs(60, rng=17))
+    assert_allclose(axes[0].collections[0].get_offsets(), sample)
+    assert len(axes[1].collections) == 0
+    assert axes[0].get_xlabel() == "u"
+    assert axes[0].get_ylabel() == "v"
+
+
 tau_simulated_cases = [
     GaussianCopula(corr=0.6),
     StudentTCopula(corr=0.6, df=4),
@@ -1112,6 +2255,67 @@ def test_student_t_copula_spearmans_rho_simulated():
     rho_hat = stats.spearmanr(sample[:, 0], sample[:, 1])[0]
     rho_exact = copula.spearmans_rho()
     assert_allclose(rho_hat, rho_exact, atol=0.05)
+
+
+@pytest.mark.parametrize(
+    "rng, expected_idx",
+    [
+        (np.random.RandomState(42), np.random.RandomState(42).randint(0, 30, size=12)),
+        (np.random.default_rng(42), np.random.default_rng(42).integers(0, 30, size=12)),
+        (42, np.random.default_rng(42).integers(0, 30, size=12)),
+    ],
+    ids=["random_state", "generator", "int"],
+)
+def test_rvs_kernel_rng_types(rng, expected_idx):
+    # the bootstrap indices are the first draws of the random number generator
+    sample = np.random.default_rng(0).uniform(0.05, 0.95, size=(30, 3))
+    krvs, idx, xi = rvs_kernel(sample, size=12, bw=0.1, rng=rng, return_extras=True)
+    assert_allclose(idx, expected_idx)
+    assert_allclose(xi, sample[expected_idx])
+    assert krvs.shape == (12, 3)
+    assert np.all((krvs > 0) & (krvs < 1))
+    # without extras
+    res = rvs_kernel(sample, size=12, bw=0.1, rng=42)
+    assert isinstance(res, np.ndarray)
+    assert res.shape == (12, 3)
+
+
+def test_rvs_kernel_custom_kernel():
+    sample = np.random.default_rng(1).uniform(0.05, 0.95, size=(20, 3))
+    calls = []
+
+    def kernel(x, bw):
+        calls.append((x.shape, bw))
+        return x * bw
+
+    krvs, idx, xi = rvs_kernel(
+        sample, size=15, bw=0.5, k_func=kernel, rng=0, return_extras=True
+    )
+    # called once for each column with the observations drawn for that column
+    assert calls == [((15,), 0.5)] * 3
+    assert_allclose(krvs, 0.5 * sample[idx], rtol=1e-14)
+
+    # the identity kernel returns the resampled observations
+    krvs, idx, xi = rvs_kernel(
+        sample, size=15, k_func=lambda x, bw: x, rng=np.random.RandomState(3),
+        return_extras=True,
+    )
+    assert_allclose(krvs, xi, rtol=1e-14)
+
+
+def test_rvs_kernel_default_kernel_distribution():
+    # default kernel: Beta(x / bw, (1 - x) / bw + 1), here for x = 0.3 and
+    # bw = 0.5 a Beta(0.6, 2.4) distribution
+    x, bw = 0.3, 0.5
+    sample = np.full((10, 2), x)
+    krvs = rvs_kernel(sample, size=3000, bw=bw, rng=np.random.default_rng(2024))
+    ref = stats.beta(x / bw, (1 - x) / bw + 1)
+    # the threshold is small to make false failures unlikely
+    assert stats.kstest(krvs[:, 0], ref.cdf).pvalue > 1e-4
+    assert stats.kstest(krvs[:, 1], ref.cdf).pvalue > 1e-4
+    # mean of the beta distribution is x / (1 + bw), the standard error is
+    # 0.2 / sqrt(3000) = 0.004
+    assert_allclose(krvs.mean(axis=0), x / (1 + bw), atol=0.02)
 
 
 def test_rvs_kernel_small_bandwidth_stays_near_source():
