@@ -25,7 +25,7 @@ def _deprecated(name, replacement):
     # stacklevel 3: the caller of the deprecated function or class
     warnings.warn(
         f"statsmodels.sandbox.tools.cross_val.{name} is deprecated and will be "
-        f"removed after statsmodels 0.18 is released. Use {replacement} "
+        f"removed in statsmodels 0.18.0. Use {replacement} "
         "instead.",
         FutureWarning,
         stacklevel=3,
@@ -39,8 +39,8 @@ class LeaveOneOut:
 
     .. deprecated:: 0.16.0
 
-       ``LeaveOneOut`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``sklearn.model_selection.LeaveOneOut``
+       ``LeaveOneOut`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``sklearn.model_selection.LeaveOneOut``
        instead.
     """
 
@@ -91,8 +91,8 @@ class LeavePOut:
 
     .. deprecated:: 0.16.0
 
-       ``LeavePOut`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``sklearn.model_selection.LeavePOut`` instead.
+       ``LeavePOut`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``sklearn.model_selection.LeavePOut`` instead.
     """
 
     def __init__(self, n, p):
@@ -148,8 +148,8 @@ class KFold:
 
     .. deprecated:: 0.16.0
 
-       ``KFold`` is deprecated and will be removed after statsmodels 0.18 is
-       released. Use ``sklearn.model_selection.KFold`` instead. It is known
+       ``KFold`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``sklearn.model_selection.KFold`` instead. It is known
        to return empty test folds, whose training set is the whole sample,
        when ``(k - 1) * ceil(n / k) >= n``, for example for ``n=10`` and
        ``k=6``.
@@ -214,8 +214,8 @@ class LeaveOneLabelOut:
 
     .. deprecated:: 0.16.0
 
-       ``LeaveOneLabelOut`` is deprecated and will be removed after
-       statsmodels 0.18 is released. Use
+       ``LeaveOneLabelOut`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
        ``sklearn.model_selection.LeaveOneGroupOut`` instead.
     """
 
@@ -273,8 +273,8 @@ def split(train_indexes, test_indexes, *args):
 
     .. deprecated:: 0.16.0
 
-       ``split`` is deprecated and will be removed after statsmodels 0.18 is
-       released. Use indexing, ``arg[train_indexes]`` and
+       ``split`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use indexing, ``arg[train_indexes]`` and
        ``arg[test_indexes]``, instead.
     """
     _deprecated("split", "indexing, arg[train_indexes] and arg[test_indexes],")
@@ -299,8 +299,8 @@ class KStepAhead:
 
     .. deprecated:: 0.16.0
 
-       ``KStepAhead`` is deprecated and will be removed after statsmodels
-       0.18 is released. Use ``sklearn.model_selection.TimeSeriesSplit``
+       ``KStepAhead`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``sklearn.model_selection.TimeSeriesSplit``
        instead. It is known to stop one split early, so that the last
        observation is never in a test set.
     """

@@ -18,8 +18,8 @@ def pca(data, keepdim=0, normalize=0, demean=True):
 
     .. deprecated:: 0.16.0
 
-       ``pca`` is deprecated and will be removed after statsmodels 0.18 is
-       released. Use :class:`statsmodels.multivariate.pca.PCA` instead. It
+       ``pca`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use :class:`statsmodels.multivariate.pca.PCA` instead. It
        is known to return complex arrays, with zero imaginary parts, on
        recent NumPy versions, and an ``xreduced`` that is not a
        reconstruction of the data when ``normalize`` is true.
@@ -57,7 +57,7 @@ def pca(data, keepdim=0, normalize=0, demean=True):
     """
     warnings.warn(
         "statsmodels.sandbox.tools.tools_pca.pca is deprecated and will be "
-        "removed after statsmodels 0.18 is released. Use "
+        "removed in statsmodels 0.18.0. Use "
         "statsmodels.multivariate.pca.PCA instead.",
         FutureWarning,
         stacklevel=2,
@@ -104,8 +104,8 @@ def pcasvd(data, keepdim=0, demean=True):
 
     .. deprecated:: 0.16.0
 
-       ``pcasvd`` is deprecated and will be removed after statsmodels 0.18
-       is released. Use :class:`statsmodels.multivariate.pca.PCA` with
+       ``pcasvd`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use :class:`statsmodels.multivariate.pca.PCA` with
        ``method="svd"`` instead.
 
     Parameters
@@ -140,7 +140,7 @@ def pcasvd(data, keepdim=0, demean=True):
     """
     warnings.warn(
         "statsmodels.sandbox.tools.tools_pca.pcasvd is deprecated and will be "
-        "removed after statsmodels 0.18 is released. Use "
+        "removed in statsmodels 0.18.0. Use "
         'statsmodels.multivariate.pca.PCA with method="svd" instead.',
         FutureWarning,
         stacklevel=2,
