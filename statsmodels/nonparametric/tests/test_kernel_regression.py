@@ -1162,6 +1162,85 @@ def test_kernelreg_cv_ls_bw_without_neighbour():
     assert model.cv_loo(model.bw, model.est["ll"]) < np.finfo(np.float64).max
 
 
+def _loo_data(var_type, nobs=25):
+    rng = np.random.default_rng(20261229)
+    columns = {
+        "c": lambda: rng.standard_normal(nobs),
+        "o": lambda: rng.integers(0, 4, nobs).astype(float),
+        "u": lambda: rng.integers(0, 3, nobs).astype(float),
+    }
+    exog = np.column_stack([columns[vtype]() for vtype in var_type])
+    endog = np.sin(exog.sum(1)) + 0.2 * rng.standard_normal(nobs)
+    return endog, exog
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize(
+    "var_type, kernels",
+    [
+        ("c", {}),
+        ("cc", {}),
+        ("ccc", {}),
+        ("c", {"ckertype": "tricube"}),
+        ("cc", {"ckertype": "tricube"}),
+        ("cu", {}),
+        ("cu", {"ukertype": "aitchison_aitken_reg"}),
+        ("co", {}),
+        ("co", {"okertype": "wangryzin_reg"}),
+        ("cou", {}),
+        (
+            "cou",
+            {
+                "ckertype": "tricube",
+                "okertype": "wangryzin_reg",
+                "ukertype": "aitchison_aitken_reg",
+            },
+        ),
+        ("u", {}),
+        ("o", {}),
+        ("ou", {"okertype": "wangryzin_reg"}),
+    ],
+)
+def test_kernelreg_vectorized_lc_cv_loo(var_type, kernels):
+    # The bandwidth search of the local constant estimator uses a vectorized
+    # leave-one-out criterion, which is the criterion of cv_loo
+    endog, exog = _loo_data(var_type)
+    # the tricube kernel is zero beyond the bandwidth
+    width = 3.0 if kernels.get("ckertype") == "tricube" else 0.8
+    bw = np.array([{"c": width, "o": 0.4, "u": 0.3}[vtype] for vtype in var_type])
+    model = KernelReg(endog, exog, var_type, reg_type="lc", bw=bw, rng=0, **kernels)
+    expected = model.cv_loo(bw, model.est["lc"])
+    # every leave-one-out estimate is defined at this bandwidth
+    assert expected < 1
+    npt.assert_allclose(model._cv_loo_lc(bw), expected, rtol=1e-12)
+    # the criterion of the local constant estimator also on a local linear model
+    model = KernelReg(endog, exog, var_type, reg_type="ll", bw=bw, rng=0, **kernels)
+    npt.assert_allclose(model._cv_loo_lc(bw), expected, rtol=1e-12)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize(
+    "var_type, kernels",
+    [("c", {}), ("cc", {}), ("cu", {}), ("co", {"okertype": "wangryzin_reg"})],
+)
+def test_kernelreg_lc_cv_ls_bw_with_vectorized_criterion(
+    var_type, kernels, monkeypatch
+):
+    # The vectorized criterion does not change the bandwidth of the search.
+    # The criteria agree to rounding, which can change the last steps of the
+    # search.
+    endog, exog = _loo_data(var_type, nobs=40)
+    model = KernelReg(
+        endog, exog, var_type, reg_type="lc", bw="cv_ls", rng=0, **kernels
+    )
+    monkeypatch.setattr(KernelReg, "_cv_loo_lc", KernelReg.cv_loo)
+    expected = KernelReg(
+        endog, exog, var_type, reg_type="lc", bw="cv_ls", rng=0, **kernels
+    )
+    npt.assert_allclose(model.bw, expected.bw, rtol=1e-6)
+    assert model.cv_loo(model.bw, model.est["lc"]) < 1
+
+
 def test_kernelreg_cv_ls_bw_of_ordered_variable_below_one():
     # The Wang-Ryzin kernel is zero for bw = 1.  A local linear fit of codes
     # on a large scale ended with an unbounded bandwidth and failed with a
