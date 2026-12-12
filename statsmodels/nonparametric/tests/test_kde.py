@@ -559,9 +559,10 @@ def test_clip_methods(kernel, fft, weighted):
     rng = np.random.default_rng(7195)
     x = rng.standard_normal(40)
     weights = rng.uniform(1, 2, 40) if weighted else None
-    clip = (-1.0, 1.5)
+    # the bounds are observations, which clip drops
+    clip = (np.sort(x)[5], np.sort(x)[-8])
     keep = (x > clip[0]) & (x < clip[1])
-    assert 0 < keep.sum() < 40
+    assert keep.sum() == 26
     kwargs = {"kernel": kernel, "bw": 0.4, "fft": fft, "gridsize": 64}
     res = KDE(x).fit(weights=weights, clip=clip, **kwargs)
     kept_weights = None if weights is None else weights[keep]
