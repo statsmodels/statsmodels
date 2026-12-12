@@ -8,6 +8,8 @@ This file focuses on behavior not exercised there: NdKernel, the shared
 CustomKernel helper methods, and a bug in in_domain() found while writing
 these tests.
 """
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
@@ -28,6 +30,15 @@ from statsmodels.sandbox.nonparametric.kernels import (
     Tricube,
     Triweight,
     Uniform,
+)
+from statsmodels.sandbox.nonparametric.smoothers import KernelSmoother
+
+# NdKernel, CustomKernel.in_domain, smooth, smoothvar and smoothconf, and
+# Biweight.smoothconf_ are deprecated; their tests stay until the removal
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.nonparametric\.kernels\.(NdKernel|"
+    r"CustomKernel\.(in_domain|smooth|smoothvar|smoothconf)|Biweight\."
+    "smoothconf_) is not used by statsmodels:FutureWarning"
 )
 
 
@@ -387,15 +398,18 @@ class TestSmoothVar:
     def test_biweight_generic(self):
         # the Biweight methods agree with the generic ones of CustomKernel
         k = Biweight(h=0.4)
+        generic = CustomKernel(
+            lambda u: 15 / 16 * (1 - u**2) ** 2, h=0.4, domain=[-1.0, 1.0], norm=1.0
+        )
         for x in self.xg:
             assert_allclose(
                 k.smooth(self.xs, self.ys, x),
-                CustomKernel.smooth(k, self.xs, self.ys, x),
+                generic.smooth(self.xs, self.ys, x),
                 rtol=1e-12,
             )
             assert_allclose(
                 k.smoothvar(self.xs, self.ys, x),
-                CustomKernel.smoothvar(k, self.xs, self.ys, x),
+                generic.smoothvar(self.xs, self.ys, x),
                 rtol=1e-12,
             )
 
@@ -510,3 +524,79 @@ def test_cosine2_matches_stata_definition_at_zero():
     # K(0) = 1 + cos(0) = 2, normalized by norm_const
     k = Cosine2()
     assert_allclose(k.weight(0.0), k.norm_const * 2.0)
+
+
+DEPRECATED = (
+    r"statsmodels\.sandbox\.nonparametric\.kernels\.{} is not used by statsmodels"
+)
+
+
+@pytest.mark.parametrize("method", ["in_domain", "smooth", "smoothvar", "smoothconf"])
+@pytest.mark.parametrize("kernel", [Gaussian, Epanechnikov, Biweight])
+def test_deprecated_methods(kernel, method):
+    # the generic methods and those that Gaussian and Biweight override
+    xs = np.linspace(-1, 1, 11)
+    ys = xs**2
+    k = kernel(h=0.5)
+    match = DEPRECATED.format(rf"CustomKernel\.{method}")
+    with pytest.warns(FutureWarning, match=match) as rec:
+        getattr(k, method)(xs, ys, np.float64(0.25))
+    # one warning, also where the method uses the others, at the caller
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+
+
+def test_biweight_smoothconf__deprecated():
+    xs = np.linspace(-1, 1, 11)
+    with pytest.warns(
+        FutureWarning, match=DEPRECATED.format(r"Biweight\.smoothconf_")
+    ) as rec:
+        Biweight(h=0.5).smoothconf_(xs, xs**2, np.float64(0.25))
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+
+
+@pytest.mark.filterwarnings("ignore:the matrix subclass:PendingDeprecationWarning")
+def test_ndkernel_deprecated():
+    with pytest.warns(FutureWarning, match=DEPRECATED.format("NdKernel")) as rec:
+        NdKernel(2)
+    future = [w for w in rec if w.category is FutureWarning]
+    assert len(future) == 1
+    assert future[0].filename == __file__
+
+
+def test_kernelsmoother_does_not_warn():
+    # KernelSmoother uses the kernels' smoothing methods without warning
+    rng = np.random.default_rng(1618)
+    x = np.linspace(-2, 2, 50)
+    y = x**2 + rng.normal(scale=0.2, size=50)
+    xg = np.array([-1.0, 0.0, 1.0])
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        for kernel in (Gaussian(h=0.5), Epanechnikov(h=0.5), Biweight(h=0.5)):
+            ks = KernelSmoother(x, y, Kernel=kernel)
+            fitted = ks.predict(xg)
+            assert_allclose(ks.predict(xg[1]), fitted[1], rtol=1e-13)
+            assert_allclose(ks(xg), fitted, rtol=1e-13)
+            assert_allclose(ks.conf(xg)[:, 1], fitted, rtol=1e-13)
+            assert_allclose(ks.std(xg) ** 2, ks.var(xg), rtol=1e-13)
+            ks.conf(10)
+    assert [str(w.message) for w in rec if w.category is FutureWarning] == []
+
+
+def test_smoothconf_alpha():
+    # the half width of the band is proportional to the normal quantile
+    # 1 - alpha / 2: 1.6448536269514722 for alpha = 0.1, 1.959963984540054
+    # for the default alpha = 0.05
+    xs = np.linspace(-1, 1, 25)
+    ys = xs**2 + np.random.default_rng(5).normal(scale=0.1, size=25)
+    k = Gaussian(h=0.3)
+    lower, yhat, upper = k.smoothconf(xs, ys, np.float64(0.2))
+    res = k.smoothconf(xs, ys, np.float64(0.2), alpha=0.1)
+    ratio = 1.6448536269514722 / 1.959963984540054
+    assert_allclose(res[1], yhat, rtol=1e-13)
+    assert_allclose(
+        [res[2] - yhat, yhat - res[0]],
+        [ratio * (upper - yhat), ratio * (yhat - lower)],
+        rtol=1e-12,
+    )
