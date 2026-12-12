@@ -22,6 +22,7 @@ import warnings
 import numpy as np
 from scipy import integrate, optimize, special
 
+from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.validation import (
@@ -603,8 +604,25 @@ class KDEUnivariate:
         ``np.linspace(0, 1, len(density))``, with the same plotting positions
         as `scipy.stats.mstats.mquantiles` (alphap=0.4, betap=0.4). These are
         not the quantiles of the estimated density, which `ppf` returns.
+
+        .. deprecated:: 0.16.0
+
+           The sample quantiles do not depend on the kernel, the bandwidth
+           or the weights. After statsmodels 0.18 is released, icdf will
+           return the quantiles of the estimate at the same probabilities,
+           the inverse of `cdf`. ``ppf(np.linspace(0, 1, len(density)))``
+           returns them now.
         """
         _checkisfit(self)
+        warnings.warn(
+            "icdf returns the sample quantiles of endog, which do not depend "
+            "on the kernel, the bandwidth or the weights. After statsmodels "
+            "0.18 is released, it will return the quantiles of the estimate, "
+            "the inverse of cdf, at the same probabilities. "
+            "ppf(np.linspace(0, 1, len(density))) returns them now.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
         gridsize = len(self.density)
 
         endog = self.endog[self._in_clip]

@@ -152,7 +152,8 @@ class TestKDEGauss(CheckKDE):
     def test_icdf_gridded(self):
         kde = self.res1
         icdf = KCDEResults["gau_icdf"]
-        npt.assert_allclose(icdf, kde.icdf)
+        with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+            npt.assert_allclose(icdf, kde.icdf)
 
 
 class TestKDEGaussPandas(TestKDEGauss):
@@ -499,7 +500,12 @@ class TestKdeRefit:
     pdf2 = KDE(data2)
     pdf2.fit()
 
-    for attr in ["icdf", "cdf", "sf"]:
+    with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+        icdf = pdf.icdf
+    with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+        icdf2 = pdf2.icdf
+    assert not np.allclose(icdf[:10], icdf2[:10])
+    for attr in ["cdf", "sf"]:
         assert not np.allclose(getattr(pdf, attr)[:10], getattr(pdf2, attr)[:10])
 
 

@@ -311,6 +311,26 @@ def test_ppf_invalid():
         model.ppf(0.5)
 
 
+def test_icdf_sample_quantiles_warns():
+    rng = np.random.default_rng(1313)
+    x = rng.standard_normal(40)
+    model = KDEUnivariate(x).fit(kernel="epa", bw=0.3, fft=False, gridsize=11)
+    with pytest.warns(FutureWarning, match="icdf returns the sample quantiles") as rec:
+        icdf = model.icdf
+    assert rec[0].filename == __file__
+    # Hyndman and Fan (1996) plotting positions with alpha = beta = 0.4:
+    # interpolate the order statistics at n p + 0.4 + 0.2 p
+    prob = np.linspace(0, 1, 11)
+    position = x.size * prob + 0.4 + 0.2 * prob
+    k = np.clip(np.floor(position).astype(int), 1, x.size - 1)
+    gamma = np.clip(position - k, 0.0, 1.0)
+    xs = np.sort(x)
+    expected = (1 - gamma) * xs[k - 1] + gamma * xs[k]
+    assert_allclose(icdf, expected, rtol=1e-14)
+    # the quantiles of the estimate are not the sample quantiles
+    assert not np.allclose(model.ppf(prob[1:-1]), icdf[1:-1])
+
+
 def test_gaussian_upper_tail_and_shifted_grid():
     # Closed-form single-component normal probabilities at >8 sigma.
     for location in [0.0, 1e6]:
