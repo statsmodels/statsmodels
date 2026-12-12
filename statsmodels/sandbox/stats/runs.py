@@ -37,13 +37,13 @@ def __getattr__(name):
         if replacement is None:
             msg = (
                 f"statsmodels.sandbox.stats.runs.{name} is not used by "
-                "statsmodels and is deprecated. It will be removed after "
-                "statsmodels 0.18 is released."
+                "statsmodels and is deprecated. It will be removed in "
+                "statsmodels 0.18.0."
             )
         else:
             msg = (
                 f"statsmodels.sandbox.stats.runs.{name} is deprecated and will "
-                "be removed after statsmodels 0.18 is released. Use "
+                "be removed in statsmodels 0.18.0. Use "
                 f"{replacement} instead."
             )
     else:

@@ -431,7 +431,7 @@ class _TotalRunsProb:
 
     Private. Served, with a deprecation warning, as
     statsmodels.sandbox.stats.runs.TotalRunsProb, which is not used by
-    statsmodels and will be removed after statsmodels 0.18 is released.
+    statsmodels and will be removed in statsmodels 0.18.0.
 
     This is the exact probability distribution for the (Wald-Wolfowitz)
     runs test. The random variable is the total number of runs if the
@@ -498,7 +498,7 @@ class _RunsProb:
 
     Private. Served, with a deprecation warning, as
     statsmodels.sandbox.stats.runs.RunsProb, which is not used by
-    statsmodels and will be removed after statsmodels 0.18 is released. Its
+    statsmodels and will be removed in statsmodels 0.18.0. Its
     method ``pdf_nb`` is a stub that returns None.
 
     The underlying process is assumed to be a sequence of Bernoulli trials
@@ -566,7 +566,7 @@ def _median_test_ksample(x, groups):
 
     Private. Served, with a deprecation warning, as
     statsmodels.sandbox.stats.runs.median_test_ksample, which will be
-    removed after statsmodels 0.18 is released; the replacement is
+    removed in statsmodels 0.18.0; the replacement is
     scipy.stats.median_test(..., correction=False). It is known to compute
     the p-value with the wrong degrees of freedom, 2k - 2 instead of k - 1
     for k groups; the statistic is correct.

@@ -70,8 +70,8 @@ def test_moved(name):
         (
             "median_test_ksample",
             (
-                "is deprecated and will be removed after statsmodels 0.18 is "
-                "released. Use scipy.stats.median_test(..., correction=False) "
+                "is deprecated and will be removed in statsmodels 0.18.0. "
+                "Use scipy.stats.median_test(..., correction=False) "
                 "instead."
             ),
         ),
@@ -86,7 +86,7 @@ def test_deprecated(name, text):
     assert obj is DEPRECATED[name]
     message = str(record[0].message)
     assert text in message
-    assert "removed after statsmodels 0.18 is released" in message
+    assert "removed in statsmodels 0.18.0" in message
     assert record[0].filename == __file__
 
 
