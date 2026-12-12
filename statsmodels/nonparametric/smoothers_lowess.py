@@ -110,6 +110,15 @@ def lowess(
     Judicious choice of delta can cut computation time considerably
     for large data (N > 5000). A good choice is ``delta = 0.01 * range(exog)``.
 
+    If all of the closest points have the same x value as the point being
+    fit, for example with a discrete exog, the fit is the mean of endog over
+    all observations at that x value, weighted by the robustness weights.
+
+    .. versionchanged:: 0.16.0
+
+       The fit was endog of one of these observations, which depended on
+       their order, or nan at a point of `xvals`.
+
     If `xvals` is provided, the regression is then computed at those points
     and the fit values are returned. Otherwise, the regression is run
     at points of `exog`.
