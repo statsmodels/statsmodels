@@ -381,7 +381,7 @@ def test_ivgmm_missing(missing):
     endog_nan = endog.copy()
     endog_nan[3] = np.nan
     keep = np.arange(endog.shape[0]) != 3
-    kwds = dict(maxiter=2, optim_args={"gtol": 1e-10, "disp": 0})
+    kwds = dict(maxiter=2, optim_args={"gtol": 1e-8, "disp": 0})
     if missing == "drop":
         res = gmm.IVGMM(endog_nan, exog, instrument, missing="drop").fit(**kwds)
     else:
