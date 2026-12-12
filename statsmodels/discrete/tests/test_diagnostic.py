@@ -44,6 +44,32 @@ class TestCountDiagnostic:
         cls.res = res_poi
         cls.nobs = nobs
 
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize(
+        "label",
+        [
+            pytest.param(("observed", "model"), id="tuple"),
+            pytest.param(["observed", "model"], id="list"),
+        ],
+    )
+    @pytest.mark.parametrize("use_method", [False, True], ids=["function", "method"])
+    def test_plot_probs_label_pair(self, close_figures, label, use_method):
+        # a pair of labels, for freq and probs_predicted, as documented
+        if use_method:
+            fig = self.res.get_diagnostic().plot_probs(label=label)
+        else:
+            probs = self.res.predict_prob()
+            freq = np.bincount(self.endog) / self.nobs
+            fig = dia.plot_probs(freq, probs.mean(0), label=label)
+        fig.canvas.draw()
+
+        for ax in fig.axes[:2]:
+            texts = [t.get_text() for t in ax.get_legend().get_texts()]
+            assert texts == ["observed", "model"]
+        assert fig.axes[2].get_xlabel() == "model"
+        assert fig.axes[2].get_ylabel() == "observed"
+
     def test_count(self):
         # partially smoke
         tzi1 = dia.test_poisson_zeroinflation_jh(self.res)

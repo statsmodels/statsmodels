@@ -120,8 +120,10 @@ class CountDiagnostic:
 
         Parameters
         ----------
-        label : str, optional
-            Label used for the predicted frequencies in the plot legend.
+        label : str, tuple of str or list of str, optional
+            Label used for the predicted frequencies in the plot legend. If it
+            is a tuple or a list of two strings, then they are the labels of
+            the observed and the predicted frequencies, in this order.
         upp_xlim : int, optional
             If provided, the xlim of the first two subplots is set to
             (0, upp_xlim), otherwise the matplotlib default is used.
