@@ -314,8 +314,9 @@ class CheckMargEff:
     def test_nodummy_dydxzero(self):
         me = self.res1.get_margeff(at="zero")
         assert_almost_equal(me.margeff, self.res2.margeff_nodummy_dydxzero, DECIMAL_4)
-        assert_almost_equal(
-            me.margeff_se, self.res2.margeff_nodummy_dydxzero, DECIMAL_4
+        # the reference values have 3 significant digits
+        assert_allclose(
+            me.margeff_se, self.res2.margeff_nodummy_dydxzero_se, rtol=1e-2
         )
 
     def test_nodummy_dyexoverall(self):
@@ -4611,6 +4612,447 @@ def test_im_ratio_nonrobust_and_robust():
     res_robust = sm.Poisson(endog, exog).fit(disp=0, cov_type="HC0")
     expected_robust = res_robust.cov_params() @ (-hess)
     assert_allclose(res_robust.im_ratio, expected_robust, rtol=1e-10)
+
+
+def _simulated_results_data():
+    # exog with a constant and two normal regressors, a binary, a Poisson and
+    # a negative binomial endog from the same linear predictor
+    rng = np.random.default_rng(20261212)
+    nobs = 250
+    exog = sm.add_constant(rng.standard_normal((nobs, 2)))
+    prob = 1 / (1 + np.exp(-(exog @ [0.2, 0.8, -0.5])))
+    mean = np.exp(exog @ [0.3, 0.4, -0.2])
+    return (
+        exog,
+        rng.binomial(1, prob),
+        rng.poisson(mean),
+        rng.negative_binomial(2, 2 / (2 + mean)),
+    )
+
+
+def _fit_simulated(kind):
+    exog, y_bin, y_count, y_nb = _simulated_results_data()
+    if kind == "logit":
+        return Logit(y_bin, exog).fit(disp=0)
+    elif kind == "probit":
+        return Probit(y_bin, exog).fit(disp=0)
+    elif kind == "poisson":
+        return Poisson(y_count, exog).fit(disp=0)
+    return NegativeBinomial(y_nb, exog).fit(disp=0)
+
+
+def _mean_and_derivative(kind, linpred):
+    # mean function and its derivative for the index models
+    if kind == "logit":
+        mean = 1 / (1 + np.exp(-linpred))
+        return mean, mean * (1 - mean)
+    elif kind == "probit":
+        return stats.norm.cdf(linpred), stats.norm.pdf(linpred)
+    return np.exp(linpred), np.exp(linpred)
+
+
+def _llnull_closed_form(res):
+    # the maximum of the likelihood of a model with only a constant
+    model = res.model
+    if isinstance(model, MNLogit):
+        counts = model.wendog.sum(0)
+        return np.sum(counts * np.log(counts / counts.sum()))
+    endog = np.asarray(model.endog)
+    nobs = endog.shape[0]
+    if isinstance(model, (Logit, Probit)):
+        n1 = endog.sum()
+        return n1 * np.log(n1 / nobs) + (nobs - n1) * np.log(1 - n1 / nobs)
+    return stats.poisson.logpmf(endog, endog.mean()).sum()
+
+
+@pytest.mark.parametrize(
+    "fit_func",
+    [
+        lambda: _fit_simulated("logit"),
+        lambda: _fit_simulated("probit"),
+        lambda: _fit_simulated("poisson"),
+        _fit_logit_for_summary,
+        _fit_mnlogit_for_summary,
+    ],
+    ids=["logit", "probit", "poisson", "logit-spector", "mnlogit-anes"],
+)
+def test_llnull_closed_form(fit_func):
+    # constant only models have closed form solutions for the maximum
+    # likelihood: the fractions of the outcomes for the binary and
+    # multinomial models, and the mean for Poisson
+    res = fit_func()
+    llnull = _llnull_closed_form(res)
+    assert_allclose(res.llnull, llnull, rtol=1e-8)
+    llr = 2 * (res.llf - llnull)
+    assert_allclose(res.llr, llr, rtol=1e-8)
+    assert_allclose(res.prsquared, 1 - res.llf / llnull, rtol=1e-8)
+    # the tail probability is extremely small for anes96, use the same llr
+    assert_allclose(res.llr_pvalue, stats.chi2.sf(res.llr, res.df_model), rtol=1e-8)
+
+
+def test_set_null_options_updates_dependent_attributes():
+    # llr, llr_pvalue and prsquared are cached and use llnull
+    res = _fit_simulated("logit")
+    assert res.llr > 0
+    assert res.llr_pvalue < 1
+    assert res.prsquared > 0
+
+    res.set_null_options(llnull=-150.0)
+    llr = 2 * (res.llf + 150.0)
+    assert_allclose(res.llnull, -150.0, rtol=1e-12)
+    assert_allclose(res.llr, llr, rtol=1e-12)
+    assert_allclose(res.prsquared, 1 + res.llf / 150.0, rtol=1e-12)
+    assert_allclose(res.llr_pvalue, stats.chi2.sf(llr, res.df_model), rtol=1e-12)
+    assert f"{res.llnull:#8.5g}" in str(res.summary())
+
+
+@pytest.mark.parametrize(
+    "fit_func",
+    [
+        lambda: _fit_simulated("logit"),
+        lambda: _fit_simulated("probit"),
+        lambda: _fit_simulated("poisson"),
+        lambda: _fit_simulated("nb"),
+        _fit_negative_binomial_p_for_summary,
+        _fit_generalized_poisson_for_summary,
+        _fit_mnlogit_for_summary,
+    ],
+    ids=["logit", "probit", "poisson", "nb2", "nbp", "gpoisson", "mnlogit"],
+)
+def test_aic_bic_count_all_parameters(fit_func):
+    # the penalty is the number of estimated parameters, including the
+    # dispersion parameter and the parameters of each equation of MNLogit
+    res = fit_func()
+    k_params = np.size(res.params)
+    assert_allclose(res.aic, -2 * res.llf + 2 * k_params, rtol=1e-12)
+    assert_allclose(res.bic, -2 * res.llf + np.log(res.nobs) * k_params, rtol=1e-12)
+
+
+@pytest.mark.parametrize("kind", ["logit", "probit", "poisson", "nb"])
+def test_info_criteria_aic_bic(kind):
+    res = _fit_simulated(kind)
+    k_params = np.size(res.params)
+    for dk_params in [0, 1, 2.5]:
+        k = k_params + dk_params
+        assert_allclose(
+            res.info_criteria("aic", dk_params=dk_params),
+            -2 * res.llf + 2 * k,
+            rtol=1e-12,
+        )
+        assert_allclose(
+            res.info_criteria("bic", dk_params=dk_params),
+            -2 * res.llf + np.log(res.nobs) * k,
+            rtol=1e-12,
+        )
+
+
+@pytest.mark.parametrize("kind", ["logit", "probit", "poisson"])
+def test_info_criteria_tic_gbic(kind):
+    # Takeuchi and generalized BIC, computed from the score and the Hessian
+    res = _fit_simulated(kind)
+    model = res.model
+    score_obs = model.score_obs(res.params)
+    info = -model.hessian(res.params)
+    # ratio of the outer product of the scores and the information matrix
+    imr = np.linalg.solve(info, score_obs.T @ score_obs)
+    k_params = np.size(res.params)
+
+    tic = -2 * res.llf + 2 * np.trace(imr)
+    assert_allclose(res.info_criteria("tic"), tic, rtol=1e-8)
+
+    gbic = -2 * res.llf + k_params * np.log(res.nobs) - np.linalg.slogdet(imr)[1]
+    gbicp = gbic + np.trace(imr)
+    gbic_res = res.info_criteria("gbic")
+    assert_allclose(gbic_res, [gbic, gbicp], rtol=1e-8)
+
+
+def _parse_params_table(text, names):
+    # the numbers in the rows of the parameter table of summary()
+    rows = {}
+    for line in text.splitlines():
+        tokens = line.split()
+        if tokens and tokens[0] in names and tokens[0] not in rows:
+            rows[tokens[0]] = [float(token) for token in tokens[1:]]
+    return rows
+
+
+@pytest.mark.parametrize("kind", ["logit", "poisson", "nb"])
+def test_summary_arguments(kind):
+    res = _fit_simulated(kind)
+    k_params = np.size(res.params)
+    xname = ["c", "v1", "v2", "disp"][:k_params]
+    alpha = 0.1
+    smry = res.summary(yname="outcome", xname=xname, title="Custom title", alpha=alpha)
+    text = str(smry)
+    assert "Custom title" in text
+    assert "outcome" in text
+    assert "[0.05" in text
+    assert "0.95]" in text
+    assert re.search(r"Covariance Type:\s+nonrobust", text)
+
+    # numbers are printed with 3 decimals
+    table = _parse_params_table(text, xname)
+    ci = np.asarray(res.conf_int(alpha=alpha))
+    expected = np.column_stack(
+        [res.params, res.bse, res.tvalues, res.pvalues, ci[:, 0], ci[:, 1]]
+    )
+    for i, name in enumerate(xname):
+        assert_allclose(table[name], expected[i], rtol=0, atol=1e-3)
+
+    # the summary information
+    numbers = {
+        "No. Observations:": res.nobs,
+        "Df Residuals:": res.df_resid,
+        "Df Model:": res.df_model,
+        "Pseudo R-squ.:": res.prsquared,
+        "Log-Likelihood:": res.llf,
+        "LL-Null:": res.llnull,
+        "LLR p-value:": res.llr_pvalue,
+    }
+    for label, value in numbers.items():
+        match = re.search(re.escape(label) + r"\s+(\S+)", text)
+        assert match is not None
+        assert_allclose(float(match.group(1)), value, rtol=1e-3)
+
+
+def test_summary_default_names_and_constraint_note():
+    res = _fit_simulated("poisson")
+    text = str(res.summary())
+    assert "Poisson Regression Results" in text
+    for name in ["const", "x1", "x2"]:
+        assert name in text
+    res_constr = res.model.fit_constrained("x1 = 0.5", disp=0)
+    assert "linear equality constraints" in str(res_constr.summary())
+    assert "linear equality constraints" in str(res_constr.summary2())
+
+
+@pytest.mark.parametrize("kind", ["logit", "nb"])
+def test_summary2_arguments(kind):
+    res = _fit_simulated(kind)
+    k_params = np.size(res.params)
+    xname = ["c", "v1", "v2", "disp"][:k_params]
+    alpha = 0.1
+    smry = res.summary2(xname=xname, yname="outcome", title="Custom title", alpha=alpha)
+    text = str(smry)
+    assert "Custom title" in text
+    assert "outcome" in text
+    info, params = smry.tables
+    assert list(params.index) == xname
+    assert list(params.columns) == ["Coef.", "Std.Err.", "z", "P>|z|", "[0.05", "0.95]"]
+    ci = np.asarray(res.conf_int(alpha=alpha))
+    expected = np.column_stack(
+        [res.params, res.bse, res.tvalues, res.pvalues, ci[:, 0], ci[:, 1]]
+    )
+    assert_allclose(params.to_numpy(dtype=float), expected, rtol=1e-12)
+    info_values = {
+        row[0]: row[1] for row in info.to_numpy().tolist()
+    } | {row[2]: row[3] for row in info.to_numpy().tolist()}
+    assert_allclose(float(info_values["AIC:"]), res.aic, rtol=1e-6)
+    assert_allclose(float(info_values["BIC:"]), res.bic, rtol=1e-6)
+    assert_allclose(float(info_values["Log-Likelihood:"]), res.llf, rtol=1e-3)
+    assert_allclose(float(info_values["LL-Null:"]), res.llnull, rtol=1e-3)
+
+
+@pytest.mark.parametrize("kind", ["poisson", "nb", "logit"])
+def test_get_distribution_exog(kind):
+    # the distribution at new exog has the predicted mean and variance
+    res = _fit_simulated(kind)
+    new = res.model.exog[:5] * 0.8
+    params = np.asarray(res.params)
+    distr = res.get_distribution(exog=new)
+    mean, _ = _mean_and_derivative(kind if kind != "nb" else "poisson", new @ params[:3])
+    assert_allclose(distr.mean(), mean, rtol=1e-10)
+    if kind == "poisson":
+        var = mean
+        assert_allclose(distr.pmf(2), stats.poisson.pmf(2, mean), rtol=1e-10)
+    elif kind == "nb":
+        # NB2 variance, alpha is the last parameter
+        var = mean + params[-1] * mean**2
+    else:
+        var = mean * (1 - mean)
+        assert_allclose(distr.pmf(1), mean, rtol=1e-10)
+    assert_allclose(distr.var(), var, rtol=1e-8)
+    # default exog is the model's exog
+    full = res.get_distribution()
+    assert full.mean().shape[0] == res.model.exog.shape[0]
+
+
+def test_get_distribution_formula_transform():
+    # a data frame is transformed with the formula by default
+    rng = np.random.default_rng(1212)
+    data = pd.DataFrame({"x": rng.uniform(1, 3, 120)})
+    data["y"] = rng.poisson(np.exp(0.2 * np.log(data["x"]) + 0.5))
+    res = smf.poisson("y ~ np.log(x)", data).fit(disp=0)
+    new = pd.DataFrame({"x": [1.5, 2.5]})
+    distr = res.get_distribution(exog=new)
+    expected = np.exp(res.params.iloc[0] + res.params.iloc[1] * np.log(new["x"]))
+    assert_allclose(distr.mean(), expected, rtol=1e-10)
+    new_exog = np.column_stack([np.ones(2), np.log(new["x"])])
+    distr2 = res.get_distribution(exog=new_exog, transform=False)
+    assert_allclose(distr2.mean(), expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("kind", ["logit", "probit", "poisson"])
+def test_get_prediction_delta_method(kind):
+    # prediction standard errors by the delta method and the confidence
+    # intervals of the mean by the transformation of the interval of the
+    # linear predictor
+    res = _fit_simulated(kind)
+    rows = res.model.exog[:6] * 0.9
+    cov = np.asarray(res.cov_params())
+    linpred = rows @ np.asarray(res.params)
+    se_lin = np.sqrt(np.einsum("ij,jk,ik->i", rows, cov, rows))
+    mean, dmean = _mean_and_derivative(kind, linpred)
+    crit = stats.norm.ppf(0.975)
+
+    pred = res.get_prediction(rows)
+    assert_allclose(pred.predicted, mean, rtol=1e-10)
+    assert_allclose(pred.se, dmean * se_lin, rtol=1e-8)
+    ci = pred.conf_int()
+    low, _ = _mean_and_derivative(kind, linpred - crit * se_lin)
+    upp, _ = _mean_and_derivative(kind, linpred + crit * se_lin)
+    assert_allclose(ci[:, 0], low, rtol=1e-8)
+    assert_allclose(ci[:, 1], upp, rtol=1e-8)
+
+    pred_lin = res.get_prediction(rows, which="linear")
+    assert_allclose(pred_lin.predicted, linpred, rtol=1e-10)
+    assert_allclose(pred_lin.se, se_lin, rtol=1e-8)
+    ci_lin = pred_lin.conf_int()
+    assert_allclose(ci_lin[:, 0], linpred - crit * se_lin, rtol=1e-8)
+    assert_allclose(ci_lin[:, 1], linpred + crit * se_lin, rtol=1e-8)
+
+    # the mean over the observations, with and without weights
+    weights = np.linspace(0.5, 1.5, rows.shape[0])
+    for agg_weights, w in [(None, np.ones(rows.shape[0])), (weights, weights)]:
+        pred_avg = res.get_prediction(
+            rows, average=True, agg_weights=agg_weights
+        )
+        jac = (w[:, None] * dmean[:, None] * rows).mean(0)
+        se_avg = np.sqrt(jac @ cov @ jac)
+        avg = (w * mean).mean()
+        assert_allclose(pred_avg.predicted, avg, rtol=1e-10)
+        assert_allclose(pred_avg.se, se_avg, rtol=1e-8)
+        ci_avg = pred_avg.conf_int()
+        assert_allclose(ci_avg[0, 0], avg - crit * se_avg, rtol=1e-8)
+        assert_allclose(ci_avg[0, 1], avg + crit * se_avg, rtol=1e-8)
+
+
+def test_get_prediction_use_t_cluster():
+    # with use_t the confidence intervals use the t distribution with
+    # df_resid degrees of freedom, and with cluster robust covariance with
+    # the number of clusters minus one degrees of freedom
+    exog, _, y_count, _ = _simulated_results_data()
+    groups = np.repeat(np.arange(25), 10)
+    rows = exog[:4]
+    for fit_kwds, df in [
+        ({}, 250 - 3),
+        ({"cov_type": "cluster", "cov_kwds": {"groups": groups}}, 24),
+    ]:
+        res = Poisson(y_count, exog).fit(disp=0, use_t=True, **fit_kwds)
+        cov = np.asarray(res.cov_params())
+        linpred = rows @ np.asarray(res.params)
+        se_lin = np.sqrt(np.einsum("ij,jk,ik->i", rows, cov, rows))
+        crit = stats.t.ppf(0.975, df)
+
+        ci = res.get_prediction(rows).conf_int()
+        assert_allclose(ci[:, 0], np.exp(linpred - crit * se_lin), rtol=1e-8)
+        assert_allclose(ci[:, 1], np.exp(linpred + crit * se_lin), rtol=1e-8)
+        ci = res.get_prediction(rows, which="linear").conf_int()
+        assert_allclose(ci[:, 0], linpred - crit * se_lin, rtol=1e-8)
+        assert_allclose(ci[:, 1], linpred + crit * se_lin, rtol=1e-8)
+
+
+def test_get_prediction_prob_y_values():
+    # probabilities of given outcomes of a Poisson model with the delta method
+    # standard errors: d pmf(y) / d mean = pmf(y - 1) - pmf(y)
+    res = _fit_simulated("poisson")
+    rows = res.model.exog[:5]
+    y_values = np.arange(4)
+    cov = np.asarray(res.cov_params())
+    mean = np.exp(rows @ np.asarray(res.params))
+    pmf = stats.poisson.pmf(y_values, mean[:, None])
+    pmf_lag = stats.poisson.pmf(y_values - 1, mean[:, None])
+
+    pred = res.get_prediction(rows, which="prob", y_values=y_values)
+    assert_allclose(pred.predicted, pmf, rtol=1e-8)
+    jac = (pmf_lag - pmf)[:, :, None] * mean[:, None, None] * rows[:, None, :]
+    se = np.sqrt(np.einsum("nyj,jk,nyk->ny", jac, cov, jac))
+    assert_allclose(pred.se, se, rtol=1e-6)
+
+    pred_avg = res.get_prediction(rows, which="prob", y_values=y_values, average=True)
+    assert_allclose(pred_avg.predicted, pmf.mean(0), rtol=1e-8)
+    jac_avg = jac.mean(0)
+    se_avg = np.sqrt(np.einsum("yj,jk,yk->y", jac_avg, cov, jac_avg))
+    assert_allclose(pred_avg.se, se_avg, rtol=1e-6)
+
+
+def test_summary_yname_list_mnlogit():
+    # names of the equations in the parameter tables of MNLogit
+    res = _fit_mnlogit_for_summary()
+    names = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]
+    text = str(res.summary(yname="resp", yname_list=names))
+    headers = [line.split()[0] for line in text.splitlines() if "coef" in line]
+    assert headers == names
+    assert "resp" in text
+    text = str(res.summary(yname="resp"))
+    headers = [line.split()[0] for line in text.splitlines() if "coef" in line]
+    assert headers == [f"resp={i}" for i in range(1, 7)]
+
+
+@pytest.mark.parametrize("kind", ["logit", "poisson"])
+def test_get_influence(kind):
+    # the leverage of a canonical link GLM is w_i x_i' (X' W X)^{-1} x_i with
+    # the variance function as weights
+    res = _fit_simulated(kind)
+    exog = res.model.exog
+    mean = np.asarray(res.predict())
+    weights = mean * (1 - mean) if kind == "logit" else mean
+    leverage = weights * np.einsum(
+        "ij,jk,ik->i", exog, np.linalg.inv((exog.T * weights) @ exog), exog
+    )
+    infl = res.get_influence()
+    assert_allclose(infl.hat_matrix_diag, leverage, rtol=1e-8, atol=1e-14)
+    assert_allclose(
+        infl.resid_studentized,
+        res.resid_pearson / np.sqrt(1 - leverage),
+        rtol=1e-8,
+    )
+
+    family = sm.families.Binomial() if kind == "logit" else sm.families.Poisson()
+    res_glm = sm.GLM(res.model.endog, exog, family=family).fit()
+    infl_glm = res_glm.get_influence()
+    assert_allclose(infl.hat_matrix_diag, infl_glm.hat_matrix_diag, rtol=1e-6)
+    assert_allclose(infl.cooks_distance[0], infl_glm.cooks_distance[0], rtol=1e-5)
+
+
+@pytest.mark.parametrize("kind", ["logit", "probit", "poisson"])
+def test_fitted_values_and_residuals(kind):
+    res = _fit_simulated(kind)
+    exog = res.model.exog
+    endog = np.asarray(res.model.endog)
+    linpred = exog @ np.asarray(res.params)
+    mean, _ = _mean_and_derivative(kind, linpred)
+    var = mean if kind == "poisson" else mean * (1 - mean)
+    assert_allclose(res.fittedvalues, linpred, rtol=1e-10)
+    assert_allclose(res.resid_response, endog - mean, rtol=1e-10)
+    assert_allclose(res.resid_pearson, (endog - mean) / np.sqrt(var), rtol=1e-8)
+
+
+def test_results_pickle_with_callback_and_l1():
+    # the callback and the function for the covariance of the l1 penalized
+    # models cannot be pickled and are removed
+    exog, _, y_count, _ = _simulated_results_data()
+    model = Poisson(y_count, exog)
+    res = model.fit(disp=0, callback=lambda params: None)
+    res_l1 = model.fit_regularized(alpha=0.01, disp=0, trim_mode="off")
+    for result in [res, res_l1]:
+        loaded = pickle.loads(pickle.dumps(result))
+        assert_allclose(loaded.params, result.params, rtol=1e-12)
+        assert_allclose(loaded.bse, result.bse, rtol=1e-12)
+        assert_allclose(loaded.llf, result.llf, rtol=1e-12)
+        assert_allclose(loaded.predict(exog[:3]), result.predict(exog[:3]), rtol=1e-12)
+        assert loaded.mle_settings["callback"] is None
+    assert loaded.mle_settings["cov_params_func"] is None
 
 
 def test_generalized_poisson_score_p_var_prob_nonzero():
