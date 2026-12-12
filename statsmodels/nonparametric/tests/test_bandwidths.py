@@ -217,6 +217,10 @@ def test_weighted_select_sigma():
         np.sqrt(np.cov(x, aweights=weights)),
         rtol=1e-13,
     )
+    # the percentile is validated as without weights
+    for percentile in [0, 50]:
+        with pytest.raises(ValueError, match="between 0 and 50"):
+            _weighted_select_sigma(x, weights, percentile=percentile)
 
 
 @pytest.mark.parametrize("rule", ["scott", "silverman", "normal_reference"])
