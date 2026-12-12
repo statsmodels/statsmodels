@@ -547,6 +547,40 @@ def test_evaluate_outside_support(kernel):
     npt.assert_allclose(vals, loop_vals)
 
 
+@pytest.mark.parametrize(
+    "kernel, fft, weighted",
+    [("gau", True, False), ("gau", False, True), ("epa", False, False)]
+    + [("epa", False, True)],
+)
+def test_clip_methods(kernel, fft, weighted):
+    # the methods used all observations and weights, also those that clip
+    # dropped from the density, so evaluate did not match the density. A fit
+    # with clip is the fit of the observations inside clip.
+    rng = np.random.default_rng(7195)
+    x = rng.standard_normal(40)
+    weights = rng.uniform(1, 2, 40) if weighted else None
+    clip = (-1.0, 1.5)
+    keep = (x > clip[0]) & (x < clip[1])
+    assert 0 < keep.sum() < 40
+    kwargs = {"kernel": kernel, "bw": 0.4, "fft": fft, "gridsize": 64}
+    res = KDE(x).fit(weights=weights, clip=clip, **kwargs)
+    kept_weights = None if weights is None else weights[keep]
+    expected = KDE(x[keep]).fit(weights=kept_weights, **kwargs)
+    npt.assert_allclose(res.endog, x, rtol=1e-13)
+    npt.assert_allclose(res.support, expected.support, rtol=1e-13)
+    npt.assert_allclose(res.density, expected.density, rtol=1e-13)
+    points = np.linspace(-3, 3, 13)
+    npt.assert_allclose(res.evaluate(points), expected.evaluate(points), rtol=1e-12)
+    npt.assert_allclose(res.icdf, expected.icdf, rtol=1e-13)
+    # rtol for the adaptive quadrature in cdf and entropy; atol for sf, which
+    # is close to 0 at the end of the grid
+    npt.assert_allclose(res.cdf, expected.cdf, rtol=1e-10)
+    npt.assert_allclose(res.sf, expected.sf, rtol=1e-10, atol=1e-12)
+    if kernel == "gau":
+        # the entropy of a bounded kernel hits the subdivision limit of quad
+        npt.assert_allclose(res.entropy, expected.entropy, rtol=1e-10)
+
+
 BOUNDED_KERNELS = ["epa", "tri", "uni", "biw", "triw", "tric", "cos", "cos2"]
 
 

@@ -163,9 +163,15 @@ class KDEUnivariate:
             of x so that the kernel goes to zero. The end points are
             ``min(x) - cut * adjust * bw`` and ``max(x) + cut * adjust * bw``.
         clip : tuple of float, optional
-            Observations in `endog` that are outside of the range given by
-            clip are dropped. The number of observations in the `endog`
-            array used in the fit is then shortened.
+            Observations in `endog` that are outside of the open interval
+            given by clip are dropped from the estimate, also from the
+            results of `evaluate`, `cdf`, `sf`, `cumhazard`, `icdf` and
+            `entropy`. `endog` itself is not changed.
+
+            .. versionchanged:: 0.16.0
+
+               `evaluate`, `cdf`, `sf`, `cumhazard`, `icdf` and `entropy`
+               used all observations and weights, also those outside clip.
 
         Returns
         -------
@@ -181,6 +187,7 @@ class KDEUnivariate:
                 if not bw > 0:
                     raise ValueError(f"bw must be positive, got {bw}")
         weights = array_like(weights, "weights", ndim=1, optional=True)
+        clip = array_like(clip, "clip", shape=(2,))
 
         endog = self.endog
 
@@ -220,8 +227,10 @@ class KDEUnivariate:
         self.kernel = kernel_switch[kernel](h=bw)  # we instantiate twice,
         # should this passed to funcs?
         # put here to ensure empty cache after re-fit with new options
-        if weights is not None:
-            weights = np.asarray(weights)
+        # the observations outside clip get weight zero in the methods
+        self._in_clip = (endog > clip[0]) & (endog < clip[1])
+        if weights is not None or not self._in_clip.all():
+            weights = self._in_clip if weights is None else weights * self._in_clip
             weights = weights / weights.sum()
         self.kernel.weights = weights
         self._cache = {}
@@ -315,7 +324,8 @@ class KDEUnivariate:
         _checkisfit(self)
         gridsize = len(self.density)
 
-        return _mquantiles(self.endog, np.linspace(0, 1, gridsize))
+        endog = self.endog[self._in_clip]
+        return _mquantiles(endog, np.linspace(0, 1, gridsize))
 
     def evaluate(self, point):
         """
