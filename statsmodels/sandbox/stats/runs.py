@@ -21,9 +21,11 @@ _MOVED = ("Runs", "runstest_1samp", "runstest_2samp")
 class TotalRunsProb:
     """class for the probability distribution of total runs
 
-    Private. Served, with a deprecation warning, as
-    statsmodels.sandbox.stats.runs.TotalRunsProb, which is not used by
-    statsmodels and will be removed in statsmodels 0.18.0.
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.runs.TotalRunsProb is not used by
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0.
 
     This is the exact probability distribution for the (Wald-Wolfowitz)
     runs test. The random variable is the total number of runs if the
@@ -88,10 +90,11 @@ class TotalRunsProb:
 class RunsProb:
     """distribution of success runs of length k or more (classical definition)
 
-    Private. Served, with a deprecation warning, as
-    statsmodels.sandbox.stats.runs.RunsProb, which is not used by
-    statsmodels and will be removed in statsmodels 0.18.0. Its
-    method ``pdf_nb`` is a stub that returns None.
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.runs.RunsProb is not used by statsmodels
+       and is deprecated. It will be removed in statsmodels 0.18.0.
+       Its method ``pdf_nb`` is a stub that returns None.
 
     The underlying process is assumed to be a sequence of Bernoulli trials
     of a given length n.
@@ -156,12 +159,13 @@ class RunsProb:
 def median_test_ksample(x, groups):
     """chisquare test for equality of median/location
 
-    Private. Served, with a deprecation warning, as
-    statsmodels.sandbox.stats.runs.median_test_ksample, which will be
-    removed in statsmodels 0.18.0; the replacement is
-    scipy.stats.median_test(..., correction=False). It is known to compute
-    the p-value with the wrong degrees of freedom, 2k - 2 instead of k - 1
-    for k groups; the statistic is correct.
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.stats.runs.median_test_ksample is deprecated and
+       will be removed in statsmodels 0.18.0. Use
+       scipy.stats.median_test(..., correction=False) instead. It is known
+       to compute the p-value with the wrong degrees of freedom, 2k - 2
+       instead of k - 1 for k groups; the statistic is correct.
 
     This tests whether all groups have the same fraction of observations
     above the median.
