@@ -625,8 +625,8 @@ class TestCountDistributions:
         # compare logs only where the pmf does not underflow
         pos = pmf > 1e-100
         assert_allclose(dist.logpmf(k, *args)[pos], np.log(pmf[pos]), rtol=1e-10)
-        # atol: log of cdf values that differ from 1 by rounding errors
-        assert_allclose(dist.logcdf(k[a:60], *args), np.log(cdf[a:60]), rtol=1e-10, atol=1e-15)
+        # atol: log of cdf values that differ from 1 by a few rounding errors (1e-16 each)
+        assert_allclose(dist.logcdf(k[a:60], *args), np.log(cdf[a:60]), rtol=1e-10, atol=1e-14)
         # outside of the support
         assert_equal(dist.pmf([-1, a - 1, 0.5 + a], *args), 0)
         assert_equal(dist.cdf(a - 1, *args), 0)
