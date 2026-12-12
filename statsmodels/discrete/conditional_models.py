@@ -294,12 +294,60 @@ class _ConditionalModel(base.LikelihoodModel):
     # Override to allow groups to be passed as a variable name.
     @classmethod
     def from_formula(cls, formula, data, subset=None, drop_cols=None, *args, **kwargs):
+        """
+        Create a conditional model from a formula and dataframe.
+
+        Parameters
+        ----------
+        formula : str
+            The formula specifying the model. It must not include an
+            intercept, for example "y ~ 0 + x1 + x2".
+        data : DataFrame
+            The data for the model.
+        subset : array_like, optional
+            An array-like object of booleans, integers, or index values
+            that indicate the subset of `data` to use in the model.
+
+            .. versionchanged:: 0.16.0
+
+               `subset` is used. It was ignored before. The column named
+               by `groups` is taken from the same rows as the variables of
+               the formula. An array given for `groups` has one value per
+               selected row.
+        drop_cols : array_like, optional
+            Columns to drop from the design matrix. Cannot be used to drop
+            terms involving categoricals.
+
+            .. versionchanged:: 0.16.0
+
+               The columns are dropped. `drop_cols` was ignored before.
+        *args
+            Additional positional arguments that are passed to the model.
+        groups : str or array_like
+            The codes that define the groups. If a str, this is the name
+            of the column of `data` that contains the codes. This is a
+            required keyword argument.
+        **kwargs
+            These are passed to the model, with one exception:
+            ``eval_env``, the namespace in which variables of the formula
+            that are not in `data` are looked up, see
+            `statsmodels.base.model.Model.from_formula`.
+
+        Returns
+        -------
+        ConditionalLogit, ConditionalPoisson or ConditionalMNLogit
+            The model instance, of the class this method is called on.
+        """
 
         try:
             groups = kwargs["groups"]
             del kwargs["groups"]
         except KeyError as err:
             raise ValueError("'groups' is a required argument") from err
+
+        if subset is not None:
+            # Take the column of groups from the rows of the formula
+            data = data.loc[subset]
 
         if isinstance(groups, str):
             groups = data[groups]
@@ -311,7 +359,9 @@ class _ConditionalModel(base.LikelihoodModel):
                 stacklevel=2,
             )
         advance_eval_env(kwargs)
-        model = super().from_formula(formula, data, *args, groups=groups, **kwargs)
+        model = super().from_formula(
+            formula, data, None, drop_cols, *args, groups=groups, **kwargs
+        )
 
         return model
 
