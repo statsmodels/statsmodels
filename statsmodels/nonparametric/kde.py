@@ -166,11 +166,8 @@ class KDEUnivariate:
     even if the density is fit with FFT = True. The built-in kernels use
     analytic integrals for cdf and sf, evaluated in bounded work blocks.
     The sf is computed directly to preserve small upper-tail probabilities.
-    Clipped observations and their weights are excluded from all fitted
-    evaluations. The icdf remains the empirical sample quantile function.
 
     .. versionchanged:: 0.15.1
-       Fitted evaluations consistently use the observations retained by clip.
        Analytic cdf and sf evaluation replaces quadrature for built-in kernels.
 
     `KDEUnivariate` is much faster than `KDEMultivariate`, due to its FFT-based
@@ -322,10 +319,8 @@ class KDEUnivariate:
         self.kernel = kernel_switch[kernel](h=bw)  # we instantiate twice,
         # should this passed to funcs?
         # put here to ensure empty cache after re-fit with new options
-        fit_mask = (endog > clip[0]) & (endog < clip[1])
-        self._fit_endog = endog[fit_mask]
         if weights is not None:
-            weights = np.asarray(weights)[fit_mask]
+            weights = np.asarray(weights)
             weights = weights / weights.sum()
         self.kernel.weights = weights
         self._cache = {}
@@ -334,7 +329,7 @@ class KDEUnivariate:
     @cache_readonly
     def _cdf_sample(self):
         """Combine exactly repeated observations for probability evaluation."""
-        endog = getattr(self, "_fit_endog", self.endog)
+        endog = self.endog
         weights = self.kernel.weights
         if weights is not None:
             weights = np.asarray(weights, dtype=float)
@@ -405,12 +400,11 @@ class KDEUnivariate:
         if probabilities is not None:
             return probabilities
         kern = self.kernel
-        endog = getattr(self, "_fit_endog", self.endog)
         if kern.domain is None:  # TODO: test for grid point at domain bound
             a = -np.inf
         else:
             # lowest point with a positive density, in the units of the data
-            a = endog.min() + kern.domain[0] * kern.h
+            a = self.endog.min() + kern.domain[0] * kern.h
             a = min(a, self.support[0])
 
         def func(x, s):
@@ -419,6 +413,7 @@ class KDEUnivariate:
         support = self.support
         support = np.r_[a, support]
         gridsize = len(support)
+        endog = self.endog
         probs = [
             integrate.quad(func, support[i - 1], support[i], args=endog)[0]
             for i in range(1, gridsize)
@@ -466,7 +461,7 @@ class KDEUnivariate:
 
         kern = self.kernel
 
-        endog = getattr(self, "_fit_endog", self.endog)
+        endog = self.endog
         if kern.domain is not None:
             # the density is positive only within the kernel domain around
             # the observations, in the units of the data
@@ -491,8 +486,7 @@ class KDEUnivariate:
         _checkisfit(self)
         gridsize = len(self.density)
 
-        endog = getattr(self, "_fit_endog", self.endog)
-        return _mquantiles(endog, np.linspace(0, 1, gridsize))
+        return _mquantiles(self.endog, np.linspace(0, 1, gridsize))
 
     def evaluate(self, point):
         """
@@ -510,8 +504,7 @@ class KDEUnivariate:
             single point.
         """
         _checkisfit(self)
-        endog = getattr(self, "_fit_endog", self.endog)
-        return self.kernel.density(endog, point)
+        return self.kernel.density(self.endog, point)
 
 
 # Kernel Density Estimator Functions

@@ -680,8 +680,8 @@ class KDEMultivariateConditional(GenericKDE):
         self.exog = _adjust_shape(exog, self.k_indep)
         self.nobs, self.k_dep = np.shape(self.endog)
         self.data = np.column_stack((self.endog, self.exog))
-        self.k_vars = np.shape(self.data)[1]
         self._num_levels = _get_unordered_level_counts(self.data, self.data_type)
+        self.k_vars = np.shape(self.data)[1]
         self._generator = initialize_generator(rng)
         defaults = EstimatorSettings() if defaults is None else defaults
         self._set_defaults(defaults)
