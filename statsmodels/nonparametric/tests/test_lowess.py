@@ -455,8 +455,9 @@ def test_lowess_old_two_points(noisy_data, frac, it):
 @pytest.mark.parametrize("it", [1, 2])
 @pytest.mark.parametrize("frac", [0.1, 0.125], ids=["k=4", "k=5"])
 def test_lowess_old_small_window(noisy_data, frac, it):
-    # Near the outliers, fewer than two of the closest points have positive
-    # robustness weight, and the fit is endog, as in lowess
+    # Near the outliers, at most one of the closest points has positive
+    # robustness weight. The fit is its endog, or the observed endog if
+    # none has, as in lowess.
     from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
 
     x, y = noisy_data
@@ -465,6 +466,20 @@ def test_lowess_old_small_window(noisy_data, frac, it):
     # atol: some fits are close to zero, y is of order 1
     expected = lowess(y, x, frac=frac, it=it)
     assert_allclose(res, expected, rtol=1e-10, atol=1e-10)
+
+
+def test_lowess_old_one_positive_weight():
+    # As in lowess (test_lowess_one_positive_weight): where only one of the
+    # 4 closest points has positive robustness weight, the fit is its endog
+    from statsmodels.nonparametric.smoothers_lowess_old import lowess as lowess_old
+
+    x = np.arange(20.0)
+    y = 0.1 * np.sin(x)
+    y[[0, 19, 9, 10]] += [5.0, -4.0, 3.0, -3.0]
+    with pytest.warns(FutureWarning, match="smoothers_lowess_old.lowess is deprecated"):
+        res = lowess_old(y, x, frac=4 / 20, it=1)
+    assert_equal(res[[0, 1, 8, 11, 18, 19], 1], y[[2, 2, 7, 12, 17, 17]])
+    assert_allclose(res, lowess(y, x, frac=4 / 20, it=1), rtol=1e-12)
 
 
 @pytest.mark.parametrize("it", [1, 3])

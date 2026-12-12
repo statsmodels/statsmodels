@@ -67,14 +67,16 @@ def lowess(endog, exog, frac=2.0 / 3, it=3):
     absolute residual is less than 1e-7 times the mean absolute residual.
 
     Each local regression uses the ``int(frac * N)`` closest points, but
-    at least two and at most N. If fewer than two of them have positive
-    weight, the fit is the observed y-value.
+    at least two and at most N. If none of them has positive weight, the
+    fit is the observed y-value. If those with positive weight all have the
+    same x-value, for example if only one has, the fit is their weighted
+    mean of the y-values.
 
     .. versionchanged:: 0.16.0
 
        A frac smaller than 2 / N uses two points, where it raised before,
-       and the iterations stop early and the fit falls back to the observed
-       y-value as in `statsmodels.nonparametric.lowess`.
+       and the iterations stop early and the fit falls back as in
+       `statsmodels.nonparametric.lowess`.
 
     Some experimentation is likely required to find a good
     choice of frac and it for a particular dataset.
@@ -192,8 +194,14 @@ def _lowess_initial_fit(x_copy, y_copy, k, n):
         _lowess_tricube(weights[i, :])
         weights[i, :] = np.sqrt(weights[i, :])
 
-        if _lowess_too_few_weights(weights[i, :]):
-            fitted[i] = y_copy[i]
+        fit = _lowess_fit_without_line(
+            weights[i, :],
+            x_copy[nn_indices[0] : nn_indices[1]],
+            y_copy[nn_indices[0] : nn_indices[1]],
+            y_copy[i],
+        )
+        if fit is not None:
+            fitted[i] = fit
         else:
             X[:, 1] = x_copy[nn_indices[0] : nn_indices[1]]
             y_i = weights[i, :] * y_copy[nn_indices[0] : nn_indices[1]]
@@ -205,22 +213,34 @@ def _lowess_initial_fit(x_copy, y_copy, k, n):
     return fitted, weights
 
 
-def _lowess_too_few_weights(sqrt_weights):
+def _lowess_fit_without_line(sqrt_weights, x, y, y_obs):
     """
-    Whether fewer than two points have positive weight, as in lowess
+    The fit where the local line is not defined, as in lowess
 
     Parameters
     ----------
     sqrt_weights : ndarray
         The square roots of the weights of the k closest points.
+    x : ndarray
+        The x-values of the k closest points.
+    y : ndarray
+        The y-values of the k closest points.
+    y_obs : float
+        The observed y-value of the point being fit.
 
     Returns
     -------
-    bool
-        True if fewer than two weights are larger than 1e-12. A line is then
-        not defined, and the fit is the observed y-value.
+    float or None
+        y_obs if no weight is larger than 1e-12, and the weighted mean of y
+        if all points with positive weight have the same x-value. None if
+        the line is defined.
     """
-    return np.count_nonzero(sqrt_weights**2 > 1e-12) < 2
+    weights = sqrt_weights**2
+    if not np.any(weights > 1e-12):
+        return y_obs
+    if np.ptp(x[weights > 0]) == 0:
+        return np.sum(weights / np.sum(weights) * y)
+    return None
 
 
 def _lowess_wt_standardize(weights, new_entries, x_copy_i, width):
@@ -305,8 +325,14 @@ def _lowess_robustify_fit(x_copy, y_copy, fitted, weights, k, n):
             residual_weights[nn_indices[0] : nn_indices[1]]
         )
 
-        if _lowess_too_few_weights(total_weights):
-            fitted[i] = y_copy[i]
+        fit = _lowess_fit_without_line(
+            total_weights,
+            x_copy[nn_indices[0] : nn_indices[1]],
+            y_copy[nn_indices[0] : nn_indices[1]],
+            y_copy[i],
+        )
+        if fit is not None:
+            fitted[i] = fit
         else:
             X[:, 1] = x_copy[nn_indices[0] : nn_indices[1]]
             y_i = total_weights * y_copy[nn_indices[0] : nn_indices[1]]
