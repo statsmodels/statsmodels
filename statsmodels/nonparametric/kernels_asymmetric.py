@@ -42,6 +42,8 @@ License: BSD-3
 
 """
 
+import warnings
+
 import numpy as np
 from scipy import special, stats
 
@@ -87,10 +89,17 @@ def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
         points along the last axis.
     weights : None or array_like, optional
         Weights of the sample points. The estimate is the sum of the kernel
-        values at the sample points times the weights. The weights are not
-        normalized, so they have to sum to one for a density estimate. No
-        weights corresponds to uniform weighting of each component with
-        1 / nobs, where nobs is the size of `sample`.
+        values at the sample points times the weights. No weights corresponds
+        to uniform weighting of each component with 1 / nobs, where nobs is
+        the size of `sample`.
+
+        .. deprecated:: 0.16.0
+
+           The weights are used as given, without normalizing them, so they
+           have to sum to one for a density estimate. Weights whose sum
+           differs from one by more than 1e-6 give a FutureWarning. After
+           statsmodels 0.18 is released, the weights will be divided by
+           their sum.
     batch_size : float, optional
         If x is an 1-dim array, then points can be evaluated in vectorized
         form. To limit the amount of memory, a loop works in batches.
@@ -136,6 +145,7 @@ def pdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
         kfunc = kernel_dict_pdf[kernel_type]
 
     max_elements = _check_batch_size(batch_size)
+    _check_weights_sum(weights)
 
     if np.size(x) * len(sample) < max_elements:
         # no batch-loop
@@ -181,10 +191,17 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
         points along the last axis.
     weights : None or array_like, optional
         Weights of the sample points. The estimate is the sum of the kernel
-        values at the sample points times the weights. The weights are not
-        normalized, so they have to sum to one for a cdf estimate. No
-        weights corresponds to uniform weighting of each component with
-        1 / nobs, where nobs is the size of `sample`.
+        values at the sample points times the weights. No weights corresponds
+        to uniform weighting of each component with 1 / nobs, where nobs is
+        the size of `sample`.
+
+        .. deprecated:: 0.16.0
+
+           The weights are used as given, without normalizing them, so they
+           have to sum to one for a cdf estimate. Weights whose sum differs
+           from one by more than 1e-6 give a FutureWarning. After
+           statsmodels 0.18 is released, the weights will be divided by
+           their sum.
     batch_size : float, optional
         If x is an 1-dim array, then points can be evaluated in vectorized
         form. To limit the amount of memory, a loop works in batches.
@@ -247,6 +264,7 @@ def cdf_kernel_asym(x, sample, bw, kernel_type, weights=None, batch_size=10):
         kfunc = kernel_dict_cdf[kernel_type]
 
     max_elements = _check_batch_size(batch_size)
+    _check_weights_sum(weights)
 
     if np.size(x) * len(sample) < max_elements:
         # no batch-loop
@@ -375,6 +393,37 @@ def _kernel_asym_batch(kfunc, x, sample, bw, weights, max_elements):
     if np.size(x) == 1 and x.ndim <= 1:
         estimate = estimate[0]
     return estimate
+
+
+def _check_weights_sum(weights):
+    """Warn if the weights do not sum to one.
+
+    Parameters
+    ----------
+    weights : None or array_like
+        Weights of the sample points, with one column for each estimate if
+        they are 2-dim.
+
+    Warns
+    -----
+    FutureWarning
+        If the sum of the weights, of a column if they are 2-dim, differs
+        from one by more than 1e-6 or is nan.
+    """
+    if weights is None:
+        return
+    totals = np.sum(np.asarray(weights, dtype=float), axis=0)
+    # The tolerance allows for rounding, also of float32 weights that were
+    # divided by their sum. The comparison is written so that nan warns.
+    if not np.all(np.abs(totals - 1) <= 1e-6):
+        warnings.warn(
+            "The weights do not sum to one, and they are used as given. After "
+            "statsmodels 0.18 is released, the weights will be divided by "
+            "their sum, which changes the estimate. Divide the weights by "
+            "their sum to get that estimate now and to avoid this warning.",
+            FutureWarning,
+            stacklevel=3,
+        )
 
 
 def _beta_pdf(sample, a, b):

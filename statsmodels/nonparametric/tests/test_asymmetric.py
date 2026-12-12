@@ -94,10 +94,13 @@ class CheckKernels:
         assert_allclose(kce1, kce2, rtol=1e-12)
 
         # weights that do not add to 1 are valid, but do not produce pdf, cdf
+        # they will be normalized after statsmodels 0.18 is released
         n = len(rvs)
         w = np.ones(n) / n * 2
-        kde1 = kern.pdf_kernel_asym(x, rvs, bw, name, weights=w)
-        kce1 = kern.cdf_kernel_asym(x, rvs, bw, name, weights=w)
+        with pytest.warns(FutureWarning, match="divided by their sum"):
+            kde1 = kern.pdf_kernel_asym(x, rvs, bw, name, weights=w)
+        with pytest.warns(FutureWarning, match="divided by their sum"):
+            kce1 = kern.cdf_kernel_asym(x, rvs, bw, name, weights=w)
 
         assert_allclose(kde1, kde2 * 2, rtol=1e-12)
         assert_allclose(kce1, kce2 * 2, rtol=1e-12)
@@ -503,8 +506,66 @@ def test_kernel_frequency_weights(kind, kernel):
     weights = list(freq / freq.sum())
     result = _asym_estimate(kind, x, sample, bw, kernel, weights=weights)
     assert_allclose(result, expected, rtol=1e-12)
-    result = _asym_estimate(kind, x, sample, bw, kernel, weights=freq)
+    with pytest.warns(FutureWarning, match="divided by their sum"):
+        result = _asym_estimate(kind, x, sample, bw, kernel, weights=freq)
     assert_allclose(result, freq.sum() * expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("batch_size", [10, 0.001], ids=["one-call", "batch-loop"])
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_weights_not_summing_to_one_warn(kind, batch_size):
+    # Weights are used as given; weights that do not sum to one warn that they
+    # will be divided by their sum after statsmodels 0.18 is released.
+    rng = np.random.default_rng(4)
+    sample = rng.gamma(2.0, scale=1.5, size=20)
+    x = np.array([0.5, 1.0, 2.5])
+    values = getattr(kern, f"kernel_{kind}_gamma")(x[:, None], sample, 0.1)
+    freq = rng.integers(1, 5, size=20)
+    weights_2d = np.column_stack([freq / freq.sum(), freq])
+    cases = [
+        freq,
+        list(freq / freq.sum() * (1 + 2e-6)),
+        pd.Series(freq / freq.sum() * (1 - 2e-6)),
+        weights_2d,
+        np.full(20, np.nan),
+    ]
+    estimate = getattr(kern, f"{kind}_kernel_asym")
+    for weights in cases:
+        with pytest.warns(FutureWarning, match="0.18 is released") as record:
+            result = estimate(x, sample, 0.1, "gamma", weights, batch_size)
+        # the warning points at the caller
+        assert record[0].filename == __file__
+        # results are unchanged: the weights are not normalized
+        assert_allclose(result, values @ np.asarray(weights), rtol=1e-12)
+
+
+@pytest.mark.parametrize("batch_size", [10, 0.001], ids=["one-call", "batch-loop"])
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_weights_summing_to_one_no_warning(kind, batch_size):
+    # sums within 1e-6 of one count as one, so weights that were divided by
+    # their sum do not warn, also in float32
+    rng = np.random.default_rng(5)
+    sample = rng.gamma(2.0, scale=1.5, size=20)
+    x = np.array([0.5, 1.0, 2.5])
+    values = getattr(kern, f"kernel_{kind}_gamma")(x[:, None], sample, 0.1)
+    freq = rng.integers(1, 5, size=20)
+    weights = freq / freq.sum()
+    cases = [
+        weights,
+        list(weights),
+        pd.Series(weights),
+        (weights * (1 + 5e-7)),
+        (weights * (1 - 5e-7)),
+        (freq / np.float32(freq.sum())).astype(np.float32),
+        np.column_stack([weights, np.full(20, 1 / 20)]),
+    ]
+    for case in cases:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = _asym_estimate(
+                kind, x, sample, 0.1, "gamma", weights=case, batch_size=batch_size
+            )
+        assert_allclose(result, values @ np.asarray(case), rtol=1e-12)
 
 
 @pytest.mark.parametrize("kind", ["pdf", "cdf"])
@@ -598,6 +659,7 @@ def test_batch_loop_weights(kind):
     sample = _asym_data("beta", 2000)
     x = np.array([0.2, 0.5, 0.8])
     weights = np.linspace(0.5, 1.5, len(sample))
+    weights /= weights.sum()
     expected = _asym_estimate(
         kind, x, sample, 0.05, "beta", weights=weights, batch_size=100
     )
@@ -606,9 +668,10 @@ def test_batch_loop_weights(kind):
     )
     assert_allclose(result, expected, rtol=1e-12)
     # weights are summed, not normalized, also in the batch loop
-    doubled = _asym_estimate(
-        kind, x, sample, 0.05, "beta", weights=2 * weights, batch_size=1
-    )
+    with pytest.warns(FutureWarning, match="divided by their sum"):
+        doubled = _asym_estimate(
+            kind, x, sample, 0.05, "beta", weights=2 * weights, batch_size=1
+        )
     assert_allclose(doubled, 2 * result, rtol=1e-12)
 
 
@@ -734,7 +797,7 @@ def test_batch_loop_non_integer_batch_size(kind):
 def test_batch_loop_weights_length_mismatch(kind):
     # splitting the sample must not silently drop weights beyond len(sample)
     sample = _asym_data("beta", 2000)
-    weights = np.ones(len(sample) + 1) / len(sample)
+    weights = np.ones(len(sample) + 1) / (len(sample) + 1)
     with pytest.raises(ValueError, match="weights"):
         _asym_estimate(
             kind,
@@ -897,6 +960,7 @@ def test_batch_loop_two_column_weights(kind):
     weights = np.column_stack(
         [np.linspace(0.5, 1.5, 5000), np.linspace(1.5, 0.5, 5000)]
     )
+    weights /= weights.sum(0)
     result = estimate(x, sample, 0.05, "beta", weights=weights)
     a = x[:, None] / 0.05 + 1
     b = (1 - x[:, None]) / 0.05 + 1
@@ -927,7 +991,9 @@ def test_batch_loop_per_point_reference(kind, kernel, batch_size, weighted):
         x = np.array([0.05, 0.2, 0.5, 1.0, 2.0, 4.0, 6.0])
 
     rng = np.random.default_rng(23)
-    weights = rng.uniform(0.5, 1.5, size=nobs) / nobs if weighted else None
+    weights = rng.uniform(0.5, 1.5, size=nobs) if weighted else None
+    if weighted:
+        weights /= weights.sum()
     w = weights if weighted else np.full(nobs, 1 / nobs)
     w = w.astype(np.longdouble)
 
