@@ -1130,11 +1130,22 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         return var_
 
     def _get_start_params(self):
+        # Start from the zero-inflated Poisson fit, which accounts for the
+        # inflation in the mean and in the inflation coefficients, and set
+        # alpha by moments given that fit: E(y**2) = w * (mu + mu**2 +
+        # alpha * mu**p), with w the probability of the main model. A fit of
+        # the NB model to all of the data takes the excess zeros as
+        # overdispersion and starts alpha far too large.
+        kwds = self._get_init_kwds()
+        del kwds["p"]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=ConvergenceWarning)
-            start_params = self.model_main.fit(disp=0, method="nm").params
-        start_params = np.append(np.zeros(self.k_inflate), start_params)
-        return start_params
+            res = ZeroInflatedPoisson(self.endog, self.exog, **kwds).fit(disp=0)
+        mu = res.predict(which="mean-main")
+        w = res.predict(which="prob-main")
+        p = self.model_main.parameterization
+        alpha = np.sum(self.endog**2 - w * (mu + mu**2)) / np.sum(w * mu**p)
+        return np.append(res.params, max(alpha, 0.001))
 
     @Appender(ZeroInflatedPoisson.get_distribution.__doc__)
     def get_distribution(self, params, exog=None, exog_infl=None,
