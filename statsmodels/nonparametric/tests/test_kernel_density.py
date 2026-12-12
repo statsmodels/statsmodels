@@ -1125,6 +1125,48 @@ def test_cv_bw_of_unordered_variable_at_bound(levels, r_bw, bw):
     if bw == "cv_ml":
         assert_allclose(dens.bw, r_bw, rtol=0.02)
 
+    # A different set of numeric category labels must not change the
+    # optimizer's starting point or the selected estimate (GH 3790).
+    labels = np.arange(levels)[::-1] ** 2 * 1000 - 7
+    relabeled = KDEMultivariate(data=labels[x], var_type="u", bw=bw, rng=0)
+    assert_allclose(relabeled.bw, dens.bw, rtol=1e-14)
+    assert_allclose(relabeled.pdf(labels), dens.pdf(np.arange(levels)), rtol=1e-14)
+
+
+def test_cv_initial_bandwidth_preserves_ordered_distances():
+    continuous = np.linspace(-2, 2, 30)
+    ordered = np.tile([0, 1, 2], 10)
+    unordered = np.tile([0, 1], 15)
+    data = np.column_stack((continuous, ordered, unordered))
+    density = KDEMultivariate(data, "cou", bw=[1.0, 0.5, 0.25], rng=0)
+    initial = density._cv_initial_bw()
+    reference = 1.06 * data.std(axis=0) * len(data) ** (-1 / 7)
+    expected = density._set_bw_bounds(reference)
+    assert_allclose(initial[:2], expected[:2], rtol=1e-14)
+    # the middle of the range [0, 1 / 2] of an unordered variable with two
+    # levels
+    assert_allclose(initial[2], 0.25, rtol=1e-15)
+    # Only unordered codes are arbitrary; changing them must not alter
+    # the starting point of the optimization.
+    data[:, 2] *= 1000
+    relabeled = KDEMultivariate(data, "cou", bw=[1.0, 0.5, 0.25], rng=0)
+    assert_allclose(relabeled._cv_initial_bw(), initial, rtol=1e-14)
+
+
+@pytest.mark.parametrize("bw", ["cv_ml", "cv_ls"])
+def test_cv_bw_invariant_to_unordered_labels(bw):
+    # GH 3790: the cross-validation started at the normal reference bandwidth
+    # of the numeric codes of an unordered variable, so that relabeling its
+    # levels changed the selected bandwidths
+    rng = np.random.default_rng(10740)
+    x = rng.integers(0, 4, 60)
+    cont = rng.standard_normal(60) + x
+    res = []
+    for labels in ([0, 1, 2, 3], [-7, 993, 8993, 24993]):
+        data = np.column_stack((cont, np.asarray(labels)[x]))
+        res.append(KDEMultivariate(data, "cu", bw=bw, rng=0).bw)
+    assert_allclose(res[1], res[0], rtol=1e-14)
+
 
 def test_cv_ml_bw_of_ordered_variable_matches_r():
     # The search started at the rule of thumb 1.31, outside of the kernel's
@@ -1278,7 +1320,8 @@ def test_conditional_imse_matches_hand_computed_cv():
 def _elementary_kernel(var_type, h, a, b, levels, convolution=False):
     # Kernel of a single variable at the scalar values a and b, written out
     # from the definitions in statsmodels.nonparametric.kernels. `levels` are
-    # the values observed in the (leave-one-out) sample of the variable.
+    # the full training support for unordered variables and the observed
+    # leave-one-out support for ordered variables.
     if var_type == "c":
         scale = 4 if convolution else 2
         return np.exp(-((a - b) ** 2) / (scale * h**2)) / np.sqrt(scale * np.pi)
@@ -1286,6 +1329,8 @@ def _elementary_kernel(var_type, h, a, b, levels, convolution=False):
     def kernel(a, b):
         if var_type == "o":
             return 1 - h if a == b else 0.5 * (1 - h) * h ** abs(a - b)
+        if len(levels) == 1:
+            return float(a == b)
         return 1 - h if a == b else h / (len(levels) - 1)
 
     if convolution:
@@ -1342,10 +1387,14 @@ def test_conditional_imse_brute_force(dep_type, indep_type):
     dep_cols = range(k_dep)
     indep_cols = range(k_dep, len(var_type))
     all_cols = range(len(var_type))
+    full_levels = [np.unique(data[:, k]) for k in all_cols]
     cv = 0.0
     for ll in range(nobs):
         others = [i for i in range(nobs) if i != ll]
-        levels = [np.unique(data[others, k]) for k in all_cols]
+        levels = [
+            full_levels[k] if var_type[k] == "u" else np.unique(data[others, k])
+            for k in all_cols
+        ]
         G = 0.0
         for i in others:
             for j in others:
@@ -1367,6 +1416,245 @@ def test_conditional_imse_brute_force(dep_type, indep_type):
     cv /= nobs
 
     assert_allclose(dens.imse(bw), cv, rtol=1e-10)
+
+
+@pytest.mark.parametrize("levels", [[0, 1], [42, -7]])
+def test_unordered_cv_retains_singleton_category(levels):
+    # Original GH 3790 observations. Removing the rare observation changes
+    # the sample, not the two-level support of the Aitchison-Aitken kernel.
+    data = np.asarray(levels)[[0, 0, 0, 0, 1]]
+    bw = np.array([0.2])
+    model = KDEMultivariate(data, "u", bw=bw, rng=0)
+    with np.errstate(divide="raise", invalid="raise"):
+        loo = np.array(
+            [
+                gpke(
+                    bw,
+                    np.delete(data, i)[:, None],
+                    np.array([data[i]]),
+                    "u",
+                    num_levels=[2],
+                )
+                / 4
+                for i in range(5)
+            ]
+        )
+        assert_allclose(loo, [0.65, 0.65, 0.65, 0.65, 0.2])
+        # The existing unconditional likelihood uses unnormalized kernel
+        # sums; normalization changes its log score by 5 * log(4) only.
+        assert_allclose(model.loo_likelihood(bw, np.log), -np.log(4 * loo).sum())
+        # Integrate the fitted PMF squared and subtract twice the mean LOO
+        # probability: CV(h) = (18 h**2 - 8 h - 13) / 25.
+        assert_allclose(model.imse(bw), -0.5552, rtol=1e-14)
+
+
+@pytest.mark.parametrize("method, optimum", [("cv_ml", 0.3), ("cv_ls", 2 / 9)])
+def test_unordered_singleton_category_cv_optimum(method, optimum):
+    # Exact optima for the original GH 3790 five observations, derived from
+    # log L(h)=4 log((3-2h)/4)+log(h) and CV(h)=(18h**2-8h-13)/25.
+    data = np.array([0, 0, 0, 0, 1])
+    model = KDEMultivariate(data, "u", bw=[optimum], rng=0)
+    bandwidths = np.array([0.1, 0.2, 0.4, 0.5, optimum])
+    with np.errstate(divide="raise", invalid="raise"):
+        if method == "cv_ml":
+            actual = [model.loo_likelihood(np.array([h]), np.log) for h in bandwidths]
+            # The implementation sums raw kernel weights, adding the fixed
+            # normalization constant -5 * log(4) to the negative log score.
+            expected = -4 * np.log(3 - 2 * bandwidths) - np.log(4 * bandwidths)
+        else:
+            actual = [model.imse(np.array([h])) for h in bandwidths]
+            expected = (18 * bandwidths**2 - 8 * bandwidths - 13) / 25
+    assert_allclose(actual, expected, rtol=1e-13, atol=0)
+    assert actual[-1] < min(actual[:-1])
+
+
+@pytest.mark.parametrize("dep_type, indep_type", [("u", "u"), ("u", "c"), ("c", "u")])
+def test_conditional_cv_retains_full_unordered_support(dep_type, indep_type):
+    # Reuse GH 3790's observations and GH 10641's continuous companion.
+    # Enumerate the full discrete outcome support in the reference rather
+    # than invoking the implementation's convolution kernels.
+    codes = np.array([0, 0, 0, 0, 1])
+    continuous = np.array([0.1, 0.2, 0.3, 0.4, 0.5])
+    endog = codes if dep_type == "u" else continuous
+    exog = codes if indep_type == "u" else continuous
+    bw = np.array([0.2, 0.3])
+    model = nparam.KDEMultivariateConditional(
+        endog, exog, dep_type, indep_type, bw=bw, rng=0
+    )
+
+    def kernel(data, point, bandwidth, var_type):
+        if var_type == "u":
+            return np.where(data == point, 1 - bandwidth, bandwidth)
+        return np.exp(-0.5 * ((data - point) / bandwidth) ** 2) / (
+            bandwidth * np.sqrt(2 * np.pi)
+        )
+
+    likelihood = 0.0
+    cv = 0.0
+    for i in range(5):
+        y = np.delete(endog, i)
+        x = np.delete(exog, i)
+        weights = kernel(x, exog[i], bw[1], indep_type)
+        weights /= weights.sum()
+        probability = weights @ kernel(y, endog[i], bw[0], dep_type)
+        likelihood -= np.log(probability)
+        if dep_type == "u":
+            pmf = [weights @ kernel(y, level, bw[0], "u") for level in [0, 1]]
+            assert_allclose(sum(pmf), 1.0)
+            integral = np.square(pmf).sum()
+        else:
+            differences = y[:, None] - y[None, :]
+            overlap = np.exp(-(differences**2) / (4 * bw[0] ** 2)) / (
+                2 * np.sqrt(np.pi) * bw[0]
+            )
+            integral = weights @ overlap @ weights
+        cv += integral - 2 * probability
+
+    with np.errstate(divide="raise", invalid="raise"):
+        assert_allclose(model.loo_likelihood(bw, np.log), likelihood, rtol=1e-13)
+        assert_allclose(model.imse(bw), cv / 5, rtol=1e-13)
+    if dep_type == indep_type == "u":
+        assert_allclose(cv / 5, -623 / 1000, rtol=1e-14)
+
+
+@pytest.mark.parametrize("bw", [[0.2], "cv_ml", "cv_ls"])
+def test_unordered_single_training_level_is_point_mass(bw):
+    # A true one-level domain differs from a LOO sample missing one of two
+    # training levels. There is no other category over which to smooth.
+    data = np.array([0, 0, 0, 0])  # observed majority category from GH 3790
+    with np.errstate(divide="raise", invalid="raise"):
+        model = KDEMultivariate(data, "u", bw=bw, rng=0)
+        assert_allclose(model.pdf([0, 1]), [1, 0])
+        assert_allclose(model.loo_likelihood(model.bw, np.log), -4 * np.log(3))
+        assert_allclose(model.imse(model.bw), -1)
+
+
+def test_gpke_level_counts_preserve_regression_kernel_contract():
+    data = np.array([0, 0, 0, 0, 1])[:, None]
+    # The regression kernel uses weights 1 and h, independent of the number
+    # of levels. The optional density support must not change its call.
+    value = gpke(
+        np.array([0.2]),
+        data,
+        np.array([1]),
+        "u",
+        ukertype="aitchison_aitken_reg",
+        num_levels=[2],
+    )
+    assert_allclose(value, 1.8)
+
+
+@pytest.mark.parametrize(
+    "columns, bandwidth, log_reference, ls_reference",
+    [
+        (["occupation"], [0.2], -46886.23275392202, -0.2979655689931496),
+        (
+            ["occupation", "occupation_husb"],
+            [0.2, 0.3],
+            -36835.21405579813,
+            -0.06885191010097953,
+        ),
+    ],
+)
+def test_unordered_cv_fair_category_counts(
+    columns, bandwidth, log_reference, ls_reference
+):
+    # All 6,366 observed Fair rows. These nominal occupation variables have
+    # six marginal levels and 6/36 joint groups. References enumerate the
+    # categorical PMF with rational weights, then integrate its square and
+    # evaluate held-out probabilities; no KDE kernels enter the reference.
+    from statsmodels.datasets import fair
+
+    data = fair.load_pandas().data[columns].to_numpy()
+    bw = np.array(bandwidth)
+    model = KDEMultivariate(data, "u" * len(columns), bw=bw, rng=0)
+    assert_allclose(model.loo_likelihood(bw, np.log), log_reference, rtol=5e-14)
+    assert_allclose(model.imse(bw), ls_reference, rtol=5e-14)
+
+
+def test_unordered_cv_singleton_tiny_bandwidth():
+    # GH 3790: the singleton's LOO sum is 4h. Adding that contribution to
+    # its self-kernel and subtracting afterwards would round it down to zero.
+    bw = np.array([1e-20])
+    model = KDEMultivariate([0, 0, 0, 0, 1], "u", bw=bw, rng=0)
+    reference = -4 * np.log(3 - 2 * bw[0]) - np.log(4 * bw[0])
+    with np.errstate(divide="raise", invalid="raise"):
+        assert_allclose(model.loo_likelihood(bw, np.log), reference, rtol=1e-14)
+
+
+def test_unordered_cv_custom_callable_observation_order():
+    # A reordered copy of GH 3790. A caller can observe each scalar call and
+    # return an array; multiplying one call per group would change this API.
+    bw = np.array([0.2])
+    model = KDEMultivariate([1, 0, 0, 0, 0], "u", bw=bw, rng=0)
+    calls = []
+
+    def transform(value):
+        calls.append(value)
+        return np.array([value, len(calls) - 1])
+
+    result = model.loo_likelihood(bw, transform)
+    assert_allclose(calls, [0.8, 2.6, 2.6, 2.6, 2.6], rtol=1e-14)
+    assert_allclose(result, [-11.2, -10], rtol=1e-14)
+
+
+def test_unordered_cv_recounts_changed_observations():
+    bw = np.array([0.2])
+    model = KDEMultivariate([0, 0, 0, 0, 1], "u", bw=bw, rng=0)
+    assert_allclose(model.imse(bw), -0.5552, rtol=1e-14)
+    # Keep the same category domain while changing its observed frequencies.
+    # Group multiplicities must not remain cached from the preceding call.
+    model.data[0, 0] = 1
+    assert_allclose(
+        model.loo_likelihood(bw, np.log),
+        -3 * np.log(2) - 2 * np.log(1.4),
+        rtol=1e-14,
+    )
+    assert_allclose(model.imse(bw), -0.3728, rtol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "data", [np.array([42, -7]), np.array([0, 0, 0, 0, 1], dtype=object)]
+)
+def test_unordered_cv_unaggregated_inputs(data):
+    bw = np.array([0.2])
+    model = KDEMultivariate(data, "u", bw=bw, rng=0)
+    if len(data) == 2:
+        # Both retained levels occur only once: each held-out kernel is h.
+        expected_log, expected_ls = -2 * np.log(0.2), 0.1
+    else:
+        expected_log = -4 * np.log(2.6) - np.log(0.8)
+        expected_ls = -0.5552
+    assert_allclose(model.loo_likelihood(bw, np.log), expected_log, rtol=1e-14)
+    assert_allclose(model.imse(bw), expected_ls, rtol=1e-14)
+
+
+@pytest.mark.parametrize("var_type", ["u", "uu"])
+def test_unordered_cv_groups_match_observation_order(var_type, monkeypatch):
+    # With only unordered variables, the criteria are sums over the distinct
+    # observations weighted by their counts, which must equal the sums over
+    # the observations
+    rng = np.random.default_rng(10740)
+    data = rng.integers(0, 3, size=(40, len(var_type)))
+    data[0] = 7  # a level with a single observation
+    bw = np.array([0.3, 0.4])[: len(var_type)]
+    model = KDEMultivariate(data, var_type, bw=bw, rng=0)
+    grouped = [model.loo_likelihood(bw, np.log), model.imse(bw)]
+    monkeypatch.setattr(model, "_unordered_groups", lambda: None)
+    by_observation = [model.loo_likelihood(bw, np.log), model.imse(bw)]
+    assert_allclose(grouped, by_observation, rtol=1e-13)
+
+
+@pytest.mark.parametrize("bw, np_bw", [("cv_ls", 0.1481481), ("cv_ml", 0.1224492)])
+def test_unordered_cv_bw_with_single_observation_level_matches_np(bw, np_bw):
+    # np::npudensbw(dat = data.frame(u = factor(u)), bwmethod = "cv.ls" or
+    # "cv.ml") in R 4.6.2. The leave-one-out sample without the observation
+    # of level 2 has two levels, but the kernel keeps the three levels of
+    # the data; with two levels cv_ls selected 0.234.
+    u = np.array([0] * 10 + [1] * 10 + [2])
+    dens = KDEMultivariate(u, "u", bw=bw, rng=0)
+    # rtol for the tolerance xtol=1e-3 of the optimizer
+    assert_allclose(dens.bw, np_bw, rtol=3e-3)
 
 
 def _draw_mixed(rng, var_type, nobs):

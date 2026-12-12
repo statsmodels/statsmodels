@@ -469,8 +469,8 @@ class GenericKDE:
         Notes
         -----
         The bandwidth of an unordered variable is the smoothing probability of
-        the Aitchison-Aitken kernel, which is a probability mass function
-        only for ``bw <= (levels - 1) / levels``.  This upper end is the fully
+        the Aitchison-Aitken kernel, with the usual smoothing range ending
+        at ``bw = (levels - 1) / levels``. This upper end is the fully
         smoothed, uniform kernel, while a larger value puts less weight on an
         observed level than on the unobserved ones.  The number of levels is
         the number of distinct values in the data.  A variable with a single
@@ -580,6 +580,20 @@ class GenericKDE:
         )
         return reflect(res.x)
 
+    def _cv_initial_bw(self):
+        """
+        The starting bandwidths of the cross-validation
+
+        The normal reference bandwidths, except for the unordered variables,
+        whose normal reference bandwidths depend on the numeric codes of the
+        levels. They start in the middle of their range instead.
+        """
+        bw = self._normal_reference()
+        _, _, ix_unord = _get_type_pos(self.data_type)
+        _, upper = self._get_bw_bounds()
+        bw[ix_unord] = upper[ix_unord] / 2
+        return self._set_bw_bounds(bw)
+
     def _cv_ml(self):
         r"""
         Returns the cross validation maximum likelihood bandwidth parameter
@@ -609,8 +623,7 @@ class GenericKDE:
         .. math:: K_{h}(X_{i},X_{j})=\prod_{s=1}^
                         {q}h_{s}^{-1}k\left(\frac{X_{is}-X_{js}}{h_{s}}\right)
         """
-        # the initial value for the optimization is the normal_reference
-        h0 = self._normal_reference()
+        h0 = self._cv_initial_bw()
         return self._minimize_bw(self.loo_likelihood, h0, args=(np.log,), xtol=1e-3)
 
     def _cv_ls(self):
@@ -636,7 +649,7 @@ class GenericKDE:
         conditional (``KDEMultivariateConditional``) and unconditional
         (``KDEMultivariate``) kernel density estimation.
         """
-        h0 = self._normal_reference()
+        h0 = self._cv_initial_bw()
         return self._minimize_bw(self.imse, h0, xtol=1e-3)
 
     def loo_likelihood(self):
@@ -827,6 +840,8 @@ def gpke(
     okertype="wangryzin",
     ukertype="aitchisonaitken",
     tosum=True,
+    *,
+    num_levels=None,
 ):
     r"""
     Returns the non-normalized Generalized Product Kernel Estimator
@@ -850,6 +865,12 @@ def gpke(
     tosum : bool, optional
         Whether or not to sum the calculated array of densities.  Default is
         True.
+    num_levels : array_like, optional
+        Number of unordered levels for each variable in the full training
+        sample. Used by the Aitchison-Aitken density and convolution kernels
+        to retain support when `data` is a subset. Entries for other variable
+        types and kernels are ignored. If omitted, support is inferred from
+        `data` as before.
 
     Returns
     -------
@@ -883,7 +904,16 @@ def gpke(
     Kval = np.empty(data.shape)
     for ii, vtype in enumerate(var_type):
         func = kernel_func[kertypes[vtype]]
-        Kval[:, ii] = func(bw[ii], data[:, ii], data_predict[ii])
+        if (
+            vtype == "u"
+            and num_levels is not None
+            and ukertype in ("aitchisonaitken", "aitchisonaitken_convolution")
+        ):
+            Kval[:, ii] = func(
+                bw[ii], data[:, ii], data_predict[ii], num_levels=num_levels[ii]
+            )
+        else:
+            Kval[:, ii] = func(bw[ii], data[:, ii], data_predict[ii])
 
     iscontinuous = np.array([c == "c" for c in var_type])
     dens = Kval.prod(axis=1) / np.prod(bw[iscontinuous])

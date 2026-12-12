@@ -20,7 +20,7 @@ from typing import NamedTuple
 import warnings
 
 import numpy as np
-from scipy import integrate
+from scipy import integrate, special
 
 from statsmodels.sandbox.nonparametric import kernels
 from statsmodels.tools._decorators import cache_readonly
@@ -48,6 +48,84 @@ kernel_switch = dict(
     cos2=kernels.Cosine2,
     tric=kernels.Tricube,
 )
+
+
+def _kernel_cdf(kernel, z):
+    """Evaluate the integrated standard kernel, with stable small tails."""
+    kind = type(kernel)
+    if kind is kernels.Gaussian:
+        return special.ndtr(z)
+
+    # All built-in kernels are symmetric. Evaluate the smaller tail first,
+    # so a survival probability near the right boundary is not 1 - cdf.
+    u = np.clip(1.0 - np.abs(z), 0.0, 1.0)
+    if kind is kernels.Uniform:
+        tail = 0.5 * u
+    elif kind is kernels.Triangular:
+        tail = 0.5 * u**2
+    elif kind is kernels.Epanechnikov:
+        t = 0.5 * u
+        tail = t**2 * (3.0 - 2.0 * t)
+    elif kind is kernels.Biweight:
+        t = 0.5 * u
+        tail = t**3 * (10.0 + t * (-15.0 + 6.0 * t))
+    elif kind is kernels.Triweight:
+        t = 0.5 * u
+        tail = t**4 * (35.0 + t * (-84.0 + t * (70.0 - 20.0 * t)))
+    elif kind is kernels.Cosine:
+        tail = np.sin(np.pi * u / 4.0) ** 2
+    elif kind is kernels.Cosine2:
+        t = np.clip(0.5 - np.abs(z), 0.0, 0.5)
+        angle = 2.0 * np.pi * t
+        angle2 = angle**2
+        # t - sin(2*pi*t)/(2*pi) loses its leading cubic term near zero.
+        # The series through angle**12 has sub-roundoff truncation error
+        # for angle < 0.1.
+        series = (
+            t
+            * angle2
+            * (
+                1.0 / 6.0
+                + angle2
+                * (
+                    -1.0 / 120.0
+                    + angle2
+                    * (
+                        1.0 / 5040.0
+                        + angle2
+                        * (
+                            -1.0 / 362880.0
+                            + angle2 * (1.0 / 39916800.0 - angle2 / 6227020800.0)
+                        )
+                    )
+                )
+            )
+        )
+        tail = np.where(angle < 0.1, series, t - np.sin(angle) / (2.0 * np.pi))
+    elif kind is kernels.Tricube:
+        # Integral from -1 to -abs(z), expressed in the distance from
+        # the support boundary. This avoids subtracting two nearly
+        # equal primitive values when the tail is small.
+        tail = (
+            (70.0 / 81.0)
+            * u**4
+            * (
+                27.0 / 4.0
+                + u
+                * (
+                    -81.0 / 5.0
+                    + u
+                    * (
+                        18.0
+                        + u * (-81.0 / 7.0 + u * (9.0 / 2.0 + u * (-1.0 + u / 10.0)))
+                    )
+                )
+            )
+        )
+    else:
+        return None
+    tail = np.clip(tail, 0.0, 0.5)
+    return np.where(z > 0, 1.0 - tail, tail)
 
 
 def _checkisfit(self):
@@ -90,7 +168,17 @@ class KDEUnivariate:
     -----
     If cdf, sf, cumhazard, or entropy are computed, they are computed based on
     the definition of the kernel rather than the FFT approximation, even if
-    the density is fit with FFT = True.
+    the density is fit with FFT = True. cdf and sf are the weighted sums of
+    the integrals of the kernels in closed form, and sf is not computed as
+    1 - cdf, so that small probabilities in the right tail are kept.
+
+    .. versionchanged:: 0.16.0
+
+       cdf and sf are computed from the integrals of the kernels in closed
+       form instead of by numerical integration of the density, which was
+       slow and gave a cdf above 1 for the bounded kernels, so that
+       cumhazard was nan in the right tail. cumhazard is inf where sf is 0,
+       past the support of the kernels.
 
     `KDEUnivariate` is much faster than `KDEMultivariate`, due to its FFT-based
     implementation.  It should be preferred for univariate, continuous data.
@@ -249,6 +337,69 @@ class KDEUnivariate:
         return self
 
     @cache_readonly
+    def _cdf_sample(self):
+        """Combine exactly repeated observations for probability evaluation."""
+        endog = self.endog
+        weights = self.kernel.weights
+        if weights is not None:
+            weights = np.asarray(weights, dtype=float)
+        # Avoid a full-size sort for small or mostly distinct samples. This
+        # only selects an evaluation path: observations are never approximated.
+        probe_size = 256
+        if len(endog) < probe_size:
+            return endog, weights
+        if len(np.unique(endog[:probe_size])) > probe_size // 2:
+            return endog, weights
+        # A repeated prefix alone need not represent the rest of the data.
+        stride = max(1, len(endog) // probe_size)
+        if len(np.unique(endog[::stride][:probe_size])) > probe_size // 2:
+            return endog, weights
+        if weights is None:
+            values, counts = np.unique(endog, return_counts=True)
+            return values, counts / len(endog)
+
+        order = np.argsort(endog, kind="stable")
+        sorted_endog = endog[order]
+        starts = np.r_[0, np.flatnonzero(sorted_endog[1:] != sorted_endog[:-1]) + 1]
+        # reduceat avoids the sequential accumulation error of bincount;
+        # stable sorting preserves the order of weights within each value.
+        masses = np.add.reduceat(weights[order], starts)
+        return sorted_endog[starts], masses
+
+    def _evaluate_cdf(self, survival=False):
+        """Sum integrated kernels without a full data-by-support array."""
+        kern = self.kernel
+        if _kernel_cdf(kern, np.empty(0)) is None:
+            return None
+        endog, weights = self._cdf_sample
+        nobs = len(endog)
+        result = np.zeros(len(self.support), dtype=float)
+
+        # Bound both dimensions: a single support point can itself have
+        # more observations than fit in a work block.
+        max_elements = 1 << 18
+        sample_block = min(nobs, max_elements)
+        point_block = max(1, max_elements // sample_block)
+        for start in range(0, len(self.support), point_block):
+            stop = min(start + point_block, len(self.support))
+            points = self.support[start:stop, None]
+            subtotal = np.zeros(stop - start, dtype=float)
+            for obs_start in range(0, nobs, sample_block):
+                obs_stop = min(obs_start + sample_block, nobs)
+                z = (points - endog[None, obs_start:obs_stop]) / kern.h
+                if survival:
+                    z = -z
+                probabilities = _kernel_cdf(kern, z)
+                if weights is not None:
+                    probabilities *= weights[None, obs_start:obs_stop]
+                subtotal += probabilities.sum(axis=1)
+            result[start:stop] = subtotal
+        if weights is None:
+            result /= nobs
+        # the normalized weights can sum to 1 plus a rounding error
+        return np.clip(result, 0.0, 1.0)
+
+    @cache_readonly
     def cdf(self):
         """
         Returns the cumulative distribution function evaluated at the support
@@ -256,6 +407,9 @@ class KDEUnivariate:
         Note: Will not work if fit has not been called.
         """
         _checkisfit(self)
+        probabilities = self._evaluate_cdf()
+        if probabilities is not None:
+            return probabilities
         kern = self.kernel
         if kern.domain is None:  # TODO: test for grid point at domain bound
             a = -np.inf
@@ -282,12 +436,13 @@ class KDEUnivariate:
         """
         Returns the cumulative hazard function evaluated at the support
 
-        The cumulative hazard is ``-log(sf)``.
+        The cumulative hazard is ``-log(sf)``, inf where sf is 0.
 
         Note: Will not work if fit has not been called.
         """
         _checkisfit(self)
-        return -np.log(self.sf)
+        with np.errstate(divide="ignore"):
+            return -np.log(self.sf)
 
     @cache_readonly
     def sf(self):
@@ -297,6 +452,9 @@ class KDEUnivariate:
         Note: Will not work if fit has not been called.
         """
         _checkisfit(self)
+        probabilities = self._evaluate_cdf(survival=True)
+        if probabilities is not None:
+            return probabilities
         return 1 - self.cdf
 
     @cache_readonly
