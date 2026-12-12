@@ -1,14 +1,21 @@
 from statsmodels.compat.scipy import SP_LT_116
 
 import contextlib
+import pickle
 import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pytest
+from scipy import special, stats
 
 from statsmodels import datasets
-from statsmodels.discrete.discrete_model import GeneralizedPoisson, NegativeBinomialP
+import statsmodels.api as sm
+from statsmodels.discrete.discrete_model import (
+    GeneralizedPoisson,
+    NegativeBinomialP,
+    Poisson,
+)
 from statsmodels.discrete.truncated_model import (
     HurdleCountModel,
     TruncatedLFGeneralizedPoisson,
@@ -483,6 +490,62 @@ class TestHurdlePoissonR:
         assert_allclose(resid_p1, resid_p2, rtol=1e-5, atol=1e-5)
 
 
+class TestHurdleNegbinNegbinR:
+    # Reference values computed with pscl::hurdle in R on docvis of
+    # DATA, docvis ~ aget + totchr | aget + totchr, dist="negbin" and
+    # zero.dist="negbin". The R theta is the inverse of alpha of the NB2
+    # model. The zero model is weakly identified in this sample (standard
+    # errors of 40), the model is evaluated at the R estimates and not fit.
+    # Parameters ordered as zero model, alpha of the zero model, count model,
+    # alpha of the count model.
+    rows = [0, 49, 399, 2999]
+    params = np.array(
+        [
+            6.0341284178959, 0.4020520868373, 7.0800190214666, 1 / 0.129062348024,
+            1.4035618605335, 0.0179903999499, 0.2373112871449, 1 / 1.69960127804,
+        ]
+    )
+    llf = -10378.6030249
+    mean = [9.15505601196, 3.27113191508, 8.55561245247, 7.06847276708]
+    # ratio of the probability of a nonzero count and of the probability of
+    # a nonzero count in the count model, type="zero" in R
+    ratio = [1.027212655767, 0.775376482262, 1.027875132100, 1.016426094866]
+    mean_main = [8.91252260237, 4.21876596713, 8.32359124692, 6.95424173266]
+    prob = np.array(
+        [
+            [0.0184649762457, 0.0652002053562, 0.0739123356266, 0.0765506575349],
+            [0.3176433194574, 0.1126953461646, 0.1084324160856, 0.0953183079604],
+            [0.0224896892810, 0.0710851721545, 0.0796807331509, 0.0816002820689],
+            [0.0475020806207, 0.0873132450421, 0.0947088425767, 0.0938566320116],
+        ]
+    )
+
+    @classmethod
+    def setup_class(cls):
+        endog = np.asarray(DATA["docvis"])
+        exog = np.asarray(DATA[["const", "aget", "totchr"]])
+        cls.exog = exog
+        cls.model = HurdleCountModel(endog, exog, dist="negbin", zerodist="negbin")
+
+    def test_loglike(self):
+        assert_allclose(self.model.loglike(self.params), self.llf, rtol=1e-9)
+
+    def test_predict(self):
+        model, params = self.model, self.params
+        exog = self.exog[self.rows]
+        assert_allclose(model.predict(params, exog=exog), self.mean, rtol=1e-7)
+        assert_allclose(
+            model.predict(params, exog=exog, which="mean-main"),
+            self.mean_main,
+            rtol=1e-7,
+        )
+        prob_main = model.predict(params, exog=exog, which="prob-main")
+        prob_trunc = model.predict(params, exog=exog, which="prob-trunc")
+        assert_allclose(prob_main / (1 - prob_trunc), self.ratio, rtol=1e-7)
+        prob = model.predict(params, exog=exog, which="prob", y_values=np.arange(4))
+        assert_allclose(prob, self.prob, rtol=1e-7)
+
+
 class CheckHurdlePredict:
 
     def test_basic(self):
@@ -781,6 +844,467 @@ def test_truncated_genpoisson_default_fit():
                 0.228936047726]
     assert_allclose(res.llf, llf_r, rtol=1e-8)
     assert_allclose(res.params, params_r, rtol=1e-3)
+
+
+def _count_pmf(model_class, p, mu, alpha, support):
+    # probability mass function of the untruncated count distribution of the
+    # main model with mean mu, computed with scipy or from the closed form
+    mu = np.asarray(mu)[:, None]
+    support = np.asarray(support)
+    if model_class is TruncatedLFPoisson:
+        return stats.poisson.pmf(support, mu)
+    if model_class is TruncatedLFNegativeBinomialP:
+        # variance mu + alpha * mu**p
+        size = mu ** (2 - p) / alpha
+        return stats.nbinom.pmf(support, size, size / (size + mu))
+    # generalized Poisson, variance mu * (1 + alpha * mu**(p - 1))**2
+    a1 = 1 + alpha * mu ** (p - 1)
+    a2 = mu + (a1 - 1) * support
+    with np.errstate(divide="ignore", invalid="ignore"):
+        logpmf = (
+            np.log(mu)
+            + (support - 1) * np.log(a2)
+            - support * np.log(a1)
+            - special.gammaln(support + 1)
+            - a2 / a1
+        )
+    return np.exp(logpmf)
+
+
+_TRUNCATED_MODELS = [
+    pytest.param(TruncatedLFPoisson, None, id="Poisson"),
+    pytest.param(TruncatedLFNegativeBinomialP, 1, id="NBP-1"),
+    pytest.param(TruncatedLFNegativeBinomialP, 2, id="NBP-2"),
+    pytest.param(TruncatedLFGeneralizedPoisson, 1, id="GP-1"),
+    pytest.param(TruncatedLFGeneralizedPoisson, 2, id="GP-2"),
+]
+
+
+def _truncated_model(model_class, p, truncation, **kwds):
+    endog, exog = _simulate_negbin_counts()
+    if p is not None:
+        kwds["p"] = p
+    model = model_class(endog, exog, truncation=truncation, **kwds)
+    params = np.array([0.5, 0.2, -0.1, 0.4])[: model.exog.shape[1] + model.k_extra]
+    return model, params
+
+
+@pytest.mark.parametrize("truncation", [-1, 0, 2])
+@pytest.mark.parametrize("model_class, p", _TRUNCATED_MODELS)
+def test_truncated_predict_definitions(model_class, p, truncation):
+    # options of predict against their definitions from the untruncated pmf
+    model, params = _truncated_model(model_class, p, truncation)
+    k = model.exog.shape[1]
+    exog = model.exog[:6]
+    alpha = params[-1] if model.k_extra else None
+    mu = np.exp(exog @ params[:k])
+
+    support = np.arange(400)
+    pmf = _count_pmf(model_class, p, mu, alpha, support)
+    assert_allclose(pmf.sum(1), 1, rtol=1e-8)
+    in_support = support > truncation
+    prob_trunc_region = pmf[:, ~in_support].sum(1)
+    prob = np.where(in_support, pmf, 0) / (1 - prob_trunc_region)[:, None]
+    mean = prob @ support
+    var = prob @ support**2 - mean**2
+
+    # The mean of NegativeBinomialP with p other than 2 and truncation 0 is
+    # not checked here, it is fixed and tested on its own branch
+    if not (model_class is TruncatedLFNegativeBinomialP and p == 1 and truncation == 0):
+        assert_allclose(
+            model.predict(params, exog=exog, which="mean"), mean, rtol=1e-8
+        )
+    assert_allclose(model.predict(params, exog=exog, which="var"), var, rtol=1e-6)
+    assert_allclose(model.predict(params, exog=exog, which="mean-main"), mu)
+    assert_allclose(model.predict(params, exog=exog, which="linear"), np.log(mu))
+    pmf_base = model.predict(
+        params, exog=exog, which="prob-base", y_values=support
+    )
+    assert_allclose(pmf_base, pmf, rtol=1e-8, atol=1e-14)
+    # default y_values are 0, ..., max(endog)
+    pmf_base = model.predict(params, exog=exog, which="prob-base")
+    assert_allclose(pmf_base, pmf[:, : pmf_base.shape[1]], rtol=1e-8, atol=1e-14)
+
+    # The distributions of the truncated models do not allow truncation=-1
+    # and TruncatedLFGeneralizedPoisson has no distribution.
+    if model_class is not TruncatedLFGeneralizedPoisson and truncation >= 0:
+        # probabilities for each count, they are zero in the truncated region
+        # and sum to one
+        pred_prob = model.predict(params, exog=exog, which="prob", y_values=support)
+        assert_allclose(pred_prob, prob, rtol=1e-8, atol=1e-14)
+        pred_prob = model.predict(params, exog=exog, which="prob")
+        assert_allclose(pred_prob, prob[:, : pred_prob.shape[1]], rtol=1e-8, atol=1e-14)
+        assert pred_prob.shape[1] == model.endog.max() + 1
+
+    with pytest.raises(ValueError, match="which == foo not handled"):
+        model.predict(params, exog=exog, which="foo")
+
+
+@pytest.mark.parametrize("model_class, p", _TRUNCATED_MODELS)
+def test_truncation_minus_one_is_untruncated(model_class, p):
+    # a truncation point of -1 is below the support, the model is the
+    # model of the counts
+    endog, exog = _simulate_negbin_counts()
+    base_class = {
+        TruncatedLFPoisson: Poisson,
+        TruncatedLFNegativeBinomialP: NegativeBinomialP,
+        TruncatedLFGeneralizedPoisson: GeneralizedPoisson,
+    }[model_class]
+    kwds = {} if p is None else {"p": p}
+    model = model_class(endog, exog, truncation=-1, **kwds)
+    base = base_class(endog, exog, **kwds)
+    assert len(model.endog) == len(endog)
+    params = np.array([0.5, 0.2, -0.1, 0.4])[: len(base.exog_names)]
+    assert_allclose(model.loglike(params), base.loglike(params), rtol=1e-10)
+    assert_allclose(model.score(params), base.score(params), rtol=1e-8)
+    for which in ["mean", "linear"]:
+        assert_allclose(
+            model.predict(params, which=which),
+            base.predict(params, which=which),
+            rtol=1e-10,
+        )
+    assert_allclose(
+        model.predict(params, which="mean-main"),
+        base.predict(params, which="mean"),
+        rtol=1e-10,
+    )
+
+    # the mean of a model with truncation below -1 is not implemented
+    model = model_class(endog, exog, truncation=-2, **kwds)
+    with pytest.raises(ValueError, match=r"unsupported self\.truncation"):
+        model.predict(params, which="mean")
+
+
+def test_truncated_poisson_fit_regularized_alpha():
+    # a scalar alpha is the same weight on every parameter
+    endog, exog = _simulate_negbin_counts()
+    model = TruncatedLFPoisson(endog, exog)
+    res_mle = model.fit(maxiter=300, disp=False)
+
+    with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+        res_scalar = model.fit_regularized(alpha=0.1, disp=False, maxiter=500)
+    with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+        res_array = model.fit_regularized(
+            alpha=0.1 * np.ones(3), disp=False, maxiter=500
+        )
+    assert_allclose(res_scalar.params, res_array.params, rtol=1e-8, atol=1e-10)
+    # small penalty relative to the unpenalized estimates
+    assert_allclose(res_scalar.params, res_mle.params, rtol=0.1, atol=0.05)
+
+    # the fit of the Poisson model for start_params is skipped. Trimming is
+    # off because the solver stops close to the start and the automatic
+    # trimming then sets every parameter to zero.
+    with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+        res_start = model.fit_regularized(
+            start_params=res_mle.params,
+            alpha=0.1,
+            disp=False,
+            maxiter=500,
+            trim_mode="off",
+        )
+    assert_allclose(res_start.params, res_scalar.params, rtol=0.1, atol=0.05)
+
+
+def test_truncated_poisson_offset_regularized_and_cluster_cov():
+    # offset in the start_params fit of fit_regularized, and cov_kwds of fit
+    endog, exog = _simulate_negbin_counts()
+    offset = np.random.default_rng(7).normal(scale=0.2, size=len(endog))
+    model = TruncatedLFPoisson(endog, exog, offset=offset)
+    res_mle = model.fit(maxiter=300, disp=False)
+    with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+        res_reg = model.fit_regularized(
+            alpha=0.1 * np.ones(3), disp=False, maxiter=500
+        )
+    assert_allclose(res_reg.params, res_mle.params, rtol=0.1, atol=0.05)
+
+    # cluster robust covariance, sandwich of the nonrobust covariance and the
+    # score of the groups
+    groups = np.repeat(np.arange(model.endog.shape[0] // 10 + 1), 10)[
+        : model.endog.shape[0]
+    ]
+    res_cl = model.fit(
+        maxiter=300,
+        disp=False,
+        cov_type="cluster",
+        cov_kwds={"groups": groups, "use_correction": False},
+    )
+    score_obs = model.score_obs(res_mle.params)
+    score_g = np.array([score_obs[groups == g].sum(0) for g in np.unique(groups)])
+    bread = res_mle.cov_params()
+    cov_cl = bread @ (score_g.T @ score_g) @ bread
+    assert_allclose(res_cl.bse, np.sqrt(np.diag(cov_cl)), rtol=1e-4)
+
+
+class CheckHurdleDefinitions:
+    # hurdle model with a censored (at 1) zero model and a zero truncated
+    # count model, all computed from closed forms
+    dist = "poisson"
+    zerodist = "poisson"
+    params = np.array([0.1, 0.2, -0.1, 0.5, 0.2, -0.1])
+
+    @classmethod
+    def setup_class(cls):
+        endog, exog = _simulate_negbin_counts()
+        endog = endog.copy()
+        # zeros in the data, the count model has no zeros
+        endog[::7] = 0
+        cls.endog, cls.exog = endog, exog
+        cls.model = HurdleCountModel(
+            endog, exog, dist=cls.dist, zerodist=cls.zerodist
+        )
+        k = exog.shape[1]
+        params = cls.params
+        if cls.zerodist == "negbin":
+            params = np.r_[params[:k], 0.7, params[k:]]
+        if cls.dist == "negbin":
+            params = np.r_[params, 0.4]
+        cls.params = params
+        cls.k_zero = k + (cls.zerodist == "negbin")
+        # closed form quantities
+        pz = params[: cls.k_zero]
+        pm = params[cls.k_zero :]
+        mu_z = np.exp(exog @ pz[:k])
+        if cls.zerodist == "poisson":
+            cls.prob_zero = np.exp(-mu_z)
+        else:
+            cls.prob_zero = (1 + pz[k] * mu_z) ** (-1 / pz[k])
+        cls.mu = np.exp(exog @ pm[:k])
+        cls.alpha = pm[k] if cls.dist == "negbin" else None
+
+    def count_pmf(self, mu, support):
+        mu = np.asarray(mu)[:, None]
+        if self.dist == "poisson":
+            return stats.poisson.pmf(support, mu)
+        size = 1 / self.alpha
+        return stats.nbinom.pmf(support, size, size / (size + mu))
+
+    def hurdle_pmf(self, rows, support):
+        pmf = self.count_pmf(self.mu[rows], support)
+        # the hurdle probability of a count of zero is prob_zero, the other
+        # counts are those of the count model truncated at zero
+        pmf_nonzero = pmf / (1 - pmf[:, :1])
+        prob = (1 - self.prob_zero[rows])[:, None] * pmf_nonzero
+        prob[:, 0] = self.prob_zero[rows]
+        return prob
+
+    def test_loglike(self):
+        model, params = self.model, self.params
+        endog = self.endog
+        pmf = self.count_pmf(self.mu, np.arange(endog.max() + 1))
+        pmf_trunc = pmf / (1 - pmf[:, :1])
+        nonzero = endog > 0
+        llf_zero = np.log(self.prob_zero[~nonzero]).sum()
+        llf_nonzero = (
+            np.log(1 - self.prob_zero[nonzero])
+            + np.log(pmf_trunc[nonzero, endog[nonzero]])
+        ).sum()
+        assert_allclose(model.loglike(params), llf_zero + llf_nonzero, rtol=1e-10)
+
+    def test_score_hessian(self):
+        model, params = self.model, self.params
+        score_obs = model.score_obs(params)
+        assert score_obs.shape == (len(self.endog), len(params))
+        score_num = approx_fprime(params, model.loglike, centered=True)
+        assert_allclose(score_obs.sum(0), score_num, rtol=1e-6, atol=1e-6)
+        assert_allclose(model.score(params), score_obs.sum(0), rtol=1e-12)
+        hess = model.hessian(params)
+        hess_num = approx_hess(params, model.loglike)
+        assert_allclose(hess, hess_num, rtol=1e-4, atol=1e-6 * np.abs(hess_num).max())
+
+    def test_predict(self):
+        model, params = self.model, self.params
+        rows = slice(0, 8)
+        exog = self.exog[rows]
+        support = np.arange(300)
+        prob = self.hurdle_pmf(rows, support)
+        assert_allclose(prob.sum(1), 1, rtol=1e-8)
+        mean = prob @ support
+        var = prob @ support**2 - mean**2
+        prob_zero = self.prob_zero[rows]
+        mu = self.mu[rows]
+        pmf0 = self.count_pmf(mu, np.array([0]))[:, 0]
+
+        kwds = {"exog": exog}
+        pred_prob = model.predict(params, which="prob", y_values=support, **kwds)
+        assert_allclose(pred_prob, prob, rtol=1e-8, atol=1e-14)
+        assert_allclose(model.predict(params, which="mean", **kwds), mean, rtol=1e-8)
+        assert_allclose(model.predict(params, which="var", **kwds), var, rtol=1e-6)
+        assert_allclose(
+            model.predict(params, which="prob-zero", **kwds), prob_zero, rtol=1e-10
+        )
+        assert_allclose(
+            model.predict(params, which="prob-main", **kwds), 1 - prob_zero, rtol=1e-10
+        )
+        assert_allclose(
+            model.predict(params, which="prob-trunc", **kwds), pmf0, rtol=1e-10
+        )
+        assert_allclose(
+            model.predict(params, which="mean-main", **kwds), mu, rtol=1e-10
+        )
+        assert_allclose(
+            model.predict(params, which="mean-nonzero", **kwds),
+            mu / (1 - pmf0),
+            rtol=1e-10,
+        )
+        # E(y | y > 0) from the probabilities
+        mean_nz = (prob[:, 1:] @ support[1:]) / prob[:, 1:].sum(1)
+        assert_allclose(
+            model.predict(params, which="mean-nonzero", **kwds), mean_nz, rtol=1e-8
+        )
+        assert_allclose(
+            model.predict(params, which="linear", **kwds), np.log(mu), rtol=1e-10
+        )
+        # which is not case sensitive and the model's exog is the default
+        assert_allclose(
+            model.predict(params, which="MEAN")[rows], mean, rtol=1e-8
+        )
+        with pytest.raises(ValueError, match="which = foo is not available"):
+            model.predict(params, which="foo", **kwds)
+
+
+class TestHurdlePoissonPoissonDefinitions(CheckHurdleDefinitions):
+    dist = "poisson"
+    zerodist = "poisson"
+
+
+class TestHurdleNegbinPoissonDefinitions(CheckHurdleDefinitions):
+    dist = "negbin"
+    zerodist = "poisson"
+
+
+class TestHurdlePoissonNegbinDefinitions(CheckHurdleDefinitions):
+    dist = "poisson"
+    zerodist = "negbin"
+
+
+class TestHurdleNegbinNegbinDefinitions(CheckHurdleDefinitions):
+    dist = "negbin"
+    zerodist = "negbin"
+
+
+def test_hurdle_offset_exposure_not_implemented():
+    endog, exog = _simulate_negbin_counts()
+    with pytest.raises(NotImplementedError, match="Offset and exposure"):
+        HurdleCountModel(endog, exog, offset=np.zeros(len(endog)))
+    with pytest.raises(NotImplementedError, match="Offset and exposure"):
+        HurdleCountModel(endog, exog, exposure=np.ones(len(endog)))
+
+
+def test_hurdle_fit_robust_cov_not_implemented():
+    endog, exog = _simulate_negbin_counts()
+    model = HurdleCountModel(endog, exog)
+    with pytest.raises(ValueError, match="robust cov_type currently not supported"):
+        model.fit(cov_type="HC0", disp=False)
+
+
+def test_hurdle_zero_model_is_cloglog():
+    # The zero model of a Poisson hurdle is a binary model for y > 0 with
+    # P(y > 0) = 1 - exp(-exp(x b)), the complementary log-log link. The
+    # hurdle log-likelihood is the sum of that binary model and the zero
+    # truncated model of the nonzero counts.
+    endog = np.asarray(DATA["docvis"])
+    exog = np.asarray(DATA[["const", "aget", "totchr"]])
+    res = HurdleCountModel(endog, exog).fit(method="newton", maxiter=300, disp=False)
+
+    link = sm.families.links.CLogLog()
+    family = sm.families.Binomial(link=link)
+    res_glm = sm.GLM((endog > 0).astype(float), exog, family=family).fit()
+    assert_allclose(res.params[:3], res_glm.params, rtol=1e-5)
+
+    nonzero = endog > 0
+    res_trunc = TruncatedLFPoisson(endog[nonzero], exog[nonzero]).fit(
+        method="newton", maxiter=300, disp=False
+    )
+    assert_allclose(res.params[3:], res_trunc.params, rtol=1e-5)
+    assert_allclose(res.llf, res_glm.llf + res_trunc.llf, rtol=1e-8)
+    # the covariance of the count model is that of the truncated model, the
+    # covariance of the zero model uses the observed information instead of
+    # the expected information of the GLM
+    assert_allclose(res.bse[3:], res_trunc.bse, rtol=1e-4)
+
+
+def test_hurdle_singular_zero_model_hessian():
+    # The dispersion parameter of a negative binomial zero model is not
+    # identified without variation in the predicted mean, see the Notes of
+    # HurdleCountModel. The covariance of the zero model is not available
+    # but the probability of a zero count and the count model are estimated.
+    rng = np.random.default_rng(1)
+    nobs = 300
+    exog = np.ones((nobs, 1))
+    endog = rng.poisson(3.0, size=nobs)
+    endog[rng.random(nobs) < 0.2] = 0
+    model = HurdleCountModel(endog, exog, zerodist="negbin")
+    with pytest.warns(HessianInversionWarning, match="Inverting hessian failed"):
+        res = model.fit(disp=False, maxiter=200)
+    assert np.isnan(res.bse[:2]).all()
+    assert np.isfinite(res.bse[2:]).all()
+
+    # the probability of a zero is the frequency of zeros
+    mu_zero, alpha_zero = np.exp(res.params[0]), res.params[1]
+    prob_zero = (1 + alpha_zero * mu_zero) ** (-1 / alpha_zero)
+    assert_allclose(prob_zero, np.mean(endog == 0), rtol=1e-4)
+    # the mean of the zero truncated Poisson is the mean of the nonzero counts
+    mu = np.exp(res.params[2])
+    assert_allclose(mu / (1 - np.exp(-mu)), endog[endog > 0].mean(), rtol=1e-5)
+
+
+def test_hurdle_pickle_roundtrip():
+    endog, exog = _simulate_negbin_counts()
+    res = HurdleCountModel(endog, exog).fit(disp=False, maxiter=100)
+    res2 = pickle.loads(pickle.dumps(res))
+    assert res2.model.k_exog == 3
+    assert_allclose(res2.predict(which="mean"), res.predict(which="mean"), rtol=1e-12)
+    assert_allclose(res2.bse, res.bse, rtol=1e-12)
+
+
+def test_hurdle_unpickle_without_k_exog():
+    # models pickled by statsmodels 0.14 do not have k_exog
+    endog, exog = _simulate_negbin_counts()
+    model = HurdleCountModel(endog, exog)
+    res = model.fit(disp=False, maxiter=100)
+    del model.k_exog
+    model2 = pickle.loads(pickle.dumps(model))
+    assert model2.k_exog == 3
+
+    # the exog of the model is removed by remove_data, k_exog is then
+    # from the exog of the zero model
+    res.remove_data()
+    assert res.model.exog is None
+    res2 = pickle.loads(pickle.dumps(res))
+    assert res2.model.k_exog == 3
+
+
+@pytest.mark.parametrize(
+    "kwds, error, match",
+    [
+        ({"maxiter": -1}, ValueError, "maxiter must be non-negative"),
+        ({"callback": 1}, TypeError, "callback must be callable"),
+        ({"alpha": np.ones(5)}, ValueError, "alpha must be a scalar or"),
+        ({"alpha": -0.1}, ValueError, "alpha must be non-negative"),
+        ({"alpha": [0.1, -0.1, 0.1, 0.1, 0.1, 0.1]}, ValueError, "non-negative"),
+        ({"start_params": np.ones(5)}, ValueError, "start_params must have one"),
+        ({"method": "bfgs"}, ValueError, "method"),
+        ({"trim_mode": "other"}, ValueError, "trim_mode"),
+    ],
+)
+def test_hurdle_fit_regularized_invalid(kwds, error, match):
+    endog, exog = _simulate_negbin_counts()
+    model = HurdleCountModel(endog, exog)
+    with pytest.raises(error, match=match):
+        model.fit_regularized(disp=False, **kwds)
+
+
+def test_truncated_nb_dispersion_factor_not_zero_truncation():
+    endog, exog = _simulate_negbin_counts()
+    model = TruncatedLFNegativeBinomialP(endog, exog, truncation=2)
+    # one iteration, the results are only used to reach the check
+    with pytest.warns(ConvergenceWarning, match="Maximum Likelihood optim"):
+        res = model.fit(
+            start_params=[0.5, 0.2, -0.1, 0.4], maxiter=1, disp=False,
+            skip_hessian=True,
+        )
+    with pytest.raises(NotImplementedError, match="zero-truncation"):
+        _ = res._dispersion_factor
 
 
 class CheckHurdleL1Coherence:
