@@ -24,10 +24,14 @@ from scipy import integrate
 
 from statsmodels.sandbox.nonparametric import kernels
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools.validation import array_like, bool_like, float_like
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    string_like,
+)
 
 from . import bandwidths
-from .kdetools import forrt, revrt, silverman_transform
 from .linbin import fast_linbin
 
 # Kernels Switch for estimators
@@ -60,7 +64,26 @@ class KDEUnivariate:
     Parameters
     ----------
     endog : array_like
-        The variable for which the density estimate is desired.
+        The variable for which the density estimate is desired, a 1-d array
+        or a single column. It is converted to float.
+
+    Attributes
+    ----------
+    endog : ndarray
+        The data, a 1-d float array.
+    density : ndarray
+        The estimated density at the points of `support`. Set by `fit`.
+    support : ndarray
+        The equally spaced grid points at which the density is estimated.
+        Set by `fit`.
+    bw : float
+        The bandwidth, including the factor `adjust`. Set by `fit`.
+    bw_method : str
+        The name of the bandwidth rule, or "user-given" for a bandwidth given
+        as a number or callable. Set by `fit`.
+    kernel : CustomKernel
+        The kernel instance, from ``statsmodels.sandbox.nonparametric.kernels``,
+        with bandwidth `bw` and the normalized weights, if any. Set by `fit`.
 
     Notes
     -----
@@ -81,12 +104,13 @@ class KDEUnivariate:
 
     Examples
     --------
+    >>> import numpy as np
     >>> import statsmodels.api as sm
     >>> import matplotlib.pyplot as plt
 
     >>> nobs = 300
-    >>> np.random.seed(1234)  # Seed random generator
-    >>> dens = sm.nonparametric.KDEUnivariate(np.random.normal(size=nobs))
+    >>> rng = np.random.default_rng(1234)
+    >>> dens = sm.nonparametric.KDEUnivariate(rng.normal(size=nobs))
     >>> dens.fit()
     >>> plt.plot(dens.cdf)
     >>> plt.show()
@@ -115,10 +139,12 @@ class KDEUnivariate:
             The Kernel to be used. Choices are:
 
             - "biw" for biweight
-            - "cos" for cosine
+            - "cos" for cosine, pi / 4 * cos(pi * u / 2) on [-1, 1]
+            - "cos2" for cosine, 1 + cos(2 * pi * u) on [-1/2, 1/2]
             - "epa" for Epanechnikov
             - "gau" for Gaussian.
             - "tri" for triangular
+            - "tric" for tricube
             - "triw" for triweight
             - "uni" for uniform
 
@@ -126,9 +152,9 @@ class KDEUnivariate:
             The bandwidth to use. Choices are:
 
             - "scott" - 1.059 * A * nobs ** (-1/5.), where A is
-              `min(std(x),IQR/1.34)`
+              `min(std(x, ddof=1), IQR/1.349)`, or the std if the IQR is 0
             - "silverman" - .9 * A * nobs ** (-1/5.), where A is
-              `min(std(x),IQR/1.34)`
+              `min(std(x, ddof=1), IQR/1.349)`, or the std if the IQR is 0
             - "normal_reference" - C * A * nobs ** (-1/5.), where C is
               calculated from the kernel. Equivalent (up to 2 dp) to the
               "scott" bandwidth for gaussian kernels. See bandwidths.py
@@ -144,11 +170,22 @@ class KDEUnivariate:
             Whether or not to use FFT. FFT implementation is more
             computationally efficient. However, only the Gaussian kernel
             is implemented. If FFT is False, then a 'nobs' x 'gridsize'
-            intermediate array is created.
+            intermediate array is created. With FFT the density is
+            computed from the data binned on a finer grid and interpolated
+            onto `support`; see `kdensityfft`.
+
+            .. versionchanged:: 0.16.0
+
+               The FFT density had a bandwidth that was too large by the
+               factor gridsize / (gridsize - 1) and added the kernel mass
+               past one end of the grid at the other end. See
+               `kdensityfft`.
         weights : array_like, optional
             Optional weights. Only used if `fft` is False.
         gridsize : int, optional
-            If gridsize is None, max(len(x), 50) is used.
+            The number of grid points. If None, max(nobs, 512) is used with
+            FFT and max(nobs, 50) without. With FFT, the number is rounded up
+            to the next power of 2.
         adjust : float, optional
             An adjustment factor for the bw. Bandwidth becomes bw * adjust.
         cut : float, optional
@@ -253,6 +290,8 @@ class KDEUnivariate:
         """
         Returns the cumulative hazard function evaluated at the support
 
+        The cumulative hazard is ``-log(sf)``.
+
         Note: Will not work if fit has not been called.
         """
         _checkisfit(self)
@@ -300,9 +339,11 @@ class KDEUnivariate:
         """
         Inverse Cumulative Distribution (Quantile) Function
 
-        Note: Will not work if fit has not been called. Uses the same
-        plotting positions as `scipy.stats.mstats.mquantiles`
-        (alphap=0.4, betap=0.4).
+        Note: Will not work if fit has not been called. Returns the sample
+        quantiles of `endog` at the probabilities
+        ``np.linspace(0, 1, len(density))``, with the same plotting positions
+        as `scipy.stats.mstats.mquantiles` (alphap=0.4, betap=0.4). These are
+        not the quantiles of the estimated density.
         """
         _checkisfit(self)
         gridsize = len(self.density)
@@ -320,8 +361,9 @@ class KDEUnivariate:
 
         Returns
         -------
-        float or ndarray
-            The estimated density at `point`.
+        ndarray
+            The estimated density at each point, a 1-d array also for a
+            single point.
         """
         _checkisfit(self)
         return self.kernel.density(self.endog, point)
@@ -367,23 +409,28 @@ def kdensity(
     Parameters
     ----------
     x : array_like
-        The variable for which the density estimate is desired.
+        The variable for which the density estimate is desired, a 1-d array
+        or a single column.
     kernel : str, optional
-        The Kernel to be used. Choices are
+        The Kernel to be used. Choices are:
+
         - "biw" for biweight
-        - "cos" for cosine
+        - "cos" for cosine, pi / 4 * cos(pi * u / 2) on [-1, 1]
+        - "cos2" for cosine, 1 + cos(2 * pi * u) on [-1/2, 1/2]
         - "epa" for Epanechnikov
         - "gau" for Gaussian.
         - "tri" for triangular
+        - "tric" for tricube
         - "triw" for triweight
         - "uni" for uniform
+
     bw : str, float, or callable, optional
         The bandwidth to use. Choices are:
 
         - "scott" - 1.059 * A * nobs ** (-1/5.), where A is
-          `min(std(x),IQR/1.34)`
+          `min(std(x, ddof=1), IQR/1.349)`, or the std if the IQR is 0
         - "silverman" - .9 * A * nobs ** (-1/5.), where A is
-          `min(std(x),IQR/1.34)`
+          `min(std(x, ddof=1), IQR/1.349)`, or the std if the IQR is 0
         - "normal_reference" - C * A * nobs ** (-1/5.), where C is
           calculated from the kernel. Equivalent (up to 2 dp) to the
           "scott" bandwidth for gaussian kernels. See bandwidths.py
@@ -403,12 +450,13 @@ def kdensity(
     adjust : float, optional
         An adjustment factor for the bw. Bandwidth becomes bw * adjust.
     clip : tuple of float, optional
-        Observations in x that are outside of the range given by clip are
-        dropped. The number of observations in x is then shortened.
+        Observations in x that are outside of the open interval given by clip
+        are dropped. The number of observations in x is then shortened.
     cut : float, optional
         Defines the length of the grid past the lowest and highest values of x
         so that the kernel goes to zero. The end points are
-        -/+ cut*bw*{min(x) or max(x)}
+        ``min(x) - cut * bw`` and ``max(x) + cut * bw``, where bw includes
+        the factor `adjust`.
     retgrid : bool, optional
         Whether or not to return the grid over which the density is estimated.
     result_object : bool, optional
@@ -556,24 +604,26 @@ def kdensityfft(
     Parameters
     ----------
     x : array_like
-        The variable for which the density estimate is desired.
+        The variable for which the density estimate is desired, a 1-d array
+        or a single column.
     kernel : str, optional
-        ONLY GAUSSIAN IS CURRENTLY IMPLEMENTED.
-        "bi" for biweight
-        "cos" for cosine
-        "epa" for Epanechnikov, default
-        "epa2" for alternative Epanechnikov
-        "gau" for Gaussian.
-        "par" for Parzen
-        "rect" for rectangular
-        "tri" for triangular
+        The kernel. Only the Gaussian kernel, "gau" (the default), is
+        implemented.
+
+        .. deprecated:: 0.16.0
+
+           The other kernels, "biw", "cos", "cos2", "epa", "tri", "tric",
+           "triw" and "uni", are only used to select the bandwidth, and the
+           density is the Gaussian kernel density estimate with that
+           bandwidth. They emit a FutureWarning and will raise
+           NotImplementedError after statsmodels 0.18 is released.
     bw : str, float, or callable, optional
         The bandwidth to use. Choices are:
 
         - "scott" - 1.059 * A * nobs ** (-1/5.), where A is
-          `min(std(x),IQR/1.34)`
+          `min(std(x, ddof=1), IQR/1.349)`, or the std if the IQR is 0
         - "silverman" - .9 * A * nobs ** (-1/5.), where A is
-          `min(std(x),IQR/1.34)`
+          `min(std(x, ddof=1), IQR/1.349)`, or the std if the IQR is 0
         - "normal_reference" - C * A * nobs ** (-1/5.), where C is
           calculated from the kernel. Equivalent (up to 2 dp) to the
           "scott" bandwidth for gaussian kernels. See bandwidths.py
@@ -586,21 +636,26 @@ def kdensityfft(
           * kern - the kernel instance used
 
     weights : array_like, optional
-        WEIGHTS ARE NOT CURRENTLY IMPLEMENTED.
-        Optional weights. If the x value is clipped, then this weight is
-        also dropped.
+        Not implemented. Must be None.
+
+        .. deprecated:: 0.16.0
+
+           Weights are ignored, and the density is the unweighted estimate.
+           Passing weights emits a FutureWarning and will raise
+           NotImplementedError after statsmodels 0.18 is released.
     gridsize : int, optional
-        If gridsize is None, min(len(x), 512) is used. Note that the provided
+        If gridsize is None, max(len(x), 512) is used. Note that the provided
         number is rounded up to the next highest power of 2.
     adjust : float, optional
         An adjustment factor for the bw. Bandwidth becomes bw * adjust.
     clip : tuple of float, optional
-        Observations in x that are outside of the range given by clip are
-        dropped. The number of observations in x is then shortened.
+        Observations in x that are outside of the open interval given by clip
+        are dropped. The number of observations in x is then shortened.
     cut : float, optional
         Defines the length of the grid past the lowest and highest values of x
         so that the kernel goes to zero. The end points are
-        -/+ cut*bw*{x.min() or x.max()}
+        ``min(x) - cut * bw`` and ``max(x) + cut * bw``, where bw includes
+        the factor `adjust`.
     retgrid : bool, optional
         Whether or not to return the grid over which the density is estimated.
     result_object : bool, optional
@@ -642,11 +697,25 @@ def kdensityfft(
     Notes
     -----
     Only the default kernel is implemented. Weights are not implemented yet.
-    This follows Silverman (1982) with changes suggested by Jones and Lotwick
-    (1984). However, the discretization step is replaced by linear binning
-    of Fan and Marron (1994). This should be extended to accept the parts
-    that are dependent only on the data to speed things up for
-    cross-validation.
+    The observations are linearly binned (Fan and Marron, 1994) on a grid of
+    ``max(gridsize, 512)`` points from ``min(x) - (cut + 4) * bw`` to
+    ``max(x) + (cut + 4) * bw``. The binned weights are convolved with the
+    Gaussian kernel at the distances between the grid points with an FFT of
+    twice the length of the grid (Silverman, 1982), so that the kernel mass
+    past one end of the grid is not added at the other end, and the result
+    is linearly interpolated onto the returned grid. The density differs
+    from the exact kernel density estimate by at most
+    ``0.1 * (delta / bw) ** 2 / bw``, where delta is the spacing of the
+    binning grid, half from the binning and half from the interpolation.
+
+    .. versionchanged:: 0.16.0
+
+       The density was computed on the returned grid, with the range of the
+       grid instead of its period in the transform of the kernel, which made
+       the bandwidth too large by the factor gridsize / (gridsize - 1), and
+       without padding, so the kernel mass past one end of the grid was added
+       at the other end. The density changes slightly with the default cut=3
+       and substantially for smaller values of cut.
 
     References
     ----------
@@ -667,7 +736,27 @@ def kdensityfft(
     x = x[np.logical_and(x > clip[0], x < clip[1])]
 
     # Get kernel object corresponding to selection
+    kernel = string_like(kernel, "kernel", lower=False)
     kern = kernel_switch[kernel]()
+    if kernel != "gau":
+        warnings.warn(
+            f"kdensityfft only implements the Gaussian kernel. kernel="
+            f"{kernel!r} is only used to select the bandwidth, and the "
+            "density is the Gaussian kernel density estimate. Other kernels "
+            "will raise NotImplementedError after statsmodels 0.18 is "
+            'released. Use kernel="gau", or KDEUnivariate with fft=False.',
+            FutureWarning,
+            stacklevel=2,
+        )
+    if weights is not None:
+        warnings.warn(
+            "kdensityfft does not implement weights, and the weights are "
+            "ignored. Passing weights will raise NotImplementedError after "
+            "statsmodels 0.18 is released. Use KDEUnivariate with "
+            "fft=False for a weighted estimate.",
+            FutureWarning,
+            stacklevel=2,
+        )
 
     if callable(bw):
         bw = float(bw(x, kern))
@@ -690,39 +779,29 @@ def kdensityfft(
 
     a = np.min(x) - cut * bw
     b = np.max(x) + cut * bw
-    grid, delta = np.linspace(a, b, int(gridsize), retstep=True)
-    RANGE = b - a
+    grid = np.linspace(a, b, int(gridsize))
 
-    # TODO: Fix this?
-    # This is the Silverman binning function, but I believe it's buggy (SS)
-    # weighting according to Silverman
-    #    count = counts(x,grid)
-    #    binned = np.zeros_like(grid)    # xi_{k} in Silverman
-    #    j = 0
-    #    for k in range(int(gridsize-1)):
-    #        if count[k]>0: # there are points of x in the grid here
-    #            Xingrid = x[j:j+count[k]] # get all these points
-    #            # get weights at grid[k],grid[k+1]
-    #            binned[k] += np.sum(grid[k+1]-Xingrid)
-    #            binned[k+1] += np.sum(Xingrid-grid[k])
-    #            j += count[k]
-    #    binned /= (nobs)*delta**2 # normalize binned to sum to 1/delta
+    # 2 Bin the data linearly on a grid of at least 512 points that extends 4
+    # bandwidths past both ends of grid. The binned weights sum to 1.
+    nbin = max(int(gridsize), 512)
+    lo = a - 4 * bw
+    up = b + 4 * bw
+    bin_grid, delta = np.linspace(lo, up, nbin, retstep=True)
+    binned = fast_linbin(x, lo, up, nbin) / nobs
 
-    # NOTE: THE ABOVE IS WRONG, JUST TRY WITH LINEAR BINNING
-    binned = fast_linbin(x, a, b, gridsize) / (delta * nobs)
+    # 3 Convolve the binned weights with the gaussian kernel at the distances
+    # 0, delta, ..., nbin * delta, -(nbin - 1) * delta, ..., -delta between
+    # the grid points. The FFT of length 2 * nbin zero pads the binned
+    # weights, so the circular convolution does not wrap around. Negative
+    # values are rounding errors.
+    nfft = 2 * nbin
+    dist = delta * np.r_[np.arange(nbin + 1), -np.arange(nbin - 1, 0, -1)]
+    kern_vals = np.exp(-0.5 * (dist / bw) ** 2) / (np.sqrt(2 * np.pi) * bw)
+    conv = np.fft.rfft(binned, nfft) * np.fft.rfft(kern_vals)
+    f = np.maximum(np.fft.irfft(conv, nfft)[:nbin], 0)
 
-    # step 2 compute FFT of the weights, using Munro (1976) FFT convention
-    y = forrt(binned)
-
-    # step 3 and 4 for optimal bw compute zstar and the density estimate f
-    # do not have to redo the above if just changing bw, ie., for cross val
-
-    # NOTE: silverman_transform is the closed form solution of the FFT of the
-    # gaussian kernel. Not yet sure how to generalize it.
-    zstar = silverman_transform(bw, gridsize, RANGE) * y
-    # 3.49 in Silverman
-    # 3.50 w Gaussian kernel
-    f = revrt(zstar)
+    # 4 Interpolate linearly from the binning grid onto grid
+    f = np.interp(grid, bin_grid, f)
 
     # With retgrid=True (the default) KDEResult has exactly the same length
     # and contents as the legacy (density, grid, bw) tuple, so it is adopted

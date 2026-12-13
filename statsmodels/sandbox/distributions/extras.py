@@ -1,54 +1,18 @@
-"""Various extensions to distributions
-
-* skew normal and skew t distribution by Azzalini, A. & Capitanio, A.
-* Gram-Charlier expansion distribution (using 4 moments),
-* distributions based on non-linear transformation
-  - Transf_gen
-  - ExpTransf_gen, LogTransf_gen
-  - TransfTwo_gen
-    (defines as examples: square, negative square and abs transformations)
-  - this versions are without __new__
-* mnvormcdf, mvstdnormcdf : cdf, rectangular integral for multivariate normal
-  distribution
-
-TODO:
-* Where is Transf_gen for general monotonic transformation ? found and added it
-* write some docstrings, some parts I do not remember
-* add Box-Cox transformation, parametrized ?
-
-
-this is only partially cleaned, still includes test examples as functions
-
-main changes
-* add transf_gen (2010-05-09)
-* added separate example and tests (2010-05-09)
-* collect transformation function into classes
-
-Examples
---------
-
->>> logtg = Transf_gen(stats.t, np.exp, np.log,
-                numargs = 1, a=0, name = 'lnnorm',
-                longname = 'Exp transformed normal',
-                extradoc = '\ndistribution of y = exp(x), with x standard normal'
-                'precision for moment andstats is not very high, 2-3 decimals')
->>> logtg.cdf(5, 6)
-0.92067704211191848
->>> stats.t.cdf(np.log(5), 6)
-0.92067704211191848
-
->>> logtg.pdf(5, 6)
-0.021798547904239293
->>> stats.t.pdf(np.log(5), 6)
-0.10899273954837908
->>> stats.t.pdf(np.log(5), 6)/5.  #derivative
-0.021798547909675815
-
-
-Author: josef-pktd
-License: BSD
-
 """
+Skew normal, skew t, Gram-Charlier and transformed distributions
+
+.. deprecated:: 0.16.0
+
+   Everything in this module except ``ACSkewT_gen`` is deprecated and will be
+   removed in statsmodels 0.18.0. Use ``scipy.stats.skewnorm``
+   for the skew normal distribution,
+   ``statsmodels.distributions.ExpandedNormal`` (the Edgeworth series) for the
+   Gram-Charlier expansion, the distributions in ``scipy.stats`` for the
+   transformed distributions and ``scipy.stats.multivariate_normal.cdf`` for
+   the multivariate normal cdf.
+"""
+
+import warnings
 
 import numpy as np
 from numpy import exp, poly1d, sqrt
@@ -66,10 +30,35 @@ except ImportError:
         raise ImportError("mvndst not available. Much use SciPy < 1.16.0")
 
 
-# note copied from distr_skewnorm_0.py
+_EXPANDED_NORMAL = (
+    "statsmodels.distributions.ExpandedNormal (the Edgeworth series, which has "
+    "the same four moments but a different density)"
+)
+_MVN_CDF = "scipy.stats.multivariate_normal.cdf"
 
 
-class SkewNorm_gen(distributions.rv_continuous):
+def _deprecation_message(name, replacement):
+    if replacement is None:
+        return (
+            f"statsmodels.sandbox.distributions.extras.{name} is not used by "
+            "statsmodels and is deprecated. It will be removed in "
+            "statsmodels 0.18.0."
+        )
+    return (
+        f"statsmodels.sandbox.distributions.extras.{name} is deprecated and "
+        "will be removed in statsmodels 0.18.0. Use "
+        f"{replacement} instead."
+    )
+
+
+def _deprecated(name, replacement=None):
+    # stacklevel 3: the caller of the deprecated function or class
+    warnings.warn(
+        _deprecation_message(name, replacement), FutureWarning, stacklevel=3
+    )
+
+
+class _SkewNorm_gen(distributions.rv_continuous):
     """univariate Skew-Normal distribution of Azzalini
 
     class follows scipy.stats.distributions pattern
@@ -79,12 +68,10 @@ class SkewNorm_gen(distributions.rv_continuous):
     """
 
     def __init__(self):
-        # super(SkewNorm_gen,self).__init__(
         distributions.rv_continuous.__init__(
             self,
             name="Skew Normal distribution",
             shapes="alpha",
-            # extradoc = """ """
         )
 
     def _argcheck(self, alpha):
@@ -115,11 +102,26 @@ class SkewNorm_gen(distributions.rv_continuous):
         pass
 
 
-skewnorm = SkewNorm_gen()
+class SkewNorm_gen(_SkewNorm_gen):
+    """
+    Skew normal distribution of Azzalini
+
+    .. deprecated:: 0.16.0
+
+       ``SkewNorm_gen`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``scipy.stats.skewnorm`` instead.
+    """
+
+    def __init__(self):
+        _deprecated(type(self).__name__, "scipy.stats.skewnorm")
+        super().__init__()
+
+
+_skewnorm = _SkewNorm_gen()
 
 
 # generated the same way as distributions in stats.distributions
-class SkewNorm2_gen(distributions.rv_continuous):
+class _SkewNorm2_gen(distributions.rv_continuous):
     """univariate Skew-Normal distribution of Azzalini
 
     class follows scipy.stats.distributions pattern
@@ -136,27 +138,97 @@ class SkewNorm2_gen(distributions.rv_continuous):
         )
 
 
-skewnorm2 = SkewNorm2_gen(
+class SkewNorm2_gen(_SkewNorm2_gen):
+    """
+    Skew normal distribution of Azzalini
+
+    .. deprecated:: 0.16.0
+
+       ``SkewNorm2_gen`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``scipy.stats.skewnorm`` instead.
+    """
+
+    def __init__(self, *args, **kwargs):
+        _deprecated(type(self).__name__, "scipy.stats.skewnorm")
+        super().__init__(*args, **kwargs)
+
+
+_skewnorm2 = _SkewNorm2_gen(
     name="Skew Normal distribution",
     shapes="alpha",
-    # extradoc = """  -inf < alpha < inf"""
 )
 
 
 class ACSkewT_gen(distributions.rv_continuous):
-    """univariate Skew-T distribution of Azzalini
+    r"""
+    Skew t distribution of Azzalini and Capitanio
 
-    class follows scipy.stats.distributions pattern
-    but with __init__
+    A continuous distribution in the pattern of the distributions in
+    ``scipy.stats``. Its methods take the shape parameters ``df`` and
+    ``alpha``, followed by ``loc`` and ``scale``, for example
+    ``pdf(x, df, alpha, loc=0, scale=1)``.
+
+    Notes
+    -----
+    The probability density function is
+
+    .. math::
+
+       f(x; \nu, \alpha) = 2 t_\nu(x)
+       T_{\nu + 1}\left(\alpha x \sqrt{\frac{\nu + 1}{x^2 + \nu}}\right)
+
+    where :math:`t_\nu` and :math:`T_\nu` are the density and the
+    cumulative distribution function of Student's t distribution with
+    :math:`\nu` degrees of freedom. The degrees of freedom ``df``
+    :math:`= \nu > 0` and the shape ``alpha`` :math:`= \alpha` is real.
+    ``alpha = 0`` gives Student's t distribution, ``alpha > 0`` skews the
+    distribution to the right and ``alpha < 0`` to the left, and
+    :math:`f(x; \nu, -\alpha) = f(-x; \nu, \alpha)`. As ``df`` tends to
+    infinity, the distribution tends to the skew normal distribution of
+    Azzalini (1985), ``scipy.stats.skewnorm``. Both tails decay like
+    :math:`|x|^{-\nu - 1}`.
+
+    A random variable with this distribution is :math:`Z / \sqrt{V / \nu}`
+    where :math:`Z` has a skew normal distribution with shape
+    :math:`\alpha` and :math:`V` an independent chi-square distribution
+    with :math:`\nu` degrees of freedom. Random draws are generated in this
+    way. The cdf is computed by numerical integration of the density, and
+    the quantiles by inverting it numerically.
+
+    This distribution differs from the skew t distribution of Jones and
+    Faddy (``scipy.stats.jf_skew_t``), whose tails decay at different rates
+    when it is skewed.
+
+    References
+    ----------
+    .. [1] Azzalini, A. and Capitanio, A. (2003). Distributions generated by
+       perturbation of symmetry with emphasis on a multivariate skew
+       t-distribution. Journal of the Royal Statistical Society, Series B,
+       65(2), 367-389.
+    .. [2] Azzalini, A. (1985). A class of distributions which includes the
+       normal ones. Scandinavian Journal of Statistics, 12(2), 171-178.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from statsmodels.sandbox.distributions.extras import ACSkewT_gen
+    >>> skewt = ACSkewT_gen()
+    >>> skewt.pdf([-1.0, 0.0, 1.0], 5, 3)
+    array([0.00527412, 0.37960669, 0.43408548])
+
+    The probability of a negative value is ``1 / 2 - arctan(alpha) / pi``
+
+    >>> float(skewt.cdf(0.0, 5, 3))
+    0.10241638234956692
+    >>> skewt.rvs(5, 3, size=3, random_state=np.random.default_rng(0))
+    array([0.86192578, 0.6149016 , 0.85361492])
     """
 
-    def __init__(self):
-        # super(SkewT_gen,self).__init__(
-        distributions.rv_continuous.__init__(
-            self,
-            name="Skew T distribution",
-            shapes="df, alpha",
-        )
+    def __init__(self, **kwds):
+        # Freezing creates a new instance with the keywords of
+        # rv_continuous.__init__
+        kwds.setdefault("name", "Skew T distribution")
+        super().__init__(**kwds)
 
     #             extradoc = """
     # Skewed T distribution by Azzalini, A. & Capitanio, A. (2003)_
@@ -186,13 +258,48 @@ class ACSkewT_gen(distributions.rv_continuous):
         # see http://azzalini.stat.unipd.it/SN/faq.html
         # delta = alpha/np.sqrt(1+alpha**2)
         V = stats.chi2.rvs(df, size=size, random_state=random_state)
-        z = skewnorm.rvs(alpha, size=size, random_state=random_state)
+        z = stats.skewnorm.rvs(alpha, size=size, random_state=random_state)
         return z / np.sqrt(V / df)
 
     def _munp(self, n, df, alpha):
-        # use pdf integration with _mom0_sc if only _pdf is defined.
-        # default stats calculation uses ppf
-        return self._mom0_sc(n, df, alpha)
+        # Z = X / sqrt(V / df) with X skew normal(alpha) and V chi2(df)
+        # independent, so that E[Z**n] = E[X**n] * E[(df / V)**(n / 2)].
+        # X = delta * |U0| + sqrt(1 - delta**2) * U1 with U0, U1 independent
+        # standard normal, and E|U|**k = 2**(k / 2) * gamma((k + 1) / 2) /
+        # sqrt(pi), which is also E[U**k] for even k.
+        delta = alpha / np.sqrt(1 + alpha**2)
+        mom_x = 0.0
+        for j in range(n + 1):
+            k = n - j
+            if k % 2:
+                continue
+            mom_x = mom_x + (
+                special.comb(n, j)
+                * delta**j
+                * (1 - delta**2) ** (k / 2)
+                * 2 ** (n / 2)
+                * special.gamma((j + 1) / 2)
+                * special.gamma((k + 1) / 2)
+                / np.pi
+            )
+        # E[(df / V)**(n / 2)] = (df / 2)**(n / 2) * gamma((df - n) / 2)
+        # / gamma(df / 2), finite for df > n only
+        with np.errstate(divide="ignore", invalid="ignore"):
+            mom = mom_x * (df / 2) ** (n / 2) / special.poch((df - n) / 2, n / 2)
+        # The n-th moment is infinite for even n and undefined for odd n when
+        # df <= n, because both tails decay like |x|**(-df - 1)
+        return np.where(df > n, mom, np.nan if n % 2 else np.inf)
+
+    def _stats(self, df, alpha):
+        mu, mu2p, mu3p, mu4p = (self._munp(n, df, alpha) for n in range(1, 5))
+        with np.errstate(invalid="ignore"):
+            mu2 = mu2p - mu**2
+            g1 = (mu3p - 3 * mu * mu2 - mu**3) / mu2**1.5
+            mu4 = mu4p - 4 * mu * mu3p + 6 * mu**2 * mu2p - 3 * mu**4
+            g2 = mu4 / mu2**2 - 3
+        # For 2 < df <= 4 the fourth moment is infinite and the variance finite
+        g2 = np.where((df > 2) & (df <= 4), np.inf, g2)
+        return mu, mu2, g1, g2
 
     def _pdf(self, x, df, alpha):
         # 2*normpdf(x)*normcdf(alpha*x)
@@ -201,45 +308,6 @@ class ACSkewT_gen(distributions.rv_continuous):
             * distributions.t._pdf(x, df)
             * special.stdtr(df + 1, alpha * x * np.sqrt((1 + df) / (x**2 + df)))
         )
-
-
-#
-# def mvsk2cm(*args):
-#    mu,sig,sk,kur = args
-#    # Get central moments
-#    cnt = [None]*4
-#    cnt[0] = mu
-#    cnt[1] = sig #*sig
-#    cnt[2] = sk * sig**1.5
-#    cnt[3] = (kur+3.0) * sig**2.0
-#    return cnt
-#
-#
-# def mvsk2m(args):
-#    mc, mc2, skew, kurt = args#= self._stats(*args,**mdict)
-#    mnc = mc
-#    mnc2 = mc2 + mc*mc
-#    mc3  = skew*(mc2**1.5) # 3rd central moment
-#    mnc3 = mc3+3*mc*mc2+mc**3 # 3rd non-central moment
-#    mc4  = (kurt+3.0)*(mc2**2.0) # 4th central moment
-#    mnc4 = mc4+4*mc*mc3+6*mc*mc*mc2+mc**4
-#    return (mc, mc2, mc3, mc4), (mnc, mnc2, mnc3, mnc4)
-#
-# def mc2mvsk(args):
-#    mc, mc2, mc3, mc4 = args
-#    skew = mc3 / mc2**1.5
-#    kurt = mc4 / mc2**2.0 - 3.0
-#    return (mc, mc2, skew, kurt)
-#
-# def m2mc(args):
-#    mnc, mnc2, mnc3, mnc4 = args
-#    mc = mnc
-#    mc2 = mnc2 - mnc*mnc
-#    # mc3  = skew*(mc2**1.5) # 3rd central moment
-#    mc3 = mnc3 - (3*mc*mc2+mc**3) # 3rd central moment
-#    # mc4  = (kurt+3.0)*(mc2**2.0) # 4th central moment
-#    mc4 = mnc4 - (4*mc*mc3+6*mc*mc*mc2+mc**4)
-#    return (mc, mc2, mc3, mc4)
 
 
 def _hermnorm(N):
@@ -261,7 +329,16 @@ def pdf_moments_st(cnt):
 
     version of scipy.stats, any changes ?
     the scipy.stats version has a bug and returns normal distribution
+
+    .. deprecated:: 0.16.0
+
+       ``pdf_moments_st`` is deprecated and will be removed in
+       statsmodels 0.18.0. Use
+       ``statsmodels.distributions.ExpandedNormal`` (the Edgeworth series,
+       which has the same four moments but a different density) instead. It
+       is known to raise TypeError when more than two moments are given.
     """
+    _deprecated("pdf_moments_st", _EXPANDED_NORMAL)
 
     N = len(cnt)
     if N < 2:
@@ -301,7 +378,12 @@ def pdf_mvsk(mvsk):
     """Return the Gaussian expanded pdf function given the list of 1st, 2nd
     moment and skew and Fisher (excess) kurtosis.
 
+    .. deprecated:: 0.16.0
 
+       ``pdf_mvsk`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``statsmodels.distributions.ExpandedNormal`` (the
+       Edgeworth series, which has the same four moments but a different
+       density) instead.
 
     Parameters
     ----------
@@ -337,6 +419,11 @@ def pdf_mvsk(mvsk):
     Johnson N.L., S. Kotz, N. Balakrishnan: Continuous Univariate
     Distributions, Volume 1, 2nd ed., p.30
     """
+    _deprecated("pdf_mvsk", _EXPANDED_NORMAL)
+    return _pdf_mvsk(mvsk)
+
+
+def _pdf_mvsk(mvsk):
     N = len(mvsk)
     if N < 4:
         raise ValueError("Four moments must be given to approximate the pdf.")
@@ -367,6 +454,13 @@ def pdf_moments(cnt):
     Changed so it works only if four arguments are given. Uses explicit
     formula, not loop.
 
+    .. deprecated:: 0.16.0
+
+       ``pdf_moments`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``statsmodels.distributions.ExpandedNormal``
+       (the Edgeworth series, which has the same four moments but a
+       different density) instead.
+
     Notes
     -----
 
@@ -386,6 +480,7 @@ def pdf_moments(cnt):
     Johnson N.L., S. Kotz, N. Balakrishnan: Continuous Univariate
     Distributions, Volume 1, 2nd ed., p.30
     """
+    _deprecated("pdf_moments", _EXPANDED_NORMAL)
     N = len(cnt)
     if N < 2:
         raise ValueError(
@@ -401,21 +496,6 @@ def pdf_moments(cnt):
     mu = cnt[0]
     if N > 2:
         Dvals = _hermnorm(N + 1)
-        #    for k in range(3,N+1):
-        #        # Find Ck
-        #        Ck = 0.0
-        #        for n in range((k-3)/2):
-        #            m = k-2*n
-        #            if m % 2: # m is odd
-        #                momdiff = cnt[m-1]
-        #            else:
-        #                momdiff = cnt[m-1] - sig*sig*scipy.factorial2(m-1)
-        #            Ck += Dvals[k][m] / sig**m * momdiff
-        #        # Add to totp
-        #        raise
-        #        print Dvals
-        #        print Ck
-        #        totp = totp +  Ck*Dvals[k]
         C3 = skew / 6.0
         C4 = kurt / 24.0
         totp = totp - C3 * Dvals[3] + C4 * Dvals[4]
@@ -433,33 +513,23 @@ class NormExpan_gen(distributions.rv_continuous):
     class follows scipy.stats.distributions pattern
     but with __init__
 
+    .. deprecated:: 0.16.0
+
+       ``NormExpan_gen`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``statsmodels.distributions.ExpandedNormal``
+       (the Edgeworth series, which has the same four moments but a
+       different density) instead. It is known to raise TypeError when it
+       is frozen.
     """
 
     def __init__(self, args, **kwds):
+        _deprecated(type(self).__name__, _EXPANDED_NORMAL)
         # todo: replace with super call
         distributions.rv_continuous.__init__(
             self,
             name="Normal Expansion distribution",
             shapes=" ",
         )
-        #     extradoc = """
-        # The distribution is defined as the Gram-Charlier expansion of
-        # the normal distribution using the first four moments. The pdf
-        # is given by
-        #
-        # pdf(x) = (1+ skew/6.0 * H(xc,3) + kurt/24.0 * H(xc,4))*normpdf(xc)
-        #
-        # where xc = (x-mu)/sig is the standardized value of the random variable
-        # and H(xc,3) and H(xc,4) are Hermite polynomials
-        #
-        # Note: This distribution has to be parametrized during
-        # initialization and instantiation, and does not have a shape
-        # parameter after instantiation (similar to frozen distribution
-        # except for location and scale.) Location and scale can be used
-        # as with other distributions, however note, that they are relative
-        # to the initialized distribution.
-        # """  )
-        # print args, kwds
         mode = kwds.get("mode", "sample")
 
         if mode == "sample":
@@ -476,9 +546,7 @@ class NormExpan_gen(distributions.rv_continuous):
             raise ValueError("mode must be 'mvsk' or centmom")
 
         self.cnt = cnt
-        # self.mvsk = (mu,sig,sk,kur)
-        # self._pdf = pdf_moments(cnt)
-        self._pdf = pdf_mvsk(self.mvsk)
+        self._pdf = _pdf_mvsk(self.mvsk)
 
     def _munp(self, n):
         # use pdf integration with _mom0_sc if only _pdf is defined.
@@ -490,47 +558,28 @@ class NormExpan_gen(distributions.rv_continuous):
         return self.mvsk
 
 
-# copied from nonlinear_transform_gen.py
-
-""" A class for the distribution of a non-linear monotonic transformation of a continuous random variable
-
-simplest usage:
-example: create log-gamma distribution, i.e., y = log(x),
-            where x is gamma distributed (also available in scipy.stats)
-    loggammaexpg = Transf_gen(stats.gamma, np.log, np.exp)
-
-example: what is the distribution of the discount factor y=1/(1+x)
-            where interest rate x is normally distributed with N(mux,stdx**2)')?
-            (just to come up with a story that implies a nice transformation)
-    invnormalg = Transf_gen(stats.norm, inversew, inversew_inv, decr=True, a=-np.inf)
-
-This class does not work well for distributions with difficult shapes,
-    e.g., 1/x where x is standard normal, because of the singularity and jump at zero.
-
-Note: I'm working from my version of scipy.stats.distribution.
-      But this script runs under scipy 0.6.0 (checked with numpy: 1.2.0rc2 and python 2.4)
-
-This is not yet thoroughly tested, polished or optimized
-
-TODO:
-  * numargs handling is not yet working properly, numargs needs to be specified (default = 0 or 1)
-  * feeding args and kwargs to underlying distribution is untested and incomplete
-  * distinguish args and kwargs for the transformed and the underlying distribution
-    - currently all args and no kwargs are transmitted to underlying distribution
-    - loc and scale only work for transformed, but not for underlying distribution
-    - possible to separate args for transformation and underlying distribution parameters
-
-  * add _rvs as method, will be faster in many cases
-
-
-Created on Tuesday, October 28, 2008, 12:40:37 PM
-Author: josef-pktd
-License: BSD
-
-"""
+_TRANSFORMED = (
+    "the distribution of the transformed variable in scipy.stats or, with "
+    "SciPy >= 1.15, a transformation of scipy.stats.make_distribution"
+)
 
 
 def get_u_argskwargs(**kwargs):
+    """
+    Split off the keywords with prefix ``u_``
+
+    .. deprecated:: 0.16.0
+
+       ``get_u_argskwargs`` is not used by statsmodels and is deprecated. It
+       will be removed in statsmodels 0.18.0. It is known to
+       return the value of ``u_args`` under the key ``"args"`` instead of as
+       the first result.
+    """
+    _deprecated("get_u_argskwargs")
+    return _get_u_argskwargs(**kwargs)
+
+
+def _get_u_argskwargs(**kwargs):
     # Todo: What's this? wrong spacing, used in Transf_gen TransfTwo_gen
     u_kwargs = {
         k.replace("u_", "", 1): v for k, v in kwargs.items() if k.startswith("u_")
@@ -539,19 +588,15 @@ def get_u_argskwargs(**kwargs):
     return u_args, u_kwargs
 
 
-class Transf_gen(distributions.rv_continuous):
+class _Transf_gen(distributions.rv_continuous):
     """a class for non-linear monotonic transformation of a continuous random variable"""
 
     def __init__(self, kls, func, funcinv, *args, **kwargs):
-        # print args
-        # print kwargs
-
         self.func = func
         self.funcinv = funcinv
         # explicit for self.__dict__.update(kwargs)
         # need to set numargs because inspection does not work
         self.numargs = kwargs.pop("numargs", 0)
-        # print self.numargs
         name = kwargs.pop("name", "transfdist")
         longname = kwargs.pop("longname", "Non-linear transformed distribution")
         kwargs.pop("extradoc", None)
@@ -561,12 +606,11 @@ class Transf_gen(distributions.rv_continuous):
         # defines whether it is a decreasing (True)
         #       or increasing (False) monotonic transformation
 
-        self.u_args, self.u_kwargs = get_u_argskwargs(**kwargs)
+        self.u_args, self.u_kwargs = _get_u_argskwargs(**kwargs)
         self.kls = kls  # (self.u_args, self.u_kwargs)
         # possible to freeze the underlying distribution
 
         super().__init__(a=a, b=b, name=name, longname=longname)
-        # extradoc = extradoc
 
     def _rvs(self, *args, size=None, random_state=None):
         # The variable is func of the underlying one, as in _cdf and _ppf
@@ -575,7 +619,6 @@ class Transf_gen(distributions.rv_continuous):
         )
 
     def _cdf(self, x, *args, **kwargs):
-        # print args
         if not self.decr:
             return self.kls._cdf(self.funcinv(x), *args, **kwargs)
             # note scipy _cdf only take *args not *kwargs
@@ -589,38 +632,100 @@ class Transf_gen(distributions.rv_continuous):
             return self.func(self.kls._ppf(1 - q, *args, **kwargs))
 
 
+class Transf_gen(_Transf_gen):
+    """
+    Distribution of a monotonic transformation of a continuous random variable
+
+    .. deprecated:: 0.16.0
+
+       ``Transf_gen`` is deprecated and will be removed in statsmodels
+       0.18.0. Use the distribution of the transformed variable in
+       ``scipy.stats`` or, with SciPy >= 1.15, a transformation of
+       ``scipy.stats.make_distribution`` instead. It is known to pass no
+       shape parameters to the underlying distribution: they are taken as
+       loc and scale of the transformed distribution.
+    """
+
+    def __init__(self, kls, func, funcinv, *args, **kwargs):
+        _deprecated(type(self).__name__, _TRANSFORMED)
+        super().__init__(kls, func, funcinv, *args, **kwargs)
+
+
 def inverse(x):
+    """
+    Return 1 / x
+
+    .. deprecated:: 0.16.0
+
+       ``inverse`` is not used by statsmodels and is deprecated. It will be
+       removed in statsmodels 0.18.0.
+    """
+    _deprecated("inverse")
     return np.divide(1.0, x)
 
 
-mux, stdx = 0.05, 0.1
-mux, stdx = 9.0, 1.0
+_mux, _stdx = 9.0, 1.0
 
 
 def inversew(x):
-    return 1.0 / (1 + mux + x * stdx)
+    """
+    Return 1 / (1 + mux + x * stdx) with mux = 9 and stdx = 1
+
+    .. deprecated:: 0.16.0
+
+       ``inversew`` is not used by statsmodels and is deprecated. It will be
+       removed in statsmodels 0.18.0.
+    """
+    _deprecated("inversew")
+    return _inversew(x)
+
+
+def _inversew(x):
+    return 1.0 / (1 + _mux + x * _stdx)
 
 
 def inversew_inv(x):
-    return (1.0 / x - 1.0 - mux) / stdx  # .np.divide(1.0,x)-10
+    """
+    Return the inverse function of ``inversew``
+
+    .. deprecated:: 0.16.0
+
+       ``inversew_inv`` is not used by statsmodels and is deprecated. It will
+       be removed in statsmodels 0.18.0.
+    """
+    _deprecated("inversew_inv")
+    return _inversew_inv(x)
+
+
+def _inversew_inv(x):
+    return (1.0 / x - 1.0 - _mux) / _stdx  # .np.divide(1.0,x)-10
 
 
 def identit(x):
+    """
+    Return x
+
+    .. deprecated:: 0.16.0
+
+       ``identit`` is not used by statsmodels and is deprecated. It will be
+       removed in statsmodels 0.18.0.
+    """
+    _deprecated("identit")
     return x
 
 
-invdnormalg = Transf_gen(
+_invdnormalg = _Transf_gen(
     stats.norm,
-    inversew,
-    inversew_inv,
-    decr=True,  # a=-np.inf,
+    _inversew,
+    _inversew_inv,
+    decr=True,
     numargs=0,
     name="discf",
     longname="normal-based discount factor",
     extradoc="\ndistribution of discount factor y=1/(1+x)) with x N(0.05,0.1**2)",
 )
 
-lognormalg = Transf_gen(
+_lognormalg = _Transf_gen(
     stats.norm,
     np.exp,
     np.log,
@@ -628,17 +733,9 @@ lognormalg = Transf_gen(
     a=0,
     name="lnnorm",
     longname="Exp transformed normal",
-    # extradoc = '\ndistribution of y = exp(x), with x standard normal'
-    # 'precision for moment andstats is not very high, 2-3 decimals'
 )
 
-loggammaexpg = Transf_gen(stats.gamma, np.log, np.exp, numargs=1)
-
-# copied form nonlinear_transform_short.py
-
-"""univariate distribution of a non-linear monotonic transformation of a
-random variable
-"""
+_loggammaexpg = _Transf_gen(stats.gamma, np.log, np.exp, numargs=1)
 
 
 class ExpTransf_gen(distributions.rv_continuous):
@@ -647,11 +744,24 @@ class ExpTransf_gen(distributions.rv_continuous):
 
     the constructor can be called with a distribution class
     and generates the distribution of the transformed random variable
+
+    .. deprecated:: 0.16.0
+
+       ``ExpTransf_gen`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``scipy.stats.lognorm`` for the exponential of a
+       normal variable or, with SciPy >= 1.15, ``scipy.stats.exp`` of
+       ``scipy.stats.make_distribution`` instead. It is known to pass no
+       shape parameters to the underlying distribution: they are taken as
+       loc and scale of the transformed distribution.
     """
 
     def __init__(self, kls, *args, **kwargs):
-        # print args
-        # print kwargs
+        _deprecated(
+            type(self).__name__,
+            "scipy.stats.lognorm for the exponential of a normal variable or, "
+            "with SciPy >= 1.15, scipy.stats.exp of "
+            "scipy.stats.make_distribution",
+        )
         # explicit for self.__dict__.update(kwargs)
         if "numargs" in kwargs:
             self.numargs = kwargs["numargs"]
@@ -665,7 +775,6 @@ class ExpTransf_gen(distributions.rv_continuous):
         self.kls = kls
 
     def _cdf(self, x, *args):
-        # print args
         return self.kls.cdf(np.log(x), *args)
 
     def _ppf(self, q, *args):
@@ -678,9 +787,23 @@ class LogTransf_gen(distributions.rv_continuous):
     the constructor can be called with a distribution class
     and generates the distribution of the transformed random variable
 
+    .. deprecated:: 0.16.0
+
+       ``LogTransf_gen`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``scipy.stats.loggamma`` for the logarithm of a
+       gamma variable or, with SciPy >= 1.15, ``scipy.stats.log`` of
+       ``scipy.stats.make_distribution`` instead. It is known to have a
+       default lower bound of 0, where the logarithm can be negative, and to
+       pass no shape parameters to the underlying distribution.
     """
 
     def __init__(self, kls, *args, **kwargs):
+        _deprecated(
+            type(self).__name__,
+            "scipy.stats.loggamma for the logarithm of a gamma variable or, "
+            "with SciPy >= 1.15, scipy.stats.log of "
+            "scipy.stats.make_distribution",
+        )
         # explicit for self.__dict__.update(kwargs)
         if "numargs" in kwargs:
             self.numargs = kwargs["numargs"]
@@ -699,53 +822,13 @@ class LogTransf_gen(distributions.rv_continuous):
         self.kls = kls
 
     def _cdf(self, x, *args):
-        # print args
         return self.kls._cdf(np.exp(x), *args)
 
     def _ppf(self, q, *args):
         return np.log(self.kls._ppf(q, *args))
 
 
-# copied from transformtwo.py
-
-"""
-Created on Apr 28, 2009
-
-@author: Josef Perktold
-"""
-
-""" A class for the distribution of a non-linear u-shaped or hump shaped transformation of a
-continuous random variable
-
-This is a companion to the distributions of non-linear monotonic transformation to the case
-when the inverse mapping is a 2-valued correspondence, for example for absolute value or square
-
-simplest usage:
-example: create squared distribution, i.e., y = x**2,
-            where x is normal or t distributed
-
-
-This class does not work well for distributions with difficult shapes,
-    e.g., 1/x where x is standard normal, because of the singularity and jump at zero.
-
-
-This verifies for normal - chi2, normal - halfnorm, foldnorm, and t - F
-
-TODO:
-  * numargs handling is not yet working properly,
-    numargs needs to be specified (default = 0 or 1)
-  * feeding args and kwargs to underlying distribution works in t distribution example
-  * distinguish args and kwargs for the transformed and the underlying distribution
-    - currently all args and no kwargs are transmitted to underlying distribution
-    - loc and scale only work for transformed, but not for underlying distribution
-    - possible to separate args for transformation and underlying distribution parameters
-
-  * add _rvs as method, will be faster in many cases
-
-"""
-
-
-class TransfTwo_gen(distributions.rv_continuous):
+class _TransfTwo_gen(distributions.rv_continuous):
     """Distribution based on a non-monotonic (u- or hump-shaped transformation)
 
     the constructor can be called with a distribution class, and functions
@@ -773,9 +856,6 @@ class TransfTwo_gen(distributions.rv_continuous):
         *args,
         **kwargs,
     ):
-        # print args
-        # print kwargs
-
         self.func = func
         self.funcinvplus = funcinvplus
         self.funcinvminus = funcinvminus
@@ -784,7 +864,6 @@ class TransfTwo_gen(distributions.rv_continuous):
         # explicit for self.__dict__.update(kwargs)
         # need to set numargs because inspection does not work
         self.numargs = kwargs.pop("numargs", 0)
-        # print self.numargs
         name = kwargs.pop("name", "transfdist")
         longname = kwargs.pop("longname", "Non-linear transformed distribution")
         kwargs.pop("extradoc", None)
@@ -794,7 +873,7 @@ class TransfTwo_gen(distributions.rv_continuous):
         # defines whether it is a `u` shaped or `hump' shaped
         #       transformation
 
-        self.u_args, self.u_kwargs = get_u_argskwargs(**kwargs)
+        self.u_args, self.u_kwargs = _get_u_argskwargs(**kwargs)
         self.kls = kls  # (self.u_args, self.u_kwargs)
         # possible to freeze the underlying distribution
 
@@ -804,7 +883,6 @@ class TransfTwo_gen(distributions.rv_continuous):
             name=name,
             shapes=kls.shapes,
             longname=longname,
-            # extradoc = extradoc
         )
 
         # add enough info for self.freeze() to be able to reconstruct the instance
@@ -826,7 +904,6 @@ class TransfTwo_gen(distributions.rv_continuous):
         )
 
     def _pdf(self, x, *args, **kwargs):
-        # print args
         if self.shape == "u":
             signpdf = 1
         elif self.shape == "hump":
@@ -841,7 +918,6 @@ class TransfTwo_gen(distributions.rv_continuous):
         # note scipy _cdf only take *args not *kwargs
 
     def _cdf(self, x, *args, **kwargs):
-        # print args
         if self.shape == "u":
             return self.kls._cdf(self.funcinvplus(x), *args, **kwargs) - self.kls._cdf(
                 self.funcinvminus(x), *args, **kwargs
@@ -851,7 +927,6 @@ class TransfTwo_gen(distributions.rv_continuous):
             return 1.0 - self._sf(x, *args, **kwargs)
 
     def _sf(self, x, *args, **kwargs):
-        # print args
         if self.shape == "hump":
             return self.kls._cdf(self.funcinvplus(x), *args, **kwargs) - self.kls._cdf(
                 self.funcinvminus(x), *args, **kwargs
@@ -868,18 +943,50 @@ class TransfTwo_gen(distributions.rv_continuous):
         return out
 
 
-# ppf might not be possible in general case?
-# should be possible in symmetric case
-#    def _ppf(self, q, *args, **kwargs):
-#        if self.shape == 'u':
-#            return self.func(self.kls._ppf(q,*args, **kwargs))
-#        elif self.shape == 'hump':
-#            return self.func(self.kls._ppf(1-q,*args, **kwargs))
+class TransfTwo_gen(_TransfTwo_gen):
+    """
+    Distribution of a u- or hump-shaped transformation of a random variable
 
-# TODO: rename these functions to have unique names
+    .. deprecated:: 0.16.0
+
+       ``TransfTwo_gen`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``scipy.stats.chi2``, ``scipy.stats.f``,
+       ``scipy.stats.halfnorm`` or ``scipy.stats.foldnorm`` or, with SciPy
+       >= 1.15, the absolute value or a power of
+       ``scipy.stats.make_distribution`` instead. It is known to raise
+       ValueError (pdf) and RecursionError (cdf) when ``shape`` is not given.
+    """
+
+    def __init__(
+        self,
+        kls,
+        func,
+        funcinvplus,
+        funcinvminus,
+        derivplus,
+        derivminus,
+        *args,
+        **kwargs,
+    ):
+        _deprecated(
+            type(self).__name__,
+            "scipy.stats.chi2, scipy.stats.f, scipy.stats.halfnorm or "
+            "scipy.stats.foldnorm or, with SciPy >= 1.15, the absolute value "
+            "or a power of scipy.stats.make_distribution",
+        )
+        super().__init__(
+            kls,
+            func,
+            funcinvplus,
+            funcinvminus,
+            derivplus,
+            derivminus,
+            *args,
+            **kwargs,
+        )
 
 
-class SquareFunc:
+class _SquareFunc:
     """class to hold quadratic function with inverse function and derivative
 
     using instance methods instead of class methods, if we want extension
@@ -902,202 +1009,201 @@ class SquareFunc:
         return np.power(x, 2)
 
 
-sqfunc = SquareFunc()
+class SquareFunc(_SquareFunc):
+    """
+    Square function with its inverse functions and derivatives
 
-squarenormalg = TransfTwo_gen(
+    .. deprecated:: 0.16.0
+
+       ``SquareFunc`` is not used by statsmodels and is deprecated. It will
+       be removed in statsmodels 0.18.0.
+    """
+
+    def __init__(self):
+        _deprecated(type(self).__name__)
+        super().__init__()
+
+
+_sqfunc = _SquareFunc()
+
+_squarenormalg = _TransfTwo_gen(
     stats.norm,
-    sqfunc.squarefunc,
-    sqfunc.inverseplus,
-    sqfunc.inverseminus,
-    sqfunc.derivplus,
-    sqfunc.derivminus,
+    _sqfunc.squarefunc,
+    _sqfunc.inverseplus,
+    _sqfunc.inverseminus,
+    _sqfunc.derivplus,
+    _sqfunc.derivminus,
     shape="u",
     a=0.0,
     b=np.inf,
     numargs=0,
     name="squarenorm",
     longname="squared normal distribution",
-    # extradoc = '\ndistribution of the square of a normal random variable' +\
-    #           ' y=x**2 with x N(0.0,1)'
 )
-# u_loc=l, u_scale=s)
-squaretg = TransfTwo_gen(
+
+_squaretg = _TransfTwo_gen(
     stats.t,
-    sqfunc.squarefunc,
-    sqfunc.inverseplus,
-    sqfunc.inverseminus,
-    sqfunc.derivplus,
-    sqfunc.derivminus,
+    _sqfunc.squarefunc,
+    _sqfunc.inverseplus,
+    _sqfunc.inverseminus,
+    _sqfunc.derivplus,
+    _sqfunc.derivminus,
     shape="u",
     a=0.0,
     b=np.inf,
     numargs=1,
     name="squarenorm",
     longname="squared t distribution",
-    # extradoc = '\ndistribution of the square of a t random variable' +\
-    #            ' y=x**2 with x t(dof,0.0,1)'
 )
 
 
-def inverseplus(x):
+def _negsquare_inverseplus(x):
     return np.sqrt(-x)
 
 
-def inverseminus(x):
+def _negsquare_inverseminus(x):
     return 0.0 - np.sqrt(-x)
 
 
-def derivplus(x):
+def _negsquare_derivplus(x):
     return 0.0 - 0.5 / np.sqrt(-x)
 
 
-def derivminus(x):
+def _negsquare_derivminus(x):
     return 0.5 / np.sqrt(-x)
 
 
 def negsquarefunc(x):
+    """
+    Return -x**2
+
+    .. deprecated:: 0.16.0
+
+       ``negsquarefunc`` is not used by statsmodels and is deprecated. It
+       will be removed in statsmodels 0.18.0.
+    """
+    _deprecated("negsquarefunc")
+    return _negsquarefunc(x)
+
+
+def _negsquarefunc(x):
     return -np.power(x, 2)
 
 
-negsquarenormalg = TransfTwo_gen(
+_negsquarenormalg = _TransfTwo_gen(
     stats.norm,
-    negsquarefunc,
-    inverseplus,
-    inverseminus,
-    derivplus,
-    derivminus,
+    _negsquarefunc,
+    _negsquare_inverseplus,
+    _negsquare_inverseminus,
+    _negsquare_derivplus,
+    _negsquare_derivminus,
     shape="hump",
     a=-np.inf,
     b=0.0,
     numargs=0,
     name="negsquarenorm",
     longname="negative squared normal distribution",
-    # extradoc = '\ndistribution of the negative square of a normal random variable' +\
-    #            ' y=-x**2 with x N(0.0,1)'
 )
 
 
-# u_loc=l, u_scale=s)
-
-
-def inverseplus(x):
+def _abs_inverseplus(x):
     return x
 
 
-def inverseminus(x):
+def _abs_inverseminus(x):
     return 0.0 - x
 
 
-def derivplus(x):
+def _abs_derivplus(x):
     return 1.0
 
 
-def derivminus(x):
+def _abs_derivminus(x):
     return 0.0 - 1.0
 
 
+def inverseplus(x):
+    """
+    Return x, the positive branch of the inverse of abs
+
+    .. deprecated:: 0.16.0
+
+       ``inverseplus`` is not used by statsmodels and is deprecated. It will
+       be removed in statsmodels 0.18.0.
+    """
+    _deprecated("inverseplus")
+    return _abs_inverseplus(x)
+
+
+def inverseminus(x):
+    """
+    Return -x, the negative branch of the inverse of abs
+
+    .. deprecated:: 0.16.0
+
+       ``inverseminus`` is not used by statsmodels and is deprecated. It will
+       be removed in statsmodels 0.18.0.
+    """
+    _deprecated("inverseminus")
+    return _abs_inverseminus(x)
+
+
+def derivplus(x):
+    """
+    Return 1.0, the derivative of ``inverseplus``
+
+    .. deprecated:: 0.16.0
+
+       ``derivplus`` is not used by statsmodels and is deprecated. It will be
+       removed in statsmodels 0.18.0.
+    """
+    _deprecated("derivplus")
+    return _abs_derivplus(x)
+
+
+def derivminus(x):
+    """
+    Return -1.0, the derivative of ``inverseminus``
+
+    .. deprecated:: 0.16.0
+
+       ``derivminus`` is not used by statsmodels and is deprecated. It will be
+       removed in statsmodels 0.18.0.
+    """
+    _deprecated("derivminus")
+    return _abs_derivminus(x)
+
+
 def absfunc(x):
+    """
+    Return abs(x)
+
+    .. deprecated:: 0.16.0
+
+       ``absfunc`` is not used by statsmodels and is deprecated. It will be
+       removed in statsmodels 0.18.0.
+    """
+    _deprecated("absfunc")
     return np.abs(x)
 
 
-absnormalg = TransfTwo_gen(
+_absnormalg = _TransfTwo_gen(
     stats.norm,
     np.abs,
-    inverseplus,
-    inverseminus,
-    derivplus,
-    derivminus,
+    _abs_inverseplus,
+    _abs_inverseminus,
+    _abs_derivplus,
+    _abs_derivminus,
     shape="u",
     a=0.0,
     b=np.inf,
     numargs=0,
     name="absnorm",
     longname="absolute of normal distribution",
-    # extradoc = '\ndistribution of the absolute value of a normal random variable' +\
-    #            ' y=abs(x) with x N(0,1)'
 )
 
-# copied from mvncdf.py
-"""multivariate normal probabilities and cumulative distribution function
-a wrapper for scipy.stats._mvn.mvndst
-
-
-      SUBROUTINE MVNDST( N, LOWER, UPPER, INFIN, CORREL, MAXPTS,
-     &                   ABSEPS, RELEPS, ERROR, VALUE, INFORM )
-*
-*     A subroutine for computing multivariate normal probabilities.
-*     This subroutine uses an algorithm given in the paper
-*     "Numerical Computation of Multivariate Normal Probabilities", in
-*     J. of Computational and Graphical Stat., 1(1992), pp. 141-149, by
-*          Alan Genz
-*          Department of Mathematics
-*          Washington State University
-*          Pullman, WA 99164-3113
-*          Email : AlanGenz@wsu.edu
-*
-*  Parameters
-*
-*     N      INTEGER, the number of variables.
-*     LOWER  REAL, array of lower integration limits.
-*     UPPER  REAL, array of upper integration limits.
-*     INFIN  INTEGER, array of integration limits flags:
-*            if INFIN(I) < 0, Ith limits are (-infinity, infinity);
-*            if INFIN(I) = 0, Ith limits are (-infinity, UPPER(I)];
-*            if INFIN(I) = 1, Ith limits are [LOWER(I), infinity);
-*            if INFIN(I) = 2, Ith limits are [LOWER(I), UPPER(I)].
-*     CORREL REAL, array of correlation coefficients; the correlation
-*            coefficient in row I column J of the correlation matrix
-*            should be stored in CORREL( J + ((I-2)*(I-1))/2 ), for J < I.
-*            The correlation matrix must be positive semidefinite.
-*     MAXPTS INTEGER, maximum number of function values allowed. This
-*            parameter can be used to limit the time. A sensible
-*            strategy is to start with MAXPTS = 1000*N, and then
-*            increase MAXPTS if ERROR is too large.
-*     ABSEPS REAL absolute error tolerance.
-*     RELEPS REAL relative error tolerance.
-*     ERROR  REAL estimated absolute error, with 99% confidence level.
-*     VALUE  REAL estimated value for the integral
-*     INFORM INTEGER, termination status parameter:
-*            if INFORM = 0, normal completion with ERROR < EPS;
-*            if INFORM = 1, completion with ERROR > EPS and MAXPTS
-*                           function vaules used; increase MAXPTS to
-*                           decrease ERROR;
-*            if INFORM = 2, N > 500 or N < 1.
-*
-
-
-
->>> mvndst([0.0,0.0],[10.0,10.0],[0,0],[0.5])
-(2e-016, 1.0, 0)
->>> mvndst([0.0,0.0],[100.0,100.0],[0,0],[0.0])
-(2e-016, 1.0, 0)
->>> mvndst([0.0,0.0],[1.0,1.0],[0,0],[0.0])
-(2e-016, 0.70786098173714096, 0)
->>> mvndst([0.0,0.0],[0.001,1.0],[0,0],[0.0])
-(2e-016, 0.42100802096993045, 0)
->>> mvndst([0.0,0.0],[0.001,10.0],[0,0],[0.0])
-(2e-016, 0.50039894221391101, 0)
->>> mvndst([0.0,0.0],[0.001,100.0],[0,0],[0.0])
-(2e-016, 0.50039894221391101, 0)
->>> mvndst([0.0,0.0],[0.01,100.0],[0,0],[0.0])
-(2e-016, 0.5039893563146316, 0)
->>> mvndst([0.0,0.0],[0.1,100.0],[0,0],[0.0])
-(2e-016, 0.53982783727702899, 0)
->>> mvndst([0.0,0.0],[0.1,100.0],[2,2],[0.0])
-(2e-016, 0.019913918638514494, 0)
->>> mvndst([0.0,0.0],[0.0,0.0],[0,0],[0.0])
-(2e-016, 0.25, 0)
->>> mvndst([0.0,0.0],[0.0,0.0],[-1,0],[0.0])
-(2e-016, 0.5, 0)
->>> mvndst([0.0,0.0],[0.0,0.0],[-1,0],[0.5])
-(2e-016, 0.5, 0)
->>> mvndst([0.0,0.0],[0.0,0.0],[0,0],[0.5])
-(2e-016, 0.33333333333333337, 0)
->>> mvndst([0.0,0.0],[0.0,0.0],[0,0],[0.99])
-(2e-016, 0.47747329317779391, 0)
-"""
-
-informcode = {
+# status messages of mvndst
+_informcode = {
     0: "normal completion with ERROR < EPS",
     1: """completion with ERROR > EPS and MAXPTS function values used;
                     increase MAXPTS to decrease ERROR;""",
@@ -1114,6 +1220,13 @@ def mvstdnormcdf(lower, upper, corrcoef, **kwds):
 
     This function assumes standardized scale, that is the variance in each dimension
     is one, but correlation can be arbitrary, covariance = correlation matrix
+
+    .. deprecated:: 0.16.0
+
+       ``mvstdnormcdf`` is deprecated and will be removed in statsmodels
+       0.18.0. Use ``scipy.stats.multivariate_normal.cdf`` with
+       ``lower_limit`` instead. It is known to raise ImportError with SciPy
+       >= 1.16.
 
     Parameters
     ----------
@@ -1168,6 +1281,11 @@ def mvstdnormcdf(lower, upper, corrcoef, **kwds):
     0.166666588293
 
     """
+    _deprecated("mvstdnormcdf", _MVN_CDF)
+    return _mvstdnormcdf(lower, upper, corrcoef, **kwds)
+
+
+def _mvstdnormcdf(lower, upper, corrcoef, **kwds):
     n = len(lower)
     # do not know if converting to array is necessary,
     # but it makes ndim check possible
@@ -1183,16 +1301,10 @@ def mvstdnormcdf(lower, upper, corrcoef, **kwds):
         raise ValueError("bounds have different lengths")
     if n == 2 and corrcoef.size == 1:
         correl = corrcoef
-        # print 'case scalar rho', n
     elif corrcoef.ndim == 1 and len(corrcoef) == n * (n - 1) / 2.0:
-        # print 'case flat corr', corrcoeff.shape
         correl = corrcoef
     elif corrcoef.shape == (n, n):
-        # print 'case square corr',  correl.shape
         correl = corrcoef[np.tril_indices(n, -1)]
-    #        for ii in range(n):
-    #            for jj in range(ii):
-    #                correl[ jj + ((ii-2)*(ii-1))/2] = corrcoef[ii,jj]
     else:
         raise ValueError("corrcoef has incorrect dimension")
 
@@ -1209,16 +1321,9 @@ def mvstdnormcdf(lower, upper, corrcoef, **kwds):
     # this has to be last
     np.putmask(infin, lowinf * uppinf, -1)
 
-    #    # remove infs
-    #    np.putmask(lower,lowinf,-100)# infin.putmask(0,lowinf)
-    #    np.putmask(upper,uppinf,100) # infin.putmask(1,uppinf)
-
-    # print lower,',',upper,',',infin,',',correl
-    # print correl.shape
-    # print kwds.items()
     error, cdfvalue, inform = mvndst(lower, upper, infin, correl, **kwds)
     if inform:
-        print("something wrong", informcode[inform], error)
+        print("something wrong", _informcode[inform], error)
     return cdfvalue
 
 
@@ -1227,6 +1332,13 @@ def mvnormcdf(upper, mu, cov, lower=None, **kwds):
 
     This is a wrapper for scipy.stats._mvn.mvndst which calculates
     a rectangular integral over a multivariate normal distribution.
+
+    .. deprecated:: 0.16.0
+
+       ``mvnormcdf`` is deprecated and will be removed in statsmodels 0.18.0.
+       Use ``scipy.stats.multivariate_normal.cdf`` with
+       ``lower_limit`` instead. It is known to raise ImportError with SciPy
+       >= 1.16.
 
     Parameters
     ----------
@@ -1261,7 +1373,11 @@ def mvnormcdf(upper, mu, cov, lower=None, **kwds):
     --------
     mvstdnormcdf : location and scale standardized multivariate normal cdf
     """
+    _deprecated("mvnormcdf", _MVN_CDF)
+    return _mvnormcdf(upper, mu, cov, lower=lower, **kwds)
 
+
+def _mvnormcdf(upper, mu, cov, lower=None, **kwds):
     upper = np.array(upper)
     if lower is None:
         lower = -np.ones(upper.shape) * np.inf
@@ -1275,6 +1391,45 @@ def mvnormcdf(upper, mu, cov, lower=None, **kwds):
     upper = (upper - mu) / stdev
     divrow = np.atleast_2d(stdev)
     corr = cov / divrow / divrow.T
-    # v/np.sqrt(np.atleast_2d(np.diag(covv)))/np.sqrt(np.atleast_2d(np.diag(covv))).T
 
-    return mvstdnormcdf(lower, upper, corr, **kwds)
+    return _mvstdnormcdf(lower, upper, corr, **kwds)
+
+
+# The module-level objects are served under their old names with a warning
+_DEPRECATED = {
+    "skewnorm": (_skewnorm, "scipy.stats.skewnorm"),
+    "skewnorm2": (_skewnorm2, "scipy.stats.skewnorm"),
+    "invdnormalg": (
+        _invdnormalg,
+        (
+            "1 / (10 + scipy.stats.truncate(scipy.stats.Normal(), lb=-10)) "
+            "(SciPy >= 1.15)"
+        ),
+    ),
+    "lognormalg": (_lognormalg, "scipy.stats.lognorm(1)"),
+    "loggammaexpg": (_loggammaexpg, "scipy.stats.loggamma"),
+    "squarenormalg": (_squarenormalg, "scipy.stats.chi2(1)"),
+    "squaretg": (_squaretg, "scipy.stats.f(1, df)"),
+    "negsquarenormalg": (
+        _negsquarenormalg,
+        (
+            "the reflection of scipy.stats.chi2(1) or, with SciPy >= 1.15, "
+            "-(scipy.stats.Normal()**2)"
+        ),
+    ),
+    "absnormalg": (_absnormalg, "scipy.stats.halfnorm"),
+    "sqfunc": (_sqfunc, None),
+    "mux": (_mux, None),
+    "stdx": (_stdx, None),
+    "informcode": (_informcode, None),
+}
+
+
+def __getattr__(name):
+    if name in _DEPRECATED:
+        obj, replacement = _DEPRECATED[name]
+        warnings.warn(
+            _deprecation_message(name, replacement), FutureWarning, stacklevel=2
+        )
+        return obj
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

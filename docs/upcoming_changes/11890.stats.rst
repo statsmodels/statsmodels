@@ -1,0 +1,3 @@
+- With two groups, ``TukeyHSDResults.halfwidths``, set by
+  ``plot_simultaneous``, had the shape (2, 1) instead of (2,), so intervals
+  computed from it broadcast to 2 x 2 arrays. The plot was right. :pr:`11890`

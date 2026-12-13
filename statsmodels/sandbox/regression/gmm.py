@@ -49,6 +49,8 @@ License: BSD (3-clause)
 
 from statsmodels.compat.python import lrange
 
+import warnings
+
 import numpy as np
 from scipy import optimize, stats
 
@@ -65,7 +67,29 @@ from statsmodels.regression.linear_model import (
 import statsmodels.stats.sandwich_covariance as smcov
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.numdiff import approx_fprime
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.tools import _ensure_2d
+
+# position of the convergence flag in the full output of the optimizers
+_OPTIM_FLAG_INDEX = {"nm": 4, "bfgs": 6, "ncg": 5, "cg": 4, "powell": 5, "slsqp": 3}
+# gradient-based optimizers whose stopping rules do not bound the gradient
+_OPTIM_GRADIENT_METHODS = ("ncg", "slsqp", "fmin_l_bfgs_b")
+
+
+def _warn_deprecated(name, replacement=None):
+    prefix = f"statsmodels.sandbox.regression.gmm.{name}"
+    if replacement is None:
+        msg = (
+            f"{prefix} is not used by statsmodels and is deprecated. It will "
+            "be removed in statsmodels 0.18.0."
+        )
+    else:
+        msg = (
+            f"{prefix} is deprecated and will be removed in statsmodels "
+            f"0.18.0. Use {replacement} instead."
+        )
+    # stacklevel 3: the caller of the deprecated function or class
+    warnings.warn(msg, FutureWarning, stacklevel=3)
 
 
 def maxabs(x):
@@ -97,9 +121,18 @@ class IV2SLS(LikelihoodModel):
     Degrees of freedom in the calculation of the standard errors uses
     `df_resid = (nobs - k_vars)`.
     (This corresponds to the `small` option in Stata's ivreg2.)
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.regression.gmm.IV2SLS is deprecated and will be
+       removed in statsmodels 0.18.0. Use linearmodels.iv.IV2SLS
+       instead. It is known to fail for the heteroscedasticity robust
+       standard errors (``HC0_se``, ``get_robustcov_results``), and without
+       an instrument.
     """
 
     def __init__(self, endog, exog, instrument=None):
+        _warn_deprecated(type(self).__name__, "linearmodels.iv.IV2SLS")
         self.instrument, self.instrument_names = _ensure_2d(instrument, True)
         super().__init__(endog, exog)
         # RegressionResults expects these on the model
@@ -201,6 +234,12 @@ class IVRegressionResults(RegressionResults):
     - outlier_test
     - el_test
     - conf_int_el
+
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.regression.gmm.IVRegressionResults is deprecated
+       with `IV2SLS` and will be removed in statsmodels 0.18.0.
+       Use linearmodels.iv.IV2SLS instead.
 
     See Also
     --------
@@ -450,29 +489,34 @@ class GMM(Model):
 
     Parameters
     ----------
-    endog : ndarray
+    endog : array_like
         endogenous variable, see notes
-    exog : ndarray
+    exog : array_like or None
         array of exogenous variables, see notes
-    instrument : ndarray
+    instrument : array_like or None
         array of instruments, see notes
-    nmoms : None or int
-        number of moment conditions, if None then it is set equal to the
-        number of columns of instruments. Mainly needed to determine the shape
-        or size of start parameters and starting weighting matrix.
-    kwds : anything
-        this is mainly if additional variables need to be stored for the
-        calculations of the moment conditions
+    k_moms : int, optional
+        number of moment conditions. If None, then it is set equal to the
+        number of columns of instruments. Needed to determine the shape of
+        the starting weighting matrix.
+    k_params : int, optional
+        number of parameters. If None, then it is set equal to the number of
+        columns of exog.
+    missing : str, optional
+        Missing value handling of endog, exog and instrument: "none" (the
+        default), "drop" or "raise".
+    **kwds
+        additional variables that are attached to the model, e.g. to be
+        used in the moment conditions
 
     Attributes
     ----------
-    results : instance of GMMResults
-        currently just a storage class for params and cov_params without its
-        own methods
-    bse : property
-        return bse
-
-
+    results : GMMResults
+        The results of the last call to `fit`.
+    nmoms : int
+        The number of moment conditions.
+    k_params : int
+        The number of parameters.
 
     Notes
     -----
@@ -482,16 +526,10 @@ class GMM(Model):
     Which of this are required and how they are used depends on the moment
     conditions of the subclass.
 
-    Warning:
-
-    Options for various methods have not been fully implemented and
-    are still missing in several methods.
-
-
-    TODO:
-    currently onestep (maxiter=0) still produces an updated estimate of bse
-    and cov_params.
-
+    The default covariance of the parameter estimates assumes optimal
+    weights, also after one step (``maxiter=0``); see the
+    `has_optimal_weights` option of `fit` and `GMMResults.calc_cov_params`
+    for alternatives.
     """
 
     results_class = "GMMResults"
@@ -516,7 +554,8 @@ class GMM(Model):
         #         self.endog = endog
         #         self.exog = exog
         #         self.instrument = instrument
-        self.nobs = endog.shape[0]
+        # number of observations after missing value handling
+        self.nobs = self.endog.shape[0]
         if k_moms is not None:
             self.nmoms = k_moms
         elif instrument is not None:
@@ -526,24 +565,31 @@ class GMM(Model):
 
         if k_params is not None:
             self.k_params = k_params
-        elif instrument is not None:
-            self.k_params = exog.shape[1]
+        elif self.exog is not None:
+            self.k_params = self.exog.shape[1]
         else:
             self.k_params = np.nan
 
         self.__dict__.update(kwds)
+        if self.instrument is not None:
+            # pandas instruments would make the moment conditions pandas
+            # objects, with results that depend on the container
+            self.instrument = np.asarray(self.instrument)
         self.epsilon_iter = 1e-6
 
     def _check_inputs(self, instrument, endog):
         if instrument is not None:
             offset = np.asarray(instrument)
-            if offset.shape[0] != endog.shape[0]:
+            if offset.shape[0] != len(endog):
                 raise ValueError("instrument is not the same length as endog")
         return instrument
 
     def _fix_param_names(self, params, param_names=None):
         # TODO: this is a temporary fix, need
         xnames = self.data.xnames
+        if xnames is None:
+            # without exog, e.g. GMM(endog, None, None), use generic names
+            xnames = []
 
         if param_names is not None:
             if len(params) == len(param_names):
@@ -612,46 +658,53 @@ class GMM(Model):
             If `maxiter == 'cue'`, the continuously updated GMM is
             calculated which updates the weight matrix during the minimization
             of the GMM objective function. The CUE estimation uses the onestep
-            parameters as starting values.
+            parameters as starting values. The weight matrix is computed with
+            `weights_method` and `wargs` at each evaluation of the objective,
+            and `optim_method` is one of "bfgs", "nm", "ncg" or "cg".
         inv_weights : None or ndarray
             inverse of the starting weighting matrix. If inv_weights are not
             given then the method `start_weights` is used which depends on
             the subclass, for IV subclasses `inv_weights = z'z` where `z` are
             the instruments, otherwise an identity matrix is used.
-        weights_method : str, defines method for robust
-            Options here are similar to :mod:`statsmodels.stats.robust_covariance`
-            default is heteroscedasticity consistent, HC0
+        weights_method : {"cov", "hac", "iid", "flatkernel"}, optional
+            The estimator of the covariance of the moment conditions, used
+            for the weight matrix of the next step and for the covariance of
+            the parameter estimates:
 
-            currently available methods are
+            - "cov" (the default): heteroscedasticity robust, the covariance
+              of the moment conditions (HC0), optionally with a degrees of
+              freedom correction
+            - "hac": heteroscedasticity and autocorrelation robust (HAC),
+              requires `maxlag` in `wargs`
+            - "iid": homoscedastic, for moment conditions ``z * u`` where the
+              error ``u`` is independent of the instruments ``z``, IV models
+              only
+            - "flatkernel": HAC with the truncated (flat) kernel, requires
+              `maxlag` in `wargs`
 
-            - `cov` : HC0, optionally with degrees of freedom correction
-            - `hac` :
-            - `iid` : untested, only for Z*u case, IV cases with u as error indep of Z
-            - `ac` : not available yet
-            - `cluster` : not connected yet
-            - others from robust_covariance
+        wargs : dict, optional
+            options of `weights_method`
 
-        wargs : tuple or dict,
-            required and optional arguments for weights_method
+            - "centered" : bool, whether the moment conditions are centered
+              on their means, all weights methods. Default is True.
+            - "ddof" : int or "k_params", degrees of freedom correction,
+              "cov" and "iid" only. The divisor is ``nobs - ddof``.
+            - "maxlag" : int, number of lags, "hac" and "flatkernel" only
+            - "kernel" : callable, the kernel of "hac", a function of
+              `maxlag` that returns the weights of lags 0 to `maxlag`. The
+              default is the Bartlett kernel,
+              `statsmodels.stats.sandwich_covariance.weights_bartlett`.
 
-            - `centered` : bool,
-              indicates whether moments are centered for the calculation of the weights
-              and covariance matrix, applies to all weight_methods
-            - `ddof` : int
-              degrees of freedom correction, applies currently only to `cov`
-            - `maxlag` : int
-              number of lags to include in HAC calculation , applies only to `hac`
-            - others not yet, e.g., groups for cluster robust
-
-        has_optimal_weights: If true, then the calculation of the covariance
-              matrix assumes that we have optimal GMM with :math:`W = S^{-1}`.
-              Default is True.
-              TODO: do we want to have a different default after `onestep`?
-        optim_method : str, default is 'bfgs'
-            numerical optimization method. Currently not all optimizers that
-            are available in LikelihoodModels are connected.
-        optim_args : dict
-            keyword arguments for the numerical optimizer.
+        has_optimal_weights : bool, optional
+            If True (the default), then the calculation of the covariance
+            matrix assumes that we have optimal GMM with :math:`W = S^{-1}`.
+            If False, the sandwich covariance with the weight matrix of the
+            last step is used.
+        optim_method : str, optional
+            numerical optimizer, see `fitgmm`. The default is "bfgs".
+        optim_args : dict, optional
+            keyword arguments for the numerical optimizer. ``disp`` is 1 if
+            it is not given.
 
         Returns
         -------
@@ -660,12 +713,10 @@ class GMM(Model):
 
         Notes
         -----
-
-        Warning: One-step estimation, `maxiter` either 0 or 1, still has
-        problems (at least compared to Stata's gmm).
-        By default it uses a heteroscedasticity robust covariance matrix, but
-        uses the assumption that the weight matrix is optimal.
-        See options for cov_params in the results instance.
+        By default the covariance of the parameter estimates is
+        heteroscedasticity robust and assumes that the weight matrix is
+        optimal, also after one step. Stata's default after one step is the
+        sandwich covariance, ``has_optimal_weights=False``.
 
         The same options as for weight matrix also apply to the calculation of
         the estimate of the covariance matrix of the parameter estimates.
@@ -684,8 +735,8 @@ class GMM(Model):
         if start is None:
             start = self.fitstart()  # TODO: temporary hack
 
-        if optim_args is None:
-            optim_args = {}
+        # copy, the caller's dict is not changed
+        optim_args = {} if optim_args is None else dict(optim_args)
         if "disp" not in optim_args:
             optim_args["disp"] = 1
 
@@ -715,12 +766,21 @@ class GMM(Model):
 
         if maxiter == "cue":
             # we have params from maxiter= 0 as starting value
-            # TODO: need to give weights options to gmmobjective_cu
             params = self.fitgmm_cu(
-                params, optim_method=optim_method, optim_args=optim_args
+                params,
+                optim_method=optim_method,
+                optim_args=optim_args,
+                weights_method=weights_method,
+                wargs=wargs,
             )
-            # weights is stored as attribute
-            weights = self._weights_cu
+            # weight matrix at the CUE estimate
+            inv_weights = self.calc_weightmatrix(
+                self.momcond(params),
+                weights_method=weights_method,
+                wargs=wargs,
+                params=params,
+            )
+            weights = np.linalg.pinv(inv_weights)
 
         # TODO: use Bunch instead ?
         options_other = {
@@ -750,26 +810,42 @@ class GMM(Model):
         ----------
         start : array_like
             starting values for minimization
-        weights : ndarray
+        weights : ndarray, optional
             weighting matrix for moment conditions. If weights is None, then
-            the identity matrix is used
-        optim_method : str, default is 'bfgs'
-            numerical optimization method. Currently not all optimizers that
-            are available in LikelihoodModels are connected.
-        optim_args : dict
-            keyword arguments for the numerical optimizer.
+            ``start_weights(inv=False)`` is used, the identity matrix in
+            `GMM` and the inverse of ``instrument.T @ instrument / nobs`` in
+            the IV classes.
+        optim_method : {"bfgs", "nm", "ncg", "cg", "fmin_l_bfgs_b", "powell", "slsqp"}, optional
+            The optimizer from ``scipy.optimize``: ``fmin_bfgs`` (the
+            default), ``fmin`` (Nelder-Mead), ``fmin_ncg``, ``fmin_cg``,
+            ``fmin_l_bfgs_b``, ``fmin_powell`` or ``fmin_slsqp``. All but
+            "nm", "powell" and "slsqp" use the numerical derivative `score`
+            of the objective.
+        optim_args : dict, optional
+            keyword arguments for the numerical optimizer. ``disp`` is not
+            passed to ``fmin_l_bfgs_b``.
 
         Returns
         -------
         paramest : ndarray
             estimated parameters
 
+        Warns
+        -----
+        ConvergenceWarning
+            If the optimizer reports that it did not converge. "ncg",
+            "slsqp" and "fmin_l_bfgs_b" can stop before the optimum on a
+            badly scaled objective without reporting it, so for them the
+            warning is also issued when the largest absolute value of the
+            gradient of the objective at the estimate is larger than 1e-5, or
+            than the ``pgtol`` entry of `optim_args` for "fmin_l_bfgs_b".
+
         Notes
         -----
-        todo: add fixed parameter option, not here ???
+        .. versionchanged:: 0.16.0
 
-        uses scipy.optimize.fmin
-
+           A ConvergenceWarning is issued when the optimizer did not
+           converge.
         """
         #        if not fixed is None:  # fixed not defined in this version
         #            raise NotImplementedError
@@ -778,8 +854,8 @@ class GMM(Model):
         if weights is None:
             weights = self.start_weights(inv=False)
 
-        if optim_args is None:
-            optim_args = {}
+        # copy, fprime is added below
+        optim_args = {} if optim_args is None else dict(optim_args)
 
         if optim_method == "nm":
             optimizer = optimize.fmin
@@ -806,20 +882,71 @@ class GMM(Model):
             raise ValueError("optimizer method not available")
 
         # TODO: add other optimization options and results
-        return optimizer(self.gmmobjective, start, args=(weights,), **optim_args)
+        kwds = dict(optim_args)
+        if optim_method == "fmin_l_bfgs_b":
+            # fmin_l_bfgs_b returns (x, f, info), and SciPy 1.18 removed its
+            # `disp` option (deprecated since SciPy 1.16)
+            kwds.pop("disp", None)
+            params, _, info = optimizer(
+                self.gmmobjective, start, args=(weights,), **kwds
+            )
+            flag = info["warnflag"]
+        else:
+            kwds["full_output"] = True
+            res = optimizer(self.gmmobjective, start, args=(weights,), **kwds)
+            params = res[0]
+            flag = res[_OPTIM_FLAG_INDEX[optim_method]]
 
-    def fitgmm_cu(self, start, optim_method="bfgs", optim_args=None):
+        msg = None
+        if flag != 0:
+            msg = f"the optimizer returned the flag {flag}"
+        elif optim_method in _OPTIM_GRADIENT_METHODS:
+            # fmin_ncg stops when the Newton step is small, fmin_slsqp and
+            # fmin_l_bfgs_b also when the objective changes little; on a
+            # badly scaled objective, all can stop far from the optimum
+            gtol = optim_args.get("pgtol", 1e-5)
+            grad_max = np.max(np.abs(self.score(params, weights)))
+            if grad_max > gtol:
+                msg = (
+                    f"the largest absolute value of the gradient of the "
+                    f"objective is {grad_max:.3g}, larger than {gtol:.3g}"
+                )
+        if msg is not None:
+            warnings.warn(
+                f"GMM optimization with optim_method={optim_method!r} did not "
+                f"converge: {msg}. The parameter estimates are not reliable; "
+                "use other optim_args, start values or optim_method.",
+                ConvergenceWarning,
+                stacklevel=2,
+            )
+        return params
+
+    def fitgmm_cu(
+        self,
+        start,
+        optim_method="bfgs",
+        optim_args=None,
+        weights_method="cov",
+        wargs=(),
+    ):
         """estimate parameters using continuously updating GMM
 
         Parameters
         ----------
         start : array_like
             starting values for minimization
-        optim_method : str, default is 'bfgs'
-            numerical optimization method. Currently not all optimizers that
-            are available in LikelihoodModels are connected.
-        optim_args : dict
+        optim_method : {"bfgs", "nm", "ncg", "cg"}, optional
+            The optimizer from ``scipy.optimize``: ``fmin_bfgs`` (the
+            default), ``fmin`` (Nelder-Mead), ``fmin_ncg`` or ``fmin_cg``.
+            "bfgs" and "ncg" use the numerical derivative `score_cu` of the
+            objective.
+        optim_args : dict, optional
             keyword arguments for the numerical optimizer.
+        weights_method : str, optional
+            The method for the weight matrix, see `calc_weightmatrix`. The
+            default is "cov".
+        wargs : dict, optional
+            The options of `weights_method`, see `calc_weightmatrix`.
 
         Returns
         -------
@@ -828,16 +955,16 @@ class GMM(Model):
 
         Notes
         -----
-        todo: add fixed parameter option, not here ???
+        .. versionchanged:: 0.16.0
 
-        uses scipy.optimize.fmin
-
+           `weights_method` and `wargs` were added, "ncg" and "cg" work, and
+           `optim_args` is not changed.
         """
         #        if not fixed is None:  # fixed not defined in this version
         #            raise NotImplementedError
 
-        if optim_args is None:
-            optim_args = {}
+        # copy, fprime is added below
+        optim_args = {} if optim_args is None else dict(optim_args)
 
         if optim_method == "nm":
             optimizer = optimize.fmin
@@ -846,11 +973,16 @@ class GMM(Model):
             optim_args["fprime"] = self.score_cu
         elif optim_method == "ncg":
             optimizer = optimize.fmin_ncg
+            optim_args["fprime"] = self.score_cu
+        elif optim_method == "cg":
+            optimizer = optimize.fmin_cg
         else:
             raise ValueError("optimizer method not available")
 
         # TODO: add other optimization options and results
-        return optimizer(self.gmmobjective_cu, start, args=(), **optim_args)
+        return optimizer(
+            self.gmmobjective_cu, start, args=(weights_method, wargs), **optim_args
+        )
 
     def start_weights(self, inv=True):
         """Create identity matrix for starting weights"""
@@ -886,13 +1018,11 @@ class GMM(Model):
         ----------
         params : ndarray
             parameter values at which objective is evaluated
-        weights_method : str, defines method for robust
-            Options here are similar to :mod:`statsmodels.stats.robust_covariance`
-            default is heteroscedasticity consistent, HC0. See
-            `calc_weightmatrix` for details.
-        wargs : tuple or dict
-            required and optional arguments for weights_method, see
-            `calc_weightmatrix` for details.
+        weights_method : str, optional
+            The method for the weight matrix, see `fit` for the options. The
+            default is "cov".
+        wargs : dict, optional
+            options of `weights_method`, see `fit`.
 
         Returns
         -------
@@ -902,10 +1032,9 @@ class GMM(Model):
         """
         moms = self.momcond(params)
         inv_weights = self.calc_weightmatrix(
-            moms, weights_method=weights_method, wargs=wargs
+            moms, weights_method=weights_method, wargs=wargs, params=params
         )
         weights = np.linalg.pinv(inv_weights)
-        self._weights_cu = weights  # store if we need it later
         return np.dot(np.dot(moms.mean(0), weights), moms.mean(0))
 
     def fititer(
@@ -929,20 +1058,19 @@ class GMM(Model):
             starting value for parameters
         maxiter : int
             maximum number of iterations
-        start_invweights : array (nmoms, nmoms)
-            initial inverse weighting matrix; if None, then the identity
-            matrix is used
-        weights_method : {'cov', ...}
-            method to use to estimate the optimal weighting matrix,
-            see calc_weightmatrix for details
-        wargs : tuple or dict
-            required and optional arguments for weights_method, see
-            calc_weightmatrix for details
-        optim_method : str, default is 'bfgs'
+        start_invweights : array (nmoms, nmoms), optional
+            initial inverse weighting matrix; if None, then
+            ``start_weights(inv=True)`` is used, the identity matrix in
+            `GMM`, ``instrument.T @ instrument / nobs`` in the IV classes.
+        weights_method : str, optional
+            method to use to estimate the optimal weighting matrix, see
+            `fit` for the options. The default is "cov".
+        wargs : dict, optional
+            options of `weights_method`, see `fit`.
+        optim_method : str, optional
             numerical optimization method used in `fitgmm` for each
-            iteration. Currently not all optimizers that are available in
-            LikelihoodModels are connected.
-        optim_args : dict
+            iteration. The default is "bfgs".
+        optim_args : dict, optional
             keyword arguments for the numerical optimizer.
 
         Returns
@@ -950,15 +1078,10 @@ class GMM(Model):
         params : ndarray
             estimated parameters
         weights : ndarray
-            optimal weighting matrix calculated with final parameter
-            estimates
-
-        Notes
-        -----
-
-
-
-
+            the weighting matrix of the last iteration, with which `params`
+            were estimated: the inverse of `start_invweights` after one
+            iteration, otherwise the inverse of the covariance of the moment
+            conditions at the estimate of the previous iteration.
         """
         self.history = []
         momcond = self.momcond
@@ -1005,14 +1128,13 @@ class GMM(Model):
         moms : ndarray
             moment conditions (nobs x nmoms) for all observations evaluated at
             a parameter value
-        weights_method : str 'cov'
-            If method='cov' is cov then the matrix is calculated as simple
-            covariance of the moment conditions.
-            see fit method for available options for the weight and covariance
-            matrix
-        wargs : tuple or dict
-            parameters that are required by some kernel methods to
-            estimate the long-run covariance. Not used yet.
+        weights_method : str, optional
+            The estimator of the covariance of the moment conditions, see
+            `fit` for the options. The default, "cov", is the covariance of
+            the moment conditions.
+        wargs : dict, optional
+            options of `weights_method`, see `fit`: "centered", "ddof",
+            "maxlag" and "kernel".
         params : ndarray, optional
             parameter values at which the moment conditions were evaluated.
             Required for `weights_method='iid'` where the error term needs
@@ -1027,6 +1149,22 @@ class GMM(Model):
 
         Notes
         -----
+        With ``centered=True`` in ``wargs``, the default, each moment
+        condition is centered on its own mean before the weight matrix is
+        computed.
+
+        .. versionchanged:: 0.16.0
+
+           Each moment condition is centered on its own mean. Before, the
+           mean of all moment conditions together was subtracted, so that
+           the default weight matrix, the parameter estimates after the
+           first step and the standard errors were wrong.
+
+        .. versionchanged:: 0.16.0
+
+           ``weights_method="flatkernel"`` adds each lagged autocovariance
+           and its transpose. Before, the transpose was missing, and the
+           weight matrix was not symmetric.
 
         currently a constant cutoff window is used
         TODO: implement long-run cov estimators, kernel-based
@@ -1048,7 +1186,7 @@ class GMM(Model):
             # caller does not want centered moment conditions
             moms_ = moms
         else:
-            moms_ = moms - moms.mean()
+            moms_ = moms - moms.mean(axis=0)
 
         # TODO: store this outside to avoid doing this inside optimization loop
         # TODO: subclasses need to be able to add weights_methods, and remove
@@ -1078,15 +1216,16 @@ class GMM(Model):
             h = np.ones(maxlag + 1)
             w = np.dot(moms_.T, moms_) / nobs
             for i in range(1, maxlag + 1):
-                w += h[i] * np.dot(moms_[i:].T, moms_[:-i]) / (nobs - i)
+                # autocovariance at lag i and its transpose
+                cov_lag = np.dot(moms_[i:].T, moms_[:-i]) / (nobs - i)
+                w += h[i] * (cov_lag + cov_lag.T)
 
         elif weights_method == "hac":
+            if "maxlag" not in wargs:
+                raise ValueError("hac requires maxlag")
             maxlag = wargs["maxlag"]
-            if "kernel" in wargs:
-                weights_func = wargs["kernel"]
-            else:
-                weights_func = smcov.weights_bartlett
-                wargs["kernel"] = weights_func
+            # wargs of the caller are not changed
+            weights_func = wargs.get("kernel", smcov.weights_bartlett)
 
             w = smcov.S_hac_simple(moms_, nlags=maxlag, weights_func=weights_func)
             w /= nobs  # (nobs - self.k_params)
@@ -1144,9 +1283,12 @@ class GMM(Model):
             is true, then the centered finite difference calculation is
             used. Otherwise the one-sided forward differences are used.
 
-        TODO: looks like not used yet
-              missing argument `weights`
-
+        Returns
+        -------
+        ndarray
+            The derivative of the mean of the moment conditions with respect
+            to the parameters, (k_moms, k_params). It is used for the
+            covariance of the parameter estimates.
         """
 
         momcond = self.momcond_mean
@@ -1174,10 +1316,43 @@ class GMM(Model):
 
         return deriv
 
-    def score_cu(self, params, epsilon=None, centered=True):
-        """Score cu"""
+    def score_cu(
+        self, params, weights_method="cov", wargs=(), epsilon=None, centered=True
+    ):
+        """
+        Numerical derivative of the continuously updating GMM objective
+
+        Parameters
+        ----------
+        params : ndarray
+            parameter values at which the derivative is evaluated
+        weights_method : str, optional
+            The method for the weight matrix, see `calc_weightmatrix`.
+        wargs : dict, optional
+            The options of `weights_method`, see `calc_weightmatrix`.
+        epsilon : float, optional
+            The step size of the finite differences.
+        centered : bool, optional
+            Whether to use central (the default) or forward differences.
+
+        Returns
+        -------
+        ndarray
+            The derivative of `gmmobjective_cu` at `params`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           `weights_method` and `wargs` were added as the second and third
+           parameters.
+        """
         deriv = approx_fprime(
-            params, self.gmmobjective_cu, args=(), centered=centered, epsilon=epsilon
+            params,
+            self.gmmobjective_cu,
+            args=(weights_method, wargs),
+            centered=centered,
+            epsilon=epsilon,
         )
 
         return deriv
@@ -1185,7 +1360,25 @@ class GMM(Model):
 
 # TODO: wrong superclass, I want tvalues, ... right now
 class GMMResults(LikelihoodModelResults):
-    """just a storage class right now"""
+    """
+    Results of GMM estimation
+
+    Attributes
+    ----------
+    params : ndarray
+        The parameter estimates.
+    weights : ndarray
+        The weight matrix of the last estimation step.
+    wargs : dict
+        The options of the weight matrix used in `fit`.
+    options_other : dict
+        Other options used in `fit`: "weights_method",
+        "has_optimal_weights" and "optim_method".
+    q : float
+        The GMM objective function at the estimate.
+    jval : float
+        Hansen's J statistic, ``nobs * q``.
+    """
 
     use_t = False
 
@@ -1208,7 +1401,7 @@ class GMMResults(LikelihoodModelResults):
 
     @cache_readonly
     def jval(self):
-        """nobs_moms attached by momcond_mean"""
+        """Hansen's J statistic, nobs times the objective function"""
         return self.q * self.model.nobs_moms
 
     def _cov_params(self, **kwds):
@@ -1248,16 +1441,48 @@ class GMMResults(LikelihoodModelResults):
     ):
         """calculate covariance of parameter estimates
 
-        not all options tried out yet
+        Parameters
+        ----------
+        moms : ndarray
+            The moment conditions, (nobs, k_moms), at the parameter
+            estimates.
+        gradmoms : ndarray
+            The derivative of the mean of the moment conditions with respect
+            to the parameters, (k_moms, k_params).
+        weights : ndarray, optional
+            The weight matrix, (k_moms, k_moms). The default is the weight
+            matrix `weights` of the results, used in the last estimation
+            step.
+        use_weights : bool, optional
+            If True, the inverse of `weights` is used as the covariance of
+            the moment conditions. If False (the default), the covariance
+            of the moment conditions is computed with `weights_method` and
+            `wargs` at the parameter estimates.
+        has_optimal_weights : bool, optional
+            If True (the default), the weight matrix is assumed to be the
+            inverse of the covariance of the moment conditions, and the
+            covariance of the parameters is ``inv(G' S^-1 G) / nobs``, where
+            ``G`` is `gradmoms` and ``S`` the covariance of the moment
+            conditions. If False, the sandwich ``inv(G' W G) G' W S W G
+            inv(G' W G) / nobs`` with the weight matrix ``W`` is used.
+        weights_method : str, optional
+            The method for the covariance of the moment conditions, see
+            `GMM.calc_weightmatrix`.
+        wargs : dict, optional
+            The options of `weights_method`, see `GMM.calc_weightmatrix`.
 
-        If weights matrix is given, then the formula use to calculate cov_params
-        depends on whether has_optimal_weights is true.
-        If no weights are given, then the weight matrix is calculated with
-        the given method, and has_optimal_weights is assumed to be true.
+        Returns
+        -------
+        ndarray
+            The covariance of the parameter estimates.
 
-        (API Note: The latter assumption could be changed if we allow for
-        has_optimal_weights=None.)
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
 
+           With ``use_weights=True``, the inverse of the weight matrix is the
+           covariance of the moment conditions. Before, the weight matrix
+           itself was used, which gave wrong standard errors.
         """
 
         nobs = moms.shape[0]
@@ -1274,7 +1499,8 @@ class GMMResults(LikelihoodModelResults):
             # TODO: this is wrong, I need an estimate for omega
 
         if use_weights:
-            omegahat = weights
+            # the weight matrix is the inverse of the covariance of moments
+            omegahat = np.linalg.pinv(weights)
         else:
             omegahat = self.model.calc_weightmatrix(
                 moms, weights_method=weights_method, wargs=wargs, params=self.params
@@ -1303,22 +1529,40 @@ class GMMResults(LikelihoodModelResults):
 
         Parameters
         ----------
-        kwds : optional keywords
-            options for calculating cov_params
+        **kwds
+            Options for the covariance of the parameter estimates:
+            `weights`, `use_weights`, `has_optimal_weights`,
+            `weights_method` and `wargs`, see `calc_cov_params`. Options
+            that are not given are those used in `fit`.
 
         Returns
         -------
         bse : ndarray
             estimated standard error of parameter estimates
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The options are used. Before, any option raised a TypeError.
         """
-        return np.sqrt(np.diag(self.cov_params(**kwds)))
+        return np.sqrt(np.diag(self._cov_params(**kwds)))
 
     def jtest(self):
         """overidentification test
 
-        I guess this is missing a division by nobs,
-        what's the normalization in jval ?
+        Hansen's J test that the moment conditions hold, with the weight
+        matrix of the estimate.
+
+        Returns
+        -------
+        jstat : float
+            The J statistic, `jval`.
+        pvalue : float
+            The p-value of the chi-square distribution with ``df`` degrees of
+            freedom.
+        df : int
+            The number of moment conditions minus the number of parameters.
         """
 
         jstat = self.jval
@@ -1332,14 +1576,26 @@ class GMMResults(LikelihoodModelResults):
         This assumes that some moment restrictions have been dropped in one
         of the GMM estimates relative to the other.
 
-        Not tested yet
-
         We are comparing two separately estimated models, that use different
         weighting matrices. It is not guaranteed that the resulting
         difference is positive.
 
-        TODO: Check in which cases Stata programs use the same weigths
+        Parameters
+        ----------
+        other : GMMResults
+            The results of the model with a subset (or superset) of the
+            moment conditions of this model.
 
+        Returns
+        -------
+        jdiff : float
+            The difference of the J statistics of the larger and the smaller
+            model.
+        pvalue : float
+            The p-value of the chi-square distribution with ``df`` degrees of
+            freedom.
+        df : int
+            The difference of the number of moment conditions.
         """
         jstat1 = self.jval
         k_moms1 = self.model.nmoms
@@ -1435,6 +1691,28 @@ class IVGMM(GMM):
     methods should be overwritten by subclasses, currently `LinearIVGMM` and
     `NonlinearIVGMM` are implemented as subclasses.
 
+    The moment conditions are ``E[z * (y - x b)] = 0``.
+
+    Parameters
+    ----------
+    endog : array_like
+        dependent endogenous variable, ``y``
+    exog : array_like
+        explanatory, right hand side variables, ``x``, including explanatory
+        variables that are endogenous.
+    instrument : array_like
+        Instrumental variables, ``z``, both included and excluded exogenous
+        variables
+    k_moms : int, optional
+        number of moment conditions, the number of columns of `instrument`
+        by default.
+    k_params : int, optional
+        number of parameters, the number of columns of `exog` by default.
+    missing : str, optional
+        Missing value handling: "none" (the default), "drop" or "raise".
+    **kwds
+        additional variables that are attached to the model
+
     See Also
     --------
     LinearIVGMM
@@ -1503,7 +1781,19 @@ class LinearIVGMM(IVGMM):
         Instrumental variables, variables that are exogenous to the error
         in the linear model containing both included and excluded exogenous
         variables
+
+    Notes
+    -----
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.regression.gmm.LinearIVGMM is deprecated and will
+       be removed in statsmodels 0.18.0. Use
+       linearmodels.iv.IVGMM instead. Its `score` method is known to fail.
     """
+
+    def __init__(self, *args, **kwds):
+        _warn_deprecated(type(self).__name__, "linearmodels.iv.IVGMM")
+        super().__init__(*args, **kwds)
 
     def fitgmm(self, start, weights=None, optim_method=None, **kwds):
         """estimate parameters using GMM for linear model
@@ -1601,7 +1891,7 @@ class NonlinearIVGMM(IVGMM):
     exog : array_like
         explanatory, right hand side variables, including explanatory variables
         that are endogenous.
-    instruments : array_like
+    instrument : array_like
         Instrumental variables, variables that are exogenous to the error
         in the linear model containing both included and excluded exogenous
         variables
@@ -1609,6 +1899,8 @@ class NonlinearIVGMM(IVGMM):
         function for the mean or conditional expectation of the endogenous
         variable. The function will be called with parameters and the array of
         explanatory, right hand side variables, `func(params, exog)`
+    **kwds
+        `k_moms`, `k_params`, `missing` and additional variables, see `GMM`.
 
     Notes
     -----
@@ -1729,8 +2021,15 @@ def spec_hausman(params_e, params_i, cov_params_e, cov_params_i, dof=None):
     ----------
     Greene section 5.5 p.82/83
 
+    .. deprecated:: 0.16.0
 
+       statsmodels.sandbox.regression.gmm.spec_hausman is deprecated and will
+       be removed in statsmodels 0.18.0. Use the wu_hausman or
+       durbin method of linearmodels.iv results instead.
     """
+    _warn_deprecated(
+        "spec_hausman", "the wu_hausman or durbin method of linearmodels.iv results"
+    )
     params_diff = params_i - params_e
     cov_diff = cov_params_i - cov_params_e
     # TODO: the following is very inefficient, solves problem (svd) twice
@@ -1754,9 +2053,15 @@ class DistQuantilesGMM(GMM):
     Currently mainly to try out different requirements for GMM when we cannot
     calculate the optimal weighting matrix.
 
+    .. deprecated:: 0.16.0
+
+       statsmodels.sandbox.regression.gmm.DistQuantilesGMM is not used by
+       statsmodels and is deprecated. It will be removed in statsmodels
+       0.18.0. It is known to fail: it cannot be constructed.
     """
 
     def __init__(self, endog, exog, instrument, **kwds):
+        _warn_deprecated(type(self).__name__)
         # TODO: something wrong with super
         super().__init__(endog, exog, instrument)
         # self.func = func

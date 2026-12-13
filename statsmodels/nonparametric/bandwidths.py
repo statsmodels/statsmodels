@@ -77,6 +77,8 @@ def bw_scott(x, kernel=None):
        A = min(std(x, ddof=1), IQR/1.349)
        IQR = np.subtract.reduce(np.percentile(x, [75,25]))
 
+    If the IQR is 0, A = std(x, ddof=1).
+
     References
     ----------
 
@@ -110,6 +112,8 @@ def bw_silverman(x, kernel=None):
 
        A = min(std(x, ddof=1), IQR/1.349)
        IQR = np.subtract.reduce(np.percentile(x, [75,25]))
+
+    If the IQR is 0, A = std(x, ddof=1).
 
     References
     ----------
@@ -148,7 +152,12 @@ def bw_normal_reference(x, kernel=None):
 
        A = min(std(x, ddof=1), IQR/1.349)
        IQR = np.subtract.reduce(np.percentile(x, [75,25]))
-       C = constant from Hansen (2009)
+       C = 2 * (sqrt(pi) * R(k) / (12 * kappa2(k) ** 2)) ** (1/5.)
+
+    If the IQR is 0, A = std(x, ddof=1). R(k) is the integral of the squared
+    kernel, `kernel.L2Norm`, and kappa2(k) is the variance of the kernel,
+    `kernel.kernel_var`. C is the constant in Hansen (2009), for example
+    1.06 for the Gaussian and 2.34 for the Epanechnikov kernel.
 
     When using a Gaussian kernel this is equivalent to the 'scott' bandwidth up
     to two decimal places. This is the accuracy to which the 'scott' constant is

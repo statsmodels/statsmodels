@@ -9,6 +9,7 @@ from statsmodels.compat.python import lmap, lrange
 import copy
 import os
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -19,7 +20,14 @@ from scipy import stats
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
 from statsmodels.sandbox.regression import gmm
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.tools import add_constant
+
+# the deprecated linear IV classes are still tested
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.regression\.gmm\.\w+ is (deprecated|not used)"
+    ":FutureWarning"
+)
 
 
 def get_griliches76_data():
@@ -206,6 +214,157 @@ def test_iv2sls_r():
     assert not hasattr(mod, "_results")
 
 
+def _simulated_iv(seed=0, nobs=500):
+    # well-scaled linear IV model: one endogenous regressor, two excluded
+    # instruments
+    rng = np.random.default_rng(seed)
+    z = rng.standard_normal((nobs, 3))
+    common = rng.standard_normal(nobs)
+    x1 = z[:, 0] + z[:, 1] + common + rng.standard_normal(nobs)
+    e = common + rng.standard_normal(nobs)
+    exog_sim = np.column_stack((np.ones(nobs), x1, z[:, 2]))
+    instrument_sim = np.column_stack((np.ones(nobs), z))
+    endog_sim = exog_sim @ np.array([1.0, 0.5, -0.5]) + e
+    return endog_sim, exog_sim, instrument_sim
+
+
+def _params_2sls(y, x, z):
+    xhat = z @ np.linalg.lstsq(z, x, rcond=None)[0]
+    return np.linalg.lstsq(xhat, y, rcond=None)[0]
+
+
+@pytest.mark.parametrize("maxiter", [0, 1])
+@pytest.mark.parametrize("disp", [None, 0])
+def test_fit_fmin_l_bfgs_b(maxiter, disp):
+    y, x, z = _simulated_iv()
+    w0inv = z.T @ z / z.shape[0]
+    optim_args = {"pgtol": 1e-8}
+    if disp is not None:
+        # without disp, fit adds disp=1, which L-BFGS-B does not accept
+        optim_args["disp"] = disp
+
+    mod = gmm.IVGMM(y, x, z)
+    res = mod.fit(
+        np.zeros(3),
+        maxiter=maxiter,
+        inv_weights=w0inv,
+        optim_method="fmin_l_bfgs_b",
+        optim_args=optim_args,
+    )
+    # one step with the 2SLS weight matrix is 2SLS
+    assert_allclose(res.params, _params_2sls(y, x, z), rtol=1e-6)
+    assert res.params.shape == (3,)
+
+
+@pytest.mark.parametrize(
+    "optim_method", ["bfgs", "nm", "cg", "fmin_l_bfgs_b", "powell", "slsqp"]
+)
+def test_fit_optimizers_converge(optim_method):
+    # well-scaled model: every optimizer converges with its default tolerances
+    # and no ConvergenceWarning
+    y, x, z = _simulated_iv()
+    w0inv = z.T @ z / z.shape[0]
+    mod = gmm.IVGMM(y, x, z)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(
+            np.zeros(3),
+            maxiter=0,
+            inv_weights=w0inv,
+            optim_method=optim_method,
+            optim_args={"disp": 0},
+        )
+    # Nelder-Mead's default tolerances resolve params to about 5e-5
+    assert_allclose(res.params, _params_2sls(y, x, z), rtol=1e-3)
+
+
+def test_fit_ncg_near_optimum():
+    # ncg computes Hessian-vector products as differences of the numerical
+    # gradient. Near the optimum they are dominated by rounding, so how ncg
+    # stops depends on the platform: rounding-level changes of the data give
+    # the flag 3 (its inner conjugate gradient loop did not converge), the
+    # flag 2, a gradient above 1e-5, or no warning. The estimate is within
+    # 2e-4 of the optimum in all these cases.
+    y, x, z = _simulated_iv()
+    w0inv = z.T @ z / z.shape[0]
+    mod = gmm.IVGMM(y, x, z)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        res = mod.fit(
+            np.zeros(3),
+            maxiter=0,
+            inv_weights=w0inv,
+            optim_method="ncg",
+            optim_args={"disp": 0},
+        )
+    stops = (
+        "returned the flag 2.",
+        "returned the flag 3.",
+        "gradient of the objective",
+    )
+    for warn in record:
+        message = str(warn.message)
+        assert issubclass(warn.category, ConvergenceWarning)
+        assert "optim_method='ncg' did not converge" in message
+        assert any(stop in message for stop in stops)
+    assert_allclose(res.params, _params_2sls(y, x, z), rtol=1e-3)
+
+
+@pytest.mark.parametrize(
+    "optim_method, optim_args, match",
+    [
+        ("ncg", {}, "gradient of the objective"),
+        ("slsqp", {}, "gradient of the objective"),
+        ("fmin_l_bfgs_b", {}, "gradient of the objective"),
+        # stops at a gradient of about 5e-6, not at the requested pgtol
+        ("fmin_l_bfgs_b", {"pgtol": 1e-8, "factr": 10.0}, "larger than 1e-08"),
+        ("nm", {}, "returned the flag 1"),
+    ],
+)
+def test_fit_not_converged_warns(optim_method, optim_args, match):
+    # On the badly scaled Griliches data, these optimizers stop far from the
+    # 2SLS estimate with their default tolerances; ncg, slsqp and L-BFGS-B
+    # report success, Nelder-Mead stops at its iteration limit.
+    start = OLS(endog, exog).fit().params
+    w0inv = instrument.T @ instrument / instrument.shape[0]
+    mod = gmm.IVGMM(endog, exog, instrument)
+    with pytest.warns(ConvergenceWarning, match=match):
+        mod.fit(
+            start,
+            maxiter=0,
+            inv_weights=w0inv,
+            optim_method=optim_method,
+            optim_args={"disp": 0, **optim_args},
+        )
+
+
+@pytest.mark.parametrize(
+    "optim_method, optim_args",
+    [
+        ("bfgs", {"maxiter": 1}),
+        ("nm", {"maxiter": 1}),
+        ("ncg", {"maxiter": 1}),
+        ("cg", {"maxiter": 1}),
+        ("fmin_l_bfgs_b", {"maxiter": 1}),
+        ("powell", {"maxiter": 1}),
+        ("slsqp", {"iter": 1}),
+    ],
+)
+def test_fit_iteration_limit_warns(optim_method, optim_args):
+    # one iteration does not reach the optimum from zero start values
+    y, x, z = _simulated_iv()
+    w0inv = z.T @ z / z.shape[0]
+    mod = gmm.IVGMM(y, x, z)
+    with pytest.warns(ConvergenceWarning, match="returned the flag"):
+        mod.fit(
+            np.zeros(3),
+            maxiter=0,
+            inv_weights=w0inv,
+            optim_method=optim_method,
+            optim_args={"disp": 0, **optim_args},
+        )
+
+
 def test_ivgmm0_r():
     n, k = exog.shape
     nobs, k_instr = instrument.shape
@@ -223,9 +382,16 @@ def test_ivgmm0_r():
     )
 
     assert_allclose(res.params, params, rtol=1e-4, atol=1e-4)
-    # TODO : res.bse and bse are not the same, rtol=0.09 is large in this case
-    # res.bse is still robust?, bse is not a sandwich ?
-    assert_allclose(res.bse, bse, rtol=0.09, atol=0)
+    # the reference bse assume homoskedastic errors and use nobs - k_params
+    moms = res.model.momcond(res.params)
+    gradmoms = res.model.gradient_momcond(res.params)
+    cov = res.calc_cov_params(
+        moms,
+        gradmoms,
+        weights_method="iid",
+        wargs={"centered": False, "ddof": "k_params"},
+    )
+    assert_allclose(np.sqrt(np.diag(cov)), bse, rtol=1e-4)
 
     score = res.model.score(res.params, w0)
     assert_allclose(score, np.zeros(score.shape), rtol=0, atol=5e-6)  # atol=1e-8) ??
@@ -239,6 +405,29 @@ def test_iv2sls_summary_after_remove_data():
     assert isinstance(res.summary(), Summary)
     res.remove_data()
     assert isinstance(res.summary(), Summary)
+
+
+@pytest.mark.parametrize("missing", ["drop", "none"])
+def test_ivgmm_missing(missing):
+    # with missing="drop", the results are those on the complete rows
+    endog_nan = endog.copy()
+    endog_nan[3] = np.nan
+    keep = np.arange(endog.shape[0]) != 3
+    kwds = dict(maxiter=2, optim_args={"gtol": 1e-8, "disp": 0})
+    if missing == "drop":
+        res = gmm.IVGMM(endog_nan, exog, instrument, missing="drop").fit(**kwds)
+    else:
+        # list input
+        res = gmm.IVGMM(
+            endog[keep].tolist(), exog[keep], instrument[keep], missing="none"
+        ).fit(**kwds)
+    res_complete = gmm.IVGMM(endog[keep], exog[keep], instrument[keep]).fit(**kwds)
+    assert_equal(res.nobs, keep.sum())
+    assert_equal(res.model.nobs, keep.sum())
+    assert_allclose(res.params, res_complete.params, rtol=1e-10)
+    assert_allclose(res.bse, res_complete.bse, rtol=1e-10)
+    text = res.summary().as_text()
+    assert_equal(text.split("No. Observations:")[1].split()[0], str(keep.sum()))
 
 
 def test_ivgmm_summary_after_remove_data():
@@ -263,7 +452,7 @@ def test_ivgmm_summary_after_remove_data():
 def test_ivgmm1_stata():
 
     # copied constant to the beginning
-    np.array(
+    params_stata = np.array(
         [
             4.0335099,
             0.17242531,
@@ -282,7 +471,7 @@ def test_ivgmm1_stata():
     )
 
     # robust bse with gmm onestep
-    np.array(
+    bse_stata = np.array(
         [
             0.33503289,
             0.02073947,
@@ -304,17 +493,22 @@ def test_ivgmm1_stata():
     nobs, k_instr = instrument.shape
 
     w0inv = np.dot(instrument.T, instrument) / nobs
-    np.linalg.inv(w0inv)
     start = OLS(endog, exog).fit().params
 
+    # Stata's robust bse after one step are the sandwich with the weight
+    # matrix of the first step and uncentered moment conditions
     mod = gmm.IVGMM(endog, exog, instrument)
-    mod.fit(
+    res = mod.fit(
         start,
         maxiter=1,
         inv_weights=w0inv,
         optim_method="bfgs",
-        optim_args={"gtol": 1e-6, "disp": 0},
+        optim_args={"gtol": 1e-8, "disp": 0},
+        wargs={"centered": False},
+        has_optimal_weights=False,
     )
+    assert_allclose(res.params, params_stata, rtol=1e-6)
+    assert_allclose(res.bse, bse_stata, rtol=5e-6)
 
 
 # move constant to end for Stata
@@ -358,13 +552,17 @@ class TestGMMOLS:
         assert_allclose(res1.bse * dffac, res2.HC0_se, rtol=5e-6, atol=0)
         assert_allclose(res1.bse * dffac, res2.HC0_se, rtol=0, atol=1e-7)
 
-    @pytest.mark.xfail(
-        reason="Not asserting anything meaningful",
-        raises=NotImplementedError,
-        strict=True,
-    )
     def test_other(self):
-        raise NotImplementedError
+        res1, res2 = self.res1, self.res2
+        # exactly identified: the moment conditions are zero at the estimate
+        # (atol: q is of the order of the squared optimizer precision)
+        assert_allclose(res1.q, 0, atol=1e-12)
+        jval, jpval, jdf = res1.jtest()
+        assert_allclose(jval, res1.jval, rtol=1e-13)
+        assert_equal(jdf, 0)
+        assert_allclose(res1.fittedvalues, res2.fittedvalues, rtol=1e-5)
+        assert_allclose(res1.resid, endog - res1.fittedvalues, rtol=1e-13)
+        assert_allclose(res1.ssr, res2.ssr, rtol=1e-9)
 
 
 class CheckGMM:
@@ -379,11 +577,9 @@ class CheckGMM:
         assert_allclose(res1.params, res2.params, rtol=rtol, atol=0)
         assert_allclose(res1.params, res2.params, rtol=0, atol=atol)
 
-        res1.model.exog.shape[0]
-        dffac = 1  # np.sqrt((n - 1.) / n)   # currently different df in cov calculation
         rtol, atol = self.bse_tol
-        assert_allclose(res1.bse * dffac, res2.bse, rtol=rtol, atol=0)
-        assert_allclose(res1.bse * dffac, res2.bse, rtol=0, atol=atol)
+        assert_allclose(res1.bse, res2.bse, rtol=rtol, atol=0)
+        assert_allclose(res1.bse, res2.bse, rtol=0, atol=atol)
 
     def test_other(self):
         # TODO: separate Q and J tests
@@ -401,15 +597,14 @@ class CheckGMM:
         assert_allclose(res_t.tvalue, res2.tvalues, rtol=rtol * 10, atol=atol)
         assert_allclose(res_t.pvalue, res2.pvalues, rtol=rtol * 10, atol=atol)
 
-        res1.f_test(restriction[:-1])  # without constant
-        # comparison with fvalue is not possible, those are not defined
-        # assert_allclose(res_f.fvalue, res1.fvalue, rtol=1e-12, atol=0)
-        # assert_allclose(res_f.pvalue, res1.f_pvalue, rtol=1e-12, atol=0)
-        # assert_allclose(res_f.fvalue, res2.F, rtol=1e-10, atol=0)
-        # assert_allclose(res_f.pvalue, res2.Fp, rtol=1e-08, atol=0)
-
-        # Smoke test for Wald
-        res1.wald_test(restriction[:-1], scalar=True)
+        # Wald test that all slopes are zero, without constant
+        r_slopes = restriction[:-1]
+        rb = r_slopes @ res1.params
+        wald = rb @ np.linalg.solve(r_slopes @ res1.cov_params() @ r_slopes.T, rb)
+        res_f = res1.f_test(r_slopes)
+        assert_allclose(res_f.fvalue, wald / r_slopes.shape[0], rtol=1e-10)
+        res_w = res1.wald_test(r_slopes, use_f=False, scalar=True)
+        assert_allclose(res_w.statistic, wald, rtol=1e-10)
 
     @pytest.mark.smoke
     def test_summary(self):
@@ -425,6 +620,34 @@ class CheckGMM:
         summ = res1.summary()
         assert "P>|t|" in str(summ)
         assert "P>|z|" not in str(summ)
+
+
+class CheckGMMOnestep(CheckGMM):
+    # Stata's one-step weight matrix is the inverse of s2 * Z'Z / nobs, where
+    # s2 is the mean squared residual at the estimate. The estimate does not
+    # depend on s2, the objective function and the J statistic do.
+
+    def test_other(self):
+        res1, res2 = self.res1, self.res2
+        s2 = np.mean(res1.resid**2)
+        assert_allclose(res1.q / s2, res2.Q, rtol=1e-5)
+        assert_allclose(res1.jval / s2, res2.J, rtol=1e-5)
+        df = instrument.shape[1] - exog.shape[1]
+        jval, jpval, jdf = res1.jtest()
+        assert_allclose(jval, res1.jval, rtol=1e-13)
+        assert_allclose(jpval, stats.chi2.sf(res1.jval, df), rtol=1e-13)
+        assert_equal(jdf, df)
+
+    def test_bse_other(self):
+        res1, res2 = self.res1, self.res2
+        # Stata's robust bse after one step are the sandwich with the weight
+        # matrix of the first step and uncentered moment conditions
+        moms = res1.model.momcond(res1.params)
+        gradmoms = res1.model.gradient_momcond(res1.params)
+        cov = res1.calc_cov_params(
+            moms, gradmoms, has_optimal_weights=False, wargs={"centered": False}
+        )
+        assert_allclose(np.sqrt(np.diag(cov)), res2.bse, rtol=1e-5)
 
 
 class TestGMMSt1(CheckGMM):
@@ -484,6 +707,38 @@ class TestGMMStTwostep(CheckGMM):
 
         cls.res2 = results
 
+    def test_get_bse(self):
+        res1, res2 = self.res1, self.res2
+        # Stata's robust standard errors after twostep are the sandwich with
+        # the weight matrix of the second step
+        bse = res1.get_bse(has_optimal_weights=False)
+        assert_allclose(bse, res2.bse, rtol=1e-6)
+        assert_allclose(res1.get_bse(), res1.bse, rtol=1e-13)
+
+        # with use_weights=True, the inverse of the weight matrix of the
+        # second step is the covariance of the moment conditions
+        nobs = instrument.shape[0]
+        grad = -instrument.T @ exog_st / nobs
+        cov = np.linalg.inv(grad.T @ res1.weights @ grad) / nobs
+        bse_weights = np.sqrt(np.diag(cov))
+        assert_allclose(res1.get_bse(use_weights=True), bse_weights, rtol=1e-6)
+        bse = res1.get_bse(use_weights=True, has_optimal_weights=False)
+        assert_allclose(bse, bse_weights, rtol=1e-6)
+        # the weight matrix of the first step, the inverse of Z'Z / nobs
+        w0 = np.linalg.inv(instrument.T @ instrument / nobs)
+        mom = instrument * (endog - exog_st @ res1.params)[:, None]
+        s = mom.T @ mom / nobs
+        gwg_inv = np.linalg.inv(grad.T @ w0 @ grad)
+        cov = gwg_inv @ grad.T @ w0 @ s @ w0 @ grad @ gwg_inv / nobs
+        bse = res1.get_bse(weights=w0, has_optimal_weights=False)
+        assert_allclose(bse, np.sqrt(np.diag(cov)), rtol=1e-6)
+        # another weights method: homoskedastic covariance of the moments
+        resid = endog - exog_st @ res1.params
+        s_iid = instrument.T @ instrument / nobs * (resid @ resid) / nobs
+        cov = np.linalg.inv(grad.T @ np.linalg.solve(s_iid, grad)) / nobs
+        bse = res1.get_bse(weights_method="iid", wargs={"centered": False})
+        assert_allclose(bse, np.sqrt(np.diag(cov)), rtol=1e-6)
+
 
 class TestGMMStTwostepNO(CheckGMM):
     # with Stata default `has_optimal_weights=False`
@@ -516,7 +771,7 @@ class TestGMMStTwostepNO(CheckGMM):
         cls.res2 = results
 
 
-class TestGMMStOnestep(CheckGMM):
+class TestGMMStOnestep(CheckGMMOnestep):
 
     @classmethod
     def setup_class(cls):
@@ -543,27 +798,8 @@ class TestGMMStOnestep(CheckGMM):
 
         cls.res2 = results
 
-    def test_bse_other(self):
-        res1 = self.res1
-        # try other versions for bse,
-        # TODO: next two produce the same as before (looks like)
-        np.sqrt(np.diag(res1._cov_params(has_optimal_weights=False)))
-        # weights=res1.weights))))
-        # TODO: does not look different
-        # assert_allclose(res1.bse, res2.bse, rtol=5e-06, atol=0)
-        # nobs = instrument.shape[0]
-        # w0inv = np.dot(instrument.T, instrument) / nobs
-        self.res1.model.gmmobjective(self.res1.params, np.linalg.inv(self.res1.weights))
-        # assert_allclose(q, res2.Q, rtol=5e-6, atol=0)
 
-    @pytest.mark.xfail(
-        reason="q vs Q comparison fails", raises=AssertionError, strict=True
-    )
-    def test_other(self):
-        super().test_other()
-
-
-class TestGMMStOnestepNO(CheckGMM):
+class TestGMMStOnestepNO(CheckGMMOnestep):
     # matches Stats's defaults wargs={'centered':False}, has_optimal_weights=False
 
     @classmethod
@@ -593,14 +829,8 @@ class TestGMMStOnestepNO(CheckGMM):
 
         cls.res2 = results
 
-    @pytest.mark.xfail(
-        reason="q vs Q comparison fails", raises=AssertionError, strict=True
-    )
-    def test_other(self):
-        super().test_other()
 
-
-class TestGMMStOneiter(CheckGMM):
+class TestGMMStOneiter(CheckGMMOnestep):
 
     @classmethod
     def setup_class(cls):
@@ -628,36 +858,8 @@ class TestGMMStOneiter(CheckGMM):
 
         cls.res2 = results
 
-    @pytest.mark.xfail(
-        reason="q vs Q comparison fails", raises=AssertionError, strict=True
-    )
-    def test_other(self):
-        super().test_other()
 
-    def test_bse_other(self):
-        res1 = self.res1
-
-        moms = res1.model.momcond(res1.params)
-        res1.model.calc_weightmatrix(moms)
-        # try other versions for bse,
-        # TODO: next two produce the same as before (looks like)
-        np.sqrt(
-            np.diag(res1._cov_params(has_optimal_weights=False, weights=res1.weights))
-        )
-        # TODO: does not look different
-        # assert_allclose(res1.bse, res2.bse, rtol=5e-06, atol=0)
-        np.sqrt(np.diag(res1._cov_params(has_optimal_weights=False)))
-        # use_weights=True # weights=w
-        # assert_allclose(res1.bse, res2.bse, rtol=5e-06, atol=0)
-
-        # This does not replicate Stata oneway either
-        # nobs = instrument.shape[0]
-        # w0inv = np.dot(instrument.T, instrument) / nobs
-        # q = self.res1.model.gmmobjective(self.res1.params, w)#self.res1.weights)
-        # assert_allclose(q, res2.Q, rtol=5e-6, atol=0)
-
-
-class TestGMMStOneiterNO(CheckGMM):
+class TestGMMStOneiterNO(CheckGMMOnestep):
 
     @classmethod
     def setup_class(cls):
@@ -687,17 +889,12 @@ class TestGMMStOneiterNO(CheckGMM):
 
         cls.res2 = results
 
-    @pytest.mark.xfail(
-        reason="q vs Q comparison fails", raises=AssertionError, strict=True
-    )
-    def test_other(self):
-        super().test_other()
 
 
 # ------------ Crosscheck subclasses
 
 
-class TestGMMStOneiterNO_Linear(CheckGMM):
+class TestGMMStOneiterNO_Linear(CheckGMMOnestep):
 
     @classmethod
     def setup_class(cls):
@@ -739,21 +936,20 @@ class TestGMMStOneiterNO_Linear(CheckGMM):
 
         cls.res2 = results
 
-    @pytest.mark.xfail(
-        reason="q vs Q comparison fails", raises=AssertionError, strict=True
-    )
-    def test_other(self):
-        super().test_other()
+    def test_ivgmm(self):
+        # the same estimate by IVGMM
+        assert_allclose(self.res1.params, self.res3.params, rtol=1e-5)
+        assert_allclose(self.res1.bse, self.res3.bse, rtol=1e-5)
 
 
-class TestGMMStOneiterNO_Nonlinear(CheckGMM):
+class TestGMMStOneiterNO_Nonlinear(CheckGMMOnestep):
 
     @classmethod
     def setup_class(cls):
         # compare to Stata default options, onestep GMM
         # this uses maxiter=1, one iteration in loop
         cls.params_tol = [5e-5, 5e-6]
-        cls.bse_tol = [5e-6, 1e-1]
+        cls.bse_tol = [5e-6, 5e-6]
         exog = exog_st  # with const at end
         start = OLS(endog, exog).fit().params
         nobs, k_instr = instrument.shape
@@ -791,11 +987,10 @@ class TestGMMStOneiterNO_Nonlinear(CheckGMM):
 
         cls.res2 = results
 
-    @pytest.mark.xfail(
-        reason="q vs Q comparison fails", raises=AssertionError, strict=True
-    )
-    def test_other(self):
-        super().test_other()
+    def test_ivgmm(self):
+        # the same estimate by IVGMM
+        assert_allclose(self.res1.params, self.res3.params, rtol=1e-5)
+        assert_allclose(self.res1.bse, self.res3.bse, rtol=1e-5)
 
     def test_score(self):
         params = self.res1.params * 1.1
@@ -846,13 +1041,11 @@ class TestGMMStOneiterOLS_Linear(CheckGMM):
         # cls.res2 = results
         cls.res2 = res_ols
 
-    @pytest.mark.xfail(
-        reason="RegressionResults has no `Q` attribute",
-        raises=AttributeError,
-        strict=True,
-    )
     def test_other(self):
-        super().test_other()
+        # exactly identified, the moment conditions are zero at the estimate
+        # (atol: q is of the order of the squared machine precision)
+        assert_allclose(self.res1.q, 0, atol=1e-20)
+        assert_equal(self.res1.jtest()[2], 0)
 
 
 # ------------------
@@ -905,36 +1098,14 @@ class TestGMMSt2:
         assert_allclose(res1.params, res2.params, rtol=5e-05, atol=0)
         assert_allclose(res1.params, res2.params, rtol=0, atol=5e-06)
 
-        # TODO: check df correction np.sqrt(745./758 )*res1.bse matches better
-        dffact = np.sqrt(745.0 / 758)
-        assert_allclose(res1.bse * dffact, res2.bse, rtol=5e-03, atol=0)
-        assert_allclose(res1.bse * dffact, res2.bse, rtol=0, atol=5e-03)
-
-        # try other versions for bse,
-        # TODO: next two produce the same as before (looks like)
-        np.sqrt(
-            np.diag(res1._cov_params(has_optimal_weights=True, weights=res1.weights))
-        )
-        assert_allclose(res1.bse, res2.bse, rtol=5e-01, atol=0)
-
-        np.sqrt(
-            np.diag(
-                res1._cov_params(
-                    has_optimal_weights=True, weights=res1.weights, use_weights=True
-                )
-            )
-        )
-        assert_allclose(res1.bse, res2.bse, rtol=5e-02, atol=0)
-
-        # TODO: resolve this
-        # try bse from previous step, is closer to Stata
-        # guess: Stata ivreg2 does not calc for bse update after final iteration
-        # need better test case, bse difference is close to numerical optimization precision
+        # ivreg2's two-step robust bse use the weight matrix of the second
+        # step, i.e. the covariance of the moment conditions at the first
+        # step estimate, as the bse after one iteration do. The default bse
+        # use the covariance at the final estimate and differ by 1%.
         assert_allclose(self.res3.bse, res2.bse, rtol=5e-05, atol=0)
         assert_allclose(self.res3.bse, res2.bse, rtol=0, atol=5e-06)
 
-        # TODO; tvalues are not available yet, no inheritance
-        # assert_allclose(res1.tvalues, res2.tvalues, rtol=5e-10, atol=0)
+        assert_allclose(res1.params / self.res3.bse, res2.tvalues, rtol=1e-4)
 
 
 class CheckIV2SLS:
@@ -1056,6 +1227,30 @@ class TestIV2SLSSt1(CheckIV2SLS):
                         assert_allclose(res.params, res2.params)
 
 
+@pytest.mark.parametrize("missing", ["none", "drop"])
+def test_ivgmm_pandas(missing):
+    # pandas input gives the same results as ndarray input, without warnings
+    xnames = [f"x{i}" for i in range(exog.shape[1])]
+    znames = [f"z{i}" for i in range(instrument.shape[1])]
+    kwds = dict(maxiter=2, optim_args={"gtol": 1e-8, "disp": 0})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        mod = gmm.IVGMM(
+            pd.Series(endog, name="y"),
+            pd.DataFrame(exog, columns=xnames),
+            pd.DataFrame(instrument, columns=znames),
+            missing=missing,
+        )
+        res_pd = mod.fit(**kwds)
+    res = gmm.IVGMM(endog, exog, instrument).fit(**kwds)
+    assert isinstance(res_pd.model.instrument, np.ndarray)
+    assert_allclose(res_pd.params, res.params, rtol=1e-10)
+    assert_allclose(res_pd.bse, res.bse, rtol=1e-10)
+    assert_allclose(res_pd.jval, res.jval, rtol=1e-10)
+    assert_equal(res_pd.model.exog_names, xnames)
+    assert "x11" in res_pd.summary().as_text()
+
+
 def test_noconstant():
     exog = exog_st[:, :-1]  # with const removed at end
 
@@ -1147,7 +1342,178 @@ def test_gmm_basic():
     # use arbitrary names
     pnames = ["beta", "gamma", "psi", "phi"]
     mod.set_param_names(pnames)
-    mod.fit(beta0, optim_args={"disp": 0})
+    res = mod.fit(beta0, optim_args={"disp": 0})
+    assert_equal(res.model.exog_names, pnames)
+    assert "gamma" in res.summary().as_text()
+
+
+def _params_2sls_griliches():
+    # two-stage least squares in closed form, the GMM estimate with weight
+    # matrix inv(Z'Z / nobs)
+    xhat = instrument @ np.linalg.lstsq(instrument, exog, rcond=None)[0]
+    return np.linalg.lstsq(xhat, endog, rcond=None)[0]
+
+
+def test_ivgmm_instrument_length():
+    with pytest.raises(ValueError, match="instrument is not the same length"):
+        gmm.IVGMM(endog, exog, instrument[:-1])
+
+
+def test_set_param_names():
+    mod = gmm.IVGMM(endog, exog, instrument)
+    names = [f"b{i}" for i in range(exog.shape[1])]
+    with pytest.raises(ValueError, match="param_names has the wrong length"):
+        mod.set_param_names(names[:-1])
+    with pytest.raises(ValueError, match="param_names has the wrong length"):
+        mod.set_param_names(names, k_params=exog.shape[1] + 1)
+    assert_equal(mod.k_params, exog.shape[1] + 1)
+    mod.set_param_names(names, k_params=exog.shape[1])
+    assert_equal(mod.k_params, exog.shape[1])
+    res = mod.fit(maxiter=0, optim_args={"gtol": 1e-8, "disp": 0})
+    assert_equal(res.model.exog_names, names)
+
+
+@pytest.mark.parametrize("inv_weights", [None, "zz"])
+def test_fit_onestep_start_weights(inv_weights):
+    # without inv_weights, the one-step weight matrix of IVGMM is
+    # inv(Z'Z / nobs), the estimate is 2SLS
+    nobs = instrument.shape[0]
+    if inv_weights == "zz":
+        inv_weights = instrument.T @ instrument / nobs
+    mod = gmm.IVGMM(endog, exog, instrument)
+    res = mod.fit(
+        maxiter=0, inv_weights=inv_weights, optim_args={"gtol": 1e-8, "disp": 0}
+    )
+    assert_allclose(res.params, _params_2sls_griliches(), rtol=1e-5)
+    assert_allclose(
+        res.weights, np.linalg.inv(instrument.T @ instrument / nobs), rtol=1e-10
+    )
+
+
+def test_fitgmm_defaults():
+    # the weight matrix is start_weights(inv=False), the optimizer bfgs
+    mod = gmm.IVGMM(endog, exog, instrument)
+    start = OLS(endog, exog).fit().params
+    params = mod.fitgmm(start, optim_args={"gtol": 1e-8, "disp": 0})
+    assert_allclose(params, _params_2sls_griliches(), rtol=1e-5)
+    with pytest.raises(ValueError, match="optimizer method not available"):
+        mod.fitgmm(start, optim_method="newton")
+
+
+def test_fit_nonlinear_fitstart():
+    # NonlinearIVGMM starts at zeros by default
+    def func(params, exog):
+        return exog @ params
+
+    mod = gmm.NonlinearIVGMM(endog, exog, instrument, func)
+    assert_equal(mod.fitstart(), np.zeros(exog.shape[1]))
+    res = mod.fit(maxiter=0, optim_args={"gtol": 1e-8, "disp": 0})
+    assert_allclose(res.params, _params_2sls_griliches(), rtol=1e-5)
+    x_new = exog[:5] * 2
+    assert_allclose(mod.predict(res.params, exog=x_new), x_new @ res.params)
+
+
+def test_ivgmm_results_resid():
+    mod = gmm.IVGMM(endog, exog, instrument)
+    res = mod.fit(maxiter=0, optim_args={"gtol": 1e-8, "disp": 0})
+    resid = endog - exog @ res.params
+    assert_allclose(res.fittedvalues, exog @ res.params, rtol=1e-13)
+    assert_allclose(mod.predict(res.params, exog=exog[:5]), exog[:5] @ res.params)
+    assert_allclose(res.resid, resid, rtol=1e-12)
+    assert_allclose(res.ssr, resid @ resid, rtol=1e-12)
+
+
+@pytest.mark.parametrize("centered", [True, False])
+@pytest.mark.parametrize("ddof", [None, "k_params", 3])
+def test_calc_weightmatrix_iid(centered, ddof):
+    # homoskedastic: Z'Z / nobs times the variance of the error term
+    mod = gmm.IVGMM(endog, exog, instrument)
+    params = _params_2sls_griliches()
+    moms = mod.momcond(params)
+    nobs, k_params = exog.shape
+    wargs = {"centered": centered}
+    divisor = nobs
+    if ddof is not None:
+        wargs["ddof"] = ddof
+        divisor = nobs - (k_params if ddof == "k_params" else ddof)
+    w = mod.calc_weightmatrix(
+        moms, weights_method="iid", wargs=wargs, params=params
+    )
+    u = endog - exog @ params
+    if centered:
+        u = u - u.mean()
+    expected = instrument.T @ instrument / nobs * (u @ u) / divisor
+    assert_allclose(w, expected, rtol=1e-10)
+
+
+def test_calc_weightmatrix_flatkernel_maxlag():
+    mod = gmm.IVGMM(endog, exog, instrument)
+    moms = mod.momcond(_params_2sls_griliches())
+    with pytest.raises(ValueError, match="flatkernel requires maxlag"):
+        mod.calc_weightmatrix(moms, weights_method="flatkernel")
+
+
+@pytest.mark.parametrize("centered", [True, False])
+def test_gradient_momcond(centered):
+    # moment conditions Z * (y - X b), the derivative of their mean is
+    # -Z'X / nobs; centered refers to the finite differences
+    mod = gmm.IVGMM(endog, exog, instrument)
+    grad = mod.gradient_momcond(_params_2sls_griliches(), centered=centered)
+    expected = -instrument.T @ exog / instrument.shape[0]
+    # atol: zero entries are computed with finite differences
+    assert_allclose(grad, expected, rtol=1e-6, atol=1e-10)
+
+
+class TestGMMResultsGriliches:
+    # two-step GMM with uncentered weights
+
+    @classmethod
+    def setup_class(cls):
+        kwds = dict(
+            maxiter=2, optim_args={"gtol": 1e-8, "disp": 0}, wargs={"centered": False}
+        )
+        cls.res = gmm.IVGMM(endog, exog, instrument).fit(**kwds)
+        # drop one excluded instrument (mrt), still overidentified
+        cls.res_sub = gmm.IVGMM(endog, exog, instrument[:, :-1]).fit(**kwds)
+
+    def test_jtest(self):
+        res = self.res
+        df = instrument.shape[1] - exog.shape[1]
+        jval, jpval, jdf = res.jtest()
+        nobs = instrument.shape[0]
+        mom = instrument * (endog - exog @ res.params)[:, None]
+        gbar = mom.mean(0)
+        assert_allclose(jval, nobs * gbar @ res.weights @ gbar, rtol=1e-10)
+        assert_allclose(jpval, stats.chi2.sf(jval, df), rtol=1e-12)
+        assert_equal(jdf, df)
+
+    def test_compare_j(self):
+        res, res_sub = self.res, self.res_sub
+        jdiff = res.jval - res_sub.jval
+        jstat, pval, df = res.compare_j(res_sub)
+        assert_allclose(jstat, jdiff, rtol=1e-13)
+        assert_allclose(pval, stats.chi2.sf(jdiff, 1), rtol=1e-12)
+        assert_equal(df, 1)
+        # the order of the models does not matter
+        assert_allclose(res_sub.compare_j(res), (jstat, pval, df), rtol=1e-13)
+
+    def test_bse(self):
+        res = self.res
+        assert_allclose(res.bse_, res.bse, rtol=1e-13)
+        assert_allclose(res.get_bse(), res.bse, rtol=1e-13)
+
+    def test_summary(self):
+        res = self.res
+        xnames = [f"x{i}" for i in range(exog.shape[1])]
+        smry = res.summary(yname="lw", xname=xnames, title="My title", alpha=0.1)
+        text = smry.as_text()
+        assert "My title" in text
+        assert "lw" in text
+        assert "x12" in text
+        assert "[0.05" in text
+        jval, jpval, _ = res.jtest()
+        assert f"{jval:#8.4g}" in text
+        assert "IVGMM Results" in res.summary().as_text()
 
 
 def _linear_ivgmm_fit():
@@ -1156,8 +1522,8 @@ def _linear_ivgmm_fit():
     x = np.column_stack((np.ones(n), rs.normal(size=n)))
     beta = np.array([1.0, 2.0])
     y = x.dot(beta) + rs.normal(size=n)
-    mod = gmm.LinearIVGMM(y, x, x)
-    res = mod.fit()
+    mod = gmm.IVGMM(y, x, x)
+    res = mod.fit(maxiter=2, optim_args={"gtol": 1e-10, "disp": 0})
     return mod, res
 
 
@@ -1176,6 +1542,25 @@ def test_calc_weightmatrix_cov():
     assert_allclose(w_kparams, np.dot(moms.T, moms) / (nobs - mod.k_params))
 
 
+@pytest.mark.parametrize(
+    "wargs", [(), {"centered": True}, {"centered": False}], ids=str
+)
+def test_calc_weightmatrix_centered(wargs):
+    # overidentified model: at the OLS estimate the moment conditions do not
+    # have mean zero, so centering changes the weight matrix
+    mod = gmm.IVGMM(endog, exog, instrument)
+    moms = mod.momcond(OLS(endog, exog).fit().params)
+    nobs = moms.shape[0]
+
+    w = mod.calc_weightmatrix(moms, weights_method="cov", wargs=wargs)
+    if wargs and not wargs["centered"]:
+        expected = moms.T @ moms / nobs
+    else:
+        # each moment condition is centered on its own mean
+        expected = np.cov(moms, rowvar=False, bias=True)
+    assert_allclose(w, expected, rtol=1e-10)
+
+
 def test_calc_weightmatrix_hac_is_symmetric():
     # hac uses sandwich_covariance.S_hac_simple, which explicitly
     # symmetrizes each lagged term (`s + s.T`), unlike "flatkernel" below.
@@ -1186,6 +1571,40 @@ def test_calc_weightmatrix_hac_is_symmetric():
     assert_allclose(w, w.T)
 
 
+@pytest.mark.parametrize("kernel", [None, "bartlett", "uniform"])
+def test_calc_weightmatrix_hac(kernel):
+    mod = gmm.IVGMM(endog, exog, instrument)
+    moms = mod.momcond(OLS(endog, exog).fit().params)
+    nobs = moms.shape[0]
+    with pytest.raises(ValueError, match="hac requires maxlag"):
+        mod.calc_weightmatrix(moms, weights_method="hac")
+
+    wargs = {"maxlag": 2, "centered": False}
+    # a kernel is a function of maxlag that returns the weights of lags 0 to
+    # maxlag
+    if kernel == "bartlett":
+        wargs["kernel"] = lambda nlags: 1 - np.arange(nlags + 1) / (nlags + 1)
+    elif kernel == "uniform":
+        wargs["kernel"] = lambda nlags: np.ones(nlags + 1)
+    wargs_orig = wargs.copy()
+    w = mod.calc_weightmatrix(moms, weights_method="hac", wargs=wargs)
+    assert_equal(wargs, wargs_orig)
+
+    # Newey-West with the Bartlett kernel by default
+    expected = moms.T @ moms / nobs
+    for lag in (1, 2):
+        cov_lag = moms[lag:].T @ moms[:-lag] / nobs
+        weight = 1.0 if kernel == "uniform" else 1 - lag / 3
+        expected += weight * (cov_lag + cov_lag.T)
+    assert_allclose(w, expected, rtol=1e-10)
+
+
+def test_fit_hac_requires_maxlag():
+    mod = gmm.IVGMM(endog, exog, instrument)
+    with pytest.raises(ValueError, match="hac requires maxlag"):
+        mod.fit(maxiter=2, weights_method="hac", optim_args={"disp": 0})
+
+
 def test_calc_weightmatrix_invalid_method_raises():
     mod, res = _linear_ivgmm_fit()
     moms = mod.momcond(res.params)
@@ -1193,26 +1612,23 @@ def test_calc_weightmatrix_invalid_method_raises():
         mod.calc_weightmatrix(moms, weights_method="bogus")
 
 
-@pytest.mark.xfail(
-    reason=(
-        "BUG: calc_weightmatrix's 'flatkernel' branch accumulates only "
-        "`moms_[i:].T @ moms_[:-i] / (nobs - i)` for each lag, without "
-        "adding its transpose. The 'hac' branch (via "
-        "sandwich_covariance.S_hac_simple) computes the same kind of sum "
-        "but correctly adds `s + s.T` per lag, which is why the comment "
-        "in the source says 'can use HAC with flatkernel' -- flatkernel "
-        "is a stale, broken trial version producing a non-symmetric "
-        "weight matrix, which is invalid as a GMM weighting matrix."
-    ),
-    raises=AssertionError,
-    strict=True,
-)
-def test_calc_weightmatrix_flatkernel_should_be_symmetric():
-    mod, res = _linear_ivgmm_fit()
-    moms = mod.momcond(res.params)
+@pytest.mark.parametrize("centered", [True, False])
+def test_calc_weightmatrix_flatkernel(centered):
+    # truncated kernel: the sum of the autocovariances of the moment
+    # conditions up to maxlag, each lag with its transpose
+    mod = gmm.IVGMM(endog, exog, instrument)
+    moms = mod.momcond(OLS(endog, exog).fit().params)
+    nobs = moms.shape[0]
+    wargs = {"maxlag": 2, "centered": centered}
+    w = mod.calc_weightmatrix(moms, weights_method="flatkernel", wargs=wargs)
 
-    w = mod.calc_weightmatrix(moms, weights_method="flatkernel", wargs={"maxlag": 2})
-    assert_allclose(w, w.T)
+    moms_ = moms - moms.mean(0) if centered else moms
+    expected = moms_.T @ moms_ / nobs
+    for lag in (1, 2):
+        cov_lag = sum(np.outer(moms_[t], moms_[t - lag]) for t in range(lag, nobs))
+        expected += (cov_lag + cov_lag.T) / (nobs - lag)
+    assert_allclose(w, expected, rtol=1e-10)
+    assert_allclose(w, w.T, rtol=1e-13)
 
 
 def test_fittedvalues():
@@ -1240,3 +1656,26 @@ def test_distquantilesgmm_construction():
     exog = np.ones((len(endog), 1))
     instrument = np.ones((len(endog), 1))
     gmm.DistQuantilesGMM(endog, exog, instrument, distfn=stats.norm)
+
+
+@pytest.mark.parametrize(
+    "name, args",
+    [
+        ("IV2SLS", (endog, exog, instrument)),
+        ("LinearIVGMM", (endog, exog, instrument)),
+        ("spec_hausman", (params, params, np.eye(13), 2 * np.eye(13))),
+    ],
+)
+def test_deprecated(name, args):
+    match = f"statsmodels.sandbox.regression.gmm.{name} is deprecated"
+    with pytest.warns(FutureWarning, match=match) as record:
+        getattr(gmm, name)(*args)
+    # the warning points to the caller
+    assert record[0].filename == __file__
+
+
+def test_deprecated_distquantilesgmm():
+    # known to fail after the warning, see the strict xfail test above
+    match = "statsmodels.sandbox.regression.gmm.DistQuantilesGMM is not used"
+    with pytest.warns(FutureWarning, match=match), pytest.raises(AttributeError):
+        gmm.DistQuantilesGMM(endog, exog, instrument, distfn=stats.norm)

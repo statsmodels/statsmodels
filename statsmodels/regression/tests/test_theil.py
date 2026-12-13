@@ -289,20 +289,22 @@ class TestTheilPanel:
         n_groups = nobs // nobs_i
         k_vars = 3
 
-        from statsmodels.sandbox.panel.random_panel import PanelSample
-
-        dgp = PanelSample(nobs, k_vars, n_groups, rng=303305)
-        # add random intercept, using same RandomState
-        if isinstance(dgp.random_state, np.random.RandomState):
-            dgp.group_means = 2 + dgp.random_state.randn(n_groups)
-        else:
-            dgp.group_means = 2 + dgp.random_state.uniform(n_groups)
-        print("rng", dgp.rng)
-        y = dgp.generate_panel()
-        x = np.column_stack(
-            (dgp.exog[:, 1:], dgp.groups[:, None] == np.arange(n_groups))
-        )
-        cls.dgp = dgp
+        # Balanced panel with a quadratic time trend and a random intercept.
+        # This is the data of the deprecated
+        # statsmodels.sandbox.panel.random_panel.PanelSample with rng=303305
+        rs = np.random.RandomState(303305)
+        group_means = 2 + rs.randn(n_groups)
+        groups = np.repeat(np.arange(n_groups), nobs_i)
+        t = np.tile(np.linspace(0, 2, nobs_i), n_groups)
+        exog = t[:, None] ** np.arange(k_vars)
+        noise = rs.multivariate_normal(
+            np.zeros(nobs_i), np.eye(nobs_i), size=n_groups
+        ).ravel()
+        noise += np.repeat(group_means, nobs_i)
+        y = exog.sum(1) + noise
+        x = np.column_stack((exog[:, 1:], groups[:, None] == np.arange(n_groups)))
+        cls.n_groups = n_groups
+        cls.k_vars = k_vars
         cls.endog = y
         cls.exog = x
         cls.res_ols = OLS(y, x).fit()
@@ -310,7 +312,7 @@ class TestTheilPanel:
     def test_regression(self):
         y = self.endog
         x = self.exog
-        n_groups, k_vars = self.dgp.n_groups, self.dgp.k_vars
+        n_groups, k_vars = self.n_groups, self.k_vars
 
         Rg = np.eye(n_groups - 1) - 1.0 / n_groups * np.ones(
             (n_groups - 1, n_groups - 1)
