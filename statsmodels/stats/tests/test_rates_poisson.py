@@ -133,6 +133,31 @@ def test_confint_poisson_midp_zero_count(nobs, alpha):
     assert_allclose(ci[1], -np.log(alpha) / nobs, rtol=1e-6)
 
 
+@pytest.mark.parametrize("nobs", [1, 2.5, 400])
+@pytest.mark.parametrize("alpha", [0.001, 0.01, 0.05, 0.1])
+@pytest.mark.parametrize("count", [0, 1, 2, 3, 15])
+def test_confint_poisson_sqrt_small_count(count, nobs, alpha):
+    # the sqrt interval inverts |sqrt(count) - sqrt(nobs * rate)| <= z / 2,
+    # so it is (max(sqrt(count) - z/2, 0)**2, (sqrt(count) + z/2)**2) / nobs.
+    # Without clipping, count=0 gave a zero-width interval at z**2 / 4
+    # that excluded the estimate 0, and small counts with small alpha gave a
+    # positive lower limit although test_poisson(method="sqrt") does not
+    # reject rates below it.
+    z2 = stats.norm.isf(alpha / 2) / 2
+    expected = (
+        max(np.sqrt(count) - z2, 0) ** 2 / nobs,
+        (np.sqrt(count) + z2) ** 2 / nobs,
+    )
+    ci = confint_poisson(count, nobs, alpha=alpha, method="sqrt")
+    # atol for the lower limit, which is exactly 0 for small counts
+    assert_allclose(ci, expected, rtol=1e-12, atol=1e-15)
+    assert ci[0] <= count / nobs <= ci[1]
+    # every rate inside the interval is not rejected by the sqrt test
+    for value in np.linspace(ci[0], ci[1], 7)[1:-1]:
+        pv = smr.test_poisson(count, nobs, value=value, method="sqrt").pvalue
+        assert pv > alpha
+
+
 @pytest.mark.parametrize("nobs", [1e3, 1e6, 1e9])
 def test_confint_poisson_midp_zero_count_closed_form(nobs):
     # the upper limit is the closed form, not the result of a numerical search
