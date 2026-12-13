@@ -53,7 +53,7 @@ def lowess(endog, exog, frac=2.0 / 3, it=3):
     using a weighted linear regression. The weight for ``(x_j,y_j)``
     is `_lowess_tricube` function applied to ``|x_i-x_j|``.
 
-    If ``iter > 0``, then further weighted local linear regressions
+    If ``it > 0``, then further weighted local linear regressions
     are performed, where the weights are the same as above
     times the `_lowess_bisquare` function of the residuals. Each iteration
     takes approximately the same amount of time as the original fit,
@@ -63,10 +63,21 @@ def lowess(endog, exog, frac=2.0 / 3, it=3):
     are less problematic. The weights downgrade the influence of
     points with large residuals. In the extreme case, points whose
     residuals are larger than 6 times the median absolute residual
-    are given weight 0.
+    are given weight 0. The iterations stop early if 6 times the median
+    absolute residual is less than 1e-7 times the mean absolute residual.
+
+    Each local regression uses the ``int(frac * N)`` closest points, but
+    at least two and at most N. If fewer than two of them have positive
+    weight, the fit is the observed y-value.
+
+    .. versionchanged:: 0.16.0
+
+       A frac smaller than 2 / N uses two points, where it raised before,
+       and the iterations stop early and the fit falls back to the observed
+       y-value as in `statsmodels.nonparametric.lowess`.
 
     Some experimentation is likely required to find a good
-    choice of frac and iter for a particular dataset.
+    choice of frac and it for a particular dataset.
 
     References
     ----------
@@ -119,7 +130,8 @@ def lowess(endog, exog, frac=2.0 / 3, it=3):
     n = exog.shape[0]
     fitted = np.zeros(n)
 
-    k = int(frac * n)
+    # At least two and at most n neighbours, as in lowess
+    k = min(max(int(frac * n + 1e-10), 2), n)
 
     index_array = np.argsort(exog)
     x_copy = np.array(exog[index_array])  # , dtype ='float32')
@@ -128,7 +140,8 @@ def lowess(endog, exog, frac=2.0 / 3, it=3):
     fitted, weights = _lowess_initial_fit(x_copy, y_copy, k, n)
 
     for _ in range(it):
-        _lowess_robustify_fit(x_copy, y_copy, fitted, weights, k, n)
+        if not _lowess_robustify_fit(x_copy, y_copy, fitted, weights, k, n):
+            break
 
     out = np.array([x_copy, fitted]).T
     out = inplace_reshape(out, (n, 2))
@@ -179,14 +192,35 @@ def _lowess_initial_fit(x_copy, y_copy, k, n):
         _lowess_tricube(weights[i, :])
         weights[i, :] = np.sqrt(weights[i, :])
 
-        X[:, 1] = x_copy[nn_indices[0] : nn_indices[1]]
-        y_i = weights[i, :] * y_copy[nn_indices[0] : nn_indices[1]]
+        if _lowess_too_few_weights(weights[i, :]):
+            fitted[i] = y_copy[i]
+        else:
+            X[:, 1] = x_copy[nn_indices[0] : nn_indices[1]]
+            y_i = weights[i, :] * y_copy[nn_indices[0] : nn_indices[1]]
 
-        beta = lstsq(weights[i, :].reshape(k, 1) * X, y_i, rcond=-1)[0]
-        fitted[i] = beta[0] + beta[1] * x_copy[i]
+            beta = lstsq(weights[i, :].reshape(k, 1) * X, y_i, rcond=-1)[0]
+            fitted[i] = beta[0] + beta[1] * x_copy[i]
 
         _lowess_update_nn(x_copy, nn_indices, i + 1)
     return fitted, weights
+
+
+def _lowess_too_few_weights(sqrt_weights):
+    """
+    Whether fewer than two points have positive weight, as in lowess
+
+    Parameters
+    ----------
+    sqrt_weights : ndarray
+        The square roots of the weights of the k closest points.
+
+    Returns
+    -------
+    bool
+        True if fewer than two weights are larger than 1e-12. A line is then
+        not defined, and the fit is the observed y-value.
+    """
+    return np.count_nonzero(sqrt_weights**2 > 1e-12) < 2
 
 
 def _lowess_wt_standardize(weights, new_entries, x_copy_i, width):
@@ -218,7 +252,7 @@ def _lowess_wt_standardize(weights, new_entries, x_copy_i, width):
 
 def _lowess_robustify_fit(x_copy, y_copy, fitted, weights, k, n):
     """
-    Additional weighted local linear regressions, performed if iter>0
+    Additional weighted local linear regressions, performed if it > 0
 
     They take into account the sizes of the residuals, to eliminate the
     effect of extreme outliers.
@@ -243,8 +277,12 @@ def _lowess_robustify_fit(x_copy, y_copy, fitted, weights, k, n):
 
     Returns
     -------
-    None
-        The modifications are made to `fitted` in place.
+    bool
+        False if 6 times the median absolute residual is less than 1e-7
+        times the mean absolute residual, or both are zero. The fit is then
+        exact up to rounding for at least half of the points, `fitted` is
+        not changed, and the iterations stop. Otherwise True, and the
+        modifications are made to `fitted` in place.
     """
     nn_indices = [0, k]
     X = np.ones((k, 2))
@@ -254,6 +292,9 @@ def _lowess_robustify_fit(x_copy, y_copy, fitted, weights, k, n):
     residual_weights -= fitted
     residual_weights = np.absolute(residual_weights)  # , out=residual_weights)
     s = np.median(residual_weights)
+    if 6 * s <= 1e-7 * np.mean(residual_weights):
+        # A median of rounding errors would give most points weight 0
+        return False
     residual_weights /= 6 * s
     too_big = residual_weights >= 1
     _lowess_bisquare(residual_weights)
@@ -264,15 +305,19 @@ def _lowess_robustify_fit(x_copy, y_copy, fitted, weights, k, n):
             residual_weights[nn_indices[0] : nn_indices[1]]
         )
 
-        X[:, 1] = x_copy[nn_indices[0] : nn_indices[1]]
-        y_i = total_weights * y_copy[nn_indices[0] : nn_indices[1]]
-        total_weights = inplace_reshape(total_weights, (k, 1))
+        if _lowess_too_few_weights(total_weights):
+            fitted[i] = y_copy[i]
+        else:
+            X[:, 1] = x_copy[nn_indices[0] : nn_indices[1]]
+            y_i = total_weights * y_copy[nn_indices[0] : nn_indices[1]]
+            total_weights = inplace_reshape(total_weights, (k, 1))
 
-        beta = lstsq(total_weights * X, y_i, rcond=-1)[0]
+            beta = lstsq(total_weights * X, y_i, rcond=-1)[0]
 
-        fitted[i] = beta[0] + beta[1] * x_copy[i]
+            fitted[i] = beta[0] + beta[1] * x_copy[i]
 
         _lowess_update_nn(x_copy, nn_indices, i + 1)
+    return True
 
 
 def _lowess_update_nn(x, cur_nn, i):
