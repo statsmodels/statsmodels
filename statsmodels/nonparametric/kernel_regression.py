@@ -1233,6 +1233,11 @@ class TestRegCoefC:
     The null hypothesis is ``dE(Y|X)/dX_not_i = 0``, the alternative hypothesis
     is ``dE(Y|X)/dX_not_i != 0``.
 
+    .. versionchanged:: 0.16.0
+
+       ``TestRegCoefC``, ``TestRegCoefD`` and ``KernelReg.sig_test`` use the
+       kernels of the model.  They used the default kernels before.
+
     Parameters
     ----------
     model : KernelReg instance
@@ -1360,6 +1365,9 @@ class TestRegCoefC:
                 self.var_type,
                 self.model.reg_type,
                 self.bw,
+                ckertype=self.model.ckertype,
+                okertype=self.model.okertype,
+                ukertype=self.model.ukertype,
                 defaults=EstimatorSettings(efficient=False),
             ).fit()[1]
 
@@ -1414,6 +1422,9 @@ class TestRegCoefC:
                 self.var_type,
                 self.model.reg_type,
                 self.bw,
+                ckertype=self.model.ckertype,
+                okertype=self.model.okertype,
+                ukertype=self.model.ukertype,
                 defaults=EstimatorSettings(efficient=False),
             ).fit()[0]
         M = np.reshape(M, (n, 1))
@@ -1533,6 +1544,9 @@ class TestRegCoefD(TestRegCoefC):
             self.var_type,
             self.model.reg_type,
             self.bw,
+            ckertype=self.model.ckertype,
+            okertype=self.model.okertype,
+            ukertype=self.model.ukertype,
             defaults=EstimatorSettings(efficient=False),
             rng=self._generator,
         )
