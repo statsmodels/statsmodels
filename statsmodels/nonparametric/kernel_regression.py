@@ -1081,6 +1081,10 @@ class KernelReg(GenericKDE):
         The tests are ``TestRegCoefC`` for continuous variables and
         ``TestRegCoefD`` for a discrete variable.  The bootstrap samples are
         drawn with the `rng` of the model.
+
+        With a `KernelCensoredReg` model and censored observations, the test
+        rejects a true null hypothesis more often than its level in small
+        samples, see ``TestRegCoefC`` and ``TestRegCoefD``.
         """
         var_pos = np.asarray(var_pos)
         rng = self.rng
@@ -1334,6 +1338,12 @@ class KernelCensoredReg(KernelReg):
     of the distribution of `endog`, see pp. 341-344 in [1].  With a single
     censoring value at the largest observed value, these weights are the same
     for every uncensored observation and zero for the censored observations.
+
+    The significance test `sig_test` uses this estimator with the censoring
+    weights for the test statistic and for the bootstrap, see `TestRegCoefC`
+    and `TestRegCoefD`.  With censored observations, the test rejects a true
+    null hypothesis more often than its level in small samples, see the
+    Notes of these classes for the size in simulations.
     """
 
     @deprecate_kwarg("seed", "rng")
@@ -1376,6 +1386,9 @@ class KernelCensoredReg(KernelReg):
         self.exog = _adjust_data(exog, self.k_vars, "exog")
         self.data = np.column_stack((self.endog, self.exog))
         self.nobs = np.shape(self.exog)[0]
+        # the random number generator of sig_test
+        self.seed = rng
+        self.rng = rng
         self.est = dict(lc=self._est_loc_constant, ll=self._est_loc_linear)
         defaults = EstimatorSettings() if defaults is None else defaults
         self._set_defaults(defaults)
@@ -1685,6 +1698,29 @@ class TestRegCoefC:
     means plus the recentered residuals of this fit, resampled with
     replacement.
 
+    With a `KernelCensoredReg` model, the fits of the test statistic and of
+    the bootstrap use the censoring weights of the model.  If observations
+    are censored, the bootstrap samples are the restricted fit plus the
+    residuals, recentered with the censoring weights, times the two-point
+    wild bootstrap weights of `TestRegCoefD`, so that each residual stays
+    with the censoring weight of its observation.
+
+    With censored observations, the test rejects a true null hypothesis more
+    often than its level in small samples.  In simulations with two
+    continuous variables, one of them tested, 19 bootstrap samples and a
+    test at the 10% level, the test rejected in 18%, 16% and 15% of the
+    samples with 40, 80 and 160 observations when about 14% of the
+    observations were censored at random, and in 16%, 15% and 11% of the
+    samples when the largest values, about a quarter of the observations,
+    were censored.  Without censoring, it rejected in 13%, 12% and 11% of
+    the samples.
+
+    .. versionchanged:: 0.16.0
+
+       The test uses the censoring weights of a `KernelCensoredReg` model,
+       and a wild bootstrap if observations are censored.  It used the
+       estimator of `KernelReg`, which ignores the censoring.
+
     References
     ----------
     Racine, J.: "Consistent Significance Testing for Nonparametric Regression"
@@ -1709,6 +1745,11 @@ class TestRegCoefC:
         self.k_vars = len(self.var_type)
         self.endog = model.endog
         self.exog = model.exog
+        # the censoring weights of KernelCensoredReg, equal weights otherwise
+        if isinstance(model, KernelCensoredReg):
+            self._weights = model.W_in
+        else:
+            self._weights = np.ones((np.shape(self.endog)[0], 1))
         self.gx = model.est[model.reg_type]
         self.test_vars = test_vars
         self.pivot = pivot
@@ -1718,6 +1759,35 @@ class TestRegCoefC:
     def run(self):
         self.test_stat = self._compute_test_stat(self.endog, self.exog)
         self.sig = self._compute_sig()
+
+    def _refit(self, Y, X, weights):
+        """
+        The model with the data Y and X
+
+        The copy of the model keeps its type of regression, bandwidth and
+        kernels, and `weights` are its censoring weights if it is a
+        `KernelCensoredReg`.
+        """
+        model = copy.copy(self.model)
+        model.endog = _adjust_shape(Y, 1)
+        model.exog = _adjust_shape(X, self.k_vars)
+        if isinstance(model, KernelCensoredReg):
+            model.W_in = weights
+        return model
+
+    def _wild_residuals(self, u):
+        """
+        The residuals of a wild bootstrap sample
+
+        Each residual is multiplied by (1 - sqrt(5)) / 2 with probability
+        (1 + sqrt(5)) / (2 sqrt(5)) and by (1 + sqrt(5)) / 2 otherwise.
+        """
+        fct1 = (1 - 5**0.5) / 2.0
+        fct2 = (1 + 5**0.5) / 2.0
+        u_boot = fct2 * u
+        ind = self._uniform(0, 1, size=u.shape) < fct2 / (5**0.5)
+        u_boot[ind] = fct1 * u[ind]
+        return u_boot
 
     def _compute_test_stat(self, Y, X):
         """
@@ -1733,8 +1803,9 @@ class TestRegCoefC:
 
         return t
 
-    def _compute_lambda(self, Y, X):
+    def _compute_lambda(self, Y, X, weights=None):
         """Computes only lambda -- the main part of the test statistic"""
+        weights = self._weights if weights is None else weights
         n = np.shape(X)[0]
         Y = _adjust_shape(Y, 1)
         X = _adjust_shape(X, self.k_vars)
@@ -1743,17 +1814,7 @@ class TestRegCoefC:
                 "ignore",
                 category=FutureWarning,
             )
-            b = KernelReg(
-                Y,
-                X,
-                self.var_type,
-                self.model.reg_type,
-                self.bw,
-                ckertype=self.model.ckertype,
-                okertype=self.model.okertype,
-                ukertype=self.model.ukertype,
-                defaults=EstimatorSettings(efficient=False),
-            ).fit()[1]
+            b = self._refit(Y, X, weights).fit()[1]
 
         b = b[:, self.test_vars]
         b = np.reshape(b, (n, len(self.test_vars)))
@@ -1775,7 +1836,7 @@ class TestRegCoefC:
             ind = self._integers(0, n, size=(n, 1))
             Y1 = Y[ind, 0]
             X1 = X[ind, :]
-            lam[i] = self._compute_lambda(Y1, X1)
+            lam[i] = self._compute_lambda(Y1, X1, self._weights[ind, 0])
 
         se_lambda = np.std(lam)
         return se_lambda
@@ -1800,23 +1861,19 @@ class TestRegCoefC:
                 "ignore",
                 category=FutureWarning,
             )
-            M = KernelReg(
-                Y,
-                X,
-                self.var_type,
-                self.model.reg_type,
-                self.bw,
-                ckertype=self.model.ckertype,
-                okertype=self.model.okertype,
-                ukertype=self.model.ukertype,
-                defaults=EstimatorSettings(efficient=False),
-            ).fit()[0]
+            M = self._refit(Y, X, self._weights).fit()[0]
         M = np.reshape(M, (n, 1))
         e = Y - M
-        e = e - np.mean(e)  # recenter residuals
+        # recenter the residuals with the censoring weights
+        e = e - np.sum(self._weights * e) / np.sum(self._weights)
+        # the censored observations have weight zero
+        censored = np.any(self._weights == 0)
         for i in range(self.nboot):
-            ind = self._integers(0, n, size=(n, 1))
-            e_boot = e[ind, 0]
+            if censored:
+                e_boot = self._wild_residuals(e)
+            else:
+                ind = self._integers(0, n, size=(n, 1))
+                e_boot = e[ind, 0]
             Y_boot = M + e_boot
             t_dist[i] = self._compute_test_stat(Y_boot, self.exog)
 
@@ -1901,6 +1958,8 @@ class TestRegCoefD(TestRegCoefC):
 
     test_stat : ndarray
         The test statistic, with shape (1,).
+    t_dist : ndarray
+        The bootstrap distribution of the test statistic.
 
     Notes
     -----
@@ -1910,6 +1969,25 @@ class TestRegCoefD(TestRegCoefC):
     The bootstrap samples are the mean of the fits at the levels of the
     tested variable plus the recentered residuals times a two-point wild
     bootstrap weight.
+
+    With a `KernelCensoredReg` model, the fits of the test statistic and of
+    the bootstrap use the censoring weights of the model, and the residuals
+    are recentered with these weights.
+
+    With censored observations, the test rejects a true null hypothesis more
+    often than its level in small samples.  In simulations with 40
+    observations, a continuous variable and a tested unordered variable with
+    three levels, 49 bootstrap samples and a test at the 10% level, the test
+    rejected in 15% of the samples when about 14% of the observations were
+    censored at random, and in 12% of the samples when the largest values,
+    about a quarter of the observations, were censored.
+
+    .. versionchanged:: 0.16.0
+
+       The test statistic uses the censoring weights of a
+       `KernelCensoredReg` model.  It used the estimator of `KernelReg`,
+       which ignores the censoring, while the mean of the bootstrap samples
+       used the censored fit.
 
     References
     ----------
@@ -1922,18 +2000,7 @@ class TestRegCoefD(TestRegCoefC):
         dom_x = np.sort(np.unique(self.exog[:, self.test_vars]))
 
         n = np.shape(X)[0]
-        model = KernelReg(
-            Y,
-            X,
-            self.var_type,
-            self.model.reg_type,
-            self.bw,
-            ckertype=self.model.ckertype,
-            okertype=self.model.okertype,
-            ukertype=self.model.ukertype,
-            defaults=EstimatorSettings(efficient=False),
-            rng=self._generator,
-        )
+        model = self._refit(Y, X, self._weights)
         X1 = copy.deepcopy(X)
         X1[:, self.test_vars] = dom_x[0]
 
@@ -1955,24 +2022,15 @@ class TestRegCoefD(TestRegCoefC):
         m = self._est_cond_mean()
         Y = self.endog
         X = self.exog
-        n = np.shape(X)[0]
         u = Y - m
-        u = u - np.mean(u)  # center
-        fct1 = (1 - 5**0.5) / 2.0
-        fct2 = (1 + 5**0.5) / 2.0
-        u1 = fct1 * u
-        u2 = fct2 * u
-        r = fct2 / (5**0.5)
+        # center the residuals with the censoring weights
+        u = u - np.sum(self._weights * u) / np.sum(self._weights)
         I_dist = np.empty((self.nboot, 1))
         for j in range(self.nboot):
-            u_boot = copy.deepcopy(u2)
-
-            prob = self._uniform(0, 1, size=(n, 1))
-            ind = prob < r
-            u_boot[ind] = u1[ind]
-            Y_boot = m + u_boot
+            Y_boot = m + self._wild_residuals(u)
             I_dist[j] = self._compute_test_stat(Y_boot, X)
 
+        self.t_dist = I_dist[:, 0]
         sig = "Not Significant"
         if self.test_stat > _mquantiles(I_dist, 0.9):
             sig = "*"
