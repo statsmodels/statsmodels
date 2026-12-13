@@ -291,10 +291,10 @@ class GaussianCopula(EllipticalCopula):
 
         Returns
         -------
-        lower : float
+        lower : int
             Lower tail dependence coefficient, always 0 for the Gaussian
             copula.
-        upper : float
+        upper : int
             Upper tail dependence coefficient, always 0 for the Gaussian
             copula.
         """
@@ -316,8 +316,10 @@ class StudentTCopula(EllipticalCopula):
         bivariate case, ``corr`` can be a scalar and is then considered as
         the correlation coefficient. If ``corr`` is None, then the scatter
         matrix is the identity matrix.
-    df : float, optional
-        Degrees of freedom of the multivariate t distribution.
+    df : float
+        Degrees of freedom of the multivariate t distribution. The default
+        ``None`` creates an instance that cannot be used, ``df`` is required
+        to use the methods of the copula.
     k_dim : int, optional
         Dimension, number of components in the multivariate random variable.
 

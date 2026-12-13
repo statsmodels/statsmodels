@@ -12,6 +12,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy import stats
 
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import WLS
@@ -366,6 +367,16 @@ class TestEffSmdMeta:
         assert_allclose(eff, yi_m, rtol=1e-13)
         assert_allclose(var_eff, vi_m, rtol=1e-13)
 
+    @pytest.mark.parametrize("convert", [list, tuple])
+    def test_smd_sequences(self, convert):
+        # lists and tuples are array_like, they raised TypeError (list ** 2);
+        # the values are those of the arrays, checked against R in test_smd
+        eff_arr, var_arr = effectsize_smd(*self.dta)
+        eff, var_eff = effectsize_smd(*(convert(row.tolist()) for row in self.dta))
+        assert isinstance(eff, np.ndarray)
+        assert_allclose(eff, eff_arr, rtol=1e-14)
+        assert_allclose(var_eff, var_arr, rtol=1e-14)
+
 
 class TestMetaK1:
 
@@ -450,6 +461,23 @@ class TestMetaK1:
         assert_allclose(pv, res.QEp, atol=1e-10)
         assert_allclose(q, res.QE, atol=1e-10)
         assert_allclose(df, 9 - 1, atol=1e-10)
+
+    def test_pm_maxiter(self):
+        # With maxiter=1 the Paule-Mandel iteration stops after its first
+        # Newton step from tau2 = 0 (DerSimonian and Kacker 2007, appendix 8):
+        # tau2 = (Q - (k - 1)) / sum(w**2 * (y - m)**2) with the fixed effects
+        # weights w = 1 / v and mean m.
+        eff, var_eff = self.eff, self.var_eff
+        w = 1 / var_eff
+        resid_sq = (eff - w @ eff / w.sum()) ** 2
+        tau2_step = (w @ resid_sq - (len(eff) - 1)) / (w**2 @ resid_sq)
+
+        res = combine_effects(eff, var_eff, method_re="pm", maxiter=1)
+        assert_allclose(res.tau2, tau2_step, rtol=1e-13)
+        w_re = 1 / (var_eff + tau2_step)
+        assert_allclose(res.mean_effect_re, w_re @ eff / w_re.sum(), rtol=1e-13)
+        # one step is not yet the converged estimate of metafor
+        assert abs(res.tau2 - results_meta.exk1_metafor.tau2) > 0.1
 
     def test_dl(self):
         res = results_meta.exk1_dl
@@ -638,9 +666,30 @@ def test_conf_int_samples():
 
     # a user-provided ci_func is used directly
     sentinel = (np.zeros(k), np.ones(k))
-    ci_custom = res.conf_int_samples(alpha=0.2, ci_func=lambda alpha, **kw: sentinel)
+    ci_custom = res.conf_int_samples(
+        alpha=0.05, use_t=False, ci_func=lambda alpha, **kw: sentinel
+    )
     assert ci_custom is sentinel
     assert res.ci_sample_distr == "ci_func"
+
+
+def test_conf_int_samples_changed_nobs():
+    effects = np.array([2.5, 3.5])
+    res = combine_effects(effects, np.ones(2), use_t=True)
+    alpha = 0.05
+    res.conf_int_samples(alpha=alpha, use_t=True, nobs=100)
+
+    ci = res.conf_int_samples(alpha=alpha, use_t=True, nobs=np.array([3, 3]))
+    # Closed-form upper quantile of Student's t with 2 degrees of freedom.
+    # SciPy 1.14 (minimum supported and used by Pyodide) differs from this
+    # closed form by ~1e-11, so keep the tolerance version-robust.
+    p = 1 - alpha
+    critical_value = np.sqrt(2) * p / np.sqrt(1 - p**2)
+    expected = (effects - critical_value, effects + critical_value)
+    assert_allclose(ci, expected, rtol=1e-9, atol=0)
+
+    summary, _ = res.summary_array(alpha=alpha)
+    assert_allclose(summary[:2, 2:4], np.column_stack(expected), rtol=1e-9, atol=0)
 
 
 def test_combine_effects_invalid_inputs_raises():
@@ -731,6 +780,41 @@ def test_combine_effects_dl_metafor(method_re, case):
     assert_allclose(res.h2, res_dl.H2, rtol=1e-12)
 
 
+def test_summary_frame_row_names_and_default_use_t():
+    # use_t=None in summary_frame is the use_t of combine_effects (False),
+    # row_names label the studies; R metafor 5.2.1 values of ex_het6 for the
+    # random and fixed effects rows, see test_combine_effects_dl_metafor.
+    eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+    var = np.array([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+    names = ["Avon", "Bath", "Cork", "Derby", "Ely", "Fife"]
+    res = combine_effects(eff, var, method_re="dl", row_names=names)
+
+    frame = res.summary_frame()
+    assert list(frame.index) == [
+        *names,
+        "fixed effect",
+        "random effect",
+        "fixed effect wls",
+        "random effect wls",
+    ]
+    assert list(frame.columns) == ["eff", "sd_eff", "ci_low", "ci_upp", "w_fe", "w_re"]
+    crit = stats.norm.isf(0.025)
+    assert_allclose(frame.loc[names, "ci_low"], eff - crit * np.sqrt(var), rtol=1e-13)
+    assert_allclose(frame.loc[names, "ci_upp"], eff + crit * np.sqrt(var), rtol=1e-13)
+    res_dl, res_fe = results_meta.ex_het6_dl, results_meta.ex_het6_fe
+    assert_allclose(
+        frame.loc["random effect", ["eff", "sd_eff", "ci_low", "ci_upp"]],
+        [res_dl.b, res_dl.se, res_dl.ci_lb, res_dl.ci_ub],
+        rtol=1e-12,
+    )
+    assert_allclose(
+        frame.loc["fixed effect", ["eff", "sd_eff", "ci_low", "ci_upp"]],
+        [res_fe.b, res_fe.se, res_fe.ci_lb, res_fe.ci_ub],
+        rtol=1e-12,
+    )
+    assert_allclose(frame.loc[names, "w_fe"].sum(), 1, rtol=1e-13)
+
+
 @pytest.mark.parametrize("method_re", ["dl", "chi2", "pm", "iterated"])
 def test_combine_effects_h2_i2_floor(method_re):
     # GH#10520: h2 = q / (k - 1) is below 1 and i2 = 1 - 1 / h2 is negative if
@@ -812,6 +896,43 @@ def test_combine_effects_list_input(convert):
         combine_effects(convert(eff), convert([0.04, -0.09, 0.05, 0.06]))
 
 
+@pytest.mark.parametrize("column", ["ndarray", "list", "DataFrame"])
+def test_combine_effects_one_column(column):
+    # A single column is a 1-d sample. An (n, 1) array gave arrays as results,
+    # one-column DataFrames with different names wrong values, and
+    # summary_frame raised. R metafor values of ex_het6, see
+    # test_combine_effects_dl_metafor.
+    eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
+    var = np.array([0.02, 0.05, 0.03, 0.04, 0.06, 0.02])
+    if column == "ndarray":
+        effect, variance = eff[:, None], var[:, None]
+    elif column == "list":
+        effect, variance = eff[:, None].tolist(), var[:, None].tolist()
+    else:
+        effect, variance = pd.DataFrame({"eff": eff}), pd.DataFrame({"var": var})
+    res = combine_effects(effect, variance, method_re="dl")
+    res_dl, res_fe = results_meta.ex_het6_dl, results_meta.ex_het6_fe
+
+    assert np.ndim(res.mean_effect_re) == 0
+    assert_allclose(res.tau2, res_dl.tau2, rtol=1e-12)
+    assert_allclose(res.mean_effect_re, res_dl.b, rtol=1e-13)
+    assert_allclose(res.sd_eff_w_re, res_dl.se, rtol=1e-12)
+    assert_allclose(res.mean_effect_fe, res_fe.b, rtol=1e-13)
+    assert_allclose(res.q, res_dl.QE, rtol=1e-12)
+    frame = res.summary_frame()
+    assert frame.shape == (10, 6)
+    assert_allclose(frame.loc["random effect", "eff"], res_dl.b, rtol=1e-13)
+    assert isinstance(res.eff, pd.Series) is (column == "DataFrame")
+
+
+def test_combine_effects_one_sample_raises():
+    # one sample gave nan with RuntimeWarnings: k - 1 = 0 degrees of freedom
+    with pytest.raises(ValueError, match="at least two samples, got 1"):
+        combine_effects(np.array([0.1]), np.array([0.02]))
+    with pytest.raises(ValueError, match="at least two samples, got 1"):
+        combine_effects(pd.DataFrame({"eff": [0.1]}), pd.DataFrame({"var": [0.02]}))
+
+
 def test_combine_effects_series_input():
     # pandas input is used as it is
     eff = np.array([0.1, 0.5, 0.9, 0.3, 1.2, -0.2])
@@ -857,7 +978,9 @@ def test_combine_effects_cochran_q_with_large_common_offset(offset):
 
 
 @pytest.mark.parametrize("offset", [0.0, 2.0**52, -(2.0**52)])
-@pytest.mark.parametrize(("variance", "expected_q"), [([1, 1], 0.5), ([1, 3], 0.25)])
+@pytest.mark.parametrize(
+    ("variance", "expected_q"), [([1.0, 1.0], 0.5), ([1.0, 3.0], 0.25)]
+)
 def test_combine_effects_cochran_q_resolves_sub_ulp_weighted_mean(
     offset, variance, expected_q
 ):

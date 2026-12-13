@@ -374,6 +374,33 @@ def test_fit_fargs(method):
     assert_allclose(res.params, desired, rtol=1e-6)
 
 
+@pytest.mark.parametrize("method", ["nm", "bfgs", "powell", "cg"])
+def test_generic_fit_retall(method):
+    # GenericLikelihoodModel.fit did not pass retall to the solver
+    rng = np.random.default_rng(12345)
+    exog = np.column_stack((np.ones(50), rng.standard_normal(50)))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(50)
+    shift = 3.0
+    desired = np.linalg.lstsq(exog, endog - shift, rcond=None)[0]
+    options = {"nm": {"xtol": 1e-8, "ftol": 1e-10}}
+    model = _ShiftedLeastSquares(endog, exog)
+    fit_kwds = {"fargs": (shift,), "disp": 0, "skip_hessian": True}
+    fit_kwds.update(options.get(method, {}))
+    res = model.fit(method=method, **fit_kwds)
+    assert res.mle_settings["retall"] is False
+    assert "allvecs" not in res.mle_retvals
+
+    res = model.fit(method=method, retall=True, **fit_kwds)
+    assert res.mle_settings["retall"] is True
+    allvecs = res.mle_retvals["allvecs"]
+    # the iterations start at the default start_params, 0.1 for each
+    # parameter, and end at the estimate
+    assert len(allvecs) > 2
+    assert_allclose(allvecs[0], [0.1, 0.1], rtol=1e-15)
+    assert_allclose(allvecs[-1], res.params, rtol=1e-15)
+    assert_allclose(res.params, desired, rtol=1e-6)
+
+
 def _newton_funcs(region, curvature):
     """Quadratic objective that is nan outside of |x| <= region"""
 

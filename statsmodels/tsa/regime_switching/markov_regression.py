@@ -5,7 +5,9 @@ Author: Chad Fulton
 License: BSD-3
 """
 import numpy as np
+import pandas as pd
 
+from statsmodels.base.data import _make_exog_names
 import statsmodels.base.wrapper as wrap
 from statsmodels.tsa.regime_switching import markov_switching
 
@@ -86,9 +88,22 @@ class MarkovRegression(markov_switching.MarkovSwitching):
     i.e., the model is a dynamic linear regression where the coefficients and
     the variance of the error term may be switching across regimes.
 
+    .. versionchanged:: 0.16.0
+
+       With a trend, the coefficients of a pandas `exog` are named after its
+       columns, and the time trend is named "trend" (the columns of an
+       ndarray `exog` are "x1", "x2", ... after it). Before, a pandas
+       `exog` lost its column names, and the time trend was named like an
+       exog column, such as "x1".
+
     The `trend` is accommodated by prepending columns to the `exog` array. Thus
     if `trend='c'`, the passed `exog` array should not already have a column of
     ones.
+
+    .. versionchanged:: 0.16.0
+
+       `trend` is case-insensitive. Before, an uppercase `trend` such as
+       `'C'` was accepted, but no trend was added to the model.
 
     See the notebook `Markov switching dynamic regression
     <../examples/notebooks/generated/markov_regression.html>`__ for an
@@ -122,17 +137,26 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         self.k_trend = 0
         self._k_exog = self.k_exog
         trend_exog = None
-        if trend == "c":
+        if self.trend == "c":
             trend_exog = np.ones((nobs, 1))
             self.k_trend = 1
-        elif trend == "t":
+        elif self.trend == "t":
             trend_exog = (np.arange(nobs) + 1)[:, np.newaxis]
             self.k_trend = 1
-        elif trend == "ct":
+        elif self.trend == "ct":
             trend_exog = np.c_[np.ones((nobs, 1)),
                                (np.arange(nobs) + 1)[:, np.newaxis]]
             self.k_trend = 2
+        exog_names = None
         if trend_exog is not None:
+            # Name the trend columns as other TSA models do, and keep the names
+            # of the exog columns, which np.c_ drops
+            trend_names = {"c": ["const"], "t": ["trend"], "ct": ["const", "trend"]}
+            exog_names = trend_names[self.trend]
+            if isinstance(exog, pd.DataFrame):
+                exog_names += list(exog.columns)
+            elif exog is not None:
+                exog_names += _make_exog_names(exog)
             exog = trend_exog if exog is None else np.c_[trend_exog, exog]
             self._k_exog += self.k_trend
 
@@ -140,6 +164,8 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         super().__init__(
             endog, k_regimes, order=order, exog_tvtp=exog_tvtp, exog=exog,
             dates=dates, freq=freq, missing=missing)
+        if exog_names is not None:
+            self.data.xnames = exog_names
 
         # Switching options
         # A scalar (bool, numpy bool or 0/1) applies to every coefficient
@@ -246,6 +272,29 @@ class MarkovRegression(markov_switching.MarkovSwitching):
 
         return result, params1
 
+    def _check_em_variance(self, variance):
+        """
+        Raise if the EM step estimated a variance that is not positive
+
+        A variance of zero is on the boundary of the parameter space, where
+        the likelihood is unbounded; it occurs when the smoothed probabilities
+        of a regime are concentrated on observations that its coefficients
+        fit exactly. A variance of NaN occurs when a regime has zero
+        probability in every period. Either makes the next EM iteration fail.
+        """
+        names = np.asarray(self.param_names)[self.parameters["variance"]]
+        for name, value in zip(names, np.atleast_1d(variance), strict=True):
+            if not value > 0:
+                raise ValueError(
+                    f"The EM step estimated {name} = {value}. A variance of "
+                    "zero is on the boundary of the parameter space, where "
+                    "the likelihood is unbounded: a regime fits the "
+                    "observations that it is assigned to exactly. A variance "
+                    "of NaN means that a regime has zero probability in every "
+                    "period. Use fewer regimes, switching_variance=False, "
+                    "other start parameters or more observations."
+                )
+
     def _em_exog(self, result, endog, exog, switching, tmp=None):
         """EM step for regression coefficients"""
         k_exog = exog.shape[1]
@@ -272,7 +321,7 @@ class MarkovRegression(markov_switching.MarkovSwitching):
 
         return coeffs
 
-    def _em_variance(self, result, endog, exog, betas, tmp=None):
+    def _em_variance(self, result, endog, exog, betas, tmp):
         """EM step for variances"""
         k_exog = 0 if exog is None else exog.shape[1]
 
@@ -289,8 +338,6 @@ class MarkovRegression(markov_switching.MarkovSwitching):
                     np.sum(result.smoothed_marginal_probabilities[i]))
         else:
             variance = 0
-            if tmp is None:
-                tmp = np.sqrt(result.smoothed_marginal_probabilities)
             for i in range(self.k_regimes):
                 tmp_endog = tmp[i] * endog
                 if k_exog > 0:
@@ -300,6 +347,7 @@ class MarkovRegression(markov_switching.MarkovSwitching):
                     resid = tmp_endog
                 variance += np.sum(resid**2)
             variance /= self.nobs
+        self._check_em_variance(variance)
         return variance
 
     @property

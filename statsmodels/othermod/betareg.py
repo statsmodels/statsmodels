@@ -12,6 +12,8 @@ Maximum-likelihood regression with beta-distributed dependent variables."
 Psychological methods 11.1 (2006): 54.
 """
 
+import warnings
+
 import numpy as np
 from scipy.special import gammaln as lgamma
 
@@ -26,9 +28,20 @@ from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval
 from statsmodels.genmod import families
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools.validation import array_like
 
 LOGIT_LINK = families.links.Logit()
 LOG_LINK = families.links.Log()
+
+
+class _EndogRangeError(ValueError, AssertionError):
+    """
+    Error for endog of BetaModel outside the open interval (0, 1)
+
+    It is also an AssertionError, which was raised before, until
+    statsmodels 0.18 is released.
+    """
+
 
 _init_example = """
 
@@ -42,19 +55,18 @@ _init_example = """
     We can also specify a formula and a specific structure and use the
     identity-link for precision.
 
-    >>> from sm.families.links import identity
-    >>> Z = patsy.dmatrix('~ temp', dat, return_type='dataframe')
+    >>> from statsmodels.genmod.families.links import Identity
     >>> mod = BetaModel.from_formula('iyield ~ C(batch, Treatment(10)) + temp',
-    ...                              dat, exog_precision=Z,
-    ...                              link_precision=identity())
+    ...                              dat, exog_precision_formula='~ temp',
+    ...                              link_precision=Identity())
 
     In the case of proportion-data, we may think that the precision depends on
     the number of measurements. E.g for sequence data, on the number of
     sequence reads covering a site:
 
-    >>> Z = patsy.dmatrix('~ coverage', df)
     >>> formula = 'methylation ~ disease + age + gender + coverage'
-    >>> mod = BetaModel.from_formula(formula, df, exog_precision=Z)
+    >>> mod = BetaModel.from_formula(formula, df,
+    ...                              exog_precision_formula='~ coverage')
     >>> rslt = mod.fit()
 
 """
@@ -77,7 +89,13 @@ class BetaModel(GenericLikelihoodModel):
         and should be added by the user (models specified using a formula
         include an intercept by default). See `statsmodels.tools.add_constant`.
     exog_precision : array_like, optional
-        2d array of variables for the precision.
+        2d array of variables for the precision. A 1d array is a single
+        variable.
+
+        .. versionchanged:: 0.16.0
+
+           Lists and 1d arrays are accepted. Before, they raised an
+           exception.
     link : a link instance, optional
         Any link in sm.families.links for mean, should have range in
         interval [0, 1]. Default is logit-link.
@@ -93,6 +111,23 @@ class BetaModel(GenericLikelihoodModel):
     Status: experimental, new in 0.13.
     Core results are verified, but api can change and some extra results
     specific to Beta regression are missing.
+
+    .. versionchanged:: 0.16.0
+
+       Rows with missing values are dropped with ``missing="drop"``, the
+       default of ``from_formula``. Before, the default ``exog_precision``
+       did not match the remaining rows, an ``exog_precision`` with two or
+       more columns raised an exception, and a missing value in ``endog``
+       failed the check of its range. A value of ``endog`` outside the open
+       interval (0, 1) raises a ValueError with a message instead of a bare
+       AssertionError.
+
+    .. deprecated:: 0.16.0
+
+       Until statsmodels 0.18 is released, the ValueError for ``endog``
+       outside the open interval (0, 1) is also an AssertionError and is
+       preceded by a FutureWarning. After that, it will only be a
+       ValueError. Catch ValueError instead of AssertionError.
 
     Examples
     --------
@@ -113,25 +148,38 @@ class BetaModel(GenericLikelihoodModel):
         link_precision=LOG_LINK,
         **kwds,
     ):
+        # Only the default exog_precision, a column of ones, is known to be
+        # a constant precision for new rows of exog
+        self._default_exog_precision = exog_precision is None
 
-        etmp = np.array(endog)
-        assert np.all((0 < etmp) & (etmp < 1))
         if exog_precision is None:
             extra_names = ["precision"]
-            exog_precision = np.ones((len(endog), 1), dtype="f")
+        elif hasattr(exog_precision, "columns"):
+            extra_names = [f"precision-{zc}" for zc in exog_precision.columns]
         else:
+            exog_precision = array_like(exog_precision, "exog_precision", ndim=2)
             extra_names = [
-                f"precision-{zc}"
-                for zc in (
-                    exog_precision.columns
-                    if hasattr(exog_precision, "columns")
-                    else range(1, exog_precision.shape[1] + 1)
-                )
+                f"precision-{zc}" for zc in range(1, exog_precision.shape[1] + 1)
             ]
 
         kwds["extra_params_names"] = extra_names
 
         super().__init__(endog, exog, exog_precision=exog_precision, **kwds)
+        # endog and the default exog_precision are checked and created after
+        # the rows with missing values have been dropped
+        if not np.all((0 < self.endog) & (self.endog < 1)):
+            warnings.warn(
+                "BetaModel raises a ValueError for endog outside the open "
+                "interval (0, 1). Until statsmodels 0.18 is released, it is "
+                "also an AssertionError, as raised before. After that, it will "
+                "only be a ValueError. Catch ValueError instead of "
+                "AssertionError.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            raise _EndogRangeError("endog must be in the open interval (0, 1)")
+        if self.exog_precision is None:
+            self.exog_precision = np.ones((len(self.endog), 1), dtype="f")
         self.link = link
         self.link_precision = link_precision
         # not needed, handled by super:
@@ -139,12 +187,12 @@ class BetaModel(GenericLikelihoodModel):
         # inherited df do not account for precision params
         self.nobs = self.endog.shape[0]
         self.k_extra = 1
+        # number of mean parameters, kept for prediction after remove_data
+        self._k_mean = self.exog.shape[1]
         self.df_model = self.nparams - 2
         self.df_resid = self.nobs - self.nparams
         assert len(self.exog_precision) == len(self.endog)
         self.hess_type = "oim"
-        if "exog_precision" not in self._init_keys:
-            self._init_keys.extend(["exog_precision"])
         self._init_keys.extend(["link", "link_precision"])
         self._null_drop_keys = ["exog_precision"]
         del kwds["extra_params_names"]
@@ -174,6 +222,15 @@ class BetaModel(GenericLikelihoodModel):
                Variables that are not in ``data`` are looked up in the
                namespace that ``eval_env`` selects. Before, they were not
                found.
+
+            .. versionchanged:: 0.16.0
+
+               Rows with missing values in the variables of
+               ``exog_precision_formula`` are handled as those in
+               ``formula``: they are dropped with ``missing="drop"``, the
+               default, and raise with ``missing="raise"``. Before, an
+               exception was raised because the formulas had different
+               numbers of rows.
         *args
             Additional positional arguments passed to the model.
         **kwargs
@@ -197,13 +254,59 @@ class BetaModel(GenericLikelihoodModel):
                 precision_data,
                 eval_env=get_matrices_eval_env(kwargs.get("eval_env")),
                 pandas=False,
+                na_action=mgr.get_na_action(action="drop"),
             )
+            missing_mask = mgr.missing_mask
+            if np.any(missing_mask):
+                # The rows that the formula dropped are put back as missing
+                # values, so that the missing value handling of the model
+                # treats them as missing values in the mean formula
+                Z_full = np.full((len(missing_mask), Z.shape[1]), np.nan)
+                Z_full[~missing_mask] = Z
+                Z = Z_full
             kwargs["exog_precision"] = Z
         advance_eval_env(kwargs)
         return super().from_formula(formula, data, *args, **kwargs)
 
     def _get_exogs(self):
         return (self.exog, self.exog_precision)
+
+    def _exog_precision_predict(self, exog, exog_precision):
+        """
+        exog_precision for prediction
+
+        If exog is given without exog_precision and the model was created
+        without exog_precision, then the precision is a constant and a
+        column of ones is used for the rows of exog. If the model was
+        created with exog_precision, even a constant column, then it is used
+        with a FutureWarning if it has as many rows as exog, otherwise a
+        ValueError is raised.
+        """
+        if exog_precision is not None:
+            return exog_precision
+        exog_prec = self.exog_precision
+        if exog is None:
+            return exog_prec
+        if self._default_exog_precision:
+            # one row for each row of exog, none for a single 1-dim row
+            return np.ones(np.shape(exog)[:-1] + (1,))
+        # a single 1-dim row of exog is one row
+        nrows = np.atleast_2d(exog).shape[0]
+        if nrows != exog_prec.shape[0]:
+            raise ValueError(
+                "exog_precision is required if exog is given and the model was "
+                "created with exog_precision. The model's exog_precision has "
+                f"{exog_prec.shape[0]} rows and exog has {nrows}."
+            )
+        warnings.warn(
+            "exog is given without exog_precision, so the rows of the model's "
+            "exog_precision are used for the rows of exog. Pass exog_precision "
+            "for new data. After statsmodels 0.18 is released, this will raise "
+            "a ValueError.",
+            FutureWarning,
+            stacklevel=3,
+        )
+        return exog_prec
 
     def predict(self, params, exog=None, exog_precision=None, which="mean"):
         """
@@ -217,7 +320,7 @@ class BetaModel(GenericLikelihoodModel):
             Array of predictor variables for mean.
         exog_precision : array_like, optional
             Array of predictor variables for precision parameter.
-        which : str, optional
+        which : {"mean", "precision", "linear", "linear-precision", "var"}, optional
             Statistic to predict. Default is "mean".
 
             - "mean" : mean, conditional expectation E(endog | exog)
@@ -227,18 +330,54 @@ class BetaModel(GenericLikelihoodModel):
             - "var" : returns the estimated variance of endog implied by the
               model.
 
+            .. deprecated:: 0.16.0
+
+               The aliases "linpred" for "linear", and "linpred_precision"
+               and "linear_precision" for "linear-precision", are deprecated
+               and will be removed after statsmodels 0.18 is released.
+
         Returns
         -------
         ndarray
             The predicted values.
-        """
-        # compatibility with old names and misspelling
-        if which == "linpred":
-            which = "linear"
-        if which in ["linpred_precision", "linear_precision"]:
-            which = "linear-precision"
 
-        k_mean = self.exog.shape[1]
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           If `exog` is given and `exog_precision` is None, then a model
+           created without `exog_precision`, whose precision is a
+           constant, uses that constant for the rows of `exog`. Before, the
+           rows of the model's default `exog_precision` were used, which
+           raised unless `exog` had as many rows. An `exog_precision` given
+           when the model was created is not treated as a constant, even if
+           it is a constant column.
+
+        .. versionchanged:: 0.16.0
+
+           If `exog` is given without `exog_precision` and the model was
+           created with `exog_precision`, then the precision, the variance
+           and the distribution need `exog_precision`. If `exog` has as
+           many rows as the model's `exog_precision`, then the model's
+           `exog_precision` is used, as before, with a FutureWarning. After
+           statsmodels 0.18 is released, this will raise a ValueError. If
+           the number of rows differs, then a ValueError is raised. Before,
+           the precision had the rows of the model's `exog_precision`, not
+           those of `exog`, and for a single row of `exog` the variance and
+           the distribution parameters were repeated for those rows.
+        """
+        # deprecated old names and misspelling
+        if which in ("linpred", "linpred_precision", "linear_precision"):
+            new_which = "linear" if which == "linpred" else "linear-precision"
+            warnings.warn(
+                f'which="{which}" is deprecated and will be removed after '
+                f'statsmodels 0.18 is released. Use which="{new_which}" instead.',
+                FutureWarning,
+                stacklevel=2,
+            )
+            which = new_which
+
+        k_mean = self._k_mean
         if which in ["mean", "linear"]:
             if exog is None:
                 exog = self.exog
@@ -252,8 +391,7 @@ class BetaModel(GenericLikelihoodModel):
                 res = linpred
 
         elif which in ["precision", "linear-precision"]:
-            if exog_precision is None:
-                exog_precision = self.exog_precision
+            exog_precision = self._exog_precision_predict(exog, exog_precision)
             params_prec = params[k_mean:]
             linpred_prec = np.dot(exog_precision, params_prec)
 
@@ -271,7 +409,7 @@ class BetaModel(GenericLikelihoodModel):
 
         return res
 
-    def _predict_precision(self, params, exog_precision=None):
+    def _predict_precision(self, params, exog_precision):
         """
         Predict values for precision function for given exog_precision
 
@@ -279,7 +417,7 @@ class BetaModel(GenericLikelihoodModel):
         ----------
         params : array_like
             The model parameters.
-        exog_precision : array_like, optional
+        exog_precision : array_like
             Array of predictor variables for precision.
 
         Returns
@@ -287,10 +425,7 @@ class BetaModel(GenericLikelihoodModel):
         ndarray
             Predicted precision.
         """
-        if exog_precision is None:
-            exog_precision = self.exog_precision
-
-        k_mean = self.exog.shape[1]
+        k_mean = self._k_mean
         params_precision = params[k_mean:]
         linpred_prec = np.dot(exog_precision, params_precision)
         phi = self.link_precision.inverse(linpred_prec)
@@ -316,6 +451,7 @@ class BetaModel(GenericLikelihoodModel):
             Predicted conditional variance.
         """
         mean = self.predict(params, exog=exog)
+        exog_precision = self._exog_precision_predict(exog, exog_precision)
         precision = self._predict_precision(params, exog_precision=exog_precision)
 
         var_endog = mean * (1 - mean) / (1 + precision)
@@ -327,7 +463,7 @@ class BetaModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             The parameters of the model, coefficients for linear predictors
             of the mean and of the precision function.
 
@@ -392,7 +528,7 @@ class BetaModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which score is evaluated.
 
         Returns
@@ -434,7 +570,7 @@ class BetaModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which score is evaluated.
         endog : ndarray, optional
             Values to use instead of the model's endog. If None, then the
@@ -496,7 +632,7 @@ class BetaModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which score is evaluated.
         return_hessian : bool, optional
             If False, then only score_factors are returned
@@ -513,8 +649,11 @@ class BetaModel(GenericLikelihoodModel):
         (sf1, sf2), (-jbb, -jbg, -jgg) : tuple of tuples
             The score factors and a tuple with 3 hessian factors,
             corresponding to the upper triangle of the Hessian matrix.
-            Only returned if `return_hessian` is True.
-            TODO: check why there are minus
+            Only returned if `return_hessian` is True. The hessian factors
+            are the second derivatives of the loglikelihood of each
+            observation with respect to the linear predictors of the mean
+            and of the precision, that is the negative of the information
+            factors ``jbb``, ``jbg`` and ``jgg``.
         """
         from scipy import special
 
@@ -584,7 +723,7 @@ class BetaModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which score is evaluated.
 
         Returns
@@ -606,14 +745,14 @@ class BetaModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which Hessian is evaluated.
         observed : bool, optional
             If True, then the observed Hessian is returned.
             If False, then the expected information matrix is returned.
             If None, the default, then the choice is made by the model's
             ``hess_type`` attribute, which is "oim", i.e. observed, unless
-            ``fit`` was called with ``cov_type="eim"``.
+            the last call of ``fit`` used ``cov_type="eim"``.
 
         Returns
         -------
@@ -640,7 +779,7 @@ class BetaModel(GenericLikelihoodModel):
 
         Parameters
         ----------
-        params : ndarray
+        params : array_like
             Parameter at which Hessian is evaluated.
         observed : bool, optional
             If True, then the observed Hessian is returned (default).
@@ -657,7 +796,7 @@ class BetaModel(GenericLikelihoodModel):
         )
         return hf
 
-    def _start_params(self, niter=2, return_intermediate=False):
+    def _start_params(self, niter=2):
         """
         Find starting values
 
@@ -665,23 +804,11 @@ class BetaModel(GenericLikelihoodModel):
         ----------
         niter : int, optional
             Number of iterations of WLS approximation
-        return_intermediate : bool, optional
-            If False (default), then only the preliminary parameter estimate
-            will be returned.
-            If True, then also the two results instances of the WLS estimate
-            for mean parameters and for the precision parameters will be
-            returned.
 
         Returns
         -------
         sp : ndarray
             start parameters for the optimization
-        res_m2 : results instance, optional
-            Results instance for the WLS regression of the mean function.
-            Only returned if `return_intermediate` is True.
-        res_p2 : results instance, optional
-            Results instance for the WLS regression of the precision
-            function. Only returned if `return_intermediate` is True.
 
         Notes
         -----
@@ -719,9 +846,6 @@ class BetaModel(GenericLikelihoodModel):
             prec_fitted = self.link_precision.inverse(res_p2.fittedvalues)
             sp2 = np.concatenate((res_m2.params, res_p2.params))
 
-        if return_intermediate:
-            return sp2, res_m2, res_p2
-
         return sp2
 
     def fit(self, start_params=None, maxiter=1000, disp=False, method="bfgs", **kwds):
@@ -739,13 +863,28 @@ class BetaModel(GenericLikelihoodModel):
             Show convergence stats.
         method : str, optional
             The optimization method to use.
-        kwds :
-            Keyword arguments for the optimizer.
+        **kwds
+            Keyword arguments for the optimizer and for
+            :meth:`statsmodels.base.model.GenericLikelihoodModel.fit`, for
+            example ``cov_type``. ``cov_type="eim"`` computes the covariance
+            of the parameters from the expected instead of the observed
+            information matrix.
 
         Returns
         -------
         BetaResults
             Results instance with fitted parameters.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           A fit with ``cov_type="eim"`` no longer changes the covariance of
+           the parameters in later fits of the same model. They use the
+           observed information matrix unless they also use
+           ``cov_type="eim"``. Before, a later fit with an explicit
+           ``cov_type``, such as "nonrobust" or "HC0", used the expected
+           information matrix.
         """
 
         if start_params is None:
@@ -753,21 +892,20 @@ class BetaModel(GenericLikelihoodModel):
         #           # http://www.ime.usp.br/~sferrari/beta.pdf suggests starting phi
         #           # on page 8
 
+        # every fit sets hess_type, so that a fit with cov_type="eim" does not
+        # change the Hessian of later fits
+        self.hess_type = "oim"
         if "cov_type" in kwds:
             # this is a workaround because we cannot tell super to use eim
             if kwds["cov_type"].lower() == "eim":
                 self.hess_type = "eim"
                 del kwds["cov_type"]
-        else:
-            self.hess_type = "oim"
 
         res = super().fit(
             start_params=start_params, maxiter=maxiter, method=method, disp=disp, **kwds
         )
-        if not isinstance(res, BetaResultsWrapper):
-            # currently GenericLikelihoodModel doe not add wrapper
-            res = BetaResultsWrapper(res)
-        return res
+        # GenericLikelihoodModel does not add the wrapper
+        return BetaResultsWrapper(res)
 
     def _deriv_mean_dparams(self, params):
         """
@@ -811,9 +949,8 @@ class BetaModel(GenericLikelihoodModel):
         from statsmodels.tools.numdiff import _approx_fprime_cs_scalar
 
         def f(y):
-            if y.ndim == 2 and y.shape[1] == 1:
-                y = y[:, 0]
-            sf = self.score_factor(params, endog=y)
+            # y is a column, as the endog passed below
+            sf = self.score_factor(params, endog=y[:, 0])
             return np.column_stack(sf)
 
         dsf = _approx_fprime_cs_scalar(self.endog[:, None], f)
@@ -834,7 +971,15 @@ class BetaModel(GenericLikelihoodModel):
         exog : array_like, optional
             Array of predictor variables for mean.
         exog_precision : array_like, optional
-            Array of predictor variables for precision.
+            Array of predictor variables for precision. Required if `exog`
+            is given and the model was created with `exog_precision`.
+
+            .. versionchanged:: 0.16.0
+
+               Without `exog_precision`, a new `exog` with as many rows as
+               the model's `exog_precision` uses it with a FutureWarning,
+               and an `exog` with another number of rows raises a
+               ValueError. See ``predict``.
 
         Returns
         -------
@@ -844,7 +989,7 @@ class BetaModel(GenericLikelihoodModel):
         """
         mean = self.predict(params, exog=exog)
         precision = self.predict(
-            params, exog_precision=exog_precision, which="precision"
+            params, exog=exog, exog_precision=exog_precision, which="precision"
         )
         return precision * mean, precision * (1 - mean)
 
@@ -859,12 +1004,20 @@ class BetaModel(GenericLikelihoodModel):
         exog : array_like, optional
             Array of predictor variables for mean.
         exog_precision : array_like, optional
-            Array of predictor variables for precision.
+            Array of predictor variables for precision. Required if `exog`
+            is given and the model was created with `exog_precision`.
+
+            .. versionchanged:: 0.16.0
+
+               Without `exog_precision`, a new `exog` with as many rows as
+               the model's `exog_precision` uses it with a FutureWarning,
+               and an `exog` with another number of rows raises a
+               ValueError. See ``predict``.
 
         Returns
         -------
-        Instance of a scipy frozen distribution based on estimated
-        parameters.
+        scipy.stats.distributions.rv_frozen
+            Frozen beta distribution based on the estimated parameters.
 
         See Also
         --------
@@ -938,7 +1091,15 @@ class BetaResults(GenericLikelihoodModelResults, _LLRMixin):
         exog : array_like, optional
             Array of predictor variables for mean.
         exog_precision : array_like, optional
-            Array of predictor variables for precision.
+            Array of predictor variables for precision. Required if `exog`
+            is given and the model was created with `exog_precision`.
+
+            .. versionchanged:: 0.16.0
+
+               Without `exog_precision`, a new `exog` with as many rows as
+               the model's `exog_precision` uses it with a FutureWarning,
+               and an `exog` with another number of rows raises a
+               ValueError. See ``predict``.
         transform : bool, optional
             If transform is True and formulas have been used, then predictor
             ``exog`` is passed through the formula processing. Default is True.
@@ -951,7 +1112,10 @@ class BetaResults(GenericLikelihoodModelResults, _LLRMixin):
         """
         mean = self.predict(exog=exog, transform=transform)
         precision = self.predict(
-            exog_precision=exog_precision, which="precision", transform=transform
+            exog=exog,
+            exog_precision=exog_precision,
+            which="precision",
+            transform=transform,
         )
         return precision * mean, precision * (1 - mean)
 
@@ -964,15 +1128,23 @@ class BetaResults(GenericLikelihoodModelResults, _LLRMixin):
         exog : array_like, optional
             Array of predictor variables for mean.
         exog_precision : array_like, optional
-            Array of predictor variables for precision.
+            Array of predictor variables for precision. Required if `exog`
+            is given and the model was created with `exog_precision`.
+
+            .. versionchanged:: 0.16.0
+
+               Without `exog_precision`, a new `exog` with as many rows as
+               the model's `exog_precision` uses it with a FutureWarning,
+               and an `exog` with another number of rows raises a
+               ValueError. See ``predict``.
         transform : bool, optional
             If transform is True and formulas have been used, then predictor
             ``exog`` is passed through the formula processing. Default is True.
 
         Returns
         -------
-        Instance of a scipy frozen distribution based on estimated
-        parameters.
+        scipy.stats.distributions.rv_frozen
+            Frozen beta distribution based on the estimated parameters.
 
         See Also
         --------
@@ -1017,9 +1189,9 @@ class BetaResults(GenericLikelihoodModelResults, _LLRMixin):
         Support for multi-link and multi-exog models is still experimental
         in MLEInfluence. Interface and some definitions might still change.
 
-        Difference to R betareg: Betareg has the same general leverage
-        as this model. However, they use a linear approximation hat matrix
-        to scale and studentize influence and residual statistics.
+        Other implementations of beta regression use the same generalized
+        leverage, but scale and studentize influence and residual
+        statistics with a linear approximation of the hat matrix.
         MLEInfluence uses the generalized leverage as hat_matrix_diag.
         Additionally, MLEInfluence uses pearson residuals for residual
         analysis.
@@ -1029,6 +1201,21 @@ class BetaResults(GenericLikelihoodModelResults, _LLRMixin):
         return MLEInfluence(self)
 
     def bootstrap(self, *args, **kwargs):
+        """
+        Bootstrap is not available for Beta regression
+
+        Parameters
+        ----------
+        *args
+            Not used.
+        **kwargs
+            Not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
         raise NotImplementedError
 
 

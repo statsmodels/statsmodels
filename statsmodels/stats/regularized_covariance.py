@@ -1,6 +1,7 @@
 import numpy as np
 
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools.validation import array_like
 
 
 def _calc_nodewise_row(exog, idx, alpha):
@@ -82,12 +83,14 @@ def _calc_nodewise_weight(exog, nodewise_row, idx, alpha):
     ind = list(range(p))
     ind.pop(idx)
 
-    # handle array alphas
-    if not np.isscalar(alpha):
-        alpha = alpha[ind]
+    # with array alphas the penalty is sum_j alpha_j |nodewise_row_j|
+    if np.isscalar(alpha):
+        penalty = alpha * np.linalg.norm(nodewise_row, 1)
+    else:
+        penalty = np.sum(alpha[ind] * np.abs(nodewise_row))
 
     d = np.linalg.norm(exog[:, idx] - exog[:, ind].dot(nodewise_row)) ** 2
-    d = np.sqrt(d / n + alpha * np.linalg.norm(nodewise_row, 1))
+    d = np.sqrt(d / n + penalty)
     return d
 
 
@@ -158,11 +161,20 @@ class RegularizedInvCovariance:
 
         Parameters
         ----------
-        alpha : scalar, optional
-            Regularizing constant.
+        alpha : float or array_like, optional
+            Regularizing constant, the weight of the L1 penalty in the
+            nodewise regressions. If an array, it contains a penalty weight
+            for each column of `exog`; the regression of a column on the
+            other columns uses their weights.
+
+            .. versionchanged:: 0.16.0
+
+               alpha can be an array of penalty weights.
         """
 
         n, p = self.exog.shape
+        if not np.isscalar(alpha):
+            alpha = array_like(alpha, "alpha", ndim=1, shape=(p,))
 
         nodewise_row_l = []
         nodewise_weight_l = []

@@ -1,0 +1,4 @@
+- ``GMM`` with ``weights_method="hac"`` and no ``maxlag`` in ``wargs`` raises
+  a ``ValueError`` that says so; without ``wargs`` it raised a ``TypeError``.
+  The weight matrix no longer writes the default kernel into the caller's
+  ``wargs``. :pr:`11908`

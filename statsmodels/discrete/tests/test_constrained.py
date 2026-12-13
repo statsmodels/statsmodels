@@ -226,6 +226,43 @@ class TestPoissonConstrained1c(CheckPoissonConstrainedMixin):
         cls.res1m = mod.fit_constrained(constr, method="newton", disp=0)
 
 
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0", "cluster"])
+def test_poisson_fit_constrained_cov_type(cov_type):
+    # The constraint x1 = x2 is the same as a model with the sum of x1 and
+    # x2 as one regressor. The covariance of the parameters is the covariance
+    # of the restricted model, mapped to the original parameters.
+    rng = np.random.default_rng(20261212)
+    nobs = 200
+    x = rng.normal(size=(nobs, 3))
+    exog = add_constant(x)
+    exposure = rng.uniform(1, 2, size=nobs)
+    mu = exposure * np.exp(0.2 + 0.3 * x[:, 0] + 0.3 * x[:, 1] - 0.2 * x[:, 2])
+    endog = rng.poisson(mu)
+    kwds = {}
+    if cov_type == "cluster":
+        kwds["cov_kwds"] = {"groups": np.repeat(np.arange(40), 5)}
+
+    mod = Poisson(endog, exog, exposure=exposure)
+    res = mod.fit_constrained("x1 = x2", cov_type=cov_type, disp=0, **kwds)
+
+    exog_r = np.column_stack((exog[:, 0], exog[:, 1] + exog[:, 2], exog[:, 3]))
+    mod_r = Poisson(endog, exog_r, exposure=exposure)
+    res_r = mod_r.fit(cov_type=cov_type, disp=0, **kwds)
+    # parameters of the model = transformation of those of the restricted model
+    transf = np.array([[1, 0, 0], [0, 1, 0], [0, 1, 0], [0, 0, 1]])
+    assert_allclose(res.params, transf @ res_r.params, rtol=1e-6)
+    assert_allclose(
+        res.cov_params(), transf @ res_r.cov_params() @ transf.T, rtol=1e-5, atol=1e-12
+    )
+    assert_allclose(res.llf, res_r.llf, rtol=1e-10)
+    # the covariance type changes the standard errors
+    res_nr = mod.fit_constrained("x1 = x2", disp=0)
+    if cov_type == "nonrobust":
+        assert_allclose(res.bse, res_nr.bse, rtol=1e-12)
+    else:
+        assert np.abs(res.bse / res_nr.bse - 1).max() > 0.01
+
+
 class TestPoissonNoConstrained(CheckPoissonConstrainedMixin):
 
     @classmethod

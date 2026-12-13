@@ -1,0 +1,3 @@
+- ``OrdinalGEE`` and ``NominalGEE`` accept an ``offset`` with one column, such
+  as ``df[["off"]]``, and use it as a 1-d array. It raised a ``ValueError``.
+  :pr:`11813`

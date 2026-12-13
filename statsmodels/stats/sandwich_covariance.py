@@ -187,7 +187,7 @@ def _HCCM(results, scale):
     ----------
     results : result instance
         Regression results instance; uses ``results.model.pinv_wexog``.
-    scale : ndarray
+    scale : array_like
         1-D array of scale values, treated as the diagonal of the middle
         matrix in the sandwich.
 
@@ -196,6 +196,8 @@ def _HCCM(results, scale):
     H : ndarray
         The sandwich covariance matrix.
     """
+    # the residuals of results of pandas data are a Series
+    scale = np.asarray(scale)
     H = np.dot(results.model.pinv_wexog, scale[:, None] * results.model.pinv_wexog.T)
     return H
 
@@ -276,13 +278,20 @@ def cov_hc0(results):
     """
     Heteroscedasticity robust covariance matrix, White's (1980) HC0
 
-    Defined as sqrt(diag(X.T X)^(-1)X.T diag(e_i^(2)) X(X.T X)^(-1)) where
+    Defined as (X.T X)^(-1)X.T diag(e_i^(2)) X(X.T X)^(-1) where
     e_i = resid[i]. See statsmodels.RegressionResults.
+
+    .. versionchanged:: 0.16.0
+
+       For WLS and GLS results the weighted residuals ``results.wresid`` are
+       used, so that the covariance agrees with
+       ``RegressionResults.cov_HC0``. Before, the unweighted residuals were
+       used.
 
     Parameters
     ----------
     results : result instance
-        Results instance from an OLS regression.
+        Results instance from an OLS, WLS or GLS regression.
 
     Returns
     -------
@@ -291,7 +300,7 @@ def cov_hc0(results):
         parameter estimates.
     """
 
-    het_scale = results.resid**2  # or whitened residuals? only OLS?
+    het_scale = results.wresid**2
     cov_hc0 = _HCCM(results, het_scale)
 
     return cov_hc0
@@ -301,12 +310,19 @@ def cov_hc1(results):
     """
     Heteroscedasticity robust covariance matrix, MacKinnon-White's HC1
 
-    Defined as sqrt(diag(n/(n-p)*HC_0)). See statsmodels.RegressionResults.
+    Defined as n/(n-p)*HC_0. See statsmodels.RegressionResults.
+
+    .. versionchanged:: 0.16.0
+
+       For WLS and GLS results the weighted residuals ``results.wresid`` are
+       used, so that the covariance agrees with
+       ``RegressionResults.cov_HC1``. Before, the unweighted residuals were
+       used.
 
     Parameters
     ----------
     results : result instance
-        Results instance from an OLS regression.
+        Results instance from an OLS, WLS or GLS regression.
 
     Returns
     -------
@@ -315,7 +331,7 @@ def cov_hc1(results):
         parameter estimates.
     """
 
-    het_scale = results.nobs/(results.df_resid)*(results.resid**2)
+    het_scale = results.nobs / results.df_resid * results.wresid**2
     cov_hc1 = _HCCM(results, het_scale)
     return cov_hc1
 
@@ -332,11 +348,15 @@ def cov_hc2(results):
        Observations with leverage one are dropped from the sandwich with a
        ``ValueWarning``, and the variance of the parameters that depend on
        them is ``nan``. Before, it depended on floating point rounding.
+       For WLS and GLS results the weighted residuals ``results.wresid`` are
+       used, so that the covariance agrees with
+       ``RegressionResults.cov_HC2``. Before, the unweighted residuals were
+       used.
 
     Parameters
     ----------
     results : result instance
-        Results instance from an OLS regression.
+        Results instance from an OLS, WLS or GLS regression.
 
     Returns
     -------
@@ -346,7 +366,7 @@ def cov_hc2(results):
     """
 
     h, lev_one = _hc_leverage(results)
-    het_scale = results.resid**2 / (1 - h)
+    het_scale = results.wresid**2 / (1 - h)
     cov_hc2_ = _nan_lev_one_params(results, _HCCM(results, het_scale), lev_one)
     return cov_hc2_
 
@@ -363,11 +383,15 @@ def cov_hc3(results):
        Observations with leverage one are dropped from the sandwich with a
        ``ValueWarning``, and the variance of the parameters that depend on
        them is ``nan``. Before, it depended on floating point rounding.
+       For WLS and GLS results the weighted residuals ``results.wresid`` are
+       used, so that the covariance agrees with
+       ``RegressionResults.cov_HC3``. Before, the unweighted residuals were
+       used.
 
     Parameters
     ----------
     results : result instance
-        Results instance from an OLS regression.
+        Results instance from an OLS, WLS or GLS regression.
 
     Returns
     -------
@@ -377,7 +401,7 @@ def cov_hc3(results):
     """
 
     h, lev_one = _hc_leverage(results)
-    het_scale = (results.resid / (1 - h)) ** 2
+    het_scale = (results.wresid / (1 - h)) ** 2
     cov_hc3_ = _nan_lev_one_params(results, _HCCM(results, het_scale), lev_one)
     return cov_hc3_
 
@@ -810,8 +834,10 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
     results : result instance
        result of a regression, uses results.model.exog and results.resid
        TODO: this should use wexog instead
-    group : array_like of int
-        Integer-valued index of clusters or groups.
+    group : array_like
+        Cluster or group label of each observation. Labels that are not
+        integers, e.g. strings, are recoded to integers. A single column,
+        with shape (nobs, 1), is used as the 1-d array of labels.
     use_correction : bool, optional
        If true (default), then the small sample correction factor is used.
     crv_type : {"cluster", "cluster-crv3", "cluster-jk"}, optional
@@ -840,6 +866,9 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
 
     xu, hessian_inv = _get_sandwich_arrays(results, cov_type="clu")
 
+    if np.ndim(group) == 2 and np.shape(group)[1] == 1:
+        # a single column of labels; the jackknife needs a 1-d group
+        group = np.asarray(group)[:, 0]
     if not hasattr(group, "dtype") or group.dtype != np.dtype("int"):
         clusters, group = np.unique(group, return_inverse=True)
     else:
@@ -988,8 +1017,9 @@ def cov_white_simple(results, use_correction=True):
 
     Notes
     -----
-    This produces the same result as cov_hc0, and does not include any small
-    sample correction.
+    With ``use_correction=False`` this produces the same result as cov_hc0.
+    The default small sample correction multiplies it by
+    ``nobs / (nobs - k_params)``, which gives cov_hc1 for OLS.
 
     verified (against LinearRegressionResults and Peterson)
 

@@ -1,0 +1,5 @@
+- ``RegressionFDR.threshold`` takes the threshold over the nonzero absolute
+  values of the statistics, as Barber and Candes (2015) do. It returned the
+  smallest statistic with an estimated FDR at most the target, which could be
+  zero or negative and then selected variables with a zero or negative
+  statistic. :pr:`11766`

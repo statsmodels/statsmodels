@@ -14,6 +14,10 @@ R Venables, B Ripley. 'Modern Applied Statistics in S'  Springer, New York,
     2002.
 """
 
+from statsmodels.compat.numpy import np_matrix_rank
+
+import warnings
+
 import numpy as np
 from scipy import stats
 
@@ -130,8 +134,8 @@ class RLM(base.LikelihoodModel):
         self.normalized_cov_params = np.dot(
             self.pinv_wexog, np.transpose(self.pinv_wexog)
         )
-        self.df_resid = float(self.exog.shape[0] - np.linalg.matrix_rank(self.exog))
-        self.df_model = float(np.linalg.matrix_rank(self.exog) - 1)
+        self.df_resid = float(self.exog.shape[0] - np_matrix_rank(self.exog))
+        self.df_model = float(np_matrix_rank(self.exog) - 1)
         self.nobs = float(self.endog.shape[0])
 
     def score(self, params):
@@ -253,10 +257,11 @@ class RLM(base.LikelihoodModel):
         scale_est : {"mad"}, HuberScale or callable, optional
             Indicates the estimate to use for scaling the weights in the IRLS.
             The default is 'mad' (median absolute deviation).  Other options are
-            'HuberScale' for Huber's proposal 2. Huber's proposal 2 has
-            optional keyword arguments d, tol, and maxiter for specifying the
-            tuning constant, the convergence tolerance, and the maximum number
-            of iterations. Custom callables can accept either ``resid`` or
+            a statsmodels.robust.scale.HuberScale instance for Huber's
+            proposal 2. HuberScale has optional keyword arguments d, tol, and
+            maxiter for specifying the tuning constant, the convergence
+            tolerance, and the maximum number of iterations. Custom callables
+            can accept either ``resid`` or
             ``(model, resid)`` and must return the scale estimate. The ``model``
             object provides useful attributes like ``nobs`` and ``df_resid``
             that may be needed in scale estimation. Due to backward compatibility
@@ -284,6 +289,14 @@ class RLM(base.LikelihoodModel):
         -------
         results : statsmodels.robust.robust_linear_model.RLMResults
             Results instance
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           A function given as `scale_est` is stored by its name in the
+           ``fit_options`` of the results, which the summaries show, instead
+           of the function itself.
 
         Examples
         --------
@@ -350,7 +363,7 @@ class RLM(base.LikelihoodModel):
 
         if not start_scale:
             self.scale = self._estimate_scale(wls_results.resid, scale_est)
-        elif start_scale:
+        else:
             self.scale = start_scale
             if not update_scale:
                 scale_est = "fixed"
@@ -405,7 +418,8 @@ class RLM(base.LikelihoodModel):
         results.fit_history = history
         results.fit_options = dict(
             cov=cov,
-            scale_est=scale_est,
+            # a function is stored by its name, which the summaries show
+            scale_est=getattr(scale_est, "__name__", scale_est),
             norm=self.M.__class__.__name__,
             conv=conv,
         )
@@ -456,9 +470,10 @@ class RLMResults(base.LikelihoodModelResults):
     df_resid : float
         See RLM.df_resid
     fit_history : dict
-        Contains information about the iterations. Its keys are `deviance`,
-        `params`, `iteration` and the convergence criteria specified in
-        `RLM.fit`, if different from `deviance` or `params`.
+        Contains information about the iterations. Its keys are `params`,
+        `scale`, `iteration` and, for the convergence criteria "dev",
+        "sresid" and "weights" of `RLM.fit`, `deviance`, `sresid` or
+        `weights`.
     fit_options : dict
         Contains the options given to fit.
     fittedvalues : ndarray
@@ -480,8 +495,9 @@ class RLMResults(base.LikelihoodModelResults):
         The type of scale is determined in the arguments to the fit method in
         RLM.  The reported scale is taken from the residuals of the weighted
         least squares in the last IRLS iteration if update_scale is True.  If
-        update_scale is False, then it is the scale given by the first OLS
-        fit before the IRLS iterations.
+        update_scale is False, then it is `start_scale` if given, and
+        otherwise the scale given by the first OLS fit before the IRLS
+        iterations.
     sresid : ndarray
         The scaled residuals.
     tvalues : ndarray
@@ -594,7 +610,7 @@ class RLMResults(base.LikelihoodModelResults):
     def chisq(self):
         return (self.params / self.bse) ** 2
 
-    def summary(self, yname=None, xname=None, title=None, alpha=0.05, return_fmt="text"):
+    def summary(self, yname=None, xname=None, title=None, alpha=0.05, return_fmt=None):
         """
         Summarize the fitted model
 
@@ -602,7 +618,7 @@ class RLMResults(base.LikelihoodModelResults):
         ----------
         yname : str, optional
             Name of the dependent variable (optional)
-        xname : list[str], optional
+        xname : list of str, optional
             Names for the exogenous variables. Default is `var_##` where
             `##` is the 0-based index of the regressor. Must match the
             number of parameters in the model
@@ -612,7 +628,12 @@ class RLMResults(base.LikelihoodModelResults):
         alpha : float, optional
             Significance level for the confidence intervals
         return_fmt : str, optional
-            Unused
+            Unused.
+
+            .. deprecated:: 0.16.0
+
+               return_fmt has no effect and will be removed after statsmodels
+               0.18 is released.
 
         Returns
         -------
@@ -620,6 +641,14 @@ class RLMResults(base.LikelihoodModelResults):
             Instance holding the summary tables and text, which can be
             printed or converted to various output formats.
         """
+        if return_fmt is not None:
+            warnings.warn(
+                "The argument return_fmt of RLMResults.summary has no effect. "
+                "It is deprecated and will be removed after statsmodels 0.18 "
+                "is released.",
+                FutureWarning,
+                stacklevel=2,
+            )
         top_left = [
             ("Dep. Variable:", None),
             ("Model:", None),
@@ -663,9 +692,7 @@ class RLMResults(base.LikelihoodModelResults):
             "the correct ones anymore ."
         )
         etext.append(wstr)
-
-        if etext:
-            smry.add_extra_txt(etext)
+        smry.add_extra_txt(etext)
 
         return smry
 
@@ -677,7 +704,7 @@ class RLMResults(base.LikelihoodModelResults):
 
         Parameters
         ----------
-        xname : list[str], optional
+        xname : list of str, optional
             Names for the exogenous variables. Default is `var_##` where
             `##` is the 0-based index of the regressor. Must match the
             number of parameters in the model
@@ -693,7 +720,7 @@ class RLMResults(base.LikelihoodModelResults):
 
         Returns
         -------
-        smry : Summary instance
+        statsmodels.iolib.summary2.Summary
             This holds the summary tables and text, which can be printed or
             converted to various output formats.
 

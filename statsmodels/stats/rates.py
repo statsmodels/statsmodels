@@ -21,6 +21,27 @@ from statsmodels.tools.validation import array_like, string_like
 norm = stats.norm
 
 
+def _asarray_sequence(*args):
+    """
+    Convert lists and tuples to arrays
+
+    Scalars, arrays and pandas objects are returned as they are, so that the
+    results of the arithmetic have the types of the arguments. Python
+    arithmetic with lists and tuples fails or repeats the sequence.
+
+    Parameters
+    ----------
+    *args
+        The arguments to convert.
+
+    Returns
+    -------
+    tuple
+        The arguments, lists and tuples converted with ``np.asarray``.
+    """
+    return tuple(np.asarray(x) if isinstance(x, (list, tuple)) else x for x in args)
+
+
 method_names_poisson_1samp = {
     "test": [
         "wald",
@@ -114,7 +135,12 @@ def test_poisson(
         data follows a Poisson distribution. Dispersion different from 1
         corresponds to excess-dispersion in Poisson quasi-likelihood (GLM).
         Dispersion coefficient different from one is currently only used in
-        wald and score method.
+        the wald, waldccv and score methods.
+
+        .. versionchanged:: 0.16.0
+
+           The waldccv method uses the dispersion, it used to raise a
+           ``ValueError``.
 
     Returns
     -------
@@ -169,8 +195,11 @@ def test_poisson(
         raise ValueError(msg)
 
     if dispersion != 1:
-        if method not in ["wald", "waldcc", "score"]:
-            msg = "excess dispersion only supported in wald and score methods"
+        if method not in ["wald", "waldccv", "score"]:
+            msg = (
+                "excess dispersion only supported in wald, waldccv and score "
+                "methods"
+            )
             raise ValueError(msg)
 
     dist = "normal"
@@ -317,6 +346,11 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        `alpha`. Scalar inputs retain scalar results; pandas inputs no longer
        preserve Series indexes or alignment.
 
+    .. versionchanged:: 0.16.0
+       The "sqrt" interval clips the lower limit at 0 before squaring. For
+       ``count = 0``, and for small counts with small ``alpha``, the lower
+       limit was positive and with ``count = 0`` the interval had width 0.
+
     Todo:
 
     - missing dispersion,
@@ -393,11 +427,16 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
         )
 
     elif method == "sqrt":
-        # drop, wrong n
+        # invert the sqrt test: |sqrt(count) - sqrt(n * rate)| <= crit / 2
+        # sqrt(n * rate) cannot be negative, so the lower limit is clipped
+        # at 0 before squaring (needed when sqrt(count) < crit / 2).
         crit = stats.norm.isf(alpha)
-        center = rate + crit**2 / (4 * n)
-        whalf = crit * np.sqrt(rate / n)
-        ci = (center - whalf, center + whalf)
+        center = np.sqrt(count)
+        whalf = crit / 2
+        ci = (
+            np.maximum(center - whalf, 0) ** 2 / n,
+            (center + whalf) ** 2 / n,
+        )
 
     elif method == "sqrt-cent":
         crit = stats.norm.isf(alpha)
@@ -537,6 +576,7 @@ def tolerance_int_poisson(
        Poisson and Binomial Variables.” Journal of Quality Technology 13 (2):
        100-110. https://doi.org/10.1080/00224065.1981.11980998.
     """
+    count, exposure, prob, alpha = _asarray_sequence(count, exposure, prob, alpha)
     if np.any(np.asarray(count) < 0):
         raise ValueError("count must be non-negative")
     if np.any(np.asarray(exposure) <= 0):
@@ -629,6 +669,7 @@ def confint_quantile_poisson(
     Hahn, Gerald J, and William Q Meeker. 2010. Statistical Intervals: A Guide
     for Practitioners.
     """
+    count, exposure, prob, alpha = _asarray_sequence(count, exposure, prob, alpha)
     if np.any(np.asarray(count) < 0):
         raise ValueError("count must be non-negative")
     if np.any(np.asarray(exposure) <= 0):
@@ -786,6 +827,51 @@ def _invert_test_confint_2indep(
     return low[0], upp[0]
 
 
+def _confint_score_log_ratio(y1, n1, y2, n2, alpha):
+    """
+    Confidence interval for the rate ratio by inverting the 'score-log' test.
+
+    With t = log(ratio * n1 / n2), N = y1 + y2 and L = log(y1 / y2), the
+    'score-log' (W4A) statistic of ``test_poisson_2indep`` is
+
+        z(t) = sqrt(N) * (L - t) / (2 * cosh(t / 2))
+
+    |z(t)| is not monotone on either side of L: it goes back to 0 as
+    t -> -inf and t -> inf, so the set of not rejected ratios is not an
+    interval. The confidence interval is the part of that set that contains
+    the estimate. On each side of L, sqrt(N) * |L - t| - 2 * crit * cosh(t / 2)
+    is concave with its maximum at t = -+2 * arcsinh(sqrt(N) / crit). If that
+    maximum is not positive, no ratio on that side is rejected and the limit
+    is 0 or inf.
+
+    ``alpha`` is the one-tail level, ``crit = norm.isf(alpha)``.
+    """
+    y1, n1, y2, n2 = float(y1), float(n1), float(y2), float(n2)
+    crit = stats.norm.isf(alpha)
+    nt = y1 + y2
+    lr = np.log(y1 / y2)
+    s = np.sqrt(nt)
+
+    def g(t, sign):
+        return s * sign * (lr - t) - 2 * crit * np.cosh(t / 2)
+
+    t_peak = 2 * np.arcsinh(s / crit)
+    # lower limit, t < lr
+    t_lo = -t_peak
+    if t_lo < lr and g(t_lo, 1) > 0:
+        low = np.exp(optimize.brentq(g, t_lo, lr, args=(1,), xtol=1e-14))
+    else:
+        low = 0.0
+    # upper limit, t > lr
+    t_up = t_peak
+    if t_up > lr and g(t_up, -1) > 0:
+        upp = np.exp(optimize.brentq(g, lr, t_up, args=(-1,), xtol=1e-14))
+    else:
+        upp = np.inf
+    # transform from ratio of expected counts to ratio of rates
+    return low * n2 / n1, upp * n2 / n1
+
+
 method_names_poisson_2indep = {
     "test": {
         "ratio": [
@@ -911,12 +997,16 @@ def test_poisson_2indep(
 
     Parameters
     ----------
-    count1 : int
-        Number of events in first sample, treatment group.
+    count1 : int or array_like
+        Number of events in first sample, treatment group. All methods
+        except the etests ('etest', 'etest-score' and 'etest-wald') accept
+        an array of counts and compute the test elementwise; the etests need
+        scalar counts.
     exposure1 : float
         Total exposure (time * subjects) in first sample.
-    count2 : int
-        Number of events in second sample, control group.
+    count2 : int or array_like
+        Number of events in second sample, control group. Arrays as for
+        ``count1``.
     exposure2 : float
         Total exposure (time * subjects) in second sample.
     value : float, optional
@@ -1021,6 +1111,12 @@ def test_poisson_2indep(
        https://doi.org/10.1016/j.csda.2006.02.004.
 
     """
+    # Some methods use the counts as given, and Python arithmetic with lists
+    # and tuples fails. Scalars and pandas objects are kept as they are, so
+    # that the results keep their types.
+    count1, count2 = (
+        np.asarray(x) if isinstance(x, (list, tuple)) else x for x in (count1, count2)
+    )
 
     # shortcut names
     y1, n1, y2, n2 = (
@@ -1103,6 +1199,9 @@ def test_poisson_2indep(
             raise ValueError(f'method "{method}" not recognized')
 
     else:  # compare == "diff"
+        if method is None:
+            # default method
+            method = "score"
         if value is None:
             value = 0
         if method == "wald":
@@ -1547,6 +1646,7 @@ def tost_poisson_2indep(
     test_poisson_2indep
     confint_poisson_2indep
     """
+    low, upp = _asarray_sequence(low, upp)
     if not np.all(np.less_equal(low, upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low <= upp, got low={low}, upp={upp}"
@@ -1704,6 +1804,7 @@ def nonequivalence_poisson_2indep(
        Econometrics 7 (2): 21. https://doi.org/10.3390/econometrics7020021.
 
     """
+    low, upp = _asarray_sequence(low, upp)
     if not np.all(np.less_equal(low, upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low <= upp, got low={low}, upp={upp}"
@@ -1760,12 +1861,15 @@ def confint_poisson_2indep(
 
     Parameters
     ----------
-    count1 : int
-        Number of events in first sample.
+    count1 : int or array_like
+        Number of events in first sample. All methods except 'score' and
+        'score-log' accept an array of counts and compute the limits
+        elementwise; 'score' and 'score-log' invert a test numerically and
+        need scalar counts.
     exposure1 : float
         Total exposure (time * subjects) in first sample.
-    count2 : int
-        Number of events in second sample.
+    count2 : int or array_like
+        Number of events in second sample. Arrays as for ``count1``.
     exposure2 : float
         Total exposure (time * subjects) in second sample.
     method : str, optional
@@ -1781,7 +1885,13 @@ def confint_poisson_2indep(
           the Null hypothesis
         - 'wald-log': W3A, uses log-ratio, variance based on observed rates
         - 'score-log': W4A, uses log-ratio, variance based on estimate under
-          the Null hypothesis
+          the Null hypothesis. The p-value of this test is not monotone in
+          the ratio, the interval is the set of not rejected ratios that
+          contains the estimate. The lower limit is 0 or the upper limit is
+          inf if the test does not reject any ratio on that side of the
+          estimate, for example when one count is much larger than the
+          other; this depends on the counts, not on the exposures. The
+          interval is nan if a count is 0.
         - 'sqrt': W5A, based on variance stabilizing square root transformation
         - 'sqrtcc' : Fieller interval for the square root of the ratio of the
           expected counts, based on the square roots of the counts plus 0.5
@@ -1802,6 +1912,13 @@ def confint_poisson_2indep(
         - 'waldccv'
         - 'score'
         - 'mover'
+
+        .. versionchanged:: 0.16.0
+
+            The 'score-log' interval for the ratio is the set of not rejected
+            ratios that contains the estimate. Previously the numerical
+            inversion could return limits at which the p-value was not
+            ``alpha``, for small counts. With a zero count it is nan.
 
     compare : {'diff', 'ratio'}, optional
         Default is "ratio".
@@ -1832,6 +1949,12 @@ def confint_poisson_2indep(
        Ratio of Two Poisson Rates." Computational Statistics & Data Analysis
        34 (3): 345-356. https://doi.org/10.1016/S0167-9473(99)00100-0.
     """
+    # Some methods use the counts as given, and Python arithmetic with lists
+    # and tuples fails. Scalars and pandas objects are kept as they are, so
+    # that the results keep their types.
+    count1, count2 = (
+        np.asarray(x) if isinstance(x, (list, tuple)) else x for x in (count1, count2)
+    )
 
     # shortcut names
     y1, n1, y2, n2 = (
@@ -1869,17 +1992,17 @@ def confint_poisson_2indep(
             ci = (center * np.exp(-crit * std), center * np.exp(crit * std))
 
         elif method == "score-log":
-            low, upp = _invert_test_confint_2indep(
-                count1,
-                exposure1,
-                count2,
-                exposure2,
-                alpha=alpha * 2,  # check how alpha is defined
-                method="score-log",
-                compare="ratio",
-                method_start="waldcc",
-            )
-            ci = (low, upp)
+            # squeeze and convert here so that a length-1 array or Series,
+            # which is valid input, does not hit the scalar conversion
+            # inside _confint_score_log_ratio
+            y1s, n1s = float(np.squeeze(y1)), float(np.squeeze(n1))
+            y2s, n2s = float(np.squeeze(y2)), float(np.squeeze(n2))
+            if y1s > 0 and y2s > 0:
+                ci = _confint_score_log_ratio(y1s, n1s, y2s, n2s, alpha)
+            else:
+                # log(y1 / y2) is not finite, the score-log test rejects
+                # every ratio and there is no interval to invert.
+                ci = (np.nan, np.nan)
 
         elif method == "waldcc":
             crit = stats.norm.isf(alpha)
@@ -2168,6 +2291,7 @@ def power_poisson_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    alpha, dispersion = _asarray_sequence(alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -2390,6 +2514,7 @@ def power_equivalence_poisson_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    low, upp, alpha, dispersion = _asarray_sequence(low, upp, alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -2449,54 +2574,6 @@ def power_equivalence_poisson_2indep(
         return res
     else:
         return pow_[0]
-
-
-def _power_equivalence_het_v0(
-    es_low,
-    es_upp,
-    nobs,
-    alpha=0.05,
-    std_null_low=None,
-    std_null_upp=None,
-    std_alternative=None,
-):
-    """
-    Power for equivalence test
-
-    Parameters
-    ----------
-    es_low : float
-        Effect size relative to the lower equivalence margin.
-    es_upp : float
-        Effect size relative to the upper equivalence margin.
-    nobs : float or int
-        Number of observations.
-    alpha : float in interval (0, 1), optional
-        Significance level of the test.
-    std_null_low : float, optional
-        Standard deviation under the null hypothesis at the lower margin.
-    std_null_upp : float, optional
-        Standard deviation under the null hypothesis at the upper margin.
-    std_alternative : float, optional
-        Standard deviation under the alternative hypothesis.
-
-    Returns
-    -------
-    float
-        Power of the equivalence test.
-    """
-
-    s0_low = std_null_low
-    s0_upp = std_null_upp
-    s1 = std_alternative
-
-    crit = norm.isf(alpha)
-    pow_ = (
-        norm.cdf((np.sqrt(nobs) * es_low - crit * s0_low) / s1)
-        + norm.cdf((np.sqrt(nobs) * es_upp - crit * s0_upp) / s1)
-        - 1
-    )
-    return pow_
 
 
 def _power_equivalence_het(
@@ -2682,6 +2759,7 @@ def power_poisson_diff_2indep(
     .. [2] PASS manual chapter 436
 
     """
+    (alpha,) = _asarray_sequence(alpha)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -2769,10 +2847,12 @@ def _var_cmle_negbin(rate1, rate2, nobs_ratio, exposure=1, value=1, dispersion=0
         1 + nobs_ratio * value
     )
     c = rate0 + nobs_ratio * rate1
-    if dispersion == 0:
-        r0 = -c / b
-    else:
-        r0 = (-b - np.sqrt(b**2 - 4 * a * c)) / (2 * a)
+    # The quadratic equation for r0 is linear in the Poisson case, dispersion
+    # = 0, where the quadratic formula divides 0 by 0. dispersion can be an
+    # array with zero and positive elements.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r0_quad = (-b - np.sqrt(b**2 - 4 * a * c)) / (2 * a)
+    r0 = np.where(np.equal(dispersion, 0), -c / b, r0_quad)[()]
     r1 = r0 * value
     v = (
         1 / exposure / r0 * (1 + 1 / value / nobs_ratio)
@@ -2911,6 +2991,7 @@ def power_negbin_ratio_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    alpha, dispersion = _asarray_sequence(alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
@@ -3067,6 +3148,7 @@ def power_equivalence_neginb_2indep(
        376-87. https://doi.org/10.1002/sim.5947.
     .. [3] PASS documentation
     """
+    low, upp, alpha, dispersion = _asarray_sequence(low, upp, alpha, dispersion)
     if np.any(np.asarray(nobs1) <= 0):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):

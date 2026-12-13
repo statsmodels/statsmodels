@@ -28,7 +28,7 @@ from statsmodels.discrete.discrete_model import (
     Poisson,
     Probit,
 )
-from statsmodels.sandbox.regression.tests.test_gmm_poisson import DATA
+from statsmodels.regression.tests.test_gmm_poisson import DATA
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tools.tools import add_constant
 

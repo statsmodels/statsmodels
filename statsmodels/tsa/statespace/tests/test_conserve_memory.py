@@ -28,6 +28,16 @@ dta = macrodata.load_pandas().data
 dta.index = pd.date_range(start="1959-01-01", end="2009-07-01", freq="QS")
 
 
+# With memory_no_likelihood the default covariance matrix is cov_type="approx",
+# which is not positive semidefinite at some of the parameters below (they
+# are not estimates)
+COV_NOT_PSD_IGNORE = (
+    "ignore:Covariance matrix is not positive semidefinite"
+    ":statsmodels.tools.sm_exceptions.HessianInversionWarning"
+)
+
+
+@pytest.mark.filterwarnings(COV_NOT_PSD_IGNORE)
 @pytest.mark.parametrize("concentrate", [True, False])
 @pytest.mark.parametrize("univariate", [True, False])
 @pytest.mark.parametrize("diffuse", [True, False])
@@ -61,6 +71,7 @@ def test_memory_no_likelihood(concentrate, univariate, diffuse,
     assert_allclose(res1.llf, res2.llf)
 
 
+@pytest.mark.filterwarnings(COV_NOT_PSD_IGNORE)
 @pytest.mark.parametrize("concentrate", [True, False])
 @pytest.mark.parametrize("univariate", [True, False])
 @pytest.mark.parametrize("diffuse", [True, False])
@@ -97,6 +108,7 @@ def test_memory_no_likelihood_extras(concentrate, univariate, diffuse,
     assert_allclose(res1.llf, res2.llf)
 
 
+@pytest.mark.filterwarnings(COV_NOT_PSD_IGNORE)
 @pytest.mark.parametrize("univariate", [True, False])
 @pytest.mark.parametrize("diffuse", [True, False])
 def test_memory_no_likelihood_multivariate(univariate, diffuse):
@@ -125,6 +137,7 @@ def test_memory_no_likelihood_multivariate(univariate, diffuse):
     assert_allclose(res1.llf, res2.llf)
 
 
+@pytest.mark.filterwarnings(COV_NOT_PSD_IGNORE)
 @pytest.mark.parametrize("univariate", [True, False])
 @pytest.mark.parametrize("diffuse", [True, False])
 @pytest.mark.parametrize("collapsed", [True, False])
@@ -359,3 +372,40 @@ def test_invalid_fittedvalues_resid_predict():
             res.predict(dynamic=True)
         with pytest.raises(ValueError, match=message):
             res.predict(start=endog.index[10], dynamic=True)
+
+
+@pytest.mark.parametrize(
+    "conserve_memory",
+    [
+        MEMORY_CONSERVE,
+        MEMORY_NO_GAIN | MEMORY_NO_PREDICTED_COV,
+        MEMORY_NO_GAIN | MEMORY_NO_FORECAST_COV,
+    ],
+    ids=["conserve", "no-gain-predicted-cov", "no-gain-forecast-cov"],
+)
+@pytest.mark.parametrize("nobs", [2, 20])
+def test_kalman_gain_not_stored(conserve_memory, nobs):
+    # Without the stored Kalman gain, the gain is computed from the predicted
+    # state and forecast error covariance matrices of every period. If those
+    # were not stored either, this raised IndexError (a sample of 20 periods)
+    # or gave wrong values (2 periods), from the matrices of other periods
+    endog = dta["infl"].iloc[:nobs]
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 1))
+    # No covariance matrix: with MEMORY_CONSERVE it is the numerical Hessian,
+    # which is not positive semidefinite at these parameters, and so warns
+    res = mod.filter([0.5, 0.2, 2.0], conserve_memory=conserve_memory,
+                     cov_type="none")
+    with pytest.raises(ValueError, match="The Kalman gain is not available"):
+        _ = res.filter_results.kalman_gain
+
+
+@pytest.mark.parametrize("nobs", [2, 20])
+def test_kalman_gain_computed(nobs):
+    # With the covariance matrices, the gain that was not stored is computed,
+    # and it equals the gain stored by the filter
+    endog = dta["infl"].iloc[:nobs]
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 1))
+    desired = mod.filter([0.5, 0.2, 2.0]).filter_results.kalman_gain
+    res = mod.filter([0.5, 0.2, 2.0], conserve_memory=MEMORY_NO_GAIN)
+    assert res.filter_results._kalman_gain is None
+    assert_allclose(res.filter_results.kalman_gain, desired, rtol=1e-10)

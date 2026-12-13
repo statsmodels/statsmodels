@@ -92,9 +92,11 @@ def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
         n = n[ii]
         utime = utime[ii]
 
-    # The survival function probabilities.
+    # The survival function probabilities.  Everyone at risk fails when n
+    # equals d. With fractional weights and entry times n is a difference of
+    # cumulative sums and equals d only up to rounding.
     sp = 1 - d / n.astype(np.float64)
-    ii = sp < 1e-16
+    ii = (sp < 1e-16) | np.isclose(n, d, rtol=1e-12, atol=0)
     sp[ii] = 1e-16
     sp = np.log(sp)
     sp = np.cumsum(sp)
@@ -104,23 +106,18 @@ def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
     if not retall:
         return sp, utime, rtime, n, d
 
-    # Standard errors
-    if weights is None:
-        # Greenwood's formula
-        denom = n * (n - d)
-        denom = np.clip(denom, 1e-12, np.inf)
-        se = d / denom.astype(np.float64)
-        se[(n == d) | (n == 0)] = np.nan
-        se = np.cumsum(se)
-        se = np.sqrt(se)
-        locs = np.isfinite(se) | (sp != 0)
-        se[locs] *= sp[locs]
-        se[~locs] = np.nan
-    else:
-        # Tsiatis' (1981) formula
-        se = d / (n * n).astype(np.float64)
-        se = np.cumsum(se)
-        se = np.sqrt(se)
+    # Standard errors, Greenwood's formula.  With frequency weights n and d
+    # are weighted counts, so integer weights give the standard errors of
+    # the data with each row repeated by its weight.
+    denom = n * (n - d)
+    denom = np.clip(denom, 1e-12, np.inf)
+    se = d / denom.astype(np.float64)
+    se[ii | (n == 0)] = np.nan
+    se = np.cumsum(se)
+    se = np.sqrt(se)
+    locs = np.isfinite(se) | (sp != 0)
+    se[locs] *= sp[locs]
+    se[~locs] = np.nan
 
     return sp, se, utime, rtime, n, d
 
@@ -374,8 +371,20 @@ class SurvfuncRight:
         The estimated value of the survivor function at each time
         point in `surv_times`.
     surv_prob_se : ndarray
-        The standard errors for the values in `surv_prob`.  Not available
-        if exog is provided.
+        The standard errors for the values in `surv_prob`, from Greenwood's
+        formula.  Not available if exog is provided.
+
+        .. versionchanged:: 0.16.0
+
+           With ``freq_weights``, Greenwood's formula is used with the
+           weighted counts, as without weights.  Previously Tsiatis'
+           standard error of the cumulative hazard, which is on the log
+           scale, was returned.
+
+           At a time when everyone at risk fails the standard error is NaN
+           and the survival probability 0, also if rounding makes the
+           weighted counts of the risk set and of the events differ
+           (fractional weights with ``entry``).
     surv_times : ndarray
         The points where the survival function changes.
     n_risk : ndarray
@@ -714,8 +723,7 @@ class SurvfuncRight:
             raise ValueError("alpha must be set to 0.05")
 
         transform = string_like(transform, "transform", options=("log", "arcsin"))
-        # Greenwood sum.  surv_prob_se uses Tsiatis' formula when
-        # freq_weights are given, so it is not used here.
+        # Greenwood sum, (surv_prob_se / surv_prob)**2.
         n_risk = np.asarray(self.n_risk, dtype=np.float64)
         n_events = np.asarray(self.n_events, dtype=np.float64)
         with np.errstate(divide="ignore", invalid="ignore"):

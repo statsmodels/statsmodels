@@ -201,6 +201,13 @@ class TestTrimmedR1:
         tm2 = tm.reset_fraction(0.0)
         assert_equal(tm2.nobs_reduced, tm2.nobs)
 
+        # 18 observations: trimming 9 at each tail leaves none
+        with pytest.raises(ValueError, match="Proportion too big"):
+            TrimmedMean(tm.data[:18], 0.5)
+        tm3 = TrimmedMean(tm.data[:18], 0.45)
+        assert_equal(tm3.nobs_reduced, 2)
+        assert_allclose(tm3.mean_trimmed, np.sort(tm.data[:18])[8:10].mean())
+
     @pytest.mark.parametrize("axis", [0, 1])
     def test_vectorized(self, axis):
         tm = self.tm
@@ -237,6 +244,17 @@ class TestTrimmedR1:
         assert_allclose(s2, [s, s], rtol=1e-13)
         assert_allclose(pv2, [pv, pv], rtol=1e-13)
         assert_allclose(df2, df, rtol=1e-13)
+
+
+def test_scale_transform_invalid_transform_message():
+    # the message listed "exp", which is not an option, instead of identity
+    from statsmodels.stats.robust_compare import scale_transform
+
+    msg = "transform should be abs, square, identity or a callable"
+    with pytest.raises(ValueError, match=msg):
+        scale_transform(np.ones(3), transform=5)
+    x = np.array([1.0, 2.0, 4.0])
+    assert_allclose(scale_transform(x, transform="identity"), x - 2.0)
 
 
 class TestTrimmedRAnova:

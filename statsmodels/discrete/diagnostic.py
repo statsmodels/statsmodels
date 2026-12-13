@@ -18,7 +18,6 @@ from statsmodels.discrete._diagnostics_count import (
     test_poisson_zeroinflation_jh,
     test_poisson_zeros,
 )
-from statsmodels.stats.diagnostic_gen import test_chisquare_binning
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.sm_exceptions import ModelWarning
 
@@ -45,6 +44,16 @@ class CountDiagnostic:
 
     @cache_readonly
     def probs_predicted(self):
+        """
+        Predicted probabilities of the counts for each observation
+
+        Returns
+        -------
+        ndarray
+            Array with observations in rows and the counts 0, ..., `y_max`
+            in columns. The counts go up to the largest observed count if
+            `y_max` is None.
+        """
         if self.y_max is not None:
             kwds = {"y_values": np.arange(self.y_max + 1)}
         else:
@@ -153,6 +162,10 @@ class PoissonDiagnostic(CountDiagnostic):
     Parameters
     ----------
     results : PoissonResults instance
+        Results instance of a fitted Poisson model.
+    y_max : int, optional
+        Largest count to include when computing predicted probabilities for
+        counts. Default is the largest observed count.
     """
 
     def __init__(self, results, y_max=None):
@@ -167,6 +180,13 @@ class PoissonDiagnostic(CountDiagnostic):
         DispersionResults
             See :class:`~statsmodels.discrete._diagnostics_count.DispersionResults`
             for a description of the attributes.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The "CT nb1" test regresses on a constant. Before, it was the same
+           as the "CT nb2" test.
         """
         res = test_poisson_dispersion(self.results)
         return res
@@ -200,21 +220,41 @@ class PoissonDiagnostic(CountDiagnostic):
 
         Notes
         -----
-        If method = "prob", then the moment test of He et al 1_ is used based
-        on the explicit formula in Tang and Tang 2_.
+        If method = "prob", then the moment test of He et al [1]_ is used based
+        on the explicit formula in Tang and Tang [2]_.
 
         If method = "broek" and exog_infl is None, then the test by Van den
-        Broek 3_ is used. This is a score test against an alternative of
+        Broek [3]_ is used. This is a score test against an alternative of
         constant zero inflation or deflation.
 
         If method = "broek" and exog_infl is provided, then the extension of
         the broek test to varying zero inflation or deflation by Jansakul and
-        Hinde is used.
+        Hinde [4]_ is used.
 
         Warning: The Broek and the Jansakul and Hinde tests are not numerically
         stable when the probability of zeros in Poisson is small, i.e., if the
         conditional means of the estimated Poisson distribution are large.
         In these cases, p-values will not be accurate.
+
+        References
+        ----------
+        .. [1] He, Hua, Hui Zhang, Peng Ye, and Wan Tang. 2019. “A Test of
+               Inflated Zeros for Poisson Regression Models.” Statistical
+               Methods in Medical Research 28 (4): 1157-69.
+               https://doi.org/10.1177/0962280217749991.
+
+        .. [2] Tang, Yi, and Wan Tang. 2018. “Testing Modified Zeros for
+               Poisson Regression Models.” Statistical Methods in Medical
+               Research, September. https://doi.org/10.1177/0962280218796253.
+
+        .. [3] Broek, Jan van den. 1995. “A Score Test for Zero Inflation in a
+               Poisson Distribution.” Biometrics 51 (2): 738-43.
+               https://doi.org/10.2307/2532959.
+
+        .. [4] Jansakul, N., and J. P. Hinde. 2002. “Score Tests for
+               Zero-Inflated Poisson Models.” Computational Statistics & Data
+               Analysis 40 (1): 75-96.
+               https://doi.org/10.1016/S0167-9473(01)00104-9.
         """
         if method == "prob":
             if exog_infl is not None:
@@ -233,96 +273,4 @@ class PoissonDiagnostic(CountDiagnostic):
                     exog_infl = exog_infl[:, None]
                 res = test_poisson_zeroinflation_jh(self.results, exog_infl=exog_infl)
 
-        return res
-
-    def _chisquare_binned(
-        self,
-        sort_var=None,
-        bins=10,
-        k_max=None,
-        df=None,
-        sort_method="quicksort",
-        frac_upp=0.1,
-        alpha_nc=0.05,
-    ):
-        """
-        Hosmer-Lemeshow style test for count data
-
-        Note, this does not take into account that parameters are estimated.
-        The distribution of the test statistic is only an approximation.
-
-        This corresponds to the Hosmer-Lemeshow type test for an ordinal
-        response variable. The outcome space y = k is partitioned into bins
-        and treated as ordinal variable.
-        The observations are split into approximately equal sized groups
-        of observations sorted according to ``sort_var``.
-
-        Parameters
-        ----------
-        sort_var : array_like, optional
-            1-dimensional array used for sorting observations into bins.
-            If None, the linear predictor, ``results.predict(which="lin")``,
-            is used.
-        bins : int, optional
-            Number of bins used for the Hosmer-Lemeshow type grouping.
-        k_max : int, optional
-            Largest count included before the upper tail is truncated into
-            a single bin. If None, it is chosen so that approximately
-            `frac_upp` of the observations fall in the truncated upper bin.
-        df : int, optional
-            Degrees of freedom of the chi-square distribution used for the
-            test. If None, it is computed from the number of bins and
-            counts.
-        sort_method : str, optional
-            Sorting method used by :func:`numpy.argsort` when binning by
-            `sort_var`.
-        frac_upp : float, optional
-            Fraction of observations used to determine the truncation point
-            of the upper tail when `k_max` is None.
-        alpha_nc : float, optional
-            Significance level used in the computation of the noncentrality
-            parameter confidence interval.
-
-        Returns
-        -------
-        ChisquareBinningResult
-            See
-            :class:`~statsmodels.stats.diagnostic_gen.ChisquareBinningResult`
-            for a description of the attributes.
-        """
-
-        if sort_var is None:
-            sort_var = self.results.predict(which="lin")
-
-        endog = self.results.model.endog
-        # not sure yet how this is supposed to work
-        # max_count = endog.max * 2
-        # no option for max count in predict
-        # counts = (endog == np.arange(max_count)).astype(int)
-        expected = self.results.predict(which="prob")
-        counts = (endog[:, None] == np.arange(expected.shape[1])).astype(int)
-
-        # truncate upper tail
-        if k_max is None:
-            nobs = len(endog)
-            icumcounts_sum = nobs - counts.sum(0).cumsum(0)
-            k_max = np.argmax(icumcounts_sum < nobs * frac_upp) - 1
-        expected = expected[:, :k_max]
-        counts = counts[:, :k_max]
-        # we should correct for or include truncated upper bin
-        # inplace modification, we cannot reuse expected and counts anymore
-        expected[:, -1] += 1 - expected.sum(1)
-        counts[:, -1] += 1 - counts.sum(1)
-
-        # TODO: what's the correct df, same as for multinomial/ordered ?
-        res = test_chisquare_binning(
-            counts,
-            expected,
-            sort_var=sort_var,
-            bins=bins,
-            df=df,
-            ordered=True,
-            sort_method=sort_method,
-            alpha_nc=alpha_nc,
-        )
         return res

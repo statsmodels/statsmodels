@@ -1,4 +1,3 @@
-from statsmodels.sandbox.stats.runs import Runs, runstest_1samp, runstest_2samp
 from statsmodels.stats.contingency_tables import (
     SquareTable,
     StratifiedTable,
@@ -107,6 +106,7 @@ from .oneway import (  # mean and scale; power; from stats; effect size
     equivalence_scale_oneway,
     f2_to_wellek,
     fstat_to_wellek,
+    icc_oneway,
     power_equivalence_oneway,
     simulate_power_equivalence_oneway,
     test_scale_oneway,
@@ -162,6 +162,7 @@ from .rates import (  # 1 sample:; 2-sample; power
     tolerance_int_poisson,
     tost_poisson_2indep,
 )
+from .runs import Runs, runstest_1samp, runstest_2samp
 from .sandwich_covariance import (
     cov_cluster,
     cov_cluster_2groups,
@@ -279,6 +280,7 @@ __all__ = [
     "het_breuschpagan",
     "het_goldfeldquandt",
     "het_white",
+    "icc_oneway",
     "jarque_bera",
     "jonckheere_terpstra",
     "krippendorff_alpha",

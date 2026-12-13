@@ -43,9 +43,9 @@ def trimboth(a, proportiontocut, axis=0):
 
     Examples
     --------
-    >>> from scipy import stats
+    >>> from statsmodels.stats.robust_compare import trimboth
     >>> a = np.arange(20)
-    >>> b = stats.trimboth(a, 0.1)
+    >>> b = trimboth(a, 0.1)
     >>> b.shape
     (16,)
     """
@@ -313,7 +313,7 @@ def scale_transform(data, center="median", transform="abs", trim_frac=0.2, axis=
     elif callable(transform):
         tfunc = transform
     else:
-        raise ValueError("transform should be abs, square or exp")
+        raise ValueError("transform should be abs, square, identity or a callable")
 
     if isinstance(center, str):
         center = string_like(

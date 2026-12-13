@@ -1,10 +1,12 @@
+import itertools
 import warnings
 
 import numpy as np
+from numpy.polynomial.hermite_e import hermeval
 import numpy.testing as npt
 from numpy.testing import assert_allclose, assert_equal
 import pytest
-from scipy import stats
+from scipy import integrate, stats
 from scipy.special import factorial, factorial2, gamma
 
 from statsmodels.distributions.edgeworth import (
@@ -12,6 +14,7 @@ from statsmodels.distributions.edgeworth import (
     _faa_di_bruno_partitions,
     cumulant_from_moments,
 )
+from statsmodels.stats.moment_helpers import mc2cum, mnc2cum
 
 
 class TestFaaDiBruno:
@@ -51,12 +54,63 @@ def _chi2_cumulant(n, df):
     return 2 ** (n - 1) * factorial(n - 1) * df
 
 
+def _edgeworth_pdf_reference(x, cum):
+    # Edgeworth expansion of the pdf, written as
+    #   exp(sum_j kappa_j / j! (-D)**j) phi
+    # with (-D)**n phi = He_n phi, kept through the terms of order
+    # n**(-(len(cum) - 2) / 2). Every kappa_j (j >= 3) of the standardized
+    # variable is of order n**(-(j - 2) / 2). The sum runs over all counts
+    # k_j of the cumulants j = 3, ..., len(cum) with sum((j - 2) * k_j) at most
+    # len(cum) - 2: no integer partitions are needed.
+    ncum = len(cum)
+    mu, sigma = cum[0], np.sqrt(cum[1])
+    z = (np.asarray(x, dtype=float) - mu) / sigma
+    orders = range(3, ncum + 1)
+    max_counts = [(ncum - 2) // (j - 2) for j in orders]
+    total = 0.0
+    for counts in itertools.product(*[range(m + 1) for m in max_counts]):
+        if sum((j - 2) * k for j, k in zip(orders, counts, strict=True)) > ncum - 2:
+            continue
+        coef = 1.0
+        degree = 0
+        for j, k in zip(orders, counts, strict=True):
+            kappa = cum[j - 1] / sigma**j
+            coef *= (kappa / factorial(j)) ** k / factorial(k)
+            degree += j * k
+        total = total + coef * hermeval(z, [0] * degree + [1])
+    return total * stats.norm.pdf(z) / sigma
+
+
+@pytest.mark.filterwarnings("ignore:cumulant_from_moments is deprecated:FutureWarning")
 class TestCumulants:
     def test_badvalues(self):
         with pytest.raises(ValueError):
             cumulant_from_moments([1, 2, 3], 0)
         with pytest.raises(ValueError):
             cumulant_from_moments([1, 2, 3], 4)
+
+    def test_beyond_fourth_not_implemented(self):
+        # the cumulants are available up to the 4th, with enough moments
+        with pytest.raises(NotImplementedError, match="not yet implemented"):
+            cumulant_from_moments([1, 2, 3, 4, 5], 5)
+
+    @pytest.mark.parametrize("convert", [list, tuple, np.asarray])
+    def test_gamma_raw_and_central_moments(self, convert):
+        # cumulants of gamma(a, scale=s): kappa_n = a * (n - 1)! * s**n
+        a, s = 2.5, 1.5
+        raw = [stats.gamma.moment(n, a, scale=s) for n in range(1, 5)]
+        mean = raw[0]
+        central = [stats.gamma.moment(n, a, loc=-mean, scale=s) for n in range(1, 5)]
+        assert_allclose(central[0], 0, atol=1e-12)  # mean of a centered variable
+        expected = [a * factorial(n - 1) * s**n for n in range(1, 5)]
+        for n in range(1, 5):
+            assert_allclose(cumulant_from_moments(convert(raw), n), expected[n - 1])
+        # central moments (the first one is zero) give the same cumulants but
+        # the first: the mean has been subtracted
+        for n in range(2, 5):
+            assert_allclose(
+                cumulant_from_moments(convert(central), n), expected[n - 1]
+            )
 
     def test_norm(self):
         N = 4
@@ -73,11 +127,87 @@ class TestCumulants:
             kappa = cumulant_from_moments(momt, n)
             assert_allclose(kappa, _chi2_cumulant(n, df))
 
+    def test_deprecated(self):
+        # the replacements in moment_helpers give the same cumulants, also
+        # of the higher orders that cumulant_from_moments does not have
+        a, s = 2.5, 1.5
+        raw = [stats.gamma.moment(n, a, scale=s) for n in range(1, 6)]
+        with pytest.warns(FutureWarning, match="cumulant_from_moments is deprecated"):
+            kappa = [cumulant_from_moments(raw, n) for n in range(1, 5)]
+        expected = [a * factorial(n - 1) * s**n for n in range(1, 6)]
+        assert_allclose(kappa, expected[:4])
+        assert_allclose(mnc2cum(raw), expected)
+        central = [stats.gamma.moment(n, a, loc=-raw[0], scale=s) for n in range(1, 6)]
+        assert_allclose(mc2cum([raw[0], *central[1:]]), expected)
+
 
 class TestExpandedNormal:
     def test_too_few_cumulants(self):
         with pytest.raises(ValueError):
             ExpandedNormal([1])
+
+    def test_cumulant_limit(self):
+        # up to six cumulants (the expansion through order n**(-2)) are
+        # implemented, more raise
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            ExpandedNormal([0.0, 1.0, 0.1, 0.1, 0.1, 0.1])
+            with pytest.raises(NotImplementedError, match="not yet implemented"):
+                ExpandedNormal([0.0, 1.0, 0.1, 0.1, 0.1, 0.1, 0.1])
+
+    @pytest.mark.parametrize(
+        "cum",
+        [
+            [0.5, 2.0],
+            [0.5, 2.0, 0.3],
+            [0.5, 2.0, 0.3, 0.4],
+            [-1.0, 0.7, 0.05, 0.03, -0.02],
+            [2.0, 1.5, 0.1, 0.1, 0.05, 0.02],
+            # Poisson with rate 16 (all cumulants are 16), as an ndarray
+            16 * np.ones(4),
+        ],
+        ids=["2", "3", "4", "5", "6", "poisson"],
+    )
+    def test_pdf_cdf_against_expansion(self, cum):
+        # pdf: the Hermite expansion written out term by term, which does not
+        # use integer partitions. cdf, sf: integral of that pdf.
+        cum = np.asarray(cum, dtype=float)
+        sigma = np.sqrt(cum[1])
+        x = cum[0] + sigma * np.linspace(-2.5, 2.5, 5)
+        with warnings.catch_warnings():
+            # the pdf of some of these has zeros, which is warned about
+            warnings.simplefilter("ignore", RuntimeWarning)
+            ne = ExpandedNormal(cum)
+
+        pdf_expected = _edgeworth_pdf_reference(x, cum)
+        assert_allclose(ne.pdf(x), pdf_expected, rtol=1e-10, atol=1e-14)
+
+        # the lower limit is below the point where the density is 1e-12
+        low = cum[0] - 12 * sigma
+        cdf_expected = np.array(
+            [
+                integrate.quad(_edgeworth_pdf_reference, low, xi, args=(cum,))[0]
+                for xi in x
+            ]
+        )
+        # quad's own error is about 1e-10 here, cdf values are about 0.01-1
+        assert_allclose(ne.cdf(x), cdf_expected, rtol=1e-7, atol=1e-9)
+        assert_allclose(ne.sf(x), 1 - cdf_expected, rtol=1e-7, atol=1e-9)
+
+    def test_poisson_ndarray_cumulants(self):
+        # The cumulants of the Poisson distribution are all equal to the
+        # rate. The pdf of the 4th order expansion is close to the pmf and
+        # does not depend on the container of the cumulants (it was far off
+        # for an ndarray, the cumulants were modified in place).
+        rate = 16
+        ne_array = ExpandedNormal(rate * np.ones(4))
+        ne_list = ExpandedNormal([rate] * 4)
+        x = np.arange(6, 27)
+        assert_allclose(ne_array.pdf(x), ne_list.pdf(x), rtol=1e-12)
+        # Edgeworth is an approximation of the pmf by a density: tolerance of
+        # 3%: the difference is at most 0.2% within one standard deviation of
+        # the mean and at most 1.6% out to 2.5 standard deviations (6 to 26)
+        assert_allclose(ne_array.pdf(x), stats.poisson.pmf(x, rate), rtol=0.03)
 
     def test_coefficients(self):
         with warnings.catch_warnings():

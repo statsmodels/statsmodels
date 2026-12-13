@@ -158,6 +158,12 @@ def robust_skewness(y, axis=0):
         Axis along which the skewness measures are computed.  If `None`, the
         entire array is used.
 
+        .. versionchanged:: 0.16.0
+
+           A negative axis gives the same result as the equivalent
+           non-negative axis. Before, ``sk3`` and ``sk4`` were wrong for
+           square input and other shapes raised a ``ValueError``.
+
     Returns
     -------
     sk1 : ndarray
@@ -205,14 +211,8 @@ def robust_skewness(y, axis=0):
     q1, q2, q3 = np.percentile(y, [25.0, 50.0, 75.0], axis=axis)
 
     mu = y.mean(axis)
-    shape = (y.size,)
-    if axis is not None:
-        shape = list(mu.shape)
-        shape.insert(axis, 1)
-        shape = tuple(shape)
-
-    mu_b = np.reshape(mu, shape)
-    q2_b = np.reshape(q2, shape)
+    mu_b = np.expand_dims(mu, axis)
+    q2_b = np.expand_dims(q2, axis)
 
     sigma = np.sqrt(np.mean(((y - mu_b)**2), axis))
 
@@ -311,7 +311,7 @@ def robust_kurtosis(y, axis=0, ab=(5.0, 50.0), dg=(2.5, 25.0), excess=True):
 
     Parameters
     ----------
-    y : ndarray
+    y : array_like
         Data to compute use in the estimator.
     axis : int or None, optional
         Axis along which the kurtosis are computed.  If `None`, the
@@ -438,9 +438,8 @@ def _medcouple_1d_legacy(y):
 
     # Parameter changes the algorithm to the slower for large n
 
+    # _medcouple_1d has checked that y is 1-d
     y = np.squeeze(np.asarray(y))
-    if y.ndim != 1:
-        raise ValueError("y must be squeezable to a 1-d array")
 
     y = np.sort(y)
 
@@ -498,20 +497,9 @@ def _wmedian(A, W):
 
     Notes
     -----
-    This is a helper function for the O(N log N) medcouple algorithm.
+    This is a helper function for the O(N log N) medcouple algorithm. A and W
+    are built by _construct_A_W from data without nan, so they are not checked.
     """
-
-    # Validation: NaN protection
-    if np.any(np.isnan(A)) or np.any(np.isnan(W)):
-        raise ValueError("A and W may not contain NaN.")
-
-    # Ensure 1-d arrays
-    if A.ndim != 1 or W.ndim != 1:
-        raise ValueError("A and W must be 1-dimensional arrays.")
-
-    # Ensure same length
-    if A.shape[0] != W.shape[0]:
-        raise ValueError("A and W must have the same length.")
 
     # Sort A and W according to A
     idx = np.argsort(A)

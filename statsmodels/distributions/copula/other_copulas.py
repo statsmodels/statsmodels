@@ -32,9 +32,9 @@ class IndependenceCopula(Copula):
     Notes
     -----
     IndependenceCopula does not have copula parameters.
-    If non-empty ``args`` are provided in methods, then a ValueError is raised.
-    The ``args`` keyword is provided for a consistent interface across
-    copulas.
+    If non-empty ``args`` are provided to ``rvs``, then a ValueError is
+    raised. The other methods ignore ``args``. The ``args`` keyword is provided
+    for a consistent interface across copulas.
 
     """
 
@@ -64,7 +64,7 @@ class IndependenceCopula(Copula):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -72,7 +72,7 @@ class IndependenceCopula(Copula):
 
         Returns
         -------
-        sample : array_like (nobs, k_dim)
+        sample : ndarray of shape (nobs, k_dim)
             Sample from the copula.
         """
         self._handle_args(args)
@@ -204,11 +204,6 @@ def rvs_kernel(sample, size, bw=1, k_func=None, return_extras=False, rng=None):
         return krvs, idx, xi
     else:
         return krvs
-
-
-def _kernel_rvs_beta(x, bw, rng=None):
-    # Beta kernel for density, pdf, estimation
-    return stats.beta.rvs(x / bw + 1, (1 - x) / bw + 1, size=x.shape, random_state=rng)
 
 
 def _kernel_rvs_beta1(x, bw, rng=None):

@@ -15,6 +15,8 @@ code written by James P. Lesage in Applied Econometrics Using MATLAB(1999).PP.
 Prinoth (christian at prinoth dot name).
 """
 
+from statsmodels.compat.numpy import np_matrix_rank
+
 import warnings
 
 import numpy as np
@@ -113,6 +115,7 @@ class QuantReg(RegressionModel):
         bandwidth="hsheather",
         max_iter=1000,
         p_tol=1e-6,
+        bandwidth_scale=None,
         **kwargs,
     ):
         """
@@ -156,23 +159,104 @@ class QuantReg(RegressionModel):
             - hsheather: Hall-Sheather (1988)
             - bofinger: Bofinger (1975)
             - chamberlain: Chamberlain (1994)
+
+            The bandwidth h, on the probability scale, is halved until
+            ``q - h`` and ``q + h`` are strictly between 0 and 1.
+
+            .. versionchanged:: 0.16.0
+
+               h is halved when ``q - h`` or ``q + h`` is outside of (0, 1),
+               which happens in small samples or for quantiles close to 0
+               or 1. The standard errors were nan.
         max_iter : int, optional
             Maximum number of iterations.
         p_tol : float, optional
             Convergence tolerance for the iterative parameter estimates.
+        bandwidth_scale : {None, 'resid', 'endog'}, optional
+            Scale that converts the bandwidth from the probability scale to
+            the scale of the residuals:
+
+            - resid : ``min(std(resid), iqr(resid) / 1.34)``, as in R's
+              quantreg and Koenker (2005).
+            - endog : ``min(std(endog), iqr(resid) / 1.34)``, the bandwidth
+              used before statsmodels 0.16.0.
+            - None : ``resid``, with a FutureWarning that the bandwidth
+              changed. Pass ``resid`` to silence the warning.
+
+            .. versionadded:: 0.16.0
+
+            .. versionchanged:: 0.16.0
+
+               The bandwidth used the standard deviation of `endog` instead
+               of the standard deviation of the residuals. This affects the
+               standard errors, ``bandwidth`` and ``sparsity``.
+
+            .. deprecated:: 0.16.0
+
+               ``endog`` is deprecated and will be removed in statsmodels
+               0.18.0.
         **kwargs
-            Additional keyword arguments, accepted for API compatibility.
+            Not used. Passing any keyword argument, such as ``use_t`` or
+            ``cov_type``, which are ignored, warns.
+
+            .. deprecated:: 0.16.0
+
+               Keyword arguments other than the parameters above are
+               deprecated and will raise a TypeError in statsmodels 0.17.0.
+               They were silently ignored.
 
         Returns
         -------
         RegressionResultsWrapper
             Results instance for the fitted quantile regression, with
             additional ``q``, ``iterations``, ``sparsity``, ``bandwidth``,
-            and ``history`` attributes.
+            and ``history`` attributes. Its ``cov_type`` is the value of
+            `vcov`.
+
+            .. versionchanged:: 0.16.0
+
+               ``cov_type`` is "robust" or "iid". It was "nonrobust" for
+               both.
         """
+        if kwargs:
+            names = ", ".join(sorted(kwargs))
+            warnings.warn(
+                f"QuantReg.fit does not use the keyword arguments {names}, "
+                "which are ignored. Unknown keyword arguments are deprecated "
+                "and will raise a TypeError in statsmodels 0.17.0.",
+                FutureWarning,
+                stacklevel=2,
+            )
         q = float_like(q, "q")
         if not 0 < q < 1:
             raise ValueError(f"q must be strictly between 0 and 1, got {q}")
+        bandwidth_scale = string_like(
+            bandwidth_scale, "bandwidth_scale", optional=True,
+            options=("resid", "endog"), lower=False,
+        )
+        # TODO(0.18.0): remove "endog" and this warning; default to "resid"
+        if bandwidth_scale is None:
+            warnings.warn(
+                "The kernel bandwidth of QuantReg is scaled by the standard "
+                "deviation of the residuals since statsmodels 0.16.0, as in "
+                "R's quantreg. It used the standard deviation of endog, so "
+                "the standard errors, bandwidth and sparsity can differ from "
+                "earlier versions. Pass bandwidth_scale=\"resid\" to silence "
+                "this warning, or bandwidth_scale=\"endog\" for the earlier "
+                "bandwidth, which is deprecated and will be removed in "
+                "statsmodels 0.18.0.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            bandwidth_scale = "resid"
+        elif bandwidth_scale == "endog":
+            warnings.warn(
+                "bandwidth_scale=\"endog\" is deprecated and will be removed "
+                "in statsmodels 0.18.0. The residuals give the scale used by "
+                "R's quantreg and Koenker (2005).",
+                FutureWarning,
+                stacklevel=2,
+            )
 
         kernel = string_like(
             kernel, "kernel", options=("biw", "cos", "epa", "gau", "par"),
@@ -194,7 +278,7 @@ class QuantReg(RegressionModel):
         endog = self.endog
         exog = self.exog
         nobs = self.nobs
-        exog_rank = np.linalg.matrix_rank(self.exog)
+        exog_rank = np_matrix_rank(self.exog)
         self.rank = exog_rank
         self.df_model = float(self.rank - self.k_constant)
         self.df_resid = self.nobs - self.rank
@@ -231,7 +315,7 @@ class QuantReg(RegressionModel):
             resid = np.where(resid < 0, q * resid, (1 - q) * resid)
             resid = np.abs(resid)
             xstar = exog / resid[:, np.newaxis]
-            diff = np.max(np.abs(beta - beta0))
+            diff = np.max(np.abs(beta - beta0), initial=0.0)
             history["params"].append(beta)
             history["mse"].append(np.mean(resid * resid))
 
@@ -260,11 +344,17 @@ class QuantReg(RegressionModel):
         # Instead, we calculate bandwidth as in Stata 12
         iqre = stats.scoreatpercentile(e, 75) - stats.scoreatpercentile(e, 25)
         h = bandwidth(nobs, q)
-        h = min(np.std(endog), iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
+        # The sparsity is estimated from the quantiles q - h and q + h
+        while q - h <= 0 or q + h >= 1:
+            h /= 2
+        # R uses sqrt(var(uhat)), with the n - 1 divisor
+        sd = np.std(e, ddof=1) if bandwidth_scale == "resid" else np.std(endog)
+        h = min(sd, iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
 
         fhat0 = 1.0 / (nobs * h) * np.sum(kernel(e / h))
 
         vcov = string_like(vcov, "vcov", options=("robust", "iid"), lower=False)
+        cov_type = vcov
         if vcov == "robust":
             # Powell kernel sandwich: the density of the errors is estimated
             # at each observation, which allows it to depend on exog
@@ -280,6 +370,10 @@ class QuantReg(RegressionModel):
             vcov = (1.0 / fhat0) ** 2 * q * (1 - q) * pinv(np.dot(exog.T, exog))
 
         lfit = QuantRegResults(self, beta, normalized_cov_params=vcov)
+        # The covariance is that of the quantile regression estimator, not
+        # the nonrobust OLS one
+        lfit.cov_type = cov_type
+        lfit.cov_kwds = {"description": _VCOV_DESCRIPTIONS[cov_type]}
 
         lfit.q = q
         lfit.iterations = n_iter
@@ -288,6 +382,18 @@ class QuantReg(RegressionModel):
         lfit.history = history
 
         return RegressionResultsWrapper(lfit)
+
+
+_VCOV_DESCRIPTIONS = {
+    "robust": (
+        "Standard errors are based on a kernel estimate of the density of the "
+        "errors at each observation, which allows for heteroskedasticity."
+    ),
+    "iid": (
+        "Standard errors assume that the errors are independent and "
+        "identically distributed."
+    ),
+}
 
 
 def _parzen(u):
@@ -364,7 +470,47 @@ def hall_sheather(n, q, alpha=0.05):
 
 
 def bofinger(n, q):
-    num = 9.0 / 2 * norm.pdf(2 * norm.ppf(q)) ** 4
+    r"""
+    Bofinger bandwidth for the sparsity estimate
+
+    Parameters
+    ----------
+    n : int
+        The number of observations.
+    q : float or array_like
+        The quantile, strictly between 0 and 1.
+
+    Returns
+    -------
+    float or ndarray
+        The bandwidth, on the probability scale. An ndarray if `q` is
+        array_like.
+
+    Notes
+    -----
+    The bandwidth is
+
+    .. math::
+
+       h = n^{-1/5}
+           \left(\frac{4.5 \phi(z_q)^4}{(2 z_q^2 + 1)^2}\right)^{1/5}
+
+    where :math:`z_q` is the :math:`q` quantile and :math:`\phi` the density
+    of the standard normal distribution. It is the same as
+    ``bandwidth.rq(q, n, hs=FALSE)`` in the R package quantreg.
+
+    .. versionchanged:: 0.16.0
+
+       The density is evaluated at :math:`z_q`. It was evaluated at
+       :math:`2 z_q`, which gave a too small bandwidth for every `q` other
+       than 0.5.
+
+    References
+    ----------
+    Bofinger, E. (1975). Estimation of a density function using order
+    statistics. Australian Journal of Statistics 17: 1-17.
+    """
+    num = 9.0 / 2 * norm.pdf(norm.ppf(q)) ** 4
     den = (2 * norm.ppf(q) ** 2 + 1) ** 2
     h = n ** (-1.0 / 5) * (num / den) ** (1.0 / 5)
     return h
@@ -471,6 +617,13 @@ class QuantRegResults(RegressionResults):
         return np.nan
 
     @cache_readonly
+    def fvalue(self):
+        # The F statistic of OLS does not apply to a pinball-loss fit, as
+        # the overrides above. Without this, a cov_type other than
+        # "nonrobust" would select the Wald form of RegressionResults.
+        return np.nan
+
+    @cache_readonly
     def HC0_se(self):
         raise NotImplementedError
 
@@ -519,6 +672,13 @@ class QuantRegResults(RegressionResults):
         See Also
         --------
         statsmodels.iolib.summary.Summary : class to hold summary results
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The method is "IRLS", iterated reweighted least squares. It was
+           "Least Squares".
         """
         # Cache the data-dependent scalars computed below as a plain dict
         # (not cache_readonly) so that summary() keeps working after
@@ -537,7 +697,7 @@ class QuantRegResults(RegressionResults):
         top_left = [
             ("Dep. Variable:", None),
             ("Model:", None),
-            ("Method:", ["Least Squares"]),
+            ("Method:", ["IRLS"]),
             ("Date:", None),
             ("Time:", None),
         ]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from statsmodels.compat.numpy import np_matrix_rank
 from statsmodels.compat.python import lzip
 
 from collections import defaultdict
@@ -1063,7 +1064,7 @@ class GenericLikelihoodModel(LikelihoodModel):
         # and should contain any preprocessing that needs to be done for a model
         if self.exog is not None:
             # assume constant
-            er = np.linalg.matrix_rank(self.exog)
+            er = np_matrix_rank(self.exog)
             self.df_model = float(er - 1)
             self.df_resid = float(self.exog.shape[0] - er)
         else:
@@ -1202,7 +1203,7 @@ class GenericLikelihoodModel(LikelihoodModel):
         full_output=1,
         disp=1,
         callback=None,
-        retall=0,
+        retall=False,
         **kwargs,
     ):
         """
@@ -1228,6 +1229,7 @@ class GenericLikelihoodModel(LikelihoodModel):
             current parameter vector.
         retall : bool, optional
             Set to True to return list of solutions at each iteration.
+            Available in Results object's mle_retvals attribute.
         **kwargs
             Additional keyword arguments passed to `LikelihoodModel.fit`.
 
@@ -1235,6 +1237,20 @@ class GenericLikelihoodModel(LikelihoodModel):
         -------
         GenericLikelihoodModelResults
             The fitted model results.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The parameters without names in ``exog_names`` are named before
+           the results are created, so that every fit counts them once, as
+           extra parameters, in ``df_model``, ``df_resid``, ``aic`` and
+           ``bic``. Before, without exog the first fit counted them in
+           ``df_model`` too, which doubled their number in ``aic`` and
+           ``bic``, and later fits subtracted them twice from ``df_resid``.
+           With exog the first fit did not subtract them from ``df_resid``.
+           If the model counted them in ``k_extra`` and ``df_resid``, later
+           fits subtracted them twice from ``df_resid``.
         """
         if start_params is None:
             if hasattr(self, "start_params"):
@@ -1254,23 +1270,30 @@ class GenericLikelihoodModel(LikelihoodModel):
             full_output=full_output,
             disp=disp,
             callback=callback,
+            retall=retall,
             **kwargs,
         )
 
-        results_class = getattr(self, "results_class", GenericLikelihoodModelResults)
-        genericmlefit = results_class(self, mlefit)
-
-        # amend param names
+        # amend param names before the results are created, so that the
+        # parameters without names are counted once, as extra parameters, in
+        # df_model and df_resid of this and later fits
         exog_names = [] if (self.exog_names is None) else self.exog_names
         k_miss = len(exog_names) - len(mlefit.params)
         if not k_miss == 0:
             if k_miss < 0:
+                # a model that counts the parameters without names in k_extra,
+                # as DiscretizedModel, has subtracted them from df_resid
+                k_counted = getattr(self, "k_extra", 0)
                 self._set_extra_params_names([f"par{i:d}" for i in range(-k_miss)])
+                self.df_resid += k_counted
             else:
                 # I do not want to raise after we have already fit()
                 warnings.warn(
                     "more exog_names than parameters", ValueWarning, stacklevel=2
                 )
+
+        results_class = getattr(self, "results_class", GenericLikelihoodModelResults)
+        genericmlefit = results_class(self, mlefit)
 
         return genericmlefit
 
@@ -2220,7 +2243,7 @@ class LikelihoodModelResults(Results):
             return ContrastResults(F=F, df_denom=df_resid, df_num=J)  # invcov.shape[0])
         else:
             return ContrastResults(
-                chi2=F, df_denom=J, statistic=F, distribution="chi2", distargs=(J,)
+                chi2=F, df_denom=J, statistic=F, distribution="chi2", dist_args=(J,)
             )
 
     def wald_test_terms(
@@ -2848,6 +2871,14 @@ class ResultMixin:
         results : ndarray
             Parameter estimates for each bootstrap replication.
 
+        Raises
+        ------
+        NotImplementedError
+            If the loglike function was given to the model, as in
+            ``GenericLikelihoodModel(endog, exog, loglike=loglike)``. It
+            depends only on the parameters and cannot be evaluated on the
+            resampled data.
+
         Notes
         -----
         This was mainly written to compare estimators of the standard errors of
@@ -2855,8 +2886,19 @@ class ResultMixin:
         original endog and exog, and therefore is only correct if observations
         are independently distributed.
 
+        Arrays in the keyword arguments of the model whose first dimension is
+        the number of observations, such as an offset, are resampled with the
+        same rows as endog and exog.
+
         This will be moved to apply only to models with independently
         distributed observations.
+
+        .. versionchanged:: 0.16.0
+
+           The arrays of the observations in the keyword arguments of the
+           model are resampled. Before, they were passed to the models of the
+           bootstrap replications unchanged, so that their rows did not match
+           those of the resampled endog and exog.
         """
         results = []
         hascloneattr = True if hasattr(self.model, "cloneattr") else False
@@ -2875,9 +2917,31 @@ class ResultMixin:
                 exog_resamp = None
             # build auxiliary model and fit
             init_kwds = self.model._get_init_kwds()
+            # resample the extra arrays of the observations, such as an offset,
+            # with the same rows as endog and exog
+            for key, value in init_kwds.items():
+                if (
+                    isinstance(value, (np.ndarray, pd.Series, pd.DataFrame))
+                    and value.ndim > 0
+                    and value.shape[0] == self.nobs
+                ):
+                    if isinstance(value, np.ndarray):
+                        init_kwds[key] = value[rvsind]
+                    else:
+                        init_kwds[key] = value.iloc[rvsind]
             fitmod = self.model.__class__(
                 self.endog[rvsind], exog=exog_resamp, **init_kwds
             )
+            if "loglike" in vars(self.model) and "loglike" not in vars(fitmod):
+                # A loglike function given to GenericLikelihoodModel depends
+                # only on params, so that it would give the estimate of the
+                # original data in every replication.
+                raise NotImplementedError(
+                    "bootstrap is not available if the loglike function is "
+                    "given to the model, because it cannot be evaluated on "
+                    "the resampled data. Subclass GenericLikelihoodModel and "
+                    "compute the loglikelihood from endog and exog instead."
+                )
             if hascloneattr:
                 for attr in self.model.cloneattr:
                     setattr(fitmod, attr, getattr(self.model, attr))

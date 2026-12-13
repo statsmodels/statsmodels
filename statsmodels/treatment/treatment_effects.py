@@ -34,8 +34,8 @@ import numpy as np
 import pandas as pd
 from scipy.linalg import block_diag
 
+from statsmodels.base.gmm import GMM
 from statsmodels.regression.linear_model import WLS
-from statsmodels.sandbox.regression.gmm import GMM
 from statsmodels.stats.contrast import ContrastResults
 from statsmodels.tools.docstring import indent
 from statsmodels.tools.validation import array_like
@@ -1132,9 +1132,10 @@ class TreatmentEffect:
         --------
         TreatmentEffectResults
         """
-        # need indicator for reordered observations
+        # need indicator for reordered observations, treated are last.
+        # The count is an integer also for a float treatment indicator.
         tind = np.zeros(len(self.treatment))
-        tind[-self.treatment.sum():] = 1
+        tind[-int(self.treat_mask.sum()):] = 1
         if effect_group == "all":
             probt = None
         elif effect_group in [1, "treated"]:

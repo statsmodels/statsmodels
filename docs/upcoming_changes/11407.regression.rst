@@ -1,0 +1,3 @@
+- ``MixedLM`` now accepts an ``exog_re`` DataFrame or Series of a pandas nullable
+  dtype (for example ``Float64`` or ``Int64``). ``fit`` raised a ``UFuncTypeError``
+  for such input, with or without missing values. :pr:`11407`

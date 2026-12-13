@@ -2,12 +2,13 @@
 
 import calendar
 from typing import TYPE_CHECKING
+import warnings
 
 import numpy as np
 import pandas as pd
 
 from statsmodels.graphics import utils
-from statsmodels.tools.validation import array_like, is_int_like
+from statsmodels.tools.validation import array_like, bool_like, is_int_like
 from statsmodels.tsa.stattools import acf, ccf, pacf, pccf
 
 if TYPE_CHECKING:
@@ -42,7 +43,7 @@ def _prepare_data_corr_plot(x, lags, zero):
     irregular = False if zero else True
     if lags is None:
         # GH 4663 - use a sensible default value
-        nobs = x.shape[0]
+        nobs = len(x)
         lim = min(int(np.ceil(10 * np.log10(nobs))), nobs // 2)
         lags = np.arange(not zero, lim + 1)
     elif np.isscalar(lags):
@@ -176,9 +177,10 @@ def plot_acf(
         If given, this subplot is used to plot in instead of a new figure being
         created.
     lags : int or array_like, optional
-        An int or array of lag values, used on horizontal axis. Uses
-        np.arange(lags) when lags is an int.  If not provided,
-        ``lags=np.arange(len(corr))`` is used.
+        An int or array of lag values, used on horizontal axis. If an int,
+        the lags ``0, 1, ..., lags`` are used (``1, ..., lags`` if `zero` is
+        False). If not provided, the lags up to
+        ``min(ceil(10 * log10(nobs)), nobs // 2)`` are used.
     alpha : float or None, optional
         If a number is given, the confidence intervals for the given level are
         returned. For instance if alpha=.05, 95 % confidence intervals are
@@ -333,9 +335,10 @@ def plot_pacf(
         If given, this subplot is used to plot in instead of a new figure being
         created.
     lags : int or array_like, optional
-        An int or array of lag values, used on horizontal axis. Uses
-        np.arange(lags) when lags is an int.  If not provided,
-        ``lags=np.arange(len(corr))`` is used.
+        An int or array of lag values, used on horizontal axis. If an int,
+        the lags ``0, 1, ..., lags`` are used (``1, ..., lags`` if `zero` is
+        False). If not provided, the lags up to
+        ``min(ceil(10 * log10(nobs)), nobs // 2)`` are used.
     alpha : float or None, optional
         If a number is given, the confidence intervals for the given level are
         returned. For instance if alpha=.05, 95 % confidence intervals are
@@ -344,18 +347,19 @@ def plot_pacf(
     method : str, optional
         Specifies which method for the calculations to use:
 
-        - "ywm" or "ywmle" : Yule-Walker without adjustment. Default.
-        - "yw" or "ywadjusted" : Yule-Walker with sample-size adjustment in
-          denominator for acovf.
+        - "ywm", "ywmle" or "yw_mle" : Yule-Walker without adjustment.
+          Default.
+        - "yw", "ywa", "ywadjusted" or "yw_adjusted" : Yule-Walker with
+          sample-size adjustment in denominator for acovf.
         - "ols" : regression of time series on lags of it and on constant.
         - "ols-inefficient" : regression of time series on lags using a single
           common sample to estimate all pacf coefficients.
         - "ols-adjusted" : regression of time series on lags with a bias
           adjustment.
-        - "ld" or "ldadjusted" : Levinson-Durbin recursion with bias
-          correction.
-        - "ldb" or "ldbiased" : Levinson-Durbin recursion without bias
-          correction.
+        - "ld", "lda", "ldadjusted" or "ld_adjusted" : Levinson-Durbin
+          recursion with bias correction.
+        - "ldb", "ldbiased" or "ld_biased" : Levinson-Durbin recursion
+          without bias correction.
         - "burg" : Burg's partial autocorrelation estimator.
 
     use_vlines : bool, optional
@@ -365,7 +369,7 @@ def plot_pacf(
     title : str, optional
         Title to place on plot.  Default is 'Partial Autocorrelation'
     zero : bool, optional
-        Flag indicating whether to include the 0-lag autocorrelation.
+        Flag indicating whether to include the 0-lag partial autocorrelation.
         Default is True.
     vlines_kwargs : dict, optional
         Optional dictionary of keyword arguments that are passed to vlines.
@@ -472,9 +476,9 @@ def plot_ccf(
         If given, this subplot is used to plot in, otherwise a new figure with
         one subplot is created.
     lags : int or array_like, optional
-        An int or array of lag values, used on the horizontal axis. Uses
-        ``np.arange(lags)`` when lags is an int.  If not provided,
-        ``lags=np.arange(len(corr))`` is used.
+        An int or array of lag values, used on the horizontal axis. If an int,
+        the lags ``0, 1, ..., lags`` are used. If not provided, the lags up to
+        ``min(ceil(10 * log10(nobs)), nobs // 2)`` are used.
     negative_lags : bool, optional
         If True, negative lags are shown on the horizontal axis.
     alpha : float or None, optional
@@ -601,8 +605,10 @@ def plot_pccf(
         figure with one subplot is created.
     lags : int or array_like, optional
         An int or array of lag values, used on the horizontal axis.
-        Uses ``np.arange(lags)`` when lags is an int.  If not
-        provided, ``lags=np.arange(len(corr))`` is used.
+        If an int, the lags ``1, ..., lags`` are used. If not provided, the
+        lags up to ``min(ceil(10 * log10(nobs)), nobs // 2)`` are used.
+        Lag 0 is never plotted, and values of ``lags`` that are not
+        positive are dropped.
     method : str, optional
         Specifies which method for the calculations to use.
 
@@ -739,9 +745,9 @@ def plot_accf_grid(
         If given, this figure is used to plot in, otherwise a new figure
         is created.
     lags : int or array_like, optional
-        An int or array of lag values, used on horizontal axes. Uses
-        ``np.arange(lags)`` when lags is an int.  If not provided,
-        ``lags=np.arange(len(corr))`` is used.
+        An int or array of lag values, used on horizontal axes. If an int,
+        the lags ``0, 1, ..., lags`` are used. If not provided, the lags up to
+        ``min(ceil(10 * log10(nobs)), nobs // 2)`` are used.
     negative_lags : bool, optional
         If True, negative lags are shown on the horizontal axes of plots
         below the main diagonal.
@@ -762,7 +768,9 @@ def plot_accf_grid(
         NaNs are to be treated.
     zero : bool, optional
         Flag indicating whether to include the 0-lag autocorrelations
-        (which are always equal to 1). Default is True.
+        (which are always equal to 1) in the plots on the main diagonal.
+        The plots of the cross-correlations always include lag 0.
+        Default is True.
     auto_ylims : bool, optional
         If True, adjusts automatically the vertical axis limits
         to correlation values.
@@ -801,8 +809,8 @@ def plot_accf_grid(
     """
     from statsmodels.tools.data import _is_using_pandas
 
-    array_like(x, "x", ndim=2)
-    m = x.shape[1]
+    x_array = array_like(x, "x", ndim=2)
+    m = x_array.shape[1]
 
     fig = utils.create_mpl_fig(fig)
     gs = fig.add_gridspec(m, m)
@@ -816,7 +824,7 @@ def plot_accf_grid(
     else:
         varnames = varnames or [f"x[{i}]" for i in range(m)]
 
-        x = np.asarray(x)
+        x = x_array
 
         def get_var(i):
             return x[:, i]
@@ -861,6 +869,19 @@ def plot_accf_grid(
     return fig
 
 
+def _warn_ylabel_name(func, x, ylabel):
+    # After the deprecation, the name of a Series x is the default ylabel
+    if ylabel is None and getattr(x, "name", None) is not None:
+        warnings.warn(
+            f"{func} will use the name of x ({x.name!r}) as the label of the "
+            "y-axis when ylabel is not given after statsmodels 0.18 is "
+            'released. Pass ylabel to choose the label (ylabel="" keeps the '
+            "y-axis unlabeled).",
+            FutureWarning,
+            stacklevel=3,
+        )
+
+
 def seasonal_plot(grouped_x, xticklabels, ylabel=None, ax=None):
     """
     Consider using one of month_plot or quarter_plot unless you need
@@ -870,7 +891,13 @@ def seasonal_plot(grouped_x, xticklabels, ylabel=None, ax=None):
     ----------
     grouped_x : iterable of DataFrames
         Should be a GroupBy object (or similar pair of group_names and groups
-        as DataFrames) with a DatetimeIndex or PeriodIndex
+        as DataFrames) with a DatetimeIndex or PeriodIndex. A group without
+        observations is drawn as an empty slot as wide as the largest group.
+
+        .. versionchanged:: 0.16.0
+
+           Groups without observations are allowed. They raised an
+           IndexError.
     xticklabels : list of str
         List of season labels, one for each group.
     ylabel : str, optional
@@ -886,9 +913,15 @@ def seasonal_plot(grouped_x, xticklabels, ylabel=None, ax=None):
         `ax` is connected.
     """
     fig, ax = utils.create_mpl_ax(ax)
+    groups = [df for _, df in grouped_x]
+    width = max((len(df) for df in groups), default=0)
     start = 0
     ticks = []
-    for _, df in grouped_x:
+    for df in groups:
+        if len(df) == 0:
+            ticks.append(start + (width - 1) / 2)
+            start += width
+            continue
         df = df.copy()  # or sort balks for series. may be better way
         df = df.sort_index()
         nobs = len(df)
@@ -905,7 +938,7 @@ def seasonal_plot(grouped_x, xticklabels, ylabel=None, ax=None):
     return fig
 
 
-def month_plot(x, dates=None, ylabel=None, ax=None):
+def month_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
     """
     Seasonal plot of monthly data
 
@@ -915,18 +948,44 @@ def month_plot(x, dates=None, ylabel=None, ax=None):
         Seasonal data to plot. If dates is None, x must be a pandas object
         with a PeriodIndex or DatetimeIndex with a monthly frequency.
     dates : array_like, optional
-        If `x` is not a pandas object, then dates must be supplied.
+        If `x` is not a pandas object, then dates must be supplied. If given,
+        the values of `x` are used with these dates, also when `x` is a pandas
+        object, whatever its index.
+
+        .. versionchanged:: 0.16.0
+
+           The index of a pandas object `x` is ignored. Its values were
+           aligned on the dates, and were missing unless its index was a
+           PeriodIndex of these dates.
     ylabel : str, optional
-        The label for the y-axis. Will attempt to use the `name` attribute
-        of the Series.
+        The label for the y-axis. No label is drawn if not given.
+
+        .. versionchanged:: 0.16.0
+
+           A FutureWarning is raised when `ylabel` is not given and `x` has
+           a name. After statsmodels 0.18 is released, the name of `x` will
+           be the label when `ylabel` is not given.
     ax : Axes, optional
         Existing axes instance.
+    all_seasons : bool, optional
+        If True, every month has a slot and a label, empty for a month
+        without observations. If False (default), only the months with
+        observations are plotted, next to each other.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
     Figure
        If `ax` is provided, the Figure instance attached to `ax`. Otherwise
        a new Figure instance.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       Only the months that have observations are plotted and labeled. The
+       labels of all the months raised a ValueError when some month had no
+       observations.
 
     Examples
     --------
@@ -944,21 +1003,27 @@ def month_plot(x, dates=None, ylabel=None, ax=None):
     .. plot:: plots/graphics_tsa_month_plot.py
     """
 
+    _warn_ylabel_name("month_plot", x, ylabel)
     if dates is None:
         from statsmodels.tools.data import _check_period_index
 
         _check_period_index(x, freq="M")
     else:
-        x = pd.Series(x, index=pd.PeriodIndex(dates, freq="M"))
+        x = pd.Series(
+            array_like(x, "x", ndim=1), index=pd.PeriodIndex(dates, freq="M")
+        )
 
-    # there's no zero month
-    xticklabels = list(calendar.month_abbr)[1:]
-    return seasonal_plot(
-        x.groupby(lambda y: y.month), xticklabels, ylabel=ylabel, ax=ax
-    )
+    # there's no zero month; only the months with observations are plotted
+    # unless all_seasons is True
+    all_seasons = bool_like(all_seasons, "all_seasons")
+    months = range(1, 13) if all_seasons else np.unique(x.index.month)
+    groups = dict(list(x.groupby(lambda y: y.month)))
+    grouped = [(m, groups.get(m, x.iloc[:0])) for m in months]
+    xticklabels = [calendar.month_abbr[m] for m in months]
+    return seasonal_plot(grouped, xticklabels, ylabel=ylabel, ax=ax)
 
 
-def quarter_plot(x, dates=None, ylabel=None, ax=None):
+def quarter_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
     """
     Seasonal plot of quarterly data
 
@@ -966,20 +1031,46 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None):
     ----------
     x : array_like
         Seasonal data to plot. If dates is None, x must be a pandas object
-        with a PeriodIndex or DatetimeIndex with a monthly frequency.
+        with a PeriodIndex or DatetimeIndex with a quarterly frequency.
     dates : array_like, optional
-        If `x` is not a pandas object, then dates must be supplied.
+        If `x` is not a pandas object, then dates must be supplied. If given,
+        the values of `x` are used with these dates, also when `x` is a pandas
+        object, whatever its index.
+
+        .. versionchanged:: 0.16.0
+
+           The index of a pandas object `x` is ignored. Its values were
+           aligned on the dates, and were missing unless its index was a
+           PeriodIndex of these dates.
     ylabel : str, optional
-        The label for the y-axis. Will attempt to use the `name` attribute
-        of the Series.
+        The label for the y-axis. No label is drawn if not given.
+
+        .. versionchanged:: 0.16.0
+
+           A FutureWarning is raised when `ylabel` is not given and `x` has
+           a name. After statsmodels 0.18 is released, the name of `x` will
+           be the label when `ylabel` is not given.
     ax : Axes, optional
         Existing axes instance.
+    all_seasons : bool, optional
+        If True, every quarter has a slot and a label, empty for a quarter
+        without observations. If False (default), only the quarters with
+        observations are plotted, next to each other.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
     Figure
        If `ax` is provided, the Figure instance attached to `ax`. Otherwise
        a new Figure instance.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       Only the quarters that have observations are plotted and labeled. The
+       labels of all the quarters raised a ValueError when some quarter had
+       no observations.
 
     Examples
     --------
@@ -997,17 +1088,24 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None):
     .. plot:: plots/graphics_tsa_quarter_plot.py
     """
 
+    _warn_ylabel_name("quarter_plot", x, ylabel)
     if dates is None:
         from statsmodels.tools.data import _check_period_index
 
         _check_period_index(x, freq="Q")
     else:
-        x = pd.Series(x, index=pd.PeriodIndex(dates, freq="Q"))
+        x = pd.Series(
+            array_like(x, "x", ndim=1), index=pd.PeriodIndex(dates, freq="Q")
+        )
 
-    xticklabels = ["q1", "q2", "q3", "q4"]
-    return seasonal_plot(
-        x.groupby(lambda y: y.quarter), xticklabels, ylabel=ylabel, ax=ax
-    )
+    # only the quarters with observations are plotted unless all_seasons is
+    # True
+    all_seasons = bool_like(all_seasons, "all_seasons")
+    quarters = range(1, 5) if all_seasons else np.unique(x.index.quarter)
+    groups = dict(list(x.groupby(lambda y: y.quarter)))
+    grouped = [(q, groups.get(q, x.iloc[:0])) for q in quarters]
+    xticklabels = [f"q{q}" for q in quarters]
+    return seasonal_plot(grouped, xticklabels, ylabel=ylabel, ax=ax)
 
 
 def plot_predict(
@@ -1133,6 +1231,19 @@ def seasonal_diagnostic_plot(x, period, subplots=None, labels=None, nrows=1, **k
         Returns a matplotlib object of type Figure with the
         Seasonal-Diagnostic Plot.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       The cycle-subseries include the observations of a last cycle that is
+       not complete. The last observations of the series were left out of the
+       subseries of the first positions of the cycle, unless the number of
+       observations was a multiple of `period`.
+
+    .. versionchanged:: 0.16.0
+       The result of the decomposition of an array, with arrays as components,
+       is accepted: the positions in the series are shown on the horizontal
+       axes. It raised an AttributeError.
+
     Examples
     --------
     >>> from statsmodels.datasets import co2
@@ -1184,11 +1295,12 @@ def seasonal_diagnostic_plot(x, period, subplots=None, labels=None, nrows=1, **k
 
     def seasonplot(x, period, period_length, ax=None):
 
-        where = [
-            period_length * i + period for i in range(x.seasonal.size // period_length)
-        ]
-        seasonal_k = x.seasonal.iloc[where]
-        residual_k = x.resid.iloc[where]
+        # every period_length-th observation from the position period, also in
+        # a last cycle that is not complete
+        # the components are arrays when the series that was decomposed is an
+        # array: the positions in the series are the index
+        seasonal_k = pd.Series(x.seasonal).iloc[period::period_length]
+        residual_k = pd.Series(x.resid).iloc[period::period_length]
         mean = seasonal_k.mean()
 
         ax.plot(seasonal_k.index, seasonal_k + residual_k - mean, ".")

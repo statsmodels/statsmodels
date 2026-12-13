@@ -64,7 +64,7 @@ hurdle_l1 = Holder()
 # generated benchmarks.
 # Created on Mon Nov 24, 2025 with:
 from statsmodels.discrete.truncated_model import HurdleCountModel
-from statsmodels.sandbox.regression.tests.test_gmm_poisson import DATA
+from statsmodels.regression.tests.test_gmm_poisson import DATA
 
 endog = DATA["docvis"]
 exog_names = ["aget", "totchr", "const"]

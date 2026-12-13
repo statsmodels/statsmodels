@@ -1,0 +1,5 @@
+- The ``endog`` attribute of
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` and
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg` is
+  1-D, with one value per observation. It was a 2-D array with a single
+  column. :issue:`608`, :pr:`12028`

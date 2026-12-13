@@ -1,5 +1,6 @@
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal, assert_equal
+import pandas as pd
 import pytest
 
 import statsmodels.api as sm
@@ -16,6 +17,9 @@ try:
     has_cvxopt = True
 except ImportError:
     has_cvxopt = False
+
+requires_cvxopt = pytest.mark.skipif(not has_cvxopt, reason="requires cvxopt")
+design_methods = ["equi", pytest.param("sdp", marks=requires_cvxopt)]
 
 
 def test_equi():
@@ -38,11 +42,57 @@ def test_equi():
     assert_allclose(cm1 - cm3, np.diag(sl * np.ones(4)), rtol=1e-4, atol=1e-4)
 
 
+@pytest.mark.parametrize("nobs", [9, 10])
+def test_equi_needs_twice_as_many_observations_as_variables(nobs):
+    # The equi-correlated construction of Barber and Candes needs n >= 2p:
+    # the knockoffs are built in the orthogonal complement of the p columns.
+    rs = np.random.default_rng(9283)
+    exog = rs.normal(size=(nobs, 5))
+    endog = rs.normal(size=nobs)
+    if nobs < 10:
+        with pytest.raises(ValueError, match="n >= 2\\*p"):
+            RegressionFDR(endog, exog, kr.CorrelationEffects(), rng=rs)
+    else:
+        kn = RegressionFDR(endog, exog, kr.CorrelationEffects(), rng=rs)
+        # standardized columns and knockoffs with the same Gram matrix
+        gram = kn.exog.T @ kn.exog
+        assert_allclose(gram[:5, :5], gram[5:, 5:], rtol=1e-8, atol=1e-10)
+        assert_allclose(np.diag(gram), np.ones(10), rtol=1e-10)
+
+
+@pytest.mark.skipif(has_cvxopt, reason="cvxopt is installed")
+def test_sdp_without_cvxopt_raises():
+    rs = np.random.default_rng(2342)
+    exog = rs.normal(size=(20, 4))
+    endog = rs.normal(size=20)
+    with pytest.raises(ValueError, match="require installation of cvxopt"):
+        RegressionFDR(endog, exog, kr.OLSEffects(), design_method="sdp", rng=rs)
+
+
+def test_dataframe_exog_names():
+    # Column names of a DataFrame label the results; the values are those of
+    # the same data as an ndarray, which is labeled x0, x1, ...
+    rs = np.random.default_rng(3811)
+    x = rs.normal(size=(60, 4))
+    y = x[:, 0] + rs.normal(size=60)
+    names = ["income", "age", "height", "weight"]
+
+    kn_df = RegressionFDR(y, pd.DataFrame(x, columns=names), kr.OLSEffects(), rng=12)
+    kn_arr = RegressionFDR(y, x, kr.OLSEffects(), rng=12)
+
+    assert list(kn_df.fdr_df.index) == names
+    assert list(kn_arr.fdr_df.index) == ["x0", "x1", "x2", "x3"]
+    assert_allclose(kn_df.stats, kn_arr.stats, rtol=1e-12)
+    assert_allclose(kn_df.fdr_df.to_numpy(), kn_arr.fdr_df.to_numpy(), rtol=1e-12)
+    summ = kn_df.summary().as_text()
+    assert "Regression FDR results" in summ
+    for name in names:
+        assert name in summ
+
+
+@requires_cvxopt
 def test_sdp():
     # Test the structure of the SDP knockoff construction.
-
-    if not has_cvxopt:
-        return
 
     rs = np.random.RandomState(2342)
     exog = rs.normal(size=(10, 4))
@@ -61,18 +111,69 @@ def test_sdp():
     assert_allclose(cm1 - cm3, np.diag(sl * np.ones(4)), rtol=1e-5, atol=1e-5)
 
 
+@pytest.mark.parametrize(
+    "corr, seed", [(0.0, 31), (0.0, 60), (0.0, 196), (0.0, 299), (0.6, 70), (0.6, 377)]
+)
+def test_equi_repeated_eigenvalues(corr, seed):
+    # Designs with a repeated eigenvalue of x'x: orthonormal columns
+    # (eigenvalue 1) and equicorrelated columns with correlation 0.6
+    # (eigenvalue 0.4, p - 1 times). The general eigenvalue solver can return
+    # repeated eigenvalues as complex pairs with a tiny imaginary part, which
+    # raised RuntimeError. Which seeds do that depends on LAPACK; these cover
+    # Windows and Linux builds of NumPy 1.23 to 2.5. The knockoffs are real,
+    # s = min(2 * (1 - corr), 1), and [X X_k]'[X X_k] has the blocks Sigma
+    # and Sigma - s I.
+    p = 6
+    sigma = (1 - corr) * np.eye(p) + corr
+    rs = np.random.default_rng(seed)
+    q, _ = np.linalg.qr(rs.normal(size=(30, p)))
+    x = q @ np.linalg.cholesky(sigma).T
+    y = x[:, 0] + rs.normal(size=30)
+    kn = RegressionFDR(y, x, kr.OLSEffects(), rng=rs)
+    assert kn.exog.dtype == np.float64
+    cross = sigma - min(2 * (1 - corr), 1) * np.eye(p)
+    expected = np.block([[sigma, cross], [cross, sigma]])
+    # atol: some elements are zero up to rounding
+    assert_allclose(kn.exog.T @ kn.exog, expected, rtol=1e-10, atol=1e-10)
+
+
 def test_threshold():
-    # threshold() is exercised in test_sim below, but that test is marked
-    # slow; check it here as a fast, non-slow test with a real assertion.
+    # The knockoff threshold of Barber and Candes (2015) is the smallest t
+    # among the nonzero |W_j| with #{j: W_j <= -t} / max(1, #{j: W_j >= t})
+    # at most the target FDR q.
     #
-    # Two boundary cases are fully deterministic, independent of the
-    # random equi-correlated construction: a negative target FDR can
-    # never be achieved (FDR estimates are always >= 0), and an
-    # arbitrarily large target FDR is trivially achieved by the smallest
-    # observed statistic. A third, "real" target is checked against the
-    # independently populated `stats`/`fdr` attributes (computed earlier
-    # in __init__, before threshold() ever runs), confirming threshold()
-    # returns the *smallest* statistic whose fdr is at or below target.
+    # Statistics given in advance: with W = (-0.1, 10, 11, ..., 30) and
+    # q = 0.1, t = 0.1 has the estimated FDR 1 / 21, so the threshold is 0.1
+    # and the 21 positive statistics are selected. The smallest statistic,
+    # -0.1, was returned, which selected all 22 variables. With q = 0.04,
+    # 1 / 21 is too large, and the next candidate, 10, has the estimate 0.
+    # A zero statistic is not a candidate: t = 0 would have the estimate
+    # 2 / 22 <= 0.1 and select the zero as well. With W = (-5, 2, 6, ..., 14),
+    # the estimate at t = 2 is 1 / 10, counting W = 2 itself in #{W_j >= t},
+    # so the threshold for q = 0.105 is 2. Without counting it, the estimates
+    # at t = 2 and t = 5 would be 1 / 9 and the threshold 6.
+    class FixedEffects(kr.RegressionEffects):
+        def __init__(self, stats):
+            self._stats = stats
+
+        def stats(self, parent):
+            return self._stats
+
+    cases = [
+        (np.r_[-0.1, np.arange(10.0, 31.0)], {0.1: 0.1, 0.04: 10}, 21),
+        (np.r_[-0.1, 0.0, np.arange(10.0, 31.0)], {0.1: 0.1, 0.04: 10}, 21),
+        (np.r_[-5.0, 2.0, np.arange(6.0, 15.0)], {0.105: 2}, 10),
+    ]
+    for stats, thresholds, n_selected in cases:
+        rs = np.random.default_rng(4588)
+        x = rs.normal(size=(50, len(stats)))
+        kn = RegressionFDR(rs.normal(size=50), x, FixedEffects(stats), rng=rs)
+        for tfdr, expected in thresholds.items():
+            assert kn.threshold(tfdr) == expected
+        assert np.sum(kn.stats >= kn.threshold(max(thresholds))) == n_selected
+
+    # OLS statistics of 15 signals and 15 noise variables, against the
+    # estimated FDR computed from its definition at every candidate t.
     rs = np.random.default_rng(4589)
     n, p, npos, es = 300, 30, 15, 6.0
     x = rs.normal(size=(n, p))
@@ -81,18 +182,74 @@ def test_threshold():
     y = x[:, :npos].dot(coeff) + rs.normal(size=n)
 
     kn = RegressionFDR(y, x, kr.OLSEffects(), rng=rs)
+    w = kn.stats
+    candidates = np.unique(np.abs(w[w != 0]))
 
+    def fdr_estimate(t):
+        return np.sum(w <= -t) / max(1, np.sum(w >= t))
+
+    # A negative target FDR is never met. Any target is met by the smallest
+    # candidate if it is large enough; that was the smallest statistic, a
+    # negative one here.
+    assert np.min(w) < 0
     assert kn.threshold(-1.0) == np.inf
-    assert kn.threshold(1e6) == np.min(kn.stats)
+    assert kn.threshold(1e6) == candidates[0]
 
     tfdr = 0.1
     tr = kn.threshold(tfdr)
-    unq_stats = np.unique(kn.stats)
-    fdr_at = {s: kn.fdr[kn.stats == s][0] for s in unq_stats}
+    assert tr in candidates
+    assert fdr_estimate(tr) <= tfdr
+    assert all(fdr_estimate(t) > tfdr for t in candidates[candidates < tr])
 
-    assert tr != np.inf
-    assert fdr_at[tr] <= tfdr
-    assert all(fdr_at[s] > tfdr for s in unq_stats if s < tr)
+
+@pytest.mark.parametrize("convert", [list, tuple])
+def test_exog_sequences(convert):
+    # array_like exog: lists and tuples raised AttributeError (exog.shape)
+    rs = np.random.default_rng(1832)
+    x = rs.normal(size=(40, 3))
+    y = x[:, 0] + rs.normal(size=40)
+    kn_arr = RegressionFDR(y, x, kr.OLSEffects(), rng=5)
+    kn = RegressionFDR(y, convert(map(convert, x)), kr.OLSEffects(), rng=5)
+    assert_allclose(kn.stats, kn_arr.stats, rtol=1e-12)
+    assert_allclose(kn.fdr, kn_arr.fdr, rtol=1e-12)
+    assert list(kn.fdr_df.index) == ["x0", "x1", "x2"]
+
+
+def test_exog_one_dimensional():
+    # A 1-d exog is a single variable. The equi-correlated knockoff of one
+    # standardized column x has s = 1: it is orthogonal to x with unit norm,
+    # and the correlation statistic is |x'y| - |x_k'y|.
+    rs = np.random.default_rng(1833)
+    x = rs.normal(size=30)
+    y = 2 * x + rs.normal(size=30)
+    kn = RegressionFDR(y, x, kr.CorrelationEffects(), rng=6)
+    assert kn.exog.shape == (30, 2)
+    assert_allclose(kn.exog[:, 0], x / np.linalg.norm(x), rtol=1e-12)
+    gram = kn.exog.T @ kn.exog
+    # atol: the off-diagonal element is zero up to rounding
+    assert_allclose(gram, np.eye(2), rtol=1e-12, atol=1e-12)
+    yc = y - y.mean()
+    expected = abs(kn.exog[:, 0] @ yc) - abs(kn.exog[:, 1] @ yc)
+    assert_allclose(kn.stats, [expected], rtol=1e-12)
+    assert list(kn.fdr_df.index) == ["x0"]
+
+
+@pytest.mark.parametrize(
+    "kwargs, error, match",
+    [
+        ({"design_method": "equivariant"}, ValueError, "design_method must be"),
+        ({"method": "fdr"}, ValueError, "method must be 'knockoff'"),
+        ({"design_methd": "sdp"}, TypeError, "unexpected keyword arguments"),
+    ],
+)
+def test_invalid_options_raise(kwargs, error, match):
+    # an unknown design_method raised UnboundLocalError, method and other
+    # keyword arguments were ignored
+    rs = np.random.default_rng(1834)
+    x = rs.normal(size=(30, 3))
+    y = rs.normal(size=30)
+    with pytest.raises(error, match=match):
+        RegressionFDR(y, x, kr.OLSEffects(), rng=rs, **kwargs)
 
 
 @pytest.mark.parametrize("p", [49, 50])
@@ -107,11 +264,8 @@ def test_threshold():
         kr.RegModelEffects(sm.OLS, True, fit_kws={"L1_wt": 0, "alpha": 1}),
     ],
 )
-@pytest.mark.parametrize("method", ["equi", "sdp"])
+@pytest.mark.parametrize("method", design_methods)
 def test_testers(p, tester, method):
-
-    if method == "sdp" and not has_cvxopt:
-        return
 
     rs = np.random.RandomState(2432)
     n = 200
@@ -126,7 +280,7 @@ def test_testers(p, tester, method):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("method", ["equi", "sdp"])
+@pytest.mark.parametrize("method", design_methods)
 @pytest.mark.parametrize(
     "tester,n,p,es",
     [
@@ -140,9 +294,6 @@ def test_sim(method, tester, n, p, es):
     # This function assesses the performance of the knockoff approach
     # relative to its theoretical claims.
 
-    if method == "sdp" and not has_cvxopt:
-        return
-
     rs = np.random.RandomState(43234)
 
     # Number of variables with a non-zero coefficient
@@ -153,9 +304,6 @@ def test_sim(method, tester, n, p, es):
 
     # Number of siumulation replications
     nrep = 10
-
-    if method == "sdp" and not has_cvxopt:
-        return
 
     fdr, power = 0, 0
     for _ in range(nrep):
@@ -168,7 +316,7 @@ def test_sim(method, tester, n, p, es):
         coeff = es * (-1) ** np.arange(npos)
         y = np.dot(x[:, 0:npos], coeff) + rs.normal(size=n)
 
-        kn = RegressionFDR(y, x, tester, rng=rs)
+        kn = RegressionFDR(y, x, tester, design_method=method, rng=rs)
 
         # Threshold to achieve the target FDR
         tr = kn.threshold(target_fdr)

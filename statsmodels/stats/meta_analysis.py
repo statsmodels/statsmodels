@@ -102,9 +102,8 @@ class CombineResults:
             Number of observations used for degrees of freedom computation.
             Only used if use_t is true.
         ci_func : None or callable, optional
-            User provided function to compute confidence intervals.
-            This is not used yet and will allow using non-standard confidence
-            intervals.
+            User-provided function to compute confidence intervals. It receives
+            ``alpha`` and, when available, ``use_t`` as keyword arguments.
 
         Returns
         -------
@@ -116,15 +115,26 @@ class CombineResults:
         -----
         CombineResults currently only has information from the combine_effects
         function, which does not provide details about individual samples.
+
+        The intervals are cached for each ``alpha`` and ``use_t``. A call that
+        supplies ``nobs`` or ``ci_func`` replaces the cached intervals, so that
+        later calls without them, and ``summary_array``, ``summary_frame`` and
+        ``plot_forest``, return the intervals of the most recent call.
+
+        .. versionchanged:: 0.16.0
+
+           Calls that supply ``nobs`` or ``ci_func`` recompute the intervals
+           even if intervals for the same ``alpha`` and ``use_t`` are cached.
+           With ``use_t=None``, the cache uses the result's ``use_t`` setting.
         """
         # this is a bit messy, we don't have enough information about
         # computing conf_int already in results for other than normal
         # TODO: maybe there is a better
-        if (alpha, use_t) in self.cache_ci:
-            return self.cache_ci[(alpha, use_t)]
-
         if use_t is None:
             use_t = self.use_t
+
+        if nobs is None and ci_func is None and (alpha, use_t) in self.cache_ci:
+            return self.cache_ci[(alpha, use_t)]
 
         if ci_func is not None:
             kwds = {"use_t": use_t} if use_t is not None else {}
@@ -393,8 +403,8 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     This does not have options yet.
     It uses standardized mean difference with bias correction as effect size.
 
-    This currently does not use np.asarray, all computations are possible in
-    pandas.
+    Lists and tuples are converted to arrays, arrays and pandas objects are used
+    as they are and the results have the same type.
 
     Parameters
     ----------
@@ -435,6 +445,10 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     #    row_names = list(range(k))
     # crit = stats.norm.isf(alpha / 2)
     # var_diff_uneq = sd1**2 / nobs1 + sd2**2 / nobs2
+    mean1, sd1, nobs1, mean2, sd2, nobs2 = (
+        np.asarray(v) if isinstance(v, (list, tuple)) else v
+        for v in (mean1, sd1, nobs1, mean2, sd2, nobs2)
+    )
     var_diff = (sd1**2 * (nobs1 - 1) + sd2**2 * (nobs2 - 1)) / (nobs1 + nobs2 - 2)
     sd_diff = np.sqrt(var_diff)
     nobs = nobs1 + nobs2
@@ -617,12 +631,19 @@ def combine_effects(
     Combining effect sizes for effect sizes using meta-analysis
 
     Lists and tuples are converted to arrays, arrays and pandas objects are
-    used as they are.
+    used as they are. A single column, an (n, 1) array or a one-column
+    DataFrame, is used as a 1-d array or a Series.
 
     Parameters
     ----------
     effect : array_like
-        Mean of effect size measure for all samples.
+        Mean of effect size measure for all samples, at least two.
+
+        .. versionchanged:: 0.16.0
+
+            A single sample raises ValueError, and a single column is
+            used as 1-d. A single sample gave nan with warnings, a column
+            gave results that were arrays or wrong.
     variance : array_like
         Variance of mean or effect size measure for all samples.
     method_re : {"iterated", "pm", "chi2", "dl"}, optional
@@ -719,7 +740,16 @@ def combine_effects(
     effect, variance = (
         np.asarray(v) if isinstance(v, (list, tuple)) else v for v in (effect, variance)
     )
+    # a single column is a 1-d sample, a Series for a one-column DataFrame
+    effect, variance = (
+        (v.iloc[:, 0] if isinstance(v, pd.DataFrame) else v[:, 0])
+        if np.ndim(v) == 2 and v.shape[1] == 1
+        else v
+        for v in (effect, variance)
+    )
     k = len(effect)
+    if k < 2:
+        raise ValueError(f"combine_effects needs at least two samples, got {k}")
     if row_names is None:
         row_names = list(range(k))
     alpha = float_like(alpha, "alpha")

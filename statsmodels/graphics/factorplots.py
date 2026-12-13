@@ -8,7 +8,7 @@ import numpy as np
 
 from statsmodels.graphics import utils
 from statsmodels.graphics.plottools import rainbow
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 def interaction_plot(
@@ -53,13 +53,15 @@ def interaction_plot(
         Label to use for `x`. Default is 'X'. If `x` is a `pandas.Series` it
         will use the series names.
     ylabel : str, optional
-        Label to use for `response`. Default is 'func of response'. If
-        `response` is a `pandas.Series` it will use the series names.
-    colors : list, optional
+        Name to use for `response` in the label of the y axis, which is
+        '<func> of <name>' with the name of the function `func`. Default
+        is the name of `response` if it is a named `pandas.Series` and
+        'response' otherwise.
+    colors : sequence of color, optional
         If given, must have length == number of levels in trace.
-    markers : list, optional
+    markers : sequence of str, optional
         If given, must have length == number of levels in trace
-    linestyles : list, optional
+    linestyles : sequence of str, optional
         If given, must have length == number of levels in trace.
     legendloc : str or int, optional
         Location passed to the legend command.
@@ -117,18 +119,19 @@ def interaction_plot(
     )
     fig, ax = utils.create_mpl_ax(ax)
 
-    response_name = ylabel or getattr(response, "name", "response")
+    response_name = ylabel or _series_name(response, "response")
     func_name = getattr(func, "__name__", str(func))
     ylabel = f"{func_name} of {response_name}"
-    xlabel = xlabel or getattr(x, "name", "X")
-    legendtitle = legendtitle or getattr(trace, "name", "Trace")
+    xlabel = xlabel or _series_name(x, "X")
+    legendtitle = legendtitle or _series_name(trace, "Trace")
 
     ax.set_ylabel(ylabel)
     ax.set_xlabel(xlabel)
 
     x_values = x_levels = None
-    if isinstance(x[0], str):
-        x_levels = np.unique(x).tolist()
+    x_array = array_like(x, "x", dtype=None, ndim=1)
+    if isinstance(x_array[0], str):
+        x_levels = np.unique(x_array).tolist()
         x_values = lrange(len(x_levels))
         x = _recode(x, dict(zip(x_levels, x_values, strict=True)))
 
@@ -197,16 +200,21 @@ def interaction_plot(
     return fig
 
 
+def _series_name(obj, default):
+    """The name of a `pandas.Series`, or `default` if there is none"""
+    name = getattr(obj, "name", None)
+    return default if name is None else name
+
+
 def _recode(x, levels):
     """
     Recode categorical data to int factor
 
     Parameters
     ----------
-    x : ndarray or Series
-        Categorically coded data.  If a `Series`, its values are extracted
-        before recoding; otherwise `x` must already be an `ndarray` (it is
-        accessed via ``x.dtype``).
+    x : array_like
+        Categorically coded data.  If a `Series`, its name and index are
+        kept in the result.
     levels : dict
         Mapping of labels to integer codings.
 
@@ -224,25 +232,13 @@ def _recode(x, levels):
     if isinstance(x, Series):
         name = x.name
         index = x.index
-        x = x.values
 
-    if x.dtype.type not in [np.str_, np.object_, str]:
-        raise ValueError(
-            "This is not a categorial factor. Array of str type required."
-        )
+    x = np.asarray(x)
+    out = np.empty(x.shape[0], dtype=int)
+    for level, coding in levels.items():
+        out[x == level] = coding
 
-    elif not isinstance(levels, dict):
-        raise ValueError("This is not a valid value for levels. Dict required.")
+    if name:
+        out = Series(out, name=name, index=index)
 
-    elif not (np.unique(x) == np.unique(list(levels.keys()))).all():
-        raise ValueError("The levels do not match the array values.")
-
-    else:
-        out = np.empty(x.shape[0], dtype=int)
-        for level, coding in levels.items():
-            out[x == level] = coding
-
-        if name:
-            out = Series(out, name=name, index=index)
-
-        return out
+    return out

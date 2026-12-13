@@ -195,7 +195,9 @@ def get_prediction(self, exog=None, transform=True, weights=None,
     weights : array_like, optional
         Weights interpreted as in WLS, used for the variance of the predicted
         residual, ``scale / weights``: a scalar or one weight per row of
-        `exog`. If exog is None, the default is the weights of the model.
+        `exog`. If exog is None, the default is the weights of the model:
+        ``weights`` for WLS, ``1 / sigma`` for GLS with a scalar or 1-d
+        `sigma` and ``1 / diag(sigma)`` for GLS with a 2-d `sigma`.
     row_labels : array_like, optional
         A list of row labels to use.  If not provided, the index of `exog`
         is used if it has one, and the row labels of the model's data if
@@ -223,6 +225,12 @@ def get_prediction(self, exog=None, transform=True, weights=None,
 
        The t distribution uses ``df_resid_inference`` instead of ``df_resid``
        if the results have it.
+
+    .. versionchanged:: 0.16.0
+
+       For GLS without exog, the variance of the predicted residual is
+       ``scale * sigma`` (the diagonal of a 2-d `sigma`). Before, it was
+       ``scale`` for every observation, ignoring `sigma`.
     """
     # prepare exog and row_labels, based on base Results.predict
     # without exog, predict must use the model's offset and exposure
@@ -250,9 +258,15 @@ def get_prediction(self, exog=None, transform=True, weights=None,
     else:
         exog = self.model.exog
         if weights is None:
-            # GLMResults.get_prediction shares this helper, and GLM only
-            # defines ``weights`` (the IRLS working weights) after an IRLS fit.
-            weights = getattr(self.model, "weights", None)
+            obs_var_weights = getattr(self.model, "_obs_var_weights", None)
+            if obs_var_weights is not None:
+                # regression models: WLS weights or 1 / sigma of GLS
+                weights = obs_var_weights()
+            else:
+                # GLMResults.get_prediction shares this helper, and GLM only
+                # defines ``weights`` (the IRLS working weights) after an
+                # IRLS fit.
+                weights = getattr(self.model, "weights", None)
 
         if row_labels is None:
             row_labels = self.model.data.row_labels

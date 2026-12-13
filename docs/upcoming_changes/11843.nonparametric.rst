@@ -1,0 +1,9 @@
+- When all of the ``frac * N`` points closest to a point have the same
+  ``exog`` value as the point, for example with a discrete or binary ``exog``
+  and a small ``frac``,
+  :func:`~statsmodels.nonparametric.smoothers_lowess.lowess` fits the mean of
+  ``endog`` over all observations at that value, weighted by the robustness
+  weights. The fit was ``endog`` of one of these observations, which one
+  depended on the order of the data, or nan with a ``RuntimeWarning`` at a
+  point of ``xvals``. Neighborhoods with a positive radius do not change.
+  :pr:`11843`

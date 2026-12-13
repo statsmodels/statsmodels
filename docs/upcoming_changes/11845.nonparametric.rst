@@ -1,0 +1,6 @@
+- ``evaluate``, ``cdf``, ``sf``, ``cumhazard``, ``icdf`` and ``entropy`` of
+  :class:`~statsmodels.nonparametric.kde.KDEUnivariate` fitted with ``clip``
+  use only the observations inside ``clip``, and their weights, as the density
+  on the grid does. They used all observations, so ``evaluate`` did not match
+  the density and the cdf was that of the estimate without ``clip``. ``clip``
+  must be a pair of bounds. ``endog`` is not changed. :pr:`11845`

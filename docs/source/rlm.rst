@@ -108,7 +108,6 @@ Scale
     HuberScale
     MScale
     mad
-    hubers_scale
     iqr
     qn_scale
     scale_tau
