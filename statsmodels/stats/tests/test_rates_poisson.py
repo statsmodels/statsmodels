@@ -1018,13 +1018,15 @@ def test_confint_poisson_2indep_score_log_small_counts(
     # no ratio between the estimate and the limits is rejected
     lo_grid = est * np.geomspace(max(low / est, 1e-6), 1, 50)[1:-1]
     up_grid = est * np.geomspace(1, min(upp / est, 1e6), 50)[1:-1]
-    for r in np.concatenate([lo_grid, up_grid]):
-        assert pv(r) > alpha
+    assert np.all(pv(np.concatenate([lo_grid, up_grid])) > alpha)
     # swapping the samples inverts the interval
     low2, upp2 = confint_poisson_2indep(
         count2, n2, count1, n1, method="score-log", alpha=alpha
     )
-    assert_allclose([low, upp], [1 / upp2, 1 / low2], rtol=1e-8)
+    with np.errstate(divide="ignore"):
+        # a lower limit of 0 is an upper limit of inf of the swapped samples
+        expected = np.divide(1, [upp2, low2])
+    assert_allclose([low, upp], expected, rtol=1e-8)
     # intervals are nested in alpha
     low99, upp99 = confint_poisson_2indep(
         count1, n1, count2, n2, method="score-log", alpha=alpha / 5
@@ -1045,6 +1047,7 @@ def test_confint_poisson_2indep_score_log_length1():
         ci = confint_poisson_2indep(count1, 1.0, count2, 1.0, method="score-log")
         assert_allclose(ci, ci_scalar, rtol=1e-12)
 
+
 def test_confint_poisson_2indep_score_log_values():
     # counts 3 and 4 with equal exposure: the score-log test does not reject
     # any ratio below the estimate at alpha = 0.05, pvalue >= 0.1207
@@ -1053,10 +1056,11 @@ def test_confint_poisson_2indep_score_log_values():
     assert_allclose(ci[1], 7.307913482196, rtol=1e-9)
     ci = confint_poisson_2indep(3, 10, 4, 10, method="score-log", alpha=0.01)
     assert_equal(ci, (0, np.inf))
-    # larger counts are unchanged, values from statsmodels 0.15.0 rounded to
-    # 4 decimals, atol for the rounding
+    # larger counts are unchanged from statsmodels 0.15.0 (0.2531, 1.2033);
+    # the reference values are the roots of pvalue(ratio) = alpha of
+    # test_poisson_2indep(method="score-log"), found with scipy's brentq
     ci = confint_poisson_2indep(12, 10, 20, 10, method="score-log", alpha=0.05)
-    assert_allclose(ci, (0.2531, 1.2033), atol=5e-5)
+    assert_allclose(ci, (0.2531480760659334, 1.2033339789905635), rtol=1e-9)
 
 
 @pytest.mark.parametrize("counts", [(0, 4), (3, 0), (0, 0)])
