@@ -1,0 +1,4 @@
+- ``ThetaModel.fit`` estimated a nonzero drift ``b0`` for a constant series,
+  so the forecasts trended away from the constant. ``add_trend`` skipped the
+  constant column for constant data, and the trend was regressed on the data
+  itself. :pr:`11945`
