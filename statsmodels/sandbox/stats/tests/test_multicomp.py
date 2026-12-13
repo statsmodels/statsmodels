@@ -62,6 +62,34 @@ def test_tiecorrect_matches_scipy():
         assert_almost_equal(tiecorrect(xranks), expected_result, decimal=8)
 
 
+def test_tiecorrect_replacement():
+    # the replacement named in the deprecation message
+    xranks = stats.rankdata([7.68, 7.69, 7.70, 7.70, 7.72, 7.73, 7.73, 7.76])
+    t = np.unique(xranks, return_counts=True)[1]
+    n = len(xranks)
+    with pytest.warns(FutureWarning, match=r"Use the tie correction 1 - \(t"):
+        expected = tiecorrect(xranks)
+    assert_allclose(1 - (t**3 - t).sum() / (n**3 - n), expected, rtol=1e-15)
+
+
+def test_kruskal_without_scipy_tiecorrect(monkeypatch):
+    # SciPy 2.0 deprecates scipy.stats.tiecorrect, so kruskal computes the
+    # tie correction itself and warns only once
+    def tiecorrect_called(*args, **kwargs):
+        raise AssertionError("scipy.stats.tiecorrect was called")
+
+    monkeypatch.setattr(stats, "tiecorrect", tiecorrect_called, raising=False)
+    with pytest.warns(FutureWarning, match="kruskal") as record:
+        pvalue = multicomp.MultiComparison(*X2.T).kruskal()
+    # pytest.warns records every warning, so this also fails on any
+    # DeprecationWarning from SciPy
+    assert len(record) == 1
+    # mean ranks 8 / 3 and 13 / 3 of the two groups of three; the tie
+    # correction of the six mean ranks is 1 - 2 * (3**3 - 3) / (6**3 - 6),
+    # 27 / 35, so Q = (5 / 3) / sqrt(6 * 7 / 12 * 35 / 27 * 2 / 3)
+    assert_allclose(pvalue, 2 * stats.norm.sf(15 / np.sqrt(245)), rtol=1e-12)
+
+
 # Calls of the deprecated names, each warns once at the line of the call
 X2 = np.column_stack([[2.5, 1.0, 7.0, 4.0, 3.5, 9.0], [0, 0, 0, 1, 1, 1]])
 DEPRECATED_CALLS = {

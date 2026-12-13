@@ -676,7 +676,11 @@ class MultiComparison:
         groupnobs = self.ranks.groupnobs
 
         # simultaneous/separate treatment of multiple tests
-        f = (tot * (tot + 1.0) / 12.0) / stats.tiecorrect(self.rankdata)  # (xranks)
+        # tie correction as in scipy.stats.tiecorrect, deprecated in SciPy 2.0
+        nties = np.unique(self.rankdata, return_counts=True)[1].astype(float)
+        ntot = float(len(self.rankdata))
+        tiecorrection = 1.0 - (nties**3 - nties).sum() / (ntot**3 - ntot)
+        f = (tot * (tot + 1.0) / 12.0) / tiecorrection
         print("MultiComparison.kruskal")
         for i, j in zip(*self.pairindices, strict=True):
             # pdiff = np.abs(mrs[i] - mrs[j])
