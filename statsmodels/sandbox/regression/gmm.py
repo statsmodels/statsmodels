@@ -1107,12 +1107,11 @@ class GMM(Model):
                 w += h[i] * np.dot(moms_[i:].T, moms_[:-i]) / (nobs - i)
 
         elif weights_method == "hac":
+            if "maxlag" not in wargs:
+                raise ValueError("hac requires maxlag")
             maxlag = wargs["maxlag"]
-            if "kernel" in wargs:
-                weights_func = wargs["kernel"]
-            else:
-                weights_func = smcov.weights_bartlett
-                wargs["kernel"] = weights_func
+            # wargs of the caller are not changed
+            weights_func = wargs.get("kernel", smcov.weights_bartlett)
 
             w = smcov.S_hac_simple(moms_, nlags=maxlag, weights_func=weights_func)
             w /= nobs  # (nobs - self.k_params)

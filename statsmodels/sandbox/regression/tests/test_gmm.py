@@ -1320,6 +1320,40 @@ def test_calc_weightmatrix_hac_is_symmetric():
     assert_allclose(w, w.T)
 
 
+@pytest.mark.parametrize("kernel", [None, "bartlett", "uniform"])
+def test_calc_weightmatrix_hac(kernel):
+    mod = gmm.IVGMM(endog, exog, instrument)
+    moms = mod.momcond(OLS(endog, exog).fit().params)
+    nobs = moms.shape[0]
+    with pytest.raises(ValueError, match="hac requires maxlag"):
+        mod.calc_weightmatrix(moms, weights_method="hac")
+
+    wargs = {"maxlag": 2, "centered": False}
+    # a kernel is a function of maxlag that returns the weights of lags 0 to
+    # maxlag
+    if kernel == "bartlett":
+        wargs["kernel"] = lambda nlags: 1 - np.arange(nlags + 1) / (nlags + 1)
+    elif kernel == "uniform":
+        wargs["kernel"] = lambda nlags: np.ones(nlags + 1)
+    wargs_orig = wargs.copy()
+    w = mod.calc_weightmatrix(moms, weights_method="hac", wargs=wargs)
+    assert_equal(wargs, wargs_orig)
+
+    # Newey-West with the Bartlett kernel by default
+    expected = moms.T @ moms / nobs
+    for lag in (1, 2):
+        cov_lag = moms[lag:].T @ moms[:-lag] / nobs
+        weight = 1.0 if kernel == "uniform" else 1 - lag / 3
+        expected += weight * (cov_lag + cov_lag.T)
+    assert_allclose(w, expected, rtol=1e-10)
+
+
+def test_fit_hac_requires_maxlag():
+    mod = gmm.IVGMM(endog, exog, instrument)
+    with pytest.raises(ValueError, match="hac requires maxlag"):
+        mod.fit(maxiter=2, weights_method="hac", optim_args={"disp": 0})
+
+
 def test_calc_weightmatrix_invalid_method_raises():
     mod, res = _linear_ivgmm_fit()
     moms = mod.momcond(res.params)
