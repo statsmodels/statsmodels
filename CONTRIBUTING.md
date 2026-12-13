@@ -68,13 +68,21 @@ software a shared effort.
 
 ## Linting
 
-Code must pass ``ruff``,
+Code must pass `ruff`, which is configured in `pyproject.toml`. From the root
+of the repository, run
 
 ```bash
-ruff check . --fix
+ruff check .
 ```
 
-- Dependencies: ruff, installed by ``python -m pip install --group lint``
+This command must pass without errors; the `Lint` workflow of the continuous
+integration runs it on every pull request. Adding `--fix`
+(`ruff check . --fix`) also corrects the problems that `ruff` can fix
+automatically.
+
+- Dependencies: `ruff`, in the `lint` dependency group. The `dev` group
+  includes it, so `python -m pip install --group dev` installs it. To install
+  only the linter, run `python -m pip install --group lint`.
 
 ## How to Submit a Pull Request
 
@@ -84,29 +92,43 @@ too familiar with github? Here are the steps you need to take.
 1.  [Fork](https://help.github.com/articles/fork-a-repo) the
     [statsmodels repository](https://github.com/statsmodels/statsmodels)
     on Github.
-2.  [Create a new feature branch](https://git-scm.com/book/en/Git-Branching-Basic-Branching-and-Merging).
+2.  Clone your fork and set up a development environment with an editable
+    install of statsmodels, as described in the
+    [testing notes](https://www.statsmodels.org/devel/dev/test_notes.html#setting-up-development-environment-locally).
+3.  [Create a new feature branch](https://git-scm.com/book/en/Git-Branching-Basic-Branching-and-Merging).
     Each branch must be self-contained, with a single new feature or
     bugfix.
-3.  Make sure the test suite passes. The easiest way to do this is to make 
-    a pull request and let the bot check for you. Prior to submitting a PR
-    you should always run pytest locally. The standard command to run a single test file is: 
+4.  Make sure that `ruff check .` and the test suite pass. Prior to
+    submitting a PR you should always run pytest locally on the tests that
+    your change affects. The standard command to run a single test file is:
 
     ```bash
     pytest path/to/test_file.py
     ```
-    
-4.  Document your changes by editing the appropriate file in
-    `docs/source/`. If it is a big, new feature add a note and an
-    example to the latest `docs/source/release/versionX.Y.Z.rst` file. See
-    older versions for examples. If it's a minor change, it will be
-    included automatically in our release notes.
-5.  Add an example. If it is a big, new feature please submit an example
+
+    The continuous integration runs the whole test suite on every pull
+    request.
+5.  Document your changes by editing the appropriate file in
+    `docs/source/`.
+6.  Add an example. If it is a big, new feature please submit an example
     notebook by following [these instructions](https://www.statsmodels.org/devel/dev/examples.html).
-6.  [Submit a pull request](https://help.github.com/articles/using-pull-requests)
+7.  [Submit a pull request](https://help.github.com/articles/using-pull-requests).
+    Keep the `AI Disclosure` section of the pull request template and tick
+    exactly one of its boxes.
+8.  Add the release-note fragment `docs/upcoming_changes/<PR number>.<section>.rst`
+    in a new commit. The file name needs the number of the pull request, so
+    add it right after you open the pull request.
 
-## Mailing List
+## Discussion
 
-Conversations about development take place on the [statsmodels mailing list](https://groups.google.com/group/pystatsmodels?hl=en).
+Development discussion takes place on GitHub, in the
+[issue tracker](https://github.com/statsmodels/statsmodels/issues) and in pull
+requests. Open an issue to discuss a bug or a new feature before you start work
+on a large pull request. Ask questions about using statsmodels on
+[Stack Overflow](https://stackoverflow.com/questions/tagged/statsmodels) with
+the `statsmodels` tag. The
+[pystatsmodels mailing list](https://groups.google.com/g/pystatsmodels) is also
+available for general discussion.
 
 ## Learn More
 
