@@ -4,6 +4,8 @@ Tests for Markov Regression models
 Author: Chad Fulton
 License: BSD-3
 """
+from statsmodels.compat.python import PYTHON_IMPL_WASM
+
 from pathlib import Path
 import warnings
 
@@ -3794,6 +3796,7 @@ def test_cov_params_large_units(cov_type):
     assert "singular" not in str(res.summary())
 
 
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="needs the LinAlgError of a NaN matrix, which Pyodide does not raise")
 def test_cov_params_not_calculated_summary():
     # With a NaN constant the Hessian is not finite and the covariance matrix
     # cannot be calculated. The summary says so, and does not report a

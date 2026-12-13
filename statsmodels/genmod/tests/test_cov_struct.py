@@ -280,7 +280,8 @@ def test_weights_replicate_clusters(name):
         endog, exog, groups, time=time, weights=weights, cov_struct=klass()
     ).fit(ddof_scale=0, ctol=CTOL)
 
-    reps = np.repeat(np.arange(len(sizes)), cluster_weights)
+    # the repeat counts must be intp (int64 raises on 32-bit Pyodide)
+    reps = np.repeat(np.arange(len(sizes)), cluster_weights.astype(np.intp))
     idx = np.concatenate([np.flatnonzero(groups == g) for g in reps])
     groups2 = np.repeat(np.arange(len(reps)), np.asarray(sizes)[reps])
     result2 = gee.GEE(
