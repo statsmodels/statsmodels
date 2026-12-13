@@ -61,7 +61,7 @@ class CopulaDistribution:
             Default is 1.
         cop_args : tuple, optional
             Copula parameters. If None, then the copula parameters will be
-            taken from the ``cop_args`` attribute created when initiializing
+            taken from the ``cop_args`` attribute created when initializing
             the instance.
         marg_args : list of tuples, optional
             Parameters for the marginal distributions. It can be None if none
@@ -75,7 +75,7 @@ class CopulaDistribution:
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -121,7 +121,7 @@ class CopulaDistribution:
             need to be in columns
         cop_args : tuple, optional
             Copula parameters. If None, then the copula parameters will be
-            taken from the ``cop_args`` attribute created when initiializing
+            taken from the ``cop_args`` attribute created when initializing
             the instance.
         marg_args : list of tuples, optional
             Parameters for the marginal distributions. It can be None if none
@@ -162,7 +162,7 @@ class CopulaDistribution:
             need to be in columns
         cop_args : tuple, optional
             Copula parameters. If None, then the copula parameters will be
-            taken from the ``cop_args`` attribute created when initiializing
+            taken from the ``cop_args`` attribute created when initializing
             the instance.
         marg_args : list of tuples, optional
             Parameters for the marginal distributions. It can be None if none
@@ -189,7 +189,7 @@ class CopulaDistribution:
             need to be in columns
         cop_args : tuple, optional
             Copula parameters. If None, then the copula parameters will be
-            taken from the ``cop_args`` attribute created when initiializing
+            taken from the ``cop_args`` attribute created when initializing
             the instance.
         marg_args : list of tuples, optional
             Parameters for the marginal distributions. It can be None if none
@@ -226,6 +226,12 @@ class CopulaDistribution:
 
 class Copula(ABC):
     r"""A generic Copula class meant for subclassing.
+
+    Parameters
+    ----------
+    k_dim : int, optional
+        Dimension, number of components in the multivariate random
+        variable.
 
     Notes
     -----
@@ -295,7 +301,7 @@ class Copula(ABC):
             of ints, a new ``Generator`` is created, seeded with `rng`. If
             `rng` is already a ``Generator`` or ``RandomState`` instance,
             that instance is used.
-        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        random_state : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             .. deprecated:: 0.15
 
                random_state has been deprecated. In-line with SPEC-007, use
@@ -329,7 +335,7 @@ class Copula(ABC):
 
         Returns
         -------
-        pdf : ndarray, (nobs, k_dim)
+        pdf : ndarray, (nobs,)
             Copula pdf evaluated at points ``u``.
         """
 
@@ -349,7 +355,7 @@ class Copula(ABC):
 
         Returns
         -------
-        logpdf : ndarray, (nobs, k_dim)
+        logpdf : ndarray, (nobs,)
             Copula log-pdf evaluated at points ``u``.
         """
         return np.log(self.pdf(u, *args))
@@ -371,7 +377,7 @@ class Copula(ABC):
 
         Returns
         -------
-        cdf : ndarray, (nobs, k_dim)
+        cdf : ndarray, (nobs,)
             Copula cdf evaluated at points ``u``.
         """
 
