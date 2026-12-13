@@ -23,7 +23,6 @@ Appl
 ArchTest
 Arel
 Arma
-ArmaFft
 ArmaProcess
 Ashish
 Ashwan
@@ -838,7 +837,6 @@ asrepeats
 astype
 asunicode
 asym
-atend
 atexog
 atol
 attr
@@ -1271,14 +1269,10 @@ fep
 fertilities
 fevd
 fft
-fftar
-fftarma
 fftconvolve
 fftconvolveinv
-fftma
 fftn
 fftp
-fftshift
 fh
 fhess
 fiar
@@ -1509,7 +1503,6 @@ invertible
 invertroots
 invgamma
 invgauss
-invpowerspd
 invtransparams
 invweights
 io
@@ -1865,7 +1858,6 @@ noreply
 normalizations
 normed
 normtest
-norw
 nosetests
 notationally
 novikova
@@ -1873,7 +1865,6 @@ nowcasting
 nowcasts
 np
 nparray
-npos
 npredict
 nrep
 nrows
@@ -1937,7 +1928,6 @@ pW
 pX
 pacf
 padarn
-padarr
 pairscontrol
 palantir
 parallelized
@@ -2202,12 +2192,7 @@ sparsified
 sparsify
 sparsifying
 spd
-spddirect
 spdfreq
-spdmapoly
-spdpoly
-spdroots
-spdshift
 spector
 spg
 sphericity
@@ -2344,7 +2329,6 @@ tvanzyl
 tvtp
 tw
 tweedie
-twosided
 twostage
 txt
 ty

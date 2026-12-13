@@ -18,7 +18,6 @@ from numpy.testing import (
 import pandas as pd
 import pytest
 
-from statsmodels.sandbox.tsa.fftarma import ArmaFft
 from statsmodels.tools.docstring import NumpyDocString
 from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.arima_process import (
@@ -248,12 +247,15 @@ def test_spectrum(ar, ma):
     nfreq = 20
     w = np.linspace(0, np.pi, nfreq, endpoint=False)
 
-    arma = ArmaFft(ar, ma, 20)
-    spdr, wr = arma.spdroots(w)
-    spdp, wp = arma.spdpoly(w, 200)
-    spdd, wd = arma.spddirect(nfreq * 2)
-    assert_equal(w, wr)
-    assert_equal(w, wp)
+    wr, spdr = arma_periodogram(ar, ma, worN=w, normalization="2pi")
+    # MA representation truncated at 200 lags, evaluated at exp(1j * w)
+    hw = np.polynomial.Polynomial(arma2ma(ar, ma, 200))(np.exp(1j * w))
+    spdp = np.real_if_close(hw * hw.conj() * 0.5 / np.pi)
+    # FFT of the lag polynomials, zero-padded to 2 * nfreq points
+    hw = np.fft.fft(ma, nfreq * 2) / np.fft.fft(ar, nfreq * 2)
+    spdd = np.abs(hw) ** 2 * 0.5 / np.pi
+    wd = np.fft.fftfreq(nfreq * 2) * 2 * np.pi
+    assert_allclose(wr, w, rtol=1e-14)
     assert_almost_equal(w, wd[:nfreq], decimal=14)
     assert_almost_equal(
         spdr,
@@ -271,11 +273,12 @@ def test_spectrum(ar, ma):
 
 @pytest.mark.parametrize("ar", arlist)
 @pytest.mark.parametrize("ma", malist)
-def test_armafft(ar, ma):
-    # test other methods
-    arma = ArmaFft(ar, ma, 20)
-    ac1 = arma.invpowerspd(1024)[:10]
-    ac2 = arma.acovf(10)[:10]
+def test_acovf_inverse_fft(ar, ma):
+    # the autocovariances are the inverse FFT of the spectral density
+    hw = np.fft.fft(ma, 1024) / np.fft.fft(ar, 1024)
+    ac1 = np.fft.ifft(hw * hw.conj()).real[:10]
+    ac2 = arma_acovf(ar, ma, 10)
+    # atol: the autocovariances of a pure MA process are 0 beyond its order
     assert_allclose(ac1, ac2, atol=1e-15, err_msg=f"acovf not equal for {ar}, {ma}")
 
 

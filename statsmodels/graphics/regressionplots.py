@@ -19,6 +19,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 from scipy.stats import chi2
 
 from statsmodels.formula._manager import FormulaManager
@@ -27,7 +28,6 @@ from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.graphics import utils
 from statsmodels.nonparametric.smoothers_lowess import lowess
 from statsmodels.regression.linear_model import GLS, OLS, WLS
-from statsmodels.sandbox.regression.predstd import wls_prediction_std
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.tools import maybe_unwrap_results
 from statsmodels.tools.validation import array_like, bool_like
@@ -69,6 +69,14 @@ __all__ = [
 def _high_leverage(results):
     # TODO: replace 1 with k_constant
     return 2.0 * (results.df_model + 1) / results.nobs
+
+
+def _obs_prediction_interval(results):
+    # 95% prediction interval of a new observation at each fitted value. It
+    # uses the t distribution with df_resid degrees of freedom also when
+    # use_t is False, as the plots did before they used get_prediction.
+    half = stats.t.isf(0.025, results.df_resid) * results.get_prediction().se_obs
+    return results.fittedvalues - half, results.fittedvalues + half
 
 
 def add_lowess(ax, lines_idx=0, frac=0.2, *, exog=None, endog=None, **lowess_kwargs):
@@ -251,7 +259,7 @@ def plot_fit(results, exog_idx, y_true=None, ax=None, vlines=True, **kwargs):
         x1, results.fittedvalues[x1_argsort], "D", color="r", label="fitted", **kwargs
     )
     if vlines is True:
-        _, iv_l, iv_u = wls_prediction_std(results)
+        iv_l, iv_u = _obs_prediction_interval(results)
         ax.vlines(
             x1, iv_l[x1_argsort], iv_u[x1_argsort], linewidth=1, color="k", alpha=0.7
         )
@@ -320,7 +328,7 @@ def plot_regress_exog(results, exog_idx, fig=None):
     # maybe add option for wendog, wexog
     y_name = results.model.endog_names
     x1 = results.model.exog[:, exog_idx]
-    prstd, iv_l, iv_u = wls_prediction_std(results)
+    iv_l, iv_u = _obs_prediction_interval(results)
 
     ax = fig.add_subplot(2, 2, 1)
     ax.plot(x1, results.model.endog, "o", color="b", alpha=0.9, label=y_name)

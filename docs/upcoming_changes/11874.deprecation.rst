@@ -1,0 +1,12 @@
+- The normal reference bandwidth of the continuous variables of
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariate` and
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariateConditional`
+  will change after statsmodels 0.18 is released to
+  ``1.06 * min(std, IQR / 1.349) * nobs ** (-1 / (4 + q))``, with ``q`` the
+  number of continuous variables. It uses the standard deviation and counts
+  all variables in ``q``. Models whose bandwidths will change give the
+  ``FutureWarning`` of the discrete normal reference bandwidth, which now
+  describes both changes; pass ``bw`` to keep the current values.
+  :func:`~statsmodels.graphics.functional.hdrboxplot`, which uses these
+  bandwidths, gives its own ``FutureWarning`` with the bandwidths that keep
+  its current results. :pr:`11874`

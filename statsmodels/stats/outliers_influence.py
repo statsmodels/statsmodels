@@ -1433,8 +1433,6 @@ def summary_table(res, alpha=0.05):
 
     from scipy import stats
 
-    from statsmodels.sandbox.regression.predstd import wls_prediction_std
-
     infl = OLSInfluence(res)
 
     # standard error for predicted mean
@@ -1449,11 +1447,15 @@ def summary_table(res, alpha=0.05):
         ]
     )
 
-    # standard error for predicted observation
-    tmp = wls_prediction_std(res, alpha=alpha)
-    predict_se, predict_ci_low, predict_ci_upp = tmp
-
-    predict_ci = np.column_stack((predict_ci_low, predict_ci_upp))
+    # standard error for predicted observation, with the same t quantile as
+    # the interval of the mean
+    predict_se = res.get_prediction().se_obs
+    predict_ci = np.column_stack(
+        [
+            res.fittedvalues - tppf * predict_se,
+            res.fittedvalues + tppf * predict_se,
+        ]
+    )
 
     # standard deviation of residual
     resid_se = np.sqrt(res.mse_resid * (1 - infl.hat_matrix_diag))

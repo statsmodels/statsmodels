@@ -1,0 +1,6 @@
+- ``statsmodels.nonparametric.kde.kdensityfft`` implements only the unweighted
+  Gaussian kernel density estimate: a ``kernel`` other than ``"gau"`` only
+  selected the bandwidth, and ``weights`` were ignored. Both now give a
+  ``FutureWarning`` and will raise ``NotImplementedError`` after statsmodels
+  0.18 is released. ``KDEUnivariate.fit`` with ``fft=True`` already raises for
+  both. :pr:`11854`
