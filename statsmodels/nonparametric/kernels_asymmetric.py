@@ -620,13 +620,13 @@ def kernel_pdf_gamma2(x, sample, bw):
     if np.size(x) == 1:
         # without vectorizing, easier to read
         if x < 2 * bw:
-            a = (x / bw) ** 2 + 1
+            a = (x / bw) ** 2 / 4 + 1
         else:
             a = x / bw
     else:
         a = x / bw
         mask = x < 2 * bw
-        a[mask] = a[mask] ** 2 + 1
+        a[mask] = a[mask] ** 2 / 4 + 1
     pdf = stats.gamma.pdf(sample, a, scale=bw)
 
     return pdf
@@ -634,6 +634,17 @@ def kernel_pdf_gamma2(x, sample, bw):
 
 kernel_pdf_gamma2.__doc__ = f"""\
     Gamma kernel for density, pdf, estimation with boundary correction
+
+    The modified kernel of Chen (2000) is the density of the gamma
+    distribution with shape ``rho(x)`` and scale ``bw``, where
+    ``rho(x) = x / bw`` for ``x >= 2 * bw`` and
+    ``rho(x) = (x / bw)**2 / 4 + 1`` for ``0 <= x < 2 * bw``.
+
+    .. versionchanged:: 0.16.0
+
+       The shape for ``x < 2 * bw`` is ``(x / bw)**2 / 4 + 1`` as in
+       Chen (2000). It was ``(x / bw)**2 + 1``, so that the kernel and the
+       estimate jumped at ``x = 2 * bw``.
 
     {doc_params}
 
@@ -655,13 +666,13 @@ def kernel_cdf_gamma2(x, sample, bw):
     if np.size(x) == 1:
         # without vectorizing
         if x < 2 * bw:
-            a = (x / bw) ** 2 + 1
+            a = (x / bw) ** 2 / 4 + 1
         else:
             a = x / bw
     else:
         a = x / bw
         mask = x < 2 * bw
-        a[mask] = a[mask] ** 2 + 1
+        a[mask] = a[mask] ** 2 / 4 + 1
     pdf = stats.gamma.sf(sample, a, scale=bw)
 
     return pdf
@@ -669,6 +680,15 @@ def kernel_cdf_gamma2(x, sample, bw):
 
 kernel_cdf_gamma2.__doc__ = f"""\
     Gamma kernel for cdf estimation with boundary correction
+
+    The kernel is the survival function of the gamma distribution of the
+    modified kernel of Chen (2000), see :func:`kernel_pdf_gamma2`.
+
+    .. versionchanged:: 0.16.0
+
+       The shape for ``x < 2 * bw`` is ``(x / bw)**2 / 4 + 1`` as in
+       Chen (2000). It was ``(x / bw)**2 + 1``, so that the kernel and the
+       estimate jumped at ``x = 2 * bw``.
 
     {doc_params}
 
