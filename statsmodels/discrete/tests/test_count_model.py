@@ -10,6 +10,7 @@ from numpy.testing import (
 )
 import pandas as pd
 import pytest
+from scipy import special, stats
 
 import statsmodels.api as sm
 from statsmodels.iolib.summary import Summary
@@ -859,6 +860,480 @@ def test_zip_hessian_numdiff(offset_exposure, infl_design):
     hess_num = approx_hess(res.params, model.loglike)
     bse_num = np.sqrt(np.diag(np.linalg.inv(-hess_num)))
     assert_allclose(res.bse, bse_num, rtol=1e-5)
+
+
+def _zi_simulated(nobs=400, seed=7721):
+    # counts with an excess of zeros, two regressors and a regressor in the
+    # inflation model. The values are not used as a reference, the tests below
+    # evaluate the models at fixed parameters.
+    rng = np.random.default_rng(seed)
+    exog = sm.add_constant(rng.normal(size=(nobs, 2)))
+    exog_infl = sm.add_constant(rng.normal(size=nobs))
+    mu = np.exp(exog @ [0.5, 0.3, -0.2])
+    prob_infl = 1 / (1 + np.exp(-exog_infl @ [-0.5, 0.6]))
+    endog = rng.negative_binomial(2, 2 / (2 + mu))
+    endog[rng.uniform(size=nobs) < prob_infl] = 0
+    return endog, exog, exog_infl
+
+
+# (model class, p, extra parameters)
+_ZI_MODELS = [
+    pytest.param(sm.ZeroInflatedPoisson, None, id="ZIP"),
+    pytest.param(sm.ZeroInflatedGeneralizedPoisson, 1, id="ZIGP-1"),
+    pytest.param(sm.ZeroInflatedGeneralizedPoisson, 2, id="ZIGP-2"),
+    pytest.param(sm.ZeroInflatedNegativeBinomialP, 1, id="ZINB-1"),
+    pytest.param(sm.ZeroInflatedNegativeBinomialP, 2, id="ZINB-2"),
+]
+
+
+def _zi_model(model_class, p, inflation="logit", **kwds):
+    endog, exog, exog_infl = _zi_simulated()
+    if p is not None:
+        kwds["p"] = p
+    model = model_class(
+        endog, exog, exog_infl=exog_infl, inflation=inflation, **kwds
+    )
+    # inflation, regression and dispersion parameters
+    params = np.array([-0.4, 0.5, 0.4, 0.2, -0.1, 0.3])
+    return model, params[: len(model.exog_names)]
+
+
+def _zi_pmf(model, params, y_values, exog=None, exog_infl=None):
+    # probability mass function from the distribution classes with the
+    # parameters computed by hand
+    exog = model.exog if exog is None else exog
+    exog_infl = model.exog_infl if exog_infl is None else exog_infl
+    k_infl = model.k_inflate
+    zb = exog_infl @ params[:k_infl]
+    if model.inflation == "logit":
+        w = special.expit(zb)
+    else:
+        w = stats.norm.cdf(zb)
+    mu = np.exp(exog @ params[k_infl : k_infl + exog.shape[1]])[:, None]
+    w = w[:, None]
+    y_values = np.asarray(y_values)
+    if isinstance(model, sm.ZeroInflatedPoisson):
+        return sm.distributions.zipoisson.pmf(y_values, mu, w)
+    alpha = params[-1]
+    if isinstance(model, sm.ZeroInflatedGeneralizedPoisson):
+        p = model.model_main.parameterization + 1
+        return sm.distributions.zigenpoisson.pmf(y_values, mu, alpha, p, w)
+    p = model.model_main.parameterization
+    return sm.distributions.zinegbin.pmf(y_values, mu, alpha, p, w)
+
+
+@pytest.mark.parametrize("inflation", ["logit", "probit"])
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+def test_zi_loglike_score_hessian(model_class, p, inflation):
+    # loglikeobs against the pmf of the distribution, score and hessian
+    # against numerical derivatives
+    model, params = _zi_model(model_class, p, inflation=inflation)
+    llobs = model.loglikeobs(params)
+    pmf = _zi_pmf(model, params, model.endog[:, None])
+    assert_allclose(llobs, np.log(pmf[:, 0]), rtol=1e-10)
+    assert_allclose(model.loglike(params), llobs.sum(), rtol=1e-12)
+
+    score_obs = model.score_obs(params)
+    assert score_obs.shape == (len(model.endog), len(params))
+    score_obs_num = approx_fprime(params, model.loglikeobs, centered=True)
+    # score_obs of the probit model uses forward differences, which have an
+    # error of the order of 1e-6
+    atol = 1e-5 if inflation == "probit" else 1e-6
+    assert_allclose(score_obs, score_obs_num, rtol=1e-5, atol=atol)
+    assert_allclose(model.score(params), score_obs.sum(0), rtol=1e-12)
+
+    hess = model.hessian(params)
+    hess_num = approx_hess(params, model.loglike)
+    assert_allclose(hess, hess.T, rtol=1e-10, atol=1e-8)
+    assert_allclose(hess, hess_num, rtol=1e-4, atol=1e-5 * np.abs(hess_num).max())
+
+
+@pytest.mark.parametrize("inflation", ["logit", "probit"])
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+def test_zi_predict_definitions(model_class, p, inflation):
+    # each option of predict against its definition computed from the pmf
+    model, params = _zi_model(model_class, p, inflation=inflation)
+    k_infl = model.k_inflate
+    n_ex = 7
+    exog = model.exog[:n_ex]
+    exog_infl = model.exog_infl[:n_ex]
+    kwds = {"exog": exog, "exog_infl": exog_infl}
+
+    support = np.arange(400)
+    pmf = _zi_pmf(model, params, support, exog=exog, exog_infl=exog_infl)
+    prob = model.predict(params, which="prob", y_values=support, **kwds)
+    assert_allclose(prob, pmf, rtol=1e-10, atol=1e-14)
+    assert_allclose(prob.sum(1), 1, rtol=1e-8)
+
+    mean = pmf @ support
+    var = pmf @ support**2 - mean**2
+    prob_zero = pmf[:, 0]
+    assert_allclose(model.predict(params, which="mean", **kwds), mean, rtol=1e-8)
+    assert_allclose(model.predict(params, which="var", **kwds), var, rtol=1e-6)
+    assert_allclose(model.predict(params, which="prob-zero", **kwds), prob_zero)
+    assert_allclose(
+        model.predict(params, which="mean-nonzero", **kwds),
+        mean / (1 - prob_zero),
+        rtol=1e-8,
+    )
+
+    zb = exog_infl @ params[:k_infl]
+    prob_infl = special.expit(zb) if inflation == "logit" else stats.norm.cdf(zb)
+    assert_allclose(
+        model.predict(params, which="prob-main", **kwds), 1 - prob_infl, rtol=1e-12
+    )
+    linpred = exog @ params[k_infl : k_infl + exog.shape[1]]
+    assert_allclose(model.predict(params, which="linear", **kwds), linpred)
+    assert_allclose(
+        model.predict(params, which="mean-main", **kwds), np.exp(linpred), rtol=1e-12
+    )
+    assert_allclose(
+        model.predict(params, **kwds), (1 - prob_infl) * np.exp(linpred), rtol=1e-12
+    )
+
+    # frozen distribution of the model
+    distr = model.get_distribution(params, **kwds)
+    assert_allclose(distr.mean(), mean, rtol=1e-8)
+    assert_allclose(distr.pmf(np.arange(5)[:, None]).T, pmf[:, :5], rtol=1e-10)
+
+    with pytest.raises(ValueError, match="which = foo is not available"):
+        model.predict(params, which="foo", **kwds)
+
+
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+def test_zi_predict_single_observation(model_class, p):
+    # 1-dim exog and exog_infl of a single observation
+    model, params = _zi_model(model_class, p)
+    res = model.fit(
+        start_params=params, method="bfgs", maxiter=1, disp=False,
+        warn_convergence=False,
+    )
+    y_values = np.arange(6)
+    for which in ["mean", "prob-zero", "prob"]:
+        expected = model.predict(
+            res.params,
+            exog=model.exog[3:4],
+            exog_infl=model.exog_infl[3:4],
+            which=which,
+            y_values=y_values,
+        )
+        pred = res.predict(
+            exog=model.exog[3],
+            exog_infl=model.exog_infl[3],
+            which=which,
+            y_values=y_values,
+        )
+        assert_allclose(pred, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+def test_zi_predict_1d_exog_infl(model_class, p):
+    # exog_infl with a single column can be 1-dim
+    endog, exog, exog_infl = _zi_simulated()
+    kwds = {} if p is None else {"p": p}
+    model = model_class(endog, exog, exog_infl=exog_infl[:, 1:], **kwds)
+    assert model.k_inflate == 1
+    params = np.array([-0.4, 0.4, 0.2, -0.1, 0.3])[: len(model.exog_names)]
+    expected = model.predict(
+        params, exog=exog[:5], exog_infl=exog_infl[:5, 1:], which="mean"
+    )
+    pred = model.predict(params, exog=exog[:5], exog_infl=exog_infl[:5, 1], which="mean")
+    assert_allclose(pred, expected, rtol=1e-12)
+
+
+def test_zi_predict_exog_without_exog_infl():
+    # exog_infl has to be provided with exog unless the inflation model only
+    # has a constant
+    model, params = _zi_model(sm.ZeroInflatedPoisson, None)
+    _, exog, _ = _zi_simulated()
+    with pytest.raises(ValueError):
+        model.predict(params, exog=exog[:5])
+
+
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+def test_zi_vanishing_inflation(model_class, p):
+    # with an inflation probability that goes to zero the model is the model
+    # of the counts
+    endog, exog, exog_infl = _zi_simulated()
+    kwds = {} if p is None else {"p": p}
+    model = model_class(endog, exog, exog_infl=exog_infl, **kwds)
+    base_class = {
+        sm.ZeroInflatedPoisson: sm.Poisson,
+        sm.ZeroInflatedGeneralizedPoisson: sm.GeneralizedPoisson,
+        sm.ZeroInflatedNegativeBinomialP: sm.NegativeBinomialP,
+    }[model_class]
+    base = base_class(endog, exog, **kwds)
+    params_base = np.array([0.5, 0.3, -0.2, 0.3])[: len(base.exog_names)]
+    # logit(w) = -60 + 0 * z, the probability is clipped at the float epsilon
+    params = np.r_[-60, 0, params_base]
+    assert_allclose(model.loglike(params), base.loglike(params_base), rtol=1e-10)
+    assert_allclose(
+        model.loglikeobs(params), base.loglikeobs(params_base), rtol=1e-10, atol=1e-12
+    )
+    assert_allclose(
+        model.score(params)[2:], base.score(params_base), rtol=1e-6, atol=1e-6
+    )
+    assert_allclose(model.predict(params), base.predict(params_base), rtol=1e-10)
+    assert_allclose(
+        model.predict(params, which="var"),
+        base.predict(params_base, which="var"),
+        rtol=1e-10,
+    )
+    support = np.arange(20)
+    assert_allclose(
+        model.predict(params, which="prob", y_values=support),
+        base.predict(params_base, which="prob", y_values=support),
+        rtol=1e-8,
+        atol=1e-12,
+    )
+    assert_allclose(
+        model.predict(params, which="prob-zero"),
+        base.predict(params_base, which="prob", y_values=[0])[:, 0],
+        rtol=1e-8,
+    )
+
+
+def test_zi_init_errors():
+    endog, exog, exog_infl = _zi_simulated()
+    with pytest.raises(ValueError, match="inflation == cloglog"):
+        sm.ZeroInflatedPoisson(endog, exog, exog_infl=exog_infl, inflation="cloglog")
+    with pytest.raises(ValueError, match="different number of observation"):
+        sm.ZeroInflatedPoisson(endog, exog, exog_infl=exog_infl[:-1])
+
+
+def test_zi_fit_callback_and_cov_kwds():
+    endog, exog, exog_infl = _zi_simulated(nobs=300)
+    model = sm.ZeroInflatedPoisson(endog, exog, exog_infl=exog_infl)
+    params_iter = []
+    res0 = model.fit(method="newton", maxiter=100, disp=False)
+    res = model.fit(
+        method="newton",
+        maxiter=100,
+        disp=False,
+        callback=lambda x: params_iter.append(np.asarray(x)),
+    )
+    assert_allclose(res.params, res0.params, rtol=1e-12)
+    # newton calls the callback after each iteration, the last one is the
+    # solution
+    assert len(params_iter) >= 2
+    assert_allclose(params_iter[-1], res.params, rtol=1e-8)
+
+    # cluster robust covariance, sandwich of the nonrobust covariance and the
+    # score of the groups
+    groups = np.repeat(np.arange(30), 10)
+    n_groups, nobs, k_params = 30, len(endog), len(res0.params)
+    cov_kwds = {"groups": groups, "use_correction": False}
+    res_cl = model.fit(
+        method="newton",
+        maxiter=100,
+        disp=False,
+        cov_type="cluster",
+        cov_kwds=cov_kwds,
+    )
+    score_obs = model.score_obs(res0.params)
+    score_g = np.array([score_obs[groups == g].sum(0) for g in range(n_groups)])
+    bread = res0.cov_params()
+    cov_cl = bread @ (score_g.T @ score_g) @ bread
+    assert_allclose(res_cl.bse, np.sqrt(np.diag(cov_cl)), rtol=1e-6)
+    assert_allclose(res_cl.params, res0.params, rtol=1e-12)
+
+    res_cl2 = model.fit(
+        method="newton",
+        maxiter=100,
+        disp=False,
+        cov_type="cluster",
+        cov_kwds={"groups": groups},
+    )
+    # default small sample correction
+    corr = n_groups / (n_groups - 1) * (nobs - 1) / (nobs - k_params)
+    assert_allclose(res_cl2.bse, np.sqrt(np.diag(cov_cl) * corr), rtol=1e-6)
+
+
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS[:2])
+def test_zi_fit_regularized_scalar_alpha(model_class, p):
+    # a scalar alpha is the same weight on every parameter
+    endog, exog, exog_infl = _zi_simulated(nobs=300)
+    kwds = {} if p is None else {"p": p}
+    model = model_class(endog, exog, exog_infl=exog_infl, **kwds)
+    k_params = len(model.exog_names)
+    res_mle = model.fit(method="bfgs", maxiter=500, disp=False)
+
+    with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+        res_scalar = model.fit_regularized(alpha=0.1, disp=False, maxiter=500)
+    with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+        res_array = model.fit_regularized(
+            alpha=0.1 * np.ones(k_params), disp=False, maxiter=500
+        )
+    assert_allclose(res_scalar.params, res_array.params, rtol=1e-8, atol=1e-10)
+    # a small penalty is close to the unpenalized estimate (interior optimum)
+    assert_allclose(res_scalar.params, res_mle.params, rtol=0.05, atol=0.03)
+
+    # user provided start_params skip the fit of the main model. Trimming is
+    # off because the solver stops close to the start and the automatic
+    # trimming then sets every parameter to zero.
+    with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+        res_start = model.fit_regularized(
+            start_params=res_mle.params,
+            alpha=0.1,
+            disp=False,
+            maxiter=500,
+            trim_mode="off",
+        )
+    assert_allclose(res_start.params, res_scalar.params, rtol=0.05, atol=0.03)
+
+
+class TestZeroInflatedNegativeBinomialPReference:
+    # Reference values computed with pscl::zeroinfl in R on every 5th
+    # observation of randhie, with the count model
+    #     mdvis ~ idp + lpi + fmde + offset(hlthf) | lncoins + physlm
+    # and dist="negbin", link="logit". The R theta is the inverse of alpha
+    # of the NB2 model. The parameter vector is ordered as
+    # (inflation, count, alpha).
+    # The inflation model is weakly identified (large standard errors), the
+    # model is evaluated at the R estimates and not fit.
+    rows = [0, 399, 1499, 2999]
+    params = np.r_[
+        [-19.7392688850550, 3.9175446300180, -2.0472264796225],
+        [1.0814080495941, -0.2035216660938, 0.0393758025404, -0.0570181775482],
+        [1 / 0.743781038068],
+    ]
+    llf = -8818.65662551
+    # type="response", "zero" (probability of inflation), "count" (mean of
+    # the count model) and "prob" for 0, 1, 2 and 3
+    mean = [2.65304402463, 3.01161781358, 2.16914584185, 6.33636187948]
+    prob_infl = [1.59851915052e-01, 2.67512724975e-09, 2.67512724975e-09, 0.134909272925]
+    mean_main = [3.15782904486, 3.01161782164, 2.16914584765, 7.32450560522]
+    prob = np.array(
+        [
+            [0.404748749191, 0.1474256404680, 0.1040350615258, 0.0770109842620],
+            [0.299892095671, 0.1788767542414, 0.1250718718030, 0.0917342751272],
+            [0.362262822713, 0.2006448585835, 0.1302714240495, 0.0887230629010],
+            [0.281801295510, 0.0991837009722, 0.0785053513188, 0.0651815154975],
+        ]
+    )
+    se = np.r_[
+        [10.02459932950657, 2.18744056741198, 1.77312015525802],
+        [0.04223660247472, 0.04910928671272, 0.00945197831185, 0.00727850638560],
+    ]
+
+    @classmethod
+    def setup_class(cls):
+        data = sm.datasets.randhie.load()
+        exog = np.asarray(data.exog)[::5]
+        endog = np.asarray(data.endog)[::5]
+        # columns of randhie: lncoins, idp, lpi, fmde, physlm, ..., hlthf
+        exog_infl = sm.add_constant(exog[:, [0, 4]], prepend=True)
+        main = sm.add_constant(exog[:, [1, 2, 3]], prepend=True)
+        cls.exog_main = main
+        cls.exog_infl = exog_infl
+        cls.model = sm.ZeroInflatedNegativeBinomialP(
+            endog, main, exog_infl=exog_infl, offset=exog[:, 7], p=2
+        )
+
+    def test_loglike_bse(self):
+        model = self.model
+        assert_allclose(model.loglike(self.params), self.llf, rtol=1e-9)
+        # bse from a numerical hessian in R and statsmodels
+        bse = np.sqrt(np.diag(np.linalg.inv(-model.hessian(self.params))))
+        assert_allclose(bse[:-1], self.se, rtol=2e-3)
+
+    def test_predict(self):
+        model = self.model
+        params = self.params
+        rows = self.rows
+        kwds = {
+            "exog": self.exog_main[rows],
+            "exog_infl": self.exog_infl[rows],
+            "offset": model.offset[rows],
+        }
+        assert_allclose(model.predict(params, **kwds), self.mean, rtol=1e-7)
+        assert_allclose(
+            model.predict(params, which="mean-main", **kwds), self.mean_main, rtol=1e-7
+        )
+        # the probability of the inflation model, 1 - prob-main
+        prob_main = model.predict(params, which="prob-main", **kwds)
+        assert_allclose(1 - prob_main, self.prob_infl, rtol=1e-6, atol=1e-8)
+        prob = model.predict(params, which="prob", y_values=np.arange(4), **kwds)
+        assert_allclose(prob, self.prob, rtol=1e-7)
+        # defaults from the model if exog is None
+        mean = model.predict(params)
+        assert_allclose(mean[rows], self.mean, rtol=1e-7)
+
+    def test_fit_from_reference(self):
+        # the estimate has to stay at the optimum if start_params are the
+        # estimates of the other program, the objective is flat in the
+        # inflation parameters
+        res = self.model.fit(
+            start_params=self.params, method="bfgs", maxiter=500, disp=False
+        )
+        assert_allclose(res.llf, self.llf, rtol=1e-8)
+        assert_allclose(res.params[3:], self.params[3:], rtol=2e-3, atol=2e-3)
+
+
+class TestZeroInflatedPoissonProbitReference:
+    # Reference values computed with pscl::zeroinfl in R on every 5th
+    # observation of randhie, mdvis ~ idp + lpi + fmde | lncoins with
+    # dist="poisson", link="probit". Parameters ordered as inflation and count.
+    rows = [0, 399, 1499, 2999]
+    params = np.array(
+        [
+            -0.65392176133468,
+            0.05545187298295,
+            1.47011290375432,
+            -0.07907313902598,
+            0.00956388298945,
+            -0.02900956840874,
+        ]
+    )
+    se = np.array(
+        [
+            0.02976040974543,
+            0.01085881790846,
+            0.01913615281262,
+            0.02403622399981,
+            0.00422442423463,
+            0.00321382905341,
+        ]
+    )
+    llf = -11343.9561277
+    mean = [2.81090406175, 3.15533437011, 2.67017015935, 2.58682793062]
+    prob = np.array(
+        [
+            [0.354254343681, 0.0383882267688, 0.0824101297097, 0.117942922443],
+            [0.267245428458, 0.0452631776059, 0.0960565175712, 0.135899349183],
+            [0.277062481405, 0.0735638499482, 0.1321112489021, 0.158169917233],
+            [0.356965376525, 0.0500584295857, 0.0987401710631, 0.129843218046],
+        ]
+    )
+
+    @classmethod
+    def setup_class(cls):
+        data = sm.datasets.randhie.load()
+        exog = np.asarray(data.exog)[::5]
+        endog = np.asarray(data.endog)[::5]
+        exog_infl = sm.add_constant(exog[:, 0], prepend=True)
+        main = sm.add_constant(exog[:, [1, 2, 3]], prepend=True)
+        cls.exog_main = main
+        cls.exog_infl = exog_infl
+        cls.model = sm.ZeroInflatedPoisson(
+            endog, main, exog_infl=exog_infl, inflation="probit"
+        )
+
+    def test_fit(self):
+        res = self.model.fit(method="newton", maxiter=200, disp=False)
+        assert_allclose(res.llf, self.llf, rtol=1e-9)
+        assert_allclose(res.params, self.params, rtol=1e-5)
+        assert_allclose(res.bse, self.se, rtol=1e-3)
+
+    def test_predict(self):
+        model = self.model
+        kwds = {
+            "exog": self.exog_main[self.rows],
+            "exog_infl": self.exog_infl[self.rows],
+        }
+        assert_allclose(model.predict(self.params, **kwds), self.mean, rtol=1e-8)
+        prob = model.predict(self.params, which="prob", y_values=np.arange(4), **kwds)
+        assert_allclose(prob, self.prob, rtol=1e-8)
 
 
 class TestPandasOffset:

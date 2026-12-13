@@ -58,7 +58,9 @@ class TruncatedLFGeneric(CountModel):
         A reference to the exogenous design.
     truncation : int
         Truncation parameter that specifies the truncation point out of
-        the support of the distribution. pmf(k) = 0 for k <= truncation
+        the support of the distribution. pmf(k) = 0 for k <= truncation.
+        Observations with ``endog <= truncation`` are dropped from the
+        data of the model.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
@@ -360,7 +362,7 @@ class TruncatedLFGeneric(CountModel):
 
         y_values : array_like, optional
             Values of the random variable endog at which pmf is evaluated.
-            Only used if ``which="prob"``
+            Only used if ``which`` is "prob" or "prob-base".
 
         Returns
         -------
@@ -469,7 +471,9 @@ class TruncatedLFPoisson(TruncatedLFGeneric):
         A reference to the exogenous design.
     truncation : int
         Truncation parameter that specifies the truncation point out of
-        the support of the distribution. pmf(k) = 0 for k <= truncation
+        the support of the distribution. pmf(k) = 0 for k <= truncation.
+        Observations with ``endog <= truncation`` are dropped from the
+        data of the model.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
@@ -547,7 +551,9 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
         A reference to the exogenous design.
     truncation : int
         Truncation parameter that specifies the truncation point out of
-        the support of the distribution. pmf(k) = 0 for k <= truncation
+        the support of the distribution. pmf(k) = 0 for k <= truncation.
+        Observations with ``endog <= truncation`` are dropped from the
+        data of the model.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
@@ -641,7 +647,9 @@ class TruncatedLFGeneralizedPoisson(TruncatedLFGeneric):
         A reference to the exogenous design.
     truncation : int
         Truncation parameter that specifies the truncation point out of
-        the support of the distribution. pmf(k) = 0 for k <= truncation
+        the support of the distribution. pmf(k) = 0 for k <= truncation.
+        Observations with ``endog <= truncation`` are dropped from the
+        data of the model.
     """.format(
            params=base._model_params_doc,
            extra_params="""offset : array_like, optional
@@ -1102,8 +1110,9 @@ class HurdleCountModel(CountModel):
     not yet
     """.format(
            params=base._model_params_doc,
-           extra_params="""offset : array_like, optional
-        Offset is added to the linear prediction with coefficient equal to 1.
+           extra_params="""offset : None
+        Offset is not yet implemented, a value other than None raises a
+        NotImplementedError.
     dist : {'poisson', 'negbin'}, optional
         Log-likelihood type of count model family. Default is 'poisson'.
     zerodist : {'poisson', 'negbin'}, optional
@@ -1115,9 +1124,9 @@ class HurdleCountModel(CountModel):
     pzero : int, optional
         Dispersion power parameter for the NegativeBinomialP zero hurdle
         model. Used when zerodist='negbin'. Default is 2.
-    exposure : array_like, optional
-        Log(exposure) is added to the linear prediction with coefficient
-        equal to 1.
+    exposure : None
+        Exposure is not yet implemented, a value other than None raises a
+        NotImplementedError.
 
     """ + base._missing_param_doc,
        )
