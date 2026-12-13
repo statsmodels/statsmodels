@@ -679,18 +679,24 @@ class TestKernelReg(KernelRegressionTestBase):
         # R's np package has no tricube kernel, so these are statsmodels
         # results. Updated in GH#10541, when the kernel stopped returning its
         # peak value outside [-1, 1]; the means agree with a direct local
-        # linear WLS fit with product tricube weights at this bandwidth
+        # linear WLS fit with product tricube weights at this bandwidth.
+        # Updated when the criterion stopped using 0 for a leave-one-out
+        # estimate without observations: the normal reference start has
+        # such estimates, and the search starts from twice that bandwidth.
+        # The criterion, computed directly, is 1.250 at this bandwidth and
+        # was 28.86 at the previous one, [1.095908, 1.112216], at which a
+        # leave-one-out fit has a single observation.
         # Bandwidth
         sm_bw = model.bw
-        res_bw = [1.095908, 1.112216]
+        res_bw = [4.235864, 4.377665]
         # Conditional Mean
         sm_mean, sm_mfx = model.fit()
         sm_mean = sm_mean[0:5]
         sm_mfx = sm_mfx[0:5]
-        res_mean = [31.237709, 37.283983, 43.742738, 40.854785, 36.581391]
+        res_mean = [31.193033, 37.320563, 44.404082, 40.755243, 36.210945]
         # R-Squared
         sm_R2 = model.r_squared()
-        res_R2 = 0.949078
+        res_R2 = 0.933500
 
         npt.assert_allclose(sm_bw, res_bw, atol=1e-2)
         npt.assert_allclose(sm_mean, res_mean, atol=1e-2)
@@ -710,15 +716,15 @@ class TestKernelReg(KernelRegressionTestBase):
         # statsmodels results, see test_user_specified_kernel (GH#10541)
         # Bandwidth
         sm_bw = model.bw
-        res_bw = [1.095908, 1.112216]
+        res_bw = [4.235864, 4.377665]
         # Conditional Mean
         sm_mean, sm_mfx = model.fit()
         sm_mean = sm_mean[0:5]
         sm_mfx = sm_mfx[0:5]
-        res_mean = [28.982763, 29.242381, 30.927732, 31.341278, 31.237709]
+        res_mean = [28.569317, 29.523178, 31.840140, 31.938275, 31.193033]
         # R-Squared
         sm_R2 = model.r_squared()
-        res_R2 = 0.949078
+        res_R2 = 0.933500
 
         npt.assert_allclose(sm_bw, res_bw, atol=1e-2)
         npt.assert_allclose(sm_mean, res_mean, atol=1e-2)
@@ -982,6 +988,34 @@ def test_censored_reg_without_censoring_is_kernelreg():
         npt.assert_allclose(mfx, expected_mfx, rtol=1e-10)
 
 
+def test_censored_reg_cv_loo_without_neighbour():
+    # The other observations within the tricube kernel of the first one are
+    # censored at the largest value, and their weight is zero.  The leave-one-
+    # out estimate of the first observation is not defined, it was 0.
+    x = np.r_[-3.0, -2.9, -2.8, np.linspace(0.0, 1.0, 11)]
+    y = np.r_[-0.5, 0.8, 0.8, 0.5 * np.linspace(0.0, 1.0, 11)]
+    # a constant second regressor, a single one failed (#11835)
+    exog = np.column_stack([x, np.zeros_like(x)])
+    bw = np.array([0.5, 1.0])
+    model = nparam.KernelCensoredReg(
+        y, exog, "cc", "ll", bw=bw, ckertype="tricube", censor_val=0.8, rng=0
+    )
+    assert model.cv_loo(bw, model.est["ll"]) == np.finfo(np.float64).max
+    # every leave-one-out estimate is defined if the censored observations
+    # are not censored
+    model = nparam.KernelCensoredReg(
+        y, exog, "cc", "ll", bw=bw, ckertype="tricube", censor_val=None, rng=0
+    )
+    assert model.cv_loo(bw, model.est["ll"]) < 1
+    # a censored observation with uncensored neighbours has an estimate
+    y = np.r_[-0.5, -0.4, -0.3, 0.5 * np.linspace(0.0, 1.0, 11)]
+    model = nparam.KernelCensoredReg(
+        y, exog, "cc", "ll", bw=bw, ckertype="tricube", censor_val=0.5, rng=0
+    )
+    assert model.W_in[-1, 0] == 0
+    assert model.cv_loo(bw, model.est["ll"]) < 1
+
+
 def test_censored_reg_is_local_linear_of_uncensored():
     # y = min(y*, L) is censored from above at L.  The observations are
     # weighted with the jumps of the Kaplan-Meier estimate of the distribution
@@ -1238,6 +1272,167 @@ def test_kernelreg_cv_loo(reg_type, var_type):
             loo[i] = _local_linear(endog[others], exog[others], exog[i], weights)[0]
     cv = model.cv_loo(bw, model.est[reg_type])
     npt.assert_allclose(cv, np.mean((endog - loo) ** 2), rtol=1e-10)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("reg_type", ["lc", "ll"])
+@pytest.mark.parametrize("ckertype, width", [("tricube", 0.5), ("gaussian", 0.002)])
+def test_kernelreg_cv_loo_without_neighbour(reg_type, ckertype, width):
+    # The first observation has no other observation within the support of
+    # the tricube kernel, and the Gaussian kernel underflows to zero at the
+    # other observations.  Its leave-one-out estimate is not defined: the
+    # local constant criterion was nan, with a warning, and the local linear
+    # estimate was 0.  The criterion is the largest float, as in np 0.70.5.
+    x = np.r_[-3.0, np.linspace(0.0, 1.0, 11)]
+    y = np.sin(x)
+    bw = np.array([width])
+    model = KernelReg(y, x, "c", reg_type=reg_type, bw=bw, ckertype=ckertype, rng=0)
+    largest = np.finfo(np.float64).max
+    assert model.cv_loo(bw, model.est[reg_type]) == largest
+    assert model._cv_loo_lc(bw) == largest
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_kernelreg_cv_ls_bw_without_neighbour():
+    # The first observation has no other observation within the tricube
+    # kernel for bandwidths below gap.  The local linear criterion used 0 as
+    # its leave-one-out estimate, and the search ended at 0.19.  The
+    # criterion is the largest float at these bandwidths, and the smallest
+    # criterion on a grid above gap is at gap.
+    rng = np.random.default_rng(34)
+    x = np.r_[-1.3, rng.uniform(-1.0, 1.0, 29)]
+    y = np.sin(6 * x) + 0.1 * rng.standard_normal(30)
+    gap = np.min(np.abs(x[1:] - x[0]))
+    model = KernelReg(y, x, "c", reg_type="ll", bw="cv_ls", ckertype="tricube", rng=0)
+    assert model.bw[0] >= gap
+    npt.assert_allclose(model.bw, gap, rtol=1e-3)
+    assert model.cv_loo(model.bw, model.est["ll"]) < np.finfo(np.float64).max
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("reg_type", ["lc", "ll"])
+def test_kernelreg_cv_ls_bw_start_without_neighbour(reg_type):
+    # The first observation has no other observation within the tricube
+    # kernel at the normal reference start, 0.316, so the search ended there.
+    # The local constant search took 1000 evaluations of a nan criterion.
+    # The search starts from twice the normal reference bandwidth.
+    rng = np.random.default_rng(1)
+    x = np.r_[-1.3, rng.uniform(-1.0, 1.0, 29)]
+    y = np.sin(6 * x) + 0.1 * rng.standard_normal(30)
+    gap = np.min(np.abs(x[1:] - x[0]))
+    model = KernelReg(
+        y, x, "c", reg_type=reg_type, bw="cv_ls", ckertype="tricube", rng=0
+    )
+    assert model.bw[0] >= gap
+    assert model.cv_loo(model.bw, model.est[reg_type]) < 1
+
+
+def _loo_data(var_type, nobs=25):
+    rng = np.random.default_rng(20261229)
+    columns = {
+        "c": lambda: rng.standard_normal(nobs),
+        "o": lambda: rng.integers(0, 4, nobs).astype(float),
+        "u": lambda: rng.integers(0, 3, nobs).astype(float),
+    }
+    exog = np.column_stack([columns[vtype]() for vtype in var_type])
+    endog = np.sin(exog.sum(1)) + 0.2 * rng.standard_normal(nobs)
+    return endog, exog
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize(
+    "var_type, kernels",
+    [
+        ("c", {}),
+        ("cc", {}),
+        ("ccc", {}),
+        ("c", {"ckertype": "tricube"}),
+        ("cc", {"ckertype": "tricube"}),
+        ("cu", {}),
+        ("cu", {"ukertype": "aitchison_aitken_reg"}),
+        ("co", {}),
+        ("co", {"okertype": "wangryzin_reg"}),
+        ("cou", {}),
+        (
+            "cou",
+            {
+                "ckertype": "tricube",
+                "okertype": "wangryzin_reg",
+                "ukertype": "aitchison_aitken_reg",
+            },
+        ),
+        ("u", {}),
+        ("o", {}),
+        ("ou", {"okertype": "wangryzin_reg"}),
+    ],
+)
+def test_kernelreg_vectorized_lc_cv_loo(var_type, kernels):
+    # The bandwidth search of the local constant estimator uses a vectorized
+    # leave-one-out criterion, which is the criterion of cv_loo
+    endog, exog = _loo_data(var_type)
+    # the tricube kernel is zero beyond the bandwidth
+    width = 3.0 if kernels.get("ckertype") == "tricube" else 0.8
+    bw = np.array([{"c": width, "o": 0.4, "u": 0.3}[vtype] for vtype in var_type])
+    model = KernelReg(endog, exog, var_type, reg_type="lc", bw=bw, rng=0, **kernels)
+    expected = model.cv_loo(bw, model.est["lc"])
+    # every leave-one-out estimate is defined at this bandwidth
+    assert expected < 1
+    npt.assert_allclose(model._cv_loo_lc(bw), expected, rtol=1e-12)
+    # the criterion of the local constant estimator also on a local linear model
+    model = KernelReg(endog, exog, var_type, reg_type="ll", bw=bw, rng=0, **kernels)
+    npt.assert_allclose(model._cv_loo_lc(bw), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "var_type, kernels",
+    [
+        ("cc", {}),
+        ("cc", {"ckertype": "tricube"}),
+        ("cou", {}),
+        (
+            "cou",
+            {
+                "ckertype": "tricube",
+                "okertype": "wangryzin_reg",
+                "ukertype": "aitchison_aitken_reg",
+            },
+        ),
+        ("ou", {}),
+    ],
+)
+def test_pairwise_product_kernel(var_type, kernels):
+    # column i of the pairwise kernel is the product kernel at observation i
+    from statsmodels.nonparametric._kernel_base import gpke, pairwise_product_kernel
+
+    _, exog = _loo_data(var_type, nobs=20)
+    bw = [{"c": 0.9, "o": 0.4, "u": 0.3}[vtype] for vtype in var_type]
+    pairwise = pairwise_product_kernel(bw, exog, var_type, **kernels)
+    for i in range(exog.shape[0]):
+        expected = gpke(np.array(bw), exog, exog[i], var_type, tosum=False, **kernels)
+        npt.assert_allclose(pairwise[:, i], expected, rtol=1e-13)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize(
+    "var_type, kernels",
+    [("c", {}), ("cc", {}), ("cu", {}), ("co", {"okertype": "wangryzin_reg"})],
+)
+def test_kernelreg_lc_cv_ls_bw_with_vectorized_criterion(
+    var_type, kernels, monkeypatch
+):
+    # The vectorized criterion does not change the bandwidth of the search.
+    # The criteria agree to rounding, which can change the last steps of the
+    # search.
+    endog, exog = _loo_data(var_type, nobs=40)
+    model = KernelReg(
+        endog, exog, var_type, reg_type="lc", bw="cv_ls", rng=0, **kernels
+    )
+    monkeypatch.setattr(KernelReg, "_cv_loo_lc", KernelReg.cv_loo)
+    expected = KernelReg(
+        endog, exog, var_type, reg_type="lc", bw="cv_ls", rng=0, **kernels
+    )
+    npt.assert_allclose(model.bw, expected.bw, rtol=1e-6)
+    assert model.cv_loo(model.bw, model.est["lc"]) < 1
 
 
 def test_kernelreg_cv_ls_bw_of_ordered_variable_below_one():

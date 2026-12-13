@@ -12,7 +12,7 @@ import functools
 import warnings
 
 import numpy as np
-from scipy import optimize
+from scipy import optimize, spatial
 
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.validation import array_like
@@ -992,6 +992,78 @@ def gpke(
         return dens.sum(axis=0)
     else:
         return dens
+
+
+def pairwise_product_kernel(
+    bw,
+    data,
+    var_type,
+    ckertype="gaussian",
+    okertype="wangryzin",
+    ukertype="aitchisonaitken",
+):
+    """
+    Returns the product kernel at every pair of observations
+
+    Summing row-wise or col-wise gives the `gpke` evaluated at each data
+    point in `data`.
+
+    Parameters
+    ----------
+    bw : 1-D ndarray, shape (k_vars,)
+        Bandwidth parameters for the kernel functions.
+    data : 2-D ndarray, shape (nobs, k_vars)
+        Points at which the kernel function is evaluated.
+    var_type : str
+        The type of the variables, one character per variable:
+
+            - c: continuous
+            - u: unordered (discrete)
+            - o: ordered (discrete)
+
+    ckertype : str, optional
+        The kernel used for the continuous variables. The default is
+        "gaussian".
+    okertype : str, optional
+        The kernel used for the ordered discrete variables. The default is
+        "wangryzin".
+    ukertype : str, optional
+        The kernel used for the unordered discrete variables. The default is
+        "aitchisonaitken".
+
+    Returns
+    -------
+    K : 2-D ndarray, shape (nobs, nobs)
+        The array whose (i, j) element is K(x_i, x_j), where K is the
+        product kernel of `gpke`.
+    """
+    bw = np.asarray(bw, dtype=float)
+    nobs, k_vars = np.shape(data)
+    # full vectorization only for continuous gaussian kernel
+    if (ckertype == "gaussian") and (set(var_type) == set("c")):
+        VI = np.diag(1 / bw) ** 2
+        D = (
+            spatial.distance.squareform(
+                spatial.distance.pdist(data, metric="mahalanobis", VI=VI)
+            )
+            ** 2
+        )
+        K = np.exp(-0.5 * D) * (1.0 / np.sqrt(2 * np.pi)) ** k_vars
+        K = K / np.prod(bw)
+    else:
+        # the kernels are evaluated elementwise at all pairs, observation j
+        # of Xi and observation i of x at position j * nobs + i, so that
+        # column i is the gpke at data[i]
+        kertypes = dict(c=ckertype, o=okertype, u=ukertype)
+        K = np.ones(nobs * nobs)
+        for ii, vtype in enumerate(var_type):
+            func = kernel_func[kertypes[vtype]]
+            column = data[:, ii]
+            K *= func(bw[ii], np.repeat(column, nobs), np.tile(column, nobs))
+        iscontinuous = np.array([c == "c" for c in var_type])
+        K = K.reshape(nobs, nobs) / np.prod(bw[iscontinuous])
+
+    return K
 
 
 def initialize_generator(
