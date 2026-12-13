@@ -52,13 +52,18 @@ class _ConditionalModel(base.LikelihoodModel):
             raise ValueError("'groups' is a required argument")
         groups = kwargs["groups"]
 
-        if groups.size != endog.size:
-            msg = "'endog' and 'groups' should have the same dimensions"
-            raise ValueError(msg)
+        # With a formula, the rows with missing values are dropped later
+        if kwargs.get("missing_idx") is None:
+            if groups.size != endog.size:
+                msg = "'endog' and 'groups' should have the same dimensions"
+                raise ValueError(msg)
 
-        if exog.shape[0] != endog.size:
-            msg = "The leading dimension of 'exog' should equal the length of 'endog'"
-            raise ValueError(msg)
+            if exog.shape[0] != endog.size:
+                msg = (
+                    "The leading dimension of 'exog' should equal the length of "
+                    "'endog'"
+                )
+                raise ValueError(msg)
 
         super().__init__(endog, exog, missing=missing, **kwargs)
 
@@ -66,7 +71,9 @@ class _ConditionalModel(base.LikelihoodModel):
             msg = "Conditional models should not have an intercept in the design matrix"
             raise ValueError(msg)
 
-        exog = self.exog
+        # The data, without the rows that have missing values if they were
+        # dropped
+        endog, exog, groups = self.endog, self.exog, self.groups
         self.k_params = exog.shape[1]
 
         # Get the row indices for each group
@@ -78,8 +85,7 @@ class _ConditionalModel(base.LikelihoodModel):
 
         # Split the data into groups and remove the groups that do not
         # contribute to the conditional likelihood
-        endog, exog = np.asarray(endog), np.asarray(exog)
-        offset = kwargs.get("offset")
+        offset = getattr(self, "offset", None)
         self._endog_grp = []
         self._exog_grp = []
         self._groupsize = []
