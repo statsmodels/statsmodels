@@ -1686,6 +1686,30 @@ def test_kernelreg_sig_test_mixed_variables_raises():
         model.sig_test([0, 1], nboot=2)
 
 
+def _three_variable_model():
+    rng = np.random.default_rng(20261212)
+    exog = np.column_stack(
+        [rng.standard_normal(30), rng.integers(0, 3, 30), rng.integers(0, 2, 30)]
+    )
+    return KernelReg(exog.sum(1), exog, "cou", bw=[0.5, 0.3, 0.3], rng=0)
+
+
+def test_kernelreg_sig_test_several_discrete_deprecated():
+    # TestRegCoefD sets all tested variables to the same level, which is not a
+    # joint test of several discrete variables
+    model = _three_variable_model()
+    match = "Testing several discrete variables together is deprecated"
+    with pytest.warns(FutureWarning, match=match) as record:
+        model.sig_test([1, 2], nboot=2)
+    assert record[0].filename == __file__
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("var_pos", [[1], [2], np.array([1])])
+def test_kernelreg_sig_test_one_discrete_does_not_warn(var_pos):
+    _three_variable_model().sig_test(var_pos, nboot=2)
+
+
 def _mfx_stat(endog, exog, reg_type, bw, cols):
     # sum over the tested variables of the mean squared marginal effect
     model = KernelReg(endog, exog, "cc", reg_type=reg_type, bw=bw, rng=0)
