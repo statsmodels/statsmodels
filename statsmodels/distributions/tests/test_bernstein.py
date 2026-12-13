@@ -6,8 +6,11 @@ License: BSD-3
 
 """
 
+import itertools
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_less
+import pandas as pd
 import pytest
 from scipy import stats
 
@@ -22,6 +25,50 @@ from statsmodels.distributions.copula.api import (
     transforms as tra,
 )
 import statsmodels.distributions.tools as dt
+
+
+def _cell_probs(shape, seed):
+    """Random cell probabilities of a grid with `shape` cells, sum to one"""
+    p = np.random.default_rng(seed).uniform(0.1, 1.0, size=shape)
+    return p / p.sum()
+
+
+def _cdf_from_cells(probs):
+    """cdf on the grid of cell edges, built without the tools under test
+
+    The cdf is zero on the lower edges of the unit hypercube, the grid has
+    one more point than there are cells in each dimension.
+    """
+    inner = probs
+    for ax in range(probs.ndim):
+        inner = inner.cumsum(axis=ax)
+    cdf = np.zeros(tuple(i + 1 for i in probs.shape))
+    cdf[(slice(1, None),) * probs.ndim] = inner
+    return cdf
+
+
+def _binom_weights(x, k_terms):
+    """Bernstein basis, binomial pmf of ``k_terms - 1`` trials, per column
+
+    Returns a list with one array of shape (nobs, k_terms[j]) for each column
+    j of x.
+    """
+    return [
+        stats.binom.pmf(np.arange(k)[None, :], k - 1, x[:, j][:, None])
+        for j, k in enumerate(k_terms)
+    ]
+
+
+def _bernstein_ref(x, coefs):
+    """Bernstein polynomial of `coefs` at rows of `x` as a sum of products"""
+    weights = _binom_weights(x, coefs.shape)
+    letters = "abc"[: coefs.ndim]
+    subs = ",".join(["n" + ch for ch in letters])
+    return np.einsum(f"{letters},{subs}->n", coefs, *weights)
+
+
+# k_dim 1, 2 and 3, number of cells in each dimension
+grid_cells = [(7,), (4, 5), (3, 4, 3)]
 
 
 def test_bernstein_distribution_1d():
@@ -117,6 +164,317 @@ def test_bernstein_distribution_2d():
     assert_allclose(cdf_m, xx_, atol=1e-13)
     pdf_m = bpd_m.pdf(xx)
     assert_allclose(pdf_m, np.ones(len(xx)), atol=1e-13)
+
+
+@pytest.mark.parametrize("cells", grid_cells)
+def test_bernstein_exact_polynomial(cells):
+    # cdf and pdf are the Bernstein polynomials built from the binomial pmf
+    probs = _cell_probs(cells, 5821)
+    cdf_grid = _cdf_from_cells(probs)
+    k_dim = len(cells)
+    bpd = BernsteinDistribution(cdf_grid)
+    assert bpd.k_dim == k_dim
+    assert bpd.k_grid == cdf_grid.shape
+    assert bpd.k_grid_product == np.prod(cells)
+    assert_allclose(bpd.prob_grid, probs, rtol=1e-10)
+
+    x = np.random.default_rng(7421).uniform(size=(25, k_dim))
+    x[0] = 0  # lower corner
+    x[1] = 1  # upper corner
+    x[2, 0] = 1  # on the boundary of the first variable only
+    cdf_ref = _bernstein_ref(x, cdf_grid)
+    pdf_ref = np.prod(cells) * _bernstein_ref(x, probs)
+    assert_allclose(bpd.cdf(x), cdf_ref, rtol=1e-10)
+    assert_allclose(bpd.pdf(x), pdf_ref, rtol=1e-10)
+
+    # The pdf is the mixed partial derivative of the cdf, which is a
+    # polynomial. Central differences are only accurate to the order of
+    # h ** 2 and lose digits to rounding in higher dimensions, so this is
+    # checked to a relative precision of 2e-3, enough for a wrong scale or sign.
+    h = {1: 1e-5, 2: 1e-4, 3: 2e-3}[k_dim]
+    x_in = np.random.default_rng(1217).uniform(0.05, 0.95, size=(10, k_dim))
+    mixed = np.zeros(len(x_in))
+    for signs in itertools.product([-1.0, 1.0], repeat=k_dim):
+        signs = np.array(signs)
+        mixed += np.prod(signs) * bpd.cdf(x_in + h * signs)
+    mixed /= (2 * h) ** k_dim
+    assert_allclose(mixed, bpd.pdf(x_in), rtol=2e-3)
+
+
+@pytest.mark.parametrize("method", ["binom", "beta", "bpoly"])
+@pytest.mark.parametrize(
+    "x",
+    [0.3, [0.0, 0.2, 0.7, 1.0], np.linspace(0, 1, 7), np.array([[0.1], [0.9]])],
+    ids=["scalar", "list", "1d", "column"],
+)
+def test_bernstein_uv_exact(method, x):
+    probs = _cell_probs((7,), 5821)
+    cdf_grid = _cdf_from_cells(probs)
+    bpd = BernsteinDistributionUV(cdf_grid)
+    xa = np.asarray(x, dtype=float)
+    cdf_ref = _bernstein_ref(xa.reshape(-1, 1), cdf_grid).reshape(xa.shape)
+    pdf_ref = 7 * _bernstein_ref(xa.reshape(-1, 1), probs).reshape(xa.shape)
+    cdf = bpd.cdf(x, method=method)
+    pdf = bpd.pdf(x, method=method)
+    assert np.shape(cdf) == xa.shape
+    assert np.shape(pdf) == xa.shape
+    # the cdf is exactly zero at 0 in the reference, a method can give
+    # rounding errors of the size of the machine epsilon there
+    assert_allclose(cdf, cdf_ref, rtol=1e-10, atol=1e-14)
+    assert_allclose(pdf, pdf_ref, rtol=1e-10)
+
+
+def test_bernstein_uv_method_invalid():
+    bpd = BernsteinDistributionUV(np.array([0.0, 0.3, 1.0]))
+    with pytest.raises(ValueError, match="method"):
+        bpd.cdf(0.5, method="not-a-method")
+    with pytest.raises(ValueError, match="method"):
+        bpd.pdf(0.5, method="not-a-method")
+
+
+def test_bernstein_bv_exact():
+    probs = _cell_probs((4, 5), 5821)
+    cdf_grid = _cdf_from_cells(probs)
+    x = np.random.default_rng(7421).uniform(size=(25, 2))
+    x[0] = 0
+    x[1] = 1
+    cdf_ref = _bernstein_ref(x, cdf_grid)
+    pdf_ref = 20 * _bernstein_ref(x, probs)
+    for bpd in (
+        BernsteinDistributionBV(cdf_grid),
+        BernsteinDistribution(cdf_grid),
+    ):
+        assert_allclose(bpd.cdf(x), cdf_ref, rtol=1e-10)
+        assert_allclose(bpd.pdf(x), pdf_ref, rtol=1e-10)
+        # DataFrame with observations in rows
+        assert_allclose(bpd.cdf(pd.DataFrame(x)), cdf_ref, rtol=1e-10)
+        assert_allclose(bpd.pdf(pd.DataFrame(x)), pdf_ref, rtol=1e-10)
+
+    # a single point is a 1-dim x with two elements
+    bpd = BernsteinDistributionBV(cdf_grid)
+    cdf_1 = bpd.cdf([0.3, 0.7])
+    assert cdf_1.shape == (1,)
+    assert_allclose(cdf_1, _bernstein_ref(np.array([[0.3, 0.7]]), cdf_grid))
+    pdf_1 = bpd.pdf([0.3, 0.7])
+    assert pdf_1.shape == (1,)
+    assert_allclose(
+        pdf_1, 20 * _bernstein_ref(np.array([[0.3, 0.7]]), probs), rtol=1e-10
+    )
+
+
+def test_bernstein_1d_points():
+    # in the univariate case a 1-dim x is interpreted as different points
+    probs = _cell_probs((7,), 5821)
+    cdf_grid = _cdf_from_cells(probs)
+    bpd = BernsteinDistribution(cdf_grid)
+    x = np.linspace(0, 1, 9)
+    cdf = bpd.cdf(x)
+    pdf = bpd.pdf(x)
+    assert cdf.shape == (9,)
+    assert pdf.shape == (9,)
+    assert_allclose(cdf, _bernstein_ref(x[:, None], cdf_grid), rtol=1e-10)
+    assert_allclose(pdf, 7 * _bernstein_ref(x[:, None], probs), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "cells, cls",
+    [
+        ((6,), BernsteinDistribution),
+        ((6,), BernsteinDistributionUV),
+        ((4, 5), BernsteinDistribution),
+        ((4, 5), BernsteinDistributionBV),
+        ((3, 4, 3), BernsteinDistribution),
+    ],
+)
+def test_bernstein_uniform(cells, cls):
+    # uniform margins and independence, the cdf is the product of the
+    # arguments and the pdf is one
+    cdf_grid = np.ones(())
+    for c in cells:
+        cdf_grid = np.multiply.outer(cdf_grid, np.linspace(0, 1, c + 1))
+    bpd = cls(cdf_grid)
+    x = np.random.default_rng(3315).uniform(0.01, 0.99, size=(15, len(cells)))
+    # the univariate class returns a column for a column x
+    assert_allclose(np.ravel(bpd.cdf(x)), x.prod(1), rtol=1e-12)
+    assert_allclose(np.ravel(bpd.pdf(x)), np.ones(len(x)), rtol=1e-12)
+    assert_allclose(bpd.prob_grid, np.full(cells, 1 / np.prod(cells)), rtol=1e-12)
+
+
+def test_bernstein_prob_grid_hand():
+    # cell probabilities of a 2 x 3 grid, cdf computed by hand
+    cdf_grid = np.array(
+        [[0.0, 0.0, 0.0, 0.0], [0.0, 0.1, 0.3, 0.4], [0.0, 0.3, 0.7, 1.0]]
+    )
+    bpd = BernsteinDistribution(cdf_grid)
+    assert_allclose(
+        bpd.prob_grid, np.array([[0.1, 0.2, 0.1], [0.2, 0.2, 0.2]]), rtol=1e-12
+    )
+    assert bpd.k_grid_product == 6
+
+
+def test_bernstein_from_data_hand_1d():
+    # 6 observations, 4 bins [0, 1/4), [1/4, 1/2), [1/2, 3/4), [3/4, 1] with
+    # counts 1, 1, 2, 2. A grid point with data on it counts the data in the
+    # bin to its right.
+    data = [0.0, 0.25, 0.5, 0.75, 1.0, 0.5]
+    bpd = BernsteinDistribution.from_data(data, 4)
+    assert bpd.k_dim == 1
+    assert_allclose(bpd.cdf_grid, np.array([0, 1, 2, 4, 6]) / 6, rtol=1e-14)
+    assert_allclose(bpd.prob_grid, np.array([1, 1, 2, 2]) / 6, rtol=1e-12)
+
+    # 5 observations in 2 bins [0, 1/2) and [1/2, 1], counts 3 and 2
+    data = np.array([0.1, 0.4, 0.4, 0.9, 1.0])
+    for k_bins in (2, np.int64(2)):
+        bpd = BernsteinDistribution.from_data(data, k_bins)
+        assert_allclose(bpd.cdf_grid, [0, 0.6, 1.0], rtol=1e-14)
+
+    # column of data
+    bpd = BernsteinDistribution.from_data(data[:, None], 2)
+    assert_allclose(bpd.cdf_grid, [0, 0.6, 1.0], rtol=1e-14)
+
+    # the class that is used is the one of the classmethod
+    bpd = BernsteinDistributionUV.from_data(data, 2)
+    assert isinstance(bpd, BernsteinDistributionUV)
+    assert_allclose(bpd.cdf(np.array([0.0, 1.0])), [0.0, 1.0], atol=1e-14)
+
+
+@pytest.mark.parametrize("k_bins", [[2, 4], (2, 4), np.array([2, 4])])
+def test_bernstein_from_data_hand_2d(k_bins):
+    # bins are [0, 1/2), [1/2, 1] for the first and [0, 1/4), [1/4, 1/2),
+    # [1/2, 3/4), [3/4, 1] for the second variable, cell index in bracket
+    data = np.array(
+        [
+            [0.25, 0.0],  # (0, 0)
+            [0.25, 0.3],  # (0, 1)
+            [0.5, 0.3],  # (1, 1)
+            [0.75, 0.6],  # (1, 2)
+            [1.0, 1.0],  # (1, 3)
+            [0.0, 0.9],  # (0, 3)
+        ]
+    )
+    counts = np.array([[1, 1, 0, 1], [0, 1, 1, 1]])
+    cdf_grid = np.zeros((3, 5))
+    cdf_grid[1:, 1:] = counts.cumsum(0).cumsum(1) / 6
+
+    bpd = BernsteinDistribution.from_data(data, k_bins)
+    assert bpd.k_dim == 2
+    assert bpd.cdf_grid.shape == (3, 5)
+    assert_allclose(bpd.cdf_grid, cdf_grid, rtol=1e-14)
+    assert_allclose(bpd.prob_grid, counts / 6, rtol=1e-12)
+
+
+def test_bernstein_from_data_3d():
+    # cdf on the grid is the fraction of observations below the grid point,
+    # except that the upper end 1 includes the observations on it
+    k_bins = [2, 3, 4]
+    data = np.random.default_rng(8213).uniform(size=(60, 3))
+    bpd = BernsteinDistribution.from_data(data, k_bins)
+    assert bpd.cdf_grid.shape == (3, 4, 5)
+    expected = np.empty((3, 4, 5))
+    for idx in np.ndindex(*expected.shape):
+        mask = np.ones(len(data), dtype=bool)
+        for d, (i, m) in enumerate(zip(idx, k_bins, strict=True)):
+            if i < m:
+                mask &= data[:, d] < i / m
+        expected[idx] = mask.mean()
+    assert_allclose(bpd.cdf_grid, expected, rtol=1e-12, atol=1e-15)
+    # a scalar k_bins is used for all variables
+    bpd3 = BernsteinDistribution.from_data(data, 4)
+    assert bpd3.cdf_grid.shape == (5, 5, 5)
+    assert_allclose(bpd3.cdf_grid[-1, -1, -1], 1.0, rtol=1e-14)
+
+
+@pytest.mark.parametrize("bad", [-0.01, 1.01])
+def test_bernstein_from_data_outside_unit_interval(bad):
+    with pytest.raises(ValueError, match="data needs to be in"):
+        BernsteinDistribution.from_data([0.2, 0.4, bad], 2)
+
+
+def test_bernstein_get_marginal():
+    probs = _cell_probs((4, 5), 6034)
+    cdf_grid = _cdf_from_cells(probs)
+    bpd = BernsteinDistributionBV(cdf_grid)
+    x = np.linspace(0, 1, 11)
+    # the marginal cdf grids are the last column and the last row
+    uv = [
+        BernsteinDistributionUV(cdf_grid[:, -1]),
+        BernsteinDistributionUV(cdf_grid[-1]),
+    ]
+    for idx in range(2):
+        marg = bpd.get_marginal(idx)
+        assert marg.k_dim == 1
+        assert_allclose(marg.cdf_grid, uv[idx].cdf_grid, rtol=1e-12)
+        assert_allclose(marg.cdf(x), uv[idx].cdf(x), rtol=1e-12, atol=1e-15)
+        assert_allclose(marg.pdf(x), uv[idx].pdf(x), rtol=1e-12)
+    # the margin of the cdf is the sum of the cell probabilities
+    assert_allclose(bpd.get_marginal(0).prob_grid, probs.sum(1), rtol=1e-10)
+    assert_allclose(bpd.get_marginal(1).prob_grid, probs.sum(0), rtol=1e-10)
+
+
+def test_bernstein_get_marginal_3d():
+    probs = _cell_probs((3, 4, 5), 9137)
+    cdf_grid = _cdf_from_cells(probs)
+    bpd = BernsteinDistribution(cdf_grid)
+    # one index as int or in a list, several indices as list or tuple
+    expected = {
+        0: probs.sum((1, 2)),
+        1: probs.sum((0, 2)),
+        2: probs.sum((0, 1)),
+        (0, 2): probs.sum(1),
+        (1, 2): probs.sum(0),
+        (0, 1): probs.sum(2),
+    }
+    for idx, prob in expected.items():
+        for idx_in in (idx, list(idx) if isinstance(idx, tuple) else [idx]):
+            marg = bpd.get_marginal(idx_in)
+            assert marg.k_dim == np.ndim(prob)
+            assert_allclose(marg.prob_grid, prob, rtol=1e-10)
+    # the marginal cdf at points is the cdf of the full distribution with
+    # 1 for the variables that are integrated out
+    rng = np.random.default_rng(1129)
+    x = rng.uniform(size=(8, 2))
+    marg = bpd.get_marginal([0, 2])
+    x3 = np.column_stack((x[:, 0], np.ones(8), x[:, 1]))
+    assert_allclose(marg.cdf(x), bpd.cdf(x3), rtol=1e-10)
+
+
+def test_bernstein_get_marginal_univariate():
+    bpd = BernsteinDistribution(np.array([0, 0.2, 0.5, 1.0]))
+    assert bpd.get_marginal(0) is bpd
+
+
+def test_bernstein_bv_errors():
+    # the bivariate class needs a 2-dim grid and bivariate x
+    bpd = BernsteinDistributionBV(_cdf_from_cells(_cell_probs((3, 3), 1)))
+    with pytest.raises(ValueError, match="x needs to be bivariate"):
+        bpd.cdf(np.full((4, 3), 0.5))
+    with pytest.raises(ValueError, match="x needs to be bivariate"):
+        bpd.pdf([0.2, 0.5, 0.7])
+
+    bpd3 = BernsteinDistributionBV(_cdf_from_cells(_cell_probs((3, 3, 3), 1)))
+    with pytest.raises(ValueError, match="2-dimensional"):
+        bpd3.cdf(np.full((4, 2), 0.5))
+    with pytest.raises(ValueError, match="2-dimensional"):
+        bpd3.pdf(np.full((4, 2), 0.5))
+
+
+@pytest.mark.parametrize("cells", grid_cells)
+def test_bernstein_rvs_shape(cells):
+    # all the probability is in the last cell, the draws are in the unit
+    # hypercube and concentrate in the corner at 1
+    probs = np.full(cells, 1e-12)
+    probs[(-1,) * len(cells)] = 1.0
+    probs /= probs.sum()
+    bpd = BernsteinDistribution(_cdf_from_cells(probs))
+    rvs = bpd.rvs(500, rng=np.random.default_rng(12345))
+    assert rvs.shape == (500, len(cells))
+    assert np.all((rvs >= 0) & (rvs <= 1))
+    # Beta(m, 1) with m <= 7 cells, P(x < 0.3) <= 0.3 ** 3
+    assert np.mean(rvs > 0.3) > 0.9
+
+    # same seed, same draws
+    rvs2 = bpd.rvs(500, rng=np.random.default_rng(12345))
+    assert_allclose(rvs2, rvs, rtol=1e-14)
 
 
 class TestBernsteinBeta2d:
