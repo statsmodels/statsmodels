@@ -6063,10 +6063,33 @@ class L1GeneralizedPoissonResults(L1CountResults, GeneralizedPoissonResults):
 
 
 class OrderedResults(DiscreteResults):
-    __doc__ = _discrete_results_docs % {
-        "one_line_description": "A results class for ordered discrete data.",
-        "extra_attr": "",
-    }
+    __doc__ = (
+        _discrete_results_docs
+        % {
+            "one_line_description": "A results class for ordered discrete data.",
+            "extra_attr": "",
+        }
+        + """
+    .. deprecated:: 0.16.0
+
+       No model of statsmodels.discrete returns this class. Use
+       statsmodels.miscmodels.ordinal_model.OrderedModel, which has its own
+       results class. It will be removed after statsmodels 0.18 is released.
+    """
+    )
+
+    def __init__(self, model, mlefit, cov_type="nonrobust", cov_kwds=None, use_t=None):
+        warnings.warn(
+            "OrderedResults of statsmodels.discrete.discrete_model is not used "
+            "by any model. It is deprecated and will be removed after "
+            "statsmodels 0.18 is released. Use "
+            "statsmodels.miscmodels.ordinal_model.OrderedModel.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        super().__init__(
+            model, mlefit, cov_type=cov_type, cov_kwds=cov_kwds, use_t=use_t
+        )
 
 
 class BinaryResults(DiscreteResults):
