@@ -10,7 +10,52 @@ from statsmodels.tools.rng_qrng import check_random_state
 
 
 class genpoisson_p_gen(rv_discrete):
-    """Generalized Poisson distribution"""
+    """Generalized Poisson distribution with power p of the mean
+
+    The GP-P distribution is the generalized Poisson distribution of Consul
+    parameterized by its mean ``mu``, a dispersion parameter ``alpha`` and a
+    power ``p``, where the variance is a multiple of the mean that depends
+    on ``mu ** (p - 1)``. ``p=1`` is the GP-1 and ``p=2`` the GP-2 model.
+
+    Parameters
+    ----------
+    mu : array_like
+        Mean of the distribution, ``mu >= 0``.
+    alpha : array_like
+        Dispersion parameter. The distribution is overdispersed if ``alpha``
+        is positive and underdispersed if it is negative.
+    p : array_like
+        Power of ``mu`` in the dispersion, ``p > 0``.
+
+    Notes
+    -----
+    Let ``a1 = 1 + alpha * mu ** (p - 1)`` and ``a2 = mu + (a1 - 1) * x``.
+    The probability mass function is
+
+        pmf(x) = mu * a2 ** (x - 1) / (a1 ** x * x!) * exp(-a2 / a1)
+
+    for ``x = 0, 1, ...``. This is Consul's generalized Poisson distribution
+    with parameters ``theta = mu / a1`` and ``lambda = 1 - 1 / a1``. The mean
+    and variance are
+
+        mean = mu
+        var = mu * (1 + alpha * mu ** (p - 1)) ** 2
+
+    The dispersion factor, the ratio of the variance to the mean, is
+    ``(1 + alpha) ** 2`` for p=1 and ``(1 + alpha * mu) ** 2`` for p=2.
+
+    If ``alpha`` is negative, then the pmf is truncated at the point where
+    ``a2`` reaches zero and is not rescaled. The probabilities then sum to
+    slightly less than one, which is negligible if that point is not small.
+
+    References
+    ----------
+    .. [1] Consul, P. C., and G. C. Jain. 1973. "A Generalization of the
+       Poisson Distribution." Technometrics 15 (4): 791-799.
+    .. [2] Famoye, F. 1993. "Restricted Generalized Poisson Regression
+       Model." Communications in Statistics - Theory and Methods 22 (5):
+       1335-1354.
+    """
 
     def _argcheck(self, mu, alpha, p):
         return (mu >= 0) & ~np.isnan(alpha) & (p > 0)
@@ -39,7 +84,35 @@ genpoisson_p = genpoisson_p_gen(name="genpoisson_p", longname="Generalized Poiss
 
 
 class zipoisson_gen(rv_discrete):
-    """Zero Inflated Poisson distribution"""
+    """Zero Inflated Poisson distribution
+
+    The distribution is a mixture of a point mass at zero with weight ``w``
+    and a Poisson distribution with weight ``1 - w``.
+
+    Parameters
+    ----------
+    mu : array_like
+        Mean of the Poisson distribution, ``mu > 0``.
+    w : array_like
+        Probability of the point mass at zero, the zero inflation,
+        ``0 <= w <= 1``.
+
+    Notes
+    -----
+    The probability mass function is ``w + (1 - w) * f(0)`` at zero and
+    ``(1 - w) * f(x)`` for ``x > 0``, where ``f`` is the Poisson pmf. The mean
+    and variance are
+
+        mean = (1 - w) * mu
+        var = (1 - w) * mu * (1 + w * mu)
+
+    ``w=0`` is the Poisson distribution.
+
+    References
+    ----------
+    .. [1] Lambert, Diane. 1992. "Zero-Inflated Poisson Regression, with an
+       Application to Defects in Manufacturing." Technometrics 34 (1): 1-14.
+    """
 
     def _argcheck(self, mu, w):
         return (mu > 0) & (w >= 0) & (w <= 1)
@@ -86,7 +159,40 @@ zipoisson = zipoisson_gen(name="zipoisson", longname="Zero Inflated Poisson")
 
 
 class zigeneralizedpoisson_gen(rv_discrete):
-    """Zero Inflated Generalized Poisson distribution"""
+    """Zero Inflated Generalized Poisson distribution
+
+    The distribution is a mixture of a point mass at zero with weight ``w``
+    and a generalized Poisson distribution, `genpoisson_p`, with weight
+    ``1 - w``.
+
+    Parameters
+    ----------
+    mu : array_like
+        Mean of the generalized Poisson distribution, ``mu > 0``.
+    alpha : array_like
+        Dispersion parameter of the generalized Poisson distribution.
+    p : array_like
+        Power of ``mu`` in the dispersion of the generalized Poisson
+        distribution, ``p > 0``.
+    w : array_like
+        Probability of the point mass at zero, the zero inflation,
+        ``0 <= w <= 1``.
+
+    Notes
+    -----
+    The probability mass function is ``w + (1 - w) * f(0)`` at zero and
+    ``(1 - w) * f(x)`` for ``x > 0``, where ``f`` is the pmf of `genpoisson_p`
+    with parameters ``mu``, ``alpha`` and ``p``. The mean and variance are
+
+        mean = (1 - w) * mu
+        var = (1 - w) * mu * ((1 + alpha * mu ** (p - 1)) ** 2 + w * mu)
+
+    ``w=0`` is the generalized Poisson distribution.
+
+    See Also
+    --------
+    genpoisson_p
+    """
 
     def _argcheck(self, mu, alpha, p, w):
         return (mu > 0) & (w >= 0) & (w <= 1)
@@ -121,7 +227,44 @@ zigenpoisson = zigeneralizedpoisson_gen(
 
 
 class zinegativebinomial_gen(rv_discrete):
-    """Zero Inflated Generalized Negative Binomial distribution"""
+    """Zero Inflated Generalized Negative Binomial distribution
+
+    The distribution is a mixture of a point mass at zero with weight ``w``
+    and a negative binomial distribution, NB-P, with weight ``1 - w``.
+
+    Parameters
+    ----------
+    mu : array_like
+        Mean of the negative binomial distribution, ``mu > 0``.
+    alpha : array_like
+        Dispersion parameter of the negative binomial distribution,
+        ``alpha > 0``.
+    p : array_like
+        Power of ``mu`` in the variance of the negative binomial
+        distribution. ``p=1`` is the NB1 and ``p=2`` is the NB2 model.
+    w : array_like
+        Probability of the point mass at zero, the zero inflation,
+        ``0 <= w <= 1``.
+
+    Notes
+    -----
+    The negative binomial distribution has mean ``mu`` and variance
+    ``mu + alpha * mu ** p``. It is the `scipy.stats.nbinom` distribution
+    with ``n = mu ** (2 - p) / alpha`` and ``prob = n / (n + mu)``, which is
+    returned by the ``convert_params`` method. The probability mass function
+    is ``w + (1 - w) * f(0)`` at zero and ``(1 - w) * f(x)`` for ``x > 0``,
+    where ``f`` is the negative binomial pmf. The mean and variance are
+
+        mean = (1 - w) * mu
+        var = (1 - w) * mu * (1 + alpha * mu ** (p - 1) + w * mu)
+
+    ``w=0`` is the negative binomial distribution.
+
+    References
+    ----------
+    .. [1] Greene, W. 2008. "Functional forms for the negative binomial
+       model for count data." Economics Letters 99 (3): 585-590.
+    """
 
     def _argcheck(self, mu, alpha, p, w):
         return (mu > 0) & (w >= 0) & (w <= 1)
@@ -180,7 +323,30 @@ zinegbin = zinegativebinomial_gen(
 
 
 class truncatedpoisson_gen(rv_discrete):
-    """Truncated Poisson discrete random variable"""
+    """Truncated Poisson discrete random variable
+
+    The distribution is the Poisson distribution conditional on the value
+    being larger than ``truncation``. The support is ``truncation + 1,
+    truncation + 2, ...``.
+
+    Parameters
+    ----------
+    mu : array_like
+        Mean of the underlying, untruncated Poisson distribution,
+        ``mu >= 0``.
+    truncation : int
+        Truncation point, ``truncation >= -1``. The pmf is zero for
+        ``x <= truncation``. ``truncation=0`` is the zero-truncated Poisson
+        distribution.
+
+    Notes
+    -----
+    The probability mass function is ``f(x) / (1 - F(truncation))`` for
+    ``x > truncation`` where ``f`` and ``F`` are the pmf and cdf of the
+    Poisson distribution with mean ``mu``. The mean and variance of the
+    truncated distribution are not the mean and variance of the Poisson
+    distribution, they are computed by summation.
+    """
 
     # TODO: need cdf, and rvs
 
@@ -218,7 +384,39 @@ truncatedpoisson = truncatedpoisson_gen(
 
 
 class truncatednegbin_gen(rv_discrete):
-    """Truncated Generalized Negative Binomial (NB-P) discrete random variable"""
+    """Truncated Generalized Negative Binomial (NB-P) discrete random variable
+
+    The distribution is the NB-P negative binomial distribution conditional
+    on the value being larger than ``truncation``. The support is
+    ``truncation + 1, truncation + 2, ...``.
+
+    Parameters
+    ----------
+    mu : array_like
+        Mean of the underlying, untruncated negative binomial distribution,
+        ``mu >= 0``.
+    alpha : array_like
+        Dispersion parameter of the negative binomial distribution,
+        ``alpha > 0``.
+    p : array_like
+        Power of ``mu`` in the variance of the negative binomial
+        distribution. ``p=1`` is the NB1 and ``p=2`` is the NB2 model.
+    truncation : int
+        Truncation point, ``truncation >= -1``. The pmf is zero for
+        ``x <= truncation``. ``truncation=0`` is the zero-truncated
+        distribution.
+
+    Notes
+    -----
+    The underlying negative binomial distribution has mean ``mu`` and
+    variance ``mu + alpha * mu ** p``. It is the `scipy.stats.nbinom`
+    distribution with ``n = mu ** (2 - p) / alpha`` and
+    ``prob = n / (n + mu)``, which is returned by the ``convert_params``
+    method. The probability mass function is ``f(x) / (1 - F(truncation))``
+    for ``x > truncation`` where ``f`` and ``F`` are the pmf and cdf of that
+    negative binomial distribution. The mean and variance of the truncated
+    distribution are computed by summation.
+    """
 
     def _argcheck(self, mu, alpha, p, truncation):
         return (mu >= 0) & (truncation >= -1)
@@ -449,10 +647,12 @@ class DiscretizedModel(GenericLikelihoodModel):
 
     Examples
     --------
+    >>> import numpy as np
     >>> from scipy import stats
     >>> from statsmodels.distributions.discrete import (
     ...     DiscretizedCount, DiscretizedModel)
 
+    >>> y = np.repeat(np.arange(5), [46, 76, 24, 9, 1])
     >>> dd = DiscretizedCount(stats.gamma)
     >>> mod = DiscretizedModel(y, distr=dd)
     >>> res = mod.fit()
