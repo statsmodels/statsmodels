@@ -331,6 +331,32 @@ def test_kernel_sums_evaluate_observations_within_reach(monkeypatch):
     assert sum(evaluated) < 0.1 * 1000 * 3000
 
 
+@pytest.mark.parametrize("nobs, gridsize", [(3000, 1000), (270003, 4)])
+def test_kernel_sums_bounded_blocks(monkeypatch, nobs, gridsize):
+    # The Gaussian kernel reaches every observation at every point here, so
+    # that each is evaluated once per point, in blocks of at most 2**18
+    # evaluations, also where one point has more observations than that. A
+    # block of points sums over all its observations at once, a pairwise
+    # sum, where they fit.
+    shapes = []
+
+    def counting_kernel_cdf(kernel, z):
+        shapes.append(np.shape(z))
+        return _kernel_cdf(kernel, z)
+
+    monkeypatch.setattr(kde, "_kernel_cdf", counting_kernel_cdf)
+    x = np.linspace(-2.0, 2.0, nobs)
+    model = KDEUnivariate(x).fit(bw=0.7, fft=False, gridsize=gridsize)
+    cdf = model.cdf
+    expected = [stats.norm.cdf((point - x) / 0.7).mean() for point in model.support]
+    assert_allclose(cdf, expected, rtol=4e-14, atol=0)
+    evaluated = [np.prod(shape) for shape in shapes]
+    assert max(evaluated) <= 1 << 18
+    assert sum(evaluated) == nobs * gridsize
+    if nobs <= 1 << 18:
+        assert all(shape[1] == nobs for shape in shapes if len(shape) == 2)
+
+
 def test_numeric_object_weights():
     data = [-1.0, 0.0, 2.0]
     weights = np.array([1.0, 2.0, 3.0])
