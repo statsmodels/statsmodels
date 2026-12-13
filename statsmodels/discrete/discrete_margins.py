@@ -2,6 +2,8 @@
 
 from statsmodels.compat.python import lzip
 
+import warnings
+
 import numpy as np
 from scipy.stats import norm
 
@@ -611,6 +613,27 @@ def margeff_cov_with_se(
 
 
 def margeff():
+    """
+    Placeholder that is not implemented.
+
+    .. deprecated:: 0.16.0
+
+       ``margeff`` has never been implemented, it only raises. It will be
+       removed after statsmodels 0.18 is released. Use the ``get_margeff``
+       method of the results of a discrete model.
+
+    Raises
+    ------
+    NotImplementedError
+        Always.
+    """
+    warnings.warn(
+        "margeff is a placeholder that is not implemented. It is deprecated "
+        "and will be removed after statsmodels 0.18 is released. Use the "
+        "get_margeff method of the results of a discrete model.",
+        FutureWarning,
+        stacklevel=2,
+    )
     raise NotImplementedError
 
 
@@ -648,9 +671,25 @@ class Margins:
 
     This is just a sketch of what we may want out of a general margins class.
     I (SS) need to look at details of other models.
+
+    .. deprecated:: 0.16.0
+
+       ``Margins`` is not used by any model and cannot be used directly, since
+       its ``get_margeff`` calls itself. It will be removed after
+       statsmodels 0.18 is released. Use the ``get_margeff`` method of the
+       results of a discrete model, which returns a ``DiscreteMargins``
+       instance.
     """
 
     def __init__(self, results, get_margeff, derivative, dist=None, margeff_args=()):
+        warnings.warn(
+            "Margins is a sketch that is not used by any model. It is "
+            "deprecated and will be removed after statsmodels 0.18 is "
+            "released. Use the get_margeff method of the results of a "
+            "discrete model.",
+            FutureWarning,
+            stacklevel=2,
+        )
         self._cache = {}
         self.results = results
         self.dist = dist
