@@ -192,7 +192,7 @@ CASES = [
     ("KDEUnivariate fft", lambda x: KDEUnivariate(x).fit(fft=True).density, (X,), 0),
     (
         "KDEUnivariate weights",
-        lambda w: KDEUnivariate(X).fit(fft=False, weights=w).density,
+        lambda w: KDEUnivariate(X).fit(fft=False, weights=w, bw=0.5).density,
         (WEIGHTS,),
         0,
     ),
