@@ -4,6 +4,7 @@ Author: Samuel Scherrer
 
 from statsmodels.compat.pandas import QUARTER_END
 from statsmodels.compat.platform import PLATFORM_32, PLATFORM_LINUX32
+from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 from itertools import product
 import json
@@ -1301,6 +1302,7 @@ GH8551_MODELS = [
 ]
 
 
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="needs the LinAlgError of a NaN matrix, which Pyodide does not raise")
 def test_cov_params_not_calculated_summary():
     # With a NaN initial level the Hessian is not finite and the covariance
     # matrix cannot be calculated. The summary says so, and does not report a

@@ -5,6 +5,7 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 from statsmodels.compat.pandas import MONTH_END
+from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import inspect
 from pathlib import Path
@@ -4250,6 +4251,7 @@ def test_summary_singular_cov_params_fixed_params():
     assert float(match.group(1)) > 1e10
 
 
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="needs the LinAlgError of a NaN matrix, which Pyodide does not raise")
 @pytest.mark.parametrize("cov_type", ["approx", "oim", "opg", "robust"])
 def test_cov_params_not_calculated_summary(cov_type):
     # With a NaN variance the information matrix is not finite and the
