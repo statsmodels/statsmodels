@@ -11,6 +11,7 @@ available in R's MASS package.
 
 from itertools import pairwise
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import (
@@ -23,7 +24,6 @@ import pandas as pd
 import pytest
 
 from statsmodels.nonparametric.smoothers_lowess import lowess
-from statsmodels.tools.testing import warns_or_none
 
 # Number of decimals to test equality with.
 # The default is 7.
@@ -532,12 +532,101 @@ class TestLowess:
         rs = np.random.RandomState(8437972)
         x = [0] + [1] * 100 + [2] * 100 + [3]
         y = x + rs.normal(size=len(x)) * 1e-8
-        # 0/0 in the weights of the degenerate local fits, floating point dependent
-        with warns_or_none(RuntimeWarning, match="invalid value encountered in divide"):
+        # The neighbors of 1 and 2 are all tied, no 0/0 in their weights
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
             result = lowess(y, x, frac=50 / len(x), it=1)
         # fit values should be approximately averages of values at
         # a particular fit, which in this case are just equal to x
         assert_almost_equal(result[1:-1, 1], x[1:-1], decimal=7)
+
+    @pytest.mark.parametrize("it", [0, 2])
+    def test_ties_fill_window(self, it):
+        # A discrete exog where each value has at least frac * nobs points:
+        # all neighbors of a value are tied with it, and the fit is the
+        # weighted mean of all points at that value, with the robustness
+        # weights. It does not depend on the order of the points.
+        rng = np.random.default_rng(1212)
+        x = np.repeat([0.0, 1.0, 2.0, 3.0, 4.0], [30, 25, 20, 15, 10])
+        y = np.sqrt(x) + rng.standard_normal(100)
+        groups = [x == value for value in np.unique(x)]
+        robust_weights = np.ones(100)
+        for _ in range(it + 1):
+            expected = np.empty(100)
+            for group in groups:
+                weights = robust_weights[group]
+                expected[group] = weights @ y[group] / weights.sum()
+            resid = np.abs(y - expected)
+            scaled = np.minimum(resid / (6 * np.median(resid)), 1.0)
+            robust_weights = (1 - scaled**2) ** 2
+        perm = rng.permutation(100)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            res = lowess(y[perm], x[perm], frac=0.1, it=it, return_sorted=False)
+            res_xvals = lowess(y, x, frac=0.1, it=it, xvals=np.unique(x))
+        assert_allclose(res, expected[perm], rtol=1e-12)
+        assert_allclose(res_xvals, expected[[0, 30, 55, 75, 90]], rtol=1e-12)
+
+    def test_ties_binary_exog(self):
+        # A binary exog with 70% zeros and the default frac: the neighbors of
+        # 0 are all zeros, those of 1 are the ones and zeros with weight 0.
+        # The fits are the means of endog in the two groups.
+        rng = np.random.default_rng(1213)
+        x = np.r_[np.zeros(70), np.ones(30)]
+        y = 1.0 + 0.5 * x + rng.standard_normal(100)
+        expected = np.where(x == 0, y[:70].mean(), y[70:].mean())
+        perm = rng.permutation(100)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            res = lowess(y[perm], x[perm], it=0)
+        assert_allclose(res, np.column_stack([x, expected]), rtol=1e-12)
+
+    @pytest.mark.parametrize("nobs", [1, 12])
+    def test_constant_exog(self, nobs):
+        # All points are tied: the fit is the mean of endog
+        rng = np.random.default_rng(1214)
+        y = rng.standard_normal(nobs)
+        x = np.full(nobs, 2.5)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            res = lowess(y, x, it=0)
+        expected = np.column_stack([x, np.full(nobs, y.mean())])
+        assert_allclose(res, expected, rtol=1e-12)
+
+    def test_ties_zero_robustness_weights(self):
+        # The observations at 1 alternate between 100 and -100, so their
+        # first fit is 0 and all of them get robustness weight 0. The next
+        # fit at 1 has no observation with positive weight: it is the endog
+        # of one of them in the data and nan at a point of xvals.
+        rng = np.random.default_rng(1215)
+        x = np.repeat([0.0, 1.0, 2.0], [20, 10, 20])
+        y = x + 0.1 * rng.standard_normal(50)
+        y[20:30] = np.tile([100.0, -100.0], 5)
+        groups = [x == value for value in (0.0, 1.0, 2.0)]
+        fitted = np.empty(50)
+        for group in groups:
+            fitted[group] = y[group].mean()
+        resid = np.abs(y - fitted)
+        scaled = np.minimum(resid / (6 * np.median(resid)), 1.0)
+        robust_weights = (1 - scaled**2) ** 2
+        assert_equal(robust_weights[groups[1]], np.zeros(10))
+        expected = {}
+        for value in (0.0, 2.0):
+            group = x == value
+            weights = robust_weights[group]
+            expected[value] = weights @ y[group] / weights.sum()
+        perm = rng.permutation(50)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            res = lowess(y[perm], x[perm], frac=0.1, it=1, return_sorted=False)
+            res_xvals = lowess(y, x, frac=0.1, it=1, xvals=np.array([0.0, 1.0, 2.0]))
+        res_at_one = res[x[perm] == 1.0]
+        assert np.all(np.isin(res_at_one, [100.0, -100.0]))
+        assert_equal(res_at_one, np.full(10, res_at_one[0]))
+        assert_equal(res_xvals[1], np.nan)
+        for value in (0.0, 2.0):
+            assert_allclose(res[x[perm] == value], expected[value], rtol=1e-12)
+        assert_allclose(res_xvals[[0, 2]], [expected[0.0], expected[2.0]], rtol=1e-12)
 
     def test_spike(self):
         # see 7700
