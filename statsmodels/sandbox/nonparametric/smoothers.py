@@ -72,10 +72,10 @@ class KernelSmoother:
         corresponding y-points is returned.
         """
         if np.size(x) == 1:  # if isinstance(x, numbers.Real):
-            return self.Kernel.smooth(self.x, self.y, x)
+            return self.Kernel._smooth(self.x, self.y, x)
         else:
             return np.array(
-                [self.Kernel.smooth(self.x, self.y, xx) for xx in np.array(x)]
+                [self.Kernel._smooth(self.x, self.y, xx) for xx in np.array(x)]
             )
 
     def conf(self, x):
@@ -99,10 +99,10 @@ class KernelSmoother:
             conffit = self.conf(confx)
             return (confx, conffit)
         else:
-            return np.array([self.Kernel.smoothconf(self.x, self.y, xx) for xx in x])
+            return np.array([self.Kernel._smoothconf(self.x, self.y, xx) for xx in x])
 
     def var(self, x):
-        return np.array([self.Kernel.smoothvar(self.x, self.y, xx) for xx in x])
+        return np.array([self.Kernel._smoothvar(self.x, self.y, xx) for xx in x])
 
     def std(self, x):
         return np.sqrt(self.var(x))
