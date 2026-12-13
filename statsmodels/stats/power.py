@@ -212,6 +212,10 @@ def ncf_sf(x, dfn, dfd, nc):
     digits and returns 0 in the far tail. For ``nc == 0`` the central F
     survival function is used, because ``scipy.stats.ncf.sf`` can return
     invalid values there.
+
+    .. versionchanged:: 0.16.0
+       Computed with ``scipy.stats.ncf.sf`` instead of
+       ``1 - ncf_cdf(x, dfn, dfd, nc)``.
     """
     res = 1 - special.ncfdtr(dfn, dfd, nc, x)
     x_, dfn_, dfd_, nc_ = np.broadcast_arrays(x, dfn, dfd, nc)
