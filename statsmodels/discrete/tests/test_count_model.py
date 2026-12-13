@@ -966,3 +966,71 @@ def test_predict_prob_exposure(model_class):
         params, exog=exog, exposure=exposure, which="prob", y_values=y_values
     )
     assert_allclose(pred, expected, rtol=1e-12)
+
+
+# Counts from ``scipy.stats.nbinom.rvs(10, 0.5, size=100)`` with each draw set
+# to zero with probability 0.5, using ``np.random.default_rng(seed)`` for both
+# steps (issue 9156). The data are stored so that the test does not depend on
+# the random number stream.
+ZINB_9156_ENDOG = {
+    0: [
+        2, 0, 4, 16, 15, 0, 14, 8, 8, 10, 12, 25, 17, 5, 0, 14, 4, 0, 0, 0, 17,
+        9, 0, 0, 8, 7, 10, 12, 10, 0, 8, 13, 10, 0, 0, 0, 9, 7, 8, 0, 0, 9, 0,
+        0, 19, 0, 0, 0, 0, 16, 0, 0, 8, 18, 0, 11, 0, 6, 13, 0, 4, 0, 0, 0, 5,
+        9, 20, 7, 0, 0, 12, 0, 10, 8, 5, 0, 8, 0, 9, 0, 0, 4, 0, 0, 10, 7, 9,
+        17, 8, 7, 0, 13, 0, 5, 9, 7, 9, 0, 10, 12,
+    ],
+    7: [
+        8, 10, 15, 3, 0, 0, 0, 0, 9, 0, 0, 9, 0, 0, 5, 5, 0, 10, 0, 0, 7, 0,
+        0, 5, 6, 0, 6, 0, 13, 0, 0, 0, 6, 0, 18, 13, 14, 0, 8, 11, 7, 0, 0, 0,
+        0, 9, 0, 0, 0, 0, 0, 10, 0, 0, 14, 0, 0, 7, 9, 4, 0, 0, 0, 0, 0, 0,
+        13, 0, 0, 8, 0, 0, 0, 13, 6, 6, 9, 0, 0, 5, 5, 13, 6, 6, 0, 11, 0, 0,
+        3, 3, 4, 0, 0, 0, 12, 12, 0, 5, 0, 0,
+    ],
+}  # fmt: skip
+
+# Reference values: R 4.6.2, pscl 1.5.9, ``zeroinfl(y ~ 1 | 1, dist="negbin")``.
+# The statsmodels dispersion ``alpha`` is ``1 / theta`` in R. The values are
+# the log-likelihood, the inflation constant, the count constant and alpha,
+# and the standard errors of the two constants.
+ZINB_9156_R = {
+    0: (
+        -238.611501148,
+        [-0.407488131, 2.311726688, 0.092859881],
+        [0.20437841, 0.05666091],
+    ),
+    7: (
+        -188.945469893,
+        [0.198371315, 2.134875065, 0.068148289],
+        [0.20122463, 0.06454703],
+    ),
+}
+
+
+@pytest.mark.parametrize("seed", [0, 7])
+def test_zinb_start_params_inflated_zeros(seed):
+    # The default fit failed when the start for alpha, taken from a negative
+    # binomial fit to all of the data, was far too large (issue 9156)
+    endog = np.array(ZINB_9156_ENDOG[seed])
+    llf, params, bse = ZINB_9156_R[seed]
+    res = sm.ZeroInflatedNegativeBinomialP(endog, np.ones((endog.size, 1))).fit(
+        disp=False
+    )
+    assert res.mle_retvals["converged"]
+    assert_allclose(res.llf, llf, rtol=1e-6)
+    assert_allclose(res.params, params, rtol=1e-4)
+    assert_allclose(res.bse[:2], bse, rtol=1e-3)
+
+
+def test_zinb_start_params_poisson_data():
+    # The moment estimate of alpha is negative for these Poisson counts, the
+    # start for alpha has to be a valid value, so that the log-likelihood at
+    # the start values is finite
+    rng = np.random.default_rng(0)
+    endog = rng.poisson(3, size=100)
+    endog[rng.uniform(size=100) < 0.4] = 0
+    mod = sm.ZeroInflatedNegativeBinomialP(endog, np.ones((endog.size, 1)))
+    with pytest.warns(ConvergenceWarning):
+        res = mod.fit(maxiter=0, disp=False)
+    assert np.isfinite(res.llf)
+    assert res.params[-1] > 0
