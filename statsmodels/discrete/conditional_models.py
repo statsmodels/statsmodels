@@ -19,7 +19,7 @@ from statsmodels.formula.formulatools import advance_eval_env
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import ModelWarning
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 def _check_cov_type(kwargs):
@@ -50,15 +50,21 @@ class _ConditionalModel(base.LikelihoodModel):
 
         if "groups" not in kwargs:
             raise ValueError("'groups' is a required argument")
-        groups = kwargs["groups"]
+        groups = array_like(kwargs["groups"], "groups", ndim=1, dtype=None)
+        kwargs["groups"] = groups
+        if kwargs.get("offset") is None:
+            # An offset that is None is the same as no offset
+            kwargs.pop("offset", None)
+        else:
+            kwargs["offset"] = array_like(kwargs["offset"], "offset", ndim=1)
 
         # With a formula, the rows with missing values are dropped later
         if kwargs.get("missing_idx") is None:
-            if groups.size != endog.size:
+            if groups.size != np.size(endog):
                 msg = "'endog' and 'groups' should have the same dimensions"
                 raise ValueError(msg)
 
-            if exog.shape[0] != endog.size:
+            if np.shape(exog)[0] != np.size(endog):
                 msg = (
                     "The leading dimension of 'exog' should equal the length of "
                     "'endog'"
@@ -151,6 +157,7 @@ class _ConditionalModel(base.LikelihoodModel):
 
         from statsmodels.tools.numdiff import approx_fprime
 
+        params = array_like(params, "params", ndim=1)
         hess = approx_fprime(params, self.score)
         hess = np.atleast_2d(hess)
         return hess

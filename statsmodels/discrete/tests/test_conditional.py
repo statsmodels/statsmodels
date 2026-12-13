@@ -1096,6 +1096,104 @@ def test_missing_groups_length():
         ConditionalLogit.from_formula("y ~ 0 + x1 + x2", data, groups=groups[:-1])
 
 
+@pytest.mark.parametrize("convert", [list, tuple], ids=["list", "tuple"])
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_array_like_inputs(model_class, convert):
+    # endog, exog, groups, offset and params are array_like
+    endog, exog, groups, offset = _data_with_missing(model_class is ConditionalPoisson)
+    exog[3, 0] = exog[17, 1] = 0.1
+    endog[40] = endog[41]
+    expected = model_class(endog, exog, groups=groups, offset=offset)
+
+    model = model_class(
+        convert(endog),
+        [convert(row) for row in exog],
+        groups=convert(groups),
+        offset=convert(offset),
+    )
+
+    params = [0.3, -0.2]
+    assert_allclose(model.loglike(params), expected.loglike(params), rtol=1e-12)
+    assert_allclose(model.score(params), expected.score(params), rtol=1e-12)
+    assert_allclose(model.hessian(params), expected.hessian(params), rtol=1e-12)
+    result = model.fit(method="newton")
+    result_expected = expected.fit(method="newton")
+    assert_allclose(result.params, result_expected.params, rtol=1e-10)
+    assert_allclose(result.bse, result_expected.bse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_array_like_missing_drop(model_class):
+    endog, exog, groups, offset = _data_with_missing(model_class is ConditionalPoisson)
+    keep = ~(np.isnan(endog) | np.isnan(exog).any(1))
+    expected = model_class(
+        endog[keep], exog[keep], groups=groups[keep], offset=offset[keep]
+    )
+
+    model = model_class(
+        endog.tolist(),
+        exog.tolist(),
+        groups=groups.tolist(),
+        offset=offset.tolist(),
+        missing="drop",
+    )
+
+    params = np.array([0.3, -0.2])
+    assert model.nobs == expected.nobs
+    assert_allclose(model.loglike(params), expected.loglike(params), rtol=1e-12)
+
+
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_string_groups(model_class):
+    # the codes of the groups are not converted to float
+    endog, exog, groups, _ = _data_with_missing(model_class is ConditionalPoisson)
+    exog[3, 0] = exog[17, 1] = 0.1
+    endog[40] = endog[41]
+    expected = model_class(endog, exog, groups=groups)
+
+    labels = [f"group {g}" for g in groups]
+    model = model_class(endog, exog, groups=labels)
+
+    params = np.array([0.3, -0.2])
+    assert model.nobs == expected.nobs
+    assert_allclose(model.loglike(params), expected.loglike(params), rtol=1e-12)
+
+
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_offset_none(model_class):
+    # offset=None is the same as no offset, also in the elastic net
+    endog, exog, groups, _ = _data_with_missing(model_class is ConditionalPoisson)
+    endog, exog = endog[:36], exog[:36]
+    exog[3, 0] = exog[17, 1] = 0.1
+    expected = model_class(endog, exog, groups=groups[:36])
+    model = model_class(endog, exog, groups=groups[:36], offset=None)
+
+    params = np.array([0.3, -0.2])
+    assert_allclose(model.loglike(params), expected.loglike(params), rtol=1e-12)
+    assert_allclose(model.score(params), expected.score(params), rtol=1e-12)
+    result = model.fit_regularized(alpha=0.05)
+    result_expected = expected.fit_regularized(alpha=0.05)
+    assert_allclose(result.params, result_expected.params, rtol=1e-10)
+
+
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_offset_dimension(model_class):
+    # a column is accepted, an array with more than one column is not
+    endog, exog, groups, offset = _data_with_missing(model_class is ConditionalPoisson)
+    exog[3, 0] = exog[17, 1] = 0.1
+    endog[40] = endog[41]
+    expected = model_class(endog, exog, groups=groups, offset=offset)
+
+    model = model_class(endog, exog, groups=groups, offset=offset[:, None])
+
+    params = np.array([0.3, -0.2])
+    assert_allclose(model.loglike(params), expected.loglike(params), rtol=1e-12)
+    with pytest.raises(ValueError, match="offset"):
+        model_class(
+            endog, exog, groups=groups, offset=np.column_stack([offset, offset])
+        )
+
+
 def test_conditional_mnlogit_missing_drop():
     endog, exog, groups, _ = _data_with_missing(False)
     # endog must be integer, it has no missing values
