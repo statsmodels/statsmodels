@@ -1893,11 +1893,15 @@ def test_rng_warning_points_at_caller(construct):
     # pointed at the wrapper in pandas instead of the caller.
     with pytest.warns(FutureWarning, match="After 0.18 or January 2028") as rec:
         construct()
-    assert len(rec) == 1
-    assert rec[0].filename == __file__
+    # The randomized efficient bandwidths can also warn that the normal
+    # reference bandwidths change after 0.18, depending on the sub-samples
+    # drawn, so only the warnings about the generator are counted
+    rng_warnings = [w for w in rec if "After 0.18 or January 2028" in str(w.message)]
+    assert len(rng_warnings) == 1
+    assert rng_warnings[0].filename == __file__
     # the line that constructs the estimator, not the call of construct
     lines = [line for _, _, line in construct.__code__.co_lines() if line]
-    assert min(lines) <= rec[0].lineno <= max(lines)
+    assert min(lines) <= rng_warnings[0].lineno <= max(lines)
 
 
 @pytest.mark.parametrize(
