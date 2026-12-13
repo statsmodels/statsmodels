@@ -94,10 +94,13 @@ class CheckKernels:
         assert_allclose(kce1, kce2, rtol=1e-12)
 
         # weights that do not add to 1 are valid, but do not produce pdf, cdf
+        # they will be normalized after statsmodels 0.18 is released
         n = len(rvs)
         w = np.ones(n) / n * 2
-        kde1 = kern.pdf_kernel_asym(x, rvs, bw, name, weights=w)
-        kce1 = kern.cdf_kernel_asym(x, rvs, bw, name, weights=w)
+        with pytest.warns(FutureWarning, match="divided by their sum"):
+            kde1 = kern.pdf_kernel_asym(x, rvs, bw, name, weights=w)
+        with pytest.warns(FutureWarning, match="divided by their sum"):
+            kce1 = kern.cdf_kernel_asym(x, rvs, bw, name, weights=w)
 
         assert_allclose(kde1, kde2 * 2, rtol=1e-12)
         assert_allclose(kce1, kce2 * 2, rtol=1e-12)
@@ -503,8 +506,66 @@ def test_kernel_frequency_weights(kind, kernel):
     weights = list(freq / freq.sum())
     result = _asym_estimate(kind, x, sample, bw, kernel, weights=weights)
     assert_allclose(result, expected, rtol=1e-12)
-    result = _asym_estimate(kind, x, sample, bw, kernel, weights=freq)
+    with pytest.warns(FutureWarning, match="divided by their sum"):
+        result = _asym_estimate(kind, x, sample, bw, kernel, weights=freq)
     assert_allclose(result, freq.sum() * expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("batch_size", [10, 0.001], ids=["one-call", "batch-loop"])
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_weights_not_summing_to_one_warn(kind, batch_size):
+    # Weights are used as given; weights that do not sum to one warn that they
+    # will be divided by their sum after statsmodels 0.18 is released.
+    rng = np.random.default_rng(4)
+    sample = rng.gamma(2.0, scale=1.5, size=20)
+    x = np.array([0.5, 1.0, 2.5])
+    values = getattr(kern, f"kernel_{kind}_gamma")(x[:, None], sample, 0.1)
+    freq = rng.integers(1, 5, size=20)
+    weights_2d = np.column_stack([freq / freq.sum(), freq])
+    cases = [
+        freq,
+        list(freq / freq.sum() * (1 + 2e-6)),
+        pd.Series(freq / freq.sum() * (1 - 2e-6)),
+        weights_2d,
+        np.full(20, np.nan),
+    ]
+    estimate = getattr(kern, f"{kind}_kernel_asym")
+    for weights in cases:
+        with pytest.warns(FutureWarning, match="0.18 is released") as record:
+            result = estimate(x, sample, 0.1, "gamma", weights, batch_size)
+        # the warning points at the caller
+        assert record[0].filename == __file__
+        # results are unchanged: the weights are not normalized
+        assert_allclose(result, values @ np.asarray(weights), rtol=1e-12)
+
+
+@pytest.mark.parametrize("batch_size", [10, 0.001], ids=["one-call", "batch-loop"])
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_weights_summing_to_one_no_warning(kind, batch_size):
+    # sums within 1e-6 of one count as one, so weights that were divided by
+    # their sum do not warn, also in float32
+    rng = np.random.default_rng(5)
+    sample = rng.gamma(2.0, scale=1.5, size=20)
+    x = np.array([0.5, 1.0, 2.5])
+    values = getattr(kern, f"kernel_{kind}_gamma")(x[:, None], sample, 0.1)
+    freq = rng.integers(1, 5, size=20)
+    weights = freq / freq.sum()
+    cases = [
+        weights,
+        list(weights),
+        pd.Series(weights),
+        (weights * (1 + 5e-7)),
+        (weights * (1 - 5e-7)),
+        (freq / np.float32(freq.sum())).astype(np.float32),
+        np.column_stack([weights, np.full(20, 1 / 20)]),
+    ]
+    for case in cases:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = _asym_estimate(
+                kind, x, sample, 0.1, "gamma", weights=case, batch_size=batch_size
+            )
+        assert_allclose(result, values @ np.asarray(case), rtol=1e-12)
 
 
 @pytest.mark.parametrize("kind", ["pdf", "cdf"])
@@ -598,6 +659,7 @@ def test_batch_loop_weights(kind):
     sample = _asym_data("beta", 2000)
     x = np.array([0.2, 0.5, 0.8])
     weights = np.linspace(0.5, 1.5, len(sample))
+    weights /= weights.sum()
     expected = _asym_estimate(
         kind, x, sample, 0.05, "beta", weights=weights, batch_size=100
     )
@@ -606,9 +668,10 @@ def test_batch_loop_weights(kind):
     )
     assert_allclose(result, expected, rtol=1e-12)
     # weights are summed, not normalized, also in the batch loop
-    doubled = _asym_estimate(
-        kind, x, sample, 0.05, "beta", weights=2 * weights, batch_size=1
-    )
+    with pytest.warns(FutureWarning, match="divided by their sum"):
+        doubled = _asym_estimate(
+            kind, x, sample, 0.05, "beta", weights=2 * weights, batch_size=1
+        )
     assert_allclose(doubled, 2 * result, rtol=1e-12)
 
 
@@ -665,6 +728,67 @@ def test_batch_loop_scipy_reference(kind):
     assert_allclose(result, values.mean(-1), rtol=1e-13)
 
 
+# R, Ake 1.0.2: Ake's "RIG" kernel has sqrt(x'^2 + x' h) where the reciprocal
+# inverse Gaussian kernel of Scaillet (2004) has x - b, so with
+# x' = (sqrt(b^2 + 4 * (x - b)^2) - b) / 2 and h = b = 0.1
+#   sr <- c(0.3, 0.7, 1.1, 1.6, 2.2, 2.9, 3.5, 4.4, 5.8, 8.1)
+#   sapply(x', function(x) mean(Ake::kef(x, sr, 0.1, "continuous", "RIG")))
+@pytest.mark.parametrize(
+    "x, expected",
+    [
+        (0.15, 0.089508216809023586),
+        (0.5, 0.28838408055135545),
+        (1.0, 0.23764676693017117),
+        (2.5, 0.15197070405029384),
+        (6.0, 0.05885052119628871),
+    ],
+)
+def test_kernel_pdf_recipinvgauss_explicit_formula(x, expected):
+    sample = np.array([0.3, 0.7, 1.1, 1.6, 2.2, 2.9, 3.5, 4.4, 5.8, 8.1])
+    bw = 0.1
+    match = "kernel_pdf_recipinvgauss_ is not used"
+    with pytest.warns(FutureWarning, match=match) as record:
+        result = kern.kernel_pdf_recipinvgauss_(x, sample, bw)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    assert_allclose(result.mean(), expected, rtol=1e-11)
+    # the distribution of 1 / Y for Y inverse Gaussian with mean 1 / (x - bw)
+    # and shape 1 / bw
+    values = stats.recipinvgauss.pdf(sample, bw / (x - bw), scale=bw)
+    assert_allclose(result, values, rtol=1e-12)
+
+
+@pytest.mark.parametrize("kernel", ["invgauss", "lognorm"])
+def test_kernel_pdf_explicit_formula_deprecated(kernel):
+    # kernel_pdf_invgauss_ and kernel_pdf_lognorm_ return the density estimate,
+    # the mean over the sample of the kernel of Scaillet (2004), mean x and
+    # shape 1 / bw, and of Jin and Kawczak (2003), log mean log(x) and log
+    # variance 4 log(1 + bw)
+    rng = np.random.default_rng(1212)
+    sample = rng.gamma(2.0, scale=1.5, size=50)
+    bw = 0.2
+    x = np.array([0.5, 1.0, 2.5, 6.0])
+    if kernel == "invgauss":
+        lam = 1 / bw
+        distr = stats.invgauss(x[:, None] / lam, scale=lam)
+    else:
+        distr = stats.lognorm(2 * np.sqrt(np.log(1 + bw)), scale=x[:, None])
+    expected = distr.pdf(sample).mean(1)
+    func = getattr(kern, f"kernel_pdf_{kernel}_")
+    match = f"kernel_pdf_{kernel}_ is not used"
+    with pytest.warns(FutureWarning, match=match) as record:
+        result = func(x[:, None], sample, bw)
+    assert record[0].filename == __file__
+    assert_allclose(result, expected, rtol=1e-12)
+    for xi, expected_i in zip(x, expected, strict=True):
+        with pytest.warns(FutureWarning, match=match):
+            result = func(xi, sample, bw)
+        assert_allclose(result, expected_i, rtol=1e-12)
+    # the same estimate as the replacement named in the warning
+    replacement = kern.pdf_kernel_asym(x, sample, bw, kernel)
+    assert_allclose(replacement, expected, rtol=1e-12)
+
+
 @pytest.mark.parametrize("kind", ["pdf", "cdf"])
 @pytest.mark.parametrize("nobs", [9999, 10000, 10001])
 def test_batch_loop_threshold(kind, nobs):
@@ -708,12 +832,150 @@ def test_batch_loop_support_endpoints(kind, kernel, bw, x):
 
 
 @pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_gamma2_boundary_region(kind):
+    # The modified gamma kernel of Chen (2000) is Gamma(rho(x), scale=bw) with
+    # rho(x) = x / bw for x >= 2 bw and rho(x) = (x / bw)**2 / 4 + 1 for
+    # x < 2 bw, continuous at x = 2 bw. The shape was (x / bw)**2 + 1 for
+    # x < 2 bw, 5 instead of 2 just below 2 bw.
+    rng = np.random.default_rng(1212)
+    sample = rng.gamma(2.0, scale=1.5, size=200)
+    bw = 0.1
+    x = np.array([0.0, 0.02, 0.05, 0.1, 0.15, 0.19, 0.2, 0.3, 1.0])
+    rho = np.where(x < 2 * bw, (x / bw) ** 2 / 4 + 1, x / bw)
+    distr = stats.gamma(rho[:, None], scale=bw)
+    expected = (distr.pdf if kind == "pdf" else distr.sf)(sample).mean(1)
+    result = _asym_estimate(kind, x, sample, bw, "gamma2")
+    assert_allclose(result, expected, rtol=1e-12)
+    result = [_asym_estimate(kind, xi, sample, bw, "gamma2") for xi in x]
+    assert_allclose(result, expected, rtol=1e-12)
+    # continuous at x = 2 * bw = 0.2
+    below = _asym_estimate(kind, 0.2 * (1 - 1e-9), sample, bw, "gamma2")
+    assert_allclose(below, expected[6], rtol=1e-6)
+
+    if kind == "pdf":
+        # R, Ake 1.0.2: Ake's gamma kernel at x' is Gamma(x' / h + 1, scale=h),
+        # the modified kernel at x for x' = x^2 / (4 h) if x < 2 h and
+        # x' = x - h otherwise:
+        #   sr <- c(0.3, 0.7, 1.1, 1.6, 2.2, 2.9, 3.5, 4.4, 5.8, 8.1)
+        #   x <- c(0, 0.05, 0.15, 0.5, 1, 2.5, 6)
+        #   xg <- ifelse(x >= 0.2, x - 0.1, x^2 / 0.4)
+        #   sapply(xg, function(x) mean(Ake::kef(x, sr, 0.1, "continuous", "GA")))
+        sample = np.array([0.3, 0.7, 1.1, 1.6, 2.2, 2.9, 3.5, 4.4, 5.8, 8.1])
+        x = np.array([0.0, 0.05, 0.15, 0.5, 1.0, 2.5, 6.0])
+        expected = [
+            0.050715764848585254,
+            0.056196956406876095,
+            0.10693144374696728,
+            0.26975630705802545,
+            0.23488008223575493,
+            0.15220526761237085,
+            0.058549110658724521,
+        ]
+        result = kern.pdf_kernel_asym(x, sample, 0.1, "gamma2")
+        assert_allclose(result, expected, rtol=1e-11)
+
+
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
 def test_batch_loop_invalid_batch_size(kind):
     sample = _asym_data("beta", 100)
     with pytest.raises(ValueError, match="batch_size"):
         _asym_estimate(
             kind, np.array([0.5]), sample, 0.05, "beta", batch_size=0
         )
+
+
+@pytest.mark.parametrize("bw", [0, 0.0, -0.1, float("nan"), -np.inf])
+@pytest.mark.parametrize("kernel", sorted(_REF_KERNELS))
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_invalid_bw(kind, kernel, bw):
+    # bw <= 0 or nan gave nan estimates or raised ZeroDivisionError
+    sample = _asym_data(kernel, 20)
+    x = np.array([0.3, 0.6])
+    with pytest.raises(ValueError, match="bw must be positive"):
+        _asym_estimate(kind, x, sample, bw, kernel)
+    with pytest.raises(ValueError, match="bw must be positive"):
+        _asym_estimate(kind, 0.3, sample, bw, kernel)
+    # also in the batch loop and in the kernel functions
+    with pytest.raises(ValueError, match="bw must be positive"):
+        _asym_estimate(kind, x, sample, bw, kernel, batch_size=0.001)
+    kernel_func = getattr(kern, f"kernel_dict_{kind}")[kernel]
+    with pytest.raises(ValueError, match="bw must be positive"):
+        kernel_func(0.3, sample, bw)
+
+
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_callable_kernel_bw_validated(kind):
+    # a callable kernel receives bw as a float and is not called for bw <= 0
+    sample = _asym_data("gamma", 20)
+    received = []
+
+    def kernel(x, sample, bw):
+        received.append(bw)
+        return np.ones_like(np.asarray(sample) * x)
+
+    _asym_estimate(kind, 0.3, sample, np.float32(0.25), kernel)
+    assert received == [0.25]
+    assert type(received[0]) is float
+    with pytest.raises(ValueError, match="bw must be positive"):
+        _asym_estimate(kind, 0.3, sample, 0.0, kernel)
+    assert len(received) == 1
+
+
+@pytest.mark.parametrize("bw", [None, "0.1", np.array([0.1, 0.2])])
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_bw_not_a_number(kind, bw):
+    sample = _asym_data("gamma", 20)
+    with pytest.raises(TypeError, match="bw"):
+        _asym_estimate(kind, 0.3, sample, bw, "gamma")
+    kernel_func = getattr(kern, f"kernel_{kind}_gamma")
+    with pytest.raises(TypeError, match="bw"):
+        kernel_func(0.3, sample, bw)
+
+
+@pytest.mark.parametrize("bw", [True, np.bool_(True)])
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_bw_bool_deprecated(kind, bw):
+    # a bool bw ran as 1.0 before 0.16.0; it warns until it raises a TypeError
+    sample = _asym_data("gamma", 20)
+    x = np.array([0.3, 0.6])
+    expected = _asym_estimate(kind, x, sample, 1.0, "gamma")
+    with pytest.warns(FutureWarning, match="bool as bw") as record:
+        result = _asym_estimate(kind, x, sample, bw, "gamma")
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert_allclose(result, expected, rtol=1e-15)
+    kernel_func = getattr(kern, f"kernel_{kind}_gamma")
+    with pytest.warns(FutureWarning, match="bool as bw") as record:
+        result = kernel_func(x[:, None], sample, bw)
+    assert record[0].filename == __file__
+    assert_allclose(result, kernel_func(x[:, None], sample, 1.0), rtol=1e-15)
+    with pytest.warns(FutureWarning, match="bool as bw"):
+        with pytest.raises(ValueError, match="bw must be positive"):
+            _asym_estimate(kind, x, sample, False, "gamma")
+
+
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_bw_number_types(kind):
+    # int and numpy scalar bandwidths give the same estimate as a float
+    sample = _asym_data("gamma", 20)
+    x = np.array([0.3, 0.6])
+    expected = _asym_estimate(kind, x, sample, 1.0, "gamma")
+    for bw in (1, np.int64(1), np.float32(1.0), np.float64(1.0)):
+        result = _asym_estimate(kind, x, sample, bw, "gamma")
+        assert_allclose(result, expected, rtol=1e-15)
+
+
+@pytest.mark.parametrize("kernel_type", ["Beta", "normal", "", None, 1, ["beta"]])
+@pytest.mark.parametrize("kind", ["pdf", "cdf"])
+def test_unknown_kernel_type(kind, kernel_type):
+    # an unknown name raised a bare KeyError
+    sample = _asym_data("beta", 20)
+    with pytest.raises(ValueError, match="kernel_type must be") as excinfo:
+        _asym_estimate(kind, 0.3, sample, 0.1, kernel_type)
+    message = str(excinfo.value)
+    for name in _REF_KERNELS:
+        assert f'"{name}"' in message
+    assert f"Got {kernel_type!r}." in message
 
 
 @pytest.mark.parametrize("kind", ["pdf", "cdf"])
@@ -734,7 +996,7 @@ def test_batch_loop_non_integer_batch_size(kind):
 def test_batch_loop_weights_length_mismatch(kind):
     # splitting the sample must not silently drop weights beyond len(sample)
     sample = _asym_data("beta", 2000)
-    weights = np.ones(len(sample) + 1) / len(sample)
+    weights = np.ones(len(sample) + 1) / (len(sample) + 1)
     with pytest.raises(ValueError, match="weights"):
         _asym_estimate(
             kind,
@@ -897,6 +1159,7 @@ def test_batch_loop_two_column_weights(kind):
     weights = np.column_stack(
         [np.linspace(0.5, 1.5, 5000), np.linspace(1.5, 0.5, 5000)]
     )
+    weights /= weights.sum(0)
     result = estimate(x, sample, 0.05, "beta", weights=weights)
     a = x[:, None] / 0.05 + 1
     b = (1 - x[:, None]) / 0.05 + 1
@@ -927,7 +1190,9 @@ def test_batch_loop_per_point_reference(kind, kernel, batch_size, weighted):
         x = np.array([0.05, 0.2, 0.5, 1.0, 2.0, 4.0, 6.0])
 
     rng = np.random.default_rng(23)
-    weights = rng.uniform(0.5, 1.5, size=nobs) / nobs if weighted else None
+    weights = rng.uniform(0.5, 1.5, size=nobs) if weighted else None
+    if weighted:
+        weights /= weights.sum()
     w = weights if weighted else np.full(nobs, 1 / nobs)
     w = w.astype(np.longdouble)
 

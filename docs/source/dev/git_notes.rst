@@ -57,6 +57,10 @@ repository. This will allow you to periodically update your local code with
 changes in the upstream.  The final command fetches both your repository and
 the upstream statsmodels repository.
 
+Next, set up a development environment and install statsmodels from your
+clone in editable mode, as described in :ref:`dev-environment`. You need it
+to run the tests and ``ruff`` before you submit your changes.
+
 Create a Branch
 ~~~~~~~~~~~~~~~
 
@@ -131,7 +135,7 @@ At any time you can push your feature branch (and any changes) to your github
 
     git push
 
-although the first time you will need to run
+although the first time you will need to run::
 
     git push --set-upstream origin shiny-new-feature
 
@@ -165,36 +169,84 @@ in doubt, do not push.  Also see the advice on keeping your history clean in
 Pull Requests
 ~~~~~~~~~~~~~
 
-When you are ready to ask for a code review, we recommend that you file a pull
-request. Before you do so you should check your changeset yourself. You can do
-this by using `compare view
-<https://github.com/blog/612-introducing-github-compare-view>`__ on github.
+When you are ready to ask for a code review, open a pull request. Before you
+do so, check your changes yourself. This shows everything that your branch
+changes compared with ``main`` of the upstream repository::
 
-#. Navigate to your repository on github.
-#. Click on `Branch List`
-#. Click on the `Compare` button for your feature branch, `shiny-new-feature`.
-#. Select the `base` and `compare` branches, if necessary. This will be `main` and
-   `shiny-new-feature`, respectively.
-#. From here you will see a nice overview of your changes. If anything is amiss, you can fix it.
+    git fetch upstream
+    git diff upstream/main...shiny-new-feature
 
-If everything looks good you are read to make a `pull request <https://help.github.com/articles/about-pull-requests/>`__.
+Run ``ruff`` and the tests (see :ref:`run-tests`), push your branch, and then
+open the pull request on GitHub:
 
-#. Navigate to your repository on github.
-#. Click on the `Pull Request` button.
-#. You can then click on `Commits` and `Files Changed` to make sure everything looks okay one last time.
-#. Write a description of your changes in the `Preview Discussion` tab.
-#. Click `Send Pull Request`.
+#. Navigate to your fork on GitHub. After a recent push, GitHub shows a
+   ``Compare & pull request`` button for your branch; click it. Otherwise,
+   open the ``Pull requests`` tab of the
+   `statsmodels repository <https://github.com/statsmodels/statsmodels>`__,
+   click ``New pull request`` and then ``compare across forks``.
+#. Check that the base repository is ``statsmodels/statsmodels`` with the
+   base branch ``main``, and that the head repository is your fork with the
+   branch ``shiny-new-feature``.
+#. Look through the commits and the changed files one last time.
+#. Write a description of your changes. GitHub fills the description with the
+   pull request template. Keep its ``AI Disclosure`` section and tick exactly
+   one of its two boxes, as the :ref:`AI policy <ai-policy-label>` requires.
+#. Click ``Create pull request``.
 
-Your request will then be reviewed. If you need to go back and make more
-changes, you can make them in your branch and push them to github and the pull
-request will be automatically updated.
+.. _release-note-fragment:
 
-One last thing to note. If there has been a lot of work in upstream/main
-since you started your patch, you might want to rebase. However, you can
-probably get away with not rebasing if these changes are unrelated to the work
-you have done in the `shiny-new-feature` branch. If you can avoid it, then
-do not rebase. If you have to, try to do it once and when you are at the end of
-your changes. Read on for some notes on :ref:`merge-vs-rebase`.
+Release notes
+~~~~~~~~~~~~~
+
+Every user-visible change, such as a new feature, a bug fix, a deprecation,
+a change of results or a documentation fix, needs a release note. Tests,
+internal changes and style changes do not. The release note is a fragment
+file named with the number of the pull request, so add it once the pull
+request is open: write the file ``docs/upcoming_changes/<pr number>.<key>.rst``
+as described in
+`docs/upcoming_changes/README.rst <https://github.com/statsmodels/statsmodels/blob/main/docs/upcoming_changes/README.rst>`__,
+then commit and push it::
+
+    git add docs/upcoming_changes/12345.regression.rst
+    git commit -m "DOC: Add release note"
+    git push
+
+.. _updating-a-pull-request:
+
+Updating a pull request
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Your pull request will then be reviewed. To answer review comments, make the
+changes in your branch, commit them and push them. The pull request is
+updated automatically.
+
+Other pull requests may be merged into ``main`` while yours is under
+review. If GitHub reports that your pull request has conflicts with
+``main``, or a reviewer asks you to update your branch, merge
+``upstream/main`` into your branch::
+
+    git fetch upstream
+    git merge upstream/main
+
+Resolve any conflicts in your own branch. If git reports conflicts,
+``git status`` lists the conflicting files. Edit each one to keep the right
+version of every conflicting part, then finish the merge and push it::
+
+    git add path/to/conflicting_file.py
+    git commit
+    git push
+
+Run ``ruff`` and the tests again after the merge. Merging keeps the commits
+that the reviewers have already seen, so you do not need to force the push.
+Do not rebase a branch that is already in a pull request (see
+:ref:`merge-vs-rebase`).
+
+For a simple conflict, you can also click the ``Resolve conflicts`` button
+on the pull request page on GitHub. GitHub then adds a merge commit to the
+branch in your fork, so update your local branch before you make new
+commits::
+
+    git pull
 
 Advanced Topics
 ---------------
@@ -207,8 +259,7 @@ Merging vs. Rebasing
 This is a topic that has been discussed at great length and with considerable
 more expertise than we can offer here. This section will provide some resources
 for further reading and some advice. The focus, though, will be for those who
-wish to submit pull requests for a feature branch. For these cases rebase
-should be preferred.
+wish to submit pull requests for a feature branch.
 
 A rebase replays commits from one branch on top of another branch to preserve a
 linear history. Recall that your commits were tested against a (possibly) older
@@ -223,18 +274,19 @@ general advice for working with git. I would also add **never use rebase on
 work that has already been published**. If another developer is using your
 work, do not rebase!!
 
-As for merging, **never merge from trunk into your feature branch**. You will,
-however, want to check that your work will merge cleanly into trunk. This will
-help out the reviewers. You can do this in your local repository by merging
-your work into your main branch (or any branch that tracks the remote main branch) and
-:ref:`run-tests`.
+So rebase only a branch that you have not pushed yet, for example to move
+unpublished work onto the latest ``upstream/main``. Once your branch is in a
+pull request, bring it up to date by merging ``upstream/main`` into it, as
+described in :ref:`updating-a-pull-request`. Merge commits from ``main`` in
+a feature branch are fine: they keep the commits that reviewers have
+already seen, and the push does not need ``--force``.
 
 Deleting Branches
 ~~~~~~~~~~~~~~~~~
 
 Once your feature branch is accepted into upstream, you might want to get rid
-of it. First you'll want to merge upstream main into your branch. That way
-git will know that it can safely delete your branch::
+of it. First you'll want to merge upstream main into your local main branch.
+That way git will know that it can safely delete your branch::
 
     git fetch upstream
     git checkout main
@@ -248,7 +300,7 @@ Make sure you use a lower-case -d. That way, git will complain if your feature
 branch has not actually been merged. The branch will still exist on github
 however. To delete the branch on github, do::
 
-    git push origin :shiny-new-feature branch
+    git push origin --delete shiny-new-feature
 
 .. Squashing with Rebase
 .. ^^^^^^^^^^^^^^^^^^^^^

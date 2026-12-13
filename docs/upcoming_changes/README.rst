@@ -46,9 +46,9 @@ Content
 -------
 
 The bullets exactly as they will appear in the release notes: each starts
-with ``- ``, continuation lines are indented by two spaces, there are no
-blank lines, and every bullet ends with its roles, at least
-``:pr:`<pr number>` ``. For example, ``10849.tsa.rst``::
+with a hyphen and a space, continuation lines are indented by two spaces,
+there are no blank lines, and every bullet ends with its roles, at least
+``:pr:`<pr number>```. For example, ``10849.tsa.rst``::
 
     - ``levinson_durbin`` with ``isacov=True`` treats an (nobs, 1) column as
       the 1-D series instead of raising. :issue:`1234`, :pr:`10849`

@@ -6,15 +6,28 @@ Author: Josef Perktold
 from statsmodels.compat.scipy import SP_LT_116
 
 from pathlib import Path
+import warnings
 
 import numpy as np
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
+from statsmodels.gam.tests.results import results_pls
+from statsmodels.gam.tests.test_penalized import CheckGAMMixin, data_mcycle
 from statsmodels.regression.linear_model import GLS, OLS
-from statsmodels.sandbox.regression.penalized import TheilGLS
+from statsmodels.sandbox.regression import penalized
+from statsmodels.sandbox.regression.penalized import (
+    TheilGLS,
+    TheilRegressionResults,
+)
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning
+
+# TheilGLS is deprecated; these tests check TheilGLS itself
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:statsmodels.sandbox.regression.penalized.TheilGLS is not used"
+    ":FutureWarning"
+)
 
 
 class TestTheilTextile:
@@ -23,7 +36,7 @@ class TestTheilTextile:
     def setup_class(cls):
 
         cur_dir = Path(__file__).resolve().parent
-        filepath = Path(cur_dir).joinpath("results", "theil_textile_predict.csv")
+        filepath = Path(cur_dir).joinpath("theil_textile_predict.csv")
         cls.res_predict = pd.read_csv(filepath, sep=",")
 
         # Data col names:
@@ -63,7 +76,7 @@ class TestTheilTextile:
         cls.res1 = mod.fit(cov_type="data-prior", use_t=True)
         # cls.res1._cache['scale'] = 0.0001852252884817586 # from tg_mixed
         cls.res1._cache["scale"] = 0.00018334123641580062  # from OLS
-        from .results import results_theil_textile as resmodule
+        from . import results_theil_textile as resmodule
 
         cls.res2 = resmodule.results_theil_textile
 
@@ -109,7 +122,9 @@ class TestTheilTextile:
         # but I'm not sure, it passed in previous version, but now we override
         # scale with OLS scale
         # assert_allclose(frac, self.res2.frac_sample, rtol=2e-6)
-        # regression tests:
+        # regression tests: known behaviour of the deprecated TheilGLS, whose
+        # hat matrix uses the sandwich covariance; with the inverse of the
+        # penalized cross-product it is 0.7935369, as frac_sample of tgmixed
         assert_allclose(frac, 0.6946116246864239, rtol=2e-6)
 
     def test_no_penalization(self):
@@ -399,7 +414,8 @@ class TestTheilPanel:
         pen_weight_cv = mod.select_pen_weight(method="cv")
         pen_weight_bic = mod.select_pen_weight(method="bic")
         assert_allclose(pen_weight_gcv, pen_weight_aicc, rtol=0.1)
-        # regression tests:
+        # regression tests: known behaviour of the deprecated TheilGLS, the
+        # criteria use the hat matrix from the sandwich covariance
         assert_allclose(pen_weight_aicc, 4.77333984, rtol=1e-4)
         assert_allclose(pen_weight_gcv, 4.45546875, rtol=1e-4)
         assert_allclose(pen_weight_bic, 9.35957031, rtol=1e-4)
@@ -438,7 +454,9 @@ class TestTheilPanel:
         # corrct for differences in scale computation
         assert_allclose(res_1p.bse, res_olsf.bse * corr_fact, rtol=1e-3)
 
-        # regression test, does not verify numbers
+        # regression test, does not verify numbers; known behaviour of the
+        # deprecated TheilGLS, the scale uses df_resid from the hat matrix
+        # from the sandwich covariance
         # especially why are these smaller than OLS on full sample
         # in larger sample, nobs=600, those were close to full OLS
         bse1 = np.array(
@@ -456,3 +474,92 @@ class TestTheilPanel:
             ]
         )
         assert_allclose(res_1s.bse, bse1, rtol=1e-7)
+
+
+class TestTheilPLS5(CheckGAMMixin):
+
+    cov_type = "data-prior"
+
+    @classmethod
+    def setup_class(cls):
+        exog, penalty_matrix, restriction = cls._init()
+        endog = data_mcycle["accel"]
+        # TheilGLS is deprecated; this class tests TheilGLS itself
+        with pytest.warns(FutureWarning, match="TheilGLS is not used"):
+            modp = TheilGLS(endog, exog, r_matrix=restriction)
+        # scaling of penweith in R mgcv
+        s_scale_r = 0.02630734
+        # Theil penweight uses preliminary sigma2_e to scale penweight
+        sigma_e = 1405.7950179165323
+        cls.pw = pw = 1 / sigma_e / s_scale_r
+        cls.res1 = modp.fit(pen_weight=pw, cov_type=cls.cov_type)
+        cls.res2 = results_pls.pls5
+
+        cls.rtol_fitted = 1e-7
+        # known behaviour of the deprecated TheilGLS: its hat matrix uses the
+        # sandwich covariance, so its trace (edf) and scale differ from mgcv
+        cls.covp_corrfact = 0.99786932844203202
+
+    def test_cov_robust(self):
+        res1 = self.res1
+        res2 = self.res2
+        pw = res1.penalization_factor
+        res1 = res1.model.fit(pen_weight=pw, cov_type="sandwich")
+        assert_allclose(
+            np.asarray(res1.cov_params()), res2.Ve * self.covp_corrfact, rtol=1e-4
+        )
+
+    def test_null_smoke(self):
+        pytest.skip("llnull not available")
+
+
+def test_theil_deprecated():
+    y, x = CheckEquivalenceMixin.get_sample()
+    match = r"penalized\.TheilGLS is not used by statsmodels and is deprecated"
+    with pytest.warns(FutureWarning, match=match) as record:
+        mod = TheilGLS(y, x, sigma_prior=[0, 0, 1.0, 1.0])
+    assert len(record) == 1
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    # fit does not warn again for the results class
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = mod.fit(1.0)
+    assert isinstance(res, TheilRegressionResults)
+
+    # the results class warns when it is created for another model
+    res_ols = OLS(y, x).fit()
+    match = r"penalized\.TheilRegressionResults is not used by statsmodels"
+    with pytest.warns(FutureWarning, match=match) as record:
+        TheilRegressionResults(
+            res_ols.model,
+            res_ols.params,
+            normalized_cov_params=res_ols.normalized_cov_params,
+        )
+    assert len(record) == 1
+    assert record[0].filename == __file__
+
+
+@pytest.mark.parametrize(
+    "name, args, expected, match",
+    [
+        ("coef_restriction_meandiff", (3,), np.eye(3) - 1.0 / 3, "Use np.eye"),
+        (
+            "coef_restriction_diffbase",
+            (3,),
+            np.delete(np.eye(3)[0] - np.eye(3), 0, axis=0),
+            "Use np.delete",
+        ),
+        ("coef_restriction_diffseq", (3,), np.diff(np.eye(3), axis=0), "Use np.diff"),
+        ("next_odd", (2,), 3, "is not used"),
+    ],
+)
+def test_penalized_functions_deprecated(name, args, expected, match):
+    # the replacements named in the messages give the same values
+    func = getattr(penalized, name)
+    with pytest.warns(FutureWarning, match=rf"penalized\.{name} is") as record:
+        result = func(*args)
+    assert len(record) == 1
+    assert match in str(record[0].message)
+    assert record[0].filename == __file__
+    assert_equal(result, expected)

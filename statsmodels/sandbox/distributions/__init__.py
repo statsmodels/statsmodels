@@ -1,23 +1,8 @@
-"""temporary location for enhancements to scipy.stats
+"""
+Extra distributions and helper functions
 
-includes
-^^^^^^^^
-
-* Per Brodtkorb's estimation enhancements to scipy.stats.distributions
-  - distributions_per.py is copy of scipy.stats.distributions.py with changes
-  - distributions_profile.py partially extracted classes and functions to
-    separate code into more managable pieces
-* josef's extra distribution and helper functions
-  - moment helpers
-  - goodness of fit test
-  - fitting distributions with some fixed parameters
-  - find best distribution that fits data: working script
-* example and test folders to keep all together
-
-status
-^^^^^^
-
-mixed status : from not-working to well-tested
-
-
+Everything in ``extras``, ``multivariate`` and ``mv_normal`` is deprecated and
+will be removed in statsmodels 0.18.0. The skew t distribution of
+Azzalini and Capitanio (``ACSkewT_gen``) has moved to
+``statsmodels.distributions.skewt``.
 """

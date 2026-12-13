@@ -1,4 +1,3 @@
-from statsmodels.sandbox.stats.runs import Runs, runstest_1samp, runstest_2samp
 from statsmodels.stats.contingency_tables import (
     SquareTable,
     StratifiedTable,
@@ -163,6 +162,7 @@ from .rates import (  # 1 sample:; 2-sample; power
     tolerance_int_poisson,
     tost_poisson_2indep,
 )
+from .runs import Runs, runstest_1samp, runstest_2samp
 from .sandwich_covariance import (
     cov_cluster,
     cov_cluster_2groups,

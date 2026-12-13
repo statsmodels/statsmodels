@@ -3867,12 +3867,28 @@ class RegressionResults(base.LikelihoodModelResults):
            ``time`` of "hac-groupsum" accepts a list, a Series or another
            array_like; before, only an ndarray worked.
 
+        .. versionchanged:: 0.16.0
+
+           If the model dropped rows with missing values (``missing="drop"``),
+           ``groups`` and ``time`` can have one row for each row of the data
+           before they were dropped. The rows that the model dropped are then
+           dropped from them too. Before, they needed one row for each
+           observation that the model used, so that an array aligned with the
+           original data raised an exception. An array that has one row for
+           each observation used is still accepted. Any other length raises a
+           ``ValueError``.
+
         """
-        from statsmodels.base.covtype import descriptions, normalize_cov_type
+        from statsmodels.base.covtype import (
+            _drop_missing_rows_cov_kwds,
+            descriptions,
+            normalize_cov_type,
+        )
         import statsmodels.stats.sandwich_covariance as sw
 
         cov_type = normalize_cov_type(cov_type)
 
+        kwargs = _drop_missing_rows_cov_kwds(self.model, kwargs)
         if "kernel" in kwargs:
             kwargs["weights_func"] = kwargs.pop("kernel")
         if "weights_func" in kwargs and not callable(kwargs["weights_func"]):

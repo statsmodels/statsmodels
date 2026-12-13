@@ -695,6 +695,13 @@ class MixedLM(base.LikelihoodModel):
            is. A column vector raised a TypeError, and the groups of a
            DataFrame were its column names. Other 2-d input raises a
            ValueError.
+
+        .. versionchanged:: 0.16.0
+
+           ``groups`` must have one entry per observation, otherwise a
+           ValueError is raised. A shorter ``groups`` was accepted and
+           the observations without a group were dropped silently, and a
+           longer ``groups`` raised an IndexError.
     exog_re : 2d array_like, optional
         A matrix of covariates used to determine the variance and
         covariance structure (the "random effects" covariates).  If
@@ -850,6 +857,8 @@ class MixedLM(base.LikelihoodModel):
         groups = self._groups_1d(groups)
 
         nobs_orig = len(endog)
+        # Checked before rows with missing values are dropped
+        array_like(groups, "groups", dtype=None, ndim=1, shape=(nobs_orig,))
         if missing == "drop":
             # The upstream missing data handling drops rows and columns of 2d
             # arrays, which is not correct for exog_re, so drop rows here
@@ -1224,6 +1233,8 @@ class MixedLM(base.LikelihoodModel):
             groups = np.asarray(data[groups])
         else:
             groups = np.asarray(groups)
+        # Checked here since missing="drop" and vc_formula use groups below
+        array_like(groups, "groups", dtype=None, ndim=1, shape=(data.shape[0],))
         del kwargs["groups"]
 
         if subset is not None:

@@ -11,12 +11,12 @@ import pytest
 from scipy import stats
 
 from statsmodels.distributions.mixture_rvs import mixture_rvs
+from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.nonparametric.bandwidths import (
     _select_sigma,
     bw_normal_reference,
     select_bandwidth,
 )
-from statsmodels.sandbox.nonparametric import kernels
 
 # setup test data
 RANDOM_STATE = np.random.RandomState(12345)

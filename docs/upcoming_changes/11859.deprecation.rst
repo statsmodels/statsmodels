@@ -1,0 +1,11 @@
+- The normal reference bandwidth of the ordered and unordered variables of
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariate` and
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariateConditional`,
+  used by ``bw="normal_reference"`` and by the default, is deprecated. It
+  applies the rule of thumb for continuous variables to the numeric codes of
+  the levels, so that it depends on how the levels are coded. Models with a
+  discrete variable give a ``FutureWarning``, and the bandwidth of the
+  discrete variables will be 0 after statsmodels 0.18 is released. The
+  bandwidths do not change until then. Pass ``bw`` to keep the current values,
+  or 0 for the discrete variables to use the future ones now; a bandwidth of 0
+  is accepted for discrete variables. :issue:`3790`, :pr:`11859`

@@ -112,7 +112,9 @@ class KDEMultivariate(GenericKDE):
         defined.  The bandwidth of an unordered variable is at most
         ``(levels - 1) / levels``, where ``levels`` is the number of distinct
         values of the variable, and the bandwidth of an ordered variable is
-        less than 1.  A user-specified bandwidth is used as given.
+        less than 1.  A user-specified bandwidth is used as given.  It
+        must be positive, and can be 0 for a discrete variable, whose
+        kernel is then 1 at the observed level and 0 at the others.
 
         .. versionchanged:: 0.16.0
 
@@ -120,6 +122,26 @@ class KDEMultivariate(GenericKDE):
             the methods are bounded.  They can have been outside the range
             of the kernels, so that the density estimate was not a
             probability mass function.
+
+        .. deprecated:: 0.16.0
+
+            The normal reference bandwidths change after statsmodels 0.18
+            is released, and a FutureWarning is issued until then if the
+            bandwidths of the model change.  The bandwidth of a continuous
+            variable becomes
+
+            .. math:: 1.06 \\min(s, IQR / 1.349) n^{-1/(4+q)}
+
+            instead of :math:`1.06 s n^{-1/(4+k)}`, where :math:`s` and
+            :math:`IQR` are the standard deviation and the interquartile
+            range of the variable, :math:`n` is the number of
+            observations, :math:`q` is the number of continuous variables
+            and :math:`k` is the number of variables.  The bandwidth of a
+            discrete variable becomes 0, so that the probabilities of its
+            levels are estimated by their relative frequencies, instead of
+            the rule of thumb for continuous variables applied to the
+            numeric codes of its levels.  Pass `bw` explicitly to keep the
+            current bandwidths, or with the future ones to use them now.
 
     defaults : EstimatorSettings, optional
         The default values for (efficient) bandwidth estimation.
@@ -188,11 +210,12 @@ class KDEMultivariate(GenericKDE):
             )
         defaults = EstimatorSettings() if defaults is None else defaults
         self._set_defaults(defaults)
-        self._generator = initialize_generator(rng)
+        self._generator = initialize_generator(rng, warn=self._uses_generator(bw))
         if not self.efficient:
             self.bw = self._compute_bw(bw)
         else:
             self.bw = self._compute_efficient(bw)
+        self._warn_normal_reference()
 
     def __repr__(self):
         """Provide something sane to print"""
@@ -482,7 +505,11 @@ class KDEMultivariateConditional(GenericKDE):
         defined.  The bandwidth of an unordered variable is at most
         ``(levels - 1) / levels``, where ``levels`` is the number of distinct
         values of the variable, and the bandwidth of an ordered variable is
-        less than 1.  A user-specified bandwidth is used as given.
+        less than 1.  A user-specified bandwidth is used as given.  It
+        must be positive, and can be 0 for a discrete variable, whose
+        kernel is then 1 at the observed level and 0 at the others.  The
+        conditional density is then nan at a level of a discrete
+        independent variable that is not in the data.
 
         .. versionchanged:: 0.16.0
 
@@ -490,6 +517,27 @@ class KDEMultivariateConditional(GenericKDE):
             the methods are bounded.  They can have been outside the range
             of the kernels, so that the density estimate was not a
             probability mass function.
+
+        .. deprecated:: 0.16.0
+
+            The normal reference bandwidths change after statsmodels 0.18
+            is released, and a FutureWarning is issued until then if the
+            bandwidths of the model change.  The bandwidth of a continuous
+            variable becomes
+
+            .. math:: 1.06 \\min(s, IQR / 1.349) n^{-1/(4+q)}
+
+            instead of :math:`1.06 s n^{-1/(4+k)}`, where :math:`s` and
+            :math:`IQR` are the standard deviation and the interquartile
+            range of the variable, :math:`n` is the number of
+            observations, :math:`q` is the number of continuous variables,
+            dependent and independent, and :math:`k` is the number of
+            variables.  The bandwidth of a discrete variable becomes 0, so
+            that the probabilities of its levels are estimated by their
+            relative frequencies, instead of the rule of thumb for
+            continuous variables applied to the numeric codes of its
+            levels.  Pass `bw` explicitly to keep the current bandwidths,
+            or with the future ones to use them now.
 
     defaults : EstimatorSettings, optional
         The default values for the efficient bandwidth estimation
@@ -558,13 +606,14 @@ class KDEMultivariateConditional(GenericKDE):
         self.nobs, self.k_dep = np.shape(self.endog)
         self.data = np.column_stack((self.endog, self.exog))
         self.k_vars = np.shape(self.data)[1]
-        self._generator = initialize_generator(rng)
         defaults = EstimatorSettings() if defaults is None else defaults
         self._set_defaults(defaults)
+        self._generator = initialize_generator(rng, warn=self._uses_generator(bw))
         if not self.efficient:
             self.bw = self._compute_bw(bw)
         else:
             self.bw = self._compute_efficient(bw)
+        self._warn_normal_reference()
 
     def __repr__(self):
         """Provide something sane to print"""

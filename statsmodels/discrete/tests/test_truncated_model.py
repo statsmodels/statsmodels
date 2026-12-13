@@ -20,7 +20,7 @@ from statsmodels.distributions.discrete import (
     truncatedpoisson,
 )
 from statsmodels.iolib.summary import Summary
-from statsmodels.sandbox.regression.tests.test_gmm_poisson import DATA
+from statsmodels.regression.tests.test_gmm_poisson import DATA
 from statsmodels.tools.numdiff import approx_fprime, approx_hess
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
