@@ -45,6 +45,16 @@ class CountDiagnostic:
 
     @cache_readonly
     def probs_predicted(self):
+        """
+        Predicted probabilities of the counts for each observation
+
+        Returns
+        -------
+        ndarray
+            Array with observations in rows and the counts 0, ..., `y_max`
+            in columns. The counts go up to the largest observed count if
+            `y_max` is None.
+        """
         if self.y_max is not None:
             kwds = {"y_values": np.arange(self.y_max + 1)}
         else:
@@ -153,6 +163,10 @@ class PoissonDiagnostic(CountDiagnostic):
     Parameters
     ----------
     results : PoissonResults instance
+        Results instance of a fitted Poisson model.
+    y_max : int, optional
+        Largest count to include when computing predicted probabilities for
+        counts. Default is the largest observed count.
     """
 
     def __init__(self, results, y_max=None):
@@ -207,21 +221,41 @@ class PoissonDiagnostic(CountDiagnostic):
 
         Notes
         -----
-        If method = "prob", then the moment test of He et al 1_ is used based
-        on the explicit formula in Tang and Tang 2_.
+        If method = "prob", then the moment test of He et al [1]_ is used based
+        on the explicit formula in Tang and Tang [2]_.
 
         If method = "broek" and exog_infl is None, then the test by Van den
-        Broek 3_ is used. This is a score test against an alternative of
+        Broek [3]_ is used. This is a score test against an alternative of
         constant zero inflation or deflation.
 
         If method = "broek" and exog_infl is provided, then the extension of
         the broek test to varying zero inflation or deflation by Jansakul and
-        Hinde is used.
+        Hinde [4]_ is used.
 
         Warning: The Broek and the Jansakul and Hinde tests are not numerically
         stable when the probability of zeros in Poisson is small, i.e., if the
         conditional means of the estimated Poisson distribution are large.
         In these cases, p-values will not be accurate.
+
+        References
+        ----------
+        .. [1] He, Hua, Hui Zhang, Peng Ye, and Wan Tang. 2019. “A Test of
+               Inflated Zeros for Poisson Regression Models.” Statistical
+               Methods in Medical Research 28 (4): 1157-69.
+               https://doi.org/10.1177/0962280217749991.
+
+        .. [2] Tang, Yi, and Wan Tang. 2018. “Testing Modified Zeros for
+               Poisson Regression Models.” Statistical Methods in Medical
+               Research, September. https://doi.org/10.1177/0962280218796253.
+
+        .. [3] Broek, Jan van den. 1995. “A Score Test for Zero Inflation in a
+               Poisson Distribution.” Biometrics 51 (2): 738-43.
+               https://doi.org/10.2307/2532959.
+
+        .. [4] Jansakul, N., and J. P. Hinde. 2002. “Score Tests for
+               Zero-Inflated Poisson Models.” Computational Statistics & Data
+               Analysis 40 (1): 75-96.
+               https://doi.org/10.1016/S0167-9473(01)00104-9.
         """
         if method == "prob":
             if exog_infl is not None:
