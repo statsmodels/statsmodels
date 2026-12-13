@@ -10,7 +10,7 @@ from scipy import integrate, stats
 from scipy.integrate import IntegrationWarning
 
 from statsmodels.distributions.mixture_rvs import mixture_rvs
-from statsmodels.nonparametric import bandwidths
+from statsmodels.nonparametric import bandwidths, kde_kernels as kernels
 from statsmodels.nonparametric.kde import (
     KDEResult,
     KDEUnivariate as KDE,
@@ -19,7 +19,6 @@ from statsmodels.nonparametric.kde import (
     kernel_switch,
 )
 from statsmodels.nonparametric.linbin import fast_linbin
-from statsmodels.sandbox.nonparametric import kernels
 from statsmodels.tools.testing import warns_or_none
 
 # get results from Stata
@@ -913,7 +912,7 @@ def test_evaluate_bounded_kernels(kernel, weighted):
 
 
 def test_kernel_density_list_weights():
-    # weights set directly on a sandbox kernel can be a list
+    # weights set directly on a KDE kernel can be a list
     x = np.array([-0.3, 0.1, 0.8])
     pts = np.array([-5.0, 0.0, 0.5])
     weights = [0.2, 0.3, 0.5]

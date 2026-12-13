@@ -51,7 +51,7 @@ class KernelSmoother:
             'reg_type="lc"',
         )
         if Kernel is None:
-            Kernel = kernels.Gaussian()
+            Kernel = kernels._Gaussian()
         self.Kernel = Kernel
         self.x = np.array(x)
         self.y = np.array(y)

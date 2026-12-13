@@ -22,7 +22,7 @@ import warnings
 import numpy as np
 from scipy import integrate
 
-from statsmodels.sandbox.nonparametric import kernels
+from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.validation import (
     array_like,
@@ -81,8 +81,8 @@ class KDEUnivariate:
     bw_method : str
         The name of the bandwidth rule, or "user-given" for a bandwidth given
         as a number or callable. Set by `fit`.
-    kernel : CustomKernel
-        The kernel instance, from ``statsmodels.sandbox.nonparametric.kernels``,
+    kernel : statsmodels.nonparametric.kde_kernels.CustomKernel
+        The kernel instance of the class that ``kernel`` selects in `fit`,
         with bandwidth `bw` and the normalized weights, if any. Set by `fit`.
 
     Notes

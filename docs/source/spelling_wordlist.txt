@@ -781,6 +781,7 @@ acf
 acorr
 acov
 acovf
+acskewt
 addgraphics
 additively
 adf
@@ -2030,6 +2031,7 @@ quant
 quantile
 quantiles
 quantreg
+quartic
 quartiles
 quartimax
 quartimin
@@ -2455,6 +2457,7 @@ xopt
 xpoints
 xranks
 xrr
+xs
 xtol
 xtscc
 xvals
