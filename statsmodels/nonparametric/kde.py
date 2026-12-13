@@ -658,68 +658,6 @@ class KDEUnivariate:
         endog = self.endog[self._in_clip]
         return _mquantiles(endog, np.linspace(0, 1, gridsize))
 
-    @cache_readonly
-    def _sorted_cdf_sample(self):
-        """The sample in increasing order, its masses and their cumsum."""
-        endog, mass = self._cdf_sample
-        if mass is None:
-            mass = np.full(len(endog), 1.0 / len(endog))
-        order = np.argsort(endog, kind="stable")
-        endog, mass = endog[order], mass[order]
-        partial = np.cumsum(mass)
-        # The rounding errors of the additions in cumsum, exactly (TwoSum).
-        # Without them, the error of the cumulative mass grows with its
-        # index, to about 1e-13 for 2000 equal masses.
-        previous = np.r_[0.0, partial[:-1]]
-        added = partial - previous
-        error = (previous - (partial - added)) + (mass - added)
-        return endog, mass, np.r_[0.0, partial + np.cumsum(error)]
-
-    def _kernel_reach(self):
-        """Distance beyond which the kernel is 0 and its integral 0 or 1."""
-        kern = self.kernel
-        # the integrated Gaussian kernel is 0 and 1 in double precision
-        half_width = 40.0 if kern.domain is None else kern.domain[1]
-        return half_width * kern.h
-
-    def _cdf_and_density(self, points):
-        """
-        Evaluate the cdf and the density at points.
-
-        Only the kernels that reach a point are evaluated. The observations
-        below their reach add their mass to the cdf.
-        """
-        kern = self.kernel
-        endog, mass, cumulative = self._sorted_cdf_sample
-        reach = self._kernel_reach()
-        first = np.searchsorted(endog, points - reach, side="right")
-        count = np.searchsorted(endog, points + reach, side="left") - first
-        cdf = cumulative[first]
-        density = np.zeros(len(points))
-        # bound the number of kernel evaluations in a block
-        block = max(1, (1 << 18) // max(int(count.max()), 1))
-        for start in range(0, len(points), block):
-            counts = count[start : start + block]
-            reached = np.flatnonzero(counts)
-            if not reached.size:
-                continue
-            ends = np.cumsum(counts)
-            offset = np.repeat(ends - counts - first[start : start + block], counts)
-            index = np.arange(ends[-1]) - offset
-            z = (
-                np.repeat(points[start : start + block], counts) - endog[index]
-            ) / kern.h
-            weight = mass[index]
-            # the sums over the observations that reach each point
-            segments = (ends - counts)[reached]
-            cdf[start + reached] += np.add.reduceat(
-                _kernel_cdf(kern, z) * weight, segments
-            )
-            density[start + reached] = (
-                np.add.reduceat(kern(z) * weight, segments) / kern.h
-            )
-        return cdf, density
-
     def _invert_grid_cdf(self, target, interval):
         """
         Invert an interpolation of the cdf on the grid.
@@ -730,13 +668,13 @@ class KDEUnivariate:
         quantiles.
 
         For the Gaussian kernel, the polynomial differs from the cdf by at
-        most ``|prod(u - k)| * (step / h)**8 / 8! * max|phi_7| * total``,
-        where u is the position in grid steps from the first of the points,
-        k = 0, ..., 7, h the bandwidth, total the mass of the observations
-        and max|phi_7| < 14.18 the largest absolute seventh derivative of the
-        standard normal density. A root is a quantile where this bound and
-        the residual are within the tolerance of ppf. The cdf of the other
-        kernels has kinks, so that the roots are only starting points.
+        most ``|prod(u - k)| * (step / h)**8 / 8! * max|phi_7|``, where u is
+        the position in grid steps from the first of the points, k = 0, ...,
+        7, h the bandwidth and max|phi_7| < 14.18 the largest absolute
+        seventh derivative of the standard normal density. A root is a
+        quantile where this bound and the residual are within the tolerance
+        of ppf. The cdf of the other kernels has kinks, so that the roots are
+        only starting points.
         """
         support, grid_cdf = self.support, self.cdf
         h = self.kernel.h
@@ -776,9 +714,14 @@ class KDEUnivariate:
         if type(self.kernel) is not kernels.Gaussian:
             return roots, within, np.zeros_like(within)
         omega = np.prod(np.abs(u[:, None] - np.arange(8)), axis=1)
-        total = self._sorted_cdf_sample[2][-1]
-        bound = omega * (step / h) ** 8 / 40320.0 * _GAUSSIAN_D7 * total
-        # rounding in the differences of the cdf values
+        bound = omega * (step / h) ** 8 / 40320.0 * _GAUSSIAN_D7
+        # The cdf values are within about a rounding error of the cdf, at
+        # most eps times the last of them. The interpolation amplifies errors
+        # of the values by at most its Lebesgue constant, the largest sum of
+        # the absolute values of the Lagrange basis polynomials, which is
+        # 1.49 between the middle two of the 8 points and 6.93 between the
+        # first or the last two. The differences of the values are smaller
+        # than the values, and so are the rounding errors of the differences.
         rounding = 8 * np.finfo(float).eps * grid_cdf[first + 7]
         tolerance = _ppf_tolerance(h * slope / step, target)
         error = bound + rounding + np.abs(value - target)
@@ -841,7 +784,7 @@ class KDEUnivariate:
         kern = self.kernel
         if _kernel_cdf(kern, np.empty(0)) is None:
             raise NotImplementedError("ppf requires one of the built-in kernels")
-        endog, mass, cumulative = self._sorted_cdf_sample
+        endog, mass, _, _ = self._probability_sample
         positive = endog[mass > 0]
         if kern.domain is None:
             lower, upper = -np.inf, np.inf
@@ -852,22 +795,23 @@ class KDEUnivariate:
         quantiles = np.where(prob == 0, lower, upper)
         inner = np.flatnonzero((prob > 0) & (prob < 1))
         if inner.size:
-            # relative to the total mass, which can differ from 1 by a
-            # rounding error, so that every probability below 1 has a root
-            target = prob[inner] * cumulative[-1]
+            # The cdf is relative to the total mass, which can differ from 1
+            # by a rounding error, so that every probability below 1 has a
+            # root.
+            target = prob[inner]
             quantiles[inner] = self._invert_cdf(target, positive[0], positive[-1])
         # Newton steps and brentq can stop within their tolerance outside
         # the support. clip returns a scalar for a 0-d q.
         return np.clip(quantiles.reshape(q.shape), lower, upper)
 
     def _invert_cdf(self, target, lowest, highest):
-        """Points where the cdf is target, between 0 and the total mass."""
+        """Points where the cdf is target, between 0 and 1."""
         h = self.kernel.h
         support, grid_cdf = self.support, self.cdf
         gridsize = len(support)
         # a bandwidth beyond the reach of the kernels, so that rounding cannot
         # put an observation within it
-        reach = self._kernel_reach()
+        reach = self._window_reach()
         below, above = lowest - reach - h, highest + reach + h
         # the first point of support with a cdf of at least target
         j = np.searchsorted(grid_cdf, target)
@@ -892,13 +836,12 @@ class KDEUnivariate:
         # By Taylor's theorem, the cdf after a step of size d differs from
         # the target by at most lipschitz * d**2 / 2, where lipschitz bounds
         # the slope of the density.
-        total = self._sorted_cdf_sample[2][-1]
-        lipschitz = _KERNEL_SLOPE[type(self.kernel)] * total / h**2
+        lipschitz = _KERNEL_SLOPE[type(self.kernel)] / h**2
         todo = np.flatnonzero(~done)
         for _ in range(3):
             if not todo.size:
                 break
-            cdf, density = self._cdf_and_density(x[todo])
+            cdf, density = self._kernel_sums(x[todo], density=True)
             residual = cdf - target[todo]
             tolerance = _ppf_tolerance(h * density, target[todo])
             converged = np.abs(residual) <= tolerance
@@ -915,7 +858,7 @@ class KDEUnivariate:
             todo = todo[keep & ~settled]
 
         def excess(point, level):
-            return self._cdf_and_density(np.array([point]))[0][0] - level
+            return self._kernel_sums(np.array([point]))[0] - level
 
         for i in np.flatnonzero(~done):
             a, b = left[i], right[i]
