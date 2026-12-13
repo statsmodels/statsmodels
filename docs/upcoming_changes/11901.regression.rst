@@ -1,0 +1,3 @@
+- ``GMM.fit(optim_method="fmin_l_bfgs_b")`` failed with every SciPy version:
+  it passed ``disp`` to ``fmin_l_bfgs_b``, which SciPy 1.18 rejects, and took
+  the tuple that ``fmin_l_bfgs_b`` returns for the estimate. :pr:`11901`

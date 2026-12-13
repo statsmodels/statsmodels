@@ -17,7 +17,13 @@ from statsmodels.sandbox.distributions.mv_normal import (
     expect_mc,
 )
 
-MEAN3 = np.array([-1, 0.0, 2.0])
+pytestmark = pytest.mark.filterwarnings(
+    r"ignore:statsmodels\.sandbox\.distributions\."
+    r"(extras|multivariate|mv_normal)\.\w+ is "
+    "(deprecated|not used by statsmodels):FutureWarning"
+)
+
+MEAN3 =np.array([-1, 0.0, 2.0])
 COV3 = np.array([[1.0, 0.5, 0.75], [0.5, 1.5, 0.6], [0.75, 0.6, 2.0]])
 
 
