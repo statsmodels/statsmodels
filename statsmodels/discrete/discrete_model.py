@@ -5625,11 +5625,21 @@ class DiscreteResults(base.LikelihoodModelResults):
             using the midpoint method. 'dyex' and 'eyex' do not make sense
             for discrete variables. For interpretations of these methods
             see notes below.
-        atexog : array_like, optional
+        atexog : dict or array_like, optional
             Optionally, you can provide the exogenous variables over which to
-            get the marginal effects.  This should be a dictionary with the key
-            as the zero-indexed column number and the value of the dictionary.
+            get the marginal effects. If this is a dictionary, then the key is
+            the zero-indexed column number and the value of the dictionary is
+            the value of that variable, a scalar or one value for each
+            observation. If this is array_like, then it replaces the exog of
+            the model, each row is an observation and a 1-dim array is a single
+            observation. The other variables are set according to `at`.
             Default is None for all independent variables less the constant.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is also used with ``at="zero"``, and array_like
+               other than ndarray, for example a list or a pandas DataFrame,
+               are used. They were ignored before.
         dummy : bool, optional
             If False, treats binary variables (if present) as continuous.  This
             is the default.  Else if True, treats binary variables as

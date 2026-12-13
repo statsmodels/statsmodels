@@ -8,6 +8,7 @@ import numpy as np
 from scipy.stats import norm
 
 from statsmodels.tools._decorators import cache_readonly
+from statsmodels.tools.validation import array_like
 
 # margeff helper functions ####
 # NOTE: todo marginal effects for group 2
@@ -214,11 +215,12 @@ def _get_margeff_exog(exog, at, atexog, ind):
         One of "overall", "mean", "median", "zero", or "all". See
         `get_margeff` for details. Only "mean", "median", and "zero" have
         an effect here.
-    atexog : dict or ndarray, optional
+    atexog : dict or array_like, optional
         User-supplied values to substitute into `exog` before applying
         `at`. If a dict, keys are the zero-indexed columns of `exog` and
-        values are the replacement values. If an ndarray, it replaces
-        `exog` outright.
+        values are the replacement values, which are also used if `at` is
+        "zero". If array_like, it replaces `exog` outright, a 1-dim array is
+        a single observation.
     ind : ndarray
         Boolean array that is True for the non-constant columns of
         `exog`. Used when `at` is "zero" to leave the constant column
@@ -234,17 +236,12 @@ def _get_margeff_exog(exog, at, atexog, ind):
             # assumes values are singular or of len(exog)
             for key in atexog:
                 exog[:, key] = atexog[key]
-        elif isinstance(atexog, np.ndarray):  # TODO: handle DataFrames
-            if atexog.ndim == 1:
-                k_vars = len(atexog)
-            else:
-                k_vars = atexog.shape[1]
-            try:
-                assert k_vars == exog.shape[1]
-            except AssertionError as err:
+        else:
+            atexog = np.atleast_2d(array_like(atexog, "atexog", maxdim=2))
+            if atexog.shape[1] != exog.shape[1]:
                 raise ValueError(
                     "atexog does not have the same number of variables as exog"
-                ) from err
+                )
             exog = atexog
 
     # NOTE: we should fill in atexog after we process at
@@ -255,6 +252,9 @@ def _get_margeff_exog(exog, at, atexog, ind):
     elif at == "zero":
         exog = np.zeros((1, exog.shape[1]))
         exog[0, ~ind] = 1
+        if isinstance(atexog, dict):
+            for key in atexog:
+                exog[:, key] = atexog[key]
     return exog
 
 
@@ -1050,11 +1050,21 @@ class DiscreteMargins:
             calculated.  Semi-elasticities for binary variables are computed
             using the midpoint method. 'dyex' and 'eyex' do not make sense
             for discrete variables.
-        atexog : array_like, optional
+        atexog : dict or array_like, optional
             Optionally, you can provide the exogenous variables over which to
-            get the marginal effects.  This should be a dictionary with the key
-            as the zero-indexed column number and the value of the dictionary.
+            get the marginal effects. If this is a dictionary, then the key is
+            the zero-indexed column number and the value of the dictionary is
+            the value of that variable, a scalar or one value for each
+            observation. If this is array_like, then it replaces the exog of
+            the model, each row is an observation and a 1-dim array is a single
+            observation. The other variables are set according to `at`.
             Default is None for all independent variables less the constant.
+
+            .. versionchanged:: 0.16.0
+
+               The dictionary is also used with ``at="zero"``, and array_like
+               other than ndarray, for example a list or a pandas DataFrame,
+               are used. They were ignored before.
         dummy : bool, optional
             If False, treats binary variables (if present) as continuous.  This
             is the default.  Else if True, treats binary variables as
