@@ -445,7 +445,7 @@ def test_ppf_relative_to_total_mass():
 
 
 def test_ppf_invalid():
-    from statsmodels.sandbox.nonparametric.kernels import Epanechnikov
+    from statsmodels.nonparametric.kde_kernels import Epanechnikov
 
     class EpanechnikovSubclass(Epanechnikov):
         pass
@@ -713,7 +713,7 @@ def test_aggregated_weights_preserve_small_tail_mass():
 
 
 def test_custom_kernel_fallback():
-    from statsmodels.sandbox.nonparametric.kernels import Gaussian
+    from statsmodels.nonparametric.kde_kernels import Gaussian
 
     class GaussianSubclass(Gaussian):
         pass
@@ -729,7 +729,7 @@ def test_custom_kernel_fallback():
 def test_custom_bounded_kernel_fallback():
     # Kernels without a closed-form cdf integrate the density numerically
     # from the lowest point with a positive density
-    from statsmodels.sandbox.nonparametric.kernels import Epanechnikov
+    from statsmodels.nonparametric.kde_kernels import Epanechnikov
 
     class EpanechnikovSubclass(Epanechnikov):
         pass
