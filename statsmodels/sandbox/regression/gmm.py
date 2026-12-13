@@ -67,7 +67,13 @@ from statsmodels.regression.linear_model import (
 import statsmodels.stats.sandwich_covariance as smcov
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.numdiff import approx_fprime
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.tools import _ensure_2d
+
+# position of the convergence flag in the full output of the optimizers
+_OPTIM_FLAG_INDEX = {"nm": 4, "bfgs": 6, "ncg": 5, "cg": 4, "powell": 5, "slsqp": 3}
+# gradient-based optimizers whose stopping rules do not bound the gradient
+_OPTIM_GRADIENT_METHODS = ("ncg", "slsqp", "fmin_l_bfgs_b")
 
 
 def _warn_deprecated(name, replacement=None):
@@ -800,26 +806,42 @@ class GMM(Model):
         ----------
         start : array_like
             starting values for minimization
-        weights : ndarray
+        weights : ndarray, optional
             weighting matrix for moment conditions. If weights is None, then
-            the identity matrix is used
-        optim_method : str, default is 'bfgs'
-            numerical optimization method. Currently not all optimizers that
-            are available in LikelihoodModels are connected.
-        optim_args : dict
-            keyword arguments for the numerical optimizer.
+            ``start_weights(inv=False)`` is used, the identity matrix in
+            `GMM` and the inverse of ``instrument.T @ instrument / nobs`` in
+            the IV classes.
+        optim_method : {"bfgs", "nm", "ncg", "cg", "fmin_l_bfgs_b", "powell", "slsqp"}, optional
+            The optimizer from ``scipy.optimize``: ``fmin_bfgs`` (the
+            default), ``fmin`` (Nelder-Mead), ``fmin_ncg``, ``fmin_cg``,
+            ``fmin_l_bfgs_b``, ``fmin_powell`` or ``fmin_slsqp``. All but
+            "nm", "powell" and "slsqp" use the numerical derivative `score`
+            of the objective.
+        optim_args : dict, optional
+            keyword arguments for the numerical optimizer. ``disp`` is not
+            passed to ``fmin_l_bfgs_b``.
 
         Returns
         -------
         paramest : ndarray
             estimated parameters
 
+        Warns
+        -----
+        ConvergenceWarning
+            If the optimizer reports that it did not converge. "ncg",
+            "slsqp" and "fmin_l_bfgs_b" can stop before the optimum on a
+            badly scaled objective without reporting it, so for them the
+            warning is also issued when the largest absolute value of the
+            gradient of the objective at the estimate is larger than 1e-5, or
+            than the ``pgtol`` entry of `optim_args` for "fmin_l_bfgs_b".
+
         Notes
         -----
-        todo: add fixed parameter option, not here ???
+        .. versionchanged:: 0.16.0
 
-        uses scipy.optimize.fmin
-
+           A ConvergenceWarning is issued when the optimizer did not
+           converge.
         """
         #        if not fixed is None:  # fixed not defined in this version
         #            raise NotImplementedError
@@ -856,7 +878,44 @@ class GMM(Model):
             raise ValueError("optimizer method not available")
 
         # TODO: add other optimization options and results
-        return optimizer(self.gmmobjective, start, args=(weights,), **optim_args)
+        kwds = dict(optim_args)
+        if optim_method == "fmin_l_bfgs_b":
+            # fmin_l_bfgs_b returns (x, f, info), and SciPy 1.18 removed its
+            # `disp` option (deprecated since SciPy 1.16)
+            kwds.pop("disp", None)
+            params, _, info = optimizer(
+                self.gmmobjective, start, args=(weights,), **kwds
+            )
+            flag = info["warnflag"]
+        else:
+            kwds["full_output"] = True
+            res = optimizer(self.gmmobjective, start, args=(weights,), **kwds)
+            params = res[0]
+            flag = res[_OPTIM_FLAG_INDEX[optim_method]]
+
+        msg = None
+        if flag != 0:
+            msg = f"the optimizer returned the flag {flag}"
+        elif optim_method in _OPTIM_GRADIENT_METHODS:
+            # fmin_ncg stops when the Newton step is small, fmin_slsqp and
+            # fmin_l_bfgs_b also when the objective changes little; on a
+            # badly scaled objective, all can stop far from the optimum
+            gtol = optim_args.get("pgtol", 1e-5)
+            grad_max = np.max(np.abs(self.score(params, weights)))
+            if grad_max > gtol:
+                msg = (
+                    f"the largest absolute value of the gradient of the "
+                    f"objective is {grad_max:.3g}, larger than {gtol:.3g}"
+                )
+        if msg is not None:
+            warnings.warn(
+                f"GMM optimization with optim_method={optim_method!r} did not "
+                f"converge: {msg}. The parameter estimates are not reliable; "
+                "use other optim_args, start values or optim_method.",
+                ConvergenceWarning,
+                stacklevel=2,
+            )
+        return params
 
     def fitgmm_cu(
         self,

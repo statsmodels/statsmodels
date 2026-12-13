@@ -9,6 +9,7 @@ from statsmodels.compat.python import lmap, lrange
 import copy
 import os
 from pathlib import Path
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -19,6 +20,7 @@ from scipy import stats
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
 from statsmodels.sandbox.regression import gmm
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.tools import add_constant
 
 # the deprecated linear IV classes are still tested
@@ -210,6 +212,157 @@ def test_iv2sls_r():
 
     # GH 3849
     assert not hasattr(mod, "_results")
+
+
+def _simulated_iv(seed=0, nobs=500):
+    # well-scaled linear IV model: one endogenous regressor, two excluded
+    # instruments
+    rng = np.random.default_rng(seed)
+    z = rng.standard_normal((nobs, 3))
+    common = rng.standard_normal(nobs)
+    x1 = z[:, 0] + z[:, 1] + common + rng.standard_normal(nobs)
+    e = common + rng.standard_normal(nobs)
+    exog_sim = np.column_stack((np.ones(nobs), x1, z[:, 2]))
+    instrument_sim = np.column_stack((np.ones(nobs), z))
+    endog_sim = exog_sim @ np.array([1.0, 0.5, -0.5]) + e
+    return endog_sim, exog_sim, instrument_sim
+
+
+def _params_2sls(y, x, z):
+    xhat = z @ np.linalg.lstsq(z, x, rcond=None)[0]
+    return np.linalg.lstsq(xhat, y, rcond=None)[0]
+
+
+@pytest.mark.parametrize("maxiter", [0, 1])
+@pytest.mark.parametrize("disp", [None, 0])
+def test_fit_fmin_l_bfgs_b(maxiter, disp):
+    y, x, z = _simulated_iv()
+    w0inv = z.T @ z / z.shape[0]
+    optim_args = {"pgtol": 1e-8}
+    if disp is not None:
+        # without disp, fit adds disp=1, which L-BFGS-B does not accept
+        optim_args["disp"] = disp
+
+    mod = gmm.IVGMM(y, x, z)
+    res = mod.fit(
+        np.zeros(3),
+        maxiter=maxiter,
+        inv_weights=w0inv,
+        optim_method="fmin_l_bfgs_b",
+        optim_args=optim_args,
+    )
+    # one step with the 2SLS weight matrix is 2SLS
+    assert_allclose(res.params, _params_2sls(y, x, z), rtol=1e-6)
+    assert res.params.shape == (3,)
+
+
+@pytest.mark.parametrize(
+    "optim_method", ["bfgs", "nm", "cg", "fmin_l_bfgs_b", "powell", "slsqp"]
+)
+def test_fit_optimizers_converge(optim_method):
+    # well-scaled model: every optimizer converges with its default tolerances
+    # and no ConvergenceWarning
+    y, x, z = _simulated_iv()
+    w0inv = z.T @ z / z.shape[0]
+    mod = gmm.IVGMM(y, x, z)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res = mod.fit(
+            np.zeros(3),
+            maxiter=0,
+            inv_weights=w0inv,
+            optim_method=optim_method,
+            optim_args={"disp": 0},
+        )
+    # Nelder-Mead's default tolerances resolve params to about 5e-5
+    assert_allclose(res.params, _params_2sls(y, x, z), rtol=1e-3)
+
+
+def test_fit_ncg_near_optimum():
+    # ncg computes Hessian-vector products as differences of the numerical
+    # gradient. Near the optimum they are dominated by rounding, so how ncg
+    # stops depends on the platform: rounding-level changes of the data give
+    # the flag 3 (its inner conjugate gradient loop did not converge), the
+    # flag 2, a gradient above 1e-5, or no warning. The estimate is within
+    # 2e-4 of the optimum in all these cases.
+    y, x, z = _simulated_iv()
+    w0inv = z.T @ z / z.shape[0]
+    mod = gmm.IVGMM(y, x, z)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        res = mod.fit(
+            np.zeros(3),
+            maxiter=0,
+            inv_weights=w0inv,
+            optim_method="ncg",
+            optim_args={"disp": 0},
+        )
+    stops = (
+        "returned the flag 2.",
+        "returned the flag 3.",
+        "gradient of the objective",
+    )
+    for warn in record:
+        message = str(warn.message)
+        assert issubclass(warn.category, ConvergenceWarning)
+        assert "optim_method='ncg' did not converge" in message
+        assert any(stop in message for stop in stops)
+    assert_allclose(res.params, _params_2sls(y, x, z), rtol=1e-3)
+
+
+@pytest.mark.parametrize(
+    "optim_method, optim_args, match",
+    [
+        ("ncg", {}, "gradient of the objective"),
+        ("slsqp", {}, "gradient of the objective"),
+        ("fmin_l_bfgs_b", {}, "gradient of the objective"),
+        # stops at a gradient of about 5e-6, not at the requested pgtol
+        ("fmin_l_bfgs_b", {"pgtol": 1e-8, "factr": 10.0}, "larger than 1e-08"),
+        ("nm", {}, "returned the flag 1"),
+    ],
+)
+def test_fit_not_converged_warns(optim_method, optim_args, match):
+    # On the badly scaled Griliches data, these optimizers stop far from the
+    # 2SLS estimate with their default tolerances; ncg, slsqp and L-BFGS-B
+    # report success, Nelder-Mead stops at its iteration limit.
+    start = OLS(endog, exog).fit().params
+    w0inv = instrument.T @ instrument / instrument.shape[0]
+    mod = gmm.IVGMM(endog, exog, instrument)
+    with pytest.warns(ConvergenceWarning, match=match):
+        mod.fit(
+            start,
+            maxiter=0,
+            inv_weights=w0inv,
+            optim_method=optim_method,
+            optim_args={"disp": 0, **optim_args},
+        )
+
+
+@pytest.mark.parametrize(
+    "optim_method, optim_args",
+    [
+        ("bfgs", {"maxiter": 1}),
+        ("nm", {"maxiter": 1}),
+        ("ncg", {"maxiter": 1}),
+        ("cg", {"maxiter": 1}),
+        ("fmin_l_bfgs_b", {"maxiter": 1}),
+        ("powell", {"maxiter": 1}),
+        ("slsqp", {"iter": 1}),
+    ],
+)
+def test_fit_iteration_limit_warns(optim_method, optim_args):
+    # one iteration does not reach the optimum from zero start values
+    y, x, z = _simulated_iv()
+    w0inv = z.T @ z / z.shape[0]
+    mod = gmm.IVGMM(y, x, z)
+    with pytest.warns(ConvergenceWarning, match="returned the flag"):
+        mod.fit(
+            np.zeros(3),
+            maxiter=0,
+            inv_weights=w0inv,
+            optim_method=optim_method,
+            optim_args={"disp": 0, **optim_args},
+        )
 
 
 def test_ivgmm0_r():
