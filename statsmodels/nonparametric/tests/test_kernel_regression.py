@@ -1,4 +1,5 @@
 from pathlib import Path
+import pickle
 
 import numpy as np
 import numpy.testing as npt
@@ -258,6 +259,9 @@ class KernelRegressionTestBase:
             data_file.writerow(list(data[i, :]))
 
 
+# the tests of the class pass the variables as a list, read with one
+# column per observation until the deprecation ends
+@pytest.mark.filterwarnings("ignore:(data|endog|exog) of shape:FutureWarning")
 class TestKernelReg(KernelRegressionTestBase):
     def test_ordered_lc_cvls(self):
         model = nparam.KernelReg(
@@ -858,20 +862,27 @@ def test_scalar_bw_dimension_mismatch():
     x = np.arange(50.0)
     y = x**2
     with pytest.raises(ValueError, match="same dimension"):
-        nparam.KernelReg(y, [x, x], "cc", bw=0.5, rng=12345)
+        nparam.KernelReg(y, np.column_stack([x, x]), "cc", bw=0.5, rng=12345)
 
 
+@pytest.mark.filterwarnings("error:(data|endog|exog) of shape:FutureWarning")
 @pytest.mark.parametrize(
-    "form", ["list", "tuple", "series", "dataframe", "column", "transposed"]
+    "form",
+    ["list", "tuple", "series", "dataframe", "column", "list of columns", "transposed"],
 )
 def test_kernelreg_endog_exog_forms(form):
-    # endog and exog are array_like: lists, pandas objects, a column for a
-    # single variable and one row per variable give the fit of the arrays
+    # endog and exog are array_like: lists, pandas objects and a column for a
+    # single variable give the fit of the arrays.  GH 608: one row per
+    # variable, also a sequence of the variables, is deprecated, and is read
+    # with one column per observation until then
     rng = np.random.default_rng(20261212)
     x = rng.standard_normal((40, 2))
     y = np.sin(x[:, 0]) + x[:, 1] + 0.2 * rng.standard_normal(40)
+    warned = []
     if form == "list":
-        endog, exog = list(y), [list(x[:, 0]), list(x[:, 1])]
+        endog, exog = list(y), x.tolist()
+    elif form == "list of columns":
+        endog, exog, warned = list(y), [list(x[:, 0]), list(x[:, 1])], ["exog"]
     elif form == "tuple":
         endog, exog = tuple(y), tuple(map(tuple, x))
     elif form == "series":
@@ -882,10 +893,16 @@ def test_kernelreg_endog_exog_forms(form):
     elif form == "column":
         endog, exog = y[:, None], x
     else:
-        endog, exog = y[None, :], x.T
+        endog, exog, warned = y[None, :], x.T, ["endog", "exog"]
     bw = [0.6, 0.8]
     for reg_type in ("ll", "lc"):
-        model = KernelReg(endog, exog, "cc", reg_type=reg_type, bw=bw, rng=0)
+        if warned:
+            with pytest.warns(FutureWarning, match="(endog|exog) of shape") as rec:
+                model = KernelReg(endog, exog, "cc", reg_type=reg_type, bw=bw, rng=0)
+            assert sorted(str(w.message).split()[0] for w in rec) == warned
+            assert all(w.filename == __file__ for w in rec)
+        else:
+            model = KernelReg(endog, exog, "cc", reg_type=reg_type, bw=bw, rng=0)
         expected = KernelReg(y, x, "cc", reg_type=reg_type, bw=bw, rng=0).fit()
         mean, mfx = model.fit()
         assert mean.shape == (40,)
@@ -900,6 +917,98 @@ def test_kernelreg_endog_exog_forms(form):
     npt.assert_allclose(mean, expected[0][3:4], rtol=1e-12)
 
 
+@pytest.mark.filterwarnings("error:(data|endog|exog) of shape:FutureWarning")
+@pytest.mark.parametrize(
+    "form",
+    ["ndarray", "column", "pandas", "list of rows", "list of columns", "transposed"],
+)
+def test_censored_reg_endog_exog_forms(form):
+    # GH 608: the forms of endog and exog of KernelCensoredReg, which sorts
+    # the observations by endog.  The fitted and predicted means are 1-D.
+    rng = np.random.default_rng(6081)
+    x = rng.standard_normal((40, 2))
+    y = np.minimum(x[:, 0] + 0.5 * x[:, 1] + 0.3 * rng.standard_normal(40), 0.8)
+    assert 5 < (y == 0.8).sum() < 15
+    forms = {
+        "ndarray": (y, x, []),
+        "column": (y[:, None], x, []),
+        "pandas": (pd.Series(y), pd.DataFrame(x, columns=["a", "b"]), []),
+        "list of rows": (y.tolist(), x.tolist(), []),
+        "list of columns": (y, [x[:, 0], x[:, 1]], ["exog"]),
+        "transposed": (y[None, :], x.T, ["endog", "exog"]),
+    }
+    endog, exog, warned = forms[form]
+    kwargs = dict(reg_type="ll", bw=[0.6, 0.8], censor_val=0.8, rng=0)
+    expected = nparam.KernelCensoredReg(y, x, "cc", **kwargs)
+    if warned:
+        with pytest.warns(FutureWarning, match="(endog|exog) of shape") as record:
+            model = nparam.KernelCensoredReg(endog, exog, "cc", **kwargs)
+        assert sorted(str(w.message).split()[0] for w in record) == warned
+        assert all(w.filename == __file__ for w in record)
+    else:
+        model = nparam.KernelCensoredReg(endog, exog, "cc", **kwargs)
+    assert model.exog.shape == (40, 2)
+    mean, mfx = model.fit()
+    assert mean.shape == (40,)
+    assert mfx.shape == (40, 2)
+    expected_mean, expected_mfx = expected.fit()
+    npt.assert_allclose(mean, expected_mean, rtol=1e-12)
+    npt.assert_allclose(mfx, expected_mfx, rtol=1e-12)
+    mean, mfx = model.fit(x[:5])
+    assert mean.shape == (5,)
+    assert mfx.shape == (5, 2)
+    npt.assert_allclose(mean, expected.fit(x[:5])[0], rtol=1e-12)
+    mean, mfx = model.fit(x[7])
+    assert mean.shape == (1,)
+    assert mfx.shape == (1, 2)
+    npt.assert_allclose(mean, expected.fit(x[7:8])[0], rtol=1e-12)
+
+
+def test_kernelreg_data_predict_rows_are_points():
+    # GH 608: a 2-D data_predict has one row per point and one column per
+    # variable, also with as many points as variables.  One with one row per
+    # variable was transposed for other numbers of points, and raises now.
+    rng = np.random.default_rng(608)
+    exog = rng.standard_normal((50, 2))
+    endog = np.sin(exog[:, 0]) + exog[:, 1] + 0.2 * rng.standard_normal(50)
+    bw = np.array([0.5, 0.4])
+    model = KernelReg(endog, exog, "cc", reg_type="lc", bw=bw, rng=0)
+    points = rng.standard_normal((2, 2))
+    # the local constant mean is the kernel weighted mean of endog
+    weights = stats.norm.pdf((points[:, None, :] - exog) / bw).prod(-1)
+    expected = (weights * endog).sum(1) / weights.sum(1)
+    npt.assert_allclose(model.fit(points)[0], expected, rtol=1e-12)
+    censored = nparam.KernelCensoredReg(
+        endog, exog, "cc", reg_type="ll", bw=bw, censor_val=10.0, rng=0
+    )
+    for fitted in (model, censored):
+        with pytest.raises(ValueError, match="data_predict must have one row per"):
+            fitted.fit(rng.standard_normal((2, 3)))
+
+
+@pytest.mark.parametrize("reg_type", ["lc", "ll", "censored"])
+def test_kernelreg_pickle_round_trip(reg_type):
+    # GH 603: KernelReg and KernelCensoredReg pickle, and give the same fit
+    # after unpickling.  Their estimators are bound methods in a dict.
+    rng = np.random.default_rng(603)
+    exog = np.column_stack((rng.standard_normal(40), rng.integers(0, 3, 40)))
+    endog = exog[:, 0] + 0.5 * exog[:, 1] + 0.3 * rng.standard_normal(40)
+    if reg_type == "censored":
+        endog = np.minimum(endog, 1.0)
+        model = nparam.KernelCensoredReg(
+            endog, exog, "co", "ll", bw="cv_ls", censor_val=1.0, rng=0
+        )
+    else:
+        model = KernelReg(endog, exog, "co", reg_type=reg_type, bw="cv_ls", rng=0)
+    restored = pickle.loads(pickle.dumps(model))
+    assert type(restored) is type(model)
+    npt.assert_allclose(restored.bw, model.bw, rtol=1e-15)
+    points = [[0.1, 1], [-0.5, 2]]
+    for value, expected in zip(restored.fit(points), model.fit(points), strict=True):
+        npt.assert_allclose(value, expected, rtol=1e-15)
+    npt.assert_allclose(restored.r_squared(), model.r_squared(), rtol=1e-15)
+
+
 @pytest.mark.parametrize("efficient", [False, True])
 def test_2d_bw_raises(efficient):
     # GH4747 the bandwidth is limited to a 1-D array
@@ -908,7 +1017,7 @@ def test_2d_bw_raises(efficient):
     with pytest.raises(ValueError, match="ndim"):
         nparam.KernelReg(
             y,
-            [x],
+            x,
             "c",
             bw=np.full((2, 2), 0.5),
             defaults=nparam.EstimatorSettings(efficient=efficient),
@@ -1138,7 +1247,7 @@ def test_aic_hurvich_matches_hand_computed_trace():
 
     h = 0.6
     model = nparam.KernelReg(
-        endog=[Y], exog=[X], reg_type="lc", var_type="c", bw=[h], rng=0
+        endog=Y, exog=X, reg_type="lc", var_type="c", bw=[h], rng=0
     )
     aic = model.aic_hurvich(model.bw)
 
