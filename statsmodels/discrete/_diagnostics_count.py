@@ -81,11 +81,16 @@ def plot_probs(freq, probs_predicted, label="predicted", upp_xlim=None, fig=None
         Two arrays of probabilities, this can be any probabilities for
         the same events, default is designed for comparing predicted
         and observed probabilities.
-    label : str or tuple, optional
+    label : str, tuple of str or list of str, optional
         If string, then it will be used as the label for probs_predicted and
         "freq" is used for the other probabilities.
-        If label is a tuple of strings, then its two elements are used as
-        labels for both probabilities.
+        If label is a tuple or a list of two strings, then its two elements
+        are used as labels for freq and probs_predicted, in this order.
+
+        .. versionchanged:: 0.16.0
+
+           A tuple is accepted as documented. Before, only a list worked and
+           a tuple raised a ``ValueError`` from matplotlib.
     upp_xlim : int, optional
         If it is not None, then the xlim of the first two plots are set to
         (0, upp_xlim), otherwise the matplotlib default is used.
@@ -100,7 +105,7 @@ def plot_probs(freq, probs_predicted, label="predicted", upp_xlim=None, fig=None
         probabilities and a PP-plot.
     """
 
-    if isinstance(label, list):
+    if isinstance(label, (list, tuple)):
         label0, label1 = label
     else:
         label0, label1 = "freq", label
