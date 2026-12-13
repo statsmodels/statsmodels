@@ -47,9 +47,10 @@ class StepFunction:
     Parameters
     ----------
     x : array_like
-        The x-values of the step function.
+        The x-values of the step function, 1-dimensional.
     y : array_like
-        The y-values of the step function, one for each value in `x`.
+        The y-values of the step function, one for each value in `x`,
+        1-dimensional.
     ival : float, optional
         ival is the value given to the values to the left of x[0]. Default
         is 0.
@@ -129,7 +130,7 @@ class ECDF(StepFunction):
     Parameters
     ----------
     x : array_like
-        Observations
+        Observations, 1-dimensional.
     side : {'left', 'right'}, optional
         Default is 'right'. Defines the shape of the intervals constituting the
         steps. 'right' correspond to [a, b) intervals and 'left' to (a, b].
