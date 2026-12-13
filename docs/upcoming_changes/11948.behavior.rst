@@ -1,0 +1,8 @@
+- ``predict``, ``get_distribution`` and ``get_prediction`` of
+  ``GeneralizedPoisson`` and ``NegativeBinomialP`` use an exposure of one and
+  an offset of zero for a new ``exog``, as documented and as ``Poisson`` and
+  ``NegativeBinomial`` do. They used the exposure and offset of the model, so
+  a prediction for a new ``exog`` with as many rows as the data was multiplied
+  by the exposure of the estimation sample without a warning, and other new
+  ``exog`` raised an error. Predictions without ``exog`` are unchanged.
+  :pr:`11948`
