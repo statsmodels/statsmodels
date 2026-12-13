@@ -1887,8 +1887,11 @@ def confint_poisson_2indep(
         - 'score-log': W4A, uses log-ratio, variance based on estimate under
           the Null hypothesis. The p-value of this test is not monotone in
           the ratio, the interval is the set of not rejected ratios that
-          contains the estimate. The lower limit can be 0 and the upper
-          limit inf for small counts. The interval is nan if a count is 0.
+          contains the estimate. The lower limit is 0 or the upper limit is
+          inf if the test does not reject any ratio on that side of the
+          estimate, for example when one count is much larger than the
+          other; this depends on the counts, not on the exposures. The
+          interval is nan if a count is 0.
         - 'sqrt': W5A, based on variance stabilizing square root transformation
         - 'sqrtcc' : Fieller interval for the square root of the ratio of the
           expected counts, based on the square roots of the counts plus 0.5
