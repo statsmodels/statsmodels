@@ -751,6 +751,29 @@ def test_gumbel_generator_deriv2(theta):
     assert np.all(d2 > 0)
 
 
+@pytest.mark.parametrize(
+    "transf, theta, expected",
+    [
+        # Clayton: theta > 0
+        (tra.TransfClayton(), 0.5, True),
+        (tra.TransfClayton(), 2, True),
+        (tra.TransfClayton(), 0.0, False),
+        (tra.TransfClayton(), -0.5, False),
+        # Gumbel: theta > 1 (the closed interval would include theta = 1)
+        (tra.TransfGumbel(), 2.5, True),
+        (tra.TransfGumbel(), 1.0, False),
+        (tra.TransfGumbel(), 0.5, False),
+        # Frank: only integer theta work, a float raises a TypeError
+        (tra.TransfFrank(), 2, True),
+        (tra.TransfFrank(), -2, False),
+    ],
+)
+def test_is_completly_monotonic_deprecated(transf, theta, expected):
+    with pytest.warns(FutureWarning, match="is_completly_monotonic"):
+        res = transf.is_completly_monotonic(theta)
+    assert res == expected
+
+
 class TestFrank:
     def test_basic(self):
         case = [tra.TransfFrank, 0.5, 0.9, (2,), 0.4710805107852225, 0.9257812360337806]
