@@ -1377,16 +1377,19 @@ MSE3_R = 1.54811111111111
 QCRIT3_R = 3.67337762497445
 
 
-def _errorbars(ax):
-    # positions, x values, half widths and color of the error bars of a plot
+def _errorbars(ax, vertical=False):
+    # group positions, means, half widths and color of the error bars of a
+    # plot; the groups are on the y axis, or on the x axis if vertical
     out = []
+    axis = int(vertical)
     for container in ax.containers:
         line, _, (bars,) = container.lines
         segments = np.array(bars.get_segments())
-        halfwidths = (segments[:, 1, 0] - segments[:, 0, 0]) / 2
-        pos = np.asarray(line.get_ydata(), dtype=float)
-        xvalues = np.asarray(line.get_xdata(), dtype=float)
-        out.append((pos, xvalues, halfwidths, line.get_color()))
+        halfwidths = (segments[:, 1, axis] - segments[:, 0, axis]) / 2
+        xdata = np.asarray(line.get_xdata(), dtype=float)
+        ydata = np.asarray(line.get_ydata(), dtype=float)
+        pos, values = (xdata, ydata) if vertical else (ydata, xdata)
+        out.append((pos, values, halfwidths, line.get_color()))
     return out
 
 
@@ -1475,6 +1478,68 @@ def test_plot_simultaneous_invalid_comparison_name(close_figures):
     res = MultiComparison(Y3, G3).tukeyhsd()
     with pytest.raises(ValueError, match="comparison_name not found"):
         res.plot_simultaneous(comparison_name="D")
+
+
+def _dashed(ax):
+    return [
+        (line.get_xdata(), line.get_ydata())
+        for line in ax.lines
+        if line.get_linestyle() == "--"
+    ]
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("name", [None, "A", "B", "C"])
+def test_plot_simultaneous_vertical(name, close_figures):
+    res = MultiComparison(Y3, G3).tukeyhsd()
+    fig = res.plot_simultaneous(comparison_name=name, xlabel="mean", ylabel="group")
+    fig_v = res.plot_simultaneous(
+        comparison_name=name, xlabel="group", ylabel="mean", vertical=True
+    )
+    ax, ax_v = fig.axes[0], fig_v.axes[0]
+    # the vertical plot is the horizontal one with the axes swapped
+    bars, bars_v = _errorbars(ax), _errorbars(ax_v, vertical=True)
+    assert_equal(len(bars_v), len(bars))
+    for (pos, values, hw, color), (pos_v, values_v, hw_v, color_v) in zip(
+        bars, bars_v, strict=True
+    ):
+        assert_allclose(pos_v, pos)
+        assert_allclose(values_v, values)
+        assert_allclose(hw_v, hw)
+        assert_equal(color_v, color)
+    assert_equal(len(_dashed(ax_v)), 0 if name is None else 2)
+    for (x, y), (x_v, y_v) in zip(_dashed(ax), _dashed(ax_v), strict=True):
+        assert_allclose(x_v, y)
+        assert_allclose(y_v, x)
+    assert_allclose(ax_v.get_xlim(), ax.get_ylim())
+    assert_allclose(ax_v.get_ylim(), ax.get_xlim())
+    assert_allclose(ax_v.get_xlim(), [-1, 3])
+    labels = [t.get_text() for t in ax_v.get_xticklabels()]
+    assert_equal(labels, ["", "A", "B", "C", ""])
+    assert_equal((ax_v.get_xlabel(), ax_v.get_ylabel()), ("group", "mean"))
+    if name is None:
+        ((pos_v, values_v, hw_v, _),) = bars_v
+        assert_allclose(pos_v, [0, 1, 2])
+        assert_allclose(values_v, MEANS3_R, rtol=1e-12)
+        assert_allclose(hw_v, QCRIT3_R * np.sqrt(MSE3_R / 6) / 2, rtol=1e-7)
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("vertical", [False, True])
+def test_plot_simultaneous_comparison_name_zero(vertical, close_figures):
+    # a group labelled 0 is compared with the others, as any other label
+    from matplotlib.colors import to_rgba
+
+    res = MultiComparison(Y3, np.repeat([0, 1, 2], 6)).tukeyhsd()
+    fig = res.plot_simultaneous(comparison_name=0, vertical=vertical)
+    ax = fig.axes[0]
+    colors = {}
+    for pos, _, _, color in _errorbars(ax, vertical):
+        for p in pos:
+            colors[int(p)] = to_rgba(color)
+    # as for "A" in test_plot_simultaneous_comparison_name
+    assert_equal(colors, {0: to_rgba("b"), 1: to_rgba("0.5"), 2: to_rgba("r")})
+    assert_equal(len(_dashed(ax)), 2)
 
 
 def test_tukeyhsd():
