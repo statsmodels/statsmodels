@@ -102,11 +102,13 @@ class UnobservedComponents(MLEModel):
            of a model with ``trend=False``, ``stochastic_level=True`` and
            ``stochastic_trend=True`` can change.
     stochastic_seasonal : bool, optional
-        Whether or not any seasonal component is stochastic. Default is True.
+        Whether or not the seasonal component given by ``seasonal`` is
+        stochastic. Default is True. The components in ``freq_seasonal`` are
+        set by ``stochastic_freq_seasonal``.
     stochastic_freq_seasonal : list of bool, optional
-        Whether or not each seasonal component(s) is (are) stochastic.  Default
-        is True for each component.  The list should be of the same length as
-        freq_seasonal.
+        Whether or not each frequency-domain seasonal component in
+        ``freq_seasonal`` is stochastic.  Default is True for each component.
+        The list should be of the same length as freq_seasonal.
     stochastic_cycle : bool, optional
         Whether or not any cycle component is stochastic. Default is False.
     damped_cycle : bool, optional

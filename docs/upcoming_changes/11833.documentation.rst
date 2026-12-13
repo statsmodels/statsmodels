@@ -1,0 +1,11 @@
+- The docstrings of
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` and
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg` give
+  the accepted forms of ``endog``, ``exog`` and ``data_predict``, the kernels
+  that ``ckertype``, ``okertype`` and ``ukertype`` accept, and the shapes
+  returned by ``fit``. ``sig_test`` says that several continuous variables are
+  tested jointly and a discrete variable on its own.
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg` says
+  that the response is censored from above, that only the local linear
+  estimator is implemented, and that ``bw="aic"`` and the efficient estimation
+  ignore the censoring. :pr:`11833`
