@@ -1,6 +1,8 @@
 from statsmodels.compat.platform import PLATFORM_LINUX32
 from statsmodels.compat.scipy import SP_LT_116
 
+import warnings
+
 import numpy as np
 from numpy.testing import (
     assert_,
@@ -934,6 +936,21 @@ def test_summary_after_remove_data(fit_func):
     assert isinstance(res.summary(), Summary)
     res.remove_data()
     assert isinstance(res.summary(), Summary)
+
+
+def test_llnull_zinbp_singular_null_hessian():
+    # The null model of a zero-inflated model has a constant in the inflation
+    # model. With these data the inflation probability of the null model
+    # tends to zero, its Hessian is singular, and llnull should not warn
+    # about the null model, which the user did not fit.
+    res = _fit_zero_inflated_negative_binomial_for_summary()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", HessianInversionWarning)
+        llnull = res.llnull
+    # Without inflation the null model is the constant-only NB-2 model
+    endog = res.model.endog
+    res_nb = sm.NegativeBinomial(endog, np.ones_like(endog)).fit(disp=0)
+    assert_allclose(llnull, res_nb.llf, rtol=1e-8)
 
 
 @pytest.mark.parametrize(

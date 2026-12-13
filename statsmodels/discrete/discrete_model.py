@@ -53,6 +53,7 @@ from statsmodels.tools.docstring import Docstring, indent
 from statsmodels.tools.docstring_helpers import Appender, Substitution
 from statsmodels.tools.numdiff import approx_fprime_cs
 from statsmodels.tools.sm_exceptions import (
+    HessianInversionWarning,
     PerfectSeparationError,
     PerfectSeparationWarning,
     SpecificationWarning,
@@ -5296,24 +5297,30 @@ class DiscreteResults(base.LikelihoodModelResults):
         opt_kwds = dict(method="bfgs", warn_convergence=False, maxiter=10000, disp=0)
         opt_kwds.update(optim_kwds)
 
-        if optim_kwds:
-            res_null = mod_null.fit(start_params=sp_null, **opt_kwds)
-        else:
-            # this should be a reasonably method case across versions
-            res_null = mod_null.fit(
-                start_params=sp_null,
-                method="nm",
-                warn_convergence=False,
-                maxiter=10000,
-                disp=0,
-            )
-            res_null = mod_null.fit(
-                start_params=res_null.params,
-                method="bfgs",
-                warn_convergence=False,
-                maxiter=10000,
-                disp=0,
-            )
+        # Only the log-likelihood of the null model is used. Its Hessian can
+        # be singular, for example when the inflation probability of a
+        # zero-inflated null model tends to zero, which is not a problem of
+        # the model that the user fit.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", HessianInversionWarning)
+            if optim_kwds:
+                res_null = mod_null.fit(start_params=sp_null, **opt_kwds)
+            else:
+                # this should be a reasonably method case across versions
+                res_null = mod_null.fit(
+                    start_params=sp_null,
+                    method="nm",
+                    warn_convergence=False,
+                    maxiter=10000,
+                    disp=0,
+                )
+                res_null = mod_null.fit(
+                    start_params=res_null.params,
+                    method="bfgs",
+                    warn_convergence=False,
+                    maxiter=10000,
+                    disp=0,
+                )
 
         if getattr(self, "_attach_nullmodel", False) is not False:
             self.res_null = res_null
