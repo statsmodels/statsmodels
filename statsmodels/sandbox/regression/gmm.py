@@ -648,7 +648,9 @@ class GMM(Model):
             If `maxiter == 'cue'`, the continuously updated GMM is
             calculated which updates the weight matrix during the minimization
             of the GMM objective function. The CUE estimation uses the onestep
-            parameters as starting values.
+            parameters as starting values. The weight matrix is computed with
+            `weights_method` and `wargs` at each evaluation of the objective,
+            and `optim_method` is one of "bfgs", "nm", "ncg" or "cg".
         inv_weights : None or ndarray
             inverse of the starting weighting matrix. If inv_weights are not
             given then the method `start_weights` is used which depends on
@@ -723,8 +725,8 @@ class GMM(Model):
         if start is None:
             start = self.fitstart()  # TODO: temporary hack
 
-        if optim_args is None:
-            optim_args = {}
+        # copy, the caller's dict is not changed
+        optim_args = {} if optim_args is None else dict(optim_args)
         if "disp" not in optim_args:
             optim_args["disp"] = 1
 
@@ -754,12 +756,21 @@ class GMM(Model):
 
         if maxiter == "cue":
             # we have params from maxiter= 0 as starting value
-            # TODO: need to give weights options to gmmobjective_cu
             params = self.fitgmm_cu(
-                params, optim_method=optim_method, optim_args=optim_args
+                params,
+                optim_method=optim_method,
+                optim_args=optim_args,
+                weights_method=weights_method,
+                wargs=wargs,
             )
-            # weights is stored as attribute
-            weights = self._weights_cu
+            # weight matrix at the CUE estimate
+            inv_weights = self.calc_weightmatrix(
+                self.momcond(params),
+                weights_method=weights_method,
+                wargs=wargs,
+                params=params,
+            )
+            weights = np.linalg.pinv(inv_weights)
 
         # TODO: use Bunch instead ?
         options_other = {
@@ -817,8 +828,8 @@ class GMM(Model):
         if weights is None:
             weights = self.start_weights(inv=False)
 
-        if optim_args is None:
-            optim_args = {}
+        # copy, fprime is added below
+        optim_args = {} if optim_args is None else dict(optim_args)
 
         if optim_method == "nm":
             optimizer = optimize.fmin
@@ -847,18 +858,32 @@ class GMM(Model):
         # TODO: add other optimization options and results
         return optimizer(self.gmmobjective, start, args=(weights,), **optim_args)
 
-    def fitgmm_cu(self, start, optim_method="bfgs", optim_args=None):
+    def fitgmm_cu(
+        self,
+        start,
+        optim_method="bfgs",
+        optim_args=None,
+        weights_method="cov",
+        wargs=(),
+    ):
         """estimate parameters using continuously updating GMM
 
         Parameters
         ----------
         start : array_like
             starting values for minimization
-        optim_method : str, default is 'bfgs'
-            numerical optimization method. Currently not all optimizers that
-            are available in LikelihoodModels are connected.
-        optim_args : dict
+        optim_method : {"bfgs", "nm", "ncg", "cg"}, optional
+            The optimizer from ``scipy.optimize``: ``fmin_bfgs`` (the
+            default), ``fmin`` (Nelder-Mead), ``fmin_ncg`` or ``fmin_cg``.
+            "bfgs" and "ncg" use the numerical derivative `score_cu` of the
+            objective.
+        optim_args : dict, optional
             keyword arguments for the numerical optimizer.
+        weights_method : str, optional
+            The method for the weight matrix, see `calc_weightmatrix`. The
+            default is "cov".
+        wargs : dict, optional
+            The options of `weights_method`, see `calc_weightmatrix`.
 
         Returns
         -------
@@ -867,16 +892,16 @@ class GMM(Model):
 
         Notes
         -----
-        todo: add fixed parameter option, not here ???
+        .. versionchanged:: 0.16.0
 
-        uses scipy.optimize.fmin
-
+           `weights_method` and `wargs` were added, "ncg" and "cg" work, and
+           `optim_args` is not changed.
         """
         #        if not fixed is None:  # fixed not defined in this version
         #            raise NotImplementedError
 
-        if optim_args is None:
-            optim_args = {}
+        # copy, fprime is added below
+        optim_args = {} if optim_args is None else dict(optim_args)
 
         if optim_method == "nm":
             optimizer = optimize.fmin
@@ -885,11 +910,16 @@ class GMM(Model):
             optim_args["fprime"] = self.score_cu
         elif optim_method == "ncg":
             optimizer = optimize.fmin_ncg
+            optim_args["fprime"] = self.score_cu
+        elif optim_method == "cg":
+            optimizer = optimize.fmin_cg
         else:
             raise ValueError("optimizer method not available")
 
         # TODO: add other optimization options and results
-        return optimizer(self.gmmobjective_cu, start, args=(), **optim_args)
+        return optimizer(
+            self.gmmobjective_cu, start, args=(weights_method, wargs), **optim_args
+        )
 
     def start_weights(self, inv=True):
         """Create identity matrix for starting weights"""
@@ -939,10 +969,9 @@ class GMM(Model):
         """
         moms = self.momcond(params)
         inv_weights = self.calc_weightmatrix(
-            moms, weights_method=weights_method, wargs=wargs
+            moms, weights_method=weights_method, wargs=wargs, params=params
         )
         weights = np.linalg.pinv(inv_weights)
-        self._weights_cu = weights  # store if we need it later
         return np.dot(np.dot(moms.mean(0), weights), moms.mean(0))
 
     def fititer(
@@ -1206,10 +1235,43 @@ class GMM(Model):
 
         return deriv
 
-    def score_cu(self, params, epsilon=None, centered=True):
-        """Score cu"""
+    def score_cu(
+        self, params, weights_method="cov", wargs=(), epsilon=None, centered=True
+    ):
+        """
+        Numerical derivative of the continuously updating GMM objective
+
+        Parameters
+        ----------
+        params : ndarray
+            parameter values at which the derivative is evaluated
+        weights_method : str, optional
+            The method for the weight matrix, see `calc_weightmatrix`.
+        wargs : dict, optional
+            The options of `weights_method`, see `calc_weightmatrix`.
+        epsilon : float, optional
+            The step size of the finite differences.
+        centered : bool, optional
+            Whether to use central (the default) or forward differences.
+
+        Returns
+        -------
+        ndarray
+            The derivative of `gmmobjective_cu` at `params`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           `weights_method` and `wargs` were added as the second and third
+           parameters.
+        """
         deriv = approx_fprime(
-            params, self.gmmobjective_cu, args=(), centered=centered, epsilon=epsilon
+            params,
+            self.gmmobjective_cu,
+            args=(weights_method, wargs),
+            centered=centered,
+            epsilon=epsilon,
         )
 
         return deriv
