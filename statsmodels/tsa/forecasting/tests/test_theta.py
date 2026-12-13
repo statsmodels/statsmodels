@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tsa.forecasting.theta import ThetaModel
 from statsmodels.tsa.seasonal import seasonal_decompose
 from statsmodels.tsa.statespace.sarimax import SARIMAX
@@ -325,17 +326,31 @@ def test_forecast_closed_form_short_series():
 
 @pytest.mark.parametrize("value", [7.0, -3.0, 250.0])
 def test_constant_series_has_no_drift(value):
-    # A constant series has an OLS slope of 0. add_trend skipped the constant
-    # column for constant data, so the trend was regressed on the data itself
-    # and b0 was nonzero (7 / 6 for a series of 7s). R's forecast::thetaf
-    # returns the constant, e.g. thetaf(ts(rep(7, 48), frequency = 1), h = 6)
+    # A constant series has no drift. R forecast 9.0.2 returns the constant:
+    # thetaf(ts(rep(7, 48), frequency = 1), h = 6)
     y = np.full(48, value)
     with warnings.catch_warnings():
         # The SES has no variance to estimate in a constant series
-        warnings.simplefilter("ignore")
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        warnings.simplefilter("ignore", RuntimeWarning)
         res = ThetaModel(y, deseasonalize=False).fit()
-    assert_allclose(res.params["b0"], 0.0, atol=1e-10)
+    # The slope is 0 up to the rounding of the least squares fit, 1.6e-17 of
+    # the level or less, so atol is relative to the level
+    assert_allclose(res.params["b0"], 0.0, atol=1e-12 * abs(value))
     assert_allclose(res.forecast(6), np.full(6, value), rtol=1e-10)
+
+
+def test_constant_after_deseasonalizing_has_no_drift():
+    # The default deseasonalize=True reaches the same line: after the additive
+    # adjustment the series is the constant 7. R forecast 9.0.2:
+    # thetaf(ts(7 + rep(c(-2, 1, 3, -2), 12), frequency = 4), h = 4)
+    y = 7 + np.tile([-2.0, 1.0, 3.0, -2.0], 12)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        warnings.simplefilter("ignore", RuntimeWarning)
+        res = ThetaModel(y, period=4, method="additive").fit()
+    assert_allclose(res.params["b0"], 0.0, atol=1e-12 * 7)
+    assert_allclose(res.forecast(4), [5.0, 8.0, 10.0, 5.0], rtol=1e-10)
 
 
 @pytest.mark.parametrize("method", ["additive", "add", "multiplicative", "mul"])
