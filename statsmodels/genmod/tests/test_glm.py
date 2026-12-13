@@ -5298,26 +5298,30 @@ def test_irls_halves_deviance_increase_only_for_canonical_link(
 ):
     # A step is checked in every iteration after the first of the default
     # start, and in every iteration if there are start_params. The deviance
-    # is only compared for a canonical link.
+    # and the domain of the mean are only checked for a canonical link.
     y, exog = _irls_wiring_data(family)
     calls = []
+    domain = []
     halve = GLM._halve_irls_step
 
-    def spy(self, params, params_prev, lin_pred, mu, dev_prev=None):
+    def spy(self, params, params_prev, lin_pred, mu, dev_prev=None, check_domain=False):
         calls.append(dev_prev is not None)
-        return halve(self, params, params_prev, lin_pred, mu, dev_prev)
+        domain.append(check_domain)
+        return halve(self, params, params_prev, lin_pred, mu, dev_prev, check_domain)
 
     monkeypatch.setattr(GLM, "_halve_irls_step", spy)
     start_params = None
     if with_start:
         start_params = GLM(y, exog, family=family).fit().params * 0.5 + 0.1
         calls.clear()
+        domain.clear()
     res = GLM(y, exog, family=family).fit(start_params=start_params)
     n_iter = res.fit_history["iteration"]
     assert n_iter > 1
     assert len(calls) == (n_iter if with_start else n_iter - 1)
     assert all(calls) == monotone
     assert any(calls) == monotone
+    assert domain == [monotone] * len(calls)
 
 
 @pytest.mark.filterwarnings("ignore::statsmodels.tools.sm_exceptions.DomainWarning")
@@ -5625,3 +5629,106 @@ def test_glm_fixed_scale_not_a_number(scale):
         return
     with pytest.raises(TypeError, match="scale must be float_like"):
         GLM(endog, exog).fit(scale=scale)
+
+
+# Gamma data like the example of GH 1932, where the mean increases with x, so
+# that the inverse power link needs a mean close to zero. The reference is
+# R 4.6.2, glm(y ~ x1 + x2, family=Gamma(link="inverse"), start=c(1 / mean(y),
+# 0, 0), control=glm.control(epsilon=1e-12)). R fails from its own starting
+# values with "no valid set of coefficients has been found".
+GAMMA_INVERSE_PARAMS = {
+    0: [0.622137519631, -0.096427659888, -0.060514370014],
+    1: [0.649577479549, -0.080482921271, -0.107084121047],
+    92: [0.620536575993, -0.057272797354, -0.091800523304],
+}
+GAMMA_INVERSE_DEVIANCE = {0: 20.003321231808, 1: 8.962101111978, 92: 21.407433069709}
+
+
+def _gamma_inverse_power_data(seed):
+    rng = np.random.default_rng(seed)
+    exog = -np.log(rng.uniform(size=(100, 3)))
+    exog[:, 0] = 1
+    endog = exog[:, 1:].sum(1) + rng.uniform(size=100)
+    return endog, exog
+
+
+@pytest.mark.parametrize("start_params", [None, [2.0, 0.0, 0.0]])
+@pytest.mark.parametrize("seed", [0, 1, 92])
+def test_irls_negative_mean_gamma_inverse_power(seed, start_params):
+    # The step from the starting values of the mean (start_params=None), or
+    # from start_params, gave negative means, and the fit ended with negative
+    # fitted values, also with converged True. GH 1932
+    # For seed 92 the step after the restart of the first step is halved, so
+    # the parameters of the first full step must not be used for it.
+    endog, exog = _gamma_inverse_power_data(seed)
+    family = sm.families.Gamma(link=sm.families.links.InversePower())
+    with pytest.warns(DomainWarning, match="InversePower link function"):
+        mod = GLM(endog, exog, family=family)
+    res = mod.fit(start_params=start_params)
+    assert res.converged
+    assert np.all(res.fittedvalues > 0)
+    assert_allclose(res.params, GAMMA_INVERSE_PARAMS[seed], rtol=1e-7)
+    assert_allclose(res.deviance, GAMMA_INVERSE_DEVIANCE[seed], rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "family, monotone",
+    [
+        (sm.families.Gamma(LINKS.InversePower()), True),
+        (sm.families.InverseGaussian(LINKS.InversePower()), False),
+    ],
+)
+def test_irls_start_step_halved_only_for_canonical_link(monkeypatch, family, monotone):
+    # On these data the step from the starting values of the mean gives
+    # negative means for both families. It is only halved for the canonical
+    # link, other links keep the full steps of IRLS. GH 1932
+    endog, exog = _gamma_inverse_power_data(0)
+    calls = []
+    halve = GLM._halve_start_step
+
+    def spy(self, lin_pred, lin_pred_prev):
+        calls.append(bool(np.any(self.family.fitted(lin_pred) < 0)))
+        return halve(self, lin_pred, lin_pred_prev)
+
+    monkeypatch.setattr(GLM, "_halve_start_step", spy)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        GLM(endog, exog, family=family).fit()
+    assert calls == ([True] if monotone else [])
+
+
+def test_halve_start_step_until_mean_not_negative():
+    # The step is halved on the scale of the linear predictor until no mean is
+    # negative, here three times for the first observation: -5, -2, -0.5, 0.25
+    endog, exog = _gamma_inverse_power_data(0)
+    family = sm.families.Gamma(LINKS.InversePower())
+    with pytest.warns(DomainWarning, match="InversePower link function"):
+        mod = GLM(endog, exog, family=family)
+    lin_pred_prev = np.ones_like(endog)
+    lin_pred = lin_pred_prev.copy()
+    lin_pred[0] = -5.0
+    lin_pred, mu = mod._halve_start_step(lin_pred, lin_pred_prev)
+    expected = lin_pred_prev.copy()
+    expected[0] = 0.25
+    assert_allclose(lin_pred, expected, rtol=1e-14)
+    assert_allclose(mu, 1 / expected, rtol=1e-14)
+
+
+@pytest.mark.filterwarnings("ignore::statsmodels.tools.sm_exceptions.DomainWarning")
+@pytest.mark.parametrize(
+    "family, checked",
+    [
+        (sm.families.Poisson(), True),
+        (sm.families.Gamma(), True),
+        (sm.families.InverseGaussian(), True),
+        (sm.families.NegativeBinomial(alpha=1.0), True),
+        (sm.families.Gaussian(), False),
+        (sm.families.Binomial(), False),
+        (sm.families.Tweedie(), False),
+    ],
+)
+def test_mean_in_domain(family, checked):
+    # A mean of zero is kept, since the inverse of the log link can underflow
+    mod = GLM(np.ones(3), np.ones((3, 1)), family=family)
+    assert mod._mean_in_domain(np.array([0.0, 1.0, 2.0]))
+    assert mod._mean_in_domain(np.array([-1e-10, 1.0, 2.0])) is not checked
