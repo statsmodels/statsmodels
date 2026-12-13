@@ -288,4 +288,7 @@ def test_tricube():
     ]
     xx = np.linspace(-1, 1, 9)
     kx = Tricube()(xx)
-    assert_allclose(kx, res_kx, rtol=1e-10)
+    # tight enough to reject the constant truncated to 0.864197530864, which
+    # is 70 / 81 * (1 - 5e-14)
+    assert_allclose(kx, res_kx, rtol=1e-14)
+    assert Tricube()(0.0) == 70 / 81

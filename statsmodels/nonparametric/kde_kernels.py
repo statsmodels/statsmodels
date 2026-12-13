@@ -603,7 +603,7 @@ class Tricube(CustomKernel):
     """
     Tricube Kernel
 
-    K(u) = (70/81) * (1 - abs(x)**3)**3 between -1.0 and 1.0
+    K(u) = 70 / 81 * (1 - abs(u)**3)**3 between -1.0 and 1.0
 
     Parameters
     ----------
