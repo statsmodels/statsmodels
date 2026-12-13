@@ -733,7 +733,27 @@ class TestCVXOPT:
             auto_trim_tol=0.01,
             maxiter=1000,
         )
+        # the constant is not penalized, cvxopt reported no convergence
+        assert res_cvxopt.mle_retvals["converged"]
         assert_almost_equal(res_slsqp.params, res_cvxopt.params, DECIMAL_4)
+
+
+@pytest.mark.skipif(not has_cvxopt, reason="cvxopt is not available")
+@pytest.mark.parametrize("model", [NegativeBinomial, GeneralizedPoisson])
+def test_cvxopt_scalar_alpha_unpenalized_extra_param(model):
+    # A scalar alpha does not penalize the extra parameter of the model. The
+    # zero penalty made cvxopt stop at maxiter and report no convergence
+    data = load_randhie()
+    endog = data.endog[:500]
+    exog = sm.add_constant(data.exog[:500, :3], prepend=False)
+    res_slsqp = model(endog, exog).fit_regularized(
+        method="l1", alpha=5.0, disp=0, acc=1e-12, maxiter=1000
+    )
+    res_cvxopt = model(endog, exog).fit_regularized(
+        method="l1_cvxopt_cp", alpha=5.0, disp=0, maxiter=200
+    )
+    assert res_cvxopt.mle_retvals["converged"]
+    assert_allclose(res_cvxopt.params, res_slsqp.params, rtol=1e-4)
 
 
 class TestSweepAlphaL1:
