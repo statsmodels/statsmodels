@@ -37,7 +37,7 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation import array_like, string_like
 
 from ._kernel_base import (
     EstimatorSettings,
@@ -55,6 +55,28 @@ from ._kernel_base import (
 )
 
 __all__ = ["KernelCensoredReg", "KernelReg"]
+
+
+def _check_var_type(var_type):
+    """
+    Raise if `var_type` has a character that is not a variable type
+
+    Parameters
+    ----------
+    var_type : str
+        The type of the variables, one character per variable.
+
+    Returns
+    -------
+    str
+        `var_type` unchanged.
+    """
+    if not set(var_type) <= set("cou"):
+        raise ValueError(
+            "var_type must contain only 'c' (continuous), 'o' (ordered) and "
+            f"'u' (unordered), got {var_type!r}"
+        )
+    return var_type
 
 
 def _d_ckernel(ckertype, h, Xi, x):
@@ -249,9 +271,11 @@ class KernelReg(GenericKDE):
         *,
         rng=None,
     ):
-        self.var_type = var_type
+        self.var_type = _check_var_type(var_type)
         self.data_type = var_type
-        self.reg_type = reg_type
+        self.reg_type = string_like(
+            reg_type, "reg_type", options=("ll", "lc"), lower=False
+        )
         self.ckertype = ckertype
         self.okertype = okertype
         self.ukertype = ukertype
@@ -1164,6 +1188,12 @@ class KernelCensoredReg(KernelReg):
         Type of regression estimator.  Only the local linear estimator "ll"
         is implemented.
 
+        .. deprecated:: 0.16.0
+
+            ``reg_type="lc"`` is accepted, but `fit`, `r_squared` and the
+            "cv_ls" bandwidth raise a TypeError with it.  It will raise a
+            ValueError after statsmodels 0.18 is released.
+
     bw : str or array_like, optional
         Either a user-specified bandwidth or
         the method for bandwidth selection.
@@ -1242,9 +1272,20 @@ class KernelCensoredReg(KernelReg):
         *,
         rng=None,
     ):
-        self.var_type = var_type
+        self.var_type = _check_var_type(var_type)
         self.data_type = var_type
-        self.reg_type = reg_type
+        self.reg_type = string_like(
+            reg_type, "reg_type", options=("ll", "lc"), lower=False
+        )
+        if self.reg_type == "lc":
+            # __init__ is wrapped by deprecate_kwarg
+            warnings.warn(
+                'reg_type="lc" is deprecated and will raise a ValueError after '
+                "statsmodels 0.18 is released.  Only the local linear "
+                'estimator, reg_type="ll", is implemented.',
+                FutureWarning,
+                stacklevel=3,
+            )
         self.ckertype = ckertype
         self.okertype = okertype
         self.ukertype = ukertype
