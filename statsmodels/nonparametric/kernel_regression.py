@@ -49,6 +49,7 @@ from ._kernel_base import (
     gpke,
     initialize_generator,
     kernel_func,
+    pairwise_product_kernel,
 )
 
 __all__ = ["KernelCensoredReg", "KernelReg"]
@@ -84,6 +85,40 @@ def _d_ckernel(ckertype, h, Xi, x):
     return (70.0 / 81) * 9 * u**2 * np.sign(u) * (1 - abs_u**3) ** 2 / h
 
 
+_KERNELS = {
+    "ckertype": ("continuous", ("gaussian", "tricube")),
+    "okertype": ("ordered", ("wangryzin", "wangryzin_reg")),
+    "ukertype": ("unordered", ("aitchisonaitken", "aitchison_aitken_reg")),
+}
+
+
+def _check_kernels(**kertypes):
+    """
+    Raise for an unknown kernel and warn for a kernel of another variable type
+
+    Parameters
+    ----------
+    **kertypes : str
+        The kernels, keyed by "ckertype", "okertype" and "ukertype".
+    """
+    if not all(kertype in kernel_func for kertype in kertypes.values()):
+        raise ValueError(
+            "user specified kernel must be a supported "
+            "kernel from statsmodels.nonparametric.kernels."
+        )
+    for name, kertype in kertypes.items():
+        kind, valid = _KERNELS[name]
+        if kertype not in valid:
+            warnings.warn(
+                f"{name}={kertype!r} is not a kernel for {kind} variables and "
+                "will raise a ValueError after statsmodels 0.18 is released. "
+                f"Use {valid[0]!r} or {valid[1]!r}.",
+                FutureWarning,
+                # the __init__ methods are wrapped by deprecate_kwarg
+                stacklevel=4,
+            )
+
+
 class KernelReg(GenericKDE):
     """
     Nonparametric kernel regression class
@@ -91,17 +126,18 @@ class KernelReg(GenericKDE):
     Calculates the conditional mean ``E[y|X]`` where ``y = g(X) + e``.
     Note that the "local constant" type of regression provided here is also
     known as Nadaraya-Watson kernel regression; "local linear" is an extension
-    of that which suffers less from bias issues at the edge of the support. Note
-    that specifying a custom kernel works only with "local linear" kernel
-    regression. For example, a custom ``tricube`` kernel yields LOESS regression.
+    of that which suffers less from bias issues at the edge of the support.
+    With the ``tricube`` kernel, local linear regression is a fixed bandwidth
+    version of LOESS regression.
 
     Parameters
     ----------
     endog : array_like
-        This is the dependent variable.
+        The dependent variable, 1-D or a single column.
     exog : array_like
-        The training data for the independent variable(s)
-        Each element in the list is a separate variable
+        The independent variables, 2-D with one column per variable, or a
+        sequence with one 1-D array per variable.  A single variable can be
+        1-D.
     var_type : str
         The type of the variables, one character per variable:
 
@@ -109,9 +145,9 @@ class KernelReg(GenericKDE):
             - u: unordered (discrete)
             - o: ordered (discrete)
 
-    reg_type : {'lc', 'll'}, optional
-        Type of regression estimator. 'lc' means local constant and
-        'll' local Linear estimator.  Default is 'll'
+    reg_type : {"ll", "lc"}, optional
+        Type of regression estimator. "lc" means local constant and
+        "ll" local linear estimator.  Default is "ll".
     bw : str or array_like, optional
         Either a user-specified bandwidth or the method for bandwidth
         selection. If a string, valid values are 'cv_ls' (least-squares
@@ -133,13 +169,26 @@ class KernelReg(GenericKDE):
             could be arbitrarily large.
 
     ckertype : str, optional
-        The kernel used for the continuous variables.
+        The kernel used for the continuous variables, "gaussian" (default)
+        or "tricube".
     okertype : str, optional
-        The kernel used for the ordered discrete variables.
+        The kernel used for the ordered discrete variables, "wangryzin"
+        (default), the Wang-Ryzin kernel, or "wangryzin_reg", which is
+        ``bw ** abs(x - x_i)``.
     ukertype : str, optional
-        The kernel used for the unordered discrete variables.
-    defaults : EstimatorSettings instance, optional
-        The default values for the efficient bandwidth estimation.
+        The kernel used for the unordered discrete variables,
+        "aitchisonaitken" (default), the Aitchison-Aitken kernel, or
+        "aitchison_aitken_reg", which is 1 if ``x == x_i`` and `bw` otherwise.
+
+        .. deprecated:: 0.16.0
+
+            A kernel that is not one of the kernels above for its variable
+            type, for example ``ckertype="wangryzin"``, warns and will raise a
+            ValueError after statsmodels 0.18 is released.
+
+    defaults : EstimatorSettings, optional
+        The settings of the efficient bandwidth estimation.  The default does
+        not use the efficient estimation.
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, the legacy global (singleton) ``RandomState``
         provided by ``numpy.random`` is used; this behavior is
@@ -148,7 +197,8 @@ class KernelReg(GenericKDE):
         release. If `rng` is an int or array of ints, a new
         ``Generator`` is created, seeded with `rng`. If `rng` is
         already a ``Generator`` or ``RandomState`` instance, that
-        instance is used.
+        instance is used.  It is used by the efficient bandwidth estimation
+        with ``randomize=True`` and by `sig_test`.
 
         .. deprecated:: 0.15.0
 
@@ -161,6 +211,11 @@ class KernelReg(GenericKDE):
     bw : ndarray
         The bandwidth parameters.
     """
+
+    # The leave-one-out criterion at a bandwidth for which an estimate has no
+    # observation with a positive weight.  The largest float keeps the
+    # bandwidth search away from these bandwidths.
+    _cv_penalty = np.finfo(np.float64).max
 
     @deprecate_kwarg("seed", "rng")
     def __init__(
@@ -183,15 +238,7 @@ class KernelReg(GenericKDE):
         self.ckertype = ckertype
         self.okertype = okertype
         self.ukertype = ukertype
-        if not (
-            self.ckertype in kernel_func
-            and self.ukertype in kernel_func
-            and self.okertype in kernel_func
-        ):
-            raise ValueError(
-                "user specified kernel must be a supported "
-                "kernel from statsmodels.nonparametric.kernels."
-            )
+        _check_kernels(ckertype=ckertype, okertype=okertype, ukertype=ukertype)
 
         self.k_vars = len(self.var_type)
         self.endog = _adjust_shape(endog, 1)
@@ -203,7 +250,7 @@ class KernelReg(GenericKDE):
         self._set_defaults(defaults)
         self.seed = rng
         self.rng = rng
-        self._generator = initialize_generator(rng)
+        self._generator = initialize_generator(rng, warn=self._uses_generator(bw))
         if not isinstance(bw, str):
             bw = array_like(bw, "bw", ndim=1)
             if len(bw) != self.k_vars:
@@ -240,11 +287,14 @@ class KernelReg(GenericKDE):
                 return h0[ix_cont]
             # Workaround to avoid instance methods in __dict__
             if bw == "cv_ls":
-                res = self.cv_loo
+                # the vectorized criterion of the local constant estimator
+                res = self._cv_loo_lc if self.reg_type == "lc" else self.cv_loo
+                h0 = self._cv_ls_start(res, h0)
             else:  # bw == 'aic'
                 res = self.aic_hurvich
-            func = self.est[self.reg_type]
-            return self._minimize_bw(res, h0, args=(func,))
+            # only cv_loo takes the estimator
+            args = (self.est[self.reg_type],) if bw == "cv_ls" else ()
+            return self._minimize_bw(res, h0, args=args)
 
 
     def _est_loc_linear(self, bw, endog, exog, data_predict):
@@ -381,7 +431,7 @@ class KernelReg(GenericKDE):
         return G, B_x
 
     def aic_hurvich(self, bw, func=None):
-        """
+        r"""
         Computes the AIC Hurvich criteria for the estimation of the bandwidth
 
         Parameters
@@ -389,49 +439,81 @@ class KernelReg(GenericKDE):
         bw : array_like
             Vector of bandwidth value(s) at which to evaluate the criterion.
         func : callable, optional
-            Unused here, needed in signature because it's used in `cv_loo`.
+            Not used.
+
+            .. deprecated:: 0.16.0
+
+               `func` is not used and will be removed after statsmodels 0.18
+               is released.
 
         Returns
         -------
         aic : ndarray
             The value of the AIC Hurvich criterion.
 
+        Notes
+        -----
+        The criterion is
+
+        .. math:: \log(\hat{\sigma}^{2}) + \frac{1 + tr(H) / n}
+            {1 - (tr(H) + 2) / n},
+
+        where :math:`H` is the hat matrix of the estimator, which maps `endog`
+        to the fitted values, and :math:`\hat{\sigma}^{2}` the mean of the
+        squared residuals.  The estimator, local constant or local linear,
+        and the kernels are those of the model.
+
+        .. versionchanged:: 0.16.0
+
+           The hat matrix and the fitted values are those of the estimator
+           and the kernels of the model.  The hat matrix was the one of the
+           local constant estimator, also for the local linear estimator, and
+           the fitted values used the default kernels.
+
         References
         ----------
         See ch.2 in [1] and p.35 in [2].
         """
-        H = np.empty((self.nobs, self.nobs))
-        for j in range(self.nobs):
-            H[:, j] = gpke(
-                bw,
-                data=self.exog,
-                data_predict=self.exog[j, :],
-                ckertype=self.ckertype,
-                ukertype=self.ukertype,
-                okertype=self.okertype,
-                var_type=self.var_type,
-                tosum=False,
+        if func is not None:
+            warnings.warn(
+                "func is not used and will be removed after statsmodels 0.18 "
+                "is released.",
+                FutureWarning,
+                stacklevel=2,
             )
-
-        denom = H.sum(axis=1)
-        H = H / denom
-        gx = KernelReg(
-            endog=self.endog,
-            exog=self.exog,
-            var_type=self.var_type,
-            reg_type=self.reg_type,
-            bw=bw,
-            defaults=EstimatorSettings(efficient=False),
-        ).fit()[0]
-        gx = np.reshape(gx, (self.nobs, 1))
-        sigma = ((self.endog - gx) ** 2).sum(axis=0) / float(self.nobs)
-
-        frac = (1 + np.trace(H) / float(self.nobs)) / (
-            1 - (np.trace(H) + 2) / float(self.nobs)
-        )
-        # siga = np.dot(self.endog.T, (I - H).T)
-        # sigb = np.dot((I - H), self.endog)
-        # sigma = np.dot(siga, sigb) / float(self.nobs)
+        # the estimators of KernelReg, KernelCensoredReg does not take the
+        # censoring into account in the criterion
+        est = {
+            "lc": KernelReg._est_loc_constant,
+            "ll": KernelReg._est_loc_linear,
+        }[self.reg_type]
+        fitted = np.empty(self.nobs)
+        trace = 0.0
+        unit = np.zeros((self.nobs, 1))
+        for i in range(self.nobs):
+            point = self.exog[i, :]
+            fitted[i] = est(self, bw, self.endog, self.exog, point)[0].item()
+            if self.reg_type == "lc":
+                # the weight of observation i in the Nadaraya-Watson mean
+                ker = gpke(
+                    bw,
+                    data=self.exog,
+                    data_predict=point,
+                    var_type=self.var_type,
+                    ckertype=self.ckertype,
+                    ukertype=self.ukertype,
+                    okertype=self.okertype,
+                    tosum=False,
+                )
+                trace += ker[i] / ker.sum()
+            else:
+                # the estimator is linear in endog, the fit of the unit
+                # vector is the diagonal element of the hat matrix
+                unit[i] = 1.0
+                trace += est(self, bw, unit, self.exog, point)[0].item()
+                unit[i] = 0.0
+        sigma = np.mean((self.endog[:, 0] - fitted) ** 2, keepdims=True)
+        frac = (1 + trace / self.nobs) / (1 - (trace + 2) / self.nobs)
         aic = np.log(sigma) + frac
         return aic
 
@@ -463,7 +545,24 @@ class KernelReg(GenericKDE):
 
         where :math:`g_{-i}(X_{i})` is the leave-one-out estimator of g(X)
         and :math:`h` is the vector of bandwidths
+
+        The leave-one-out estimate at an observation is not defined if the
+        product kernel of every other observation is zero there, which
+        happens with the tricube kernel when there is no other observation
+        within the bandwidth.  The criterion is then the largest float, which
+        keeps the bandwidth search away from these bandwidths.  If it is the
+        largest float at the start of the search of ``bw="cv_ls"``, the
+        bandwidths of the continuous variables of the start are doubled until
+        every leave-one-out estimate is defined.
+
+        .. versionchanged:: 0.16.0
+
+           The criterion is the largest float if a leave-one-out estimate is
+           not defined.  It was nan for the local constant estimator, and the
+           local linear estimate was 0.
         """
+        if self._empty_loo_neighbourhood(bw):
+            return self._cv_penalty
         LOO_X = LeaveOneOut(self.exog)
         LOO_Y = LeaveOneOut(self.endog).__iter__()
         L = 0
@@ -474,6 +573,117 @@ class KernelReg(GenericKDE):
 
         # Note: There might be a way to vectorize this. See p.72 in [1]
         return L / self.nobs
+
+    def _cv_ls_start(self, criterion, h0):
+        """
+        Widen the start of the search until the leave-one-out estimates exist
+
+        Parameters
+        ----------
+        criterion : callable
+            The leave-one-out criterion, called as ``criterion(bw, func)``.
+        h0 : ndarray
+            The start of the bandwidth search.
+
+        Returns
+        -------
+        ndarray
+            `h0` with the bandwidths of the continuous variables doubled until
+            the criterion is not the penalty for an undefined leave-one-out
+            estimate, at most 10 times.
+
+        Notes
+        -----
+        The search does not leave a start at which the criterion is the
+        penalty, because the criterion is the same at the nearby bandwidths.
+        The normal reference start is too small for the tricube kernel, whose
+        support is the bandwidth.
+        """
+        ix_cont, _, _ = _get_type_pos(self.var_type)
+        func = self.est[self.reg_type]
+        # the search starts inside the bounds
+        h0 = np.clip(h0, *self._get_bw_bounds())
+        for _ in range(10):
+            if criterion(h0, func) < self._cv_penalty:
+                break
+            h0 = np.where(ix_cont, 2 * h0, h0)
+        return h0
+
+    def _empty_loo_neighbourhood(self, bw, weights=None):
+        """
+        Whether a leave-one-out estimate has no observation with a weight
+
+        Parameters
+        ----------
+        bw : array_like
+            Vector of bandwidth values.
+        weights : ndarray, optional
+            The weights of the observations in the estimator, a column.  The
+            default gives every observation the same weight.
+
+        Returns
+        -------
+        bool
+            True if, at some observation, the product kernel times the weight
+            is zero for every other observation.
+        """
+        kernel = pairwise_product_kernel(
+            bw,
+            data=self.exog,
+            var_type=self.var_type,
+            ckertype=self.ckertype,
+            ukertype=self.ukertype,
+            okertype=self.okertype,
+        )
+        np.fill_diagonal(kernel, 0)
+        if weights is not None:
+            # the kernel is symmetric, column j is the observation j
+            kernel = kernel * weights.T
+        return bool(np.any(kernel.sum(axis=1) == 0))
+
+    def _cv_loo_lc(self, bw, func=None):
+        """
+        The leave-one-out criterion of the local constant estimator
+
+        Parameters
+        ----------
+        bw : array_like
+            Vector of bandwidth values.
+        func : callable, optional
+            Not used.  The bandwidth search passes the estimator to every
+            criterion.
+
+        Returns
+        -------
+        L : float
+            The value of the criterion of `cv_loo` for the local constant
+            estimator.
+
+        Notes
+        -----
+        The leave-one-out estimates are the products of the matrix of the
+        kernel weights of every pair of observations, with a zero diagonal,
+        and `endog`, divided by the row sums of the matrix.
+        """
+        endog = self.endog
+        exog = self.exog
+        K = pairwise_product_kernel(
+            bw,
+            data=exog,
+            var_type=self.var_type,
+            ckertype=self.ckertype,
+            ukertype=self.ukertype,
+            okertype=self.okertype,
+        )
+        Kzerodiag = K - np.diag(np.diag(K))
+        k = np.sum(Kzerodiag, axis=1)
+        if np.any(k == 0):
+            # a leave-one-out estimate is not defined, see cv_loo
+            return self._cv_penalty
+        Y = endog.flatten()
+        G = np.dot(Kzerodiag, Y) / k
+        L = np.mean((G - Y) ** 2)
+        return L
 
     def r_squared(self):
         r"""
@@ -494,11 +704,16 @@ class KernelReg(GenericKDE):
             (Y_{i}-\bar{y})^{2}\sum_{i=1}^{n}(\hat{Y_{i}}-\bar{y})^{2}},
 
         where :math:`\hat{Y_{i}}` is the mean calculated in `fit` at the exog
-        points.
+        points and :math:`\bar{y}` is the mean of `endog`.
+
+        .. versionchanged:: 0.16.0
+
+           :math:`\bar{y}` is the mean of `endog`.  It was the mean of the
+           fitted values before.
         """
         Y = np.squeeze(self.endog)
         Yhat = self.fit()[0]
-        Y_bar = np.mean(Yhat)
+        Y_bar = np.mean(Y)
         R2_numer = (((Y - Y_bar) * (Yhat - Y_bar)).sum()) ** 2
         R2_denom = ((Y - Y_bar) ** 2).sum(axis=0) * ((Yhat - Y_bar) ** 2).sum(axis=0)
         return R2_numer / R2_denom
@@ -510,15 +725,18 @@ class KernelReg(GenericKDE):
         Parameters
         ----------
         data_predict : array_like, optional
-            Points at which to return the mean and marginal effects.  If not
-            given, ``data_predict == exog``.
+            Points at which to return the mean and marginal effects, one row
+            per point and one column per variable.  A single point can be
+            1-D.  If not given, ``data_predict == exog``.
 
         Returns
         -------
         mean : ndarray
-            The regression result for the mean (i.e., the actual curve).
+            The regression result for the mean (i.e., the actual curve), one
+            value per point.
         mfx : ndarray
-            The marginal effects, i.e., the partial derivatives of the mean.
+            The marginal effects, i.e., the partial derivatives of the mean,
+            with shape ``(n_points, k_vars)``.
             With ``reg_type="lc"``, the marginal effects of the discrete
             variables are nan, and all marginal effects are nan if
             `ckertype` is not "gaussian" or "tricube".
@@ -560,7 +778,17 @@ class KernelReg(GenericKDE):
         Parameters
         ----------
         var_pos : array_like of int
-            The position of the variable in exog to be tested.
+            The positions of the variables in exog to be tested.  Several
+            continuous variables are tested jointly.  Continuous and discrete
+            variables cannot be tested together, and a discrete variable is
+            tested on its own.
+
+            .. deprecated:: 0.16.0
+
+                Several discrete variables warn and will raise a ValueError
+                after statsmodels 0.18 is released.  Test one discrete
+                variable at a time.
+
         nboot : int, optional
             Number of bootstrap samples used to determine the distribution
             of the test statistic in a finite sample. Default is 50.
@@ -571,26 +799,48 @@ class KernelReg(GenericKDE):
             Pivot the test statistic by dividing by its standard error.
             Significantly increases computational time, but pivot
             statistics have more desirable properties. Default is False.
+            Only used for continuous variables.
 
         Returns
         -------
         sig : str
             The level of significance:
 
-                - `*` : at 90% confidence level
-                - `**` : at 95% confidence level
-                - `***` : at 99% confidence level
+                - "*" : at 90% confidence level
+                - "**" : at 95% confidence level
+                - "***" : at 99% confidence level
                 - "Not Significant" : if not significant
+
+        Notes
+        -----
+        The tests are ``TestRegCoefC`` for continuous variables and
+        ``TestRegCoefD`` for a discrete variable.  The bootstrap samples are
+        drawn with the `rng` of the model.
         """
         var_pos = np.asarray(var_pos)
+        rng = self.rng
+        if rng is None:
+            # the bootstrap of the test uses the generator: warn here, so
+            # that the warning points at the caller of sig_test
+            rng = initialize_generator(None, stacklevel=3)
         ix_cont, ix_ord, ix_unord = _get_type_pos(self.var_type)
+        if not np.any(ix_cont[var_pos]) and var_pos.size > 1:
+            # TestRegCoefD sets all tested variables to the same level, which
+            # is not a joint test of several discrete variables
+            warnings.warn(
+                "Testing several discrete variables together is deprecated "
+                "and will raise a ValueError after statsmodels 0.18 is "
+                "released.  Test one discrete variable at a time.",
+                FutureWarning,
+                stacklevel=2,
+            )
         if np.any(ix_cont[var_pos]):
             if np.any(ix_ord[var_pos]) or np.any(ix_unord[var_pos]):
                 raise ValueError("Discrete variable in hypothesis. Must be continuous")
 
-            Sig = TestRegCoefC(self, var_pos, nboot, nested_res, pivot, rng=self.rng)
+            Sig = TestRegCoefC(self, var_pos, nboot, nested_res, pivot, rng=rng)
         else:
-            Sig = TestRegCoefD(self, var_pos, nboot, rng=self.rng)
+            Sig = TestRegCoefD(self, var_pos, nboot, rng=rng)
 
         return Sig.sig
 
@@ -643,17 +893,17 @@ class KernelCensoredReg(KernelReg):
     Nonparametric censored regression
 
     Calculates the conditional mean ``E[y|X]`` where ``y = g(X) + e``,
-    where y is left-censored.  Left censored variable Y is defined as
+    where y is censored.  The censored variable Y is defined as
     ``Y = min {Y', L}`` where ``L`` is the value at which ``Y`` is censored
     and ``Y'`` is the true value of the variable.
 
     Parameters
     ----------
     endog : array_like
-        This is the dependent variable.
+        The dependent variable, 1-D or a single column.
     exog : array_like
-        The training data for the independent variable(s)
-        Each element in the list is a separate variable
+        The independent variables, 2-D with one column per variable, or a
+        sequence with one 1-D array per variable.
     var_type : str
         The type of the variables, one character per variable:
 
@@ -661,29 +911,43 @@ class KernelCensoredReg(KernelReg):
             - u: Unordered (Discrete)
             - o: Ordered (Discrete)
 
-    reg_type : str
-        Type of regression estimator
-
-            - lc: Local Constant Estimator
-            - ll: Local Linear Estimator
+    reg_type : {"ll"}
+        Type of regression estimator.  Only the local linear estimator "ll"
+        is implemented.
 
     bw : str or array_like, optional
         Either a user-specified bandwidth or
         the method for bandwidth selection.
 
             - cv_ls: cross-validation least squares
-            - aic: AIC Hurvich Estimator
+            - aic: AIC Hurvich Estimator, which does not take the censoring
+              into account
+            - normal_reference: normal reference rule of thumb
 
     ckertype : str, optional
-        The kernel used for the continuous variables.
-    okertype : str, optional
-        The kernel used for the ordered discrete variables.
+        The kernel used for the continuous variables, "gaussian" (default)
+        or "tricube".
     ukertype : str, optional
-        The kernel used for the unordered discrete variables.
+        The kernel used for the unordered discrete variables,
+        "aitchison_aitken_reg" (default) or "aitchisonaitken".  See
+        `KernelReg`.
+    okertype : str, optional
+        The kernel used for the ordered discrete variables, "wangryzin_reg"
+        (default) or "wangryzin".  See `KernelReg`.
+
+        .. deprecated:: 0.16.0
+
+            A kernel that is not one of the kernels above for its variable
+            type, for example ``ckertype="wangryzin"``, warns and will raise a
+            ValueError after statsmodels 0.18 is released.
+
     censor_val : float, optional
         Value at which the dependent variable is censored. Default is 0.
-    defaults : EstimatorSettings instance, optional
-        The default values for the efficient bandwidth estimation
+        If None, no observation is censored.
+    defaults : EstimatorSettings, optional
+        The settings of the efficient bandwidth estimation, which does not
+        take the censoring into account.  The default does not use the
+        efficient estimation.
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, the legacy global (singleton) ``RandomState``
         provided by ``numpy.random`` is used; this behavior is
@@ -704,6 +968,13 @@ class KernelCensoredReg(KernelReg):
     ----------
     bw : ndarray
         The bandwidth parameters
+
+    Notes
+    -----
+    The observations are weighted with the jumps of the Kaplan-Meier estimate
+    of the distribution of `endog`, see pp. 341-344 in [1].  With a single
+    censoring value at the largest observed value, these weights are the same
+    for every uncensored observation and zero for the censored observations.
     """
 
     @deprecate_kwarg("seed", "rng")
@@ -728,15 +999,7 @@ class KernelCensoredReg(KernelReg):
         self.ckertype = ckertype
         self.okertype = okertype
         self.ukertype = ukertype
-        if not (
-            self.ckertype in kernel_func
-            and self.ukertype in kernel_func
-            and self.okertype in kernel_func
-        ):
-            raise ValueError(
-                "user specified kernel must be a supported "
-                "kernel from statsmodels.nonparametric.kernels."
-            )
+        _check_kernels(ckertype=ckertype, okertype=okertype, ukertype=ukertype)
 
         self.k_vars = len(self.var_type)
         self.endog = _adjust_shape(endog, 1)
@@ -744,9 +1007,9 @@ class KernelCensoredReg(KernelReg):
         self.data = np.column_stack((self.endog, self.exog))
         self.nobs = np.shape(self.exog)[0]
         self.est = dict(lc=self._est_loc_constant, ll=self._est_loc_linear)
-        self._generator = initialize_generator(rng)
         defaults = EstimatorSettings() if defaults is None else defaults
         self._set_defaults(defaults)
+        self._generator = initialize_generator(rng, warn=self._uses_generator(bw))
         self.censor_val = censor_val
         if self.censor_val is not None:
             self.censored(censor_val)
@@ -759,7 +1022,20 @@ class KernelCensoredReg(KernelReg):
             self.bw = self._compute_efficient(bw)
 
     def censored(self, censor_val):
-        # see pp. 341-344 in [1]
+        """
+        Sorts the observations and computes the weights for the censoring
+
+        Parameters
+        ----------
+        censor_val : float
+            Value at which the dependent variable is censored.
+
+        Notes
+        -----
+        The observations are sorted by `endog`, and the weights ``W_in`` are
+        the jumps of the Kaplan-Meier estimate of the distribution of
+        `endog`, see pp. 341-344 in [1].  Called by ``__init__``.
+        """
         self.d = (self.endog != censor_val) * 1.0
         ix = np.argsort(np.squeeze(self.endog))
         self.sortix = ix
@@ -767,7 +1043,7 @@ class KernelCensoredReg(KernelReg):
         self.sortix_rev[ix] = np.arange(len(ix))
         self.endog = np.squeeze(self.endog[ix])
         self.endog = _adjust_shape(self.endog, 1)
-        self.exog = np.squeeze(self.exog[ix])
+        self.exog = self.exog[ix]
         self.d = np.squeeze(self.d[ix])
         self.W_in = np.empty((self.nobs, 1))
         for i in range(1, self.nobs + 1):
@@ -884,7 +1160,18 @@ class KernelCensoredReg(KernelReg):
 
         where :math:`g_{-i}(X_{i})` is the leave-one-out estimator of g(X)
         and :math:`h` is the vector of bandwidths
+
+        The criterion is the largest float if a leave-one-out estimate is not
+        defined, see `KernelReg.cv_loo`.  An observation with a zero weight,
+        a censored observation at the largest value, does not count.
+
+        .. versionchanged:: 0.16.0
+
+           The criterion is the largest float if a leave-one-out estimate is
+           not defined.  The estimate was 0.
         """
+        if self._empty_loo_neighbourhood(bw, self.W_in):
+            return self._cv_penalty
         LOO_X = LeaveOneOut(self.exog)
         LOO_Y = LeaveOneOut(self.endog).__iter__()
         LOO_W = LeaveOneOut(self.W_in).__iter__()
@@ -986,16 +1273,28 @@ class TestRegCoefC:
     ----------
     sig : str
         The significance level of the variable(s) tested
-        "Not Significant": Not significant at the 90% confidence level
-                            Fails to reject the null
-        "*": Significant at the 90% confidence level
-        "**": Significant at the 95% confidence level
-        "***": Significant at the 99% confidence level
+
+            - "Not Significant": Not significant at the 90% confidence level,
+              fails to reject the null
+            - "*": Significant at the 90% confidence level
+            - "**": Significant at the 95% confidence level
+            - "***": Significant at the 99% confidence level
+
+    test_stat : float
+        The test statistic, the sum over the tested variables of the mean of
+        the squared marginal effects, divided by its standard error if
+        `pivot` is True.
+    t_dist : ndarray
+        The bootstrap distribution of the test statistic.
 
     Notes
     -----
     This class allows testing of joint hypothesis as long as all variables
     are continuous.
+
+    The bootstrap samples are the fit with the tested variables at their
+    means plus the recentered residuals of this fit, resampled with
+    replacement.
 
     References
     ----------
@@ -1138,16 +1437,11 @@ class TestRegCoefC:
         return sig
 
     def _integers(self, low: int, upper: int, size: tuple[int, int]):
-        if self._generator is None:
-            return np.random.randint(low, upper, size=size)
-        elif isinstance(self._generator, np.random.RandomState):
+        if isinstance(self._generator, np.random.RandomState):
             return self._generator.randint(low, upper, size=size)
-        else:
-            return self._generator.integers(low, upper, size=size)
+        return self._generator.integers(low, upper, size=size)
 
     def _uniform(self, low: float, upper: float, size: tuple[int, int]):
-        if self._generator is None:
-            return np.random.uniform(low, upper, size=size)
         return self._generator.uniform(low, upper, size=size)
 
 
@@ -1155,6 +1449,17 @@ class TestRegCoefD(TestRegCoefC):
     """
     Significance test for the categorical variables in a nonparametric
     regression
+
+    The test statistic is the mean over the observations of the sum over the
+    levels of the tested variable of the squared difference between the fits
+    at the level and at the first level.
+
+    .. versionchanged:: 0.16.0
+
+       The fits are compared with the fit at the first level of the tested
+       variable.  They were compared with the fit at the value 0, which gave
+       a different statistic and significance level if the levels did not
+       start at 0.
 
     Parameters
     ----------
@@ -1168,6 +1473,10 @@ class TestRegCoefD(TestRegCoefC):
     nboot : int, optional
         Number of bootstrap samples used to determine the distribution
         of the test statistic in a finite sample. Default is 400
+    nested_res : int, optional
+        Not used by the test of a discrete variable.
+    pivot : bool, optional
+        Not used by the test of a discrete variable.
     rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
         If `rng` is None, the legacy global (singleton) ``RandomState``
         provided by ``numpy.random`` is used; this behavior is
@@ -1188,16 +1497,24 @@ class TestRegCoefD(TestRegCoefC):
     ----------
     sig : str
         The significance level of the variable(s) tested
-        "Not Significant": Not significant at the 90% confidence level
-                            Fails to reject the null
-        "*": Significant at the 90% confidence level
-        "**": Significant at the 95% confidence level
-        "***": Significant at the 99% confidence level
+
+            - "Not Significant": Not significant at the 90% confidence level,
+              fails to reject the null
+            - "*": Significant at the 90% confidence level
+            - "**": Significant at the 95% confidence level
+            - "***": Significant at the 99% confidence level
+
+    test_stat : ndarray
+        The test statistic, with shape (1,).
 
     Notes
     -----
     This class currently does not allow joint hypothesis.
-    Only one variable can be tested at a time
+    Only one variable can be tested at a time.
+
+    The bootstrap samples are the mean of the fits at the levels of the
+    tested variable plus the recentered residuals times a two-point wild
+    bootstrap weight.
 
     References
     ----------
@@ -1220,7 +1537,7 @@ class TestRegCoefD(TestRegCoefC):
             rng=self._generator,
         )
         X1 = copy.deepcopy(X)
-        X1[:, self.test_vars] = 0
+        X1[:, self.test_vars] = dom_x[0]
 
         m0 = model.fit(data_predict=X1)[0]
         m0 = np.reshape(m0, (n, 1))

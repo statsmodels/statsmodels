@@ -1,0 +1,4 @@
+- With ``cov_type="fixed scale"``, the intervals for a new observation in
+  ``plot_fit``, ``plot_regress_exog`` and ``summary_table`` use the fixed
+  scale, as ``get_prediction`` does, instead of ``mse_resid``, so they change.
+  Other fits are unchanged. :pr:`11876`
