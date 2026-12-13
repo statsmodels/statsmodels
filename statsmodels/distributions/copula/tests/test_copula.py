@@ -322,6 +322,128 @@ def test_ev_copula(case):
     assert_allclose(d1, d1_res, rtol=1e-7)
 
 
+@pytest.mark.parametrize("args", [(0.8, 4), (0.3, 1.5)])
+def test_ev_tev_deriv(args):
+    # The t-EV dependence function has no closed form derivatives, the
+    # numerical derivatives of the base class need the shape parameters.
+    # Reference values of the R package copula (1.1.7)
+    # library(copula)
+    # cop <- tevCopula(0.8, df=4, df.fixed=TRUE)  # and tevCopula(0.3, 1.5, ...)
+    # w <- c(0.1, 0.25, 0.5, 0.75, 0.9)
+    # copula:::dAdu(cop, w)   # der1 and der2
+    # u <- cbind(c(0.3, 0.5, 0.8, 0.6), c(0.6, 0.9, 0.2, 0.7))
+    # dCopula(u, cop)
+    ref = {
+        (0.8, 4): (
+            [-0.7688753269692774, -0.5003412696737944, 0.0,
+             0.5003412696737946, 0.7688753269692774],
+            [1.711889885767111, 1.885556480134268, 2.062648062470964,
+             1.885556480134267, 1.71188988576711],
+            [0.9994083203537778, 0.5628248621853025, 0.4254951735448057,
+             1.373721746751059],
+        ),
+        (0.3, 1.5): (
+            [-0.5352545726154284, -0.356253494987739, 0.0,
+             0.356253494987739, 0.5352545726154285],
+            [1.130415887517002, 1.284950168849331, 1.504961689841639,
+             1.284950168849332, 1.130415887517004],
+            [0.9965300466648049, 0.6907876699514158, 0.6182625357827732,
+             1.24959806411467],
+        ),
+    }
+    d1_ref, d2_ref, pdf_ref = ref[args]
+    w = np.array([0.1, 0.25, 0.5, 0.75, 0.9])
+    tr = trev.transform_tev
+    # central difference: error of order 1e-10, zero at the symmetric point
+    # 0.5 only up to this error (atol)
+    assert_allclose(tr.deriv(w, *args), d1_ref, rtol=1e-8, atol=1e-9)
+    # numerical Hessian, relative error of order 1e-7
+    assert_allclose(tr.deriv2(w, *args), d2_ref, rtol=1e-6)
+    # scalar and (n, 1) input
+    assert np.shape(tr.deriv(0.25, *args)) == ()
+    assert np.shape(tr.deriv2(0.25, *args)) == ()
+    assert_allclose(tr.deriv(0.25, *args), d1_ref[1], rtol=1e-8)
+    assert_allclose(tr.deriv2(0.25, *args), d2_ref[1], rtol=1e-6)
+    assert_allclose(tr.deriv2(w[:2, None], *args), np.array(d2_ref[:2])[:, None], rtol=1e-6)
+    assert_allclose(tr.deriv2(w[1:2], *args), d2_ref[1:2], rtol=1e-6)
+
+    # the pdf of the copula uses both derivatives
+    u = np.array([[0.3, 0.6], [0.5, 0.9], [0.8, 0.2], [0.6, 0.7]])
+    cop = ExtremeValueCopula(tr)
+    assert_allclose(cop.pdf(u, args), pdf_ref, rtol=1e-6)
+    # atol: the pdf is 0.9994 at the first point, so that its log is of the
+    # order of the absolute error 1e-8 of the pdf
+    assert_allclose(cop.logpdf(u, args), np.log(pdf_ref), rtol=1e-6, atol=1e-7)
+    # a single point and a single row
+    assert_allclose(cop.pdf(u[0], args), pdf_ref[0], rtol=1e-6)
+    assert_allclose(cop.pdf(u[:1], args), pdf_ref[:1], rtol=1e-6)
+
+
+def test_pickand_deriv_args():
+    # derivatives of a dependence function with parameters that does not
+    # define them: A(t) = 1 - a t (1 - t), A' = a (2 t - 1) and A'' = 2 a
+    class Quadratic(trev.PickandDependence):
+        k_args = 1
+
+        def evaluate(self, t, a):
+            return 1 - a * t * (1 - t)
+
+    tr = Quadratic()
+    t = np.array([0.1, 0.4, 0.7])
+    # central difference error of order 1e-11
+    assert_allclose(tr.deriv(t, 0.5), 0.5 * (2 * t - 1), rtol=1e-8, atol=1e-10)
+    assert_allclose(tr.deriv2(t, 0.5), 1.0, rtol=1e-5)
+
+    # without parameters the complex step derivative is used, exact up to
+    # rounding
+    class QuadraticNoArgs(trev.PickandDependence):
+        k_args = 0
+
+        def evaluate(self, t):
+            return 1 - t * (1 - t) / 2
+
+    assert_allclose(QuadraticNoArgs().deriv(t), t - 0.5, rtol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "ev_tr, args",
+    [
+        (trev.transform_tawn, (0.5, 0.75, 0.25)),
+        (trev.transform_joe, (0.5, 0.75, 4.0)),
+        (trev.transform_tawn2, (0.5, 0.25)),
+        (trev.transform_hr, (0.5,)),
+        (trev.transform_tev, (0.8, 4)),
+    ],
+)
+@pytest.mark.parametrize("method", ["evaluate", "deriv", "deriv2"])
+def test_ev_depfunc_array_like(ev_tr, args, method):
+    # t is documented as array_like: lists and tuples give the same result as
+    # arrays, and the shape of an (n, 1) array is kept
+    func = getattr(ev_tr, method)
+    t = np.array([0.1, 0.35, 0.8])
+    expected = func(t, *args)
+    assert_allclose(func(list(t), *args), expected, rtol=1e-13)
+    assert_allclose(func(tuple(t), *args), expected, rtol=1e-13)
+    res = func(t[:, None].tolist(), *args)
+    assert res.shape == (3, 1)
+    assert_allclose(res[:, 0], expected, rtol=1e-13)
+    # python float, the result is a scalar
+    assert np.shape(func(0.35, *args)) == ()
+    assert_allclose(func(0.35, *args), expected[1], rtol=1e-13)
+
+
+def test_clayton_inverse_array_like():
+    # phi is documented as array_like
+    tr = tra.TransfClayton()
+    phi = np.array([0.1, 1.0, 3.0])
+    expected = (1 + phi) ** (-1 / 2.0)
+    assert_allclose(tr.inverse(phi, 2.0), expected, rtol=1e-14)
+    assert_allclose(tr.inverse(list(phi), 2.0), expected, rtol=1e-14)
+    assert_allclose(tr.inverse(tuple(phi), 2.0), expected, rtol=1e-14)
+    assert np.shape(tr.inverse(1.0, 2.0)) == ()
+    assert_allclose(tr.inverse(1.0, 2.0), expected[1], rtol=1e-14)
+
+
 @pytest.mark.parametrize("case", ev_dep_list)
 def test_ev_dep(case):
     ev_tr, v1, v2, args, res1, res2 = case

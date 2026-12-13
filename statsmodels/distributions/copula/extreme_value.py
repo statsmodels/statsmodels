@@ -58,8 +58,9 @@ class ExtremeValueCopula(Copula):
     - AsymNegLogistic
     - AsymMixed
     - HR
+    - TEV, using numerical derivatives of the dependence function
 
-    TEV and AsymBiLogistic currently do not have required derivatives for pdf.
+    AsymBiLogistic currently does not have the required derivatives for pdf.
 
     See Also
     --------
