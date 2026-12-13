@@ -195,6 +195,15 @@ class KernelReg(GenericKDE):
         ``levels`` is the number of distinct values of the variable, and the
         bandwidth of an ordered variable is less than 1.
 
+        The rule of thumb of 'normal_reference' is
+        ``1.06 * min(s, IQR / 1.349) * nobs ** (-1 / (4 + q))`` for a
+        continuous variable, where ``s`` and ``IQR`` are its standard deviation
+        and interquartile range and ``q`` is the number of continuous
+        variables.  The searches of 'cv_ls' and 'aic' start at
+        ``1.06 * s * nobs ** (-1 / (4 + k_vars))``.  After statsmodels 0.18 is
+        released, they will start at the rule of thumb for the continuous
+        variables, and a FutureWarning is issued if it differs.
+
         .. versionchanged:: 0.16.0
 
             The bandwidths of discrete variables that are selected by
@@ -324,10 +333,8 @@ class KernelReg(GenericKDE):
             X = np.std(self.exog, axis=0)
             h0 = 1.06 * X * self.nobs ** (-1.0 / (4 + self.k_vars))
             if bw == "normal_reference":
-                # the rule of thumb is only defined for continuous variables,
-                # the discrete variables are not smoothed
-                ix_cont, _, _ = _get_type_pos(self.var_type)
-                return np.where(ix_cont, h0, 0.0)
+                return self._normal_reference()
+            self._warn_search_start()
             # Workaround to avoid instance methods in __dict__
             if bw == "cv_ls":
                 # the vectorized criterion of the local constant estimator
@@ -1151,6 +1158,79 @@ class KernelReg(GenericKDE):
         """
         data = data[:, 1:]
         return _compute_min_std_IQR(data)
+
+    def _normal_reference(self):
+        """
+        The normal reference rule of thumb bandwidths
+
+        Returns
+        -------
+        ndarray
+            The bandwidths ``1.06 * min(s, IQR / 1.349) * n ** (-1 / (4 + q))``
+            of the continuous variables, where ``s`` and ``IQR`` are the
+            standard deviation and the interquartile range of the variable,
+            ``n`` is the number of observations and ``q`` is the number of
+            continuous variables, and 0, no smoothing, for the discrete
+            variables.
+        """
+        ix_cont, _, _ = _get_type_pos(self.var_type)
+        bw = np.zeros(self.k_vars)
+        n_cont = np.count_nonzero(ix_cont)
+        if n_cont > 0:
+            dispersion = _compute_min_std_IQR(self.exog[:, ix_cont])
+            bw[ix_cont] = 1.06 * dispersion * self.nobs ** (-1.0 / (4 + n_cont))
+        return bw
+
+    # the message of the FutureWarning of the start of the bandwidth search
+    _search_start_msg = (
+        "The bandwidth search of bw={!r} starts at "
+        "1.06 * std * nobs ** (-1 / (4 + k_vars)).  After statsmodels 0.18 is "
+        "released, it will start at the normal reference bandwidths of the "
+        "continuous variables, 1.06 * min(std, IQR / 1.349) * "
+        "nobs ** (-1 / (4 + q)), where std and IQR are the standard deviation "
+        "and the interquartile range of the variable and q is the number of "
+        "continuous variables, so that the selected bandwidths can change.  "
+        "Pass bw explicitly to silence this warning, for example the bw "
+        "attribute of this model to keep the current bandwidths."
+    )
+
+    def _warn_search_start(self):
+        """
+        Warn if the start of the bandwidth search changes after 0.18
+
+        Notes
+        -----
+        The search starts at ``1.06 * s * n ** (-1 / (4 + k_vars))``, with the
+        standard deviation ``s`` of each variable.  After statsmodels 0.18 is
+        released, the start of the continuous variables will be
+        `_normal_reference`, and the start of the discrete variables will not
+        change.  Whether the selected bandwidths change is not checked, as it
+        takes a second search.
+        """
+        ix_cont, _, _ = _get_type_pos(self.var_type)
+        start = 1.06 * np.std(self.exog, axis=0)
+        start *= self.nobs ** (-1.0 / (4 + self.k_vars))
+        future = self._normal_reference()
+        if not np.allclose(start[ix_cont], future[ix_cont], rtol=1e-10, atol=0):
+            # called by _compute_reg_bw and _compute_efficient, which __init__
+            # calls, wrapped by deprecate_kwarg
+            warnings.warn(
+                self._search_start_msg.format(self._bw_method),
+                FutureWarning,
+                stacklevel=5,
+            )
+
+    def _compute_efficient(self, bw):
+        # The models of the sub-samples start their searches at their own
+        # normal reference bandwidths, the model warns once for the full sample
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore", message="The bandwidth search of bw=", category=FutureWarning
+            )
+            bw = super()._compute_efficient(bw)
+        if self._bw_method in ("cv_ls", "aic"):
+            self._warn_search_start()
+        return bw
 
 
 class KernelCensoredReg(KernelReg):

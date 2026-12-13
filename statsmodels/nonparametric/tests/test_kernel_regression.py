@@ -14,6 +14,12 @@ from statsmodels.tools.testing import warns_or_none
 
 nparam = sm.nonparametric
 
+# The start of the bandwidth searches of 'cv_ls' and 'aic' changes after
+# statsmodels 0.18 is released, see test_kernelreg_search_start_warns
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:The bandwidth search of bw=:FutureWarning"
+)
+
 
 class KernelRegressionTestBase:
     @classmethod
@@ -1481,8 +1487,9 @@ def test_kernelreg_r_squared(reg_type, var_type, r2):
 @pytest.mark.filterwarnings("ignore::FutureWarning")
 def test_kernelreg_normal_reference_bw():
     # 'normal_reference' is the rule of thumb bandwidth of the continuous
-    # variables, the same expression that supplies the starting values of
-    # 'cv_ls' and 'aic'
+    # variables, 1.06 * min(std, IQR / 1.349) * nobs ** (-1 / (4 + q)) with
+    # the number q of continuous variables.  For evenly spaced values, the
+    # standard deviation, 0.29 times the range, is the smaller.
     y = np.linspace(-1.0, 1.0, 200)
     x = np.linspace(-2.0, 2.0, 200)[:, None]
     model = KernelReg(y, x, "c", bw="normal_reference", rng=12345)
@@ -1498,7 +1505,7 @@ def test_kernelreg_normal_reference_bw():
     y2 = y + 0.5 * (x2[:, 1] == 1)
     for var_type in ("cu", "co"):
         model2 = KernelReg(y2, x2, var_type, bw="normal_reference", rng=12345)
-        h = 1.06 * np.std(x2[:, 0], axis=0) * 200 ** (-1.0 / (4 + 2))
+        h = 1.06 * np.std(x2[:, 0], axis=0) * 200 ** (-1.0 / (4 + 1))
         npt.assert_allclose(model2.bw, [h, 0.0], rtol=1e-12)
         # the local linear fit of the observations at the same level
         points = np.array([[-1.0, 0.0], [0.5, 1.0], [1.5, 2.0]])
@@ -1512,6 +1519,93 @@ def test_kernelreg_normal_reference_bw():
                 design.T @ (weights[:, None] * design), design.T @ (weights * y2[level])
             )
             npt.assert_allclose(mean_i, params[0], rtol=1e-10)
+
+
+def test_kernelreg_normal_reference_bw_of_tailed_variable():
+    # The quartiles of the continuous variable are -1 and 1 for any
+    # interpolation between order statistics, so that IQR / 1.349 = 2 / 1.349,
+    # which is smaller than its standard deviation, 2.5
+    x = np.r_[[-12.0] * 6, [-1.0] * 94, [0.0] * 100, [1.0] * 94, [12.0] * 6]
+    exog = np.column_stack((x, np.arange(300) % 3))
+    y = np.sin(x / 4) + (exog[:, 1] == 1) + 0.1 * np.cos(np.arange(300))
+    h = 1.06 * 2 / 1.349 * 300 ** (-1.0 / (4 + 1))
+    for var_type in ("cu", "co"):
+        model = KernelReg(y, exog, var_type, bw="normal_reference", rng=0)
+        npt.assert_allclose(model.bw, [h, 0.0], rtol=1e-12)
+    model = KernelReg(y, x, "c", bw="normal_reference", rng=0)
+    npt.assert_allclose(model.bw, h, rtol=1e-12)
+
+
+def _tailed_and_discrete(nobs):
+    # a continuous variable with heavy tails, whose IQR / 1.349 is smaller
+    # than its standard deviation, and a discrete variable
+    rng = np.random.default_rng(20261212)
+    x = rng.standard_t(2, nobs)
+    xd = rng.integers(0, 3, nobs)
+    y = np.sin(x) + (xd == 1) + 0.3 * rng.standard_normal(nobs)
+    q25, q75 = np.percentile(x, [25, 75])
+    assert (q75 - q25) / 1.349 < 0.9 * np.std(x)
+    return y, np.column_stack((x, xd))
+
+
+# aic_hurvich constructs models without rng
+@pytest.mark.filterwarnings("ignore:After 0.18 or January 2028:FutureWarning")
+@pytest.mark.parametrize("bw", ["cv_ls", "aic"])
+@pytest.mark.parametrize("var_type", ["c", "cu"])
+def test_kernelreg_search_start_warns(bw, var_type):
+    # The searches start at 1.06 * std * nobs ** (-1 / (4 + k_vars)), which
+    # differs from the rule of thumb of the continuous variable, with the
+    # interquartile range and with q = 1 continuous variable
+    y, exog = _tailed_and_discrete(40)
+    exog = exog[:, : len(var_type)]
+    match = f"The bandwidth search of bw='{bw}' starts at"
+    with pytest.warns(FutureWarning, match=match) as record:
+        KernelReg(y, exog, var_type, reg_type="lc", bw=bw, rng=0)
+    ours = [w for w in record if "bandwidth search" in str(w.message)]
+    assert len(ours) == 1
+    assert ours[0].filename == __file__
+
+
+def test_kernelreg_search_start_does_not_warn(recwarn):
+    # For evenly spaced values, the standard deviation is smaller than
+    # IQR / 1.349, and with one variable q = k_vars.  The rule of thumb
+    # itself does not search.  recwarn records the warning, which the
+    # module ignores.
+    x = np.linspace(-2.0, 2.0, 40)
+    y = np.sin(x) + 0.3 * np.random.default_rng(5).standard_normal(40)
+    y2, exog = _tailed_and_discrete(40)
+    defaults = nparam.EstimatorSettings(
+        efficient=True, randomize=False, n_sub=20, n_jobs=1
+    )
+    KernelReg(y, x, "c", reg_type="lc", bw="cv_ls", rng=0)
+    KernelReg(y2, exog, "cu", bw="normal_reference", defaults=defaults, rng=0)
+    assert not [w for w in recwarn if "bandwidth search" in str(w.message)]
+
+
+def test_kernelreg_search_start_warns_once_efficient():
+    # The models of the sub-samples do not warn, the model warns once for the
+    # full sample
+    y, exog = _tailed_and_discrete(80)
+    defaults = nparam.EstimatorSettings(
+        efficient=True, randomize=False, n_sub=40, n_jobs=1
+    )
+    match = "The bandwidth search of bw='cv_ls' starts at"
+    with pytest.warns(FutureWarning, match=match) as record:
+        KernelReg(y, exog, "cu", reg_type="lc", bw="cv_ls", defaults=defaults, rng=0)
+    ours = [w for w in record if "bandwidth search" in str(w.message)]
+    assert len(ours) == 1
+    assert ours[0].filename == __file__
+
+
+def test_censored_reg_search_start_warns():
+    y, exog = _tailed_and_discrete(40)
+    y = np.minimum(y, 1.0)
+    match = "The bandwidth search of bw='cv_ls' starts at"
+    with pytest.warns(FutureWarning, match=match) as record:
+        nparam.KernelCensoredReg(y, exog, "cu", "ll", bw="cv_ls", censor_val=1.0, rng=0)
+    ours = [w for w in record if "bandwidth search" in str(w.message)]
+    assert len(ours) == 1
+    assert ours[0].filename == __file__
 
 
 @pytest.mark.parametrize("scale", [1, 1000])
@@ -1977,11 +2071,12 @@ def test_kernelreg_efficient_normal_reference(
     # n_sub to the full sample: bw = c * dispersion * nobs ** (-1 / (4 + k)),
     # c the median or mean over the sub-samples of
     # bw_sub / (dispersion_sub * n_sub ** (-1 / (4 + k))).  With the normal
-    # reference rule, bw_sub = 1.06 * std_sub * n_sub ** (-1 / (4 + k)) and c
-    # is 1.06 times the median or mean of std_sub / dispersion_sub.  The
-    # sub-samples are consecutive blocks of n_sub observations, nobs is a
-    # multiple of n_sub, or the first n_sub observations of n_res random
-    # permutations.  return_only_bw=True gives the median of bw_sub.
+    # reference rule, bw_sub = 1.06 * dispersion_sub * n_sub ** (-1 / (4 + q))
+    # with q = k continuous variables, so that c = 1.06 and bw is the normal
+    # reference bandwidth of the full sample.  The sub-samples are
+    # consecutive blocks of n_sub observations, nobs is a multiple of n_sub,
+    # or the first n_sub observations of n_res random permutations.
+    # return_only_bw=True gives the median of bw_sub.
     rng = np.random.default_rng(20261216)
     exog = np.column_stack([rng.standard_normal(nobs), rng.exponential(size=nobs)])
     endog = exog[:, 0] + np.log1p(exog[:, 1]) + 0.3 * rng.standard_normal(nobs)
@@ -2009,14 +2104,12 @@ def test_kernelreg_efficient_normal_reference(
     else:
         subsamples = [exog[i : i + n_sub] for i in range(0, nobs, n_sub)]
     bw_sub = np.array(
-        [1.06 * np.std(sub, axis=0) * n_sub ** (-1 / 6) for sub in subsamples]
+        [1.06 * _dispersion(sub) * n_sub ** (-1 / 6) for sub in subsamples]
     )
     if return_only_bw:
         expected = np.median(bw_sub, axis=0)
     else:
-        ratios = np.array([np.std(sub, 0) / _dispersion(sub) for sub in subsamples])
-        center = np.median if return_median else np.mean
-        expected = 1.06 * center(ratios, axis=0) * _dispersion(exog) * nobs ** (-1 / 6)
+        expected = 1.06 * _dispersion(exog) * nobs ** (-1 / 6)
     npt.assert_allclose(model.bw, expected, rtol=1e-10)
 
 
