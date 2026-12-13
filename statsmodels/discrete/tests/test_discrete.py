@@ -3011,6 +3011,165 @@ def test_mnlogit_basinhopping():
         model.fit(method="basinhopping", callback=callb, seed=rs)
 
 
+def _mnlogit_array_data(nobs=80, seed=3482):
+    rng = np.random.default_rng(seed)
+    exog = sm.add_constant(rng.standard_normal((nobs, 2)))
+    endog = rng.integers(0, 3, nobs)
+    return endog, exog
+
+
+@pytest.mark.parametrize(
+    "to_endog",
+    [
+        lambda y: y.tolist(),
+        lambda y: np.eye(3)[y],
+        lambda y: np.eye(3, dtype=int)[y],
+        lambda y: pd.DataFrame(np.eye(3)[y]),
+    ],
+    ids=["list", "indicator-array", "indicator-int-array", "indicator-frame"],
+)
+def test_mnlogit_endog_input_forms(to_endog):
+    # a list, and indicator columns with one column per category, define the
+    # same model as the vector of the categories
+    endog, exog = _mnlogit_array_data()
+    expected = MNLogit(endog, exog).fit(disp=0)
+    res = MNLogit(to_endog(endog), exog).fit(disp=0)
+    assert res.model.J == 3
+    assert_equal(res.model.endog, endog)
+    assert_equal(res.model.wendog, np.eye(3)[endog])
+    assert res.model.names == {0: "0", 1: "1", 2: "2"}
+    assert res.model.endog_names == "y"
+    assert_allclose(res.params, expected.params, rtol=1e-8)
+    assert_allclose(res.bse, expected.bse, rtol=1e-6)
+    assert_allclose(res.llf, expected.llf, rtol=1e-10)
+
+
+def test_mnlogit_predict_probabilities():
+    from scipy import special
+
+    endog, exog = _mnlogit_array_data()
+    res = MNLogit(endog, exog).fit(disp=0)
+    model = res.model
+    params = np.asarray(res.params)
+    # the probabilities of the J categories are the softmax of the linear
+    # predictors, with zero for the reference category
+    linear = np.column_stack([np.zeros(exog.shape[0]), exog @ params])
+    expected = special.softmax(linear, axis=1)
+    pred = model.predict(params)
+    assert_allclose(pred.sum(axis=1), 1, rtol=1e-14)
+    assert_allclose(pred, expected, rtol=1e-12)
+    assert_allclose(model.predict(params, which="linear"), linear, rtol=1e-12)
+    assert_allclose(
+        model.predict(params, which="var"), expected * (1 - expected), rtol=1e-12
+    )
+    # a 1-dim exog is one observation
+    pred_row = model.predict(params, exog=exog[3])
+    assert pred_row.shape == (1, 3)
+    assert_allclose(pred_row, expected[[3]], rtol=1e-12)
+    assert_allclose(res.predict(exog[3]), expected[[3]], rtol=1e-12)
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit, MNLogit])
+@pytest.mark.parametrize("which", ["prob", "foo"])
+def test_binary_predict_which_invalid(model_class, which):
+    endog, exog = _mnlogit_array_data()
+    if model_class is MNLogit:
+        params = np.zeros((3, 2))
+    else:
+        endog = (endog > 0).astype(int)
+        params = np.zeros(3)
+    model = model_class(endog, exog)
+    with pytest.raises(ValueError, match="which"):
+        model.predict(params, which=which)
+
+
+@pytest.mark.parametrize(
+    "model_class, dist",
+    [(Logit, stats.logistic), (Probit, stats.norm)],
+    ids=["Logit", "Probit"],
+)
+def test_binary_predict_offset(model_class, dist):
+    endog, exog = _mnlogit_array_data()
+    endog = (endog > 0).astype(int)
+    nobs = endog.shape[0]
+    rng = np.random.default_rng(871)
+    offset = rng.uniform(-1, 1, nobs)
+    params = np.array([0.3, -0.5, 0.8])
+    xb = exog @ params
+    prob = dist.cdf(xb + offset)
+
+    model = model_class(endog, exog, offset=offset)
+    # the offset of the model is used for the data of the model
+    assert_allclose(model.predict(params, which="linear"), xb + offset, rtol=1e-12)
+    assert_allclose(model.predict(params), prob, rtol=1e-12)
+    assert_allclose(model.predict(params, which="var"), prob * (1 - prob), rtol=1e-12)
+    # new exog without an offset have a zero offset
+    assert_allclose(model.predict(params, exog=exog[:5]), dist.cdf(xb[:5]), rtol=1e-12)
+    # an offset in predict replaces the offset of the model
+    new_offset = offset[:5] + 0.25
+    assert_allclose(
+        model.predict(params, exog=exog[:5], offset=new_offset),
+        dist.cdf(xb[:5] + new_offset),
+        rtol=1e-12,
+    )
+    assert_allclose(
+        model.predict(params, offset=np.full(nobs, 0.5)),
+        dist.cdf(xb + 0.5),
+        rtol=1e-12,
+    )
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit, MNLogit])
+@pytest.mark.parametrize("check_rank", [True, False])
+def test_check_rank_degrees_of_freedom(model_class, check_rank):
+    endog, exog = _mnlogit_array_data()
+    nobs = endog.shape[0]
+    if model_class is not MNLogit:
+        endog = (endog > 0).astype(int)
+    # a duplicated column lowers the rank by one
+    exog = np.column_stack([exog, exog[:, 1]])
+    rank = exog.shape[1] - 1 if check_rank else exog.shape[1]
+    model = model_class(endog, exog, check_rank=check_rank)
+    if model_class is MNLogit:
+        # two equations that each have rank - 1 slopes
+        assert_allclose(model.df_model, 2 * (rank - 1))
+        assert_allclose(model.df_resid, nobs - 2 * (rank - 1) - 2)
+    else:
+        assert_allclose(model.df_model, rank - 1)
+        assert_allclose(model.df_resid, nobs - rank)
+
+
+@pytest.mark.thread_unsafe("Patches a module attribute")
+def test_fit_regularized_cvxopt_not_installed(monkeypatch):
+    from statsmodels.discrete import discrete_model
+
+    monkeypatch.setattr(discrete_model, "have_cvxopt", False)
+    endog, exog = _mnlogit_array_data()
+    model = Logit((endog > 0).astype(int), exog)
+    with pytest.raises(ValueError, match="Cannot use l1_cvxopt_cp as cvxopt"):
+        model.fit_regularized(method="l1_cvxopt_cp", alpha=1.0, disp=0)
+
+
+def test_mnlogit_fit_regularized_start_params():
+    endog, exog = _mnlogit_array_data()
+    model = MNLogit(endog, exog)
+    res = model.fit(disp=0)
+    start = np.asarray(res.params).ravel(order="F")
+    # alpha = 0 is the unpenalized estimate, and the start is the optimum
+    res_l1 = model.fit_regularized(start_params=start, alpha=0, disp=0, acc=1e-12)
+    assert_allclose(res_l1.params, res.params, rtol=1e-5)
+    assert_allclose(res_l1.llf, res.llf, rtol=1e-10)
+
+
+def test_mnlogit_summary_yname_list():
+    endog, exog = _mnlogit_array_data()
+    res = MNLogit(endog, exog).fit(disp=0)
+    text = res.summary(yname_list=["first", "second"]).as_text()
+    assert "first" in text
+    assert "second" in text
+    assert "y=1" not in text
+
+
 def test_perfect_prediction():
     cur_dir = Path(__file__).resolve().parent
     iris_dir = Path(cur_dir).joinpath("..", "..", "genmod", "tests", "results")
@@ -3038,6 +3197,49 @@ def test_perfect_prediction():
 
     # The following does not warn but message in summary()
     mod.fit(method="bfgs", disp=False, maxiter=50)
+
+
+@pytest.mark.filterwarnings(
+    "ignore::statsmodels.tools.sm_exceptions.PerfectSeparationWarning",
+    "ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning",
+)
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+@pytest.mark.parametrize("separation", ["complete", "quasi"])
+def test_binary_summary_separation(model_class, separation):
+    # the summary adds a note if the observations are predicted (almost)
+    # perfectly. Newton does not converge in either case, the slope increases
+    # in every iteration.
+    if separation == "complete":
+        x = np.concatenate([np.linspace(-3, -0.2, 20), np.linspace(0.2, 3, 20)])
+        endog = (x > 0).astype(int)
+    else:
+        # the 10 observations at zero are not separated, 60 of 70 are
+        x = np.concatenate(
+            [np.linspace(-3, -0.5, 30), np.linspace(0.5, 3, 30), np.zeros(10)]
+        )
+        endog = np.concatenate([np.zeros(30), np.ones(30), np.tile([0, 1], 5)])
+    res = model_class(endog, sm.add_constant(x)).fit(maxiter=100, disp=0)
+    fitted = res.predict()
+    close = (np.abs(endog - fitted) < 1e-4).mean()
+    assert_allclose(close, 1.0 if separation == "complete" else 6 / 7)
+    text = res.summary().as_text()
+    assert ("Complete Separation" in text) == (separation == "complete")
+    assert ("Possibly complete quasi-separation" in text) == (separation == "quasi")
+
+    # results that were pickled by statsmodels 0.14 do not have the note
+    # stored and the summary computes it from the data
+    res_old = pickle.loads(pickle.dumps(res))
+    del res_old._results._separation_etext
+    text_old = res_old.summary().as_text()
+    assert ("Complete Separation" in text_old) == (separation == "complete")
+    assert ("Possibly complete quasi-separation" in text_old) == (separation == "quasi")
+
+
+def test_binary_summary_no_separation():
+    endog, exog = _mnlogit_array_data()
+    res = Logit((endog > 0).astype(int), exog).fit(disp=0)
+    text = res.summary().as_text()
+    assert "separation" not in text
 
 
 def test_poisson_predict():
@@ -5736,6 +5938,258 @@ class TestMNLogitScoreTest:
         assert 0 <= test_result.pvalue.item() <= 1
         # 1 extra column * (J-1=3) equations = 3 constraints
         assert test_result.k_constraint == 3
+
+
+@pytest.mark.parametrize("link_name", ["Logit", "Probit"])
+def test_binary_model_matches_glm_binomial(link_name):
+    # Logit and Probit are the binomial GLM with the logit and probit link
+    from statsmodels.genmod import families
+
+    rng = np.random.default_rng(47109)
+    nobs = 150
+    exog = sm.add_constant(rng.standard_normal((nobs, 2)))
+    offset = rng.uniform(-0.5, 0.5, nobs)
+    if link_name == "Logit":
+        model_class = Logit
+        noise = rng.logistic(size=nobs)
+    else:
+        model_class = Probit
+        noise = rng.standard_normal(nobs)
+    endog = (exog @ [0.2, 0.9, -0.7] + offset + noise > 0).astype(int)
+    family = families.Binomial(link=getattr(families.links, link_name)())
+    model = model_class(endog, exog, offset=offset)
+    glm = sm.GLM(endog, exog, family=family, offset=offset)
+
+    # parameters that are not the optimum
+    params = np.array([0.1, 0.5, -0.4])
+    assert_allclose(model.loglike(params), glm.loglike(params, scale=1.0), rtol=1e-12)
+    assert_allclose(model.score(params), glm.score(params, scale=1.0), rtol=1e-9)
+    assert_allclose(
+        model.hessian(params),
+        glm.hessian(params, scale=1.0, observed=True),
+        rtol=1e-9,
+    )
+
+    res = model.fit(disp=0, tol=1e-12)
+    res_glm = glm.fit()
+    # the optimizers stop at different points, the GLM is IRLS
+    assert_allclose(res.params, res_glm.params, rtol=1e-5)
+    assert_allclose(res.llf, res_glm.llf, rtol=1e-9)
+    assert_allclose(res.llnull, res_glm.llnull, rtol=1e-9)
+    assert_allclose(res.aic, res_glm.aic, rtol=1e-9)
+    assert_allclose(res.bic, res_glm.bic, rtol=1e-9)
+    # the covariance of the discrete model is the inverse of the observed
+    # information, which the GLM uses only for the canonical link
+    cov = np.linalg.inv(-glm.hessian(res.params, scale=1.0, observed=True))
+    assert_allclose(res.bse, np.sqrt(np.diag(cov)), rtol=1e-8)
+
+    mu = res.predict()
+    assert_allclose(mu, family.fitted(res.model.predict(res.params, which="linear")))
+    assert_allclose(res.resid_response, endog - mu, rtol=1e-12)
+    assert_allclose(
+        res.resid_pearson, (endog - mu) / np.sqrt(mu * (1 - mu)), rtol=1e-12
+    )
+    assert_allclose(res.resid_dev, family.resid_dev(endog, mu), rtol=1e-9)
+
+
+def test_mnlogit_two_categories_match_logit():
+    rng = np.random.default_rng(90210)
+    nobs = 120
+    exog = sm.add_constant(rng.standard_normal((nobs, 2)))
+    endog = (exog @ [0.1, 0.8, -0.6] + rng.logistic(size=nobs) > 0).astype(int)
+    mnlogit = MNLogit(endog, exog)
+    logit = Logit(endog, exog)
+
+    # fixed parameters that are not the optimum
+    params = np.array([0.3, -0.2, 0.5])
+    assert_allclose(mnlogit.loglike(params), logit.loglike(params), rtol=1e-12)
+    assert_allclose(mnlogit.score(params), logit.score(params), rtol=1e-10)
+    assert_allclose(mnlogit.score_obs(params), logit.score_obs(params), rtol=1e-10)
+    assert_allclose(mnlogit.hessian(params), logit.hessian(params), rtol=1e-10)
+    prob = logit.predict(params)
+    assert_allclose(
+        mnlogit.predict(params[:, None]), np.column_stack((1 - prob, prob)), rtol=1e-12
+    )
+
+    res = mnlogit.fit(disp=0, tol=1e-12)
+    res_logit = logit.fit(disp=0, tol=1e-12)
+    assert_allclose(np.asarray(res.params)[:, 0], res_logit.params, rtol=1e-6)
+    assert_allclose(np.asarray(res.bse)[:, 0], res_logit.bse, rtol=1e-6)
+    assert_allclose(res.cov_params(), res_logit.cov_params(), rtol=1e-6)
+    assert_allclose(np.asarray(res.conf_int())[0], res_logit.conf_int(), rtol=1e-6)
+    assert_allclose(res.llf, res_logit.llf, rtol=1e-10)
+    assert_allclose(res.llnull, res_logit.llnull, rtol=1e-8)
+    assert_allclose(res.aic, res_logit.aic, rtol=1e-10)
+    assert_allclose(res.bic, res_logit.bic, rtol=1e-10)
+    assert_allclose(res.df_model, res_logit.df_model)
+    assert_allclose(res.df_resid, res_logit.df_resid)
+    assert_equal(res.pred_table(), res_logit.pred_table())
+    assert_allclose(res.resid_response[:, 1], res_logit.resid_response, rtol=1e-6)
+    assert_allclose(res.resid_response[:, 0], -res_logit.resid_response, rtol=1e-6)
+
+
+def test_mnlogit_derivatives_numerical():
+    from statsmodels.tools.numdiff import approx_fprime
+
+    endog, exog = _mnlogit_array_data()
+    model = MNLogit(endog, exog)
+    # parameters that are not the optimum, 3 coefficients in 2 equations
+    params = np.array([0.2, -0.3, 0.5, 0.1, 0.4, -0.2])
+
+    score = approx_fprime(params, model.loglike, centered=True)
+    assert_allclose(model.score(params), score, rtol=1e-6)
+    hessian = approx_fprime(params, model.score, centered=True)
+    assert_allclose(model.hessian(params), hessian, rtol=1e-6)
+    # the log-likelihood of an observation sums the columns of loglikeobs
+    jac = approx_fprime(params, lambda p: model.loglikeobs(p).sum(1), centered=True)
+    # atol: the error of the centered difference is of the order 1e-10
+    assert_allclose(model.score_obs(params), jac, rtol=1e-6, atol=1e-8)
+    assert_allclose(model.score_obs(params).sum(0), model.score(params), rtol=1e-12)
+    assert_allclose(model.loglikeobs(params).sum(), model.loglike(params), rtol=1e-12)
+    llf, score = model.loglike_and_score(params)
+    assert_allclose(llf, model.loglike(params), rtol=1e-12)
+    assert_allclose(score, model.score(params), rtol=1e-12)
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+def test_binary_derivatives_complex_step(model_class):
+    # complex step derivatives of the log-likelihood are exact and need the
+    # log-likelihood to accept complex parameters
+    from statsmodels.tools.numdiff import approx_fprime_cs
+
+    endog, exog = _mnlogit_array_data()
+    model = model_class((endog > 0).astype(int), exog)
+    params = np.array([0.3, -0.2, 0.5])
+    assert_allclose(
+        model.score(params), approx_fprime_cs(params, model.loglike), rtol=1e-9
+    )
+    assert_allclose(
+        model.score_obs(params), approx_fprime_cs(params, model.loglikeobs), rtol=1e-9
+    )
+    assert_allclose(
+        model.hessian(params), approx_fprime_cs(params, model.score), rtol=1e-8
+    )
+
+
+def test_logit_complex_step_extreme_linpred():
+    # the complex log-likelihood does not overflow for a large linear
+    # predictor of either sign
+    from scipy import special
+
+    from statsmodels.tools.numdiff import approx_fprime_cs
+
+    x = np.array([-800.0, -30.0, -1.0, 0.5, 30.0, 800.0])
+    endog = np.array([1, 0, 1, 0, 0, 1])
+    exog = np.column_stack((np.ones(x.shape[0]), x))
+    model = Logit(endog, exog)
+    params = np.array([0.0, 1.0])
+    q = 2 * endog - 1
+    # log Phi(z) = -log(1 + exp(-z)), evaluated stably with the log of expit
+    expected = special.log_expit(q * x)
+    assert_allclose(model.loglikeobs(params), expected, rtol=1e-12)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        score_cs = approx_fprime_cs(params, model.loglike)
+        jac_cs = approx_fprime_cs(params, model.loglikeobs)
+    # the score of the observations is (y - expit(x)) * (1, x)
+    expected_jac = (endog - special.expit(x))[:, None] * exog
+    assert_allclose(jac_cs, expected_jac, rtol=1e-9)
+    assert_allclose(score_cs, expected_jac.sum(0), rtol=1e-9)
+
+
+def _mnlogit_multinom_data():
+    # 60 observations with 3 categories, generated by simulation in R
+    x1 = np.array(
+        [1.62, 0.29, -0.2, 0.7, -0.36, -0.51, -0.73, 1.76, 0.07, 1.78, 1.65, -0.11,
+         -0.9, -0.67, 0.58, 0.51, 0.1, -1.02, 0.08, 1.29, -0.2, 1.71, -0.19, -0.33,
+         -0.12, -0.08, -1.26, 0.15, 0.65, -0.44, -1.82, 2.38, 0.64, 0.28, 0.62, 2.38,
+         1.58, -0.15, -1.25, 1.31, 0.32, 1.68, -1.28, 0.88, 0.41, -0.47, 0.06, -1.63,
+         0.06, 1.22, -0.08, 0.33, -0.68, -1.69, -0.66, -0.66, 1.02, -0.41, 0.43,
+         -0.64]
+    )  # fmt: skip
+    x2 = np.array(
+        [-1.48, -0.71, 0.67, -0.87, -0.74, 1.12, 0.4, -1.33, 0.84, -0.03, -0.03,
+         -1.45, -0.16, -0.1, -1.41, 0.48, -0.33, 1.11, -0.58, -0.82, -0.6, -1.09,
+         1.69, 1.04, -0.23, 0.43, 0.79, 0.89, -0.32, 0.8, 0.0, -1.06, 1.91, 0.55,
+         2.11, -0.15, 0.62, -0.88, 0.38, 0.93, -0.19, -1.16, 1.6, -0.96, 0.09, -1.7,
+         0.69, 0.77, -0.66, -2.73, -0.09, 1.18, 0.35, 0.02, -0.66, -0.07, 0.22, 1.41,
+         -1.08, 0.58]
+    )  # fmt: skip
+    y = np.array(
+        [0, 1, 0, 1, 1, 2, 2, 0, 2, 1, 1, 1, 1, 2, 1, 2, 2, 2, 0, 1, 0, 2, 2, 2, 1,
+         0, 2, 2, 1, 0, 2, 1, 0, 2, 2, 1, 1, 0, 0, 0, 1, 1, 2, 0, 2, 0, 0, 2, 2, 1,
+         1, 2, 1, 0, 0, 2, 0, 2, 1, 2]
+    )  # fmt: skip
+    groups = np.repeat(np.arange(12), 5)
+    return y, sm.add_constant(np.column_stack((x1, x2))), groups
+
+
+def test_mnlogit_multinom_reference():
+    # Reference values from R: nnet::multinom(factor(y) ~ x1 + x2, Hess=TRUE,
+    # reltol=1e-15, maxit=1000) for the estimates, vcov and logLik, and the
+    # package sandwich, sandwich(model) for HC0, vcovCL(model, cluster=g,
+    # type="HC0", cadjust=FALSE) for clusters and kernHAC(model,
+    # prewhite=FALSE, bw=3, kernel="Bartlett", adjust=FALSE) for HAC. The
+    # coefficients are ordered by equation, like the flattened params.
+    endog, exog, groups = _mnlogit_multinom_data()
+    params = [-0.267690142288, 0.564404273903, -0.510830647425,
+              -0.0407787842167, -0.447037696929, 1.08574632189]  # fmt: skip
+    bse = {
+        "nonrobust": [0.403296185844, 0.390254875702, 0.432069050576,
+                      0.380789501266, 0.414297270256, 0.459964265708],
+        "HC0": [0.379611988146, 0.396616057932, 0.409426044928,
+                0.394876157964, 0.436188529386, 0.499772137489],
+        "cluster": [0.350063448636, 0.345620060485, 0.358388750299,
+                    0.358095358583, 0.447244664836, 0.384928198506],
+        "HAC": [0.371995543856, 0.388812169119, 0.415563132913,
+                0.37135304651, 0.422134236025, 0.447781866923],
+    }  # fmt: skip
+    fit_kwds = {
+        "nonrobust": {},
+        "HC0": {},
+        "cluster": {
+            "cov_kwds": {
+                "groups": groups,
+                "use_correction": False,
+                "df_correction": False,
+            }
+        },
+        "HAC": {"cov_kwds": {"maxlags": 2, "use_correction": False}},
+    }
+    model = MNLogit(endog, exog)
+    for cov_type, expected in bse.items():
+        res = model.fit(disp=0, tol=1e-12, cov_type=cov_type, **fit_kwds[cov_type])
+        assert res.cov_type == cov_type
+        assert_allclose(np.asarray(res.params).ravel(order="F"), params, rtol=1e-6)
+        assert_allclose(np.asarray(res.bse).ravel(order="F"), expected, rtol=1e-6)
+    assert_allclose(res.llf, -52.0758165363, rtol=1e-10)
+    assert_allclose(res.aic, 116.151633073, rtol=1e-10)
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+def test_binary_derivatives_for_margins(model_class):
+    # The derivatives of the predicted probability that the marginal effects use,
+    # without exog the exog of the model is used
+    from scipy import stats
+
+    endog, exog = _mnlogit_array_data()
+    model = model_class((endog > 0).astype(int), exog)
+    params = np.array([0.2, -0.3, 0.5])
+    dist = stats.logistic if model_class is Logit else stats.norm
+    pdf = dist.pdf(exog @ params)[:, None]
+
+    d_params = model._derivative_predict(params)
+    assert_allclose(d_params, pdf * exog, rtol=1e-12)
+    assert_allclose(model._derivative_predict(params, exog=exog), d_params, rtol=1e-14)
+    d_exog = model._derivative_exog(params)
+    assert_allclose(d_exog, pdf * params, rtol=1e-12)
+    assert_allclose(model._derivative_exog(params, exog=exog), d_exog, rtol=1e-14)
+    # an offset shifts the linear predictor
+    offset = np.linspace(-0.5, 0.5, exog.shape[0])
+    pdf_off = dist.pdf(exog @ params + offset)[:, None]
+    assert_allclose(
+        model._derivative_predict(params, offset=offset), pdf_off * exog, rtol=1e-12
+    )
 
 
 def test_logit_loglikeobs_extreme_linpred():

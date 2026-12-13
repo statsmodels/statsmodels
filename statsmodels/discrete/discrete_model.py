@@ -127,7 +127,7 @@ params : ndarray
 """
 
 _check_rank_doc = """
-    check_rank : bool
+    check_rank : bool, optional
         Check exog rank to determine model degrees of freedom. Default is
         True. Setting to False reduces model initialization time when
         exog.shape[1] is large.
@@ -610,14 +610,14 @@ class BinaryModel(DiscreteModel):
         ----------
         params : array_like
             Fitted parameters of the model.
-        exog : array_like
+        exog : array_like, optional
             1d or 2d array of exogenous values.  If not supplied, the
             whole exog attribute of the model is used.
-        which : {'mean', 'linear', 'var', 'prob'}, optional
+        which : {'mean', 'linear', 'var'}, optional
             Statistic to predict. Default is 'mean'.
 
             - 'mean' returns the conditional expectation of endog E(y | x),
-              i.e., exp of linear predictor.
+              i.e., the probability that endog is one.
             - 'linear' returns the linear predictor of the mean function.
             - 'var' returns the estimated variance of endog implied by the
               model.
@@ -628,7 +628,7 @@ class BinaryModel(DiscreteModel):
 
         Returns
         -------
-        array
+        ndarray
             Fitted values at exog.
         """
         # Use fit offset if appropriate
@@ -860,20 +860,25 @@ class MultinomialModel(BinaryModel):
         params : array_like
             2d array of fitted parameters of the model. Should be in the
             order returned from the model.
-        exog : array_like
+        exog : array_like, optional
             1d or 2d array of exogenous values.  If not supplied, the
             whole exog attribute of the model is used. If a 1d array is given
             it assumed to be 1 row of exogenous variables. If you only have
             one regressor and would like to do prediction, you must provide
             a 2d array with shape[1] == 1.
-        which : {'mean', 'linear', 'var', 'prob'}, optional
+        which : {'mean', 'linear', 'var'}, optional
             Statistic to predict. Default is 'mean'.
 
-            - 'mean' returns the conditional expectation of endog E(y | x),
-              i.e., exp of linear predictor.
-            - 'linear' returns the linear predictor of the mean function.
-            - 'var' returns the estimated variance of endog implied by the
-              model.
+            - 'mean' returns the probabilities of the categories of endog.
+            - 'linear' returns the linear predictors of the categories, which
+              are zero for the reference category.
+            - 'var' returns the variance of the indicator of each category
+              implied by the model.
+
+        Returns
+        -------
+        ndarray
+            Array with shape (nobs, J) with a column for each category.
 
         Notes
         -----
@@ -3338,7 +3343,9 @@ class MNLogit(MultinomialModel):
         `endog` is an 1-d vector of the endogenous response.  `endog` can
         contain strings, ints, or floats or may be a pandas Categorical Series.
         Note that if it contains strings, every distinct string will be a
-        category.  No stripping of whitespace is done.
+        category.  No stripping of whitespace is done. It can also be a
+        nobs x J array or DataFrame of indicator columns, one for each
+        category, and the first column is the reference category.
     exog : array_like
         A nobs x k array where `nobs` is the number of observations and `k`
         is the number of regressors. An intercept is not included by default
@@ -3351,12 +3358,13 @@ class MNLogit(MultinomialModel):
         A reference to the endogenous response variable
     exog : ndarray
         A reference to the exogenous design.
-    J : float
-        The number of choices for the endogenous variable. Note that this
-        is zero-indexed.
-    K : float
-        The actual number of parameters for the exogenous design.  Includes
-        the constant if the design has one.
+    J : int
+        The number of categories of the endogenous variable, including the
+        reference category.
+    K : int
+        The number of columns of the exogenous design, which is the number
+        of parameters in each of the J - 1 equations.  Includes the constant
+        if the design has one.
     names : dict of int to str
         A dictionary mapping the column number in `wendog` to the string
         label of the corresponding category in `endog`. The first entry
@@ -3500,9 +3508,11 @@ class MNLogit(MultinomialModel):
 
         Returns
         -------
-        loglike : ndarray
-            The log likelihood for each observation of the model evaluated
-            at `params`. See Notes
+        loglike : ndarray, (nobs, J)
+            The log likelihood of each observation and category of the model
+            evaluated at `params`. The element in row i and column j is
+            :math:`d_{ij}\\ln p_{ij}`, and the sum of a row is the log
+            likelihood of the observation. See Notes
 
         Notes
         -----
@@ -3610,7 +3620,7 @@ class MNLogit(MultinomialModel):
 
         Returns
         -------
-        hess : ndarray, (J*K, J*K)
+        hess : ndarray, (K*(J-1), K*(J-1))
             The Hessian, second derivative of log-likelihood function with
             respect to the flattened parameters, evaluated at `params`
 
@@ -3622,8 +3632,9 @@ class MNLogit(MultinomialModel):
         :math:`\\boldsymbol{1}\\left(j=l\\right)` equals 1 if `j` = `l` and 0
         otherwise.
 
-        The actual Hessian matrix has J**2 * K x K elements. Our Hessian
-        is reshaped to be square (J*K, J*K) so that the solvers can use it.
+        The actual Hessian matrix has (J-1)**2 * K x K elements. Our Hessian
+        is reshaped to be square (K*(J-1), K*(J-1)) so that the solvers can
+        use it.
 
         This implementation does not take advantage of the symmetry of
         the Hessian and could probably be refactored for speed.
@@ -6130,7 +6141,7 @@ class BinaryResults(DiscreteResults):
 
         etext = []
         if predclose_sum == len(fittedvalues):  # TODO: nobs?
-            wstr = "Complete Separation: The results show that there is"
+            wstr = "Complete Separation: The results show that there is "
             wstr += "complete separation or perfect prediction.\n"
             wstr += "In this case the Maximum Likelihood Estimator does "
             wstr += "not exist and the parameters\n"
@@ -6154,6 +6165,11 @@ class BinaryResults(DiscreteResults):
         threshold : float, optional
             Number between 0 and 1. Threshold above which a prediction is
             considered 1 and below which a prediction is considered 0.
+
+        Returns
+        -------
+        ndarray
+            The 2 by 2 array of counts.
 
         Notes
         -----
@@ -6395,6 +6411,11 @@ class MultinomialResults(DiscreteResults):
         """
         Returns the J x J prediction table.
 
+        Returns
+        -------
+        ndarray
+            The J by J array of counts.
+
         Notes
         -----
         pred_table[i,j] refers to the number of times "i" was observed and
@@ -6421,6 +6442,22 @@ class MultinomialResults(DiscreteResults):
         return -2 * self.llf + np.log(self.nobs) * (self.df_model + self.model.J - 1)
 
     def conf_int(self, alpha=0.05):
+        """
+        Compute the confidence interval of the fitted parameters.
+
+        Parameters
+        ----------
+        alpha : float, optional
+            The significance level for the confidence interval, i.e., the
+            default alpha = .05 returns a 95% confidence interval.
+
+        Returns
+        -------
+        ndarray
+            Array with shape (J - 1, K, 2). The first axis are the equations,
+            the second the explanatory variables, and the last has the lower
+            and upper bound of the interval.
+        """
         confint = super(DiscreteResults, self).conf_int(alpha=alpha)
         return confint.transpose(2, 0, 1)
 
