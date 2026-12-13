@@ -1066,6 +1066,25 @@ class GLM(base.LikelihoodModel):
         dev = self._unscaled_deviance(mu)
         return float(dev) if np.isfinite(dev) else None
 
+    def _mean_in_domain(self, mu):
+        """
+        True if no mean of a family with a positive mean is negative
+
+        The deviance clips the ratio of endog and the mean, so that it is
+        finite for a negative mean, for example of the Gamma family with the
+        inverse power link. Zero is included, since the inverse of the log
+        link can be zero by underflow.
+        """
+        positive = (
+            families.Poisson,
+            families.Gamma,
+            families.InverseGaussian,
+            families.NegativeBinomial,
+        )
+        if isinstance(self.family, positive):
+            return bool(np.all(mu >= 0))
+        return True
+
     def _canonical_link(self):
         """True if the link of the family is its canonical link"""
         family = self.family
@@ -1099,9 +1118,12 @@ class GLM(base.LikelihoodModel):
                 return True
         return False
 
-    def _halve_irls_step(self, params, params_prev, lin_pred, mu, dev_prev=None):
+    def _halve_irls_step(
+        self, params, params_prev, lin_pred, mu, dev_prev=None, check_domain=False
+    ):
         """
-        Halve an IRLS step that gives a non-finite or a larger deviance
+        Halve an IRLS step that gives a non-finite or a larger deviance, or a
+        negative mean of a family with a positive mean
 
         Parameters
         ----------
@@ -1116,6 +1138,9 @@ class GLM(base.LikelihoodModel):
         dev_prev : float, optional
             Deviance with scale 1 before the step. A step that increases the
             deviance is only halved if it is given.
+        check_domain : bool, optional
+            If True, a step that gives a negative mean of a family with a
+            positive mean is halved as well.
 
         Returns
         -------
@@ -1132,11 +1157,12 @@ class GLM(base.LikelihoodModel):
 
         Notes
         -----
-        The full step is used if its deviance and IRLS weights are finite, and
-        the deviance does not increase if `dev_prev` is given, apart from a
-        small relative tolerance. Otherwise the step is halved up to 30 times
-        towards the previous parameters. If no step is found that does not
-        increase the deviance, the first step with a finite deviance is used.
+        The full step is used if its deviance and IRLS weights are finite, its
+        mean is not negative for a family with a positive mean if
+        `check_domain` is True, and the deviance does not increase if
+        `dev_prev` is given, apart from a small relative tolerance. Otherwise
+        the step is halved up to 30 times towards the previous parameters. If
+        no such step is found, the first step with a finite deviance is used.
         A ValueError is raised if there is no step with a finite deviance.
         """
         max_halvings = 30
@@ -1153,7 +1179,8 @@ class GLM(base.LikelihoodModel):
                 dev = self._finite_deviance(mu)
                 if dev is None:
                     continue
-                if not finite_prev or dev <= dev_prev + tol:
+                in_domain = not check_domain or self._mean_in_domain(mu)
+                if in_domain and (not finite_prev or dev <= dev_prev + tol):
                     return params, lin_pred, mu, dev, k > 0
                 if first_finite is None:
                     first_finite = (params, lin_pred, mu, dev, k > 0)
@@ -1163,6 +1190,40 @@ class GLM(base.LikelihoodModel):
             "The IRLS step could not be halved to a step with a finite "
             "deviance. Provide better start_params."
         )
+
+    def _halve_start_step(self, lin_pred, lin_pred_prev):
+        """
+        Halve a step from the starting values of the mean to a negative mean
+
+        Parameters
+        ----------
+        lin_pred : ndarray
+            Linear predictor after the full IRLS step.
+        lin_pred_prev : ndarray
+            Linear predictor before the step, which gives a mean that is not
+            negative.
+
+        Returns
+        -------
+        lin_pred : ndarray
+            The linear predictor of the halved step.
+        mu : ndarray
+            The mean of the halved step.
+
+        Notes
+        -----
+        The starting values of the mean are not a fit of the model, so that
+        there are no previous parameters. The step is halved on the scale of
+        the linear predictor, up to 30 times, until the mean is not negative.
+        The next IRLS step starts from that mean, as from starting values.
+        """
+        with np.errstate(all="ignore"):
+            for _ in range(30):
+                lin_pred = 0.5 * (lin_pred + lin_pred_prev)
+                mu = self.family.fitted(lin_pred)
+                if self._mean_in_domain(mu):
+                    break
+        return lin_pred, mu
 
     def _update_history(self, tmp_result, mu, history):
         """
@@ -1608,17 +1669,25 @@ class GLM(base.LikelihoodModel):
         up to 30 times, so that the fit converges from starting values for
         which the full step overflows. For the canonical link of the family,
         where IRLS is Newton's method, a step that increases the deviance is
-        halved as well. The convergence is not tested after a halved step. If
-        there is no finite step a ``ValueError`` is raised, and a
-        ``ValueError`` is raised if the mean or the weights at start_params
-        are not finite.
+        halved as well, and so is a step that gives a negative mean of a
+        family with a positive mean, for example of the Gamma family with the
+        inverse power link, if a step with a mean that is not negative is
+        found. The first step, from the starting values of the mean, is then
+        halved on the scale of the linear predictor, towards the linear
+        predictor of the starting values, and IRLS starts again from that
+        mean. The convergence is not tested after a halved step. If there is
+        no finite step a ``ValueError`` is raised, and a ``ValueError`` is
+        raised if the mean or the weights at start_params are not finite.
 
         .. versionchanged:: 0.16.0
 
            Steps of IRLS and of Newton's method are halved. Before, a step
            that was not finite gave nan parameters with ``converged`` True for
            Newton's method, and the IRLS fit raised a ``ValueError`` that did
-           not mention start_params.
+           not mention start_params. Steps of IRLS that give a negative mean
+           for a canonical link are halved, so that the fit of the Gamma
+           family with its inverse power link no longer ends with negative
+           fitted values.
         """
         if isinstance(scale, str):
             scale = string_like(scale, "scale", options=("x2", "dev"))
@@ -1861,16 +1930,24 @@ class GLM(base.LikelihoodModel):
                 wlsendog, wlsexog, self.weights, check_endog=True, check_weights=True
             )
             wls_results = wls_mod.fit(method=wls_method)
+            lin_pred_prev = lin_pred
             lin_pred = np.dot(self.exog, wls_results.params)
             lin_pred += self._offset_exposure
             halved = False
+            restarted = False
             if params_prev is not None:
-                # a step that gives a non-finite deviance (or a larger one,
-                # for a canonical link) is halved towards the last parameters
+                # a step that gives a non-finite deviance (or a larger one or
+                # a negative mean, for a canonical link) is halved towards the
+                # last parameters
                 with np.errstate(all="ignore"):
                     mu = self.family.fitted(lin_pred)
                 params, lin_pred, mu, dev, halved = self._halve_irls_step(
-                    wls_results.params, params_prev, lin_pred, mu, dev_prev
+                    wls_results.params,
+                    params_prev,
+                    lin_pred,
+                    mu,
+                    dev_prev,
+                    check_domain=monotone,
                 )
                 if monotone:
                     dev_prev = dev
@@ -1884,10 +1961,19 @@ class GLM(base.LikelihoodModel):
                         "gave a non-finite linear predictor or mean. Provide "
                         "start_params."
                     )
+                if monotone and not self._mean_in_domain(mu):
+                    # there are no previous parameters, so the step is halved
+                    # towards the previous linear predictor, which restarts
+                    # IRLS from a mean that is not negative
+                    lin_pred, mu = self._halve_start_step(lin_pred, lin_pred_prev)
+                    restarted = True
                 if monotone:
                     dev_prev = self._unscaled_deviance(mu)
             last_halved = halved
-            params_prev = np.asarray(wls_results.params, dtype=float)
+            # the linear predictor of a restart is not a fit of the model
+            params_prev = (
+                None if restarted else np.asarray(wls_results.params, dtype=float)
+            )
             history = self._update_history(wls_results, mu, history)
             self.scale = self.estimate_scale(mu)
             if endog.squeeze().ndim == 1 and np.allclose(mu - endog, 0):
