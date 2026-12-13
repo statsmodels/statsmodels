@@ -722,7 +722,7 @@ class TestKernelReg(KernelRegressionTestBase):
         # Conditional Mean
         # at the observations sorted by y: fit() returned the means in this
         # order before it kept the order of the observations
-        sm_mean, sm_mfx = model.fit(model.exog[np.argsort(model.endog[:, 0])])
+        sm_mean, sm_mfx = model.fit(model.exog[np.argsort(model.endog)])
         sm_mean = sm_mean[0:5]
         sm_mfx = sm_mfx[0:5]
         res_mean = [28.569317, 29.523178, 31.840140, 31.938275, 31.193033]
@@ -1265,7 +1265,7 @@ def test_censored_reg_in_order_of_observations():
     model = nparam.KernelCensoredReg(
         y, exog, "cc", "ll", bw=bw, censor_val=censor_val, rng=0
     )
-    npt.assert_equal(model.endog[:, 0], y)
+    npt.assert_equal(model.endog, y)
     npt.assert_equal(model.exog, exog)
 
     order = np.argsort(y)
@@ -3002,7 +3002,7 @@ def test_censored_reg_sig_test_continuous(cols, prob):
     y, exog = _randomly_censored(nobs, 0.5, False, rng, prob)
     model = nparam.KernelCensoredReg(y, exog, "cc", "ll", bw=bw, censor_val=0.8, rng=0)
     # the observations in the order of the model
-    y, exog = model.endog[:, 0], model.exog
+    y, exog = model.endog, model.exog
     weights = _km_weights(y, 0.8)
     npt.assert_allclose(model.W_in[:, 0], weights, rtol=1e-12)
     positive = weights[weights > 0]
@@ -3067,7 +3067,7 @@ def test_censored_reg_sig_test_discrete():
     model = nparam.KernelCensoredReg(
         y, exog, "cu", "ll", bw=bw, censor_val=0.8, rng=5678, **kernels
     )
-    y, exog = model.endog[:, 0], model.exog
+    y, exog = model.endog, model.exog
     keep = y < 0.8
     assert 5 < (~keep).sum() < 15
     levels = [0.0, 1.0, 2.0]
@@ -3181,3 +3181,23 @@ def test_kernelreg_lc_mfx_other_kernel():
     mean, mfx = model.fit()
     assert np.isfinite(mean).all()
     assert np.isnan(mfx).all()
+
+
+@pytest.mark.parametrize("shape", [(30,), (30, 1)])
+def test_endog_is_1d(shape):
+    # GH 608: endog was stored as a column, so that every computation with
+    # it had to keep or remove the second dimension
+    rng = np.random.default_rng(608)
+    exog = rng.standard_normal((30, 2))
+    y = exog[:, 0] + 0.5 * rng.standard_normal(30)
+    model = KernelReg(y.reshape(shape), exog, "cc", bw=[0.6, 0.8], rng=0)
+    assert model.endog.shape == (30,)
+    npt.assert_equal(model.endog, y)
+    censored = nparam.KernelCensoredReg(
+        np.maximum(y, 0.0).reshape(shape), exog, "cc", "ll", bw=[0.6, 0.8], rng=0
+    )
+    assert censored.endog.shape == (30,)
+    assert censored.d.shape == (30,)
+    mean, mfx = censored.fit()
+    assert mean.shape == (30,)
+    assert mfx.shape == (30, 2)
