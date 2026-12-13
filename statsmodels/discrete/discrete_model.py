@@ -5336,13 +5336,18 @@ class DiscreteResults(base.LikelihoodModelResults):
         return self.resid_response / np.sqrt(var_)
 
     @cache_readonly
+    def _k_params_ic(self):
+        # number of estimated parameters in the information criteria
+        k_extra = getattr(self.model, "k_extra", 0)
+        return self.df_model + 1 + k_extra
+
+    @cache_readonly
     def aic(self):
         """
         Akaike information criterion.  `-2*(llf - p)` where `p` is the number
         of regressors including the intercept.
         """
-        k_extra = getattr(self.model, "k_extra", 0)
-        return -2 * (self.llf - (self.df_model + 1 + k_extra))
+        return -2 * (self.llf - self._k_params_ic)
 
     @cache_readonly
     def bic(self):
@@ -5350,8 +5355,7 @@ class DiscreteResults(base.LikelihoodModelResults):
         Bayesian information criterion. `-2*llf + ln(nobs)*p` where `p` is the
         number of regressors including the intercept.
         """
-        k_extra = getattr(self.model, "k_extra", 0)
-        return -2 * self.llf + np.log(self.nobs) * (self.df_model + 1 + k_extra)
+        return -2 * self.llf + np.log(self.nobs) * self._k_params_ic
 
     @cache_readonly
     def im_ratio(self):
@@ -5405,14 +5409,12 @@ class DiscreteResults(base.LikelihoodModelResults):
            and Multimodel Inference; Springer New York.
         """
         crit = string_like(crit, "crit", options=("aic", "bic", "tic", "gbic"))
-        k_extra = getattr(self.model, "k_extra", 0)
-        k_params = self.df_model + 1 + k_extra + dk_params
+        k_params = self._k_params_ic + dk_params
 
         if crit == "aic":
             return -2 * self.llf + 2 * k_params
         elif crit == "bic":
-            nobs = self.df_model + self.df_resid + 1
-            bic = -2 * self.llf + k_params * np.log(nobs)
+            bic = -2 * self.llf + k_params * np.log(self.nobs)
             return bic
         elif crit == "tic":
             return pinfer.tic(self)
@@ -6424,12 +6426,9 @@ class MultinomialResults(DiscreteResults):
         return bse.reshape(self.params.shape, order="F")
 
     @cache_readonly
-    def aic(self):
-        return -2 * (self.llf - (self.df_model + self.model.J - 1))
-
-    @cache_readonly
-    def bic(self):
-        return -2 * self.llf + np.log(self.nobs) * (self.df_model + self.model.J - 1)
+    def _k_params_ic(self):
+        # df_model excludes the constant of each of the J - 1 equations
+        return self.df_model + self.model.J - 1
 
     def conf_int(self, alpha=0.05):
         """

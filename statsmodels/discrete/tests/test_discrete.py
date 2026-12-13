@@ -5291,6 +5291,24 @@ def test_binary_results_info_criteria():
         res.info_criteria("not-a-real-criterion")
 
 
+def test_mnlogit_info_criteria():
+    # the number of parameters are the parameters of all J - 1 equations,
+    # info_criteria agrees with aic and bic, nobs is the number of observations
+    res = _fit_mnlogit_for_summary()
+    # 6 exog variables and 6 equations
+    assert res.params.shape == (6, 6)
+    k_params = res.params.size
+    aic = -2 * res.llf + 2 * k_params
+    bic = -2 * res.llf + np.log(res.nobs) * k_params
+    assert_allclose(res.aic, aic, rtol=1e-12)
+    assert_allclose(res.bic, bic, rtol=1e-12)
+    assert_allclose(res.info_criteria("aic"), aic, rtol=1e-12)
+    assert_allclose(res.info_criteria("bic"), bic, rtol=1e-12)
+    assert_allclose(res.info_criteria("aic", dk_params=3), aic + 6, rtol=1e-12)
+    expected = bic + 3 * np.log(res.nobs)
+    assert_allclose(res.info_criteria("bic", dk_params=3), expected, rtol=1e-12)
+
+
 def test_im_ratio_nonrobust_and_robust():
     rng = np.random.RandomState(74125)
     n = 200
