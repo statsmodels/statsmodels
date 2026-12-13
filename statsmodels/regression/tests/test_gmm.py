@@ -1,0 +1,837 @@
+"""
+
+Created on Fri Oct 04 13:19:01 2013
+
+Author: Josef Perktold
+"""
+from statsmodels.compat.python import lmap, lrange
+
+import copy
+import warnings
+
+import numpy as np
+from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
+import pytest
+from scipy import stats
+
+from statsmodels.iolib.summary import Summary
+from statsmodels.regression import gmm
+from statsmodels.regression.linear_model import OLS
+from statsmodels.regression.tests.results.griliches76 import get_griliches76_data
+
+# use module global to load only once
+yg_df, xg_df, zg_df = get_griliches76_data()
+
+endog = np.asarray(yg_df, dtype=float)  # TODO: why is yg_df float32
+exog, instrument = lmap(np.asarray, [xg_df, zg_df])
+
+assert exog.dtype == np.float64
+assert instrument.dtype == np.float64
+
+
+# from R
+# -----------------
+varnames = np.array(
+    [
+        "(Intercept)",
+        "s",
+        "iq",
+        "expr",
+        "tenure",
+        "rns",
+        "smsa",
+        "D_67",
+        "D_68",
+        "D_69",
+        "D_70",
+        "D_71",
+        "D_73",
+    ]
+)
+params = np.array(
+    [
+        4.03350989,
+        0.17242531,
+        -0.00909883,
+        0.04928949,
+        0.04221709,
+        -0.10179345,
+        0.12611095,
+        -0.05961711,
+        0.04867956,
+        0.15281763,
+        0.17443605,
+        0.09166597,
+        0.09323977,
+    ]
+)
+bse = np.array(
+    [
+        0.31816162,
+        0.02091823,
+        0.00474527,
+        0.00822543,
+        0.00891969,
+        0.03447337,
+        0.03119615,
+        0.05577582,
+        0.05246796,
+        0.05201092,
+        0.06027671,
+        0.05461436,
+        0.05767865,
+    ]
+)
+tvalues = np.array(
+    [
+        12.6775501,
+        8.2428242,
+        -1.9174531,
+        5.9923305,
+        4.7330205,
+        -2.9528144,
+        4.0425165,
+        -1.0688701,
+        0.9277959,
+        2.9381834,
+        2.8939212,
+        1.6784225,
+        1.6165385,
+    ]
+)
+pvalues = np.array(
+    [
+        1.72360000e-33,
+        7.57025400e-16,
+        5.55625000e-02,
+        3.21996700e-09,
+        2.64739100e-06,
+        3.24794100e-03,
+        5.83809900e-05,
+        2.85474400e-01,
+        3.53813900e-01,
+        3.40336100e-03,
+        3.91575100e-03,
+        9.36840200e-02,
+        1.06401300e-01,
+    ]
+)
+# -----------------
+
+
+def test_ivgmm0_r():
+    n, k = exog.shape
+    nobs, k_instr = instrument.shape
+
+    w0inv = np.dot(instrument.T, instrument) / nobs
+    w0 = np.linalg.inv(w0inv)
+
+    mod = gmm.IVGMM(endog, exog, instrument)
+    res = mod.fit(
+        np.ones(exog.shape[1], float),
+        maxiter=0,
+        inv_weights=w0inv,
+        optim_method="bfgs",
+        optim_args={"gtol": 1e-8, "disp": 0},
+    )
+
+    assert_allclose(res.params, params, rtol=1e-4, atol=1e-4)
+    # the reference bse assume homoskedastic errors and use nobs - k_params
+    moms = res.model.momcond(res.params)
+    gradmoms = res.model.gradient_momcond(res.params)
+    cov = res.calc_cov_params(
+        moms,
+        gradmoms,
+        weights_method="iid",
+        wargs={"centered": False, "ddof": "k_params"},
+    )
+    assert_allclose(np.sqrt(np.diag(cov)), bse, rtol=1e-4)
+
+    score = res.model.score(res.params, w0)
+    assert_allclose(score, np.zeros(score.shape), rtol=0, atol=5e-6)  # atol=1e-8) ??
+
+
+@pytest.mark.parametrize("missing", ["drop", "none"])
+def test_ivgmm_missing(missing):
+    # with missing="drop", the results are those on the complete rows
+    endog_nan = endog.copy()
+    endog_nan[3] = np.nan
+    keep = np.arange(endog.shape[0]) != 3
+    kwds = dict(maxiter=2, optim_args={"gtol": 1e-8, "disp": 0})
+    if missing == "drop":
+        res = gmm.IVGMM(endog_nan, exog, instrument, missing="drop").fit(**kwds)
+    else:
+        # list input
+        res = gmm.IVGMM(
+            endog[keep].tolist(), exog[keep], instrument[keep], missing="none"
+        ).fit(**kwds)
+    res_complete = gmm.IVGMM(endog[keep], exog[keep], instrument[keep]).fit(**kwds)
+    assert_equal(res.nobs, keep.sum())
+    assert_equal(res.model.nobs, keep.sum())
+    assert_allclose(res.params, res_complete.params, rtol=1e-10)
+    assert_allclose(res.bse, res_complete.bse, rtol=1e-10)
+    text = res.summary().as_text()
+    assert_equal(text.split("No. Observations:")[1].split()[0], str(keep.sum()))
+
+
+def test_ivgmm_summary_after_remove_data():
+    # summary() must still work after remove_data() has been called
+    nobs, k_instr = instrument.shape
+    w0inv = np.dot(instrument.T, instrument) / nobs
+
+    mod = gmm.IVGMM(endog, exog, instrument)
+    res = mod.fit(
+        np.ones(exog.shape[1], float),
+        maxiter=0,
+        inv_weights=w0inv,
+        optim_method="bfgs",
+        optim_args={"gtol": 1e-8, "disp": 0},
+    )
+
+    assert isinstance(res.summary(), Summary)
+    res.remove_data()
+    assert isinstance(res.summary(), Summary)
+
+
+def test_ivgmm1_stata():
+
+    # copied constant to the beginning
+    params_stata = np.array(
+        [
+            4.0335099,
+            0.17242531,
+            -0.00909883,
+            0.04928949,
+            0.04221709,
+            -0.10179345,
+            0.12611095,
+            -0.05961711,
+            0.04867956,
+            0.15281763,
+            0.17443605,
+            0.09166597,
+            0.09323976,
+        ]
+    )
+
+    # robust bse with gmm onestep
+    bse_stata = np.array(
+        [
+            0.33503289,
+            0.02073947,
+            0.00488624,
+            0.0080498,
+            0.00946363,
+            0.03371053,
+            0.03081138,
+            0.05171372,
+            0.04981322,
+            0.0479285,
+            0.06112515,
+            0.0554618,
+            0.06084901,
+        ]
+    )
+
+    n, k = exog.shape
+    nobs, k_instr = instrument.shape
+
+    w0inv = np.dot(instrument.T, instrument) / nobs
+    start = OLS(endog, exog).fit().params
+
+    # Stata's robust bse after one step are the sandwich with the weight
+    # matrix of the first step and uncentered moment conditions
+    mod = gmm.IVGMM(endog, exog, instrument)
+    res = mod.fit(
+        start,
+        maxiter=1,
+        inv_weights=w0inv,
+        optim_method="bfgs",
+        optim_args={"gtol": 1e-8, "disp": 0},
+        wargs={"centered": False},
+        has_optimal_weights=False,
+    )
+    assert_allclose(res.params, params_stata, rtol=1e-6)
+    assert_allclose(res.bse, bse_stata, rtol=5e-6)
+
+
+# move constant to end for Stata
+idx = lrange(len(params))
+idx = idx[1:] + idx[:1]
+exog_st = exog[:, idx]
+
+
+class TestGMMOLS:
+
+    @classmethod
+    def setup_class(cls):
+        exog = exog_st  # with const at end
+        res_ols = OLS(endog, exog).fit()
+
+        #  use exog as instrument
+        nobs, k_instr = exog.shape
+        w0inv = np.dot(exog.T, exog) / nobs
+        # w0 = np.linalg.inv(w0inv)
+
+        mod = gmm.IVGMM(endog, exog, exog)
+        res = mod.fit(
+            np.ones(exog.shape[1], float),
+            maxiter=0,
+            inv_weights=w0inv,
+            optim_method="bfgs",
+            optim_args={"gtol": 1e-6, "disp": 0},
+        )
+
+        cls.res1 = res
+        cls.res2 = res_ols
+
+    def test_basic(self):
+        res1, res2 = self.res1, self.res2
+        # test both absolute and relative difference
+        assert_allclose(res1.params, res2.params, rtol=5e-4, atol=0)
+        assert_allclose(res1.params, res2.params, rtol=0, atol=1e-5)
+
+        res1.model.exog.shape[0]
+        dffac = 1  # np.sqrt((n - 1.) / n)   # currently different df in cov calculation
+        assert_allclose(res1.bse * dffac, res2.HC0_se, rtol=5e-6, atol=0)
+        assert_allclose(res1.bse * dffac, res2.HC0_se, rtol=0, atol=1e-7)
+
+    def test_other(self):
+        res1, res2 = self.res1, self.res2
+        # exactly identified: the moment conditions are zero at the estimate
+        # (atol: q is of the order of the squared optimizer precision)
+        assert_allclose(res1.q, 0, atol=1e-12)
+        jval, jpval, jdf = res1.jtest()
+        assert_allclose(jval, res1.jval, rtol=1e-13)
+        assert_equal(jdf, 0)
+        assert_allclose(res1.fittedvalues, res2.fittedvalues, rtol=1e-5)
+        assert_allclose(res1.resid, endog - res1.fittedvalues, rtol=1e-13)
+        assert_allclose(res1.ssr, res2.ssr, rtol=1e-9)
+
+
+class CheckGMM:
+
+    params_tol = [5e-6, 5e-6]
+    bse_tol = [5e-7, 5e-7]
+
+    def test_basic(self):
+        res1, res2 = self.res1, self.res2
+        # test both absolute and relative difference
+        rtol, atol = self.params_tol
+        assert_allclose(res1.params, res2.params, rtol=rtol, atol=0)
+        assert_allclose(res1.params, res2.params, rtol=0, atol=atol)
+
+        rtol, atol = self.bse_tol
+        assert_allclose(res1.bse, res2.bse, rtol=rtol, atol=0)
+        assert_allclose(res1.bse, res2.bse, rtol=0, atol=atol)
+
+    def test_other(self):
+        # TODO: separate Q and J tests
+        res1, res2 = self.res1, self.res2
+        assert_allclose(res1.q, res2.Q, rtol=5e-6, atol=0)
+        assert_allclose(res1.jval, res2.J, rtol=5e-5, atol=0)
+
+    def test_hypothesis(self):
+        res1, res2 = self.res1, self.res2
+        restriction = np.eye(len(res1.params))
+        res_t = res1.t_test(restriction)
+        assert_allclose(res_t.tvalue, res1.tvalues, rtol=1e-12, atol=0)
+        assert_allclose(res_t.pvalue, res1.pvalues, rtol=1e-12, atol=0)
+        rtol, atol = self.bse_tol
+        assert_allclose(res_t.tvalue, res2.tvalues, rtol=rtol * 10, atol=atol)
+        assert_allclose(res_t.pvalue, res2.pvalues, rtol=rtol * 10, atol=atol)
+
+        # Wald test that all slopes are zero, without constant
+        r_slopes = restriction[:-1]
+        rb = r_slopes @ res1.params
+        wald = rb @ np.linalg.solve(r_slopes @ res1.cov_params() @ r_slopes.T, rb)
+        res_f = res1.f_test(r_slopes)
+        assert_allclose(res_f.fvalue, wald / r_slopes.shape[0], rtol=1e-10)
+        res_w = res1.wald_test(r_slopes, use_f=False, scalar=True)
+        assert_allclose(res_w.statistic, wald, rtol=1e-10)
+
+    @pytest.mark.smoke
+    def test_summary(self):
+        res1 = self.res1
+        summ = res1.summary()
+        # len + 1 is for header line
+        assert_equal(len(summ.tables[1]), len(res1.params) + 1)
+
+    def test_use_t(self):
+        # Copy to avoid cache
+        res1 = copy.deepcopy(self.res1)
+        res1.use_t = True
+        summ = res1.summary()
+        assert "P>|t|" in str(summ)
+        assert "P>|z|" not in str(summ)
+
+
+class CheckGMMOnestep(CheckGMM):
+    # Stata's one-step weight matrix is the inverse of s2 * Z'Z / nobs, where
+    # s2 is the mean squared residual at the estimate. The estimate does not
+    # depend on s2, the objective function and the J statistic do.
+
+    def test_other(self):
+        res1, res2 = self.res1, self.res2
+        s2 = np.mean(res1.resid**2)
+        assert_allclose(res1.q / s2, res2.Q, rtol=1e-5)
+        assert_allclose(res1.jval / s2, res2.J, rtol=1e-5)
+        df = instrument.shape[1] - exog.shape[1]
+        jval, jpval, jdf = res1.jtest()
+        assert_allclose(jval, res1.jval, rtol=1e-13)
+        assert_allclose(jpval, stats.chi2.sf(res1.jval, df), rtol=1e-13)
+        assert_equal(jdf, df)
+
+    def test_bse_other(self):
+        res1, res2 = self.res1, self.res2
+        # Stata's robust bse after one step are the sandwich with the weight
+        # matrix of the first step and uncentered moment conditions
+        moms = res1.model.momcond(res1.params)
+        gradmoms = res1.model.gradient_momcond(res1.params)
+        cov = res1.calc_cov_params(
+            moms, gradmoms, has_optimal_weights=False, wargs={"centered": False}
+        )
+        assert_allclose(np.sqrt(np.diag(cov)), res2.bse, rtol=1e-5)
+
+
+class TestGMMSt1(CheckGMM):
+
+    @classmethod
+    def setup_class(cls):
+        # cls.bse_tol = [5e-7, 5e-7]
+        # compare to Stata default options, iterative GMM
+        exog = exog_st  # with const at end
+        start = OLS(endog, exog).fit().params
+        nobs, k_instr = instrument.shape
+        w0inv = np.dot(instrument.T, instrument) / nobs
+        # w0 = np.linalg.inv(w0inv)
+
+        mod = gmm.IVGMM(endog, exog, instrument)
+        res10 = mod.fit(
+            start,
+            maxiter=10,
+            inv_weights=w0inv,
+            optim_method="bfgs",
+            optim_args={"gtol": 1e-6, "disp": 0},
+            wargs={"centered": False},
+        )
+        cls.res1 = res10
+
+        from .results.results_gmm_griliches_iter import results
+
+        cls.res2 = results
+
+
+class TestGMMStTwostep(CheckGMM):
+    # compares has_optimal_weights=True with Stata's has_optimal_weights=False
+
+    @classmethod
+    def setup_class(cls):
+        # compare to Stata default options, twostep GMM
+        cls.params_tol = [5e-5, 5e-6]
+        cls.bse_tol = [5e-6, 5e-7]
+        exog = exog_st  # with const at end
+        start = OLS(endog, exog).fit().params
+        nobs, k_instr = instrument.shape
+        w0inv = np.dot(instrument.T, instrument) / nobs
+        # w0 = np.linalg.inv(w0inv)
+
+        mod = gmm.IVGMM(endog, exog, instrument)
+        res10 = mod.fit(
+            start,
+            maxiter=2,
+            inv_weights=w0inv,
+            optim_method="bfgs",
+            optim_args={"gtol": 1e-6, "disp": 0},
+            wargs={"centered": False},
+        )
+        cls.res1 = res10
+
+        from .results.results_gmm_griliches import results_twostep as results
+
+        cls.res2 = results
+
+    def test_get_bse(self):
+        res1, res2 = self.res1, self.res2
+        # Stata's robust standard errors after twostep are the sandwich with
+        # the weight matrix of the second step
+        bse = res1.get_bse(has_optimal_weights=False)
+        assert_allclose(bse, res2.bse, rtol=1e-6)
+        assert_allclose(res1.get_bse(), res1.bse, rtol=1e-13)
+
+        # with use_weights=True, the inverse of the weight matrix of the
+        # second step is the covariance of the moment conditions
+        nobs = instrument.shape[0]
+        grad = -instrument.T @ exog_st / nobs
+        cov = np.linalg.inv(grad.T @ res1.weights @ grad) / nobs
+        bse_weights = np.sqrt(np.diag(cov))
+        assert_allclose(res1.get_bse(use_weights=True), bse_weights, rtol=1e-6)
+        bse = res1.get_bse(use_weights=True, has_optimal_weights=False)
+        assert_allclose(bse, bse_weights, rtol=1e-6)
+        # the weight matrix of the first step, the inverse of Z'Z / nobs
+        w0 = np.linalg.inv(instrument.T @ instrument / nobs)
+        mom = instrument * (endog - exog_st @ res1.params)[:, None]
+        s = mom.T @ mom / nobs
+        gwg_inv = np.linalg.inv(grad.T @ w0 @ grad)
+        cov = gwg_inv @ grad.T @ w0 @ s @ w0 @ grad @ gwg_inv / nobs
+        bse = res1.get_bse(weights=w0, has_optimal_weights=False)
+        assert_allclose(bse, np.sqrt(np.diag(cov)), rtol=1e-6)
+        # another weights method: homoskedastic covariance of the moments
+        resid = endog - exog_st @ res1.params
+        s_iid = instrument.T @ instrument / nobs * (resid @ resid) / nobs
+        cov = np.linalg.inv(grad.T @ np.linalg.solve(s_iid, grad)) / nobs
+        bse = res1.get_bse(weights_method="iid", wargs={"centered": False})
+        assert_allclose(bse, np.sqrt(np.diag(cov)), rtol=1e-6)
+
+
+class TestGMMStTwostepNO(CheckGMM):
+    # with Stata default `has_optimal_weights=False`
+
+    @classmethod
+    def setup_class(cls):
+        # compare to Stata default options, twostep GMM
+        cls.params_tol = [5e-5, 5e-6]
+        cls.bse_tol = [1e-6, 5e-5]
+        exog = exog_st  # with const at end
+        start = OLS(endog, exog).fit().params
+        nobs, k_instr = instrument.shape
+        w0inv = np.dot(instrument.T, instrument) / nobs
+        # w0 = np.linalg.inv(w0inv)
+
+        mod = gmm.IVGMM(endog, exog, instrument)
+        res10 = mod.fit(
+            start,
+            maxiter=2,
+            inv_weights=w0inv,
+            optim_method="bfgs",
+            optim_args={"gtol": 1e-6, "disp": 0},
+            wargs={"centered": False},
+            has_optimal_weights=False,
+        )
+        cls.res1 = res10
+
+        from .results.results_gmm_griliches import results_twostep as results
+
+        cls.res2 = results
+
+
+class TestGMMStOnestep(CheckGMMOnestep):
+
+    @classmethod
+    def setup_class(cls):
+        # compare to Stata default options, onestep GMM
+        cls.params_tol = [5e-4, 5e-5]
+        cls.bse_tol = [7e-3, 5e-4]
+        exog = exog_st  # with const at end
+        start = OLS(endog, exog).fit().params
+        nobs, k_instr = instrument.shape
+        w0inv = np.dot(instrument.T, instrument) / nobs
+        # w0 = np.linalg.inv(w0inv)
+
+        mod = gmm.IVGMM(endog, exog, instrument)
+        res = mod.fit(
+            start,
+            maxiter=0,
+            inv_weights=w0inv,
+            optim_method="bfgs",
+            optim_args={"gtol": 1e-6, "disp": 0},
+        )
+        cls.res1 = res
+
+        from .results.results_gmm_griliches import results_onestep as results
+
+        cls.res2 = results
+
+
+class TestGMMStOnestepNO(CheckGMMOnestep):
+    # matches Stats's defaults wargs={'centered':False}, has_optimal_weights=False
+
+    @classmethod
+    def setup_class(cls):
+        # compare to Stata default options, onestep GMM
+        cls.params_tol = [1e-5, 1e-6]
+        cls.bse_tol = [5e-6, 5e-7]
+        exog = exog_st  # with const at end
+        start = OLS(endog, exog).fit().params
+        nobs, k_instr = instrument.shape
+        w0inv = np.dot(instrument.T, instrument) / nobs
+        # w0 = np.linalg.inv(w0inv)
+
+        mod = gmm.IVGMM(endog, exog, instrument)
+        res = mod.fit(
+            start,
+            maxiter=0,
+            inv_weights=w0inv,
+            optim_method="bfgs",
+            optim_args={"gtol": 1e-6, "disp": 0},
+            wargs={"centered": False},
+            has_optimal_weights=False,
+        )
+        cls.res1 = res
+
+        from .results.results_gmm_griliches import results_onestep as results
+
+        cls.res2 = results
+
+
+class TestGMMStOneiter(CheckGMMOnestep):
+
+    @classmethod
+    def setup_class(cls):
+        # compare to Stata default options, onestep GMM
+        # this uses maxiter=1, one iteration in loop
+        cls.params_tol = [5e-4, 5e-5]
+        cls.bse_tol = [7e-3, 5e-4]
+        exog = exog_st  # with const at end
+        start = OLS(endog, exog).fit().params
+        nobs, k_instr = instrument.shape
+        w0inv = np.dot(instrument.T, instrument) / nobs
+        # w0 = np.linalg.inv(w0inv)
+
+        mod = gmm.IVGMM(endog, exog, instrument)
+        res = mod.fit(
+            start,
+            maxiter=1,
+            inv_weights=w0inv,
+            optim_method="bfgs",
+            optim_args={"gtol": 1e-6, "disp": 0},
+        )
+        cls.res1 = res
+
+        from .results.results_gmm_griliches import results_onestep as results
+
+        cls.res2 = results
+
+
+class TestGMMStOneiterNO(CheckGMMOnestep):
+
+    @classmethod
+    def setup_class(cls):
+        # compare to Stata default options, onestep GMM
+        # this uses maxiter=1, one iteration in loop
+        cls.params_tol = [1e-5, 1e-6]
+        cls.bse_tol = [5e-6, 5e-7]
+        exog = exog_st  # with const at end
+        start = OLS(endog, exog).fit().params
+        nobs, k_instr = instrument.shape
+        w0inv = np.dot(instrument.T, instrument) / nobs
+        # w0 = np.linalg.inv(w0inv)
+
+        mod = gmm.IVGMM(endog, exog, instrument)
+        res = mod.fit(
+            start,
+            maxiter=1,
+            inv_weights=w0inv,
+            optim_method="bfgs",
+            optim_args={"gtol": 1e-6, "disp": 0},
+            wargs={"centered": False},
+            has_optimal_weights=False,
+        )
+        cls.res1 = res
+
+        from .results.results_gmm_griliches import results_onestep as results
+
+        cls.res2 = results
+
+
+
+# ------------ Crosscheck subclasses
+
+
+class TestGMMStOneiterNO_Nonlinear(CheckGMMOnestep):
+
+    @classmethod
+    def setup_class(cls):
+        # compare to Stata default options, onestep GMM
+        # this uses maxiter=1, one iteration in loop
+        cls.params_tol = [5e-5, 5e-6]
+        cls.bse_tol = [5e-6, 5e-6]
+        exog = exog_st  # with const at end
+        start = OLS(endog, exog).fit().params
+        nobs, k_instr = instrument.shape
+        w0inv = np.dot(instrument.T, instrument) / nobs
+        # w0 = np.linalg.inv(w0inv)
+
+        def func(params, exog):
+            return np.dot(exog, params)
+
+        mod = gmm.NonlinearIVGMM(endog, exog, instrument, func)
+        res = mod.fit(
+            start,
+            maxiter=1,
+            inv_weights=w0inv,
+            optim_method="bfgs",
+            optim_args={"gtol": 1e-8, "disp": 0},
+            wargs={"centered": False},
+            has_optimal_weights=False,
+        )
+        cls.res1 = res
+
+        mod = gmm.IVGMM(endog, exog, instrument)
+        res = mod.fit(
+            start,
+            maxiter=1,
+            inv_weights=w0inv,
+            optim_method="bfgs",
+            optim_args={"gtol": 1e-6, "disp": 0},
+            wargs={"centered": False},
+            has_optimal_weights=False,
+        )
+        cls.res3 = res
+
+        from .results.results_gmm_griliches import results_onestep as results
+
+        cls.res2 = results
+
+    def test_ivgmm(self):
+        # the same estimate by IVGMM
+        assert_allclose(self.res1.params, self.res3.params, rtol=1e-5)
+        assert_allclose(self.res1.bse, self.res3.bse, rtol=1e-5)
+
+    def test_score(self):
+        params = self.res1.params * 1.1
+        weights = self.res1.weights
+        sc1 = self.res1.model.score(params, weights)
+        sc2 = super(self.res1.model.__class__, self.res1.model).score(params, weights)
+        assert_allclose(sc1, sc2, rtol=1e-6, atol=0)
+        assert_allclose(sc1, sc2, rtol=0, atol=1e-7)
+
+        # score at optimum
+        sc1 = self.res1.model.score(self.res1.params, weights)
+        assert_allclose(sc1, np.zeros(len(params)), rtol=0, atol=1e-8)
+
+
+# ------------------
+
+
+class TestGMMSt2:
+    # this looks like an old version, trying out different comparisons
+    # of options with Stats
+
+    @classmethod
+    def setup_class(cls):
+        # compare to Stata default options, iterative GMM
+        exog = exog_st  # with const at end
+        start = OLS(endog, exog).fit().params
+        nobs, k_instr = instrument.shape
+        w0inv = np.dot(instrument.T, instrument) / nobs
+        # w0 = np.linalg.inv(w0inv)
+
+        mod = gmm.IVGMM(endog, exog, instrument)
+        res = mod.fit(
+            start,
+            maxiter=2,
+            inv_weights=w0inv,
+            wargs={"ddof": 0, "centered": False},
+            optim_method="bfgs",
+            optim_args={"gtol": 1e-6, "disp": 0},
+        )
+        cls.res1 = res
+
+        from .results.results_ivreg2_griliches import results_gmm2s_robust as results
+
+        cls.res2 = results
+
+        # TODO: remove after testing, compare bse from 1 iteration
+        # see test_basic
+        mod = gmm.IVGMM(endog, exog, instrument)
+        res = mod.fit(
+            start,
+            maxiter=1,
+            inv_weights=w0inv,
+            wargs={"ddof": 0, "centered": False},
+            optim_method="bfgs",
+            optim_args={"gtol": 1e-6, "disp": 0},
+        )
+        cls.res3 = res
+
+    def test_basic(self):
+        res1, res2 = self.res1, self.res2
+        # test both absolute and relative difference
+        assert_allclose(res1.params, res2.params, rtol=5e-05, atol=0)
+        assert_allclose(res1.params, res2.params, rtol=0, atol=5e-06)
+
+        # ivreg2's two-step robust bse use the weight matrix of the second
+        # step, i.e. the covariance of the moment conditions at the first
+        # step estimate, as the bse after one iteration do. The default bse
+        # use the covariance at the final estimate and differ by 1%.
+        assert_allclose(self.res3.bse, res2.bse, rtol=5e-05, atol=0)
+        assert_allclose(self.res3.bse, res2.bse, rtol=0, atol=5e-06)
+
+        assert_allclose(res1.params / self.res3.bse, res2.tvalues, rtol=1e-4)
+
+
+@pytest.mark.parametrize("missing", ["none", "drop"])
+def test_ivgmm_pandas(missing):
+    # pandas input gives the same results as ndarray input, without warnings
+    xnames = [f"x{i}" for i in range(exog.shape[1])]
+    znames = [f"z{i}" for i in range(instrument.shape[1])]
+    kwds = dict(maxiter=2, optim_args={"gtol": 1e-8, "disp": 0})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        mod = gmm.IVGMM(
+            pd.Series(endog, name="y"),
+            pd.DataFrame(exog, columns=xnames),
+            pd.DataFrame(instrument, columns=znames),
+            missing=missing,
+        )
+        res_pd = mod.fit(**kwds)
+    res = gmm.IVGMM(endog, exog, instrument).fit(**kwds)
+    assert isinstance(res_pd.model.instrument, np.ndarray)
+    assert_allclose(res_pd.params, res.params, rtol=1e-10)
+    assert_allclose(res_pd.bse, res.bse, rtol=1e-10)
+    assert_allclose(res_pd.jval, res.jval, rtol=1e-10)
+    assert_equal(res_pd.model.exog_names, xnames)
+    assert "x11" in res_pd.summary().as_text()
+
+
+def _params_2sls_griliches():
+    # two-stage least squares in closed form, the GMM estimate with weight
+    # matrix inv(Z'Z / nobs)
+    xhat = instrument @ np.linalg.lstsq(instrument, exog, rcond=None)[0]
+    return np.linalg.lstsq(xhat, endog, rcond=None)[0]
+
+
+def test_ivgmm_instrument_length():
+    with pytest.raises(ValueError, match="instrument is not the same length"):
+        gmm.IVGMM(endog, exog, instrument[:-1])
+
+
+def test_fit_nonlinear_fitstart():
+    # NonlinearIVGMM starts at zeros by default
+    def func(params, exog):
+        return exog @ params
+
+    mod = gmm.NonlinearIVGMM(endog, exog, instrument, func)
+    assert_equal(mod.fitstart(), np.zeros(exog.shape[1]))
+    res = mod.fit(maxiter=0, optim_args={"gtol": 1e-8, "disp": 0})
+    assert_allclose(res.params, _params_2sls_griliches(), rtol=1e-5)
+    x_new = exog[:5] * 2
+    assert_allclose(mod.predict(res.params, exog=x_new), x_new @ res.params)
+
+
+def test_ivgmm_results_resid():
+    mod = gmm.IVGMM(endog, exog, instrument)
+    res = mod.fit(maxiter=0, optim_args={"gtol": 1e-8, "disp": 0})
+    resid = endog - exog @ res.params
+    assert_allclose(res.fittedvalues, exog @ res.params, rtol=1e-13)
+    assert_allclose(mod.predict(res.params, exog=exog[:5]), exog[:5] @ res.params)
+    assert_allclose(res.resid, resid, rtol=1e-12)
+    assert_allclose(res.ssr, resid @ resid, rtol=1e-12)
+
+
+def _linear_ivgmm_fit():
+    rs = np.random.RandomState(0)
+    n = 100
+    x = np.column_stack((np.ones(n), rs.normal(size=n)))
+    beta = np.array([1.0, 2.0])
+    y = x.dot(beta) + rs.normal(size=n)
+    mod = gmm.IVGMM(y, x, x)
+    res = mod.fit(maxiter=2, optim_args={"gtol": 1e-10, "disp": 0})
+    return mod, res
+
+
+def test_fittedvalues():
+    mod, res = _linear_ivgmm_fit()
+    assert_allclose(res.fittedvalues, mod.exog.dot(res.params))

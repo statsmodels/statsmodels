@@ -7,7 +7,7 @@ from numpy.testing import assert_allclose
 import pytest
 from scipy import optimize
 
-from statsmodels.sandbox.regression import gmm
+from statsmodels.regression import gmm
 
 
 def simulated_iv(seed=0, nobs=500):

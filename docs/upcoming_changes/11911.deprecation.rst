@@ -1,0 +1,6 @@
+- ``GMM``, ``GMMResults``, ``IVGMM``, ``IVGMMResults`` and ``NonlinearIVGMM``
+  of ``statsmodels.sandbox.regression.gmm`` have moved to
+  ``statsmodels.base.gmm`` and ``statsmodels.regression.gmm``. The old names
+  still work, with a ``FutureWarning``, and will be removed in statsmodels
+  0.18.0. ``maxabs`` and ``results_class_dict`` there are deprecated.
+  :pr:`11911`

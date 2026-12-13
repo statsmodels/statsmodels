@@ -13,15 +13,16 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.regression import gmm
 from statsmodels.regression.linear_model import OLS
-from statsmodels.sandbox.regression import gmm
 
 
 def get_data():
     import os
 
     curdir = os.path.split(__file__)[0]
-    dt = pd.read_csv(Path(curdir).joinpath("racd10data_with_transformed.csv"))
+    path = Path(curdir).joinpath("results", "racd10data_with_transformed.csv")
+    dt = pd.read_csv(path)
 
     # Transformations compared to original data
     # dt3['income'] /= 10.
@@ -166,7 +167,7 @@ class TestGMMAddOnestep(CheckGMM):
         )
         cls.res1 = res0
 
-        from .results_gmm_poisson import results_addonestep as results
+        from .results.results_gmm_poisson import results_addonestep as results
 
         cls.res2 = results
 
@@ -209,7 +210,7 @@ class TestGMMAddTwostep(CheckGMM):
         )
         cls.res1 = res0
 
-        from .results_gmm_poisson import results_addtwostep as results
+        from .results.results_gmm_poisson import results_addtwostep as results
 
         cls.res2 = results
 
@@ -260,7 +261,7 @@ class TestGMMMultOnestep(CheckGMM):
         )
         cls.res1 = res0
 
-        from .results_gmm_poisson import results_multonestep as results
+        from .results.results_gmm_poisson import results_multonestep as results
 
         cls.res2 = results
 
@@ -309,7 +310,7 @@ class TestGMMMultTwostep(CheckGMM):
         )
         cls.res1 = res0
 
-        from .results_gmm_poisson import results_multtwostep as results
+        from .results.results_gmm_poisson import results_multtwostep as results
 
         cls.res2 = results
 
@@ -364,7 +365,7 @@ class TestGMMMultTwostepDefault(CheckGMM):
         )
         cls.res1 = res0
 
-        from .results_gmm_poisson import results_multtwostepdefault as results
+        from .results.results_gmm_poisson import results_multtwostepdefault as results
 
         cls.res2 = results
 
@@ -417,7 +418,7 @@ class TestGMMMultTwostepCenter(CheckGMM):
         )
         cls.res1 = res0
 
-        from .results_gmm_poisson import results_multtwostepcenter as results
+        from .results.results_gmm_poisson import results_multtwostepcenter as results
 
         cls.res2 = results
 
