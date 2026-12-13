@@ -1,0 +1,4 @@
+- :meth:`~statsmodels.nonparametric.kde.KDEUnivariate.ppf` returns quantiles
+  of the estimated density, the inverse of
+  :meth:`~statsmodels.nonparametric.kde.KDEUnivariate.cdf`, at any
+  probabilities. :pr:`11932`

@@ -6,7 +6,7 @@ Author: Josef Perktold
 """
 
 import numpy as np
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_array_equal
 import pytest
 from scipy import integrate, stats
 
@@ -105,6 +105,25 @@ def test_gaussian_kernels():
     )
 
 
+def test_d_gaussian_is_derivative_of_gaussian():
+    # d_gaussian returned twice the derivative of gaussian with respect to x.
+    # It is deprecated, it is not used by any estimator.
+    from statsmodels.nonparametric.kernels import d_gaussian
+
+    h = 0.7
+    Xi = np.array([-1.0, 0.2, 0.5, 2.0])
+    x = 0.4
+    with pytest.warns(FutureWarning, match="d_gaussian is deprecated"):
+        deriv = d_gaussian(h, Xi, x)
+    # d/dx phi((Xi - x) / h) = (Xi - x) / h**2 * phi((Xi - x) / h)
+    expected = (Xi - x) / h**2 * stats.norm.pdf((Xi - x) / h)
+    assert_allclose(deriv, expected, rtol=1e-12)
+    # central difference, truncation error of order eps**2
+    eps = 1e-5
+    diff = (gaussian(h, Xi, x + eps) - gaussian(h, Xi, x - eps)) / (2 * eps)
+    assert_allclose(deriv, diff, rtol=1e-8)
+
+
 def test_tricube_function_zero_outside_support():
     # GH#10541 nonparametric.kernels.tricube returned its peak value 70 / 81
     #  for |u| > 1 instead of 0; inside the support it matches the R values
@@ -131,3 +150,56 @@ def test_tricube_function_scalar_and_nan():
     res = tricube(1.0, np.array([np.nan, 0.0]), 0.0)
     assert np.isnan(res[0])
     assert_allclose(res[1], 70.0 / 81, rtol=1e-12)
+
+
+@pytest.mark.parametrize("num_levels", [None, 1, 2])
+def test_aitchison_aitken_zero_bandwidth_single_level(num_levels):
+    # GH 3790: a zero bandwidth does not smooth categorical data.
+    # The unsmoothed kernel is a unit point mass even in a single-level
+    # sub-sample; evaluating it must not divide by levels - 1.
+    data = np.array([0, 0, 0, 0])
+    with np.errstate(divide="raise", invalid="raise"):
+        assert_array_equal(aitchison_aitken(0.0, data, 0, num_levels), np.ones(4))
+        assert_array_equal(aitchison_aitken(0.0, data, 1, num_levels), np.zeros(4))
+
+
+def test_aitchison_aitken_zero_bandwidth_reported_categories():
+    # The original report's five observations give empirical masses 4/5
+    # and 1/5, independently of the numeric name of the second category.
+    data = np.array([0, 0, 0, 0, 1000])
+    assert_array_equal(aitchison_aitken(0.0, data, 0), [1, 1, 1, 1, 0])
+    assert_array_equal(aitchison_aitken(0.0, data, 1000), [0, 0, 0, 0, 1])
+
+
+@pytest.mark.parametrize("num_levels", [None, 1])
+def test_aitchison_aitken_single_level_positive_bandwidth(num_levels):
+    data = np.array([0, 0, 0, 0])
+    with np.errstate(divide="raise", invalid="raise"):
+        assert_array_equal(aitchison_aitken(0.2, data, 0, num_levels), np.ones(4))
+        assert_array_equal(aitchison_aitken(0.2, data, 1, num_levels), np.zeros(4))
+        assert_array_equal(
+            aitchison_aitken_convolution(0.2, data, data, num_levels), np.ones(4)
+        )
+
+
+def test_aitchison_aitken_convolution_closed_form():
+    # With all levels in Xi, the closed form for a given number of levels is
+    # the sum over the levels of the products of the kernels
+    rng = np.random.default_rng(10740)
+    xi = rng.permutation(np.r_[0:4, rng.integers(0, 4, 16)])
+    for level in range(4):
+        xj = np.full(xi.shape, level)
+        assert_allclose(
+            aitchison_aitken_convolution(0.3, xi, xj, num_levels=4),
+            aitchison_aitken_convolution(0.3, xi, xj),
+            rtol=1e-14,
+        )
+
+
+def test_aitchison_aitken_convolution_retains_missing_level():
+    # Omitting the rare observation of GH 3790 must retain its contribution
+    # to the integral: .8**2 + .2**2 = .68 for two matching observations.
+    data = np.array([0, 0, 0, 0])
+    with np.errstate(divide="raise", invalid="raise"):
+        assert_allclose(aitchison_aitken_convolution(0.2, data, 0, num_levels=2), 0.68)
+        assert_allclose(aitchison_aitken_convolution(0.2, data, 1, num_levels=2), 0.32)

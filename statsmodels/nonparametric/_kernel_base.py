@@ -109,7 +109,6 @@ def _compute_subset(
     n_cvars,
     ix_ord,
     ix_unord,
-    n_sub,
     class_vars,
     generator,
 ):
@@ -143,8 +142,6 @@ def _compute_subset(
     ix_unord : ndarray
         Boolean index array indicating which variables are unordered
         discrete.
-    n_sub : int
-        The size of the sub-sample.
     class_vars : tuple
         Additional variables required to instantiate `class_type`.
     generator : numpy.random.Generator or numpy.random.RandomState
@@ -217,10 +214,13 @@ def _compute_subset(
         sub_data = sub_data[:, 1:]
 
     dispersion = _compute_min_std_IQR(sub_data)
+    # the size of the sub-sample, which differs from n_sub if n_sub does
+    # not divide nobs or nobs < n_sub
+    n_obs_sub = sub_data.shape[0]
 
-    fct = dispersion * n_sub ** (-1.0 / (n_cvars + co))
-    fct[ix_unord] = n_sub ** (-2.0 / (n_cvars + do))
-    fct[ix_ord] = n_sub ** (-2.0 / (n_cvars + do))
+    fct = dispersion * n_obs_sub ** (-1.0 / (n_cvars + co))
+    fct[ix_unord] = n_obs_sub ** (-2.0 / (n_cvars + do))
+    fct[ix_ord] = n_obs_sub ** (-2.0 / (n_cvars + do))
     sample_scale_sub = sub_model.bw / fct  # TODO: check if correct
     bw_sub = sub_model.bw
     return sample_scale_sub, bw_sub
@@ -324,8 +324,10 @@ class GenericKDE:
         Computes the bandwidth by estimating the scaling factor (c)
 
         Uses n_res resamples of size ``n_sub`` (in `randomize` case), or by
-        dividing ``nobs`` into as many ``n_sub`` blocks as needed (if
-        `randomize` is False).
+        dividing ``nobs`` into ``nobs // n_sub`` blocks of consecutive
+        observations (if `randomize` is False).  If ``n_sub`` does not divide
+        ``nobs``, the remaining observations are spread over the blocks, so
+        that some blocks are larger than ``n_sub``.
 
         Parameters
         ----------
@@ -371,10 +373,9 @@ class GenericKDE:
                 self._generator.shuffle(data)
                 sub_samples.append(data[:n_sub, :].copy())
         else:
-            bounds = [(i * n_sub, (i + 1) * n_sub) for i in range(nobs // n_sub)]
-            if nobs % n_sub > 0:
-                bounds.append((nobs - nobs % n_sub, nobs))
-            sub_samples = [data[lower:upper, :] for lower, upper in bounds]
+            # spread the remainder nobs % n_sub over the blocks, a separate
+            # last block can have fewer observations than variables
+            sub_samples = np.array_split(data, max(nobs // n_sub, 1))
 
         n_blocks = len(sub_samples)
         sample_scale = np.empty((n_blocks, self.k_vars))
@@ -393,7 +394,6 @@ class GenericKDE:
                     n_cvars,
                     ix_ord,
                     ix_unord,
-                    n_sub,
                     class_vars,
                     self._generator,
                 )
@@ -412,7 +412,6 @@ class GenericKDE:
                         n_cvars,
                         ix_ord,
                         ix_unord,
-                        n_sub,
                         class_vars,
                         self._generator,
                     )
@@ -581,8 +580,8 @@ class GenericKDE:
         Notes
         -----
         The bandwidth of an unordered variable is the smoothing probability of
-        the Aitchison-Aitken kernel, which is a probability mass function
-        only for ``bw <= (levels - 1) / levels``.  This upper end is the fully
+        the Aitchison-Aitken kernel, with the usual smoothing range ending
+        at ``bw = (levels - 1) / levels``. This upper end is the fully
         smoothed, uniform kernel, while a larger value puts less weight on an
         observed level than on the unobserved ones.  The number of levels is
         the number of distinct values in the data.  A variable with a single
@@ -692,6 +691,20 @@ class GenericKDE:
         )
         return reflect(res.x)
 
+    def _cv_initial_bw(self):
+        """
+        The starting bandwidths of the cross-validation
+
+        The normal reference bandwidths, except for the unordered variables,
+        whose normal reference bandwidths depend on the numeric codes of the
+        levels. They start in the middle of their range instead.
+        """
+        bw = self._normal_reference()
+        _, _, ix_unord = _get_type_pos(self.data_type)
+        _, upper = self._get_bw_bounds()
+        bw[ix_unord] = upper[ix_unord] / 2
+        return self._set_bw_bounds(bw)
+
     def _cv_ml(self):
         r"""
         Returns the cross validation maximum likelihood bandwidth parameter
@@ -721,8 +734,7 @@ class GenericKDE:
         .. math:: K_{h}(X_{i},X_{j})=\prod_{s=1}^
                         {q}h_{s}^{-1}k\left(\frac{X_{is}-X_{js}}{h_{s}}\right)
         """
-        # the initial value for the optimization is the normal_reference
-        h0 = self._normal_reference()
+        h0 = self._cv_initial_bw()
         return self._minimize_bw(self.loo_likelihood, h0, args=(np.log,), xtol=1e-3)
 
     def _cv_ls(self):
@@ -748,7 +760,7 @@ class GenericKDE:
         conditional (``KDEMultivariateConditional``) and unconditional
         (``KDEMultivariate``) kernel density estimation.
         """
-        h0 = self._normal_reference()
+        h0 = self._cv_initial_bw()
         return self._minimize_bw(self.imse, h0, xtol=1e-3)
 
     def loo_likelihood(self):
@@ -930,6 +942,104 @@ def _adjust_shape(dat, k_vars):
     return dat
 
 
+def _adjust_points(points, k_vars, name):
+    """
+    Returns evaluation points as an array of shape (n_points, k_vars)
+
+    Parameters
+    ----------
+    points : array_like
+        The points.  A 2-D array has one row per point and one column per
+        variable.  A 1-D array is a single point if ``k_vars > 1``, and has
+        one point per element if ``k_vars == 1``, as a scalar has one point.
+    k_vars : int
+        The number of variables.
+    name : str
+        The name of the argument, used in the error message.
+
+    Returns
+    -------
+    ndarray
+        The points, of shape (n_points, k_vars).
+
+    Notes
+    -----
+    Unlike :func:`_adjust_shape` for the data of the variables, a 2-D array
+    with ``k_vars`` rows is not transposed, so that the orientation of the
+    points does not depend on their number.
+    """
+    points = np.atleast_1d(np.asarray(points))
+    if points.ndim > 2:
+        points = np.squeeze(points)
+    if points.ndim == 2 and points.shape[1] != k_vars:
+        raise ValueError(
+            f"{name} must have one row per point and one column per variable, "
+            f"{k_vars} columns, but has shape {points.shape}"
+        )
+    return _adjust_shape(points, k_vars)
+
+
+def _adjust_data(data, k_vars, name):
+    """
+    Returns the data of the variables as an array of shape (nobs, k_vars)
+
+    Parameters
+    ----------
+    data : array_like
+        The data.  A 2-D array has one row per observation and one column
+        per variable.  1-D data is one observation if ``k_vars > 1``, and has
+        one observation per element if ``k_vars == 1``.
+    k_vars : int
+        The number of variables.
+    name : str
+        The name of the argument, used in the warning.
+
+    Returns
+    -------
+    ndarray
+        The data, of shape (nobs, k_vars).
+
+    Raises
+    ------
+    ValueError
+        If `data` is 2-D with neither ``k_vars`` columns nor ``k_vars`` rows.
+
+    Notes
+    -----
+    A 2-D array with ``k_vars`` rows and another number of columns, such as a
+    sequence of the variables, is still read with one column per observation
+    as :func:`_adjust_shape` reads it, with a FutureWarning.  After
+    statsmodels 0.18 is released, it will be read with one row per
+    observation.  The constructors that call this function are wrapped by
+    ``deprecate_kwarg``, so that the warning points at their caller.
+    """
+    arr = np.asarray(data)
+    if arr.ndim > 2:
+        arr = np.squeeze(arr)
+    if arr.ndim == 2 and arr.shape[1] != k_vars:
+        if arr.shape[0] != k_vars:
+            columns = "column" if k_vars == 1 else "columns"
+            raise ValueError(
+                f"{name} must have one row per observation and one column per "
+                f"variable, {k_vars} {columns}, but has shape {arr.shape}"
+            )
+        import warnings
+
+        nobs = arr.shape[1]
+        variables = "variable" if k_vars == 1 else "variables"
+        warnings.warn(
+            f"{name} of shape {arr.shape} is read as {nobs} observations of "
+            f"{k_vars} {variables}, one column per observation. After "
+            f"statsmodels 0.18 is released, 2-D {name} will be read with one "
+            "row per observation and one column per variable. Pass an array "
+            f"of shape ({nobs}, {k_vars}), for example np.column_stack of the "
+            "variables, to keep the current result and silence this warning.",
+            FutureWarning,
+            stacklevel=4,
+        )
+    return _adjust_shape(arr, k_vars)
+
+
 def gpke(
     bw,
     data,
@@ -939,6 +1049,8 @@ def gpke(
     okertype="wangryzin",
     ukertype="aitchisonaitken",
     tosum=True,
+    *,
+    num_levels=None,
 ):
     r"""
     Returns the non-normalized Generalized Product Kernel Estimator
@@ -962,6 +1074,12 @@ def gpke(
     tosum : bool, optional
         Whether or not to sum the calculated array of densities.  Default is
         True.
+    num_levels : array_like, optional
+        Number of unordered levels for each variable in the full training
+        sample. Used by the Aitchison-Aitken density and convolution kernels
+        to retain support when `data` is a subset. Entries for other variable
+        types and kernels are ignored. If omitted, support is inferred from
+        `data` as before.
 
     Returns
     -------
@@ -995,7 +1113,16 @@ def gpke(
     Kval = np.empty(data.shape)
     for ii, vtype in enumerate(var_type):
         func = kernel_func[kertypes[vtype]]
-        Kval[:, ii] = func(bw[ii], data[:, ii], data_predict[ii])
+        if (
+            vtype == "u"
+            and num_levels is not None
+            and ukertype in ("aitchisonaitken", "aitchisonaitken_convolution")
+        ):
+            Kval[:, ii] = func(
+                bw[ii], data[:, ii], data_predict[ii], num_levels=num_levels[ii]
+            )
+        else:
+            Kval[:, ii] = func(bw[ii], data[:, ii], data_predict[ii])
 
     iscontinuous = np.array([c == "c" for c in var_type])
     dens = Kval.prod(axis=1) / np.prod(bw[iscontinuous])

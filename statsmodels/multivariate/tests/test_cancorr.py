@@ -453,7 +453,7 @@ def test_cancorr():
     }
     for df in (r.stats, r.stats_mv):
         assert (df.dtypes == "float64").all()
-        for label, row in df.iterrows():
+        for label, row in zip(df.index, df.to_dict("records"), strict=True):
             dfs = dict(zip(["Num DF", "Den DF"], shown_df[label], strict=True))
             expected = [dfs.get(col) or f"{val:.4f}" for col, val in row.items()]
             pattern = rf"^\s*{re.escape(str(label))} +(.+)$"

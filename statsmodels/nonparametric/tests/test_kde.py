@@ -12,6 +12,8 @@ from scipy.integrate import IntegrationWarning
 from statsmodels.distributions.mixture_rvs import mixture_rvs
 from statsmodels.nonparametric import bandwidths, kde_kernels as kernels
 from statsmodels.nonparametric.kde import (
+    _GAUSSIAN_D7,
+    _KERNEL_SLOPE,
     KDEResult,
     KDEUnivariate as KDE,
     kdensity,
@@ -152,7 +154,8 @@ class TestKDEGauss(CheckKDE):
     def test_icdf_gridded(self):
         kde = self.res1
         icdf = KCDEResults["gau_icdf"]
-        npt.assert_allclose(icdf, kde.icdf)
+        with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+            npt.assert_allclose(icdf, kde.icdf)
 
 
 class TestKDEGaussPandas(TestKDEGauss):
@@ -293,9 +296,11 @@ class TestKdeWeights(CheckKDE):
     @classmethod
     def result_factory(cls):
         weights = np.linspace(1, 100, 200)
-        return KDE(Xi).fit(
-            kernel="gau", gridsize=50, weights=weights, fft=False, bw="silverman"
-        )
+        # the reference values use the bandwidth rule without the weights
+        with pytest.warns(FutureWarning, match="rule 'silverman' ignores the"):
+            return KDE(Xi).fit(
+                kernel="gau", gridsize=50, weights=weights, fft=False, bw="silverman"
+            )
 
     def test_evaluate(self):
         # kde_vals = self.res1.evaluate(self.res1.support)
@@ -332,10 +337,12 @@ class CheckKDEWeights:
     @classmethod
     def result_factory(cls):
         weights = KDEWResults["weights"]
-        # default kernel was scott when reference values computed
-        return KDE(cls.x).fit(
-            kernel=cls.kernel_name, weights=weights, fft=False, bw="scott"
-        )
+        # default kernel was scott when reference values computed, with the
+        # bandwidth rule without the weights
+        with pytest.warns(FutureWarning, match="rule 'scott' ignores the weights"):
+            return KDE(cls.x).fit(
+                kernel=cls.kernel_name, weights=weights, fft=False, bw="scott"
+            )
 
     decimal_density = 7
 
@@ -489,6 +496,46 @@ def test_kdensity_clip_weights(kernel):
     npt.assert_allclose(res.density, kern @ w / 0.6, rtol=1e-12)
 
 
+@pytest.mark.parametrize("rule", ["scott", "silverman", "normal_reference"])
+def test_bandwidth_rule_with_weights_warns(rule):
+    # The bandwidth rules ignore the weights. After statsmodels 0.18 they
+    # will use the weighted spread and the effective number of observations.
+    rng = np.random.default_rng(10744)
+    x = rng.standard_normal(60)
+    weights = rng.uniform(0.5, 2.0, size=60)
+    kern = kernels.Epanechnikov()
+    current = bandwidths.select_bandwidth(x, rule, kern)
+    match = f"rule '{rule}' ignores the weights"
+    with pytest.warns(FutureWarning, match=match) as record:
+        model = KDE(x).fit(kernel="epa", bw=rule, fft=False, weights=weights)
+    # the warning points at the caller of fit
+    assert record[0].filename == __file__
+    npt.assert_allclose(model.bw, current, rtol=1e-15)
+    with pytest.warns(FutureWarning, match=match) as record:
+        res = kdensity(x, kernel="epa", bw=rule, weights=weights)
+    assert record[0].filename == __file__
+    npt.assert_allclose(res.bw, current, rtol=1e-15)
+
+    weighted = bandwidths.select_bandwidth(x, rule, kern, weights=weights)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        # the weighted bandwidth passed explicitly
+        model = KDE(x).fit(kernel="epa", bw=weighted, fft=False, weights=weights)
+        npt.assert_allclose(model.bw, weighted, rtol=1e-15)
+        # equal weights give exactly the bandwidth without weights
+        for value in [1.0, 3.7]:
+            model = KDE(x).fit(
+                kernel="epa", bw=rule, fft=False, weights=np.full(60, value)
+            )
+            npt.assert_equal(model.bw, current)
+        # the weights of the observations outside clip do not count
+        weights = np.ones(60)
+        weights[np.argmax(x)] = 5.0
+        KDE(x).fit(
+            kernel="epa", bw=rule, fft=False, weights=weights, clip=(-10, x.max())
+        )
+
+
 class TestKdeRefit:
     rs = np.random.RandomState(12345)
     data1 = rs.randn(100) * 100
@@ -499,7 +546,12 @@ class TestKdeRefit:
     pdf2 = KDE(data2)
     pdf2.fit()
 
-    for attr in ["icdf", "cdf", "sf"]:
+    with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+        icdf = pdf.icdf
+    with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+        icdf2 = pdf2.icdf
+    assert not np.allclose(icdf[:10], icdf2[:10])
+    for attr in ["cdf", "sf"]:
         assert not np.allclose(getattr(pdf, attr)[:10], getattr(pdf2, attr)[:10])
 
 
@@ -817,6 +869,35 @@ def test_bw_normal_reference_kernel(kernel):
     assert kde.bw_method == "normal_reference"
 
 
+def test_gaussian_seventh_derivative():
+    # The bound of the seventh derivative of the normal density in the error
+    # bound of the interpolation in ppf is its largest absolute value,
+    # rounded up
+    z = np.linspace(0, 1, 1_000_001)
+    he7 = z**7 - 21 * z**5 + 105 * z**3 - 105 * z
+    largest = np.abs(he7 * stats.norm.pdf(z)).max()
+    assert largest <= _GAUSSIAN_D7 <= 1.001 * largest
+
+
+@pytest.mark.parametrize(
+    "kernel, slope",
+    list(_KERNEL_SLOPE.items()),
+    ids=[kernel.__name__ for kernel in _KERNEL_SLOPE],
+)
+def test_kernel_slope(kernel, slope):
+    # The bound of the slope of each kernel in the error bound of a Newton
+    # step in ppf is its largest absolute value, rounded up
+    kern = kernel()
+    if kernel is kernels.Uniform:
+        # exact: the density of the uniform kernel jumps
+        npt.assert_equal(slope, np.inf)
+        return
+    half = 8.0 if kern.domain is None else kern.domain[1]
+    grid = np.linspace(-half, half, 2_000_001)
+    largest = np.abs(np.diff(kern(grid)) / np.diff(grid)).max()
+    assert largest <= slope <= 1.001 * largest
+
+
 @pytest.mark.parametrize("kernel", ["epa", "tri", "uni", "cos", "biw", "triw"])
 def test_entropy_finite_domain_kernel(kernel):
     # Kernels with a bounded domain used to read the integration limits off
@@ -867,6 +948,47 @@ def test_evaluate_outside_support(kernel):
     npt.assert_allclose(vals, loop_vals)
 
 
+@pytest.mark.parametrize(
+    "kernel, fft, weighted",
+    [("gau", True, False), ("gau", False, True), ("epa", False, False)]
+    + [("epa", False, True)],
+)
+def test_clip_methods(kernel, fft, weighted):
+    # the methods used all observations and weights, also those that clip
+    # dropped from the density, so evaluate did not match the density. A fit
+    # with clip is the fit of the observations inside clip.
+    rng = np.random.default_rng(7195)
+    x = rng.standard_normal(40)
+    weights = rng.uniform(1, 2, 40) if weighted else None
+    # the bounds are observations, which clip drops
+    clip = (np.sort(x)[5], np.sort(x)[-8])
+    keep = (x > clip[0]) & (x < clip[1])
+    assert keep.sum() == 26
+    kwargs = {"kernel": kernel, "bw": 0.4, "fft": fft, "gridsize": 64}
+    res = KDE(x).fit(weights=weights, clip=clip, **kwargs)
+    kept_weights = None if weights is None else weights[keep]
+    expected = KDE(x[keep]).fit(weights=kept_weights, **kwargs)
+    npt.assert_allclose(res.endog, x, rtol=1e-13)
+    npt.assert_allclose(res.support, expected.support, rtol=1e-13)
+    npt.assert_allclose(res.density, expected.density, rtol=1e-13)
+    points = np.linspace(-3, 3, 13)
+    npt.assert_allclose(res.evaluate(points), expected.evaluate(points), rtol=1e-12)
+    with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+        res_icdf = res.icdf
+    with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+        expected_icdf = expected.icdf
+    npt.assert_allclose(res_icdf, expected_icdf, rtol=1e-13)
+    prob = np.linspace(0, 1, 11)
+    npt.assert_allclose(res.ppf(prob), expected.ppf(prob), rtol=1e-12)
+    # rtol for the adaptive quadrature in cdf and entropy; atol for sf, which
+    # is close to 0 at the end of the grid
+    npt.assert_allclose(res.cdf, expected.cdf, rtol=1e-10)
+    npt.assert_allclose(res.sf, expected.sf, rtol=1e-10, atol=1e-12)
+    if kernel == "gau":
+        # the entropy of a bounded kernel hits the subdivision limit of quad
+        npt.assert_allclose(res.entropy, expected.entropy, rtol=1e-10)
+
+
 BOUNDED_KERNELS = ["epa", "tri", "uni", "biw", "triw", "tric", "cos", "cos2"]
 
 
@@ -877,7 +999,8 @@ def test_evaluate_bounded_kernels(kernel, weighted):
     rng = np.random.default_rng(9876)
     x = rng.normal(size=50)
     weights = rng.uniform(0.5, 2.0, size=50) if weighted else None
-    dens = KDE(x).fit(kernel=kernel, bw="silverman", fft=False, weights=weights)
+    bw = bandwidths.bw_silverman(x)
+    dens = KDE(x).fit(kernel=kernel, bw=bw, fft=False, weights=weights)
     h = dens.kernel.h
     lo, hi = dens.kernel.domain
 
@@ -924,6 +1047,36 @@ def test_kernel_density_list_weights():
     npt.assert_allclose(kern.density(x, 0.5), expected[2:])
 
 
+@pytest.mark.parametrize("shape", ["column", "DataFrame"])
+def test_weights_single_column(shape):
+    # weights in one column gave a (gridsize, 1) density, and evaluate
+    # returned an (nobs, npoints) array of wrong values
+    rng = np.random.default_rng(11)
+    x = rng.standard_normal(30)
+    w = rng.uniform(1, 2, 30)
+    wcol = w[:, None] if shape == "column" else pd.DataFrame({"w": w})
+    points = np.linspace(-2, 2, 5)
+    expected = KDE(x).fit(weights=w, fft=False, bw=0.5, gridsize=20)
+    res = KDE(x).fit(weights=wcol, fft=False, bw=0.5, gridsize=20)
+    assert res.density.shape == (20,)
+    npt.assert_allclose(res.density, expected.density, rtol=1e-13)
+    npt.assert_allclose(res.evaluate(points), expected.evaluate(points), rtol=1e-13)
+    npt.assert_allclose(res.cdf, expected.cdf, rtol=1e-13)
+    density, grid, _ = kdensity(x, weights=wcol, bw=0.5, gridsize=20)
+    assert density.shape == (20,)
+    npt.assert_allclose(density, expected.density, rtol=1e-13)
+    npt.assert_allclose(grid, expected.support, rtol=1e-13)
+
+
+def test_weights_two_columns():
+    x = np.random.default_rng(11).standard_normal(30)
+    w = np.ones((30, 2))
+    with pytest.raises(ValueError, match="weights"):
+        KDE(x).fit(weights=w, fft=False)
+    with pytest.raises(ValueError, match="weights"):
+        kdensity(x, weights=w)
+
+
 @pytest.mark.parametrize("weighted", [False, True])
 @pytest.mark.parametrize("location", [0.0, 100.0])
 @pytest.mark.parametrize("kernel", BOUNDED_KERNELS)
@@ -935,9 +1088,8 @@ def test_cdf_entropy_bounded_kernels(kernel, location, weighted):
     x = rng.normal(size=nobs) + location
     weights = rng.uniform(0.5, 2.0, size=nobs) if weighted else None
     w = np.full(nobs, 1 / nobs) if weights is None else weights / weights.sum()
-    dens = KDE(x).fit(
-        kernel=kernel, bw="silverman", fft=False, weights=weights, gridsize=64
-    )
+    bw = bandwidths.bw_silverman(x)
+    dens = KDE(x).fit(kernel=kernel, bw=bw, fft=False, weights=weights, gridsize=64)
     kern = dens.kernel
     h = kern.h
     lo, hi = kern.domain

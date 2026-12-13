@@ -20,8 +20,9 @@ from typing import NamedTuple
 import warnings
 
 import numpy as np
-from scipy import integrate
+from scipy import integrate, optimize, special
 
+from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools.validation import (
@@ -49,11 +50,133 @@ kernel_switch = dict(
 )
 
 
+def _kernel_cdf(kernel, z):
+    """Evaluate the integrated standard kernel, with stable small tails."""
+    kind = type(kernel)
+    if kind is kernels.Gaussian:
+        return special.ndtr(z)
+
+    # All built-in kernels are symmetric. Evaluate the smaller tail first,
+    # so a survival probability near the right boundary is not 1 - cdf.
+    u = np.clip(1.0 - np.abs(z), 0.0, 1.0)
+    if kind is kernels.Uniform:
+        tail = 0.5 * u
+    elif kind is kernels.Triangular:
+        tail = 0.5 * u**2
+    elif kind is kernels.Epanechnikov:
+        t = 0.5 * u
+        tail = t**2 * (3.0 - 2.0 * t)
+    elif kind is kernels.Biweight:
+        t = 0.5 * u
+        tail = t**3 * (10.0 + t * (-15.0 + 6.0 * t))
+    elif kind is kernels.Triweight:
+        t = 0.5 * u
+        tail = t**4 * (35.0 + t * (-84.0 + t * (70.0 - 20.0 * t)))
+    elif kind is kernels.Cosine:
+        tail = np.sin(np.pi * u / 4.0) ** 2
+    elif kind is kernels.Cosine2:
+        t = np.clip(0.5 - np.abs(z), 0.0, 0.5)
+        angle = 2.0 * np.pi * t
+        angle2 = angle**2
+        # t - sin(2*pi*t)/(2*pi) loses its leading cubic term near zero.
+        # The series through angle**12 has sub-roundoff truncation error
+        # for angle < 0.1.
+        series = (
+            t
+            * angle2
+            * (
+                1.0 / 6.0
+                + angle2
+                * (
+                    -1.0 / 120.0
+                    + angle2
+                    * (
+                        1.0 / 5040.0
+                        + angle2
+                        * (
+                            -1.0 / 362880.0
+                            + angle2 * (1.0 / 39916800.0 - angle2 / 6227020800.0)
+                        )
+                    )
+                )
+            )
+        )
+        tail = np.where(angle < 0.1, series, t - np.sin(angle) / (2.0 * np.pi))
+    elif kind is kernels.Tricube:
+        # Integral from -1 to -abs(z), expressed in the distance from
+        # the support boundary. This avoids subtracting two nearly
+        # equal primitive values when the tail is small.
+        tail = (
+            (70.0 / 81.0)
+            * u**4
+            * (
+                27.0 / 4.0
+                + u
+                * (
+                    -81.0 / 5.0
+                    + u
+                    * (
+                        18.0
+                        + u * (-81.0 / 7.0 + u * (9.0 / 2.0 + u * (-1.0 + u / 10.0)))
+                    )
+                )
+            )
+        )
+    else:
+        return None
+    tail = np.clip(tail, 0.0, 0.5)
+    return np.where(z > 0, 1.0 - tail, tail)
+
+
+def _compensated_cumsum(values):
+    """
+    Cumulative sums of values from 0, to about one rounding error.
+
+    The rounding error of each addition in cumsum is found exactly (TwoSum)
+    and added back, since the error of cumsum grows with the index.
+    """
+    partial = np.cumsum(values)
+    previous = np.r_[0.0, partial[:-1]]
+    added = partial - previous
+    error = (previous - (partial - added)) + (values - added)
+    return np.r_[0.0, partial + np.cumsum(error)]
+
+
 def _checkisfit(self):
     try:
         _ = self.density
     except Exception as exc:
         raise ValueError("Call fit to fit the density first") from exc
+
+
+# The largest absolute seventh derivative of the standard normal density,
+# |He_7(z) phi(z)| at z = 0.539
+_GAUSSIAN_D7 = 14.18
+
+# The largest absolute slope of each kernel with bandwidth 1. The density of
+# the uniform kernel jumps.
+_KERNEL_SLOPE = {
+    kernels.Gaussian: 0.242,  # exp(-1 / 2) / sqrt(2 pi)
+    kernels.Uniform: np.inf,
+    kernels.Triangular: 1.0,
+    kernels.Epanechnikov: 1.5,
+    kernels.Biweight: 1.444,  # 15 / 4 * z * (1 - z**2) at z**2 = 1 / 3
+    kernels.Triweight: 1.879,  # 105 / 16 * z * (1 - z**2)**2 at z**2 = 1 / 5
+    kernels.Cosine: 1.234,  # pi**2 / 8
+    kernels.Cosine2: 6.284,  # 2 pi
+    kernels.Tricube: 1.737,  # 70 / 9 * u**2 * (1 - u**3)**2 at u**3 = 1 / 4
+}
+
+
+def _ppf_tolerance(scaled_density, target):
+    """
+    Tolerance of the cdf at a quantile.
+
+    The quantile is within 1e-12 bandwidths of the root, to first order, or
+    the cdf within 8 rounding errors of the target. scaled_density is the
+    density times the bandwidth.
+    """
+    return 1e-12 * scaled_density + 8 * np.finfo(float).eps * target
 
 
 # Kernel Density Estimator Class
@@ -89,11 +212,32 @@ class KDEUnivariate:
     -----
     If cdf, sf, cumhazard, or entropy are computed, they are computed based on
     the definition of the kernel rather than the FFT approximation, even if
-    the density is fit with FFT = True.
+    the density is fit with FFT = True. cdf and sf are the weighted sums of
+    the integrals of the kernels in closed form, and sf is not computed as
+    1 - cdf, so that small probabilities in the right tail are kept.
+
+    .. versionchanged:: 0.16.0
+
+       cdf and sf are computed from the integrals of the kernels in closed
+       form instead of by numerical integration of the density, which was
+       slow and gave a cdf above 1 for the bounded kernels, so that
+       cumhazard was nan in the right tail. cumhazard is inf where sf is 0,
+       past the support of the kernels.
 
     `KDEUnivariate` is much faster than `KDEMultivariate`, due to its FFT-based
     implementation.  It should be preferred for univariate, continuous data.
     `KDEMultivariate` also supports mixed data.
+
+    .. deprecated:: 0.16.0
+
+       The bandwidth rules "scott", "silverman" and "normal_reference" of
+       `fit` do not use `weights`. After statsmodels 0.18 is released, they
+       will use the weighted standard deviation and interquartile range and
+       the effective number of observations ``sum(weights)**2 /
+       sum(weights**2)``, which gives the same bandwidth for equal weights.
+       :func:`~statsmodels.nonparametric.bandwidths.select_bandwidth` with
+       `weights` computes the weighted bandwidth now. Pass the bandwidth to
+       silence the FutureWarning.
 
     See Also
     --------
@@ -181,7 +325,14 @@ class KDEUnivariate:
                past one end of the grid at the other end. See
                `kdensityfft`.
         weights : array_like, optional
-            Optional weights. Only used if `fft` is False.
+            Optional weights, a 1-d array or a single column. Only used if
+            `fft` is False.
+
+            .. versionchanged:: 0.16.0
+
+               Weights in a single column are flattened; they gave a 2-d
+               density and wrong values from `evaluate`. Weights with more
+               than one column raise ``ValueError``.
         gridsize : int, optional
             The number of grid points. If None, max(nobs, 512) is used with
             FFT and max(nobs, 50) without. With FFT, the number is rounded up
@@ -193,9 +344,15 @@ class KDEUnivariate:
             of x so that the kernel goes to zero. The end points are
             ``min(x) - cut * adjust * bw`` and ``max(x) + cut * adjust * bw``.
         clip : tuple of float, optional
-            Observations in `endog` that are outside of the range given by
-            clip are dropped. The number of observations in the `endog`
-            array used in the fit is then shortened.
+            Observations in `endog` that are outside of the open interval
+            given by clip are dropped from the estimate, also from the
+            results of `evaluate`, `cdf`, `sf`, `cumhazard`, `icdf` and
+            `entropy`. `endog` itself is not changed.
+
+            .. versionchanged:: 0.16.0
+
+               `evaluate`, `cdf`, `sf`, `cumhazard`, `icdf` and `entropy`
+               used all observations and weights, also those outside clip.
 
         Returns
         -------
@@ -210,6 +367,8 @@ class KDEUnivariate:
                 bw = float_like(bw, "bw")
                 if not bw > 0:
                     raise ValueError(f"bw must be positive, got {bw}")
+        weights = array_like(weights, "weights", ndim=1, optional=True)
+        clip = array_like(clip, "clip", shape=(2,))
 
         endog = self.endog
 
@@ -249,12 +408,147 @@ class KDEUnivariate:
         self.kernel = kernel_switch[kernel](h=bw)  # we instantiate twice,
         # should this passed to funcs?
         # put here to ensure empty cache after re-fit with new options
-        if weights is not None:
-            weights = np.asarray(weights)
+        # the observations outside clip get weight zero in the methods
+        self._in_clip = (endog > clip[0]) & (endog < clip[1])
+        if weights is not None or not self._in_clip.all():
+            weights = self._in_clip if weights is None else weights * self._in_clip
             weights = weights / weights.sum()
         self.kernel.weights = weights
         self._cache = {}
         return self
+
+    @cache_readonly
+    def _cdf_sample(self):
+        """Combine exactly repeated observations for probability evaluation."""
+        endog = self.endog
+        weights = self.kernel.weights
+        if weights is not None:
+            weights = np.asarray(weights, dtype=float)
+        # Avoid a full-size sort for small or mostly distinct samples. This
+        # only selects an evaluation path: observations are never approximated.
+        probe_size = 256
+        if len(endog) < probe_size:
+            return endog, weights
+        if len(np.unique(endog[:probe_size])) > probe_size // 2:
+            return endog, weights
+        # A repeated prefix alone need not represent the rest of the data.
+        stride = max(1, len(endog) // probe_size)
+        if len(np.unique(endog[::stride][:probe_size])) > probe_size // 2:
+            return endog, weights
+        if weights is None:
+            values, counts = np.unique(endog, return_counts=True)
+            return values, counts / len(endog)
+
+        order = np.argsort(endog, kind="stable")
+        sorted_endog = endog[order]
+        starts = np.r_[0, np.flatnonzero(sorted_endog[1:] != sorted_endog[:-1]) + 1]
+        # reduceat avoids the sequential accumulation error of bincount;
+        # stable sorting preserves the order of weights within each value.
+        masses = np.add.reduceat(weights[order], starts)
+        return sorted_endog[starts], masses
+
+    @cache_readonly
+    def _probability_sample(self):
+        """
+        The sample for probabilities, in increasing order.
+
+        Returns the observations, their masses (1 for each observation
+        without weights), and the sums of the masses below and above each
+        observation, so that ``below[-1]`` and ``above[0]`` are the total
+        mass.
+        """
+        endog, weights = self._cdf_sample
+        mass = np.ones(len(endog)) if weights is None else weights
+        order = np.argsort(endog, kind="stable")
+        endog, mass = endog[order], mass[order]
+        below = _compensated_cumsum(mass)
+        above = _compensated_cumsum(mass[::-1])[::-1]
+        return endog, mass, below, above
+
+    def _window_reach(self):
+        """Distance beyond which the kernel is 0 and its integral 0 or 1."""
+        kern = self.kernel
+        # the integrated Gaussian kernel is exactly 0 and 1 in double
+        # precision beyond about 37.7 standard deviations
+        half_width = 40.0 if kern.domain is None else kern.domain[1]
+        return half_width * kern.h
+
+    def _kernel_sums(self, points, survival=False, density=False):
+        """
+        The cdf, or the sf, and the density at points.
+
+        Only the observations within reach of a block of points are
+        evaluated. Below the reach, the integrated kernel of an observation
+        is exactly 1, so that its mass adds to the cdf, and above it to the
+        sf. Requires one of the built-in kernels.
+
+        Returns the cdf, or the sf if survival is True, and also the density
+        if density is True. They are relative to the total mass, so that the
+        cdf is exactly 1 above the reach of every observation, also where
+        normalized weights sum to 1 plus or minus a rounding error.
+        """
+        kern = self.kernel
+        endog, mass, below, above = self._probability_sample
+        weighted = self._cdf_sample[1] is not None
+        reach = self._window_reach()
+        half_width = np.inf if kern.domain is None else kern.domain[1]
+        points = np.asarray(points, dtype=float)
+        order = np.argsort(points, kind="stable")
+        sorted_points = points[order]
+        first = np.searchsorted(endog, sorted_points - reach, side="right")
+        stop = np.searchsorted(endog, sorted_points + reach, side="left")
+        sums = np.empty(len(points))
+        densities = np.empty(len(points))
+        # A block of points is evaluated at the observations within reach of
+        # any of them. Bound the evaluations in a block, and the observations
+        # beyond the reach of a point to about a quarter of those within it. A
+        # single point can itself have more observations than fit in a
+        # block.
+        max_elements = 1 << 18
+        start = 0
+        while start < len(points):
+            low = first[start]
+            own = stop[start] - low
+            most = max_elements // max(own, 1) + 1
+            widths = stop[start : start + most] - low
+            sizes = np.arange(1, len(widths) + 1) * widths
+            too_many = (sizes > max_elements) | (widths > own + own // 4 + 8)
+            end = start + max(1, np.searchsorted(too_many, True))
+            high = stop[end - 1]
+            block = sorted_points[start:end, None]
+            subtotal = np.zeros(end - start)
+            dsubtotal = np.zeros(end - start)
+            step = max(1, max_elements // (end - start))
+            for obs_start in range(low, high, step):
+                obs_stop = min(obs_start + step, high)
+                z = (block - endog[None, obs_start:obs_stop]) / kern.h
+                probabilities = _kernel_cdf(kern, -z if survival else z)
+                if weighted:
+                    probabilities *= mass[None, obs_start:obs_stop]
+                subtotal += probabilities.sum(axis=1)
+                if density:
+                    values = np.where(np.abs(z) < half_width, kern(z), 0.0)
+                    if weighted:
+                        values *= mass[None, obs_start:obs_stop]
+                    dsubtotal += values.sum(axis=1)
+            if survival:
+                sums[order[start:end]] = (above[high] + subtotal) / above[0]
+            else:
+                sums[order[start:end]] = (below[low] + subtotal) / below[-1]
+            densities[order[start:end]] = dsubtotal / (below[-1] * kern.h)
+            start = end
+        if density:
+            return sums, densities
+        return sums
+
+    def _evaluate_cdf(self, survival=False):
+        """Sum integrated kernels without a full data-by-support array."""
+        kern = self.kernel
+        if _kernel_cdf(kern, np.empty(0)) is None:
+            return None
+        probabilities = self._kernel_sums(self.support, survival=survival)
+        # a sum of masses can exceed the total by a rounding error
+        return np.clip(probabilities, 0.0, 1.0)
 
     @cache_readonly
     def cdf(self):
@@ -264,6 +558,9 @@ class KDEUnivariate:
         Note: Will not work if fit has not been called.
         """
         _checkisfit(self)
+        probabilities = self._evaluate_cdf()
+        if probabilities is not None:
+            return probabilities
         kern = self.kernel
         if kern.domain is None:  # TODO: test for grid point at domain bound
             a = -np.inf
@@ -290,12 +587,13 @@ class KDEUnivariate:
         """
         Returns the cumulative hazard function evaluated at the support
 
-        The cumulative hazard is ``-log(sf)``.
+        The cumulative hazard is ``-log(sf)``, inf where sf is 0.
 
         Note: Will not work if fit has not been called.
         """
         _checkisfit(self)
-        return -np.log(self.sf)
+        with np.errstate(divide="ignore"):
+            return -np.log(self.sf)
 
     @cache_readonly
     def sf(self):
@@ -305,6 +603,9 @@ class KDEUnivariate:
         Note: Will not work if fit has not been called.
         """
         _checkisfit(self)
+        probabilities = self._evaluate_cdf(survival=True)
+        if probabilities is not None:
+            return probabilities
         return 1 - self.cdf
 
     @cache_readonly
@@ -343,12 +644,242 @@ class KDEUnivariate:
         quantiles of `endog` at the probabilities
         ``np.linspace(0, 1, len(density))``, with the same plotting positions
         as `scipy.stats.mstats.mquantiles` (alphap=0.4, betap=0.4). These are
-        not the quantiles of the estimated density.
+        not the quantiles of the estimated density, which `ppf` returns.
+
+        .. deprecated:: 0.16.0
+
+           The sample quantiles do not depend on the kernel, the bandwidth
+           or the weights. After statsmodels 0.18 is released, icdf will
+           return the quantiles of the estimate at the same probabilities,
+           the inverse of `cdf`. ``ppf(np.linspace(0, 1, len(density)))``
+           returns them now.
         """
         _checkisfit(self)
+        warnings.warn(
+            "icdf returns the sample quantiles of endog, which do not depend "
+            "on the kernel, the bandwidth or the weights. After statsmodels "
+            "0.18 is released, it will return the quantiles of the estimate, "
+            "the inverse of cdf, at the same probabilities. "
+            "ppf(np.linspace(0, 1, len(density))) returns them now.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
         gridsize = len(self.density)
 
-        return _mquantiles(self.endog, np.linspace(0, 1, gridsize))
+        endog = self.endog[self._in_clip]
+        return _mquantiles(endog, np.linspace(0, 1, gridsize))
+
+    def _invert_grid_cdf(self, target, interval):
+        """
+        Invert an interpolation of the cdf on the grid.
+
+        Returns the roots of the polynomial of degree 7 through the cdf at 8
+        consecutive points of support, whether they are in the interval
+        ``support[interval], support[interval + 1]``, and whether they are
+        quantiles.
+
+        For the Gaussian kernel, the polynomial differs from the cdf by at
+        most ``|prod(u - k)| * (step / h)**8 / 8! * max|phi_7|``, where u is
+        the position in grid steps from the first of the points, k = 0, ...,
+        7, h the bandwidth and max|phi_7| < 14.18 the largest absolute
+        seventh derivative of the standard normal density. A root is a
+        quantile where this bound and the residual are within the tolerance
+        of ppf. The cdf of the other kernels has kinks, so that the roots are
+        only starting points.
+        """
+        support, grid_cdf = self.support, self.cdf
+        h = self.kernel.h
+        step = support[1] - support[0]
+        first = np.clip(interval - 3, 0, len(support) - 8)
+        values = grid_cdf[first[:, None] + np.arange(8)]
+        # forward differences of orders 0, ..., 7 at the first point
+        differences = [values[:, 0]]
+        for _ in range(7):
+            values = np.diff(values, axis=1)
+            differences.append(values[:, 0])
+
+        def polynomial(u):
+            value, slope = differences[0].copy(), np.zeros_like(u)
+            coef, dcoef = np.ones_like(u), np.zeros_like(u)
+            for k in range(1, 8):
+                dcoef = (dcoef * (u - k + 1) + coef) / k
+                coef = coef * (u - k + 1) / k
+                value += coef * differences[k]
+                slope += dcoef * differences[k]
+            return value, slope
+
+        low = (interval - first).astype(float)
+        cdf_low = grid_cdf[interval]
+        u = low + (target - cdf_low) / (grid_cdf[interval + 1] - cdf_low)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            for _ in range(5):
+                value, slope = polynomial(u)
+                u = u - (value - target) / slope
+            value, slope = polynomial(u)
+        within = (u >= low) & (u <= low + 1) & (slope > 0)
+        # from the nearest points of support, since the difference of two of
+        # them is the step only up to a rounding error of the points
+        roots = support[interval] + (u - low) * (
+            support[interval + 1] - support[interval]
+        )
+        if type(self.kernel) is not kernels.Gaussian:
+            return roots, within, np.zeros_like(within)
+        omega = np.prod(np.abs(u[:, None] - np.arange(8)), axis=1)
+        bound = omega * (step / h) ** 8 / 40320.0 * _GAUSSIAN_D7
+        # The cdf values are within about a rounding error of the cdf, at
+        # most eps times the last of them. The interpolation amplifies errors
+        # of the values by at most its Lebesgue constant, the largest sum of
+        # the absolute values of the Lagrange basis polynomials, which is
+        # 1.49 between the middle two of the 8 points and 6.93 between the
+        # first or the last two. The differences of the values are smaller
+        # than the values, and so are the rounding errors of the differences.
+        rounding = 8 * np.finfo(float).eps * grid_cdf[first + 7]
+        tolerance = _ppf_tolerance(h * slope / step, target)
+        error = bound + rounding + np.abs(value - target)
+        return roots, within, within & (error <= tolerance)
+
+    def ppf(self, q):
+        """
+        The quantile function, the inverse of the cdf of the estimate
+
+        Parameters
+        ----------
+        q : array_like
+            The probabilities, between 0 and 1.
+
+        Returns
+        -------
+        {float, ndarray}
+            The quantiles, with the shape of `q`.
+
+        Notes
+        -----
+        Will not work if fit has not been called. Requires one of the
+        built-in kernels.
+
+        The quantile of a probability q strictly between 0 and 1 is a root of
+        cdf(x) = q, where the cdf is the weighted sum of the integrated
+        kernels, as in `cdf`. The root is within about 1e-12 bandwidths, or
+        the cdf at the root within a few rounding errors of q.
+
+        The search starts from the root of the polynomial of degree 7 that
+        interpolates `cdf` at 8 points of `support` around q, or from the
+        linear interpolation with fewer than 8 points. For the Gaussian
+        kernel, this root is the quantile where a bound of the error of the
+        interpolation is within the tolerance, as it is on the default grid.
+        Otherwise Newton steps on the cdf, with the density as the
+        derivative, refine the start. A step is the last where a bound of the
+        error of the cdf after it, from the largest slope of the kernel, is
+        within the tolerance. Where a Newton step leaves the interval of
+        `support` that encloses the root, where the density is 0, or where
+        three steps do not converge, Brent's method finds the root in that
+        interval. Where the cdf is q on an interval, between groups of
+        observations that are further apart than the support of the kernel,
+        the quantile is a point of that interval.
+
+        As for the continuous distributions in `scipy.stats`, the quantiles
+        of 0 and 1 are the ends of the support of the estimate: the lowest
+        and the highest observation with a positive weight, minus and plus
+        the bandwidth times the half width of the kernel, or -inf and inf
+        for the Gaussian kernel.
+
+        Unlike `icdf`, the quantiles depend on the kernel, the bandwidth
+        and the weights.
+
+        .. versionadded:: 0.16.0
+        """
+        _checkisfit(self)
+        q = array_like(q, "q", mindim=0)
+        if not np.all((q >= 0) & (q <= 1)):
+            raise ValueError("q must be between 0 and 1")
+        kern = self.kernel
+        if _kernel_cdf(kern, np.empty(0)) is None:
+            raise NotImplementedError("ppf requires one of the built-in kernels")
+        endog, mass, _, _ = self._probability_sample
+        positive = endog[mass > 0]
+        if kern.domain is None:
+            lower, upper = -np.inf, np.inf
+        else:
+            lower = positive[0] + kern.domain[0] * kern.h
+            upper = positive[-1] + kern.domain[1] * kern.h
+        prob = q.reshape(-1)
+        quantiles = np.where(prob == 0, lower, upper)
+        inner = np.flatnonzero((prob > 0) & (prob < 1))
+        if inner.size:
+            # The cdf is relative to the total mass, which can differ from 1
+            # by a rounding error, so that every probability below 1 has a
+            # root.
+            target = prob[inner]
+            quantiles[inner] = self._invert_cdf(target, positive[0], positive[-1])
+        # Newton steps and brentq can stop within their tolerance outside
+        # the support. clip returns a scalar for a 0-d q.
+        return np.clip(quantiles.reshape(q.shape), lower, upper)
+
+    def _invert_cdf(self, target, lowest, highest):
+        """Points where the cdf is target, between 0 and 1."""
+        h = self.kernel.h
+        support, grid_cdf = self.support, self.cdf
+        gridsize = len(support)
+        # a bandwidth beyond the reach of the kernels, so that rounding cannot
+        # put an observation within it
+        reach = self._window_reach()
+        below, above = lowest - reach - h, highest + reach + h
+        # the first point of support with a cdf of at least target
+        j = np.searchsorted(grid_cdf, target)
+        left = np.where(j > 0, support[np.maximum(j - 1, 0)], below)
+        right = np.where(j < gridsize, support[np.minimum(j, gridsize - 1)], above)
+        cdf_left = grid_cdf[np.maximum(j - 1, 0)]
+        cdf_right = grid_cdf[np.minimum(j, gridsize - 1)]
+        # inside the grid, cdf_left < target <= cdf_right
+        inside = (j > 0) & (j < gridsize)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            fraction = (target - cdf_left) / (cdf_right - cdf_left)
+        x = np.where(inside, left + fraction * (right - left), np.where(j, left, right))
+
+        done = np.zeros(len(target), dtype=bool)
+        if gridsize >= 8:
+            idx = np.flatnonzero(inside)
+            roots, within, accept = self._invert_grid_cdf(target[idx], j[idx] - 1)
+            x[idx[within]] = roots[within]
+            done[idx[accept]] = True
+
+        # Newton steps that stay inside the interval that encloses the root.
+        # By Taylor's theorem, the cdf after a step of size d differs from
+        # the target by at most lipschitz * d**2 / 2, where lipschitz bounds
+        # the slope of the density.
+        lipschitz = _KERNEL_SLOPE[type(self.kernel)] / h**2
+        todo = np.flatnonzero(~done)
+        for _ in range(3):
+            if not todo.size:
+                break
+            cdf, density = self._kernel_sums(x[todo], density=True)
+            residual = cdf - target[todo]
+            tolerance = _ppf_tolerance(h * density, target[todo])
+            converged = np.abs(residual) <= tolerance
+            done[todo[converged]] = True
+            left[todo] = np.where(residual < 0, x[todo], left[todo])
+            right[todo] = np.where(residual > 0, x[todo], right[todo])
+            with np.errstate(divide="ignore", invalid="ignore"):
+                step = residual / density
+                settled = 0.5 * lipschitz * step**2 <= tolerance
+            newton = x[todo] - step
+            keep = ~converged & (newton > left[todo]) & (newton < right[todo])
+            x[todo[keep]] = newton[keep]
+            done[todo[keep & settled]] = True
+            todo = todo[keep & ~settled]
+
+        def excess(point, level):
+            return self._kernel_sums(np.array([point]))[0] - level
+
+        for i in np.flatnonzero(~done):
+            a, b = left[i], right[i]
+            # the interval from the grid can miss the root by a rounding error
+            if excess(a, target[i]) >= 0:
+                a = below
+            if excess(b, target[i]) < 0:
+                b = above
+            x[i] = optimize.brentq(excess, a, b, args=(target[i],), xtol=1e-12 * h)
+        return x
 
     def evaluate(self, point):
         """
@@ -388,6 +919,21 @@ class KDEResult(NamedTuple):
     density: np.ndarray
     grid: np.ndarray
     bw: float
+
+
+def _warn_unweighted_bandwidth(bw):
+    warnings.warn(
+        f"The bandwidth rule {bw!r} ignores the weights. After statsmodels "
+        "0.18 is released, it will use the weighted standard deviation and "
+        "interquartile range and the effective number of observations "
+        "sum(weights)**2 / sum(weights**2). Pass the bandwidth to silence "
+        "this warning: select_bandwidth(x, rule, kernel, weights=weights) "
+        "from statsmodels.nonparametric.bandwidths gives the weighted "
+        "bandwidth, and select_bandwidth(x, rule, kernel) the current one, "
+        "with x and weights inside clip and an instance of the kernel.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
 
 
 def kdensity(
@@ -443,8 +989,13 @@ def kdensity(
           * kern - the kernel instance used
 
     weights : array_like, optional
-        Optional weights. If the x value is clipped, then this weight is
-        also dropped.
+        Optional weights, a 1-d array or a single column. If the x value is
+        clipped, then this weight is also dropped.
+
+        .. versionchanged:: 0.16.0
+
+           Weights in a single column are flattened; they gave a 2-d
+           density. Weights with more than one column raise ``ValueError``.
     gridsize : int, optional
         If gridsize is None, max(len(x), 50) is used.
     adjust : float, optional
@@ -499,6 +1050,17 @@ def kdensity(
     -----
     Creates an intermediate (`gridsize` x `nobs`) array. Use FFT for a more
     computationally efficient version.
+
+    .. deprecated:: 0.16.0
+
+       The bandwidth rules "scott", "silverman" and "normal_reference" do
+       not use `weights`. After statsmodels 0.18 is released, they will use
+       the weighted standard deviation and interquartile range and the
+       effective number of observations ``sum(weights)**2 /
+       sum(weights**2)``, which gives the same bandwidth for equal weights.
+       :func:`~statsmodels.nonparametric.bandwidths.select_bandwidth` with
+       `weights` computes the weighted bandwidth now. Pass the bandwidth to
+       silence the FutureWarning.
     """
     result_object = bool_like(result_object, "result_object", optional=True)
     x = np.asarray(x)
@@ -517,8 +1079,7 @@ def kdensity(
         weights = np.ones(nobs)
         q = nobs
     else:
-        # ensure weights is a numpy array
-        weights = np.asarray(weights)
+        weights = array_like(weights, "weights", ndim=1)
 
         if len(weights) != len(clip_x):
             msg = "The length of the weights must be the same as the given x."
@@ -533,6 +1094,8 @@ def kdensity(
         bw = float(bw(x, kern))
         # user passed a callable custom bandwidth function
     elif isinstance(bw, str):
+        if weights.size and np.any(weights != weights[0]):
+            _warn_unweighted_bandwidth(bw)
         bw = bandwidths.select_bandwidth(x, bw, kern)
         # will cross-val fit this pattern?
     else:

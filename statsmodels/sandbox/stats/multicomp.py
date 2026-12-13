@@ -561,10 +561,16 @@ def tiecorrect(xranks):
     .. deprecated:: 0.16.0
 
        statsmodels.sandbox.stats.multicomp.tiecorrect is deprecated and will
-       be removed in statsmodels 0.18.0. Use
-       scipy.stats.tiecorrect instead.
+       be removed in statsmodels 0.18.0. Use the tie correction
+       1 - (t**3 - t).sum() / (n**3 - n), with
+       t = numpy.unique(xranks, return_counts=True)[1] and n = len(xranks),
+       instead. scipy.stats.tiecorrect is deprecated in SciPy 2.0.
     """
-    _warn_deprecated("tiecorrect", "scipy.stats.tiecorrect")
+    _warn_deprecated(
+        "tiecorrect",
+        "the tie correction 1 - (t**3 - t).sum() / (n**3 - n), with "
+        "t = numpy.unique(xranks, return_counts=True)[1] and n = len(xranks),",
+    )
     # casting to int rounds down, but not relevant for this case
     rankbincount = np.bincount(np.asarray(xranks, dtype=int))
     nties = rankbincount[rankbincount > 1]

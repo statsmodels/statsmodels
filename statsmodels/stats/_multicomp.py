@@ -364,7 +364,13 @@ class TukeyHSDResults:
     _dunnett_t3 = False
 
     def plot_simultaneous(
-        self, comparison_name=None, ax=None, figsize=(10, 6), xlabel=None, ylabel=None
+        self,
+        comparison_name=None,
+        ax=None,
+        figsize=(10, 6),
+        xlabel=None,
+        ylabel=None,
+        vertical=False,
     ):
         """Plot a universal confidence interval of each group mean
 
@@ -387,6 +393,13 @@ class TukeyHSDResults:
             Name to be displayed on x axis
         ylabel : str, optional
             Name to be displayed on y axis
+        vertical : bool, optional
+            If True, the groups are on the x axis and the intervals of the
+            group means are vertical. The default, False, puts the groups on
+            the y axis with horizontal intervals. `xlabel` and `ylabel` label
+            the x and y axes in both cases.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -446,6 +459,10 @@ class TukeyHSDResults:
 
         Optionally provide one of the group names to color code the plot to
         highlight group means different from comparison_name.
+
+        >>> fig = results.plot_simultaneous(comparison_name="USA", vertical=True)
+
+        With ``vertical=True`` the groups are on the x axis.
         """
         if self._dunnett_t3:
             raise NotImplementedError(
@@ -465,17 +482,25 @@ class TukeyHSDResults:
         nsigidx = []
         minrange = [means[i] - self.halfwidths[i] for i in range(len(means))]
         maxrange = [means[i] + self.halfwidths[i] for i in range(len(means))]
+        group_lim = [-1, self._multicomp.ngroups]
+
+        def errorbar(pos, values, halfwidths, color):
+            # intervals of the group means at the group positions pos
+            if vertical:
+                xy, err = (pos, values), {"yerr": halfwidths}
+            else:
+                xy, err = (values, pos), {"xerr": halfwidths}
+            ax1.errorbar(
+                *xy, **err, marker="o", linestyle="None", color=color, ecolor=color
+            )
+
+        def bound(value):
+            # dashed line across all groups at an end of the comparison interval
+            xy = (group_lim, [value] * 2) if vertical else ([value] * 2, group_lim)
+            ax1.plot(*xy, linestyle="--", color="0.7")
 
         if comparison_name is None:
-            ax1.errorbar(
-                means,
-                lrange(len(means)),
-                xerr=self.halfwidths,
-                marker="o",
-                linestyle="None",
-                color="k",
-                ecolor="k",
-            )
+            errorbar(lrange(len(means)), means, self.halfwidths, "k")
         else:
             if comparison_name not in self.groupsunique:
                 raise ValueError("comparison_name not found in group names.")
@@ -491,57 +516,31 @@ class TukeyHSDResults:
                 else:
                     nsigidx.append(i)
             # Plot the main comparison
-            ax1.errorbar(
-                means[midx],
-                midx,
-                xerr=self.halfwidths[midx],
-                marker="o",
-                linestyle="None",
-                color="b",
-                ecolor="b",
-            )
-            ax1.plot(
-                [minrange[midx]] * 2,
-                [-1, self._multicomp.ngroups],
-                linestyle="--",
-                color="0.7",
-            )
-            ax1.plot(
-                [maxrange[midx]] * 2,
-                [-1, self._multicomp.ngroups],
-                linestyle="--",
-                color="0.7",
-            )
+            errorbar(midx, means[midx], self.halfwidths[midx], "b")
+            bound(minrange[midx])
+            bound(maxrange[midx])
             # Plot those that are significantly different
             if len(sigidx) > 0:
-                ax1.errorbar(
-                    means[sigidx],
-                    sigidx,
-                    xerr=self.halfwidths[sigidx],
-                    marker="o",
-                    linestyle="None",
-                    color="r",
-                    ecolor="r",
-                )
+                errorbar(sigidx, means[sigidx], self.halfwidths[sigidx], "r")
             # Plot those that are not significantly different
             if len(nsigidx) > 0:
-                ax1.errorbar(
-                    means[nsigidx],
-                    nsigidx,
-                    xerr=self.halfwidths[nsigidx],
-                    marker="o",
-                    linestyle="None",
-                    color="0.5",
-                    ecolor="0.5",
-                )
+                errorbar(nsigidx, means[nsigidx], self.halfwidths[nsigidx], "0.5")
 
         ax1.set_title("Multiple Comparisons Between All Pairs (Tukey)")
         r = np.max(maxrange) - np.min(minrange)
-        ax1.set_ylim([-1, self._multicomp.ngroups])
-        ax1.set_xlim([np.min(minrange) - r / 10.0, np.max(maxrange) + r / 10.0])
-        ylbls = [""] + self.groupsunique.astype(str).tolist() + [""]
-        ax1.set_yticks(np.arange(-1, len(means) + 1))
-        ax1.set_yticklabels(ylbls)
+        value_lim = [np.min(minrange) - r / 10.0, np.max(maxrange) + r / 10.0]
+        lbls = [""] + self.groupsunique.astype(str).tolist() + [""]
+        ticks = np.arange(-1, len(means) + 1)
+        if vertical:
+            ax1.set_xlim(group_lim)
+            ax1.set_ylim(value_lim)
+            ax1.set_xticks(ticks)
+            ax1.set_xticklabels(lbls)
+        else:
+            ax1.set_ylim(group_lim)
+            ax1.set_xlim(value_lim)
+            ax1.set_yticks(ticks)
+            ax1.set_yticklabels(lbls)
         ax1.set_xlabel(xlabel if xlabel is not None else "")
         ax1.set_ylabel(ylabel if ylabel is not None else "")
         return fig
@@ -676,7 +675,11 @@ class MultiComparison:
         groupnobs = self.ranks.groupnobs
 
         # simultaneous/separate treatment of multiple tests
-        f = (tot * (tot + 1.0) / 12.0) / stats.tiecorrect(self.rankdata)  # (xranks)
+        # tie correction as in scipy.stats.tiecorrect, deprecated in SciPy 2.0
+        nties = np.unique(self.rankdata, return_counts=True)[1].astype(float)
+        ntot = float(len(self.rankdata))
+        tiecorrection = 1.0 - (nties**3 - nties).sum() / (ntot**3 - ntot)
+        f = (tot * (tot + 1.0) / 12.0) / tiecorrection
         print("MultiComparison.kruskal")
         for i, j in zip(*self.pairindices, strict=True):
             # pdiff = np.abs(mrs[i] - mrs[j])

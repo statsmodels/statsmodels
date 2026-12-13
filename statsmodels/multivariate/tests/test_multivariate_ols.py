@@ -862,7 +862,8 @@ def check_mv_test_summary(res, shown_df):
             if line.startswith(label):
                 shown[key, label] = line[len(label) :].split()
     for key, key_df in shown_df.items():
-        for label, row in res[key]["stat"].iterrows():
+        stat = res[key]["stat"]
+        for label, row in zip(stat.index, stat.to_dict("records"), strict=True):
             dfs = dict(zip(["Num DF", "Den DF"], key_df[label], strict=True))
             expected = [dfs.get(col) or f"{val:.4f}" for col, val in row.items()]
             assert shown[key, label] == expected

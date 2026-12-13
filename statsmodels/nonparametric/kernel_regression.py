@@ -37,12 +37,14 @@ import warnings
 
 import numpy as np
 
-from statsmodels.tools.validation import array_like
+from statsmodels.tools.validation import array_like, string_like
 
 from ._kernel_base import (
     EstimatorSettings,
     GenericKDE,
     LeaveOneOut,
+    _adjust_data,
+    _adjust_points,
     _adjust_shape,
     _compute_min_std_IQR,
     _get_type_pos,
@@ -53,6 +55,28 @@ from ._kernel_base import (
 )
 
 __all__ = ["KernelCensoredReg", "KernelReg"]
+
+
+def _check_var_type(var_type):
+    """
+    Raise if `var_type` has a character that is not a variable type
+
+    Parameters
+    ----------
+    var_type : str
+        The type of the variables, one character per variable.
+
+    Returns
+    -------
+    str
+        `var_type` unchanged.
+    """
+    if not set(var_type) <= set("cou"):
+        raise ValueError(
+            "var_type must contain only 'c' (continuous), 'o' (ordered) and "
+            f"'u' (unordered), got {var_type!r}"
+        )
+    return var_type
 
 
 def _d_ckernel(ckertype, h, Xi, x):
@@ -135,9 +159,17 @@ class KernelReg(GenericKDE):
     endog : array_like
         The dependent variable, 1-D or a single column.
     exog : array_like
-        The independent variables, 2-D with one column per variable, or a
-        sequence with one 1-D array per variable.  A single variable can be
-        1-D.
+        The independent variables, 2-D with one column per variable.  A
+        single variable can be 1-D.
+
+        .. deprecated:: 0.16.0
+
+            A 2-D `exog` with one row per variable, such as a sequence of
+            the variables, and a 2-D `endog` with one row are read with one
+            column per observation, and a FutureWarning is issued.  After
+            statsmodels 0.18 is released, a 2-D array is always read with
+            one row per observation.  Use ``np.column_stack`` to combine the
+            variables.
     var_type : str
         The type of the variables, one character per variable:
 
@@ -152,7 +184,8 @@ class KernelReg(GenericKDE):
         Either a user-specified bandwidth or the method for bandwidth
         selection. If a string, valid values are 'cv_ls' (least-squares
         cross-validation), 'aic' (AIC Hurvich bandwidth estimation) and
-        'normal_reference' (normal reference rule of thumb). Default is
+        'normal_reference' (normal reference rule of thumb, with bandwidth 0,
+        no smoothing, for the discrete variables). Default is
         'cv_ls'. User specified bandwidth must have as many entries as the
         number of variables and must be non-negative, zero is allowed for
         discrete variables.  The bandwidths that are selected by 'cv_ls' or
@@ -161,6 +194,15 @@ class KernelReg(GenericKDE):
         unordered variable is at most ``(levels - 1) / levels``, where
         ``levels`` is the number of distinct values of the variable, and the
         bandwidth of an ordered variable is less than 1.
+
+        The rule of thumb of 'normal_reference' is
+        ``1.06 * min(s, IQR / 1.349) * nobs ** (-1 / (4 + q))`` for a
+        continuous variable, where ``s`` and ``IQR`` are its standard deviation
+        and interquartile range and ``q`` is the number of continuous
+        variables.  The searches of 'cv_ls' and 'aic' start at
+        ``1.06 * s * nobs ** (-1 / (4 + k_vars))``.  After statsmodels 0.18 is
+        released, they will start at the rule of thumb for the continuous
+        variables, and a FutureWarning is issued if it differs.
 
         .. versionchanged:: 0.16.0
 
@@ -238,17 +280,19 @@ class KernelReg(GenericKDE):
         *,
         rng=None,
     ):
-        self.var_type = var_type
+        self.var_type = _check_var_type(var_type)
         self.data_type = var_type
-        self.reg_type = reg_type
+        self.reg_type = string_like(
+            reg_type, "reg_type", options=("ll", "lc"), lower=False
+        )
         self.ckertype = ckertype
         self.okertype = okertype
         self.ukertype = ukertype
         _check_kernels(ckertype=ckertype, okertype=okertype, ukertype=ukertype)
 
         self.k_vars = len(self.var_type)
-        self.endog = _adjust_shape(endog, 1)
-        self.exog = _adjust_shape(exog, self.k_vars)
+        self.endog = _adjust_data(endog, 1, "endog")
+        self.exog = _adjust_data(exog, self.k_vars, "exog")
         self.data = np.column_stack((self.endog, self.exog))
         self.nobs = np.shape(self.exog)[0]
         self.est = dict(lc=self._est_loc_constant, ll=self._est_loc_linear)
@@ -263,10 +307,13 @@ class KernelReg(GenericKDE):
                 raise ValueError(
                     "bw must have the same dimension as the number of variables."
                 )
-        if not self.efficient:
-            self.bw = self._compute_reg_bw(bw)
-        else:
-            self.bw = self._compute_efficient(bw)
+        with warnings.catch_warnings():
+            self._ignore_search_warnings()
+            if not self.efficient:
+                self.bw = self._compute_reg_bw(bw)
+            else:
+                self.bw = self._compute_efficient(bw)
+        self._warn_selected_bw()
 
     def _compute_reg_bw(self, bw):
         if not isinstance(bw, str):
@@ -286,11 +333,8 @@ class KernelReg(GenericKDE):
             X = np.std(self.exog, axis=0)
             h0 = 1.06 * X * self.nobs ** (-1.0 / (4 + self.k_vars))
             if bw == "normal_reference":
-                # the rule of thumb is only defined for continuous variables,
-                # the bandwidths of the discrete ones are not used by the
-                # kernels and stay at the starting value
-                ix_cont, _, _ = _get_type_pos(self.var_type)
-                return h0[ix_cont]
+                return self._normal_reference()
+            self._warn_search_start()
             # Workaround to avoid instance methods in __dict__
             if bw == "cv_ls":
                 # the vectorized criterion of the local constant estimator
@@ -323,12 +367,14 @@ class KernelReg(GenericKDE):
         mean : ndarray
             The value of the conditional mean at `data_predict`.
         mfx : ndarray
-            The marginal effects.
+            The marginal effects, nan for the discrete variables.
 
         Notes
         -----
         See p. 81 in [1] and p.38 in [2] for the formulas.
         Unlike other methods, this one requires that `data_predict` be 1D.
+        The estimator is linear in the continuous variables, the discrete
+        variables only enter the kernel weights, see p. 492 in [7].
         """
         nobs, k_vars = exog.shape
         ker = gpke(
@@ -343,30 +389,30 @@ class KernelReg(GenericKDE):
         ) / float(nobs)
         # Create the matrix on p.492 in [7], after the multiplication w/ K_h,ij
         # See also p. 38 in [2]
-        # ix_cont = np.arange(self.k_vars)  # Use all vars instead of continuous only
-        # Note: because ix_cont was defined here such that it selected all
-        # columns, I removed the indexing with it from exog/data_predict.
+        ix_cont, _, _ = _get_type_pos(self.var_type)
+        k_cont = ix_cont.sum()
+        dx = exog[:, ix_cont] - data_predict[ix_cont]
 
         # Convert ker to a 2-D array to make matrix operations below work
         ker = ker[:, np.newaxis]
 
-        M12 = exog - data_predict
-        M22 = np.dot(M12.T, M12 * ker)
-        M12 = (M12 * ker).sum(axis=0)
-        M = np.empty((k_vars + 1, k_vars + 1))
+        M22 = np.dot(dx.T, dx * ker)
+        M12 = (dx * ker).sum(axis=0)
+        M = np.empty((k_cont + 1, k_cont + 1))
         M[0, 0] = ker.sum()
         M[0, 1:] = M12
         M[1:, 0] = M12
         M[1:, 1:] = M22
 
         ker_endog = ker * endog
-        V = np.empty((k_vars + 1, 1))
+        V = np.empty((k_cont + 1, 1))
         V[0, 0] = ker_endog.sum()
-        V[1:, 0] = ((exog - data_predict) * ker_endog).sum(axis=0)
+        V[1:, 0] = (dx * ker_endog).sum(axis=0)
 
-        mean_mfx = np.dot(np.linalg.pinv(M), V)
+        mean_mfx = self._local_linear_coef(M, V, ker, nobs)
         mean = mean_mfx[0]
-        mfx = mean_mfx[1:, :]
+        mfx = np.full((k_vars, 1), np.nan)
+        mfx[ix_cont] = mean_mfx[1:, :]
         return mean, mfx
 
     def _est_loc_constant(self, bw, endog, exog, data_predict):
@@ -435,6 +481,182 @@ class KernelReg(GenericKDE):
             d_ker /= np.prod(bw[ix_cont])
             B_x[ix_cont] = (d_ker * (endog - G)).sum(axis=0) / G_denom
         return G, B_x
+
+    # the messages of the FutureWarnings of singular local linear designs
+    _singular_ll_msg = (
+        "The local linear estimate at a point whose observations with a "
+        "nonzero kernel weight do not determine a local linear fit, because "
+        "there are fewer of them than coefficients or they lie on a "
+        "hyperplane, is the minimum norm least squares solution, which "
+        "depends on the units of the variables.  After statsmodels 0.18 is "
+        "released, it will be a ridge solution that shrinks the estimate "
+        "towards the local constant estimate and the marginal effects "
+        "towards 0.  A larger bandwidth avoids such points."
+    )
+    _singular_bw_msg = (
+        "The bandwidth selected by bw={!r} can change after statsmodels 0.18 "
+        "is released, because local linear estimates of the criterion at the "
+        "selected bandwidth change, see the FutureWarning of fit.  Pass bw "
+        "explicitly to keep the current bandwidth, for example the bw "
+        "attribute of this model."
+    )
+
+    def _local_linear_coef(self, M, V, ker, nobs):
+        """
+        Solve the normal equations of the local linear estimator
+
+        Parameters
+        ----------
+        M : ndarray
+            The weighted cross products ``Z' K Z`` of the local design, whose
+            rows are ``(1, x_i - x)``, with the kernel weights in ``K``.
+        V : ndarray
+            The weighted cross products ``Z' K y``, a column.
+        ker : ndarray
+            The kernel weights of the observations.
+        nobs : int
+            The number of observations.
+
+        Returns
+        -------
+        ndarray
+            The estimate at ``x`` and the slopes, a column.  nan if the sum
+            of the kernel weights is 0.
+
+        Notes
+        -----
+        The local design is singular if fewer observations than coefficients
+        have a nonzero weight, or if the smallest singular value of ``D M D``,
+        with ``D`` the inverse square root of the absolute diagonal of ``M``,
+        is at most ``p * eps / (1 - p * eps)`` times the largest, with ``p``
+        coefficients.  With nonnegative weights, the condition number of
+        ``D M D`` is at most ``p`` times that of ``M`` (van der Sluis), so that
+        its singular values are only computed if ``M`` is badly conditioned.
+
+        The coefficients are ``pinv(M) @ V``, the minimum norm least squares
+        solution.  For a singular design, it depends on the units of the
+        variables.  After statsmodels 0.18 is released, it will be the solution
+        of `_local_linear_ridge`, and a FutureWarning is issued if it differs.
+        If ``M`` is badly conditioned but the design is not singular, the
+        coefficients are ``D solve(D M D, D V)``, as the pseudo-inverse of
+        ``M`` discards the directions of its smallest singular values.
+        """
+        if M[0, 0] == 0:
+            # the estimate is not defined, as the local constant 0 / 0
+            return np.full(V.shape, np.nan)
+        # np.linalg.pinv(M) @ V with the singular values of M
+        u, s, vt = np.linalg.svd(M, full_matrices=False)
+        large = s > 1e-15 * s[0]
+        s_inv = np.zeros_like(s)
+        s_inv[large] = 1 / s[large]
+        coef = np.dot(np.matmul(vt.T, s_inv[:, None] * u.T), V)
+        p = M.shape[0]
+        pu = p * np.finfo(np.float64).eps
+        bound = pu / (1 - pu)
+        if np.count_nonzero(ker) >= p:
+            if ker.min() >= 0 and s[-1] > p * bound * s[0]:
+                return coef
+            diag = np.abs(np.diag(M))
+            if np.all(diag > 0):
+                scale = np.sqrt(diag)[:, None]
+                scaled = M / (scale * scale.T)
+                singular_values = np.linalg.svd(scaled, compute_uv=False)
+                if singular_values[-1] > bound * singular_values[0]:
+                    return np.linalg.solve(scaled, V / scale) / scale
+        future = self._local_linear_ridge(M, V, nobs)
+        if not np.allclose(future, coef, rtol=1e-8, atol=1e-8 * np.abs(coef).max()):
+            # called by the estimators, which fit and cv_loo call
+            warnings.warn(self._singular_ll_msg, FutureWarning, stacklevel=4)
+        return coef
+
+    @staticmethod
+    def _local_linear_ridge(M, V, nobs):
+        """
+        The ridge solution of a singular local linear design
+
+        Parameters
+        ----------
+        M : ndarray
+            The weighted cross products ``Z' K Z`` of the local design, whose
+            rows are ``(1, x_i - x)``, with the kernel weights in ``K``.
+        V : ndarray
+            The weighted cross products ``Z' K y``, a column.
+        nobs : int
+            The number of observations.
+
+        Returns
+        -------
+        ndarray
+            The estimate at ``x`` and the slopes, a column.
+
+        Notes
+        -----
+        The solution of ``(M + r I) b = V + r m e_1`` with
+        ``r = max(abs(diag(M))) / nobs`` and the local constant estimate
+        ``m = V[0] / M[0, 0]``.
+        It minimizes the weighted sum of squared residuals plus
+        ``r * ((b_0 - m) ** 2 + sum(b_j ** 2))``, so that it shrinks the
+        estimate towards the local constant estimate and the slopes towards 0.
+        For a singular design with a single variable, it is the local constant
+        estimate with slope 0.  With nonnegative kernel weights, ``M`` is
+        positive semidefinite and ``M + r I`` positive definite.  Its
+        pseudo-inverse is used, as negative weights, of an ordered variable
+        with a bandwidth above 1, can make it singular.
+        """
+        ridge = np.abs(np.diag(M)).max() / nobs
+        rhs = V.copy()
+        rhs[0] += ridge * V[0] / M[0, 0]
+        return np.dot(np.linalg.pinv(M + ridge * np.eye(M.shape[0])), rhs)
+
+    @staticmethod
+    def _ignore_search_warnings():
+        """
+        Ignore the FutureWarnings of singular local linear designs
+
+        Called inside ``warnings.catch_warnings`` around the bandwidth
+        selection, whose searches try bandwidths at which local linear
+        estimates change after statsmodels 0.18 is released without changing
+        the selected bandwidth.  The efficient estimation selects the
+        bandwidths of sub-samples, whose models warn for their selected
+        bandwidths.
+        """
+        warnings.filterwarnings(
+            "ignore",
+            message="The local linear estimate at a point|The bandwidth selected",
+            category=FutureWarning,
+        )
+
+    def _warn_selected_bw(self):
+        """
+        Warn if the selected bandwidth can change after statsmodels 0.18
+
+        Notes
+        -----
+        The criterion of "cv_ls" or "aic" at the selected bandwidth is
+        evaluated once more, and a FutureWarning is issued if a local linear
+        estimate of it changes after statsmodels 0.18 is released.  The
+        efficient estimation is not checked, as this evaluation uses all
+        observations.
+        """
+        if (
+            self.reg_type != "ll"
+            or self._bw_method not in ("cv_ls", "aic")
+            or self.efficient
+        ):
+            return
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            if self._bw_method == "cv_ls":
+                self.cv_loo(self.bw, self.est["ll"])
+            else:
+                self.aic_hurvich(self.bw)
+        if any(str(w.message) == self._singular_ll_msg for w in record):
+            # called by __init__, which is wrapped by deprecate_kwarg
+            warnings.warn(
+                self._singular_bw_msg.format(self._bw_method),
+                FutureWarning,
+                stacklevel=4,
+            )
 
     def aic_hurvich(self, bw, func=None):
         r"""
@@ -733,7 +955,14 @@ class KernelReg(GenericKDE):
         data_predict : array_like, optional
             Points at which to return the mean and marginal effects, one row
             per point and one column per variable.  A single point can be
-            1-D.  If not given, ``data_predict == exog``.
+            1-D, and so can the points of a single variable.  If not given,
+            ``data_predict == exog``.
+
+            .. versionchanged:: 0.16.0
+
+                A 2-D array with one row per variable and a different
+                number of columns raises.  It was read with one column per
+                point, unlike one with as many points as variables.
 
         Returns
         -------
@@ -744,11 +973,32 @@ class KernelReg(GenericKDE):
             The marginal effects, i.e., the partial derivatives of the mean,
             with shape ``(n_points, k_vars)``.
             With ``reg_type="lc"``, the marginal effects of the discrete
-            variables are nan, and all marginal effects are nan if
-            `ckertype` is not "gaussian" or "tricube".
+            variables are nan, as they are with ``reg_type="ll"``, and all
+            marginal effects are nan if `ckertype` is not "gaussian" or
+            "tricube".
 
         Notes
         -----
+        With ``reg_type="ll"``, the mean and the marginal effects are nan at a
+        point at which no observation has a nonzero kernel weight, as with
+        ``reg_type="lc"``.  At a point at which the observations with a
+        nonzero kernel weight do not determine the local linear fit, because
+        there are fewer of them than coefficients or they lie on a hyperplane,
+        the estimate is the minimum norm least squares solution, which depends
+        on the units of the variables.  It changes after statsmodels 0.18 is
+        released, to a ridge solution that shrinks the mean towards the local
+        constant estimate and the marginal effects towards 0, and a
+        FutureWarning is issued where it changes.
+
+        .. versionchanged:: 0.16.0
+
+           With ``reg_type="ll"``, the mean and the marginal effects at a
+           point without an observation with a nonzero kernel weight are nan
+           instead of 0.  The estimates at a point whose local design is badly
+           conditioned, for example because a variable is measured in units
+           of 1e-9, solve the rescaled equations.  The minimum norm least
+           squares solution discarded directions of the design.
+
         .. versionchanged:: 0.16.0
 
            With ``reg_type="lc"``, the marginal effects are the partial
@@ -757,12 +1007,21 @@ class KernelReg(GenericKDE):
            `ckertype`, were ``2 / nobs`` times the derivative with a single
            variable, and all columns had the same value with several
            variables.
+
+        .. versionchanged:: 0.16.0
+
+           With ``reg_type="ll"``, the estimator is linear in the continuous
+           variables only, and the discrete variables only enter the kernel
+           weights, so that the marginal effects of the discrete variables
+           are nan as with ``reg_type="lc"``.  Before, the estimator was also
+           linear in the codes of the discrete variables, so that the fit
+           changed when the levels of an unordered variable were relabeled.
         """
         func = self.est[self.reg_type]
         if data_predict is None:
             data_predict = self.exog
         else:
-            data_predict = _adjust_shape(data_predict, self.k_vars)
+            data_predict = _adjust_points(data_predict, self.k_vars, "data_predict")
 
         N_data_predict = np.shape(data_predict)[0]
         mean = np.empty((N_data_predict,))
@@ -822,6 +1081,10 @@ class KernelReg(GenericKDE):
         The tests are ``TestRegCoefC`` for continuous variables and
         ``TestRegCoefD`` for a discrete variable.  The bootstrap samples are
         drawn with the `rng` of the model.
+
+        With a `KernelCensoredReg` model and censored observations, the test
+        rejects a true null hypothesis more often than its level in small
+        samples, see ``TestRegCoefC`` and ``TestRegCoefD``.
         """
         var_pos = np.asarray(var_pos)
         rng = self.rng
@@ -900,6 +1163,79 @@ class KernelReg(GenericKDE):
         data = data[:, 1:]
         return _compute_min_std_IQR(data)
 
+    def _normal_reference(self):
+        """
+        The normal reference rule of thumb bandwidths
+
+        Returns
+        -------
+        ndarray
+            The bandwidths ``1.06 * min(s, IQR / 1.349) * n ** (-1 / (4 + q))``
+            of the continuous variables, where ``s`` and ``IQR`` are the
+            standard deviation and the interquartile range of the variable,
+            ``n`` is the number of observations and ``q`` is the number of
+            continuous variables, and 0, no smoothing, for the discrete
+            variables.
+        """
+        ix_cont, _, _ = _get_type_pos(self.var_type)
+        bw = np.zeros(self.k_vars)
+        n_cont = np.count_nonzero(ix_cont)
+        if n_cont > 0:
+            dispersion = _compute_min_std_IQR(self.exog[:, ix_cont])
+            bw[ix_cont] = 1.06 * dispersion * self.nobs ** (-1.0 / (4 + n_cont))
+        return bw
+
+    # the message of the FutureWarning of the start of the bandwidth search
+    _search_start_msg = (
+        "The bandwidth search of bw={!r} starts at "
+        "1.06 * std * nobs ** (-1 / (4 + k_vars)).  After statsmodels 0.18 is "
+        "released, it will start at the normal reference bandwidths of the "
+        "continuous variables, 1.06 * min(std, IQR / 1.349) * "
+        "nobs ** (-1 / (4 + q)), where std and IQR are the standard deviation "
+        "and the interquartile range of the variable and q is the number of "
+        "continuous variables, so that the selected bandwidths can change.  "
+        "Pass bw explicitly to silence this warning, for example the bw "
+        "attribute of this model to keep the current bandwidths."
+    )
+
+    def _warn_search_start(self):
+        """
+        Warn if the start of the bandwidth search changes after 0.18
+
+        Notes
+        -----
+        The search starts at ``1.06 * s * n ** (-1 / (4 + k_vars))``, with the
+        standard deviation ``s`` of each variable.  After statsmodels 0.18 is
+        released, the start of the continuous variables will be
+        `_normal_reference`, and the start of the discrete variables will not
+        change.  Whether the selected bandwidths change is not checked, as it
+        takes a second search.
+        """
+        ix_cont, _, _ = _get_type_pos(self.var_type)
+        start = 1.06 * np.std(self.exog, axis=0)
+        start *= self.nobs ** (-1.0 / (4 + self.k_vars))
+        future = self._normal_reference()
+        if not np.allclose(start[ix_cont], future[ix_cont], rtol=1e-10, atol=0):
+            # called by _compute_reg_bw and _compute_efficient, which __init__
+            # calls, wrapped by deprecate_kwarg
+            warnings.warn(
+                self._search_start_msg.format(self._bw_method),
+                FutureWarning,
+                stacklevel=5,
+            )
+
+    def _compute_efficient(self, bw):
+        # The models of the sub-samples start their searches at their own
+        # normal reference bandwidths, the model warns once for the full sample
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore", message="The bandwidth search of bw=", category=FutureWarning
+            )
+            bw = super()._compute_efficient(bw)
+        if self._bw_method in ("cv_ls", "aic"):
+            self._warn_search_start()
+        return bw
+
 
 class KernelCensoredReg(KernelReg):
     """
@@ -915,8 +1251,16 @@ class KernelCensoredReg(KernelReg):
     endog : array_like
         The dependent variable, 1-D or a single column.
     exog : array_like
-        The independent variables, 2-D with one column per variable, or a
-        sequence with one 1-D array per variable.
+        The independent variables, 2-D with one column per variable.
+
+        .. deprecated:: 0.16.0
+
+            A 2-D `exog` with one row per variable, such as a sequence of
+            the variables, and a 2-D `endog` with one row are read with one
+            column per observation, and a FutureWarning is issued.  After
+            statsmodels 0.18 is released, a 2-D array is always read with
+            one row per observation.  Use ``np.column_stack`` to combine the
+            variables.
     var_type : str
         The type of the variables, one character per variable:
 
@@ -927,6 +1271,12 @@ class KernelCensoredReg(KernelReg):
     reg_type : {"ll"}
         Type of regression estimator.  Only the local linear estimator "ll"
         is implemented.
+
+        .. deprecated:: 0.16.0
+
+            ``reg_type="lc"`` is accepted, but `fit`, `r_squared` and the
+            "cv_ls" bandwidth raise a TypeError with it.  It will raise a
+            ValueError after statsmodels 0.18 is released.
 
     bw : str or array_like, optional
         Either a user-specified bandwidth or
@@ -988,6 +1338,12 @@ class KernelCensoredReg(KernelReg):
     of the distribution of `endog`, see pp. 341-344 in [1].  With a single
     censoring value at the largest observed value, these weights are the same
     for every uncensored observation and zero for the censored observations.
+
+    The significance test `sig_test` uses this estimator with the censoring
+    weights for the test statistic and for the bootstrap, see `TestRegCoefC`
+    and `TestRegCoefD`.  With censored observations, the test rejects a true
+    null hypothesis more often than its level in small samples, see the
+    Notes of these classes for the size in simulations.
     """
 
     @deprecate_kwarg("seed", "rng")
@@ -1006,19 +1362,33 @@ class KernelCensoredReg(KernelReg):
         *,
         rng=None,
     ):
-        self.var_type = var_type
+        self.var_type = _check_var_type(var_type)
         self.data_type = var_type
-        self.reg_type = reg_type
+        self.reg_type = string_like(
+            reg_type, "reg_type", options=("ll", "lc"), lower=False
+        )
+        if self.reg_type == "lc":
+            # __init__ is wrapped by deprecate_kwarg
+            warnings.warn(
+                'reg_type="lc" is deprecated and will raise a ValueError after '
+                "statsmodels 0.18 is released.  Only the local linear "
+                'estimator, reg_type="ll", is implemented.',
+                FutureWarning,
+                stacklevel=3,
+            )
         self.ckertype = ckertype
         self.okertype = okertype
         self.ukertype = ukertype
         _check_kernels(ckertype=ckertype, okertype=okertype, ukertype=ukertype)
 
         self.k_vars = len(self.var_type)
-        self.endog = _adjust_shape(endog, 1)
-        self.exog = _adjust_shape(exog, self.k_vars)
+        self.endog = _adjust_data(endog, 1, "endog")
+        self.exog = _adjust_data(exog, self.k_vars, "exog")
         self.data = np.column_stack((self.endog, self.exog))
         self.nobs = np.shape(self.exog)[0]
+        # the random number generator of sig_test
+        self.seed = rng
+        self.rng = rng
         self.est = dict(lc=self._est_loc_constant, ll=self._est_loc_linear)
         defaults = EstimatorSettings() if defaults is None else defaults
         self._set_defaults(defaults)
@@ -1029,14 +1399,17 @@ class KernelCensoredReg(KernelReg):
         else:
             self.W_in = np.ones((self.nobs, 1))
 
-        if not self.efficient:
-            self.bw = self._compute_reg_bw(bw)
-        else:
-            self.bw = self._compute_efficient(bw)
+        with warnings.catch_warnings():
+            self._ignore_search_warnings()
+            if not self.efficient:
+                self.bw = self._compute_reg_bw(bw)
+            else:
+                self.bw = self._compute_efficient(bw)
+        self._warn_selected_bw()
 
     def censored(self, censor_val):
         """
-        Sorts the observations and computes the weights for the censoring
+        Computes the weights for the censoring
 
         Parameters
         ----------
@@ -1045,25 +1418,32 @@ class KernelCensoredReg(KernelReg):
 
         Notes
         -----
-        The observations are sorted by `endog`, and the weights ``W_in`` are
-        the jumps of the Kaplan-Meier estimate of the distribution of
-        `endog`, see pp. 341-344 in [1].  Called by ``__init__``.
+        The weights ``W_in`` are the jumps of the Kaplan-Meier estimate of
+        the distribution of `endog`, see pp. 341-344 in [1], computed with the
+        observations sorted by `endog`.  `endog`, `exog` and ``W_in`` are in
+        the order of the observations.  Called by ``__init__``.
+
+        .. versionchanged:: 0.16.0
+
+           `endog`, `exog` and ``W_in`` are in the order of the observations.
+           They were sorted by `endog`, and `fit` returned the mean and the
+           marginal effects at `exog` in this order.
         """
-        self.d = (self.endog != censor_val) * 1.0
+        self.d = (self.endog[:, 0] != censor_val) * 1.0
         ix = np.argsort(np.squeeze(self.endog))
         self.sortix = ix
         self.sortix_rev = np.zeros(ix.shape, int)
         self.sortix_rev[ix] = np.arange(len(ix))
-        self.endog = np.squeeze(self.endog[ix])
-        self.endog = _adjust_shape(self.endog, 1)
-        self.exog = self.exog[ix]
-        self.d = np.squeeze(self.d[ix])
-        self.W_in = np.empty((self.nobs, 1))
+        d = self.d[ix]
+        W_in = np.empty((self.nobs, 1))
         for i in range(1, self.nobs + 1):
             P = 1
             for j in range(1, i):
-                P *= ((self.nobs - j) / (float(self.nobs) - j + 1)) ** self.d[j - 1]
-            self.W_in[i - 1, 0] = P * self.d[i - 1] / (float(self.nobs) - i + 1)
+                P *= ((self.nobs - j) / (float(self.nobs) - j + 1)) ** d[j - 1]
+            W_in[i - 1, 0] = P * d[i - 1] / (float(self.nobs) - i + 1)
+        # the weights of the sorted observations in the order of the
+        # observations
+        self.W_in = W_in[self.sortix_rev]
 
     def __repr__(self):
         """Provide something sane to print"""
@@ -1099,7 +1479,7 @@ class KernelCensoredReg(KernelReg):
         mean : ndarray
             The value of the conditional mean at data_predict
         mfx : ndarray
-            The marginal effects.
+            The marginal effects, nan for the discrete variables.
 
         Notes
         -----
@@ -1119,27 +1499,30 @@ class KernelCensoredReg(KernelReg):
         )
         # Create the matrix on p.492 in [7], after the multiplication w/ K_h,ij
         # See also p. 38 in [2]
+        ix_cont, _, _ = _get_type_pos(self.var_type)
+        k_cont = ix_cont.sum()
+        dx = exog[:, ix_cont] - data_predict[ix_cont]
 
         # Convert ker to a 2-D array to make matrix operations below work
         ker = W * ker[:, np.newaxis]
 
-        M12 = exog - data_predict
-        M22 = np.dot(M12.T, M12 * ker)
-        M12 = (M12 * ker).sum(axis=0)
-        M = np.empty((k_vars + 1, k_vars + 1))
+        M22 = np.dot(dx.T, dx * ker)
+        M12 = (dx * ker).sum(axis=0)
+        M = np.empty((k_cont + 1, k_cont + 1))
         M[0, 0] = ker.sum()
         M[0, 1:] = M12
         M[1:, 0] = M12
         M[1:, 1:] = M22
 
         ker_endog = ker * endog
-        V = np.empty((k_vars + 1, 1))
+        V = np.empty((k_cont + 1, 1))
         V[0, 0] = ker_endog.sum()
-        V[1:, 0] = ((exog - data_predict) * ker_endog).sum(axis=0)
+        V[1:, 0] = (dx * ker_endog).sum(axis=0)
 
-        mean_mfx = np.dot(np.linalg.pinv(M), V)
+        mean_mfx = self._local_linear_coef(M, V, ker, nobs)
         mean = mean_mfx[0]
-        mfx = mean_mfx[1:, :]
+        mfx = np.full((k_vars, 1), np.nan)
+        mfx[ix_cont] = mean_mfx[1:, :]
         return mean, mfx
 
     def cv_loo(self, bw, func):
@@ -1205,8 +1588,16 @@ class KernelCensoredReg(KernelReg):
         Parameters
         ----------
         data_predict : array_like, optional
-            Points at which to return the mean and marginal effects.  If not
-            given, ``data_predict == exog``.
+            Points at which to return the mean and marginal effects, one row
+            per point and one column per variable.  A single point can be
+            1-D, and so can the points of a single variable.  If not given,
+            ``data_predict == exog``.
+
+            .. versionchanged:: 0.16.0
+
+                A 2-D array with one row per variable and a different
+                number of columns raises.  It was read with one column per
+                point, unlike one with as many points as variables.
 
         Returns
         -------
@@ -1214,12 +1605,20 @@ class KernelCensoredReg(KernelReg):
             The regression result for the mean (i.e., the actual curve).
         mfx : ndarray
             The marginal effects, i.e., the partial derivatives of the mean.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Without `data_predict`, the mean and the marginal effects are in the
+           order of the observations.  They were in the order of the sorted
+           `endog`.
         """
         func = self.est[self.reg_type]
         if data_predict is None:
             data_predict = self.exog
         else:
-            data_predict = _adjust_shape(data_predict, self.k_vars)
+            data_predict = _adjust_points(data_predict, self.k_vars, "data_predict")
 
         N_data_predict = np.shape(data_predict)[0]
         mean = np.empty((N_data_predict,))
@@ -1314,6 +1713,29 @@ class TestRegCoefC:
     means plus the recentered residuals of this fit, resampled with
     replacement.
 
+    With a `KernelCensoredReg` model, the fits of the test statistic and of
+    the bootstrap use the censoring weights of the model.  If observations
+    are censored, the bootstrap samples are the restricted fit plus the
+    residuals, recentered with the censoring weights, times the two-point
+    wild bootstrap weights of `TestRegCoefD`, so that each residual stays
+    with the censoring weight of its observation.
+
+    With censored observations, the test rejects a true null hypothesis more
+    often than its level in small samples.  In simulations with two
+    continuous variables, one of them tested, 19 bootstrap samples and a
+    test at the 10% level, the test rejected in 18%, 16% and 15% of the
+    samples with 40, 80 and 160 observations when about 14% of the
+    observations were censored at random, and in 16%, 15% and 11% of the
+    samples when the largest values, about a quarter of the observations,
+    were censored.  Without censoring, it rejected in 13%, 12% and 11% of
+    the samples.
+
+    .. versionchanged:: 0.16.0
+
+       The test uses the censoring weights of a `KernelCensoredReg` model,
+       and a wild bootstrap if observations are censored.  It used the
+       estimator of `KernelReg`, which ignores the censoring.
+
     References
     ----------
     Racine, J.: "Consistent Significance Testing for Nonparametric Regression"
@@ -1338,6 +1760,11 @@ class TestRegCoefC:
         self.k_vars = len(self.var_type)
         self.endog = model.endog
         self.exog = model.exog
+        # the censoring weights of KernelCensoredReg, equal weights otherwise
+        if isinstance(model, KernelCensoredReg):
+            self._weights = model.W_in
+        else:
+            self._weights = np.ones((np.shape(self.endog)[0], 1))
         self.gx = model.est[model.reg_type]
         self.test_vars = test_vars
         self.pivot = pivot
@@ -1347,6 +1774,35 @@ class TestRegCoefC:
     def run(self):
         self.test_stat = self._compute_test_stat(self.endog, self.exog)
         self.sig = self._compute_sig()
+
+    def _refit(self, Y, X, weights):
+        """
+        The model with the data Y and X
+
+        The copy of the model keeps its type of regression, bandwidth and
+        kernels, and `weights` are its censoring weights if it is a
+        `KernelCensoredReg`.
+        """
+        model = copy.copy(self.model)
+        model.endog = _adjust_shape(Y, 1)
+        model.exog = _adjust_shape(X, self.k_vars)
+        if isinstance(model, KernelCensoredReg):
+            model.W_in = weights
+        return model
+
+    def _wild_residuals(self, u):
+        """
+        The residuals of a wild bootstrap sample
+
+        Each residual is multiplied by (1 - sqrt(5)) / 2 with probability
+        (1 + sqrt(5)) / (2 sqrt(5)) and by (1 + sqrt(5)) / 2 otherwise.
+        """
+        fct1 = (1 - 5**0.5) / 2.0
+        fct2 = (1 + 5**0.5) / 2.0
+        u_boot = fct2 * u
+        ind = self._uniform(0, 1, size=u.shape) < fct2 / (5**0.5)
+        u_boot[ind] = fct1 * u[ind]
+        return u_boot
 
     def _compute_test_stat(self, Y, X):
         """
@@ -1362,8 +1818,9 @@ class TestRegCoefC:
 
         return t
 
-    def _compute_lambda(self, Y, X):
+    def _compute_lambda(self, Y, X, weights=None):
         """Computes only lambda -- the main part of the test statistic"""
+        weights = self._weights if weights is None else weights
         n = np.shape(X)[0]
         Y = _adjust_shape(Y, 1)
         X = _adjust_shape(X, self.k_vars)
@@ -1372,17 +1829,7 @@ class TestRegCoefC:
                 "ignore",
                 category=FutureWarning,
             )
-            b = KernelReg(
-                Y,
-                X,
-                self.var_type,
-                self.model.reg_type,
-                self.bw,
-                ckertype=self.model.ckertype,
-                okertype=self.model.okertype,
-                ukertype=self.model.ukertype,
-                defaults=EstimatorSettings(efficient=False),
-            ).fit()[1]
+            b = self._refit(Y, X, weights).fit()[1]
 
         b = b[:, self.test_vars]
         b = np.reshape(b, (n, len(self.test_vars)))
@@ -1404,7 +1851,7 @@ class TestRegCoefC:
             ind = self._integers(0, n, size=(n, 1))
             Y1 = Y[ind, 0]
             X1 = X[ind, :]
-            lam[i] = self._compute_lambda(Y1, X1)
+            lam[i] = self._compute_lambda(Y1, X1, self._weights[ind, 0])
 
         se_lambda = np.std(lam)
         return se_lambda
@@ -1429,23 +1876,19 @@ class TestRegCoefC:
                 "ignore",
                 category=FutureWarning,
             )
-            M = KernelReg(
-                Y,
-                X,
-                self.var_type,
-                self.model.reg_type,
-                self.bw,
-                ckertype=self.model.ckertype,
-                okertype=self.model.okertype,
-                ukertype=self.model.ukertype,
-                defaults=EstimatorSettings(efficient=False),
-            ).fit()[0]
+            M = self._refit(Y, X, self._weights).fit()[0]
         M = np.reshape(M, (n, 1))
         e = Y - M
-        e = e - np.mean(e)  # recenter residuals
+        # recenter the residuals with the censoring weights
+        e = e - np.sum(self._weights * e) / np.sum(self._weights)
+        # the censored observations have weight zero
+        censored = np.any(self._weights == 0)
         for i in range(self.nboot):
-            ind = self._integers(0, n, size=(n, 1))
-            e_boot = e[ind, 0]
+            if censored:
+                e_boot = self._wild_residuals(e)
+            else:
+                ind = self._integers(0, n, size=(n, 1))
+                e_boot = e[ind, 0]
             Y_boot = M + e_boot
             t_dist[i] = self._compute_test_stat(Y_boot, self.exog)
 
@@ -1530,6 +1973,8 @@ class TestRegCoefD(TestRegCoefC):
 
     test_stat : ndarray
         The test statistic, with shape (1,).
+    t_dist : ndarray
+        The bootstrap distribution of the test statistic.
 
     Notes
     -----
@@ -1539,6 +1984,25 @@ class TestRegCoefD(TestRegCoefC):
     The bootstrap samples are the mean of the fits at the levels of the
     tested variable plus the recentered residuals times a two-point wild
     bootstrap weight.
+
+    With a `KernelCensoredReg` model, the fits of the test statistic and of
+    the bootstrap use the censoring weights of the model, and the residuals
+    are recentered with these weights.
+
+    With censored observations, the test rejects a true null hypothesis more
+    often than its level in small samples.  In simulations with 40
+    observations, a continuous variable and a tested unordered variable with
+    three levels, 49 bootstrap samples and a test at the 10% level, the test
+    rejected in 15% of the samples when about 14% of the observations were
+    censored at random, and in 12% of the samples when the largest values,
+    about a quarter of the observations, were censored.
+
+    .. versionchanged:: 0.16.0
+
+       The test statistic uses the censoring weights of a
+       `KernelCensoredReg` model.  It used the estimator of `KernelReg`,
+       which ignores the censoring, while the mean of the bootstrap samples
+       used the censored fit.
 
     References
     ----------
@@ -1551,18 +2015,7 @@ class TestRegCoefD(TestRegCoefC):
         dom_x = np.sort(np.unique(self.exog[:, self.test_vars]))
 
         n = np.shape(X)[0]
-        model = KernelReg(
-            Y,
-            X,
-            self.var_type,
-            self.model.reg_type,
-            self.bw,
-            ckertype=self.model.ckertype,
-            okertype=self.model.okertype,
-            ukertype=self.model.ukertype,
-            defaults=EstimatorSettings(efficient=False),
-            rng=self._generator,
-        )
+        model = self._refit(Y, X, self._weights)
         X1 = copy.deepcopy(X)
         X1[:, self.test_vars] = dom_x[0]
 
@@ -1584,24 +2037,15 @@ class TestRegCoefD(TestRegCoefC):
         m = self._est_cond_mean()
         Y = self.endog
         X = self.exog
-        n = np.shape(X)[0]
         u = Y - m
-        u = u - np.mean(u)  # center
-        fct1 = (1 - 5**0.5) / 2.0
-        fct2 = (1 + 5**0.5) / 2.0
-        u1 = fct1 * u
-        u2 = fct2 * u
-        r = fct2 / (5**0.5)
+        # center the residuals with the censoring weights
+        u = u - np.sum(self._weights * u) / np.sum(self._weights)
         I_dist = np.empty((self.nboot, 1))
         for j in range(self.nboot):
-            u_boot = copy.deepcopy(u2)
-
-            prob = self._uniform(0, 1, size=(n, 1))
-            ind = prob < r
-            u_boot[ind] = u1[ind]
-            Y_boot = m + u_boot
+            Y_boot = m + self._wild_residuals(u)
             I_dist[j] = self._compute_test_stat(Y_boot, X)
 
+        self.t_dist = I_dist[:, 0]
         sig = "Not Significant"
         if self.test_stat > _mquantiles(I_dist, 0.9):
             sig = "*"
