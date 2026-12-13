@@ -12,6 +12,8 @@ from scipy.integrate import IntegrationWarning
 from statsmodels.distributions.mixture_rvs import mixture_rvs
 from statsmodels.nonparametric import bandwidths, kde_kernels as kernels
 from statsmodels.nonparametric.kde import (
+    _GAUSSIAN_D7,
+    _KERNEL_SLOPE,
     KDEResult,
     KDEUnivariate as KDE,
     kdensity,
@@ -152,7 +154,8 @@ class TestKDEGauss(CheckKDE):
     def test_icdf_gridded(self):
         kde = self.res1
         icdf = KCDEResults["gau_icdf"]
-        npt.assert_allclose(icdf, kde.icdf)
+        with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+            npt.assert_allclose(icdf, kde.icdf)
 
 
 class TestKDEGaussPandas(TestKDEGauss):
@@ -499,7 +502,12 @@ class TestKdeRefit:
     pdf2 = KDE(data2)
     pdf2.fit()
 
-    for attr in ["icdf", "cdf", "sf"]:
+    with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+        icdf = pdf.icdf
+    with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+        icdf2 = pdf2.icdf
+    assert not np.allclose(icdf[:10], icdf2[:10])
+    for attr in ["cdf", "sf"]:
         assert not np.allclose(getattr(pdf, attr)[:10], getattr(pdf2, attr)[:10])
 
 
@@ -817,6 +825,35 @@ def test_bw_normal_reference_kernel(kernel):
     assert kde.bw_method == "normal_reference"
 
 
+def test_gaussian_seventh_derivative():
+    # The bound of the seventh derivative of the normal density in the error
+    # bound of the interpolation in ppf is its largest absolute value,
+    # rounded up
+    z = np.linspace(0, 1, 1_000_001)
+    he7 = z**7 - 21 * z**5 + 105 * z**3 - 105 * z
+    largest = np.abs(he7 * stats.norm.pdf(z)).max()
+    assert largest <= _GAUSSIAN_D7 <= 1.001 * largest
+
+
+@pytest.mark.parametrize(
+    "kernel, slope",
+    list(_KERNEL_SLOPE.items()),
+    ids=[kernel.__name__ for kernel in _KERNEL_SLOPE],
+)
+def test_kernel_slope(kernel, slope):
+    # The bound of the slope of each kernel in the error bound of a Newton
+    # step in ppf is its largest absolute value, rounded up
+    kern = kernel()
+    if kernel is kernels.Uniform:
+        # exact: the density of the uniform kernel jumps
+        npt.assert_equal(slope, np.inf)
+        return
+    half = 8.0 if kern.domain is None else kern.domain[1]
+    grid = np.linspace(-half, half, 2_000_001)
+    largest = np.abs(np.diff(kern(grid)) / np.diff(grid)).max()
+    assert largest <= slope <= 1.001 * largest
+
+
 @pytest.mark.parametrize("kernel", ["epa", "tri", "uni", "cos", "biw", "triw"])
 def test_entropy_finite_domain_kernel(kernel):
     # Kernels with a bounded domain used to read the integration limits off
@@ -892,7 +929,13 @@ def test_clip_methods(kernel, fft, weighted):
     npt.assert_allclose(res.density, expected.density, rtol=1e-13)
     points = np.linspace(-3, 3, 13)
     npt.assert_allclose(res.evaluate(points), expected.evaluate(points), rtol=1e-12)
-    npt.assert_allclose(res.icdf, expected.icdf, rtol=1e-13)
+    with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+        res_icdf = res.icdf
+    with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
+        expected_icdf = expected.icdf
+    npt.assert_allclose(res_icdf, expected_icdf, rtol=1e-13)
+    prob = np.linspace(0, 1, 11)
+    npt.assert_allclose(res.ppf(prob), expected.ppf(prob), rtol=1e-12)
     # rtol for the adaptive quadrature in cdf and entropy; atol for sf, which
     # is close to 0 at the end of the grid
     npt.assert_allclose(res.cdf, expected.cdf, rtol=1e-10)
