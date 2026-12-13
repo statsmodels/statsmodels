@@ -3304,6 +3304,218 @@ def test_predict_with_exposure():
     assert_allclose(pred2, expected2)
 
 
+def _count_model_data(nobs=300, seed=20261212):
+    # negative binomial data with exposure and offset
+    rng = np.random.default_rng(seed)
+    x = rng.normal(size=(nobs, 2))
+    exog = sm.add_constant(x)
+    exposure = rng.uniform(0.5, 3.0, size=nobs)
+    offset = rng.normal(scale=0.2, size=nobs)
+    mu = exposure * np.exp(offset + 0.5 + 0.3 * x[:, 0] - 0.2 * x[:, 1])
+    endog = rng.negative_binomial(2, 2 / (2 + mu))
+    return endog, exog, exposure, offset
+
+
+def _var_poisson(mu, alpha):
+    return mu
+
+
+def _var_geometric(mu, alpha):
+    return mu + mu**2
+
+
+def _var_nb2(mu, alpha):
+    return mu + alpha * mu**2
+
+
+def _var_nb1(mu, alpha):
+    return mu * (1 + alpha)
+
+
+def _var_gp1(mu, alpha):
+    return mu * (1 + alpha) ** 2
+
+
+def _var_gp2(mu, alpha):
+    return mu * (1 + alpha * mu) ** 2
+
+
+def _var_nbp15(mu, alpha):
+    return mu + alpha * mu**1.5
+
+
+# model class, keywords, variance as a function of mu and alpha
+COUNT_MODEL_CASES = [
+    pytest.param(Poisson, {}, _var_poisson, id="poisson"),
+    pytest.param(NegativeBinomial, {}, _var_nb2, id="nb2"),
+    pytest.param(
+        NegativeBinomial, {"loglike_method": "nb1"}, _var_nb1, id="nb1"
+    ),
+    pytest.param(
+        NegativeBinomial,
+        {"loglike_method": "geometric"},
+        _var_geometric,
+        id="geometric",
+    ),
+    pytest.param(NegativeBinomialP, {"p": 2}, _var_nb2, id="nbp2"),
+    pytest.param(NegativeBinomialP, {"p": 1}, _var_nb1, id="nbp1"),
+    pytest.param(NegativeBinomialP, {"p": 1.5}, _var_nbp15, id="nbp1.5"),
+    pytest.param(GeneralizedPoisson, {"p": 1}, _var_gp1, id="gp1"),
+    pytest.param(GeneralizedPoisson, {"p": 2}, _var_gp2, id="gp2"),
+]
+
+
+@pytest.mark.parametrize("cls, kwds, var_func", COUNT_MODEL_CASES)
+@pytest.mark.parametrize("which", ["offset", "exposure"])
+def test_count_model_offset_exposure_length_mismatch(cls, kwds, var_func, which):
+    endog, exog, _, _ = _count_model_data(nobs=30)
+    with pytest.raises(ValueError, match=f"{which} is not the same length"):
+        cls(endog, exog, **kwds, **{which: np.ones(len(endog) + 1)})
+
+
+@pytest.mark.parametrize(
+    "cls",
+    [CountModel, Poisson, NegativeBinomial, NegativeBinomialP, GeneralizedPoisson],
+)
+def test_count_model_predict_which_invalid(cls):
+    # the models raise for a value of which that they do not know
+    endog, exog, _, _ = _count_model_data(nobs=30)
+    mod = cls(endog, exog)
+    params = np.array([0.1, 0.1, 0.1, 0.5])[: exog.shape[1] + mod.k_extra]
+    with pytest.raises(ValueError, match="which"):
+        mod.predict(params, which="foo")
+
+
+def test_countmodel_predict_which_prob_not_available():
+    # CountModel has no distribution, only mean and linear are available
+    endog, exog, _, _ = _count_model_data(nobs=30)
+    mod = CountModel(endog, exog)
+    params = np.array([0.1, 0.1, 0.1])
+    assert_allclose(mod.predict(params, which="lin"), exog @ params, rtol=1e-13)
+    with pytest.raises(ValueError, match="which"):
+        mod.predict(params, which="prob")
+
+
+@pytest.mark.parametrize("cls, kwds, var_func", COUNT_MODEL_CASES)
+def test_count_model_predict_which_moments(cls, kwds, var_func):
+    # the predicted probabilities have to sum to one and have the predicted
+    # mean and variance, with and without the offset and exposure of the model
+    endog, exog, exposure, offset = _count_model_data(nobs=40)
+    mod = cls(endog, exog, offset=offset, exposure=exposure, **kwds)
+    params = np.array([0.1, 0.2, -0.1, 0.1])[: exog.shape[1] + mod.k_extra]
+    alpha = params[-1]
+    y_values = np.arange(1500)
+
+    def check(pred_kwds, linpred):
+        mu = np.exp(linpred)
+        assert_allclose(mod.predict(params, which="mean", **pred_kwds), mu)
+        assert_allclose(mod.predict(params, which="linear", **pred_kwds), linpred)
+        var = var_func(mu, alpha)
+        assert_allclose(mod.predict(params, which="var", **pred_kwds), var, rtol=1e-12)
+        prob = mod.predict(params, which="prob", y_values=y_values, **pred_kwds)
+        assert prob.shape == (len(mu), len(y_values))
+        assert_allclose(prob.sum(1), 1, rtol=1e-8)
+        # the tail of the distribution beyond y_values is negligible
+        assert_allclose(prob @ y_values, mu, rtol=1e-7)
+        second = (prob * (y_values - mu[:, None]) ** 2).sum(1)
+        assert_allclose(second, var, rtol=1e-6)
+
+        distr = mod.get_distribution(params, **pred_kwds)
+        assert_allclose(np.squeeze(distr.mean()), mu, rtol=1e-12)
+        assert_allclose(np.squeeze(distr.var()), var, rtol=1e-10)
+        assert_allclose(distr.pmf(y_values[:200, None]).T, prob[:, :200], rtol=1e-10)
+
+    linpred = exog @ params[:3] + np.log(exposure) + offset
+    check({}, linpred)
+
+    # new exog, with exposure and offset that are not those of the model
+    exog_new = exog[3:13] * 1.1
+    exposure_new = exposure[:10] + 0.1
+    offset_new = offset[5:15]
+    linpred_new = exog_new @ params[:3] + np.log(exposure_new) + offset_new
+    check(
+        {"exog": exog_new, "exposure": exposure_new, "offset": offset_new},
+        linpred_new,
+    )
+
+    # in-sample, but exposure or offset replace those of the model
+    check(
+        {"exposure": exposure + 1},
+        exog @ params[:3] + np.log(exposure + 1) + offset,
+    )
+    check(
+        {"offset": offset - 1},
+        exog @ params[:3] + np.log(exposure) + offset - 1,
+    )
+
+
+def test_negative_binomial_invalid_loglike_method():
+    endog, exog, _, _ = _count_model_data(nobs=30)
+    with pytest.raises(ValueError, match="Likelihood type"):
+        NegativeBinomial(endog, exog, loglike_method="nb3")
+
+
+@pytest.mark.parametrize(
+    "n", [None, 3, [0, 2, 5], np.arange(4)], ids=["none", "int", "list", "array"]
+)
+@pytest.mark.parametrize("use_exog", [False, True])
+def test_poisson_results_predict_prob(n, use_exog):
+    endog, exog, exposure, offset = _count_model_data(nobs=60)
+    res = Poisson(endog, exog, offset=offset, exposure=exposure).fit(disp=0)
+    if use_exog:
+        kwds = {"exog": exog[:7], "exposure": exposure[:7], "offset": offset[:7]}
+        mu = np.exp(exog[:7] @ res.params + np.log(exposure[:7]) + offset[:7])
+    else:
+        kwds = {}
+        mu = np.exp(exog @ res.params + np.log(exposure) + offset)
+    prob = res.predict_prob(n=n, **kwds)
+    counts = np.arange(endog.max() + 1) if n is None else np.atleast_1d(n)
+    assert prob.shape == (len(mu), len(counts))
+    assert_allclose(prob, stats.poisson.pmf(counts[None, :], mu[:, None]), rtol=1e-12)
+
+
+@pytest.mark.parametrize("cls, kwds", [(Poisson, {}), (NegativeBinomial, {})])
+def test_count_model_derivatives_default_exog(cls, kwds):
+    # The derivatives that are used by the margins use the exog of the model
+    # if exog is not given. The delta method for the average marginal effect
+    # has the standard error of get_margeff.
+    from statsmodels.stats._delta_method import NonlinearDeltaCov
+    from statsmodels.tools.numdiff import approx_fprime
+
+    endog, exog, exposure, offset = _count_model_data(nobs=200)
+    mod = cls(endog, exog, offset=offset, exposure=exposure, **kwds)
+    res = mod.fit(disp=0)
+    k = exog.shape[1]
+    # predict with exog uses exposure one and offset zero
+    mu = np.exp(exog @ res.params[:k])
+
+    # derivative of the prediction with respect to the parameters, here for
+    # the mean prediction, alpha does not enter the mean
+    dpred = mod._derivative_predict(res.params).mean(0)
+    dpred_num = approx_fprime(
+        res.params[:k], lambda p: mod.predict(np.r_[p, res.params[k:]], exog).mean()
+    )
+    assert_allclose(dpred, dpred_num, rtol=1e-6)
+    assert_allclose(dpred, (mu[:, None] * exog).mean(0), rtol=1e-12)
+
+    def avg_margeff(params):
+        return mod._derivative_exog(params).mean(0)
+
+    assert_allclose(avg_margeff(res.params), mu.mean() * res.params[:k], rtol=1e-12)
+    # get_margeff does not support an offset or exposure
+    mod0 = cls(endog, exog, **kwds)
+    res0 = mod0.fit(disp=0)
+
+    def avg_margeff0(params):
+        return mod0._derivative_exog(params).mean(0)
+
+    marg = res0.get_margeff(at="overall")
+    nlp = NonlinearDeltaCov(avg_margeff0, res0.params, res0.cov_params())
+    # get_margeff excludes the constant
+    assert_allclose(nlp.predicted()[1:k], marg.margeff, rtol=1e-12)
+    assert_allclose(nlp.se_vectorized()[1:k], marg.margeff_se, rtol=1e-6)
+
+
 def test_binary_pred_table_zeros():
     # see 2968
     nobs = 10
@@ -3580,6 +3792,131 @@ class TestGeneralizedPoisson_underdispersion:
 
     def test_distr(self):
         check_distr(self.res)
+
+
+GP_NBP_CASES = [
+    pytest.param(GeneralizedPoisson, {"p": 1}, id="gp1"),
+    pytest.param(GeneralizedPoisson, {"p": 2}, id="gp2"),
+    pytest.param(NegativeBinomialP, {"p": 2}, id="nbp2"),
+    pytest.param(NegativeBinomialP, {"p": 1}, id="nbp1"),
+]
+
+
+@pytest.mark.parametrize("cls, kwds", GP_NBP_CASES)
+def test_gp_nbp_fit_use_transparams_nm(cls, kwds):
+    # use_transparams optimizes over lnalpha, the results are for alpha
+    endog, exog, _, _ = _count_model_data(nobs=500, seed=9876)
+    mod = cls(endog, exog, **kwds)
+    res0 = mod.fit(method="newton", disp=0)
+    res1 = mod.fit(
+        method="nm",
+        use_transparams=True,
+        disp=0,
+        maxiter=4000,
+        maxfun=8000,
+        xtol=1e-10,
+        ftol=1e-14,
+    )
+    assert res1.mle_retvals["converged"]
+    # alpha is not transformed after the fit
+    assert not mod._transparams
+    assert_allclose(res1.llf, mod.loglike(res1.params), rtol=1e-13)
+    # both are at the interior maximum. Nelder-Mead stops at a relative
+    # distance of 1e-5 or less from it, a tolerance of 1e-4 is generous.
+    assert_allclose(res1.params, res0.params, rtol=1e-4)
+    assert_allclose(res1.llf, res0.llf, rtol=1e-9)
+    assert_allclose(res1.bse, res0.bse, rtol=1e-3)
+
+
+@pytest.mark.parametrize("cls, kwds", GP_NBP_CASES)
+def test_gp_nbp_fit_use_transparams_ignored(cls, kwds):
+    # newton and ncg do not use the transformation
+    endog, exog, _, _ = _count_model_data(nobs=200)
+    mod = cls(endog, exog, **kwds)
+    res0 = mod.fit(method="newton", disp=0)
+    with pytest.warns(RuntimeWarning, match="use_transparams"):
+        res1 = mod.fit(method="newton", use_transparams=True, disp=0)
+    assert_allclose(res1.params, res0.params, rtol=1e-12)
+    assert_allclose(res1.bse, res0.bse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("cls, kwds", GP_NBP_CASES)
+def test_gp_nbp_fit_callback(cls, kwds):
+    endog, exog, _, _ = _count_model_data(nobs=200)
+    mod = cls(endog, exog, **kwds)
+    iterates = []
+    res = mod.fit(method="bfgs", callback=lambda x: iterates.append(x.copy()), disp=0)
+    assert len(iterates) > 1
+    # the last iterate is the estimate
+    assert_allclose(iterates[-1], res.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize("cls, kwds", GP_NBP_CASES)
+def test_gp_nbp_fit_offset_exposure(cls, kwds):
+    # starting values come from a Poisson fit with the offset and exposure of
+    # the model, the estimate is at an interior maximum of the loglikelihood
+    endog, exog, exposure, offset = _count_model_data(nobs=300)
+    mod1 = cls(endog, exog, exposure=exposure, offset=offset, **kwds)
+    mod2 = cls(endog, exog, offset=np.log(exposure) + offset, **kwds)
+    res1 = mod1.fit(method="newton", disp=0)
+    res2 = mod2.fit(method="newton", disp=0)
+    assert res1.mle_retvals["converged"]
+    # the score is of the order of the number of observations away from
+    # the maximum for parameters that are off by 0.01
+    assert_allclose(mod1.score(res1.params), 0, atol=1e-6)
+    assert_allclose(res1.params, res2.params, rtol=1e-8)
+    assert_allclose(res1.bse, res2.bse, rtol=1e-8)
+    assert_allclose(res1.llf, res2.llf, rtol=1e-12)
+    # without the exposure and offset the estimates are different
+    res3 = cls(endog, exog, **kwds).fit(method="newton", disp=0)
+    assert np.abs(res3.params[:-1] - res1.params[:-1]).max() > 0.05
+
+
+@pytest.mark.parametrize(
+    "cls, kwds",
+    GP_NBP_CASES
+    + [
+        pytest.param(NegativeBinomial, {}, id="nb2"),
+        pytest.param(NegativeBinomial, {"loglike_method": "nb1"}, id="nb1"),
+    ],
+)
+@pytest.mark.parametrize("use_start", [False, True])
+def test_gp_nbp_nb_fit_regularized_scalar_alpha(cls, kwds, use_start):
+    # a scalar penalty weight applies to the regression parameters, not to
+    # the dispersion parameter
+    endog, exog, exposure, offset = _count_model_data(nobs=300, seed=7654)
+    mod = cls(endog, exog, offset=offset, exposure=exposure, **kwds)
+    k_params = exog.shape[1] + 1
+    start = {}
+    if use_start:
+        start["start_params"] = mod.fit(disp=0).params
+    weights = np.full(k_params, 100.0)
+    weights[-1] = 0
+    with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+        res_vec = mod.fit_regularized(alpha=weights, disp=0, **start)
+    with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+        res_sc = mod.fit_regularized(alpha=100.0, disp=0, **start)
+    assert_allclose(res_sc.params, res_vec.params, rtol=1e-10)
+    # the penalty is large enough to trim the slope parameters, the
+    # dispersion parameter is not penalized, it is not trimmed
+    assert res_sc.trimmed[1:-1].all()
+    assert not res_sc.trimmed[-1]
+    assert_allclose(res_sc.params[1:-1], 0, atol=1e-12)
+    assert res_sc.params[-1] > 0
+
+
+@pytest.mark.parametrize("cls, kwds", GP_NBP_CASES)
+def test_gp_nbp_fit_regularized_no_penalty(cls, kwds):
+    # fit_regularized with alpha=0 is maximum likelihood
+    endog, exog, exposure, _ = _count_model_data(nobs=300, seed=7654)
+    mod = cls(endog, exog, exposure=exposure, **kwds)
+    res = mod.fit(method="newton", disp=0)
+    with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+        res_reg = mod.fit_regularized(alpha=0, disp=0)
+    # the optimizers of fit_regularized stop with tolerance 1e-6 in the
+    # parameters at the interior optimum
+    assert_allclose(res_reg.params, res.params, rtol=2e-4)
+    assert_allclose(res_reg.llf, res.llf, rtol=1e-8)
 
 
 class TestNegativeBinomialPNB2Newton(CheckNegBinMixin, CheckModelResults):
