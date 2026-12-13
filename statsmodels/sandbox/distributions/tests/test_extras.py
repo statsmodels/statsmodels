@@ -189,6 +189,29 @@ def test_skewt():
     assert_(np.allclose(cdf_st, cdf_r, rtol=1e-13, atol=1e-25))
 
 
+def test_acskewt_frozen():
+    # Freezing raised TypeError: __init__ did not take the keywords of
+    # rv_continuous.__init__ with which scipy creates the frozen copy
+    dist = ACSkewT_gen()
+    df, alpha, loc, scale = 5.0, 3.0, 1.0, 2.0
+    frozen = dist(df, alpha, loc=loc, scale=scale)
+    assert frozen.dist.name == "Skew T distribution"
+    assert frozen.dist.shapes == "df, alpha"
+    # the frozen copy keeps the keywords of the instance
+    assert ACSkewT_gen(name="acskewt")(df, alpha).dist.name == "acskewt"
+    # loc + scale * Z with Z skew t
+    x = np.array([-1.0, 0.5, 2.0, 4.0])
+    z = (x - loc) / scale
+    assert_allclose(frozen.pdf(x), dist.pdf(z, df, alpha) / scale, rtol=1e-13)
+    assert_allclose(frozen.cdf(x), dist.cdf(z, df, alpha), rtol=1e-10)
+    draws = frozen.rvs(size=10, random_state=np.random.default_rng(0))
+    rng = np.random.default_rng(0)
+    expected = loc + scale * dist.rvs(df, alpha, size=10, random_state=rng)
+    assert_allclose(draws, expected, rtol=1e-13)
+    # alpha = 0 is Student's t
+    assert_allclose(dist(df, 0.0).pdf(x), stats.t(df).pdf(x), rtol=1e-13)
+
+
 @pytest.mark.parametrize("alpha", [5.0, -2.0])
 def test_skewnorm_rvs(alpha):
     # _rvs did not take the size and random_state keywords: rvs raised

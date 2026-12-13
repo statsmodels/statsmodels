@@ -224,13 +224,11 @@ class ACSkewT_gen(distributions.rv_continuous):
     array([0.86192578, 0.6149016 , 0.85361492])
     """
 
-    def __init__(self):
-        # super(SkewT_gen,self).__init__(
-        distributions.rv_continuous.__init__(
-            self,
-            name="Skew T distribution",
-            shapes="df, alpha",
-        )
+    def __init__(self, **kwds):
+        # Freezing creates a new instance with the keywords of
+        # rv_continuous.__init__
+        kwds.setdefault("name", "Skew T distribution")
+        super().__init__(**kwds)
 
     #             extradoc = """
     # Skewed T distribution by Azzalini, A. & Capitanio, A. (2003)_
