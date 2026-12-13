@@ -885,6 +885,57 @@ def test_invalid_kernel():
         )
 
 
+@pytest.mark.parametrize(
+    "kernels, name",
+    [
+        ({"ckertype": "wangryzin"}, "ckertype"),
+        ({"ckertype": "aitchison_aitken_reg"}, "ckertype"),
+        ({"ckertype": "gaussian_cdf"}, "ckertype"),
+        ({"okertype": "gaussian"}, "okertype"),
+        ({"okertype": "aitchisonaitken"}, "okertype"),
+        ({"ukertype": "wangryzin_reg"}, "ukertype"),
+        ({"ukertype": "tricube"}, "ukertype"),
+    ],
+)
+def test_kernel_of_another_variable_type_deprecated(kernels, name):
+    # Any kernel in the kernel library was accepted for any variable type,
+    # for example a discrete kernel for the continuous variables.
+    y = np.linspace(-1.0, 1.0, 30)
+    x = np.column_stack(
+        [np.linspace(-2.0, 2.0, 30), np.arange(30) % 3, np.arange(30) % 4]
+    )
+    match = f"{name}=.* is not a kernel for .* variables and will raise"
+    with pytest.warns(FutureWarning, match=match) as record:
+        KernelReg(y, x, "cou", bw=[0.5, 0.3, 0.3], rng=0, **kernels)
+    # the warning points at the caller
+    assert record[0].filename == __file__
+    with pytest.warns(FutureWarning, match=match) as record:
+        nparam.KernelCensoredReg(
+            y, x, "cou", "ll", bw=[0.5, 0.3, 0.3], censor_val=None, rng=0, **kernels
+        )
+    assert record[0].filename == __file__
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize(
+    "kernels",
+    [
+        {},
+        {"ckertype": "tricube"},
+        {"okertype": "wangryzin_reg", "ukertype": "aitchison_aitken_reg"},
+    ],
+)
+def test_kernel_of_its_variable_type_does_not_warn(kernels):
+    y = np.linspace(-1.0, 1.0, 30)
+    x = np.column_stack(
+        [np.linspace(-2.0, 2.0, 30), np.arange(30) % 3, np.arange(30) % 4]
+    )
+    KernelReg(y, x, "cou", bw=[1.5, 0.3, 0.3], rng=0, **kernels)
+    nparam.KernelCensoredReg(
+        y, x, "cou", "ll", bw=[1.5, 0.3, 0.3], censor_val=None, rng=0, **kernels
+    )
+
+
 def _product_weights(exog, point, var_type, bw, ckertype="gaussian"):
     # product kernel weights of the observations at point, with the default
     # kernels of KernelReg for the discrete variables, without the constants
@@ -1826,9 +1877,11 @@ def test_kernelreg_lc_mfx_other_kernel():
     rng = np.random.default_rng(20261209)
     x = rng.standard_normal(30)
     y = np.sin(x) + 0.2 * rng.standard_normal(30)
-    model = KernelReg(
-        y, x, "c", reg_type="lc", bw=[0.5], ckertype="gauss_convolution", rng=0
-    )
+    # the other kernels are deprecated for the continuous variables
+    with pytest.warns(FutureWarning, match="is not a kernel for continuous"):
+        model = KernelReg(
+            y, x, "c", reg_type="lc", bw=[0.5], ckertype="gauss_convolution", rng=0
+        )
     mean, mfx = model.fit()
     assert np.isfinite(mean).all()
     assert np.isnan(mfx).all()
