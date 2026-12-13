@@ -501,16 +501,16 @@ def margeff_cov_params(
     Parameters
     ----------
     model : model instance
-        The model that returned the fitted results. Its pdf method is used
-        for computing the Jacobian of discrete variables in dummy_ind and
-        count_ind
-    params : array_like
+        The model that returned the fitted results. Its
+        `_derivative_predict` method is used for computing the Jacobian of
+        discrete variables in dummy_ind and count_ind
+    params : ndarray
         estimated model parameters
-    exog : array_like
+    exog : ndarray
         exogenous variables at which to calculate the derivative
     cov_params : array_like
         The variance-covariance of the parameters
-    at : str
+    at : {"overall", "mean", "median", "zero", "all"}
        Options are:
 
         - 'overall', The average of the marginal effects at each
@@ -528,16 +528,22 @@ def margeff_cov_params(
         called derivative(params, exog, method). This will be numerically
         differentiated. Otherwise, it can be the Jacobian of the marginal
         effects with respect to the parameters.
-    dummy_ind : array_like
-        Indices of the columns of exog that contain dummy variables
-    count_ind : array_like
-        Indices of the columns of exog that contain count variables
-    method : str
-        Method to use for the marginal effect, one of 'dydx', 'eyex',
-        'dyex', or 'eydx'. See `get_margeff` for details.
+    dummy_ind : array_like of int or None
+        Indices of the columns of exog that contain dummy variables. If None,
+        then there are no dummy variables.
+    count_ind : array_like of int or None
+        Indices of the columns of exog that contain count variables. If None,
+        then there are no count variables.
+    method : {"dydx", "eyex", "dyex", "eydx"}
+        Method to use for the marginal effect. See `get_margeff` for details.
     J : int
         The number of response categories of the model. This is 1 except
         for multinomial models.
+
+    Returns
+    -------
+    ndarray
+        The covariance of the marginal effects.
 
     Notes
     -----
@@ -706,6 +712,20 @@ class DiscreteMargins:
     kwargs : dict, optional
         Keyword args are passed to `get_margeff`. This is the same as
         results.get_margeff. See there for more information.
+
+    Attributes
+    ----------
+    margeff : ndarray
+        The marginal effects of the variables that are not constant. The shape
+        is (k_effects,), or (k_effects, k_choices) for multinomial models. If
+        `at` is "all", then the shape has the number of observations as
+        additional first dimension.
+    margeff_se : ndarray
+        The standard errors of the marginal effects, with the same shape as
+        `margeff`. It is not available if `at` is "all".
+    margeff_cov : ndarray
+        The covariance matrix of the marginal effects, which is stacked by
+        choice for multinomial models. It is not available if `at` is "all".
     """
 
     def __init__(self, results, args, kwargs=None):
@@ -719,6 +739,12 @@ class DiscreteMargins:
 
     @cache_readonly
     def tvalues(self):
+        """
+        The z-statistics of the marginal effects.
+
+        The marginal effects divided by their standard errors. They are not
+        available if `at` is "all".
+        """
         _check_at_is_all(self.margeff_options)
         return self.margeff / self.margeff_se
 
@@ -801,6 +827,12 @@ class DiscreteMargins:
 
     @cache_readonly
     def pvalues(self):
+        """
+        The p-values of the two-sided tests that the marginal effects are zero.
+
+        The p-values use the standard normal distribution. They are not
+        available if `at` is "all".
+        """
         _check_at_is_all(self.margeff_options)
         return norm.sf(np.abs(self.tvalues)) * 2
 
@@ -818,7 +850,8 @@ class DiscreteMargins:
         -------
         conf_int : ndarray
             An array with lower, upper confidence intervals for the marginal
-            effects.
+            effects. The array has shape (k_effects, 2), or (k_effects, 2,
+            k_choices) for multinomial models.
         """
         _check_at_is_all(self.margeff_options)
         me_se = self.margeff_se
@@ -839,8 +872,13 @@ class DiscreteMargins:
 
         Returns
         -------
-        Summary : SummaryTable
-            A SummaryTable instance
+        Summary
+            Class that holds the summary tables and text, which can be printed
+            or converted to various output formats.
+
+        See Also
+        --------
+        statsmodels.iolib.summary.Summary : Class that holds summary results.
         """
         _check_at_is_all(self.margeff_options)
         results = self.results
@@ -953,7 +991,7 @@ class DiscreteMargins:
 
         Parameters
         ----------
-        at : str, optional
+        at : {"overall", "mean", "median", "zero", "all"}, optional
             Options are:
 
             - 'overall', The average of the marginal effects at each
@@ -964,10 +1002,10 @@ class DiscreteMargins:
             - 'all', The marginal effects at each observation. If `at` is all
               only margeff will be available.
 
-            Note that if `exog` is specified, then marginal effects for all
-            variables not specified by `exog` are calculated using the `at`
+            Note that if `atexog` is specified, then marginal effects for all
+            variables not specified by `atexog` are calculated using the `at`
             option.
-        method : str, optional
+        method : {"dydx", "eyex", "dyex", "eydx"}, optional
             Options are:
 
             - 'dydx' - dy/dx - No transformation is made and marginal effects
@@ -997,13 +1035,12 @@ class DiscreteMargins:
             is the default.  Else if True, the marginal effect is the
             change in probabilities when each observation is increased by one.
 
-        Returns
-        -------
-        effects : ndarray
-            The marginal effect corresponding to the input options.
-
         Notes
         -----
+        The method replaces the results of the instance, it has no return. The
+        marginal effects, their standard errors and covariance are stored in
+        the attributes `margeff`, `margeff_se` and `margeff_cov`.
+
         When using after Poisson, returns the expected number of events
         per period, assuming that the model is loglinear.
         """

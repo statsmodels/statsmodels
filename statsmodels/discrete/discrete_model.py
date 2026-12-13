@@ -5237,7 +5237,7 @@ class DiscreteResults(base.LikelihoodModelResults):
 
         Parameters
         ----------
-        llnull : None or float
+        llnull : float, optional
             If llnull is not None, then the value will be directly assigned to
             the cached attribute "llnull".
         attach_results : bool, optional
@@ -5247,14 +5247,14 @@ class DiscreteResults(base.LikelihoodModelResults):
             value llnull is stored.
         **kwargs
             Additional keyword arguments used as fit keyword arguments for the
-            null model. The override and model default values.
+            null model. They override the default values of the model.
 
         Notes
         -----
         Modifies attributes of this instance, and so has no return.
         """
         # reset cache, note we need to add here anything that depends on
-        # llnullor the null model. If something is missing, then the attribute
+        # llnull or the null model. If something is missing, then the attribute
         # might be incorrect.
         self._cache.pop("llnull", None)
         self._cache.pop("llr", None)
@@ -5331,8 +5331,8 @@ class DiscreteResults(base.LikelihoodModelResults):
     @cache_readonly
     def resid_response(self):
         """
-        Respnose residuals. The response residuals are defined as
-        `endog - fittedvalues`
+        Response residuals. The response residuals are defined as
+        `endog - predict()`, where predict is the predicted mean.
         """
         return self.model.endog - self.predict()
 
@@ -5365,6 +5365,17 @@ class DiscreteResults(base.LikelihoodModelResults):
 
     @cache_readonly
     def im_ratio(self):
+        """
+        Ratio of the information matrix and the outer product of the scores.
+
+        The matrix has shape (k_params, k_params). With ``cov_type``
+        "nonrobust" it is the inverse of the negative Hessian times the sum
+        of the outer products of the scores of the observations, and it is
+        the identity matrix in the limit if the model is correctly specified.
+        With a robust ``cov_type`` it is the covariance of the parameter
+        estimates times the negative Hessian. It is used by the Takeuchi and
+        the generalized BIC information criteria in `info_criteria`.
+        """
         return pinfer.im_ratio(self)
 
     def info_criteria(self, crit, dk_params=0):
@@ -5373,20 +5384,30 @@ class DiscreteResults(base.LikelihoodModelResults):
 
         Parameters
         ----------
-        crit : {'aic', 'bic', 'tic', 'gbic'}
+        crit : {"aic", "bic", "tic", "gbic"}
             The information criterion to compute.
         dk_params : int or float, optional
             Correction to the number of parameters used in the information
-            criterion.
+            criterion. It is only used for "aic" and "bic".
 
         Returns
         -------
-        float
-            Value of information criterion.
+        float or tuple of float
+            Value of information criterion. For "gbic" the return is a tuple
+            with the generalized BIC and the generalized BIC with the
+            additional penalty term of the trace of `im_ratio`.
+
+        Raises
+        ------
+        ValueError
+            If ``crit`` is not one of the available criteria.
 
         Notes
         -----
-        Tic and gbic
+        "tic" is the Takeuchi information criterion and "gbic" is the
+        generalized BIC for misspecified models. Both use `im_ratio`, and
+        they are close to the AIC and the BIC if the model is correctly
+        specified.
 
         References
         ----------
@@ -5495,7 +5516,7 @@ class DiscreteResults(base.LikelihoodModelResults):
             the observed endog values are large.
             This will likely change so that the set of y_values will be chosen
             to limit the array size.
-        **kwargs :
+        **kwargs
             Some models can take additional keyword arguments, such as offset,
             exposure or additional exog in multi-part models like zero-inflated
             models.
@@ -5542,7 +5563,28 @@ class DiscreteResults(base.LikelihoodModelResults):
         return res
 
     def get_distribution(self, exog=None, transform=True, **kwargs):
+        """
+        Get frozen instance of the distribution of the endog.
 
+        Parameters
+        ----------
+        exog : array_like, optional
+            The values of the explanatory variables for which the distribution
+            is computed. If None, then the model's exog is used.
+        transform : bool, optional
+            If the model was fit via a formula, do you want to pass
+            exog through the formula. Default is True.
+        **kwargs
+            Additional keyword arguments, such as offset or exposure for
+            models that have them, that are passed to the ``get_distribution``
+            method of the model.
+
+        Returns
+        -------
+        scipy.stats.rv_frozen
+            Frozen distribution with the parameters of the distribution
+            implied by the estimated model for each row of exog.
+        """
         exog, _ = self._transform_predict_exog(exog, transform=transform)
         if exog is not None:
             exog = np.asarray(exog)
@@ -5564,7 +5606,7 @@ class DiscreteResults(base.LikelihoodModelResults):
 
         Parameters
         ----------
-        at : str, optional
+        at : {"overall", "mean", "median", "zero", "all"}, optional
             Options are:
 
             - 'overall', The average of the marginal effects at each
@@ -5575,10 +5617,10 @@ class DiscreteResults(base.LikelihoodModelResults):
             - 'all', The marginal effects at each observation. If `at` is all
               only margeff will be available from the returned object.
 
-            Note that if `exog` is specified, then marginal effects for all
-            variables not specified by `exog` are calculated using the `at`
+            Note that if `atexog` is specified, then marginal effects for all
+            variables not specified by `atexog` are calculated using the `at`
             option.
-        method : str, optional
+        method : {"dydx", "eyex", "dyex", "eydx"}, optional
             Options are:
 
             - 'dydx' - dy/dx - No transformation is made and marginal effects
@@ -5616,6 +5658,16 @@ class DiscreteResults(base.LikelihoodModelResults):
             errors, confidence intervals, etc. See
             `statsmodels.discrete.discrete_margins.DiscreteMargins` for more
             information.
+
+        Raises
+        ------
+        NotImplementedError
+            If the model has an offset, and for models that do not implement
+            marginal effects, for example the zero-inflated models.
+        ValueError
+            If `at` or `method` are not one of the options, and if `dummy` or
+            `count` is True with `at` "median" or "zero", or with `method`
+            "eyex" or "dyex".
 
         Notes
         -----
@@ -5671,8 +5723,9 @@ class DiscreteResults(base.LikelihoodModelResults):
         alpha : float, optional
             The significance level for the confidence intervals.
         yname_list : list of str, optional
-            Names for the endogenous variables, used for the parameter
-            table. If None, the names are taken from `yname`.
+            Names for the equations in the parameter tables of models with
+            several equations, MNLogit. It has no effect for the other
+            models. If None, the names are taken from the model.
 
         Returns
         -------
