@@ -534,6 +534,11 @@ class TestKDEMultivariate(KDETestBase):
         dens = nparam.KDEMultivariate(data=[Y, C1], var_type="cc", bw="cv_ml")
         npt.assert_allclose(dens.bw, dens_efficient.bw, atol=0.1, rtol=0.2)
 
+    # The expected bandwidths are those of the current normal reference rule,
+    # which warns that it changes after statsmodels 0.18
+    @pytest.mark.filterwarnings(
+        "ignore:The normal reference bandwidths of this model will change:FutureWarning"
+    )
     @pytest.mark.joblib
     @pytest.mark.parametrize("nobs", [200, 80_000])
     def test_efficient_randomize_does_not_depend_on_n_jobs(self, nobs):
@@ -565,6 +570,11 @@ class TestKDEMultivariate(KDETestBase):
             sub_bw.append(1.06 * np.std(data[:40], axis=0) * 40 ** (-1 / 6))
         assert_allclose(bws[0], np.median(sub_bw, axis=0), rtol=1e-12)
 
+    # The expected bandwidths are those of the current normal reference rule,
+    # which warns that it changes after statsmodels 0.18
+    @pytest.mark.filterwarnings(
+        "ignore:The normal reference bandwidths of this model will change:FutureWarning"
+    )
     @pytest.mark.parametrize(
         "nobs, randomize", [(1001, False), (1010, False), (30, False), (30, True)]
     )
@@ -1037,6 +1047,11 @@ class TestKDEMultivariateConditional(KDETestBase):
         )
         npt.assert_equal(dens.bw, bw_user)
 
+    # The expected bandwidths are those of the current normal reference rule,
+    # which warns that it changes after statsmodels 0.18
+    @pytest.mark.filterwarnings(
+        "ignore:The normal reference bandwidths of this model will change:FutureWarning"
+    )
     @pytest.mark.parametrize("efficient", [False, True])
     def test_bw_default_is_normal_reference(self, efficient):
         # GH 3933: bw was documented as optional with the default
@@ -2352,6 +2367,11 @@ def _randomized():
 
 
 @pytest.mark.singleton_randomstate
+# The randomized efficient bandwidths can also warn that the normal reference
+# bandwidths change, which is not what this test checks
+@pytest.mark.filterwarnings(
+    "ignore:The normal reference bandwidths of this model will change:FutureWarning"
+)
 @pytest.mark.parametrize(
     "construct",
     [

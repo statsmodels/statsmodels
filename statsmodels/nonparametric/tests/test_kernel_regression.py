@@ -771,6 +771,9 @@ class TestKernelReg(KernelRegressionTestBase):
         npt.assert_equal(model.bw, bw_user)
 
 
+# The restricted local linear fit at the mean of exog[:, 1] has singular local
+# designs, whose estimate changes after statsmodels 0.18
+@pytest.mark.filterwarnings("ignore:The local linear estimate at a point:FutureWarning")
 @pytest.mark.parametrize("reg_type", ["lc", "ll"])
 def test_sig_test_continuous_uses_model_kernel(reg_type):
     # The significance tests refit the model with the default kernels instead
@@ -2040,6 +2043,8 @@ def test_kernelreg_aic_bw_of_unordered_variable_in_range():
 # the search of cv_ls visits bandwidths for which the local constant
 # leave-one-out fit of an observation has no weight
 @pytest.mark.filterwarnings("ignore:invalid value encountered in divide")
+# the local linear cv_ls bandwidths warn that they can change after 0.18
+@pytest.mark.filterwarnings("ignore:The bandwidth selected by bw='cv_ls':FutureWarning")
 @pytest.mark.parametrize(
     "reg_type, var_type, kernels",
     [
