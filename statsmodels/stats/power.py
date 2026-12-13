@@ -207,10 +207,26 @@ def ncf_sf(x, dfn, dfd, nc):
 
     Notes
     -----
-    This is computed as ``1 - ncf_cdf(x, dfn, dfd, nc)``, so it has no
-    relative accuracy far in the upper tail.
+    This uses ``scipy.stats.ncf.sf``, which keeps the relative accuracy in
+    the upper tail, where ``1 - ncf_cdf(x, dfn, dfd, nc)`` cancels most
+    digits and returns 0 in the far tail. For ``nc == 0`` the central F
+    survival function is used, because ``scipy.stats.ncf.sf`` can return
+    invalid values there.
+
+    .. versionchanged:: 0.16.0
+       Computed with ``scipy.stats.ncf.sf`` instead of
+       ``1 - ncf_cdf(x, dfn, dfd, nc)``.
     """
-    return 1 - special.ncfdtr(dfn, dfd, nc, x)
+    res = 1 - special.ncfdtr(dfn, dfd, nc, x)
+    x_, dfn_, dfd_, nc_ = np.broadcast_arrays(x, dfn, dfd, nc)
+    sf = np.where(
+        nc_ == 0, stats.f.sf(x_, dfn_, dfd_), stats.ncf.sf(x_, dfn_, dfd_, nc_)
+    )
+    if np.ndim(res) == 0:
+        return sf[()]
+    # assign in place to keep the type of the input, e.g. a pandas Series
+    res[:] = sf
+    return res
 
 
 def ncf_ppf(q, dfn, dfd, nc):
