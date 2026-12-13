@@ -23,6 +23,15 @@ import statsmodels.distributions.tools as dt
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 
+def _dep(func, *args, **kwargs):
+    """Call a deprecated function, check the warning and return the result"""
+    msg = f"{func.__name__} is deprecated and will be removed after statsmodels 0.18 is"
+    with pytest.warns(FutureWarning, match=msg) as rec:
+        res = func(*args, **kwargs)
+    assert rec[0].filename == __file__
+    return res
+
+
 def _corner_average(values):
     """Average over the 2 ** k_dim corners of each cell of a grid"""
     k_dim = values.ndim
@@ -128,20 +137,22 @@ def test_average_grid():
 
     res1 = np.array([[0.75, 2.25, 3.75], [1.25, 3.75, 6.25]])
 
-    res0 = dt.average_grid(y, coords=[x1, x2])
+    res0 = _dep(dt.average_grid, y, coords=[x1, x2])
     assert_allclose(res0, res1, rtol=1e-13)
-    res0 = dt.average_grid(y, coords=[x1, x2], _method="slicing")
+    res0 = _dep(dt.average_grid, y, coords=[x1, x2], _method="slicing")
     assert_allclose(res0, res1, rtol=1e-13)
-    res0 = dt.average_grid(y, coords=[x1, x2], _method="convolve")
+    res0 = _dep(dt.average_grid, y, coords=[x1, x2], _method="convolve")
     assert_allclose(res0, res1, rtol=1e-13)
 
-    res0 = dt.average_grid(y, coords=[x1 / x1.max(), x2 / x2.max()])
+    res0 = _dep(dt.average_grid, y, coords=[x1 / x1.max(), x2 / x2.max()])
     assert_allclose(res0, res1 / x1.max() / x2.max(), rtol=1e-13)
-    res0 = dt.average_grid(y, coords=[x1 / x1.max(), x2 / x2.max()], _method="convolve")
+    res0 = _dep(
+        dt.average_grid, y, coords=[x1 / x1.max(), x2 / x2.max()], _method="convolve"
+    )
     assert_allclose(res0, res1 / x1.max() / x2.max(), rtol=1e-13)
 
     with pytest.raises(ValueError, match="_method"):
-        dt.average_grid(y, coords=[x1, x2], _method="not-a-method")
+        _dep(dt.average_grid, y, coords=[x1, x2], _method="not-a-method")
 
 
 @pytest.mark.parametrize("method", ["slicing", "convolve"])
@@ -157,7 +168,7 @@ def test_average_grid_direct(shape, method):
             for c in itertools.product([0, 1], repeat=len(shape))
         ]
         expected[idx] = np.mean(corners)
-    res = dt.average_grid(values, _method=method)
+    res = _dep(dt.average_grid, values, _method=method)
     assert res.shape == expected.shape
     assert_allclose(res, expected, rtol=1e-12)
 
@@ -166,7 +177,7 @@ def test_average_grid_direct(shape, method):
     volume = np.ones(())
     for c in coords:
         volume = np.multiply.outer(volume, np.diff(c))
-    res = dt.average_grid(values, coords=coords, _method=method)
+    res = _dep(dt.average_grid, values, coords=coords, _method=method)
     assert_allclose(res, expected * volume, rtol=1e-12)
 
 
@@ -180,18 +191,18 @@ def test_nearest_matrix_margins_2x2():
     expected = np.array([[x, 0.5 - x], [0.5 - x, x]])
     mat = np.array([[1.0, 2.0], [3.0, 4.0]])
     mat_in = mat.copy()
-    res = dt.nearest_matrix_margins(mat)
+    res = _dep(dt.nearest_matrix_margins, mat)
     assert_allclose(res, expected, rtol=1e-6)
     assert_allclose(mat, mat_in, rtol=1e-15)
     # list input
-    res = dt.nearest_matrix_margins(mat.tolist())
+    res = _dep(dt.nearest_matrix_margins, mat.tolist())
     assert_allclose(res, expected, rtol=1e-6)
 
 
 @pytest.mark.parametrize("shape", [(4, 4), (3, 5), (3, 4, 2)])
 def test_nearest_matrix_margins_ipf(shape):
     mat = np.random.default_rng(6112).uniform(0.1, 1.0, size=shape)
-    res = dt.nearest_matrix_margins(mat, maxiter=1000, tol=1e-10)
+    res = _dep(dt.nearest_matrix_margins, mat, maxiter=1000, tol=1e-10)
     # uniform margins in each dimension, and probabilities sum to one
     assert_allclose(res.sum(), 1.0, rtol=1e-12)
     for ax, n in enumerate(shape):
@@ -206,7 +217,7 @@ def test_nearest_matrix_margins_converged():
     # a matrix with uniform margins is a fixed point
     mat = np.array([[0.1, 0.15], [0.4, 0.35]])
     mat = mat / mat.sum()
-    res = dt.nearest_matrix_margins(_ipf(mat))
+    res = _dep(dt.nearest_matrix_margins, _ipf(mat))
     assert_allclose(res, _ipf(mat), rtol=1e-7)
 
 
@@ -215,35 +226,48 @@ def test_nearest_matrix_margins_maxiter():
     # one iteration divides by the product of the margins and normalizes
     one = mat / np.outer(mat.sum(1), mat.sum(0))
     one /= one.sum()
-    with pytest.warns(ConvergenceWarning, match="did not converge") as rec:
-        res = dt.nearest_matrix_margins(mat, maxiter=1)
-    assert rec[0].filename == __file__
+    with pytest.warns(ConvergenceWarning, match="did not converge"):
+        res = _dep(dt.nearest_matrix_margins, mat, maxiter=1)
     assert_allclose(res, one, rtol=1e-12)
 
     # needs more than the default 100 iterations
     mat = np.array([[100.0, 1, 1], [1, 0.01, 100], [1, 100, 0.01]])
     with pytest.warns(ConvergenceWarning, match="did not converge"):
-        dt.nearest_matrix_margins(mat)
-    res = dt.nearest_matrix_margins(mat, maxiter=5000)
+        _dep(dt.nearest_matrix_margins, mat)
+    res = _dep(dt.nearest_matrix_margins, mat, maxiter=5000)
     assert_allclose(res.sum(0), np.full(3, 1 / 3), rtol=1e-6)
     assert_allclose(res.sum(1), np.full(3, 1 / 3), rtol=1e-6)
     assert_allclose(res, _ipf(mat, n_iter=20000), rtol=1e-5)
+
+
+@pytest.mark.parametrize("use_pdf", [False, True])
+def test_deprecated_grid_tools_one_warning(use_pdf):
+    # approx_copula_pdf uses the other deprecated tools internally and
+    # warns only once, with the name of the function that was called
+    cop = IndependenceCopula()
+    with pytest.warns(FutureWarning) as rec:
+        dt.approx_copula_pdf(cop, k_bins=3, use_pdf=use_pdf)
+    assert len(rec) == 1
+    assert "approx_copula_pdf is deprecated" in str(rec[0].message)
+    assert "removed after statsmodels 0.18 is released" in str(rec[0].message)
+    assert "Nothing in statsmodels uses it" in str(rec[0].message)
+    assert rec[0].filename == __file__
 
 
 def test_frequencies_fromdata_hand():
     # ranks are (1, 3), (2, 2), (3, 1) divided by nobs + 1 = 4, the bins are
     # [0, 1/2) and [1/2, 1], the point (1/2, 1/2) is in the upper bin
     data = np.array([[10.0, 3.0], [20.0, 2.0], [30.0, 1.0]])
-    freq = dt.frequencies_fromdata(data, 2)
+    freq = _dep(dt.frequencies_fromdata, data, 2)
     assert_equal(freq, [[0, 1], [1, 1]])
-    assert_equal(dt.frequencies_fromdata(data.tolist(), 2), [[0, 1], [1, 1]])
+    assert_equal(_dep(dt.frequencies_fromdata, data.tolist(), 2), [[0, 1], [1, 1]])
 
     # data in the unit square, 1 is in the last bin, 0 in the first
     data = np.array([[0.1, 0.9], [0.5, 0.5], [1.0, 0.0]])
-    freq = dt.frequencies_fromdata(data, 2, use_ranks=False)
+    freq = _dep(dt.frequencies_fromdata, data, 2, use_ranks=False)
     assert_equal(freq, [[0, 1], [1, 1]])
     # bins are not equal to the ones of the ranks
-    freq = dt.frequencies_fromdata(data, 3, use_ranks=False)
+    freq = _dep(dt.frequencies_fromdata, data, 3, use_ranks=False)
     assert_equal(freq, [[0, 0, 1], [0, 1, 0], [1, 0, 0]])
 
 
@@ -252,7 +276,7 @@ def test_frequencies_fromdata_ranks(k_dim):
     # nobs + 1 = 31 and k_bins = 5 are coprime: no rank is on a bin edge
     nobs, k_bins = 30, 5
     data = np.random.default_rng(8801).standard_normal((nobs, k_dim))
-    freq = dt.frequencies_fromdata(data, k_bins)
+    freq = _dep(dt.frequencies_fromdata, data, k_bins)
     assert freq.shape == (k_bins,) * k_dim
     expected = np.histogramdd(
         stats.rankdata(data, axis=0) / (nobs + 1),
@@ -291,7 +315,7 @@ def test_approx_copula_pdf_cdf(force_uniform):
     cdf = _frank_cdf(x[:, None], x[None, :], theta)
     expected = cdf[1:, 1:] - cdf[:-1, 1:] - cdf[1:, :-1] + cdf[:-1, :-1]
     expected /= expected.sum()
-    res = dt.approx_copula_pdf(cop, k_bins=k_bins, force_uniform=force_uniform)
+    res = _dep(dt.approx_copula_pdf, cop, k_bins=k_bins, force_uniform=force_uniform)
     assert res.shape == (k_bins, k_bins)
     assert_allclose(res.sum(), 1.0, rtol=1e-13)
     assert_allclose(res, expected, rtol=1e-8)
@@ -310,8 +334,12 @@ def test_approx_copula_pdf_pdf(force_uniform):
     expected /= expected.sum()
     if force_uniform:
         expected = _ipf(expected)
-    res = dt.approx_copula_pdf(
-        cop, k_bins=k_bins, force_uniform=force_uniform, use_pdf=True
+    res = _dep(
+        dt.approx_copula_pdf,
+        cop,
+        k_bins=k_bins,
+        force_uniform=force_uniform,
+        use_pdf=True,
     )
     assert res.shape == (k_bins, k_bins)
     assert_allclose(res.sum(), 1.0, rtol=1e-13)
@@ -330,7 +358,7 @@ def test_approx_copula_pdf_independence(k_dim, use_pdf):
     # the independence copula has a uniform density, all cells are equal
     k_bins = 4
     cop = IndependenceCopula(k_dim=k_dim)
-    res = dt.approx_copula_pdf(cop, k_bins=k_bins, use_pdf=use_pdf)
+    res = _dep(dt.approx_copula_pdf, cop, k_bins=k_bins, use_pdf=use_pdf)
     assert res.shape == (k_bins,) * k_dim
     # the cdf is clipped to [1e-6, 1 - 1e-6], which makes the cells at the
     # boundary smaller by 4e-6 in relative terms for each dimension
@@ -359,7 +387,7 @@ def test_approx_copula_pdf_gaussian(use_pdf):
         values /= stats.norm.pdf(z).prod(1)
         values = _corner_average(values.reshape((k_bins + 1,) * 3))
         expected = _ipf(values / values.sum())
-        res = dt.approx_copula_pdf(cop, k_bins=k_bins, use_pdf=True)
+        res = _dep(dt.approx_copula_pdf, cop, k_bins=k_bins, use_pdf=True)
         assert_allclose(res, expected, rtol=1e-6)
     else:
         rng_seed = 20231
@@ -378,10 +406,13 @@ def test_approx_copula_pdf_gaussian(use_pdf):
         # values and each of the two evaluations has an error of up to 1e-5
         # in each, so the tolerance is 2 * 8 * 1e-5.
         atol = 2 * 8 * 1e-5
-        res = dt.approx_copula_pdf(cop, k_bins=k_bins, rng=rng_seed)
+        res = _dep(dt.approx_copula_pdf, cop, k_bins=k_bins, rng=rng_seed)
         assert_allclose(res, expected, rtol=0, atol=atol)
-        res2 = dt.approx_copula_pdf(
-            cop, k_bins=k_bins, rng=np.random.default_rng(rng_seed)
+        res2 = _dep(
+            dt.approx_copula_pdf,
+            cop,
+            k_bins=k_bins,
+            rng=np.random.default_rng(rng_seed),
         )
         assert_allclose(res2, expected, rtol=0, atol=atol)
     assert res.shape == (k_bins,) * 3
@@ -407,9 +438,9 @@ def test_approx_copula_pdf_rng():
     # This does not depend on the scipy version.
     cop = _RngRecorder()
     gen = np.random.default_rng(3322)
-    dt.approx_copula_pdf(cop, k_bins=3, rng=gen)
+    _dep(dt.approx_copula_pdf, cop, k_bins=3, rng=gen)
     assert cop.rng is gen
-    dt.approx_copula_pdf(cop, k_bins=3, rng=3322)
+    _dep(dt.approx_copula_pdf, cop, k_bins=3, rng=3322)
     assert isinstance(cop.rng, np.random.Generator)
     # int and the Generator with the same seed give the same stream
     assert_allclose(cop.rng.uniform(), np.random.default_rng(3322).uniform())

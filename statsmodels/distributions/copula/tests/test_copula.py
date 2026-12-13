@@ -271,10 +271,12 @@ def check_cop_rvs(cop, rvs=None, nobs=2000, k=10, use_pdf=True, rng=None):
         rvs = cop.rvs(nobs, rng=rng)
     else:
         nobs = rvs.shape[0]
-    freq = frequencies_fromdata(rvs, k, use_ranks=True)
-    pdfg = approx_copula_pdf(
-        cop, k_bins=k, force_uniform=True, use_pdf=use_pdf, rng=rng
-    )
+    with pytest.warns(FutureWarning, match="frequencies_fromdata is deprecated"):
+        freq = frequencies_fromdata(rvs, k, use_ranks=True)
+    with pytest.warns(FutureWarning, match="approx_copula_pdf is deprecated"):
+        pdfg = approx_copula_pdf(
+            cop, k_bins=k, force_uniform=True, use_pdf=use_pdf, rng=rng
+        )
     count_pdf = pdfg * nobs
 
     freq = freq.ravel()

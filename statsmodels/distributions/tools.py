@@ -67,6 +67,15 @@ class _Grid:
         self.x_flat = x_flat
 
 
+def _warn_deprecated(name):
+    warnings.warn(
+        f"{name} is deprecated and will be removed after statsmodels 0.18 "
+        "is released. Nothing in statsmodels uses it.",
+        FutureWarning,
+        stacklevel=3,
+    )
+
+
 def prob2cdf_grid(probs):
     """Cumulative probabilities from cell probabilities on a grid
 
@@ -120,6 +129,12 @@ def cdf2prob_grid(cdf, prepend=0):
 def average_grid(values, coords=None, _method="slicing"):
     """Compute average for each cell in grid using endpoints
 
+    .. deprecated:: 0.16.0
+
+       ``average_grid`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Nothing in statsmodels uses it except
+       the deprecated ``approx_copula_pdf``.
+
     Parameters
     ----------
     values : ndarray
@@ -137,6 +152,12 @@ def average_grid(values, coords=None, _method="slicing"):
         Grid with averaged cell values. It has one element less than
         `values` along each axis.
     """
+    _warn_deprecated("average_grid")
+    return _average_grid(values, coords, _method)
+
+
+def _average_grid(values, coords=None, _method="slicing"):
+    """Compute average for each cell in grid using endpoints, no warning"""
     _method = string_like(
         _method, "_method", options=("slicing", "convolve"), lower=False
     )
@@ -173,6 +194,12 @@ def average_grid(values, coords=None, _method="slicing"):
 def nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
     """nearest matrix with uniform margins
 
+    .. deprecated:: 0.16.0
+
+       ``nearest_matrix_margins`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Nothing in statsmodels uses it except
+       the deprecated ``approx_copula_pdf``.
+
     Parameters
     ----------
     mat : array_like
@@ -205,6 +232,12 @@ def nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
 
 
     """
+    _warn_deprecated("nearest_matrix_margins")
+    return _nearest_matrix_margins(mat, maxiter=maxiter, tol=tol)
+
+
+def _nearest_matrix_margins(mat, maxiter=100, tol=1e-8):
+    """nearest matrix with uniform margins, no warning"""
     pc = np.asarray(mat)
     converged = False
 
@@ -268,6 +301,11 @@ def _rankdata_no_ties(x):
 def frequencies_fromdata(data, k_bins, use_ranks=True):
     """count of observations in bins (histogram)
 
+    .. deprecated:: 0.16.0
+
+       ``frequencies_fromdata`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Nothing in statsmodels uses it.
+
     Parameters
     ----------
     data : array_like
@@ -293,6 +331,7 @@ def frequencies_fromdata(data, k_bins, use_ranks=True):
     This function is intended for internal use and will be generalized in
     future. API will change.
     """
+    _warn_deprecated("frequencies_fromdata")
     data = np.asarray(data)
     k_dim = data.shape[-1]
     k = k_bins + 1
@@ -309,6 +348,11 @@ def frequencies_fromdata(data, k_bins, use_ranks=True):
 
 def approx_copula_pdf(copula, k_bins=10, force_uniform=True, use_pdf=False, rng=None):
     """Histogram probabilities as approximation to a copula density.
+
+    .. deprecated:: 0.16.0
+
+       ``approx_copula_pdf`` is deprecated and will be removed after
+       statsmodels 0.18 is released. Nothing in statsmodels uses it.
 
     Parameters
     ----------
@@ -351,6 +395,7 @@ def approx_copula_pdf(copula, k_bins=10, force_uniform=True, use_pdf=False, rng=
     This function is intended for internal use and will be generalized in
     future. API will change.
     """
+    _warn_deprecated("approx_copula_pdf")
     k_dim = copula.k_dim
     k = k_bins + 1
     ks = tuple([k] * k_dim)
@@ -360,9 +405,9 @@ def approx_copula_pdf(copula, k_bins=10, force_uniform=True, use_pdf=False, rng=
         pdfg = copula.pdf(g.x_flat).reshape(*ks)
         # correct for bin size
         pdfg *= 1 / k**k_dim
-        ag = average_grid(pdfg)
+        ag = _average_grid(pdfg)
         if force_uniform:
-            pdf_grid = nearest_matrix_margins(ag, maxiter=100, tol=1e-8)
+            pdf_grid = _nearest_matrix_margins(ag, maxiter=100, tol=1e-8)
         else:
             pdf_grid = ag / ag.sum()
     else:
