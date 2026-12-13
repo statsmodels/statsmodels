@@ -1,3 +1,0 @@
-- ``Tricube`` in ``statsmodels.nonparametric.kde_kernels`` uses the exact
-  constant 70 / 81 instead of 0.864197530864, so its density integrates to 1.
-  :pr:`11950`
