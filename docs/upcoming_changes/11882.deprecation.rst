@@ -1,0 +1,4 @@
+- ``KernelSmoother`` and ``PolySmoother`` in
+  ``statsmodels.sandbox.nonparametric.smoothers`` are deprecated and will be
+  removed in statsmodels 0.18.0. Use ``KernelReg`` with ``reg_type="lc"`` and
+  ``numpy.polynomial.Polynomial.fit``. :pr:`11882`

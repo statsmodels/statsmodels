@@ -291,6 +291,8 @@ def test_runstest_2sample():
     y[-1] += 1e-6  # avoid tie that creates warning
 
     res = runstest_2samp(x, y)
+    # R - mu = 8 - 7.4615 = 0.538; DescTools::RunsTest(x, y, exact=FALSE) in R
+    # gives (0.022428065200812749, 0.98210649318649201)
     res1 = (0.022428065200812752, 0.98210649318649212)
     assert_allclose(res, res1, rtol=1e-6)
 
@@ -299,8 +301,19 @@ def test_runstest_2sample():
     assert_allclose(res2, res, rtol=1e-6)
 
     xy = np.concatenate((x, y))
+    # The pooled sample has R - mu = 7 - 7.4615 = -0.4615 runs above and below
+    # its mean, so the continuity correction gives z = 0 and p = 1, as does
+    # DescTools::RunsTest(as.integer(xy >= mean(xy)), exact=FALSE) in R.
+    # Before 0.16.0 the correction added 0.5 to R - mu and this returned
+    # (0.0224, 0.982), the two-sample value above.
     res_1s = runstest_1samp(xy)
-    assert_allclose(res_1s, res1, rtol=1e-6)
+    assert_allclose(res_1s, (0.0, 1.0), rtol=1e-12, atol=0)
+    # DescTools::RunsTest(as.integer(xy >= mean(xy)), exact=FALSE,
+    # correct=FALSE)
+    res_1s_uncorrected = runstest_1samp(xy, correction=False)
+    assert_allclose(
+        res_1s_uncorrected, (-0.26913678240975403, 0.78782442606844583), rtol=1e-12
+    )
     # check cutoff
     res2_1s = runstest_1samp(xy, xy.mean())
     assert_allclose(res2_1s, res_1s, rtol=1e-6)

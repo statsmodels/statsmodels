@@ -137,6 +137,7 @@ helper functions for kernel bandwidths
 .. autosummary::
    :toctree: generated/
 
+   bw_normal_reference
    bw_scott
    bw_silverman
    select_bandwidth

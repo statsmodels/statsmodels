@@ -180,19 +180,19 @@ class AutoReg(tsa_model.TimeSeriesModel):
 
     >>> res = AutoReg(data, lags = [1, 11, 12]).fit()
     >>> print(out.format(res.aic, res.hqic, res.bic))
-    AIC: 5.945, HQIC: 5.970, BIC: 6.007
+    AIC: 2608.546, HQIC: 2615.940, BIC: 2627.015
 
     An alternative used seasonal dummies
 
     >>> res = AutoReg(data, lags=1, seasonal=True, period=11).fit()
     >>> print(out.format(res.aic, res.hqic, res.bic))
-    AIC: 6.017, HQIC: 6.080, BIC: 6.175
+    AIC: 2727.393, HQIC: 2746.782, BIC: 2775.885
 
     Finally, both the seasonal AR structure and dummies can be included
 
     >>> res = AutoReg(data, lags=[1, 11, 12], seasonal=True, period=11).fit()
     >>> print(out.format(res.aic, res.hqic, res.bic))
-    AIC: 5.884, HQIC: 5.959, BIC: 6.071
+    AIC: 2590.408, HQIC: 2612.589, BIC: 2645.814
     """
 
     _y: Float64Array
@@ -1088,9 +1088,9 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
     @cache_readonly
     def aic(self):
         r"""
-        Akaike Information Criterion using Lutkepohl's definition
+        Akaike Information Criterion
 
-        :math:`-2 llf + \ln(nobs) (1 + df_{model})`
+        :math:`-2 llf + 2 (1 + df_{model})`
         """
         # This is based on loglike with dropped constant terms ?
         # Lutkepohl
@@ -1104,7 +1104,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
     @cache_readonly
     def hqic(self):
         r"""
-        Hannan-Quinn Information Criterion using Lutkepohl's definition
+        Hannan-Quinn Information Criterion
 
         :math:`-2 llf + 2 \ln(\ln(nobs)) (1 + df_{model})`
         """
@@ -1134,7 +1134,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         r"""
         Akaike Information Criterion with small sample correction
 
-        :math:`2.0 * df_{model} * nobs / (nobs - df_{model} - 1.0)`
+        :math:`-2 llf + 2 (1 + df_{model}) nobs / (nobs - df_{model} - 2)`
         """
         return eval_measures.aicc(self.llf, self.nobs, self.df_model + 1)
 

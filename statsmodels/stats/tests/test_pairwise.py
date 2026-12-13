@@ -24,6 +24,7 @@ from scipy import stats
 from statsmodels.stats._dunnett_t3 import _smm_ppf, _smm_sf
 from statsmodels.stats.libqsturng import qsturng
 from statsmodels.stats.multicomp import MultiComparison, pairwise_tukeyhsd, tukeyhsd
+from statsmodels.stats.weightstats import CompareMeans
 
 ss = """\
   43.9  1   1
@@ -1028,3 +1029,33 @@ def test_dunnett_t3_zero_variance():
     assert not res.reject[undefined].any()
     assert np.isfinite(res.pvalues[~undefined]).all()
     assert np.isfinite(res.confint[~undefined]).all()
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("use_var", ["equal", "unequal"])
+def test_halfwidths_two_groups(use_var, close_figures):
+    # with two groups, both half widths are half of the critical difference
+    # of the two-sided t test, pooled or Welch, at level alpha
+    data = dta2.iloc[3:29]
+    data = data[data["Treatment"] != b"physical"]
+    endog, groups = data["StressReduction"], data["Treatment"]
+    res = pairwise_tukeyhsd(endog, groups, alpha=0.1, use_var=use_var)
+    fig = res.plot_simultaneous(comparison_name=b"mental")
+
+    x = [endog[groups == g].to_numpy() for g in (b"medical", b"mental")]
+    usevar = "pooled" if use_var == "equal" else "unequal"
+    ttest = CompareMeans.from_data(x[1], x[0]).ttest_ind(usevar=usevar)
+    tcrit = stats.t.isf(0.05, ttest[2])
+    se = (x[1].mean() - x[0].mean()) / ttest[0]
+    halfwidth = tcrit * se / 2
+    assert res.halfwidths.shape == (2,)
+    assert_allclose(res.halfwidths, [halfwidth, halfwidth], rtol=1e-10)
+    # the upper ends of the intervals of the group means
+    means = np.array([xi.mean() for xi in x])
+    assert_allclose(means + res.halfwidths, means + halfwidth, rtol=1e-10)
+    # the plotted intervals, these do not depend on the shape
+    for container in fig.axes[0].containers:
+        _, _, (bars,) = container.lines
+        segments = np.array(bars.get_segments())
+        width = segments[:, 1, 0] - segments[:, 0, 0]
+        assert_allclose(width, 2 * halfwidth, rtol=1e-10)

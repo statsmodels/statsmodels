@@ -16,6 +16,8 @@ Notes
 
 from statsmodels.compat.pandas import deprecate_kwarg
 
+import warnings
+
 import numpy as np
 
 from statsmodels.tools.rng_qrng import check_random_state
@@ -23,8 +25,30 @@ from statsmodels.tools.rng_qrng import check_random_state
 from . import correlation_structures as cs
 
 
+def _warn_deprecated(name, replacement=None, stacklevel=3):
+    prefix = f"statsmodels.sandbox.panel.random_panel.{name}"
+    if replacement is None:
+        msg = (
+            f"{prefix} is not used by statsmodels and is deprecated. It will "
+            "be removed in statsmodels 0.18.0."
+        )
+    else:
+        msg = (
+            f"{prefix} is deprecated and will be removed in statsmodels "
+            f"0.18.0. Use {replacement} instead."
+        )
+    warnings.warn(msg, FutureWarning, stacklevel=stacklevel)
+
+
 class PanelSample:
     """data generating process for panel with within correlation
+
+    .. deprecated:: 0.16.0
+
+       ``PanelSample`` is not used by statsmodels and is deprecated. It will
+       be removed in statsmodels 0.18.0. It is known to create
+       exog that vary within groups with ``within=False``, unless
+       ``n_groups`` is a multiple of the number of observations per group.
 
     allows various within correlation structures, but no random intercept yet
 
@@ -88,7 +112,8 @@ class PanelSample:
         scale=1,
         rng=None,
     ):
-
+        # stacklevel: the deprecate_kwarg wrapper adds a frame
+        _warn_deprecated(type(self).__name__, stacklevel=4)
         nobs_i = nobs // n_groups
         nobs = nobs_i * n_groups  # make balanced
         self.nobs = nobs
@@ -128,7 +153,7 @@ class PanelSample:
         # this makes overwriting difficult, move to method?
         self.std = scale * np.ones(nobs_i)
         corr = self.corr_structure(nobs_i, *corr_args)
-        self.cov = cs.corr2cov(corr, self.std)
+        self.cov = cs._corr2cov(corr, self.std)
         self.group_means = np.zeros(n_groups)
 
     def get_y_true(self):

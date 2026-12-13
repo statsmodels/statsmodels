@@ -7,6 +7,7 @@ import copy
 import itertools
 import os
 from pathlib import Path
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -292,6 +293,16 @@ def hdrboxplot(
             - cv_ml: cross validation maximum likelihood
             - cv_ls: cross validation least squares
 
+        .. deprecated:: 0.16.0
+
+            The normal reference bandwidth of a principal component score
+            uses the minimum of its standard deviation and its interquartile
+            range / 1.349 instead of its standard deviation after
+            statsmodels 0.18 is released, as in
+            :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariate`,
+            and a FutureWarning is issued until then if the bandwidths
+            change.  Pass `bw` explicitly to keep the current bandwidths.
+
     xdata : array_like, optional
         The independent variable for the data, a 1-D array with one value for
         each point of the curves. If not given, it is assumed to be an array
@@ -476,9 +487,29 @@ def hdrboxplot(
     data_r = pca.factors
 
     # Create gaussian kernel
-    ks_gaussian = KDEMultivariate(
-        data_r, bw=bw, var_type="c" * data_r.shape[1], rng=kernel_rng
-    )
+    with warnings.catch_warnings():
+        # hdrboxplot warns itself below, so that the warning points at its
+        # caller
+        warnings.filterwarnings(
+            "ignore",
+            message="The normal reference bandwidths of this model",
+            category=FutureWarning,
+        )
+        ks_gaussian = KDEMultivariate(
+            data_r, bw=bw, var_type="c" * data_r.shape[1], rng=kernel_rng
+        )
+    if ks_gaussian._normal_reference_changes():
+        # hdrboxplot is wrapped by two deprecate_kwarg decorators
+        warnings.warn(
+            "The normal reference bandwidths of hdrboxplot will change after "
+            "statsmodels 0.18 is released. The bandwidth of a principal "
+            "component score will use the minimum of its standard deviation "
+            "and its interquartile range / 1.349 instead of its standard "
+            "deviation. Pass bw explicitly to silence this warning, "
+            f"bw={ks_gaussian.bw.tolist()} to keep the current bandwidths.",
+            FutureWarning,
+            stacklevel=4,
+        )
 
     # Boundaries of the n-variate space
     bounds = np.array([data_r.min(axis=0), data_r.max(axis=0)]).T

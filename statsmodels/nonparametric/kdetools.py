@@ -10,6 +10,12 @@ def forrt(X, m=None):
     """
     RFFT with order like Munro (1976) FORTT routine
 
+    .. deprecated:: 0.16.0
+
+       forrt is not used in statsmodels and will be removed after
+       statsmodels 0.18 is released. Use ``y = np.fft.rfft(X, m) / m`` and
+       ``np.r_[y.real, y[1:-1].imag]``.
+
     Parameters
     ----------
     X : ndarray
@@ -30,6 +36,13 @@ def forrt(X, m=None):
     For an odd length the last imaginary part is dropped, and `revrt` does
     not invert the result.
     """
+    warnings.warn(
+        "forrt is not used in statsmodels and is deprecated. It will be "
+        "removed after statsmodels 0.18 is released. Use "
+        "y = np.fft.rfft(X, m) / m and np.r_[y.real, y[1:-1].imag].",
+        FutureWarning,
+        stacklevel=2,
+    )
     if m is None:
         m = len(X)
     y = np.fft.rfft(X, m) / m
@@ -39,6 +52,12 @@ def forrt(X, m=None):
 def revrt(X, m=None):
     """
     Inverse of forrt, equivalent to Munro (1976) REVRT routine
+
+    .. deprecated:: 0.16.0
+
+       revrt is not used in statsmodels and will be removed after
+       statsmodels 0.18 is released. Use
+       ``np.fft.irfft(X[: m // 2 + 1] + 1j * np.r_[0, X[m // 2 + 1 :], 0]) * m``.
 
     Parameters
     ----------
@@ -52,6 +71,13 @@ def revrt(X, m=None):
     ndarray
         The inverse real FFT of `X` multiplied by m, of length m.
     """
+    warnings.warn(
+        "revrt is not used in statsmodels and is deprecated. It will be "
+        "removed after statsmodels 0.18 is released. Use "
+        "np.fft.irfft(X[:m // 2 + 1] + 1j * np.r_[0, X[m // 2 + 1:], 0]) * m.",
+        FutureWarning,
+        stacklevel=2,
+    )
     if m is None:
         m = len(X)
     i = int(m // 2 + 1)
@@ -62,6 +88,13 @@ def revrt(X, m=None):
 def silverman_transform(bw, M, RANGE):
     """
     FFT of Gaussian kernel following to Silverman AS 176
+
+    .. deprecated:: 0.16.0
+
+       silverman_transform is not used in statsmodels and will be removed
+       after statsmodels 0.18 is released. The Fourier transform of the
+       Gaussian kernel at the frequencies ``j / RANGE`` is
+       ``np.exp(-2 * (np.pi * bw * j / RANGE) ** 2)``.
 
     Parameters
     ----------
@@ -81,6 +114,14 @@ def silverman_transform(bw, M, RANGE):
     -----
     Underflow is intentional as a dampener.
     """
+    warnings.warn(
+        "silverman_transform is not used in statsmodels and is deprecated. "
+        "It will be removed after statsmodels 0.18 is released. The Fourier "
+        "transform of the Gaussian kernel at the frequencies j / RANGE is "
+        "np.exp(-2 * (np.pi * bw * j / RANGE) ** 2).",
+        FutureWarning,
+        stacklevel=2,
+    )
     J = np.arange(M / 2 + 1)
     FAC1 = 2 * (np.pi * bw / RANGE) ** 2
     JFAC = J**2 * FAC1
