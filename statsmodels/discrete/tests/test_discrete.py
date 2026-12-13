@@ -3212,6 +3212,35 @@ def test_non_binary():
         Probit(y, X)
 
 
+def test_mnlogit_offset_deprecated():
+    # MNLogit has no offset, the offset was accepted and silently ignored
+    rng = np.random.default_rng(5271)
+    nobs = 90
+    exog = sm.add_constant(rng.standard_normal((nobs, 2)))
+    endog = rng.integers(0, 3, nobs)
+    offset = rng.uniform(-1, 1, nobs)
+    expected = MNLogit(endog, exog).fit(disp=0)
+
+    with pytest.warns(FutureWarning, match="MNLogit does not use an offset"):
+        model = MNLogit(endog, exog, offset=offset)
+    res = model.fit(disp=0)
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(res.predict(), expected.predict(), rtol=1e-10)
+
+    data = pd.DataFrame({"y": endog, "x1": exog[:, 1], "x2": exog[:, 2]})
+    with pytest.warns(FutureWarning, match="MNLogit does not use an offset"):
+        res_formula = MNLogit.from_formula("y ~ x1 + x2", data, offset=offset).fit(
+            disp=0
+        )
+    assert_allclose(res_formula.params, expected.params, rtol=1e-10)
+
+    # no offset, no warning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        MNLogit(endog, exog, offset=None)
+
+
 def test_mnlogit_factor():
     dta = sm.datasets.anes96.load_pandas()
     dta["endog"] = dta.endog.replace(dict(zip(range(7), "ABCDEFG", strict=True)))
