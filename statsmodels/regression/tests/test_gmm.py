@@ -169,8 +169,11 @@ def test_ivgmm_missing(missing):
     res_complete = gmm.IVGMM(endog[keep], exog[keep], instrument[keep]).fit(**kwds)
     assert_equal(res.nobs, keep.sum())
     assert_equal(res.model.nobs, keep.sum())
-    assert_allclose(res.params, res_complete.params, rtol=1e-10)
-    assert_allclose(res.bse, res_complete.bse, rtol=1e-10)
+    # bfgs with gtol 1e-8 converges to about 1e-9 relative, and the inputs
+    # differ in layout, so the two fits can differ at that level (macOS
+    # Accelerate); dropping any other row changes params by more than 9e-4
+    assert_allclose(res.params, res_complete.params, rtol=1e-7)
+    assert_allclose(res.bse, res_complete.bse, rtol=1e-7)
     text = res.summary().as_text()
     assert_equal(text.split("No. Observations:")[1].split()[0], str(keep.sum()))
 
@@ -779,9 +782,10 @@ def test_ivgmm_pandas(missing):
         res_pd = mod.fit(**kwds)
     res = gmm.IVGMM(endog, exog, instrument).fit(**kwds)
     assert isinstance(res_pd.model.instrument, np.ndarray)
-    assert_allclose(res_pd.params, res.params, rtol=1e-10)
-    assert_allclose(res_pd.bse, res.bse, rtol=1e-10)
-    assert_allclose(res_pd.jval, res.jval, rtol=1e-10)
+    # within the bfgs tolerance, see test_ivgmm_missing
+    assert_allclose(res_pd.params, res.params, rtol=1e-7)
+    assert_allclose(res_pd.bse, res.bse, rtol=1e-7)
+    assert_allclose(res_pd.jval, res.jval, rtol=1e-7)
     assert_equal(res_pd.model.exog_names, xnames)
     assert "x11" in res_pd.summary().as_text()
 
