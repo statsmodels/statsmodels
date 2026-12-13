@@ -68,9 +68,10 @@ def lowess(endog, exog, frac=2.0 / 3, it=3):
 
     Each local regression uses the ``int(frac * N)`` closest points, but
     at least two and at most N. If none of them has positive weight, the
-    fit is the observed y-value. If those with positive weight all have the
-    same x-value, for example if only one has, the fit is their weighted
-    mean of the y-values.
+    fit is the observed y-value. If the weighted standard deviation of their
+    x-values is at most 0.001 times the range of `exog`, for example if
+    only one has positive weight, the fit is the weighted mean of their
+    y-values.
 
     .. versionchanged:: 0.16.0
 
@@ -199,6 +200,7 @@ def _lowess_initial_fit(x_copy, y_copy, k, n):
             x_copy[nn_indices[0] : nn_indices[1]],
             y_copy[nn_indices[0] : nn_indices[1]],
             y_copy[i],
+            x_copy[-1] - x_copy[0],
         )
         if fit is not None:
             fitted[i] = fit
@@ -213,9 +215,9 @@ def _lowess_initial_fit(x_copy, y_copy, k, n):
     return fitted, weights
 
 
-def _lowess_fit_without_line(sqrt_weights, x, y, y_obs):
+def _lowess_fit_without_line(sqrt_weights, x, y, y_obs, x_range):
     """
-    The fit where the local line is not defined, as in lowess
+    The fit where the local line is not used, as in lowess
 
     Parameters
     ----------
@@ -227,19 +229,23 @@ def _lowess_fit_without_line(sqrt_weights, x, y, y_obs):
         The y-values of the k closest points.
     y_obs : float
         The observed y-value of the point being fit.
+    x_range : float
+        The range of all x-values.
 
     Returns
     -------
     float or None
         y_obs if no weight is larger than 1e-12, and the weighted mean of y
-        if all points with positive weight have the same x-value. None if
-        the line is defined.
+        if the weighted standard deviation of x is at most
+        ``0.001 * x_range``. None if the line is used.
     """
     weights = sqrt_weights**2
     if not np.any(weights > 1e-12):
         return y_obs
-    if np.ptp(x[weights > 0]) == 0:
-        return np.sum(weights / np.sum(weights) * y)
+    weights = weights / np.sum(weights)
+    mean_x = np.sum(weights * x)
+    if np.sqrt(np.sum(weights * (x - mean_x) ** 2)) <= 0.001 * x_range:
+        return np.sum(weights * y)
     return None
 
 
@@ -330,6 +336,7 @@ def _lowess_robustify_fit(x_copy, y_copy, fitted, weights, k, n):
             x_copy[nn_indices[0] : nn_indices[1]],
             y_copy[nn_indices[0] : nn_indices[1]],
             y_copy[i],
+            x_copy[-1] - x_copy[0],
         )
         if fit is not None:
             fitted[i] = fit
