@@ -1297,16 +1297,48 @@ class GMMResults(LikelihoodModelResults):
     ):
         """calculate covariance of parameter estimates
 
-        not all options tried out yet
+        Parameters
+        ----------
+        moms : ndarray
+            The moment conditions, (nobs, k_moms), at the parameter
+            estimates.
+        gradmoms : ndarray
+            The derivative of the mean of the moment conditions with respect
+            to the parameters, (k_moms, k_params).
+        weights : ndarray, optional
+            The weight matrix, (k_moms, k_moms). The default is the weight
+            matrix `weights` of the results, used in the last estimation
+            step.
+        use_weights : bool, optional
+            If True, the inverse of `weights` is used as the covariance of
+            the moment conditions. If False (the default), the covariance
+            of the moment conditions is computed with `weights_method` and
+            `wargs` at the parameter estimates.
+        has_optimal_weights : bool, optional
+            If True (the default), the weight matrix is assumed to be the
+            inverse of the covariance of the moment conditions, and the
+            covariance of the parameters is ``inv(G' S^-1 G) / nobs``, where
+            ``G`` is `gradmoms` and ``S`` the covariance of the moment
+            conditions. If False, the sandwich ``inv(G' W G) G' W S W G
+            inv(G' W G) / nobs`` with the weight matrix ``W`` is used.
+        weights_method : str, optional
+            The method for the covariance of the moment conditions, see
+            `GMM.calc_weightmatrix`.
+        wargs : dict, optional
+            The options of `weights_method`, see `GMM.calc_weightmatrix`.
 
-        If weights matrix is given, then the formula use to calculate cov_params
-        depends on whether has_optimal_weights is true.
-        If no weights are given, then the weight matrix is calculated with
-        the given method, and has_optimal_weights is assumed to be true.
+        Returns
+        -------
+        ndarray
+            The covariance of the parameter estimates.
 
-        (API Note: The latter assumption could be changed if we allow for
-        has_optimal_weights=None.)
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
 
+           With ``use_weights=True``, the inverse of the weight matrix is the
+           covariance of the moment conditions. Before, the weight matrix
+           itself was used, which gave wrong standard errors.
         """
 
         nobs = moms.shape[0]
@@ -1323,7 +1355,8 @@ class GMMResults(LikelihoodModelResults):
             # TODO: this is wrong, I need an estimate for omega
 
         if use_weights:
-            omegahat = weights
+            # the weight matrix is the inverse of the covariance of moments
+            omegahat = np.linalg.pinv(weights)
         else:
             omegahat = self.model.calc_weightmatrix(
                 moms, weights_method=weights_method, wargs=wargs, params=self.params
@@ -1352,16 +1385,24 @@ class GMMResults(LikelihoodModelResults):
 
         Parameters
         ----------
-        kwds : optional keywords
-            options for calculating cov_params
+        **kwds
+            Options for the covariance of the parameter estimates:
+            `weights`, `use_weights`, `has_optimal_weights`,
+            `weights_method` and `wargs`, see `calc_cov_params`. Options
+            that are not given are those used in `fit`.
 
         Returns
         -------
         bse : ndarray
             estimated standard error of parameter estimates
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The options are used. Before, any option raised a TypeError.
         """
-        return np.sqrt(np.diag(self.cov_params(**kwds)))
+        return np.sqrt(np.diag(self._cov_params(**kwds)))
 
     def jtest(self):
         """overidentification test
