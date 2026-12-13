@@ -5355,6 +5355,7 @@ def test_nominal_predict():
     "kwargs, match",
     [
         ({"which": "var_unscaled"}, "which"),
+        ({"exposure": np.ones(2)}, "exposure"),
         ({"offset": np.zeros(3)}, "offset"),
         ({"exog": np.ones((2, 3))}, "exog"),
     ],
