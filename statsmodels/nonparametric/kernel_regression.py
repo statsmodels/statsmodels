@@ -258,6 +258,14 @@ class KernelReg(GenericKDE):
     ----------
     bw : ndarray
         The bandwidth parameters.
+    endog : ndarray
+        The dependent variable, 1-D with one value per observation.
+
+        .. versionchanged:: 0.16.0
+
+           `endog` is 1-D.  It was a 2-D array with a single column.
+    exog : ndarray
+        The independent variables, 2-D with one column per variable.
     """
 
     # The leave-one-out criterion at a bandwidth for which an estimate has no
@@ -291,7 +299,7 @@ class KernelReg(GenericKDE):
         _check_kernels(ckertype=ckertype, okertype=okertype, ukertype=ukertype)
 
         self.k_vars = len(self.var_type)
-        self.endog = _adjust_data(endog, 1, "endog")
+        self.endog = _adjust_data(endog, 1, "endog")[:, 0]
         self.exog = _adjust_data(exog, self.k_vars, "exog")
         self.data = np.column_stack((self.endog, self.exog))
         self.nobs = np.shape(self.exog)[0]
@@ -376,6 +384,7 @@ class KernelReg(GenericKDE):
         The estimator is linear in the continuous variables, the discrete
         variables only enter the kernel weights, see p. 492 in [7].
         """
+        endog = np.reshape(endog, (-1, 1))
         nobs, k_vars = exog.shape
         ker = gpke(
             bw,
@@ -441,6 +450,7 @@ class KernelReg(GenericKDE):
             variables, and for all variables if `ckertype` is not "gaussian"
             or "tricube".
         """
+        endog = np.reshape(endog, (-1, 1))
         ker_x = gpke(
             bw,
             data=exog,
@@ -740,7 +750,7 @@ class KernelReg(GenericKDE):
                 unit[i] = 1.0
                 trace += est(self, bw, unit, self.exog, point)[0].item()
                 unit[i] = 0.0
-        sigma = np.mean((self.endog[:, 0] - fitted) ** 2, keepdims=True)
+        sigma = np.mean((self.endog - fitted) ** 2, keepdims=True)
         frac = (1 + trace / self.nobs) / (1 - (trace + 2) / self.nobs)
         aic = np.log(sigma) + frac
         return aic
@@ -792,7 +802,7 @@ class KernelReg(GenericKDE):
         if self._empty_loo_neighbourhood(bw):
             return self._cv_penalty
         LOO_X = LeaveOneOut(self.exog)
-        LOO_Y = LeaveOneOut(self.endog).__iter__()
+        LOO_Y = LeaveOneOut(self.endog[:, None]).__iter__()
         L = 0
         for ii, X_not_i in enumerate(LOO_X):
             Y = next(LOO_Y)
@@ -908,7 +918,7 @@ class KernelReg(GenericKDE):
         if np.any(k == 0):
             # a leave-one-out estimate is not defined, see cv_loo
             return self._cv_penalty
-        Y = endog.flatten()
+        Y = endog
         G = np.dot(Kzerodiag, Y) / k
         L = np.mean((G - Y) ** 2)
         return L
@@ -939,7 +949,7 @@ class KernelReg(GenericKDE):
            :math:`\bar{y}` is the mean of `endog`.  It was the mean of the
            fitted values before.
         """
-        Y = np.squeeze(self.endog)
+        Y = self.endog
         Yhat = self.fit()[0]
         Y_bar = np.mean(Y)
         R2_numer = (((Y - Y_bar) * (Yhat - Y_bar)).sum()) ** 2
@@ -1330,7 +1340,15 @@ class KernelCensoredReg(KernelReg):
     Attributes
     ----------
     bw : ndarray
-        The bandwidth parameters
+        The bandwidth parameters.
+    endog : ndarray
+        The dependent variable, 1-D with one value per observation.
+
+        .. versionchanged:: 0.16.0
+
+           `endog` is 1-D.  It was a 2-D array with a single column.
+    exog : ndarray
+        The independent variables, 2-D with one column per variable.
 
     Notes
     -----
@@ -1382,7 +1400,7 @@ class KernelCensoredReg(KernelReg):
         _check_kernels(ckertype=ckertype, okertype=okertype, ukertype=ukertype)
 
         self.k_vars = len(self.var_type)
-        self.endog = _adjust_data(endog, 1, "endog")
+        self.endog = _adjust_data(endog, 1, "endog")[:, 0]
         self.exog = _adjust_data(exog, self.k_vars, "exog")
         self.data = np.column_stack((self.endog, self.exog))
         self.nobs = np.shape(self.exog)[0]
@@ -1429,8 +1447,8 @@ class KernelCensoredReg(KernelReg):
            They were sorted by `endog`, and `fit` returned the mean and the
            marginal effects at `exog` in this order.
         """
-        self.d = (self.endog[:, 0] != censor_val) * 1.0
-        ix = np.argsort(np.squeeze(self.endog))
+        self.d = (self.endog != censor_val) * 1.0
+        ix = np.argsort(self.endog)
         self.sortix = ix
         self.sortix_rev = np.zeros(ix.shape, int)
         self.sortix_rev[ix] = np.arange(len(ix))
@@ -1486,6 +1504,7 @@ class KernelCensoredReg(KernelReg):
         See p. 81 in [1] and p.38 in [2] for the formulas
         Unlike other methods, this one requires that data_predict be 1D
         """
+        endog = np.reshape(endog, (-1, 1))
         nobs, k_vars = exog.shape
         ker = gpke(
             bw,
@@ -1569,7 +1588,7 @@ class KernelCensoredReg(KernelReg):
         if self._empty_loo_neighbourhood(bw, self.W_in):
             return self._cv_penalty
         LOO_X = LeaveOneOut(self.exog)
-        LOO_Y = LeaveOneOut(self.endog).__iter__()
+        LOO_Y = LeaveOneOut(self.endog[:, None]).__iter__()
         LOO_W = LeaveOneOut(self.W_in).__iter__()
         L = 0
         for ii, X_not_i in enumerate(LOO_X):
@@ -1758,7 +1777,7 @@ class TestRegCoefC:
         self.bw = model.bw
         self.var_type = model.var_type
         self.k_vars = len(self.var_type)
-        self.endog = model.endog
+        self.endog = np.reshape(model.endog, (-1, 1))
         self.exog = model.exog
         # the censoring weights of KernelCensoredReg, equal weights otherwise
         if isinstance(model, KernelCensoredReg):
@@ -1784,7 +1803,7 @@ class TestRegCoefC:
         `KernelCensoredReg`.
         """
         model = copy.copy(self.model)
-        model.endog = _adjust_shape(Y, 1)
+        model.endog = np.reshape(Y, -1)
         model.exog = _adjust_shape(X, self.k_vars)
         if isinstance(model, KernelCensoredReg):
             model.W_in = weights
