@@ -347,9 +347,11 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        preserve Series indexes or alignment.
 
     .. versionchanged:: 0.16.0
-       The "sqrt" interval clips the lower limit at 0 before squaring. For
-       ``count = 0``, and for small counts with small ``alpha``, the lower
-       limit was positive and with ``count = 0`` the interval had width 0.
+       The lower limit of the "sqrt" interval is 0 for small counts, where the
+       "sqrt" test of ``test_poisson`` does not reject any rate below the
+       estimate. It was positive: for ``count = 0`` the interval had width 0
+       and excluded the estimate, and for small counts with small ``alpha`` it
+       excluded rates that the test does not reject.
 
     Todo:
 

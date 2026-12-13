@@ -137,25 +137,26 @@ def test_confint_poisson_midp_zero_count(nobs, alpha):
 @pytest.mark.parametrize("alpha", [0.001, 0.01, 0.05, 0.1])
 @pytest.mark.parametrize("count", [0, 1, 2, 3, 15])
 def test_confint_poisson_sqrt_small_count(count, nobs, alpha):
-    # the sqrt interval inverts |sqrt(count) - sqrt(nobs * rate)| <= z / 2,
-    # so it is (max(sqrt(count) - z/2, 0)**2, (sqrt(count) + z/2)**2) / nobs.
-    # Without clipping, count=0 gave a zero-width interval at z**2 / 4
-    # that excluded the estimate 0, and small counts with small alpha gave a
-    # positive lower limit although test_poisson(method="sqrt") does not
+    # the sqrt interval is the set of rates that test_poisson(method="sqrt")
+    # does not reject. Without clipping at 0, count=0 gave a zero-width
+    # interval at z**2 / 4 that excluded the estimate 0, and small counts with
+    # small alpha gave a positive lower limit although the test does not
     # reject rates below it.
-    z2 = stats.norm.isf(alpha / 2) / 2
-    expected = (
-        max(np.sqrt(count) - z2, 0) ** 2 / nobs,
-        (np.sqrt(count) + z2) ** 2 / nobs,
-    )
+    def pvalue(value):
+        return smr.test_poisson(count, nobs, value=value, method="sqrt").pvalue
+
     ci = confint_poisson(count, nobs, alpha=alpha, method="sqrt")
-    # atol for the lower limit, which is exactly 0 for small counts
-    assert_allclose(ci, expected, rtol=1e-12, atol=1e-15)
     assert ci[0] <= count / nobs <= ci[1]
-    # every rate inside the interval is not rejected by the sqrt test
-    for value in np.linspace(ci[0], ci[1], 7)[1:-1]:
-        pv = smr.test_poisson(count, nobs, value=value, method="sqrt").pvalue
-        assert pv > alpha
+    # the test rejects at exactly alpha at a limit that is not clipped
+    # (rtol: the p-value at a limit equals alpha up to rounding, about 1e-14)
+    assert_allclose(pvalue(ci[1]), alpha, rtol=1e-12)
+    if ci[0] > 0:
+        assert_allclose(pvalue(ci[0]), alpha, rtol=1e-12)
+    else:
+        # a clipped limit: no rate between 0 and the estimate is rejected
+        assert pvalue(1e-12) > alpha
+    # and does not reject any rate inside the interval
+    assert np.all(pvalue(np.linspace(ci[0], ci[1], 7)[1:-1]) > alpha)
 
 
 @pytest.mark.parametrize("nobs", [1e3, 1e6, 1e9])
