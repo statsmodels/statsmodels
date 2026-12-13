@@ -1059,6 +1059,9 @@ def test_censored_reg_without_censoring_is_kernelreg():
         npt.assert_allclose(mfx, expected_mfx, rtol=1e-10)
 
 
+# The local linear designs of the first observations have fewer observations
+# than coefficients, see test_kernelreg_ll_single_neighbour_warns
+@pytest.mark.filterwarnings("ignore:The local linear estimate:FutureWarning")
 def test_censored_reg_cv_loo_without_neighbour():
     # The other observations within the tricube kernel of the first one are
     # censored at the largest value, and their weight is zero.  The leave-one-
@@ -1413,6 +1416,10 @@ def test_kernelreg_cv_loo_without_neighbour(reg_type, ckertype, width):
     assert model._cv_loo_lc(bw) == largest
 
 
+# The leave-one-out design of the first observation has a single observation
+# at the selected bandwidth, see test_kernelreg_ll_selected_bw_warns
+@pytest.mark.filterwarnings("ignore:The local linear estimate:FutureWarning")
+@pytest.mark.filterwarnings("ignore:The bandwidth selected by:FutureWarning")
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_kernelreg_cv_ls_bw_without_neighbour():
     # The first observation has no other observation within the tricube
@@ -2119,6 +2126,227 @@ def test_kernelreg_ll_tricube():
         npt.assert_allclose(mfx[i], expected_mfx, rtol=1e-8)
 
 
+def _hours_with_gap():
+    # hours of the day without an observation between 9 and 11
+    rng = np.random.default_rng(12)
+    x = np.r_[rng.uniform(0, 9, 30), rng.uniform(11, 24, 40)]
+    y = np.sin(x / 4) + 0.1 * rng.standard_normal(x.size)
+    return y, x
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("scale", [1.0, 60.0])
+def test_kernelreg_ll_without_neighbour_is_nan(scale):
+    # No observation is within the tricube bandwidth of 9.6 and 10.0, so that
+    # the local linear estimate is not defined.  It was 0, the local constant
+    # estimate is nan.  scale=60 measures the hours in minutes.
+    y, x = _hours_with_gap()
+    x = scale * x[:, None]
+    bw = [scale]
+    data_predict = scale * np.array([[8.5], [9.6], [10.0], [12.0]])
+    model = KernelReg(y, x, "c", reg_type="ll", bw=bw, ckertype="tricube", rng=0)
+    mean, mfx = model.fit(data_predict)
+    assert np.isnan(mean[1:3]).all()
+    assert np.isnan(mfx[1:3]).all()
+    for i in (0, 3):
+        weights = _product_weights(x, data_predict[i], "c", bw, ckertype="tricube")
+        expected_mean, expected_mfx = _local_linear(y, x, data_predict[i], weights)
+        npt.assert_allclose(mean[i], expected_mean, rtol=1e-10)
+        npt.assert_allclose(mfx[i], expected_mfx, rtol=1e-8)
+
+
+@pytest.mark.parametrize("scale", [1.0, 60.0])
+def test_kernelreg_ll_single_neighbour_warns(scale):
+    # A single observation is within the bandwidth of 10.4.  The minimum norm
+    # solution of b0 + d * b1 = y_1 depends on the units of x, the ridge
+    # solution after statsmodels 0.18 is the local constant estimate y_1.
+    y, x = _hours_with_gap()
+    model = KernelReg(
+        y, scale * x, "c", reg_type="ll", bw=[scale], ckertype="tricube", rng=0
+    )
+    match = "The local linear estimate at a point whose observations"
+    with pytest.warns(FutureWarning, match=match) as record:
+        mean, mfx = model.fit([10.4 * scale])
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    (neighbour,) = np.flatnonzero(np.abs(x - 10.4) < 1)
+    d = scale * (x[neighbour] - 10.4)
+    npt.assert_allclose(mean, y[neighbour] / (1 + d**2), rtol=1e-10)
+    npt.assert_allclose(mfx[:, 0], y[neighbour] * d / (1 + d**2), rtol=1e-10)
+
+
+@pytest.mark.filterwarnings("error:The local linear estimate:FutureWarning")
+def test_kernelreg_ll_ties_at_point_do_not_warn():
+    # Hours recorded as whole hours: within the bandwidth 0.5 of a whole hour
+    # all observations are at the point, so that the slope is not determined.
+    # The minimum norm and the ridge solutions are the mean of endog at the
+    # point with slope 0.
+    rng = np.random.default_rng(13)
+    x = rng.integers(0, 24, 120).astype(float)
+    y = np.sin(x / 4) + 0.1 * rng.standard_normal(120)
+    model = KernelReg(y, x, "c", reg_type="ll", bw=[0.5], ckertype="tricube", rng=0)
+    points = np.array([3.0, 12.0, 20.0])
+    mean, mfx = model.fit(points)
+    expected = [y[x == point].mean() for point in points]
+    npt.assert_allclose(mean, expected, rtol=1e-10)
+    # the slopes are 0, atol as rtol does not apply at 0
+    npt.assert_allclose(mfx, 0, atol=1e-12)
+
+
+def test_kernelreg_ll_collinear_neighbours_warn():
+    # Two regressors measured in the same way: the three observations within
+    # the bandwidth of the point lie on the diagonal, so that the local plane
+    # is not determined, although there are as many observations as
+    # coefficients.  The minimum norm solution is the local linear fit along
+    # the diagonal.
+    rng = np.random.default_rng(14)
+    near = np.array([[0.0, 0.0], [0.1, 0.1], [0.2, 0.2]])
+    exog = np.vstack([near, rng.uniform(2, 5, (30, 2))])
+    y = exog.sum(1) ** 2 + 0.1 * rng.standard_normal(33)
+    bw = [0.3, 0.3]
+    model = KernelReg(y, exog, "cc", reg_type="ll", bw=bw, ckertype="tricube", rng=0)
+    point = np.array([0.1, 0.1])
+    match = "The local linear estimate at a point whose observations"
+    with pytest.warns(FutureWarning, match=match):
+        mean, mfx = model.fit(point)
+    weights = _product_weights(exog, point, "cc", bw, ckertype="tricube")
+    assert (weights > 0).sum() == 3
+    expected_mean, expected_slope = _local_linear(y, exog[:, :1], point[:1], weights)
+    npt.assert_allclose(mean, expected_mean, rtol=1e-10)
+    npt.assert_allclose(mfx[0], expected_slope.repeat(2) / 2, rtol=1e-8)
+
+
+@pytest.mark.parametrize("n_near", [1, 2])
+def test_kernelreg_local_linear_ridge(n_near):
+    # The ridge solution of a singular local design, which local linear
+    # estimates will be after statsmodels 0.18 is released, minimizes the
+    # weighted sum of squared residuals plus r * ((b_0 - m) ** 2 + |b_s| ** 2)
+    # with r = max(diag(M)) / nobs and the local constant estimate m, computed
+    # here as an augmented least squares problem.  With one observation, it is
+    # its value with slopes 0.
+    rng = np.random.default_rng(15)
+    nobs = 30
+    dx = rng.uniform(-1, 1, (n_near, 2))
+    y = rng.standard_normal(n_near)
+    weights = rng.uniform(0.2, 1, n_near)
+    design = np.column_stack([np.ones(n_near), dx])
+    M = design.T @ (weights[:, None] * design)
+    V = design.T @ (weights * y)
+    coef = KernelReg._local_linear_ridge(M, V[:, None], nobs)
+    ridge = np.diag(M).max() / nobs
+    local_constant = weights @ y / weights.sum()
+    augmented = np.vstack(
+        [np.sqrt(weights)[:, None] * design, np.sqrt(ridge) * np.eye(3)]
+    )
+    target = np.r_[np.sqrt(weights) * y, np.sqrt(ridge) * local_constant, 0, 0]
+    expected = np.linalg.lstsq(augmented, target, rcond=None)[0]
+    # atol for the slopes of a single observation, which are 0
+    npt.assert_allclose(coef[:, 0], expected, rtol=1e-10, atol=1e-14)
+    if n_near == 1:
+        npt.assert_allclose(coef[0, 0], y[0], rtol=1e-12)
+        # the slopes are 0, atol as rtol does not apply at 0
+        npt.assert_allclose(coef[1:, 0], 0, atol=1e-12)
+
+
+@pytest.mark.filterwarnings("error:The local linear estimate:FutureWarning")
+def test_kernelreg_local_linear_negative_weights():
+    # Negative weights, of an ordered variable with a bandwidth above 1, give
+    # an indefinite design matrix.  Its rank is checked on the singular values
+    # of the matrix scaled to a unit absolute diagonal, and a nonsingular one
+    # is solved.
+    rng = np.random.default_rng(18)
+    exog = rng.standard_normal((10, 2))
+    y = rng.standard_normal(10)
+    model = KernelReg(y, exog, "cc", reg_type="ll", bw=[1.0, 1.0], rng=0)
+    design = np.column_stack([np.ones(10), exog])
+    weights = rng.uniform(-1, -0.2, 10)
+    M = design.T @ (weights[:, None] * design)
+    V = design.T @ (weights * y)
+    coef = model._local_linear_coef(M, V[:, None], weights, 10)
+    npt.assert_allclose(coef[:, 0], np.linalg.solve(M, V), rtol=1e-10)
+
+
+@pytest.mark.filterwarnings("error:The local linear estimate:FutureWarning")
+def test_kernelreg_ll_units_of_variable():
+    # x in units of 1e-9: the condition number of the local design is above
+    # 1e18, and its pseudo-inverse discarded the direction of the constant, so
+    # that the mean was 0.  The estimates do not depend on the units.
+    rng = np.random.default_rng(19)
+    x = rng.uniform(0, 1, (60, 1))
+    y = np.sin(3 * x[:, 0]) + 0.1 * rng.standard_normal(60)
+    points = np.array([[0.25], [0.5]])
+    model = KernelReg(y, 1e9 * x, "c", reg_type="ll", bw=[0.2e9], rng=0)
+    mean, mfx = model.fit(1e9 * points)
+    for i, point in enumerate(points):
+        weights = _product_weights(x, point, "c", [0.2])
+        expected_mean, expected_mfx = _local_linear(y, x, point, weights)
+        npt.assert_allclose(mean[i], expected_mean, rtol=1e-8)
+        npt.assert_allclose(1e9 * mfx[i], expected_mfx, rtol=1e-6)
+
+
+def _cluster_and_pair():
+    # 60 observations in the unit square and two observations far from them,
+    # whose local linear fits without the other one are not determined
+    rng = np.random.default_rng(16)
+    exog = np.vstack([rng.uniform(0, 1, (60, 2)), [[5.0, 5.0], [5.05, 5.02]]])
+    y = np.sin(3 * exog[:, 0]) + exog[:, 1] + 0.1 * rng.standard_normal(62)
+    return y, exog
+
+
+# on main, aic_hurvich constructs models without rng
+@pytest.mark.filterwarnings("ignore:After 0.18 or January 2028:FutureWarning")
+@pytest.mark.parametrize("bw", ["cv_ls", "aic"])
+def test_kernelreg_ll_selected_bw_warns(bw):
+    # The searches do not warn, the criterion at the selected bandwidth does
+    y, exog = _cluster_and_pair()
+    match = f"The bandwidth selected by bw='{bw}' can change"
+    with pytest.warns(FutureWarning, match=match) as record:
+        KernelReg(y, exog, "cc", reg_type="ll", bw=bw, ckertype="tricube", rng=0)
+    ours = [w for w in record if "local linear" in str(w.message)]
+    assert len(ours) == 1
+    assert ours[0].filename == __file__
+
+
+@pytest.mark.filterwarnings("error:The local linear estimate:FutureWarning")
+@pytest.mark.filterwarnings("error:The bandwidth selected by:FutureWarning")
+def test_kernelreg_ll_selected_bw_does_not_warn():
+    # The Gaussian weights of the observations in the unit square do not
+    # underflow.  The local constant estimates do not change.  The efficient
+    # estimation selects the bandwidths on blocks of the sample and is not
+    # checked.
+    y, exog = _cluster_and_pair()
+    KernelReg(y[:60], exog[:60], "cc", reg_type="ll", bw="cv_ls", rng=0)
+    KernelReg(y, exog, "cc", reg_type="lc", bw="cv_ls", ckertype="tricube", rng=0)
+    defaults = nparam.EstimatorSettings(
+        efficient=True, randomize=False, n_sub=62, n_jobs=1
+    )
+    KernelReg(
+        y,
+        exog,
+        "cc",
+        reg_type="ll",
+        bw="cv_ls",
+        ckertype="tricube",
+        defaults=defaults,
+        rng=0,
+    )
+
+
+def test_censored_reg_ll_without_neighbour_is_nan():
+    # As KernelReg: nan at a point without an observation within the bandwidth
+    rng = np.random.default_rng(17)
+    exog = rng.uniform(0, 1, (40, 2))
+    y = np.minimum(exog.sum(1) + 0.1 * rng.standard_normal(40), 1.5)
+    model = nparam.KernelCensoredReg(
+        y, exog, "cc", "ll", bw=[0.4, 0.4], ckertype="tricube", censor_val=1.5, rng=0
+    )
+    mean, mfx = model.fit(np.array([[3.0, 3.0], [0.5, 0.5]]))
+    assert np.isnan(mean[0])
+    assert np.isnan(mfx[0]).all()
+    assert np.isfinite(mean[1])
+    assert np.isfinite(mfx[1]).all()
+
+
 def _nadaraya_watson(endog, exog, var_type, bw, point, ckertype):
     # local constant estimate with the Gaussian or tricube kernel for
     # continuous variables and the default kernels of KernelReg, Wang-Ryzin
@@ -2289,6 +2517,10 @@ def _mfx_stat(endog, exog, reg_type, bw, cols):
     return (model.fit()[1][:, cols] ** 2).mean(0).sum()
 
 
+# The restricted fit sets the tested variable to its mean, so that its column
+# of the local linear design is 0, the design is singular, and the estimates
+# change after statsmodels 0.18 is released
+@pytest.mark.filterwarnings("ignore:The local linear estimate:FutureWarning")
 @pytest.mark.parametrize("reg_type", ["lc", "ll"])
 def test_kernelreg_sig_test_continuous_bootstrap(reg_type):
     # TestRegCoefC computes the bootstrap distribution of the statistic from
