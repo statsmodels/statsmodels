@@ -2113,6 +2113,53 @@ def test_groups_2d_raises(form):
         MixedLM(y, exog, groups2)
 
 
+@pytest.mark.parametrize("n_groups", [40, 1, 100])
+@pytest.mark.parametrize("missing", ["none", "drop"])
+def test_groups_length_raises(n_groups, missing):
+    # groups with fewer entries than observations were accepted and the
+    # observations without a group were dropped silently, longer groups
+    # raised an IndexError
+    y, x, z, groups = _input_forms_data()
+    nobs = len(y)
+    exog = np.column_stack([np.ones_like(y), x])
+    groups2 = np.resize(groups, n_groups)
+    message = f"groups is required to have shape \\({nobs},\\)"
+    with pytest.raises(ValueError, match=message):
+        MixedLM(y, exog, groups2, missing=missing)
+    df = pd.DataFrame({"y": y, "x": x, "g": groups})
+    with pytest.raises(ValueError, match=message):
+        MixedLM.from_formula("y ~ x", df, groups=groups2, missing=missing)
+    if n_groups < nobs:
+        # missing rows in endog do not make a shorter groups valid
+        y2 = y.copy()
+        y2[3] = np.nan
+        with pytest.raises(ValueError, match=message):
+            MixedLM(y2, exog, groups2, missing="drop")
+
+
+@pytest.mark.parametrize("vc_formula", [None, {"vc": "0 + C(h)"}])
+def test_groups_formula_name_in_list(vc_formula):
+    # groups=["g"] is one entry, not the column g
+    y, x, z, groups = _input_forms_data()
+    df = pd.DataFrame({"y": y, "x": x, "g": groups, "h": groups % 2})
+    with pytest.raises(ValueError, match="groups is required to have shape"):
+        MixedLM.from_formula("y ~ x", df, groups=["g"], vc_formula=vc_formula)
+
+
+@pytest.mark.parametrize("form", ["name", "array", "series"])
+def test_groups_formula_forms(form):
+    # a groups of the right length with missing="drop" still works
+    y, x, z, groups = _input_forms_data()
+    y[3] = np.nan
+    df = pd.DataFrame({"y": y, "x": x, "g": groups})
+    exog = np.column_stack([np.ones_like(y), x])
+    ref = MixedLM(y, exog, groups, missing="drop").fit()
+    kwargs = {"name": "g", "array": groups, "series": df["g"]}
+    res = MixedLM.from_formula("y ~ x", df, groups=kwargs[form], missing="drop").fit()
+    assert res.model.nobs == len(y) - 1
+    assert_allclose(np.asarray(res.fe_params), ref.fe_params, rtol=1e-8)
+
+
 def test_missing_raise():
     from statsmodels.tools.sm_exceptions import MissingDataError
 
