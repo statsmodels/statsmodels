@@ -71,11 +71,17 @@ class CountDiagnostic:
             and how counts are combined in bins.
             The default if bin_edges is None will change in future.
             See Notes and Example sections below.
-        method : str, optional
+        method : {"opg"}, optional
             Currently only `method = "opg"` is available.
             If method is None, the OPG will be used, but the default might
             change in future versions.
             See Notes section below.
+
+            .. versionchanged:: 0.16.0
+
+               Any other value is ignored and warns with a ``FutureWarning``.
+               It will raise a ``ValueError`` after statsmodels 0.18 is
+               released.
 
         Returns
         -------
@@ -113,6 +119,19 @@ class CountDiagnostic:
         Prob(y_i = k | x) are aggregated over observations ``i``.
 
         """
+        from statsmodels.tools.validation import string_like
+
+        if method is not None:
+            try:
+                string_like(method, "method", options=("opg",))
+            except (TypeError, ValueError):
+                warnings.warn(
+                    'method is ignored, only method="opg" is available. '
+                    "Any other value will raise a ValueError after "
+                    "statsmodels 0.18 is released.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
         kwds = {}
         if bin_edges is not None:
             # TODO: verify upper bound, we drop last bin (may be open, inf)
@@ -211,12 +230,17 @@ class PoissonDiagnostic(CountDiagnostic):
 
         Parameters
         ----------
-        method : str, optional
-            Three methods are available for the test:
+        method : {"prob", "broek"}, optional
+            Two methods are available for the test:
 
              - "prob" : moment test for the probability of zeros
              - "broek" : score test against zero inflation with or without
                 explanatory variables for inflation
+
+            .. versionchanged:: 0.16.0
+
+               Any other value raises a ``ValueError``. Before, it raised an
+               ``UnboundLocalError``.
 
         exog_infl : array_like, optional
             Optional explanatory variables under the alternative of zero
@@ -270,6 +294,9 @@ class PoissonDiagnostic(CountDiagnostic):
                Analysis 40 (1): 75-96.
                https://doi.org/10.1016/S0167-9473(01)00104-9.
         """
+        from statsmodels.tools.validation import string_like
+
+        method = string_like(method, "method", options=("prob", "broek"))
         if method == "prob":
             if exog_infl is not None:
                 warnings.warn(

@@ -661,6 +661,38 @@ class TestPoissonDiagnosticClass:
         cls.endog = y
         cls.exog = exog
 
+    @pytest.mark.parametrize("method", [None, "opg", "OPG"])
+    def test_chisquare_prob_method(self, method):
+        diag = PoissonDiagnostic(Poisson(self.endog, self.exog).fit(disp=0))
+        expected = diag.test_chisquare_prob(bin_edges=np.arange(3))
+        # the only available method does not warn
+        out = diag.test_chisquare_prob(bin_edges=np.arange(3), method=method)
+        assert_allclose(out.statistic, expected.statistic, rtol=1e-12)
+        assert_allclose(out.pvalue, expected.pvalue, rtol=1e-12)
+
+    @pytest.mark.parametrize("method", ["wald", 1])
+    def test_chisquare_prob_method_ignored(self, method):
+        diag = PoissonDiagnostic(Poisson(self.endog, self.exog).fit(disp=0))
+        expected = diag.test_chisquare_prob(bin_edges=np.arange(3))
+        # any other method is ignored, but warns
+        with pytest.warns(FutureWarning, match="method is ignored"):
+            out = diag.test_chisquare_prob(bin_edges=np.arange(3), method=method)
+        assert_allclose(out.statistic, expected.statistic, rtol=1e-12)
+        assert_allclose(out.pvalue, expected.pvalue, rtol=1e-12)
+
+    @pytest.mark.parametrize("method", ["wald", "zeros", 1, None])
+    def test_zeroinflation_method_error(self, method):
+        diag = PoissonDiagnostic(Poisson(self.endog, self.exog).fit(disp=0))
+        with pytest.raises((ValueError, TypeError), match="method must"):
+            diag.test_poisson_zeroinflation(method=method)
+
+    def test_zeroinflation_method_case(self):
+        diag = PoissonDiagnostic(Poisson(self.endog, self.exog).fit(disp=0))
+        for method in ["prob", "broek"]:
+            expected = diag.test_poisson_zeroinflation(method=method)
+            out = diag.test_poisson_zeroinflation(method=method.upper())
+            assert_allclose(out.statistic, expected.statistic, rtol=1e-12)
+
     def test_spec_tests(self):
         # regression test, numbers similar to Monte Carlo simulation
         res_dispersion = np.array(
