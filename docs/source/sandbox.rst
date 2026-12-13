@@ -30,9 +30,18 @@ series analysis. Most of the models and function have been moved to
 Moving Window Statistics
 """"""""""""""""""""""""
 
+.. deprecated:: 0.16.0
+
+   The moving window statistics in ``statsmodels.sandbox.tsa.movstat`` are
+   deprecated and will be removed in statsmodels 0.18.0.
+
 Most moving window statistics, like rolling mean, moments (up to 4th order), min,
 max, mean, and variance, are covered by the functions for `Moving (rolling)
 statistics/moments <https://pandas.pydata.org/docs/user_guide/window.html>`_ in Pandas.
+The filters :func:`scipy.ndimage.uniform_filter1d`,
+:func:`scipy.ndimage.rank_filter` and :func:`scipy.ndimage.median_filter`
+with ``mode="nearest"`` repeat the first and last value at the edges, as the
+deprecated functions do.
 
 .. module:: statsmodels.sandbox.tsa
    :synopsis: Experimental time-series analysis models
