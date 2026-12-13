@@ -2565,16 +2565,9 @@ class GeneralizedPoisson(CountModel):
         self, params, exog=None, exposure=None, offset=None, which="mean", y_values=None
     ):
 
-        if exog is None:
-            exog = self.exog
-
-        if exposure is None:
-            exposure = getattr(self, "exposure", 0)
-        else:
-            exposure = np.log(np.asarray(exposure))
-
-        if offset is None:
-            offset = getattr(self, "offset", 0)
+        exog, offset, exposure = self._get_predict_arrays(
+            exog=exog, offset=offset, exposure=exposure
+        )
 
         fitted = np.dot(exog, params[: exog.shape[1]])
         linpred = fitted + exposure + offset
@@ -5061,16 +5054,9 @@ class NegativeBinomialP(CountModel):
         self, params, exog=None, exposure=None, offset=None, which="mean", y_values=None
     ):
 
-        if exog is None:
-            exog = self.exog
-
-        if exposure is None:
-            exposure = getattr(self, "exposure", 0)
-        else:
-            exposure = np.log(np.asarray(exposure))
-
-        if offset is None:
-            offset = getattr(self, "offset", 0)
+        exog, offset, exposure = self._get_predict_arrays(
+            exog=exog, offset=offset, exposure=exposure
+        )
 
         fitted = np.dot(exog, params[: exog.shape[1]])
         linpred = fitted + exposure + offset
