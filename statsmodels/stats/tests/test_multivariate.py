@@ -654,6 +654,81 @@ def test_cov_oneway():
     assert_equal(res.df_chi2, df)
 
 
+# Box's F approximation for c2 < c1**2, F = a2 M / (a1 (b - M)) with
+# b = a2 / (1 - c1 + 2 / a2), Rencher and Christensen (2012), computed in R
+# 4.5.2 from the covariance matrices and the sample sizes:
+# boxm <- function(Ss, ns) {
+#   p <- ncol(Ss[[1]]); k <- length(Ss); N <- sum(ns)
+#   Sp <- Reduce(`+`, Map(function(S, n) (n - 1) * S, Ss, ns)) / (N - k)
+#   M <- (N - k) * log(det(Sp)) -
+#     sum(mapply(function(S, n) (n - 1) * log(det(S)), Ss, ns))
+#   c1 <- (sum(1/(ns - 1)) - 1/(N - k)) * (2*p^2 + 3*p - 1) / (6*(p + 1)*(k - 1))
+#   c2 <- (sum(1/(ns - 1)^2) - 1/(N - k)^2) * (p - 1)*(p + 2) / (6*(k - 1))
+#   a1 <- (k - 1)*p*(p + 1)/2
+#   stopifnot(c2 < c1^2)
+#   a2 <- (a1 + 2)/(c1^2 - c2); b <- a2/(1 - c1 + 2/a2); Fb <- a2*M/(a1*(b - M))
+#   c(F = Fb, df2 = a2, p = pf(Fb, a1, a2, lower.tail = FALSE))
+# }
+# S1 <- matrix(c(2, 0.6, 0.6, 1), 2); S2 <- matrix(c(1.2, -0.3, -0.3, 1.5), 2)
+# boxm(list(S1, S2), c(20, 20)); boxm(list(S1, S2), c(20, 22))
+# boxm(list(matrix(0.3), matrix(0.25), matrix(3.1)), c(8, 8, 8))
+# boxm(list(matrix(1), matrix(10)), c(5, 5))
+# The last case separates the sign of M clearly: b + M instead of b - M gives
+# the p-value 0.0514348419222806. The p-values are compared with rtol=1e-8,
+# since stats.f.sf is less accurate for a denominator df of 4e5 in older SciPy.
+@pytest.mark.parametrize(
+    "cov_list, nobs, statistic, df_denom, pvalue",
+    [
+        (
+            [[[2, 0.6], [0.6, 1]], [[1.2, -0.3], [-0.3, 1.5]]],
+            [20, 20],
+            1.98568960651292,
+            259920.000000014,
+            0.113720517966170,
+        ),
+        (
+            [[[2, 0.6], [0.6, 1]], [[1.2, -0.3], [-0.3, 1.5]]],
+            [20, 22],
+            2.08925356145195,
+            420219.241638119,
+            0.0992871514342143,
+        ),
+        (
+            [[[0.3]], [[0.25]], [[3.1]]],
+            [8, 8, 8],
+            6.81714400500355,
+            992.25,
+            0.00114685456736568,
+        ),
+        (
+            [[[1.0]], [[10.0]]],
+            [5, 5],
+            4.00202458155484,
+            192.0,
+            0.0468545812771873,
+        ),
+    ],
+)
+def test_cov_oneway_f_c2_smaller_c1sq(cov_list, nobs, statistic, df_denom, pvalue):
+    res = smmv.test_cov_oneway(cov_list, nobs)
+    assert_allclose(res.statistic_f, statistic, rtol=1e-10)
+    assert_allclose(res.df_f[1], df_denom, rtol=1e-10)
+    assert_allclose(res.pvalue_f, pvalue, rtol=1e-8)
+    assert_allclose(res.statistic, statistic, rtol=1e-10)
+    assert_allclose(res.pvalue, pvalue, rtol=1e-8)
+
+
+def test_cov_oneway_f_m_at_least_b():
+    # Box's M exceeds b = 18 (M = 19.34 in R), where a2 M / (a1 (b - M))
+    # is negative; the F statistic is infinite and the p-value 0
+    res = smmv.test_cov_oneway([[[1.0]], [[1e9]]], [2, 2])
+    assert_allclose(res.statistic_base, 19.3369714778265, rtol=1e-10)
+    assert res.statistic_f == np.inf
+    assert res.pvalue_f == 0
+    assert res.statistic == np.inf
+    assert res.pvalue == 0
+
+
 @pytest.mark.parametrize("nobs", [1, 0, -2])
 def test_cov_nobs_too_small_raises(nobs):
     # test_cov needs nobs - 1 > 0: nobs=0 gave nan with warnings, a negative

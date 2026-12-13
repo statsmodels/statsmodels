@@ -802,8 +802,25 @@ def test_cov_oneway(cov_list, nobs_list):
     -----
     approximations to distribution of test statistic is by Box
 
+    The F approximation has two forms, which depend on the sign of
+    ``c2 - c1**2`` for the correction terms ``c1`` and ``c2`` of Box. The
+    form for ``c2 < c1**2`` is used, for example, for a single variable and
+    for two samples of about the same size with two variables.
+
+    .. versionchanged:: 0.16.0
+
+       The F statistic for ``c2 < c1**2`` is ``a2 M / (a1 (b - M))``, where
+       ``M`` is Box's statistic, ``a1`` and ``a2`` are the degrees of
+       freedom and ``b = a2 / (1 - c1 + 2 / a2)``. It is infinite, with a
+       p-value of 0, when ``M >= b``. Before, ``b + M`` was used instead of
+       ``b - M``, which gave an F statistic that was too small and a p-value
+       that was too large.
+
     References
     ----------
+    Box, G. E. P. 1949. "A General Distribution Theory for a Class of
+    Likelihood Criteria." Biometrika 36 (3/4): 317-46.
+
     Rencher, Alvin C., and William F. Christensen. 2012. Methods of
     Multivariate Analysis: Rencher/Methods. Wiley Series in Probability and
     Statistics. Hoboken, NJ, USA: John Wiley & Sons, Inc.
@@ -845,8 +862,14 @@ def test_cov_oneway(cov_list, nobs_list):
     if c2 > c1**2:
         statistic_f = b1 * stat0
     else:
+        # Box's approximation for c2 < c1**2 is F = a2 M / (a1 (b - M))
+        # with b = 1 / b2. It grows without bound as M approaches b, so
+        # M >= b gives an infinite F and a p-value of 0.
         tmp = b2 * stat0
-        statistic_f = a2 / a1 * tmp / (1 + tmp)
+        if tmp >= 1:
+            statistic_f = np.inf
+        else:
+            statistic_f = a2 / a1 * tmp / (1 - tmp)
     df_f = (a1, a2)
     pvalue_f = stats.f.sf(statistic_f, *df_f)
     return CovOnewayResult(
