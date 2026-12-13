@@ -1902,6 +1902,9 @@ def test_ncf_functions(convert):
         (100.0, 100, 10.0, 1.3841058819707835982e-28),
         (50.0, 100, 10.0, 5.7333495955282770086e-18),
         (100.0, 20, 3.0, 5.8592762402050951572e-12),
+        # small positive nc, which is not the central F distribution
+        (30.0, 20, 0.5, 2.58857548467828861e-8),
+        (60.0, 100, 0.5, 2.00108488503259645e-27),
     ],
 )
 def test_ncf_sf_upper_tail(x, dfd, nc, expected):
@@ -1914,10 +1917,19 @@ def test_ncf_sf_central_and_series():
     nc = pd.Series([0.0, 10.0], index=["a", "b"])
     res = smp.ncf_sf(100.0, 5, 100, nc)
     assert isinstance(res, pd.Series)
-    assert_allclose(res, [0.0, 1.3841058819707835982e-28], rtol=1e-10, atol=1e-30)
+    # 60-digit reference values, the central F survival function and nc=10
+    expected = [2.6128192243443702e-37, 1.3841058819707835982e-28]
+    assert_allclose(res, expected, rtol=1e-10, atol=0)
     assert_allclose(
         smp.ftest_anova_power(0.0, 106, 0.05, 6), 0.05, rtol=1e-10
     )
+
+
+@pytest.mark.parametrize("nc", [[0.0, 10.0], (0.0, 10.0)])
+def test_ncf_sf_nc_sequence(nc):
+    # the comparison nc == 0 needs an array, not a list or a tuple
+    expected = [2.6128192243443702e-37, 1.3841058819707835982e-28]
+    assert_allclose(smp.ncf_sf(100.0, 5, 100, nc), expected, rtol=1e-10, atol=0)
 
 
 @pytest.mark.parametrize(
