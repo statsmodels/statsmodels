@@ -571,6 +571,10 @@ class GMM(Model):
             self.k_params = np.nan
 
         self.__dict__.update(kwds)
+        if self.instrument is not None:
+            # pandas instruments would make the moment conditions pandas
+            # objects, with results that depend on the container
+            self.instrument = np.asarray(self.instrument)
         self.epsilon_iter = 1e-6
 
     def _check_inputs(self, instrument, endog):
