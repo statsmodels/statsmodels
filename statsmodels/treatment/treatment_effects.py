@@ -766,11 +766,11 @@ Parameters
 return_results : bool, optional
     If True, then a results instance is returned.
     If False, just ATE, POM0 and POM1 are returned.
-effect_group : {"all", 0, 1}
-    ``effectgroup`` determines for which population the effects are
+effect_group : {"all", 0, 1, "treated", "untreated", "control"}, optional
+    ``effect_group`` determines for which population the effects are
     estimated.
     If effect_group is "all", then sample average treatment effect and
-    potential outcomes are returned
+    potential outcomes are returned.
     If effect_group is 1 or "treated", then effects on treated are
     returned.
     If effect_group is 0, "untreated" or "control", then effects on
@@ -1059,8 +1059,8 @@ class TreatmentEffect:
         return_results : bool, optional
             If True, then a results instance is returned.
             If False, just ATE, POM0 and POM1 are returned.
-        effect_group : {"all", 0, 1}
-            ``effectgroup`` determines for which population the effects are
+        effect_group : {"all", 0, 1, "treated", "untreated", "control"}, optional
+            ``effect_group`` determines for which population the effects are
             estimated.
             If effect_group is "all", then sample average treatment effect and
             potential outcomes are returned.
