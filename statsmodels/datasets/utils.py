@@ -1,7 +1,7 @@
 from statsmodels.compat.pandas import PD_LT_3_1_0
-from statsmodels.compat.python import lrange
+from statsmodels.compat.python import PYTHON_IMPL_WASM, lrange
 
-from io import StringIO
+from io import BytesIO, StringIO
 from os import environ
 from pathlib import Path
 import shutil
@@ -235,22 +235,46 @@ def _open_cache(cache_path):
         return zlib.decompress(zf.read())
 
 
-# Sourced from Holoviews:
-# https://github.com/holoviz/holoviews/blob/74fda3fb832257357c48eda1be0a73eb523966a7/holoviews/pyodide.py#L78-L81
-# License: BSD-3-Clause
-def _in_jupyterlite() -> bool:
-    import sys
-    if "pyodide" in sys.modules:
+def _browser_xmlhttprequest():
+    """
+    Return the XMLHttpRequest of the browser that runs Pyodide, if any.
+
+    In a browser, for example in JupyterLite, urlopen cannot open a
+    connection, but XMLHttpRequest can. Pyodide in Node.js has no
+    XMLHttpRequest and other WebAssembly builds have no js module, so None is
+    returned there and outside WebAssembly.
+    """
+    if not PYTHON_IMPL_WASM:
+        return None
+    try:
         import js
-        return (
-            # running in a browser
-            not hasattr(js, "document") or
-            # running in JupyterLite
-            hasattr(js, "_JUPYTERLAB") or
-            # using Pyodide in JupyterLite
-            hasattr(js, "webpackChunk_jupyterlite_pyodide_kernel_extension")
-        )
-    return False
+    except ImportError:
+        return None
+    return getattr(js, "XMLHttpRequest", None)
+
+
+def _xmlhttprequest_read(xmlhttprequest, url):
+    """
+    Download a text file with a synchronous XMLHttpRequest.
+
+    Every file that get_rdataset downloads is text, which XMLHttpRequest
+    decodes. The text is returned encoded as UTF-8, and errors are raised as
+    urlopen raises them.
+    """
+    from pyodide.ffi import JsException
+
+    request = xmlhttprequest.new()
+    request.open("GET", url, False)
+    try:
+        request.send()
+    except JsException as err:
+        # A network error, such as an unknown host or a blocked cross-origin
+        # request
+        raise URLError(str(err)) from err
+    data = request.responseText.encode("utf-8")
+    if not 200 <= request.status < 300:
+        raise HTTPError(url, request.status, request.statusText, None, BytesIO(data))
+    return data
 
 
 def _urlopen_cached(url, cache):
@@ -290,17 +314,9 @@ def _urlopen_cached(url, cache):
 
     # not using the cache or did not find it in cache
     if not from_cache:
-        if _in_jupyterlite():
-            try:
-                import pyodide.http
-                stringio = pyodide.http.open_url(url)
-                data = stringio.read().encode("utf-8")
-            except Exception as e:
-                # Convert Pyodide errors to appropriate urllib errors
-                if "404" in str(e):
-                    raise HTTPError(url, 404, "Not Found", None, None)
-                else:
-                    raise URLError(str(e))
+        xmlhttprequest = _browser_xmlhttprequest()
+        if xmlhttprequest is not None:
+            data = _xmlhttprequest_read(xmlhttprequest, url)
         else:
             data = urlopen(url, timeout=3).read()
 
@@ -389,6 +405,14 @@ def get_rdataset(dataname, package="datasets", cache=False):
     is, no download dates, e-tags, or otherwise identifying information
     is checked to see if the data should be downloaded again or not. If the
     dataset is in the cache, it's used.
+
+    In Pyodide in a browser, for example in JupyterLite, the files are
+    downloaded with the browser's XMLHttpRequest, since ``urlopen`` cannot
+    open a connection there.
+
+    .. versionchanged:: 0.16.0
+
+       get_rdataset works in Pyodide in a browser.
     """
     # NOTE: use raw github bc html site might not be most up to date
     data_base_url = ("https://raw.githubusercontent.com/vincentarelbundock/Rdatasets/"
