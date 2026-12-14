@@ -2050,6 +2050,9 @@ def test_alternative_minimizers(method, ses):
     if method == "trust-constr":
         # scipy trust-constr may warn when the approximated gradient is flat
         ctx = warns_or_none(UserWarning, match="delta_grad == 0.0")
+    elif method == "TNC":
+        # TNC can stop at the optimum without reporting success, as on Pyodide
+        ctx = warns_or_none(ConvergenceWarning, match="Optimization failed")
     with ctx:
         res = mod.fit(method=method, start_params=sv, minimize_kwargs=minimize_kwargs)
     assert_allclose(res.params["smoothing_level"], 0.77232545, rtol=1e-3)

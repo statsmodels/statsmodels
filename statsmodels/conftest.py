@@ -116,6 +116,15 @@ def pytest_configure(config):
     except ImportError:
         # Tests are required to run without matplotlib
         pass
+    if PYTHON_IMPL_WASM:
+        # The Pyodide build of matplotlib 3.10 takes the int coordinates and
+        # sizes that its own Agg backend passes for floats, and so warns on
+        # every figure that is drawn, whatever the plotting code does
+        config.addinivalue_line(
+            "filterwarnings",
+            "ignore:The (x|y|width|height) parameter as float was deprecated in "
+            "Matplotlib 3.10:DeprecationWarning",
+        )
 
 
 @pytest.fixture

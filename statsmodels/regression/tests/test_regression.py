@@ -4785,8 +4785,13 @@ def test_fvalue_constant_endog(value, cov_type, model):
         assert np.isnan(res.fvalue)
         assert np.isnan(res.f_pvalue)
     assert np.isnan(res.rsquared)
-    # the summary reports the nan; the log likelihood of an exact fit is -inf
-    with np.errstate(divide="ignore", invalid="ignore"):
+    # the summary reports the nan; the log likelihood of an exact fit is -inf.
+    # The residuals are rounding errors, whose skewness and kurtosis can lose
+    # precision, depending on the platform (Pyodide)
+    with (
+        np.errstate(divide="ignore", invalid="ignore"),
+        warns_or_none(RuntimeWarning, match="Precision loss occurred in moment"),
+    ):
         assert "nan" in str(res.summary())
 
 

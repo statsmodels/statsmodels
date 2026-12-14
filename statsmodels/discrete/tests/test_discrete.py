@@ -979,7 +979,10 @@ class TestLogitL1Compatability(CheckL1Compatability):
         )
         # Actually drop the last columnand do an unregularized fit
         exog_no_PSI = data.exog[:, : cls.m]
-        cls.res_unreg = Logit(data.endog, exog_no_PSI).fit(disp=0, tol=1e-15)
+        # tol is at the level of rounding errors, which can keep the Newton
+        # steps above it, as on Pyodide
+        with warns_or_none(ConvergenceWarning, match="Maximum Likelihood optimization"):
+            cls.res_unreg = Logit(data.endog, exog_no_PSI).fit(disp=0, tol=1e-15)
 
 
 class TestMNLogitL1Compatability(CheckL1Compatability):
