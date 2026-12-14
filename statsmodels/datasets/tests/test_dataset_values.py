@@ -170,6 +170,16 @@ LAYOUT = {
         "exog": ["rate_marriage", "age", "yrs_married", "children",
                  "religious", "educ", "occupation", "occupation_husb"],
     },
+    "fair_pt": {
+        "nobs": 601,
+        "nvars": 11,
+        "columns": ["identifier", "constant", "sex", "age", "nmarried",
+                    "nchildren", "religious", "education", "occupation",
+                    "rate_marriage", "naffairs"],
+        "endog": "naffairs",
+        "exog": ["sex", "age", "nmarried", "nchildren", "religious",
+                 "education", "occupation", "rate_marriage"],
+    },
     "fertility": {
         "nobs": 219,
         "nvars": 58,
@@ -564,6 +574,33 @@ def _check_fair(ds):
         dtype=float,
     )
     assert_allclose(ds.data, rb[:, [2, 3, 4, 5, 6, 7, 9, 10, 11]], rtol=1e-12)
+
+
+def _check_fair_pt(ds):
+    # The PT data of fair/src/1978ADAT.asc. Its columns are identifier, not
+    # used, constant, z1 - z6, not used, z7, z8, yPT, not used and not used.
+    lines = _src("fair", "1978ADAT.asc").read_text().splitlines()
+    first = next(i for i, line in enumerate(lines) if line.startswith("BEGIN PT"))
+    last = next(i for i, line in enumerate(lines) if line.startswith("END OF PT"))
+    pt = np.array(
+        [line.split() for line in lines[first + 1:last] if line.strip()],
+        dtype=float,
+    )
+    columns = [0, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12]
+    assert_allclose(ds.data, pt[:, columns], rtol=1e-12)
+    # R: data("Affairs", package="AER"); for the row names (identifier) and
+    # affairs, gender == "male", age, yearsmarried, children == "yes",
+    # religiousness, education, occupation and rating:
+    # sum(x) and sum(seq_along(x) * x)
+    names = ["identifier", "naffairs", "sex", "age", "nmarried", "nchildren",
+             "religious", "education", "occupation", "rate_marriage"]
+    _assert_sums(
+        ds.data[names],
+        [636893, 875, 286, 19525, 4914.795, 430, 1873, 9716, 2521, 2363],
+        [232927662, 461647, 87132, 5912083.5, 1541901.205, 135289, 549609,
+         2911072, 745717, 688836],
+    )
+    assert_allclose(ds.data["constant"], 1.0, rtol=1e-12)
 
 
 def _check_fertility(ds):
