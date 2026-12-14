@@ -775,8 +775,9 @@ class MICEData:
         ix_oi = np.intersect1d(ix1o, ix2i)
         ix_oo = np.intersect1d(ix1o, ix2o)
 
-        vec1 = np.require(self.data[col1_name], requirements="W")
-        vec2 = np.require(self.data[col2_name], requirements="W")
+        # Copies, so that the jitter does not change the data
+        vec1 = np.array(self.data[col1_name], dtype=float)
+        vec2 = np.array(self.data[col2_name], dtype=float)
 
         if jitter is not None:
             if np.isscalar(jitter):
@@ -883,7 +884,8 @@ class MICEData:
         ixi = self.ix_miss[col_name]
         ixo = self.ix_obs[col_name]
 
-        vec1 = np.require(self.data[col_name], requirements="W")
+        # A copy, so that the jitter does not change the data
+        vec1 = np.array(self.data[col_name], dtype=float)
 
         # Fitted values
         formula = self.conditional_formula[col_name]
@@ -891,7 +893,7 @@ class MICEData:
         endog, exog = mgr.get_matrices(formula, self.data, pandas=True)
         results = self.results[col_name]
         vec2 = results.predict(exog=exog)
-        vec2 = self._get_predicted(vec2)
+        vec2 = np.array(self._get_predicted(vec2), dtype=float)
 
         if jitter is not None:
             if np.isscalar(jitter):

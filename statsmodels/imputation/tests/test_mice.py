@@ -1,4 +1,4 @@
-from statsmodels.compat.pandas import PD_LT_3_1_0
+from statsmodels.compat.pandas import PD_LT_3, PD_LT_3_1_0
 
 import itertools
 from pathlib import Path
@@ -339,6 +339,56 @@ class TestMICEData:
             fig = imp_data.plot_fit_obs("x4", plot_points=plot_points)
             fig.get_axes()[0].set_title("plot_fit_scatterplot")
             close_figures()
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize("jitter", [0.3, (0.1, 0.4)])
+    @pytest.mark.parametrize("cols", [("k", "x4"), ("x4", "k")])
+    def test_plot_jitter(self, close_figures, jitter, cols):
+        # The jitter was added in place to the imputed data without
+        # copy-on-write, and the plots raised with an integer variable or,
+        # for plot_fit_obs, with copy-on-write.
+        df = gendat()
+        df["k"] = np.arange(df.shape[0]) % 5
+        jx, jy = (jitter, jitter) if np.isscalar(jitter) else jitter
+        n = df.shape[0]
+        obs = df["x4"].notna().to_numpy()
+
+        def copy_rng(rng):
+            out = np.random.default_rng()
+            out.bit_generator.state = rng.bit_generator.state
+            return out
+
+        def check():
+            imp_data = mice.MICEData(df, rng=np.random.default_rng(16))
+            imp_data.update_all()
+            before = imp_data.data.copy()
+
+            rng = copy_rng(imp_data.rng)
+            fig = imp_data.plot_bivariate(*cols, jitter=jitter, lowess_min_n=n + 1)
+            x = before[cols[0]].to_numpy(dtype=float) + jx * rng.normal(size=n)
+            y = before[cols[1]].to_numpy(dtype=float) + jy * rng.normal(size=n)
+            expected = np.column_stack([x[obs], y[obs]])
+            assert_allclose(fig.axes[0].lines[0].get_xydata(), expected, rtol=1e-12)
+            pd.testing.assert_frame_equal(imp_data.data, before)
+
+            rng = copy_rng(imp_data.rng)
+            fig = imp_data.plot_fit_obs("x4", jitter=jitter, lowess_min_n=n + 1)
+            others = ["x1", "x2", "x3", "x5", "y", "k"]
+            exog = np.column_stack([np.ones(n), before[others]])
+            fitted = exog @ imp_data.results["x4"].params
+            x = before["x4"].to_numpy() + jx * rng.normal(size=n)
+            y = fitted + jy * rng.normal(size=n)
+            expected = np.column_stack([x[obs], y[obs]])
+            assert_allclose(fig.axes[0].lines[0].get_xydata(), expected, rtol=1e-10)
+            pd.testing.assert_frame_equal(imp_data.data, before)
+
+        if PD_LT_3:
+            # The data were changed in place only without copy-on-write
+            with pd.option_context("mode.copy_on_write", False):
+                check()
+        else:
+            check()
 
     @pytest.mark.thread_unsafe(reason="Uses matplotlib")
     @pytest.mark.matplotlib
