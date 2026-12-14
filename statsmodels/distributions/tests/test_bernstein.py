@@ -555,10 +555,35 @@ class TestBernsteinBeta2d:
         assert_array_less(np.median(np.abs(pdf_bp - pdfv)), 0.05)
 
     def test_rvs(self):
-        # currently smoke test
         rs = np.random.RandomState(3283271)
         rvs = self.bpd.rvs(100, rng=rs)
         assert len(rvs) == 100
+
+        # the draws are in random order: the average of the first and of the
+        # second half of the draws are the same. The largest difference of
+        # the averages with 40000 draws and 30 other seeds was 0.0044, the
+        # tolerance is 0.015. Without a shuffle
+        # the difference of the means was 0.29 for the first variable.
+        rvs = self.bpd.rvs(40000, rng=rs)
+        assert_allclose(rvs[:20000].mean(0), rvs[20000:].mean(0), atol=0.015)
+
+        # the two variables of an observation stay together. Correlation of
+        # the cdf of the distribution (Hoeffding's formula on a midpoint
+        # grid) against the correlation of the draws. The largest deviation
+        # over 30 other seeds was 0.014, the tolerance is 0.03.
+        m = 40
+        x = (np.arange(m) + 0.5) / m
+        xx, yy = np.meshgrid(x, x, indexing="ij")
+        cdf = self.bpd.cdf(np.column_stack((xx.ravel(), yy.ravel())))
+        cdf = cdf.reshape(m, m)
+        cdf_1 = self.bpd.cdf(np.column_stack((x, np.ones(m))))
+        cdf_2 = self.bpd.cdf(np.column_stack((np.ones(m), x)))
+        cov = (cdf - np.outer(cdf_1, cdf_2)).mean()
+        var = [
+            (2 * x * (1 - c)).mean() - (1 - c).mean() ** 2 for c in (cdf_1, cdf_2)
+        ]
+        corr = cov / np.sqrt(var[0] * var[1])
+        assert_allclose(np.corrcoef(rvs.T)[0, 1], corr, atol=0.03)
 
 
 class TestBernsteinBeta2dd(TestBernsteinBeta2d):
