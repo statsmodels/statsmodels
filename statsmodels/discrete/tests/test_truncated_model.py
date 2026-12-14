@@ -931,6 +931,51 @@ def test_score_numerical_p(model_class, p, truncation, use_offset):
     assert_allclose(model.score(params), numerical_score, rtol=1e-6)
 
 
+@pytest.mark.parametrize("p", [1, 1.5, 2])
+def test_negbin_p_zero_probability(p):
+    from scipy import stats
+
+    # The probability of a zero count of NegativeBinomialP used the NB-2
+    # formula for every p. This affects the mean of TruncatedLFNegativeBinomialP
+    # with truncation 0 and mean, variance and probabilities of
+    # HurdleCountModel.
+    endog, exog = _simulate_negbin_counts()
+    params = np.array([0.5, 0.2, -0.1, 0.4])
+    alpha = params[-1]
+    mu = np.exp(exog @ params[:3])
+    # NB-P has variance mu + alpha * mu**p
+    size = mu ** (2 - p) / alpha
+    pmf = stats.nbinom.pmf(np.arange(500)[:, None], size, size / (size + mu)).T
+    prob_zero = pmf[:, 0]
+    mean_nonzero = mu / (1 - prob_zero)
+
+    model = NegativeBinomialP(endog, exog, p=p)
+    assert_allclose(model._prob_nonzero(mu, params), 1 - prob_zero, rtol=1e-12)
+
+    model = TruncatedLFNegativeBinomialP(endog, exog, p=p)
+    assert_allclose(model.predict(params, which="mean"), mean_nonzero[endog > 0],
+                    rtol=1e-10)
+
+    # hurdle model with a Poisson zero model
+    params_h = np.r_[0.1, 0.2, -0.1, params]
+    model = HurdleCountModel(endog, exog, dist="negbin", p=p)
+    prob_main = 1 - np.exp(-np.exp(exog @ params_h[:3]))
+    prob = np.where(np.arange(500) > 0, pmf, 0) / (1 - prob_zero)[:, None]
+    prob = prob * prob_main[:, None]
+    prob[:, 0] = 1 - prob_main
+    support = np.arange(500)
+    mean = prob @ support
+    var = prob @ support**2 - mean**2
+    assert_allclose(model.predict(params_h, which="mean"), mean, rtol=1e-8)
+    assert_allclose(model.predict(params_h, which="var"), var, rtol=1e-8)
+    assert_allclose(
+        model.predict(params_h, which="mean-nonzero"), mean_nonzero, rtol=1e-10
+    )
+    assert_allclose(
+        model.predict(params_h, which="prob-trunc"), prob_zero, rtol=1e-10
+    )
+
+
 def test_hurdle_negbin_p1_score_numerical():
     endog, exog = _simulate_negbin_counts()
     model = HurdleCountModel(endog, exog, dist="negbin", p=1)

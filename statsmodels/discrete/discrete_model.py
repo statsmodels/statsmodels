@@ -5142,7 +5142,8 @@ class NegativeBinomialP(CountModel):
         """
         alpha = params[-1]
         p = self.parameterization
-        prob_nz = 1 - (1 + alpha * mu ** (p - 1)) ** (-1 / alpha)
+        # P(y = 0) = (1 + alpha * mu**(p - 1)) ** (-mu**(2 - p) / alpha)
+        prob_nz = -np.expm1(-(mu ** (2 - p)) / alpha * np.log1p(alpha * mu ** (p - 1)))
         return prob_nz
 
     @Appender(Poisson.get_distribution.__doc__)
