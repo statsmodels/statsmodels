@@ -677,6 +677,39 @@ def test_glm_pirls_compatibility():
     assert_allclose(y_est_glm, y_est_pirls, atol=5e-5)
 
 
+@pytest.mark.parametrize("kind", ["freq_weights", "var_weights"])
+def test_glmgam_pirls_weights(kind):
+    # fit with PIRLS uses freq_weights and var_weights as GLM does. Before,
+    # they were ignored and fit returned the results without weights.
+    rng = np.random.default_rng(20261214)
+    nobs = 80
+    x = np.sort(rng.uniform(0, 1, nobs))
+    y = np.sin(4 * x) + rng.normal(0, 0.3, nobs)
+    weights = rng.integers(1, 4, nobs).astype(float)
+    smoother = BSplines(x, df=[8], degree=[3], constraints="center")
+    exog = np.ones((nobs, 1))
+    res = GLMGam(y, exog, smoother=smoother, alpha=[0.5], **{kind: weights}).fit()
+
+    # Gaussian: penalized weighted least squares, penalty 2 * alpha * S
+    design = np.column_stack([exog, smoother.basis])
+    penalty = block_diag(np.zeros((1, 1)), smoother.smoothers[0].cov_der2)
+    xtw = design.T * weights
+    params = np.linalg.solve(xtw @ design + 2 * 0.5 * penalty, xtw @ y)
+    assert_allclose(res.params, params, rtol=1e-8)
+    edf = np.linalg.solve(xtw @ design + 2 * 0.5 * penalty, xtw @ design).diagonal()
+    assert_allclose(res.edf, edf, rtol=1e-8)
+    # frequency weights count observations, as repeated observations do
+    wnobs = weights.sum() if kind == "freq_weights" else nobs
+    ssr = weights @ (y - design @ params) ** 2
+    assert_allclose(res.scale, ssr / (wnobs - edf.sum()), rtol=1e-8)
+    # without penalty, the fit is that of GLM with the same weights
+    res0 = GLMGam(y, exog, smoother=smoother, alpha=[0.0], **{kind: weights}).fit()
+    res_glm = GLM(y, design, **{kind: weights}).fit()
+    assert_allclose(res0.params, res_glm.params, rtol=1e-8)
+    assert_allclose(res0.scale, res_glm.scale, rtol=1e-8)
+    assert_allclose(res0.bse, res_glm.bse, rtol=1e-8)
+
+
 def test_zero_penalty():
     x, y, poly = multivariate_sample_data()
     alphas = [0, 0]
