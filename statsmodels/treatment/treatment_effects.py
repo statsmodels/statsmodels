@@ -30,6 +30,8 @@ could be loaded with webuse
 
 from statsmodels.compat.pandas import Substitution
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from scipy.linalg import block_diag
@@ -1025,9 +1027,14 @@ class TreatmentEffect:
     @classmethod
     def from_data(cls, endog, exog, treatment, model="ols", **kwds):
         """
-        Create models from data
+        Placeholder that is not implemented.
 
-        Not yet implemented.
+        .. deprecated:: 0.16.0
+
+           ``from_data`` has never been implemented, it only raises. It will
+           be removed after statsmodels 0.18 is released. Create the outcome
+           model and fit the selection model, then pass both to
+           ``TreatmentEffect``.
 
         Parameters
         ----------
@@ -1043,11 +1050,19 @@ class TreatmentEffect:
         **kwds
             Additional keyword arguments passed to model classes.
 
-        Returns
-        -------
-        TreatmentEffect
-            Instance of the treatment effect class created from the data.
+        Raises
+        ------
+        NotImplementedError
+            Always.
         """
+        warnings.warn(
+            "TreatmentEffect.from_data is a placeholder that is not "
+            "implemented. It is deprecated and will be removed after "
+            "statsmodels 0.18 is released. Create the outcome model and fit "
+            "the selection model, then pass both to TreatmentEffect.",
+            FutureWarning,
+            stacklevel=2,
+        )
         raise NotImplementedError
 
     def ipw(self, return_results=True, effect_group="all", disp=False):

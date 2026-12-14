@@ -60,6 +60,13 @@ class TestTEffects:
         prob = res_probit.predict()
         assert prob.shape == (4642,)
 
+    def test_from_data_deprecated(self):
+        endog = self.teff.model_pool.endog
+        exog = self.teff.model_pool.exog
+        with pytest.warns(FutureWarning, match="from_data is a placeholder"):
+            with pytest.raises(NotImplementedError):
+                TreatmentEffect.from_data(endog, exog, self.teff.treatment)
+
     @pytest.mark.parametrize("case", method_labels)
     def test_method_label(self, case):
         # each estimator must label its own results, not report "IPW"
