@@ -178,12 +178,16 @@ def _calc_incidence_right(time, status, weights=None):
         return ip, None, utime
     se = []
     da = sum(d)
+    # The Greenwood terms of the all-cause survival function.  If everyone at
+    # risk fails, which can only happen at the last time, the term is
+    # infinite, but it is multiplied by the square of the change of the
+    # incidence after that time, which is zero.
+    rg = np.divide(da, n * (n - da), out=np.zeros(len(n)), where=n > da)
     for k in range(ngrp):
 
-        ra = da / (n * (n - da))
-        v = ip[k]**2 * np.cumsum(ra)
-        v -= 2 * ip[k] * np.cumsum(ip[k] * ra)
-        v += np.cumsum(ip[k]**2 * ra)
+        v = ip[k]**2 * np.cumsum(rg)
+        v -= 2 * ip[k] * np.cumsum(ip[k] * rg)
+        v += np.cumsum(ip[k]**2 * rg)
 
         ra = (n - d[k]) * d[k] / n
         v += np.cumsum(sp0**2 * ra)
@@ -263,6 +267,11 @@ class CumIncidenceRight:
     cinc_se : list of ndarray or None
         The standard errors for the values in `cinc`.  Not available when
         exog and/or frequency weights are provided.
+
+        .. versionchanged:: 0.16.0
+
+           If everyone at risk fails at the last time, the standard errors
+           at that time are finite. Before, they were NaN.
 
     Notes
     -----
