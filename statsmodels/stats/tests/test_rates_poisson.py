@@ -207,6 +207,37 @@ def test_confint_poisson_midp_r():
     assert_allclose(ci, (1.83199243707, 11.08241578906), rtol=1e-3)
 
 
+@pytest.mark.parametrize("nobs", [1, 2.5, 400])
+@pytest.mark.parametrize("alpha", [0.001, 0.01, 0.05, 0.1])
+@pytest.mark.parametrize("count", [1, 2, 3, 4, 15])
+def test_confint_poisson_midp_small_count(count, nobs, alpha):
+    # The limits are the rates at which the one-sided mid-p p-values are
+    # alpha / 2. Small counts with a small alpha used to raise, because the
+    # numerical inversion stepped to negative rates.
+    low, upp = confint_poisson(count, nobs, alpha=alpha, method="midp-c")
+    assert 0 < low < count / nobs < upp
+    pv_low = smr.test_poisson(
+        count, nobs, value=low, method="midp-c", alternative="larger"
+    ).pvalue
+    pv_upp = smr.test_poisson(
+        count, nobs, value=upp, method="midp-c", alternative="smaller"
+    ).pvalue
+    assert_allclose(pv_low, alpha / 2, rtol=1e-10)
+    assert_allclose(pv_upp, alpha / 2, rtol=1e-10)
+
+
+def test_confint_poisson_midp_mpmath():
+    # Roots of the mid-p tails computed with mpmath.findroot at 30 digits, e.g.
+    # for count 1 the lower limit solves
+    # 1 - exp(-m) - 0.5 * m * exp(-m) = alpha / 2
+    ci = confint_poisson(1, 1, method="midp-c")
+    assert_allclose(ci, (0.0500203448353354895, 4.93186052470677337), rtol=1e-11)
+    ci = confint_poisson(5, 1, method="midp-c")
+    assert_allclose(ci, (1.83199480852841676, 11.0824156649920162), rtol=1e-11)
+    ci = confint_poisson(1, 1, alpha=0.01, method="midp-c")
+    assert_allclose(ci, (0.0100001658440650, 6.77734404759924), rtol=1e-11)
+
+
 @pytest.mark.parametrize("count", [0, 2])
 def test_confint_poisson_midp_array_like(count):
     # inputs with a single element are accepted, also if not scalars
