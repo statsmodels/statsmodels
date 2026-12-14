@@ -504,6 +504,12 @@ class DiscretizedCount(rv_discrete):
         The discrete random variable is ``y = floor(x + offset)`` where x is
         the continuous random variable.
         Warning: not verified for all methods.
+
+        .. versionchanged:: 0.16.0
+
+           The pmf, cdf and sf used ``floor(x - offset)``, the opposite
+           sign of the ppf, isf and rvs. The probabilities did not sum to
+           one for a non-zero offset.
     add_scale : bool, optional
         If True (default), then the scale of the base distribution is added
         as parameter for the discrete distribution. The scale parameter is in
@@ -607,7 +613,7 @@ class DiscretizedCount(rv_discrete):
     def _pmf(self, x, *args):
         distr = self.distr
         if self.d_offset != 0:
-            x = x + self.d_offset
+            x = x - self.d_offset
 
         args, scale = self._unpack_args(args)
 
@@ -618,7 +624,7 @@ class DiscretizedCount(rv_discrete):
         distr = self.distr
         args, scale = self._unpack_args(args)
         if self.d_offset != 0:
-            x = x + self.d_offset
+            x = x - self.d_offset
         p = distr.cdf(x + 1, *args, scale=scale)
         return p
 
@@ -626,7 +632,7 @@ class DiscretizedCount(rv_discrete):
         distr = self.distr
         args, scale = self._unpack_args(args)
         if self.d_offset != 0:
-            x = x + self.d_offset
+            x = x - self.d_offset
         p = distr.sf(x + 1, *args, scale=scale)
         return p
 
