@@ -874,6 +874,33 @@ def test_kernel_survfunc2():
     assert_allclose(resultkm.surv_prob, result.surv_prob, rtol=1e-6, atol=1e-6)
 
 
+@pytest.mark.parametrize("dimred", [False, True])
+def test_kernel_tied_times_large_bandwidth(dimred):
+    # With a very large bandwidth all kernel weights are equal, so that the
+    # kernel estimates are the Kaplan-Meier and cumulative incidence
+    # estimates, also with tied times. Before, the number at risk at a tied
+    # time only included the last of the tied observations, so that the
+    # cumulative incidence exceeded 1, and the factors of the local survival
+    # functions depended on the order of the tied observations.
+    rng = np.random.default_rng(859)
+    n = 100
+    x = rng.normal(size=(n, 3))
+    time = rng.integers(0, 10, size=n).astype(float)
+    status = rng.integers(0, 3, size=n)
+
+    ci = CumIncidenceRight(time, status)
+    ci_k = CumIncidenceRight(time, status, exog=x, bw_factor=1e6, dimred=dimred)
+    assert_allclose(ci_k.times, ci.times)
+    for k in 0, 1:
+        assert_allclose(ci_k.cinc[k], ci.cinc[k], rtol=1e-7)
+
+    status1 = (status > 0).astype(float)
+    sf = SurvfuncRight(time, status1)
+    sf_k = SurvfuncRight(time, status1, exog=x, bw_factor=1e6)
+    assert_allclose(sf_k.surv_times, sf.surv_times)
+    assert_allclose(sf_k.surv_prob, sf.surv_prob, rtol=1e-7)
+
+
 @pytest.mark.smoke
 def test_kernel_survfunc3():
     # cases with tied times

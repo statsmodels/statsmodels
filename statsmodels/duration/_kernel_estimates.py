@@ -49,9 +49,6 @@ def _kernel_cumincidence(time, status, exog, kfunc, freq_weights,
     # Convert the unique times to ranks (0, 1, 2, ...)
     utime, rtime = np.unique(time, return_inverse=True)
 
-    # Last index where each unique time occurs.
-    ie = np.searchsorted(time, utime, side="right") - 1
-
     ngrp = int(status.max())
 
     # All-cause status
@@ -87,10 +84,12 @@ def _kernel_cumincidence(time, status, exog, kfunc, freq_weights,
                 kd1 = kfunc(kd1)
                 kd[i] = kd1
 
-            # Get the local all-causes survival function
+            # Get the local all-causes survival function from the weighted
+            # numbers at risk and of failures at each unique time
             if k == 0:
-                denom = np.cumsum(kd[i][::-1])[::-1]
-                num = kd[i] * statusa
+                denom = np.bincount(rtime, weights=kd[i])
+                denom = np.cumsum(denom[::-1])[::-1]
+                num = np.bincount(rtime, weights=kd[i] * statusa)
                 rat = num / denom
                 tr = 1e-15
                 ii = np.flatnonzero((denom < tr) & (num < tr))
@@ -98,10 +97,10 @@ def _kernel_cumincidence(time, status, exog, kfunc, freq_weights,
                 ratc = 1 - rat
                 ratc = np.clip(ratc, 1e-10, np.inf)
                 lrat = np.log(ratc)
-                prat = np.cumsum(lrat)[ie]
+                prat = np.cumsum(lrat)
                 sf = np.exp(prat)
                 sp[i] = np.r_[1, sf[:-1]]
-                n_risk[i] = denom[ie]
+                n_risk[i] = denom
 
             # Number of cause-specific deaths at each unique time.
             d0 = np.bincount(rtime, weights=status0*kd[i],
@@ -187,14 +186,21 @@ def _kernel_survfunc(time, status, exog, kfunc, freq_weights):
     if freq_weights is not None:
         freq_weights = freq_weights / freq_weights.sum()
 
+    # Ranks of the times among the unique times, and the ranks of the
+    # evaluation times
+    rtime = np.unique(time, return_inverse=True)[1]
+    je = rtime[ie]
+
     sprob = 0.
     for i in range(n):
 
         kd = exog2d - exog2d[i, :]
         kd = kfunc(kd)
 
-        denom = np.cumsum(kd[::-1])[::-1]
-        num = kd * status
+        # The weighted numbers at risk and of failures at each unique time
+        denom = np.bincount(rtime, weights=kd)
+        denom = np.cumsum(denom[::-1])[::-1]
+        num = np.bincount(rtime, weights=kd * status)
         rat = num / denom
         tr = 1e-15
         ii = np.flatnonzero((denom < tr) & (num < tr))
@@ -202,7 +208,7 @@ def _kernel_survfunc(time, status, exog, kfunc, freq_weights):
         ratc = 1 - rat
         ratc = np.clip(ratc, 1e-12, np.inf)
         lrat = np.log(ratc)
-        prat = np.cumsum(lrat)[ie]
+        prat = np.cumsum(lrat)[je]
         prat = np.exp(prat)
 
         if freq_weights is None:
