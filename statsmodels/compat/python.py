@@ -113,6 +113,11 @@ def lzip(*args, **kwargs):
     -------
     list
         The values produced by ``zip``.
+
+    Raises
+    ------
+    ValueError
+        If the iterables do not all have the same length.
     """
     return list(zip(*args, strict=True, **kwargs))
 
