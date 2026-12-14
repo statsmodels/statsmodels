@@ -435,6 +435,36 @@ def check_internet(url=None):
     """
     Check if internet is available
 
+    .. deprecated:: 0.16.0
+
+       ``check_internet`` is a helper of the statsmodels test suite. It will
+       be removed after statsmodels 0.18 is released. Open the url with
+       `urllib.request.urlopen` instead.
+
+    Parameters
+    ----------
+    url : str, optional
+        The url to test. If not given, defaults to https://github.com.
+
+    Returns
+    -------
+    bool
+        True if the url could be reached, False otherwise.
+    """
+    warnings.warn(
+        "check_internet is a helper of the statsmodels test suite. It is "
+        "deprecated and will be removed after statsmodels 0.18 is released. "
+        "Open the url with urllib.request.urlopen instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
+    return _check_internet(url)
+
+
+def _check_internet(url=None):
+    """
+    Check if internet is available
+
     Parameters
     ----------
     url : str, optional

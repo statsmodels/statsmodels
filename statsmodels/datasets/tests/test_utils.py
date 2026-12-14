@@ -29,7 +29,7 @@ def test_get_rdataset():
         "https://raw.githubusercontent.com/vincentarelbundock/"
         "Rdatasets/master/csv/datasets/cars.csv"
     )
-    internet_available = check_internet(test_url)
+    internet_available = utils._check_internet(test_url)
     if not internet_available:  # pragma: no cover
         pytest.skip("Unable to retrieve file - skipping test")
     try:
@@ -297,7 +297,7 @@ def test_webuse():
         "https://github.com/statsmodels/statsmodels/raw/main/"
         "statsmodels/datasets/macrodata/"
     )
-    internet_available = check_internet(base_gh)
+    internet_available = utils._check_internet(base_gh)
     if not internet_available:  # pragma: no cover
         pytest.skip("Unable to retrieve file - skipping test")
     try:
@@ -371,7 +371,7 @@ def test_webuse_pandas():
         "https://github.com/statsmodels/statsmodels/raw/main/"
         "statsmodels/datasets/macrodata/"
     )
-    internet_available = check_internet(base_gh)
+    internet_available = utils._check_internet(base_gh)
     if not internet_available:  # pragma: no cover
         pytest.skip("Unable to retrieve file - skipping test")
     try:
@@ -472,8 +472,12 @@ def test_check_internet(monkeypatch, url, requested):
         return BytesIO(b"")
 
     monkeypatch.setattr(utils, "urlopen", fake_urlopen)
-    assert check_internet(url) is True
+    assert utils._check_internet(url) is True
     assert urls == [requested]
+    # The deprecated public function warns and gives the same answer
+    with pytest.warns(FutureWarning, match="check_internet is a helper"):
+        assert check_internet(url) is True
+    assert urls == [requested, requested]
 
 
 def test_check_internet_unreachable(monkeypatch):
@@ -481,7 +485,11 @@ def test_check_internet_unreachable(monkeypatch):
         raise URLError("[Errno 11001] getaddrinfo failed")
 
     monkeypatch.setattr(utils, "urlopen", fake_urlopen)
-    assert check_internet() is False
+    assert utils._check_internet() is False
+    with pytest.warns(FutureWarning, match="check_internet is a helper") as record:
+        assert check_internet() is False
+    # The warning points at the caller
+    assert record[0].filename == __file__
 
 
 def test_dataset_attributes_are_keys():
