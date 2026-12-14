@@ -13,6 +13,7 @@ from statsmodels.compat.python import with_metaclass
 
 # import useful only for development
 from abc import ABCMeta, abstractmethod
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -169,6 +170,12 @@ def compute_all_knots(x, df, degree):
     """
     Compute the interior and boundary knots for a B-spline basis
 
+    .. deprecated:: 0.16.0
+
+       ``compute_all_knots`` is not used in statsmodels. It will be removed
+       after statsmodels 0.18 is released. Use ``get_knots_bsplines``
+       instead.
+
     Parameters
     ----------
     x : array_like
@@ -190,6 +197,13 @@ def compute_all_knots(x, df, degree):
     inner_knots : ndarray
         1-D array of interior knots.
     """
+    warnings.warn(
+        "compute_all_knots is not used in statsmodels. It is deprecated and "
+        "will be removed after statsmodels 0.18 is released. Use "
+        "get_knots_bsplines instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
     order = degree + 1
     n_inner_knots = df - order
     lower_bound = np.min(x)
@@ -204,6 +218,11 @@ def compute_all_knots(x, df, degree):
 def make_bsplines_basis(x, df, degree):
     """
     Make a spline basis for x
+
+    .. deprecated:: 0.16.0
+
+       ``make_bsplines_basis`` is not used in statsmodels. It will be
+       removed after statsmodels 0.18 is released. Use ``BSplines`` instead.
 
     Parameters
     ----------
@@ -224,7 +243,16 @@ def make_bsplines_basis(x, df, degree):
         Second derivative of `basis`.
     """
 
-    all_knots, _, _, _ = compute_all_knots(x, df, degree)
+    warnings.warn(
+        "make_bsplines_basis is not used in statsmodels. It is deprecated "
+        "and will be removed after statsmodels 0.18 is released. Use "
+        "BSplines instead.",
+        FutureWarning,
+        stacklevel=2,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)
+        all_knots, _, _, _ = compute_all_knots(x, df, degree)
     basis, der_basis, der2_basis = _eval_bspline_basis(x, all_knots, degree)
     return basis, der_basis, der2_basis
 
@@ -433,11 +461,15 @@ def get_covder2(smoother, k_points=3, integration_points=None,
     return covd2
 
 
-# TODO: this function should be deleted
 def make_poly_basis(x, degree, intercept=True):
     """
     Given a vector x returns poly=(1, x, x^2, ..., x^degree)
     and its first and second derivative.
+
+    .. deprecated:: 0.16.0
+
+       ``make_poly_basis`` is not used in statsmodels. It will be removed
+       after statsmodels 0.18 is released.
 
     Parameters
     ----------
@@ -459,6 +491,12 @@ def make_poly_basis(x, degree, intercept=True):
     der2_basis : ndarray
         Second derivative of `basis` with respect to `x`.
     """
+    warnings.warn(
+        "make_poly_basis is not used in statsmodels. It is deprecated and "
+        "will be removed after statsmodels 0.18 is released.",
+        FutureWarning,
+        stacklevel=2,
+    )
 
     if intercept:
         start = 0

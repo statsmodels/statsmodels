@@ -103,6 +103,20 @@ def test_univariate_polynomial_smoother():
     assert_allclose(pol.basis[:, 2], x.ravel() ** 3)
 
 
+@pytest.mark.parametrize("intercept", [True, False])
+def test_make_poly_basis_deprecated(intercept):
+    from statsmodels.gam.smooth_basis import make_poly_basis
+
+    x = np.linspace(0.5, 2, 7)
+    with pytest.warns(FutureWarning, match="make_poly_basis is not used"):
+        basis, der_basis, der2_basis = make_poly_basis(x, 3, intercept=intercept)
+    powers = np.arange(0 if intercept else 1, 4)
+    assert_allclose(basis, x[:, None] ** powers, rtol=1e-14)
+    assert_allclose(der_basis, powers * x[:, None] ** (powers - 1.0), rtol=1e-14)
+    expected = powers * (powers - 1) * x[:, None] ** (powers - 2.0)
+    assert_allclose(der2_basis, expected, rtol=1e-14)
+
+
 def test_multivariate_polynomial_basis():
     rs = np.random.RandomState(1)
     x = rs.normal(0, 1, (10, 2))
@@ -150,6 +164,34 @@ def test_bsplines_bool_df_degree(name):
     kwargs = {"df": 6, "degree": 3, name: True}
     with pytest.raises(TypeError):
         BSplines(x, **kwargs)
+
+
+def test_bsplines_basis_helpers_deprecated():
+    from scipy.interpolate import BSpline
+
+    from statsmodels.gam.smooth_basis import compute_all_knots, make_bsplines_basis
+
+    rng = np.random.default_rng(20261214)
+    x = np.sort(rng.uniform(1, 3, size=40))
+    df, degree = 8, 3
+    with pytest.warns(FutureWarning, match="compute_all_knots is not used"):
+        all_knots, lower, upper, inner = compute_all_knots(x, df, degree)
+    # the inner knots are the quantiles of x, the boundary knots its range
+    inner_expected = np.quantile(x, np.linspace(0, 1, df - degree + 1)[1:-1])
+    assert_allclose(inner, inner_expected, rtol=1e-14)
+    assert_allclose([lower, upper], [x.min(), x.max()], rtol=1e-14)
+    expected = np.r_[[x.min(), x.max()] * (degree + 1), inner_expected]
+    assert_allclose(all_knots, expected, rtol=1e-14)
+
+    with pytest.warns(FutureWarning, match="make_bsplines_basis is not used") as rec:
+        basis, der_basis, der2_basis = make_bsplines_basis(x, df, degree)
+    # only the function that is called warns
+    assert len(rec) == 1
+    knots = np.sort(expected)
+    splines = BSpline(knots, np.eye(df), degree)
+    assert_allclose(basis, splines(x), rtol=1e-10, atol=1e-14)
+    assert_allclose(der_basis, splines(x, nu=1), rtol=1e-10, atol=1e-12)
+    assert_allclose(der2_basis, splines(x, nu=2), rtol=1e-10, atol=1e-10)
 
 
 def test_cubic_splines_transform_not_shadowed():
