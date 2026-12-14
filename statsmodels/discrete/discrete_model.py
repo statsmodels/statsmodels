@@ -2200,7 +2200,14 @@ class GeneralizedPoisson(CountModel):
             a = self._estimate_dispersion(
                 res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
             )
-            start_params = np.append(start_params, max(-0.1, a))
+            # alpha must be positive if the optimizer works with log(alpha)
+            a_min = 0.05 if self._transparams else -0.1
+            start_params = np.append(start_params, max(a_min, a))
+
+        if self._transparams:
+            # the optimizer works with log(alpha)
+            start_params = np.array(start_params, dtype=float)
+            start_params[-1] = np.log(start_params[-1])
 
         if callback is None:
             # work around perfect separation callback #3895
@@ -2332,7 +2339,7 @@ class GeneralizedPoisson(CountModel):
     def score(self, params):
         score = np.sum(self.score_obs(params), axis=0)
         if self._transparams:
-            score[-1] = score[-1] ** 2
+            score[-1] = score[-1] * np.exp(params[-1])
             return score
         else:
             return score
@@ -4613,7 +4620,7 @@ class NegativeBinomialP(CountModel):
         """
         score = np.sum(self.score_obs(params), axis=0)
         if self._transparams:
-            score[-1] = score[-1] ** 2
+            score[-1] = score[-1] * np.exp(params[-1])
             return score
         else:
             return score
@@ -4950,6 +4957,11 @@ class NegativeBinomialP(CountModel):
                 res_poi.predict(), res_poi.resid, df_resid=res_poi.df_resid
             )
             start_params = np.append(start_params, max(0.05, a))
+
+        if self._transparams:
+            # the optimizer works with log(alpha)
+            start_params = np.array(start_params, dtype=float)
+            start_params[-1] = np.log(start_params[-1])
 
         if callback is None:
             # work around perfect separation callback #3895

@@ -4041,6 +4041,201 @@ class TestGeneralizedPoisson_transparams:
         assert_allclose(self.res1.llf, self.res2.llf)
 
 
+# Reference values for mdvis on the exog of load_randhie plus a constant, in
+# the order (exog, const), alpha last. bse excludes alpha.
+# Source: R, MASS::glm.nb (nb2 coefficients, alpha = 1 / theta);
+# glmmTMB::glmmTMB with family nbinom2 (bse, llf), nbinom1 (alpha is sigma)
+# and genpois (variance sigma * mu, alpha = sqrt(sigma) - 1). gp2 are the
+# stored values of RandHIE.generalizedpoisson_gp2.
+RANDHIE_TRANSPARAMS_REF = {
+    "nb2": {
+        "params": [
+            -0.0579469530277,
+            -0.267787714919,
+            0.0412060760536,
+            -0.0381376799345,
+            0.26891577038,
+            0.0381637443562,
+            -0.0441338820795,
+            0.0172521837076,
+            0.17796079435,
+            0.663556089748,
+            1 / 0.773423112733,
+        ],
+        "bse": [
+            0.00608972566899,
+            0.0226930867963,
+            0.00414699285205,
+            0.00339951515685,
+            0.0299450932548,
+            0.00146318588172,
+            0.020052287744,
+            0.0361450764034,
+            0.0742612779163,
+            0.0247709626593,
+        ],
+        "llf": -43383.6620766,
+    },
+    "nb1": {
+        "params": [
+            -0.0653168319733,
+            -0.296022876536,
+            0.0411865812964,
+            -0.032028771071,
+            0.190662068851,
+            0.031871663158,
+            -0.0332533391419,
+            -0.0485053642765,
+            0.111807930734,
+            0.757277787113,
+            3.73115427174,
+        ],
+        "bse": [
+            0.00536044347065,
+            0.0197006077539,
+            0.00335806493925,
+            0.00301158750337,
+            0.0238002086531,
+            0.00107378575167,
+            0.0167181651537,
+            0.0298048139032,
+            0.0546887438036,
+            0.02147278863,
+        ],
+        "llf": -43278.7561292,
+    },
+    "gp1": {
+        "params": [
+            -0.0670535024144,
+            -0.305083931556,
+            0.0417483992738,
+            -0.0324343239915,
+            0.183572540009,
+            0.0319362538745,
+            -0.034261519045,
+            -0.0553773845754,
+            0.0995047388019,
+            0.762437937535,
+            np.sqrt(5.35711279393) - 1,
+        ],
+        "bse": [
+            0.00533503069301,
+            0.01960138337,
+            0.00333094080452,
+            0.00299687633599,
+            0.0237265984623,
+            0.00106771088328,
+            0.0165732950235,
+            0.0297196815853,
+            0.0551620033336,
+            0.0216145564725,
+        ],
+        "llf": -43096.5065487,
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "model_class, kwds, ref",
+    [
+        (NegativeBinomialP, {"p": 2}, "nb2"),
+        (NegativeBinomialP, {"p": 1}, "nb1"),
+        (GeneralizedPoisson, {"p": 1}, "gp1"),
+        (GeneralizedPoisson, {"p": 2}, "gp2"),
+    ],
+    ids=["nbp2", "nbp1", "gp1", "gp2"],
+)
+def test_count_use_transparams_bfgs(model_class, kwds, ref):
+    # use_transparams with a gradient method must find the same maximum
+    # likelihood estimate as the fit in terms of alpha
+    data = load_randhie()
+    exog = sm.add_constant(data.exog, prepend=False)
+    mod = model_class(data.endog, exog, **kwds)
+    res = mod.fit(method="bfgs", maxiter=100, disp=0, use_transparams=True)
+    res_plain = mod.fit(method="bfgs", maxiter=100, disp=0)
+
+    if ref == "gp2":
+        ref_gp2 = RandHIE.generalizedpoisson_gp2
+        ref = {"params": ref_gp2.params, "bse": ref_gp2.bse[:-1], "llf": ref_gp2.llf}
+    else:
+        ref = RANDHIE_TRANSPARAMS_REF[ref]
+
+    assert res.mle_retvals["converged"]
+    # params are alpha and not log(alpha) and the transformation is switched
+    # off after the fit
+    assert not mod._transparams
+    # the references are from other optimizers: rtol is above the precision
+    # of the bfgs estimates
+    assert_allclose(res.params, ref["params"], rtol=2e-3)
+    assert_allclose(res.bse[:-1], ref["bse"], rtol=2e-3)
+    assert_allclose(res.llf, ref["llf"], rtol=1e-8)
+    assert_allclose(res.params, res_plain.params, rtol=1e-3)
+    assert_allclose(res.bse, res_plain.bse, rtol=1e-3)
+    assert_allclose(res.llf, res_plain.llf, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "model_class, kwds",
+    [(NegativeBinomialP, {"p": 2}), (GeneralizedPoisson, {"p": 1})],
+    ids=["nbp2", "gp1"],
+)
+def test_count_use_transparams_start_params(model_class, kwds):
+    # start_params are given with alpha, as for the fit without
+    # transformation, and the log is taken internally. Starting at the
+    # estimate, one iteration must not move away from it.
+    data = load_randhie()
+    exog = sm.add_constant(data.exog, prepend=False)
+    mod = model_class(data.endog, exog, **kwds)
+    res_plain = mod.fit(method="bfgs", maxiter=100, disp=0)
+    start = res_plain.params.copy()
+    res = mod.fit(
+        start_params=start,
+        method="bfgs",
+        maxiter=1,
+        disp=0,
+        use_transparams=True,
+    )
+    # the user's start_params are not modified
+    assert_allclose(start, res_plain.params, rtol=1e-14)
+    assert_allclose(res.params, res_plain.params, rtol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "model_class, kwds",
+    [(NegativeBinomialP, {"p": 2}), (GeneralizedPoisson, {"p": 1})],
+    ids=["nbp2", "gp1"],
+)
+def test_count_use_transparams_score(model_class, kwds):
+    # The optimizer uses the score in terms of log(alpha). The check is in
+    # the callback, where the model works with log(alpha) during the fit, at
+    # the iterates, which are away from the estimate and its zero score.
+    from statsmodels.tools.numdiff import approx_fprime
+
+    data = load_randhie()
+    exog = sm.add_constant(data.exog, prepend=False)
+    mod = model_class(data.endog, exog, **kwds)
+    scores = []
+
+    def callback(params):
+        scores.append(
+            (mod.score(params), approx_fprime(params, mod.loglike, centered=True))
+        )
+
+    with pytest.warns(ConvergenceWarning):
+        mod.fit(
+            method="bfgs",
+            maxiter=3,
+            disp=0,
+            use_transparams=True,
+            callback=callback,
+        )
+    assert len(scores) > 0
+    for score, score_num in scores:
+        # atol: the numerical derivative of a loglikelihood of about 4e4 has
+        # an error of about 1e-5
+        assert_allclose(score, score_num, rtol=1e-5, atol=1e-3)
+
+
 class TestGeneralizedPoisson_p1:
     # Test Generalized Poisson model
 
@@ -4209,6 +4404,19 @@ class TestGeneralizedPoisson_underdispersion:
 
     def test_distr(self):
         check_distr(self.res)
+
+    def test_use_transparams(self):
+        # alpha > 0 imposed on underdispersed data: the dispersion goes to
+        # zero and the model to Poisson, which has the same loglikelihood at
+        # the same mean parameters. The default starting value of the
+        # dispersion is negative here and has to be positive in log(alpha).
+        mod = self.res.model
+        res_poi = sm.Poisson(self.endog, mod.exog).fit(disp=0)
+        res = mod.fit(method="bfgs", maxiter=200, disp=0, use_transparams=True)
+        assert res.mle_retvals["converged"]
+        assert res.params[-1] >= 0
+        assert_allclose(res.params[:-1], res_poi.params, rtol=1e-3)
+        assert_allclose(res.llf, res_poi.llf, rtol=1e-5)
 
 
 GP_NBP_CASES = [
