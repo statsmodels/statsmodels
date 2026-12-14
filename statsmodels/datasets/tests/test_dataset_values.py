@@ -16,6 +16,7 @@ import importlib
 import inspect
 from pathlib import Path
 import re
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
@@ -346,6 +347,9 @@ def test_layout(name, loader):
         assert "endog" not in ds
         assert "exog" not in ds
         return
+    if name == "engel":
+        # Reading them warns, test_engel_endog_exog checks them
+        return
     assert ds.endog_name == endog
     if name == "nile":
         # The values of nile's endog are not checked here
@@ -551,6 +555,43 @@ def _check_engel(ds):
         [230881.16533838297, 146675.27615863856],
         [27584652.674491119, 17483629.647697385],
     )
+
+
+@pytest.mark.parametrize("access", ["attribute", "key"])
+@pytest.mark.parametrize("loader", ["load", "load_pandas"])
+def test_engel_endog_exog(loader, access):
+    # endog is income and exog foodexp, the reverse of the Engel curve.
+    # Reading them warns, as they will be swapped after statsmodels 0.18.
+    ds = _load("engel", loader)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        data = ds.data
+        assert ds["data"] is data
+        assert ds.names == ["income", "foodexp"]
+        pd.testing.assert_frame_equal(ds.raw_data, data)
+        assert sorted(ds) == ["data", "endog", "endog_name", "exog",
+                              "exog_name", "names", "raw_data"]
+    endog = LAYOUT["engel"]["endog"]
+    exog = LAYOUT["engel"]["exog"]
+    expected = {
+        "endog": data[endog],
+        "exog": data[exog],
+        "endog_name": endog,
+        "exog_name": exog,
+    }
+    match = "After statsmodels 0.18 is released, endog will be foodexp"
+    for key, value in expected.items():
+        with pytest.warns(FutureWarning, match=match) as record:
+            actual = getattr(ds, key) if access == "attribute" else ds[key]
+        # One warning, which points at the caller
+        assert len(record) == 1
+        assert record[0].filename == __file__
+        if key == "endog":
+            pd.testing.assert_series_equal(actual, value)
+        elif key == "exog":
+            pd.testing.assert_frame_equal(actual, value)
+        else:
+            assert actual == value
 
 
 def _check_fair(ds):
