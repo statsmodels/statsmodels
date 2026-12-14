@@ -67,6 +67,15 @@ _predict_docstring = """
 
     Notes
     -----
+    In a stratum of the model without failures, the estimated baseline
+    cumulative hazard is 0, so that the predicted cumulative hazard is 0
+    and the predicted survival function is 1.
+
+    .. versionchanged:: 0.16.0
+
+       Predictions in a stratum of the model without failures. Before,
+       they raised a ``KeyError``.
+
     Standard errors are only returned when predicting the log
     hazard ratio (pred_type is 'lhr').
 
@@ -2025,8 +2034,14 @@ class PHReg(model.LikelihoodModel):
         cumhaz = np.nan * np.ones(len(endog), dtype=np.float64)
         stv = np.unique(strata)
         bhaz = self.baseline_cumulative_hazard_function(params)
+        # Strata of the model without failures are not in bhaz. Their
+        # estimated baseline cumulative hazard is 0 at all times.
+        model_strata = () if self.strata is None else np.unique(self.strata)
         for stx in stv:
             ix = np.flatnonzero(strata == stx)
+            if stx not in bhaz and stx in model_strata:
+                cumhaz[ix] = 0.0
+                continue
             func = bhaz[stx]
             cumhaz[ix] = func(endog[ix]) * hr[ix]
 
