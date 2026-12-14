@@ -10,6 +10,7 @@ import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
+import pandas as pd
 import pytest
 from scipy import stats
 
@@ -78,6 +79,27 @@ def test_no_exog_with_instrument(sample):
         np.array([0.5, 3.0]), maxiter=0, optim_args={"gtol": 1e-10, "disp": 0}
     )
     assert_allclose(res.params, [sample.mean(), sample.var()], rtol=1e-7)
+
+
+def test_model_dimensions(sample):
+    # without instrument and k_moms the number of moments is unknown
+    mod = GMMMeanVar(sample, None, None)
+    assert np.isnan(mod.nmoms)
+    assert np.isnan(mod.k_params)
+    with pytest.raises(ValueError, match="instrument is not the same length"):
+        GMMMeanVar(sample, None, np.ones((sample.shape[0] - 1, 2)))
+
+
+def test_exog_names_more_than_params(sample):
+    # with fewer parameters than columns of exog, the parameters get the
+    # names of the last columns
+    exog = pd.DataFrame(np.ones((sample.shape[0], 3)), columns=["a", "b", "c"])
+    mod = GMMMeanVar(sample, exog, None, k_moms=2, k_params=2)
+    res = mod.fit(
+        np.array([0.5, 3.0]), maxiter=0, optim_args={"gtol": 1e-10, "disp": 0}
+    )
+    assert_allclose(res.params, [sample.mean(), sample.var()], rtol=1e-7)
+    assert_equal(res.model.exog_names, ["b", "c"])
 
 
 def test_gmm_basic():
@@ -480,6 +502,71 @@ def test_calc_weightmatrix_cov():
         moms, weights_method="cov", wargs={"ddof": "k_params"}
     )
     assert_allclose(w_kparams, np.dot(moms.T, moms) / (nobs - mod.k_params))
+
+    w_ddof = mod.calc_weightmatrix(moms, weights_method="cov", wargs={"ddof": 3})
+    assert_allclose(w_ddof, np.dot(moms.T, moms) / (nobs - 3), rtol=1e-13)
+
+
+def test_calc_cov_params_weights():
+    # In an exactly identified model the covariance does not depend on the
+    # weights: G^-1 Omega G^-1' / nobs. With use_weights, Omega is the
+    # inverse of the weights and the sandwich is inv(G' W G) / nobs.
+    mod, res = _linear_ivgmm_fit()
+    moms = mod.momcond(res.params)
+    gradmoms = mod.gradient_momcond(res.params)
+    nobs = moms.shape[0]
+    # the moment conditions are centered by default
+    omega = np.cov(moms, rowvar=False, bias=True)
+    ginv = np.linalg.inv(gradmoms)
+    weights = np.diag([1.0, 5.0])
+    cov = res.calc_cov_params(
+        moms, gradmoms, weights=weights, has_optimal_weights=False, wargs={}
+    )
+    assert_allclose(cov, ginv @ omega @ ginv.T / nobs, rtol=1e-10)
+    # get_bse with every option given
+    bse = res.get_bse(
+        weights=weights,
+        has_optimal_weights=False,
+        weights_method="cov",
+        wargs={"centered": False, "ddof": 10},
+    )
+    omega_uncentered = moms.T @ moms / (nobs - 10)
+    expected = np.sqrt(np.diag(ginv @ omega_uncentered @ ginv.T / nobs))
+    assert_allclose(bse, expected, rtol=1e-10)
+    # a weights_method other than the one of the fit
+    wargs = {"maxlag": 2}
+    bse = res.get_bse(weights_method="hac", wargs=wargs, has_optimal_weights=False)
+    omega_hac = mod.calc_weightmatrix(moms, weights_method="hac", wargs=wargs)
+    expected = np.sqrt(np.diag(ginv @ omega_hac @ ginv.T / nobs))
+    assert_allclose(bse, expected, rtol=1e-10)
+    cov_w = np.linalg.inv(gradmoms.T @ weights @ gradmoms) / nobs
+    for has_optimal_weights in [True, False]:
+        cov = res.calc_cov_params(
+            moms,
+            gradmoms,
+            weights=weights,
+            use_weights=True,
+            has_optimal_weights=has_optimal_weights,
+        )
+        assert_allclose(cov, cov_w, rtol=1e-10)
+
+
+def test_get_bse_overidentified():
+    # the sandwich of one-step GMM with identity weights,
+    # inv(G'G) G' Omega G inv(G'G) / nobs, at the estimates of the fit
+    endog_sim, exog_sim, instrument_sim = _simulated_iv()
+    mod = IVGMM(endog_sim, exog_sim, instrument_sim)
+    res = mod.fit(maxiter=2, optim_args={"disp": 0})
+    moms = mod.momcond(res.params)
+    gradmoms = mod.gradient_momcond(res.params)
+    nobs = moms.shape[0]
+    omega = np.cov(moms, rowvar=False, bias=True)
+    bread = np.linalg.inv(gradmoms.T @ gradmoms)
+    cov = bread @ gradmoms.T @ omega @ gradmoms @ bread / nobs
+    bse = res.get_bse(
+        weights=np.eye(instrument_sim.shape[1]), has_optimal_weights=False, wargs={}
+    )
+    assert_allclose(bse, np.sqrt(np.diag(cov)), rtol=1e-10)
 
 
 @pytest.mark.parametrize(
