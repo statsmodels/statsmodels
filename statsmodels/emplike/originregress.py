@@ -200,7 +200,14 @@ class OriginResults(RegressionResults):
         param_nums : array_like of int
             Which parameters to test.  Note this uses python
             indexing but the '0' parameter refers to the intercept term,
-            which is assumed 0.  Therefore, param_num should be > 0.
+            which is assumed 0.  Therefore, param_num should be > 0.  The
+            p-value uses one degree of freedom for each tested parameter.
+
+            .. versionchanged:: 0.16.0
+
+               The p-value used one degree of freedom for each regressor,
+               which made it too large when only some of several slopes
+               were tested.
         method : {"nm", "powell"}, optional
             Can either be 'nm' for Nelder-Mead or 'powell' for Powell.  The
             optimization method that optimizes over nuisance parameters.
@@ -265,7 +272,8 @@ class OriginResults(RegressionResults):
         )
         llr_test = test_res[0]
         llr_res = llr_test - self.llr
-        pval = chi2.sf(llr_res, self.model.exog.shape[1] - 1)
+        # one degree of freedom for each tested slope
+        pval = chi2.sf(llr_res, len(param_nums) - 1)
         # The weights come from the underlying OLSResults.el_test, which only
         # computes them when return_weights is True, so they stay None here
         # otherwise.

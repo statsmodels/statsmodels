@@ -152,3 +152,29 @@ class TestOrigin(GenRes):
                 # OriginResults in results/el_results.py
                 llf = np.sum(np.log(res.weights))
                 assert_allclose(llf, self.res2.test_llf_conf, rtol=1e-7)
+
+
+@pytest.fixture(scope="module")
+def origin_two_regressors():
+    rng = np.random.default_rng(31415)
+    exog = np.abs(rng.standard_normal((60, 2))) + 0.5
+    endog = exog @ [1.0, 2.0] + rng.standard_normal(60)
+    return ELOriginRegress(endog, exog).fit()
+
+
+@pytest.mark.parametrize("param_nums", [[1], [2], [1, 2]])
+def test_el_test_df_two_regressors(origin_two_regressors, param_nums):
+    # one degree of freedom for each tested slope
+    res = origin_two_regressors
+    b0 = res.params[param_nums] + 0.2
+    out = res.el_test(b0, param_nums, result_object=True)
+    assert_allclose(out.pvalue, stats.chi2.sf(out.llr, len(param_nums)), rtol=1e-10)
+
+
+def test_conf_int_el_pvalue_two_regressors(origin_two_regressors):
+    # the p-value of the test at the limits of the confidence interval is
+    # the significance level
+    res = origin_two_regressors
+    for limit in res.conf_int_el(1, sig=0.1):
+        out = res.el_test([limit], [1], result_object=True)
+        assert_allclose(out.pvalue, 0.1, rtol=1e-5)
