@@ -2561,12 +2561,19 @@ class rv_discrete_float:
         -------
         ndarray
             The variance of each row of `xk`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The variance is returned. Before, the square of the mean was
+           returned.
         """
 
         mn = self.mean()
         xkc = self.xk - mn[:, None]
 
-        return (self.pk * (self.xk - xkc) ** 2).sum(1)
+        return (self.pk * xkc**2).sum(1)
 
     def std(self):
         """
@@ -2581,6 +2588,13 @@ class rv_discrete_float:
         -------
         ndarray
             The standard deviation of each row of `xk`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The standard deviation is returned. Before, the mean was
+           returned.
         """
 
         return np.sqrt(self.var())
