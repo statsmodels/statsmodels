@@ -43,7 +43,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 
 
-def _transform_predict_exog(model, exog, model_spec=None):
+def _transform_predict_exog(model, exog, model_spec):
     """
     Transform exog for predict using the formula's model_spec
 
@@ -54,9 +54,8 @@ def _transform_predict_exog(model, exog, model_spec=None):
         attribute is used to transform ``exog``.
     exog : array_like
         The values for which you want to predict.
-    model_spec : ModelSpec instance, optional
-        The model_spec used to transform ``exog``. If None, the model_spec
-        attached to ``model.data`` is used, if available.
+    model_spec : ModelSpec instance
+        The model_spec used to transform ``exog``.
 
     Returns
     -------
@@ -75,9 +74,6 @@ def _transform_predict_exog(model, exog, model_spec=None):
     is_pandas = _is_using_pandas(exog, None)
 
     exog_index = exog.index if is_pandas else None
-
-    if model_spec is None:
-        model_spec = getattr(model.data, "model_spec", None)
 
     if model_spec is not None and (exog is not None):
         from statsmodels.formula._manager import FormulaManager
@@ -135,12 +131,7 @@ def _transform_predict_exog(model, exog, model_spec=None):
                     exog = exog.reindex(exog_index)
             exog_index = exog.index
 
-    if exog is not None:
-        exog = np.asarray(exog)
-        if exog.ndim == 1 and (model.exog.ndim == 1 or model.exog.shape[1] == 1):
-            exog = exog[:, None]
-        exog = np.atleast_2d(exog)  # needed in count model shape[1]
-
+    exog = np.asarray(exog)
     return exog, exog_index
 
 
@@ -327,10 +318,7 @@ class GLMGamResults(GLMResults):
         )
         predict_results = super().predict(ex, transform=False, **kwargs)
         if exog_index is not None and not hasattr(predict_results, "predicted_values"):
-            if predict_results.ndim == 1:
-                return pd.Series(predict_results, index=exog_index)
-            else:
-                return pd.DataFrame(predict_results, index=exog_index)
+            return pd.Series(predict_results, index=exog_index)
         else:
             return predict_results
 
@@ -750,11 +738,6 @@ class GLMGam(PenalizedMixin, GLM):
 
         if hasattr(self.data, "model_spec"):
             del self.data.model_spec
-        # formula also might be attached which causes problems in predict
-        if hasattr(self, "formula"):
-            self.formula_linear = self.formula
-            self.formula = None
-            del self.formula
 
     def _check_alpha(self, alpha):
         """
