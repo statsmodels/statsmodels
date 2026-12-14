@@ -204,6 +204,26 @@ def test_ra_float_treatment(effect_group):
     assert_allclose(res.results_gmm.bse[:2], table[:2, 1], rtol=1e-3)
 
 
+@pytest.mark.parametrize("effect_group", ["all", 1])
+def test_ra_without_selection_model(effect_group):
+    # Regression adjustment does not use a selection model, so it does not
+    # need results_select. The reference values are from Stata, as in
+    # TestTEffects.test_effects.
+    formula_outcome = "bweight ~ prenatal1_ + mmarried_ + mage + fbaby_"
+    mod = OLS.from_formula(formula_outcome, dta_cat)
+    tind = np.asarray(dta_cat["mbsmoke_"])
+    res = TreatmentEffect(mod, tind).ra(effect_group=effect_group)
+    res2 = res_st.results_ra
+    table = res2.table if effect_group == "all" else res2.table_t
+    assert_allclose(res.results_gmm.params[:2], table[:2, 0], rtol=5e-5)
+    assert_allclose(res.results_gmm.bse[:2], table[:2, 1], rtol=1e-3)
+
+    teff = TreatmentEffect(mod, tind, results_select=res_probit)
+    res_select = teff.ra(effect_group=effect_group)
+    assert_allclose(res.effect, res_select.effect, rtol=1e-13)
+    assert_allclose(res.sd, res_select.sd, rtol=1e-13)
+
+
 def test_aipw_pom_terms_invalid():
     x = np.full(3, 0.5)
     with pytest.raises(ValueError, match="incorrect option"):

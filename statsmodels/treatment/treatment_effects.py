@@ -337,7 +337,8 @@ class _TEGMMGeneric1(GMM):
             self.data.xnames = []
 
         # need information about decomposition of parameters
-        if exclude_tmoms:
+        if exclude_tmoms or res_select is None:
+            # no moment conditions of a selection model, as in ra
             self.k_select = 0
         else:
             self.k_select = len(res_select.model.data.param_names)
@@ -805,7 +806,8 @@ class TreatmentEffect:
     treatment : array_like
         indicator array for observations with treatment (1) or without (0)
     results_select : results instance, optional
-        The results instance for the treatment or selection model.
+        The results instance for the treatment or selection model. It is
+        required by all methods except ``ra``.
     _cov_type : str, optional
         Internal keyword. The keyword does not affect GMMResults which always
         corresponds to HC0 standard errors.
@@ -1165,8 +1167,8 @@ class TreatmentEffect:
             return pom1 - pom0, pom0, pom1
 
         endog = self.model_pool.endog
-        mod_gmm = _RAGMM(endog, self.results_select, None, teff=self,
-                         probt=probt)
+        # regression adjustment does not use the selection model
+        mod_gmm = _RAGMM(endog, None, None, teff=self, probt=probt)
         start_params = np.concatenate((
             # ate, tt0.effect,
             [pom1 - pom0, pom0],
