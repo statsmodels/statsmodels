@@ -60,6 +60,17 @@ We can load a dataframe with selected columns from the unit test module.
     rng = np.random.default_rng(20260709)
     gam_bs.select_penweight_kfold(rng=rng)[0]
 
+To predict for one car, pass its weight and horsepower in the same order
+used to build the splines. Both ``predict`` and ``get_prediction`` accept
+a 1-D array for this single observation. With only one smooth variable,
+a 1-D array instead supplies one value per observation.
+
+.. ipython:: python
+
+    car = df_autos.iloc[[0]]
+    smooth = car[['weight', 'hp']].iloc[0].to_numpy()
+    res_bs.predict(exog=car, exog_smooth=smooth)
+
 
 References
 ^^^^^^^^^^
