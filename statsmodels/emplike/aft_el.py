@@ -470,6 +470,11 @@ class AFTResults(OptAFT):
         maxiter : int, optional
             How many iterations to use in the EM algorithm.  Default is 30
 
+            .. versionchanged:: 0.16.0
+
+               maxiter is used when every parameter is tested.  That test
+               used at most 25 iterations, whatever maxiter was.
+
         Returns
         -------
         test_results : tuple of float
@@ -538,7 +543,7 @@ class AFTResults(OptAFT):
                 uncensored=uncensored,
                 censored=censored,
                 ftol=ftol,
-                maxiter=25,
+                maxiter=maxiter,
             )
             return llr, chi2.sf(llr, self.model.nvar)
         else:

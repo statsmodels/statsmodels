@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal
 import pytest
@@ -66,10 +68,23 @@ class Test_AFTModel(GenRes):
         )
 
     @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
-    def test_beta_em_iteration_limit(self):
-        # Two EM iterations do not reach ftol, the default 30 do (test_beta1)
+    @pytest.mark.parametrize(
+        ("b0_vals", "param_nums"), [([-0.04], [1]), ([3.5, -0.035], [0, 1])]
+    )
+    def test_beta_em_iteration_limit(self, b0_vals, param_nums):
+        # Two EM iterations do not reach ftol, the default 30 do (test_beta1,
+        # test_beta_vect)
         with pytest.warns(IterationLimitWarning, match="maximum number"):
-            self.res1.test_beta([-0.04], [1], maxiter=2)
+            self.res1.test_beta(b0_vals, param_nums, maxiter=2)
+
+    @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
+    def test_beta_vect_maxiter(self):
+        # A tight ftol needs more than 25 EM iterations, which maxiter allows
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", IterationLimitWarning)
+            res = self.res1.test_beta([3.5, -0.035], [0, 1], ftol=1e-8, maxiter=60)
+        # the reference is stored to about six significant digits
+        assert_allclose(res, self.res2.test_joint, rtol=5e-6)
 
     @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
     def test_beta_vect(self):
