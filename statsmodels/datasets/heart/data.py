@@ -23,9 +23,10 @@ NOTE = """::
     Number of Variables - 3
 
     Variable name definitions::
-        death - Days after surgery until death
-        age - age at the time of surgery
-        censored - indicates if an observation is censored.  1 is uncensored
+
+        survival - Days after surgery until death or censoring
+        censors  - 1 if the patient died (uncensored), 0 if censored
+        age      - Age in years at the time of surgery
 """
 
 

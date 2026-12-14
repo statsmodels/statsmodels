@@ -23,8 +23,17 @@ NOTE = """::
 
     Number of observations - 72
     Number of variables - 5
-    Variable name definitions - See Source for more information on the
-                                variables.
+    Variable name definitions::
+
+        AVGEXP   - Average monthly credit card expenditure
+        AGE      - Age in years plus twelfths of a year
+        INCOME   - Income divided by 10,000
+        INCOMESQ - INCOME squared
+        OWNRENT  - 1 if the individual owns their home, 0 if they rent
+
+    The 72 observations are the applicants whose application was accepted
+    and who have a positive expenditure, out of the 100 applicants in the
+    source data. See Source for more information on the variables.
 """
 
 
