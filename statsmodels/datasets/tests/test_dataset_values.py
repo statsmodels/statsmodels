@@ -316,6 +316,10 @@ def test_layout(name, loader):
     data = ds.data
     assert data.shape == (layout["nobs"], len(layout["columns"]))
     assert list(data.columns) == layout["columns"]
+    if "names" in ds:
+        # A list of the columns, after the index name for co2 and statecrime
+        assert isinstance(ds.names, list)
+        assert ds.names[-len(layout["columns"]):] == layout["columns"]
     integer = layout.get("integer", [])
     text = layout.get("text", [])
     for column in data:

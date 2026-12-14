@@ -40,6 +40,11 @@ def load():
     Dataset
         A `Dataset` instance with ``data`` and ``names`` attributes.
 
+        .. versionchanged:: 0.16.0
+
+           ``names`` is a list of str, as for the other datasets. It was a
+           pandas Index.
+
     Notes
     -----
     The interest_inflation Dataset instance does not contain endog and exog
@@ -57,13 +62,18 @@ def load_pandas():
     Dataset
         A `Dataset` instance with ``data`` and ``names`` attributes.
 
+        .. versionchanged:: 0.16.0
+
+           ``names`` is a list of str, as for the other datasets. It was a
+           pandas Index.
+
     Notes
     -----
     The interest_inflation Dataset instance does not contain endog and exog
     attributes.
     """
     data = _get_data()
-    names = data.columns
+    names = list(data.columns)
     dataset = du.Dataset(data=data, names=names)
     return dataset
 
