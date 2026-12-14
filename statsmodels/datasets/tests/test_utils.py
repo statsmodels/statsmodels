@@ -85,13 +85,42 @@ def test_webuse():
 @pytest.mark.parametrize("as_df", [True, False])
 def test_webuse_as_df_deprecated(as_df):
     # as_df has no effect: False returned a record array before 0.10
+    import warnings
+
     from statsmodels.datasets import macrodata
 
     baseurl = Path(macrodata.__file__).resolve().parent.as_uri() + "/"
-    expected = webuse("macrodata", baseurl=baseurl)
+    with warnings.catch_warnings():
+        # Without as_df, nothing warns
+        warnings.simplefilter("error")
+        expected = webuse("macrodata", baseurl=baseurl)
     with pytest.warns(FutureWarning, match="as_df has no effect"):
         res = webuse("macrodata", baseurl=baseurl, as_df=as_df)
     assert_frame_equal(res, expected)
+
+
+@pytest.mark.parametrize(
+    "kwargs, url",
+    [
+        ({"data": "auto"}, "https://www.stata-press.com/data/r11/auto.dta"),
+        (
+            {"data": "Auto", "baseurl": "https://example.com/Data/"},
+            "https://example.com/Data/Auto.dta",
+        ),
+    ],
+)
+def test_webuse_url(monkeypatch, kwargs, url):
+    # The URL joins baseurl and data with ".dta", keeping their case
+    urls = []
+    frame = pd.DataFrame({"x": ["a"]})
+
+    def fake_read_stata(address):
+        urls.append(address)
+        return frame
+
+    monkeypatch.setattr(utils, "read_stata", fake_read_stata)
+    assert webuse(**kwargs) is frame
+    assert urls == [url]
 
 
 @pytest.mark.parametrize(
