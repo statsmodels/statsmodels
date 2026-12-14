@@ -7,7 +7,8 @@ from scipy.optimize import approx_fprime
 
 from statsmodels.multivariate.factor import Factor
 from statsmodels.tools.numdiff import approx_fprime as approx_fprime_num
-from statsmodels.tools.sm_exceptions import EstimationWarning
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, EstimationWarning
+from statsmodels.tools.testing import warns_or_none
 
 
 # A small model for basic testing
@@ -285,7 +286,12 @@ def test_near_zero_uniqueness_warns():
     corr = np.outer(load, load)
     np.fill_diagonal(corr, 1)
     mod = Factor(corr=corr, n_factor=1, method="ml")
-    with pytest.warns(EstimationWarning, match="nearly zero"):
+    # The optimizer can stop at the maximum on the boundary without reporting
+    # convergence, as it does on Pyodide
+    with (
+        pytest.warns(EstimationWarning, match="nearly zero"),
+        warns_or_none(ConvergenceWarning, match="Fitting did not converge"),
+    ):
         res = mod.fit(start=(load[:, None], uniq))
     assert res.uniqueness[0] < 1e-10
     assert_allclose(res.uniqueness[1:], uniq[1:], rtol=1e-6)
