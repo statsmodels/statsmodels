@@ -881,12 +881,12 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
     >>> from statsmodels.graphics.gofplots import qqline
 
     >>> foodexp = sm.datasets.engel.load()
-    >>> x = foodexp.exog
-    >>> y = foodexp.endog
+    >>> x = foodexp.data["foodexp"]
+    >>> y = foodexp.data["income"]
     >>> ax = plt.subplot(111)
     >>> plt.scatter(x, y)
-    >>> ax.set_xlabel(foodexp.exog_name[0])
-    >>> ax.set_ylabel(foodexp.endog_name)
+    >>> ax.set_xlabel("foodexp")
+    >>> ax.set_ylabel("income")
     >>> qqline(ax, "r", x, y)
     >>> plt.show()
 
