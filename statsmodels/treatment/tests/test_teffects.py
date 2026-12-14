@@ -16,6 +16,7 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.treatment.treatment_effects import (
     TreatmentEffect,
     _aipw_pom_terms,
+    ate_ipw,
 )
 
 from .results import results_teffects as res_st
@@ -187,6 +188,24 @@ class TestTEffects:
         with pytest.raises(ValueError, match="incorrect option"):
             getattr(self.teff, meth)(effect_group="invalid")
 
+    @pytest.mark.parametrize("meth", ["ipw", "ra", "ipw_ra"])
+    def test_effect_group_invalid(self, meth):
+        with pytest.raises(ValueError, match="incorrect option"):
+            getattr(self.teff, meth)(return_results=False,
+                                     effect_group="invalid")
+
+    @pytest.mark.parametrize("meth", ["ipw", "ra", "aipw", "aipw_wls", "ipw_ra"])
+    @pytest.mark.parametrize(
+        "name, code", [("treated", 1), ("untreated", 0), ("control", 0)]
+    )
+    def test_effect_group_names(self, meth, name, code):
+        # the documented names of the groups select the same effects as the
+        # integer codes
+        estimate = getattr(self.teff, meth)
+        assert_allclose(estimate(return_results=False, effect_group=name),
+                        estimate(return_results=False, effect_group=code),
+                        rtol=1e-13)
+
 
 @pytest.mark.parametrize("effect_group", ["all", 1])
 def test_ra_float_treatment(effect_group):
@@ -204,10 +223,57 @@ def test_ra_float_treatment(effect_group):
     assert_allclose(res.results_gmm.bse[:2], table[:2, 1], rtol=1e-3)
 
 
+@pytest.mark.parametrize("effect_group", ["all", 1, 0])
+def test_ra_saturated_cell_means(effect_group):
+    # With a single binary covariate, the outcome regression of each treatment
+    # group is saturated and predicts the cell means. The potential outcome
+    # means of RA are then the cell means averaged over the covariate
+    # distribution of the target population. The point estimates need no
+    # selection model.
+    endog = dta_cat["bweight"].to_numpy(dtype=float)
+    married = dta_cat["mmarried_"].to_numpy(dtype=float)
+    tind = dta_cat["mbsmoke_"].to_numpy()
+    mod = OLS(endog, np.column_stack((np.ones(len(endog)), married)))
+    teff = TreatmentEffect(mod, tind)
+
+    cells = dta_cat.groupby(["mbsmoke_", "mmarried_"])["bweight"].mean()
+    if effect_group == "all":
+        share = married.mean()
+    else:
+        share = married[tind == effect_group].mean()
+    pom = [(1 - share) * cells[(t, 0)] + share * cells[(t, 1)]
+           for t in (0, 1)]
+    res = teff.ra(return_results=False, effect_group=effect_group)
+    assert_allclose(res, [pom[1] - pom[0], pom[0], pom[1]], rtol=1e-12)
+
+
 def test_aipw_pom_terms_invalid():
     x = np.full(3, 0.5)
     with pytest.raises(ValueError, match="incorrect option"):
         _aipw_pom_terms(x, x, x, x, x, "treated")
+
+
+@pytest.mark.parametrize(
+    "weighted, probt, expected",
+    [
+        # the means of t * y / p and (1 - t) * y / (1 - p)
+        (False, None, [7 / 3 - 11 / 6, 11 / 6, 7 / 3]),
+        # the means of y within each group with weights 1 / p for the
+        # treated, (2, 4 / 3), and 1 / (1 - p) for the controls, (4 / 3, 2)
+        (True, None, [2.8 - 2.2, 2.2, 2.8]),
+        # the effect on the treated: the weights are 1 for the treated and
+        # p / (1 - p) for the controls, (1 / 3, 1)
+        (True, "prob", [3 - 2.5, 2.5, 3]),
+    ],
+    ids=["unnormalized", "normalized", "treated"],
+)
+def test_ate_ipw(weighted, probt, expected):
+    endog = np.array([1.0, 2.0, 3.0, 4.0])
+    tind = np.array([0.0, 1.0, 0.0, 1.0])
+    prob = np.array([0.25, 0.5, 0.5, 0.75])
+    probt = prob if probt == "prob" else None
+    res = ate_ipw(endog, tind, prob, weighted=weighted, probt=probt)
+    assert_allclose(res, expected, rtol=1e-13)
 
 
 @pytest.mark.parametrize("meth", ["aipw", "aipw_wls"])
@@ -223,6 +289,83 @@ def test_aipw_effect_group_doubleml(meth, effect_group):
     res = getattr(teff, meth)(return_results=False, effect_group=effect_group)
     key = meth + ("_att" if effect_group == 1 else "_atc")
     assert_allclose(res[0], res_st.results_aipw_atet_dml[key], rtol=1e-7)
+
+
+@pytest.mark.parametrize("meth", ["ipw", "ra", "aipw", "aipw_wls", "ipw_ra"])
+def test_effect_untreated_swapped_groups(meth):
+    # Stata has no reference values for the effects on the untreated.
+    # Swapping treated and controls turns them into the effects on the
+    # treated, which match Stata in TestTEffects.test_effects, with the sign
+    # of the ATE flipped and the two potential outcome means exchanged. The
+    # probit of 1 - t predicts 1 - p.
+    formula_outcome = "bweight ~ prenatal1_ + mmarried_ + mage + fbaby_"
+    mod = OLS.from_formula(formula_outcome, dta_cat)
+    tind = np.asarray(dta_cat["mbsmoke_"])
+    res_swap = Probit(1 - tind, res_probit.model.exog).fit(disp=0)
+    assert_allclose(res_swap.predict(), 1 - res_probit.predict(), rtol=1e-12)
+
+    teff = TreatmentEffect(mod, tind, results_select=res_probit)
+    teff_swap = TreatmentEffect(mod, 1 - tind, results_select=res_swap)
+    res = getattr(teff, meth)(effect_group=0)
+    res2 = getattr(teff_swap, meth)(effect_group=1)
+    assert list(res.summary_frame().index) == ["ATE", "POM0", "POM1"]
+    assert_allclose(res.effect, res2.effect[[0, 2, 1]] * [-1, 1, 1],
+                    rtol=1e-10)
+    # the standard errors use numerical derivatives of the moment conditions,
+    # which differ at about 5e-9 between the two fits
+    assert_allclose(res.sd, res2.sd[[0, 2, 1]], rtol=1e-7)
+
+
+@pytest.fixture(scope="module")
+def teff_constant_prob():
+    # A selection model with only a constant predicts the share of treated
+    # observations for every observation.
+    tind = np.asarray(dta_cat["mbsmoke_"])
+    res_select = Logit(tind, np.ones((len(tind), 1))).fit(disp=0)
+    assert_allclose(res_select.predict(), tind.mean(), rtol=1e-10)
+    formula_outcome = "bweight ~ prenatal1_ + mmarried_ + mage + fbaby_"
+    mod = OLS.from_formula(formula_outcome, dta_cat)
+    return TreatmentEffect(mod, tind, results_select=res_select)
+
+
+@pytest.mark.parametrize("effect_group", ["all", 1, 0])
+def test_ipw_constant_prob(teff_constant_prob, effect_group):
+    # The normalized weights are constant within each treatment group, so
+    # IPW is the difference in group means for every target group. The
+    # derivative of the moment conditions with respect to the propensity
+    # parameter is zero at the estimates, so the standard errors are those
+    # of the group means, sqrt(var / nobs) with ddof=0.
+    endog = teff_constant_prob.model_pool.endog
+    tind = teff_constant_prob.treatment
+    y0, y1 = endog[tind == 0], endog[tind == 1]
+    se0, se1 = np.sqrt(y0.var() / len(y0)), np.sqrt(y1.var() / len(y1))
+
+    res = teff_constant_prob.ipw(effect_group=effect_group)
+    assert_allclose(res.effect, [y1.mean() - y0.mean(), y0.mean(), y1.mean()],
+                    rtol=1e-12)
+    # numerical derivatives of the moment conditions, error about 2e-9
+    assert_allclose(res.sd, [np.hypot(se0, se1), se0, se1], rtol=1e-7)
+
+
+@pytest.mark.parametrize("meth", ["aipw", "aipw_wls", "ipw_ra"])
+@pytest.mark.parametrize("effect_group", ["all", 1, 0])
+def test_constant_prob_equals_ra(teff_constant_prob, meth, effect_group):
+    # With a constant propensity score, the weights are constant within each
+    # treatment group: the weighted outcome regressions of aipw_wls and ipw_ra
+    # are the unweighted ones of ra, and the correction terms of aipw and
+    # aipw_wls are sums of residuals within a group of a regression with a
+    # constant, which are zero. The estimators are then ra. The moment
+    # conditions differ from those of ra only by a scaling and by moments
+    # whose derivative with respect to the propensity parameter is zero at
+    # the estimates, so the standard errors are those of ra as well.
+    teff = teff_constant_prob
+    res_ra = teff.ra(effect_group=effect_group)
+    point = getattr(teff, meth)(return_results=False,
+                                effect_group=effect_group)
+    assert_allclose(point, res_ra.effect, rtol=1e-10)
+    res = getattr(teff, meth)(effect_group=effect_group)
+    # numerical derivatives of the moment conditions, error about 5e-10
+    assert_allclose(res.sd, res_ra.sd, rtol=1e-7)
 
 
 @pytest.mark.parametrize("meth", ["ipw_ra", "aipw_wls"])
