@@ -240,6 +240,12 @@ class CumIncidenceRight:
         Optional title used for plots and summary output.
     freq_weights : array_like, optional
         Optional frequency weights
+
+        .. versionchanged:: 0.16.0
+
+           With `exog`, each weight is used for its own observation. Before,
+           the weights were used in the order of the observations sorted by
+           time, which changed the estimate unless `time` was sorted.
     exog : array_like, optional
         Optional, if present used to account for violation of
         independent censoring.
@@ -358,6 +364,12 @@ class SurvfuncRight:
         Optional title used for plots and summary output.
     freq_weights : array_like, optional
         Optional frequency weights
+
+        .. versionchanged:: 0.16.0
+
+           With `exog`, each weight is used for its own observation. Before,
+           the weights were used in the order of the observations sorted by
+           time, which changed the estimate unless `time` was sorted.
     exog : array_like, optional
         Optional, if present used to account for violation of
         independent censoring.
