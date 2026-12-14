@@ -76,10 +76,34 @@ def test_webuse():
     if not internet_available:  # pragma: no cover
         pytest.skip("Unable to retrieve file - skipping test")
     try:
-        res1 = webuse("macrodata", baseurl=base_gh, as_df=False)
+        res1 = webuse("macrodata", baseurl=base_gh)
     except IGNORED_EXCEPTIONS:
         pytest.skip("Failed with HTTPError or URLError, these are random")
     assert_array_equal(res1, res2)
+
+
+@pytest.mark.parametrize("as_df", [True, False])
+def test_webuse_as_df_deprecated(as_df):
+    # as_df has no effect: False returned a record array before 0.10
+    from statsmodels.datasets import macrodata
+
+    baseurl = Path(macrodata.__file__).resolve().parent.as_uri() + "/"
+    expected = webuse("macrodata", baseurl=baseurl)
+    with pytest.warns(FutureWarning, match="as_df has no effect"):
+        res = webuse("macrodata", baseurl=baseurl, as_df=as_df)
+    assert_frame_equal(res, expected)
+
+
+@pytest.mark.parametrize(
+    "kwargs, name",
+    [
+        ({"data": Path("macrodata")}, "data"),
+        ({"data": "macrodata", "baseurl": Path("macrodata")}, "baseurl"),
+    ],
+)
+def test_webuse_not_str(kwargs, name):
+    with pytest.raises(TypeError, match=f"{name} must be a string"):
+        webuse(**kwargs)
 
 
 def test_webuse_pandas():

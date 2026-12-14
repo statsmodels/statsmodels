@@ -8,14 +8,15 @@ import shutil
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin
 from urllib.request import urlopen
+import warnings
 
 import numpy as np
 from pandas import Index, read_csv, read_stata
 
-from statsmodels.tools.validation import is_int_like
+from statsmodels.tools.validation import is_int_like, string_like
 
 
-def webuse(data, baseurl="https://www.stata-press.com/data/r11/", as_df=True):
+def webuse(data, baseurl="https://www.stata-press.com/data/r11/", as_df=None):
     """
     Download and return an example dataset from Stata.
 
@@ -26,7 +27,12 @@ def webuse(data, baseurl="https://www.stata-press.com/data/r11/", as_df=True):
     baseurl : str, optional
         The base URL to the stata datasets.
     as_df : bool, optional
-        Deprecated. Always returns a DataFrame
+        Has no effect, a DataFrame is always returned.
+
+        .. deprecated:: 0.16.0
+
+           ``as_df`` is ignored, and passing it warns. It will be removed
+           after statsmodels 0.18 is released.
 
     Returns
     -------
@@ -42,6 +48,16 @@ def webuse(data, baseurl="https://www.stata-press.com/data/r11/", as_df=True):
     Make sure baseurl has trailing forward slash. Does not do any
     error checking in response URLs.
     """
+    data = string_like(data, "data", lower=False)
+    baseurl = string_like(baseurl, "baseurl", lower=False)
+    if as_df is not None:
+        warnings.warn(
+            "as_df has no effect, webuse always returns a DataFrame. It is "
+            "deprecated and will be removed after statsmodels 0.18 is "
+            "released.",
+            FutureWarning,
+            stacklevel=2,
+        )
     url = urljoin(baseurl, data+".dta")
     return read_stata(url)
 
