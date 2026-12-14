@@ -194,20 +194,14 @@ class GMM(Model):
                 raise ValueError("instrument is not the same length as endog")
         return instrument
 
-    def _fix_param_names(self, params, param_names=None):
+    def _fix_param_names(self, params):
         # TODO: this is a temporary fix, need
         xnames = self.data.xnames
         if xnames is None:
             # without exog, e.g. GMM(endog, None, None), use generic names
             xnames = []
 
-        if param_names is not None:
-            if len(params) == len(param_names):
-                self.data.xnames = param_names
-            else:
-                raise ValueError("param_names has the wrong length")
-
-        elif len(params) < len(xnames):
+        if len(params) < len(xnames):
             # cut in front for poisson multiplicative
             self.data.xnames = xnames[-len(params) :]
         elif len(params) > len(xnames):
@@ -400,7 +394,7 @@ class GMM(Model):
         }
 
         # check that we have the right number of xnames
-        self._fix_param_names(params, param_names=None)
+        self._fix_param_names(params)
         results = _results_class_dict[self.results_class](
             model=self,
             params=params,
