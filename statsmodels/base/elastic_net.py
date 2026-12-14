@@ -267,12 +267,12 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     maxiter : int, optional
         The maximum number of iteration cycles (an iteration cycle
         involves running coordinate descent on all variables).
-    alpha : scalar or array_like, optional
+    alpha : float or array_like, optional
         The penalty weight.  If a scalar, the same penalty weight
         applies to all variables in the model.  If a vector, it
         must have the same length as `params`, and contains a
         penalty weight for each coefficient.
-    L1_wt : scalar, optional
+    L1_wt : float, optional
         The fraction of the penalty given to the L1 penalty term.
         Must be between 0 and 1 (inclusive).  If 0, the fit is
         a ridge fit, if 1 it is a lasso fit.
@@ -284,11 +284,11 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
            A list or tuple is accepted, and integer values are converted to
            float. Before, a list or tuple raised, and integer starting values
            truncated the estimates of the coordinate descent to integers.
-    cnvrg_tol : scalar, optional
+    cnvrg_tol : float, optional
         If `params` changes by less than this amount (in sup-norm)
         in one iteration cycle, the algorithm terminates with
         convergence.
-    zero_tol : scalar, optional
+    zero_tol : float, optional
         Any estimated coefficient smaller than this value is
         replaced with zero.
     refit : bool, optional
@@ -336,8 +336,11 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
 
     Returns
     -------
-    Results
-        A results object.
+    RegularizedResultsWrapper or Results
+        If `refit` is False, the penalized estimates in a wrapped
+        RegularizedResults instance. If `refit` is True, an instance of the
+        results class of the model's fit with the estimates and covariance
+        of the refit, and zeros for the coefficients that are not selected.
 
     Notes
     -----
