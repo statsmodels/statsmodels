@@ -1,4 +1,5 @@
 import importlib
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -13,6 +14,14 @@ datasets = []
 for dataset_name in dir(statsmodels.datasets):
     if not dataset_name.startswith("_") and dataset_name not in exclude:
         datasets.append(dataset_name)
+
+
+def test_all_datasets_exported():
+    # Every directory with a data.py is a dataset that statsmodels.datasets
+    # imports and lists in __all__
+    root = Path(statsmodels.datasets.__file__).parent
+    names = {path.parent.name for path in root.glob("*/data.py")}
+    assert names == set(statsmodels.datasets.__all__) - set(exclude)
 
 
 @pytest.mark.parametrize("dataset_name", datasets)
