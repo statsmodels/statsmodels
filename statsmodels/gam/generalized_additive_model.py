@@ -1154,8 +1154,10 @@ class GLMGam(PenalizedMixin, GLM):
         is a better way to find a global optimum. API (e.g., type of return)
         might also change.
         """
-        # copy attributes that are changed, so we can reset them
-        scale_keep = self.scale
+        # copy attributes that are changed, so we can reset them; a model
+        # that was not fit has no scale
+        has_scale = hasattr(self, "scale")
+        scale_keep = getattr(self, "scale", None)
         scaletype_keep = self.scaletype
         # TODO: use .copy() method when available for all types
         alpha_keep = copy.copy(self.alpha)
@@ -1204,7 +1206,10 @@ class GLMGam(PenalizedMixin, GLM):
         alpha = np.exp(opt)
 
         # reset attributes that have or might have changed
-        self.scale = scale_keep
+        if has_scale:
+            self.scale = scale_keep
+        else:
+            del self.scale
         self.scaletype = scaletype_keep
         self.alpha = alpha_keep
 

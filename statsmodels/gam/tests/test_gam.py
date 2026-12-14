@@ -395,6 +395,35 @@ def test_multivariate_gam_cv():
     gam_cv_res = gam_cv.fit()  # noqa: F841
 
 
+def test_select_penweight_before_fit():
+    # select_penweight can be used to choose alpha before the model is fit.
+    # It gives the alpha of a model that was fit and leaves the model
+    # without a scale. Before, it raised AttributeError.
+    rng = np.random.default_rng(20261214)
+    nobs = 100
+    x = np.linspace(0, 1, nobs)
+    y = np.sin(2 * np.pi * x) + rng.normal(0, 0.3, nobs)
+    smoother = BSplines(x, df=[10], degree=[3], constraints="center")
+    exog = np.ones((nobs, 1))
+
+    model_fit = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
+    model_fit.fit()
+    scale = model_fit.scale
+    expected = model_fit.select_penweight(criterion="gcv", method="nm", disp=False)
+
+    model = GLMGam(y, exog, smoother=smoother, alpha=[1.0])
+    alpha, fit_res, history = model.select_penweight(
+        criterion="gcv", method="nm", disp=False
+    )
+    assert_allclose(alpha, expected[0], rtol=1e-12)
+    assert_allclose(fit_res[1], expected[1][1], rtol=1e-12)
+    assert_allclose(history["alpha"], expected[2]["alpha"], rtol=1e-12)
+    assert not hasattr(model, "scale")
+    assert model.alpha == [1.0]
+    # the scale of the model that was fit is restored
+    assert_allclose(model_fit.scale, scale, rtol=1e-15)
+
+
 def test_multivariate_gam_cv_path():
     def sample_metric(y1, y2):
         return np.linalg.norm(y1 - y2) / len(y1)
