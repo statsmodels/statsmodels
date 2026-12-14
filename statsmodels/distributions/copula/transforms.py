@@ -93,9 +93,8 @@ class TransfFrank(Transforms):
         t = np.asarray(t)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            val = -(np.log(-expm1(-theta*t)) - np.log(-expm1(-theta)))
+            val = -np.log(expm1(-theta*t) / expm1(-theta))
         return val
-        # return - np.log(expm1(-theta*t) / expm1(-theta))
 
     def inverse(self, phi, theta):
         """Evaluate the inverse of the Frank copula generator function.

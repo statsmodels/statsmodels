@@ -570,6 +570,53 @@ def test_frank_generator_deriv(theta):
     assert np.all(tr.deriv2(t, theta) > 0)
 
 
+@pytest.mark.parametrize("theta", [-8.0, -2.0, -0.5, 0.5, 2.0])
+def test_frank_generator_theta(theta):
+    # generator and inverse for positive and negative theta, and the
+    # ArchimedeanCopula that uses them against the closed form of the Frank
+    # copula, pdf of the Frank copula
+    # (theta (1 - e) exp(-theta (u + v))) / ((1 - e) - (1 - exp(-theta u))
+    #                                         (1 - exp(-theta v)))**2
+    # with e = exp(-theta)
+    tr = tra.TransfFrank()
+    t = np.array([0.05, 0.3, 0.7, 0.95])
+    phi = -np.log((np.exp(-theta * t) - 1) / (np.exp(-theta) - 1))
+    assert_allclose(tr.evaluate(t, theta), phi, rtol=1e-12)
+    assert_allclose(tr.inverse(phi, theta), t, rtol=1e-12)
+
+    u = np.array([[0.3, 0.6], [0.8, 0.2], [0.5, 0.5]])
+    e = np.exp(-theta)
+    cdf = -np.log(
+        1 + (np.exp(-theta * u[:, 0]) - 1) * (np.exp(-theta * u[:, 1]) - 1) / (e - 1)
+    ) / theta
+    den = (1 - e) - (1 - np.exp(-theta * u[:, 0])) * (1 - np.exp(-theta * u[:, 1]))
+    pdf = theta * (1 - e) * np.exp(-theta * u.sum(1)) / den**2
+    cop = ArchimedeanCopula(tr)
+    assert_allclose(cop.cdf(u, args=(theta,)), cdf, rtol=1e-12)
+    assert_allclose(cop.pdf(u, args=(theta,)), pdf, rtol=1e-10)
+
+
+@pytest.mark.parametrize("theta", [-2.0, -0.5, 3.0])
+def test_frank_trivariate_pdf(theta):
+    # the pdf of the trivariate Frank copula uses the generic Archimedean
+    # formula with the generator and its inverse derivatives, it was nan for
+    # negative theta. Compare with the third mixed difference of the cdf,
+    # central differences with step h have an error of order h**2.
+    cop = FrankCopula(theta=theta, k_dim=3)
+    u = np.array([0.3, 0.6, 0.5])
+    h = 1e-3
+    mixed = 0.0
+    for s0 in (1, -1):
+        for s1 in (1, -1):
+            for s2 in (1, -1):
+                point = u + h * np.array([s0, s1, s2])
+                mixed += s0 * s1 * s2 * cop.cdf(point[None, :])[0]
+    mixed /= (2 * h) ** 3
+    pdf = cop.pdf(u[None, :])
+    assert_allclose(pdf, mixed, rtol=1e-5)
+    assert_allclose(cop.logpdf(u[None, :]), np.log(mixed), rtol=1e-4)
+
+
 @pytest.mark.parametrize("case", cop_list + copk_list)
 def test_copulas_distr(case):
     # check ev copulas, cdf and transform against R `copula` package
