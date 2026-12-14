@@ -64,7 +64,7 @@ class LinearConstraints:
             ss = []
             for v, name in zip(r, self.variable_names, strict=True):
                 if v != 0 and ss == []:
-                    ss += prod_string(v, name)
+                    ss += ("-" if v < 0 else "") + prod_string(v, name)
                 elif v > 0:
                     ss += " + " + prod_string(v, name)
                 elif v < 0:

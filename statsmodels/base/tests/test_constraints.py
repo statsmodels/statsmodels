@@ -69,3 +69,30 @@ def test_transform_restriction_matches_direct_constrained_ols():
     params = transf.expand(res_reduced.params).squeeze()
 
     assert_allclose(params, res_direct.params, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "constraints, expected",
+    [
+        ("x2 - x1 = 0.5", "-x1 + x2 = 0.5"),
+        ("-x2 = 0.3", "-x2 = 0.3"),
+        ("x1 - x2 = 0", "x1 - x2 = 0.0"),
+        ("-2 * x1 + x3 = 0, x2 = 1", "-2.0 * x1 + x3 = 0.0\nx2 = 1.0"),
+    ],
+)
+def test_linear_constraints_str_leading_negative(constraints, expected):
+    # the sign of a negative first coefficient was dropped, so that
+    # "x2 - x1 = 0.5" was printed as "x1 + x2 = 0.5"
+    import pandas as pd
+
+    from statsmodels.discrete.discrete_model import Logit
+
+    rng = np.random.default_rng(4321)
+    exog = pd.DataFrame(
+        np.column_stack([np.ones(100), rng.standard_normal((100, 3))]),
+        columns=["const", "x1", "x2", "x3"],
+    )
+    endog = (exog["x1"] + rng.logistic(size=100) > 0).astype(float)
+    mod = Logit(endog, exog)
+    res = mod.fit_constrained(constraints, method="newton", disp=0)
+    assert str(res.constraints) == expected
