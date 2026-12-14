@@ -269,8 +269,9 @@ class TruncatedLFGeneric(CountModel):
             qc_tol=0.03, **kwargs):
 
         if np.size(alpha) == 1 and alpha != 0:
-            k_params = self.exog.shape[1]
-            alpha = alpha * np.ones(k_params)
+            # do not penalize the extra parameter if alpha is a scalar
+            alpha = alpha * np.concatenate(
+                [np.ones(self.exog.shape[1]), np.zeros(self.k_extra)])
 
         alpha_p = alpha
         if start_params is None:

@@ -1849,6 +1849,29 @@ def test_fit_regularized_converged_reports_joint_fit_too():
     assert isinstance(converged[2], (bool, np.bool_))
 
 
+@pytest.mark.parametrize(
+    "model_class", [TruncatedLFNegativeBinomialP, TruncatedLFGeneralizedPoisson]
+)
+def test_truncated_fit_regularized_scalar_alpha(model_class):
+    # A scalar alpha raised a ValueError because the weights were only
+    # created for the exog and not for the extra parameter. Like in
+    # NegativeBinomialP the extra parameter is not penalized.
+    endog, exog = _simulate_negbin_counts()
+    model = model_class(endog, exog)
+    alpha = 0.1
+    kwds = {"disp": False, "maxiter": 500, "trim_mode": "off"}
+    with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+        res_scalar = model.fit_regularized(alpha=alpha, **kwds)
+    with warns_or_none(ConvergenceWarning, match=QC_MATCH):
+        res_array = model.fit_regularized(
+            alpha=alpha * np.array([1, 1, 1, 0]), **kwds
+        )
+    assert_allclose(res_scalar.params, res_array.params, rtol=1e-6, atol=1e-8)
+    # the penalty shrinks the estimates of the slopes
+    res_mle = model.fit(maxiter=300, disp=False)
+    assert np.all(np.abs(res_scalar.params[1:3]) < np.abs(res_mle.params[1:3]))
+
+
 @pytest.fixture
 def count_data_exposure():
     rng = np.random.default_rng(8842)
