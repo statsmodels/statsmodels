@@ -17,7 +17,7 @@ import numpy as np
 from scipy import optimize
 from scipy.stats import chi2
 
-from statsmodels.tools.validation import bool_like
+from statsmodels.tools.validation import array_like, bool_like
 
 from .descriptive import _OptFuncts
 
@@ -90,14 +90,20 @@ class ANOVA(_ANOVAOpt):
 
     Parameters
     ----------
-    endog : list of array_like
+    endog : sequence of array_like
         endog should be a list containing 1 dimensional arrays.  Each array
         is the data collected from a certain group.
 
+        .. versionchanged:: 0.16.0
+
+           Groups given as lists or as single columns are accepted.  Lists
+           raised a TypeError when ``mu`` was passed to ``compute_ANOVA``,
+           and columns always raised.
+
     Attributes
     ----------
-    endog : list of array_like
-        The data passed by the caller.
+    endog : list of ndarray
+        The data of each group as a 1-d array.
     num_groups : int
         The number of groups.
     nobs : int
@@ -105,7 +111,9 @@ class ANOVA(_ANOVAOpt):
     """
 
     def __init__(self, endog):
-        self.endog = endog
+        self.endog = [
+            array_like(group, f"endog[{i}]", ndim=1) for i, group in enumerate(endog)
+        ]
         self.num_groups = len(self.endog)
         self.nobs = 0
         for i in self.endog:
