@@ -39,6 +39,11 @@ def load():
     Dataset
         A `Dataset` instance with ``data``, ``names``, ``endog``, ``exog``,
         ``endog_name``, ``exog_name`` and ``censors`` attributes.
+
+        .. versionchanged:: 0.16.0
+
+           ``exog_name`` is "age", the name of ``exog``. It was
+           ``["censors", "age"]``.
     """
     return load_pandas()
 
@@ -52,11 +57,17 @@ def load_pandas():
     Dataset
         A `Dataset` instance with ``data``, ``names``, ``endog``, ``exog``,
         ``endog_name``, ``exog_name`` and ``censors`` attributes.
+
+        .. versionchanged:: 0.16.0
+
+           ``exog_name`` is "age", the name of ``exog``. It was
+           ``["censors", "age"]``.
     """
     data = _get_data()
     dataset = du.process_pandas(data, endog_idx=0, exog_idx=None)
     dataset.censors = dataset.exog.iloc[:, 0]
     dataset.exog = dataset.exog.iloc[:, 1]
+    dataset.exog_name = dataset.exog.name
     return dataset
 
 
