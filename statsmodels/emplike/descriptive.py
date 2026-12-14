@@ -260,7 +260,8 @@ class _OptFuncts:
 
         # the modified Newton method uses its own extension of the log
         kwds = {"tol": 1e-8, "step_halving": False}
-        eta = eta.squeeze()
+        # keep one dimension when there is a single estimating equation
+        eta = np.ravel(eta)
         res = _fit_newton(f, grad, eta, (), kwds, hess=hess, maxiter=50, disp=0)
         return res[0]
 
