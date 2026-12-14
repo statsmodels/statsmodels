@@ -367,6 +367,7 @@ def test_layout(name, loader):
         assert "exog" not in ds
     elif isinstance(exog, str):
         # heart's exog is the age column only, censors is a separate attribute
+        assert ds.exog_name == exog
         pd.testing.assert_series_equal(ds.exog, data[exog])
         pd.testing.assert_series_equal(ds.censors, data["censors"])
     else:
