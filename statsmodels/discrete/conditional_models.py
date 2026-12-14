@@ -215,13 +215,19 @@ class _ConditionalModel(base.LikelihoodModel):
             Additional keyword arguments used by the solver, see
             `LikelihoodModel.fit`. This includes ``warn_convergence``.
             Robust covariance estimators are not available, so ``cov_type``
-            must be "nonrobust" if it is passed.
+            must be "nonrobust" if it is passed. The results always use
+            the normal distribution, so ``use_t`` is ignored.
 
             .. versionchanged:: 0.16.0
 
                ``fargs``, ``callback``, ``retall`` and the additional
                keyword arguments are forwarded to the solver. They were
                previously ignored.
+
+            .. deprecated:: 0.16.0
+
+               ``use_t=True`` is ignored. After statsmodels 0.18 is
+               released, it will raise a NotImplementedError.
 
         Returns
         -------
@@ -230,6 +236,15 @@ class _ConditionalModel(base.LikelihoodModel):
         """
 
         _check_cov_type(kwargs)
+        if kwargs.get("use_t"):
+            warnings.warn(
+                "use_t=True is ignored by conditional models, the p-values and "
+                "confidence intervals use the normal distribution. After "
+                "statsmodels 0.18 is released, use_t=True will raise a "
+                "NotImplementedError.",
+                FutureWarning,
+                stacklevel=2,
+            )
         rslt = super().fit(
             start_params=start_params,
             method=method,
