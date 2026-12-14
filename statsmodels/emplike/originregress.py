@@ -177,6 +177,26 @@ class OriginResults(RegressionResults):
         self.params = np.squeeze(params)
         self.llr = est_llr
         self.llf_el = llf_el
+        self._llr_nonstochastic = None
+
+    def _restricted_llr(self, stochastic_exog):
+        """
+        -2 log likelihood ratio of the intercept restricted to 0
+
+        The slopes are profiled out with the same moment conditions on the
+        regressors as the test, so that the difference is a likelihood ratio.
+        """
+        if stochastic_exog:
+            return self.llr
+        if self._llr_nonstochastic is None:
+            self._llr_nonstochastic = self.model.fit().el_test(
+                np.array([0]),
+                np.array([0]),
+                ret_params=True,
+                stochastic_exog=False,
+                result_object=True,
+            ).statistic
+        return self._llr_nonstochastic
 
     def el_test(
         self,
@@ -218,6 +238,13 @@ class OriginResults(RegressionResults):
             placed on the exogenous variables.  Confidence intervals for
             stochastic regressors are at least as large as non-stochastic
             regressors.  Default is True.
+
+            .. versionchanged:: 0.16.0
+
+               With nonstochastic regressors, the statistic is measured
+               from the restricted model fitted with the same moment
+               conditions.  It was measured from the model fitted with
+               stochastic regressors, which made it too large.
         return_weights : bool, optional
             If true, returns the weights that optimize the likelihood
             ratio at b0_vals.  Default is False.
@@ -260,6 +287,7 @@ class OriginResults(RegressionResults):
             tuple.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
+        stochastic_exog = bool_like(stochastic_exog, "stochastic_exog")
         b0_vals = np.hstack((0, b0_vals))
         param_nums = np.hstack((0, param_nums))
         test_res = self.model.fit().el_test(
@@ -271,7 +299,7 @@ class OriginResults(RegressionResults):
             result_object=False,
         )
         llr_test = test_res[0]
-        llr_res = llr_test - self.llr
+        llr_res = llr_test - self._restricted_llr(stochastic_exog)
         # one degree of freedom for each tested slope
         pval = chi2.sf(llr_res, len(param_nums) - 1)
         # The weights come from the underlying OLSResults.el_test, which only
