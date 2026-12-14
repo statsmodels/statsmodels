@@ -350,6 +350,8 @@ def test_plot_km(close_figures):
     fig.legend(
         [ha[k] for k in (0, 2, 4)], [lb[k] for k in (0, 2, 4)], loc="center right"
     )
+    assert lb == [f"{g}{s}" for g in ("ALL", "AML-High Risk", "AML-Low Risk")
+                  for s in ("", " points")]
 
     # Simultaneous CB for BMT data
     ii = bmt.Group == "ALL"
@@ -366,6 +368,41 @@ def test_plot_km(close_figures):
     plt.plot(sf.surv_times, sf.surv_prob - 2 * sf.surv_prob_se, color="red")
     plt.plot(sf.surv_times, sf.surv_prob + 2 * sf.surv_prob_se, color="red")
     plt.xlim(100, 600)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_survfunc_labels_and_data(close_figures):
+    # Survivor functions without a title are labeled "Group k". The drawn
+    # step functions are the Kaplan-Meier estimates, computed by hand, from
+    # 1 at time 0, extended to the last time if it is censored. The censoring
+    # times are drawn at the value of the estimate just before them.
+    sr1 = SurvfuncRight(ti1, st1)
+    sr2 = SurvfuncRight(ti2, st2, title="B")
+    sr3 = SurvfuncRight([1, 2, 3], [1, 0, 0])
+    fig = plot_survfunc([sr1, sr2, sr3])
+    ax = fig.get_axes()[0]
+    _, labels = ax.get_legend_handles_labels()
+    assert labels == [
+        f"{g}{s}" for g in ("Group 1", "B", "Group 3") for s in ("", " points")
+    ]
+    expected = [
+        ([0, 1, 2, 3, 5], [1, 7 / 8, 35 / 48, 35 / 64, 0]),
+        ([1, 2, 3], [1, 7 / 8, 35 / 48]),
+        ([0, 1, 5, 7, 9], [1, 8 / 9, 16 / 27, 8 / 27, 0]),
+        ([1, 2, 3], [1, 8 / 9, 8 / 9]),
+        ([0, 1, 3], [1, 2 / 3, 2 / 3]),
+        ([2, 3], [2 / 3, 2 / 3]),
+    ]
+    assert len(ax.lines) == len(expected)
+    for line, (x, y) in zip(ax.lines, expected, strict=True):
+        assert_allclose(line.get_xdata(), x, rtol=1e-12)
+        assert_allclose(line.get_ydata(), y, rtol=1e-12)
+    assert ax.lines[0].get_drawstyle() == "steps-post"
+
+    fig = plot_survfunc(sr1)
+    _, labels = fig.get_axes()[0].get_legend_handles_labels()
+    assert labels == ["Group 1", "Group 1 points"]
 
 
 def test_weights1():
