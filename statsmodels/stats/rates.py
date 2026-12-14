@@ -353,6 +353,11 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        and excluded the estimate, and for small counts with small ``alpha`` it
        excluded rates that the test does not reject.
 
+    .. versionchanged:: 0.16.0
+       The "midp-c" limits are found by root finding. Previously a small
+       count with a small ``alpha`` raised a ``ValueError`` and the limits
+       were accurate to about 1e-5 only.
+
     Todo:
 
     - missing dispersion,
