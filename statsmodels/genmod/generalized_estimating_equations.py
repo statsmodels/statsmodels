@@ -3742,9 +3742,9 @@ class NominalGEE(GEE):
         """
         The formula specification of the design used to create the model.
 
-        .. versionadded:: 0.16.0
-
         It is None if the model was not created from a formula.
+
+        .. versionadded:: 0.16.0
         """
         data_orig = getattr(self, "data_orig", None)
         return getattr(data_orig, "model_spec", None)
