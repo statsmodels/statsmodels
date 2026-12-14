@@ -1,5 +1,6 @@
 from statsmodels.compat.pandas import PD_LT_3_1_0
 
+import copy
 import itertools
 from pathlib import Path
 import warnings
@@ -11,7 +12,8 @@ import pytest
 
 import statsmodels.api as sm
 from statsmodels.imputation import mice
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.nonparametric.smoothers_lowess import lowess
+from statsmodels.tools.sm_exceptions import ConvergenceWarning, ValueWarning
 
 try:
     import matplotlib.pyplot as plt
@@ -130,6 +132,168 @@ class TestMICEData:
         assert_equal(predict_miss_kwds["offset"].shape[0], exog_miss.shape[0])
         assert_allclose(predict_obs_kwds["offset"], x5[ixo])
         assert_allclose(predict_miss_kwds["offset"], x5[ixm])
+
+    def test_column_names_not_strings(self):
+        df = pd.DataFrame(np.ones((5, 2)))
+        df.iloc[0, 0] = np.nan
+        with pytest.raises(ValueError, match="column names should be string"):
+            mice.MICEData(df)
+
+    def test_variable_without_observed_values(self):
+        df = pd.DataFrame(
+            {"a": [1.0, 2.0, 3.0, 4.0], "b": [np.nan] * 4, "c": [1.0, np.nan, 2, 3]}
+        )
+        with pytest.raises(ValueError, match="has no observed values"):
+            mice.MICEData(df)
+
+    def test_perturb_gaussian_by_hand(self):
+        # The conditional model is fit by OLS to the current data (observed
+        # values of x4, current imputed values of the predictors), and the
+        # parameters are a draw from the normal approximation of the fit.
+        df = gendat()
+        imp_data = mice.MICEData(df, rng=np.random.default_rng(5))
+        imp_data.update_all()
+        rng = copy.deepcopy(imp_data.rng)
+        imp_data.perturb_params("x4")
+
+        obs = df["x4"].notna().to_numpy()
+        data = imp_data.data
+        exog = np.column_stack(
+            [np.ones(len(data)), data[["x1", "x2", "x3", "x5", "y"]]]
+        )[obs]
+        endog = data["x4"].to_numpy()[obs]
+        params = np.linalg.lstsq(exog, endog, rcond=None)[0]
+        resid = endog - exog @ params
+        scale = resid @ resid / (exog.shape[0] - exog.shape[1])
+        cov = scale * np.linalg.inv(exog.T @ exog)
+        results = imp_data.results["x4"]
+        assert_allclose(results.params, params, rtol=1e-8)
+        assert_allclose(results.cov_params(), cov, rtol=1e-8)
+        draw = rng.multivariate_normal(mean=results.params, cov=results.cov_params())
+        assert_allclose(imp_data.params["x4"], draw, rtol=1e-10)
+
+    @pytest.mark.parametrize("rng_type", ["generator", "randomstate"])
+    def test_perturb_boot_by_hand(self, rng_type):
+        # The bootstrap fit is the OLS fit to a resample (with replacement) of
+        # the rows in which x4 is observed.
+        if rng_type == "generator":
+            rng = np.random.default_rng(6)
+        else:
+            rng = np.random.RandomState(6)
+        df = gendat()
+        imp_data = mice.MICEData(df, perturbation_method="boot", rng=rng)
+        imp_data.update_all()
+        rng = copy.deepcopy(imp_data.rng)
+        imp_data.perturb_params("x4")
+
+        obs = df["x4"].notna().to_numpy()
+        data = imp_data.data
+        exog = np.column_stack(
+            [np.ones(len(data)), data[["x1", "x2", "x3", "x5", "y"]]]
+        )[obs]
+        endog = data["x4"].to_numpy()[obs]
+        m = endog.shape[0]
+        if rng_type == "generator":
+            rix = rng.integers(0, m, size=m)
+        else:
+            rix = rng.randint(0, m, m)
+        params = np.linalg.lstsq(exog[rix], endog[rix], rcond=None)[0]
+        assert_allclose(imp_data.params["x4"], params, rtol=1e-8)
+
+    def test_impute_pmm_nearest_neighbor(self):
+        # With k_pmm=1, predictive mean matching imputes the observed value
+        # whose prediction is closest to the prediction for the missing case.
+        df = gendat()
+        imp_data = mice.MICEData(df, k_pmm=1, rng=np.random.default_rng(7))
+        imp_data.update_all()
+        imp_data.perturb_params("x4")
+        before = imp_data.data.copy()
+        imp_data.impute("x4")
+
+        obs = df["x4"].notna().to_numpy()
+        exog = np.column_stack(
+            [np.ones(len(before)), before[["x1", "x2", "x3", "x5", "y"]]]
+        )
+        pred = exog @ imp_data.params["x4"]
+        dist = np.abs(pred[~obs][:, None] - pred[obs][None, :])
+        expected = before["x4"].to_numpy()[obs][np.argmin(dist, axis=1)]
+        assert_allclose(imp_data.data["x4"].to_numpy()[~obs], expected, rtol=1e-12)
+        other = [c for c in df.columns if c != "x4"]
+        assert_allclose(imp_data.data[other], before[other], rtol=1e-12)
+        assert_allclose(imp_data.data["x4"][obs], df["x4"][obs], rtol=1e-12)
+
+    def test_update_complete_variable(self):
+        # Updating a variable without missing values refits its model but
+        # leaves the data unchanged.
+        df = gendat()
+        df["z"] = np.arange(df.shape[0]) / 10.0
+        imp_data = mice.MICEData(df, rng=np.random.default_rng(8))
+        imp_data.update_all()
+        assert "z" not in imp_data._cycle_order
+        before = imp_data.data.copy()
+        imp_data.update("z")
+        pd.testing.assert_frame_equal(imp_data.data, before)
+        others = [c for c in df.columns if c != "z"]
+        exog = np.column_stack([np.ones(len(before)), before[others]])
+        params = np.linalg.lstsq(exog, before["z"].to_numpy(), rcond=None)[0]
+        assert_allclose(imp_data.results["z"].params, params, rtol=1e-8)
+
+    def test_unknown_perturbation_method(self):
+        imp_data = mice.MICEData(
+            gendat(), perturbation_method="bootstrap", rng=np.random.default_rng(9)
+        )
+        with pytest.raises(ValueError, match="unknown perturbation method"):
+            imp_data.update_all()
+
+    def test_predict_without_predicted_values(self):
+        class ListOLS(sm.OLS):
+            def predict(self, params, exog=None, *args, **kwargs):
+                return list(super().predict(params, exog, *args, **kwargs))
+
+        imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(10))
+        imp_data.set_imputer("x4", model_class=ListOLS)
+        with pytest.raises(ValueError, match="cannot obtain predicted values"):
+            imp_data.update("x4")
+
+    def test_boot_two_column_init_kwds(self):
+        # A PatsyFormula with two columns gives a 2-d keyword argument, whose
+        # rows are resampled together with endog and exog in the bootstrap.
+        rng = np.random.default_rng(12)
+        n, n_groups = 120, 12
+        groups = np.repeat(np.arange(n_groups), n // n_groups).astype(float)
+        x2 = rng.normal(size=n)
+        x3 = rng.normal(size=n)
+        slopes = rng.normal(size=(n_groups, 2))[groups.astype(int)]
+        x1 = 1 + x2 + x3 + slopes[:, 0] * x2 + slopes[:, 1] * x3
+        x1 += 0.5 * rng.normal(size=n)
+        df = pd.DataFrame({"x1": x1, "x2": x2, "x3": x3, "g": groups})
+        df.loc[:14, "x1"] = np.nan
+
+        imp_data = mice.MICEData(df, rng=np.random.default_rng(3))
+        imp_data.set_imputer(
+            "x1",
+            formula="x2 + x3",
+            model_class=sm.MixedLM,
+            init_kwds={
+                "groups": mice.PatsyFormula("g"),
+                "exog_re": mice.PatsyFormula("x2 + x3"),
+            },
+            perturbation_method="boot",
+        )
+        rng = copy.deepcopy(imp_data.rng)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            imp_data.update("x1")
+
+        obs = df["x1"].notna().to_numpy()
+        m = obs.sum()
+        rix = rng.integers(0, m, size=m)
+        model = imp_data.models["x1"]
+        x23 = df.loc[obs, ["x2", "x3"]].to_numpy()[rix]
+        assert_allclose(model.exog_re, x23)
+        assert_allclose(model.exog, np.column_stack([np.ones(m), x23]))
+        assert_allclose(model.endog, df.loc[obs, "x1"].to_numpy()[rix])
+        assert_equal(model.groups, groups[obs][rix])
 
     @pytest.mark.skipif(not PD_LT_3_1_0, reason="SettingWithCopyWarning removed in pandas 3.1.0")
     def test_settingwithcopywarning(self):
@@ -353,6 +517,166 @@ class TestMICEData:
             fig = imp_data.plot_imputed_hist("x4")
             fig.get_axes()[0].set_title("plot_imputed_hist")
             close_figures()
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize("row_order", ["pattern", "proportion", "raw"])
+    @pytest.mark.parametrize("column_order", ["pattern", "proportion", "raw"])
+    def test_plot_missing_pattern_order(self, close_figures, row_order, column_order):
+        df = gendat()
+        df["z"] = 1.0
+        imp_data = mice.MICEData(df, rng=np.random.default_rng(11))
+        miss = df.isna().to_numpy().astype(float)
+
+        fig, ax = plt.subplots()
+        out = imp_data.plot_missing_pattern(
+            ax=ax,
+            row_order=row_order,
+            column_order=column_order,
+            hide_complete_columns=True,
+            color_row_patterns=False,
+        )
+        assert out is fig
+        img = np.asarray(ax.images[0].get_array())
+        labels = [t.get_text() for t in ax.get_xticklabels()]
+
+        # The complete column z is hidden, the others are drawn once each,
+        # and the rows of the image are the rows of the missing indicators.
+        assert sorted(labels) == sorted(c for c in df.columns if c != "z")
+        cols = [list(df.columns).index(c) for c in labels]
+        assert sorted(map(tuple, img)) == sorted(map(tuple, miss[:, cols]))
+
+        if column_order == "raw":
+            assert cols == sorted(cols)
+        elif column_order == "proportion":
+            assert np.all(np.diff(miss.mean(0)[cols]) >= 0)
+        else:
+            assert np.all(np.diff(np.cov(miss.T)[cols, 0]) >= 0)
+        if row_order == "raw":
+            assert_equal(img, miss[:, cols])
+        elif row_order == "proportion":
+            assert np.all(np.diff(img.mean(1)) >= 0)
+        else:
+            assert np.all(np.diff(img @ 2 ** np.arange(img.shape[1])) >= 0)
+
+        # Colored row patterns: same cells, one color per pattern
+        fig, ax = plt.subplots()
+        imp_data.plot_missing_pattern(
+            ax=ax,
+            row_order=row_order,
+            column_order=column_order,
+            hide_complete_columns=True,
+        )
+        img2 = np.asarray(ax.images[0].get_array())
+        assert_equal(img2 > 0, img > 0)
+        patterns = [tuple(r) for r in img]
+        colors = img2.max(1)
+        assert len(set(zip(patterns, colors, strict=True))) == len(set(patterns))
+        assert len(set(colors)) == len(set(patterns))
+
+    @pytest.mark.parametrize("arg", ["row_order", "column_order"])
+    def test_plot_missing_pattern_invalid_order(self, arg):
+        imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(11))
+        with pytest.raises(ValueError, match="is not an allowed value"):
+            imp_data.plot_missing_pattern(**{arg: "random"})
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    def test_plot_bivariate_lowess(self, close_figures):
+        df = gendat()
+        imp_data = mice.MICEData(df, rng=np.random.default_rng(13))
+        imp_data.update_all()
+
+        fig, ax = plt.subplots()
+        out = imp_data.plot_bivariate(
+            "x2", "x4", lowess_args={"io": {"frac": 0.5}}, lowess_min_n=5, ax=ax
+        )
+        assert out is fig
+        x = imp_data.data["x2"].to_numpy()
+        y = imp_data.data["x4"].to_numpy()
+        obs2 = df["x2"].notna().to_numpy()
+        obs4 = df["x4"].notna().to_numpy()
+        keys = ["oo", "io", "oi", "ii"]
+        groups = {
+            "oo": obs2 & obs4,
+            "io": ~obs2 & obs4,
+            "oi": obs2 & ~obs4,
+            "ii": ~obs2 & ~obs4,
+        }
+        for line, key in zip(ax.lines[:4], keys, strict=True):
+            ix = groups[key]
+            assert_allclose(line.get_xydata(), np.column_stack([x[ix], y[ix]]))
+        # Only groups with at least lowess_min_n points get a lowess curve
+        # (3 rows have x2 observed and x4 missing).
+        lowess_keys = [k for k in keys if groups[k].sum() >= 5]
+        assert lowess_keys == ["oo", "io", "ii"]
+        assert len(ax.lines) == 4 + len(lowess_keys)
+        for line, key in zip(ax.lines[4:], lowess_keys, strict=True):
+            ix = groups[key]
+            kwds = {"frac": 0.5} if key == "io" else {}
+            assert_allclose(line.get_xydata(), lowess(y[ix], x[ix], **kwds))
+        assert ax.get_xlabel() == "x2"
+        assert ax.get_ylabel() == "x4"
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    def test_plot_fit_obs_lowess(self, close_figures):
+        df = gendat()
+        imp_data = mice.MICEData(df, rng=np.random.default_rng(14))
+        imp_data.update_all()
+
+        fig, ax = plt.subplots()
+        out = imp_data.plot_fit_obs(
+            "x4", lowess_args={"i": {"frac": 0.8}}, lowess_min_n=5, ax=ax
+        )
+        assert out is fig
+        data = imp_data.data
+        exog = np.column_stack(
+            [np.ones(len(data)), data[["x1", "x2", "x3", "x5", "y"]]]
+        )
+        fitted = exog @ imp_data.results["x4"].params
+        value = data["x4"].to_numpy()
+        obs = df["x4"].notna().to_numpy()
+        groups = [obs, ~obs]
+        for line, ix in zip(ax.lines[:2], groups, strict=True):
+            expected = np.column_stack([value[ix], fitted[ix]])
+            assert_allclose(line.get_xydata(), expected, rtol=1e-10)
+        assert len(ax.lines) == 4
+        for line, ix, kwds in zip(ax.lines[2:], groups, [{}, {"frac": 0.8}], strict=True):
+            expected = lowess(fitted[ix], value[ix], **kwds)
+            assert_allclose(line.get_xydata(), expected, rtol=1e-10)
+        assert ax.get_xlabel() == "x4 observed or imputed"
+
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize("col", ["x1", "z"])
+    def test_plot_imputed_hist_counts(self, close_figures, col):
+        df = gendat()
+        df["z"] = np.arange(df.shape[0]) / 10.0
+        imp_data = mice.MICEData(df, rng=np.random.default_rng(15))
+        imp_data.update_all()
+
+        fig, ax = plt.subplots()
+        out = imp_data.plot_imputed_hist(
+            col,
+            ax=ax,
+            imp_hist_args={"histtype": "bar", "bins": 4},
+            obs_hist_args={"histtype": "bar", "bins": 5},
+            all_hist_args={"histtype": "bar", "bins": 6},
+        )
+        assert out is fig
+        value = imp_data.data[col].to_numpy()
+        obs = df[col].notna().to_numpy()
+        expected = [(value[obs], 5), (value, 6)]
+        labels = ["Obs", "All"]
+        if col == "x1":
+            expected.insert(0, (value[~obs], 4))
+            labels.insert(0, "Imp")
+        assert len(ax.containers) == len(expected)
+        for container, (vals, bins) in zip(ax.containers, expected, strict=True):
+            heights = [patch.get_height() for patch in container]
+            assert_equal(heights, np.histogram(vals, bins=bins)[0])
+        assert [t.get_text() for t in fig.legends[0].get_texts()] == labels
 
 
 class TestMICE:
