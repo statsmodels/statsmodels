@@ -1221,6 +1221,48 @@ class TestGeometric:
         assert_equal(isf, -1)
 
 
+class TestTruncationArgument:
+    """The truncation point of truncatedpoisson and truncatednegbin"""
+
+    def test_minus_one_poisson(self):
+        # truncation=-1 is allowed by the argument check and does not truncate
+        k = np.arange(12)
+        mu = 3.5
+        assert_allclose(truncatedpoisson.pmf(k, mu, -1), poisson.pmf(k, mu), rtol=1e-12)
+        assert_allclose(truncatedpoisson.logpmf(k, mu, -1), poisson.logpmf(k, mu), rtol=1e-12)
+        assert_allclose(truncatedpoisson.cdf(k, mu, -1), poisson.cdf(k, mu), rtol=1e-12)
+        assert_equal(truncatedpoisson.ppf([0.1, 0.5, 0.9], mu, -1), poisson.ppf([0.1, 0.5, 0.9], mu))
+        assert_allclose(truncatedpoisson.mean(mu, -1), mu, rtol=1e-8)
+        assert_equal(truncatedpoisson.support(mu, -1), (0, np.inf))
+
+    def test_minus_one_negbin(self):
+        k = np.arange(20)
+        mu, alpha, p = 3.5, 0.4, 2.0
+        n, prob = truncatednegbin.convert_params(mu, alpha, p)
+        assert_allclose(truncatednegbin.pmf(k, mu, alpha, p, -1), nbinom.pmf(k, n, prob), rtol=1e-12)
+        assert_allclose(truncatednegbin.cdf(k, mu, alpha, p, -1), nbinom.cdf(k, n, prob), rtol=1e-12)
+        assert_equal(truncatednegbin.ppf([0.1, 0.5, 0.9], mu, alpha, p, -1), nbinom.ppf([0.1, 0.5, 0.9], n, prob))
+
+    def test_array_poisson(self):
+        # each element is normalised with its own truncation point
+        mu = np.array([3.0, 3.0, 4.5, 2.0])
+        trunc = np.array([0, 2, 4, 1])
+        x = 6
+        expected = poisson.pmf(x, mu) / poisson.sf(trunc, mu)
+        assert_allclose(truncatedpoisson.pmf(x, mu, trunc), expected, rtol=1e-12)
+        assert_allclose(truncatedpoisson.logpmf(x, mu, trunc), np.log(expected), rtol=1e-12)
+        # x below or at the truncation point has zero probability
+        assert_equal(truncatedpoisson.pmf(np.array([0, 2, 4, 1]), mu, trunc), 0)
+
+    def test_array_negbin(self):
+        mu, alpha, p = 3.5, 0.4, 2.0
+        trunc = np.array([0, 2, 4, 6])
+        n, prob = truncatednegbin.convert_params(mu, alpha, p)
+        expected = nbinom.pmf(7, n, prob) / nbinom.sf(trunc, n, prob)
+        assert_allclose(truncatednegbin.pmf(7, mu, alpha, p, trunc), expected, rtol=1e-12)
+        assert_allclose(truncatednegbin.logpmf(7, mu, alpha, p, trunc), np.log(expected), rtol=1e-12)
+
+
 class TestTruncatedNBP:
     """
     Test Truncated Poisson distribution
