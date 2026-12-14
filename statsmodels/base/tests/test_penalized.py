@@ -789,6 +789,67 @@ class TestPenalizedGLMGaussianL2(CheckPenalizedGaussian):
         cls.rtol = 1e-5
 
 
+@pytest.fixture(scope="module")
+def poisson_ridge_data():
+    rng = np.random.default_rng(4321)
+    exog = np.column_stack((np.ones(200), rng.standard_normal((200, 2))))
+    endog = rng.poisson(np.exp(0.5 + 0.3 * exog[:, 1]))
+    return endog, exog
+
+
+def test_penalized_derivatives_pen_weight(poisson_ridge_data):
+    # With an L2 penalty, the penalized log-likelihood and its derivatives
+    # are those of the model minus pen_weight times the closed-form penalty.
+    # An explicit pen_weight overrides the one of the model.
+    endog, exog = poisson_ridge_data
+    weights = np.array([0.0, 1.0, 2.0])
+    mod = PoissonPenalized(
+        endog, exog, penal=smpen.L2(weights=weights), pen_weight=5.0
+    )
+    mod_unpen = Poisson(endog, exog)
+    params = np.array([0.4, 0.2, -0.1])
+    pen_weight = 3.0
+    pen_deriv = 2 * weights * params
+    llf = mod_unpen.loglike(params) - pen_weight * np.sum(weights * params**2)
+    score = mod_unpen.score(params) - pen_weight * pen_deriv
+    hessian = mod_unpen.hessian(params) - pen_weight * np.diag(2 * weights)
+    assert_allclose(mod.loglike(params, pen_weight=pen_weight), llf, rtol=1e-13)
+    assert_allclose(mod.score(params, pen_weight=pen_weight), score, rtol=1e-13)
+    assert_allclose(
+        mod.score_obs(params, pen_weight=pen_weight),
+        mod_unpen.score_obs(params) - pen_weight / len(endog) * pen_deriv,
+        rtol=1e-13,
+    )
+    assert_allclose(mod.hessian(params, pen_weight=pen_weight), hessian, rtol=1e-13)
+    for method, rtol in [("fd", 1e-7), ("cs", 1e-12)]:
+        assert_allclose(
+            mod.score_numdiff(params, pen_weight=pen_weight, method=method),
+            score,
+            rtol=rtol,
+        )
+    assert_allclose(
+        mod.hessian_numdiff(params, pen_weight=pen_weight), hessian, rtol=1e-5
+    )
+    with pytest.raises(ValueError, match="method not recognized"):
+        mod.score_numdiff(params, method="bad")
+
+
+def test_trim_nothing_dropped(poisson_ridge_data):
+    # No parameter is below the threshold of trim, the estimates are those
+    # of the ridge regression of the elastic net with
+    # alpha = 2 * pen_weight * weights / nobs
+    endog, exog = poisson_ridge_data
+    weights = np.array([0.0, 1.0, 1.0])
+    penal = smpen.L2(weights=weights)
+    mod = PoissonPenalized(endog, exog, penal=penal, pen_weight=4.0)
+    res = mod.fit(method="newton", trim=True, disp=0)
+    res_enet = GLM(endog, exog, family=family.Poisson()).fit_regularized(
+        alpha=2 * 4.0 * weights / len(endog), L1_wt=0.0, cnvrg_tol=1e-12
+    )
+    assert np.all(np.abs(res.params) > 1e-4)
+    assert_allclose(res.params, res_enet.params, rtol=1e-5)
+
+
 def _penalized_ls_sandwich(endog, exog, restriction, pen_weight):
     """Closed form of the L2 penalized least squares estimate
 
