@@ -753,15 +753,29 @@ def _invert_test_confint(
         # solves exp(-nobs * rate) = alpha.
         return np.float64(0), np.float64(-np.log(alpha) / nobs)
 
-    def func(r):
-        v = (test_poisson(count, nobs, value=r, method=method)[1] - alpha) ** 2
-        return v
+    # The limits are the roots of the one-sided p-values, which are monotone
+    # in the rate: the "larger" p-value increases and the "smaller" p-value
+    # decreases. The two-sided p-value is twice the smaller of the two, so
+    # these are also the roots of the two-sided p-value minus alpha.
+    # The mid-p tails are smaller than the exact tails, so the central exact
+    # interval at the same alpha brackets both roots. A local minimizer of
+    # (pvalue - alpha)**2 can step to negative rates, which test_poisson
+    # rejects, and stops at an absolute tolerance that is coarse for small
+    # rates.
+    ci_start = confint_poisson(count, nobs, method=method_start, alpha=alpha)
+    low_start, upp_start = float(ci_start[0]), float(ci_start[1])
 
-    ci = confint_poisson(count, nobs, method=method_start)
-    low = optimize.fmin(func, ci[0], xtol=1e-8, disp=False)
-    upp = optimize.fmin(func, ci[1], xtol=1e-8, disp=False)
-    assert np.size(low) == 1
-    return low[0], upp[0]
+    def pvalue(r, alternative):
+        res = test_poisson(count, nobs, value=r, method=method, alternative=alternative)
+        return res.pvalue - alpha / 2
+
+    low = optimize.brentq(
+        pvalue, low_start, upp_start, args=("larger",), xtol=1e-300, rtol=1e-13
+    )
+    upp = optimize.brentq(
+        pvalue, low_start, upp_start, args=("smaller",), xtol=1e-300, rtol=1e-13
+    )
+    return np.float64(low), np.float64(upp)
 
 
 def _invert_test_confint_2indep(
