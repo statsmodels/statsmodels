@@ -3,6 +3,7 @@ import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal
+import pandas as pd
 import pytest
 
 from statsmodels.datasets import star98
@@ -72,6 +73,20 @@ class TestDescriptiveStatistics(GenRes):
             self.res2.mv_test_mean_wts,
             4,
         )
+
+    @pytest.mark.parametrize(
+        "mu_array",
+        [[14, 56], (14.0, 56.0), pd.Series([14.0, 56.0]), np.array([[14], [56]])],
+        ids=["list", "tuple", "series", "column"],
+    )
+    def test_mv_test_mean_array_like(self, mu_array):
+        res = self.mvres1.mv_test_mean(mu_array, result_object=True)
+        assert_allclose(res[:2], self.res2.mv_test_mean, rtol=1e-5)
+
+    @pytest.mark.parametrize("mu_array", [[14.0], [14.0, 56.0, 1.0]])
+    def test_mv_test_mean_wrong_length(self, mu_array):
+        with pytest.raises(ValueError, match="same number of elements"):
+            self.mvres1.mv_test_mean(mu_array, result_object=True)
 
     @pytest.mark.thread_unsafe("calculation sets attributes and is not thread safe")
     def test_test_skew(self):

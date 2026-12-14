@@ -25,7 +25,7 @@ from scipy.stats import chi2, kurtosis, skew
 
 from statsmodels.base.optimizer import _fit_newton
 from statsmodels.graphics import utils
-from statsmodels.tools.validation import bool_like
+from statsmodels.tools.validation import array_like, bool_like
 
 
 class EmpLikeTestResult(NamedTuple):
@@ -1248,9 +1248,14 @@ class DescStatMV(_OptFuncts):
 
         Parameters
         ----------
-        mu_array : 1d array
+        mu_array : array_like
             Hypothesized values for the mean.  Must have same number of
             elements as columns in endog
+
+            .. versionchanged:: 0.16.0
+
+               Lists and other array_like values are accepted. Only an
+               ndarray was accepted before.
 
         return_weights : bool, optional
             If True, returns the weights that maximize the
@@ -1283,6 +1288,7 @@ class DescStatMV(_OptFuncts):
             tuple.
         """
         result_object = bool_like(result_object, "result_object", optional=True)
+        mu_array = array_like(mu_array, "mu_array", ndim=1)
         endog = self.endog
         nobs = self.nobs
         if len(mu_array) != endog.shape[1]:
