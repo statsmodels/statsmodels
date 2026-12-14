@@ -43,8 +43,9 @@ def pytest_warns(
 
     Parameters
     ----------
-    warning : type[Warning], tuple[type[Warning], ...], or None
-        None if no warning is produced, or a single or multiple Warnings.
+    warning : Warning subclass, tuple of Warning subclasses, or None
+        The expected warning category, or categories, or None if the block
+        must not warn.
 
     Returns
     -------
