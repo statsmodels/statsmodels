@@ -264,9 +264,10 @@ class CumIncidenceRight:
     cinc : list of ndarray
         cinc[k-1] contains the estimated cumulative incidence rates
         for outcome k=1,2,...
-    cinc_se : list of ndarray or None
-        The standard errors for the values in `cinc`.  Not available when
-        exog and/or frequency weights are provided.
+    cinc_se : list of ndarray, ndarray or None
+        The standard errors for the values in `cinc`.  Not available with
+        frequency weights, when it is None, or with exog, when it is an
+        array of NaN with a row for each cause.
 
         .. versionchanged:: 0.16.0
 
