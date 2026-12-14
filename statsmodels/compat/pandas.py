@@ -159,15 +159,12 @@ def rands_array(generator, nchars, size):
     Returns
     -------
     ndarray
-        An object array of `size` random strings of letters and digits.
+        An array of `size` random strings of letters and digits.
     """
     rands_chars = np.array(
         list(string.ascii_letters + string.digits), dtype=(np.str_, 1)
     )
-    retval = generator.choice(rands_chars, size=nchars * size).view(
-        (np.str_, nchars)
-    )
-    return retval.astype("O")
+    return generator.choice(rands_chars, size=nchars * size).view((np.str_, nchars))
 
 
 def make_dataframe(generator=None):
