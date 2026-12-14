@@ -1,19 +1,6 @@
-from statsmodels.compat.patsy import monkey_patch_cat_dtype
-
 from statsmodels._version import __version__, __version_tuple__
 
 __version_info__ = __version_tuple__
-
-monkey_patch_cat_dtype()
-
-debug_warnings = False
-
-if debug_warnings:
-    import warnings
-
-    warnings.simplefilter("default")
-    # use the following to raise an exception for debugging specific warnings
-    # warnings.filterwarnings("error", message=".*integer.*")
 
 
 def test(extra_args=None, exit=False):
@@ -22,16 +9,18 @@ def test(extra_args=None, exit=False):
 
     Parameters
     ----------
-    extra_args : list[str]
-        List of argument to pass to pytest when running the test suite. The
-        default is ['--tb=short', '--disable-pytest-warnings'].
-    exit : bool
-        Flag indicating whether the test runner should exit when finished.
+    extra_args : list of str, optional
+        Command line arguments to pass to pytest. If None, the default is
+        ``["--tb=short", "--disable-pytest-warnings"]``.
+    exit : bool, optional
+        If True, call `sys.exit` with the pytest exit status after the run
+        completes.
 
     Returns
     -------
-    int
-        The status code from the test run if exit is False.
+    bool
+        True if the exit status of pytest is 0, that is, if all tests
+        passed. Nothing is returned if `exit` is True.
     """
     from .tools._test_runner import PytestTester
 

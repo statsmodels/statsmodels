@@ -1,48 +1,23 @@
-from __future__ import annotations
+"""Typing aliases used by statsmodels"""
 
-from typing import TYPE_CHECKING, Any, Union
 from collections.abc import Sequence
+from typing import TypeAlias
 
-from packaging.version import parse
+import numpy as np
+from numpy.typing import ArrayLike, DTypeLike, NDArray
 from pandas import DataFrame, Series
 
-if TYPE_CHECKING:
-    import numpy as np
-
-    if parse(np.__version__) < parse("1.22.0"):
-        raise NotImplementedError(
-            "NumPy 1.22.0 or later required for type checking"
-        )
-    from numpy.typing import (
-        ArrayLike as ArrayLike,
-        DTypeLike,
-        NDArray,
-        _FloatLike_co,
-        _UIntLike_co,
-    )
-
-    _ExtendedFloatLike_co = Union[_FloatLike_co, _UIntLike_co]
-    NumericArray = NDArray[Any, np.dtype[_ExtendedFloatLike_co]]
-    Float64Array = NDArray[Any, np.double]
-    ArrayLike1D = Union[Sequence[Union[float, int]], NumericArray, Series]
-    ArrayLike2D = Union[
-        Sequence[Sequence[Union[float, int]]], NumericArray, DataFrame
-    ]
-else:
-    ArrayLike = Any
-    DTypeLike = Any
-    Float64Array = Any
-    NumericArray = Any
-    ArrayLike1D = Any
-    ArrayLike2D = Any
-    NDArray = Any
+NumericArray: TypeAlias = NDArray[np.bool_ | np.integer | np.floating]
+Float64Array: TypeAlias = NDArray[np.float64]
+ArrayLike1D: TypeAlias = Sequence[float] | NumericArray | Series
+ArrayLike2D: TypeAlias = Sequence[Sequence[float]] | NumericArray | DataFrame
 
 __all__ = [
     "ArrayLike",
-    "DTypeLike",
-    "Float64Array",
     "ArrayLike1D",
     "ArrayLike2D",
+    "DTypeLike",
+    "Float64Array",
     "NDArray",
     "NumericArray",
 ]

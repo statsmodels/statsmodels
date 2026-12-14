@@ -1,0 +1,22 @@
+- For SVAR results, :meth:`~statsmodels.tsa.vector_ar.irf.IRAnalysis.plot` with
+  ``stderr_type="asym"``, the default, drew the asymptotic error
+  bands of the reduced-form responses around the structural
+  responses, and :meth:`~statsmodels.tsa.vector_ar.irf.IRAnalysis.plot_cum_effects`
+  plotted the reduced-form cumulative responses, long-run effects
+  and error bands. Both plot the structural responses with the
+  asymptotic error bands of the structural responses for
+  ``"asym"``. These bands are NaN, with a
+  ``HessianInversionWarning``, if the SVAR is not identified at the
+  estimates, which is possible only after ``fit(override=True)``.
+  ``plot_cum_effects`` uses the Monte Carlo bands of
+  :meth:`~statsmodels.tsa.vector_ar.svar_model.SVARResults.sirf_errband_mc` for ``"mc"``,
+  as ``plot`` does, and raises a ``ValueError`` for ``orth=True``
+  instead of an ``AttributeError``. :pr:`11374`
+- ``cov``, ``cum_effect_cov``, ``lr_effect_cov``, ``stderr``,
+  ``cum_effect_stderr`` and ``lr_effect_stderr`` of
+  :class:`~statsmodels.tsa.vector_ar.irf.IRAnalysis` raise a ``ValueError`` with
+  ``orth=True`` for SVAR results, and so does its attribute ``H``,
+  the derivative of the Cholesky factor of ``sigma_u``. They used
+  ``inv(A) @ B`` in place of the Cholesky factor, so the
+  covariances were wrong unless the SVAR is recursive, and ``H``
+  had no meaning. :pr:`11374`

@@ -1,0 +1,4 @@
+- ``fmt_1_right``, ``fmt2`` and ``fmt3`` of
+  ``statsmodels.iolib.tableformatting``, which no table uses,
+  are deprecated. They give a ``FutureWarning``, and will be removed after
+  statsmodels 0.18 is released. :pr:`11438`

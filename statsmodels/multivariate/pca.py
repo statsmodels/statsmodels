@@ -7,17 +7,30 @@ Modified by Kevin Sheppard
 import numpy as np
 import pandas as pd
 
-from statsmodels.tools.sm_exceptions import (ValueWarning,
-                                             EstimationWarning)
-from statsmodels.tools.validation import (string_like,
-                                          array_like,
-                                          bool_like,
-                                          float_like,
-                                          int_like,
-                                          )
+from statsmodels.tools.sm_exceptions import EstimationWarning, ValueWarning
+from statsmodels.tools.validation import (
+    array_like,
+    bool_like,
+    float_like,
+    int_like,
+    string_like,
+)
 
 
 def _norm(x):
+    """
+    Compute the Euclidean (L2) norm of an array
+
+    Parameters
+    ----------
+    x : ndarray
+        Array whose norm is computed.
+
+    Returns
+    -------
+    float
+        The Euclidean norm of x.
+    """
     return np.sqrt(np.sum(x * x))
 
 
@@ -30,11 +43,11 @@ class PCA:
     data : array_like
         Variables in columns, observations in rows.
     ncomp : int, optional
-        Number of components to return.  If None, returns the as many as the
+        Number of components to return.  If None, returns as many as the
         smaller of the number of rows or columns in data.
     standardize : bool, optional
         Flag indicating to use standardized data with mean 0 and unit
-        variance.  standardized being True implies demean.  Using standardized
+        variance.  standardize being True implies demean.  Using standardized
         data is equivalent to computing principal components from the
         correlation matrix of data.
     demean : bool, optional
@@ -42,7 +55,7 @@ class PCA:
         components.  demean is ignored if standardize is True. Demeaning data
         but not standardizing is equivalent to computing principal components
         from the covariance matrix of data.
-    normalize : bool , optional
+    normalize : bool, optional
         Indicates whether to normalize the factors to have unit inner product.
         If False, the loadings will have unit inner product.
     gls : bool, optional
@@ -50,19 +63,31 @@ class PCA:
         in the first step principal components are used to estimate residuals,
         and then the inverse residual variance is used as a set of weights to
         estimate the final principal components.  Setting gls to True requires
-        ncomp to be less then the min of the number of rows or columns.
-    weights : ndarray, optional
-        Series weights to use after transforming data according to standardize
-        or demean when computing the principal components.
-    method : str, optional
+        ncomp to be strictly less than nvar, the number of variables (columns)
+        in data.
+    weights : array_like, optional
+        1-d array of nvar weights, one for each variable (column) in data,
+        applied after transforming data according to standardize or demean
+        when computing the principal components.  The weights are rescaled to
+        have a root mean square of 1.
+    method : {'svd', 'eig', 'nipals'}, optional
         Sets the linear algebra routine used to compute eigenvectors:
 
         * 'svd' uses a singular value decomposition (default).
         * 'eig' uses an eigenvalue decomposition of a quadratic form
         * 'nipals' uses the NIPALS algorithm and can be faster than SVD when
-          ncomp is small and nvars is large. See notes about additional changes
-          when using NIPALS.
-    missing : {str, None}
+          ncomp is small and nvars is large. tol and max_iter control its
+          convergence.  When ncomp is larger than the rank of the
+          transformed data, the components beyond the rank have eigenvalues
+          that are zero up to rounding and eigenvectors orthogonal to those
+          of the other components, as with 'svd'.
+
+        .. versionchanged:: 0.16.0
+           With 'nipals', the components beyond the rank of the transformed
+           data were computed from rounding noise, so their eigenvectors
+           were not orthogonal to the others, and projection and rsquare
+           were wrong.
+    missing : {'drop-row', 'drop-col', 'drop-min', 'fill-em', None}, optional
         Method for missing data.  Choices are:
 
         * 'drop-row' - drop rows with missing values.
@@ -70,14 +95,15 @@ class PCA:
         * 'drop-min' - drop either rows or columns, choosing by data retention.
         * 'fill-em' - use EM algorithm to fill missing value.  ncomp should be
           set to the number of factors required.
-        * `None` raises if data contains NaN values.
+        * `None` raises if data contains non-finite values.
     tol : float, optional
         Tolerance to use when checking for convergence when using NIPALS.
+        Must be strictly between 0 and 1.
     max_iter : int, optional
         Maximum iterations when using NIPALS.
-    tol_em : float
+    tol_em : float, optional
         Tolerance to use when checking for convergence of the EM algorithm.
-    max_em_iter : int
+    max_em_iter : int, optional
         Maximum iterations for the EM algorithm.
     svd_full_matrices : bool, optional
         If the 'svd' method is selected, this flag is used to set the parameter
@@ -86,41 +112,67 @@ class PCA:
 
     Attributes
     ----------
-    factors : array or DataFrame
-        nobs by ncomp array of principal components (scores)
-    scores :  array or DataFrame
-        nobs by ncomp array of principal components - identical to factors
-    loadings : array or DataFrame
-        ncomp by nvar array of principal component loadings for constructing
-        the factors
-    coeff : array or DataFrame
+    factors : ndarray or DataFrame
+        nobs by ncomp array of principal components (scores).
+    scores : ndarray or DataFrame
+        nobs by ncomp array of principal components - identical to factors.
+    loadings : ndarray or DataFrame
         nvar by ncomp array of principal component loadings for constructing
-        the projections
-    projection : array or DataFrame
-        nobs by var array containing the projection of the data onto the ncomp
-        estimated factors
-    rsquare : array or Series
-        ncomp array where the element in the ith position is the R-square
-        of including the fist i principal components.  Note: values are
-        calculated on the transformed data, not the original data
-    ic : array or DataFrame
-        ncomp by 3 array containing the Bai and Ng (2003) Information
-        criteria.  Each column is a different criteria, and each row
-        represents the number of included factors.
-    eigenvals : array or Series
-        nvar array of eigenvalues
-    eigenvecs : array or DataFrame
-        nvar by nvar array of eigenvectors
+        the factors.
+    coeff : ndarray or DataFrame
+        ncomp by nvar array of principal component loadings for constructing
+        the projections.
+    projection : ndarray or DataFrame
+        nobs by nvar array containing the projection of the data onto the
+        ncomp estimated factors.
+    rsquare : ndarray or Series
+        (ncomp + 1) array where the element in the ith position is the
+        R-square of including the first i principal components, so that the
+        first element is 0.  Note: values are calculated on the transformed
+        data, not the original data.
+    ic : ndarray or DataFrame
+        (ncomp + 1) by 3 array containing the Bai and Ng (2002) Information
+        criteria.  Each column is a different criteria, and the row in the
+        ith position uses the first i factors.  When the residual sum of
+        squares for some number of factors is zero up to rounding, at most
+        1000 times the machine epsilon times the total sum of squares, that
+        row and all later rows are omitted.  This is always the case for the
+        row that uses all components when ncomp is the rank of the
+        transformed data.  The criteria use the log of the residual sum of
+        squares in place of the log of its mean, which shifts every
+        criterion by log(nobs * nvar) and does not change the number of
+        factors that minimizes it.
+
+        .. versionchanged:: 0.16.0
+           A residual sum of squares that is zero up to rounding omits its
+           row.  Before, only a residual sum of squares that was not
+           positive did, so the row that uses all components often held the
+           log of rounding noise, which made it the smallest value of every
+           criterion.
+    eigenvals : ndarray or Series
+        ncomp array of the largest eigenvalues of the cross-product matrix of
+        transformed_data (its squared singular values), largest first.
+    eigenvecs : ndarray or DataFrame
+        nvar by ncomp array of the corresponding eigenvectors, identical to
+        loadings.
+
+        .. versionchanged:: 0.16.0
+           When data is a DataFrame, eigenvecs is labeled like loadings, with
+           the columns of data as its index and the component names as its
+           columns.  Before, it had a RangeIndex and columns named
+           eigenvec_0, eigenvec_1, ...
     weights : ndarray
         nvar array of weights used to compute the principal components,
-        normalized to unit length
+        normalized to have a root mean square of 1.
     transformed_data : ndarray
         Standardized, demeaned and weighted data used to compute
-        principal components and related quantities
+        principal components and related quantities.
+    data : ndarray
+        The data as a 2-d float array, before missing values are handled.
     cols : ndarray
-        Array of indices indicating columns used in the PCA
+        Array of indices indicating columns used in the PCA.
     rows : ndarray
-        Array of indices indicating rows used in the PCA
+        Array of indices indicating rows used in the PCA.
 
     Notes
     -----
@@ -129,42 +181,55 @@ class PCA:
     will instead only demean, and setting both standardized and
     demean to False will not alter the data.
 
-    Once the data have been transformed, the following relationships hold when
-    the number of components (ncomp) is the same as tne minimum of the number
-    of observation or the number of variables.
+    When data is a DataFrame, factors, scores, loadings, coeff, projection,
+    eigenvecs and ic are DataFrames and eigenvals and rsquare are Series.
+    Rows and columns that correspond to observations and variables are
+    labeled with the index and columns of data.
 
-    .. math:
+    Once the data have been transformed, the following relationships hold when
+    the number of components (ncomp) is the same as the minimum of the number
+    of observation or the number of variables, and normalize is False.
+
+    .. math::
 
         X' X = V \\Lambda V'
 
-    .. math:
+    .. math::
 
         F = X V
 
-    .. math:
+    .. math::
 
         X = F V'
 
     where X is the `data`, F is the array of principal components (`factors`
     or `scores`), and V is the array of eigenvectors (`loadings`) and V' is
-    the array of factor coefficients (`coeff`).
+    the array of factor coefficients (`coeff`).  When normalize is True, the
+    factors are rescaled to unit length, :math:`F = X V \\Lambda^{-1/2}`, and
+    the coefficients are :math:`\\Lambda^{1/2} V'`.
 
     When weights are provided, the principal components are computed from the
     modified data
 
-    .. math:
+    .. math::
 
-        \\Omega^{-\\frac{1}{2}} X
+        X \\Omega^{\\frac{1}{2}}
 
-    where :math:`\\Omega` is a diagonal matrix composed of the weights. For
+    where :math:`\\Omega` is a diagonal matrix composed of the weights,
+    so that each column of X is scaled by the square root of its weight. For
     example, when using the GLS version of PCA, the elements of :math:`\\Omega`
     will be the inverse of the variances of the residuals from
 
-    .. math:
+    .. math::
 
         X - F V'
 
     where the number of factors is less than the rank of X
+
+    .. versionchanged:: 0.16.0
+       With ``weights`` or ``gls=True``, ``rsquare``, ``ic`` and
+       ``plot_rsquare`` were wrong and are now correct. With ``gls=True`` and
+       initial ``weights``, the weights that ``gls`` estimates change as well.
 
     References
     ----------
@@ -195,10 +260,23 @@ class PCA:
     (100, 1)
     """
 
-    def __init__(self, data, ncomp=None, standardize=True, demean=True,
-                 normalize=True, gls=False, weights=None, method='svd',
-                 missing=None, tol=5e-8, max_iter=1000, tol_em=5e-8,
-                 max_em_iter=100, svd_full_matrices=False):
+    def __init__(
+        self,
+        data,
+        ncomp=None,
+        standardize=True,
+        demean=True,
+        normalize=True,
+        gls=False,
+        weights=None,
+        method="svd",
+        missing=None,
+        tol=5e-8,
+        max_iter=1000,
+        tol_em=5e-8,
+        max_em_iter=100,
+        svd_full_matrices=False,
+    ):
         self._index = None
         self._columns = []
         if isinstance(data, pd.DataFrame):
@@ -212,7 +290,7 @@ class PCA:
         self._svd_full_matrices = bool_like(svd_full_matrices, "svd_fm")
         self._tol = float_like(tol, "tol")
         if not 0 < self._tol < 1:
-            raise ValueError('tol must be strictly between 0 and 1')
+            raise ValueError("tol must be strictly between 0 and 1")
         self._max_iter = int_like(max_iter, "int_like")
         self._max_em_iter = int_like(max_em_iter, "max_em_iter")
         self._tol_em = float_like(tol_em, "tol_em")
@@ -228,28 +306,31 @@ class PCA:
         else:
             weights = np.array(weights).flatten()
             if weights.shape[0] != self._nvar:
-                raise ValueError('weights should have nvar elements')
-            weights = weights / np.sqrt((weights ** 2.0).mean())
+                raise ValueError("weights should have nvar elements")
+            weights = weights / np.sqrt((weights**2.0).mean())
         self.weights = weights
 
         # Check ncomp against maximum
         min_dim = min(self._nobs, self._nvar)
+        ncomp = int_like(ncomp, "ncomp", optional=True)
+        if ncomp is not None and ncomp < 1:
+            raise ValueError(f"ncomp must be a positive integer, got {ncomp}")
         self._ncomp = min_dim if ncomp is None else ncomp
         if self._ncomp > min_dim:
             import warnings
 
-            warn = 'The requested number of components is more than can be ' \
-                   'computed from data. The maximum number of components is ' \
-                   'the minimum of the number of observations or variables'
-            warnings.warn(warn, ValueWarning)
+            warn = (
+                "The requested number of components is more than can be "
+                "computed from data. The maximum number of components is "
+                "the minimum of the number of observations or variables"
+            )
+            warnings.warn(warn, ValueWarning, stacklevel=2)
             self._ncomp = min_dim
 
-        self._method = method
         # Workaround to avoid instance methods in __dict__
-        if self._method not in ('eig', 'svd', 'nipals'):
-            raise ValueError(f'method {method} is not known.')
-        if self._method == 'svd':
-            self._svd_full_matrices = True
+        self._method = string_like(
+            method, "method", options=("eig", "svd", "nipals"), lower=False
+        )
 
         self.rows = np.arange(self._nobs)
         self.cols = np.arange(self._nvar)
@@ -263,10 +344,12 @@ class PCA:
         if self._ncomp == np.min(self.data.shape):
             self._ncomp = np.min(self._adjusted_data.shape)
         elif self._ncomp > np.min(self._adjusted_data.shape):
-            raise ValueError('When adjusting for missing values, user '
-                             'provided ncomp must be no larger than the '
-                             'smallest dimension of the '
-                             'missing-value-adjusted data size.')
+            raise ValueError(
+                "When adjusting for missing values, user "
+                "provided ncomp must be no larger than the "
+                "smallest dimension of the "
+                "missing-value-adjusted data size."
+            )
 
         # Attributes and internal values
         self._tss = 0.0
@@ -312,14 +395,14 @@ class PCA:
             index = np.logical_not(np.any(np.isnan(x), 1))
             return x[index, :], index
 
-        if self._missing == 'drop-col':
+        if self._missing == "drop-col":
             self._adjusted_data, index = keep_col(self.data)
             self.cols = np.where(index)[0]
             self.weights = self.weights[index]
-        elif self._missing == 'drop-row':
+        elif self._missing == "drop-row":
             self._adjusted_data, index = keep_row(self.data)
             self.rows = np.where(index)[0]
-        elif self._missing == 'drop-min':
+        elif self._missing == "drop-min":
             drop_col, drop_col_index = keep_col(self.data)
             drop_col_size = drop_col.size
 
@@ -333,15 +416,17 @@ class PCA:
                 self._adjusted_data = drop_col
                 self.weights = self.weights[drop_col_index]
                 self.cols = np.where(drop_col_index)[0]
-        elif self._missing == 'fill-em':
+        elif self._missing == "fill-em":
             self._adjusted_data = self._fill_missing_em()
         elif self._missing is None:
             if not np.isfinite(self._adjusted_data).all():
-                raise ValueError("""\
+                raise ValueError(
+                    """\
 data contains non-finite values (inf, NaN). You should drop these values or
-use one of the methods for adjusting data for missing-values.""")
+use one of the methods for adjusting data for missing-values."""
+                )
         else:
-            raise ValueError('missing method is not known.')
+            raise ValueError("missing method is not known.")
 
         if self._index is not None:
             self._columns = self._columns[self.cols]
@@ -349,21 +434,22 @@ use one of the methods for adjusting data for missing-values.""")
 
         # Check adjusted data size
         if self._adjusted_data.size == 0:
-            raise ValueError('Removal of missing values has eliminated '
-                             'all data.')
+            raise ValueError("Removal of missing values has eliminated all data.")
 
     def _compute_gls_weights(self):
         """
         Computes GLS weights based on percentage of data fit
         """
         projection = np.asarray(self.project(transform=False))
-        errors = self.transformed_data - projection
+        errors = self.transformed_data / np.sqrt(self.weights) - projection
         if self._ncomp == self._nvar:
-            raise ValueError('gls can only be used when ncomp < nvar '
-                             'so that residuals have non-zero variance')
-        var = (errors ** 2.0).mean(0)
+            raise ValueError(
+                "gls can only be used when ncomp < nvar "
+                "so that residuals have non-zero variance"
+            )
+        var = (errors**2.0).mean(0)
         weights = 1.0 / var
-        weights = weights / np.sqrt((weights ** 2.0).mean())
+        weights = weights / np.sqrt((weights**2.0).mean())
         nvar = self._nvar
         eff_series_perc = (1.0 / sum((weights / weights.sum()) ** 2.0)) / nvar
         if eff_series_perc < 0.1:
@@ -373,7 +459,7 @@ use one of the methods for adjusting data for missing-values.""")
             warn = f"""\
 Many series are being down weighted by GLS. Of the {nvar} series, the GLS
 estimates are based on only {eff_series} (effective) series."""
-            warnings.warn(warn, EstimationWarning)
+            warnings.warn(warn, EstimationWarning, stacklevel=2)
 
         self.weights = weights
 
@@ -388,45 +474,48 @@ estimates are based on only {eff_series} (effective) series."""
     def __repr__(self):
         string = self.__str__()
         string = string[:-1]
-        string += ', id: ' + hex(id(self)) + ')'
+        string += ", id: " + hex(id(self)) + ")"
         return string
 
     def __str__(self):
-        string = 'Principal Component Analysis('
-        string += 'nobs: ' + str(self._nobs) + ', '
-        string += 'nvar: ' + str(self._nvar) + ', '
+        string = "Principal Component Analysis("
+        string += "nobs: " + str(self._nobs) + ", "
+        string += "nvar: " + str(self._nvar) + ", "
         if self._standardize:
-            kind = 'Standardize (Correlation)'
+            kind = "Standardize (Correlation)"
         elif self._demean:
-            kind = 'Demean (Covariance)'
+            kind = "Demean (Covariance)"
         else:
-            kind = 'None'
-        string += 'transformation: ' + kind + ', '
+            kind = "None"
+        string += "transformation: " + kind + ", "
         if self._gls:
-            string += 'GLS, '
-        string += 'normalization: ' + str(self._normalize) + ', '
-        string += 'number of components: ' + str(self._ncomp) + ', '
-        string += 'method: ' + 'Eigenvalue' if self._method == 'eig' else 'SVD'
-        string += ')'
+            string += "GLS, "
+        string += "normalization: " + str(self._normalize) + ", "
+        string += "number of components: " + str(self._ncomp) + ", "
+        methods = {"eig": "Eigenvalue", "svd": "SVD", "nipals": "NIPALS"}
+        string += "method: " + methods[self._method]
+        string += ")"
         return string
 
     def _prepare_data(self):
         """
-        Standardize or demean data.
+        Standardize or demean data
         """
         adj_data = self._adjusted_data
         if np.all(np.isnan(adj_data)):
-            return np.empty(adj_data.shape[1]).fill(np.nan)
+            result = np.empty(adj_data.shape[1])
+            result.fill(np.nan)
+            return result
 
         self._mu = np.nanmean(adj_data, axis=0)
         self._sigma = np.sqrt(np.nanmean((adj_data - self._mu) ** 2.0, axis=0))
         if self._standardize:
             data = (adj_data - self._mu) / self._sigma
         elif self._demean:
-            data = (adj_data - self._mu)
+            data = adj_data - self._mu
         else:
             data = adj_data
-        return data / np.sqrt(self.weights)
+        return data * np.sqrt(self.weights)
 
     def _compute_eig(self):
         """
@@ -434,9 +523,9 @@ estimates are based on only {eff_series} (effective) series."""
 
         This is a workaround to avoid instance methods in __dict__
         """
-        if self._method == 'eig':
+        if self._method == "eig":
             return self._compute_using_eig()
-        elif self._method == 'svd':
+        elif self._method == "svd":
             return self._compute_using_svd()
         else:  # self._method == 'nipals'
             return self._compute_using_nipals()
@@ -445,7 +534,7 @@ estimates are based on only {eff_series} (effective) series."""
         """SVD method to compute eigenvalues and eigenvecs"""
         x = self.transformed_data
         u, s, v = np.linalg.svd(x, full_matrices=self._svd_full_matrices)
-        self.eigenvals = s ** 2.0
+        self.eigenvals = s**2.0
         self.eigenvecs = v.T
 
     def _compute_using_eig(self):
@@ -467,7 +556,15 @@ estimates are based on only {eff_series} (effective) series."""
         tol, max_iter, ncomp = self._tol, self._max_iter, self._ncomp
         vals = np.zeros(self._ncomp)
         vecs = np.zeros((self._nvar, self._ncomp))
+        # Once the residual sum of squares is 0 up to rounding, the rank of
+        # the data is reached, and further components would be fitted to the
+        # rounding noise
+        ssr_zero = 1000 * np.finfo(np.float64).eps * (x**2).sum()
+        n_found = ncomp
         for i in range(ncomp):
+            if (x**2).sum() <= ssr_zero:
+                n_found = i
+                break
             max_var_ind = np.argmax(x.var(0))
             factor = x[:, [max_var_ind]]
             _iter = 0
@@ -479,10 +576,23 @@ estimates are based on only {eff_series} (effective) series."""
                 factor = x.dot(vec) / (vec.T.dot(vec))
                 diff = _norm(factor - factor_last) / _norm(factor)
                 _iter += 1
-            vals[i] = (factor ** 2).sum()
+            vals[i] = (factor**2).sum()
             vecs[:, [i]] = vec
             if ncomp > 1:
                 x -= factor.dot(vec.T)
+        if n_found < ncomp:
+            # Complete the eigenvectors to an orthonormal set with the left
+            # singular vectors of the first ncomp unit vectors projected on the
+            # complement of the eigenvectors found.  At least ncomp - n_found
+            # of the singular values are 1.
+            found = vecs[:, :n_found]
+            basis = np.eye(self._nvar, ncomp)
+            basis -= found @ (found.T @ basis)
+            u = np.linalg.svd(basis, full_matrices=False)[0]
+            vecs[:, n_found:] = u[:, : ncomp - n_found]
+            # Their eigenvalues are 0 up to rounding
+            null_factors = self.transformed_data @ vecs[:, n_found:]
+            vals[n_found:] = (null_factors**2).sum(0)
 
         self.eigenvals = vals
         self.eigenvecs = vecs
@@ -506,8 +616,10 @@ estimates are based on only {eff_series} (effective) series."""
         col_non_missing = np.sum(non_missing, 1)
         row_non_missing = np.sum(non_missing, 0)
         if np.any(col_non_missing < ncomp) or np.any(row_non_missing < ncomp):
-            raise ValueError('Implementation requires that all columns and '
-                             'all rows have at least ncomp non-missing values')
+            raise ValueError(
+                "Implementation requires that all columns and "
+                "all rows have at least ncomp non-missing values"
+            )
         # 3. Get mask
         mask = np.isnan(data)
 
@@ -530,8 +642,7 @@ estimates are based on only {eff_series} (effective) series."""
             self._compute_eig()
             # Call function to compute factors and projection
             self._compute_pca_from_eig()
-            projection = np.asarray(self.project(transform=False,
-                                                 unweight=False))
+            projection = np.asarray(self.project(transform=False, unweight=False))
             projection_masked = projection[mask]
             data[mask] = projection_masked
             delta = last_projection_masked - projection_masked
@@ -560,16 +671,19 @@ estimates are based on only {eff_series} (effective) series."""
             if num_good < self._ncomp:
                 import warnings
 
-                warnings.warn('Only {num:d} eigenvalues are positive.  '
-                              'This is the maximum number of components '
-                              'that can be extracted.'.format(num=num_good),
-                              EstimationWarning)
+                warnings.warn(
+                    f"Only {num_good:d} eigenvalues are positive.  "
+                    "This is the maximum number of components "
+                    "that can be extracted.",
+                    EstimationWarning,
+                    stacklevel=2,
+                )
 
                 self._ncomp = num_good
                 vals[num_good:] = np.finfo(np.float64).tiny
         # Use ncomp for the remaining calculations
-        vals = vals[:self._ncomp]
-        vecs = vecs[:, :self._ncomp]
+        vals = vals[: self._ncomp]
+        vecs = vecs[:, : self._ncomp]
         self.eigenvals, self.eigenvecs = vals, vecs
         # Select correct number of components to return
         self.scores = self.factors = self.transformed_data.dot(vecs)
@@ -585,25 +699,23 @@ estimates are based on only {eff_series} (effective) series."""
         Final statistics to compute
         """
         # TSS and related calculations
-        # TODO: This needs careful testing, with and without weights,
-        #   gls, standardized and demean
-        weights = self.weights
-        ss_data = self.transformed_data * np.sqrt(weights)
-        self._tss_indiv = np.sum(ss_data ** 2, 0)
+        self._tss_indiv = np.sum(self.transformed_data**2, 0)
         self._tss = np.sum(self._tss_indiv)
         self._ess = np.zeros(self._ncomp + 1)
         self._ess_indiv = np.zeros((self._ncomp + 1, self._nvar))
         for i in range(self._ncomp + 1):
             # Projection in the same space as transformed_data
             projection = self.project(ncomp=i, transform=False, unweight=False)
-            indiv_rss = (projection ** 2).sum(axis=0)
+            indiv_rss = (projection**2).sum(axis=0)
             rss = indiv_rss.sum()
             self._ess[i] = self._tss - rss
             self._ess_indiv[i, :] = self._tss_indiv - indiv_rss
         self.rsquare = 1.0 - self._ess / self._tss
         # Information Criteria
         ess = self._ess
-        invalid = ess <= 0  # Prevent log issues of 0
+        # A residual sum of squares within rounding error of 0, as with all
+        # components, is 0: its log would be the log of rounding noise
+        invalid = ess <= 1000 * np.finfo(np.float64).eps * self._tss
         if invalid.any():
             last_obs = (np.where(invalid)[0]).min()
             ess = ess[:last_obs]
@@ -614,9 +726,13 @@ estimates are based on only {eff_series} (effective) series."""
         nobs, nvar = self._nobs, self._nvar
         sum_to_prod = (nobs + nvar) / (nobs * nvar)
         min_dim = min(nobs, nvar)
-        penalties = np.array([sum_to_prod * np.log(1.0 / sum_to_prod),
-                              sum_to_prod * np.log(min_dim),
-                              np.log(min_dim) / min_dim])
+        penalties = np.array(
+            [
+                sum_to_prod * np.log(1.0 / sum_to_prod),
+                sum_to_prod * np.log(min_dim),
+                np.log(min_dim) / min_dim,
+            ]
+        )
         penalties = penalties[:, None]
         ic = log_ess + r * penalties
         self.ic = ic.T
@@ -636,27 +752,26 @@ estimates are based on only {eff_series} (effective) series."""
             standardized/demeaned data.
         unweight : bool, optional
             Flag indicating whether to undo the effects of the estimation
-            weights.
+            weights when transform is False.  The weights are always undone
+            when transform is True.
 
         Returns
         -------
-        array_like
+        ndarray or DataFrame
             The nobs by nvar array of the projection onto ncomp factors.
-
-        Notes
-        -----
         """
         # Projection needs to be scaled/shifted based on inputs
         ncomp = self._ncomp if ncomp is None else ncomp
         if ncomp > self._ncomp:
-            raise ValueError('ncomp must be smaller than the number of '
-                             'components computed.')
+            raise ValueError(
+                "ncomp must be smaller than the number of components computed."
+            )
         factors = np.asarray(self.factors)
         coeff = np.asarray(self.coeff)
 
         projection = factors[:, :ncomp].dot(coeff[:ncomp, :])
         if transform or unweight:
-            projection *= np.sqrt(self.weights)
+            projection /= np.sqrt(self.weights)
         if transform:
             # Remove the weights, which do not depend on transformation
             if self._standardize:
@@ -664,9 +779,9 @@ estimates are based on only {eff_series} (effective) series."""
             if self._standardize or self._demean:
                 projection += self._mu
         if self._index is not None:
-            projection = pd.DataFrame(projection,
-                                      columns=self._columns,
-                                      index=self._index)
+            projection = pd.DataFrame(
+                projection, columns=self._columns, index=self._index
+            )
         return projection
 
     def _to_pandas(self):
@@ -676,60 +791,53 @@ estimates are based on only {eff_series} (effective) series."""
         index = self._index
         # Principal Components
         num_zeros = np.ceil(np.log10(self._ncomp))
-        comp_str = 'comp_{0:0' + str(int(num_zeros)) + 'd}'
+        comp_str = "comp_{0:0" + str(int(num_zeros)) + "d}"
         cols = [comp_str.format(i) for i in range(self._ncomp)]
         df = pd.DataFrame(self.factors, columns=cols, index=index)
         self.scores = self.factors = df
         # Projections
-        df = pd.DataFrame(self.projection,
-                          columns=self._columns,
-                          index=index)
+        df = pd.DataFrame(self.projection, columns=self._columns, index=index)
         self.projection = df
         # Weights
-        df = pd.DataFrame(self.coeff, index=cols,
-                          columns=self._columns)
+        df = pd.DataFrame(self.coeff, index=cols, columns=self._columns)
         self.coeff = df
         # Loadings
-        df = pd.DataFrame(self.loadings,
-                          index=self._columns, columns=cols)
+        df = pd.DataFrame(self.loadings, index=self._columns, columns=cols)
         self.loadings = df
         # eigenvals
         self.eigenvals = pd.Series(self.eigenvals)
-        self.eigenvals.name = 'eigenvals'
-        # eigenvecs
-        vec_str = comp_str.replace('comp', 'eigenvec')
-        cols = [vec_str.format(i) for i in range(self.eigenvecs.shape[1])]
-        self.eigenvecs = pd.DataFrame(self.eigenvecs, columns=cols)
+        self.eigenvals.name = "eigenvals"
+        # eigenvecs, labeled like loadings
+        self.eigenvecs = pd.DataFrame(self.eigenvecs, index=self._columns, columns=cols)
         # R2
         self.rsquare = pd.Series(self.rsquare)
-        self.rsquare.index.name = 'ncomp'
-        self.rsquare.name = 'rsquare'
+        self.rsquare.index.name = "ncomp"
+        self.rsquare.name = "rsquare"
         # IC
-        self.ic = pd.DataFrame(self.ic, columns=['IC_p1', 'IC_p2', 'IC_p3'])
-        self.ic.index.name = 'ncomp'
+        self.ic = pd.DataFrame(self.ic, columns=["IC_p1", "IC_p2", "IC_p3"])
+        self.ic.index.name = "ncomp"
 
-    def plot_scree(self, ncomp=None, log_scale=True,
-                   cumulative=False, ax=None):
+    def plot_scree(self, ncomp=None, log_scale=True, cumulative=False, ax=None):
         """
         Plot of the ordered eigenvalues
 
         Parameters
         ----------
         ncomp : int, optional
-            Number of components ot include in the plot.  If None, will
-            included the same as the number of components computed
-        log_scale : boot, optional
-            Flag indicating whether ot use a log scale for the y-axis
+            Number of components to include in the plot.  If None, will
+            include the same as the number of components computed
+        log_scale : bool, optional
+            Flag indicating whether to use a log scale for the y-axis
         cumulative : bool, optional
             Flag indicating whether to plot the eigenvalues or cumulative
             eigenvalues
         ax : AxesSubplot, optional
-            An axes on which to draw the graph.  If omitted, new a figure
+            An axes on which to draw the graph.  If omitted, a new figure
             is created
 
         Returns
         -------
-        matplotlib.figure.Figure
+        Figure
             The handle to the figure.
         """
         import statsmodels.graphics.utils as gutils
@@ -738,13 +846,13 @@ estimates are based on only {eff_series} (effective) series."""
 
         ncomp = self._ncomp if ncomp is None else ncomp
         vals = np.asarray(self.eigenvals)
-        vals = vals[:self._ncomp]
+        vals = vals[: self._ncomp]
         if cumulative:
             vals = np.cumsum(vals)
 
         if log_scale:
-            ax.set_yscale('log')
-        ax.plot(np.arange(ncomp), vals[: ncomp], 'bo')
+            ax.set_yscale("log")
+        ax.plot(np.arange(ncomp), vals[:ncomp], "bo")
         ax.autoscale(tight=True)
         xlim = np.array(ax.get_xlim())
         sp = xlim[1] - xlim[0]
@@ -755,15 +863,16 @@ estimates are based on only {eff_series} (effective) series."""
         scale = 0.02
         if log_scale:
             sp = np.log(ylim[1] / ylim[0])
-            ylim = np.exp(np.array([np.log(ylim[0]) - scale * sp,
-                                    np.log(ylim[1]) + scale * sp]))
+            ylim = np.exp(
+                np.array([np.log(ylim[0]) - scale * sp, np.log(ylim[1]) + scale * sp])
+            )
         else:
             sp = ylim[1] - ylim[0]
             ylim += scale * np.array([-sp, sp])
         ax.set_ylim(ylim)
-        ax.set_title('Scree Plot')
-        ax.set_ylabel('Eigenvalue')
-        ax.set_xlabel('Component Number')
+        ax.set_title("Scree Plot")
+        ax.set_ylabel("Eigenvalue")
+        ax.set_xlabel("Component Number")
         fig.tight_layout()
 
         return fig
@@ -775,15 +884,15 @@ estimates are based on only {eff_series} (effective) series."""
         Parameters
         ----------
         ncomp : int, optional
-            Number of components ot include in the plot.  If None, will
+            Number of components to include in the plot.  If None, will
             plot the minimum of 10 or the number of computed components.
         ax : AxesSubplot, optional
-            An axes on which to draw the graph.  If omitted, new a figure
+            An axes on which to draw the graph.  If omitted, a new figure
             is created.
 
         Returns
         -------
-        matplotlib.figure.Figure
+        Figure
             The handle to the figure.
         """
         import statsmodels.graphics.utils as gutils
@@ -797,77 +906,106 @@ estimates are based on only {eff_series} (effective) series."""
         r2s = r2s[1:]
         r2s = r2s[:ncomp]
         ax.boxplot(r2s.T)
-        ax.set_title('Individual Input $R^2$')
-        ax.set_ylabel('$R^2$')
-        ax.set_xlabel('Number of Included Principal Components')
+        ax.set_title("Individual Input $R^2$")
+        ax.set_ylabel("$R^2$")
+        ax.set_xlabel("Number of Included Principal Components")
 
         return fig
 
 
-def pca(data, ncomp=None, standardize=True, demean=True, normalize=True,
-        gls=False, weights=None, method='svd'):
+def pca(
+    data,
+    ncomp=None,
+    standardize=True,
+    demean=True,
+    normalize=True,
+    gls=False,
+    weights=None,
+    method="svd",
+):
     """
     Perform Principal Component Analysis (PCA).
 
     Parameters
     ----------
-    data : ndarray
+    data : array_like
         Variables in columns, observations in rows.
     ncomp : int, optional
-        Number of components to return.  If None, returns the as many as the
-        smaller to the number of rows or columns of data.
+        Number of components to return.  If None, returns as many as the
+        smaller of the number of rows or columns of data.
     standardize : bool, optional
         Flag indicating to use standardized data with mean 0 and unit
-        variance.  standardized being True implies demean.
+        variance.  standardize being True implies demean.
     demean : bool, optional
         Flag indicating whether to demean data before computing principal
         components.  demean is ignored if standardize is True.
-    normalize : bool , optional
-        Indicates whether th normalize the factors to have unit inner
+    normalize : bool, optional
+        Indicates whether to normalize the factors to have unit inner
         product.  If False, the loadings will have unit inner product.
     gls : bool, optional
         Flag indicating to implement a two-step GLS estimator where
         in the first step principal components are used to estimate residuals,
         and then the inverse residual variance is used as a set of weights to
         estimate the final principal components
-    weights : ndarray, optional
-        Series weights to use after transforming data according to standardize
-        or demean when computing the principal components.
-    method : str, optional
-        Determines the linear algebra routine uses.  'eig', the default,
-        uses an eigenvalue decomposition. 'svd' uses a singular value
-        decomposition.
+    weights : array_like, optional
+        1-d array of nvar weights, one for each variable (column) in data,
+        applied after transforming data according to standardize or demean
+        when computing the principal components.
+    method : {'svd', 'eig', 'nipals'}, optional
+        Determines the linear algebra routine used.  'svd', the default,
+        uses a singular value decomposition. 'eig' uses an eigenvalue
+        decomposition. 'nipals' uses the NIPALS algorithm.
 
     Returns
     -------
-    factors : {ndarray, DataFrame}
+    factors : ndarray or DataFrame
         Array (nobs, ncomp) of principal components (also known as scores).
-    loadings : {ndarray, DataFrame}
-        Array (ncomp, nvar) of principal component loadings for constructing
+    loadings : ndarray or DataFrame
+        Array (nvar, ncomp) of principal component loadings for constructing
         the factors.
-    projection : {ndarray, DataFrame}
+    projection : ndarray or DataFrame
         Array (nobs, nvar) containing the projection of the data onto the ncomp
         estimated factors.
-    rsquare : {ndarray, Series}
-        Array (ncomp,) where the element in the ith position is the R-square
-        of including the fist i principal components.  The values are
-        calculated on the transformed data, not the original data.
-    ic : {ndarray, DataFrame}
-        Array (ncomp, 3) containing the Bai and Ng (2003) Information
+    rsquare : ndarray or Series
+        Array (ncomp + 1,) where the element in the ith position is the
+        R-square of including the first i principal components.  The values
+        are calculated on the transformed data, not the original data.
+    ic : ndarray or DataFrame
+        Array (ncomp + 1, 3) containing the Bai and Ng (2002) Information
         criteria.  Each column is a different criteria, and each row
-        represents the number of included factors.
-    eigenvals : {ndarray, Series}
-        Array of eigenvalues (nvar,).
-    eigenvecs : {ndarray, DataFrame}
-        Array of eigenvectors. (nvar, nvar).
+        represents the number of included factors.  The first row whose
+        residual sum of squares is zero up to rounding and all later rows
+        are omitted, see PCA.
+    eigenvals : ndarray or Series
+        Array of eigenvalues (ncomp,).
+    eigenvecs : ndarray or DataFrame
+        Array of eigenvectors (nvar, ncomp), identical to loadings.
+
+        .. versionchanged:: 0.16.0
+           When data is a DataFrame, eigenvecs is labeled like loadings.
 
     Notes
     -----
     This is a simple function wrapper around the PCA class. See PCA for
     more information and additional methods.
     """
-    pc = PCA(data, ncomp=ncomp, standardize=standardize, demean=demean,
-             normalize=normalize, gls=gls, weights=weights, method=method)
+    pc = PCA(
+        data,
+        ncomp=ncomp,
+        standardize=standardize,
+        demean=demean,
+        normalize=normalize,
+        gls=gls,
+        weights=weights,
+        method=method,
+    )
 
-    return (pc.factors, pc.loadings, pc.projection, pc.rsquare, pc.ic,
-            pc.eigenvals, pc.eigenvecs)
+    return (
+        pc.factors,
+        pc.loadings,
+        pc.projection,
+        pc.rsquare,
+        pc.ic,
+        pc.eigenvals,
+        pc.eigenvecs,
+    )

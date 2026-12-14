@@ -1,0 +1,6 @@
+- ``bootstrap`` of the results of
+  :class:`~statsmodels.miscmodels.ordinal_model.OrderedModel` refits the
+  bootstrap samples with the distribution of the model. It always used the
+  probit distribution, so the bootstrap estimates of a logit, cloglog or
+  other non-probit model were wrong. Bootstrap results of these models
+  change. :pr:`11604`

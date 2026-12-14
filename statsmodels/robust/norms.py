@@ -1,28 +1,153 @@
+import warnings
+
 import numpy as np
+
+from statsmodels.tools.validation import array_like, float_like, int_like
 
 from . import _tables
 
 
-def _cabs(x):
-    """absolute value function that changes complex sign based on real sign
-
-    This could be useful for complex step derivatives of functions that
-    need abs. Not yet used.
+def _check_positive(value, name, scalar=False):
     """
-    sign = (x.real >= 0) * 2 - 1
-    return sign * x
+    Check that a tuning constant is a positive real number
+
+    Array valued tuning constants are allowed unless `scalar` is True, and
+    every element has to be positive. ``nan`` is rejected, ``inf`` is
+    allowed.
+
+    Parameters
+    ----------
+    value : float or array_like
+        The tuning constant to check. It is not converted or modified.
+    name : str
+        Name of the constant, used in the error messages.
+    scalar : bool, optional
+        If True, then only a scalar is accepted.
+
+    Raises
+    ------
+    TypeError
+        If `value` is not a real number, or not an array of real numbers
+        (for example None, a string, a bool or a complex number), or if an
+        array is given and `scalar` is True.
+    ValueError
+        If `value` is not positive, or is nan, or is an empty array. The
+        message names the offending elements of an array.
+    """
+    if scalar or not (isinstance(value, np.ndarray) or np.ndim(value) > 0):
+        if not float_like(value, name, strict=True) > 0:
+            raise ValueError(f"{name} must be positive, got {value}")
+        return
+
+    arr = array_like(value, name, dtype=None)
+    if arr.dtype.kind not in "iuf":
+        raise TypeError(
+            f"{name} must be array_like of real numbers, got dtype {arr.dtype}"
+        )
+    if arr.size == 0:
+        raise ValueError(f"{name} must not be empty")
+    bad = ~(arr > 0)
+    if bad.any():
+        idx = np.argwhere(bad)
+        shown = ", ".join(
+            f"{name}[{', '.join(str(i) for i in ix)}]={arr[tuple(ix)]}"
+            for ix in idx[:5]
+        )
+        more = ", ..." if len(idx) > 5 else ""
+        raise ValueError(
+            f"{name} must be positive, got non-positive or nan elements: "
+            f"{shown}{more}"
+        )
+
+
+def _check_positive_even_int(value, name):
+    """
+    Check that a constant is a positive, even integer
+
+    Parameters
+    ----------
+    value : int
+        The constant to check. It is not converted or modified.
+    name : str
+        Name of the constant, used in the error messages.
+
+    Raises
+    ------
+    TypeError
+        If `value` is not integer valued, for example None, a string, a bool
+        or a non-integer float.
+    ValueError
+        If `value` is not positive or is odd.
+    """
+    k = int_like(value, name)
+    if k <= 0 or k % 2 != 0:
+        raise ValueError(f"{name} must be a positive even integer, got {value}")
+
+
+def _check_unit_interval(value, name):
+    """
+    Check that a scalar is strictly between zero and one
+
+    Parameters
+    ----------
+    value : float
+        The constant to check. It is not converted or modified.
+    name : str
+        Name of the constant, used in the error messages.
+
+    Raises
+    ------
+    TypeError
+        If `value` is not a real scalar, for example None, a string, a bool
+        or a complex number.
+    ValueError
+        If `value` is not in the open interval (0, 1), or is nan.
+    """
+    if not 0 < float_like(value, name, strict=True) < 1:
+        raise ValueError(f"{name} must be between 0 and 1, got {value}")
+
+
+def _check_hampel(a, b, c):
+    """
+    Check the tuning constants of `Hampel`
+
+    The constants have to be scalars with ``0 < a <= b <= c``. Ties are
+    allowed. ``inf`` is allowed.
+
+    Parameters
+    ----------
+    a, b, c : float
+        The tuning constants of :class:`Hampel`. They are not converted or
+        modified.
+
+    Raises
+    ------
+    TypeError
+        If a constant is not a real scalar, for example None, a string, a
+        bool, a complex number or an array.
+    ValueError
+        If the constants are not ordered or not positive, or one is nan.
+    """
+    a_ = float_like(a, "a", strict=True)
+    b_ = float_like(b, "b", strict=True)
+    c_ = float_like(c, "c", strict=True)
+    if not 0 < a_ <= b_ <= c_:
+        raise ValueError(
+            f"tuning constants must satisfy 0 < a <= b <= c, "
+            f"got a={a}, b={b}, c={c}"
+        )
 
 
 class RobustNorm:
     """
-    The parent class for the norms used for robust regression.
+    The parent class for the norms used for robust regression
 
     Lays out the methods expected of the robust norms to be used
     by statsmodels.RLM.
 
     See Also
     --------
-    statsmodels.rlm
+    statsmodels.robust.robust_linear_model.RLM
 
     Notes
     -----
@@ -46,56 +171,106 @@ class RobustNorm:
 
     def rho(self, z):
         """
-        The robust criterion estimator function.
+        The robust criterion estimator function
 
         Abstract method:
 
         -2 loglike used in M-estimator
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            The value of the robust criterion function.
         """
         raise NotImplementedError
 
     def psi(self, z):
         """
-        Derivative of rho.  Sometimes referred to as the influence function.
+        Derivative of rho.  Sometimes referred to as the influence function
 
         Abstract method:
 
         psi = rho'
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            The value of the psi function.
         """
         raise NotImplementedError
 
     def weights(self, z):
         """
-        Returns the value of psi(z) / z
+        Return the value of psi(z) / z
 
         Abstract method:
 
         psi(z) / z
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            The value of the weighting function.
         """
         raise NotImplementedError
 
     def psi_deriv(self, z):
         """
-        Derivative of psi.  Used to obtain robust covariance matrix.
+        Derivative of psi.  Used to obtain robust covariance matrix
 
-        See statsmodels.rlm for more information.
+        See statsmodels.robust.robust_linear_model.RLM for more information.
 
         Abstract method:
 
         psi_derive = psi'
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            The value of the derivative of the psi function.
         """
         raise NotImplementedError
 
     def __call__(self, z):
         """
-        Returns the value of estimator rho applied to an input
+        Return the value of estimator rho applied to an input
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            The value of the robust criterion function.
         """
         return self.rho(z)
 
 
 class LeastSquares(RobustNorm):
     """
-    Least squares rho for M-estimation and its derived functions.
+    Least squares rho for M-estimation and its derived functions
 
     See Also
     --------
@@ -106,30 +281,42 @@ class LeastSquares(RobustNorm):
     redescending = "not"
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            ``np.inf``, the rho function is unbounded.
+        """
         return np.inf
 
     def rho(self, z):
-        """
-        The least squares estimator rho function
+        r"""
+        The robust criterion function for the least squares estimator
 
         Parameters
         ----------
-        z : ndarray
+        z : array_like
             1d array
 
         Returns
         -------
         rho : ndarray
-            rho(z) = (1/2.)*z**2
-        """
+            The value of the robust criterion function.
 
+            .. math::
+
+                \rho(z) = \frac{z^2}{2}
+        """
+        z = np.asarray(z)
         return z**2 * 0.5
 
     def psi(self, z):
-        """
+        r"""
         The psi function for the least squares estimator
 
-        The analytic derivative of rho
+        The analytic derivative of rho.
 
         Parameters
         ----------
@@ -139,16 +326,20 @@ class LeastSquares(RobustNorm):
         Returns
         -------
         psi : ndarray
-            psi(z) = z
+            The value of the psi function.
+
+            .. math::
+
+                \psi(z) = z
         """
 
         return np.asarray(z)
 
     def weights(self, z):
-        """
-        The least squares estimator weighting function for the IRLS algorithm.
+        r"""
+        The least squares estimator weighting function for the IRLS algorithm
 
-        The psi function scaled by the input z
+        The psi function scaled by the input z.
 
         Parameters
         ----------
@@ -158,20 +349,33 @@ class LeastSquares(RobustNorm):
         Returns
         -------
         weights : ndarray
-            weights(z) = np.ones(z.shape)
+            The value of the weighting function.
+
+            .. math::
+
+                w(z) = 1
         """
 
         z = np.asarray(z)
         return np.ones(z.shape, np.float64)
 
     def psi_deriv(self, z):
-        """
-        The derivative of the least squares psi function.
+        r"""
+        The derivative of the least squares psi function
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
 
         Returns
         -------
         psi_deriv : ndarray
-            ones(z.shape)
+            The value of the derivative of the psi function.
+
+            .. math::
+
+                \psi'(z) = 1
 
         Notes
         -----
@@ -183,49 +387,106 @@ class LeastSquares(RobustNorm):
 
 class HuberT(RobustNorm):
     """
-    Huber's T for M estimation.
+    Huber's T for M estimation
 
     Parameters
     ----------
-    t : float, optional
-        The tuning constant for Huber's t function. The default value is
-        1.345.
+    t : float or array_like, optional
+        The tuning constant for Huber's t function. It has to be positive.
+        An array is used element-wise, broadcast with the argument of the
+        methods. The default value is 1.345.
+
+    Raises
+    ------
+    TypeError
+        If `t` is not a real number or an array of real numbers.
+    ValueError
+        If `t` or any element of `t` is not positive, or is nan.
 
     See Also
     --------
     statsmodels.robust.norms.RobustNorm
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The tuning constant is validated. Zero, negative and nan values raise
+       a ``ValueError`` instead of creating a degenerate norm.
+
+    The tuning constant is validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    ``norm.t = value``, is not validated.
     """
 
     continuous = 1
     redescending = "not"
 
     def __init__(self, t=1.345):
+        _check_positive(t, "t")
         self.t = t
 
     def _set_tuning_param(self, c, inplace=False):
-        """Set and change the tuning parameter of the Norm.
+        """
+        Set and change the tuning parameter of the Norm
 
-        Warning: this needs to wipe cached attributes that depend on the param.
+        Parameters
+        ----------
+        c : float
+            The new value for the tuning parameter `t`.
+        inplace : bool, optional
+            If True, modify this instance in place and return it. If
+            False, return a new instance with the new tuning parameter.
+            The default is False.
+
+        Returns
+        -------
+        RobustNorm
+            The norm instance with the new tuning parameter.
+
+        Warnings
+        --------
+        This needs to wipe cached attributes that depend on the parameter.
         """
         if inplace:
+            _check_positive(c, "t")
             self.t = c
             return self
         else:
             return self.__class__(t=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            ``np.inf``, the rho function is unbounded.
+        """
         return np.inf
 
     def _subset(self, z):
         """
-        Huber's T is defined piecewise over the range for z
+        Huber's T is defined piecewise over the range of z
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            Boolean array indicating which elements of `z` fall in the
+            quadratic (rather than linear) region of rho.
         """
         z = np.asarray(z)
         return np.less_equal(np.abs(z), self.t)
 
     def rho(self, z):
         r"""
-        The robust criterion function for Huber's t.
+        The robust criterion function for Huber's t estimator
 
         Parameters
         ----------
@@ -235,9 +496,14 @@ class HuberT(RobustNorm):
         Returns
         -------
         rho : ndarray
-            rho(z) = .5*z**2            for \|z\| <= t
+            The value of the robust criterion function.
 
-            rho(z) = \|z\|*t - .5*t**2    for \|z\| > t
+            .. math::
+
+                \rho(z) = \begin{cases}
+                              \frac{z^2}{2} & \text{if } \lvert z \rvert \le t \\
+                              \lvert z \rvert t - \frac{t^2}{2} & \text{if } \lvert z \rvert > t
+                          \end{cases}
         """
         z = np.asarray(z)
         test = self._subset(z)
@@ -248,7 +514,7 @@ class HuberT(RobustNorm):
         r"""
         The psi function for Huber's t estimator
 
-        The analytic derivative of rho
+        The analytic derivative of rho.
 
         Parameters
         ----------
@@ -258,9 +524,14 @@ class HuberT(RobustNorm):
         Returns
         -------
         psi : ndarray
-            psi(z) = z      for \|z\| <= t
+            The value of the psi function.
 
-            psi(z) = sign(z)*t for \|z\| > t
+            .. math::
+
+                \psi(z) = \begin{cases}
+                              z & \text{if } \lvert z \rvert \le t \\
+                              \text{sign}(z) \cdot t & \text{if } \lvert z \rvert > t
+                          \end{cases}
         """
         z = np.asarray(z)
         test = self._subset(z)
@@ -270,7 +541,7 @@ class HuberT(RobustNorm):
         r"""
         Huber's t weighting function for the IRLS algorithm
 
-        The psi function scaled by z
+        The psi function scaled by z.
 
         Parameters
         ----------
@@ -280,9 +551,14 @@ class HuberT(RobustNorm):
         Returns
         -------
         weights : ndarray
-            weights(z) = 1          for \|z\| <= t
+            The value of the weighting function.
 
-            weights(z) = t/\|z\|      for \|z\| > t
+            .. math::
+
+                \text{weights}(z) = \begin{cases}
+                                        1 & \text{if } \lvert z \rvert \le t \\
+                                        \frac{t}{\lvert z \rvert} & \text{if } \lvert z \rvert > t
+                                    \end{cases}
         """
         z_isscalar = np.isscalar(z)
         z = np.atleast_1d(z)
@@ -298,55 +574,116 @@ class HuberT(RobustNorm):
 
     def psi_deriv(self, z):
         """
-        The derivative of Huber's t psi function
+        Derivative of the Huber T psi function.
+
+        Parameters
+        ----------
+        z : array_like
+            Input residual values.
+
+        Returns
+        -------
+        ndarray
+            The value of the derivative of the psi function. Indicator values
+            equal to 1 when ``|z| <= t`` and 0 otherwise.
 
         Notes
         -----
-        Used to estimate the robust covariance matrix.
+        Used when computing the robust covariance matrix in robust linear models.
+
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         return np.less_equal(np.abs(z), self.t).astype(float)
 
 
-# TODO: untested, but looks right.  RamsayE not available in R or SAS?
 class RamsayE(RobustNorm):
     """
-    Ramsay's Ea for M estimation.
+    Ramsay's Ea for M estimation
 
     Parameters
     ----------
     a : float, optional
-        The tuning constant for Ramsay's Ea function.  The default value is
-        0.3.
+        The tuning constant for Ramsay's Ea function. It has to be positive.
+        The default value is 0.3.
+
+    Raises
+    ------
+    TypeError
+        If `a` is not a real number.
+    ValueError
+        If `a` is not positive, or is nan.
 
     See Also
     --------
     statsmodels.robust.norms.RobustNorm
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The tuning constant is validated. Zero, negative and nan values raise
+       a ``ValueError`` instead of creating a degenerate norm.
+
+    The tuning constant is validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    ``norm.a = value``, is not validated.
     """
 
     continuous = 2
     redescending = "soft"
 
     def __init__(self, a=.3):
+        _check_positive(a, "a")
         self.a = a
 
     def _set_tuning_param(self, c, inplace=False):
-        """Set and change the tuning parameter of the Norm.
+        """
+        Set and change the tuning parameter of the Norm
 
-        Warning: this needs to wipe cached attributes that depend on the param.
+        Parameters
+        ----------
+        c : float
+            The new value for the tuning parameter `a`.
+        inplace : bool, optional
+            If True, modify this instance in place and return it. If
+            False, return a new instance with the new tuning parameter.
+            The default is False.
+
+        Returns
+        -------
+        RobustNorm
+            The norm instance with the new tuning parameter.
+
+        Warnings
+        --------
+        This needs to wipe cached attributes that depend on the parameter.
         """
         # todo : change default to inplace=False, when tools are fixed
         if inplace:
+            _check_positive(c, "a")
             self.a = c
             return self
         else:
             return self.__class__(a=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            ``np.inf``, the rho function is unbounded.
+        """
         return np.inf
 
     def rho(self, z):
         r"""
-        The robust criterion function for Ramsay's Ea.
+        The robust criterion function for Ramsay's Ea
 
         Parameters
         ----------
@@ -356,7 +693,11 @@ class RamsayE(RobustNorm):
         Returns
         -------
         rho : ndarray
-            rho(z) = a**-2 * (1 - exp(-a*\|z\|)*(1 + a*\|z\|))
+            The value of the robust criterion function.
+
+            .. math::
+
+                \rho(z) = a^{-2} \cdot (1 - \exp(-a \lvert z \rvert ) \cdot (1 + a \lvert z \rvert))
         """
         z = np.asarray(z)
         return (1 - np.exp(-self.a * np.abs(z)) *
@@ -366,7 +707,7 @@ class RamsayE(RobustNorm):
         r"""
         The psi function for Ramsay's Ea estimator
 
-        The analytic derivative of rho
+        The analytic derivative of rho.
 
         Parameters
         ----------
@@ -376,7 +717,11 @@ class RamsayE(RobustNorm):
         Returns
         -------
         psi : ndarray
-            psi(z) = z*exp(-a*\|z\|)
+            The value of the psi function.
+
+            .. math::
+
+                \psi(z) = z \cdot \exp(-a \cdot \lvert z \rvert)
         """
         z = np.asarray(z)
         return z * np.exp(-self.a * np.abs(z))
@@ -385,7 +730,7 @@ class RamsayE(RobustNorm):
         r"""
         Ramsay's Ea weighting function for the IRLS algorithm
 
-        The psi function scaled by z
+        The psi function scaled by z.
 
         Parameters
         ----------
@@ -395,7 +740,11 @@ class RamsayE(RobustNorm):
         Returns
         -------
         weights : ndarray
-            weights(z) = exp(-a*\|z\|)
+            The value of the weighting function.
+
+            .. math::
+
+                \text{weights}(z) = \exp(-a \cdot \lvert z \rvert)
         """
 
         z = np.asarray(z)
@@ -403,12 +752,28 @@ class RamsayE(RobustNorm):
 
     def psi_deriv(self, z):
         """
-        The derivative of Ramsay's Ea psi function.
+        The derivative of Ramsay's Ea psi function
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            The value of the derivative of the psi function.
 
         Notes
         -----
         Used to estimate the robust covariance matrix.
+
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         a = self.a
         x = np.exp(-a * np.abs(z))
         dx = -a * x * np.sign(z)
@@ -419,49 +784,107 @@ class RamsayE(RobustNorm):
 
 class AndrewWave(RobustNorm):
     """
-    Andrew's wave for M estimation.
+    Andrew's wave for M estimation
 
     Parameters
     ----------
-    a : float, optional
-        The tuning constant for Andrew's Wave function.  The default value is
-        1.339.
+    a : float or array_like, optional
+        The tuning constant for Andrew's Wave function. It has to be
+        positive. An array is used element-wise, broadcast with the argument
+        of the methods. The default value is 1.339.
+
+    Raises
+    ------
+    TypeError
+        If `a` is not a real number or an array of real numbers.
+    ValueError
+        If `a` or any element of `a` is not positive, or is nan.
 
     See Also
     --------
     statsmodels.robust.norms.RobustNorm
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The tuning constant is validated. Zero, negative and nan values raise
+       a ``ValueError`` instead of creating a degenerate norm.
+
+    The tuning constant is validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    ``norm.a = value``, is not validated.
     """
 
     continuous = 1
     redescending = "hard"
 
     def __init__(self, a=1.339):
+        _check_positive(a, "a")
         self.a = a
 
     def _set_tuning_param(self, c, inplace=False):
-        """Set and change the tuning parameter of the Norm.
+        """
+        Set and change the tuning parameter of the Norm
 
-        Warning: this needs to wipe cached attributes that depend on the param.
+        Parameters
+        ----------
+        c : float
+            The new value for the tuning parameter `a`.
+        inplace : bool, optional
+            If True, modify this instance in place and return it. If
+            False, return a new instance with the new tuning parameter.
+            The default is False.
+
+        Returns
+        -------
+        RobustNorm
+            The norm instance with the new tuning parameter.
+
+        Warnings
+        --------
+        This needs to wipe cached attributes that depend on the parameter.
         """
         if inplace:
+            _check_positive(c, "a")
             self.a = c
             return self
         else:
             return self.__class__(a=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float or ndarray
+            ``2 * a**2``, the value of rho for ``|z| > a * pi``. An array if
+            the tuning constant `a` is an array.
+        """
         return 2 * self.a**2
 
     def _subset(self, z):
         """
-        Andrew's wave is defined piecewise over the range of z.
+        Andrew's wave is defined piecewise over the range of z
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            Boolean array indicating which elements of `z` fall in the
+            nonzero region of psi.
         """
         z = np.asarray(z)
         return np.less_equal(np.abs(z), self.a * np.pi)
 
     def rho(self, z):
         r"""
-        The robust criterion function for Andrew's wave.
+        The robust criterion function for Andrew's wave
 
         Parameters
         ----------
@@ -471,12 +894,14 @@ class AndrewWave(RobustNorm):
         Returns
         -------
         rho : ndarray
-            The elements of rho are defined as:
+            The value of the robust criterion function.
 
             .. math::
 
-                rho(z) & = a^2 *(1-cos(z/a)), |z| \leq a\pi \\
-                rho(z) & = 2a^2, |z|>a\pi
+                \rho(z) = \begin{cases}
+                              a^2 \cdot (1 - \cos(\frac{z}{a})) & \text{if } \lvert z \rvert \le a\pi \\
+                              2a^2 & \text{if } \lvert z \rvert > a\pi
+                          \end{cases}
         """
 
         a = self.a
@@ -489,7 +914,7 @@ class AndrewWave(RobustNorm):
         r"""
         The psi function for Andrew's wave
 
-        The analytic derivative of rho
+        The analytic derivative of rho.
 
         Parameters
         ----------
@@ -499,9 +924,14 @@ class AndrewWave(RobustNorm):
         Returns
         -------
         psi : ndarray
-            psi(z) = a * sin(z/a)   for \|z\| <= a*pi
+            The value of the psi function.
 
-            psi(z) = 0              for \|z\| > a*pi
+            .. math::
+
+                \psi(z) = \begin{cases}
+                              a \cdot \sin(\frac{z}{a}) & \text{if } \lvert z \rvert \le a\pi \\
+                              0 & \text{if } \lvert z \rvert > a\pi
+                          \end{cases}
         """
 
         a = self.a
@@ -513,7 +943,7 @@ class AndrewWave(RobustNorm):
         r"""
         Andrew's wave weighting function for the IRLS algorithm
 
-        The psi function scaled by z
+        The psi function scaled by z.
 
         Parameters
         ----------
@@ -523,9 +953,14 @@ class AndrewWave(RobustNorm):
         Returns
         -------
         weights : ndarray
-            weights(z) = sin(z/a) / (z/a)     for \|z\| <= a*pi
+            The value of the weighting function.
 
-            weights(z) = 0                    for \|z\| > a*pi
+            .. math::
+
+                \text{weights}(z) = \begin{cases}
+                                        \frac{a}{z} \cdot \sin(\frac{z}{a}) & \text{if } \lvert z \rvert \le a\pi \\
+                                        0 & \text{if } \lvert z \rvert > a\pi
+                                    \end{cases}
         """
         a = self.a
         z = np.asarray(z)
@@ -545,54 +980,125 @@ class AndrewWave(RobustNorm):
         """
         The derivative of Andrew's wave psi function
 
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            The value of the derivative of the psi function.
+
         Notes
         -----
         Used to estimate the robust covariance matrix.
-        """
 
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+        """
+        z = array_like(z, "z", dtype=None, mindim=0)
         test = self._subset(z)
         return test * np.cos(z / self.a)
 
 
-# TODO: this is untested
 class TrimmedMean(RobustNorm):
     """
-    Trimmed mean function for M-estimation.
+    Trimmed mean function for M-estimation
 
     Parameters
     ----------
     c : float, optional
-        The tuning constant for Ramsay's Ea function.  The default value is
-        2.0.
+        The tuning constant for the trimmed mean function. It has to be
+        positive. The default value is 2.0.
+
+    Raises
+    ------
+    TypeError
+        If `c` is not a real number.
+    ValueError
+        If `c` is not positive, or is nan.
 
     See Also
     --------
     statsmodels.robust.norms.RobustNorm
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The tuning constant is validated. Zero, negative and nan values raise
+       a ``ValueError`` instead of creating a degenerate norm.
+
+    The tuning constant is validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    ``norm.c = value``, is not validated.
     """
 
     continuous = 0
     redescending = "hard"
 
     def __init__(self, c=2.):
+        _check_positive(c, "c")
         self.c = c
 
     def _set_tuning_param(self, c, inplace=False):
-        """Set and change the tuning parameter of the Norm.
+        """
+        Set and change the tuning parameter of the Norm
 
-        Warning: this needs to wipe cached attributes that depend on the param.
+        Parameters
+        ----------
+        c : float
+            The new value for the tuning parameter `c`.
+        inplace : bool, optional
+            If True, modify this instance in place and return it. If
+            False, return a new instance with the new tuning parameter.
+            The default is False.
+
+        Returns
+        -------
+        RobustNorm
+            The norm instance with the new tuning parameter.
+
+        Warnings
+        --------
+        This needs to wipe cached attributes that depend on the parameter.
         """
         if inplace:
+            _check_positive(c, "c")
             self.c = c
             return self
         else:
             return self.__class__(c=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            The value of rho at the tuning constant `c`, which rho keeps for
+            ``|z| > c``.
+        """
         return self.rho(self.c)
 
     def _subset(self, z):
         """
-        Least trimmed mean is defined piecewise over the range of z.
+        Least trimmed mean is defined piecewise over the range of z
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            Boolean array indicating which elements of `z` fall in the
+            quadratic (rather than constant) region of rho.
         """
 
         z = np.asarray(z)
@@ -600,7 +1106,7 @@ class TrimmedMean(RobustNorm):
 
     def rho(self, z):
         r"""
-        The robust criterion function for least trimmed mean.
+        The robust criterion function for least trimmed mean
 
         Parameters
         ----------
@@ -610,9 +1116,14 @@ class TrimmedMean(RobustNorm):
         Returns
         -------
         rho : ndarray
-            rho(z) = (1/2.)*z**2    for \|z\| <= c
+            The value of the robust criterion function.
 
-            rho(z) = (1/2.)*c**2              for \|z\| > c
+            .. math::
+
+                \rho(z) = \begin{cases}
+                              \frac{z^2}{2} & \text{if } \lvert z \rvert \le c \\
+                              \frac{c^2}{2} & \text{if } \lvert z \rvert > c
+                          \end{cases}
         """
 
         z = np.asarray(z)
@@ -623,7 +1134,7 @@ class TrimmedMean(RobustNorm):
         r"""
         The psi function for least trimmed mean
 
-        The analytic derivative of rho
+        The analytic derivative of rho.
 
         Parameters
         ----------
@@ -633,9 +1144,14 @@ class TrimmedMean(RobustNorm):
         Returns
         -------
         psi : ndarray
-            psi(z) = z              for \|z\| <= c
+            The value of the psi function.
 
-            psi(z) = 0              for \|z\| > c
+            .. math::
+
+                \psi(z) = \begin{cases}
+                              z & \text{if } \lvert z \rvert \le c \\
+                              0 & \text{if } \lvert z \rvert > c
+                          \end{cases}
         """
         z = np.asarray(z)
         test = self._subset(z)
@@ -645,7 +1161,7 @@ class TrimmedMean(RobustNorm):
         r"""
         Least trimmed mean weighting function for the IRLS algorithm
 
-        The psi function scaled by z
+        The psi function scaled by z.
 
         Parameters
         ----------
@@ -655,9 +1171,14 @@ class TrimmedMean(RobustNorm):
         Returns
         -------
         weights : ndarray
-            weights(z) = 1             for \|z\| <= c
+            The value of the weighting function, as a boolean array.
 
-            weights(z) = 0             for \|z\| > c
+            .. math::
+
+                \text{weights}(z) = \begin{cases}
+                                        1 & \text{if } \lvert z \rvert \le c \\
+                                        0 & \text{if } \lvert z \rvert > c
+                                    \end{cases}
         """
         z = np.asarray(z)
         test = self._subset(z)
@@ -666,6 +1187,17 @@ class TrimmedMean(RobustNorm):
     def psi_deriv(self, z):
         """
         The derivative of least trimmed mean psi function
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            The value of the derivative of the psi function, as a boolean
+            array. The jumps of psi at -c and c are not included.
 
         Notes
         -----
@@ -677,35 +1209,77 @@ class TrimmedMean(RobustNorm):
 
 class Hampel(RobustNorm):
     """
-
-    Hampel function for M-estimation.
+    Hampel function for M-estimation
 
     Parameters
     ----------
-    a : float, optional
-    b : float, optional
-    c : float, optional
-        The tuning constants for Hampel's function.  The default values are
-        a,b,c = 2, 4, 8.
+    a, b, c : float, optional
+        The tuning constants for Hampel's function. They have to be scalars
+        that satisfy ``0 < a <= b <= c``, equal values are allowed. The
+        default values are a, b, c = 2, 4, 8.
+
+    Raises
+    ------
+    TypeError
+        If `a`, `b` or `c` is not a real scalar. Arrays are not accepted.
+    ValueError
+        If the constants do not satisfy ``0 < a <= b <= c``, or if one of
+        them is nan.
 
     See Also
     --------
     statsmodels.robust.norms.RobustNorm
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The tuning constants are validated. Constants that are not positive
+       or not ordered, and nan values, raise a ``ValueError`` instead of
+       creating a degenerate norm. Array valued constants raise a
+       ``TypeError``, they never worked in the methods of the norm.
+
+    The tuning constants are validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    for example ``norm.c = value``, is not validated.
     """
 
     continuous = 1
     redescending = "hard"
 
     def __init__(self, a=2., b=4., c=8.):
+        _check_hampel(a, b, c)
         self.a = a
         self.b = b
         self.c = c
 
     def _set_tuning_param(self, c, inplace=False):
-        """Set and change the tuning parameter of the Norm.
-
-        Warning: this needs to wipe cached attributes that depend on the param.
         """
+        Set and change the tuning parameter of the Norm
+
+        The tuning constants `a` and `b` are re-derived from `c` as
+        ``a = c / 4`` and ``b = c / 2``.
+
+        Parameters
+        ----------
+        c : float
+            The new value for the tuning parameter `c`.
+        inplace : bool, optional
+            If True, modify this instance in place and return it. If
+            False, return a new instance with the new tuning parameters.
+            The default is False.
+
+        Returns
+        -------
+        RobustNorm
+            The norm instance with the new tuning parameters.
+
+        Warnings
+        --------
+        This needs to wipe cached attributes that depend on the parameter.
+        """
+        # check c first, so that the error refers to the value that was passed
+        _check_positive(c, "c", scalar=True)
         a = c / 4
         b = c / 2
         if inplace:
@@ -717,11 +1291,32 @@ class Hampel(RobustNorm):
             return self.__class__(a=a, b=b, c=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            The value of rho at the tuning constant `c`, which rho keeps for
+            ``|z| > c``.
+        """
         return self.rho(self.c)
 
     def _subset(self, z):
         """
         Hampel's function is defined piecewise over the range of z
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        tuple of ndarray
+            Three boolean arrays, ``t1``, ``t2`` and ``t3``, indicating
+            which elements of `z` fall in each of the piecewise regions of
+            rho.
         """
         z = np.abs(np.asarray(z))
         t1 = np.less_equal(z, self.a)
@@ -741,13 +1336,16 @@ class Hampel(RobustNorm):
         Returns
         -------
         rho : ndarray
-            rho(z) = z**2 / 2                     for \|z\| <= a
+            The value of the robust criterion function.
 
-            rho(z) = a*\|z\| - 1/2.*a**2               for a < \|z\| <= b
+            .. math::
 
-            rho(z) = a*(c - \|z\|)**2 / (c - b) / 2    for b < \|z\| <= c
-
-            rho(z) = a*(b + c - a) / 2                 for \|z\| > c
+                \rho(z) = \begin{cases}
+                              \frac{z^2}{2} & \text{if } \lvert z \rvert \le a \\
+                              a \lvert z \rvert - \frac{a^2}{2} & \text{if } a < \lvert z \rvert \le b \\
+                              \frac{a}{2}(b + c - a) - \frac{a}{2(c - b)}(c - \lvert z \rvert)^2  & \text{if } b < \lvert z \rvert \le c \\
+                              \frac{a}{2} \cdot (b + c - a) & \text{if } \lvert z \rvert > c
+                          \end{cases}
         """
         a, b, c = self.a, self.b, self.c
 
@@ -774,7 +1372,7 @@ class Hampel(RobustNorm):
         r"""
         The psi function for Hampel's estimator
 
-        The analytic derivative of rho
+        The analytic derivative of rho.
 
         Parameters
         ----------
@@ -784,13 +1382,16 @@ class Hampel(RobustNorm):
         Returns
         -------
         psi : ndarray
-            psi(z) = z                            for \|z\| <= a
+            The value of the psi function.
 
-            psi(z) = a*sign(z)                    for a < \|z\| <= b
+            .. math::
 
-            psi(z) = a*sign(z)*(c - \|z\|)/(c-b)    for b < \|z\| <= c
-
-            psi(z) = 0                            for \|z\| > c
+                \psi(z) = \begin{cases}
+                              z & \text{if } \lvert z \rvert \le a \\
+                              a \cdot \text{sign}(z) & \text{if } a < \lvert z \rvert \le b \\
+                              \frac{a}{c - b} \cdot \text{sign}(z) \cdot (c - \lvert z \rvert) & \text{if } b < \lvert z \rvert \le c \\
+                              0 & \text{if } \lvert z \rvert > c \\
+                          \end{cases}
         """
         a, b, c = self.a, self.b, self.c
 
@@ -815,7 +1416,7 @@ class Hampel(RobustNorm):
         r"""
         Hampel weighting function for the IRLS algorithm
 
-        The psi function scaled by z
+        The psi function scaled by z.
 
         Parameters
         ----------
@@ -825,13 +1426,16 @@ class Hampel(RobustNorm):
         Returns
         -------
         weights : ndarray
-            weights(z) = 1                                for \|z\| <= a
+            The value of the weighting function.
 
-            weights(z) = a/\|z\|                          for a < \|z\| <= b
+            .. math::
 
-            weights(z) = a*(c - \|z\|)/(\|z\|*(c-b))      for b < \|z\| <= c
-
-            weights(z) = 0                                for \|z\| > c
+                \text{weights}(z) = \begin{cases}
+                                        1 & \text{if } \lvert z \rvert \le a \\
+                                        \frac{a}{\lvert z \rvert} & \text{if } a < \lvert z \rvert \le b \\
+                                        \frac{a}{\lvert z \rvert (c - b)} \cdot (c - \lvert z \rvert) & \text{if } b < \lvert z \rvert \le c \\
+                                        0 & \text{if } \lvert z \rvert > c \\
+                                    \end{cases}
         """
         a, b, c = self.a, self.b, self.c
 
@@ -853,7 +1457,22 @@ class Hampel(RobustNorm):
         return v
 
     def psi_deriv(self, z):
-        """Derivative of psi function, second derivative of rho function.
+        """
+        Derivative of psi function, second derivative of rho function
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            The value of the derivative of the psi function.
+
+        Notes
+        -----
+        Used to estimate the robust covariance matrix.
         """
         a, b, c = self.a, self.b, self.c
 
@@ -875,24 +1494,41 @@ class Hampel(RobustNorm):
 
 class TukeyBiweight(RobustNorm):
     """
-
-    Tukey's biweight function for M-estimation.
+    Tukey's biweight function for M-estimation
 
     Parameters
     ----------
-    c : float, optional
-        The tuning constant for Tukey's Biweight.  The default value is
-        c = 4.685.
+    c : float or array_like, optional
+        The tuning constant for Tukey's Biweight. It has to be positive. An
+        array is used element-wise, broadcast with the argument of the
+        methods. The default value is c = 4.685.
+
+    Raises
+    ------
+    TypeError
+        If `c` is not a real number or an array of real numbers.
+    ValueError
+        If `c` or any element of `c` is not positive, or is nan.
 
     Notes
     -----
-    Tukey's biweight is sometime's called bisquare.
+    Tukey's biweight is sometimes called bisquare.
+
+    .. versionchanged:: 0.16.0
+
+       The tuning constant is validated. Zero, negative and nan values raise
+       a ``ValueError`` instead of creating a degenerate norm.
+
+    The tuning constant is validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    ``norm.c = value``, is not validated.
     """
 
     continuous = 2
     redescending = "hard"
 
     def __init__(self, c=4.685):
+        _check_positive(c, "c")
         self.c = c
 
     def __repr__(self):
@@ -900,23 +1536,34 @@ class TukeyBiweight(RobustNorm):
 
     @classmethod
     def get_tuning(cls, bp=None, eff=None):
-        """Tuning parameter for given breakdown point or efficiency.
+        """
+        Tuning parameter for given breakdown point or efficiency
 
-        This currently only return values from a table.
+        This currently only returns values from a table.
 
         Parameters
         ----------
-        bp : float in [0.05, 0.5] or None
+        bp : {0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5}, optional
             Required breakdown point
             Either bp or eff has to be specified, but not both.
-        eff : float or None
-            Required asymptotic efficiency.
+        eff : {0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 0.97, 0.98, 0.99}, optional
+            Required asymptotic relative efficiency at the normal
+            distribution.
             Either bp or eff has to be specified, but not both.
 
         Returns
         -------
-        float : tuning parameter.
+        tuple of float
+            The output depends on whether using bp or eff. If using bp, returns
+            (tuning parameter, efficiency, scale bias) where c is the tuning.
+            If using eff, (tuning parameter, breakdown point).
 
+        Raises
+        ------
+        ValueError
+            If neither or both of `bp` and `eff` are given.
+        KeyError
+            If the value of `bp` or `eff` is not in the table.
         """
         if ((bp is None and eff is None) or
                 (bp is not None and eff is not None)):
@@ -924,27 +1571,65 @@ class TukeyBiweight(RobustNorm):
 
         if bp is not None:
             return _tables.tukeybiweight_bp[bp]
-        elif eff is not None:
+        else:
             return _tables.tukeybiweight_eff[eff]
 
     def _set_tuning_param(self, c, inplace=False):
-        """Set and change the tuning parameter of the Norm.
+        """
+        Set and change the tuning parameter of the Norm
 
-        Warning: this needs to wipe cached attributes that depend on the param.
+        Parameters
+        ----------
+        c : float
+            The new value for the tuning parameter `c`.
+        inplace : bool, optional
+            If True, modify this instance in place and return it. If
+            False, return a new instance with the new tuning parameter.
+            The default is False.
+
+        Returns
+        -------
+        RobustNorm
+            The norm instance with the new tuning parameter.
+
+        Warnings
+        --------
+        This needs to wipe cached attributes that depend on the parameter.
         """
         # todo : change default to inplace=False, when tools are fixed
         if inplace:
+            _check_positive(c, "c")
             self.c = c
             return self
         else:
             return self.__class__(c=c)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float or ndarray
+            The value of rho at the tuning constant `c`, which rho keeps for
+            ``|z| > c``. An array if the tuning constant `c` is an array.
+        """
         return self.rho(self.c)
 
     def _subset(self, z):
         """
         Tukey's biweight is defined piecewise over the range of z
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            Boolean array indicating which elements of `z` fall in the
+            nonzero region of psi.
         """
         z = np.abs(np.asarray(z))
         return np.less_equal(z, self.c)
@@ -961,10 +1646,23 @@ class TukeyBiweight(RobustNorm):
         Returns
         -------
         rho : ndarray
-            rho(z) = -(1 - (z/c)**2)**3 * c**2/6 + c**2/6   for \|z\| <= R
+            The value of the robust criterion function.
 
-            rho(z) = 0                              for \|z\| > R
+            .. math::
+
+                \rho(z) = \begin{cases}
+                              \frac{c^2}{6}\left(1 - \left(1 - (\frac{z}{c})^2\right)^3\right) & \text{if } \lvert z \rvert \le c \\
+                              \frac{c^2}{6} & \text{if } \lvert z \rvert > c
+                          \end{cases}
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         subset = self._subset(z)
         factor = self.c**2 / 6.
         return -(1 - (z / self.c)**2)**3 * subset * factor + factor
@@ -972,147 +1670,6 @@ class TukeyBiweight(RobustNorm):
     def psi(self, z):
         r"""
         The psi function for Tukey's biweight estimator
-
-        The analytic derivative of rho
-
-        Parameters
-        ----------
-        z : array_like
-            1d array
-
-        Returns
-        -------
-        psi : ndarray
-            psi(z) = z*(1 - (z/c)**2)**2        for \|z\| <= R
-
-            psi(z) = 0                           for \|z\| > R
-        """
-
-        z = np.asarray(z)
-        subset = self._subset(z)
-        return z * (1 - (z / self.c)**2)**2 * subset
-
-    def weights(self, z):
-        r"""
-        Tukey's biweight weighting function for the IRLS algorithm
-
-        The psi function scaled by z
-
-        Parameters
-        ----------
-        z : array_like
-            1d array
-
-        Returns
-        -------
-        weights : ndarray
-            psi(z) = (1 - (z/c)**2)**2          for \|z\| <= R
-
-            psi(z) = 0                          for \|z\| > R
-        """
-        z = np.asarray(z)
-        subset = self._subset(z)
-        return (1 - (z / self.c)**2)**2 * subset
-
-    def psi_deriv(self, z):
-        """
-        The derivative of Tukey's biweight psi function
-
-        Notes
-        -----
-        Used to estimate the robust covariance matrix.
-        """
-        subset = self._subset(z)
-        return subset * ((1 - (z/self.c)**2)**2
-                         - (4*z**2/self.c**2) * (1-(z/self.c)**2))
-
-
-class TukeyQuartic(RobustNorm):
-    """
-
-    Varinant of Tukey's biweight function with power 4 for M-estimation.
-
-    Parameters
-    ----------
-    c : float, optional
-        The tuning constant for Tukey's Biweight.  The default value is
-        c = ???.
-
-    Notes
-    -----
-    This is a variation of Tukey's biweight (bisquare) function where
-    the weight function has power 4 instead of power 2 in the inner term.
-    """
-
-    continuous = 2
-    redescending = "hard"
-
-    def __init__(self, c=3.61752, k=4):
-        # TODO: c needs to be changed if k != 4
-        # also, I think implementation assumes k is even integer
-        self.c = c
-        self.k = k
-
-    def _set_tuning_param(self, c, inplace=False):
-        """Set and change the tuning parameter of the Norm.
-
-        Warning: this needs to wipe cached attributes that depend on the param.
-        """
-        if inplace:
-            self.c = c
-            return self
-        else:
-            return self.__class__(c=c, k=self.k)
-
-    def max_rho(self):
-        return self.rho(self.c)
-
-    def _subset(self, z):
-        """
-        TukeyQuartic is defined piecewise over the range of z
-        """
-        z = np.abs(np.asarray(z))
-        return np.less_equal(z, self.c)
-
-    def rho(self, z):
-        r"""
-        The robust criterion function for TukeyQuartic norm.
-
-        Parameters
-        ----------
-        z : array_like
-            1d array
-
-        Returns
-        -------
-        rho : ndarray
-            rho(z) = 1 / 2 * z**2 * (1 - 4 / (k + 2) * x**k +
-                     1 / (k + 1) * x**(2 * k))   for \|z\| <= c
-
-            rho(z) = 0                              for \|z\| > c
-
-            where x = z / c
-        """
-        c = self.c
-        k = self.k
-        subset = self._subset(z)
-        x = z / c
-        rhoc = 1 / 2 * c**2 * (1 - 4 / (k + 2) + 1 / (k + 1))
-        # integral x (1 - x^k)^2 dx =
-        #     1/2 x^2 (x^(2 k)/(k + 1) - (4 x^k)/(k + 2) + 1) + constant
-        # integral x (1 - (x/c)^k)^2 dx =
-        #     1/2 x^2 (-(4 (x/c)^k)/(k + 2) + (x/c)^(2 k)/(k + 1) + 1) +
-        #     constant
-        rh = (
-            subset * 1 / 2 * z**2 *
-                (1 - 4 / (k + 2) * x**k + 1 / (k + 1) * x**(2 * k)) +  # noqa
-            (1 - subset) * rhoc
-            )
-        return rh
-
-    def psi(self, z):
-        r"""
-        The psi function of TukeyQuartic norm.
 
         The analytic derivative of rho.
 
@@ -1124,18 +1681,23 @@ class TukeyQuartic(RobustNorm):
         Returns
         -------
         psi : ndarray
-            psi(z) = z*(1 - (z/c)**4)**2        for \|z\| <= c
+            The value of the psi function.
 
-            psi(z) = psi(c)                     for \|z\| > c
+            .. math::
+
+                \psi(z) = \begin{cases}
+                              z \cdot (1 - (\frac{z}{c})^2)^2 & \text{if } \lvert z \rvert \le c \\
+                              0 & \text{if } \lvert z \rvert > c
+                          \end{cases}
         """
-        k = self.k
+
         z = np.asarray(z)
         subset = self._subset(z)
-        return z * (1 - (z / self.c)**k)**2 * subset
+        return z * (1 - (z / self.c)**2)**2 * subset
 
     def weights(self, z):
         r"""
-         TukeyQuartic weighting function for the IRLS algorithm.
+        Tukey's biweight weighting function for the IRLS algorithm
 
         The psi function scaled by z.
 
@@ -1147,9 +1709,249 @@ class TukeyQuartic(RobustNorm):
         Returns
         -------
         weights : ndarray
-            psi(z) = (1 - (z/c)**4)**2          for \|z\| <= R
+            The value of the weighting function.
 
-            psi(z) = 0                          for \|z\| > R
+            .. math::
+
+                \text{weights}(z) = \begin{cases}
+                                        (1 - (\frac{z}{c})^2)^2 & \text{if } \lvert z \rvert \le c \\
+                                        0 & \text{if } \lvert z \rvert > c
+                                    \end{cases}
+        """
+        z = np.asarray(z)
+        subset = self._subset(z)
+        return (1 - (z / self.c)**2)**2 * subset
+
+    def psi_deriv(self, z):
+        """
+        The derivative of Tukey's biweight psi function
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            The value of the derivative of the psi function.
+
+        Notes
+        -----
+        Used to estimate the robust covariance matrix.
+
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+        """
+        z = array_like(z, "z", dtype=None, mindim=0)
+        subset = self._subset(z)
+        return subset * ((1 - (z/self.c)**2)**2
+                         - (4*z**2/self.c**2) * (1-(z/self.c)**2))
+
+
+class TukeyQuartic(RobustNorm):
+    """
+    Variant of Tukey's biweight function with power 4 for M-estimation
+
+    Parameters
+    ----------
+    c : float, optional
+        The tuning constant for Tukey's Biweight. It has to be positive. The
+        default value is c = 3.61752.
+    k : int, optional
+        The power used in the inner term in place of the power 2 used by
+        Tukey's biweight. It has to be a positive, even integer, because
+        psi is an odd function only for even powers. The default value is 4.
+
+    Raises
+    ------
+    TypeError
+        If `c` is not a real number, or `k` is not an integer.
+    ValueError
+        If `c` is not positive or is nan, or if `k` is not positive and
+        even.
+
+    Notes
+    -----
+    This is a variation of Tukey's biweight (bisquare) function where
+    the weight function has power 4 instead of power 2 in the inner term.
+
+    The default value of `c` is only valid for ``k = 4``, it needs to be
+    changed for other powers.
+
+    .. versionchanged:: 0.16.0
+
+       The tuning constant `c` and the power `k` are validated. Invalid
+       values raise a ``TypeError`` or ``ValueError`` instead of creating a
+       degenerate norm.
+
+    The constants are validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    for example ``norm.c = value``, is not validated.
+    """
+
+    continuous = 2
+    redescending = "hard"
+
+    def __init__(self, c=3.61752, k=4):
+        # TODO: c needs to be changed if k != 4
+        _check_positive(c, "c")
+        _check_positive_even_int(k, "k")
+        self.c = c
+        self.k = k
+
+    def _set_tuning_param(self, c, inplace=False):
+        """
+        Set and change the tuning parameter of the Norm
+
+        Parameters
+        ----------
+        c : float
+            The new value for the tuning parameter `c`.
+        inplace : bool, optional
+            If True, modify this instance in place and return it. If
+            False, return a new instance with the new tuning parameter.
+            The default is False.
+
+        Returns
+        -------
+        RobustNorm
+            The norm instance with the new tuning parameter.
+
+        Warnings
+        --------
+        This needs to wipe cached attributes that depend on the parameter.
+        """
+        if inplace:
+            _check_positive(c, "c")
+            self.c = c
+            return self
+        else:
+            return self.__class__(c=c, k=self.k)
+
+    def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            The value of rho at the tuning constant `c`, which rho keeps for
+            ``|z| > c``.
+        """
+        return self.rho(self.c)
+
+    def _subset(self, z):
+        """
+        TukeyQuartic is defined piecewise over the range of z
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            Boolean array indicating which elements of `z` fall in the
+            nonzero region of psi.
+        """
+        z = np.abs(np.asarray(z))
+        return np.less_equal(z, self.c)
+
+    def rho(self, z):
+        r"""
+        The robust criterion function for TukeyQuartic norm
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        rho : ndarray
+            The value of the robust criterion function.
+
+            .. math::
+
+                \rho(z) = \begin{cases}
+                              \frac{1}{2} z^2 \left(1 - \frac{4}{k + 2} x^k + \frac{1}{k + 1} x^{2k}\right) & \text{if } \lvert z \rvert \le c \\
+                              \rho(c) & \text{if } \lvert z \rvert > c
+                          \end{cases}
+
+            where :math:`x = z / c`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
+        """
+        z = array_like(z, "z", dtype=None, mindim=0)
+        c = self.c
+        k = self.k
+        subset = self._subset(z)
+        x = z / c
+        rhoc = 1 / 2 * c**2 * (1 - 4 / (k + 2) + 1 / (k + 1))
+        # integral x (1 - x^k)^2 dx =
+        #     1/2 x^2 (x^(2 k)/(k + 1) - (4 x^k)/(k + 2) + 1) + constant
+        # integral x (1 - (x/c)^k)^2 dx =
+        #     1/2 x^2 (-(4 (x/c)^k)/(k + 2) + (x/c)^(2 k)/(k + 1) + 1) +
+        #     constant
+        rh = (
+            subset
+            * 1
+            / 2
+            * z**2
+            * (1 - 4 / (k + 2) * x**k + 1 / (k + 1) * x ** (2 * k))
+            + (1 - subset) * rhoc
+        )
+        return rh
+
+    def psi(self, z):
+        r"""
+        The psi function of TukeyQuartic norm
+
+        The analytic derivative of rho.
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        psi : ndarray
+            psi(z) = z*(1 - (z/c)**k)**2        for \|z\| <= c
+
+            psi(z) = 0                          for \|z\| > c
+        """
+        k = self.k
+        z = np.asarray(z)
+        subset = self._subset(z)
+        return z * (1 - (z / self.c)**k)**2 * subset
+
+    def weights(self, z):
+        r"""
+        TukeyQuartic weighting function for the IRLS algorithm
+
+        The psi function scaled by z.
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        weights : ndarray
+            weights(z) = (1 - (z/c)**k)**2          for \|z\| <= c
+
+            weights(z) = 0                          for \|z\| > c
         """
         k = self.k
         z = np.asarray(z)
@@ -1158,12 +1960,28 @@ class TukeyQuartic(RobustNorm):
 
     def psi_deriv(self, z):
         """
-        The derivative of the TukeyQuartic psi function.
+        The derivative of the TukeyQuartic psi function
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            The value of the derivative of the psi function.
 
         Notes
         -----
         Used to estimate the robust covariance matrix.
+
+        .. versionchanged:: 0.16.0
+
+           `z` is converted to an array, a list works and a Series gives an
+           ndarray.
         """
+        z = array_like(z, "z", dtype=None, mindim=0)
         c = self.c
         k = self.k
         subset = self._subset(z)
@@ -1174,7 +1992,8 @@ class TukeyQuartic(RobustNorm):
 
 
 class StudentT(RobustNorm):
-    """Robust norm based on t distribution.
+    """
+    Robust norm based on t distribution
 
     Rho is a rescaled version of the t-loglikelihood function after dropping
     constant terms.
@@ -1183,23 +2002,111 @@ class StudentT(RobustNorm):
 
     The maximum likelihood estimator based on the loglikelihood
     function of the t-distribution is available in
-    ``statsmodels.miscmodels`, which can be used to also
+    ``statsmodels.miscmodels``, which can be used to also
     estimate scale and degrees of freedom by MLE.
 
+    Parameters
+    ----------
+    c : float, optional
+        The tuning constant for the StudentT norm. It has to be positive. If
+        it is not given, then 2.3849 is used.
+
+        .. deprecated:: 0.16.0
+
+           The default of `c` changes after statsmodels 0.18 is released,
+           from 2.3849 for every `df` to ``2.3849 / sqrt(df)``, the constant
+           for 95% efficiency, which is 1.19245 for the default ``df=4``. For
+           ``df=1`` the default stays 2.3849. Until then a ``FutureWarning``
+           is raised if `c` is not given and `df` is not 1. Pass
+           ``c=2.3849`` to keep the current norm, or
+           ``c=2.3849 / np.sqrt(df)`` to use the future default now.
+    df : float, optional
+        The degrees of freedom of the t distribution used to derive the
+        norm. It has to be positive. The default value is 4.
+
+    Raises
+    ------
+    TypeError
+        If `c` or `df` is not a real number.
+    ValueError
+        If `c` or `df` is not positive, or is nan.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The constants `c` and `df` are validated. Zero, negative and nan
+       values raise a ``ValueError`` instead of creating a degenerate norm.
+
+    The constants are validated when the norm is created and in
+    ``_set_tuning_param``. Plain attribute assignment after construction,
+    for example ``norm.c = value``, is not validated.
+
+    The rho, psi and weights functions depend on `c` and `df` only through
+    ``c**2 * df``. 2.3849 is the constant for which an M-estimator of
+    location or regression has an asymptotic relative efficiency of 95% at
+    the normal distribution with ``df=1`` (the Cauchy norm). Hence
+    ``c=2.3849 / sqrt(df)`` gives 95% efficiency for every `df`, for
+    example ``c=1.19245`` for ``df=4``, and all these norms are the same.
+    The current default, ``c=2.3849`` with ``df=4``, gives an efficiency
+    of 99.3%.
+
+    The tuning constant for another efficiency, given `df`, is returned by
+    ``statsmodels.robust.tools.tuning_m_cov_eff`` with ``k_vars=1``, which
+    does not use the `c` of the norm passed to it. For example,
+    ``tuning_m_cov_eff(StudentT(c=1.0, df=4), 1, efficiency=0.95)``
+    returns 1.1925.
     """
 
     continuous = 2
     redescending = "soft"
 
-    def __init__(self, c=2.3849, df=4):
+    def __init__(self, c=None, df=4):
+        if c is not None:
+            _check_positive(c, "c")
+        _check_positive(df, "df", scalar=True)
+        if c is None:
+            c = 2.3849
+            # the default changes to 2.3849 / sqrt(df), the same for df=1
+            if df != 1:
+                warnings.warn(
+                    f"StudentT(df={df}) without c uses c=2.3849. After "
+                    "statsmodels 0.18 is released, the default is "
+                    "c = 2.3849 / sqrt(df), the constant for 95% efficiency at "
+                    f"the normal distribution, {2.3849 / np.sqrt(df):.6g} for "
+                    f"df={df}. Pass c=2.3849 to keep the current norm, or "
+                    "c=2.3849 / np.sqrt(df) for the future default, to silence "
+                    "this warning.",
+                    FutureWarning,
+                    stacklevel=2,
+                )
         self.c = c
         self.df = df
 
     def _set_tuning_param(self, c, inplace=False):
-        """Set and change the tuning parameter of the Norm.
-
-        Warning: this needs to wipe cached attributes that depend on the param.
         """
+        Set and change the tuning parameter of the Norm
+
+        Parameters
+        ----------
+        c : float
+            The new value for the tuning parameter `c`.
+        inplace : bool, optional
+            If True, modify this instance in place and return it. If
+            False, return a new instance with the new tuning parameter.
+            The default is False.
+
+        Returns
+        -------
+        RobustNorm
+            The norm instance with the new tuning parameter.
+
+        Warnings
+        --------
+        This needs to wipe cached attributes that depend on the parameter.
+        """
+        # checked here, None would give the default of the constructor
+        _check_positive(c, "c")
         if inplace:
             self.c = c
             return self
@@ -1207,15 +2114,23 @@ class StudentT(RobustNorm):
             return self.__class__(c=c, df=self.df)
 
     def max_rho(self):
+        """
+        The maximum of the rho function
+
+        Returns
+        -------
+        float
+            ``np.inf``, the rho function is unbounded.
+        """
         return np.inf
 
     def rho(self, z):
         """
-        The rho function of the StudentT norm.
+        The rho function of the StudentT norm
 
         Parameters
         ----------
-        z : ndarray
+        z : array_like
             1d array
 
         Returns
@@ -1232,7 +2147,7 @@ class StudentT(RobustNorm):
 
     def psi(self, z):
         """
-        The psi function of the StudentT norm.
+        The psi function of the StudentT norm
 
         The analytic derivative of rho.
 
@@ -1244,7 +2159,7 @@ class StudentT(RobustNorm):
         Returns
         -------
         psi : ndarray
-            psi(z) = z
+            psi(z) = z * df / (df + (z / c)**2)
         """
 
         c = self.c
@@ -1254,7 +2169,7 @@ class StudentT(RobustNorm):
 
     def weights(self, z):
         """
-        The weighting function for the IRLS algorithm of the StudentT norm.
+        The weighting function for the IRLS algorithm of the StudentT norm
 
         The psi function scaled by the input z
 
@@ -1266,7 +2181,7 @@ class StudentT(RobustNorm):
         Returns
         -------
         weights : ndarray
-            weights(z) = np.ones(z.shape)
+            weights(z) = df / (df + (z / c)**2)
         """
 
         c = self.c
@@ -1276,12 +2191,18 @@ class StudentT(RobustNorm):
 
     def psi_deriv(self, z):
         """
-        The derivative of the psi function of the StudentT norm.
+        The derivative of the psi function of the StudentT norm
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
 
         Returns
         -------
         psi_deriv : ndarray
-            ones(z.shape)
+            psi_deriv(z) = -2 * df * x**2 / (df + x**2)**2 + df / (df + x**2)
+            where ``x = z / c``.
 
         Notes
         -----
@@ -1294,13 +2215,14 @@ class StudentT(RobustNorm):
 
 
 class MQuantileNorm(RobustNorm):
-    """M-quantiles objective function based on a base norm
+    """
+    M-quantiles objective function based on a base norm
 
     This norm has the same asymmetric structure as the objective function
     in QuantileRegression but replaces the L1 absolute value by a chosen
     base norm.
 
-        rho_q(u) = abs(q - I(q < 0)) * rho_base(u)
+        rho_q(u) = abs(q - I(u < 0)) * rho_base(u)
 
     or, equivalently,
 
@@ -1311,41 +2233,57 @@ class MQuantileNorm(RobustNorm):
     Parameters
     ----------
     q : float
-        M-quantile, must be between 0 and 1
-    base_norm : RobustNorm instance
-        basic norm that is transformed into an asymmetric M-quantile norm
+        M-quantile, must be between 0 and 1, excluding the end points.
+    base_norm : RobustNorm
+        Basic norm that is transformed into an asymmetric M-quantile norm
+
+    Raises
+    ------
+    TypeError
+        If `q` is not a real number.
+    ValueError
+        If `q` is not in the open interval (0, 1), or is nan.
 
     Notes
     -----
+    .. versionchanged:: 0.16.0
+
+       The M-quantile `q` is validated.
+
+    The constant `q` is validated when the norm is created. Plain attribute
+    assignment after construction, ``norm.q = value``, is not validated.
+
     This is mainly for base norms that are not redescending, like HuberT or
     LeastSquares. (See Jones for the relationship of M-quantiles to quantiles
-    in the case of non-redescending Norms.)
+    in the case of non-redescending Norms.) See [BianchiEtAl2015]_,
+    [BrecklingChambers1988]_, [Jones1994]_, and [NeweyPowell1987]_ for more
+    information.
 
     Expectiles are M-quantiles with the LeastSquares as base norm.
 
     References
     ----------
-
-    .. [*] Bianchi, Annamaria, and Nicola Salvati. 2015. “Asymptotic Properties
-       and Variance Estimators of the M-Quantile Regression Coefficients
+    .. [BianchiEtAl2015] Bianchi, Annamaria, and Nicola Salvati. 2015. “Asymptotic
+       Properties and Variance Estimators of the M-Quantile Regression Coefficients
        Estimators.” Communications in Statistics - Theory and Methods 44 (11):
-       2416–29. doi:10.1080/03610926.2013.791375.
+       2416-29. doi:10.1080/03610926.2013.791375.
 
-    .. [*] Breckling, Jens, and Ray Chambers. 1988. “M-Quantiles.”
-       Biometrika 75 (4): 761–71. doi:10.2307/2336317.
+    .. [BrecklingChambers1988] Breckling, Jens, and Ray Chambers. 1988. “M-Quantiles.”
+       Biometrika 75 (4): 761-71. doi:10.2307/2336317.
 
-    .. [*] Jones, M. C. 1994. “Expectiles and M-Quantiles Are Quantiles.”
-       Statistics & Probability Letters 20 (2): 149–53.
+    .. [Jones1994] Jones, M. C. 1994. “Expectiles and M-Quantiles Are Quantiles.”
+       Statistics & Probability Letters 20 (2): 149-53.
        doi:10.1016/0167-7152(94)90031-0.
 
-    .. [*] Newey, Whitney K., and James L. Powell. 1987. “Asymmetric Least
-       Squares Estimation and Testing.” Econometrica 55 (4): 819–47.
+    .. [NeweyPowell1987] Newey, Whitney K., and James L. Powell. 1987. “Asymmetric
+       Least Squares Estimation and Testing.” Econometrica 55 (4): 819-47.
        doi:10.2307/1911031.
     """
 
     continuous = 1
 
     def __init__(self, q, base_norm):
+        _check_unit_interval(q, "q")
         self.q = q
         self.base_norm = base_norm
 
@@ -1360,7 +2298,7 @@ class MQuantileNorm(RobustNorm):
 
     def rho(self, z):
         """
-        The robust criterion function for MQuantileNorm.
+        The robust criterion function for MQuantileNorm
 
         Parameters
         ----------
@@ -1370,13 +2308,15 @@ class MQuantileNorm(RobustNorm):
         Returns
         -------
         rho : ndarray
+            The value of the robust criterion function.
         """
+        z = np.asarray(z)
         qq = self._get_q(z)
         return qq * self.base_norm.rho(z)
 
     def psi(self, z):
         """
-        The psi function for MQuantileNorm estimator.
+        The psi function for MQuantileNorm estimator
 
         The analytic derivative of rho
 
@@ -1388,7 +2328,9 @@ class MQuantileNorm(RobustNorm):
         Returns
         -------
         psi : ndarray
+            The value of the psi function.
         """
+        z = np.asarray(z)
         qq = self._get_q(z)
         return qq * self.base_norm.psi(z)
 
@@ -1406,12 +2348,14 @@ class MQuantileNorm(RobustNorm):
         Returns
         -------
         weights : ndarray
+            The value of the weighting function.
         """
+        z = np.asarray(z)
         qq = self._get_q(z)
         return qq * self.base_norm.weights(z)
 
     def psi_deriv(self, z):
-        '''
+        """
         The derivative of MQuantileNorm function
 
         Parameters
@@ -1422,17 +2366,29 @@ class MQuantileNorm(RobustNorm):
         Returns
         -------
         psi_deriv : ndarray
+            The value of the derivative of the psi function.
 
         Notes
         -----
         Used to estimate the robust covariance matrix.
-        '''
+        """
+        z = np.asarray(z)
         qq = self._get_q(z)
         return qq * self.base_norm.psi_deriv(z)
 
     def __call__(self, z):
         """
-        Returns the value of estimator rho applied to an input
+        Return the value of estimator rho applied to an input
+
+        Parameters
+        ----------
+        z : array_like
+            1d array
+
+        Returns
+        -------
+        ndarray
+            The value of the robust criterion function.
         """
         return self.rho(z)
 
@@ -1440,50 +2396,87 @@ class MQuantileNorm(RobustNorm):
 def estimate_location(a, scale, norm=None, axis=0, initial=None,
                       maxiter=30, tol=1.0e-06):
     """
-    M-estimator of location using self.norm and a current
-    estimator of scale.
+    Estimate a robust location parameter using an M-estimator.
 
-    This iteratively finds a solution to
+    This function iteratively computes the location parameter that satisfies:
+            sum(psi((a-mu)/scale))=0
 
-    norm.psi((a-mu)/scale).sum() == 0
+    where 'psi' is the influence function defined by the selected robust norm.
 
     Parameters
     ----------
-    a : ndarray
+    a : array_like
         Array over which the location parameter is to be estimated
-    scale : ndarray
-        Scale parameter to be used in M-estimator
+    scale : float or array_like
+        Scale parameter to be used in M-estimator. It is either a scalar, or
+        has the shape of `a` reduced over `axis`, with or without that axis
+        kept as a singleton dimension.
     norm : RobustNorm, optional
         Robust norm used in the M-estimator.  The default is HuberT().
-    axis : int, optional
+    axis : int or None, optional
         Axis along which to estimate the location parameter.  The default is 0.
-    initial : ndarray, optional
-        Initial condition for the location parameter.  Default is None, which
-        uses the median of a.
-    niter : int, optional
+        If None, the location of all elements of `a` is estimated.
+    initial : float or array_like, optional
+        Initial condition for the location parameter, in a shape that
+        `scale` may have.  Default is None, which uses the median of a.
+    maxiter : int, optional
         Maximum number of iterations.  The default is 30.
     tol : float, optional
         Toleration for convergence.  The default is 1e-06.
 
     Returns
     -------
-    mu : ndarray
-        Estimate of location
+    mu : float or ndarray
+        Estimate of location. A scalar if `a` is 1-d or `axis` is None,
+        otherwise an array with the shape of `a` reduced over `axis`.
+
+    Raises
+    ------
+    ValueError
+        If the estimate has not converged after `maxiter` iterations.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+       An `axis` other than the first works. It used to raise an error, or,
+       if the shapes happened to broadcast, return a wrong estimate.
+
+    If the weights of all observations of a location are zero, which can
+    happen with a redescending norm when no observation is within the
+    rejection point of the current location, the iterations stop and the
+    current locations are returned.
     """
+    a = np.asarray(a)
     if norm is None:
         norm = HuberT()
 
+    def _keepdims(value):
+        # A value of the reduced shape only broadcasts against ``a`` along
+        # the trailing axes, so put the reduced axis back.
+        value = np.asarray(value)
+        if axis is not None and a.ndim > 1 and value.ndim == a.ndim - 1:
+            value = np.expand_dims(value, axis)
+        return value
+
+    def _reduced(value):
+        if value.ndim == a.ndim:
+            value = np.squeeze(value, axis=axis)
+        return value[()]
+
+    scale = _keepdims(scale)
     if initial is None:
-        mu = np.median(a, axis)
+        mu = np.median(a, axis=axis, keepdims=True)
     else:
-        mu = initial
+        mu = _keepdims(initial)
 
     for _ in range(maxiter):
         W = norm.weights((a-mu)/scale)
-        nmu = np.sum(W*a, axis) / np.sum(W, axis)
+        denom = np.sum(W, axis=axis, keepdims=True)
+        if np.any(denom <= 0):
+            return _reduced(mu)
+        nmu = np.sum(W * a, axis=axis, keepdims=True) / denom
         if np.all(np.less(np.abs(mu - nmu), scale * tol)):
-            return nmu
+            return _reduced(nmu)
         else:
             mu = nmu
-    raise ValueError("location estimator failed to converge in %d iterations"
-                     % maxiter)
+    raise ValueError(f"location estimator failed to converge in {maxiter:d} iterations")

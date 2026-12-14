@@ -9,15 +9,26 @@ License: Simplified-BSD
 """
 
 cimport numpy as np
-from statsmodels.tsa.statespace._representation cimport (
-    sStatespace, dStatespace, cStatespace, zStatespace
-)
+
 from statsmodels.tsa.statespace._kalman_filter cimport (
-    sKalmanFilter, dKalmanFilter, cKalmanFilter, zKalmanFilter
+    cKalmanFilter,
+    dKalmanFilter,
+    sKalmanFilter,
+    zKalmanFilter,
 )
 from statsmodels.tsa.statespace._kalman_smoother cimport (
-    sKalmanSmoother, dKalmanSmoother, cKalmanSmoother, zKalmanSmoother
+    cKalmanSmoother,
+    dKalmanSmoother,
+    sKalmanSmoother,
+    zKalmanSmoother,
 )
+from statsmodels.tsa.statespace._representation cimport (
+    cStatespace,
+    dStatespace,
+    sStatespace,
+    zStatespace,
+)
+
 
 cdef validate_matrix_shape(str name, Py_ssize_t *shape, int nrows, int ncols, object nobs=*)
 
@@ -32,11 +43,6 @@ cdef int _sldl(np.float32_t * A, int n) except *
 cdef int _dldl(np.float64_t * A, int n) except *
 cdef int _cldl(np.complex64_t * A, int n) except *
 cdef int _zldl(np.complex128_t * A, int n) except *
-
-cpdef int sldl(np.float32_t [::1, :] A) except *
-cpdef int dldl(np.float64_t [::1, :] A) except *
-cpdef int cldl(np.complex64_t [::1, :] A) except *
-cpdef int zldl(np.complex128_t [::1, :] A) except *
 
 cpdef int sreorder_missing_matrix(np.float32_t [::1, :, :] A, int [::1, :] missing, int reorder_rows, int reorder_cols, int diagonal) except *
 cpdef int dreorder_missing_matrix(np.float64_t [::1, :, :] A, int [::1, :] missing, int reorder_rows, int reorder_cols, int diagonal) except *

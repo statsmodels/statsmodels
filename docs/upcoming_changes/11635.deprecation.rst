@@ -1,0 +1,5 @@
+- ``mvn_loglike_sum``, ``mvn_loglike_chol``, ``mvn_nloglike_obs`` and
+  ``getpoly`` of ``statsmodels.miscmodels.try_mlecov`` are deprecated and
+  will be removed after statsmodels 0.18 is released. Use
+  ``scipy.stats.multivariate_normal`` for the log-likelihood of the
+  multivariate normal distribution. :pr:`11635`

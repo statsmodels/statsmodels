@@ -1,7 +1,7 @@
-.. module:: statsmodels.sandbox.distributions
+.. module:: statsmodels.distributions
    :synopsis: Probability distributions
 
-.. currentmodule:: statsmodels.sandbox.distributions
+.. currentmodule:: statsmodels.distributions
 
 .. _distributions:
 
@@ -79,6 +79,76 @@ provide a set of functions like sampling, PDF, CDF.
    StudentTCopula
    ExtremeValueCopula
    IndependenceCopula
+   rvs_kernel
+
+The Archimedean generator transforms used by ``ArchimedeanCopula`` and the
+Pickands dependence functions used by ``ExtremeValueCopula`` are in
+
+.. module:: statsmodels.distributions.copula.transforms
+   :synopsis: Archimedean copula generator transforms
+.. currentmodule:: statsmodels.distributions.copula.transforms
+
+and
+
+.. module:: statsmodels.distributions.copula.depfunc_ev
+   :synopsis: Pickands dependence functions for extreme value copulas
+.. currentmodule:: statsmodels.distributions.copula.depfunc_ev
+
+respectively.
+
+Bernstein Distribution
+-----------------------
+
+Univariate and bivariate distributions estimated nonparametrically on the
+unit hypercube using Bernstein polynomials, e.g. for use as the marginal or
+copula component of a semiparametric model.
+
+.. module:: statsmodels.distributions.bernstein
+   :synopsis: Distributions based on Bernstein polynomials
+
+.. currentmodule:: statsmodels.distributions.bernstein
+
+.. autosummary::
+   :toctree: generated/
+
+   BernsteinDistribution
+   BernsteinDistributionUV
+   BernsteinDistributionBV
+
+Mixture of Distributions
+--------------------------
+
+Tools for combining component distributions into a mixture and generating
+random samples from the mixture.
+
+.. module:: statsmodels.distributions.mixture_rvs
+   :synopsis: Mixtures of distributions
+
+.. currentmodule:: statsmodels.distributions.mixture_rvs
+
+.. autosummary::
+   :toctree: generated/
+
+   MixtureDistribution
+   mixture_rvs
+   mv_mixture_rvs
+
+Skew t Distribution
+-------------------
+
+The skew t distribution of Azzalini and Capitanio, a continuous
+distribution in the pattern of the distributions in ``scipy.stats``.
+
+.. module:: statsmodels.distributions.skewt
+   :synopsis: Skew t distribution of Azzalini and Capitanio
+
+.. currentmodule:: statsmodels.distributions.skewt
+
+.. autosummary::
+   :toctree: generated/
+
+   ACSkewT_gen
+   acskewt
 
 Distribution Extras
 -------------------
@@ -89,6 +159,19 @@ Distribution Extras
 
 .. currentmodule:: statsmodels.sandbox.distributions.extras
 
+.. deprecated:: 0.16.0
+
+   The skew normal distribution, the Gram-Charlier expansion and the
+   multivariate normal cdf in ``statsmodels.sandbox.distributions.extras``
+   are deprecated and will be removed in statsmodels 0.18.0.
+   Use :data:`scipy.stats.skewnorm`, the Edgeworth expansion
+   :class:`statsmodels.distributions.edgeworth.ExpandedNormal` (which has
+   the same four moments as the Gram-Charlier density) and
+   :meth:`scipy.stats.multivariate_normal.cdf` instead. The same holds for
+   the instance ``skewnorm2`` and for the rest of
+   ``statsmodels.sandbox.distributions``. ``ACSkewT_gen`` has moved to
+   :mod:`statsmodels.distributions.skewt`.
+
 *Skew Distributions*
 
 .. autosummary::
@@ -96,8 +179,6 @@ Distribution Extras
 
    SkewNorm_gen
    SkewNorm2_gen
-   ACSkewT_gen
-   skewnorm2
 
 *Distributions based on Gram-Charlier expansion*
 
@@ -117,40 +198,6 @@ Distribution Extras
 
    mvstdnormcdf
    mvnormcdf
-
-Univariate Distributions by non-linear Transformations
-------------------------------------------------------
-
-Univariate distributions can be generated from a non-linear transformation of an
-existing univariate distribution. `Transf_gen` is a class that can generate a new
-distribution from a monotonic transformation, `TransfTwo_gen` can use hump-shaped
-or u-shaped transformation, such as abs or square. The remaining objects are
-special cases.
-
-.. module:: statsmodels.sandbox.distributions.transformed
-   :synopsis: Experimental probability distributions and random number generators
-
-.. currentmodule:: statsmodels.sandbox.distributions.transformed
-
-.. autosummary::
-   :toctree: generated/
-
-   TransfTwo_gen
-   Transf_gen
-
-   ExpTransf_gen
-   LogTransf_gen
-   SquareFunc
-
-   absnormalg
-   invdnormalg
-
-   loggammaexpg
-   lognormalg
-   negsquarenormalg
-
-   squarenormalg
-   squaretg
 
 
 Helper Functions

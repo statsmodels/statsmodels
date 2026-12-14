@@ -7,13 +7,13 @@ from __future__ import annotations
 
 from statsmodels.compat.python import lmap
 
-from functools import reduce
+import sys
 
 import numpy as np
 from pandas import DataFrame, MultiIndex, Series, isnull
 
+from statsmodels.tools._decorators import cache_readonly, cache_writable
 import statsmodels.tools.data as data_util
-from statsmodels.tools.decorators import cache_readonly, cache_writable
 from statsmodels.tools.sm_exceptions import MissingDataError
 
 
@@ -44,14 +44,11 @@ def _nan_rows(*arrs):
     if len(arrs) == 1:
         arrs += ([[False]],)
 
-    def _nan_row_maybe_two_inputs(x, y):
-        # check for dtype bc dataframe has dtypes
-        x_is_boolean_array = hasattr(x, "dtype") and x.dtype == bool and x
-        return np.logical_or(
-            _asarray_2d_null_rows(x), (x_is_boolean_array | _asarray_2d_null_rows(y))
-        )
-
-    return reduce(_nan_row_maybe_two_inputs, arrs).squeeze()
+    nan_rows = _asarray_2d_null_rows(arrs[0])
+    for arr in arrs[1:]:
+        nan_rows = nan_rows | _asarray_2d_null_rows(arr)
+    # atleast_1d so that a single row still gives a mask, not a scalar
+    return np.atleast_1d(nan_rows.squeeze())
 
 
 class ModelData:
@@ -101,10 +98,15 @@ class ModelData:
         return d
 
     def __setstate__(self, d):
+        # Pickles written by statsmodels 0.14 mark the design to build again
+        # with restore_design_info
+        if d.pop("restore_design_info", False):
+            d["restore_model_spec"] = True
         if "restore_model_spec" in d:
             # NOTE: there may be a more performant way to do this
 
             from statsmodels.formula._manager import FormulaManager
+
             mgr = FormulaManager()
             exc = []
             try:
@@ -114,17 +116,49 @@ class ModelData:
 
             for depth in [2, 3, 1, 0, 4]:  # sequence is a guess where to likely find it
                 try:
+                    sys._getframe(depth)
+                except ValueError:
+                    # The call stack is shorter than depth, for example when
+                    # the pickle is loaded at the top level of a script
+                    continue
+                try:
                     _, design = mgr.get_matrices(
                         d["formula"], data, eval_env=depth, pandas=True
                     )
                     break
                 except (NameError, mgr.factor_evaluation_error) as e:
                     exc.append(e)  # why do I need a reference from outside except block
-                    pass
             else:
                 raise exc[-1]
 
-            self.model_spec = mgr.spec
+            # A design with other columns, from another formula engine or other
+            # functions in the frame, would make predict silently wrong
+            spec = mgr.spec
+            columns = getattr(d.get("orig_exog"), "columns", None)
+            design_columns = list(design.columns)
+            if columns is not None and design_columns != list(columns):
+                # from_formula removes the drop_cols terms, for example the
+                # intercept of PHReg and OrderedModel; remove them again
+                kept = set(columns)
+                spec_cols = list(mgr.get_term_names(spec))
+                for col in design_columns:
+                    if col in kept:
+                        continue
+                    if mgr.engine == "formulaic" and col == "Intercept":
+                        col = "1"
+                    if col in spec_cols:
+                        spec_cols.remove(col)
+                spec = spec.subset(spec_cols)
+                design_columns = list(mgr.get_column_names(spec))
+            if columns is not None and design_columns != list(columns):
+                raise ValueError(
+                    f"The formula {d['formula']!r} gives the columns "
+                    f"{list(design.columns)} when the pickle is loaded, but the "
+                    f"model was estimated with {list(columns)}. The formula "
+                    "engine, or a function that the formula uses, differs from "
+                    "the one that estimated the model."
+                )
+            self.model_spec = spec
             del d["restore_model_spec"]
         self.__dict__.update(d)
 
@@ -136,9 +170,10 @@ class ModelData:
             # detect where the constant is
             check_implicit = False
             exog_max = np.max(self.exog, axis=0)
-            if not np.isfinite(exog_max).all():
-                raise MissingDataError("exog contains inf or nans")
             exog_min = np.min(self.exog, axis=0)
+            # nan propagates in the max and min, -inf is only found by the min
+            if not (np.isfinite(exog_max).all() and np.isfinite(exog_min).all()):
+                raise MissingDataError("exog contains inf or nans")
             const_idx = np.where(exog_max == exog_min)[0].squeeze()
             self.k_constant = const_idx.size
 
@@ -175,7 +210,12 @@ class ModelData:
                 # should not be here
                 pass
 
-            if check_implicit and not hasconst:
+            if check_implicit and not hasconst and self.exog.shape[1] == 0:
+                # An exog without columns cannot span a constant. matrix_rank
+                # raises on it for older NumPy, so skip the rank check.
+                self.k_constant = 0
+                self.const_idx = None
+            elif check_implicit and not hasconst:
                 # look for implicit constant
                 # Compute rank of augmented matrix
                 augmented_exog = np.column_stack(
@@ -201,8 +241,42 @@ class ModelData:
     @classmethod
     def handle_missing(cls, endog, exog, missing, **kwargs):
         """
+        Handle missing data in endog, exog and any extra arrays
+
         This returns a dictionary with keys endog, exog and the keys of
         kwargs. It preserves Nones.
+
+        Parameters
+        ----------
+        endog : array_like
+            The dependent variable data.
+        exog : array_like or None
+            The independent variable data.
+        missing : str
+            How to handle missing data, either "raise" or "drop".
+        **kwargs
+            Extra arrays to be checked for missing data alongside endog
+            and exog. A square 2-d array is an nobs x nobs matrix, such as
+            the `sigma` of GLS, whose rows and columns are dropped. The other
+            arrays have one row for each observation, whose rows are dropped.
+
+        Returns
+        -------
+        combined : dict
+            Dictionary with keys endog, exog and the keys of kwargs, with
+            missing rows dropped if `missing` is "drop".
+        missing_idx : list of str
+            The row indices that contained missing values and were
+            dropped, or an empty list if there was no missing data.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Only the rows of a 2-d array that is not square are dropped. Before,
+           every 2-d array was treated as an nobs x nobs matrix, so that an
+           array with two or more columns, such as the `exog_precision` of
+           ``BetaModel``, raised an exception if there were missing values.
         """
         none_array_names = []
 
@@ -226,7 +300,7 @@ class ModelData:
         # deal with other arrays
         combined_2d = ()
         combined_2d_names = []
-        if len(kwargs):
+        if kwargs:
             for key, value_array in kwargs.items():
                 if value_array is None or np.ndim(value_array) == 0:
                     none_array_names += [key]
@@ -238,18 +312,28 @@ class ModelData:
                 elif value_array.squeeze().ndim == 1:
                     combined += (np.asarray(value_array),)
                     combined_names += [key]
+                # 2d arrays with one row for each observation, such as
+                # additional regressors, of which only rows are dropped
+                elif value_array.ndim == 2 and (
+                    value_array.shape[0] != value_array.shape[1]
+                ):
+                    combined += (np.asarray(value_array),)
+                    combined_names += [key]
 
-                # grab 2d arrays that are _assumed_ to be symmetric
+                # square 2d arrays are _assumed_ to be nobs x nobs matrices,
+                # such as sigma of GLS, of which rows and columns are dropped
                 elif value_array.ndim == 2:
                     combined_2d += (np.asarray(value_array),)
                     combined_2d_names += [key]
                 else:
                     raise ValueError(
-                        "Arrays with more than 2 dimensions " "are not yet handled"
+                        "Arrays with more than 2 dimensions are not yet handled"
                     )
 
         if missing_idx is not None:
             nan_mask = missing_idx
+            # the rows that the formula kept, which endog and exog have
+            formula_rows = ~missing_idx
             updated_row_mask = None
             if combined:  # there were extra arrays not handled by patsy
                 combined_nans = _nan_rows(*combined)
@@ -259,30 +343,30 @@ class ModelData:
                         "and extra arrays given to model."
                     )
                 # for going back and updated endog/exog
-                updated_row_mask = combined_nans[~nan_mask]
+                updated_row_mask = combined_nans[formula_rows]
                 nan_mask |= combined_nans  # for updating extra arrays only
             if combined_2d:
-                combined_2d_nans = _nan_rows(combined_2d)
+                combined_2d_nans = _nan_rows(*combined_2d)
                 if combined_2d_nans.shape[0] != nan_mask.shape[0]:
                     raise ValueError(
                         "Shape mismatch between endog/exog "
                         "and extra 2d arrays given to model."
                     )
                 if updated_row_mask is not None:
-                    updated_row_mask |= combined_2d_nans[~nan_mask]
+                    updated_row_mask |= combined_2d_nans[formula_rows]
                 else:
-                    updated_row_mask = combined_2d_nans[~nan_mask]
+                    updated_row_mask = combined_2d_nans[formula_rows]
                 nan_mask |= combined_2d_nans
 
         else:
             nan_mask = _nan_rows(*combined)
             if combined_2d:
-                nan_mask = _nan_rows(*(nan_mask[:, None],) + combined_2d)
+                nan_mask = nan_mask | _nan_rows(*combined_2d)
 
         if not np.any(nan_mask):  # no missing do not do anything
-            combined = dict(zip(combined_names, combined))
+            combined = dict(zip(combined_names, combined, strict=True))
             if combined_2d:
-                combined.update(dict(zip(combined_2d_names, combined_2d)))
+                combined.update(dict(zip(combined_2d_names, combined_2d, strict=True)))
             if none_array_names:
                 combined.update({k: kwargs.get(k, None) for k in none_array_names})
 
@@ -297,6 +381,10 @@ class ModelData:
             raise MissingDataError("NaNs were encountered in the data")
 
         elif missing == "drop":
+            if np.all(nan_mask):
+                raise MissingDataError(
+                    "All observations were dropped because of missing values"
+                )
             nan_mask = ~nan_mask
 
             def drop_nans(x):
@@ -305,7 +393,7 @@ class ModelData:
             def drop_nans_2d(x):
                 return cls._drop_nans_2d(x, nan_mask)
 
-            combined = dict(zip(combined_names, lmap(drop_nans, combined)))
+            combined = dict(zip(combined_names, lmap(drop_nans, combined), strict=True))
 
             if missing_idx is not None:
                 if updated_row_mask is not None:
@@ -321,22 +409,24 @@ class ModelData:
 
             if combined_2d:
                 combined.update(
-                    dict(zip(combined_2d_names, lmap(drop_nans_2d, combined_2d)))
+                    dict(zip(combined_2d_names, lmap(drop_nans_2d, combined_2d), strict=True))
                 )
             if none_array_names:
                 combined.update({k: kwargs.get(k, None) for k in none_array_names})
 
             return combined, np.where(~nan_mask)[0].tolist()
         else:
-            raise ValueError("missing option %s not understood" % missing)
+            raise ValueError(f"missing option {missing} not understood")
 
     def _convert_endog_exog(self, endog, exog):
 
         # for consistent outputs if endog is (n,1)
-        yarr = self._get_yarr(endog)
+        # We call __array__() to convert to an array if the object is array-like
+        # but not yet an array. For actual ndarrays, this does nothing.
+        yarr = self._get_yarr(endog.__array__())
         xarr = None
         if exog is not None:
-            xarr = self._get_xarr(exog)
+            xarr = self._get_xarr(exog.__array__())
             if xarr.ndim == 1:
                 xarr = xarr[:, None]
             if xarr.ndim != 2:
@@ -419,7 +509,7 @@ class ModelData:
             if arr.name:
                 return [arr.name]
             else:
-                return
+                return None
         else:
             try:
                 return arr.dtype.names
@@ -589,7 +679,17 @@ class PandasData(ModelData):
         return DataFrame(result, index=self.xnames, columns=self.ynames)
 
     def attach_cov(self, result):
-        return DataFrame(result, index=self.cov_names, columns=self.cov_names)
+        names = self.cov_names
+        # cov_params(r_matrix=..., other=... or column=...) returns the
+        # covariance of linear combinations or of a subset of the parameters,
+        # which the parameter names do not label
+        if (
+            result is not None
+            and names is not None
+            and np.shape(result) != (len(names), len(names))
+        ):
+            return result
+        return DataFrame(result, index=names, columns=names)
 
     def attach_cov_eq(self, result):
         return DataFrame(result, index=self.ynames, columns=self.ynames)
@@ -641,7 +741,7 @@ def _make_endog_names(endog):
     if endog.ndim == 1 or endog.shape[1] == 1:
         ynames = ["y"]
     else:  # for VAR
-        ynames = ["y%d" % (i + 1) for i in range(endog.shape[1])]
+        ynames = [f"y{i + 1:d}" for i in range(endog.shape[1])]
 
     return ynames
 
@@ -652,16 +752,20 @@ def _make_exog_names(exog):
         # assumes one constant in first or last position
         # avoid exception if more than one constant
         const_idx = exog_var.argmin()
-        exog_names = ["x%d" % i for i in range(1, exog.shape[1])]
+        exog_names = [f"x{i:d}" for i in range(1, exog.shape[1])]
         exog_names.insert(const_idx, "const")
     else:
-        exog_names = ["x%d" % i for i in range(1, exog.shape[1] + 1)]
+        exog_names = [f"x{i:d}" for i in range(1, exog.shape[1] + 1)]
 
     return exog_names
 
 
 def handle_missing(endog, exog=None, missing="none", **kwargs):
     klass = handle_data_class_factory(endog, exog)
+    if missing not in ("none", "drop", "raise"):
+        raise ValueError(
+            f"missing must be one of 'none', 'drop', or 'raise', got {missing!r}"
+        )
     if missing == "none":
         ret_dict = dict(endog=endog, exog=exog)
         ret_dict.update(kwargs)
@@ -671,7 +775,20 @@ def handle_missing(endog, exog=None, missing="none", **kwargs):
 
 def handle_data_class_factory(endog, exog):
     """
-    Given inputs
+    Given the inputs, select the appropriate data handling class
+
+    Parameters
+    ----------
+    endog : array_like
+        The dependent variable data.
+    exog : array_like or None
+        The independent variable data.
+
+    Returns
+    -------
+    ModelData
+        The data handling class appropriate for the type of `endog` and
+        `exog`, e.g., `PandasData` if either is a pandas object.
     """
     if data_util._is_using_ndarray_type(endog, exog):
         klass = ModelData
@@ -681,17 +798,30 @@ def handle_data_class_factory(endog, exog):
         klass = PatsyData
     elif data_util._is_using_formulaic(endog, exog):
         klass = FormulaicData
+    elif data_util._is_using_ndarray_like(endog, exog):
+        klass = ModelData
+    elif data_util._is_using_pandas_like(endog, exog):
+        klass = PandasData
     # keep this check last
     elif data_util._is_using_ndarray(endog, exog):
         klass = ModelData
     else:
         raise ValueError(
-            "unrecognized data structures: %s / %s" % (type(endog), type(exog))
+            f"unrecognized data structures: {type(endog)} / {type(exog)}"
         )
     return klass
 
 
 def handle_data(endog, exog, missing="none", hasconst=None, **kwargs):
+    if missing not in ("none", "drop", "raise"):
+        raise ValueError(
+            f"missing must be one of 'none', 'drop', or 'raise', got {missing!r}"
+        )
+
+    # Convert Polars objects to pandas
+    endog = data_util._to_pandas(endog)
+    exog = data_util._to_pandas(exog)
+
     # deal with lists and tuples up-front
     if isinstance(endog, (list, tuple)):
         endog = np.asarray(endog)

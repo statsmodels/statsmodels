@@ -1,15 +1,38 @@
+import warnings
+
 import numpy as np
 
+from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.tools import add_constant
+from statsmodels.tools.validation import array_like, is_int_like, string_like
 import statsmodels.tsa._leybourne
 from statsmodels.tsa.stattools._stattools import lagmat, pacf
 
 
+class _ChangingDefault:
+    """
+    Default of a ``run`` argument that will change to the ``__call__`` one
+
+    ``run`` uses ``current`` and warns that the default will be ``future``.
+    The repr is that of ``current``, so that the signature shows the value
+    that is used.
+    """
+
+    def __init__(self, current, future):
+        self.current = current
+        self.future = future
+
+    def __repr__(self):
+        return repr(self.current)
+
+
+_RUN_ARLAGS = _ChangingDefault(1, None)
+_RUN_METHOD = _ChangingDefault("mle", "ols")
+
+
 class LeybourneMcCabeStationarity:
-    """
-    Class wrapper for Leybourne-McCabe stationarity test
-    """
+    """Class wrapper for Leybourne-McCabe stationarity test"""
 
     def __init__(self):
         """
@@ -37,7 +60,7 @@ class LeybourneMcCabeStationarity:
         ----------
         stat : float
             The Leybourne-McCabe test statistic
-        model : {'c','ct'}
+        model : {'c', 'ct'}, optional
             The model used when computing the test statistic. 'c' is default.
 
         Returns
@@ -76,18 +99,18 @@ class LeybourneMcCabeStationarity:
             data series
         arlags : int
             AR(p) order
-        model : {'c','ct'}
+        model : {'c', 'ct'}
             Constant and trend order to include in regression
             * 'c'  : constant only
             * 'ct' : constant and trend
 
         Returns
         -------
-        arparams : int
+        arparams : ndarray
             AR(1) coefficient plus constant
-        theta : int
+        theta : float
             MA(1) coefficient
-        olsfit.resid : ndarray
+        resid : ndarray
             residuals from second-stage regression
         """
         endog = np.diff(x, axis=0)
@@ -113,9 +136,10 @@ class LeybourneMcCabeStationarity:
 
     def _autolag(self, x):
         """
-        Empirical method for Leybourne-McCabe auto AR lag detection.
+        Empirical method for Leybourne-McCabe auto AR lag detection
+
         Set number of AR lags equal to the first PACF falling within the
-        95% confidence interval. Maximum nuber of AR lags is limited to
+        95% confidence interval. Maximum number of AR lags is limited to
         the smaller of 10 or 1/2 series length. Minimum is zero lags.
 
         Parameters
@@ -135,7 +159,9 @@ class LeybourneMcCabeStationarity:
         )
         return arlags
 
-    def run(self, x, arlags=1, regression="c", method="mle", varest="var94"):
+    def run(
+        self, x, arlags=_RUN_ARLAGS, regression="c", method=_RUN_METHOD, varest="var94"
+    ):
         """
         Leybourne-McCabe stationarity test
 
@@ -146,18 +172,53 @@ class LeybourneMcCabeStationarity:
         ----------
         x : array_like
             data series
-        arlags : int
-            number of autoregressive terms to include, default=None
-        regression : {'c','ct'}
+        arlags : None or int, optional
+            Number of autoregressive terms to include. If None, the number
+            of lags is selected using the empirical autolag procedure. The
+            default is None for ``leybourne(x)`` and 1 for
+            ``leybourne.run(x)``, which warns that its default will change
+            to None after statsmodels 0.18 is released.
+
+            .. versionchanged:: 0.16.0
+
+               A float with an integral value, such as 2.0, or a 0-d integer
+               array is a number of terms, as an int is. They raised a
+               ValueError. A bool raises the same ValueError. It raised a
+               TypeError from a later step.
+
+            .. deprecated:: 0.16.0
+
+               The default 1 of ``leybourne.run`` is deprecated and will
+               change to None, the default of ``leybourne(x)``. Pass
+               ``arlags=None`` to use the future default now, or
+               ``arlags=1`` to keep the current one.
+        regression : {'c', 'ct'}, optional
             Constant and trend order to include in regression
+
             * 'c'  : constant only (default)
             * 'ct' : constant and trend
-        method : {'mle','ols'}
+
+        method : {'mle', 'ols'}, optional
             Method used to estimate ARIMA(p, 1, 1) filter model
-            * 'mle' : condition sum of squares maximum likelihood
-            * 'ols' : two-stage least squares (default)
-        varest : {'var94','var99'}
+
+            * 'mle' : maximum likelihood, estimated with
+              :class:`~statsmodels.tsa.arima.model.ARIMA`
+            * 'ols' : two-stage least squares
+
+            The default is 'ols' for ``leybourne(x)`` and 'mle' for
+            ``leybourne.run(x)``, which warns that its default will change
+            to 'ols' after statsmodels 0.18 is released.
+
+            .. deprecated:: 0.16.0
+
+               The default 'mle' of ``leybourne.run`` is deprecated and will
+               change to 'ols', the default of ``leybourne(x)``. Pass
+               ``method="ols"`` to use the future default now, or
+               ``method="mle"`` to keep the current one.
+
+        varest : {'var94', 'var99'}, optional
             Method used for residual variance estimation
+
             * 'var94' : method used in original Leybourne-McCabe paper (1994)
                         (default)
             * 'var99' : method used in follow-up paper (1999)
@@ -176,11 +237,11 @@ class LeybourneMcCabeStationarity:
 
         Notes
         -----
-        H0 = series is stationary
+        The null, H0 is that the series is stationary.
 
         Basic process is to create a filtered series which removes the AR(p)
         effects from the series under test followed by an auxiliary regression
-        similar to that of Kwiatkowski et al (1992). The AR(p) coefficients
+        similar to that of Kwiatkowski et al. (1992). The AR(p) coefficients
         are obtained by estimating an ARIMA(p, 1, 1) model. Two methods are
         provided for ARIMA estimation: MLE and two-stage least squares.
 
@@ -192,45 +253,65 @@ class LeybourneMcCabeStationarity:
 
         An empirical autolag procedure is provided. In this context, the number
         of lags is equal to the number of AR(p) terms used in the filtering
-        step. The number of AR(p) terms is set equal to the to the first PACF
-        falling within the 95% confidence interval. Maximum nuber of AR lags is
-        limited to 1/2 series length.
+        step. The number of AR(p) terms is set equal to the first PACF
+        falling within the 95% confidence interval. Maximum number of AR lags
+        is limited to 1/2 series length.
 
         References
         ----------
         Kwiatkowski, D., Phillips, P.C.B., Schmidt, P. & Shin, Y. (1992).
         Testing the null hypothesis of stationarity against the alternative of
-        a unit root. Journal of Econometrics, 54: 159–178.
+        a unit root. Journal of Econometrics, 54: 159-178.
 
         Leybourne, S.J., & McCabe, B.P.M. (1994). A consistent test for a
-        unit root. Journal of Business and Economic Statistics, 12: 157–166.
+        unit root. Journal of Business and Economic Statistics, 12: 157-166.
 
         Leybourne, S.J., & McCabe, B.P.M. (1999). Modified stationarity tests
         with data-dependent model-selection rules. Journal of Business and
         Economic Statistics, 17: 264-270.
 
         Schwert, G W. (1987). Effects of model specification on tests for unit
-        roots in macroeconomic data. Journal of Monetary Economics, 20: 73–103.
+        roots in macroeconomic data. Journal of Monetary Economics, 20: 73-103.
         """
-        if regression not in ["c", "ct"]:
-            raise ValueError("LM: regression option '%s' not understood" % regression)
-        if method not in ["mle", "ols"]:
-            raise ValueError("LM: method option '%s' not understood" % method)
-        if varest not in ["var94", "var99"]:
-            raise ValueError("LM: varest option '%s' not understood" % varest)
-        x = np.asarray(x)
-        if x.ndim > 2 or (x.ndim == 2 and x.shape[1] != 1):
-            raise ValueError(
-                "LM: x must be a 1d array or a 2d array with a single column"
+        changing = [
+            (name, value)
+            for name, value in (("arlags", arlags), ("method", method))
+            if isinstance(value, _ChangingDefault)
+        ]
+        if changing:
+            current = " and ".join(f"{name}={val.current!r}" for name, val in changing)
+            future = " and ".join(f"{name}={val.future!r}" for name, val in changing)
+            s = "s" if len(changing) > 1 else ""
+            warnings.warn(
+                f"The default{s} of leybourne.run will change from {current} to "
+                f"{future}, the default{s} of leybourne(x), after statsmodels "
+                f"0.18 is released. Pass {future} to use the future default{s} "
+                f"now, or {current} to keep the current one{s} and silence this "
+                "warning.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
-        x = np.reshape(x, (-1, 1))
+            if isinstance(arlags, _ChangingDefault):
+                arlags = arlags.current
+            if isinstance(method, _ChangingDefault):
+                method = method.current
+        regression = string_like(
+            regression, "regression", options=("c", "ct"), lower=False
+        )
+        method = string_like(method, "method", options=("mle", "ols"), lower=False)
+        varest = string_like(
+            varest, "varest", options=("var94", "var99"), lower=False
+        )
+        x = array_like(x, "x", dtype=None, maxdim=2, ndim=2, shape=(None, 1))
         # determine AR order if not specified
         if arlags is None:
             arlags = self._autolag(x)
-        elif not isinstance(arlags, int) or arlags < 0 or arlags > int(len(x) / 2):
+        elif not is_int_like(arlags) or arlags < 0 or arlags > int(len(x) / 2):
             raise ValueError(
-                "LM: arlags must be an integer in range [0..%s]" % str(int(len(x) / 2))
+                f"LM: arlags must be an integer in range [0..{int(len(x) / 2)!s}]"
             )
+        else:
+            arlags = int(arlags)
         # estimate the reduced ARIMA(p, 1, 1) model
         if method == "mle":
             if regression == "ct":

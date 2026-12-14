@@ -1,0 +1,4 @@
+- The ``rng`` argument of ``Equivalence.initialize`` in
+  ``statsmodels.genmod.cov_struct``, which has no effect, is deprecated.
+  Passing it gives a ``FutureWarning``, and the argument will be removed after
+  statsmodels 0.18 is released. :pr:`11720`

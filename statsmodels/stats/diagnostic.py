@@ -7,7 +7,7 @@ License: BSD-3
 Notes
 -----
 Almost fully verified against R or Gretl, not all options are the same.
-In many cases of Lagrange multiplier tests both the LM test and the F test is
+In many cases of Lagrange multiplier tests both the LM test and the F test are
 returned. In some but not all cases, R has the option to choose the test
 statistic. Some alternative test statistic results have not been verified.
 
@@ -22,15 +22,20 @@ missing:
   - breaks_ap, more recent breaks tests
   - specification tests against nonparametric alternatives
 """
+
+from __future__ import annotations
+
 from statsmodels.compat.pandas import deprecate_kwarg
 
 from collections.abc import Iterable
+from typing import NamedTuple
+import warnings
 
 import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.regression.linear_model import OLS, RegressionResultsWrapper
+from statsmodels.regression.linear_model import GLS, OLS, WLS, RegressionResultsWrapper
 from statsmodels.stats._adnorm import anderson_statistic, normal_ad
 from statsmodels.stats._lilliefors import (
     kstest_exponential,
@@ -45,15 +50,39 @@ from statsmodels.tools.validation import (
     dict_like,
     float_like,
     int_like,
+    is_int_like,
     string_like,
 )
 from statsmodels.tsa.tsatools import lagmat
 
-__all__ = ["kstest_fit", "lilliefors", "kstest_normal", "kstest_exponential",
-           "normal_ad", "compare_cox", "compare_j", "acorr_breusch_godfrey",
-           "acorr_ljungbox", "acorr_lm", "het_arch", "het_breuschpagan",
-           "het_goldfeldquandt", "het_white", "spec_white", "linear_lm",
-           "linear_rainbow", "linear_harvey_collier", "anderson_statistic"]
+__all__ = [
+    "GoldfeldQuandtResult",
+    "LMTestResult",
+    "NonNestedTestResult",
+    "PesaranTimmermannResult",
+    "VuongTestResult",
+    "acorr_breusch_godfrey",
+    "acorr_ljungbox",
+    "acorr_lm",
+    "anderson_statistic",
+    "compare_cox",
+    "compare_j",
+    "compare_vuong",
+    "het_arch",
+    "het_breuschpagan",
+    "het_goldfeldquandt",
+    "het_white",
+    "kstest_exponential",
+    "kstest_fit",
+    "kstest_normal",
+    "lilliefors",
+    "linear_harvey_collier",
+    "linear_lm",
+    "linear_rainbow",
+    "normal_ad",
+    "pesaran_timmermann",
+    "spec_white",
+]
 
 
 NESTED_ERROR = """\
@@ -69,7 +98,7 @@ def _check_nested_exog(small, large):
     Parameters
     ----------
     small : ndarray
-        exog from smaller model
+        exog from smaller model, with no more columns than large
     large : ndarray
         exog from larger model
 
@@ -79,8 +108,6 @@ def _check_nested_exog(small, large):
         True if small is nested by large
     """
 
-    if small.shape[1] > large.shape[1]:
-        return False
     coef = np.linalg.lstsq(large, small, rcond=None)[0]
     err = small - large @ coef
     return np.linalg.matrix_rank(np.c_[large, err]) == large.shape[1]
@@ -91,7 +118,19 @@ def _check_nested_results(results_x, results_z):
         raise TypeError("results_x must come from a linear regression model")
     if not isinstance(results_z, RegressionResultsWrapper):
         raise TypeError("results_z must come from a linear regression model")
-    if not np.allclose(results_x.model.endog, results_z.model.endog):
+    endog_x = results_x.model.endog
+    endog_z = results_z.model.endog
+    if endog_x.shape[0] != endog_z.shape[0]:
+        # the non-nested tests combine residuals from the two fits element
+        # by element; mismatched samples used to leak a bare numpy
+        # broadcast error instead of naming the problem
+        raise ValueError(
+            "the two models must be fit on the same number of observations; got "
+            f"{endog_x.shape[0]} and {endog_z.shape[0]}. This happens, for "
+            "example, if missing values are dropped from the variables of only "
+            "one of the models."
+        )
+    if not np.allclose(endog_x, endog_z):
         raise ValueError("endogenous variables in models are not the same")
 
     x = results_x.model.exog
@@ -105,21 +144,90 @@ def _check_nested_results(results_x, results_z):
     return nested
 
 
-def compare_cox(results_x, results_z, store=False):
+class NonNestedTestResult(NamedTuple):
+    """
+    Result of :func:`compare_cox` and :func:`compare_j`.
+
+    Parameters
+    ----------
+    statistic : float
+        The test statistic, a z statistic for the Cox test and a t statistic
+        for the J test.
+    pvalue : float
+        The two-sided p-value of the statistic.
+    res_store : ResultsStore or None
+        An instance of a dummy class with intermediate results attached as
+        attributes, if ``store`` was True, otherwise None.
+    """
+
+    statistic: float
+    pvalue: float
+    res_store: ResultsStore | None
+
+
+def _check_same_whitening(results_x, results_z):
+    # the Cox test combines the whitened data of the two models, which needs
+    # both models to whiten the data in the same way
+    model_x = results_x.model
+    model_z = results_z.model
+    data = np.column_stack((model_x.endog, model_x.exog, model_z.exog))
+    whitened_x = np.asarray(model_x.whiten(data))
+    whitened_z = np.asarray(model_z.whiten(data))
+    # the same weights, sigma or rho give the same whitened data up to
+    # rounding; atol relative to the largest value, so that elements close to
+    # zero do not fail the comparison because of rounding
+    if whitened_x.shape != whitened_z.shape or not np.allclose(
+        whitened_x, whitened_z, rtol=1e-10, atol=1e-10 * np.abs(whitened_z).max()
+    ):
+        raise ValueError(
+            "the two models must whiten the data in the same way, for "
+            "example WLS models with the same weights, GLS models with the "
+            "same sigma or GLSAR models with the same rho. GLSAR results of "
+            "iterative_fit estimate rho for each model; fit the second model "
+            "with the rho of the first, for example "
+            "GLSAR(y, exog_z, rho=res_x.model.rho).fit()"
+        )
+
+
+def compare_cox(
+    results_x, results_z, store=False, *, result_object: bool | None = None
+):
     """
     Compute the Cox test for non-nested models
 
     Parameters
     ----------
-    results_x : Result instance
-        result instance of first model
-    results_z : Result instance
-        result instance of second model
+    results_x : RegressionResults
+        The result instance of first model.
+    results_z : RegressionResults
+        The result instance of second model.
     store : bool, default False
         If true, then the intermediate results are returned.
+    result_object : bool, optional
+        Flag indicating whether to return the results as a
+        ``NonNestedTestResult`` NamedTuple instead of a plain tuple. When
+        ``store=True`` the NamedTuple holds the same three elements as the
+        legacy tuple, so it unpacks identically and is always returned, with no warning. When ``store=False`` the legacy two-element tuple
+        is returned by default and a ``FutureWarning`` is issued.
+
+        .. deprecated:: 0.15.0
+
+            In release 0.17.0 or after July 2027, whichever is later, the
+            default will change to always return a
+            ``NonNestedTestResult``. Set ``result_object=True`` to opt in
+            now, or ``result_object=False`` to silence the warning and
+            keep the current return type.
 
     Returns
     -------
+    NonNestedTestResult
+        If ``result_object=True``, a NamedTuple with fields ``statistic``,
+        ``pvalue``, and ``res_store`` (``res_store`` is ``None`` when not
+        computed). See
+        :class:`~statsmodels.stats.diagnostic.NonNestedTestResult`.
+
+    Otherwise (the deprecated default), a plain tuple made up of:
+
     tstat : float
         t statistic for the test that including the fitted values of the
         first model in the second model has no effect.
@@ -128,37 +236,67 @@ def compare_cox(results_x, results_z, store=False):
     res_store : ResultsStore, optional
         Intermediate results. Returned if store is True.
 
+    Raises
+    ------
+    TypeError
+        If a result does not come from a linear regression model.
+    ValueError
+        If the models are nested, have different ``endog`` or numbers of
+        observations, or whiten the data in different ways.
+
     Notes
     -----
     Tests of non-nested hypothesis might not provide unambiguous answers.
     The test should be performed in both directions and it is possible
-    that both or neither test rejects. see [1]_ for more information.
+    that both or neither test rejects. See [1]_ for more information.
 
     Formulas from [1]_, section 8.3.4 translated to code
 
     Matches results for Example 8.3 in Greene
+
+    The test uses the whitened data of the models, ``wendog`` and ``wexog``.
+    For ``OLS`` results these are ``endog`` and ``exog``. For ``WLS``, ``GLS``
+    and ``GLSAR`` results it is the Cox test of the transformed models, whose
+    sums of squared residuals are the ``ssr`` of the results. Both models must
+    whiten the data in the same way, for example ``WLS`` models with the same
+    weights, ``GLS`` models with the same ``sigma`` or ``GLSAR`` models with
+    the same ``rho``. ``GLSAR`` results of ``iterative_fit`` estimate ``rho``
+    for each model, so fit the second model with the ``rho`` of the first, for
+    example ``GLSAR(y, exog_z, rho=res_x.model.rho).fit()``.
+
+    .. versionchanged:: 0.16.0
+
+        The auxiliary regressions used the data before whitening, although
+        the sums of squared residuals of ``WLS``, ``GLS`` and ``GLSAR``
+        results are those of the whitened data. The statistic and the p-value
+        change for these results, and models that whiten the data in
+        different ways raise a ``ValueError``. ``OLS`` results are unchanged.
 
     References
     ----------
     .. [1] Greene, W. H. Econometric Analysis. New Jersey. Prentice Hall;
        5th edition. (2002).
     """
+    result_object = bool_like(result_object, "result_object", optional=True)
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="Cox comparison"))
-    x = results_x.model.exog
-    z = results_z.model.exog
-    nobs = results_x.model.endog.shape[0]
+    _check_same_whitening(results_x, results_z)
+    # the auxiliary regressions use the whitened data, as the sums of squared
+    # residuals of the results do; for OLS these are the data of the model
+    x = results_x.model.wexog
+    z = results_z.model.wexog
+    nobs = results_x.model.wendog.shape[0]
     sigma2_x = results_x.ssr / nobs
     sigma2_z = results_z.ssr / nobs
-    yhat_x = results_x.fittedvalues
+    yhat_x = results_x.model.whiten(results_x.fittedvalues)
     res_dx = OLS(yhat_x, z).fit()
     err_zx = res_dx.resid
     res_xzx = OLS(err_zx, x).fit()
     err_xzx = res_xzx.resid
 
     sigma2_zx = sigma2_x + np.dot(err_zx.T, err_zx) / nobs
-    c01 = nobs / 2. * (np.log(sigma2_z) - np.log(sigma2_zx))
-    v01 = sigma2_x * np.dot(err_xzx.T, err_xzx) / sigma2_zx ** 2
+    c01 = nobs / 2.0 * (np.log(sigma2_z) - np.log(sigma2_zx))
+    v01 = sigma2_x * np.dot(err_xzx.T, err_xzx) / sigma2_zx**2
     q = c01 / np.sqrt(v01)
     pval = 2 * stats.norm.sf(np.abs(q))
 
@@ -171,12 +309,27 @@ def compare_cox(results_x, results_z, store=False):
         res.q = q
         res.pvalue = pval
         res.dist = stats.norm
-        return q, pval, res
+    else:
+        res = None
 
+    if result_object is None and not store:
+        warnings.warn(
+            "compare_cox currently returns a plain tuple whose length "
+            "depends on the store argument. In release 0.17 or after "
+            "July 2027, whichever is later, the default behavior will "
+            "switch to always returning a NonNestedTestResult NamedTuple. "
+            "Set result_object=True to switch now, or "
+            "result_object=False to keep the current behavior and "
+            "silence this warning.",
+            FutureWarning,
+            stacklevel=2,
+        )
+    if result_object or store:
+        return NonNestedTestResult(q, pval, res)
     return q, pval
 
 
-def compare_j(results_x, results_z, store=False):
+def compare_j(results_x, results_z, store=False, *, result_object: bool | None = None):
     """
     Compute the J-test for non-nested models
 
@@ -188,9 +341,31 @@ def compare_j(results_x, results_z, store=False):
         The result instance of second model.
     store : bool, default False
         If true, then the intermediate results are returned.
+    result_object : bool, optional
+        Flag indicating whether to return the results as a
+        ``NonNestedTestResult`` NamedTuple instead of a plain tuple. When
+        ``store=True`` the NamedTuple holds the same three elements as the
+        legacy tuple, so it unpacks identically and is always returned, with no warning. When ``store=False`` the legacy two-element tuple
+        is returned by default and a ``FutureWarning`` is issued.
+
+        .. deprecated:: 0.15.0
+
+            In release 0.17.0 or after July 2027, whichever is later, the
+            default will change to always return a
+            ``NonNestedTestResult``. Set ``result_object=True`` to opt in
+            now, or ``result_object=False`` to silence the warning and
+            keep the current return type.
 
     Returns
     -------
+    NonNestedTestResult
+        If ``result_object=True``, a NamedTuple with fields ``statistic``,
+        ``pvalue``, and ``res_store`` (``res_store`` is ``None`` when not
+        computed). See
+        :class:`~statsmodels.stats.diagnostic.NonNestedTestResult`.
+
+    Otherwise (the deprecated default), a plain tuple made up of:
+
     tstat : float
         t statistic for the test that including the fitted values of the
         first model in the second model has no effect.
@@ -204,9 +379,14 @@ def compare_j(results_x, results_z, store=False):
     From description in Greene, section 8.3.3. Matches results for Example
     8.3, Greene.
 
+    The auxiliary regression is an unweighted ``OLS`` regression of ``endog``
+    on the fitted values of ``results_x`` and the ``exog`` of ``results_z``.
+    The weights of ``WLS``, ``GLS`` and ``GLSAR`` results enter the test only
+    through the fitted values.
+
     Tests of non-nested hypothesis might not provide unambiguous answers.
     The test should be performed in both directions and it is possible
-    that both or neither test rejects. see Greene for more information.
+    that both or neither test rejects. See Greene for more information.
 
     References
     ----------
@@ -214,6 +394,7 @@ def compare_j(results_x, results_z, store=False):
        5th edition. (2002).
     """
     # TODO: Allow cov to be specified
+    result_object = bool_like(result_object, "result_object", optional=True)
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="J comparison"))
     y = results_x.model.endog
@@ -228,25 +409,391 @@ def compare_j(results_x, results_z, store=False):
         res.dist = stats.t(res_zx.df_resid)
         res.teststat = tstat
         res.pvalue = pval
-        return tstat, pval, res
+    else:
+        res = None
 
+    if result_object is None and not store:
+        warnings.warn(
+            "compare_j currently returns a plain tuple whose length "
+            "depends on the store argument. In release 0.17 or after "
+            "July 2027, whichever is later, the default behavior will "
+            "switch to always returning a NonNestedTestResult NamedTuple. "
+            "Set result_object=True to switch now, or "
+            "result_object=False to keep the current behavior and "
+            "silence this warning.",
+            FutureWarning,
+            stacklevel=2,
+        )
+    if result_object or store:
+        return NonNestedTestResult(tstat, pval, res)
     return tstat, pval
 
 
+class VuongTestResult(NamedTuple):
+    """
+    Result of :func:`compare_vuong`.
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    statistic : float
+        Vuong z-statistic. Positive values favor the first model.
+    pvalue : float
+        P-value for the chosen alternative.
+    """
+
+    statistic: float
+    pvalue: float
+
+
+def _vuong_loglike_obs(results, name):
+    """Return the per-observation log-likelihood of a results instance."""
+    model = results.model
+    if not hasattr(model, "loglikeobs"):
+        raise ValueError(
+            f"The model of {name} does not provide the log-likelihood of "
+            "each observation (loglikeobs), which is needed for the Vuong "
+            "test."
+        )
+    llobs = np.asarray(model.loglikeobs(np.asarray(results.params)), dtype=float)
+    if not np.allclose(llobs.sum(), results.llf, rtol=1e-6):
+        raise ValueError(
+            f"The observation-wise log-likelihood of {name} does not add up "
+            "to its log-likelihood value llf."
+        )
+    return llobs
+
+
+def compare_vuong(results1, results2, correction="none", alternative="two-sided"):
+    r"""
+    Vuong test for non-nested likelihood models.
+
+    .. versionadded:: 0.16.0
+
+    Parameters
+    ----------
+    results1 : Results
+        Results instance of the first model. The model needs to provide
+        the log-likelihood of each observation (``loglikeobs``), for example
+        Logit, Probit, Poisson, NegativeBinomial or ZeroInflatedPoisson.
+    results2 : Results
+        Results instance of the second model, estimated on the same
+        observations and with the same dependent variable as the first model.
+    correction : {"none", "aic", "bic"}, optional
+        Correction for the number of estimated parameters of the two models.
+        "aic" is the Akaike and "bic" is the Schwarz type correction of the
+        log-likelihood ratio. The default is "none", which applies no
+        correction.
+    alternative : {"two-sided", "larger", "smaller"}, optional
+        Alternative hypothesis. "larger" tests whether the first model is
+        closer to the true distribution than the second model, "smaller"
+        tests the opposite direction. The default is "two-sided".
+
+    Returns
+    -------
+    VuongTestResult
+        A NamedTuple with fields:
+
+        statistic : float
+            Vuong z-statistic. Positive values favor the first model.
+        pvalue : float
+            P-value for the chosen alternative.
+
+    Notes
+    -----
+    The null hypothesis is that both models are equally close to the true
+    data generating process, measured by the Kullback-Leibler divergence.
+    With :math:`m_i = \log f_1(y_i | x_i) - \log f_2(y_i | x_i)` the
+    difference of the log-likelihood contributions of observation
+    :math:`i`, the statistic is
+
+    .. math::
+
+       V = \frac{\sqrt{n}\,\bar{m}}{\hat{\omega}}, \qquad
+       \hat{\omega}^2 = \frac{1}{n - 1}\sum_{i=1}^n (m_i - \bar{m})^2 ,
+
+    which is asymptotically standard normal under the null hypothesis [1]_.
+    Vuong's original definition of :math:`\hat{\omega}^2` divides by :math:`n`
+    instead of :math:`n - 1`. The difference is asymptotically negligible and
+    the version here is the one used by the ``vuong`` function of the R
+    package pscl. The ``vuongtest`` function of the R package nonnest2 divides
+    by :math:`n`, so that its statistic is larger than the one here by the
+    factor :math:`\sqrt{n / (n - 1)}`.
+
+    The corrected versions are the Schwarz and Akaike type corrections of
+    Section 6 of [1]_, see also [2]_ for their use in practice. They replace
+    the log-likelihood ratio :math:`\sum_i m_i` in the numerator by
+    :math:`\sum_i m_i - (k_1 - k_2)` for "aic" and
+    :math:`\sum_i m_i - (k_1 - k_2) \log(n) / 2` for "bic", where
+    :math:`k_1` and :math:`k_2` are the number of estimated parameters
+    ``len(results.params)``. This counts every estimated parameter, including
+    the dispersion parameter of a negative binomial model. The ``vuong``
+    function of pscl does not count the dispersion parameter of a negative
+    binomial model, so that the corrected statistics differ from the pscl
+    values if a negative binomial model is involved.
+
+    The uncorrected statistic and the corrected statistics for models with the
+    same parameter counts, for example Poisson against zero-inflated Poisson
+    or Logit against Probit, agree with the results of ``vuong`` in pscl.
+    pscl reports the one-sided p-value in the direction of the preferred
+    model.
+
+    The test is only valid for non-nested (or overlapping but not nested)
+    models, and it assumes that both models are not equivalent, so that
+    :math:`\omega^2 > 0`. Statsmodels does not check whether the models are
+    nested. Vuong's preliminary test of the null hypothesis
+    :math:`\omega^2 = 0`, which is needed for nested or overlapping models,
+    is not performed. Using the test for nested models, for example Poisson
+    against negative binomial, or for zero-inflation, should be done with
+    care, see [3]_.
+
+    If the log-likelihood contributions of the two models are exactly equal,
+    so that the estimated :math:`\hat{\omega}` is exactly zero, the statistic
+    is not defined and both the statistic and the p-value of the result are
+    NaN. No warning is issued. Models that are only numerically almost
+    identical, for example the same model estimated with different
+    optimizers, produce a finite statistic that is meaningless.
+
+    References
+    ----------
+    .. [1] Vuong, Quang H. 1989. "Likelihood Ratio Tests for Model Selection
+       and Non-Nested Hypotheses." Econometrica 57 (2): 307-333.
+    .. [2] Desmarais, Bruce A., and Jeffrey J. Harden. 2013. "Testing for
+       Zero Inflation in Count Models: Bias Correction for the Vuong Test."
+       The Stata Journal 13 (4): 810-835.
+    .. [3] Wilson, Paul. 2015. "The Misuse of the Vuong Test for Non-Nested
+       Models to Test for Zero-Inflation." Economics Letters 127: 51-53.
+
+    Examples
+    --------
+    Compare a Logit and a Probit model for the same binary outcome.
+
+    >>> import statsmodels.api as sm
+    >>> from statsmodels.stats.api import compare_vuong
+    >>> data = sm.datasets.spector.load()
+    >>> exog = sm.add_constant(data.exog)
+    >>> res_logit = sm.Logit(data.endog, exog).fit(disp=False)
+    >>> res_probit = sm.Probit(data.endog, exog).fit(disp=False)
+    >>> result = compare_vuong(res_logit, res_probit, correction="aic")
+    >>> statistic, pvalue = result
+    >>> print(f"statistic={statistic:.4f}, pvalue={pvalue:.4f}")
+    statistic=-0.4972, pvalue=0.6190
+
+    The statistic is small and the p-value is large, so the test does not
+    distinguish between the two models.
+    """
+    correction = string_like(correction, "correction", options=("none", "aic", "bic"))
+    alternative = string_like(
+        alternative,
+        "alternative",
+        options=("two-sided", "larger", "smaller"),
+    )
+    llobs1 = _vuong_loglike_obs(results1, "results1")
+    llobs2 = _vuong_loglike_obs(results2, "results2")
+    if llobs1.shape != llobs2.shape:
+        raise ValueError(
+            "The two models must be estimated with the same number of observations."
+        )
+    if not np.array_equal(
+        np.asarray(results1.model.endog), np.asarray(results2.model.endog)
+    ):
+        raise ValueError("The two models must have the same dependent variable.")
+    nobs = llobs1.shape[0]
+    diff = llobs1 - llobs2
+    omega = np.std(diff, ddof=1)
+    if omega == 0:
+        return VuongTestResult(np.nan, np.nan)
+
+    lr = diff.sum()
+    k_diff = np.size(results1.params) - np.size(results2.params)
+    if correction == "aic":
+        lr = lr - k_diff
+    elif correction == "bic":
+        lr = lr - k_diff * np.log(nobs) / 2
+    statistic = lr / (np.sqrt(nobs) * omega)
+
+    if alternative == "two-sided":
+        pvalue = 2 * stats.norm.sf(np.abs(statistic))
+    elif alternative == "larger":
+        pvalue = stats.norm.sf(statistic)
+    else:
+        pvalue = stats.norm.cdf(statistic)
+    return VuongTestResult(statistic, pvalue)
+
+
+class PesaranTimmermannResult(NamedTuple):
+    """
+    Result of :func:`pesaran_timmermann`.
+
+    Parameters
+    ----------
+    statistic : float
+        Normal test statistic.
+    pvalue : float
+        P-value for the chosen alternative.
+    res_store : ResultsStore or None
+        An instance of a dummy class with intermediate results attached as
+        attributes, if ``store`` was True, otherwise None.
+    """
+
+    statistic: float
+    pvalue: float
+    res_store: ResultsStore | None
+
+
+def pesaran_timmermann(actual, predicted, alternative="two-sided"):
+    r"""
+    Pesaran-Timmermann test of directional predictive accuracy.
+
+    Parameters
+    ----------
+    actual : array_like
+        Realized values. The direction is classified by ``actual > 0``.
+    predicted : array_like
+        Forecasted or predicted values. The direction is classified by
+        ``predicted > 0``.
+    alternative : {"two-sided", "larger", "smaller"}, default "two-sided"
+        Alternative hypothesis for the directional accuracy statistic.
+
+    Returns
+    -------
+    PesaranTimmermannResult
+        A NamedTuple with fields:
+
+        statistic : float
+            Normal test statistic.
+        pvalue : float
+            P-value for the chosen alternative.
+        res_store : ResultsStore or None
+            Intermediate results.
+
+    Notes
+    -----
+    The Pesaran-Timmermann test evaluates whether the realized and predicted
+    signs are independent. Let
+
+    .. math::
+
+       \hat{p} = n^{-1}\sum_{t=1}^n 1\{\operatorname{sign}(y_t)
+       = \operatorname{sign}(\hat{y}_t)\}
+
+    be the observed success rate, and let
+
+    .. math::
+
+       \hat{p}_* = \hat{p}_y \hat{p}_z + (1 - \hat{p}_y)(1 - \hat{p}_z)
+
+    denote the success rate implied by independence, where
+    :math:`\hat{p}_y` and :math:`\hat{p}_z` are the sample proportions of
+    positive realizations and positive predictions. The test statistic is
+
+    .. math::
+
+       S_n = \frac{\hat{p} - \hat{p}_*} {\sqrt{\hat{v} - \hat{w}}},
+
+    where
+
+    .. math::
+
+       \hat{v} = \hat{p}_* (1 - \hat{p}_*) / n
+
+    and
+
+    .. math::
+
+       \hat{w} = \left[(2\hat{p}_y - 1)^2 \hat{p}_z (1 - \hat{p}_z)
+       + (2\hat{p}_z - 1)^2 \hat{p}_y (1 - \hat{p}_y)\right] / n.
+
+    Under the null of no directional predictive ability, the statistic is
+    asymptotically standard normal.
+
+    References
+    ----------
+    .. [1] Pesaran, M. H., and Timmermann, A. "A Simple Nonparametric Test
+       of Predictive Performance." Journal of Business & Economic Statistics
+       10, no. 4 (1992): 461-465.
+    """
+    actual = array_like(actual, "actual", ndim=1)
+    predicted = array_like(predicted, "predicted", ndim=1)
+    alternative = string_like(
+        alternative,
+        "alternative",
+        options=("two-sided", "larger", "smaller"),
+    )
+
+    if actual.shape[0] != predicted.shape[0]:
+        raise ValueError("actual and predicted must have the same length")
+    if actual.shape[0] < 2:
+        raise ValueError("actual and predicted must contain at least 2 values")
+    if not np.all(np.isfinite(actual)) or not np.all(np.isfinite(predicted)):
+        raise ValueError("actual and predicted must contain only finite values")
+
+    nobs = actual.shape[0]
+    realized_pos = (actual > 0).astype(float)
+    predicted_pos = (predicted > 0).astype(float)
+
+    p_y = realized_pos.mean()
+    p_z = predicted_pos.mean()
+    p_hat = np.mean(realized_pos == predicted_pos)
+    p_ind = p_y * p_z + (1 - p_y) * (1 - p_z)
+
+    v_hat = p_ind * (1 - p_ind) / nobs
+    w_hat = (
+        ((2 * p_y - 1) ** 2) * p_z * (1 - p_z) + ((2 * p_z - 1) ** 2) * p_y * (1 - p_y)
+    ) / nobs
+    variance = v_hat - w_hat
+    # An alternative exact estimator that includes terms of order n^2.
+    # Retailed but not what was used in P-T
+    # w_hat = (
+    #     ((2 * p_y - 1) ** 2) * p_z * (1 - p_z)
+    #     + ((2 * p_z - 1) ** 2) * p_y * (1 - p_y)
+    # ) / nobs + 4 * p_y * (1 - p_y) * p_z * (1 - p_z) / nobs**2
+
+    if variance <= 0:
+        raise ValueError(
+            "Pesaran-Timmermann test is undefined when the estimated "
+            "variance is non-positive."
+        )
+
+    statistic = (p_hat - p_ind) / np.sqrt(variance)
+    if alternative == "two-sided":
+        pvalue = 2 * stats.norm.sf(np.abs(statistic))
+    elif alternative == "larger":
+        pvalue = stats.norm.sf(statistic)
+    else:
+        pvalue = stats.norm.cdf(statistic)
+
+    res_store = ResultsStore()
+    res_store.statistic = statistic
+    res_store.pvalue = pvalue
+    res_store.dist = stats.norm
+    res_store.alternative = alternative
+    res_store.nobs = nobs
+    res_store.p_hat = p_hat
+    res_store.p_ind = p_ind
+    res_store.p_y = p_y
+    res_store.p_z = p_z
+    res_store.v_hat = v_hat
+    res_store.w_hat = w_hat
+    res_store.variance = variance
+
+    return PesaranTimmermannResult(statistic, pvalue, res_store)
+
+
 @deprecate_kwarg("cov_kwargs", "cov_kwds")
-def compare_encompassing(results_x, results_z, cov_type="nonrobust",
-                         cov_kwds=None):
+def compare_encompassing(results_x, results_z, cov_type="nonrobust", cov_kwds=None):
     r"""
     Davidson-MacKinnon encompassing test for comparing non-nested models
 
     Parameters
     ----------
-    results_x : Result instance
-        result instance of first model
-    results_z : Result instance
-        result instance of second model
-    cov_type : str, default "nonrobust
-        Covariance type. The default is "nonrobust` which uses the classic
+    results_x : RegressionResults
+        The result instance of first model.
+    results_z : RegressionResults
+        The result instance of second model.
+    cov_type : str, default "nonrobust"
+        Covariance type. The default is "nonrobust" which uses the classic
         OLS covariance estimator. Specify one of "HC0", "HC1", "HC2", "HC3"
         to use White's covariance estimator. All covariance types supported
         by ``OLS.fit`` are accepted.
@@ -283,10 +830,14 @@ def compare_encompassing(results_x, results_z, cov_type="nonrobust",
     :math:`X`. The null is :math:`H_0:\gamma=0`. When testing whether z is
     encompassed, the roles of :math:`X` and :math:`Z` are reversed.
 
-    Implementation of  Davidson and MacKinnon (1993)'s encompassing test.
+    Implementation of Davidson and MacKinnon (1993)'s encompassing test.
     Performs two Wald tests where models x and z are compared to a model
     that nests the two. The Wald tests are performed by using an OLS
     regression.
+
+    The regressions use the ``endog`` and ``exog`` of the models without
+    weights, so the test ignores the weights of ``WLS``, ``GLS`` and
+    ``GLSAR`` results.
     """
     if _check_nested_results(results_x, results_z):
         raise ValueError(NESTED_ERROR.format(test="Testing encompassing"))
@@ -316,22 +867,31 @@ def compare_encompassing(results_x, results_z, cov_type="nonrobust",
 
     x_nested = _test_nested(y, x, z, cov_type, cov_kwds)
     z_nested = _test_nested(y, z, x, cov_type, cov_kwds)
-    return pd.DataFrame([x_nested, z_nested],
-                        index=["x", "z"],
-                        columns=["stat", "pvalue", "df_num", "df_denom"])
+    return pd.DataFrame(
+        [x_nested, z_nested],
+        index=["x", "z"],
+        columns=["stat", "pvalue", "df_num", "df_denom"],
+    )
 
 
-def acorr_ljungbox(x, lags=None, boxpierce=False, model_df=0, period=None,
-                   return_df=True, auto_lag=False):
+def acorr_ljungbox(
+    x,
+    lags=None,
+    boxpierce=False,
+    model_df=0,
+    period=None,
+    return_df=None,
+    auto_lag=False,
+):
     """
-    Ljung-Box test of autocorrelation in residuals.
+    Ljung-Box test of autocorrelation in residuals
 
     Parameters
     ----------
     x : array_like
         The data series. The data is demeaned before the test statistic is
         computed.
-    lags : {int, array_like}, default None
+    lags : int or array_like of int, optional
         If lags is an integer then this is taken to be the largest lag
         that is included, the test result is reported for all smaller lag
         length. If lags is a list or array, then all lags are included up to
@@ -339,6 +899,16 @@ def acorr_ljungbox(x, lags=None, boxpierce=False, model_df=0, period=None,
         the list are reported. If lags is None, then the default maxlag is
         min(10, nobs // 5). The default number of lags changes if period
         is set.
+
+        All lags must be integers >= 1 and the largest lag must be smaller
+        than nobs, the number of observations. An empty sequence is not
+        allowed.
+
+        .. versionchanged:: 0.16.0
+
+            A ``ValueError`` is raised if lags is empty or contains a value
+            below 1. Previously lag 0 and negative lags silently reported the
+            statistic of another lag or failed with an unrelated error.
     boxpierce : bool, default False
         If true, then additional to the results of the Ljung-Box test also the
         Box-Pierce test results are returned.
@@ -353,6 +923,13 @@ def acorr_ljungbox(x, lags=None, boxpierce=False, model_df=0, period=None,
         for seasonal data which uses min(2*period, nobs // 5) if set. If None,
         then the default rule is used to set the number of lags. When set, must
         be >= 2.
+    return_df : bool, optional
+        Unused. A DataFrame is always returned.
+
+        .. deprecated:: 0.16.0
+
+            ``return_df`` has no effect and will be removed in statsmodels
+            0.18.0. Passing any value issues a ``FutureWarning``.
     auto_lag : bool, default False
         Flag indicating whether to automatically determine the optimal lag
         length based on threshold of maximum correlation value.
@@ -364,14 +941,21 @@ def acorr_ljungbox(x, lags=None, boxpierce=False, model_df=0, period=None,
 
         * lb_stat - The Ljung-Box test statistic.
         * lb_pvalue - The p-value based on chi-square distribution. The
-          p-value is computed as 1 - chi2.cdf(lb_stat, dof) where dof is
+          p-value is computed as chi2.sf(lb_stat, dof) where dof is
           lag - model_df. If lag - model_df <= 0, then NaN is returned for
           the pvalue.
         * bp_stat - The Box-Pierce test statistic.
         * bp_pvalue - The p-value based for Box-Pierce test on chi-square
-          distribution. The p-value is computed as 1 - chi2.cdf(bp_stat, dof)
+          distribution. The p-value is computed as chi2.sf(bp_stat, dof)
           where dof is lag - model_df. If lag - model_df <= 0, then NaN is
           returned for the pvalue.
+
+    Raises
+    ------
+    ValueError
+        If lags is empty or contains a value below 1, if the largest lag is
+        not smaller than nobs, or if the default number of lags (used when
+        lags is None) is below 1 because the series is too short.
 
     See Also
     --------
@@ -386,27 +970,36 @@ def acorr_ljungbox(x, lags=None, boxpierce=False, model_df=0, period=None,
     Notes
     -----
     Ljung-Box and Box-Pierce statistic differ in their scaling of the
-    autocorrelation function. Ljung-Box test is has better finite-sample
+    autocorrelation function. Ljung-Box test has better finite-sample
     properties.
 
     References
     ----------
-    .. [*] Green, W. "Econometric Analysis," 5th ed., Pearson, 2003.
+    .. [*] Greene, W. "Econometric Analysis," 5th ed., Pearson, 2003.
     .. [*] J. Carlos Escanciano, Ignacio N. Lobato
-          "An automatic Portmanteau test for serial correlation".,
+          "An automatic Portmanteau test for serial correlation".
           Volume 151, 2009.
 
     Examples
     --------
     >>> import statsmodels.api as sm
     >>> data = sm.datasets.sunspots.load_pandas().data
-    >>> res = sm.tsa.ARMA(data["SUNACTIVITY"], (1,1)).fit(disp=-1)
-    >>> sm.stats.acorr_ljungbox(res.resid, lags=[10], return_df=True)
+    >>> res = sm.tsa.ARIMA(data["SUNACTIVITY"], order=(1, 0, 1)).fit()
+    >>> sm.stats.acorr_ljungbox(res.resid, lags=[10])
            lb_stat     lb_pvalue
-    10  214.106992  1.827374e-40
+    10  214.108691  1.825879e-40
     """
     # Avoid cyclic import
     from statsmodels.tsa.stattools._stattools import acf
+
+    if return_df is not None:
+        warnings.warn(
+            "return_df is unused and will be removed in statsmodels 0.18.0. "
+            "acorr_ljungbox always returns a DataFrame. Remove the return_df "
+            "argument to silence this warning.",
+            FutureWarning,
+            stacklevel=2,
+        )
     x = array_like(x, "x")
     period = int_like(period, "period", optional=True)
     model_df = int_like(model_df, "model_df", optional=False)
@@ -419,45 +1012,88 @@ def acorr_ljungbox(x, lags=None, boxpierce=False, model_df=0, period=None,
         maxlag = nobs - 1
 
         # Compute sum of squared autocorrelations
-        sacf = acf(x, nlags=maxlag, fft=False)
+        sacf = acf(x, nlags=maxlag, fft=True)
 
         if not boxpierce:
-            q_sacf = (nobs * (nobs + 2) *
-                      np.cumsum(sacf[1:maxlag + 1] ** 2
-                                / (nobs - np.arange(1, maxlag + 1))))
+            q_sacf = (
+                nobs
+                * (nobs + 2)
+                * np.cumsum(
+                    sacf[1 : maxlag + 1] ** 2 / (nobs - np.arange(1, maxlag + 1))
+                )
+            )
         else:
-            q_sacf = nobs * np.cumsum(sacf[1:maxlag + 1] ** 2)
+            q_sacf = nobs * np.cumsum(sacf[1 : maxlag + 1] ** 2)
 
         # obtain thresholds
         q = 2.4
         threshold = np.sqrt(q * np.log(nobs))
-        threshold_metric = np.abs(sacf).max() * np.sqrt(nobs)
+        # The threshold maximises over lags 1..maxlag. sacf[0] is the lag-0
+        # autocorrelation, which is identically 1, so including it fixed
+        # threshold_metric at sqrt(nobs) for every input and made the
+        # comparison below equivalent to nobs <= q * log(nobs), which has no
+        # solution. The penalty on the first branch was therefore never used.
+        threshold_metric = np.abs(sacf[1:]).max() * np.sqrt(nobs)
 
         # compute penalized sum of squared autocorrelations
-        if (threshold_metric <= threshold):
+        if threshold_metric <= threshold:
             q_sacf = q_sacf - (np.arange(1, nobs) * np.log(nobs))
         else:
             q_sacf = q_sacf - (2 * np.arange(1, nobs))
 
+        # q_sacf is built from sacf[1:] and penalised with np.arange(1, nobs),
+        # so q_sacf[j] is the criterion for lag j + 1. Convert the index of the
+        # maximum into a lag rather than using it directly.
         # note: np.argmax returns first (i.e., smallest) index of largest value
-        lags = np.argmax(q_sacf)
+        lags = np.argmax(q_sacf) + 1
         lags = max(1, lags)  # optimal lag has to be at least 1
         lags = int_like(lags, "lags")
         lags = np.arange(1, lags + 1)
-    elif period is not None:
-        lags = np.arange(1, min(nobs // 5, 2 * period) + 1, dtype=int)
-    elif lags is None:
-        lags = np.arange(1, min(nobs // 5, 10) + 1, dtype=int)
+    elif period is not None or lags is None:
+        if period is not None:
+            default_maxlag = min(nobs // 5, 2 * period)
+        else:
+            default_maxlag = min(nobs // 5, 10)
+        if default_maxlag < 1:
+            raise ValueError(
+                "lags must be positive integers, but the default number of "
+                f"lags is below 1 for nobs={nobs}. Set lags explicitly to a "
+                "value smaller than nobs or use a longer series."
+            )
+        lags = np.arange(1, default_maxlag + 1, dtype=int)
     elif not isinstance(lags, Iterable):
         lags = int_like(lags, "lags")
+        if lags < 1:
+            # validate before building the range, which would be empty
+            raise ValueError(
+                f"lags must be positive integers, got {lags} (nobs={nobs})"
+            )
         lags = np.arange(1, lags + 1)
     lags = array_like(lags, "lags", dtype="int")
+    if lags.size == 0:
+        raise ValueError(
+            f"lags must be positive integers, got an empty lags (nobs={nobs})"
+        )
+    if lags.min() < 1:
+        # lag 0 used to index the cumulative sum at -1 and silently returned
+        # the statistic for the largest lag
+        raise ValueError(
+            "lags must be positive integers, got a smallest lag of "
+            f"{lags.min()} (nobs={nobs})"
+        )
     maxlag = lags.max()
+    if maxlag >= nobs:
+        # an autocorrelation at lag >= nobs is undefined; requesting one
+        # used to crash inside acf with a broadcast error
+        raise ValueError(
+            f"The maximum lag ({maxlag}) must be smaller than the number "
+            f"of observations ({nobs})"
+        )
 
     # normalize by nobs not (nobs-nlags)
     # SS: unbiased=False is default now
-    sacf = acf(x, nlags=maxlag, fft=False)
-    sacf2 = sacf[1:maxlag + 1] ** 2 / (nobs - np.arange(1, maxlag + 1))
+    sacf = acf(x, nlags=maxlag, fft=True)
+    sacf2 = sacf[1 : maxlag + 1] ** 2 / (nobs - np.arange(1, maxlag + 1))
     qljungbox = nobs * (nobs + 2) * np.cumsum(sacf2)[lags - 1]
     adj_lags = lags - model_df
     pval = np.full_like(qljungbox, np.nan)
@@ -465,23 +1101,61 @@ def acorr_ljungbox(x, lags=None, boxpierce=False, model_df=0, period=None,
     pval[loc] = stats.chi2.sf(qljungbox[loc], adj_lags[loc])
 
     if not boxpierce:
-        return pd.DataFrame({"lb_stat": qljungbox, "lb_pvalue": pval},
-                            index=lags)
+        return pd.DataFrame({"lb_stat": qljungbox, "lb_pvalue": pval}, index=lags)
 
-    qboxpierce = nobs * np.cumsum(sacf[1:maxlag + 1] ** 2)[lags - 1]
+    qboxpierce = nobs * np.cumsum(sacf[1 : maxlag + 1] ** 2)[lags - 1]
     pvalbp = np.full_like(qljungbox, np.nan)
     pvalbp[loc] = stats.chi2.sf(qboxpierce[loc], adj_lags[loc])
-    return pd.DataFrame({"lb_stat": qljungbox, "lb_pvalue": pval,
-                         "bp_stat": qboxpierce, "bp_pvalue": pvalbp},
-                        index=lags)
+    return pd.DataFrame(
+        {
+            "lb_stat": qljungbox,
+            "lb_pvalue": pval,
+            "bp_stat": qboxpierce,
+            "bp_pvalue": pvalbp,
+        },
+        index=lags,
+    )
 
 
-@deprecate_kwarg("cov_kwargs", "cov_kwds")
-@deprecate_kwarg("maxlag", "nlags")
-def acorr_lm(resid, nlags=None, store=False, *, period=None,
-             ddof=0, cov_type="nonrobust", cov_kwds=None):
+class LMTestResult(NamedTuple):
     """
-    Lagrange Multiplier tests for autocorrelation.
+    Result of :func:`acorr_lm`, :func:`het_arch`, and  :func:`acorr_breusch_godfrey`.
+
+    Parameters
+    ----------
+    lm : float
+        Lagrange multiplier test statistic.
+    lmpval : float
+        The p-value of the Lagrange multiplier test.
+    fval : float
+        The F statistic of the F test, an alternative version of the same test.
+    fpval : float
+        The p-value of the F test.
+    res_store : ResultsStore or None
+        An instance of a dummy class with intermediate results attached as
+        attributes, if ``store`` was True, otherwise None.
+    """
+
+    lm: float
+    lmpval: float
+    fval: float
+    fpval: float
+    res_store: ResultsStore | None
+
+
+def acorr_lm(
+    resid,
+    nlags=None,
+    store=False,
+    *,
+    period=None,
+    ddof=0,
+    cov_type="nonrobust",
+    cov_kwds=None,
+    result_object: bool | None = None,
+):
+    """
+    Lagrange Multiplier tests for autocorrelation
 
     This is a generic Lagrange Multiplier test for autocorrelation. Returns
     Engle's ARCH test if resid is the squared residual array. Breusch-Godfrey
@@ -495,7 +1169,7 @@ def acorr_lm(resid, nlags=None, store=False, *, period=None,
         Highest lag to use.
     store : bool, default False
         If true then the intermediate results are also returned.
-    period : int, default none
+    period : int, default None
         The period of a Seasonal time series.  Used to compute the max lag
         for seasonal data which uses min(2*period, nobs // 5) if set. If None,
         then the default rule is used to set the number of lags. When set, must
@@ -504,16 +1178,39 @@ def acorr_lm(resid, nlags=None, store=False, *, period=None,
         The number of degrees of freedom consumed by the model used to
         produce resid. The default value is 0.
     cov_type : str, default "nonrobust"
-        Covariance type. The default is "nonrobust` which uses the classic
+        Covariance type. The default is "nonrobust" which uses the classic
         OLS covariance estimator. Specify one of "HC0", "HC1", "HC2", "HC3"
         to use White's covariance estimator. All covariance types supported
         by ``OLS.fit`` are accepted.
     cov_kwds : dict, default None
         Dictionary of covariance options passed to ``OLS.fit``. See OLS.fit for
         more details.
+    result_object : bool, optional
+        Flag indicating whether to return the results as an ``LMTestResult``
+        NamedTuple instead of a plain tuple. When ``store=True`` the
+        NamedTuple holds the same five elements as the legacy tuple, so it
+        unpacks identically and is always returned, with no warning.
+        When ``store=False`` the legacy four-element tuple is returned by
+        default and a ``FutureWarning`` is issued.
+
+        .. deprecated:: 0.15.0
+
+            In release 0.17.0 or after July 2027, whichever is later, the
+            default will change to always return an ``LMTestResult``. Set
+            ``result_object=True`` to opt in now, or
+            ``result_object=False`` to silence the warning and keep the
+            current return type.
 
     Returns
     -------
+    LMTestResult
+        If ``result_object=True``, a NamedTuple with fields ``lm``,
+        ``lmpval``, ``fval``, ``fpval``, and ``res_store`` (``res_store``
+        is ``None`` when not computed). See
+        :class:`~statsmodels.stats.diagnostic.LMTestResult`.
+
+    Otherwise (the deprecated default), a plain tuple made up of:
+
     lm : float
         Lagrange multiplier test statistic.
     lmpval : float
@@ -532,7 +1229,7 @@ def acorr_lm(resid, nlags=None, store=False, *, period=None,
         Conditional heteroskedasticity testing.
     acorr_breusch_godfrey
         Breusch-Godfrey test for serial correlation.
-    acorr_ljung_box
+    acorr_ljungbox
         Ljung-Box test for serial correlation.
 
     Notes
@@ -545,6 +1242,7 @@ def acorr_lm(resid, nlags=None, store=False, *, period=None,
     cov_type = string_like(cov_type, "cov_type")
     cov_kwds = {} if cov_kwds is None else cov_kwds
     cov_kwds = dict_like(cov_kwds, "cov_kwds")
+    result_object = bool_like(result_object, "result_object", optional=True)
     nobs = resid.shape[0]
     if period is not None and nlags is None:
         maxlag = min(nobs // 5, 2 * period)
@@ -560,8 +1258,9 @@ def acorr_lm(resid, nlags=None, store=False, *, period=None,
     res_store = ResultsStore()
     usedlag = maxlag
 
-    resols = OLS(xshort, xdall[:, :usedlag + 1]).fit(cov_type=cov_type,
-                                                     cov_kwds=cov_kwds)
+    resols = OLS(xshort, xdall[:, : usedlag + 1]).fit(
+        cov_type=cov_type, cov_kwds=cov_kwds
+    )
     fval = float(resols.fvalue)
     fpval = float(resols.f_pvalue)
     if cov_type == "nonrobust":
@@ -577,20 +1276,40 @@ def acorr_lm(resid, nlags=None, store=False, *, period=None,
     if store:
         res_store.resols = resols
         res_store.usedlag = usedlag
-        return lm, lmpval, fval, fpval, res_store
     else:
-        return lm, lmpval, fval, fpval
+        res_store = None
+
+    if result_object is None and not store:
+        warnings.warn(
+            "acorr_lm currently returns a plain tuple whose length "
+            "depends on the store argument. In release 0.17 or after "
+            "July 2027, whichever is later, the default behavior will "
+            "switch to always returning an LMTestResult NamedTuple. Set "
+            "result_object=True to switch now, or result_object=False "
+            "to keep the current behavior and silence this warning.",
+            FutureWarning,
+            stacklevel=2,
+        )
+    if result_object or store:
+        return LMTestResult(lm, lmpval, fval, fpval, res_store)
+    return lm, lmpval, fval, fpval
 
 
-@deprecate_kwarg("maxlag", "nlags")
-def het_arch(resid, nlags=None, store=False, ddof=0):
+def het_arch(
+    resid, nlags=None, store=False, ddof=0, *, result_object: bool | None = None
+):
     """
-    Engle's Test for Autoregressive Conditional Heteroscedasticity (ARCH).
+    Engle's Test for Autoregressive Conditional Heteroscedasticity (ARCH)
 
     Parameters
     ----------
-    resid : ndarray
-        residuals from an estimation, or time series
+    resid : array_like
+        residuals from an estimation, or time series, 1-d or a column with
+        shape (nobs, 1).
+
+        .. versionchanged:: 0.16.0
+
+           A list or a tuple is accepted. It used to raise a TypeError.
     nlags : int, default None
         Highest lag to use.
     store : bool, default False
@@ -600,9 +1319,32 @@ def het_arch(resid, nlags=None, store=False, ddof=0):
         are recommendations to correct the degrees of freedom by the number
         of parameters that have been estimated, for example ddof=p+q for an
         ARMA(p,q).
+    result_object : bool, optional
+        Flag indicating whether to return the results as an ``LMTestResult``
+        NamedTuple instead of a plain tuple. When ``store=True`` the
+        NamedTuple holds the same five elements as the legacy tuple, so it
+        unpacks identically and is always returned, with no warning.
+        When ``store=False`` the legacy four-element tuple is returned by
+        default and a ``FutureWarning`` is issued.
+
+        .. deprecated:: 0.15.0
+
+            In release 0.17.0 or after July 2027, whichever is later, the
+            default will change to always return an ``LMTestResult``. Set
+            ``result_object=True`` to opt in now, or
+            ``result_object=False`` to silence the warning and keep the
+            current return type.
 
     Returns
     -------
+    LMTestResult
+        If ``result_object=True``, a NamedTuple with fields ``lm``,
+        ``lmpval``, ``fval``, ``fpval``, and ``res_store`` (``res_store``
+        is ``None`` when not computed). See
+        :class:`~statsmodels.stats.diagnostic.LMTestResult`.
+
+    Otherwise (the deprecated default), a plain tuple made up of:
+
     lm : float
         Lagrange multiplier test statistic
     lmpval : float
@@ -619,17 +1361,21 @@ def het_arch(resid, nlags=None, store=False, ddof=0):
     -----
     verified against R:FinTS::ArchTest
     """
-    return acorr_lm(resid ** 2, nlags=nlags, store=store, ddof=ddof)
+    resid = array_like(resid, "resid", ndim=1)
+    return acorr_lm(
+        resid**2, nlags=nlags, store=store, ddof=ddof, result_object=result_object
+    )
 
 
-@deprecate_kwarg("results", "res")
-def acorr_breusch_godfrey(res, nlags=None, store=False):
+def acorr_breusch_godfrey(
+    res, nlags=None, store=False, *, result_object: bool | None = None
+):
     """
-    Breusch-Godfrey Lagrange Multiplier tests for residual autocorrelation.
+    Breusch-Godfrey Lagrange Multiplier tests for residual autocorrelation
 
     Parameters
     ----------
-    res : RegressionResults
+    res : Results instance
         Estimation results for which the residuals are tested for serial
         correlation.
     nlags : int, optional
@@ -638,9 +1384,32 @@ def acorr_breusch_godfrey(res, nlags=None, store=False):
     store : bool, default False
         If store is true, then an additional class instance that contains
         intermediate results is returned.
+    result_object : bool, optional
+        Flag indicating whether to return the results as an ``LMTestResult``
+        NamedTuple instead of a plain tuple. When ``store=True`` the
+        NamedTuple holds the same five elements as the legacy tuple, so it
+        unpacks identically and is always returned, with no warning.
+        When ``store=False`` the legacy four-element tuple is returned by
+        default and a ``FutureWarning`` is issued.
+
+        .. deprecated:: 0.15.0
+
+            In release 0.17.0 or after July 2027, whichever is later, the
+            default will change to always return an ``LMTestResult``. Set
+            ``result_object=True`` to opt in now, or
+            ``result_object=False`` to silence the warning and keep the
+            current return type.
 
     Returns
     -------
+    LMTestResult
+        If ``result_object=True``, a NamedTuple with fields ``lm``,
+        ``lmpval``, ``fval``, ``fpval``, and ``res_store`` (``res_store``
+        is ``None`` when not computed). See
+        :class:`~statsmodels.stats.diagnostic.LMTestResult`.
+
+    Otherwise (the deprecated default), a plain tuple made up of:
+
     lm : float
         Lagrange multiplier test statistic.
     lmpval : float
@@ -659,26 +1428,48 @@ def acorr_breusch_godfrey(res, nlags=None, store=False):
     BG adds lags of residual to exog in the design matrix for the auxiliary
     regression with residuals as endog. See [1]_, section 12.7.1.
 
+    For ``AutoReg`` and ``ARDL`` results, the design matrix used in estimation,
+    which includes the lagged endogenous and exogenous variables and the
+    deterministic terms, is used as exog in the auxiliary regression.
+
     References
     ----------
     .. [1] Greene, W. H. Econometric Analysis. New Jersey. Prentice Hall;
       5th edition. (2002).
     """
-
+    result_object = bool_like(result_object, "result_object", optional=True)
     x = np.asarray(res.resid).squeeze()
     if x.ndim != 1:
-        raise ValueError("Model resid must be a 1d array. Cannot be used on"
-                         " multivariate models.")
-    exog_old = res.model.exog
+        raise ValueError(
+            "Model resid must be a 1d array. Cannot be used on multivariate models."
+        )
+    from statsmodels.tsa.ar_model import AutoReg
+
+    if isinstance(res.model, AutoReg):
+        # model.exog only holds the user exog, so use the full regressor
+        # matrix including lags and deterministic terms
+        exog_old = res.model._x
+        k_constant = res.model.k_constant
+    else:
+        exog_old = res.model.exog
+        k_constant = res.k_constant
     nobs = x.shape[0]
     if nlags is None:
         nlags = min(10, nobs // 5)
+    if nlags < 0:
+        raise ValueError(f"nlags must be non-negative, got {nlags}")
+    if nlags >= nobs:
+        raise ValueError(
+            "nlags must be smaller than the number of observations "
+            f"({nobs}), got {nlags}"
+        )
 
     x = np.concatenate((np.zeros(nlags), x))
 
     xdall = lagmat(x[:, None], nlags, trim="both")
     nobs = xdall.shape[0]
-    xdall = np.c_[np.ones((nobs, 1)), xdall]
+    if not bool(k_constant):
+        xdall = np.c_[np.ones((nobs, 1)), xdall]
     xshort = x[-nobs:]
     if exog_old is None:
         exog = xdall
@@ -700,9 +1491,24 @@ def acorr_breusch_godfrey(res, nlags=None, store=False):
         res_store = ResultsStore()
         res_store.resols = resols
         res_store.usedlag = nlags
-        return lm, lmpval, fval, fpval, res_store
     else:
-        return lm, lmpval, fval, fpval
+        res_store = None
+
+    if result_object is None and not store:
+        warnings.warn(
+            "acorr_breusch_godfrey currently returns a plain tuple whose "
+            "length depends on the store argument. In release 0.17 or "
+            "after July 2027, whichever is later, the default behavior "
+            "will switch to always returning an LMTestResult NamedTuple. "
+            "Set result_object=True to switch now, or "
+            "result_object=False to keep the current behavior and "
+            "silence this warning.",
+            FutureWarning,
+            stacklevel=2,
+        )
+    if result_object or store:
+        return LMTestResult(lm, lmpval, fval, fpval, res_store)
+    return lm, lmpval, fval, fpval
 
 
 def _check_het_test(x: np.ndarray, test_name: str) -> None:
@@ -717,10 +1523,7 @@ def _check_het_test(x: np.ndarray, test_name: str) -> None:
         The test name for the exception
     """
     x_max = x.max(axis=0)
-    if (
-        not np.any(((x_max - x.min(axis=0)) == 0) & (x_max != 0))
-        or x.shape[1] < 2
-    ):
+    if not np.any(((x_max - x.min(axis=0)) == 0) & (x_max != 0)) or x.shape[1] < 2:
         raise ValueError(
             f"{test_name} test requires exog to have at least "
             "two columns where one is a constant."
@@ -741,10 +1544,8 @@ def het_breuschpagan(resid, exog_het, robust=True):
     Parameters
     ----------
     resid : array_like
-        For the Breusch-Pagan test, this should be the residual of a
-        regression. If an array is given in exog, then the residuals are
-        calculated by the an OLS regression or resid on exog. In this case
-        resid should contain the dependent variable. Exog can be the same as x.
+        For the Breusch-Pagan test, this should be an array of residuals
+        from a fitted regression model.
     exog_het : array_like
         This contains variables suspected of being related to
         heteroscedasticity in resid.
@@ -782,7 +1583,7 @@ def het_breuschpagan(resid, exog_het, robust=True):
 
     This is calculated using the generic formula for LM test using $R^2$
     (Greene, section 17.6) and not with the explicit formula
-    (Greene, section 11.4.3), unless `robust` is set to False.
+    (Greene, section 11.4.3), unless ``robust`` is set to False.
     The degrees of freedom for the p-value assume x is full rank.
 
     References
@@ -791,9 +1592,9 @@ def het_breuschpagan(resid, exog_het, robust=True):
        5th edition. (2002).
     .. [2]  Breusch, T. S.; Pagan, A. R. (1979). "A Simple Test for
        Heteroskedasticity and Random Coefficient Variation". Econometrica.
-       47 (5): 1287–1294.
+       47 (5): 1287-1294.
     .. [3] Koenker, R. (1981). "A note on studentizing a test for
-       heteroskedasticity". Journal of Econometrics 17 (1): 107–112.
+       heteroskedasticity". Journal of Econometrics 17 (1): 107-112.
     """
     x = array_like(exog_het, "exog_het", ndim=2)
     _check_het_test(x, "The Breusch-Pagan")
@@ -809,9 +1610,9 @@ def het_breuschpagan(resid, exog_het, robust=True):
     return lm, stats.chi2.sf(lm, nvars - 1), fval, fpval
 
 
-def het_white(resid, exog):
+def het_white(resid, exog, interaction_terms=True):
     """
-    White's Lagrange Multiplier Test for Heteroscedasticity.
+    White's Lagrange Multiplier Test for Heteroscedasticity
 
     Parameters
     ----------
@@ -819,14 +1620,16 @@ def het_white(resid, exog):
         The residuals. The squared residuals are used as the endogenous
         variable.
     exog : array_like
-        The explanatory variables for the variance. Squares and interaction
-        terms are automatically included in the auxiliary regression.
+        The explanatory variables for the variance. Squares and, by default,
+        interaction terms are automatically included in the auxiliary regression.
+    interaction_terms : bool, default True
+        Flag indicating whether to include interaction terms (x1*x2, x1*x3,...).
 
     Returns
     -------
     lm : float
         The lagrange multiplier statistic.
-    lm_pvalue :float
+    lm_pvalue : float
         The p-value of lagrange multiplier test.
     fvalue : float
         The f-statistic of the hypothesis that the error variance does not
@@ -839,38 +1642,66 @@ def het_white(resid, exog):
     -----
     Assumes x contains constant (for counting dof).
 
-    question: does f-statistic make sense? constant ?
-
     References
     ----------
-    Greene section 11.4.1 5th edition p. 222. Test statistic reproduces
-    Greene 5th, example 11.3.
+    .. [1] Greene, William H. Econometric analysis. 5th Edition. Pearson Education, 2002.
+    .. [2] Damodar N. Gujarati, Basic Econometrics, section 11.5. Pg 387.
     """
     x = array_like(exog, "exog", ndim=2)
     y = array_like(resid, "resid", ndim=2, shape=(x.shape[0], 1))
     _check_het_test(x, "White's heteroskedasticity")
     nobs, nvars0 = x.shape
-    i0, i1 = np.triu_indices(nvars0)
-    exog = x[:, i0] * x[:, i1]
-    nobs, nvars = exog.shape
-    assert nvars == nvars0 * (nvars0 - 1) / 2. + nvars0
-    resols = OLS(y ** 2, exog).fit()
+    if not interaction_terms:
+        exog = x**2
+    else:
+        i0, i1 = np.triu_indices(nvars0)
+        exog = x[:, i0] * x[:, i1]
+        nobs, nvars = exog.shape
+    resols = OLS(y**2, exog).fit()
     fval = resols.fvalue
     fpval = resols.f_pvalue
     lm = nobs * resols.rsquared
-    # Note: degrees of freedom for LM test is nvars minus constant
-    # degrees of freedom take possible reduced rank in exog into account
-    # df_model checks the rank to determine df
-    # extra calculation that can be removed:
-    assert resols.df_model == np.linalg.matrix_rank(exog) - 1
     lmpval = stats.chi2.sf(lm, resols.df_model)
     return lm, lmpval, fval, fpval
 
 
-def het_goldfeldquandt(y, x, idx=None, split=None, drop=None,
-                       alternative="increasing", store=False):
+class GoldfeldQuandtResult(NamedTuple):
     """
-    Goldfeld-Quandt homoskedasticity test.
+    Result of :func:`het_goldfeldquandt`.
+
+    Parameters
+    ----------
+    fval : float
+        The F statistic, the ratio of the residual variances of the second and
+        the first subsample.
+    pval : float
+        The p-value of the F statistic for the chosen alternative.
+    ordering : str
+        The alternative used, "increasing", "decreasing" or "two-sided".
+    res_store : ResultsStore or None
+        An instance of a dummy class with intermediate results attached as
+        attributes, if ``store`` was True, otherwise None.
+    """
+
+    fval: float
+    pval: float
+    ordering: str
+    res_store: ResultsStore | None
+
+
+def het_goldfeldquandt(
+    y,
+    x,
+    idx=None,
+    split=None,
+    drop=None,
+    alternative="increasing",
+    store=False,
+    *,
+    result_object: bool | None = None,
+):
+    """
+    Goldfeld-Quandt homoskedasticity test
 
     This test examines whether the residual variance is the same in 2
     subsamples.
@@ -880,30 +1711,51 @@ def het_goldfeldquandt(y, x, idx=None, split=None, drop=None,
     y : array_like
         endogenous variable
     x : array_like
-        exogenous variable, regressors
+        exogenous variable, regressors, 2-d with shape (nobs, k)
     idx : int, default None
         column index of variable according to which observations are
         sorted for the split
-    split : {int, float}, default None
+    split : int or float, default None
         If an integer, this is the index at which sample is split.
         If a float in 0<split<1 then split is interpreted as fraction
         of the observations in the first sample. If None, uses nobs//2.
-    drop : {int, float}, default None
-        If this is not None, then observation are dropped from the middle
-        part of the sorted series. If 0<split<1 then split is interpreted
+    drop : int or float, default None
+        If this is not None, then observations are dropped from the middle
+        part of the sorted series. If 0<drop<1 then drop is interpreted
         as fraction of the number of observations to be dropped.
         Note: Currently, observations are dropped between split and
         split+drop, where split and drop are the indices (given by rounding
         if specified as fraction). The first sample is [0:split], the
         second sample is [split+drop:]
-    alternative : {"increasing", "decreasing", "two-sided"}
-        The default is increasing. This specifies the alternative for the
-        p-value calculation.
+    alternative : {"increasing", "decreasing", "two-sided"}, default "increasing"
+        This specifies the alternative for the p-value calculation.
     store : bool, default False
         Flag indicating to return the regression results
+    result_object : bool, optional
+        Flag indicating whether to return the results as a
+        ``GoldfeldQuandtResult`` NamedTuple instead of a plain tuple. When
+        ``store=True`` the NamedTuple holds the same four elements as the
+        legacy tuple, so it unpacks identically and is always returned, with no warning. When ``store=False`` the legacy three-element
+        tuple is returned by default and a ``FutureWarning`` is issued.
+
+        .. deprecated:: 0.15.0
+
+            In release 0.17.0 or after July 2027, whichever is later, the
+            default will change to always return a
+            ``GoldfeldQuandtResult``. Set ``result_object=True`` to opt
+            in now, or ``result_object=False`` to silence the warning and
+            keep the current return type.
 
     Returns
     -------
+    GoldfeldQuandtResult
+        If ``result_object=True``, a NamedTuple with fields ``fval``,
+        ``pval``, ``ordering``, and ``res_store`` (``res_store`` is
+        ``None`` when not computed). See
+        :class:`~statsmodels.stats.diagnostic.GoldfeldQuandtResult`.
+
+    Otherwise (the deprecated default), a plain tuple made up of:
+
     fval : float
         value of the F-statistic
     pval : float
@@ -914,58 +1766,124 @@ def het_goldfeldquandt(y, x, idx=None, split=None, drop=None,
     res_store : ResultsStore, optional
         Storage for the intermediate and final results that are calculated
 
+    Raises
+    ------
+    ValueError
+        If ``x`` is not 2-d, if ``split`` is not between 0 and the number of
+        observations, if ``split + drop`` is not smaller than the number of
+        observations, or if a subsample does not have more observations than
+        the rank of its regressors.
+
     Notes
     -----
     The Null hypothesis is that the variance in the two sub-samples are the
-    same. The alternative hypothesis, can be increasing, i.e. the variance
+    same. The alternative hypothesis, can be increasing, i.e., the variance
     in the second sample is larger than in the first, or decreasing or
     two-sided.
 
-    Results are identical R, but the drop option is defined differently.
-    (sorting by idx not tested yet)
+    The F statistic is the ratio of the residual variance of the second
+    subsample to that of the first. Under the null hypothesis it has an F
+    distribution with the residual degrees of freedom of the second and of the
+    first subsample as numerator and denominator degrees of freedom, in this
+    order.
+
+    .. versionchanged:: 0.16.0
+
+       The p-values for ``alternative="increasing"`` and ``"decreasing"`` use
+       the degrees of freedom in this order. Before, the order was reversed,
+       and the p-values were wrong if the two subsamples had different
+       residual degrees of freedom.
+
+    Results are identical to R, but the drop option is defined differently.
     """
+    result_object = bool_like(result_object, "result_object", optional=True)
     x = np.asarray(x)
     y = np.asarray(y)  # **2
+    if x.ndim != 2:
+        # a 1-d x failed when its shape was unpacked
+        raise ValueError(
+            "x must be a 2-d array with one column per regressor, but has "
+            f"ndim {x.ndim}. Pass a single regressor as a column with shape "
+            "(nobs, 1)."
+        )
     nobs, nvars = x.shape
+    split_given = split
     if split is None:
         split = nobs // 2
-    elif (0 < split) and (split < 1):
+    elif 0 < split < 1:
         split = int(nobs * split)
+    if not 0 < split < nobs:
+        # a negative or oversized split silently produced nan test results
+        # from empty subsample regressions
+        got = f"{split}"
+        if split_given is not None and split_given != split:
+            # a fraction that is rounded down to the number of observations
+            got = f"{split_given}, which is {split} observations"
+        raise ValueError(
+            "split must be between 0 and the number of observations "
+            f"({nobs}), got {got}"
+        )
 
     if drop is None:
         start2 = split
-    elif (0 < drop) and (drop < 1):
+    elif 0 < drop < 1:
         start2 = split + int(nobs * drop)
     else:
         start2 = split + drop
+    if start2 >= nobs:
+        raise ValueError(
+            "split + drop must be smaller than the number of observations "
+            f"({nobs}), got {start2}"
+        )
 
     if idx is not None:
         xsortind = np.argsort(x[:, idx])
         y = y[xsortind]
         x = x[xsortind, :]
 
+    alternative = string_like(
+        alternative,
+        "alternative",
+        options=("increasing", "decreasing", "two-sided"),
+        lower=True,
+        deprecated={
+            "i": "increasing",
+            "inc": "increasing",
+            "d": "decreasing",
+            "dec": "decreasing",
+            "2": "two-sided",
+            "2-sided": "two-sided",
+        },
+        removed_after="0.17",
+    )
+    for name, x_sub in (("first", x[:split]), ("second", x[start2:])):
+        # the residual variance of a subsample needs more observations than
+        # the rank of its regressors, the test statistic is nan otherwise
+        rank = np.linalg.matrix_rank(x_sub)
+        if x_sub.shape[0] <= rank:
+            raise ValueError(
+                f"the {name} subsample has {x_sub.shape[0]} observations, "
+                f"which is not more than the rank of its regressors ({rank})"
+            )
     resols1 = OLS(y[:split], x[:split]).fit()
     resols2 = OLS(y[start2:], x[start2:]).fit()
     fval = resols2.mse_resid / resols1.mse_resid
     # if fval>1:
-    if alternative.lower() in ["i", "inc", "increasing"]:
-        fpval = stats.f.sf(fval, resols1.df_resid, resols2.df_resid)
+    if alternative == "increasing":
+        fpval = stats.f.sf(fval, resols2.df_resid, resols1.df_resid)
         ordering = "increasing"
-    elif alternative.lower() in ["d", "dec", "decreasing"]:
-        fpval = stats.f.sf(1. / fval, resols2.df_resid, resols1.df_resid)
+    elif alternative == "decreasing":
+        fpval = stats.f.cdf(fval, resols2.df_resid, resols1.df_resid)
         ordering = "decreasing"
-    elif alternative.lower() in ["2", "2-sided", "two-sided"]:
+    elif alternative == "two-sided":
         fpval_sm = stats.f.cdf(fval, resols2.df_resid, resols1.df_resid)
         fpval_la = stats.f.sf(fval, resols2.df_resid, resols1.df_resid)
         fpval = 2 * min(fpval_sm, fpval_la)
         ordering = "two-sided"
-    else:
-        raise ValueError("invalid alternative")
 
     if store:
         res = ResultsStore()
-        res.__doc__ = "Test Results for Goldfeld-Quandt test of" \
-                      "heterogeneity"
+        res.__doc__ = "Test Results for Goldfeld-Quandt test of heterogeneity"
         res.fval = fval
         res.fpval = fpval
         res.df_fval = (resols2.df_resid, resols1.df_resid)
@@ -973,20 +1891,33 @@ def het_goldfeldquandt(y, x, idx=None, split=None, drop=None,
         res.resols2 = resols2
         res.ordering = ordering
         res.split = split
-        res._str = """\
+        res._str = f"""\
 The Goldfeld-Quandt test for null hypothesis that the variance in the second
-subsample is {} than in the first subsample:
-F-statistic ={:8.4f} and p-value ={:8.4f}""".format(ordering, fval, fpval)
+subsample is {ordering} than in the first subsample:
+F-statistic ={fval:8.4f} and p-value ={fpval:8.4f}"""
+    else:
+        res = None
 
-        return fval, fpval, ordering, res
-
+    if result_object is None and not store:
+        warnings.warn(
+            "het_goldfeldquandt currently returns a plain tuple whose "
+            "length depends on the store argument. In release 0.17 or "
+            "after July 2027, whichever is later, the default behavior "
+            "will switch to always returning a GoldfeldQuandtResult "
+            "NamedTuple. Set result_object=True to switch now, or "
+            "result_object=False to keep the current behavior and "
+            "silence this warning.",
+            FutureWarning,
+            stacklevel=2,
+        )
+    if result_object or store:
+        return GoldfeldQuandtResult(fval, fpval, ordering, res)
     return fval, fpval, ordering
 
 
-@deprecate_kwarg("cov_kwargs", "cov_kwds")
-@deprecate_kwarg("result", "res")
-def linear_reset(res, power=3, test_type="fitted", use_f=False,
-                 cov_type="nonrobust", cov_kwds=None):
+def linear_reset(
+    res, power=3, test_type="fitted", use_f=False, cov_type="nonrobust", cov_kwds=None
+):
     r"""
     Ramsey's RESET test for neglected nonlinearity
 
@@ -994,11 +1925,16 @@ def linear_reset(res, power=3, test_type="fitted", use_f=False,
     ----------
     res : RegressionResults
         A results instance from a linear regression.
-    power : {int, List[int]}, default 3
+    power : int or list of int, default 3
         The maximum power to include in the model, if an integer. Includes
         powers 2, 3, ..., power. If an list of integers, includes all powers
         in the list.
-    test_type : str, default "fitted"
+
+        .. versionchanged:: 0.16.0
+
+           A float with an integral value, such as 3.0, is the maximum power,
+           as an int is.
+    test_type : {"fitted", "exog", "princomp"}, default "fitted"
         The type of augmentation to use:
 
         * "fitted" : (default) Augment regressors with powers of fitted values.
@@ -1009,8 +1945,8 @@ def linear_reset(res, power=3, test_type="fitted", use_f=False,
     use_f : bool, default False
         Flag indicating whether an F-test should be used (True) or a
         chi-square test (False).
-    cov_type : str, default "nonrobust
-        Covariance type. The default is "nonrobust` which uses the classic
+    cov_type : str, default "nonrobust"
+        Covariance type. The default is "nonrobust" which uses the classic
         OLS covariance estimator. Specify one of "HC0", "HC1", "HC2", "HC3"
         to use White's covariance estimator. All covariance types supported
         by ``OLS.fit`` are accepted.
@@ -1041,6 +1977,18 @@ def linear_reset(res, power=3, test_type="fitted", use_f=False,
       the principal component. In either case, the principal component
       is extracted from the correlation matrix of remaining columns.
 
+    .. versionchanged:: 0.16.0
+
+        The auxiliary regression of a ``WLS`` result now uses the weights of
+        the model and that of a ``GLS`` result uses its ``sigma``. It was an
+        unweighted regression before, so the statistic and the p-value change
+        for results of ``WLS`` and ``GLS`` but not for those of ``OLS``.
+
+    A ``GLSAR`` result has no ``sigma``, and the AR coefficients of the model
+    are not used. Its auxiliary regression is a ``GLSAR`` model of order 1 with
+    a zero AR coefficient, which is OLS without the first observation. The
+    exog and the fitted values still come from the supplied result.
+
     The test is a Wald test of the null :math:`H_0:\gamma=0`. If use_f
     is True, then the quadratic-form test statistic is divided by the
     number of restrictions and the F distribution is used to compute
@@ -1049,24 +1997,27 @@ def linear_reset(res, power=3, test_type="fitted", use_f=False,
     if not isinstance(res, RegressionResultsWrapper):
         raise TypeError("result must come from a linear regression model")
     if bool(res.model.k_constant) and res.model.exog.shape[1] == 1:
-        raise ValueError("exog contains only a constant column. The RESET "
-                         "test requires exog to have at least 1 "
-                         "non-constant column.")
-    test_type = string_like(test_type, "test_type",
-                            options=("fitted", "exog", "princomp"))
+        raise ValueError(
+            "exog contains only a constant column. The RESET "
+            "test requires exog to have at least 1 "
+            "non-constant column."
+        )
+    test_type = string_like(
+        test_type, "test_type", options=("fitted", "exog", "princomp")
+    )
     cov_kwds = dict_like(cov_kwds, "cov_kwds", optional=True)
     use_f = bool_like(use_f, "use_f")
-    if isinstance(power, int):
+    if is_int_like(power):
+        power = int(power)
         if power < 2:
             raise ValueError("power must be >= 2")
         power = np.arange(2, power + 1, dtype=int)
     else:
         try:
             power = np.array(power, dtype=int)
-        except Exception:
-            raise ValueError("power must be an integer or list of integers")
-        if power.ndim != 1 or len(set(power)) != power.shape[0] or \
-                (power < 2).any():
+        except Exception as exc:
+            raise ValueError("power must be an integer or list of integers") from exc
+        if power.ndim != 1 or len(set(power)) != power.shape[0] or (power < 2).any():
             raise ValueError("power must contains distinct integers all >= 2")
     exog = res.model.exog
     if test_type == "fitted":
@@ -1074,29 +2025,40 @@ def linear_reset(res, power=3, test_type="fitted", use_f=False,
     elif test_type == "exog":
         # Remove constant and binary
         aug = res.model.exog
-        binary = ((exog == exog.max(axis=0)) | (exog == exog.min(axis=0)))
+        binary = (exog == exog.max(axis=0)) | (exog == exog.min(axis=0))
         binary = binary.all(axis=0)
         if binary.all():
             raise ValueError("Model contains only constant or binary data")
         aug = aug[:, ~binary]
     else:
         from statsmodels.multivariate.pca import PCA
+
         aug = exog
         if res.k_constant:
             retain = np.arange(aug.shape[1]).tolist()
             retain.pop(int(res.model.data.const_idx))
             aug = aug[:, retain]
-        pca = PCA(aug, ncomp=1, standardize=bool(res.k_constant),
-                  demean=bool(res.k_constant), method="nipals")
+        pca = PCA(
+            aug,
+            ncomp=1,
+            standardize=bool(res.k_constant),
+            demean=bool(res.k_constant),
+            method="nipals",
+        )
         aug = pca.factors[:, :1]
-    aug_exog = np.hstack([exog] + [aug ** p for p in power])
+    aug_exog = np.hstack([exog] + [aug**p for p in power])
     mod_class = res.model.__class__
-    mod = mod_class(res.model.data.endog, aug_exog)
+    mod_kwds = {}
+    if isinstance(res.model, WLS) and not isinstance(res.model, OLS):
+        mod_kwds["weights"] = res.model.weights
+    if isinstance(res.model, GLS):
+        mod_kwds["sigma"] = res.model.sigma
+    mod = mod_class(res.model.data.endog, aug_exog, **mod_kwds)
     cov_kwds = {} if cov_kwds is None else cov_kwds
     res = mod.fit(cov_type=cov_type, cov_kwds=cov_kwds)
     nrestr = aug_exog.shape[1] - exog.shape[1]
     nparams = aug_exog.shape[1]
-    r_mat = np.eye(nrestr, nparams, k=nparams-nrestr)
+    r_mat = np.eye(nrestr, nparams, k=nparams - nrestr)
     return res.wald_test(r_mat, use_f=use_f, scalar=True)
 
 
@@ -1127,7 +2089,7 @@ def linear_harvey_collier(res, order_by=None, skip=None):
 
     See Also
     --------
-    statsmodels.stats.diadnostic.recursive_olsresiduals
+    statsmodels.stats.diagnostic.recursive_olsresiduals
         Recursive OLS residual calculation used in the test.
 
     Notes
@@ -1138,18 +2100,21 @@ def linear_harvey_collier(res, order_by=None, skip=None):
     # I think this has different ddof than
     # B.H. Baltagi, Econometrics, 2011, chapter 8
     # but it matches Gretl and R:lmtest, pvalue at decimal=13
+    if skip is None:
+        skip = res.model.exog.shape[1]
     rr = recursive_olsresiduals(res, skip=skip, alpha=0.95, order_by=order_by)
+    # recursive residuals start at index skip, earlier entries are nan or
+    # the in-sample residual of the initial OLS fit
+    return stats.ttest_1samp(rr[3][skip:], 0)
 
-    return stats.ttest_1samp(rr[3][3:], 0)
 
-
-def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False,
-                   center=None):
+@deprecate_kwarg("center", None)
+def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None):
     """
     Rainbow test for linearity
 
     The null hypothesis is the fit of the model using full sample is the same
-    as using a central subset. The alternative is that the fits are difference.
+    as using a central subset. The alternative is that the fits are different.
     The rainbow test has power against many different forms of nonlinearity.
 
     Parameters
@@ -1158,18 +2123,26 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False,
         A results instance from a linear regression.
     frac : float, default 0.5
         The fraction of the data to include in the center model.
-    order_by : {ndarray, str, List[str]}, default None
+    order_by : {ndarray, str, list[str]}, optional
         If an ndarray, the values in the array are used to sort the
         observations. If a string or a list of strings, these are interpreted
         as column name(s) which are then used to lexicographically sort the
         data.
     use_distance : bool, default False
-        Flag indicating whether data should be ordered by the Mahalanobis
-        distance to the center.
-    center : {float, int}, default None
-        If a float, the value must be in [0, 1] and the center is center *
-        nobs of the ordered data.  If an integer, must be in [0, nobs) and
-        is interpreted as the observation of the ordered data to use.
+        Flag indicating whether the data should be ordered by the Mahalanobis
+        distance to the exog centroid (the multivariate mean). This makes the
+        test invariant to the order of the observations; see the Notes for the
+        precise statement.
+    center : float, default None
+        Deprecated and ignored. The center used to order the observations
+        when ``use_distance`` is True is always the exog centroid (the
+        multivariate mean). Passing a value emits a ``FutureWarning``.
+
+        .. deprecated:: 0.15.0
+
+            ``center`` has no effect. ``center`` previously was a fraction
+            of the sample and so was not well-defined for regression with
+            more than 1 regressor.
 
     Returns
     -------
@@ -1182,6 +2155,41 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False,
     -----
     This test assumes residuals are homoskedastic and may reject a correct
     linear specification if the residuals are heteroskedastic.
+
+    The subset model of a ``WLS`` result is a ``WLS`` model with the weights
+    of the observations in the subset, and that of a ``GLS`` result is a
+    ``GLS`` model with the part of ``sigma`` that belongs to these
+    observations. The test is then the F test of the model of `res` against
+    the same model with a dummy variable for each observation outside of the
+    subset. The subset model of other results, including those of ``GLSAR``,
+    which have no ``sigma``, is estimated by OLS.
+
+    .. versionchanged:: 0.16.0
+
+        The subset model of a ``WLS`` or ``GLS`` result was estimated by OLS,
+        which ignored the weights or ``sigma`` of the model, although the sum
+        of squared residuals of the full sample is weighted. The statistic and
+        the p-value change for results of ``WLS`` and ``GLS`` but not for those
+        of ``OLS`` and ``GLSAR``.
+
+    When ``use_distance`` is True the observations are ordered by their
+    Mahalanobis distance to the centroid of ``exog``. Using the centroid (the
+    multivariate mean) as the center follows Utts (1982) [1]_; the subset used
+    is the middle band of the distance ranks (the same slicing as the
+    ``order_by`` path), not the "closest ``frac``" subset of Utts. Because the
+    centroid is order invariant and exact ties in distance are broken
+    deterministically using the exog values, the returned statistic does not
+    depend on the order of the rows of the data. The one exception is a pair of
+    observations with identical exog rows but different ``endog`` values that
+    fall on opposite sides of the subset boundary: resolving such a tie would
+    require ordering by the response, which would make the subset depend on
+    ``endog``, so these are left in their input order.
+
+    References
+    ----------
+    .. [1] Utts, J. M. (1982). The rainbow test for lack of fit in
+       regression. Communications in Statistics - Theory and Methods,
+       11(24), 2801-2815.
     """
     if not isinstance(res, RegressionResultsWrapper):
         raise TypeError("res must be a results instance from a linear model.")
@@ -1191,9 +2199,10 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False,
     nobs = res.nobs
     endog = res.model.endog
     exog = res.model.exog
+    # rows of the original data in the order used to select the subset
+    perm = np.arange(endog.shape[0])
     if order_by is not None and use_distance:
-        raise ValueError("order_by and use_distance cannot be simultaneously"
-                         "used.")
+        raise ValueError("order_by and use_distance cannot be simultaneously used.")
     if order_by is not None:
         if isinstance(order_by, np.ndarray):
             order_by = array_like(order_by, "order_by", ndim=1, dtype="int")
@@ -1202,49 +2211,74 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False,
                 order_by = [order_by]
             try:
                 cols = res.model.data.orig_exog[order_by].copy()
-            except (IndexError, KeyError):
-                raise TypeError("order_by must contain valid column names "
-                                "from the exog data used to construct res,"
-                                "and exog must be a pandas DataFrame.")
+            except (IndexError, KeyError) as exc:
+                raise TypeError(
+                    "order_by must contain valid column names "
+                    "from the exog data used to construct res,"
+                    "and exog must be a pandas DataFrame."
+                ) from exc
             name = "__index__"
             while name in cols:
-                name += '_'
+                name += "_"
             cols[name] = np.arange(cols.shape[0])
             cols = cols.sort_values(order_by)
             order_by = np.asarray(cols[name])
         endog = endog[order_by]
         exog = exog[order_by]
+        perm = perm[order_by]
     if use_distance:
-        center = int(nobs) // 2 if center is None else center
-        if isinstance(center, float):
-            if not 0.0 <= center <= 1.0:
-                raise ValueError("center must be in (0, 1) when a float.")
-            center = int(center * (nobs-1))
-        else:
-            center = int_like(center, "center")
-            if not 0 < center < nobs - 1:
-                raise ValueError("center must be in [0, nobs) when an int.")
-        center_obs = exog[center:center+1]
+        if center is not None:
+            warnings.warn(
+                "The center parameter is deprecated and no longer has any "
+                "effect. The Mahalanobis distances used to order the "
+                "observations are now measured from the exog centroid (the "
+                "multivariate mean) rather than from an individual "
+                "observation, so that the rainbow test no longer depends on "
+                "the order of the observations (Utts, 1982).",
+                FutureWarning,
+                stacklevel=2,
+            )
         from scipy.spatial.distance import cdist
-        try:
-            err = exog - center_obs
-            vi = np.linalg.inv(err.T @ err / nobs)
-        except np.linalg.LinAlgError:
-            err = exog - exog.mean(0)
-            vi = np.linalg.inv(err.T @ err / nobs)
-        dist = cdist(exog, center_obs, metric='mahalanobis', VI=vi)
-        idx = np.argsort(dist.ravel())
+
+        center_obs = exog.mean(0, keepdims=True)
+        err = exog - center_obs
+        vi = np.linalg.pinv(err.T @ err / nobs)
+        dist = cdist(exog, center_obs, metric="mahalanobis", VI=vi)
+        # Order by distance, breaking exact ties deterministically using the
+        # exog values (never endog, which would make the subset depend on the
+        # response) so that the ordering, and hence the statistic, does not
+        # depend on the input row order even when distances tie (e.g., discrete
+        # or duplicated regressors). lexsort uses the last key as primary.
+        idx = np.lexsort((*exog.T[::-1], dist.ravel()))
         endog = endog[idx]
         exog = exog[idx]
+        perm = perm[idx]
 
     lowidx = np.ceil(0.5 * (1 - frac) * nobs).astype(int)
     uppidx = np.floor(lowidx + frac * nobs).astype(int)
     if uppidx - lowidx < exog.shape[1]:
-        raise ValueError("frac is too small to perform test. frac * nobs"
-                         "must be greater than the number of exogenous"
-                         "variables in the model.")
+        raise ValueError(
+            "frac is too small to perform test. frac * nobs "
+            "must be greater than the number of exogenous "
+            "variables in the model."
+        )
     mi_sl = slice(lowidx, uppidx)
-    res_mi = OLS(endog[mi_sl], exog[mi_sl]).fit()
+    # the subset model uses the weights or sigma of the subset, so that its
+    # sum of squared residuals is weighted as that of the full sample is
+    mod_class = OLS
+    mod_kwds = {}
+    sel = perm[mi_sl]
+    if isinstance(res.model, WLS) and not isinstance(res.model, OLS):
+        mod_class = WLS
+        mod_kwds["weights"] = res.model.weights[sel]
+    elif isinstance(res.model, GLS) and res.model.sigma is not None:
+        mod_class = GLS
+        sigma = res.model.sigma
+        if sigma.ndim == 1:
+            mod_kwds["sigma"] = sigma[sel]
+        else:
+            mod_kwds["sigma"] = sigma[np.ix_(sel, sel)]
+    res_mi = mod_class(endog[mi_sl], exog[mi_sl], **mod_kwds).fit()
     nobs_mi = res_mi.model.endog.shape[0]
     ss_mi = res_mi.ssr
     ss = res.ssr
@@ -1264,9 +2298,9 @@ def linear_lm(resid, exog, func=None):
 
     Parameters
     ----------
-    resid : ndarray
+    resid : array_like
         residuals of a regression
-    exog : ndarray
+    exog : array_like
         exogenous variables for which linearity is tested
     func : callable, default None
         If func is None, then squares are used. func needs to take an array
@@ -1277,7 +2311,7 @@ def linear_lm(resid, exog, func=None):
     lm : float
        Lagrange multiplier test statistic
     lm_pval : float
-       p-value of Lagrange multiplier tes
+       p-value of Lagrange multiplier test
     ftest : ContrastResult instance
        the results from the F test variant of this test
 
@@ -1289,8 +2323,10 @@ def linear_lm(resid, exog, func=None):
     correct.
     """
     if func is None:
+
         def func(x):
             return np.power(x, 2)
+
     exog = np.asarray(exog)
     exog_aux = np.column_stack((exog, func(exog[:, 1:])))
 
@@ -1355,8 +2391,10 @@ def spec_white(resid, exog):
     x = array_like(exog, "exog", ndim=2)
     e = array_like(resid, "resid", ndim=1)
     if x.shape[1] < 2 or not np.any(np.ptp(x, 0) == 0.0):
-        raise ValueError("White's specification test requires at least two"
-                         "columns where one is a constant.")
+        raise ValueError(
+            "White's specification test requires at least two "
+            "columns where one is a constant."
+        )
 
     # add interaction terms
     i0, i1 = np.triu_indices(x.shape[1])
@@ -1385,9 +2423,7 @@ def spec_white(resid, exog):
     return stat, pval, dof
 
 
-@deprecate_kwarg("olsresults", "res")
-def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95,
-                           order_by=None):
+def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None):
     """
     Calculate recursive ols with residuals and Cusum test statistic
 
@@ -1417,10 +2453,10 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95,
     rypred : ndarray
         The recursive prediction of endogenous variable.
     rresid_standardized : ndarray
-        The recursive residuals standardized so that N(0,sigma2) distributed,
-        where sigma2 is the error variance.
+        The recursive residuals standardized so that N(0,1) distributed.
     rresid_scaled : ndarray
-        The recursive residuals normalize so that N(0,1) distributed.
+        The recursive residuals scaled so that N(0,sigma2) distributed,
+        where sigma2 is the error variance.
     rcusum : ndarray
         The cumulative residuals for cusum test.
     rcusumci : ndarray
@@ -1431,6 +2467,11 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95,
     It produces same recursive residuals as other version. This version updates
     the inverse of the X'X matrix and does not require matrix inversion during
     updating. looks efficient but no timing
+
+    The recursion starts from the inverse of the initial window crossprod
+    (plus Ridge weight ``lamda``), falling back to its pseudo-inverse when
+    that matrix is rank deficient, e.g. due to duplicated rows in the
+    initial window.
 
     Confidence interval in Greene and Brown, Durbin and Evans is the same as
     in Ploberger after a little bit of algebra.
@@ -1450,8 +2491,9 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95,
         raise TypeError("res a regression results instance")
     y = res.model.endog
     x = res.model.exog
-    order_by = array_like(order_by, "order_by", dtype="int", optional=True,
-                          ndim=1, shape=(y.shape[0],))
+    order_by = array_like(
+        order_by, "order_by", dtype="int", optional=True, ndim=1, shape=(y.shape[0],)
+    )
     # intialize with skip observations
     if order_by is not None:
         x = x[order_by]
@@ -1466,16 +2508,20 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95,
     rvarraw = np.nan * np.zeros(nobs)
 
     x0 = x[:skip]
-    if np.linalg.matrix_rank(x0) < x0.shape[1]:
-        err_msg = """\
-"The initial regressor matrix, x[:skip], issingular. You must use a value of
-skip large enough to ensure that the first OLS estimator is well-defined.
-"""
-        raise ValueError(err_msg)
     y0 = y[:skip]
     # add Ridge to start (not in jplv)
-    xtxi = np.linalg.inv(np.dot(x0.T, x0) + lamda * np.eye(nvars))
-    xty = np.dot(x0.T, y0)  # xi * y   #np.dot(xi, y)
+    xtx0 = np.dot(x0.T, x0) + lamda * np.eye(nvars)
+    if np.linalg.matrix_rank(xtx0) < nvars:
+        # Rank-deficient initial window, e.g. because with skip = nvars a
+        # single duplicated row (discrete or discretized regressors)
+        # already loses rank. OLS itself estimates with pinv in this case,
+        # and pinv is also the lamda -> 0 limit of the Ridge start that is
+        # already allowed, so continue from the pseudo-inverse instead of
+        # requiring a larger skip. See #8446.
+        xtxi = np.linalg.pinv(xtx0)
+    else:
+        xtxi = np.linalg.inv(xtx0)
+    xty = np.dot(x0.T, y0)  # xi * y   # np.dot(xi, y)
     beta = np.dot(xtxi, xty)
     rparams[skip - 1] = beta
     yipred = np.dot(x[skip - 1], beta)
@@ -1483,7 +2529,7 @@ skip large enough to ensure that the first OLS estimator is well-defined.
     rresid[skip - 1] = y[skip - 1] - yipred
     rvarraw[skip - 1] = 1 + np.dot(x[skip - 1], np.dot(xtxi, x[skip - 1]))
     for i in range(skip, nobs):
-        xi = x[i:i + 1, :]
+        xi = x[i : i + 1, :]
         yi = y[i]
 
         # get prediction error with previous beta
@@ -1504,12 +2550,12 @@ skip large enough to ensure that the first OLS estimator is well-defined.
 
     rresid_scaled = rresid / np.sqrt(rvarraw)  # N(0,sigma2) distributed
     nrr = nobs - skip
-    # sigma2 = rresid_scaled[skip-1:].var(ddof=1)  #var or sum of squares ?
+    # sigma2 = rresid_scaled[skip-1:].var(ddof=1)  # var or sum of squares ?
     # Greene has var, jplv and Ploberger have sum of squares (Ass.:mean=0)
     # Gretl uses: by reverse engineering matching their numbers
     sigma2 = rresid_scaled[skip:].var(ddof=1)
     rresid_standardized = rresid_scaled / np.sqrt(sigma2)  # N(0,1) distributed
-    rcusum = rresid_standardized[skip - 1:].cumsum()
+    rcusum = rresid_standardized[skip - 1 :].cumsum()
     # confidence interval points in Greene p136 looks strange. Cleared up
     # this assumes sum of independent standard normal, which does not take into
     # account that we make many tests at the same time
@@ -1524,10 +2570,18 @@ skip large enough to ensure that the first OLS estimator is well-defined.
 
     # following taken from Ploberger,
     # crit = a * np.sqrt(nrr)
-    rcusumci = (a * np.sqrt(nrr) + 2 * a * np.arange(0, nobs - skip) / np.sqrt(
-        nrr)) * np.array([[-1.], [+1.]])
-    return (rresid, rparams, rypred, rresid_standardized, rresid_scaled,
-            rcusum, rcusumci)
+    rcusumci = (
+        a * np.sqrt(nrr) + 2 * a * np.arange(0, nobs - skip) / np.sqrt(nrr)
+    ) * np.array([[-1.0], [+1.0]])
+    return (
+        rresid,
+        rparams,
+        rypred,
+        rresid_standardized,
+        rresid_scaled,
+        rcusum,
+        rcusumci,
+    )
 
 
 def breaks_hansen(olsresults):
@@ -1561,29 +2615,31 @@ def breaks_hansen(olsresults):
     Greene section 7.5.1, notation follows Greene
     """
     x = olsresults.model.exog
-    resid = array_like(olsresults.resid, "resid", shape=(x.shape[0], 1))
+    resid = array_like(olsresults.resid, "resid", ndim=1, shape=(x.shape[0],))
     nobs, nvars = x.shape
-    resid2 = resid ** 2
+    resid2 = resid**2
     ft = np.c_[x * resid[:, None], (resid2 - resid2.mean())]
     score = ft.cumsum(0)
     f = nobs * (ft[:, :, None] * ft[:, None, :]).sum(0)
     s = (score[:, :, None] * score[:, None, :]).sum(0)
     h = np.trace(np.dot(np.linalg.inv(f), s))
-    crit95 = np.array([(2, 1.01), (6, 1.9), (15, 3.75), (19, 4.52)],
-                      dtype=[("nobs", int), ("crit", float)])
+    crit95 = np.array(
+        [(2, 1.01), (6, 1.9), (15, 3.75), (19, 4.52)],
+        dtype=[("nobs", int), ("crit", float)],
+    )
     # TODO: get critical values from Bruce Hansen's 1992 paper
     return h, crit95
 
 
 def breaks_cusumolsresid(resid, ddof=0):
     """
-    Cusum test for parameter stability based on ols residuals.
+    Cusum test for parameter stability based on ols residuals
 
     Parameters
     ----------
-    resid : ndarray
+    resid : array_like
         An array of residuals from an OLS estimation.
-    ddof : int
+    ddof : int, default 0
         The number of parameters in the OLS estimation, used as degrees
         of freedom correction for error variance.
 
@@ -1596,7 +2652,7 @@ def breaks_cusumolsresid(resid, ddof=0):
         Probability of observing the data under the null hypothesis of no
         structural change, based on asymptotic distribution which is a Brownian
         Bridge
-    crit: list
+    crit : list
         The tabulated critical values, for alpha = 1%, 5% and 10%.
 
     Notes
@@ -1619,7 +2675,7 @@ def breaks_cusumolsresid(resid, ddof=0):
     """
     resid = np.asarray(resid).ravel()
     nobs = len(resid)
-    nobssigma2 = (resid ** 2).sum()
+    nobssigma2 = (resid**2).sum()
     if ddof > 0:
         nobssigma2 = nobssigma2 / (nobs - ddof) * nobs
     # b is asymptotically a Brownian Bridge
@@ -1633,6 +2689,7 @@ def breaks_cusumolsresid(resid, ddof=0):
     # array([ 1.62762361,  1.35809864,  1.22384787])
     pval = stats.kstwobign.sf(sup_b)
     return sup_b, pval, crit
+
 
 # def breaks_cusum(recolsresid):
 #    """renormalized cusum test for parameter stability based on recursive
@@ -1654,16 +2711,16 @@ def breaks_cusumolsresid(resid, ddof=0):
 #    """
 #    resid = recolsresid.ravel()
 #    nobssigma2 = (resid**2).sum()
-#    #B is asymptotically a Brownian Bridge
+#    # B is asymptotically a Brownian Bridge
 #    B = resid.cumsum()/np.sqrt(nobssigma2) # use T*sigma directly
 #    nobs = len(resid)
-#    denom = 1. + 2. * np.arange(nobs)/(nobs-1.) #not sure about limits
+#    denom = 1. + 2. * np.arange(nobs)/(nobs-1.) # not sure about limits
 #    sup_b = np.abs(B/denom).max()
-#    #asymptotically distributed as standard Brownian Bridge
+#    # asymptotically distributed as standard Brownian Bridge
 #    crit = [(1,1.63), (5, 1.36), (10, 1.22)]
-#    #Note stats.kstwobign.isf(0.1) is distribution of sup.abs of Brownian
+#    # Note stats.kstwobign.isf(0.1) is distribution of sup.abs of Brownian
 #    Bridge
 #    #>>> stats.kstwobign.isf([0.01,0.05,0.1])
-#    #array([ 1.62762361,  1.35809864,  1.22384787])
+#    # array([ 1.62762361,  1.35809864,  1.22384787])
 #    pval = stats.kstwobign.sf(sup_b)
 #    return sup_b, pval, crit

@@ -1,0 +1,7 @@
+- The local linear estimate of
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelReg` and
+  :class:`~statsmodels.nonparametric.kernel_regression.KernelCensoredReg` is
+  nan at a point where no observation has positive kernel weight, as the local
+  constant estimate is; it was 0. Local linear fits of regressors on very
+  different scales, for example multiplied by 1e9, are computed after
+  rescaling; they could be far from the data. :pr:`11921`

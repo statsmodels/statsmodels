@@ -2,6 +2,13 @@ __all__ = [
     "AR",
     "ARDL",
     "ARIMA",
+    "SARIMAX",
+    "STL",
+    "SVAR",
+    "UECM",
+    "VAR",
+    "VARMAX",
+    "VECM",
     "ArmaProcess",
     "AutoReg",
     "DynamicFactor",
@@ -9,39 +16,36 @@ __all__ = [
     "ETSModel",
     "ExponentialSmoothing",
     "Holt",
+    "LocalProjections",
     "MarkovAutoregression",
     "MarkovRegression",
-    "SARIMAX",
-    "STL",
     "STLForecast",
-    "SVAR",
     "SimpleExpSmoothing",
-    "UECM",
     "UnobservedComponents",
-    "VAR",
-    "VARMAX",
-    "VECM",
     "acf",
     "acovf",
     "add_lag",
     "add_trend",
     "adfuller",
-    "range_unit_root_test",
+    "ardl_select_order",
     "arima",
     "arma_generate_sample",
     "arma_order_select_ic",
-    "ardl_select_order",
     "bds",
     "bk_filter",
+    "block_jackknife",
     "breakvar_heteroskedasticity_test",
     "ccf",
     "ccovf",
     "cf_filter",
+    "clark_west_test",
     "coint",
     "datetools",
     "detrend",
+    "diebold_mariano_test",
     "filters",
     "graphics",
+    "hamilton_filter",
     "hp_filter",
     "innovations",
     "interp",
@@ -50,9 +54,12 @@ __all__ = [
     "lagmat2ds",
     "leybourne",
     "pacf",
+    "pacf_burg",
     "pacf_ols",
     "pacf_yw",
+    "pccf",
     "q_stat",
+    "range_unit_root_test",
     "seasonal_decompose",
     "statespace",
     "stattools",
@@ -63,8 +70,9 @@ __all__ = [
     "zivot_andrews"
 ]
 
+from statsmodels.graphics import tsaplots as graphics
+
 from . import interp, stattools, tsatools, vector_ar as var
-from ..graphics import tsaplots as graphics
 from .ar_model import AR, AutoReg
 from .ardl import ARDL, UECM, ardl_select_order
 from .arima import api as arima
@@ -73,6 +81,7 @@ from .arima_process import ArmaProcess, arma_generate_sample
 from .base import datetools
 from .exponential_smoothing.ets import ETSModel
 from .filters import api as filters, bk_filter, cf_filter, hp_filter
+from .filters.hamilton_filter import hamilton_filter
 from .forecasting.stl import STLForecast
 from .holtwinters import ExponentialSmoothing, Holt, SimpleExpSmoothing
 from .innovations import api as innovations
@@ -91,20 +100,26 @@ from .stattools import (
     adfuller,
     arma_order_select_ic,
     bds,
+    block_jackknife,
     breakvar_heteroskedasticity_test,
     ccf,
     ccovf,
+    clark_west_test,
     coint,
+    diebold_mariano_test,
     kpss,
     leybourne,
     pacf,
+    pacf_burg,
     pacf_ols,
     pacf_yw,
+    pccf,
     q_stat,
     range_unit_root_test,
-    zivot_andrews
+    zivot_andrews,
 )
 from .tsatools import add_lag, add_trend, detrend, lagmat, lagmat2ds
+from .vector_ar.local_proj import LocalProjections
 from .vector_ar.svar_model import SVAR
 from .vector_ar.var_model import VAR
 from .vector_ar.vecm import VECM

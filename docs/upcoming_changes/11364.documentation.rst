@@ -1,0 +1,4 @@
+- The docstrings of ``statsmodels.tools.grouputils`` give the
+  types its functions accept and return; ``dummy_sparse`` and
+  the sparse dummies of ``Group`` and ``Grouping`` return a
+  ``scipy.sparse.csr_array``. :pr:`11364`

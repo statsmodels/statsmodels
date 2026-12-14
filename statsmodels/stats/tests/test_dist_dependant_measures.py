@@ -1,11 +1,57 @@
 import numpy as np
-from numpy.testing import assert_almost_equal
+from numpy.testing import assert_allclose, assert_almost_equal
+import pandas as pd
 import pytest
+from scipy import stats
+from scipy.spatial.distance import pdist
 
 from statsmodels.datasets import get_rdataset
 from statsmodels.datasets.tests.test_utils import IGNORED_EXCEPTIONS
 import statsmodels.stats.dist_dependence_measures as ddm
 from statsmodels.tools.sm_exceptions import HypothesisTestWarning
+
+
+@pytest.mark.parametrize(
+    "form", ["list", "tuple", "series", "frame", "column", "int", "frame-2d"]
+)
+def test_array_like_inputs(form):
+    # R energy values (nV^2, dCor, dCov, dVarX, dVarY), see
+    # test_statistics_for_1d_input (x = 1, ..., 20) and setup_class
+    # (x = 1, ..., 100 in 20 rows) below
+    x = np.arange(1, 21, dtype=float)
+    index = pd.date_range("2000-01-01", periods=20, freq="D")
+    if form == "frame-2d":
+        x = np.arange(1, 101, dtype=float).reshape((20, 5))
+        expected = (45829, 0.9999704, 47.86925, 47.28702, 48.46151)
+    else:
+        expected = (398.94623, 0.9996107, 4.4662414, 4.2294799, 4.7199304)
+    y = x + np.log(x)
+    convert = {
+        "list": lambda: (list(x), list(y)),
+        "tuple": lambda: (tuple(x), tuple(y)),
+        "series": lambda: (pd.Series(x, index=index), pd.Series(y, index=index)),
+        "frame": lambda: (pd.DataFrame({"x": x}), pd.DataFrame({"y": y})),
+        "column": lambda: (x[:, None], y[:, None]),
+        "int": lambda: (np.arange(1, 21), y),
+        "frame-2d": lambda: (pd.DataFrame(x), pd.DataFrame(y)),
+    }
+    xx, yy = convert[form]()
+    res = ddm.distance_statistics(xx, yy)
+    # the R values have 5 to 8 significant digits
+    assert_allclose(res[:5], expected, rtol=1e-5)
+    assert_allclose(ddm.distance_correlation(xx, yy), expected[1], rtol=1e-5)
+    assert_allclose(ddm.distance_covariance(xx, yy), expected[2], rtol=1e-5)
+    assert_allclose(ddm.distance_variance(xx), expected[3], rtol=1e-5)
+    # S is the product of the means of the n x n distance matrices, whose
+    # diagonals are 0
+    x2, y2 = x.reshape((20, -1)), y.reshape((20, -1))
+    s = (2 * pdist(x2).sum() / 20**2) * (2 * pdist(y2).sum() / 20**2)
+    assert_allclose(res.S, s, rtol=1e-12)
+    # asymptotic test: sqrt(n dCov^2 / S) and the two-sided normal p-value
+    statistic, pval, method = ddm.distance_covariance_test(xx, yy, method="asym")
+    assert method == "asym"
+    assert_allclose(statistic, np.sqrt(expected[0] / s), rtol=1e-5)
+    assert_allclose(pval, 2 * stats.norm.sf(statistic), rtol=1e-12)
 
 
 class TestDistDependenceMeasures:
@@ -39,8 +85,6 @@ class TestDistDependenceMeasures:
         $dVarY
         [1] 48.46151
         """
-        np.random.seed(3)
-
         cls.x = np.array(range(1, 101)).reshape((20, 5))
         cls.y = cls.x + np.log(cls.x)
 
@@ -59,25 +103,30 @@ class TestDistDependenceMeasures:
         cls.pval_asym_exp = 0.00452
 
     def test_input_validation_nobs(self):
+        rs = np.random.RandomState(34784729)
         with pytest.raises(ValueError, match="same number of observations"):
-            ddm.distance_covariance_test(self.x[:2, :], self.y)
+            ddm.distance_covariance_test(self.x[:2, :], self.y, rng=rs)
 
     def test_input_validation_unknown_method(self):
-        with pytest.raises(ValueError, match="Unknown 'method' parameter"):
-            ddm.distance_covariance_test(self.x, self.y, method="wrong_name")
+        rs = np.random.RandomState(34784729)
+        with pytest.raises(ValueError, match="method"):
+            ddm.distance_covariance_test(self.x, self.y, method="wrong_name", rng=rs)
 
     def test_statistic_value_asym_method(self):
+        rs = np.random.RandomState(34784729)
         statistic, pval, method = ddm.distance_covariance_test(
-            self.x, self.y, method="asym")
+            self.x, self.y, method="asym", rng=rs
+        )
 
         assert method == "asym"
         assert_almost_equal(statistic, self.test_stat_asym_exp, 4)
         assert_almost_equal(pval, self.pval_asym_exp, 3)
 
     def test_statistic_value_emp_method(self):
+        rs = np.random.RandomState(34784729)
         with pytest.warns(HypothesisTestWarning):
             statistic, pval, method = ddm.distance_covariance_test(
-                self.x, self.y, method="emp"
+                self.x, self.y, method="emp", rng=rs
             )
 
         assert method == "emp"
@@ -86,18 +135,18 @@ class TestDistDependenceMeasures:
         assert_almost_equal(pval, self.pval_emp_exp, 3)
 
     def test_fallback_to_asym_method(self):
+        rs = np.random.RandomState(34784727)
         match_text = "The asymptotic approximation will be used"
         with pytest.warns(UserWarning, match=match_text):
             statistic, pval, _ = ddm.distance_covariance_test(
-                self.x, self.y, method="emp", B=200
+                self.x, self.y, method="emp", B=200, rng=rs
             )
-            assert_almost_equal(statistic, self.test_stat_emp_exp, 0)
-            assert_almost_equal(pval, self.pval_asym_exp, 3)
+        assert_almost_equal(statistic, self.test_stat_emp_exp, 0)
+        assert_almost_equal(pval, self.pval_asym_exp, 3)
 
     def test_statistics_for_2d_input(self):
         stats = ddm.distance_statistics(
-            np.asarray(self.x, dtype=float),
-            np.asarray(self.y, dtype=float)
+            np.asarray(self.x, dtype=float), np.asarray(self.y, dtype=float)
         )
 
         assert_almost_equal(stats.test_statistic, self.test_stat_emp_exp, 0)
@@ -114,6 +163,33 @@ class TestDistDependenceMeasures:
         stats = ddm.distance_statistics(x, y)
 
         # Values were obtained using the R `energy` package
+        assert_almost_equal(stats.test_statistic, 398.94623, 5)
+        assert_almost_equal(stats.distance_correlation, 0.9996107, 4)
+        assert_almost_equal(stats.distance_covariance, 4.4662414, 4)
+        assert_almost_equal(stats.dvar_x, 4.2294799, 4)
+        assert_almost_equal(stats.dvar_y, 4.7199304, 4)
+        assert_almost_equal(stats.S, 49.880200, 4)
+
+    @pytest.mark.parametrize("form", ["list", "tuple", "frame"])
+    def test_statistics_distance_matrices(self, form):
+        # x_dist and y_dist are array_like, but a list has no mean method
+        # and DataFrame.mean has no keepdims
+        import pandas as pd
+
+        x = np.array(range(1, 21), dtype=float)
+        y = x + np.log(x)
+        a = np.abs(x[:, None] - x[None, :])
+        b = np.abs(y[:, None] - y[None, :])
+        if form == "list":
+            a, b = a.tolist(), b.tolist()
+        elif form == "tuple":
+            a, b = tuple(map(tuple, a)), tuple(map(tuple, b))
+        else:
+            a, b = pd.DataFrame(a), pd.DataFrame(b)
+
+        stats = ddm.distance_statistics(x, y, x_dist=a, y_dist=b)
+
+        # R energy values, as in test_statistics_for_1d_input
         assert_almost_equal(stats.test_statistic, 398.94623, 5)
         assert_almost_equal(stats.distance_correlation, 0.9996107, 4)
         assert_almost_equal(stats.distance_covariance, 4.4662414, 4)
@@ -139,10 +215,11 @@ class TestDistDependenceMeasures:
              dCov
         0.1025087
         """
+        rs = np.random.RandomState(34784725)
         try:
             iris = get_rdataset("iris").data.values[:, :4]
         except IGNORED_EXCEPTIONS:
-            pytest.skip('Failed with HTTPError or URLError, these are random')
+            pytest.skip("Failed with HTTPError or URLError, these are random")
 
         x = np.asarray(iris[:50], dtype=float)
         y = np.asarray(iris[50:100], dtype=float)
@@ -156,7 +233,7 @@ class TestDistDependenceMeasures:
         assert_almost_equal(stats.dvar_y, 0.4135274, 4)
         assert_almost_equal(stats.S, 0.667456, 4)
 
-        test_statistic, _, method = ddm.distance_covariance_test(x, y, B=199)
+        test_statistic, _, method = ddm.distance_covariance_test(x, y, B=199, rng=rs)
 
         assert_almost_equal(test_statistic, 0.5254, 4)
         assert method == "emp"
@@ -179,10 +256,11 @@ class TestDistDependenceMeasures:
             dCov
         30.01526
         """
+        rs = np.random.RandomState(34784723)
         try:
             quakes = get_rdataset("quakes").data.values[:, :3]
         except IGNORED_EXCEPTIONS:
-            pytest.skip('Failed with HTTPError or URLError, these are random')
+            pytest.skip("Failed with HTTPError or URLError, these are random")
 
         x = np.asarray(quakes[:50], dtype=float)
         y = np.asarray(quakes[50:100], dtype=float)
@@ -196,19 +274,16 @@ class TestDistDependenceMeasures:
         assert_almost_equal(stats.dvar_y, 147.5545, 4)
         assert_almost_equal(stats.S, 52265, 0)
 
-        test_statistic, _, method = ddm.distance_covariance_test(x, y, B=199)
+        test_statistic, _, method = ddm.distance_covariance_test(x, y, B=199, rng=rs)
 
         assert_almost_equal(np.round(test_statistic), 45046, 0)
         assert method == "emp"
 
     def test_dcor(self):
-        assert_almost_equal(ddm.distance_correlation(self.x, self.y),
-                            self.dcor_exp, 4)
+        assert_almost_equal(ddm.distance_correlation(self.x, self.y), self.dcor_exp, 4)
 
     def test_dcov(self):
-        assert_almost_equal(ddm.distance_covariance(self.x, self.y),
-                            self.dcov_exp, 4)
+        assert_almost_equal(ddm.distance_covariance(self.x, self.y), self.dcov_exp, 4)
 
     def test_dvar(self):
-        assert_almost_equal(ddm.distance_variance(self.x),
-                            self.dvar_x_exp, 4)
+        assert_almost_equal(ddm.distance_variance(self.x), self.dvar_x_exp, 4)

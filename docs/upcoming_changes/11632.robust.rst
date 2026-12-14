@@ -1,0 +1,4 @@
+- :class:`~statsmodels.multivariate.cancorr.CanCorr` accepts a single endog
+  variable, as a Series, a one-column DataFrame or a 1-d or (n, 1) array,
+  which raised ``ValueError: not enough values to unpack``. The canonical
+  correlation is then the multiple correlation. :pr:`11632`

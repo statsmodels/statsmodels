@@ -4,19 +4,22 @@ Tests for Markov Autoregression models
 Author: Chad Fulton
 License: BSD-3
 """
-
+import itertools
+from pathlib import Path
 import warnings
-import os
 
 import numpy as np
-from numpy.testing import assert_equal, assert_allclose
+from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy.special import logsumexp
 
 from statsmodels.tools import add_constant
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tsa.regime_switching import markov_autoregression
+from statsmodels.tsa.regime_switching.tests.test_markov_regression import mumpspc
 
-current_path = os.path.dirname(os.path.abspath(__file__))
+current_path = Path(__file__).resolve().parent
 
 
 rgnp = [2.59316421, 2.20217133, 0.45827562, 0.9687438,
@@ -69,10 +72,10 @@ def test_predict():
         endog,
         k_regimes=2,
         order=1,
-        trend='n'
+        trend="n"
     )
     mod = markov_autoregression.MarkovAutoregression(
-        endog, k_regimes=2, order=1, trend='n')
+        endog, k_regimes=2, order=1, trend="n")
     assert_equal(mod.nobs, 9)
     assert_equal(mod.endog, np.ones(9))
 
@@ -224,12 +227,12 @@ class MarkovAutoregression:
     def setup_class(cls, true, endog, atol=1e-5, rtol=1e-7, **kwargs):
         cls.model = markov_autoregression.MarkovAutoregression(endog, **kwargs)
         cls.true = true
-        cls.result = cls.model.smooth(cls.true['params'])
+        cls.result = cls.model.smooth(cls.true["params"])
         cls.atol = atol
         cls.rtol = rtol
 
     def test_llf(self):
-        assert_allclose(self.result.llf, self.true['llf'], atol=self.atol,
+        assert_allclose(self.result.llf, self.true["llf"], atol=self.atol,
                         rtol=self.rtol)
 
     def test_fit(self, **kwargs):
@@ -237,15 +240,19 @@ class MarkovAutoregression:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             res = self.model.fit(disp=False, **kwargs)
-        assert_allclose(res.llf, self.true['llf_fit'], atol=self.atol,
+        assert_allclose(res.llf, self.true["llf_fit"], atol=self.atol,
                         rtol=self.rtol)
 
+    # The llf_fit_em values are regression values, not external references:
+    # the log-likelihood that the EM algorithm of statsmodels reaches with its
+    # default settings. They were recomputed in 0.16.0, when the M-step of the
+    # transition probabilities was fixed.
     @pytest.mark.smoke
     def test_fit_em(self, **kwargs):
         # Test EM fitting (smoke test)
-        res_em = self.model._fit_em(**kwargs)
-        assert_allclose(res_em.llf, self.true['llf_fit_em'], atol=self.atol,
-                        rtol=self.rtol)
+        params_em = self.model._fit_em(**kwargs)
+        assert_allclose(self.model.loglike(params_em), self.true["llf_fit_em"],
+                        atol=self.atol, rtol=self.rtol)
 
 
 hamilton_ar2_short_filtered_joint_probabilities = np.array([
@@ -377,14 +384,29 @@ class TestHamiltonAR2Short(MarkovAutoregression):
     @classmethod
     def setup_class(cls):
         true = {
-            'params': np.r_[0.754673, 0.095915, -0.358811, 1.163516,
+            "params": np.r_[0.754673, 0.095915, -0.358811, 1.163516,
                             np.exp(-0.262658)**2, 0.013486, -0.057521],
-            'llf': -10.14066,
-            'llf_fit': -4.0523073,
-            'llf_fit_em': -8.885836
+            "llf": -10.14066,
+            "llf_fit": -4.0523073,
+            # With 10 observations, the last M-step of the AR coefficients
+            # jumps to explosive values, which have a much lower llf
+            "llf_fit_em": -49.954706
         }
         super().setup_class(
             true, rgnp[-10:], k_regimes=2, order=2, switching_ar=False)
+
+    def test_fit(self, **kwargs):
+        # The start parameters that 5 EM iterations gave before the M-step of
+        # the transition probabilities was fixed in 0.16.0, so that the test
+        # keeps checking the same optimum. From those of the fixed EM, the
+        # optimizer stops at another local maximum (llf -5.096) of this short
+        # series.
+        kwargs.setdefault("start_params", np.r_[
+            0.31702768919728885, 0.5157365498104214, 1.130500729202914,
+            1.4907348918903514, 0.43965524060175726, 0.5599364863986385,
+            -0.3666452085497568])
+        kwargs.setdefault("em_iter", 0)
+        super().test_fit(**kwargs)
 
     def test_fit_em(self):
         with warnings.catch_warnings():
@@ -497,13 +519,13 @@ class TestHamiltonAR4(MarkovAutoregression):
         # Method SWITCHREG
         # Sample 1951q1 1984q4
         true = {
-            'params': np.r_[0.754673, 0.095915, -0.358811, 1.163516,
+            "params": np.r_[0.754673, 0.095915, -0.358811, 1.163516,
                             np.exp(-0.262658)**2, 0.013486, -0.057521,
                             -0.246983, -0.212923],
-            'llf': -181.26339,
-            'llf_fit': -181.26339,
-            'llf_fit_em': -183.85444,
-            'bse_oim': np.r_[.0965189, .0377362, .2645396, .0745187, np.nan,
+            "llf": -181.26339,
+            "llf_fit": -181.26339,
+            "llf_fit_em": -183.854455,
+            "bse_oim": np.r_[.0965189, .0377362, .2645396, .0745187, np.nan,
                              .1199942, .137663, .1069103, .1105311, ]
         }
         super().setup_class(
@@ -527,64 +549,75 @@ class TestHamiltonAR4(MarkovAutoregression):
         # Cannot compare middle element of bse because we estimate sigma^2
         # rather than sigma
         bse = self.result.cov_params_approx.diagonal()**0.5
-        assert_allclose(bse[:4], self.true['bse_oim'][:4], atol=1e-6)
-        assert_allclose(bse[6:], self.true['bse_oim'][6:], atol=1e-6)
+        assert_allclose(bse[:4], self.true["bse_oim"][:4], atol=1e-6)
+        assert_allclose(bse[6:], self.true["bse_oim"][6:], atol=1e-6)
 
 
 class TestHamiltonAR2Switch(MarkovAutoregression):
     # Results from Stata, see http://www.stata.com/manuals14/tsmswitch.pdf
     @classmethod
     def setup_class(cls):
-        path = os.path.join(current_path, 'results',
-                            'results_predict_rgnp.csv')
+        path = Path(current_path).joinpath("results", "results_predict_rgnp.csv")
         results = pd.read_csv(path)
 
         true = {
-            'params': np.r_[.3812383, .3564492, -.0055216, 1.195482,
+            "params": np.r_[.3812383, .3564492, -.0055216, 1.195482,
                             .6677098**2, .3710719, .4621503, .7002937,
                             -.3206652],
-            'llf': -179.32354,
-            'llf_fit': -179.38684,
-            'llf_fit_em': -184.99606,
-            'bse_oim': np.r_[.1424841, .0994742, .2057086, .1225987, np.nan,
+            "llf": -179.32354,
+            "llf_fit": -179.38684,
+            "llf_fit_em": -184.97135,
+            "bse_oim": np.r_[.1424841, .0994742, .2057086, .1225987, np.nan,
                              .1754383, .1652473, .187409, .1295937],
-            'smoothed0': results.iloc[3:]['switchar2_sm1'],
-            'smoothed1': results.iloc[3:]['switchar2_sm2'],
-            'predict0': results.iloc[3:]['switchar2_yhat1'],
-            'predict1': results.iloc[3:]['switchar2_yhat2'],
-            'predict_predicted': results.iloc[3:]['switchar2_pyhat'],
-            'predict_filtered': results.iloc[3:]['switchar2_fyhat'],
-            'predict_smoothed': results.iloc[3:]['switchar2_syhat'],
+            "smoothed0": results.iloc[3:]["switchar2_sm1"],
+            "smoothed1": results.iloc[3:]["switchar2_sm2"],
+            "predict0": results.iloc[3:]["switchar2_yhat1"],
+            "predict1": results.iloc[3:]["switchar2_yhat2"],
+            "predict_predicted": results.iloc[3:]["switchar2_pyhat"],
+            "predict_filtered": results.iloc[3:]["switchar2_fyhat"],
+            "predict_smoothed": results.iloc[3:]["switchar2_syhat"],
         }
         super().setup_class(
             true, rgnp, k_regimes=2, order=2)
 
+    def test_fit(self, **kwargs):
+        # The start parameters that 5 EM iterations gave before the M-step of
+        # the transition probabilities was fixed in 0.16.0, so that the test
+        # keeps checking the same optimum. From those of the fixed EM, the
+        # optimizer stops at llf -179.386805.
+        kwargs.setdefault("start_params", np.r_[
+            0.45176744470487884, 0.43977912171220745, 0.43346581152544417,
+            0.9493817695466249, 0.8845328340193991, 0.21301594066486612,
+            0.3382141963704141, 0.30089412361482243, -0.12488219601672114])
+        kwargs.setdefault("em_iter", 0)
+        super().test_fit(**kwargs)
+
     def test_smoothed_marginal_probabilities(self):
         assert_allclose(self.result.smoothed_marginal_probabilities[:, 0],
-                        self.true['smoothed0'], atol=1e-6)
+                        self.true["smoothed0"], atol=1e-6)
         assert_allclose(self.result.smoothed_marginal_probabilities[:, 1],
-                        self.true['smoothed1'], atol=1e-6)
+                        self.true["smoothed1"], atol=1e-6)
 
     def test_predict(self):
         # Smoothed
         actual = self.model.predict(
-            self.true['params'], probabilities='smoothed')
-        assert_allclose(actual, self.true['predict_smoothed'], atol=1e-6)
+            self.true["params"], probabilities="smoothed")
+        assert_allclose(actual, self.true["predict_smoothed"], atol=1e-6)
         actual = self.model.predict(
-            self.true['params'], probabilities=None)
-        assert_allclose(actual, self.true['predict_smoothed'], atol=1e-6)
+            self.true["params"], probabilities=None)
+        assert_allclose(actual, self.true["predict_smoothed"], atol=1e-6)
 
-        actual = self.result.predict(probabilities='smoothed')
-        assert_allclose(actual, self.true['predict_smoothed'], atol=1e-6)
+        actual = self.result.predict(probabilities="smoothed")
+        assert_allclose(actual, self.true["predict_smoothed"], atol=1e-6)
         actual = self.result.predict(probabilities=None)
-        assert_allclose(actual, self.true['predict_smoothed'], atol=1e-6)
+        assert_allclose(actual, self.true["predict_smoothed"], atol=1e-6)
 
     def test_bse(self):
         # Cannot compare middle element of bse because we estimate sigma^2
         # rather than sigma
         bse = self.result.cov_params_approx.diagonal()**0.5
-        assert_allclose(bse[:4], self.true['bse_oim'][:4], atol=1e-7)
-        assert_allclose(bse[6:], self.true['bse_oim'][6:], atol=1e-7)
+        assert_allclose(bse[:4], self.true["bse_oim"][:4], atol=1e-7)
+        assert_allclose(bse[6:], self.true["bse_oim"][6:], atol=1e-7)
 
 
 hamilton_ar1_switch_filtered = [
@@ -653,11 +686,11 @@ class TestHamiltonAR1Switch(MarkovAutoregression):
         # Method SWITCHREG
         # Sample 1951q1 1984q4
         true = {
-            'params': np.r_[0.85472458, 0.53662099, 1.041419, -0.479157,
+            "params": np.r_[0.85472458, 0.53662099, 1.041419, -0.479157,
                             np.exp(-0.231404)**2, 0.243128, 0.713029],
-            'llf': -186.7575,
-            'llf_fit': -186.7575,
-            'llf_fit_em': -189.25446
+            "llf": -186.7575,
+            "llf_fit": -186.7575,
+            "llf_fit_em": -189.25294
         }
         super().setup_class(
             true, rgnp, k_regimes=2, order=1)
@@ -789,12 +822,12 @@ class TestHamiltonAR1SwitchTVTP(MarkovAutoregression):
         # Method SWITCHREG
         # Sample 1951q1 1984q4
         true = {
-            'params': np.r_[6.564923, 7.846371, -8.064123, -15.37636,
+            "params": np.r_[6.564923, 7.846371, -8.064123, -15.37636,
                             1.027190, -0.719760,
                             np.exp(-0.217003)**2, 0.161489, 0.022536],
-            'llf': -163.914049,
-            'llf_fit': -161.786477,
-            'llf_fit_em': -163.914049
+            "llf": -163.914049,
+            "llf_fit": -161.786477,
+            "llf_fit_em": -163.914049
         }
         exog_tvtp = np.c_[np.ones(len(rgnp)), rec]
         super().setup_class(
@@ -820,20 +853,20 @@ class TestHamiltonAR1SwitchTVTP(MarkovAutoregression):
 class TestFilardo(MarkovAutoregression):
     @classmethod
     def setup_class(cls):
-        path = os.path.join(current_path, 'results', 'mar_filardo.csv')
+        path = Path(current_path).joinpath("results", "mar_filardo.csv")
         cls.mar_filardo = pd.read_csv(path)
         true = {
-            'params': np.r_[4.35941747, -1.6493936, 1.7702123, 0.9945672,
+            "params": np.r_[4.35941747, -1.6493936, 1.7702123, 0.9945672,
                             0.517298, -0.865888,
                             np.exp(-0.362469)**2,
                             0.189474, 0.079344, 0.110944, 0.122251],
-            'llf': -586.5718,
-            'llf_fit': -586.5718,
-            'llf_fit_em': -586.5718
+            "llf": -586.5718,
+            "llf_fit": -586.5718,
+            "llf_fit_em": -586.5718
         }
-        endog = cls.mar_filardo['dlip'].iloc[1:].values
+        endog = cls.mar_filardo["dlip"].iloc[1:].values
         exog_tvtp = add_constant(
-            cls.mar_filardo['dmdlleading'].iloc[:-1].values)
+            cls.mar_filardo["dmdlleading"].iloc[:-1].values)
         super().setup_class(
             true, endog, k_regimes=2, order=4, switching_ar=False,
             exog_tvtp=exog_tvtp)
@@ -848,37 +881,37 @@ class TestFilardo(MarkovAutoregression):
 
     def test_filtered_regimes(self):
         assert_allclose(self.result.filtered_marginal_probabilities[:, 0],
-                        self.mar_filardo['filtered_0'].iloc[5:], atol=1e-5)
+                        self.mar_filardo["filtered_0"].iloc[5:], atol=1e-5)
 
     def test_smoothed_regimes(self):
         assert_allclose(self.result.smoothed_marginal_probabilities[:, 0],
-                        self.mar_filardo['smoothed_0'].iloc[5:], atol=1e-5)
+                        self.mar_filardo["smoothed_0"].iloc[5:], atol=1e-5)
 
     def test_expected_durations(self):
         assert_allclose(self.result.expected_durations,
-                        self.mar_filardo[['duration0', 'duration1']].iloc[5:],
+                        self.mar_filardo[["duration0", "duration1"]].iloc[5:],
                         rtol=1e-5, atol=1e-7)
 
 
 class TestFilardoPandas(MarkovAutoregression):
     @classmethod
     def setup_class(cls):
-        path = os.path.join(current_path, 'results', 'mar_filardo.csv')
+        path = Path(current_path).joinpath("results", "mar_filardo.csv")
         cls.mar_filardo = pd.read_csv(path)
-        cls.mar_filardo.index = pd.date_range('1948-02-01', '1991-04-01',
-                                              freq='MS')
+        cls.mar_filardo.index = pd.date_range("1948-02-01", "1991-04-01",
+                                              freq="MS")
         true = {
-            'params': np.r_[4.35941747, -1.6493936, 1.7702123, 0.9945672,
+            "params": np.r_[4.35941747, -1.6493936, 1.7702123, 0.9945672,
                             0.517298, -0.865888,
                             np.exp(-0.362469)**2,
                             0.189474, 0.079344, 0.110944, 0.122251],
-            'llf': -586.5718,
-            'llf_fit': -586.5718,
-            'llf_fit_em': -586.5718
+            "llf": -586.5718,
+            "llf_fit": -586.5718,
+            "llf_fit_em": -586.5718
         }
-        endog = cls.mar_filardo['dlip'].iloc[1:]
+        endog = cls.mar_filardo["dlip"].iloc[1:]
         exog_tvtp = add_constant(
-            cls.mar_filardo['dmdlleading'].iloc[:-1])
+            cls.mar_filardo["dmdlleading"].iloc[:-1])
         super().setup_class(
             true, endog, k_regimes=2, order=4, switching_ar=False,
             exog_tvtp=exog_tvtp)
@@ -893,13 +926,893 @@ class TestFilardoPandas(MarkovAutoregression):
 
     def test_filtered_regimes(self):
         assert_allclose(self.result.filtered_marginal_probabilities[0],
-                        self.mar_filardo['filtered_0'].iloc[5:], atol=1e-5)
+                        self.mar_filardo["filtered_0"].iloc[5:], atol=1e-5)
 
     def test_smoothed_regimes(self):
         assert_allclose(self.result.smoothed_marginal_probabilities[0],
-                        self.mar_filardo['smoothed_0'].iloc[5:], atol=1e-5)
+                        self.mar_filardo["smoothed_0"].iloc[5:], atol=1e-5)
 
     def test_expected_durations(self):
         assert_allclose(self.result.expected_durations,
-                        self.mar_filardo[['duration0', 'duration1']].iloc[5:],
+                        self.mar_filardo[["duration0", "duration1"]].iloc[5:],
                         rtol=1e-5, atol=1e-7)
+
+
+# Tests at fixed parameters against references written out independently of
+# the model code: the Hamilton (1989) filter, least squares and closed forms.
+
+# transition[i, j] = Pr[S_t = i | S_{t-1} = j]; the parameters are
+# p[0->0] = transition[0, 0] and p[1->0] = transition[0, 1]
+TRANSITION = np.array([[0.9, 0.2], [0.1, 0.8]])
+
+
+def two_regime_ar_data(nobs=50, seed=20261122):
+    rng = np.random.default_rng(seed)
+    regime = (np.arange(nobs) // 10) % 2
+    exog = rng.standard_normal(nobs)
+    mean = np.where(regime == 0, 0.5, 2.0)
+    endog = np.zeros(nobs)
+    for t in range(nobs):
+        lag = endog[t - 1] - mean[t - 1] if t else 0.0
+        endog[t] = mean[t] + 0.3 * exog[t] + 0.4 * lag + rng.standard_normal()
+    return endog, exog
+
+
+def ergodic_probabilities(transition):
+    # Solve transition @ pi = pi subject to sum(pi) = 1
+    k_regimes = transition.shape[0]
+    lhs = np.vstack([np.eye(k_regimes) - transition, np.ones((1, k_regimes))])
+    rhs = np.r_[np.zeros(k_regimes), 1.0]
+    return np.linalg.lstsq(lhs, rhs, rcond=None)[0]
+
+
+def lags_of(series, order):
+    # Columns y_{t-1}, ..., y_{t-order} for t = order, ..., nobs - 1
+    nobs = series.shape[0]
+    return np.column_stack([series[order - j : nobs - j] for j in range(1, order + 1)])
+
+
+def hamilton_ar_filter(endog, means, ar_coeffs, variances, transition, order):
+    """
+    Hamilton (1989) filter written out for the Markov switching AR model
+
+        y_t = m_t(S_t) + sum_j phi_j(S_t) (y_{t-j} - m_{t-j}(S_{t-j})) + e_t,
+        e_t ~ N(0, variances[S_t]),
+
+    over the joint state (S_t, ..., S_{t-order}). `means` is (k, nobs) and
+    `ar_coeffs` is (k, order); the first `order` observations are presample.
+    `transition` is (k, k), or (k, k, nobs) if it is time-varying, where
+    transition[..., t] governs the move from S_{t-1} to S_t. The regime at
+    t = -1 has the ergodic distribution of transition[..., 0].
+
+    Returns the log-likelihood contributions and the conditional means,
+    shaped (k,) * (order + 1) + (nobs - order,).
+    """
+    k_regimes = transition.shape[0]
+    nobs = len(endog)
+    if transition.ndim == 2:
+        transition = np.repeat(transition[:, :, None], nobs, axis=2)
+    states = list(itertools.product(range(k_regimes), repeat=order + 1))
+    position = {state: n for n, state in enumerate(states)}
+
+    # Joint distribution of (S_{order-1}, ..., S_{-1}) before any data
+    ergodic = ergodic_probabilities(transition[..., 0])
+    filtered = np.array(
+        [
+            ergodic[s[-1]]
+            * np.prod(
+                [transition[s[j], s[j + 1], order - 1 - j] for j in range(order)]
+            )
+            for s in states
+        ]
+    )
+
+    llf_obs = np.empty(nobs - order)
+    cond_means = np.empty((k_regimes,) * (order + 1) + (nobs - order,))
+    for t in range(order, nobs):
+        predicted = np.zeros(len(states))
+        for n, s in enumerate(states):
+            for new in range(k_regimes):
+                target = position[(new,) + s[:-1]]
+                predicted[target] += transition[new, s[0], t] * filtered[n]
+        log_joint = np.empty(len(states))
+        for n, s in enumerate(states):
+            i = s[0]
+            mean = means[i, t] + sum(
+                ar_coeffs[i, j - 1] * (endog[t - j] - means[s[j], t - j])
+                for j in range(1, order + 1)
+            )
+            cond_means[s + (t - order,)] = mean
+            log_joint[n] = (
+                np.log(predicted[n])
+                - 0.5 * (endog[t] - mean) ** 2 / variances[i]
+                - 0.5 * np.log(2 * np.pi * variances[i])
+            )
+        llf_obs[t - order] = logsumexp(log_joint)
+        filtered = np.exp(log_joint - llf_obs[t - order])
+    return llf_obs, cond_means
+
+
+def em_update(mod, params):
+    # One EM iteration and no optimizer iteration, so fit returns the EM update
+    return mod.fit(
+        start_params=params,
+        em_iter=1,
+        maxiter=0,
+        return_params=True,
+        warn_convergence=False,
+    )
+
+
+def wls(endog, exog, weights):
+    # Weighted least squares through the normal equations
+    weighted = exog * weights[:, None]
+    return np.linalg.solve(weighted.T @ exog, weighted.T @ endog)
+
+
+def stack(coeffs, switching):
+    # One value per regime for a switching coefficient, else a single value
+    out = []
+    for j, switches in enumerate(switching):
+        out.extend(coeffs[:, j] if switches else coeffs[:1, j])
+    return out
+
+
+@pytest.mark.parametrize(
+    "order, trend, switching_ar, switching_variance, use_exog",
+    [
+        (1, "n", True, False, False),
+        (1, "c", True, True, False),
+        (2, "c", False, False, False),
+        (2, "c", [True, False], False, False),
+        (2, "ct", (False, True), False, False),
+        (1, "t", np.array([True]), False, True),
+        (3, "c", True, False, True),
+    ],
+)
+def test_against_hamilton_filter(
+    order, trend, switching_ar, switching_variance, use_exog
+):
+    endog, exog = two_regime_ar_data()
+    nobs = endog.shape[0]
+    mod = markov_autoregression.MarkovAutoregression(
+        endog,
+        k_regimes=2,
+        order=order,
+        trend=trend,
+        exog=exog if use_exog else None,
+        switching_ar=switching_ar,
+        switching_variance=switching_variance,
+    )
+
+    # Mean regressors over the whole sample, presample included: a constant,
+    # the time trend t = 1, ..., nobs, and the exog column. The trend
+    # coefficients switch (the default), the exog coefficient does not.
+    design = []
+    coeffs = []  # regime 0, regime 1
+    if "c" in trend:
+        design.append(np.ones(nobs))
+        coeffs.append([0.5, 2.0])
+    if "t" in trend:
+        design.append(np.arange(1.0, nobs + 1))
+        coeffs.append([0.01, -0.01])
+    switching_coeffs = [True] * len(design)
+    if use_exog:
+        design.append(exog)
+        coeffs.append([0.3, 0.3])
+        switching_coeffs.append(False)
+    design = np.array(design).reshape(-1, nobs)
+    coeffs = np.array(coeffs).reshape(-1, 2).T
+
+    if isinstance(switching_ar, bool):
+        switching = np.array([switching_ar] * order, dtype=bool)
+    else:
+        switching = np.asarray(switching_ar, dtype=bool)
+    ar_coeffs = np.array([[0.4, 0.1, -0.1], [-0.2, 0.25, 0.05]])[:, :order]
+    # A non-switching coefficient takes the same value in both regimes
+    ar_coeffs[1, ~switching] = ar_coeffs[0, ~switching]
+    variances = np.array([0.7, 1.5]) if switching_variance else np.array([1.1, 1.1])
+    params = np.r_[
+        TRANSITION[0, 0],
+        TRANSITION[0, 1],
+        stack(coeffs, switching_coeffs),
+        variances if switching_variance else variances[:1],
+        stack(ar_coeffs, switching),
+    ]
+
+    llf_obs, cond_means = hamilton_ar_filter(
+        endog, coeffs @ design, ar_coeffs, variances, TRANSITION, order
+    )
+    predicted = mod.predict_conditional(params)
+    assert predicted.shape == (2,) * (order + 1) + (nobs - order,)
+    # The conditional means are sums of terms of order one that can nearly
+    # cancel, so rtol allows for another summation order
+    assert_allclose(predicted, cond_means, rtol=1e-10)
+    assert_allclose(mod.loglikeobs(params), llf_obs, rtol=1e-10)
+    assert_allclose(mod.loglike(params), llf_obs.sum(), rtol=1e-10)
+
+
+def test_exog_tvtp_against_hamilton_filter():
+    endog, exog = two_regime_ar_data()
+    nobs = endog.shape[0]
+    order = 2
+    # exog_tvtp has a row for every observation, presample included
+    exog_tvtp = np.column_stack([np.ones(nobs), exog])
+    mod = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=order, exog_tvtp=exog_tvtp
+    )
+    # Pr[S_t = 0 | S_{t-1} = j] = logistic(exog_tvtp[t] @ gamma[j])
+    gamma = np.array([[2.0, 0.5], [-1.0, 0.8]])
+    ar_coeffs = np.array([[0.4, 0.1], [-0.2, 0.25]])
+    params = np.r_[gamma.T.ravel(), 0.5, 2.0, 1.1, ar_coeffs.T.ravel()]
+    stay = 1 / (1 + np.exp(-(exog_tvtp @ gamma.T)))
+    transition = np.array([stay.T, 1 - stay.T])
+    means = np.array([np.full(nobs, 0.5), np.full(nobs, 2.0)])
+
+    llf_obs, _ = hamilton_ar_filter(
+        endog, means, ar_coeffs, np.array([1.1, 1.1]), transition, order
+    )
+    assert_allclose(mod.loglikeobs(params), llf_obs, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "order, switching_ar",
+    [(2, [True]), (1, (True, False)), (3, np.ones(2, dtype=bool))],
+)
+def test_invalid_switching_ar_length(order, switching_ar):
+    endog, _ = two_regime_ar_data()
+    with pytest.raises(ValueError, match="Invalid iterable passed to `switching_ar`"):
+        markov_autoregression.MarkovAutoregression(
+            endog, k_regimes=2, order=order, switching_ar=switching_ar
+        )
+
+
+@pytest.mark.parametrize("nobs", [2, 3])
+def test_too_few_observations(nobs):
+    endog, _ = two_regime_ar_data()
+    with pytest.raises(ValueError, match="Must have more observations than the"):
+        markov_autoregression.MarkovAutoregression(endog[:nobs], k_regimes=2, order=3)
+
+
+@pytest.mark.parametrize("order", [1, 2])
+@pytest.mark.parametrize("switching_variance", [False, True])
+def test_em_update_without_trend(order, switching_variance):
+    # With no mean terms the density depends only on the current regime, and
+    # the M-step for the AR coefficients is weighted least squares
+    endog, _ = two_regime_ar_data()
+    mod = markov_autoregression.MarkovAutoregression(
+        endog,
+        k_regimes=2,
+        order=order,
+        trend="n",
+        switching_variance=switching_variance,
+    )
+    variances = [0.8, 2.0] if switching_variance else [1.2]
+    ar_coeffs = np.array([[0.5, 0.1], [0.2, -0.1]])[:, :order]
+    params = np.r_[0.9, 0.2, variances, ar_coeffs.T.ravel()]
+
+    actual = em_update(mod, params)
+    weights = mod.smooth(params).smoothed_marginal_probabilities.T
+    y = endog[order:]
+    lags = lags_of(endog, order)
+    phi = np.array([wls(y, lags, w) for w in weights])
+    ssr = np.array(
+        [np.sum(w * (y - lags @ p) ** 2) for w, p in zip(weights, phi, strict=True)]
+    )
+    if switching_variance:
+        sigma2 = ssr / weights.sum(1)
+    else:
+        sigma2 = [ssr.sum() / y.shape[0]]
+    k_var = len(variances)
+    assert_allclose(actual[2 : 2 + k_var], sigma2, rtol=1e-10)
+    assert_allclose(actual[2 + k_var :], phi.T.ravel(), rtol=1e-10)
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_em_update_switching_variance_with_trend(order):
+    # The EM update takes the regime means as weighted means of y_t, then
+    # regresses y_t - mu_i on its own lags, demeaned with the same mu_i, by
+    # weighted least squares in each regime
+    endog, _ = two_regime_ar_data()
+    nobs = endog.shape[0] - order
+    mod = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=order, switching_variance=True
+    )
+    mod_common = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=order
+    )
+    ar_coeffs = np.array([[0.5, 0.1], [0.2, -0.1]])[:, :order].T.ravel()
+    # Equal variances, so that both models have the same smoothed regimes
+    params = np.r_[0.9, 0.2, 0.5, 2.0, 1.2, 1.2, ar_coeffs]
+    params_common = np.r_[0.9, 0.2, 0.5, 2.0, 1.2, ar_coeffs]
+
+    actual = em_update(mod, params)
+    actual_common = em_update(mod_common, params_common)
+    weights = mod.smooth(params).smoothed_marginal_probabilities.T
+    mu = weights @ endog[order:] / weights.sum(1)
+    phi = []
+    sigma2 = []
+    for w, m in zip(weights, mu, strict=True):
+        resid = endog - m
+        lags = lags_of(resid, order)
+        coeffs = wls(resid[order:], lags, w)
+        phi.append(coeffs)
+        sigma2.append(np.sum(w * (resid[order:] - lags @ coeffs) ** 2) / np.sum(w))
+    assert_allclose(actual[2:4], mu, rtol=1e-10)
+    assert_allclose(actual[4:6], sigma2, rtol=1e-10)
+    assert_allclose(actual[6:], np.array(phi).T.ravel(), rtol=1e-10)
+
+    # With one variance, it is the average of the regime variances weighted
+    # by the expected number of periods in each regime; the rest is the same
+    assert_allclose(actual_common[2:4], actual[2:4], rtol=1e-12)
+    assert_allclose(actual_common[4], weights.sum(1) @ actual[4:6] / nobs, rtol=1e-10)
+    assert_allclose(actual_common[5:], actual[6:], rtol=1e-12)
+
+
+@pytest.mark.parametrize("trend", ["n", "c"])
+def test_em_zero_variance_raises(trend):
+    # As test_em_zero_variance_raises of MarkovRegression: regime 0 has mean
+    # zero, a zero AR coefficient and a tiny variance, and endog[4] is exactly
+    # zero, so the smoothed probabilities of regime 0 are concentrated on it
+    # and the M-step fits it exactly, with a variance of zero. With
+    # trend="c" the M-step of the means, AR coefficients and variances is
+    # joint, with trend="n" the variances are estimated after the AR
+    # coefficients.
+    endog, _ = two_regime_ar_data(nobs=12)
+    endog[4] = 0.0
+    mod = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=1, trend=trend, switching_variance=True
+    )
+    # p[0->0], p[1->0], (const[0], const[1]), sigma2[0], sigma2[1], ar.L1[0],
+    # ar.L1[1]
+    const = [0.0, 2.0] if trend == "c" else []
+    params = np.r_[0.5, 0.5, const, 1e-30, 1.0, 0.0, 0.4]
+    probs = mod.smooth(params).smoothed_marginal_probabilities[:, 0]
+    # The first observation is the initial lag, so endog[4] is the fourth
+    # period. atol: the probabilities of the other periods are exactly zero,
+    # and that of the fourth is one up to the density of regime 1 there
+    assert_allclose(probs, np.eye(11)[3], rtol=0, atol=1e-12)
+
+    with pytest.raises(ValueError, match=r"estimated sigma2\[0\] = 0\.0\. A"):
+        em_update(mod, params)
+
+
+@pytest.mark.parametrize("switching_ar", [True, False])
+@pytest.mark.parametrize("switching_variance", [False, True])
+def test_start_params_without_trend(switching_ar, switching_variance):
+    endog, _ = two_regime_ar_data()
+    order = 2
+    mod = markov_autoregression.MarkovAutoregression(
+        endog,
+        k_regimes=2,
+        order=order,
+        trend="n",
+        switching_ar=switching_ar,
+        switching_variance=switching_variance,
+    )
+    lags = lags_of(endog, order)
+    beta = np.linalg.lstsq(lags, endog[order:], rcond=None)[0]
+    resid = endog[order:] - lags @ beta
+    variance = np.mean((resid - resid.mean()) ** 2)
+    variances = [variance / 10, variance] if switching_variance else [variance]
+    # Regime i interpolates between zero and OLS: beta * i / k_regimes
+    ar = np.column_stack([0 * beta, beta / 2]).ravel() if switching_ar else beta
+    desired = np.r_[0.5, 0.5, variances, ar]
+    assert_allclose(mod.start_params, desired, rtol=1e-10)
+
+
+def test_start_params_nonswitching_trend():
+    endog, _ = two_regime_ar_data()
+    mod = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=1, switching_trend=False
+    )
+    design = np.column_stack([np.ones(endog.shape[0] - 1), endog[:-1]])
+    beta = np.linalg.lstsq(design, endog[1:], rcond=None)[0]
+    resid = endog[1:] - design @ beta
+    variance = np.mean((resid - resid.mean()) ** 2)
+    desired = np.r_[0.5, 0.5, beta[0], variance, 0, beta[1] / 2]
+    assert_allclose(mod.start_params, desired, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "switching_ar, desired",
+    [
+        (True, ["ar.L1[0]", "ar.L1[1]", "ar.L2[0]", "ar.L2[1]"]),
+        (False, ["ar.L1", "ar.L2"]),
+    ],
+)
+def test_param_names(switching_ar, desired):
+    endog, _ = two_regime_ar_data()
+    mod = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=2, switching_ar=switching_ar
+    )
+    names = ["p[0->0]", "p[1->0]", "const[0]", "const[1]", "sigma2"] + desired
+    assert mod.param_names == names
+
+
+def test_transform_params_round_trip():
+    endog, _ = two_regime_ar_data()
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=2)
+    unconstrained = np.r_[1.5, -0.4, 0.5, 2.0, -1.1, 3.0, -2.0, 1.0, 4.0]
+    constrained = mod.transform_params(unconstrained)
+    assert isinstance(constrained, np.ndarray)
+    assert_allclose(constrained[:2], 1 / (1 + np.exp(-unconstrained[:2])), rtol=1e-12)
+    assert_allclose(constrained[2:4], unconstrained[2:4], rtol=1e-15)
+    assert_allclose(constrained[4], unconstrained[4] ** 2, rtol=1e-15)
+    # Each regime's AR polynomial 1 - phi_1 z - phi_2 z^2 is stationary
+    for i in range(2):
+        phi = constrained[[5 + i, 7 + i]]
+        roots = np.roots(np.r_[-phi[::-1], 1])
+        assert np.all(np.abs(roots) > 1)
+    desired = np.r_[unconstrained[:4], np.abs(unconstrained[4]), unconstrained[5:]]
+    assert_allclose(mod.untransform_params(constrained), desired, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "order, regime, ar", [(1, 0, [1.5]), (1, 1, [-1.0]), (2, 1, [1.2, 0.0])]
+)
+def test_untransform_params_nonstationary_raises(order, regime, ar):
+    endog, _ = two_regime_ar_data()
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=order)
+    params = mod.start_params
+    params[mod.parameters[regime, "autoregressive"]] = ar
+    match = f"autoregressive coefficients of regime {regime} are not stationary"
+    with pytest.raises(ValueError, match=match):
+        mod.untransform_params(params)
+
+
+def test_untransform_params_stationary_ar2():
+    endog, _ = two_regime_ar_data()
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=2)
+    params = mod.start_params
+    # Stationary although the first coefficient is larger than one: the roots of
+    # 1 - 1.2 z + 0.5 z^2 have modulus sqrt(2)
+    params[mod.parameters[1, "autoregressive"]] = [1.2, -0.5]
+    unconstrained = mod.untransform_params(params)
+    assert_allclose(mod.transform_params(unconstrained), params, rtol=1e-10)
+
+
+def test_untransform_params_nan_ar():
+    endog, _ = two_regime_ar_data()
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=1)
+    params = mod.start_params
+    params[mod.parameters[1, "autoregressive"]] = np.nan
+    unconstrained = mod.untransform_params(params)
+    assert np.isnan(unconstrained[-1])
+    assert np.all(np.isfinite(unconstrained[:-1]))
+
+
+@pytest.mark.parametrize("transformed", [True, False])
+def test_fit_nonstationary_em_start(transformed):
+    from statsmodels.tools.sm_exceptions import EstimationWarning
+
+    # The EM iterations of fit estimate ar.L1[1] > 1 for these data, and
+    # before, fit started the optimizer from NaN and returned NaN parameters
+    mod = markov_autoregression.MarkovAutoregression(mumpspc, k_regimes=2, order=1)
+    kwargs = {}
+    if not transformed:
+        # The default start parameters, given unconstrained
+        unconstrained = mod.untransform_params(mod.start_params)
+        kwargs = {"start_params": unconstrained, "transformed": False}
+    with pytest.warns(EstimationWarning, match="Non-stationary starting") as record:
+        res = mod.fit(**kwargs)
+    # The warning points at the call of fit
+    filenames = [w.filename for w in record if w.category is EstimationWarning]
+    assert filenames == [__file__]
+    assert res.mle_retvals["converged"]
+    assert np.all(np.isfinite(res.params))
+    # The optimizer starts from the start parameters before the EM iterations
+    # (atol: the zero coefficients of regime 0 map back to zero up to rounding)
+    start = mod.transform_params(res.mle_settings["start_params"])
+    assert_allclose(start, mod.start_params, rtol=1e-12, atol=1e-15)
+    desired = mod.fit(em_iter=0)
+    assert_allclose(res.params, desired.params, rtol=1e-10)
+    # The maximum is at the stationarity bound of regime 1
+    assert 0.999 < res.params[6] < 1
+
+
+def test_fit_search_nonstationary_em_candidates():
+    # The EM iterations of some search candidates end with non-stationary AR
+    # coefficients, which are skipped. Before, such a candidate could be kept
+    # as NaN parameters, and the fit returned NaN or raised a LinAlgError
+    mod = markov_autoregression.MarkovAutoregression(mumpspc, k_regimes=2, order=1)
+    res = mod.fit(search_reps=20, rng=0, em_iter=0)
+    assert res.mle_retvals["converged"]
+    assert np.all(np.isfinite(res.params))
+    start = mod.transform_params(res.mle_settings["start_params"])
+    assert np.all(np.isfinite(start))
+    # The search keeps a candidate only if it improves the log-likelihood.
+    # Here none does, so that the start is that of the model up to rounding,
+    # and the log-likelihoods differ by rounding errors.
+    llf = mod.loglike(mod.start_params)
+    assert mod.loglike(start) >= llf - 1e-12 * abs(llf)
+
+
+ENDOG_FORMS = [
+    "list",
+    "tuple",
+    "column",
+    "int",
+    "series_dates",
+    "series_periods",
+    "dataframe",
+    "dates_argument",
+]
+
+
+def endog_in_form(values, form):
+    """Return `values` in the given input form, its index and model kwargs"""
+    nobs = values.shape[0]
+    index = {
+        "series_dates": pd.date_range("2000-01-01", periods=nobs, freq="MS"),
+        "dates_argument": pd.date_range("2000-01-01", periods=nobs, freq="MS"),
+        "series_periods": pd.period_range("2000-01", periods=nobs, freq="M"),
+        "dataframe": pd.date_range("2000-01-01", periods=nobs, freq="QS"),
+    }.get(form)
+    kwargs = {}
+    if form == "list":
+        endog = values.tolist()
+    elif form == "tuple":
+        endog = tuple(values.tolist())
+    elif form == "column":
+        endog = values[:, None]
+    elif form == "int":
+        endog = values.astype(np.int64)
+    elif form == "dataframe":
+        endog = pd.DataFrame({"y": values}, index=index)
+    elif form == "dates_argument":
+        endog = values
+        kwargs["dates"] = index
+    else:
+        endog = pd.Series(values, index=index, name="y")
+    return endog, index, kwargs
+
+
+@pytest.mark.parametrize("form", ENDOG_FORMS)
+def test_endog_forms(form):
+    rng = np.random.default_rng(5)
+    order = 2
+    # Integer values, so that the int64 form holds exactly the same data
+    values = rng.integers(-3, 5, size=40).astype(float)
+    endog, index, kwargs = endog_in_form(values, form)
+    mod = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=order, **kwargs
+    )
+    ref = markov_autoregression.MarkovAutoregression(values, k_regimes=2, order=order)
+    params = np.r_[0.9, 0.2, -0.5, 1.5, 2.0, 0.3, -0.2, 0.1, 0.05]
+    res = mod.smooth(params)
+    res_ref = ref.smooth(params)
+
+    assert mod.nobs == values.shape[0] - order
+    assert_allclose(res.llf, res_ref.llf, rtol=1e-12)
+    smoothed = res.smoothed_marginal_probabilities
+    assert_allclose(
+        np.asarray(smoothed), res_ref.smoothed_marginal_probabilities, rtol=1e-10
+    )
+    predicted = res.predict()
+    assert_allclose(np.asarray(predicted), res_ref.predict(), rtol=1e-12)
+    if isinstance(endog, (pd.Series, pd.DataFrame)):
+        # The first `order` observations are presample
+        assert isinstance(predicted, pd.Series)
+        assert predicted.index.equals(index[order:])
+        assert isinstance(smoothed, pd.DataFrame)
+        assert smoothed.index.equals(index[order:])
+    else:
+        assert isinstance(predicted, np.ndarray)
+        assert isinstance(smoothed, np.ndarray)
+    if form == "dates_argument":
+        # The dates, less the presample, locate the prediction period
+        assert_allclose(
+            res.predict(start=index[order + 5]), res_ref.predict()[5:], rtol=1e-12
+        )
+
+
+@pytest.mark.parametrize("form", ["list", "ndarray", "column", "series", "dataframe"])
+def test_exog_forms(form):
+    endog, exog = two_regime_ar_data()
+    nobs = endog.shape[0]
+    index = pd.date_range("2000-01-01", periods=nobs, freq="MS")
+    values = exog
+    name = "x1"
+    if form == "list":
+        exog = values.tolist()
+    elif form == "column":
+        exog = values[:, None]
+    elif form in ("series", "dataframe"):
+        endog = pd.Series(endog, index=index)
+        name = "xa"
+        exog = pd.Series(values, index=index, name=name)
+        if form == "dataframe":
+            exog = exog.to_frame()
+    mod = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=1, trend="n", exog=exog
+    )
+    ar_coeffs = np.array([[0.4], [-0.2]])
+    params = np.r_[0.9, 0.2, 0.3, 1.1, ar_coeffs.ravel()]
+    means = np.array([0.3 * values, 0.3 * values])
+
+    llf_obs, _ = hamilton_ar_filter(
+        np.asarray(endog), means, ar_coeffs, np.array([1.1, 1.1]), TRANSITION, 1
+    )
+    assert_allclose(mod.loglikeobs(params), llf_obs, rtol=1e-10)
+    # The exog coefficient does not switch by default
+    assert mod.param_names[2] == name
+
+
+@pytest.mark.parametrize("form", ["list", "ndarray", "dataframe"])
+def test_exog_tvtp_forms(form):
+    endog, exog = two_regime_ar_data()
+    nobs = endog.shape[0]
+    exog_tvtp = np.column_stack([np.ones(nobs), exog])
+    ref = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=1, exog_tvtp=exog_tvtp
+    )
+    if form == "list":
+        exog_tvtp = exog_tvtp.tolist()
+    elif form == "dataframe":
+        index = pd.date_range("2000-01-01", periods=nobs, freq="MS")
+        endog = pd.Series(endog, index=index)
+        exog_tvtp = pd.DataFrame(exog_tvtp, index=index, columns=["c", "z"])
+    mod = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=1, exog_tvtp=exog_tvtp
+    )
+    params = np.r_[2.0, -1.0, 0.5, 0.8, 0.5, 2.0, 1.1, 0.4, -0.2]
+
+    assert_allclose(mod.loglikeobs(params), ref.loglikeobs(params), rtol=1e-12)
+
+
+def test_em_transition_m_step():
+    # As test_em_transition_m_step of MarkovRegression: the M-step of the
+    # transition probabilities is
+    #   p[i->j] = sum_t Pr[S_t = j, S_{t-1} = i | T] / sum_t Pr[S_{t-1} = i | T],
+    # where the smoothed joint probabilities of the AR model also cover
+    # S_{t-2}, which is summed out
+    endog, _ = two_regime_ar_data(nobs=20)
+    mod = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=2, switching_ar=False
+    )
+    params = np.r_[0.9, 0.2, 0.5, 2.0, 1.0, 0.4, 0.1]
+    joint = mod.smooth(params).smoothed_joint_probabilities.sum(axis=2)
+    numerator = joint.sum(axis=-1)
+    denominator = joint.sum(axis=(0, -1))
+
+    # One EM iteration, and no optimization after it
+    with pytest.warns(ConvergenceWarning):
+        params_em = mod.fit(
+            start_params=params, em_iter=1, maxiter=0, return_params=True, disp=False
+        )
+
+    for i in range(2):
+        idx = mod.param_names.index(f"p[{i}->0]")
+        assert_allclose(params_em[idx], numerator[0, i] / denominator[i], rtol=1e-10)
+
+
+def conditional_means_by_hand(endog, params, order):
+    """
+    E[y_t | S_t, ..., S_{t-order}] for a two-regime model with a switching
+    constant and switching AR coefficients:
+    mu_{S_t} + sum_j phi_{j, S_t} (y_{t-j} - mu_{S_{t-j}}).
+    """
+    mu = params[2:4]
+    # phi[j - 1, i] is the coefficient of lag j in regime i
+    phi = params[5:].reshape(order, 2)
+    nobs = endog.shape[0] - order
+    means = np.empty((2,) * (order + 1) + (nobs,))
+    for regimes in itertools.product(range(2), repeat=order + 1):
+        current = regimes[0]
+        value = np.full(nobs, mu[current])
+        for j in range(1, order + 1):
+            lagged = endog[order - j : endog.shape[0] - j]
+            value = value + phi[j - 1, current] * (lagged - mu[regimes[j]])
+        means[regimes] = value
+    return means
+
+
+def conditional_average_by_hand(means, joint, k):
+    """
+    Average `means` over the regimes after the first `k` with their
+    probabilities conditional on the first `k` regimes:
+    E[y_t | A] = sum_B Pr[A, B] E[y_t | A, B] / Pr[A], NaN where Pr[A] = 0.
+    """
+    k_regimes = joint.shape[0]
+    nobs = joint.shape[-1]
+    out = np.full((k_regimes,) * k + (nobs,), np.nan)
+    for regimes in itertools.product(range(k_regimes), repeat=k):
+        for t in range(nobs):
+            prob = joint[regimes + (Ellipsis, t)]
+            if prob.sum() > 0:
+                value = (prob * means[regimes + (Ellipsis, t)]).sum()
+                out[regimes + (t,)] = value / prob.sum()
+    return out
+
+
+def conditional_predict_data(order):
+    endog = np.random.default_rng(20261122).standard_normal(40) + np.repeat(
+        [0, 3, 0, 3], 10
+    )
+    params = np.r_[0.9, 0.2, 0.2, 2.8, 1.0, 0.5, -0.2, 0.1, 0.3][: 5 + 2 * order]
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=order)
+    return endog, params, mod
+
+
+@pytest.mark.parametrize("probabilities", ["smoothed", "filtered", "predicted"])
+@pytest.mark.parametrize(
+    "order, conditional", [(1, 1), (1, True), (2, 1), (2, True), (2, 2)]
+)
+def test_predict_conditional_fewer_regimes(order, conditional, probabilities):
+    # A prediction conditional on the current regime and fewer than `order`
+    # past regimes is the expected value given those regimes, not the
+    # prediction weighted by their probability
+    endog, params, mod = conditional_predict_data(order)
+    res = mod.smooth(params)
+    joint = getattr(res, f"{probabilities}_joint_probabilities")
+    means = conditional_means_by_hand(endog, params, order)
+    k = int(conditional)
+    expected = conditional_average_by_hand(means, joint, k)
+    assert np.isfinite(expected).all()
+
+    actual = mod.predict(params, probabilities=probabilities, conditional=conditional)
+    assert actual.shape == (2,) * k + (mod.nobs,)
+    assert_allclose(actual, expected, rtol=1e-10)
+    actual = res.predict(probabilities=probabilities, conditional=conditional)
+    assert_allclose(actual, expected, rtol=1e-10)
+
+    # Law of total expectation: averaging over the conditioning regimes with
+    # their probabilities gives the unconditional prediction
+    marginal = joint.sum(axis=tuple(range(k, order + 1)))
+    unconditional = mod.predict(params, probabilities=probabilities)
+    assert_allclose(
+        (marginal * actual).sum(axis=tuple(range(k))), unconditional, rtol=1e-10
+    )
+
+
+@pytest.mark.parametrize("probabilities", ["smoothed", "filtered", "predicted"])
+@pytest.mark.parametrize("order", [1, 2])
+def test_predict_conditional_all_regimes_and_unconditional(order, probabilities):
+    # Controls: conditional on every regime the model distinguishes, the
+    # predictions are the conditional means; unconditional predictions
+    # average them with the joint probabilities
+    endog, params, mod = conditional_predict_data(order)
+    res = mod.smooth(params)
+    joint = getattr(res, f"{probabilities}_joint_probabilities")
+    means = conditional_means_by_hand(endog, params, order)
+
+    actual = mod.predict(params, probabilities=probabilities, conditional=order + 1)
+    assert_allclose(actual, means, rtol=1e-12)
+    actual = mod.predict(params, probabilities=probabilities)
+    expected = (joint * means).sum(axis=tuple(range(order + 1)))
+    assert_allclose(actual, expected, rtol=1e-12)
+
+
+def test_predict_conditional_zero_probability():
+    # Regimes so far apart that the probability of the other regime
+    # underflows to zero: the expected value given a regime with probability
+    # zero is undefined (NaN), without a warning
+    endog = np.random.default_rng(20261122).standard_normal(40) + np.repeat(
+        [0, 40, 0, 40], 10
+    )
+    params = np.r_[0.9, 0.2, 0.0, 40.0, 1.0, 0.5, -0.2]
+    mod = markov_autoregression.MarkovAutoregression(endog, k_regimes=2, order=1)
+    joint = mod.smooth(params).smoothed_joint_probabilities
+    marginal = joint.sum(axis=1)
+    assert (marginal == 0).any()
+    assert (marginal > 0).any()
+    means = conditional_means_by_hand(endog, params, 1)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        actual = mod.predict(params, conditional=1)
+        unconditional = mod.predict(params)
+    assert_equal(np.isnan(actual), marginal == 0)
+    assert_allclose(actual, conditional_average_by_hand(means, joint, 1), rtol=1e-10)
+    assert_allclose(unconditional, (joint * means).sum(axis=(0, 1)), rtol=1e-12)
+
+
+@pytest.mark.parametrize("order", [0, -1])
+@pytest.mark.parametrize("switching_ar", [True, False, []])
+def test_order_below_one(order, switching_ar):
+    # An autoregression needs at least one lag
+    endog, _ = two_regime_ar_data()
+    with pytest.raises(ValueError, match="order of the autoregression must be at"):
+        markov_autoregression.MarkovAutoregression(
+            endog, k_regimes=2, order=order, switching_ar=switching_ar
+        )
+
+
+def msar_reference_loglikeobs(endog, mu, phi, sigma2, transition, order):
+    """
+    Hamilton (1989) filter written out over the joint state
+    (S_t, ..., S_{t-order}) of the Markov switching AR model
+
+        y_t - mu[S_t] = sum_j phi[S_t, j - 1] (y_{t-j} - mu[S_{t-j}]) + e_t,
+        e_t ~ N(0, sigma2[S_t]),
+
+    with transition[i, j] = Pr[S_t = i | S_{t-1} = j]. The first `order`
+    observations are presample; the regimes before the first observation
+    have the stationary distribution.
+    """
+    k_regimes = transition.shape[0]
+    nobs = endog.shape[0]
+    states = list(itertools.product(range(k_regimes), repeat=order + 1))
+    # Stationary distribution: transition @ pi = pi with sum(pi) = 1
+    lhs = np.vstack([np.eye(k_regimes) - transition, np.ones((1, k_regimes))])
+    pi = np.linalg.lstsq(lhs, np.r_[np.zeros(k_regimes), 1.0], rcond=None)[0]
+    log_filtered = {
+        s: np.log(pi[s[-1]])
+        + sum(np.log(transition[s[j], s[j + 1]]) for j in range(order))
+        for s in states
+    }
+    llf_obs = np.empty(nobs - order)
+    for t in range(order, nobs):
+        log_joint = {}
+        for s in states:
+            # log Pr[S_t, ..., S_{t-order} | Y_{t-1}]
+            log_predicted = np.log(transition[s[0], s[1]]) + logsumexp(
+                [log_filtered[s[1:] + (r,)] for r in range(k_regimes)]
+            )
+            mean = mu[s[0]] + sum(
+                phi[s[0], j - 1] * (endog[t - j] - mu[s[j]])
+                for j in range(1, order + 1)
+            )
+            variance = sigma2[s[0]]
+            log_joint[s] = (
+                log_predicted
+                - 0.5 * (endog[t] - mean) ** 2 / variance
+                - 0.5 * np.log(2 * np.pi * variance)
+            )
+        llf_obs[t - order] = logsumexp(list(log_joint.values()))
+        log_filtered = {s: v - llf_obs[t - order] for s, v in log_joint.items()}
+    return llf_obs
+
+
+def heteroskedastic_ar_data():
+    # The second half of the sample has three times the standard deviation
+    rng = np.random.default_rng(0)
+    return rng.standard_normal(60) * np.repeat([1.0, 3.0], 30)
+
+
+@pytest.mark.parametrize("order", [1, 2, 3])
+def test_switching_variance_against_hamilton_filter(order):
+    # The error variance is that of the current regime S_t for every order
+    endog = heteroskedastic_ar_data()
+    transition = np.array([[0.9, 0.2], [0.1, 0.8]])
+    mu = np.array([0.3, -0.5])
+    sigma2 = np.array([1.0, 9.0])
+    phi = np.array([[0.5, 0.2, -0.1], [-0.3, 0.1, 0.05]])[:, :order]
+    mod = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=order, switching_variance=True
+    )
+    # p[0->0], p[1->0], const[0], const[1], sigma2[0], sigma2[1],
+    # ar.L1[0], ar.L1[1], ..., ar.Lp[0], ar.Lp[1]
+    params = np.r_[transition[0], mu, sigma2, phi.T.ravel()]
+    llf_obs = msar_reference_loglikeobs(endog, mu, phi, sigma2, transition, order)
+    assert_allclose(mod.loglikeobs(params), llf_obs, rtol=1e-10)
+    assert_allclose(mod.loglike(params), llf_obs.sum(), rtol=1e-10)
+
+
+@pytest.mark.parametrize("trend", ["n", "c"])
+@pytest.mark.parametrize("switching_variance", [False, True])
+def test_ar2_with_zero_second_lag_equals_ar1(trend, switching_variance):
+    # An AR(2) with phi_2 = 0 in both regimes is the AR(1) on endog[1:]: both
+    # explain endog[2:] by its first lag, and both start from the
+    # stationary distribution of the regimes
+    endog = heteroskedastic_ar_data()
+    var = [1.0, 9.0] if switching_variance else [1.0]
+    const = [0.3, -0.5] if trend == "c" else []
+    kwargs = {"trend": trend, "switching_variance": switching_variance}
+    ar1 = markov_autoregression.MarkovAutoregression(
+        endog[1:], k_regimes=2, order=1, **kwargs
+    )
+    ar2 = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=2, order=2, **kwargs
+    )
+    params1 = np.r_[0.9, 0.2, const, var, 0.5, -0.3]
+    params2 = np.r_[params1, 0.0, 0.0]
+    assert_allclose(ar2.loglikeobs(params2), ar1.loglikeobs(params1), rtol=1e-10)
+    res1 = ar1.smooth(params1, cov_type="none")
+    res2 = ar2.smooth(params2, cov_type="none")
+    assert_allclose(
+        res2.smoothed_marginal_probabilities,
+        res1.smoothed_marginal_probabilities,
+        rtol=1e-8,
+    )

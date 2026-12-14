@@ -1,0 +1,6 @@
+- ``statsmodels.tools.rootfinding.brentq_expanding``, used by the
+  solvers in ``statsmodels.stats.power``, looks inside the starting
+  interval for an upper bound where the function is not NaN, as
+  it does for the lower bound; raises a ``ValueError`` for a zero
+  start bound (it failed inside ``brentq``); and takes at most
+  ``max_it`` expansion steps (it took one more). :pr:`11353`

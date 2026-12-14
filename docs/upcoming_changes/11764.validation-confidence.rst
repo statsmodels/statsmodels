@@ -1,0 +1,2 @@
+- ``equivalence_oneway_generic`` and ``power_equivalence_oneway`` raise
+  ValueError for ``alpha`` outside (0, 1); they returned nan. :pr:`11764`

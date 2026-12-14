@@ -1,4 +1,4 @@
-'''tests for weightstats, compares with replication
+"""tests for weightstats, compares with replication
 
 no failures but needs cleanup
 update 2012-09-09:
@@ -13,19 +13,32 @@ update 2012-09-09:
 Author: Josef Perktold
 License: BSD (3-clause)
 
-'''
+"""
+
+from statsmodels.compat.python import PYTHON_IMPL_WASM
+
+from fractions import Fraction
 
 import numpy as np
-from numpy.testing import assert_, assert_allclose, assert_almost_equal
+from numpy.testing import (
+    assert_,
+    assert_allclose,
+    assert_almost_equal,
+    assert_array_equal,
+)
 import pandas as pd
+import pytest
 from scipy import stats
 
 from statsmodels.stats.weightstats import (
     CompareMeans,
     DescrStatsW,
     ttest_ind,
+    ttost_ind,
+    ttost_paired,
     zconfint,
     ztest,
+    ztost,
 )
 from statsmodels.tools.testing import Holder
 
@@ -47,7 +60,7 @@ class CheckExternalMixin:
             df["data1"] = cls.data
         else:
             for k in range(cls.data.shape[1]):
-                df["data%d" % (k + 1)] = cls.data[:, k]
+                df[f"data{k + 1:d}"] = cls.data[:, k]
         df.to_csv(fname)
 
     def test_mean(self):
@@ -79,8 +92,9 @@ class CheckExternalMixin:
     def test_quantiles(self):
         quant = np.asarray(self.quantiles, dtype=np.float64)
         for return_pandas in False, True:
-            qtl = self.descriptive.quantile(self.quantile_probs,
-                                            return_pandas=return_pandas)
+            qtl = self.descriptive.quantile(
+                self.quantile_probs, return_pandas=return_pandas
+            )
             qtl = np.asarray(qtl, dtype=np.float64)
             assert_allclose(qtl, quant, rtol=1e-4)
 
@@ -97,9 +111,9 @@ class TestSim1(CheckExternalMixin):
 
     @classmethod
     def setup_class(cls):
-        np.random.seed(9876789)
-        cls.data = np.random.normal(size=20)
-        cls.weights = np.random.uniform(0, 3, size=20)
+        rs = np.random.RandomState(9876789)
+        cls.data = rs.normal(size=20)
+        cls.weights = rs.uniform(0, 3, size=20)
         cls.quantile_probs = np.r_[0, 0.1, 0.5, 0.75, 1]
         cls.get_descriptives()
 
@@ -116,11 +130,11 @@ class TestSim1t(CheckExternalMixin):
 
     @classmethod
     def setup_class(cls):
-        np.random.seed(9876789)
-        cls.data = np.random.randint(0, 10, size=20)
+        rs = np.random.RandomState(9876789)
+        cls.data = rs.randint(0, 10, size=20)
         cls.data[15:20] = cls.data[0:5]
         cls.data[18:20] = cls.data[15:17]
-        cls.weights = np.random.uniform(0, 3, size=20)
+        cls.weights = rs.uniform(0, 3, size=20)
         cls.quantile_probs = np.r_[0, 0.1, 0.5, 0.75, 1]
         cls.get_descriptives()
 
@@ -139,9 +153,9 @@ class TestSim1n(CheckExternalMixin):
 
     @classmethod
     def setup_class(cls):
-        np.random.seed(4342)
-        cls.data = np.random.normal(size=20)
-        cls.weights = np.random.uniform(0, 3, size=20)
+        rs = np.random.RandomState(4342)
+        cls.data = rs.normal(size=20)
+        cls.weights = rs.uniform(0, 3, size=20)
         cls.weights *= 20 / cls.weights.sum()
         cls.quantile_probs = np.r_[0, 0.1, 0.5, 0.75, 1]
         cls.get_descriptives(1)
@@ -156,14 +170,17 @@ class TestSim2(CheckExternalMixin):
     var = [1.77426344, 0.61933542]
     std = [1.3320148, 0.78697867]
     quantiles = np.column_stack(
-        (np.r_[-2.55277, -1.40479, -0.61040, 0.52740, 2.66246],
-         np.r_[-1.49263, -1.15403, -0.16231, 0.16464, 1.83062]))
+        (
+            np.r_[-2.55277, -1.40479, -0.61040, 0.52740, 2.66246],
+            np.r_[-1.49263, -1.15403, -0.16231, 0.16464, 1.83062],
+        )
+    )
 
     @classmethod
     def setup_class(cls):
-        np.random.seed(2249)
-        cls.data = np.random.normal(size=(20, 2))
-        cls.weights = np.random.uniform(0, 3, size=20)
+        rs = np.random.RandomState(2249)
+        cls.data = rs.normal(size=(20, 2))
+        cls.weights = rs.uniform(0, 3, size=20)
         cls.quantile_probs = np.r_[0, 0.1, 0.5, 0.75, 1]
         cls.get_descriptives()
 
@@ -172,34 +189,36 @@ class TestWeightstats:
 
     @classmethod
     def setup_class(cls):
-        np.random.seed(9876789)
+        rs = np.random.RandomState(9876789)
         n1, n2 = 20, 20
         m1, m2 = 1, 1.2
-        x1 = m1 + np.random.randn(n1)
-        x2 = m2 + np.random.randn(n2)
-        x1_2d = m1 + np.random.randn(n1, 3)
-        x2_2d = m2 + np.random.randn(n2, 3)
-        w1 = np.random.randint(1,4, n1)
-        w2 = np.random.randint(1,4, n2)
+        x1 = m1 + rs.randn(n1)
+        x2 = m2 + rs.randn(n2)
+        x1_2d = m1 + rs.randn(n1, 3)
+        x2_2d = m2 + rs.randn(n2, 3)
+        w1 = rs.randint(1, 4, n1)
+        w2 = rs.randint(1, 4, n2)
         cls.x1, cls.x2 = x1, x2
         cls.w1, cls.w2 = w1, w2
         cls.x1_2d, cls.x2_2d = x1_2d, x2_2d
 
     def test_weightstats_1(self):
         x1, x2 = self.x1, self.x2
-        w1_ = 2. * np.ones(len(x1))
-        w2_ = 2. * np.ones(len(x2))
+        w1_ = 2.0 * np.ones(len(x1))
+        w2_ = 2.0 * np.ones(len(x2))
 
         #        print ttest_ind(x1, x2)
         #        print ttest_ind(x1, x2, usevar='unequal')
-        #        #print ttest_ind(x1, x2, usevar='unequal')
+        #        # print ttest_ind(x1, x2, usevar='unequal')
         #        print stats.ttest_ind(x1, x2)
         #        print ttest_ind(x1, x2, usevar='unequal', alternative='larger')
         #        print ttest_ind(x1, x2, usevar='unequal', alternative='smaller')
         #        print ttest_ind(x1, x2, usevar='unequal', weights=(w1_, w2_))
         #        print stats.ttest_ind(np.r_[x1, x1], np.r_[x2,x2])
-        assert_almost_equal(ttest_ind(x1, x2, weights=(w1_, w2_))[:2],
-                            stats.ttest_ind(np.r_[x1, x1], np.r_[x2, x2]))
+        assert_almost_equal(
+            ttest_ind(x1, x2, weights=(w1_, w2_))[:2],
+            stats.ttest_ind(np.r_[x1, x1], np.r_[x2, x2]),
+        )
 
     def test_weightstats_2(self):
         x1, x2 = self.x1, self.x2
@@ -213,8 +232,9 @@ class TestWeightstats:
         #        print 'random weights'
         #        print ttest_ind(x1, x2, weights=(w1, w2))
         #        print stats.ttest_ind(x1r, x2r)
-        assert_almost_equal(ttest_ind(x1, x2, weights=(w1, w2))[:2],
-                            stats.ttest_ind(x1r, x2r), 14)
+        assert_almost_equal(
+            ttest_ind(x1, x2, weights=(w1, w2))[:2], stats.ttest_ind(x1r, x2r), 14
+        )
         # not the same as new version with random weights/replication
         #        assert x1r.shape[0] == d1w.sum_weights
         #        assert x2r.shape[0] == d2w.sum_weights
@@ -233,8 +253,7 @@ class TestWeightstats:
         #        print d1w.ttest_mean(3)
         #        print stats.ttest_1samp(x1r, 3)
         assert_almost_equal(d1.ttest_mean(3)[:2], stats.ttest_1samp(x1, 3), 11)
-        assert_almost_equal(d1w.ttest_mean(3)[:2],
-                            stats.ttest_1samp(x1r, 3), 11)
+        assert_almost_equal(d1w.ttest_mean(3)[:2], stats.ttest_1samp(x1r, 3), 11)
 
     def test_weightstats_3(self):
         x1_2d, x2_2d = self.x1_2d, self.x2_2d
@@ -252,7 +271,7 @@ class TestWeightstats:
         assert_almost_equal(np.corrcoef(x2r_2d.T), d2w_2d.corrcoef, 14)
 
         #        print d1w_2d.ttest_mean(3)
-        #        #scipy.stats.ttest is also vectorized
+        #        # scipy.stats.ttest is also vectorized
         #        print stats.ttest_1samp(x1r_2d, 3)
         t, p, d = d1w_2d.ttest_mean(3)
         assert_almost_equal([t, p], stats.ttest_1samp(x1r_2d, 3), 11)
@@ -262,11 +281,11 @@ class TestWeightstats:
         resss = stats.ttest_ind(x1r_2d, x2r_2d)
         assert_almost_equal(ressm[:2], resss, 14)
 
-#        does not work for 2d, levene does not use weights
-#        cm = CompareMeans(d1w_2d, d2w_2d)
-#        ressm = cm.test_equal_var()
-#        resss = stats.levene(x1r_2d, x2r_2d)
-#        assert_almost_equal(ressm[:2], resss, 14)
+    #        does not work for 2d, levene does not use weights
+    #        cm = CompareMeans(d1w_2d, d2w_2d)
+    #        ressm = cm.test_equal_var()
+    #        resss = stats.levene(x1r_2d, x2r_2d)
+    #        assert_almost_equal(ressm[:2], resss, 14)
 
     def test_weightstats_ddof_tests(self):
         # explicit test that ttest and confint are independent of ddof
@@ -307,8 +326,9 @@ class TestWeightstats:
 
         # smoke test for summary
         from statsmodels.iolib.table import SimpleTable
+
         for use_t in [True, False]:
-            for usevar in ['pooled', 'unequal']:
+            for usevar in ["pooled", "unequal"]:
                 smry = cm1.summary(use_t=use_t, usevar=usevar)
                 assert_(isinstance(smry, SimpleTable))
 
@@ -325,8 +345,9 @@ class TestWeightstats:
 
         # smoke test for summary
         from statsmodels.iolib.table import SimpleTable
+
         for use_t in [True, False]:
-            for usevar in ['pooled', 'unequal']:
+            for usevar in ["pooled", "unequal"]:
                 smry = cm1.summary(use_t=use_t, usevar=usevar)
                 assert_(isinstance(smry, SimpleTable))
 
@@ -348,20 +369,22 @@ class CheckWeightstats1dMixin:
         assert_almost_equal(x1r.var(0, ddof=1), var1, 14)
         std1 = d1w.std_ddof(ddof=1)
         assert_almost_equal(x1r.std(0, ddof=1), std1, 14)
+        # weighted sum of squares of the deviations from the weighted mean
+        ss = ((x1r - x1r.mean(0)) ** 2).sum(0)
+        assert_allclose(d1w.sumsquares, ss, rtol=1e-13)
 
-        assert_almost_equal(np.cov(x1r.T, bias=1-d1w.ddof), d1w.cov, 14)
+        assert_almost_equal(np.cov(x1r.T, bias=1 - d1w.ddof), d1w.cov, 14)
 
         # assert_almost_equal(np.corrcoef(x1r.T), d1w.corrcoef, 14)
 
     def test_ttest(self):
         x1r = self.x1r
         d1w = self.d1w
-        assert_almost_equal(d1w.ttest_mean(3)[:2],
-                            stats.ttest_1samp(x1r, 3), 11)
+        assert_almost_equal(d1w.ttest_mean(3)[:2], stats.ttest_1samp(x1r, 3), 11)
 
-#    def
-#        assert_almost_equal(ttest_ind(x1, x2, weights=(w1, w2))[:2],
-#                            stats.ttest_ind(x1r, x2r), 14)
+    #    def
+    #        assert_almost_equal(ttest_ind(x1, x2, weights=(w1, w2))[:2],
+    #                            stats.ttest_ind(x1r, x2r), 14)
 
     def test_ttest_2sample(self):
         x1, x2 = self.x1, self.x2
@@ -370,41 +393,45 @@ class CheckWeightstats1dMixin:
 
         # Note: stats.ttest_ind handles 2d/nd arguments
         res_sp = stats.ttest_ind(x1r, x2r)
-        assert_almost_equal(ttest_ind(x1, x2, weights=(w1, w2))[:2],
-                            res_sp, 14)
+        assert_almost_equal(ttest_ind(x1, x2, weights=(w1, w2))[:2], res_sp, 14)
 
         # check correct ttest independent of user ddof
-        cm = CompareMeans(DescrStatsW(x1, weights=w1, ddof=0),
-                          DescrStatsW(x2, weights=w2, ddof=1))
+        cm = CompareMeans(
+            DescrStatsW(x1, weights=w1, ddof=0), DescrStatsW(x2, weights=w2, ddof=1)
+        )
         assert_almost_equal(cm.ttest_ind()[:2], res_sp, 14)
 
-        cm = CompareMeans(DescrStatsW(x1, weights=w1, ddof=1),
-                          DescrStatsW(x2, weights=w2, ddof=2))
+        cm = CompareMeans(
+            DescrStatsW(x1, weights=w1, ddof=1), DescrStatsW(x2, weights=w2, ddof=2)
+        )
         assert_almost_equal(cm.ttest_ind()[:2], res_sp, 14)
 
-        cm0 = CompareMeans(DescrStatsW(x1, weights=w1, ddof=0),
-                           DescrStatsW(x2, weights=w2, ddof=0))
-        cm1 = CompareMeans(DescrStatsW(x1, weights=w1, ddof=0),
-                           DescrStatsW(x2, weights=w2, ddof=1))
-        cm2 = CompareMeans(DescrStatsW(x1, weights=w1, ddof=1),
-                           DescrStatsW(x2, weights=w2, ddof=2))
+        cm0 = CompareMeans(
+            DescrStatsW(x1, weights=w1, ddof=0), DescrStatsW(x2, weights=w2, ddof=0)
+        )
+        cm1 = CompareMeans(
+            DescrStatsW(x1, weights=w1, ddof=0), DescrStatsW(x2, weights=w2, ddof=1)
+        )
+        cm2 = CompareMeans(
+            DescrStatsW(x1, weights=w1, ddof=1), DescrStatsW(x2, weights=w2, ddof=2)
+        )
 
-        res0 = cm0.ttest_ind(usevar='unequal')
-        res1 = cm1.ttest_ind(usevar='unequal')
-        res2 = cm2.ttest_ind(usevar='unequal')
+        res0 = cm0.ttest_ind(usevar="unequal")
+        res1 = cm1.ttest_ind(usevar="unequal")
+        res2 = cm2.ttest_ind(usevar="unequal")
         assert_almost_equal(res1, res0, 14)
         assert_almost_equal(res2, res0, 14)
 
         # check confint independent of user ddof
-        res0 = cm0.tconfint_diff(usevar='pooled')
-        res1 = cm1.tconfint_diff(usevar='pooled')
-        res2 = cm2.tconfint_diff(usevar='pooled')
+        res0 = cm0.tconfint_diff(usevar="pooled")
+        res1 = cm1.tconfint_diff(usevar="pooled")
+        res2 = cm2.tconfint_diff(usevar="pooled")
         assert_almost_equal(res1, res0, 14)
         assert_almost_equal(res2, res0, 14)
 
-        res0 = cm0.tconfint_diff(usevar='unequal')
-        res1 = cm1.tconfint_diff(usevar='unequal')
-        res2 = cm2.tconfint_diff(usevar='unequal')
+        res0 = cm0.tconfint_diff(usevar="unequal")
+        res1 = cm1.tconfint_diff(usevar="unequal")
+        res2 = cm2.tconfint_diff(usevar="unequal")
         assert_almost_equal(res1, res0, 14)
         assert_almost_equal(res2, res0, 14)
 
@@ -434,13 +461,13 @@ class TestWeightstats1d_ddof(CheckWeightstats1dMixin):
 
     @classmethod
     def setup_class(cls):
-        np.random.seed(9876789)
+        rs = np.random.RandomState(9876789)
         n1, n2 = 20, 20
         m1, m2 = 1, 1.2
-        x1 = m1 + np.random.randn(n1, 1)
-        x2 = m2 + np.random.randn(n2, 1)
-        w1 = np.random.randint(1, 4, n1)
-        w2 = np.random.randint(1, 4, n2)
+        x1 = m1 + rs.randn(n1, 1)
+        x2 = m2 + rs.randn(n2, 1)
+        w1 = rs.randint(1, 4, n1)
+        w2 = rs.randint(1, 4, n2)
 
         cls.x1, cls.x2 = x1, x2
         cls.w1, cls.w2 = w1, w2
@@ -454,13 +481,13 @@ class TestWeightstats2d(CheckWeightstats2dMixin):
 
     @classmethod
     def setup_class(cls):
-        np.random.seed(9876789)
+        rs = np.random.RandomState(9876789)
         n1, n2 = 20, 20
         m1, m2 = 1, 1.2
-        x1 = m1 + np.random.randn(n1, 3)
-        x2 = m2 + np.random.randn(n2, 3)
-        w1 = np.random.randint(1, 4, n1)
-        w2 = np.random.randint(1, 4, n2)
+        x1 = m1 + rs.randn(n1, 3)
+        x2 = m2 + rs.randn(n2, 3)
+        w1 = rs.randint(1, 4, n1)
+        w2 = rs.randint(1, 4, n2)
         cls.x1, cls.x2 = x1, x2
         cls.w1, cls.w2 = w1, w2
 
@@ -474,13 +501,13 @@ class TestWeightstats2d_ddof(CheckWeightstats2dMixin):
 
     @classmethod
     def setup_class(cls):
-        np.random.seed(9876789)
+        rs = np.random.RandomState(9876789)
         n1, n2 = 20, 20
         m1, m2 = 1, 1.2
-        x1 = m1 + np.random.randn(n1, 3)
-        x2 = m2 + np.random.randn(n2, 3)
-        w1 = np.random.randint(1, 4, n1)
-        w2 = np.random.randint(1, 4, n2)
+        x1 = m1 + rs.randn(n1, 3)
+        x2 = m2 + rs.randn(n2, 3)
+        w1 = rs.randint(1, 4, n1)
+        w2 = rs.randint(1, 4, n2)
 
         cls.x1, cls.x2 = x1, x2
         cls.w1, cls.w2 = w1, w2
@@ -494,13 +521,13 @@ class TestWeightstats2d_nobs(CheckWeightstats2dMixin):
 
     @classmethod
     def setup_class(cls):
-        np.random.seed(9876789)
+        rs = np.random.RandomState(9876789)
         n1, n2 = 20, 30
         m1, m2 = 1, 1.2
-        x1 = m1 + np.random.randn(n1, 3)
-        x2 = m2 + np.random.randn(n2, 3)
-        w1 = np.random.randint(1, 4, n1)
-        w2 = np.random.randint(1, 4, n2)
+        x1 = m1 + rs.randn(n1, 3)
+        x2 = m2 + rs.randn(n2, 3)
+        w1 = rs.randint(1, 4, n1)
+        w2 = rs.randint(1, 4, n2)
 
         cls.x1, cls.x2 = x1, x2
         cls.w1, cls.w2 = w1, w2
@@ -518,14 +545,102 @@ def test_ttest_ind_with_uneq_var():
     b = (1.1, 2.9, 4.2)
     pr = 0.53619490753126731
     tr = -0.68649512735572582
-    t, p, df = ttest_ind(a, b, usevar='unequal')
+    t, p, df = ttest_ind(a, b, usevar="unequal")
     assert_almost_equal([t, p], [tr, pr], 13)
 
     a = (1, 2, 3, 4)
     pr = 0.84354139131608286
     tr = -0.2108663315950719
-    t, p, df = ttest_ind(a, b, usevar='unequal')
+    t, p, df = ttest_ind(a, b, usevar="unequal")
     assert_almost_equal([t, p], [tr, pr], 13)
+
+
+@pytest.mark.parametrize("usevar", ["pooled", "unequal"])
+def test_ttest_ind_weights_none(usevar):
+    # weights=None raised TypeError ("'NoneType' object is not subscriptable"),
+    # it is the same as the default (None, None), unit weights
+    a = [1.0, 2.0, 3.0, 4.0]
+    b = [1.1, 2.9, 4.2]
+    res = ttest_ind(a, b, usevar=usevar, weights=None)
+    res_sp = stats.ttest_ind(a, b, equal_var=usevar == "pooled")
+    assert_allclose(res[:2], res_sp, rtol=1e-12)
+    assert_allclose(res, ttest_ind(a, b, usevar=usevar), rtol=1e-15)
+
+
+@pytest.mark.parametrize("usevar", ["pooled", "unequal"])
+def test_ttest_ind_extreme_scale(usevar):
+    # At this scale the deviations and their squares are finite, but their
+    # weighted sum overflows. The variance and the test result are still
+    # representable, with t = -sqrt(3/2), df = 6 and p from a high precision
+    # evaluation of the Student-t distribution.
+    x = np.ldexp(np.array([-1.0, 1.0] * 2), 511)
+    y = np.ldexp(np.array([0.0, 2.0] * 2), 511)
+    with np.errstate(over="raise", invalid="raise"):
+        d1 = DescrStatsW(x)
+        d2 = DescrStatsW(y)
+        t, p, df = CompareMeans(d1, d2).ttest_ind(usevar=usevar)
+    assert_allclose(d1.var, np.ldexp(1.0, 1022))
+    assert_allclose(d1.var_ddof(1), 4.0 / 3.0 * np.ldexp(1.0, 1022))
+    assert_allclose(t, -np.sqrt(1.5))
+    assert_allclose(p, 0.26656970338006898, rtol=1e-12)
+    assert_allclose(df, 6.0)
+
+
+@pytest.mark.parametrize("usevar", ["pooled", "unequal"])
+def test_ttest_ind_combine_extreme_scale(usevar):
+    # Each variance contribution is finite, but adding them overflows even
+    # though the standard error and the degrees of freedom are
+    # representable, so the contributions are normalized before combining.
+    # t = -1/sqrt(2), df = 2 and p = 1 - 1/sqrt(5) for the t distribution
+    # with 2 degrees of freedom.
+    s = np.ldexp(1.5, 511)
+    x = np.array([-s, s])
+    y = np.array([0.0, 2 * s])
+    with np.errstate(over="raise", invalid="raise"):
+        d1 = DescrStatsW(x)
+        d2 = DescrStatsW(y)
+        t, p, df = CompareMeans(d1, d2).ttest_ind(usevar=usevar)
+    assert_allclose(t, -1.0 / np.sqrt(2.0))
+    assert_allclose(p, 1.0 - 1.0 / np.sqrt(5.0), rtol=1e-13)
+    assert_allclose(df, 2.0)
+
+
+@pytest.mark.parametrize("usevar", ["pooled", "unequal"])
+def test_ttest_ind_zero_variance(usevar):
+    # constant samples keep std_err = 0, the guard for the normalization
+    # scale must not change zero variance behavior
+    cm = CompareMeans(DescrStatsW(np.ones(5)), DescrStatsW(2 * np.ones(5)))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        std = (
+            cm.std_meandiff_pooledvar
+            if usevar == "pooled"
+            else cm.std_meandiff_separatevar
+        )
+        t, p, df = cm.ttest_ind(usevar=usevar)
+    assert std == 0.0
+    assert t == -np.inf
+
+
+def test_var_extreme_scale_2d():
+    # Columns at different scales need to be rescaled independently.
+    x = np.column_stack(
+        (np.ldexp(np.array([-1.0, 1.0] * 2), 511), np.array([-1.0, 1.0] * 2))
+    )
+    with np.errstate(over="raise", invalid="raise"):
+        var = DescrStatsW(x).var
+    assert_allclose(var, [np.ldexp(1.0, 1022), 1.0])
+
+
+@pytest.mark.skipif(
+    PYTHON_IMPL_WASM,
+    reason="Will not work on WASM due to exception handling differences"
+)
+@pytest.mark.parametrize("data", [np.array([]), np.zeros((0, 2))])
+def test_var_empty_input(data):
+    # Empty input keeps the historical 0 / 0 -> nan result instead of raising.
+    with pytest.warns(RuntimeWarning, match="invalid value encountered"):
+        var = DescrStatsW(data).var
+    assert np.all(np.isnan(var))
 
 
 def test_ztest_ztost():
@@ -535,17 +650,17 @@ def test_ztest_ztost():
     x1 = [0, 1]
     w1 = [5, 15]
 
-    res2 = smprop.proportions_ztest(15, 20., value=0.5)
+    res2 = smprop.proportions_ztest(15, 20.0, value=0.5)
     d1 = DescrStatsW(x1, w1)
     res1 = d1.ztest_mean(0.5)
     assert_allclose(res1, res2, rtol=0.03, atol=0.003)
 
-    d2 = DescrStatsW(x1, np.array(w1)*21./20)
+    d2 = DescrStatsW(x1, np.array(w1) * 21.0 / 20)
     res1 = d2.ztest_mean(0.5)
     assert_almost_equal(res1, res2, decimal=12)
 
     res1 = d2.ztost_mean(0.4, 0.6)
-    res2 = smprop.proportions_ztost(15, 20., 0.4, 0.6)
+    res2 = smprop.proportions_ztost(15, 20.0, 0.4, 0.6)
     assert_almost_equal(res1[0], res2[0], decimal=12)
 
     x2 = [0, 1]
@@ -553,14 +668,59 @@ def test_ztest_ztost():
     # d2 = DescrStatsW(x1, np.array(w1)*21./20)
     d2 = DescrStatsW(x2, w2)
     res1 = ztest(d1.asrepeats(), d2.asrepeats())
-    res2 = smprop.proportions_chisquare(np.asarray([15, 10]),
-                                        np.asarray([20., 20]))
+    res2 = smprop.proportions_chisquare(np.asarray([15, 10]), np.asarray([20.0, 20]))
     # TODO: check this is this difference expected?, see test_proportion
     assert_allclose(res1[1], res2[1], rtol=0.03)
 
     res1a = CompareMeans(d1, d2).ztest_ind()
     assert_allclose(res1a[1], res2[1], rtol=0.03)
     assert_almost_equal(res1a, res1, decimal=12)
+
+
+def test_ztest_mean_alternative():
+    # mean 1.1 and standard error sqrt(0.74 / 4), the variance uses ddof=0
+    # and the standard error of the mean divides by nobs - 1
+    d1 = DescrStatsW([0.5, 1.5, 1.0, 2.5, 0.0])
+    zstat = 0.6 / np.sqrt(0.74 / 4)
+    for alternative, pvalue in [
+        ("two-sided", 2 * stats.norm.sf(zstat)),
+        ("larger", stats.norm.sf(zstat)),
+        ("smaller", stats.norm.cdf(zstat)),
+    ]:
+        res = d1.ztest_mean(0.5, alternative=alternative)
+        assert_allclose(res, (zstat, pvalue), rtol=1e-13)
+    # an unknown alternative raised UnboundLocalError
+    with pytest.raises(ValueError, match="alternative not recognized"):
+        d1.ztest_mean(0.5, alternative="bogus")
+
+
+@pytest.mark.parametrize(
+    "alias,canonical",
+    [("2-sided", "two-sided"), ("2s", "two-sided"), ("l", "larger"), ("s", "smaller")],
+)
+@pytest.mark.parametrize("method", ["ttest_mean", "ztest_mean"])
+def test_mean_test_alternative_deprecated_alias(method, alias, canonical):
+    # the deprecated short forms raised in ttest_mean (ValueError) and
+    # ztest_mean (UnboundLocalError) although ztest and the other functions
+    # accept them with a FutureWarning
+    d1 = DescrStatsW([0.5, 1.5, 1.0, 2.5, 0.0], weights=[1, 2, 1, 1, 3])
+    test = getattr(d1, method)
+    with pytest.warns(
+        FutureWarning,
+        match=(
+            f"alternative='{alias}' is a deprecated alias for "
+            rf"alternative='{canonical}' and will be removed after statsmodels "
+            r"0\.17 is released"
+        ),
+    ):
+        res_alias = test(0.5, alternative=alias)
+    res = test(0.5, alternative=canonical)
+    assert_allclose(res_alias, res, rtol=1e-15)
+    # the deprecated forms are case sensitive like in ztest, and a value that
+    # is not a string, also an unhashable one, raises the same ValueError
+    for value in [alias.upper(), [alias]]:
+        with pytest.raises(ValueError, match="alternative not recognized"):
+            test(0.5, alternative=value)
 
 
 # test for ztest and z confidence interval against R BSDA z.test
@@ -575,9 +735,9 @@ ztest_.p_value = 5.711530850508982e-11
 ztest_.conf_int = np.array([1.230415246535603, 2.280948389828034])
 ztest_.estimate = np.array([7.01818181818182, 5.2625])
 ztest_.null_value = 0
-ztest_.alternative = 'two.sided'
-ztest_.method = 'Two-sample z-Test'
-ztest_.data_name = 'x and y'
+ztest_.alternative = "two.sided"
+ztest_.method = "Two-sample z-Test"
+ztest_.data_name = "x and y"
 # > zt = z.test(x, sigma.x=0.57676142668828667, y,
 #               sigma.y=0.57676142668828667, alternative="less")
 # > cat_items(zt, "ztest_smaller.")
@@ -587,9 +747,9 @@ ztest_smaller.p_value = 0.999999999971442
 ztest_smaller.conf_int = np.array([np.nan, 2.196499421109045])
 ztest_smaller.estimate = np.array([7.01818181818182, 5.2625])
 ztest_smaller.null_value = 0
-ztest_smaller.alternative = 'less'
-ztest_smaller.method = 'Two-sample z-Test'
-ztest_smaller.data_name = 'x and y'
+ztest_smaller.alternative = "less"
+ztest_smaller.method = "Two-sample z-Test"
+ztest_smaller.data_name = "x and y"
 # > zt = z.test(x, sigma.x=0.57676142668828667, y,
 #               sigma.y=0.57676142668828667, alternative="greater")
 # > cat_items(zt, "ztest_larger.")
@@ -599,9 +759,9 @@ ztest_larger.p_value = 2.855760072861813e-11
 ztest_larger.conf_int = np.array([1.314864215254592, np.nan])
 ztest_larger.estimate = np.array([7.01818181818182, 5.2625])
 ztest_larger.null_value = 0
-ztest_larger.alternative = 'greater'
-ztest_larger.method = 'Two-sample z-Test'
-ztest_larger.data_name = 'x and y'
+ztest_larger.alternative = "greater"
+ztest_larger.method = "Two-sample z-Test"
+ztest_larger.data_name = "x and y"
 
 
 # > zt = z.test(x, sigma.x=0.57676142668828667, y,
@@ -613,9 +773,9 @@ ztest_mu.p_value = 0.00480642898427981
 ztest_mu.conf_int = np.array([1.230415246535603, 2.280948389828034])
 ztest_mu.estimate = np.array([7.01818181818182, 5.2625])
 ztest_mu.null_value = 1
-ztest_mu.alternative = 'two.sided'
-ztest_mu.method = 'Two-sample z-Test'
-ztest_mu.data_name = 'x and y'
+ztest_mu.alternative = "two.sided"
+ztest_mu.method = "Two-sample z-Test"
+ztest_mu.data_name = "x and y"
 
 # > zt = z.test(x, sigma.x=0.57676142668828667, y,
 #               sigma.y=0.57676142668828667, mu=1, alternative="greater")
@@ -626,9 +786,9 @@ ztest_larger_mu.p_value = 0.002403214492139871
 ztest_larger_mu.conf_int = np.array([1.314864215254592, np.nan])
 ztest_larger_mu.estimate = np.array([7.01818181818182, 5.2625])
 ztest_larger_mu.null_value = 1
-ztest_larger_mu.alternative = 'greater'
-ztest_larger_mu.method = 'Two-sample z-Test'
-ztest_larger_mu.data_name = 'x and y'
+ztest_larger_mu.alternative = "greater"
+ztest_larger_mu.method = "Two-sample z-Test"
+ztest_larger_mu.data_name = "x and y"
 
 # > zt = z.test(x, sigma.x=0.57676142668828667, y,
 #               sigma.y=0.57676142668828667, mu=2, alternative="less")
@@ -639,9 +799,9 @@ ztest_smaller_mu.p_value = 0.1809787183191324
 ztest_smaller_mu.conf_int = np.array([np.nan, 2.196499421109045])
 ztest_smaller_mu.estimate = np.array([7.01818181818182, 5.2625])
 ztest_smaller_mu.null_value = 2
-ztest_smaller_mu.alternative = 'less'
-ztest_smaller_mu.method = 'Two-sample z-Test'
-ztest_smaller_mu.data_name = 'x and y'
+ztest_smaller_mu.alternative = "less"
+ztest_smaller_mu.method = "Two-sample z-Test"
+ztest_smaller_mu.data_name = "x and y"
 
 # > zt = z.test(x, sigma.x=0.46436662631627995, mu=6.4,
 #               alternative="two.sided")
@@ -652,9 +812,9 @@ ztest_mu_1s.p_value = 1.009110038015147e-05
 ztest_mu_1s.conf_int = np.array([6.74376372125119, 7.29259991511245])
 ztest_mu_1s.estimate = 7.01818181818182
 ztest_mu_1s.null_value = 6.4
-ztest_mu_1s.alternative = 'two.sided'
-ztest_mu_1s.method = 'One-sample z-Test'
-ztest_mu_1s.data_name = 'x'
+ztest_mu_1s.alternative = "two.sided"
+ztest_mu_1s.method = "One-sample z-Test"
+ztest_mu_1s.data_name = "x"
 
 # > zt = z.test(x, sigma.x=0.46436662631627995, mu=7.4, alternative="less")
 # > cat_items(zt, "ztest_smaller_mu_1s.")
@@ -664,9 +824,9 @@ ztest_smaller_mu_1s.p_value = 0.00319523783881176
 ztest_smaller_mu_1s.conf_int = np.array([np.nan, 7.248480744895716])
 ztest_smaller_mu_1s.estimate = 7.01818181818182
 ztest_smaller_mu_1s.null_value = 7.4
-ztest_smaller_mu_1s.alternative = 'less'
-ztest_smaller_mu_1s.method = 'One-sample z-Test'
-ztest_smaller_mu_1s.data_name = 'x'
+ztest_smaller_mu_1s.alternative = "less"
+ztest_smaller_mu_1s.method = "One-sample z-Test"
+ztest_smaller_mu_1s.data_name = "x"
 
 # > zt = z.test(x, sigma.x=0.46436662631627995, mu=6.4, alternative="greater")
 # > cat_items(zt, "ztest_greater_mu_1s.")
@@ -676,9 +836,9 @@ ztest_larger_mu_1s.p_value = 5.045550190097003e-06
 ztest_larger_mu_1s.conf_int = np.array([6.78788289146792, np.nan])
 ztest_larger_mu_1s.estimate = 7.01818181818182
 ztest_larger_mu_1s.null_value = 6.4
-ztest_larger_mu_1s.alternative = 'greater'
-ztest_larger_mu_1s.method = 'One-sample z-Test'
-ztest_larger_mu_1s.data_name = 'x'
+ztest_larger_mu_1s.alternative = "greater"
+ztest_larger_mu_1s.method = "One-sample z-Test"
+ztest_larger_mu_1s.data_name = "x"
 
 # > zt = z.test(x, sigma.x=0.46436662631627995, y, sigma.y=0.7069805008424409)
 # > cat_items(zt, "ztest_unequal.")
@@ -688,10 +848,10 @@ ztest_unequal.p_value = 8.89450168270109e-10
 ztest_unequal.conf_int = np.array([1.19415646579981, 2.31720717056382])
 ztest_unequal.estimate = np.array([7.01818181818182, 5.2625])
 ztest_unequal.null_value = 0
-ztest_unequal.alternative = 'two.sided'
-ztest_unequal.usevar = 'unequal'
-ztest_unequal.method = 'Two-sample z-Test'
-ztest_unequal.data_name = 'x and y'
+ztest_unequal.alternative = "two.sided"
+ztest_unequal.usevar = "unequal"
+ztest_unequal.method = "Two-sample z-Test"
+ztest_unequal.data_name = "x and y"
 
 # > zt = z.test(x, sigma.x=0.46436662631627995, y, sigma.y=0.7069805008424409, alternative="less")
 # > cat_items(zt, "ztest_smaller_unequal.")
@@ -701,10 +861,10 @@ ztest_smaller_unequal.p_value = 0.999999999555275
 ztest_smaller_unequal.conf_int = np.array([np.nan, 2.22692874913371])
 ztest_smaller_unequal.estimate = np.array([7.01818181818182, 5.2625])
 ztest_smaller_unequal.null_value = 0
-ztest_smaller_unequal.alternative = 'less'
-ztest_smaller_unequal.usevar = 'unequal'
-ztest_smaller_unequal.method = 'Two-sample z-Test'
-ztest_smaller_unequal.data_name = 'x and y'
+ztest_smaller_unequal.alternative = "less"
+ztest_smaller_unequal.usevar = "unequal"
+ztest_smaller_unequal.method = "Two-sample z-Test"
+ztest_smaller_unequal.data_name = "x and y"
 
 # > zt = z.test(x, sigma.x=0.46436662631627995, y, sigma.y=0.7069805008424409, alternative="greater")
 # > cat_items(zt, "ztest_larger_unequal.")
@@ -714,15 +874,13 @@ ztest_larger_unequal.p_value = 4.44725034576265e-10
 ztest_larger_unequal.conf_int = np.array([1.28443488722992, np.nan])
 ztest_larger_unequal.estimate = np.array([7.01818181818182, 5.2625])
 ztest_larger_unequal.null_value = 0
-ztest_larger_unequal.alternative = 'greater'
-ztest_larger_unequal.usevar = 'unequal'
-ztest_larger_unequal.method = 'Two-sample z-Test'
-ztest_larger_unequal.data_name = 'x and y'
+ztest_larger_unequal.alternative = "greater"
+ztest_larger_unequal.usevar = "unequal"
+ztest_larger_unequal.method = "Two-sample z-Test"
+ztest_larger_unequal.data_name = "x and y"
 
 
-alternatives = {'less': 'smaller',
-                'greater': 'larger',
-                'two.sided': 'two-sided'}
+alternatives = {"less": "smaller", "greater": "larger", "two.sided": "two-sided"}
 
 
 class TestZTest:
@@ -731,9 +889,8 @@ class TestZTest:
 
     @classmethod
     def setup_class(cls):
-        cls.x1 = np.array([7.8, 6.6, 6.5, 7.4, 7.3, 7., 6.4,
-                          7.1, 6.7, 7.6, 6.8])
-        cls.x2 = np.array([4.5, 5.4, 6.1, 6.1, 5.4, 5., 4.1, 5.5])
+        cls.x1 = np.array([7.8, 6.6, 6.5, 7.4, 7.3, 7.0, 6.4, 7.1, 6.7, 7.6, 6.8])
+        cls.x2 = np.array([4.5, 5.4, 6.1, 6.1, 5.4, 5.0, 4.1, 5.5])
         cls.d1 = DescrStatsW(cls.x1)
         cls.d2 = DescrStatsW(cls.x2)
         cls.cm = CompareMeans(cls.d1, cls.d2)
@@ -743,69 +900,82 @@ class TestZTest:
         cm = self.cm
 
         # tc : test cases
-        for tc in [ztest_, ztest_smaller, ztest_larger,
-                   ztest_mu, ztest_smaller_mu, ztest_larger_mu]:
+        for tc in [
+            ztest_,
+            ztest_smaller,
+            ztest_larger,
+            ztest_mu,
+            ztest_smaller_mu,
+            ztest_larger_mu,
+        ]:
 
-            zstat, pval = ztest(x1, x2, value=tc.null_value,
-                                alternative=alternatives[tc.alternative])
+            zstat, pval = ztest(
+                x1, x2, value=tc.null_value, alternative=alternatives[tc.alternative]
+            )
             assert_allclose(zstat, tc.statistic, rtol=1e-10)
             assert_allclose(pval, tc.p_value, rtol=1e-10, atol=1e-16)
 
-            zstat, pval = cm.ztest_ind(value=tc.null_value,
-                                alternative=alternatives[tc.alternative])
+            zstat, pval = cm.ztest_ind(
+                value=tc.null_value, alternative=alternatives[tc.alternative]
+            )
             assert_allclose(zstat, tc.statistic, rtol=1e-10)
             assert_allclose(pval, tc.p_value, rtol=1e-10, atol=1e-16)
 
             # overwrite nan in R's confint
             tc_conf_int = tc.conf_int.copy()
             if np.isnan(tc_conf_int[0]):
-                tc_conf_int[0] = - np.inf
+                tc_conf_int[0] = -np.inf
             if np.isnan(tc_conf_int[1]):
                 tc_conf_int[1] = np.inf
 
             # Note: value is shifting our confidence interval in zconfint
-            ci = zconfint(x1, x2, value=0,
-                          alternative=alternatives[tc.alternative])
+            ci = zconfint(x1, x2, value=0, alternative=alternatives[tc.alternative])
             assert_allclose(ci, tc_conf_int, rtol=1e-10)
 
             ci = cm.zconfint_diff(alternative=alternatives[tc.alternative])
             assert_allclose(ci, tc_conf_int, rtol=1e-10)
 
-            ci = zconfint(x1, x2, value=tc.null_value,
-                          alternative=alternatives[tc.alternative])
+            ci = zconfint(
+                x1, x2, value=tc.null_value, alternative=alternatives[tc.alternative]
+            )
             assert_allclose(ci, tc_conf_int - tc.null_value, rtol=1e-10)
 
         # unequal variances
         for tc in [ztest_unequal, ztest_smaller_unequal, ztest_larger_unequal]:
-            zstat, pval = ztest(x1, x2, value=tc.null_value,
-                                alternative=alternatives[tc.alternative],
-                                usevar="unequal")
+            zstat, pval = ztest(
+                x1,
+                x2,
+                value=tc.null_value,
+                alternative=alternatives[tc.alternative],
+                usevar="unequal",
+            )
             assert_allclose(zstat, tc.statistic, rtol=1e-10)
             assert_allclose(pval, tc.p_value, rtol=1e-10, atol=1e-16)
 
         # 1 sample test copy-paste
         d1 = self.d1
         for tc in [ztest_mu_1s, ztest_smaller_mu_1s, ztest_larger_mu_1s]:
-            zstat, pval = ztest(x1, value=tc.null_value,
-                                alternative=alternatives[tc.alternative])
+            zstat, pval = ztest(
+                x1, value=tc.null_value, alternative=alternatives[tc.alternative]
+            )
             assert_allclose(zstat, tc.statistic, rtol=1e-10)
             assert_allclose(pval, tc.p_value, rtol=1e-10, atol=1e-16)
 
-            zstat, pval = d1.ztest_mean(value=tc.null_value,
-                                 alternative=alternatives[tc.alternative])
+            zstat, pval = d1.ztest_mean(
+                value=tc.null_value, alternative=alternatives[tc.alternative]
+            )
             assert_allclose(zstat, tc.statistic, rtol=1e-10)
             assert_allclose(pval, tc.p_value, rtol=1e-10, atol=1e-16)
 
             # overwrite nan in R's confint
             tc_conf_int = tc.conf_int.copy()
             if np.isnan(tc_conf_int[0]):
-                tc_conf_int[0] = - np.inf
+                tc_conf_int[0] = -np.inf
             if np.isnan(tc_conf_int[1]):
                 tc_conf_int[1] = np.inf
 
             # Note: value is shifting our confidence interval in zconfint
-            ci = zconfint(x1, value=0,
-                          alternative=alternatives[tc.alternative])
+            ci = zconfint(x1, value=0, alternative=alternatives[tc.alternative])
             assert_allclose(ci, tc_conf_int, rtol=1e-10)
 
             ci = d1.zconfint_mean(alternative=alternatives[tc.alternative])
@@ -832,3 +1002,473 @@ def test_weightstats_2d_w2():
     w1 = [[1]]
     d1 = DescrStatsW(x1, w1)
     assert (d1.quantile([0, 0.5, 1.0]) == 1).all().all()
+
+
+def test_invalid_usevar_raises():
+    rs = np.random.RandomState(90210)
+    x1 = rs.standard_normal(20)
+    x2 = rs.standard_normal(20) + 0.5
+    cm = CompareMeans(DescrStatsW(x1), DescrStatsW(x2))
+
+    with pytest.raises(ValueError, match="usevar"):
+        cm.ttest_ind(usevar="not-a-usevar")
+    with pytest.raises(ValueError, match="usevar"):
+        cm.ztest_ind(usevar="not-a-usevar")
+    with pytest.raises(ValueError, match="usevar"):
+        cm.tconfint_diff(usevar="not-a-usevar")
+    with pytest.raises(ValueError, match="usevar"):
+        cm.zconfint_diff(usevar="not-a-usevar")
+    with pytest.raises(ValueError, match="usevar"):
+        ttest_ind(x1, x2, usevar="not-a-usevar")
+    with pytest.raises(ValueError, match="usevar"):
+        ztest(x1, x2, usevar="not-a-usevar")
+    # zconfint only implements "pooled", unlike the other five
+    with pytest.raises(ValueError, match="usevar"):
+        zconfint(x1, x2, usevar="unequal")
+
+
+@pytest.mark.parametrize(
+    "alias,canonical",
+    [("2-sided", "two-sided"), ("2s", "two-sided"), ("l", "larger"), ("s", "smaller")],
+)
+def test_alternative_deprecated_alias(alias, canonical):
+    # undocumented short forms accepted by the shared _*stat_generic /
+    # _*confint_generic helpers still work but warn, and are equivalent to
+    # spelling out the documented alternative
+    x1 = [1, 2, 3, 4, 5, 6, 2, 4, 6, 8]
+
+    # the version-scoped message wiring is a real call site, not just a
+    # string_like-level unit test: "removed after statsmodels 0.17"
+    with pytest.warns(
+        FutureWarning, match=r"removed after statsmodels 0\.17 is released"
+    ):
+        stat_alias, pval_alias = ztest(x1, value=3, alternative=alias)
+    stat, pval = ztest(x1, value=3, alternative=canonical)
+    assert stat_alias == stat
+    assert pval_alias == pval
+
+    with pytest.warns(FutureWarning, match="is a deprecated alias"):
+        low_alias, upp_alias = zconfint(x1, alternative=alias)
+    low, upp = zconfint(x1, alternative=canonical)
+    assert low_alias == low
+    assert upp_alias == upp
+
+
+def test_alternative_invalid():
+    x1 = [1, 2, 3, 4, 5, 6, 2, 4, 6, 8]
+    with pytest.raises(ValueError, match="alternative must be one of"):
+        ztest(x1, value=3, alternative="bogus")
+    with pytest.raises(ValueError, match="alternative not recognized"):
+        DescrStatsW(x1).ttest_mean(3, alternative="bogus")
+
+
+def test_ttost_mean_matches_two_one_sided_ttests():
+    # ttost_mean (TOST) is documented as combining two one-sided ttest_mean
+    # calls at the equivalence bounds; check its three-part return value
+    # against calling ttest_mean directly at each bound.
+    rng = np.random.default_rng(348923)
+    x = rng.normal(loc=0.3, scale=1.2, size=40)
+    d1 = DescrStatsW(x)
+
+    low, upp = -0.5, 0.5
+    pvalue, lower, upper = d1.ttost_mean(low, upp)
+
+    t1, pv1, df1 = d1.ttest_mean(low, alternative="larger")
+    t2, pv2, df2 = d1.ttest_mean(upp, alternative="smaller")
+
+    assert_allclose(lower, (t1, pv1, df1))
+    assert_allclose(upper, (t2, pv2, df2))
+    assert_allclose(pvalue, max(pv1, pv2))
+
+
+def test_ztost_ind_matches_two_one_sided_ztests():
+    # ztost_ind (TOST) is documented as combining two one-sided ztest_ind
+    # calls at the equivalence bounds; check its three-part return value
+    # against calling ztest_ind directly at each bound, for both usevar
+    # options.
+    rng = np.random.default_rng(93482)
+    x1 = rng.normal(loc=1.0, scale=1.0, size=30)
+    x2 = rng.normal(loc=0.6, scale=1.3, size=35)
+    cm = CompareMeans(DescrStatsW(x1), DescrStatsW(x2))
+
+    low, upp = -0.2, 0.8
+    for usevar in ("pooled", "unequal"):
+        pvalue, tt1, tt2 = cm.ztost_ind(low, upp, usevar=usevar)
+
+        tt1_expected = cm.ztest_ind(alternative="larger", usevar=usevar, value=low)
+        tt2_expected = cm.ztest_ind(alternative="smaller", usevar=usevar, value=upp)
+
+        assert_allclose(tt1, tt1_expected)
+        assert_allclose(tt2, tt2_expected)
+        assert_allclose(pvalue, max(tt1_expected[1], tt2_expected[1]))
+
+
+def test_tost_rejects_inverted_interval():
+    # an inverted equivalence interval (low >= upp) used to combine two
+    # one-sided tests against an empty interval and silently return a
+    # meaningless p-value
+    rng = np.random.default_rng(348923)
+    x1 = rng.normal(size=30)
+    x2 = rng.normal(size=30)
+    d1 = DescrStatsW(x1)
+    cm = CompareMeans(DescrStatsW(x1), DescrStatsW(x2))
+    match = "equivalence interval must satisfy low < upp"
+    with pytest.raises(ValueError, match=match):
+        d1.ttost_mean(low=1.0, upp=-1.0)
+    with pytest.raises(ValueError, match=match):
+        d1.ztost_mean(low=1.0, upp=-1.0)
+    with pytest.raises(ValueError, match=match):
+        cm.ttost_ind(low=1.0, upp=-1.0)
+    with pytest.raises(ValueError, match=match):
+        cm.ztost_ind(low=1.0, upp=-1.0)
+    # the module-level wrappers funnel through the same methods
+    with pytest.raises(ValueError, match=match):
+        ttost_ind(x1, x2, low=1.0, upp=-1.0)
+    with pytest.raises(ValueError, match=match):
+        ttost_paired(x1, x2, low=1.0, upp=-1.0)
+    with pytest.raises(ValueError, match=match):
+        ztost(x1, low=1.0, upp=-1.0, x2=x2)
+
+
+def test_zconfint_alpha_out_of_range():
+    # alpha outside (0, 1) previously returned (inf, -inf) silently
+    x = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        zconfint(x, alpha=2)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        zconfint(x, alpha=0)
+    lo, hi = zconfint(x, alpha=0.05)
+    assert np.isfinite([lo, hi]).all()
+
+
+def test_descrstatsw_negative_weights_raises():
+    # negative observation weights are invalid; previously they were silently
+    # accepted and propagated nan into the summary statistics
+    x = np.array([1.0, 2.0, 3.0])
+    with pytest.raises(ValueError, match="weights must be non-negative"):
+        DescrStatsW(x, weights=np.array([1.0, -2.0, 1.0]))
+    # zero weights remain allowed
+    d = DescrStatsW(x, weights=np.array([1.0, 0.0, 1.0]))
+    assert_allclose(d.mean, 2.0)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_descrstatsw_nonfinite_weights_raises(bad):
+    # NaN is not negative and inf passed the check for negative weights. The
+    # mean and variance were nan, but quantile returned values.
+    x = np.array([1.0, 2.0, 3.0, 5.0])
+    w = np.array([1.0, bad, 1.0, 2.0])
+    with pytest.raises(ValueError, match="weights must be finite"):
+        DescrStatsW(x, weights=w)
+    with pytest.raises(ValueError, match="weights must be finite"):
+        DescrStatsW(np.column_stack([x, x**2]), weights=pd.Series(w))
+    # also if the weights are passed through the functions of the module
+    with pytest.raises(ValueError, match="weights must be finite"):
+        ttest_ind(x, x + 1, weights=(w, np.ones(4)))
+    with pytest.raises(ValueError, match="weights must be finite"):
+        CompareMeans.from_data(x, x + 1, weights1=w)
+
+
+def test_descrstatsw_all_zero_weights_raises():
+    # The weights are a sample of no observations. The mean and variance were
+    # nan, quantile returned values and the degrees of freedom of ttest_mean
+    # were -1.
+    x = np.array([1.0, 2.0, 3.0, 5.0])
+    with pytest.raises(ValueError, match="at least one weight must be positive"):
+        DescrStatsW(x, weights=np.zeros(4))
+    with pytest.raises(ValueError, match="at least one weight must be positive"):
+        DescrStatsW(np.column_stack([x, x**2]), weights=[0, 0, 0, 0])
+    with pytest.raises(ValueError, match="at least one weight must be positive"):
+        ttest_ind(x, x + 1, weights=(np.zeros(4), np.ones(4)))
+    # one positive weight is valid, empty data keeps its nan results, see
+    # test_var_empty_input
+    d = DescrStatsW(x, weights=np.array([0.0, 0.0, 2.0, 0.0]))
+    assert_allclose(d.mean, 3.0)
+    assert_allclose(d.quantile([0.25, 0.75]), [3.0, 3.0])
+
+
+def test_tconfint_alpha_out_of_range():
+    # alpha outside (0, 1) previously returned (inf, -inf) silently
+    x = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        DescrStatsW(x).tconfint_mean(alpha=2)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        DescrStatsW(x).tconfint_mean(alpha=0)
+    assert np.isfinite(DescrStatsW(x).tconfint_mean()).all()
+
+
+def _quantile_fraction_oracle(data, weights, probs):
+    """Evaluate the documented cumulative-weight definition exactly."""
+    weights = [Fraction(str(weight)) for weight in weights]
+    total = sum(weights)
+    values = sorted(set(data))
+    cumulative = []
+    running = Fraction(0)
+    for value in values:
+        running += sum(
+            weight
+            for observed, weight in zip(data, weights, strict=True)
+            if observed == value
+        )
+        cumulative.append(running)
+
+    expected = []
+    for prob in probs:
+        target = Fraction(str(prob)) * total
+        for value, boundary in zip(values, cumulative, strict=True):
+            if target < boundary:
+                expected.append(value)
+                break
+            if target == boundary and value != values[-1]:
+                expected.append((value + values[values.index(value) + 1]) / 2)
+                break
+        else:
+            expected.append(values[-1])
+    return expected
+
+
+@pytest.mark.parametrize(
+    "data,weights,probs",
+    [
+        ([1, 2], [1, 1], [0.5]),
+        ([1, 2], [1, 3], [0, 0.25, 0.5, 0.75, 1]),
+        ([-2, -1], [1, 1], [0.5]),
+        ([-1, 1], [1, 1], [0.5]),
+        ([-2, 1], [1, 1], [0, 0.25, 0.5, 0.75, 1]),
+        (
+            [np.iinfo(np.int64).max - 1, np.iinfo(np.int64).max],
+            [1, 1],
+            [0.5],
+        ),
+        (
+            [np.iinfo(np.int64).min, np.iinfo(np.int64).min + 1],
+            [1, 1],
+            [0.5],
+        ),
+        (
+            [np.iinfo(np.uint64).max - 1, np.iinfo(np.uint64).max],
+            [1, 1],
+            [0.5],
+        ),
+        ([-9223372036854775808, 9223372036854775807], [1, 1], [0.5]),
+        ([-9007199254740993, 9007199254740992], [1, 1], [0.5]),
+        (
+            [3, 1, 2, 1, 3],
+            [1, 2, 3, 4, 5],
+            [0, 0.2, 0.4, 0.6, 0.8, 1],
+        ),
+        (
+            [3, 1, 2, 1, 3],
+            [1, 2, 3, 4, 5],
+            [0.1, 0.3, 0.5, 0.7, 0.9],
+        ),
+    ],
+)
+def test_quantile_integer_midpoint_fraction_oracle(data, weights, probs):
+    expected = _quantile_fraction_oracle(data, weights, probs)
+    result = DescrStatsW(np.array(data), weights).quantile(
+        probs, return_pandas=False
+    )
+    assert_allclose(result, expected, rtol=1e-15)
+
+
+@pytest.mark.parametrize("dtype", [np.int32, np.int64, np.uint64])
+def test_quantile_integer_no_midpoint_preserves_dtype(dtype):
+    data = np.array([1, 2, 3], dtype=dtype)
+    result = DescrStatsW(data, [1, 1, 1]).quantile(
+        [0, 0.25, 1], return_pandas=False
+    )
+    assert result.dtype == dtype
+    assert_array_equal(result, [1, 1, 3])
+
+
+@pytest.mark.parametrize("return_pandas", [True, False])
+@pytest.mark.parametrize("as_series", [True, False])
+def test_quantile_integer_midpoint_pandas(return_pandas, as_series):
+    data = np.array([1, 2])
+    weights = np.array([1, 1])
+    probs = np.array([0.5])
+    data_before = data.copy()
+    weights_before = weights.copy()
+    probs_before = probs.copy()
+    data = pd.Series(data) if as_series else data
+    result = DescrStatsW(data, weights).quantile(probs, return_pandas=return_pandas)
+    expected = _quantile_fraction_oracle([1, 2], [1, 1], [0.5])
+    assert_allclose(result, expected, rtol=1e-15)
+    if return_pandas:
+        assert isinstance(result, pd.Series)
+        assert result.index.tolist() == probs.tolist()
+        assert result.index.name == "p"
+    else:
+        assert isinstance(result, np.ndarray)
+    assert_array_equal(data, data_before)
+    assert_array_equal(weights, weights_before)
+    assert_array_equal(probs, probs_before)
+
+
+def test_quantile_integer_midpoint_2d():
+    data = np.array([[1, -1, 5], [2, 1, 5]])
+    weights = np.array([1, 1])
+    probs = np.array([0, 0.5, 1])
+    expected = np.column_stack(
+        [
+            _quantile_fraction_oracle(data[:, col], weights, probs)
+            for col in range(data.shape[1])
+        ]
+    )
+    result = DescrStatsW(data, weights).quantile(probs, return_pandas=False)
+    assert result.dtype.kind == "f"
+    assert_allclose(result, expected, rtol=1e-15)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_quantile_float_midpoint_control(dtype):
+    data = np.array([1, 2], dtype=dtype)
+    result = DescrStatsW(data, [1, 1]).quantile([0.5], return_pandas=False)
+    assert result.dtype == dtype
+    assert_allclose(result, [1.5], rtol=1e-15)
+
+
+def test_quantile_probs_out_of_range():
+    # probs outside [0, 1] previously silently extrapolated quantiles
+    # beyond the data range
+    x = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+    with pytest.raises(ValueError, match="probs must be in the range"):
+        DescrStatsW(x).quantile(np.array([-0.1, 0.5]))
+    with pytest.raises(ValueError, match="probs must be in the range"):
+        DescrStatsW(x).quantile(np.array([0.5, 2.0]))
+    q = DescrStatsW(x).quantile(np.array([0.25, 0.75]))
+    assert np.isfinite(q).all()
+
+
+@pytest.mark.parametrize("container", [list, tuple, np.array])
+def test_ztest_zconfint_ddof_array_like(container):
+    # ddof is array_like with one value per column, a list or tuple raised
+    # TypeError in nobs - ddof
+    rng = np.random.default_rng(4290315)
+    x1 = rng.standard_normal((20, 3))
+    x2 = rng.standard_normal((15, 3)) + 0.3
+    ddof = container([1.0, 0.0, 2.5])
+
+    # one sample: z = mean / sqrt(sum of squares / (nobs * (nobs - ddof)))
+    ss = ((x1 - x1.mean(0)) ** 2).sum(0)
+    zstat = x1.mean(0) / np.sqrt(ss / (20 * (20 - np.array([1.0, 0.0, 2.5]))))
+    assert_allclose(ztest(x1, ddof=ddof)[0], zstat, rtol=1e-13)
+
+    # each column with its own scalar ddof
+    res = {
+        usevar: ztest(x1, x2, value=0.1, ddof=ddof, usevar=usevar)
+        for usevar in ["pooled", "unequal"]
+    }
+    ci = zconfint(x1, x2, ddof=ddof)
+    ci1 = zconfint(x1, ddof=ddof)
+    for j, ddof_j in enumerate([1.0, 0.0, 2.5]):
+        for usevar in ["pooled", "unequal"]:
+            res_j = ztest(x1[:, j], x2[:, j], value=0.1, ddof=ddof_j, usevar=usevar)
+            assert_allclose(np.array(res[usevar])[:, j], res_j, rtol=1e-13)
+        ci_j = zconfint(x1[:, j], x2[:, j], ddof=ddof_j)
+        assert_allclose(np.array(ci)[:, j], ci_j, rtol=1e-13)
+        ci1_j = zconfint(x1[:, j], ddof=ddof_j)
+        assert_allclose(np.array(ci1)[:, j], ci1_j, rtol=1e-13)
+
+
+def test_ztest_zconfint_negative_ddof_raises():
+    # a negative ddof previously inflated the denominator (nobs - ddof) and
+    # silently shrank the estimated variance
+    x1 = np.array([1.0, 2.0, 3.0, 4.0])
+    x2 = np.array([2.0, 3.0, 4.0, 5.0])
+    with pytest.raises(ValueError, match="ddof must be non-negative"):
+        ztest(x1, x2, ddof=-5)
+    with pytest.raises(ValueError, match="ddof must be non-negative"):
+        zconfint(x1, x2, ddof=-5)
+    assert np.isfinite(ztest(x1, x2)[1])
+
+
+# Hand computed with the definition in the quantile docstring. For data
+# 1, 2, 3, 4 and probs 0.25, 0.5, 0.75 the unweighted cumulative weights
+# are 1, 2, 3, 4, so each p * 4 falls on a cumulative weight and the quantile
+# is the midpoint (1.5, 2.5, 3.5). With weights 2, 1, 1, 2 the cumulative
+# weights are 2, 3, 4, 6 and the sum is 6: p * 6 = 1.5 < 2 gives 1, 3 is a
+# cumulative weight and gives (2 + 3) / 2 = 2.5, 4.5 lies in (4, 6) and gives 4.
+QUANTILE_PROBS = [0.25, 0.5, 0.75]
+QUANTILE_WEIGHTS = [
+    (None, np.array([1.5, 2.5, 3.5])),
+    (np.array([2.0, 1.0, 1.0, 2.0]), np.array([1.0, 2.5, 4.0])),
+]
+
+
+@pytest.mark.parametrize("weights, expected", QUANTILE_WEIGHTS)
+@pytest.mark.parametrize(
+    "data, name",
+    [
+        (pd.Series([1.0, 2.0, 3.0, 4.0], name="score"), "score"),
+        (pd.Series([1.0, 2.0, 3.0, 4.0]), None),
+        (np.array([1.0, 2.0, 3.0, 4.0]), None),
+    ],
+    ids=["named", "unnamed", "ndarray"],
+)
+def test_quantile_pandas_series_name_preserved(data, name, weights, expected):
+    result = DescrStatsW(data, weights).quantile(QUANTILE_PROBS)
+    assert isinstance(result, pd.Series)
+    assert result.name == name
+    assert result.index.name == "p"
+    assert_allclose(result.index.to_numpy(), QUANTILE_PROBS)
+    assert_allclose(result.to_numpy(), expected)
+
+
+@pytest.mark.parametrize("weights, expected", QUANTILE_WEIGHTS)
+def test_quantile_pandas_dataframe_columns_preserved(weights, expected):
+    # unsorted labels: the stored labels must not be sorted
+    values = np.column_stack([[1.0, 2.0, 3.0, 4.0], [10.0, 20.0, 30.0, 40.0]])
+    data = pd.DataFrame(values, columns=["b", "a"])
+    result = DescrStatsW(data, weights).quantile(QUANTILE_PROBS)
+    expected_frame = pd.DataFrame(
+        np.column_stack([expected, 10 * expected]),
+        columns=["b", "a"],
+        index=pd.Index(QUANTILE_PROBS, name="p"),
+    )
+    pd.testing.assert_frame_equal(result, expected_frame)
+
+
+def test_quantile_generic_labels_for_ndarray_unchanged():
+    data = np.array([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]])
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert result.columns.tolist() == ["col1", "col2"]
+
+
+def test_quantile_pandas_multiindex_and_named_columns():
+    # unsorted labels: the stored labels must not be sorted
+    columns = pd.MultiIndex.from_tuples([("g", "b"), ("g", "a")], names=["grp", "var"])
+    data = pd.DataFrame([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]], columns=columns)
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert isinstance(result.columns, pd.MultiIndex)
+    assert result.columns.names == ["grp", "var"]
+    assert result.columns.tolist() == columns.tolist()
+
+    named = pd.Index(["b", "a"], name="vars")
+    data = pd.DataFrame([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]], columns=named)
+    result = DescrStatsW(data).quantile([0.25, 0.75])
+    assert result.columns.name == "vars"
+    assert result.columns.tolist() == ["b", "a"]
+
+
+class _NoInitDescrStatsW(DescrStatsW):
+    # a subclass that does not call super().__init__
+    def __init__(self, data):
+        self.data = np.asarray(data)
+        self.weights = np.ones(self.data.shape[0])
+        self.ddof = 0
+
+
+@pytest.mark.parametrize("ndim", [1, 2])
+def test_quantile_without_label_attributes(ndim):
+    # objects not created by __init__ of this version, for example unpickled
+    # from an earlier release, or subclasses that do not call super().__init__
+    data = np.array([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0], [4.0, 40.0]])
+    if ndim == 1:
+        data = data[:, 0]
+    result = _NoInitDescrStatsW(data).quantile([0.25, 0.75])
+    # generic labels, first column of the hand computed values 1.5, 3.5
+    first = result if ndim == 1 else result["col1"]
+    assert result.index.name == "p"
+    assert_allclose(first.to_numpy(), [1.5, 3.5])

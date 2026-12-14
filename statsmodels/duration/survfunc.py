@@ -3,13 +3,54 @@ import pandas as pd
 from scipy.stats.distributions import chi2, norm
 
 from statsmodels.graphics import utils
+from statsmodels.tools.validation import string_like
 
 
 def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
                          retall=True):
     """
-    Calculate the survival function and its standard error for a single
-    group.
+    Calculate the survival function and its standard error for a
+    single group
+
+    Parameters
+    ----------
+    time : array_like
+        An array of times (censoring times or event times)
+    status : array_like
+        Status at the event time, status==1 is the 'event'
+        (e.g., death, failure), meaning that the event occurs at the
+        given value in `time`; status==0 indicates that censoring
+        has occurred, meaning that the event occurs after the given
+        value in `time`.
+    weights : array_like, optional
+        Optional frequency weights
+    entry : array_like, optional
+        An array of entry times for handling left truncation (the
+        subject is not in the risk set on or before the entry time)
+    compress : bool, optional
+        If True, only times at which an event occurred are retained
+        in the returned arrays.
+    retall : bool, optional
+        If True, all computed results (including the standard
+        error) are returned.  If False, only `sp`, `utime`, `rtime`,
+        `n`, and `d` are returned.
+
+    Returns
+    -------
+    sp : ndarray
+        The estimated survival probabilities
+    se : ndarray
+        The standard errors for the values in `sp`.  Only returned
+        if `retall` is True.
+    utime : ndarray
+        The unique times at which the survival function is estimated
+    rtime : ndarray
+        The rank (0, 1, 2, ...) of each observed time among the
+        unique times
+    n : ndarray
+        The size of the risk set just prior to each time in `utime`
+    d : ndarray
+        The number of events at each time in `utime`
     """
 
     # Convert the unique times to ranks (0, 1, 2, ...)
@@ -34,7 +75,7 @@ def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
         n = np.bincount(rtime, weights=weights, minlength=ml)
     if entry is not None:
         n = np.cumsum(n) - n
-        rentry = np.searchsorted(utime, entry, side='left')
+        rentry = np.searchsorted(utime, entry, side="left")
         if weights is None:
             n0 = np.bincount(rentry, minlength=ml)
         else:
@@ -51,9 +92,11 @@ def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
         n = n[ii]
         utime = utime[ii]
 
-    # The survival function probabilities.
+    # The survival function probabilities.  Everyone at risk fails when n
+    # equals d. With fractional weights and entry times n is a difference of
+    # cumulative sums and equals d only up to rounding.
     sp = 1 - d / n.astype(np.float64)
-    ii = sp < 1e-16
+    ii = (sp < 1e-16) | np.isclose(n, d, rtol=1e-12, atol=0)
     sp[ii] = 1e-16
     sp = np.log(sp)
     sp = np.cumsum(sp)
@@ -63,30 +106,46 @@ def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
     if not retall:
         return sp, utime, rtime, n, d
 
-    # Standard errors
-    if weights is None:
-        # Greenwood's formula
-        denom = n * (n - d)
-        denom = np.clip(denom, 1e-12, np.inf)
-        se = d / denom.astype(np.float64)
-        se[(n == d) | (n == 0)] = np.nan
-        se = np.cumsum(se)
-        se = np.sqrt(se)
-        locs = np.isfinite(se) | (sp != 0)
-        se[locs] *= sp[locs]
-        se[~locs] = np.nan
-    else:
-        # Tsiatis' (1981) formula
-        se = d / (n * n).astype(np.float64)
-        se = np.cumsum(se)
-        se = np.sqrt(se)
+    # Standard errors, Greenwood's formula.  With frequency weights n and d
+    # are weighted counts, so integer weights give the standard errors of
+    # the data with each row repeated by its weight.
+    denom = n * (n - d)
+    denom = np.clip(denom, 1e-12, np.inf)
+    se = d / denom.astype(np.float64)
+    se[ii | (n == 0)] = np.nan
+    se = np.cumsum(se)
+    se = np.sqrt(se)
+    locs = np.isfinite(se) | (sp != 0)
+    se[locs] *= sp[locs]
+    se[~locs] = np.nan
 
     return sp, se, utime, rtime, n, d
 
 
 def _calc_incidence_right(time, status, weights=None):
     """
-    Calculate the cumulative incidence function and its standard error.
+    Calculate the cumulative incidence function and its standard error
+
+    Parameters
+    ----------
+    time : array_like
+        An array of times (censoring times or event times)
+    status : array_like
+        If status >= 1 indicates which event occurred at time t.  If
+        status = 0, the subject was censored at time t.
+    weights : array_like, optional
+        Optional frequency weights
+
+    Returns
+    -------
+    ip : list of ndarray
+        ip[k-1] contains the estimated cumulative incidence rates
+        for outcome k=1, 2, ...
+    se : list of ndarray or None
+        The standard errors for the values in `ip`.  None if
+        `weights` is provided.
+    utime : ndarray
+        The unique times at which the incidence rates are estimated
     """
 
     # Calculate the all-cause survival function.
@@ -160,7 +219,7 @@ def _checkargs(time, status, entry, freq_weights, exog):
 
 class CumIncidenceRight:
     """
-    Estimation and inference for a cumulative incidence function.
+    Estimation and inference for a cumulative incidence function
 
     If J = 1, 2, ... indicates the event type, the cumulative
     incidence function for cause j is:
@@ -177,17 +236,17 @@ class CumIncidenceRight:
     status : array_like
         If status >= 1 indicates which event occurred at time t.  If
         status = 0, the subject was censored at time t.
-    title : str
+    title : str, optional
         Optional title used for plots and summary output.
-    freq_weights : array_like
+    freq_weights : array_like, optional
         Optional frequency weights
-    exog : array_like
+    exog : array_like, optional
         Optional, if present used to account for violation of
         independent censoring.
-    bw_factor : float
+    bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only
         used if exog is provided.
-    dimred : bool
+    dimred : bool, optional
         If True, proportional hazards regression models are used to
         reduce exog to two columns by predicting overall events and
         censoring in two separate models.  If False, exog is used
@@ -196,12 +255,12 @@ class CumIncidenceRight:
 
     Attributes
     ----------
-    times : array_like
+    times : ndarray
         The distinct times at which the incidence rates are estimated
-    cinc : list of arrays
+    cinc : list of ndarray
         cinc[k-1] contains the estimated cumulative incidence rates
         for outcome k=1,2,...
-    cinc_se : list of arrays
+    cinc_se : list of ndarray or None
         The standard errors for the values in `cinc`.  Not available when
         exog and/or frequency weights are provided.
 
@@ -233,14 +292,23 @@ class CumIncidenceRight:
     https://arxiv.org/pdf/math/0409180.pdf
     """
 
-    def __init__(self, time, status, title=None, freq_weights=None,
-                 exog=None, bw_factor=1., dimred=True):
+    def __init__(
+            self,
+            time,
+            status,
+            title=None,
+            freq_weights=None,
+            exog=None,
+            bw_factor=1.,
+            dimred=True
+    ):
 
         _checkargs(time, status, None, freq_weights, None)
         time = self.time = np.asarray(time)
         status = self.status = np.asarray(status)
         if freq_weights is not None:
             freq_weights = self.freq_weights = np.asarray(freq_weights)
+        self.title = "" if not title else title
 
         if exog is not None:
             from ._kernel_estimates import _kernel_cumincidence
@@ -255,18 +323,18 @@ class CumIncidenceRight:
                                      dimred)
             self.times = x[0]
             self.cinc = x[1]
+            self.cinc_se = np.full_like(x[1], np.nan)
             return
 
         x = _calc_incidence_right(time, status, freq_weights)
         self.cinc = x[0]
         self.cinc_se = x[1]
         self.times = x[2]
-        self.title = "" if not title else title
 
 
 class SurvfuncRight:
     """
-    Estimation and inference for a survival function.
+    Estimation and inference for a survival function
 
     The survival function S(t) = P(T > t) is the probability that an
     event time T is greater than t.
@@ -279,39 +347,51 @@ class SurvfuncRight:
         An array of times (censoring times or event times)
     status : array_like
         Status at the event time, status==1 is the 'event'
-        (e.g. death, failure), meaning that the event
+        (e.g., death, failure), meaning that the event
         occurs at the given value in `time`; status==0
         indicates that censoring has occurred, meaning that
         the event occurs after the given value in `time`.
-    entry : array_like, optional An array of entry times for handling
-        left truncation (the subject is not in the risk set on or
-        before the entry time)
-    title : str
+    entry : array_like, optional
+        An array of entry times for handling left truncation (the
+        subject is not in the risk set on or before the entry time)
+    title : str, optional
         Optional title used for plots and summary output.
-    freq_weights : array_like
+    freq_weights : array_like, optional
         Optional frequency weights
-    exog : array_like
+    exog : array_like, optional
         Optional, if present used to account for violation of
         independent censoring.
-    bw_factor : float
+    bw_factor : float, optional
         Band-width multiplier for kernel-based estimation.  Only used
         if exog is provided.
 
     Attributes
     ----------
-    surv_prob : array_like
+    surv_prob : ndarray
         The estimated value of the survivor function at each time
         point in `surv_times`.
-    surv_prob_se : array_like
-        The standard errors for the values in `surv_prob`.  Not available
-        if exog is provided.
-    surv_times : array_like
+    surv_prob_se : ndarray
+        The standard errors for the values in `surv_prob`, from Greenwood's
+        formula.  Not available if exog is provided.
+
+        .. versionchanged:: 0.16.0
+
+           With ``freq_weights``, Greenwood's formula is used with the
+           weighted counts, as without weights.  Previously Tsiatis'
+           standard error of the cumulative hazard, which is on the log
+           scale, was returned.
+
+           At a time when everyone at risk fails the standard error is NaN
+           and the survival probability 0, also if rounding makes the
+           weighted counts of the risk set and of the events differ
+           (fractional weights with ``entry``).
+    surv_times : ndarray
         The points where the survival function changes.
-    n_risk : array_like
+    n_risk : ndarray
         The number of subjects at risk just before each time value in
         `surv_times`.  Not available if exog is provided.
-    n_events : array_like
-        The number of events (e.g. deaths) that occur at each point
+    n_events : ndarray
+        The number of events (e.g., deaths) that occur at each point
         in `surv_times`.  Not available if exog is provided.
 
     Notes
@@ -338,12 +418,14 @@ class SurvfuncRight:
         _checkargs(time, status, entry, freq_weights, exog)
         time = self.time = np.asarray(time)
         status = self.status = np.asarray(status)
+        self.freq_weights = None
         if freq_weights is not None:
             freq_weights = self.freq_weights = np.asarray(freq_weights)
 
         if entry is not None:
             entry = self.entry = np.asarray(entry)
 
+        self.title = "" if not title else title
         if exog is not None:
             if entry is not None:
                 raise ValueError("exog and entry cannot both be present")
@@ -358,6 +440,10 @@ class SurvfuncRight:
             x = _kernel_survfunc(time, status, exog, kfunc, freq_weights)
             self.surv_prob = x[0]
             self.surv_times = x[1]
+            self.surv_prob_se = np.full(x[1].shape, np.nan)
+            self.n_risk = np.full(x[1].shape, np.nan)
+            self.n_events = np.full(x[1].shape, np.nan)
+
             return
 
         x = _calc_survfunc_right(time, status, weights=freq_weights,
@@ -368,11 +454,21 @@ class SurvfuncRight:
         self.surv_times = x[2]
         self.n_risk = x[4]
         self.n_events = x[5]
-        self.title = "" if not title else title
 
     def plot(self, ax=None):
         """
-        Plot the survival function.
+        Plot the survival function
+
+        Parameters
+        ----------
+        ax : AxesSubplot, optional
+            An axes on which to draw the graph.  If None, new
+            figure and axes objects are created.
+
+        Returns
+        -------
+        Figure
+            The figure on which the plot is drawn.
 
         Examples
         --------
@@ -400,7 +496,7 @@ class SurvfuncRight:
 
     def quantile(self, p):
         """
-        Estimated quantile of a survival distribution.
+        Estimated quantile of a survival distribution
 
         Parameters
         ----------
@@ -408,31 +504,67 @@ class SurvfuncRight:
             The probability point at which the quantile
             is determined.
 
-        Returns the estimated quantile.
+        Returns
+        -------
+        float
+            The estimated quantile.  It is nan if the survival function
+            does not get below 1 - `p`.
+
+        Notes
+        -----
+        The quantile is the first event time at which the estimated
+        survival probability is less than 1 - `p`.  Values within an
+        absolute tolerance of ``sqrt(eps)``, about 1.5e-8, of 1 - `p` are
+        treated as equal to 1 - `p`.  If the estimated survival function
+        equals 1 - `p` at an event time, for example 1/2 at the sixth of
+        12 distinct uncensored event times for ``p=0.5``, that time is not
+        the quantile and the next event time is returned.  R
+        (``survival::quantile.survfit``) returns the midpoint of the two
+        event times in this case.  For the uncensored times 1, ..., 12
+        and ``p=0.5`` the median is 7 here and 6.5 in R.  The result is
+        nan if the survival function never gets below 1 - `p`, for example
+        if all observations after the last time at which the curve is above
+        1 - `p` are censored.
+
+        .. versionchanged:: 0.16.0
+
+           Survival probabilities that equal 1 - `p` up to rounding error
+           are treated as equal.  Previously the result could depend on the
+           floating point rounding of the estimated survival probability.
         """
 
-        # SAS uses a strict inequality here.
-        ii = np.flatnonzero(self.surv_prob < 1 - p)
+        # The survival probabilities are computed as exp(cumsum(log(...))),
+        # so a value that is exactly 1 - p (e.g. a Kaplan-Meier value of 1/2)
+        # may be stored slightly below it.  The tolerance makes the strict
+        # inequality independent of that rounding; it is the default
+        # tolerance of R's quantile.survfit.  The rounding error is about
+        # 1e-15 (3e-15 for 1e5 observations) so the tolerance is much larger
+        # and could hide a genuine deficit smaller than it.  In exact
+        # arithmetic checks this occurred only with frequency weights that
+        # sum to 1e8 or more.  R returns the midpoint of the two event times
+        # at an exact tie, here the next event time is used.
+        tol = np.sqrt(np.finfo(float).eps)
+        ii = np.flatnonzero(self.surv_prob < 1 - p - tol)
 
         if len(ii) == 0:
             return np.nan
 
         return self.surv_times[ii[0]]
 
-    def quantile_ci(self, p, alpha=0.05, method='cloglog'):
+    def quantile_ci(self, p, alpha=0.05, method="cloglog"):
         """
-        Returns a confidence interval for a survival quantile.
+        Returns a confidence interval for a survival quantile
 
         Parameters
         ----------
         p : float
             The probability point for which a confidence interval is
             determined.
-        alpha : float
+        alpha : float, optional
             The confidence interval has nominal coverage probability
             1 - `alpha`.
-        method : str
-            Function to use for g-transformation, must be ...
+        method : {"cloglog", "linear", "log", "logit", "asinsqrt"}, optional
+            Function to use for g-transformation.
 
         Returns
         -------
@@ -456,7 +588,11 @@ class SurvfuncRight:
 
         tr = norm.ppf(1 - alpha / 2)
 
-        method = method.lower()
+        method = string_like(
+            method,
+            "method",
+            options=("cloglog", "linear", "log", "logit", "asinsqrt"),
+        )
         if method == "cloglog":
 
             def g(x):
@@ -483,15 +619,13 @@ class SurvfuncRight:
 
             def gprime(x):
                 return 1 / (x * (1 - x))
-        elif method == "asinsqrt":
+        else:  # method == "asinsqrt"
 
             def g(x):
                 return np.arcsin(np.sqrt(x))
 
             def gprime(x):
                 return 1 / (2 * np.sqrt(x) * np.sqrt(1 - x))
-        else:
-            raise ValueError("unknown method")
 
         r = g(self.surv_prob) - g(1 - p)
         r /= (gprime(self.surv_prob) * self.surv_prob_se)
@@ -511,10 +645,16 @@ class SurvfuncRight:
 
     def summary(self):
         """
-        Return a summary of the estimated survival function.
+        Return a summary of the estimated survival function
 
         The summary is a dataframe containing the unique event times,
         estimated survival function values, and related quantities.
+
+        Returns
+        -------
+        DataFrame
+            A dataframe containing the unique event times, estimated
+            survival function values, and related quantities.
         """
 
         df = pd.DataFrame(index=self.surv_times)
@@ -528,52 +668,83 @@ class SurvfuncRight:
 
     def simultaneous_cb(self, alpha=0.05, method="hw", transform="log"):
         """
-        Returns a simultaneous confidence band for the survival function.
+        Returns a simultaneous confidence band for the survival function
 
         Parameters
         ----------
-        alpha : float
+        alpha : float, optional
             `1 - alpha` is the desired simultaneous coverage
             probability for the confidence region.  Currently alpha
             must be set to 0.05, giving 95% simultaneous intervals.
-        method : str
+        method : {"hw"}, optional
             The method used to produce the simultaneous confidence
             band.  Only the Hall-Wellner (hw) method is currently
             implemented.
-        transform : str
-            The used to produce the interval (note that the returned
-            interval is on the survival probability scale regardless
-            of which transform is used).  Only `log` and `arcsin` are
-            implemented.
+        transform : {"log", "arcsin"}, optional
+            The transform used to produce the interval (note that
+            the returned interval is on the survival probability
+            scale regardless of which transform is used).
 
         Returns
         -------
-        lcb : array_like
+        lcb : ndarray
             The lower confidence limits corresponding to the points
             in `surv_times`.
-        ucb : array_like
+        ucb : ndarray
             The upper confidence limits corresponding to the points
             in `surv_times`.
+
+        Notes
+        -----
+        The band follows Hall and Wellner (1980) and Klein and
+        Moeschberger (2003), eqs. 4.4.4-4.4.5, with the total sample size
+        ``n`` (the sum of ``freq_weights`` if given), the Greenwood
+        variance and the critical value 1.3581.  It agrees with the
+        Hall-Wellner helper functions of the R package ``km.ci`` at
+        ``k = 1.3581``.  ``km.ci(..., method="loghall")`` uses a critical
+        value that depends on the range of times covered by the band
+        (1.3364 for the ``bmt`` ALL group), so its limits differ slightly.
+
+        With left truncation (``entry`` is given), ``n`` is still the
+        number of records (the sum of ``freq_weights`` if given), which
+        includes subjects that enter after the early event times, and not
+        the number at risk at any time.
+
+        .. versionchanged:: 0.16.0
+
+           The band uses the total sample size ``n`` instead of the number
+           at risk at each time, and the Greenwood variance also when
+           ``freq_weights`` are given. All limits change.
         """
 
-        method = method.lower()
-        if method != "hw":
-            msg = "only the Hall-Wellner (hw) method is implemented"
-            raise ValueError(msg)
+        _ = string_like(method, "method", options=("hw",))
 
         if alpha != 0.05:
             raise ValueError("alpha must be set to 0.05")
 
-        transform = transform.lower()
-        s2 = self.surv_prob_se**2 / self.surv_prob**2
-        nn = self.n_risk
+        transform = string_like(transform, "transform", options=("log", "arcsin"))
+        # Greenwood sum, (surv_prob_se / surv_prob)**2.
+        n_risk = np.asarray(self.n_risk, dtype=np.float64)
+        n_events = np.asarray(self.n_events, dtype=np.float64)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            s2 = n_events / (n_risk * (n_risk - n_events))
+        s2[(n_risk == n_events) | (n_risk == 0)] = np.nan
+        s2 = np.cumsum(s2)
+        # Hall and Wellner (1980); Klein and Moeschberger (2003), eqs.
+        # 4.4.3-4.4.5: ``n`` is the total sample size, not the number at
+        # risk at each time point.
+        freq_weights = self.freq_weights
+        if freq_weights is not None:
+            nn = float(np.sum(freq_weights))
+        else:
+            nn = float(len(self.time))
         if transform == "log":
             denom = np.sqrt(nn) * np.log(self.surv_prob)
             theta = 1.3581 * (1 + nn * s2) / denom
             theta = np.exp(theta)
             lcb = self.surv_prob**(1/theta)
             ucb = self.surv_prob**theta
-        elif transform == "arcsin":
+        else:  # transform == "arcsin"
             k = 1.3581
             k *= (1 + nn * s2) / (2 * np.sqrt(nn))
             k *= np.sqrt(self.surv_prob / (1 - self.surv_prob))
@@ -582,8 +753,6 @@ class SurvfuncRight:
             lcb = np.sin(v)**2
             v = np.clip(f + k, -np.inf, np.pi/2)
             ucb = np.sin(v)**2
-        else:
-            raise ValueError("Unknown transform")
 
         return lcb, ucb
 
@@ -591,7 +760,7 @@ class SurvfuncRight:
 def survdiff(time, status, group, weight_type=None, strata=None,
              entry=None, **kwargs):
     """
-    Test for the equality of two survival distributions.
+    Test for the equality of two survival distributions
 
     Parameters
     ----------
@@ -603,28 +772,30 @@ def survdiff(time, status, group, weight_type=None, strata=None,
         censored.
     group : array_like
         Indicators of the two groups
-    weight_type : str
+    weight_type : str, optional
         The following weight types are implemented:
-            None (default) : logrank test
-            fh : Fleming-Harrington, weights by S^(fh_p),
-                 requires exponent fh_p to be provided as keyword
-                 argument; the weights are derived from S defined at
-                 the previous event time, and the first weight is
-                 always 1.
-            gb : Gehan-Breslow, weights by the number at risk
-            tw : Tarone-Ware, weights by the square root of the number
-                 at risk
-    strata : array_like
+
+        - None (default) : logrank test
+        - "fh" : Fleming-Harrington, weights by S^(fh_p), requires exponent
+          fh_p to be provided as keyword argument; the weights are derived
+          from S defined at the previous event time, and the first weight
+          is always 1.
+        - gb : Gehan-Breslow, weights by the number at risk
+        - tw : Tarone-Ware, weights by the square root of the number at risk
+
+    strata : array_like, optional
         Optional stratum indicators for a stratified test
-    entry : array_like
+    entry : array_like, optional
         Entry times to handle left truncation. The subject is not in
         the risk set on or before the entry time.
 
     Returns
     -------
-    chisq : The chi-square (1 degree of freedom) distributed test
-            statistic value
-    pvalue : The p-value for the chi^2 test
+    chisq : float
+        The chi-square (1 degree of freedom) distributed test
+        statistic value
+    pvalue : float
+        The p-value for the chi^2 test
     """
 
     time = np.asarray(time)
@@ -649,7 +820,8 @@ def survdiff(time, status, group, weight_type=None, strata=None,
             var += var1
 
     chisq = obs.dot(np.linalg.solve(var, obs))  # (O - E).T * V^(-1) * (O - E)
-    pvalue = 1 - chi2.cdf(chisq, len(gr)-1)
+    # 1 - chi2.cdf(chisq, df) loses the upper tail to cancellation
+    pvalue = chi2.sf(chisq, len(gr)-1)
 
     return chisq, pvalue
 
@@ -690,7 +862,7 @@ def _survdiff(time, status, group, weight_type, gr, entry=None,
 
         if entry is not None:
             n = np.cumsum(n) - n
-            rentry = np.searchsorted(utimes, entry0, side='left')
+            rentry = np.searchsorted(utimes, entry0, side="left")
             n0 = np.bincount(rentry, minlength=ml)
             n0 = np.cumsum(n0) - n0
             nr = n0 - n
@@ -739,7 +911,7 @@ def _survdiff(time, status, group, weight_type, gr, entry=None,
 
     # use the first group as a reference
     for g in range(1, dfs+1):
-        # Difference between observed and  expected number of events in the group #g
+        # Difference between observed and  expected number of events in the group # g
         oe = obsv[g] - r[g]*obs
 
         # build one row of the dfs x dfs variance matrix
@@ -763,17 +935,21 @@ def _survdiff(time, status, group, weight_type, gr, entry=None,
 
 def plot_survfunc(survfuncs, ax=None):
     """
-    Plot one or more survivor functions.
+    Plot one or more survivor functions
 
     Parameters
     ----------
-    survfuncs : object or array_like
-        A single SurvfuncRight object, or a list or SurvfuncRight
+    survfuncs : SurvfuncRight or list of SurvfuncRight
+        A single SurvfuncRight object, or a list of SurvfuncRight
         objects that are plotted together.
+    ax : AxesSubplot, optional
+        An axes on which to draw the graph.  If None, new figure
+        and axes objects are created.
 
     Returns
     -------
-    A figure instance on which the plot was drawn.
+    Figure
+        A figure instance on which the plot was drawn.
 
     Examples
     --------
@@ -824,17 +1000,17 @@ def plot_survfunc(survfuncs, ax=None):
             surv_times = np.concatenate((surv_times, [mxt]))
             surv_prob = np.concatenate((surv_prob, [surv_prob[-1]]))
 
-        label = getattr(sf, "title", "Group %d" % (gx + 1))
+        label = getattr(sf, "title", f"Group {gx + 1:d}")
 
-        li, = ax.step(surv_times, surv_prob, '-', label=label, lw=2,
-                      where='post')
+        li, = ax.step(surv_times, surv_prob, "-", label=label, lw=2,
+                      where="post")
 
         # Plot the censored points.
         ii = np.flatnonzero(np.logical_not(sf.status))
         ti = np.unique(sf.time[ii])
         jj = np.searchsorted(surv_times, ti) - 1
         sp = surv_prob[jj]
-        ax.plot(ti, sp, '+', ms=12, color=li.get_color(),
+        ax.plot(ti, sp, "+", ms=12, color=li.get_color(),
                 label=label + " points")
 
     ax.set_ylim(0, 1.01)

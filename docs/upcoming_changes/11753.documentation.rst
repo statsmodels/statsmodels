@@ -1,0 +1,5 @@
+- Correct docstrings in ``statsmodels.stats.descriptivestats`` and
+  ``tabledist``: the parameter types of ``Description`` and ``describe``, the
+  definitions of skewness and kurtosis (central moments with divisor n; the
+  kurtosis is not the excess kurtosis), and the return type of
+  ``TableDist.prob``. :pr:`11753`

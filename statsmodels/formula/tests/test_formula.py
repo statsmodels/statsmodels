@@ -16,7 +16,7 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.formula.api import ols
 from statsmodels.formula.formulatools import make_hypotheses_matrices
 from statsmodels.tools import add_constant
-from statsmodels.tools.testing import assert_equal
+from statsmodels.tools.testing import assert_equal, warns_or_none
 
 try:
     import patsy
@@ -24,6 +24,13 @@ try:
     PATSY_MISSING = False
 except ImportError:
     PATSY_MISSING = True
+
+try:
+    import formulaic  # noqa: F401
+
+    FORMULAIC_MISSING = False
+except ImportError:
+    FORMULAIC_MISSING = True
 
 
 longley_formula = "TOTEMP ~ GNPDEFL + GNP + UNEMP + ARMED + POP + YEAR"
@@ -54,10 +61,13 @@ class CheckFormulaOLS:
     def test_endog(self):
         npt.assert_equal(self.model.endog, self.data.endog)
 
+    @pytest.mark.thread_unsafe("fit method mutates the model object")
     @pytest.mark.smoke
     def test_summary(self):
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", "kurtosistest only valid for n>=20")
+        # SciPy warns that kurtosistest needs 20 observations (16 here):
+        # "kurtosistest only valid for n>=20" in 1.8-1.12, "`kurtosistest`
+        # p-value may be inaccurate" in 1.15, and no warning in 1.18
+        with warns_or_none(UserWarning, match="`?kurtosistest"):
             self.model.fit().summary()
 
 
@@ -195,6 +205,35 @@ def test_formula_predict_series():
     assert_series_equal(result, expected, check_index_type=False)
 
 
+@pytest.mark.skipif(FORMULAIC_MISSING, reason="formulaic is required")
+@pytest.mark.thread_unsafe(reason="changes global formula options")
+@pytest.mark.parametrize("ordering", ["degree", "sort", "none", "legacy"])
+def test_formula_predict_formulaic_ordering(ordering, monkeypatch):
+    # predict and get_prediction raised unless the ordering was legacy
+    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", "formulaic")
+    monkeypatch.setattr(statsmodels.formula.options, "ordering", ordering)
+    data = pd.DataFrame(
+        {
+            "y": [1.0, 3.0, 2.0, 5.0, 4.0, 7.0, 6.5, 8.0],
+            "x": [0.5, 1.0, 2.0, 2.5, 3.0, 4.5, 5.0, 6.0],
+            "c": ["a", "b", "a", "b", "b", "a", "b", "a"],
+        }
+    )
+    res = ols("y ~ x + c", data).fit()
+    new = pd.DataFrame(
+        {"x": [1.5, 7.0, -2.0], "c": ["b", "a", "b"]}, index=[10, 11, 12]
+    )
+    params = res.params
+    expected = (
+        params["Intercept"]
+        + params["x"] * new["x"]
+        + params["c[T.b]"] * (new["c"] == "b")
+    )
+    npt.assert_allclose(res.predict(new), expected, rtol=1e-12)
+    pred = res.get_prediction(new)
+    npt.assert_allclose(pred.predicted_mean, expected, rtol=1e-12)
+
+
 def test_patsy_lazy_dict():
     class LazyDict(dict):
         def __init__(self, data):
@@ -258,6 +297,20 @@ def test_formula_missing_data():
     assert_equal(res.fittedvalues, res2, check_index_type=False)
 
 
+@pytest.mark.skipif(PATSY_MISSING, reason="patsy is required")
+def test_eval_env_dict_is_used_in_patsy():
+    data = pd.DataFrame({"x": [1, 2, 3], "y": [2, 4, 6]})
+    z = [10, 20, 30]
+    mgr = FormulaManager(engine="patsy")
+    y, X = mgr.get_matrices(
+        "y ~ x + z",
+        data=data,
+        eval_env={"z": z},
+        pandas=True,
+    )
+    assert "z" in X.columns
+
+
 def test_predict_nondataframe():
     df = pd.DataFrame(
         [[3, 0.030], [10, 0.060], [20, 0.120]], columns=["BSA", "Absorbance"]
@@ -284,10 +337,41 @@ def test_formula_environment():
 
 def test_formula_predict_series_exog():
     # GH-6509
-    x = np.random.standard_normal((1000, 2))
+    rs = np.random.RandomState(23829137)
+    x = rs.standard_normal((1000, 2))
     data_full = pd.DataFrame(x, columns=["y", "x"])
     data = data_full.iloc[:500]
     res = ols(formula="y ~ x", data=data).fit()
     oos = data_full.iloc[500:]["x"]
     prediction = res.get_prediction(oos)
     assert prediction.predicted_mean.shape[0] == 500
+
+
+@pytest.mark.parametrize("model", ["ols", "gee", "phreg"])
+def test_from_formula_eval_env(model):
+    # Without eval_env, variables are looked up in the caller's namespace, also
+    # for models whose from_formula adds a stack frame (advance_eval_env); a
+    # dict is used as given
+    import statsmodels.formula.api as smf
+
+    rng = np.random.default_rng(20261125)
+    data = pd.DataFrame(
+        {
+            "y": rng.standard_normal(40),
+            "x": rng.standard_normal(40),
+            "g": np.repeat(np.arange(8), 5),
+            "t": rng.exponential(size=40),
+        }
+    )
+    w = rng.standard_normal(40)
+    other = {"w": rng.standard_normal(40)}
+    for eval_env, expected in ((None, w), (other, other["w"])):
+        kwargs = {} if eval_env is None else {"eval_env": eval_env}
+        if model == "ols":
+            mod = smf.ols("y ~ x + w", data, **kwargs)
+        elif model == "gee":
+            mod = smf.gee("y ~ x + w", "g", data, **kwargs)
+        else:
+            mod = smf.phreg("t ~ x + w", data, **kwargs)
+        loc = list(mod.exog_names).index("w")
+        npt.assert_allclose(mod.exog[:, loc], expected)
