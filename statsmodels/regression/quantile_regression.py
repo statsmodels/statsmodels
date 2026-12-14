@@ -21,6 +21,7 @@ import warnings
 
 import numpy as np
 from numpy.linalg import pinv
+import pandas as pd
 from scipy import stats
 from scipy.stats import norm
 
@@ -36,7 +37,7 @@ from statsmodels.regression.linear_model import (
 )
 from statsmodels.tools._decorators import cache_readonly, cache_writable
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, IterationLimitWarning
-from statsmodels.tools.validation import float_like, string_like
+from statsmodels.tools.validation import array_like, float_like, int_like, string_like
 
 
 class QuantReg(RegressionModel):
@@ -383,7 +384,9 @@ def _check_kernel_cov_options(vcov, kernel, bandwidth):
     return vcov, kernels[kernel], bandwidths[bandwidth]
 
 
-def _kernel_cov(exog, endog, resid, q, vcov, kernel, bandwidth, bandwidth_scale="resid"):
+def _kernel_cov(
+    exog, endog, resid, q, vcov, kernel, bandwidth, bandwidth_scale="resid"
+):
     """
     Kernel estimate of the covariance of quantile regression parameters
 
@@ -806,6 +809,24 @@ class QuantRegResults(RegressionResults):
         return smry
 
 
+def _robust_scale(resid):
+    """
+    Scale of the starting residuals that sets the units of ``gamma``
+
+    The interquartile range divided by 1.349, the normalized median absolute
+    deviation if that is zero, the standard deviation if both are zero, and 1
+    if the residuals are constant.
+    """
+    scale = stats.iqr(resid) / 1.349
+    if not scale > 0:
+        scale = stats.median_abs_deviation(resid, scale="normal")
+    if not scale > 0 and resid.shape[0] > 1:
+        scale = np.std(resid, ddof=1)
+    if not (scale > 0 and np.isfinite(scale)):
+        scale = 1.0
+    return scale
+
+
 def _smoothed_check(u, q, gamma):
     """Huber-type smoothing of the check function, Chen (2007), eq. (2.3)"""
     return np.where(
@@ -838,6 +859,8 @@ class QuantRegSmoothed(GenericLikelihoodModel):
     previous estimate, so that the estimate approaches the quantile
     regression estimate.
 
+    .. versionadded:: 0.16.0
+
     Parameters
     ----------
     endog : array_like
@@ -863,7 +886,16 @@ class QuantRegSmoothed(GenericLikelihoodModel):
 
     ``gamma_start`` and ``gamma_end`` of ``fit`` are relative to a robust
     scale of the starting residuals, the interquartile range divided by 1.349,
-    so that their defaults do not depend on the units of endog.
+    so that their defaults do not depend on the units of endog. If the
+    interquartile range is zero, for example because many values of endog are
+    tied, the scale is the normalized median absolute deviation, then the
+    standard deviation, and 1 if the starting residuals are constant.
+
+    The bandwidth of the kernel covariance is scaled by the residuals, as in
+    R's quantreg and ``QuantReg.fit(bandwidth_scale="resid")``.
+
+    The smoothed objective is not a log-likelihood, so ``llf``, ``aic`` and
+    ``bic`` of the results are NaN.
 
     References
     ----------
@@ -879,9 +911,46 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         q = float_like(q, "q")
         if not 0 < q < 1:
             raise ValueError(f"q must be strictly between 0 and 1, got {q}")
+        # GenericLikelihoodModel needs arrays; keep pandas for the names
+        if not isinstance(endog, (pd.Series, pd.DataFrame)):
+            endog = array_like(endog, "endog")
+        if not isinstance(exog, (pd.Series, pd.DataFrame)):
+            exog = array_like(exog, "exog", ndim=2)
         super().__init__(endog, exog, **kwargs)
         self.q = q
         self.gamma = 1.0
+
+    def initialize(self):
+        super().initialize()
+        # GenericLikelihoodModel assumes a constant, which makes the results
+        # warn about df_model when exog has none
+        rank = np_matrix_rank(self.exog)
+        self.df_model = float(rank - self.k_constant)
+        self.df_resid = float(self.exog.shape[0] - rank)
+
+    def predict(self, params, exog=None, *args, **kwargs):
+        """
+        Predict the conditional quantile of endog
+
+        Parameters
+        ----------
+        params : array_like
+            Parameter vector.
+        exog : array_like, optional
+            Explanatory variables. The default is the exog of the model.
+        *args
+            Not used.
+        **kwargs
+            Not used.
+
+        Returns
+        -------
+        ndarray
+            Predicted quantiles, ``exog @ params``.
+        """
+        if exog is None:
+            exog = self.exog
+        return np.dot(exog, params)
 
     def _resid(self, params):
         return self.endog - self.exog @ params
@@ -1002,7 +1071,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
 
         Returns
         -------
-        GenericLikelihoodModelResults
+        QuantRegSmoothedResults
             Results of the last stage with the kernel covariance, and
             additional ``q``, ``gamma`` (on the scale of endog), ``n_stages``,
             ``sparsity`` and ``bandwidth`` attributes.
@@ -1011,20 +1080,32 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         gamma_start = float_like(gamma_start, "gamma_start")
         gamma_end = float_like(gamma_end, "gamma_end")
         shrink = float_like(shrink, "shrink")
+        maxiter = int_like(maxiter, "maxiter")
+        # A NaN or infinite value would never end the loop over the stages
+        for name, value in (
+            ("gamma_start", gamma_start),
+            ("gamma_end", gamma_end),
+            ("shrink", shrink),
+        ):
+            if not np.isfinite(value):
+                raise ValueError(f"{name} must be finite, got {value}")
         if not 0 < gamma_end <= gamma_start:
             raise ValueError("gamma_end must be positive and at most gamma_start")
         if shrink <= 1:
             raise ValueError(f"shrink must be larger than 1, got {shrink}")
+        if maxiter < 1:
+            raise ValueError(f"maxiter must be positive, got {maxiter}")
 
+        k_params = self.exog.shape[1]
         if start_params is None:
             start_params = np.linalg.lstsq(self.exog, self.endog, rcond=None)[0]
-        params = np.asarray(start_params, dtype=float)
+        params = array_like(
+            start_params, "start_params", ndim=1, shape=(k_params,), dtype=float
+        )
+        if not np.all(np.isfinite(params)):
+            raise ValueError("start_params must be finite")
 
-        # gamma is relative to a robust scale of the starting residuals, so
-        # that the defaults do not depend on the units of endog
-        scale = stats.iqr(self._resid(params)) / 1.349
-        if not scale > 0:
-            scale = 1.0
+        scale = _robust_scale(self._resid(params))
         gamma_end = gamma_end * scale
         gamma = gamma_start * scale
         n_stages = 0
@@ -1049,9 +1130,7 @@ class QuantRegSmoothed(GenericLikelihoodModel):
                 break
             gamma = max(gamma / shrink, gamma_end)
 
-        # The optimizer's own checks compare the score with an absolute
-        # tolerance, which does not suit the small gamma of the last stages.
-        # Check instead that the unsmoothed objective has stopped changing.
+        # The optimizer's flags are not used, see Notes
         converged = bool(abs(check_loss - check_loss_prev) <= 1e-6 * check_loss)
         if not converged:
             warnings.warn(
@@ -1062,17 +1141,47 @@ class QuantRegSmoothed(GenericLikelihoodModel):
             )
 
         cov, sparsity, h = _kernel_cov(
-            self.exog, self.endog, self._resid(params), self.q, vcov, kern, bw
+            self.exog,
+            self.endog,
+            self._resid(params),
+            self.q,
+            vcov,
+            kern,
+            bw,
+            bandwidth_scale="resid",
         )
         mlefit = LikelihoodModelResults(self, params, normalized_cov_params=cov)
         mlefit.mle_retvals = dict(res.mle_retvals, converged=converged)
         mlefit.mle_settings = res.mle_settings
         mlefit.cov_type = vcov
         mlefit.cov_kwds = {"description": _VCOV_DESCRIPTIONS[vcov]}
-        results = GenericLikelihoodModelResults(self, mlefit)
+        results = QuantRegSmoothedResults(self, mlefit)
         results.q = self.q
         results.gamma = gamma
         results.n_stages = n_stages
         results.sparsity = sparsity
         results.bandwidth = h
         return results
+
+
+class QuantRegSmoothedResults(GenericLikelihoodModelResults):
+    """
+    Results of QuantRegSmoothed
+
+    ``llf``, ``aic`` and ``bic`` are NaN, see ``QuantRegSmoothed``.
+    """
+
+    @cache_readonly
+    def llf(self):
+        """NaN, the objective is not a likelihood"""
+        return np.nan
+
+    @cache_readonly
+    def aic(self):
+        """NaN, the objective is not a likelihood"""
+        return np.nan
+
+    @cache_readonly
+    def bic(self):
+        """NaN, the objective is not a likelihood"""
+        return np.nan

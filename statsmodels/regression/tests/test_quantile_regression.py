@@ -1,5 +1,6 @@
 """Tests for quantile regression models."""
 
+import itertools
 import warnings
 
 import numpy as np
@@ -9,6 +10,7 @@ import pytest
 import scipy.stats
 
 import statsmodels.api as sm
+from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.quantile_regression import (
@@ -1005,7 +1007,9 @@ def test_smoothed_score_hessian(q):
     )
 
 
-@pytest.mark.filterwarnings("ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning")
+@pytest.mark.filterwarnings(
+    "ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning"
+)
 def test_smoothed_stages():
     endog, exog = _engel()
     res = QuantRegSmoothed(endog, exog).fit(gamma_start=10, gamma_end=0.1, shrink=10)
@@ -1048,6 +1052,15 @@ def test_smoothed_exact_fit():
         ({"gamma_end": 2.0}, "gamma_end must be positive"),
         ({"gamma_end": 0.0}, "gamma_end must be positive"),
         ({"vcov": "hc0"}, "vcov"),
+        ({"gamma_start": np.inf}, "gamma_start must be finite"),
+        ({"gamma_start": np.nan}, "gamma_start must be finite"),
+        ({"gamma_end": np.nan}, "gamma_end must be finite"),
+        ({"shrink": np.inf}, "shrink must be finite"),
+        ({"shrink": np.nan}, "shrink must be finite"),
+        ({"maxiter": 0}, "maxiter must be positive"),
+        ({"start_params": [1.0, 2.0, 3.0]}, "start_params"),
+        ({"start_params": [[1.0, 2.0]]}, "start_params"),
+        ({"start_params": [np.nan, 1.0]}, "start_params must be finite"),
     ],
 )
 def test_smoothed_invalid_fit_options(kwargs, message):
@@ -1061,3 +1074,89 @@ def test_smoothed_invalid_q(q):
     endog, exog = _engel()
     with pytest.raises(ValueError, match="q must be strictly between 0 and 1"):
         QuantRegSmoothed(endog, exog, q=q)
+
+
+def test_smoothed_maxiter_not_int():
+    endog, exog = _engel()
+    with pytest.raises(TypeError, match="maxiter"):
+        QuantRegSmoothed(endog, exog).fit(maxiter=10.5)
+
+
+def test_smoothed_list_inputs():
+    endog, exog = _engel()
+    expected = QuantRegSmoothed(endog, exog).fit()
+    res = QuantRegSmoothed(endog.tolist(), exog.tolist()).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+
+
+def test_smoothed_predict():
+    endog, exog = _engel()
+    res = QuantRegSmoothed(endog, exog, q=0.25).fit()
+    assert_allclose(res.predict(), exog @ res.params, rtol=1e-12)
+    assert_allclose(res.predict(exog[:5]), exog[:5] @ res.params, rtol=1e-12)
+    assert_allclose(
+        res.model.predict(res.params, exog[:5]), exog[:5] @ res.params, rtol=1e-12
+    )
+
+
+def test_smoothed_no_likelihood():
+    endog, exog = _engel()
+    res = QuantRegSmoothed(endog, exog).fit()
+    assert np.isnan(res.llf)
+    assert np.isnan(res.aic)
+    assert np.isnan(res.bic)
+
+
+@pytest.mark.parametrize("constant", [True, False])
+def test_smoothed_no_df_warnings(constant):
+    endog, exog = _engel()
+    if not constant:
+        exog = exog[:, 1:]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        res = QuantRegSmoothed(endog, exog).fit()
+        res.summary()
+    k_params = exog.shape[1]
+    assert res.df_model == k_params - int(constant)
+    assert res.df_resid == endog.shape[0] - k_params
+
+
+# Zero IQR at the estimate gives NaN bse, as in QuantReg
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_smoothed_scale_tied_endog():
+    # IQR and MAD of the OLS residuals are 0, so gamma uses the std
+    endog = np.r_[np.zeros(32), np.arange(1.0, 9.0)]
+    exog = np.ones((40, 1))
+    resid = endog - endog.mean()
+    assert scipy.stats.iqr(resid) == 0
+    assert scipy.stats.median_abs_deviation(resid) == 0
+    res = QuantRegSmoothed(endog, exog).fit()
+    assert_allclose(res.gamma, 1e-6 * np.std(resid, ddof=1), rtol=1e-12)
+    assert_allclose(res.params, [0.0], atol=1e-5)
+    assert res.mle_retvals["converged"]
+
+
+@pytest.mark.filterwarnings(
+    "ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning"
+)
+def test_smoothed_warm_start(monkeypatch):
+    # Each stage starts from the previous estimate; gamma_end is large, so fit warns
+    calls = []
+    fit = GenericLikelihoodModel.fit
+
+    def recording_fit(self, *args, **kwargs):
+        res = fit(self, *args, **kwargs)
+        calls.append((np.array(kwargs["start_params"]), res.params, self.gamma))
+        return res
+
+    monkeypatch.setattr(GenericLikelihoodModel, "fit", recording_fit)
+    endog, exog = _engel()
+    ols = np.linalg.lstsq(exog, endog, rcond=None)[0]
+    res = QuantRegSmoothed(endog, exog).fit(gamma_start=1, gamma_end=1e-3, shrink=10)
+    assert len(calls) == res.n_stages == 4
+    assert_allclose(calls[0][0], ols, rtol=1e-12)
+    for (_, prev_params, prev_gamma), (start, _, gamma) in itertools.pairwise(calls):
+        assert_allclose(start, prev_params, rtol=1e-12)
+        assert_allclose(gamma, prev_gamma / 10, rtol=1e-12)
+    assert_allclose(res.params, calls[-1][1], rtol=1e-12)
