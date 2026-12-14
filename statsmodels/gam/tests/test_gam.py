@@ -480,6 +480,20 @@ def test_train_test_smoothers():
     assert_allclose(test_smoother.basis, expected_test_basis)
 
 
+def test_base_penalties_path_cv_deprecated():
+    from statsmodels.gam.gam_cross_validation.gam_cross_validation import (
+        BasePenaltiesPathCV,
+    )
+
+    alphas = [0.1, 1.0, 10.0]
+    with pytest.warns(FutureWarning, match="BasePenaltiesPathCV is not used"):
+        path_cv = BasePenaltiesPathCV(alphas)
+    assert path_cv.alphas is alphas
+    assert path_cv.alpha_cv is None
+    assert path_cv.cv_error is None
+    assert path_cv.cv_std is None
+
+
 def test_get_sqrt():
     n = 1000
     rs = np.random.RandomState(1)
