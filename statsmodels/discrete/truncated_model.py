@@ -976,6 +976,13 @@ class HurdleCountModel(CountModel):
     the predicted mean, then convergence might fail, hessian might not be
     invertible or parameter estimates will have large standard errors.
 
+    .. versionchanged:: 0.16.0
+
+       If ``exog`` is a pandas object, the parameters of the results are
+       named by the columns of ``exog``, with the prefix ``zm_`` for the
+       parameters of the zero model. Before, they were named ``x1``, ``x2``,
+       ... and ``zm_x1``, ``zm_x2``, ... instead of the column names.
+
     References
     ----------
     not yet
@@ -1062,6 +1069,12 @@ class HurdleCountModel(CountModel):
             self.model2 = TruncatedLFNegativeBinomialP(self.endog, self.exog,
                                                        p=p)
             self.k_extra2 += 1
+
+        # The component models are created from the ndarray self.exog and
+        # name the columns x1, x2, ..., which would be the names of the
+        # parameters of this model. Use the names of the columns of exog.
+        for model in (self.model1, self.model2):
+            model.exog_names[:self.k_exog] = self.exog_names[:self.k_exog]
 
     @property
     def _k_zero(self):
