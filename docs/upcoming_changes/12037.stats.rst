@@ -1,1 +1,0 @@
-- ``confint_poisson`` with ``method="midp-c"`` finds its limits by root finding instead of minimizing the squared p-value, so small counts with a small ``alpha`` no longer raise and the limits are accurate to about 1e-13 relative. :pr:`12037`
