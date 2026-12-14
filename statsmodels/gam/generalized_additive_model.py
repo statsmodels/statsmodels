@@ -273,8 +273,9 @@ class GLMGamResults(GLMResults):
 
         Returns
         -------
-        prediction : ndarray, pandas.Series or pandas.DataFrame
-            predicted values
+        prediction : ndarray or pandas.Series
+            predicted values, a Series if the model was created with
+            ``from_formula`` and ``exog`` is given
 
         Raises
         ------
