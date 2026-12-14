@@ -698,7 +698,12 @@ class BinaryModel(DiscreteModel):
 
     def fit_constrained(self, constraints, start_params=None, **fit_kwds):
 
-        res = fit_constrained_wrap(self, constraints, start_params=None, **fit_kwds)
+        res = fit_constrained_wrap(
+            self, constraints, start_params=start_params, **fit_kwds
+        )
+        # the dummy results of the wrap have the defaults of the covariance
+        res._results.cov_type = res.results_constrained.cov_type
+        res._results.cov_kwds = res.results_constrained.cov_kwds
         return res
 
     fit_constrained.__doc__ = fit_constrained_wrap.__doc__
