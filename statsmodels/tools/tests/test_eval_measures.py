@@ -337,3 +337,13 @@ def test_measures_narrow_integer_input(measure, dtype, x1, x2):
     res = measure(x1, x2)
     assert_allclose(res, expected, rtol=1e-14)
     assert np.asarray(res).dtype == np.float64
+
+
+@pytest.mark.filterwarnings("ignore:the matrix subclass")
+def test_rmspe_matrix_input():
+    # array_like converts a subclass to an ndarray, as np.asarray does, so the
+    # flat iterator of a 2-D matrix no longer raises, GH 11502
+    x1 = np.matrix([[1.0, 2.0], [3.0, 4.0]])
+    x2 = np.matrix([[1.5, 2.5], [3.5, 4.5]])
+    expected = rmspe(np.asarray(x1), np.asarray(x2))
+    assert_equal(rmspe(x1, x2), expected)

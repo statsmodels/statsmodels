@@ -13,30 +13,6 @@ import numpy as np
 from statsmodels.tools.validation import array_like
 
 
-def _as_float_array(x):
-    """
-    Convert an array to float64 when it is integer or boolean
-
-    The difference between two narrow integer arrays, or its square, overflows
-    in the integer dtype. Computing in floating point avoids the overflow. A
-    floating point input keeps its dtype.
-
-    Parameters
-    ----------
-    x : array_like
-        The array to convert.
-
-    Returns
-    -------
-    ndarray
-        `x` as an array, with integer and boolean input converted to float64.
-    """
-    x = np.asanyarray(x)
-    if x.dtype.kind in "biu":
-        x = x.astype(np.float64)
-    return x
-
-
 def _nan_reduction_result(arr, axis):
     """
     Explicit nan with the shape a reduction of `arr` over `axis` would give
@@ -84,9 +60,9 @@ def mse(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass, for example
-    numpy matrices will silently produce an incorrect result.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -94,8 +70,8 @@ def mse(x1, x2, axis=0):
        narrow integer types such as int16 and uint8 are no longer wrong.
 
     """
-    x1 = _as_float_array(x1)
-    x2 = _as_float_array(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.mean((x1 - x2) ** 2, axis=axis)
 
 
@@ -119,9 +95,9 @@ def rmse(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass, for example
-    numpy matrices will silently produce an incorrect result.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -129,8 +105,8 @@ def rmse(x1, x2, axis=0):
        narrow integer types such as int16 and uint8 are no longer wrong.
 
     """
-    x1 = _as_float_array(x1)
-    x2 = _as_float_array(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.sqrt(mse(x1, x2, axis=axis))
 
 
@@ -154,19 +130,24 @@ def rmspe(y, y_hat, axis=0, zeros=np.nan):
     rmspe : ndarray or float
        Root Mean Squared Percentage Error along given axis.
 
+    Notes
+    -----
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
+
     .. versionchanged:: 0.16.0
 
        Integer and boolean inputs are now converted to float64, so results for
        narrow integer types such as int16 and uint8 are no longer wrong.
 
     """
-    y_hat = _as_float_array(y_hat)
-    y = _as_float_array(y)
+    y_hat = array_like(y_hat, "y_hat", mindim=None)
+    y = array_like(y, "y", mindim=None)
     error = y - y_hat
     loc = y != 0
     loc = loc.ravel()
-    # an integer error would truncate the percentage errors and cannot hold nan
-    percentage_error = np.full_like(error, zeros, dtype=np.result_type(error, 1.0))
+    percentage_error = np.full_like(error, zeros)
     percentage_error.flat[loc] = error.flat[loc] / y.flat[loc]
     mspe = np.nanmean(percentage_error ** 2, axis=axis) * 100
     return np.sqrt(mspe)
@@ -192,8 +173,9 @@ def maxabs(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -201,8 +183,8 @@ def maxabs(x1, x2, axis=0):
        narrow integer types such as int16 and uint8 are no longer wrong.
 
     """
-    x1 = _as_float_array(x1)
-    x2 = _as_float_array(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     absdiff = np.abs(x1 - x2)
     if absdiff.size == 0:
         # np.max has no identity element for an empty input
@@ -230,8 +212,9 @@ def meanabs(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -239,8 +222,8 @@ def meanabs(x1, x2, axis=0):
        narrow integer types such as int16 and uint8 are no longer wrong.
 
     """
-    x1 = _as_float_array(x1)
-    x2 = _as_float_array(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.mean(np.abs(x1 - x2), axis=axis)
 
 
@@ -264,8 +247,9 @@ def medianabs(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -273,8 +257,8 @@ def medianabs(x1, x2, axis=0):
        narrow integer types such as int16 and uint8 are no longer wrong.
 
     """
-    x1 = _as_float_array(x1)
-    x2 = _as_float_array(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.median(np.abs(x1 - x2), axis=axis)
 
 
@@ -298,8 +282,9 @@ def bias(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -307,8 +292,8 @@ def bias(x1, x2, axis=0):
        narrow integer types such as int16 and uint8 are no longer wrong.
 
     """
-    x1 = _as_float_array(x1)
-    x2 = _as_float_array(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.mean(x1 - x2, axis=axis)
 
 
@@ -332,8 +317,9 @@ def medianbias(x1, x2, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -341,8 +327,8 @@ def medianbias(x1, x2, axis=0):
        narrow integer types such as int16 and uint8 are no longer wrong.
 
     """
-    x1 = _as_float_array(x1)
-    x2 = _as_float_array(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.median(x1 - x2, axis=axis)
 
 
@@ -368,8 +354,9 @@ def vare(x1, x2, ddof=0, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -377,8 +364,8 @@ def vare(x1, x2, ddof=0, axis=0):
        narrow integer types such as int16 and uint8 are no longer wrong.
 
     """
-    x1 = _as_float_array(x1)
-    x2 = _as_float_array(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.var(x1 - x2, ddof=ddof, axis=axis)
 
 
@@ -404,8 +391,9 @@ def stde(x1, x2, ddof=0, axis=0):
     Notes
     -----
     If ``x1`` and ``x2`` have different shapes, then they need to broadcast.
-    This uses ``numpy.asanyarray`` to convert the input. Whether this is the
-    desired result or not depends on the array subclass.
+    This uses ``statsmodels.tools.validation.array_like`` to convert the input
+    to a floating point ndarray, so a subclass of ndarray such as
+    ``numpy.matrix`` or a masked array is converted as ``numpy.asarray`` does.
 
     .. versionchanged:: 0.16.0
 
@@ -413,8 +401,8 @@ def stde(x1, x2, ddof=0, axis=0):
        narrow integer types such as int16 and uint8 are no longer wrong.
 
     """
-    x1 = _as_float_array(x1)
-    x2 = _as_float_array(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     return np.std(x1 - x2, ddof=ddof, axis=axis)
 
 
@@ -464,10 +452,8 @@ def iqr(x1, x2, axis=0):
        narrow integer types such as int16 and uint8 are no longer wrong.
 
     """
-    x1 = array_like(x1, "x1", dtype=None, mindim=None)
-    x2 = array_like(x2, "x2", dtype=None, mindim=None)
-    x1 = _as_float_array(x1)
-    x2 = _as_float_array(x2)
+    x1 = array_like(x1, "x1", mindim=None)
+    x2 = array_like(x2, "x2", mindim=None)
     xdiff = x1 - x2
     if axis is None:
         xdiff = xdiff.ravel()
