@@ -74,17 +74,14 @@ class BayesGaussMI:
         self.nvar = self.mask.shape[1]
         self.rng = check_random_state(rng)
 
-        # Identify all distinct missing data patterns
-        z = 1 + np.log(1 + np.arange(self.mask.shape[1]))
-        c = np.dot(self.mask, z)
+        # Identify all distinct missing data patterns, in the order of
+        # their first appearance
         rowmap = {}
-        for i, v in enumerate(c):
-            if v == 0:
+        for i, row in enumerate(self.mask):
+            if not row.any():
                 # No missing values
                 continue
-            if v not in rowmap:
-                rowmap[v] = []
-            rowmap[v].append(i)
+            rowmap.setdefault(row.tobytes(), []).append(i)
         self.patterns = [np.asarray(v) for v in rowmap.values()]
 
         # Simple starting values for mean and covariance
