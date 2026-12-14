@@ -143,42 +143,28 @@ def is_float_index(index: pd.Index) -> bool:
     )
 
 
-def rands_array(generator=None, nchars=10, size=10, dtype="O"):
+def rands_array(generator, nchars, size):
     """
-    Generate an array of byte strings
+    Generate an array of random strings
 
     Parameters
     ----------
-    generator : numpy.random.Generator, optional
-        A NumPy random generator. If None, ``np.random.default_rng()`` is
-        used.
-    nchars : int, optional
+    generator : numpy.random.Generator
+        A NumPy random generator.
+    nchars : int
         The number of characters in each string.
-    size : int or tuple[int, ...], optional
-        The shape of the output array.
-    dtype : str or None, optional
-        The dtype to cast the output to. If None, the raw string array is
-        returned.
+    size : int
+        The number of strings.
 
     Returns
     -------
     ndarray
-        An array of random strings.
+        An array of `size` random strings of letters and digits.
     """
-    if generator is None:
-        generator = np.random.default_rng()
     rands_chars = np.array(
         list(string.ascii_letters + string.digits), dtype=(np.str_, 1)
     )
-    retval = (
-        generator.choice(rands_chars, size=nchars * np.prod(size))
-        .view((np.str_, nchars))
-        .reshape(size)
-    )
-    if dtype is None:
-        return retval
-    else:
-        return retval.astype(dtype)
+    return generator.choice(rands_chars, size=nchars * size).view((np.str_, nchars))
 
 
 def make_dataframe(generator=None):
@@ -240,10 +226,7 @@ def get_cached_func(cached_prop):
     callable
         The wrapped function.
     """
-    try:
-        return cached_prop.fget
-    except AttributeError:
-        return cached_prop.func
+    return cached_prop.fget
 
 
 def call_cached_func(cached_prop, *args, **kwargs):

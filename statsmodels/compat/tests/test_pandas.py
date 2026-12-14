@@ -1,14 +1,25 @@
 from statsmodels.compat.pandas import (
+    assert_frame_equal,
+    cache_readonly as pandas_cache_readonly,
+    call_cached_func,
     deprecate_kwarg,
+    get_cached_doc,
+    get_cached_func,
     is_float_index,
     is_int_index,
+    make_dataframe,
 )
 
+import string
 import warnings
 
 import numpy as np
+from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
+
+from statsmodels.regression.linear_model import OLS, RegressionResults
+from statsmodels.tools._decorators import cache_readonly
 
 
 @pytest.mark.parametrize("int_type", ["u", "i"])
@@ -24,6 +35,71 @@ def test_is_float_index(float_size):
     index = pd.Index(np.arange(100.0), dtype=f"f{float_size}")
     assert is_float_index(index)
     assert not is_int_index(index)
+
+
+def test_make_dataframe():
+    # The labels of the index are drawn first, 10 characters each, then 30
+    # standard normal values for each of the columns A, B, C and D
+    df = make_dataframe(np.random.default_rng(1234))
+    rng = np.random.default_rng(1234)
+    chars = rng.choice(list(string.ascii_letters + string.digits), size=300)
+    labels = ["".join(chars[10 * i : 10 * (i + 1)]) for i in range(30)]
+    values = {col: rng.standard_normal(30) for col in "ABCD"}
+    expected = pd.DataFrame(values, index=pd.Index(np.array(labels, dtype=object)))
+    assert_frame_equal(df, expected)
+
+
+def test_make_dataframe_default_generator():
+    df = make_dataframe()
+    assert df.shape == (30, 4)
+    assert list(df.columns) == ["A", "B", "C", "D"]
+    assert (df.dtypes == np.float64).all()
+    allowed = set(string.ascii_letters + string.digits)
+    assert all(len(label) == 10 and set(label) <= allowed for label in df.index)
+
+
+@pytest.mark.parametrize(
+    "decorator",
+    [cache_readonly, pandas_cache_readonly],
+    ids=["statsmodels", "pandas"],
+)
+def test_cached_func(decorator):
+    def value(self):
+        """The number of calls"""
+        self.calls += 1
+        return self.calls
+
+    class Cached:
+        def __init__(self):
+            self.calls = 0
+
+        cached_value = decorator(value)
+
+    obj = Cached()
+    assert obj.cached_value == 1
+    assert obj.cached_value == 1
+    assert get_cached_func(Cached.cached_value) is value
+    assert get_cached_doc(Cached.cached_value) == "The number of calls"
+    # The underlying function is called again, the cached value is unchanged
+    assert call_cached_func(Cached.cached_value, obj) == 2
+    assert obj.cached_value == 1
+
+
+def test_call_cached_func_bypasses_cache():
+    rng = np.random.default_rng(0)
+    exog = np.column_stack([np.ones(50), rng.standard_normal((50, 2))])
+    endog = exog @ [1.0, 0.5, -0.25] + rng.standard_normal(50)
+    res = OLS(endog, exog).fit()
+    sentinel = object()
+    res._cache["aic"] = sentinel
+    # Gaussian log-likelihood at the least squares estimate
+    nobs = 50
+    ssr = np.linalg.lstsq(exog, endog, rcond=None)[1][0]
+    llf = -nobs / 2 * (np.log(2 * np.pi) + np.log(ssr / nobs) + 1)
+    expected = -2 * llf + 2 * 3
+    aic = call_cached_func(RegressionResults.aic, res)
+    assert_allclose(aic, expected, rtol=1e-12)
+    assert res.aic is sentinel
 
 
 # Tests for vendored deprecate_kwarg. Adapted directly from:
