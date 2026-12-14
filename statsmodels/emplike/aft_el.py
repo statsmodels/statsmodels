@@ -459,20 +459,21 @@ class AFTResults(OptAFT):
 
         Parameters
         ----------
-        b0_vals : list of float
-            The value of parameters to be tested
-        param_nums : list of int
+        b0_vals : array_like
+            The values of the parameters to be tested, one for each entry
+            of ``param_nums``.
+        param_nums : array_like of int
             Which parameters to be tested
-        maxiter : int, optional
-            How many iterations to use in the EM algorithm.  Default is 30
         ftol : float, optional
             The function tolerance for the EM optimization.
             Default is ``10**-5``
+        maxiter : int, optional
+            How many iterations to use in the EM algorithm.  Default is 30
 
         Returns
         -------
         test_results : tuple of float
-            The log-likelihood and p-value of the test.
+            -2 times the log-likelihood ratio and the p-value of the test.
 
         Notes
         -----
@@ -488,27 +489,21 @@ class AFTResults(OptAFT):
         --------
         >>> import statsmodels.api as sm
         >>> import numpy as np
+        >>> data = sm.datasets.heart.load()
+        >>> y = np.log10(data.endog.to_numpy())
+        >>> x = sm.add_constant(data.exog.to_numpy())
+        >>> cens = data.censors.to_numpy()
+        >>> res = sm.emplike.emplikeAFT(y, x, cens).fit()
 
-        # Test parameter is .05 in one regressor no intercept model
-        >>> data=sm.datasets.heart.load()
-        >>> y = np.log10(data.endog)
-        >>> x = data.exog
-        >>> cens = data.censors
-        >>> model = sm.emplike.emplikeAFT(y, x, cens)
-        >>> res=model.test_beta([0], [0])
-        >>> res
-        (1.4657739632606308, 0.22601365256959183)
+        Test that the slope is 0
 
-        # Test slope is 0 in a model with intercept
+        >>> res.test_beta([0], [1])
+        (np.float64(4.62348780567...), np.float64(0.03153704919...))
 
-        >>> data=sm.datasets.heart.load()
-        >>> y = np.log10(data.endog)
-        >>> x = data.exog
-        >>> cens = data.censors
-        >>> model = sm.emplike.emplikeAFT(y, sm.add_constant(x), cens)
-        >>> res = model.test_beta([0], [1])
-        >>> res
-        (4.623487775078047, 0.031537049752572731)
+        Test the intercept and the slope jointly
+
+        >>> res.test_beta([3.5, -0.035], [0, 1])
+        (np.float64(11.8067966721...), np.float64(0.00273015106...))
         """
         censors = self.model.censors
         endog = self.model.endog
