@@ -227,9 +227,12 @@ def test_confint_poisson_midp_small_count(count, nobs, alpha):
 
 
 def test_confint_poisson_midp_mpmath():
-    # Roots of the mid-p tails computed with mpmath.findroot at 30 digits, e.g.
-    # for count 1 the lower limit solves
-    # 1 - exp(-m) - 0.5 * m * exp(-m) = alpha / 2
+    # Roots of the mid-p tails computed with mpmath.findroot at 30 digits. For
+    # count 1 and nobs 1 and alpha = 0.05 the limits are
+    #   mp.mp.dps = 30
+    #   tail = lambda m: mp.exp(-m) * (1 + m / 2)  # P(X < 1) + P(X = 1) / 2
+    #   mp.findroot(lambda m: 1 - tail(m) - mp.mpf("0.025"), 0.05)  # lower
+    #   mp.findroot(lambda m: tail(m) - mp.mpf("0.025"), 5)  # upper
     ci = confint_poisson(1, 1, method="midp-c")
     assert_allclose(ci, (0.0500203448353354895, 4.93186052470677337), rtol=1e-11)
     ci = confint_poisson(5, 1, method="midp-c")
