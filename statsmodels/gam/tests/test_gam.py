@@ -1105,6 +1105,40 @@ def test_predict_with_mismatched_design_matrix_exog():
         res.predict(exog=exog_other, exog_smooth=data["Week"].values)
 
 
+@pytest.fixture(params=["patsy", "formulaic"])
+def formula_engine(request, monkeypatch):
+    import statsmodels.formula
+
+    pytest.importorskip(request.param)
+    monkeypatch.setattr(statsmodels.formula.options, "formula_engine", request.param)
+    return request.param
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("kind", ["column", "row"])
+def test_predict_formula_exog_series(formula_engine, kind):
+    # A Series named as a variable of the formula is a column of that
+    # variable, a Series with another name is a row. Both engines give the
+    # fitted values in-sample. With formulaic, this raised AttributeError.
+    rng = np.random.default_rng(20261214)
+    nobs = 50
+    data = pd.DataFrame({"x1": rng.standard_normal(nobs), "s": np.linspace(0, 1, nobs)})
+    data["y"] = 1 + data["x1"] + np.sin(5 * data["s"]) + rng.normal(0, 0.1, nobs)
+    data.index = [f"obs{i}" for i in range(nobs)]
+    smoother = BSplines(data["s"], df=6, degree=3, constraints="center")
+    res = GLMGam.from_formula("y ~ x1", data=data, smoother=smoother, alpha=1).fit()
+    if kind == "column":
+        exog = data["x1"].iloc[:5]
+        index = data.index[:5]
+    else:
+        exog = data[["x1"]].iloc[3]
+        index = data.index[3:4]
+    exog_smooth = data["s"].loc[index].to_numpy()
+    predicted = res.predict(exog, exog_smooth=exog_smooth)
+    assert list(predicted.index) == list(index)
+    assert_allclose(predicted.to_numpy(), res.fittedvalues.loc[index], rtol=1e-12)
+
+
 @pytest.mark.parametrize("model_class", [GLMGam, LogitGam])
 @pytest.mark.parametrize("alpha", [0, 1])
 @pytest.mark.parametrize("constraint_format", ["string", "list", "tuple"])
