@@ -6,6 +6,7 @@ Created on Wed May 30 15:11:09 2018
 
 from dataclasses import dataclass
 from typing import ClassVar
+import warnings
 
 import numpy as np
 from scipy import stats
@@ -300,8 +301,12 @@ def score_test(
 
         .. deprecated:: 0.15.0
 
-            This parameter has no effect and will be removed in a future
-            release.
+            This parameter has no effect and will be removed after
+            statsmodels 0.18 is released.
+
+        .. versionchanged:: 0.16.0
+
+            Passing return_object gives a FutureWarning.
 
     Returns
     -------
@@ -378,6 +383,15 @@ def score_test(
     hypothesis = string_like(
         hypothesis, "hypothesis", options=("joint", "separate"), lower=False
     )
+    if return_object is not None:
+        warnings.warn(
+            "return_object has no effect and will be removed after "
+            "statsmodels 0.18 is released. score_test always returns a "
+            "ScoreTestResult. Stop passing return_object to silence this "
+            "warning.",
+            FutureWarning,
+            stacklevel=3,
+        )
     # TODO: we are computing unnecessary things for cov_type nonrobust
     if hasattr(self, "_results"):
         # use numpy if we have wrapper, not relevant if method

@@ -375,6 +375,25 @@ def test_score_test_errors(poisson_data):
         res_c.score_test(exog_extra=exog_extra)
 
 
+@pytest.mark.parametrize("model", ["glm", "poisson"])
+@pytest.mark.parametrize("return_object", [True, False])
+def test_score_test_return_object_deprecated(poisson_data, model, return_object):
+    # return_object has no effect
+    endog, exog, exog_extra = poisson_data
+    if model == "glm":
+        res = GLM(endog, exog, family=families.Poisson()).fit()
+    else:
+        res = Poisson(endog, exog).fit(disp=0)
+    st = res.score_test(exog_extra=exog_extra)
+    with pytest.warns(FutureWarning, match="return_object has no effect") as rec:
+        st_ro = res.score_test(exog_extra=exog_extra, return_object=return_object)
+    # the warning points to the caller of score_test
+    assert rec[0].filename == __file__
+    assert_allclose(st_ro.statistic, st.statistic, rtol=1e-13)
+    assert_allclose(st_ro.pvalue, st.pvalue, rtol=1e-13)
+    assert_equal(st_ro.k_constraint, st.k_constraint)
+
+
 @pytest.fixture(scope="module")
 def poisson_overdispersed():
     rng = np.random.default_rng(1122)
