@@ -152,7 +152,11 @@ class TestKDEGauss(CheckKDE):
         npt.assert_allclose(sf, kde.sf)
 
     def test_icdf_gridded(self):
-        kde = self.res1
+        # icdf is cached and warns only when it is computed, so the model is
+        # fit here: res1 is shared with the other tests and the threads of
+        # pytest-run-parallel, and the first of them to read icdf would see
+        # the only warning
+        kde = self.result_factory()
         icdf = KCDEResults["gau_icdf"]
         with pytest.warns(FutureWarning, match="icdf returns the sample quantiles"):
             npt.assert_allclose(icdf, kde.icdf)
