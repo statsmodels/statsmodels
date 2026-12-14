@@ -841,6 +841,84 @@ def test_predict_survival_r(ties, surv_r):
     assert_allclose(pred.predicted_values, surv_r, rtol=1e-9)
 
 
+def _array_like_inputs(kind, values):
+    # lists, tuples and pandas Series with an index that is not 0, ..., n - 1
+    if kind == "list":
+        return list(values)
+    if kind == "tuple":
+        return tuple(values)
+    return pd.Series(values, index=np.arange(len(values)) + 100)
+
+
+@pytest.mark.parametrize("kind", ["list", "tuple", "series"])
+def test_init_array_like(kind):
+    # status, entry, strata and offset are array_like. Lists and tuples raised
+    # AttributeError in the missing data handling.
+    time, status, exog, entry, strata, offset = _baseline_hazard_data()
+    strata = np.where(strata == 0, "a", "b")
+    kwds = {"status": status, "entry": entry, "strata": strata, "offset": offset}
+    res = PHReg(time, exog, ties="efron", **kwds).fit(disp=0)
+    kwds_x = {k: _array_like_inputs(kind, v) for k, v in kwds.items()}
+    mod_x = PHReg(time, exog, ties="efron", **kwds_x)
+    assert_allclose(mod_x.loglike(res.params), res.llf, rtol=1e-12)
+    assert_allclose(mod_x.score(res.params), res.model.score(res.params), atol=1e-12)
+    res_x = mod_x.fit(disp=0)
+    assert_allclose(res_x.params, res.params, rtol=1e-10)
+    assert_allclose(res_x.bse, res.bse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("kind", ["list", "tuple", "series"])
+@pytest.mark.parametrize("pred_type", ["lhr", "hr", "cumhaz", "surv"])
+def test_predict_array_like(kind, pred_type):
+    # endog, strata and offset of predict are array_like. A list of endog
+    # values and Series with an index that is not 0, ..., n - 1 raised, a list
+    # of string strata gave NaN, and a Series offset was aligned by its index.
+    time, status, exog, entry, strata, offset = _baseline_hazard_data()
+    strata = np.where(strata == 0, "a", "b")
+    res = PHReg(time, exog, status, strata=strata, offset=offset).fit(disp=0)
+    ix = np.r_[3, 50, 7, 61, 0, 44]
+    kwds = {"endog": time[ix], "strata": strata[ix], "offset": offset[ix]}
+    pred = res.predict(exog=exog[ix], pred_type=pred_type, **kwds)
+    kwds_x = {k: _array_like_inputs(kind, v) for k, v in kwds.items()}
+    pred_x = res.predict(exog=exog[ix], pred_type=pred_type, **kwds_x)
+    assert isinstance(pred_x.predicted_values, np.ndarray)
+    assert np.all(np.isfinite(pred.predicted_values))
+    assert_allclose(pred_x.predicted_values, pred.predicted_values, rtol=1e-12)
+    if pred_type == "lhr":
+        assert_allclose(pred_x.standard_errors, pred.standard_errors, rtol=1e-12)
+    # the definition of the predictions
+    lhr = exog[ix] @ res.params + offset[ix]
+    if pred_type in ("lhr", "hr"):
+        expected = lhr if pred_type == "lhr" else np.exp(lhr)
+    else:
+        bhaz = res.baseline_cumulative_hazard_function
+        cumhaz = [bhaz[s](t) for s, t in zip(strata[ix], time[ix], strict=True)]
+        cumhaz = np.exp(lhr) * np.array(cumhaz)
+        expected = cumhaz if pred_type == "cumhaz" else np.exp(-cumhaz)
+    assert_allclose(pred.predicted_values, expected, rtol=1e-12)
+
+
+def test_predict_invalid_arguments():
+    time, status, exog, _, _, _ = _baseline_hazard_data()
+    res = PHReg(time, exog, status).fit(disp=0)
+    mod = res.model
+    with pytest.raises(ValueError, match="pred_type"):
+        res.predict(pred_type="hazard")
+    # pred_type is not case sensitive
+    pred = res.predict(pred_type="LHR").predicted_values
+    assert_allclose(pred, exog @ res.params, rtol=1e-12)
+    with pytest.raises(ValueError, match="params"):
+        mod.predict(np.ones((2, 2)))
+    with pytest.raises(ValueError, match="cov_params"):
+        mod.predict(res.params, cov_params=np.ones((2, 2, 2)))
+    with pytest.raises(ValueError, match="endog"):
+        mod.predict(res.params, endog=np.ones((len(time), 2)), pred_type="surv")
+    # pred_only is a bool
+    with pytest.warns(FutureWarning, match="pred_only"):
+        pred = mod.predict(res.params, pred_only="yes")
+    assert_allclose(pred, exog @ res.params, rtol=1e-12)
+
+
 @pytest.mark.parametrize("case", ["plain", "full"])
 @pytest.mark.parametrize("ties", ["breslow", "efron"])
 def test_get_distribution_masses(case, ties):

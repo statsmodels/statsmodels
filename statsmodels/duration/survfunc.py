@@ -3,7 +3,7 @@ import pandas as pd
 from scipy.stats.distributions import chi2, norm
 
 from statsmodels.graphics import utils
-from statsmodels.tools.validation import string_like
+from statsmodels.tools.validation import array_like, string_like
 
 
 def _calc_survfunc_right(time, status, weights=None, entry=None, compress=True,
@@ -404,6 +404,12 @@ class SurvfuncRight:
     the censoring becomes independent when conditioning on the
     covariates in exog.  See Zeng et al. (2004) for details.
 
+    .. versionchanged:: 0.16.0
+
+       The arguments are converted to arrays before they are checked. Before,
+       a list `exog` raised an ``AttributeError``, and with lists `time` and
+       `entry`, an entry time on or after the event time was not detected.
+
     References
     ----------
     D. Zeng (2004).  Estimating marginal survival function by
@@ -415,22 +421,25 @@ class SurvfuncRight:
     def __init__(self, time, status, entry=None, title=None,
                  freq_weights=None, exog=None, bw_factor=1.):
 
+        # Convert before the checks, which need arrays
+        time = self.time = array_like(time, "time", dtype=None)
+        status = self.status = array_like(status, "status", dtype=None)
+        freq_weights = self.freq_weights = array_like(
+            freq_weights, "freq_weights", dtype=None, optional=True
+        )
+        entry = array_like(entry, "entry", dtype=None, optional=True)
+        exog = array_like(exog, "exog", dtype=None, optional=True)
         _checkargs(time, status, entry, freq_weights, exog)
-        time = self.time = np.asarray(time)
-        status = self.status = np.asarray(status)
-        self.freq_weights = None
-        if freq_weights is not None:
-            freq_weights = self.freq_weights = np.asarray(freq_weights)
 
         if entry is not None:
-            entry = self.entry = np.asarray(entry)
+            self.entry = entry
 
         self.title = "" if not title else title
         if exog is not None:
             if entry is not None:
                 raise ValueError("exog and entry cannot both be present")
             from ._kernel_estimates import _kernel_survfunc
-            exog = self.exog = np.asarray(exog)
+            self.exog = exog
             nobs = exog.shape[0]
             kw = nobs**(-1/3.0) * bw_factor
 
