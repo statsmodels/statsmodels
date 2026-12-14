@@ -142,6 +142,26 @@ class PatsyFormula:
         self.formula = "0 + " + formula
 
 
+# The largest number of terms that the default formulas of MICEData join
+# with "+" without parentheses
+_MAX_FLAT_TERMS = 100
+
+
+def _sum_terms(terms):
+    """
+    Join terms with "+", grouping long sums in nested parentheses
+
+    The patsy formula parser recurses once per "+", so a sum of a few
+    hundred terms exceeded the recursion limit (gh-4369).  The groups keep
+    the terms and their order, and the depth of the nesting grows with the
+    logarithm of the number of terms.
+    """
+    if len(terms) <= _MAX_FLAT_TERMS:
+        return " + ".join(terms)
+    mid = len(terms) // 2
+    return f"({_sum_terms(terms[:mid])}) + ({_sum_terms(terms[mid:])})"
+
+
 class MICEData:
 
     __doc__ = f"""\
@@ -394,7 +414,10 @@ class MICEData:
             Conditional formula for imputation. Defaults to a formula
             with main effects for all other variables in dataset.  The
             formula should only include an expression for the mean
-            structure, e.g., use 'x1 + x2' not 'x4 ~ x1 + x2'.
+            structure, e.g., use 'x1 + x2' not 'x4 ~ x1 + x2'.  If there are
+            more than 100 other variables, the main effects of the default
+            formula are grouped in nested parentheses, which gives the same
+            model.
         model_class : statsmodels model, optional
             Conditional model for imputation. Defaults to OLS.  See below
             for more information.
@@ -429,7 +452,7 @@ class MICEData:
 
         if formula is None:
             main_effects = [x for x in self.data.columns if x != endog_name]
-            fml = endog_name + " ~ " + " + ".join(main_effects)
+            fml = endog_name + " ~ " + _sum_terms(main_effects)
             self.conditional_formula[endog_name] = fml
         else:
             fml = endog_name + " ~ " + formula
