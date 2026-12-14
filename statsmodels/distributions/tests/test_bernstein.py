@@ -176,6 +176,23 @@ def test_bernstein_distribution_2d():
     assert_allclose(pdf_bp, pdfv, atol=0.01, rtol=0.04)
     assert_array_less(np.median(np.abs(pdf_bp - pdfv)), 0.05)
 
+    # a single point is a 1-dim x, the result has one element
+    cdf_pt = bpd.cdf([0.3, 0.7])
+    assert cdf_pt.shape == (1,)
+    assert_allclose(cdf_pt, bpd.cdf([[0.3, 0.7]]), rtol=1e-13)
+    pdf_pt = bpd.pdf([0.3, 0.7])
+    assert pdf_pt.shape == (1,)
+    assert_allclose(pdf_pt, bpd.pdf([[0.3, 0.7]]), rtol=1e-13)
+    # uniform distribution in the unit cube, with 3 random variables
+    g1, g2 = np.linspace(0, 1, 4), np.linspace(0, 1, 5)
+    cube = g1[:, None, None] * g1[None, :, None] * g2[None, None, :]
+    cdf_pt = BernsteinDistribution(cube).cdf([0.3, 0.7, 0.6])
+    assert cdf_pt.shape == (1,)
+    assert_allclose(cdf_pt, 0.3 * 0.7 * 0.6, rtol=1e-12)
+    pdf_pt = BernsteinDistribution(cube).pdf([0.3, 0.7, 0.6])
+    assert pdf_pt.shape == (1,)
+    assert_allclose(pdf_pt, 1.0, rtol=1e-12)
+
     # check marginal cdfs
     # get marginal cdf
     xx = np.column_stack((np.linspace(0, 1, 5), np.ones(5)))

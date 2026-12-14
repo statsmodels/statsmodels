@@ -137,7 +137,14 @@ class BernsteinDistribution:
         Returns
         -------
         ndarray
-            Cdf values evaluated at `x`.
+            Cdf values evaluated at `x`. A single point gives an array with
+            one element.
+
+            .. versionchanged:: 0.16.0
+
+               A single point, a 1-dim `x` with one element for each
+               random variable, returns an array with one element. It
+               returned an array that repeated the value k_dim times.
 
         Notes
         -----
@@ -167,7 +174,14 @@ class BernsteinDistribution:
         Returns
         -------
         ndarray
-            Pdf values evaluated at `x`.
+            Pdf values evaluated at `x`. A single point gives an array with
+            one element.
+
+            .. versionchanged:: 0.16.0
+
+               A single point, a 1-dim `x` with one element for each
+               random variable, returns an array with one element. It
+               returned an array that repeated the value k_dim times.
 
         Notes
         -----
