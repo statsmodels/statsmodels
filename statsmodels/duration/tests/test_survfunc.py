@@ -90,6 +90,63 @@ def test_survfunc2():
     assert_allclose(sr.n_events, n_events2)
 
 
+def test_api():
+    import statsmodels.api as sm
+    from statsmodels.duration import api
+    from statsmodels.duration.hazard_regression import PHReg
+
+    assert api.PHReg is PHReg
+    assert sm.PHReg is PHReg
+    assert api.SurvfuncRight is SurvfuncRight
+    assert sm.SurvfuncRight is SurvfuncRight
+    assert api.CumIncidenceRight is CumIncidenceRight
+    assert api.survdiff is survdiff
+    assert sorted(api.__all__) == [
+        "CumIncidenceRight", "PHReg", "SurvfuncRight", "survdiff"
+    ]
+
+
+_x3 = np.arange(6.0).reshape(3, 2)
+
+
+@pytest.mark.parametrize(
+    "cls, args, kwds, match",
+    [
+        (SurvfuncRight, ([1, 2, 3], [1, 0]), {}, "time and status"),
+        (CumIncidenceRight, ([1, 2, 3], [1, 0]), {}, "time and status"),
+        (SurvfuncRight, ([1, 2, 3], [1, 0, 1]), {"entry": [0, 0]}, "same length"),
+        (
+            SurvfuncRight,
+            (np.r_[1, 2, 3], np.r_[1, 0, 1]),
+            {"entry": np.r_[0, 2, 1]},
+            "Entry times must not occur on or after",
+        ),
+        (
+            SurvfuncRight,
+            ([1, 2, 3], [1, 0, 1]),
+            {"freq_weights": [1, 2]},
+            "weights, time and status",
+        ),
+        (
+            CumIncidenceRight,
+            ([1, 2, 3], [1, 0, 2]),
+            {"freq_weights": [1, 2]},
+            "weights, time and status",
+        ),
+        (SurvfuncRight, ([1, 2], [1, 0]), {"exog": _x3}, "the rows of exog"),
+        (
+            SurvfuncRight,
+            ([1, 2, 3], [1, 0, 1]),
+            {"exog": _x3, "entry": [0, 0, 0]},
+            "exog and entry cannot both",
+        ),
+    ],
+)
+def test_invalid_arguments(cls, args, kwds, match):
+    with pytest.raises(ValueError, match=match):
+        cls(*args, **kwds)
+
+
 def test_survdiff_basic():
 
     # Constants taken from R, code above
@@ -100,6 +157,19 @@ def test_survdiff_basic():
     z, p = survdiff(ti, st, groups)
     assert_allclose(z, 2.14673, atol=1e-4, rtol=1e-4)
     assert_allclose(p, 0.14287, atol=1e-4, rtol=1e-4)
+
+
+def test_survdiff_invalid_weight_type():
+    ti = np.concatenate((ti1, ti2))
+    st = np.concatenate((st1, st2))
+    groups = np.r_[np.zeros(len(ti1)), np.ones(len(ti2))]
+    with pytest.raises(ValueError, match="requires specification of fh_p"):
+        survdiff(ti, st, groups, weight_type="fh")
+    with pytest.raises(ValueError, match="weight_type not implemented"):
+        survdiff(ti, st, groups, weight_type="peto")
+    # weight_type is not case sensitive
+    z, p = survdiff(ti, st, groups, weight_type="GB")
+    assert_allclose([z, p], survdiff(ti, st, groups, weight_type="gb"), rtol=1e-12)
 
 
 def test_simultaneous_cb():
@@ -139,6 +209,9 @@ def test_simultaneous_cb_uses_total_sample_size():
     assert_allclose([lcb[ix], ucb[ix]], [0.2404046938, 0.6655467336], rtol=1e-7)
     lcb, ucb = sf.simultaneous_cb(transform="arcsin")
     assert_allclose([lcb[ix], ucb[ix]], [0.2545953816, 0.6855519801], rtol=1e-7)
+    # The critical value of the band is only available for alpha = 0.05
+    with pytest.raises(ValueError, match=r"alpha must be set to 0\.05"):
+        sf.simultaneous_cb(alpha=0.1)
 
 
 @pytest.mark.parametrize("transform", ["log", "arcsin"])
@@ -220,6 +293,29 @@ def test_quantile_exact_tie_censoring_weights(case):
         assert np.isnan(q)
     else:
         assert q == expected
+
+
+@pytest.mark.parametrize("method", ["cloglog", "linear", "log", "logit", "asinsqrt"])
+def test_quantile_ci_empty(method):
+    # 90 of 100 fail at time 1, the others are censored at time 2, so the
+    # survival function is 0.1 with standard error sqrt(0.1 * 0.9 / 100) =
+    # 0.03 after time 1. The median is 1, but no survival probability is
+    # within 1.96 standard errors of 0.5, so the confidence interval of the
+    # median, which inverts these tests, is empty.
+    time = np.r_[np.ones(90), np.full(10, 2.0)]
+    status = np.r_[np.ones(90), np.zeros(10)]
+    sf = SurvfuncRight(time, status)
+    assert_allclose(sf.surv_prob, [0.1], rtol=1e-12)
+    assert_allclose(sf.surv_prob_se, [0.03], rtol=1e-12)
+    assert_allclose(sf.quantile(0.5), 1.0, rtol=1e-12)
+    lb, ub = sf.quantile_ci(0.5, method=method)
+    assert np.isnan(lb)
+    assert np.isnan(ub)
+    # The interval for the 0.9 quantile contains the only failure time and
+    # is unbounded above
+    lb, ub = sf.quantile_ci(0.9, method=method)
+    assert_allclose(lb, 1.0, rtol=1e-12)
+    assert np.isposinf(ub)
 
 
 def test_bmt():
@@ -839,6 +935,23 @@ def test_incidence2():
     assert_allclose(x, y)
 
 
+def test_incidence_freq_weights_equal_repeated_rows():
+    rng = np.random.default_rng(823)
+    n = 30
+    time = rng.integers(1, 12, n).astype(float)
+    status = rng.integers(0, 3, n)
+    weights = rng.integers(1, 4, n)
+    # The last time is censored, a failure gives warnings (NaN standard errors)
+    time[-1], status[-1] = 20.0, 0
+    ci = CumIncidenceRight(time, status, freq_weights=weights)
+    ci_r = CumIncidenceRight(np.repeat(time, weights), np.repeat(status, weights))
+    assert_allclose(ci.times, ci_r.times)
+    for k in range(2):
+        assert_allclose(ci.cinc[k], ci_r.cinc[k], rtol=1e-12)
+    # The standard errors are not available with frequency weights
+    assert ci.cinc_se is None
+
+
 def test_kernel_survfunc1():
     # Regression test
     n = 100
@@ -854,6 +967,11 @@ def test_kernel_survfunc1():
 
     assert_allclose(result.time[0:5], timex)
     assert_allclose(result.surv_prob[0:5], sprob)
+
+    # The frequency weights are normalized, so equal weights do not change
+    # the estimate
+    result_w = SurvfuncRight(time, status, exog=x, freq_weights=np.full(n, 3.0))
+    assert_allclose(result_w.surv_prob, result.surv_prob, rtol=1e-12)
 
 
 def test_kernel_survfunc2():
@@ -912,6 +1030,45 @@ def test_kernel_cumincidence1():
         assert_allclose(result1.times, result2.times)
         for k in 0, 1:
             assert_allclose(result1.cinc[k], result2.cinc[k], rtol=1e-5)
+
+        # The frequency weights are normalized, so equal weights do not
+        # change the estimate
+        result3 = CumIncidenceRight(
+            time, status, exog=x, bw_factor=10000, dimred=dimred,
+            freq_weights=np.full(n, 3.0),
+        )
+        for k in 0, 1:
+            assert_allclose(result3.cinc[k], result2.cinc[k], rtol=1e-12)
+
+
+def test_kernel_cumincidence_separated_groups():
+    # Two groups whose covariates are so far apart that the kernel weight of
+    # an observation of the other group is about 1e-129. The local estimates
+    # are the cumulative incidence functions of the own group, which are kept
+    # constant after the last time of the group, where the weighted number at
+    # risk is less than 1. The estimate is the average over the observations.
+    rng = np.random.default_rng(918)
+    n = 20
+    time = np.r_[rng.uniform(0, 5, n), rng.uniform(0, 10, n)]
+    status = rng.integers(0, 3, 2 * n)
+    status[[0, 1, n, n + 1]] = [1, 2, 1, 2]
+    # The last time of each group is censored, as above
+    status[np.argmax(time[:n])] = 0
+    status[n + np.argmax(time[n:])] = 0
+    x = np.r_[np.zeros(n), np.full(n, 5.0)][:, None]
+    ci = CumIncidenceRight(time, status, exog=x, dimred=False)
+    assert_allclose(ci.times, np.unique(time))
+
+    expected = np.zeros((2, len(ci.times)))
+    for ix in (slice(0, n), slice(n, 2 * n)):
+        ci_g = CumIncidenceRight(time[ix], status[ix])
+        # The step functions of the group at all times
+        pos = np.searchsorted(ci_g.times, ci.times, side="right") - 1
+        for k in range(2):
+            cinc = np.r_[0, ci_g.cinc[k]][pos + 1]
+            expected[k] += cinc / 2
+    for k in range(2):
+        assert_allclose(ci.cinc[k], expected[k], rtol=1e-10)
 
 
 @pytest.mark.smoke
