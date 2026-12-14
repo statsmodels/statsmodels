@@ -274,6 +274,7 @@ def get_knots_bsplines(x=None, df=None, knots=None, degree=3,
     -------
     all_knots : ndarray
         1-D array of sorted knots, including boundary and interior knots.
+        If `all_knots` is provided, it is returned unchanged.
     """
     # based on patsy memorize_finish
     if all_knots is not None:
@@ -637,7 +638,8 @@ class UnivariateBSplines(UnivariateGamSmoother):
     Parameters
     ----------
     x : ndarray, 1-D
-        underlying explanatory variable for smooth terms.
+        underlying explanatory variable for smooth terms. A 2-D array with a
+        single column is also accepted.
     df : int
         number of basis functions or degrees of freedom
     degree : int, optional
@@ -711,8 +713,9 @@ class UnivariateBSplines(UnivariateGamSmoother):
 
         Parameters
         ----------
-        x_new : ndarray
-            observations of the underlying explanatory variable
+        x_new : array_like or None
+            observations of the underlying explanatory variable. If None,
+            the observations ``x`` used to create the basis are used.
         deriv : int, optional
             which derivative of the spline basis to compute
             This is an option for internal computation.
@@ -1042,7 +1045,7 @@ class UnivariateCubicCyclicSplines(UnivariateGamSmoother):
 
         Parameters
         ----------
-        x_new : ndarray
+        x_new : array_like
             Observations of the underlying explanatory variable.
 
         Returns
@@ -1243,10 +1246,11 @@ class BSplines(AdditiveGamSmoother):
            A NumPy integer or a float with an integral value, such as 3.0,
            is accepted for `df` and `degree` as an int is. A bool raises a
            TypeError.
-    include_intercept : bool, optional
+    include_intercept : bool or list of bool, optional
         If False, then the basis functions are transformed so that they
         do not include a constant. This avoids perfect collinearity if
         a constant or several components are included in the model.
+        A list gives one value for each smooth term.
     constraints : None, str, or ndarray, optional
         Constraints are used to transform the basis functions to satisfy
         those constraints.
