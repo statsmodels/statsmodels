@@ -12,17 +12,14 @@ Date: 2016-06-14
 
 """
 
-import warnings
-
 import numpy as np
 import pandas as pd
 from scipy import stats
 
-from statsmodels.tools.sm_exceptions import SpecificationWarning
 from statsmodels.tools.validation import array_like
 
 
-def _ros_sort(df, observations, censorship, warn=False):
+def _ros_sort(df, observations, censorship):
     """
     Prepare a dataframe for ROS
 
@@ -45,10 +42,6 @@ def _ros_sort(df, observations, censorship, warn=False):
         observation is left-censored. (i.e., True -> censored,
         False -> uncensored)
 
-    warn : bool, optional
-        Whether to warn when censored observations larger than the
-        maximum uncensored observation are dropped.
-
     Returns
     -------
     sorted_df : DataFrame
@@ -62,13 +55,6 @@ def _ros_sort(df, observations, censorship, warn=False):
 
     if censored[observations].max() > uncensored[observations].max():
         censored = censored[censored[observations] <= uncensored[observations].max()]
-
-        if warn:
-            msg = (
-                "Dropping censored observations greater than "
-                "the max uncensored observation."
-            )
-            warnings.warn(msg, SpecificationWarning, stacklevel=2)
 
     combined = pd.concat([censored, uncensored], axis=0)
     return combined[[observations, censorship]].reset_index(drop=True)
