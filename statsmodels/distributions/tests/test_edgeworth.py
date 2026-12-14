@@ -250,6 +250,38 @@ class TestExpandedNormal:
         x = np.linspace(-2.0, 2.0, 100)
         assert_allclose(ne2.pdf(x), stats.norm.pdf(x, loc=3, scale=2))
 
+    @pytest.mark.parametrize(
+        "kind", ["tuple", "array", "column", "series", "labelled series"]
+    )
+    def test_cum_array_like(self, kind):
+        # cum is array_like: a Series with labels has no keys 0 and 1
+        import pandas as pd
+
+        cum = [1.0, 2.0, 0.3, 0.2]
+        converted = {
+            "tuple": tuple(cum),
+            "array": np.array(cum),
+            "column": np.array(cum)[:, None],
+            "series": pd.Series(cum),
+            "labelled series": pd.Series(cum, index=["mean", "var", "k3", "k4"]),
+        }[kind]
+        x = np.linspace(-2.0, 4.0, 7)
+        expected = ExpandedNormal(cum)
+        res = ExpandedNormal(converted)
+        assert_allclose(res.pdf(x), expected.pdf(x), rtol=1e-12)
+        assert_allclose(res.cdf(x), expected.cdf(x), rtol=1e-12)
+
+    @pytest.mark.parametrize(
+        "cum, match",
+        [
+            (np.ones((2, 3)), "cum is required to have ndim 1"),
+            (1.0, "At least two"),
+        ],
+    )
+    def test_cum_bad_shape(self, cum, match):
+        with pytest.raises(ValueError, match=match):
+            ExpandedNormal(cum)
+
     def test_chi2_moments(self):
         # construct the expansion for \chi^2
         N, df = 6, 15
