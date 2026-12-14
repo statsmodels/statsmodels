@@ -50,7 +50,7 @@ class ScoreTestResult(LimitedIterationMixin[float]):
 
 
 # this is a copy from stats._diagnostic_other to avoid circular imports
-def _lm_robust(score, constraint_matrix, score_deriv_inv, cov_score, cov_params=None):
+def _lm_robust(score, constraint_matrix, score_deriv_inv, cov_score):
     """general formula for score/LM test
 
     generalized score or lagrange multiplier test for implicit constraints
@@ -78,10 +78,6 @@ def _lm_robust(score, constraint_matrix, score_deriv_inv, cov_score, cov_params=
     cov_score : ndarray, symmetric, square
         covariance matrix of the score (denoted `B` below). This is the
         inner part of a sandwich estimator.
-    cov_params : ndarray, symmetric, square, optional
-        covariance of full parameter vector evaluated at constrained
-        parameter estimate (denoted `V` below). This can be specified
-        instead of cov_score.
 
     Returns
     -------
@@ -93,27 +89,19 @@ def _lm_robust(score, constraint_matrix, score_deriv_inv, cov_score, cov_params=
 
     """
     # shorthand alias
-    R, Ainv, B, V = constraint_matrix, score_deriv_inv, cov_score, cov_params
+    R, Ainv, B = constraint_matrix, score_deriv_inv, cov_score
 
     k_constraints = np.linalg.matrix_rank(R)
     tmp = R.dot(Ainv)
     wscore = tmp.dot(score)  # C Ainv score
 
-    if B is None and V is None:
-        # only Ainv is given, so we assume information matrix identity holds
-        # computational short cut, should be same if Ainv == inv(B)
-        lm_stat = score.dot(Ainv.dot(score))
-    else:
-        # information matrix identity does not hold
-        if V is None:
-            inner = tmp.dot(B).dot(tmp.T)
-        else:
-            inner = R.dot(V).dot(R.T)
+    # information matrix identity does not hold
+    inner = tmp.dot(B).dot(tmp.T)
 
-        # lm_stat2 = wscore.dot(np.linalg.pinv(inner).dot(wscore))
-        # Let's assume inner is invertible,
-        # TODO: check if usecase for pinv exists
-        lm_stat = wscore.dot(np.linalg.solve(inner, wscore))
+    # lm_stat2 = wscore.dot(np.linalg.pinv(inner).dot(wscore))
+    # Let's assume inner is invertible,
+    # TODO: check if usecase for pinv exists
+    lm_stat = wscore.dot(np.linalg.solve(inner, wscore))
     pval = stats.chi2.sf(lm_stat, k_constraints)
     return ScoreTestResult(
         statistic=lm_stat,
@@ -436,8 +424,6 @@ def score_test(
         hessian = model.hessian(params_constrained, **hess_kwd)
 
     else:
-        if cov_type == "V":
-            raise ValueError("if exog_extra is not None, then cov_type cannot be V")
         if hasattr(self, "constraints"):
             raise NotImplementedError(
                 "if exog_extra is not None, then self "
@@ -518,21 +504,12 @@ def score_test(
         hinv = -np.linalg.inv(hessian)
         cov_score = nobs * np.cov(score_obs.T)
         # temporary to try out
-        lm = _lm_robust(score, r_matrix, hinv, cov_score, cov_params=None)
+        lm = _lm_robust(score, r_matrix, hinv, cov_score)
         return lm
         # alternative is to use only the center, but it is singular
         # https://github.com/statsmodels/statsmodels/pull/2096#issuecomment-393646205
         # cov_score_test_inv = cov_lm_robust(score, r_matrix, hinv,
         #                                   cov_score, cov_params=None)
-    elif cov_type.upper() == "V":
-        # TODO: this does not work, V in fit_constrained results is singular
-        # we need cov_params without the zeros in it
-        hinv = -np.linalg.inv(hessian)
-        cov_score = nobs * np.cov(score_obs.T)
-        V = self.cov_params_default
-        # temporary to try out
-        lm = _lm_robust(score, r_matrix, hinv, cov_score, cov_params=V)
-        return lm
     else:
         msg = 'Only cov_type "nonrobust" and "HC0" are available.'
         raise NotImplementedError(msg)
