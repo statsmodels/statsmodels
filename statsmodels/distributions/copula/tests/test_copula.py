@@ -2001,7 +2001,12 @@ def test_gaussian_copula_allow_singular():
     copula = GaussianCopula(corr=[[1.0, 1.0], [1.0, 1.0]], allow_singular=True)
     rvs = copula.rvs(20, rng=np.random.default_rng(0))
     assert rvs.shape == (20, 2)
-    assert_allclose(rvs[:, 0], rvs[:, 1], rtol=1e-12)
+    # numpy's multivariate_normal factors corr with an SVD. Depending on the
+    # LAPACK build the zero singular value is exact or a rounding error of
+    # order 1e-16, which enters through its square root, so the two columns
+    # agree to about 1e-8 (4.4e-9 seen in CI); independent columns would
+    # differ by about 0.3.
+    assert_allclose(rvs[:, 0], rvs[:, 1], rtol=0, atol=1e-7)
 
 
 @pytest.mark.parametrize(
