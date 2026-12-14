@@ -48,6 +48,7 @@ def test_aft_one_regressor(one_param_data):
     # inference
     y, x = one_param_data
     res = emplikeAFT(y, x, np.ones_like(y)).fit()
-    b0 = res.params()[0] + 0.1
+    # without censoring the estimate is the OLS estimate
+    b0 = OLS(y, x).fit().params[0] + 0.1
     expected = DescStat(x * (y - x * b0)).test_mean(0.0, result_object=True)
     assert_allclose(res.test_beta([b0], [0]), expected[:2], rtol=1e-8)
