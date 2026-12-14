@@ -29,11 +29,31 @@ class GenRes:
 class Test_AFTModel(GenRes):
 
     def test_params(self):
-        assert_almost_equal(self.res1.params(), self.res2.test_params, decimal=4)
+        assert_almost_equal(self.res1.params, self.res2.test_params, decimal=4)
+
+    def test_params_unchanged_by_test_beta(self):
+        res = self.mod1.fit()
+        expected = np.array(res.params)
+        res.test_beta([-0.04], [1])
+        res.test_beta([3.5, -0.035], [0, 1])
+        assert_allclose(res.params, expected, rtol=1e-15)
+
+    def test_params_call_deprecated(self):
+        params = self.res1.params
+        with pytest.warns(FutureWarning, match="Calling it is deprecated"):
+            called = params()
+        assert type(called) is np.ndarray
+        assert_allclose(called, params, rtol=1e-15)
+        # arrays computed from params, and their repr, are plain arrays
+        doubled = 2 * params
+        assert type(doubled) is np.ndarray
+        assert_allclose(doubled, 2 * np.asarray(params), rtol=1e-15)
+        assert type(params.sum()) is np.float64
+        assert repr(params) == repr(np.asarray(params))
 
     def test_predict(self):
         mod = self.mod1
-        params = self.res1.params()
+        params = self.res1.params
 
         # documented formula: the linear predictor is exog @ params
         pred = mod.predict(params)
@@ -45,7 +65,7 @@ class Test_AFTModel(GenRes):
         assert_almost_equal(pred_new, np.dot(new_exog, params), decimal=10)
         assert_almost_equal(pred_new, pred[:5], decimal=10)
 
-        # independent cross-check: params() is exactly the coefficients of
+        # independent cross-check: params is exactly the coefficients of
         # a Kaplan-Meier weighted WLS fit of endog on exog, so the AFT
         # linear predictor exog @ params must equal that WLS fit's own
         # fittedvalues.
@@ -105,7 +125,7 @@ class Test_AFTModel(GenRes):
         endog = exog @ [1.0, 0.5] + 0.3 * rng.standard_normal(nobs)
         res = emplikeAFT(endog, exog, np.ones(nobs)).fit()
         ols = OLS(endog, exog).fit()
-        assert_allclose(res.params(), ols.params, rtol=1e-12)
+        assert_allclose(res.params, ols.params, rtol=1e-12)
         b0 = ols.params[param_nums] + delta
         expected = ols.el_test(b0, param_nums, result_object=True)
         assert_allclose(
