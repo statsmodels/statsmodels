@@ -1175,7 +1175,9 @@ class GLMGam(PenalizedMixin, GLM):
             res_ = self._fit_pirls(start_params=history["params"][-1], alpha=a)
             history["alpha"].append(a)
             history["params"].append(np.asarray(res_.params))
-            return getattr(res_, criterion)
+            value = getattr(res_, criterion)
+            history["criterion"].append(value)
+            return value
 
         if method == "nm":
             kwds = dict(full_output=True, maxiter=1000, maxfun=2000)
