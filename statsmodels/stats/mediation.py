@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.graphics.utils import maybe_name_or_idx
+from statsmodels.regression.linear_model import WLS
 from statsmodels.tools.rng_qrng import check_random_state
 
 
@@ -322,6 +323,9 @@ class Mediation:
                 ii = rng.integers(0, len(endog), len(endog))
             endog = endog[ii]
             exog = exog[ii, :]
+            # OLS inherits from WLS but does not accept a weights argument.
+            if isinstance(model, WLS) and "weights" in init_kwargs:
+                init_kwargs["weights"] = init_kwargs["weights"][ii]
         outcome_model = klass(endog, exog, **init_kwargs)
         return outcome_model.fit(**fit_kwargs)
 
@@ -339,6 +343,9 @@ class Mediation:
 
                 An abbreviation of 'parametric' such as 'para' used the
                 bootstrap.
+                For WLS models, the bootstrap now resamples the weights
+                with the observations. Previously the weights stayed in
+                their original order.
         n_rep : int, optional
             The number of simulation replications.
         rng : int, array_like of int, numpy.random.Generator, numpy.random.RandomState, optional

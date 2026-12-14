@@ -197,6 +197,30 @@ def test_mediation_fit_method_abbreviation(method, full):
             assert_allclose(actual, desired, rtol=1e-10, atol=atol)
 
 
+def test_bootstrap_wls_weights():
+    # Without an interaction, the direct effect is the exposure coefficient
+    # of the weighted regression on the resampled rows.
+    treatment = np.repeat([0.0, 1.0], 5)
+    mediator = np.array([0, 1, 0.5, 2, -1, 1, 1.5, 3, 0, 2])
+    x = np.column_stack((np.ones_like(treatment), treatment, mediator))
+    y = np.array([1, 3, 1.5, 4, -1, 4, 5, 7, 3, 10])
+    weights = np.array([1, 2, 1, 2, 1, 1, 2, 1, 2, 0.1])
+    model = Mediation(
+        sm.WLS(y, x, weights=weights),
+        sm.OLS(mediator, x[:, :2]),
+        exposure=(1, 1),
+        mediator=2,
+    )
+    result = model.fit(method="bootstrap", n_rep=1, rng=42)
+
+    # The bootstrap draws the outcome rows first. Solve the weighted
+    # least squares problem independently on those rows.
+    rows = np.random.default_rng(42).integers(0, len(y), len(y))
+    scale = np.sqrt(weights[rows])
+    coef = np.linalg.lstsq(x[rows] * scale[:, None], y[rows] * scale, rcond=None)[0]
+    assert_allclose(result.ADE_avg[0], coef[1], rtol=1e-12)
+
+
 def test_mediation_boot_rng_reproducible_and_varies():
     # An int/array seed should behave like check_random_state everywhere
     # else in statsmodels: reproducible across calls, and each of the
