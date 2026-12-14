@@ -6134,7 +6134,11 @@ def test_summary_yname_list_ignored_single_equation():
     # yname_list is only used by the equations of MNLogit
     res = _fit_simulated("logit")
     text = str(res.summary(yname="resp", yname_list=["a", "b"]))
-    assert text == str(res.summary(yname="resp"))
+    other = str(res.summary(yname="resp"))
+    # the summary has the time of day, which differs if a second ends between
+    # the two calls
+    clock = re.compile(r"\d\d:\d\d:\d\d")
+    assert clock.sub("", text) == clock.sub("", other)
     assert "resp" in text
 
 
