@@ -1,10 +1,12 @@
 import warnings
 
 import numpy as np
-from numpy.testing import assert_almost_equal, assert_equal
+from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
 
 from statsmodels.datasets import star98
+from statsmodels.emplike.descriptive import DescStat
 from statsmodels.emplike.elanova import ANOVA, ANOVAResult
 
 from .results.el_results import ANOVAResults
@@ -21,6 +23,43 @@ def test_anova():
     assert_almost_equal(
         res1.compute_ANOVA(return_weights=True)[3], res2.compute_ANOVA[3], 4
     )
+
+
+GROUP_FORMS = {
+    "ndarray": lambda x: x,
+    "list": lambda x: x.tolist(),
+    "series": pd.Series,
+    "column": lambda x: x[:, None],
+}
+
+
+@pytest.mark.parametrize("form", list(GROUP_FORMS))
+def test_anova_group_forms(form):
+    groups = [GROUP_FORMS[form](DATA[:, i]) for i in range(2)]
+    res = ANOVA(groups).compute_ANOVA(result_object=True)
+    # Matlab, see ANOVAResults in results/el_results.py
+    ref = ANOVAResults().compute_ANOVA
+    assert_allclose(res.statistic, ref[0], rtol=1e-5)
+    assert_allclose(res.pvalue, ref[1], rtol=1e-4)
+    assert_allclose(res.mu, ref[2][0], rtol=1e-6)
+
+
+@pytest.mark.parametrize("form", ["ndarray", "list"])
+def test_anova_fixed_mu(form):
+    # With the common mean fixed, the estimating equations of the groups
+    # involve disjoint observations, so the statistic is the sum of the
+    # empirical likelihood statistics of the group means and the weights
+    # are the group weights scaled by the group shares.
+    mu = 10.5
+    groups = [GROUP_FORMS[form](DATA[:, i]) for i in range(2)]
+    res = ANOVA(groups).compute_ANOVA(mu=mu, result_object=True)
+    per_group = [
+        DescStat(DATA[:, i]).test_mean(mu, result_object=True) for i in range(2)
+    ]
+    assert_allclose(res.statistic, sum(r.llr for r in per_group), rtol=1e-10)
+    weights = np.concatenate([r.weights / 2 for r in per_group])
+    assert_allclose(res.weights, weights, rtol=1e-10)
+    assert_allclose(res.mu, mu, rtol=1e-15)
 
 
 def test_anova_namedtuple():
