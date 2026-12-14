@@ -205,6 +205,71 @@ def test_logit_formula():
     assert_allclose(result_direct.bse, result_formula.bse)
 
 
+def _formula_data(count):
+    """24 groups of 5 rows with within-group variation, three covariates"""
+    rng = np.random.default_rng(881)
+    n_groups, size = 24, 5
+    groups = np.repeat(np.arange(n_groups), size)
+    exog = rng.normal(size=(len(groups), 3))
+    eta = exog @ [0.6, -0.4, 0.0] + rng.normal(size=n_groups)[groups]
+    if count:
+        endog = rng.poisson(np.exp(eta))
+        endog[1::size] = np.maximum(endog[1::size], 1)
+    else:
+        endog = rng.binomial(1, 1 / (1 + np.exp(-eta)))
+        endog[::size] = 0
+        endog[1::size] = 1
+    return pd.DataFrame(
+        {"y": endog, "x1": exog[:, 0], "x2": exog[:, 1], "x3": exog[:, 2], "g": groups}
+    )
+
+
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+@pytest.mark.parametrize("groups_as_name", [True, False], ids=["name", "array"])
+@pytest.mark.parametrize("subset_kind", ["bool", "mask", "labels"])
+def test_formula_subset(model_class, groups_as_name, subset_kind):
+    # The model uses the rows of subset, and takes the groups from them
+    data = _formula_data(model_class is ConditionalPoisson)
+    selected = data["g"] < 16
+    subset = {
+        "bool": selected,
+        "mask": selected.to_numpy(),
+        "labels": data.index[selected],
+    }[subset_kind]
+    data_subset = data[selected]
+    formula = "y ~ 0 + x1 + x2"
+
+    expected = model_class.from_formula(formula, data_subset, groups="g")
+    groups = "g" if groups_as_name else data_subset["g"].to_numpy()
+    model = model_class.from_formula(formula, data, subset=subset, groups=groups)
+
+    assert model.nobs == 16 * 5
+    assert model.nobs == expected.nobs
+    params = np.array([0.3, -0.2])
+    assert_allclose(model.loglike(params), expected.loglike(params), rtol=1e-12)
+    result = model.fit(method="newton")
+    result_expected = expected.fit(method="newton")
+    assert_allclose(result.params, result_expected.params, rtol=1e-10)
+    assert_allclose(result.bse, result_expected.bse, rtol=1e-10)
+
+
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_formula_drop_cols(model_class):
+    data = _formula_data(model_class is ConditionalPoisson)
+
+    model = model_class.from_formula(
+        "y ~ 0 + x1 + x2 + x3", data, groups="g", drop_cols=["x3"]
+    )
+    expected = model_class.from_formula("y ~ 0 + x1 + x2", data, groups="g")
+
+    assert model.exog.shape[1] == 2
+    assert model.exog_names == ["x1", "x2"]
+    result = model.fit(method="newton")
+    result_expected = expected.fit(method="newton")
+    assert_allclose(result.params, result_expected.params, rtol=1e-10)
+    assert_allclose(result.bse, result_expected.bse, rtol=1e-10)
+
+
 def test_logit_2d():
 
     y = np.r_[0, 1, 0, 1, 0, 1, 0, 1, 1, 1]
