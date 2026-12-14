@@ -1137,6 +1137,36 @@ def test_conditional_mnlogit_fit_rng_reproducible():
     assert_allclose(res1.params, res2.params)
 
 
+@pytest.mark.parametrize(
+    "model_class, kind", [(ConditionalLogit, "Logit"), (ConditionalPoisson, "Poisson")]
+)
+@pytest.mark.parametrize("remove_data", [False, True], ids=["data", "no-data"])
+def test_summary_title(model_class, kind, remove_data):
+    # The title of the summary names the model
+    count = model_class is ConditionalPoisson
+    rng = np.random.default_rng(31)
+    groups = np.repeat(np.arange(8), 4)
+    exog = rng.normal(size=(len(groups), 2))
+    eta = 0.5 * exog[:, 0] + rng.normal(size=8)[groups]
+    if count:
+        endog = rng.poisson(np.exp(eta))
+        endog[::4] += 1
+    else:
+        endog = rng.binomial(1, 1 / (1 + np.exp(-eta)))
+        endog[::4] = 0
+        endog[1::4] = 1
+    result = model_class(endog, exog, groups=groups).fit()
+    if remove_data:
+        result.remove_data()
+
+    summary = result.summary()
+
+    assert summary.tables[0].title == f"Conditional {kind} Model Regression Results"
+    assert summary.as_text().lstrip().startswith(f"Conditional {kind} Model")
+    assert summary.tables[0].data[1][1].strip() == model_class.__name__
+    assert result.summary(title="Title").tables[0].title == "Title"
+
+
 def test_skip_hessian():
     y = np.r_[0, 1, 0, 1, 0, 1, 0, 1, 1, 1]
     g = np.r_[0, 0, 0, 1, 1, 1, 2, 2, 2, 2]
