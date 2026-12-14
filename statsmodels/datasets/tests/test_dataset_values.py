@@ -69,6 +69,8 @@ def _assert_sums(values, total, weighted, rtol=1e-12):
 # where NOTE lists it as a variable (china_smoking, co2, elec_equip and
 # statecrime). index is "range" for a RangeIndex, a name for an index of
 # labels, or (first date, last date, freq of the dates, freq of the index).
+# The columns are float64, except those listed in "integer" (int64) and
+# "text" (strings).
 LAYOUT = {
     "anes96": {
         "nobs": 944,
@@ -95,6 +97,8 @@ LAYOUT = {
     "china_smoking": {
         "nobs": 8,
         "nvars": 5,
+        "integer": ["smoking_yes_cancer_yes", "smoking_yes_cancer_no",
+                    "smoking_no_cancer_yes", "smoking_no_cancer_no"],
         "columns": ["smoking_yes_cancer_yes", "smoking_yes_cancer_no",
                     "smoking_no_cancer_yes", "smoking_no_cancer_no"],
         "index": "Location",
@@ -169,6 +173,8 @@ LAYOUT = {
     "fertility": {
         "nobs": 219,
         "nvars": 58,
+        "text": ["Country Name", "Country Code", "Indicator Name",
+                 "Indicator Code"],
         "columns": (["Country Name", "Country Code", "Indicator Name",
                      "Indicator Code"]
                     + [str(year) for year in range(1960, 2014)]),
@@ -176,6 +182,7 @@ LAYOUT = {
     "grunfeld": {
         "nobs": 220,
         "nvars": 5,
+        "text": ["firm"],
         "columns": ["invest", "value", "capital", "firm", "year"],
         "endog": "invest",
         "exog": ["value", "capital", "firm", "year"],
@@ -224,6 +231,7 @@ LAYOUT = {
     "randhie": {
         "nobs": 20190,
         "nvars": 10,
+        "integer": ["mdvis", "idp", "hlthg", "hlthf", "hlthp"],
         "columns": ["mdvis", "lncoins", "idp", "lpi", "fmde", "physlm",
                     "disea", "hlthg", "hlthf", "hlthp"],
         "endog": "mdvis",
@@ -307,6 +315,14 @@ def test_layout(name, loader):
     data = ds.data
     assert data.shape == (layout["nobs"], len(layout["columns"]))
     assert list(data.columns) == layout["columns"]
+    integer = layout.get("integer", [])
+    text = layout.get("text", [])
+    for column in data:
+        if column in text:
+            assert not pd.api.types.is_numeric_dtype(data[column])
+        else:
+            dtype = np.int64 if column in integer else np.float64
+            assert data[column].dtype == dtype
 
     index = layout.get("index", "range")
     if index == "range":
