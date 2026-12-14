@@ -11,7 +11,12 @@ import pytest
 from scipy import special, stats
 
 from statsmodels.datasets import cpunish, spector
-from statsmodels.discrete.discrete_model import MNLogit, NegativeBinomialP, Poisson
+from statsmodels.discrete.discrete_model import (
+    GeneralizedPoisson,
+    MNLogit,
+    NegativeBinomialP,
+    Poisson,
+)
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import OLS, WLS
@@ -295,7 +300,7 @@ def _nb2_loglikeobs(params, endog, exog, exog2):
 
 
 @pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
-@pytest.mark.parametrize("which", ["mean", "dispersion", "both"])
+@pytest.mark.parametrize("which", ["mean", "dispersion", "both", "mean_array"])
 def test_score_test_negbin_two_parts(which, cov_type):
     # A tuple exog_extra tests omitted variables in the mean and in the
     # dispersion of NegativeBinomialP. The reference uses the numerical
@@ -311,9 +316,13 @@ def test_score_test_negbin_two_parts(which, cov_type):
     res = NegativeBinomialP(endog, exog, p=2).fit(
         disp=0, method="newton", tol=1e-12
     )
-    ex_mean = extra if which in ("mean", "both") else None
+    ex_mean = extra if which in ("mean", "both", "mean_array") else None
     ex_disp = extra2 if which in ("dispersion", "both") else None
-    st = res.score_test(exog_extra=(ex_mean, ex_disp), cov_type=cov_type)
+    if which == "mean_array":
+        # an array exog_extra is added to the mean
+        st = res.score_test(exog_extra=extra, cov_type=cov_type)
+    else:
+        st = res.score_test(exog_extra=(ex_mean, ex_disp), cov_type=cov_type)
 
     exog_full = exog if ex_mean is None else np.column_stack((exog, ex_mean))
     exog2 = np.ones((nobs, 1))
@@ -359,6 +368,26 @@ def test_score_test_negbin_two_parts(which, cov_type):
     assert_allclose(st.statistic, expected, rtol=1e-4)
     assert_equal(st.k_constraint, k_constr)
     assert_allclose(st.pvalue, stats.chi2.sf(st.statistic, k_constr), rtol=1e-12)
+
+
+@pytest.mark.parametrize("hypothesis", ["joint", "separate"])
+def test_score_test_generalized_poisson_array(poisson_data, hypothesis):
+    # an array exog_extra is added to the mean of models with a second
+    # parameter component
+    endog, exog, exog_extra = poisson_data
+    res = GeneralizedPoisson(endog, exog).fit(disp=0, method="newton", tol=1e-12)
+    st = res.score_test(exog_extra=exog_extra, hypothesis=hypothesis)
+    st_tuple = res.score_test(exog_extra=(exog_extra, None), hypothesis=hypothesis)
+    assert_allclose(st.statistic, st_tuple.statistic, rtol=1e-13)
+    assert_allclose(st.pvalue, st_tuple.pvalue, rtol=1e-13)
+    if hypothesis == "joint":
+        assert_equal(st.k_constraint, 2)
+        # quadratic form in the analytic score and Hessian of the full model
+        mod_full = GeneralizedPoisson(endog, np.column_stack((exog, exog_extra)))
+        params = np.r_[res.params[:-1], 0, 0, res.params[-1]]
+        score = mod_full.score(params)
+        expected = -score @ np.linalg.solve(mod_full.hessian(params), score)
+        assert_allclose(st.statistic, expected, rtol=1e-8)
 
 
 def test_score_test_errors(poisson_data):
