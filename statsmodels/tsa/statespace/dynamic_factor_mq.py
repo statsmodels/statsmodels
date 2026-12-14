@@ -1867,10 +1867,7 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         # - Factor blocks summary table --------------------------------------
         data = self.factor_block_orders.reset_index()
         data["block"] = data["block"].map(", ".join)
-        try:
-            data[["order"]] = data[["order"]].map(str)
-        except AttributeError:
-            data[["order"]] = data[["order"]].applymap(str)
+        data[["order"]] = data[["order"]].map(str)
 
         params_data = data.values
         params_header = data.columns.map(str).tolist()
@@ -4656,10 +4653,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                 lambda: self.filter_results.design[:, mod._s["factors_L1"], 0]
             )
             data = pd.DataFrame(design, index=endog_names, columns=mod.factor_names)
-            try:
-                data = data.map(lambda s: f"{s:.2f}")
-            except AttributeError:
-                data = data.applymap(lambda s: f"{s:.2f}")
+            data = data.map(lambda s: f"{s:.2f}")
 
             # Idiosyncratic terms
             # data['   '] = '   '
@@ -4672,12 +4666,8 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             # Ensure object dtype for string assignment
             cols_to_cast = data.columns[-k_idio:]
             data[cols_to_cast] = data[cols_to_cast].astype(object)
-            try:
-                data.iloc[:, -k_idio:] = data.iloc[:, -k_idio:].map(
-                    lambda s: f"{s:.2f}")
-            except AttributeError:
-                data.iloc[:, -k_idio:] = data.iloc[:, -k_idio:].applymap(
-                    lambda s: f"{s:.2f}")
+            data.iloc[:, -k_idio:] = data.iloc[:, -k_idio:].map(
+                lambda s: f"{s:.2f}")
 
             data.index.name = "Factor loadings:"
 
@@ -4727,10 +4717,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                     columns=lag_names
                 )
                 data.index.name = ""
-                try:
-                    data = data.map(lambda s: f"{s:.2f}")
-                except AttributeError:
-                    data = data.applymap(lambda s: f"{s:.2f}")
+                data = data.map(lambda s: f"{s:.2f}")
 
                 if block.k_factors == 1:
                     data["   error variance"] = Q[ix1, ix1]
@@ -4740,14 +4727,9 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                         data[block.factor_names[j]] = Q[ix1:ix2, ix1 + j]
                 cols_to_cast = data.columns[-block.k_factors:]
                 data[cols_to_cast] = data[cols_to_cast].astype(object)
-                try:
-                    formatted_vals = data.iloc[:, -block.k_factors:].map(
-                        lambda s: f"{s:.2f}"
-                    )
-                except AttributeError:
-                    formatted_vals = data.iloc[:, -block.k_factors:].applymap(
-                        lambda s: f"{s:.2f}"
-                    )
+                formatted_vals = data.iloc[:, -block.k_factors:].map(
+                    lambda s: f"{s:.2f}"
+                )
                 data.iloc[:, -block.k_factors:] = formatted_vals
 
                 data = data.reset_index()

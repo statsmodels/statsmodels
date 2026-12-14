@@ -985,12 +985,8 @@ class NewsResults:
             value = tmp_index.levels[1][0]
             removed_level = f"{name} = {value}"
             impacts.index = tmp_index.droplevel(1)
-            try:
-                impacts = impacts.map(
-                    lambda num: "" if pd.isna(num) else float_format % num)
-            except AttributeError:
-                impacts = impacts.applymap(
-                    lambda num: "" if pd.isna(num) else float_format % num)
+            impacts = impacts.map(
+                lambda num: "" if pd.isna(num) else float_format % num)
             impacts = impacts.reset_index()
             impacts[impacts.columns[0]] = impacts.iloc[:, 0].map(str)
         else:
@@ -1361,19 +1357,13 @@ class NewsResults:
         data = data.sort_index().reset_index()
         data = data[["revision date", "revised variable", "observed (prev)",
                      "revision", "detailed impacts computed"]]
-        try:
-            data[["revision date", "revised variable"]] = (
-                data[["revision date", "revised variable"]].map(str))
-            # Assign column-by-column (rather than as a single .iloc block)
-            # since pandas >= 2.2 raises when a block assignment would
-            # lossily cast a float column to hold the formatted strings.
-            for col in data.columns[2:-1]:
-                data[col] = data[col].map(
-                    lambda num: "" if pd.isna(num) else f"{num:.2f}")
-        except AttributeError:
-            data[["revision date", "revised variable"]] = (
-                data[["revision date", "revised variable"]].applymap(str))
-            data.iloc[:, 2:-1] = data.iloc[:, 2:-1].applymap(
+        data[["revision date", "revised variable"]] = (
+            data[["revision date", "revised variable"]].map(str))
+        # Assign column-by-column (rather than as a single .iloc block)
+        # since pandas >= 2.2 raises when a block assignment would
+        # lossily cast a float column to hold the formatted strings.
+        for col in data.columns[2:-1]:
+            data[col] = data[col].map(
                 lambda num: "" if pd.isna(num) else f"{num:.2f}")
 
         # Sparsify the date column
@@ -1425,15 +1415,9 @@ class NewsResults:
         data = self.data_updates.merge(self.news, left_index=True, right_index=True)
         data = data.sort_index().reset_index()
         str_cols = ["update date", "updated variable"]
-        try:
-            data[str_cols] = data[str_cols].map(str)
-            for col in data.columns[2:]:
-                data[col] = data[col].map(
-                    lambda num: "" if pd.isna(num) else f"{num:.2f}"
-                )
-        except AttributeError:
-            data[str_cols] = data[str_cols].applymap(str)
-            data.iloc[:, 2:] = data.iloc[:, 2:].applymap(
+        data[str_cols] = data[str_cols].map(str)
+        for col in data.columns[2:]:
+            data[col] = data[col].map(
                 lambda num: "" if pd.isna(num) else f"{num:.2f}"
             )
 
