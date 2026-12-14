@@ -453,6 +453,35 @@ class CheckMargEff:
         )
 
 
+@pytest.mark.parametrize("model", [Logit, Probit])
+def test_binary_model_offset_series(model):
+    # A pandas offset was kept as a Series. The probabilities of the probit
+    # model then were Series too and the Hessian raised a ValueError that
+    # the index of the Series does not match the shape of the exog.
+    endog, exog, offset = _binary_offset_data()
+    expected = model(endog, exog, offset=offset).fit(disp=0)
+    mod = model(endog, exog, offset=pd.Series(offset, index=np.arange(60) + 100))
+    assert isinstance(mod.offset, np.ndarray)
+    res = mod.fit(disp=0)
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_allclose(res.bse, expected.bse, rtol=1e-10)
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    for which in ["mean", "linear", "var"]:
+        assert isinstance(res.model.predict(res.params, which=which), np.ndarray)
+        assert_allclose(
+            res.predict(which=which), expected.predict(which=which), rtol=1e-10
+        )
+    # the offset of predict
+    new_offset = pd.Series(offset[:5] + 0.5, index=list("abcde"))
+    pred = res.model.predict(res.params, exog=exog[:5], offset=new_offset)
+    assert isinstance(pred, np.ndarray)
+    assert_allclose(
+        pred,
+        expected.model.predict(expected.params, exog=exog[:5], offset=new_offset.values),
+        rtol=1e-10,
+    )
+
+
 class TestProbitNewton(CheckBinaryResults):
 
     @classmethod

@@ -594,7 +594,10 @@ class BinaryModel(DiscreteModel):
             # Compare the offset stored by the model, not the argument: the
             # missing value handling has dropped the same rows from endog,
             # exog and offset. A scalar offset broadcasts and is valid.
-            offset_ = np.asarray(self.offset)
+            # A pandas offset is converted, so that the linear predictor,
+            # and with it the probabilities, are not pandas objects.
+            offset_ = array_like(self.offset, "offset", mindim=0, maxdim=1)
+            self.offset = offset_
             if offset_.ndim > 0 and offset_.shape[0] != self.endog.shape[0]:
                 raise ValueError("offset is not the same length as endog")
         if offset is None:
@@ -637,6 +640,8 @@ class BinaryModel(DiscreteModel):
             offset = self.offset
         elif offset is None:
             offset = 0.0
+        else:
+            offset = array_like(offset, "offset", mindim=0, maxdim=1)
 
         if exog is None:
             exog = self.exog
