@@ -14,6 +14,7 @@ import numpy as np
 from scipy import integrate, optimize, stats
 
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.validation import array_like
 
 from . import transforms
 from .copulas import Copula
@@ -688,6 +689,7 @@ class FrankCopula(ArchimedeanCopula):
             Conditional ppf of the second component given the first,
             evaluated at ``q``.
         """
+        q = array_like(q, "q", mindim=0)
         u1 = np.asarray(u1)
         (th,) = self._handle_args(args)
         if u1.shape[-1] == 1:

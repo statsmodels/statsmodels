@@ -20,6 +20,7 @@ from scipy import stats
 
 from statsmodels.graphics import utils
 from statsmodels.graphics.utils import _import_mpl
+from statsmodels.tools.validation import array_like
 
 
 class CopulaDistribution:
@@ -418,6 +419,13 @@ class Copula(ABC):
 
         if sample is None:
             sample = self.rvs(nobs=nobs, rng=rng)
+        else:
+            sample = array_like(sample, "sample", ndim=2)
+            if sample.shape[1] < 2:
+                raise ValueError(
+                    "sample must have at least two columns, but has shape "
+                    f"{sample.shape}"
+                )
 
         fig, ax = utils.create_mpl_ax(ax)
         ax.scatter(sample[:, 0], sample[:, 1])
