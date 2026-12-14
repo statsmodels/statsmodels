@@ -63,6 +63,27 @@ class TestOrigin(GenRes):
         pred_ols = ols_origin.predict(new_exog)
         assert_allclose(pred_new, pred_ols, rtol=0.05)
 
+    @pytest.mark.parametrize("form", ["ndarray", "series", "list", "nested-list"])
+    def test_exog_forms(self, form):
+        data = cancer.load()
+        endog = data.endog
+        exog = data.exog.iloc[:, 0]
+        if form == "ndarray":
+            exog = exog.to_numpy()
+        elif form == "list":
+            endog, exog = endog.tolist(), exog.tolist()
+        elif form == "nested-list":
+            endog, exog = endog.tolist(), [[val] for val in exog]
+        mod = ELOriginRegress(endog, exog)
+        assert mod.nobs == 301
+        assert_allclose(mod.nvar, 1.0, rtol=1e-15)
+        res = mod.fit()
+        # the same model as the DataFrame fit of the class
+        assert_allclose(res.params, self.res1.params, rtol=1e-10)
+        assert_allclose(res.llf_el, self.res2.test_llf_hat, rtol=1e-7)
+        assert_allclose(mod.predict(res.params), np.asarray(exog).squeeze() *
+                        res.params[1], rtol=1e-12)
+
     def test_llf(self):
         assert_almost_equal(self.res1.llf_el, self.res2.test_llf_hat, 4)
 

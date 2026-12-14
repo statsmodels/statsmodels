@@ -28,7 +28,7 @@ from statsmodels.regression.linear_model import OLS, RegressionResults
 
 # When descriptive merged, this will be changed
 from statsmodels.tools.tools import add_constant
-from statsmodels.tools.validation import bool_like
+from statsmodels.tools.validation import array_like, bool_like
 
 
 class ELOriginRegress:
@@ -42,6 +42,11 @@ class ELOriginRegress:
         Array of response variables.
     exog : array_like
         Array of exogenous variables.  Assumes no array of ones
+
+        .. versionchanged:: 0.16.0
+
+           Lists are accepted.  Only arrays and pandas objects were
+           accepted before.
 
     Attributes
     ----------
@@ -57,11 +62,9 @@ class ELOriginRegress:
     def __init__(self, endog, exog):
         self.endog = endog
         self.exog = exog
-        self.nobs = self.exog.shape[0]
-        try:
-            self.nvar = float(exog.shape[1])
-        except IndexError:
-            self.nvar = 1.
+        exog_arr = array_like(exog, "exog", maxdim=2)
+        self.nobs = exog_arr.shape[0]
+        self.nvar = float(exog_arr.shape[1]) if exog_arr.ndim == 2 else 1.0
 
     def fit(self):
         """
