@@ -241,11 +241,9 @@ def _urlopen_cached(url, cache):
     from_cache = False
     if cache is not None:
         file_name = url.split("://")[-1].replace("/", ",")
+        # Every URL ends in an extension (.csv or .rst); -v2 goes before it
         file_name = file_name.split(".")
-        if len(file_name) > 1:
-            file_name[-2] += "-v2"
-        else:
-            file_name[0] += "-v2"
+        file_name[-2] += "-v2"
         file_name = ".".join(file_name) + ".zip"
         cache_path = Path(cache) / file_name
         try:
